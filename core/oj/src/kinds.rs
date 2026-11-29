@@ -129,32 +129,46 @@ impl Library {
         if let Ok(bytes) = std::fs::read(&module) {
             return Ok((bytes, Duration::ZERO));
         }
-        std::fs::create_dir_all(&cache)
-            .map_err(|e| format!("cannot create {}: {e}", cache.display()))?;
+        // Build in a folder only this process uses and move the finished module
+        // into place, so two runs building the same kind at once cannot see each
+        // other's half-written files.
+        let build = cache.join(format!("build.{}.{id}", std::process::id()));
+        std::fs::create_dir_all(&build)
+            .map_err(|e| format!("cannot create {}: {e}", build.display()))?;
+        let built = Self::build(id, &build, &wrapper);
+        let moved = built.and_then(|took| {
+            std::fs::rename(build.join("kind.wasm"), &module)
+                .map_err(|e| format!("cannot write {}: {e}", module.display()))?;
+            Ok(took)
+        });
+        let _ = std::fs::remove_dir_all(&build);
+        let took = moved?;
         // This build replaces every older build of the same kind.
         for old in std::fs::read_dir(&cache).into_iter().flatten().flatten() {
             let name = old.file_name().to_string_lossy().into_owned();
-            if name.starts_with(&format!("{id}.")) && name.ends_with(".wasm") {
+            if name.starts_with(&format!("{id}."))
+                && name.ends_with(".wasm")
+                && old.path() != module
+            {
                 let _ = std::fs::remove_file(old.path());
             }
         }
-        let prelude_path = cache.join("prelude.rs");
-        let wrapper_path = cache.join(format!("{id}.build.rs"));
+        let bytes = std::fs::read(&module).map_err(|e| format!("{}: {e}", module.display()))?;
+        Ok((bytes, took))
+    }
+
+    /// Compiles one kind's wrapper to `kind.wasm` inside `build`.
+    fn build(id: &str, build: &Path, wrapper: &str) -> Result<Duration, String> {
+        let wrapper_path = build.join("build.rs");
         let write = |p: &Path, text: &str| {
             std::fs::write(p, text).map_err(|e| format!("cannot write {}: {e}", p.display()))
         };
-        write(&prelude_path, PRELUDE)?;
-        write(&wrapper_path, &wrapper)?;
+        write(&build.join("prelude.rs"), PRELUDE)?;
+        write(&wrapper_path, wrapper)?;
         let started = Instant::now();
         let output = Command::new("rustc")
-            .args([
-                "--edition",
-                "2021",
-                "--target",
-                "wasm32-unknown-unknown",
-                "--crate-type",
-                "cdylib",
-            ])
+            .args(["--edition", "2021", "--target", "wasm32-unknown-unknown"])
+            .args(["--crate-type", "cdylib", "--crate-name", "kind"])
             .args([
                 "-C",
                 "opt-level=3",
@@ -162,25 +176,20 @@ impl Library {
                 "panic=abort",
                 "-C",
                 "strip=symbols",
-                "--crate-name",
-                "kind",
             ])
             .arg("-o")
-            .arg(&module)
+            .arg(build.join("kind.wasm"))
             .arg(&wrapper_path)
             .output()
             .map_err(|e| format!("cannot run rustc to build '{id}': {e}"))?;
-        let _ = std::fs::remove_file(&wrapper_path);
         if !output.status.success() {
-            let _ = std::fs::remove_file(&module);
             let hint = "\n(kinds build with: rustup target add wasm32-unknown-unknown)";
             return Err(format!(
                 "kind '{id}' did not compile:\n{}{hint}",
                 String::from_utf8_lossy(&output.stderr).trim_end()
             ));
         }
-        let bytes = std::fs::read(&module).map_err(|e| format!("{}: {e}", module.display()))?;
-        Ok((bytes, started.elapsed()))
+        Ok(started.elapsed())
     }
 
     /// The kinds as JSON, for agents and interfaces.
