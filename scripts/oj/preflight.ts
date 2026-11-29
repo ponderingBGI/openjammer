@@ -94,6 +94,13 @@ const RECIPES: RecipeSpec[] = [
     selects: (c) => anyMatch(c, (p) => p.startsWith('crates/ojhost/')),
   },
   {
+    // The new core is its own Cargo workspace under core/, so only its own
+    // files select it and it selects no other leg.
+    recipe: 'core',
+    inputs: ['rust-toolchain.toml', 'core/Cargo.toml', 'core/Cargo.lock'],
+    selects: (c) => anyMatch(c, (p) => p.startsWith('core/')),
+  },
+  {
     recipe: 'web',
     inputs: ['package.json', 'bun.lock', 'tsconfig.app.json'],
     // The web job runs typecheck + lint + unit tests + production build + the

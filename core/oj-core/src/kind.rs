@@ -1,0 +1,175 @@
+//! Kind manifests: what a type of node looks like from outside.
+
+use crate::text::{is_name, key_value, number, words, Error};
+use alloc::collections::BTreeMap;
+use alloc::format;
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+
+/// How data moves through a port.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Flow {
+    /// Dense samples on every tick of the clock, such as audio.
+    Stream,
+    /// One number where the latest value wins, such as a slider or a level.
+    Value,
+}
+
+impl Flow {
+    /// The word used for this flow in manifests and messages.
+    pub fn name(self) -> &'static str {
+        match self {
+            Flow::Stream => "stream",
+            Flow::Value => "value",
+        }
+    }
+}
+
+/// One input or output of a kind.
+///
+/// A value input is also the kind's parameter: unwired, it holds `default` or
+/// whatever a `set` op gave it, and `min`, `max` and `unit` are what an
+/// interface needs to draw its control.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PortSpec {
+    /// Port name, unique among the kind's inputs or among its outputs.
+    pub name: String,
+    /// How data moves through the port.
+    pub flow: Flow,
+    /// Value an unwired value input starts with.
+    pub default: f32,
+    /// Lowest value the kind accepts. The engine clamps to it.
+    pub min: f32,
+    /// Highest value the kind accepts. The engine clamps to it.
+    pub max: f32,
+    /// Unit shown beside the control, such as `Hz` or `s`. May be empty.
+    pub unit: String,
+}
+
+/// A kind as the core sees it: an id and its ports, in manifest order.
+#[derive(Debug, Clone, PartialEq)]
+pub struct KindSpec {
+    /// Dotted id such as `audio.lowpass`.
+    pub id: String,
+    /// Inputs in declaration order.
+    pub ins: Vec<PortSpec>,
+    /// Outputs in declaration order.
+    pub outs: Vec<PortSpec>,
+}
+
+/// The kinds a patch may use, by id.
+pub type Kinds = BTreeMap<String, KindSpec>;
+
+/// Parse a manifest.
+///
+/// ```text
+/// kind audio.lowpass
+/// in  audio  stream
+/// in  cutoff value default=1000 min=20 max=20000 unit=Hz
+/// out audio  stream
+/// ```
+///
+/// Every problem in the text is returned, not only the first.
+pub fn parse_kind(text: &str) -> Result<KindSpec, Vec<Error>> {
+    let mut id = None;
+    let mut ins: Vec<PortSpec> = Vec::new();
+    let mut outs: Vec<PortSpec> = Vec::new();
+    let mut errors = Vec::new();
+    for (i, line) in text.lines().enumerate() {
+        let w = words(line);
+        let Some(&head) = w.first() else { continue };
+        let result = match head {
+            "kind" => match w.as_slice() {
+                [_, name] if is_name(name) && id.is_none() => {
+                    id = Some(name.to_string());
+                    Ok(())
+                }
+                [_, _] if id.is_some() => Err(Error::new("a manifest declares one kind")),
+                _ => Err(Error::new("expected: kind <id>")),
+            },
+            "in" | "out" => port(&w).and_then(|p| {
+                let list = if head == "in" { &mut ins } else { &mut outs };
+                if list.iter().any(|q| q.name == p.name) {
+                    return Err(Error::new(format!(
+                        "{head} port '{}' is declared twice",
+                        p.name
+                    )));
+                }
+                list.push(p);
+                Ok(())
+            }),
+            other => Err(Error::new(format!(
+                "unknown statement '{other}' (expected kind, in or out)"
+            ))),
+        };
+        if let Err(e) = result {
+            errors.push(e.at(i + 1));
+        }
+    }
+    if id.is_none() {
+        errors.push(Error::new("missing 'kind <id>' line"));
+    }
+    match (id, errors.is_empty()) {
+        (Some(id), true) => Ok(KindSpec { id, ins, outs }),
+        _ => Err(errors),
+    }
+}
+
+fn port(w: &[&str]) -> Result<PortSpec, Error> {
+    let (name, flow) = match w {
+        // No dots in port names: `node.port` splits at the last dot.
+        [_, name, flow, ..] if is_name(name) && !name.contains('.') => (*name, *flow),
+        _ => {
+            return Err(Error::new(
+                "expected: in|out <name> <stream|value> [key=value ...]",
+            ))
+        }
+    };
+    let flow = match flow {
+        "stream" => Flow::Stream,
+        "value" => Flow::Value,
+        "event" => return Err(Error::new("event ports are designed but not built yet")),
+        other => {
+            return Err(Error::new(format!(
+                "unknown flow '{other}' (expected stream or value)"
+            )))
+        }
+    };
+    let mut p = PortSpec {
+        name: name.to_string(),
+        flow,
+        default: 0.0,
+        min: f32::NEG_INFINITY,
+        max: f32::INFINITY,
+        unit: String::new(),
+    };
+    for word in &w[3..] {
+        let (k, v) = key_value(word)
+            .ok_or_else(|| Error::new(format!("expected key=value, found '{word}'")))?;
+        let num =
+            || number(v).ok_or_else(|| Error::new(format!("'{k}' needs a number, found '{v}'")));
+        match k {
+            "default" => p.default = num()?,
+            "min" => p.min = num()?,
+            "max" => p.max = num()?,
+            "unit" => p.unit = v.to_string(),
+            other => {
+                return Err(Error::new(format!(
+                    "unknown key '{other}' (expected default, min, max or unit)"
+                )))
+            }
+        }
+    }
+    if flow == Flow::Stream && w.len() > 3 {
+        return Err(Error::new("a stream port takes no default, range or unit"));
+    }
+    if p.min > p.max {
+        return Err(Error::new(format!("port '{name}': min is above max")));
+    }
+    if p.default < p.min || p.default > p.max {
+        return Err(Error::new(format!(
+            "port '{name}': default is outside min..max"
+        )));
+    }
+    Ok(p)
+}

@@ -1,0 +1,366 @@
+//! `oj`: check, edit and run Openjammer patches without a window.
+
+use oj::kinds::{self, Library};
+use oj::{load, render, wav, BLOCK};
+use oj_core::{compile, Engine, Op, Patch};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::time::Instant;
+
+const USAGE: &str = "\
+oj: run Openjammer patches
+
+  oj check <patch>                     validate a patch and print every problem
+  oj render <patch> [--seconds N] [--out FILE.wav] [--rate HZ]
+                                       run a patch on the offline clock
+  oj op <patch> <op ...>               apply one op to a patch file, e.g.
+                                         oj op song.oj set lp.cutoff 800
+  oj fmt <patch>                       rewrite a patch as its shortest op list
+  oj kinds [--json]                    list every kind with its ports and ranges
+  oj build                             build every kind that changed
+  oj bench [NODES]                     time a large patch against the audio deadline
+
+Ops: node <id> <kind> [port=value ...] | del <id> | wire <a.out> -> <b.in>
+     unwire <b.in> | set <a.in> <value> | unset <a.in>
+
+Options: --kinds DIR adds a folder of kinds (repeatable). Kinds are found in
+the patch's own kinds/ folder first, then --kinds, $OJ_KINDS,
+~/.config/openjammer/kinds and the shipped kinds.";
+
+struct Args {
+    words: Vec<String>,
+    kinds: Vec<PathBuf>,
+    json: bool,
+    seconds: f32,
+    rate: u32,
+    out: Option<PathBuf>,
+}
+
+fn parse_args() -> Result<Args, String> {
+    let mut args = Args {
+        words: Vec::new(),
+        kinds: Vec::new(),
+        json: false,
+        seconds: 2.0,
+        rate: 48_000,
+        out: None,
+    };
+    let mut it = std::env::args().skip(1);
+    while let Some(arg) = it.next() {
+        let mut value = |name: &str| it.next().ok_or_else(|| format!("{name} needs a value"));
+        match arg.as_str() {
+            "--kinds" => args.kinds.push(value("--kinds")?.into()),
+            "--out" => args.out = Some(value("--out")?.into()),
+            "--json" => args.json = true,
+            "--seconds" => {
+                args.seconds = value("--seconds")?
+                    .parse()
+                    .ok()
+                    .filter(|s| *s > 0.0)
+                    .ok_or("--seconds needs a positive number")?
+            }
+            "--rate" => {
+                args.rate = value("--rate")?
+                    .parse()
+                    .ok()
+                    .filter(|r| *r >= 8000)
+                    .ok_or("--rate needs a sample rate in Hz")?
+            }
+            // `->` is part of the wire op, not an option.
+            flag if flag.starts_with("--") => return Err(format!("unknown option '{flag}'")),
+            _ => args.words.push(arg),
+        }
+    }
+    Ok(args)
+}
+
+fn main() -> ExitCode {
+    let args = match parse_args() {
+        Ok(args) => args,
+        Err(e) => return fail(&[e]),
+    };
+    let words: Vec<&str> = args.words.iter().map(String::as_str).collect();
+    let result = match words.as_slice() {
+        ["check", patch] => check(Path::new(patch), &args),
+        ["render", patch] => run_render(Path::new(patch), &args),
+        ["op", patch, op @ ..] if !op.is_empty() => {
+            apply_op(Path::new(patch), &op.join(" "), &args)
+        }
+        ["fmt", patch] => fmt(Path::new(patch)),
+        ["kinds"] => list_kinds(&args),
+        ["build"] => build(&args),
+        ["bench"] => bench(1000, &args),
+        ["bench", n] => match n.parse() {
+            Ok(n) => bench(n, &args),
+            Err(_) => Err(vec![format!("bench needs a node count, found '{n}'")]),
+        },
+        _ => {
+            println!("{USAGE}");
+            return if words.is_empty() {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::from(2)
+            };
+        }
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(lines) => fail(&lines),
+    }
+}
+
+fn fail(lines: &[String]) -> ExitCode {
+    for line in lines {
+        eprintln!("{line}");
+    }
+    ExitCode::FAILURE
+}
+
+type Outcome = Result<(), Vec<String>>;
+
+/// Problems in a loaded patch: broken kind folders it could see, then
+/// everything the compiler rejects.
+fn problems(loaded: &oj::Loaded, name: &Path) -> Vec<String> {
+    let mut lines = loaded.library.problems.clone();
+    if let Err(errors) = compile(&loaded.patch, &loaded.library.specs()) {
+        lines.extend(errors.iter().map(|e| format!("{}: {e}", name.display())));
+    }
+    lines
+}
+
+fn check(path: &Path, args: &Args) -> Outcome {
+    let loaded = load(path, &args.kinds)?;
+    let lines = problems(&loaded, path);
+    if !lines.is_empty() {
+        return Err(lines);
+    }
+    println!(
+        "{}: ok ({} nodes, {} wires)",
+        path.display(),
+        loaded.patch.nodes.len(),
+        loaded.patch.wires.len()
+    );
+    Ok(())
+}
+
+fn run_render(path: &Path, args: &Args) -> Outcome {
+    let loaded = load(path, &args.kinds)?;
+    let lines = problems(&loaded, path);
+    if !lines.is_empty() {
+        return Err(lines);
+    }
+    let done = render(&loaded, args.seconds, args.rate)?;
+    let n = done.samples.len().max(1) as f64;
+    let peak = done.samples.iter().fold(0f32, |m, s| m.max(s.abs()));
+    let rms = (done
+        .samples
+        .iter()
+        .map(|s| (*s as f64).powi(2))
+        .sum::<f64>()
+        / n)
+        .sqrt();
+    println!(
+        "rendered {:.2} s in {:.3} s ({:.0}x real time), peak {peak:.3}, rms {rms:.3}",
+        args.seconds,
+        done.took.as_secs_f64(),
+        args.seconds as f64 / done.took.as_secs_f64().max(1e-9),
+    );
+    if done.samples.is_empty() {
+        println!("nothing reached an audio.out node, so there is no audio to write");
+    } else if let Some(out) = &args.out {
+        wav::write(out, &done.samples, args.rate)
+            .map_err(|e| vec![format!("{}: {e}", out.display())])?;
+        println!("wrote {}", out.display());
+    }
+    if done.faults.is_empty() {
+        Ok(())
+    } else {
+        Err(done.faults)
+    }
+}
+
+/// Apply one op to a patch file. The op is appended only if the patch still
+/// compiles, so a refused op leaves the file untouched.
+fn apply_op(path: &Path, line: &str, args: &Args) -> Outcome {
+    let mut loaded = load(path, &args.kinds)?;
+    let op = Op::parse(line)
+        .map_err(|e| vec![e.to_string()])?
+        .ok_or_else(|| vec!["empty op".to_string()])?;
+    let undo = loaded.patch.apply(&op).map_err(|e| vec![e.to_string()])?;
+    compile(&loaded.patch, &loaded.library.specs()).map_err(|errors| {
+        let mut lines: Vec<String> = errors.iter().map(ToString::to_string).collect();
+        lines.push("the op was refused and the file is unchanged".to_string());
+        lines
+    })?;
+    let mut text =
+        std::fs::read_to_string(path).map_err(|e| vec![format!("{}: {e}", path.display())])?;
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    text.push_str(&format!("{op}\n"));
+    std::fs::write(path, text).map_err(|e| vec![format!("{}: {e}", path.display())])?;
+    println!("applied: {op}");
+    for op in undo {
+        println!("undo:    {op}");
+    }
+    Ok(())
+}
+
+fn fmt(path: &Path) -> Outcome {
+    let name = path.display();
+    let text = std::fs::read_to_string(path).map_err(|e| vec![format!("{name}: {e}")])?;
+    let patch = Patch::parse(&text).map_err(|errors| {
+        errors
+            .iter()
+            .map(|e| format!("{name}: {e}"))
+            .collect::<Vec<_>>()
+    })?;
+    // Keep the comment block at the top of the file: it is the patch's title.
+    let mut out: String = text
+        .lines()
+        .take_while(|l| l.trim_start().starts_with('#'))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    if !out.is_empty() {
+        out.push('\n');
+    }
+    for op in patch.ops() {
+        out.push_str(&format!("{op}\n"));
+    }
+    std::fs::write(path, out).map_err(|e| vec![format!("{name}: {e}")])?;
+    println!(
+        "{name}: {} nodes, {} wires",
+        patch.nodes.len(),
+        patch.wires.len()
+    );
+    Ok(())
+}
+
+fn list_kinds(args: &Args) -> Outcome {
+    let library = Library::discover(&kinds::roots(None, &args.kinds));
+    if args.json {
+        println!("{}", library.json());
+    } else {
+        for (id, found) in &library.kinds {
+            let ports = |list: &[oj_core::PortSpec]| {
+                let names: Vec<String> = list
+                    .iter()
+                    .map(|p| match p.flow {
+                        oj_core::Flow::Stream => format!("{}~", p.name),
+                        oj_core::Flow::Value => format!("{}={}{}", p.name, p.default, p.unit),
+                    })
+                    .collect();
+                names.join(" ")
+            };
+            let place = found
+                .dir
+                .as_ref()
+                .map_or("(host)".to_string(), |d| d.display().to_string());
+            println!(
+                "{id:<16} in: {:<40} out: {:<10} {place}",
+                ports(&found.spec.ins),
+                ports(&found.spec.outs)
+            );
+        }
+    }
+    if library.problems.is_empty() {
+        Ok(())
+    } else {
+        Err(library.problems)
+    }
+}
+
+fn build(args: &Args) -> Outcome {
+    let library = Library::discover(&kinds::roots(None, &args.kinds));
+    let mut errors = library.problems.clone();
+    for (id, found) in &library.kinds {
+        if found.dir.is_none() {
+            continue;
+        }
+        match library.wasm(id) {
+            Ok((bytes, took)) if took.is_zero() => {
+                println!("{id:<16} up to date ({} bytes)", bytes.len())
+            }
+            Ok((bytes, took)) => println!(
+                "{id:<16} built in {:.2} s ({} bytes)",
+                took.as_secs_f64(),
+                bytes.len()
+            ),
+            Err(e) => errors.push(e),
+        }
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors)
+    }
+}
+
+/// Time a patch of about `nodes` nodes: voices of a saw through four
+/// filter and gain pairs, all mixed into one output.
+fn bench(nodes: usize, args: &Args) -> Outcome {
+    let mut text = String::new();
+    let voices = (nodes / 10).max(1);
+    for v in 0..voices {
+        text.push_str(&format!(
+            "node o{v} audio.saw freq={} level=0.05\n",
+            55 + v % 400
+        ));
+        let mut last = format!("o{v}");
+        for s in 0..4 {
+            text.push_str(&format!(
+                "node f{v}_{s} audio.lowpass cutoff={}\nnode g{v}_{s} audio.gain gain=0.9\n",
+                400 + 300 * s
+            ));
+            text.push_str(&format!(
+                "wire {last}.audio -> f{v}_{s}.audio\nwire f{v}_{s}.audio -> g{v}_{s}.audio\n"
+            ));
+            last = format!("g{v}_{s}");
+        }
+        text.push_str(&format!(
+            "node m{v} audio.mix\nwire {last}.audio -> m{v}.a\n"
+        ));
+        if v > 0 {
+            text.push_str(&format!("wire m{}.audio -> m{v}.b\n", v - 1));
+        }
+    }
+    let patch =
+        Patch::parse(&text).map_err(|e| e.iter().map(ToString::to_string).collect::<Vec<_>>())?;
+    let library = Library::discover(&kinds::roots(None, &args.kinds));
+    let started = Instant::now();
+    let program = compile(&patch, &library.specs())
+        .map_err(|e| e.iter().map(ToString::to_string).collect::<Vec<_>>())?;
+    let compile_us = started.elapsed().as_secs_f64() * 1e6;
+    let (count, streams) = (program.steps.len(), program.streams);
+    let mut sandbox = oj::sandbox::Sandbox::new(BLOCK).map_err(|e| vec![e])?;
+    sandbox.prepare(&program, &library).map_err(|e| vec![e])?;
+    let mut engine = Engine::new(program, 48_000.0, BLOCK);
+    for _ in 0..500 {
+        engine.block(&mut sandbox, BLOCK);
+    }
+    let mut times: Vec<f64> = (0..20_000)
+        .map(|_| {
+            let t = Instant::now();
+            engine.block(&mut sandbox, BLOCK);
+            t.elapsed().as_secs_f64() * 1e6
+        })
+        .collect();
+    times.sort_by(f64::total_cmp);
+    let at = |q: f64| times[((times.len() - 1) as f64 * q) as usize];
+    let budget = BLOCK as f64 / 48_000.0 * 1e6;
+    println!("{count} nodes, each kind its own sandboxed module; compiled in {compile_us:.0} us into {streams} stream buffers");
+    println!("block of {BLOCK} frames at 48 kHz must finish in {budget:.0} us");
+    println!(
+        "median {:.0} us ({:.0}% of the block, {:.0} ns per node), p99 {:.0} us, max {:.0} us",
+        at(0.5),
+        at(0.5) / budget * 100.0,
+        at(0.5) * 1000.0 / count as f64,
+        at(0.99),
+        at(1.0)
+    );
+    if sandbox.faults.is_empty() {
+        Ok(())
+    } else {
+        Err(sandbox.faults.clone())
+    }
+}

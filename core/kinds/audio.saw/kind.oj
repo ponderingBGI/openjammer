@@ -1,0 +1,4 @@
+kind audio.saw
+in  freq   value default=220 min=20 max=20000 unit=Hz
+in  level  value default=0.5 min=0 max=1
+out audio  stream

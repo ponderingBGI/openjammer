@@ -1,0 +1,4 @@
+kind audio.gain
+in  audio  stream
+in  gain   value default=1 min=0 max=4 unit=x
+out audio  stream

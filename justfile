@@ -87,6 +87,14 @@ web:
     bun run test:run
     bun run build
 
+# ── New core (core/, its own Cargo workspace) ──────────────────────────────────
+# Format, lint and test the new foundation. Its tests compile kinds to
+# WebAssembly, so the wasm32-unknown-unknown target must be installed.
+core:
+    cd core && cargo fmt --all -- --check
+    cd core && cargo clippy --workspace --all-targets -- -D warnings
+    cd core && cargo test --workspace
+
 # ── Aggregates the CI lanes call (dependency form: run in listed order) ────────
 # `test-rt` (assert_no_alloc) is a REQUIRED per-PR check, wired into the ci.yml
 # engine job's merge gate. It is kept as its own recipe (not folded into `rust`)
@@ -94,7 +102,7 @@ web:
 # command CI and lefthook can both call without re-encoding it.
 rust: fmt clippy test doctest nostd wasm render clap-host
 
-ci: rust web
+ci: rust web core
 
 # ── Local fast-feedback entry point (Layer 2) ──────────────────────────────────
 # Shells to the merged `oj` Bun CLI, which DECIDES which recipes to run
