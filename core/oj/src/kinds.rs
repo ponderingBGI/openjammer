@@ -122,6 +122,13 @@ impl Library {
         let source_path = dir.join("kind.rs");
         let source = std::fs::read_to_string(&source_path)
             .map_err(|e| format!("{}: {e}", source_path.display()))?;
+        if let Some(word) = build_time_reach(&source) {
+            return Err(format!(
+                "kind '{id}': kind.rs uses `{word}`, which can read files or the environment while \
+                 the kind is built. A kind is one file that reaches nothing outside itself; \
+                 rename the identifier if this is a false match."
+            ));
+        }
         let wrapper = wrapper(&found.spec, &source_path);
         let hash = fnv1a(&[PRELUDE, &found.manifest, &source, &wrapper]);
         let cache = dir.parent().unwrap_or(dir).join(".cache");
@@ -166,7 +173,19 @@ impl Library {
         write(&build.join("prelude.rs"), PRELUDE)?;
         write(&wrapper_path, wrapper)?;
         let started = Instant::now();
+        // The compiler sees none of the caller's environment, only what it needs
+        // to find its own toolchain.
+        let keep = [
+            "PATH",
+            "HOME",
+            "RUSTUP_HOME",
+            "CARGO_HOME",
+            "RUSTUP_TOOLCHAIN",
+            "TMPDIR",
+        ];
         let output = Command::new("rustc")
+            .env_clear()
+            .envs(std::env::vars_os().filter(|(k, _)| keep.iter().any(|name| k == name)))
             .args(["--edition", "2021", "--target", "wasm32-unknown-unknown"])
             .args(["--crate-type", "cdylib", "--crate-name", "kind"])
             .args([
@@ -268,6 +287,22 @@ fn read(dir: &Path) -> Result<Found, String> {
         dir: Some(dir.to_path_buf()),
         manifest,
     })
+}
+
+/// The first identifier in a kind's source that could pull host data into the
+/// module while it is built: the file and environment macros, inline assembly
+/// and `mod` (which loads another file). Comments are scanned too, so that no
+/// trick with strings and comments can hide one.
+///
+/// This is a guard for honest mistakes and casual attempts. The build is not an
+/// operating-system sandbox; see the README.
+fn build_time_reach(source: &str) -> Option<&str> {
+    source
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .find(|word| {
+            word.contains("include")
+                || matches!(*word, "env" | "option_env" | "mod" | "asm" | "global_asm")
+        })
 }
 
 /// The crate root a kind is built from: the prelude, the port constants from

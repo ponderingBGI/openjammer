@@ -56,6 +56,9 @@ pub struct Sandbox {
     node_ids: Vec<String>,
     /// Everything `audio.out` nodes received, in order.
     pub output: Vec<f32>,
+    /// The `audio.out` node that runs first in a block. It starts the block's
+    /// samples and every other one adds to them.
+    first_out: Option<u32>,
     /// Nodes that were silenced, with the reason.
     pub faults: Vec<String>,
     watchdog_stop: Arc<AtomicBool>,
@@ -86,6 +89,7 @@ impl Sandbox {
             plan: Vec::new(),
             node_ids: Vec::new(),
             output: Vec::new(),
+            first_out: None,
             faults: Vec::new(),
             watchdog_stop: stop,
         })
@@ -130,6 +134,11 @@ impl Sandbox {
             };
             self.plan[step.node as usize] = Plan { target, state };
         }
+        self.first_out = program
+            .steps
+            .iter()
+            .find(|step| matches!(targets[step.kind as usize], Target::Out))
+            .map(|step| step.node);
         Ok(())
     }
 
@@ -219,8 +228,18 @@ impl Runner for Sandbox {
         let k = match plan.target {
             Target::Wasm(k) => k,
             Target::Out => {
-                if let Some(input) = step.ins.first() {
-                    self.output.extend_from_slice(io.stream(input));
+                let Some(input) = step.ins.first() else {
+                    return;
+                };
+                let block = io.stream(input);
+                if self.first_out == Some(step.node) {
+                    self.output.extend_from_slice(block);
+                } else {
+                    // A patch with several outputs hears their sum.
+                    let start = self.output.len() - block.len();
+                    for (sum, sample) in self.output[start..].iter_mut().zip(block) {
+                        *sum += sample;
+                    }
                 }
                 return;
             }
@@ -292,6 +311,9 @@ impl Runner for Sandbox {
 
 fn silence(step: &Step, io: &mut Io<'_>) {
     for slot in &step.outs {
-        io.stream_out(*slot).fill(0.0);
+        match slot {
+            Slot::Stream(_) => io.stream_out(*slot).fill(0.0),
+            Slot::Value(_) => io.set_value(*slot, 0.0),
+        }
     }
 }

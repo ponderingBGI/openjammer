@@ -192,6 +192,85 @@ fn a_kind_that_panics_is_silenced_and_the_patch_keeps_running() {
 }
 
 #[test]
+fn a_failed_kind_stops_driving_the_values_it_set() {
+    let scratch = Scratch::new("crashvalue");
+    scratch.kind(
+        "test.open",
+        "kind test.open\nout gain value\n",
+        "pub struct State { blocks: u32 }\npub fn process(s: &mut State, p: &Ports) {\n    s.blocks += 1;\n    p.set(OUT_GAIN, 1.0);\n    let reach = if s.blocks > 3 { 99 } else { 0 };\n    let _ = [0u8; 1][reach];\n}\n",
+    );
+    let patch = scratch.write(
+        "crash.oj",
+        "node osc audio.sine\nnode open test.open\nnode amp audio.gain\nnode out audio.out\n\
+         wire open.gain -> amp.gain\nwire osc.audio -> amp.audio\nwire amp.audio -> out.audio\n",
+    );
+    let wav = scratch.0.join("out.wav");
+    let ran = oj(&[
+        "render",
+        &patch,
+        "--seconds",
+        "0.2",
+        "--out",
+        &wav.display().to_string(),
+    ]);
+    assert!(ran.err.contains("node 'open' was silenced"), "{}", ran.err);
+    let samples = wav_samples(&wav);
+    let early_peak = samples[..128].iter().fold(0f32, |m, s| m.max(s.abs()));
+    let late_peak = samples[4_800..].iter().fold(0f32, |m, s| m.max(s.abs()));
+    assert!(
+        early_peak > 0.1,
+        "the gate was open at first, peak {early_peak}"
+    );
+    assert_eq!(late_peak, 0.0, "the value the failed kind set is gone");
+}
+
+#[test]
+fn two_outputs_are_heard_together_on_one_timeline() {
+    let scratch = Scratch::new("twoouts");
+    let patch = scratch.write(
+        "two.oj",
+        "node a audio.sine freq=440 level=0.25\nnode b audio.sine freq=440 level=0.25\n\
+         node left audio.out\nnode right audio.out\n\
+         wire a.audio -> left.audio\nwire b.audio -> right.audio\n",
+    );
+    let wav = scratch.0.join("out.wav");
+    let ran = oj(&[
+        "render",
+        &patch,
+        "--seconds",
+        "0.1",
+        "--out",
+        &wav.display().to_string(),
+    ]);
+    assert!(ran.ok, "{}", ran.err);
+    let samples = wav_samples(&wav);
+    assert_eq!(samples.len(), 4_800, "0.1 s stays 0.1 s");
+    let peak = samples.iter().fold(0f32, |m, s| m.max(s.abs()));
+    assert!(
+        (0.45..0.55).contains(&peak),
+        "the two outputs add up, peak {peak}"
+    );
+}
+
+#[test]
+fn a_kind_that_reads_a_file_while_it_is_built_is_refused() {
+    let scratch = Scratch::new("reach");
+    let secret = scratch.write("secret.txt", "do not read me");
+    scratch.kind(
+        "test.reach",
+        "kind test.reach\nout audio stream\n",
+        &format!("pub struct State;\nconst S: &[u8] = include_bytes!({secret:?});\npub fn process(_: &mut State, p: &Ports) {{\n    p.output(OUT_AUDIO)[0] = S[0] as f32;\n}}\n"),
+    );
+    let patch = scratch.write(
+        "reach.oj",
+        "node r test.reach\nnode out audio.out\nwire r.audio -> out.audio\n",
+    );
+    let ran = oj(&["render", &patch]);
+    assert!(!ran.ok);
+    assert!(ran.err.contains("uses `include_bytes`"), "{}", ran.err);
+}
+
+#[test]
 fn a_kind_that_never_returns_is_stopped() {
     let scratch = Scratch::new("stuck");
     scratch.kind(

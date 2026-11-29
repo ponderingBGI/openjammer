@@ -47,7 +47,7 @@ Create `kinds/<id>/` beside your patch with `kind.oj`, `kind.rs` and `README.md`
 - `kind.oj` declares ports: `in <name> stream`, `in <name> value default= min= max= unit=`, `out <name> stream|value`.
 - `kind.rs` defines `pub struct State` and `pub fn process(state: &mut State, p: &Ports)`. Use the generated `IN_<NAME>` and `OUT_<NAME>` constants with `p.input`, `p.output`, `p.value` and `p.set`. `p.frames`, `p.sample_rate` and `p.seconds()` describe the block.
 - `State` starts as zero bytes. Keep only plain numbers and arrays in it.
-- There is no standard library, no allocation, no files, no network and no clock. Helpers available: `sine(turns)`, `abs(x)`, `smoothing(seconds, sample_rate)`.
+- There is no standard library, no allocation, no files, no network and no clock. `kind.rs` is one file: `mod`, `include!`, `include_str!`, `include_bytes!`, `env!`, `option_env!` and inline assembly are refused, even inside a comment. Helpers available: `sine(turns)`, `abs(x)`, `smoothing(seconds, sample_rate)`.
 - A panic or an endless loop silences that node and is reported by `oj render`; it does not stop the patch.
 
 The next `oj check` or `oj render` rebuilds only the kinds whose files changed. A compile error is printed with the kind's folder.

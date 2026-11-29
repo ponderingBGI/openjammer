@@ -116,7 +116,8 @@ Kinds are looked up in this order, and the first folder that has a kind wins, so
 - A patch that does not compile never runs. `oj check` prints every problem at once, each naming the node and port.
 - The work order is fixed at compile time and is the same on every machine: a patch renders to the same samples each time.
 - Running a block allocates nothing.
-- A kind cannot reach outside its own memory. It has no imports: no files, no network, no clock.
+- A running kind cannot reach outside its own memory. It has no imports: no files, no network, no clock.
+- Building a kind is not yet sandboxed to the same standard. `oj` compiles `kind.rs` with the host's `rustc`, gives the compiler none of the caller's environment, and refuses source that names the macros that read files or the environment (`include_bytes!`, `env!` and their relatives), inline assembly or `mod`. That guard stops mistakes and casual attempts. Until the compiler itself runs in an operating-system sandbox, build kinds from people you do not trust inside a container or pod.
 - A kind that panics, or runs past its time limit, is stopped and outputs silence. The rest of the patch keeps running and `oj render` reports the fault.
 - A value input is clamped to the range in `kind.oj` before the kind sees it. An output that is not a finite number becomes 0.
 
