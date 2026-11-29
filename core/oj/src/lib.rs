@@ -27,9 +27,16 @@ pub struct Loaded {
 /// Read a patch file and find its kinds. Problems come back as lines ready to
 /// print, each starting with the file name.
 pub fn load(path: &Path, extra_kinds: &[PathBuf]) -> Result<Loaded, Vec<String>> {
+    let text =
+        std::fs::read_to_string(path).map_err(|e| vec![format!("{}: {e}", path.display())])?;
+    parse(path, &text, extra_kinds)
+}
+
+/// [`load`] for text already read from `path`, so a caller that rewrites the
+/// file checks exactly the text it builds on.
+pub fn parse(path: &Path, text: &str, extra_kinds: &[PathBuf]) -> Result<Loaded, Vec<String>> {
     let name = path.display();
-    let text = std::fs::read_to_string(path).map_err(|e| vec![format!("{name}: {e}")])?;
-    let patch = Patch::parse(&text).map_err(|errors| {
+    let patch = Patch::parse(text).map_err(|errors| {
         errors
             .iter()
             .map(|e| format!("{name}: {e}"))
@@ -38,6 +45,22 @@ pub fn load(path: &Path, extra_kinds: &[PathBuf]) -> Result<Loaded, Vec<String>>
     let library = Library::discover(&kinds::roots(Some(path), extra_kinds));
     Ok(Loaded { patch, library })
 }
+
+/// Replace a file's contents in one step: the new text is written beside the
+/// file and moved over it, so a failed write leaves the old file whole.
+pub fn replace(path: &Path, text: &str) -> std::io::Result<()> {
+    let mut beside = path.as_os_str().to_owned();
+    beside.push(format!(".{}.tmp", std::process::id()));
+    let beside = PathBuf::from(beside);
+    let written = std::fs::write(&beside, text).and_then(|()| std::fs::rename(&beside, path));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&beside);
+    }
+    written
+}
+
+/// The longest render, in frames: what a WAV file's 32-bit sizes can hold.
+pub const MAX_FRAMES: usize = (u32::MAX as usize - 36) / 4;
 
 /// What a render produced.
 pub struct Rendered {
@@ -51,6 +74,12 @@ pub struct Rendered {
 
 /// Compile a patch and run it for `seconds` on the offline clock.
 pub fn render(loaded: &Loaded, seconds: f32, sample_rate: u32) -> Result<Rendered, Vec<String>> {
+    let frames = seconds as f64 * sample_rate as f64;
+    if !(frames >= 0.0 && frames <= MAX_FRAMES as f64) {
+        return Err(vec![format!(
+            "cannot render {seconds} s at {sample_rate} Hz: a render is at most {MAX_FRAMES} frames"
+        )]);
+    }
     let program = compile(&loaded.patch, &loaded.library.specs())
         .map_err(|errors| errors.iter().map(ToString::to_string).collect::<Vec<_>>())?;
     let mut sandbox = sandbox::Sandbox::new(BLOCK).map_err(|e| vec![e])?;
@@ -58,7 +87,7 @@ pub fn render(loaded: &Loaded, seconds: f32, sample_rate: u32) -> Result<Rendere
         .prepare(&program, &loaded.library)
         .map_err(|e| vec![e])?;
     let mut engine = Engine::new(program, sample_rate as f32, BLOCK);
-    let mut left = (seconds * sample_rate as f32) as usize;
+    let mut left = frames as usize;
     let started = std::time::Instant::now();
     while left > 0 {
         let frames = left.min(BLOCK);

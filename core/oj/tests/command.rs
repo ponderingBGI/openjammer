@@ -271,6 +271,40 @@ fn a_kind_that_reads_a_file_while_it_is_built_is_refused() {
 }
 
 #[test]
+fn an_oscillator_stays_in_range_when_one_step_is_several_turns() {
+    let scratch = Scratch::new("fold");
+    let patch = scratch.write(
+        "fold.oj",
+        "node osc audio.saw freq=20000 level=0.5\nnode out audio.out\nwire osc.audio -> out.audio\n",
+    );
+    let wav = scratch.0.join("out.wav");
+    let out = wav.display().to_string();
+    let ran = oj(&[
+        "render",
+        &patch,
+        "--seconds",
+        "0.5",
+        "--rate",
+        "8000",
+        "--out",
+        &out,
+    ]);
+    assert!(ran.ok, "{}", ran.err);
+    let peak = wav_samples(&wav).iter().fold(0f32, |m, s| m.max(s.abs()));
+    assert!(peak <= 0.5, "level is the ceiling, peak {peak}");
+}
+
+#[test]
+fn a_render_without_an_end_is_refused() {
+    let scratch = Scratch::new("endless");
+    let patch = scratch.write("tone.oj", TONE);
+    for seconds in ["inf", "nan", "1e30"] {
+        let ran = oj(&["render", &patch, "--seconds", seconds]);
+        assert!(!ran.ok, "--seconds {seconds} must be refused");
+    }
+}
+
+#[test]
 fn a_kind_that_never_returns_is_stopped() {
     let scratch = Scratch::new("stuck");
     scratch.kind(

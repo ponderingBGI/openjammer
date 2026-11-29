@@ -5,6 +5,12 @@ use std::path::Path;
 
 /// Write mono 32-bit float samples as a WAV file.
 pub fn write(path: &Path, samples: &[f32], sample_rate: u32) -> std::io::Result<()> {
+    if samples.len() > crate::MAX_FRAMES {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("{} samples do not fit in a WAV file", samples.len()),
+        ));
+    }
     let data = samples.len() as u32 * 4;
     let mut out = Vec::with_capacity(44 + data as usize);
     out.extend(b"RIFF");

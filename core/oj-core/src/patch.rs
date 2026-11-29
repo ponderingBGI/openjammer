@@ -214,6 +214,7 @@ impl Patch {
                     sets: Vec::new(),
                 };
                 for (port, value) in sets {
+                    finite(port, *value)?;
                     put(&mut node.sets, port, *value);
                 }
                 self.nodes.push(node);
@@ -258,6 +259,7 @@ impl Patch {
             }
             Op::Set { port, value } => {
                 let at = self.index(&port.node)?;
+                finite(&port.port, *value)?;
                 let old = put(&mut self.nodes[at].sets, &port.port, *value);
                 Ok(vec![match old {
                     Some(value) => Op::Set {
@@ -305,6 +307,15 @@ impl Patch {
             .iter()
             .position(|n| n.id == id)
             .ok_or_else(|| Error::new(format!("no node named '{id}'")))
+    }
+}
+
+/// A patch holds only numbers its text form can carry.
+fn finite(port: &str, value: f32) -> Result<(), Error> {
+    if value.is_finite() {
+        Ok(())
+    } else {
+        Err(Error::new(format!("{port}={value} is not a finite number")))
     }
 }
 
@@ -419,5 +430,27 @@ set lp.cutoff 800
             assert!(p.apply(&op).is_err(), "{line} should fail");
             assert_eq!(p, before);
         }
+    }
+
+    #[test]
+    fn a_value_text_cannot_carry_is_refused() {
+        let mut patch = Patch::parse("node a gain").unwrap();
+        let before = patch.ops();
+        let port = PortRef::parse("a.gain").unwrap();
+        for value in [f32::NAN, f32::INFINITY] {
+            assert!(patch
+                .apply(&Op::Set {
+                    port: port.clone(),
+                    value
+                })
+                .is_err());
+            let node = Op::Node {
+                id: "b".into(),
+                kind: "gain".into(),
+                sets: vec![("gain".into(), value)],
+            };
+            assert!(patch.apply(&node).is_err());
+        }
+        assert_eq!(patch.ops(), before);
     }
 }

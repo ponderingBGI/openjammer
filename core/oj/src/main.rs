@@ -56,7 +56,7 @@ fn parse_args() -> Result<Args, String> {
                 args.seconds = value("--seconds")?
                     .parse()
                     .ok()
-                    .filter(|s| *s > 0.0)
+                    .filter(|s: &f32| *s > 0.0 && s.is_finite())
                     .ok_or("--seconds needs a positive number")?
             }
             "--rate" => {
@@ -182,7 +182,12 @@ fn run_render(path: &Path, args: &Args) -> Outcome {
 /// Apply one op to a patch file. The op is appended only if the patch still
 /// compiles, so a refused op leaves the file untouched.
 fn apply_op(path: &Path, line: &str, args: &Args) -> Outcome {
-    let mut loaded = load(path, &args.kinds)?;
+    // The text read here is the text that is checked and the text that is
+    // written back, so the file never receives an op that was checked
+    // against something else.
+    let mut text =
+        std::fs::read_to_string(path).map_err(|e| vec![format!("{}: {e}", path.display())])?;
+    let mut loaded = oj::parse(path, &text, &args.kinds)?;
     let op = Op::parse(line)
         .map_err(|e| vec![e.to_string()])?
         .ok_or_else(|| vec!["empty op".to_string()])?;
@@ -192,13 +197,11 @@ fn apply_op(path: &Path, line: &str, args: &Args) -> Outcome {
         lines.push("the op was refused and the file is unchanged".to_string());
         lines
     })?;
-    let mut text =
-        std::fs::read_to_string(path).map_err(|e| vec![format!("{}: {e}", path.display())])?;
     if !text.is_empty() && !text.ends_with('\n') {
         text.push('\n');
     }
     text.push_str(&format!("{op}\n"));
-    std::fs::write(path, text).map_err(|e| vec![format!("{}: {e}", path.display())])?;
+    oj::replace(path, &text).map_err(|e| vec![format!("{}: {e}", path.display())])?;
     println!("applied: {op}");
     for op in undo {
         println!("undo:    {op}");
@@ -227,7 +230,7 @@ fn fmt(path: &Path) -> Outcome {
     for op in patch.ops() {
         out.push_str(&format!("{op}\n"));
     }
-    std::fs::write(path, out).map_err(|e| vec![format!("{name}: {e}")])?;
+    oj::replace(path, &out).map_err(|e| vec![format!("{name}: {e}")])?;
     println!(
         "{name}: {} nodes, {} wires",
         patch.nodes.len(),

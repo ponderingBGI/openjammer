@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 /// The source every kind is built with. Changing it rebuilds every kind.
@@ -79,14 +80,25 @@ impl Library {
             );
         }
         for root in roots {
-            let Ok(entries) = std::fs::read_dir(root) else {
-                continue;
+            // A root that does not exist is normal: most are optional. One that
+            // exists and cannot be read would silently hand its kinds' names to
+            // a later root, so it is reported.
+            let entries = match std::fs::read_dir(root) {
+                Ok(entries) => entries,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(e) => {
+                    lib.problems.push(format!("{}: {e}", root.display()));
+                    continue;
+                }
             };
-            let mut dirs: Vec<PathBuf> = entries
-                .flatten()
-                .map(|e| e.path())
-                .filter(|p| p.join("kind.oj").is_file())
-                .collect();
+            let mut dirs: Vec<PathBuf> = Vec::new();
+            for entry in entries {
+                match entry {
+                    Ok(entry) if entry.path().join("kind.oj").is_file() => dirs.push(entry.path()),
+                    Ok(_) => {}
+                    Err(e) => lib.problems.push(format!("{}: {e}", root.display())),
+                }
+            }
             dirs.sort();
             for dir in dirs {
                 match read(&dir) {
@@ -136,10 +148,15 @@ impl Library {
         if let Ok(bytes) = std::fs::read(&module) {
             return Ok((bytes, Duration::ZERO));
         }
-        // Build in a folder only this process uses and move the finished module
+        // Build in a folder only this call uses and move the finished module
         // into place, so two runs building the same kind at once cannot see each
         // other's half-written files.
-        let build = cache.join(format!("build.{}.{id}", std::process::id()));
+        static BUILDS: AtomicU64 = AtomicU64::new(0);
+        let build = cache.join(format!(
+            "build.{}.{}.{id}",
+            std::process::id(),
+            BUILDS.fetch_add(1, Ordering::Relaxed)
+        ));
         std::fs::create_dir_all(&build)
             .map_err(|e| format!("cannot create {}: {e}", build.display()))?;
         let built = Self::build(id, &build, &wrapper);

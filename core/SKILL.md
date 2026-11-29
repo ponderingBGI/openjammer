@@ -50,7 +50,7 @@ Create `kinds/<id>/` beside your patch with `kind.oj`, `kind.rs` and `README.md`
 - There is no standard library, no allocation, no files, no network and no clock. `kind.rs` is one file: `mod`, `include!`, `include_str!`, `include_bytes!`, `env!`, `option_env!` and inline assembly are refused, even inside a comment. Helpers available: `sine(turns)`, `abs(x)`, `smoothing(seconds, sample_rate)`.
 - A panic or an endless loop silences that node and is reported by `oj render`; it does not stop the patch.
 
-The next `oj check` or `oj render` rebuilds only the kinds whose files changed. A compile error is printed with the kind's folder.
+`oj check` reads only `kind.oj`. `kind.rs` is compiled by `oj build` and `oj render`, which rebuild only the kinds whose files changed and print a compile error with the kind's folder. Run `oj build` after editing a `kind.rs`.
 
 ## Where things are
 

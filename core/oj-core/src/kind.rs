@@ -89,11 +89,31 @@ pub fn parse_kind(text: &str) -> Result<KindSpec, Vec<Error>> {
             },
             "in" | "out" => port(&w).and_then(|p| {
                 let list = if head == "in" { &mut ins } else { &mut outs };
-                if list.iter().any(|q| q.name == p.name) {
-                    return Err(Error::new(format!(
-                        "{head} port '{}' is declared twice",
-                        p.name
-                    )));
+                // Kind source names a port by a constant, which ignores case
+                // and punctuation, so two ports must differ beyond those.
+                let same = |q: &&PortSpec| {
+                    let folded = |name: &str| -> Vec<char> {
+                        name.chars()
+                            .map(|c| {
+                                if c.is_ascii_alphanumeric() {
+                                    c.to_ascii_uppercase()
+                                } else {
+                                    '_'
+                                }
+                            })
+                            .collect()
+                    };
+                    folded(&q.name) == folded(&p.name)
+                };
+                if let Some(q) = list.iter().find(same) {
+                    return Err(Error::new(if q.name == p.name {
+                        format!("{head} port '{}' is declared twice", p.name)
+                    } else {
+                        format!(
+                            "{head} ports '{}' and '{}' differ only in case or punctuation",
+                            q.name, p.name
+                        )
+                    }));
                 }
                 list.push(p);
                 Ok(())

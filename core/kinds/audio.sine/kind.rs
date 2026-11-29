@@ -10,7 +10,8 @@ pub fn process(state: &mut State, p: &Ports) {
         *sample = sine(state.phase) * level;
         state.phase += step;
         if state.phase >= 1.0 {
-            state.phase -= 1.0;
+            // Drop the whole turns, however many one step added.
+            state.phase -= (state.phase as i32) as f32;
         }
     }
 }

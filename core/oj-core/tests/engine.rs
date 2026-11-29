@@ -176,16 +176,18 @@ fn every_problem_is_reported_with_its_node_and_port() {
 
 #[test]
 fn a_feedback_loop_is_named() {
-    let found = errors("node a gain\nnode b gain\nnode c gain\nwire a.audio -> b.audio\nwire b.audio -> c.audio\nwire c.audio -> a.audio");
-    assert_eq!(found.len(), 1);
-    assert!(
-        found[0].starts_with("feedback loop through: "),
-        "{}",
-        found[0]
+    let found = errors(
+        "node one gain\nnode two gain\nnode three gain\nnode aside gain\n\
+        wire one.audio -> two.audio\nwire two.audio -> three.audio\nwire three.audio -> one.audio",
     );
-    for node in ["a", "b", "c"] {
-        assert!(found[0].contains(node));
-    }
+    assert_eq!(found.len(), 1);
+    let named = found[0]
+        .strip_prefix("feedback loop through: ")
+        .unwrap_or_else(|| panic!("{}", found[0]));
+    let cycle = named.split(" (").next().unwrap();
+    let mut nodes: Vec<&str> = cycle.split(" -> ").collect();
+    nodes.sort_unstable();
+    assert_eq!(nodes, ["one", "three", "two"], "{}", found[0]);
 }
 
 #[test]
@@ -198,6 +200,7 @@ fn manifests_reject_what_they_do_not_understand() {
         "kind a\nin x value default=5 max=1",
         "kind a\nin x stream default=1",
         "kind a\nin x value\nin x value",
+        "kind a\nin a-b value\nin A_b value",
         "kind a\nin a.b value",
         "kind a\nin note event",
     ] {
