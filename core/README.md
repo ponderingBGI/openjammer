@@ -145,9 +145,9 @@ Kinds are looked up in this order, and the first folder that has a kind wins, so
 - Plugin hosting (VST, CLAP) and hardware drivers.
 - Changing a kind's `State` layout resets that kind's nodes; there is no migration.
 
-## Name clash to settle
+## The name
 
-The repo's developer tool is also called `oj` (`bun run oj`, in `scripts/oj`). The two never share a shell path today, but one of them needs a new name before this command ships.
+This command keeps the name `oj` (decided 29 November 2026). The repo's developer tool is also called `oj` today (`bun run oj`, in `scripts/oj`) and gets a new name before this command is installed on a shell path. Until then the two never meet: one runs through `bun run`, the other from `core/target`.
 
 ## Tests
 
