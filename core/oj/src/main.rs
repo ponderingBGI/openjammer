@@ -17,7 +17,8 @@ oj: run Openjammer patches
                                          oj op song.oj set lp.cutoff 800
   oj fmt <patch>                       rewrite a patch as its shortest op list
   oj kinds [--json]                    list every kind with its ports and ranges
-  oj build                             build every kind that changed
+  oj build [patch]                     build every kind that changed, with the
+                                         patch's own kinds/ when a patch is named
   oj bench [NODES]                     time a large patch against the audio deadline
 
 Ops: node <id> <kind> [port=value ...] | del <id> | wire <a.out> -> <b.in>
@@ -88,7 +89,8 @@ fn main() -> ExitCode {
         }
         ["fmt", patch] => fmt(Path::new(patch)),
         ["kinds"] => list_kinds(&args),
-        ["build"] => build(&args),
+        ["build"] => build(None, &args),
+        ["build", patch] => build(Some(Path::new(patch)), &args),
         ["bench"] => bench(1000, &args),
         ["bench", n] => match n.parse() {
             Ok(n) => bench(n, &args),
@@ -273,8 +275,8 @@ fn list_kinds(args: &Args) -> Outcome {
     }
 }
 
-fn build(args: &Args) -> Outcome {
-    let library = Library::discover(&kinds::roots(None, &args.kinds));
+fn build(patch: Option<&Path>, args: &Args) -> Outcome {
+    let library = Library::discover(&kinds::roots(patch, &args.kinds));
     let mut errors = library.problems.clone();
     for (id, found) in &library.kinds {
         if found.dir.is_none() {

@@ -49,10 +49,20 @@ pub fn parse(path: &Path, text: &str, extra_kinds: &[PathBuf]) -> Result<Loaded,
 /// Replace a file's contents in one step: the new text is written beside the
 /// file and moved over it, so a failed write leaves the old file whole.
 pub fn replace(path: &Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
     let mut beside = path.as_os_str().to_owned();
     beside.push(format!(".{}.tmp", std::process::id()));
     let beside = PathBuf::from(beside);
-    let written = std::fs::write(&beside, text).and_then(|()| std::fs::rename(&beside, path));
+    // `create_new` refuses a name that already exists, so this never writes
+    // through a link someone left at that name, and never removes their file.
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&beside)?;
+    let written = file
+        .write_all(text.as_bytes())
+        .and_then(|()| file.sync_all())
+        .and_then(|()| std::fs::rename(&beside, path));
     if written.is_err() {
         let _ = std::fs::remove_file(&beside);
     }

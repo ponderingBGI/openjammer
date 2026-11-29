@@ -271,6 +271,36 @@ fn a_kind_that_reads_a_file_while_it_is_built_is_refused() {
 }
 
 #[test]
+fn build_with_a_patch_compiles_the_kinds_beside_it() {
+    let scratch = Scratch::new("local");
+    scratch.kind(
+        "test.local",
+        "kind test.local\nout audio stream\n",
+        "pub struct State;\npub fn process(_: &mut State, p: &Ports) {\n    p.output(OUT_AUDIO)[0] = 1.0;\n}\n",
+    );
+    let patch = scratch.write("local.oj", "node l test.local\n");
+    let ran = oj(&["build", &patch]);
+    assert!(ran.ok, "{}", ran.err);
+    assert!(ran.out.contains("test.local"), "{}", ran.out);
+    assert!(!oj(&["build"]).out.contains("test.local"));
+}
+
+#[cfg(unix)]
+#[test]
+fn replacing_a_patch_never_writes_through_a_link_left_at_its_temporary_name() {
+    let scratch = Scratch::new("link");
+    let patch = scratch.write("song.oj", "node out audio.out\n");
+    let beside = format!("{patch}.{}.tmp", std::process::id());
+    std::os::unix::fs::symlink(&patch, &beside).unwrap();
+    assert!(oj::replace(Path::new(&patch), "node other audio.out\n").is_err());
+    assert_eq!(
+        std::fs::read_to_string(&patch).unwrap(),
+        "node out audio.out\n"
+    );
+    assert!(std::fs::symlink_metadata(&beside).is_ok());
+}
+
+#[test]
 fn an_oscillator_stays_in_range_when_one_step_is_several_turns() {
     let scratch = Scratch::new("fold");
     let patch = scratch.write(
