@@ -481,6 +481,35 @@ mod tests {
     }
 
     #[test]
+    fn a_module_that_is_loaded_again_and_again_leaves_nothing_behind() {
+        let mut s = Session::new();
+        assert_eq!(s.say("kind\nkind t.one\nout value value", 0), "ok");
+        assert_eq!(s.say("kind\nkind t.two\nin a value", 0), "ok");
+        assert_eq!(s.say("module t.one 65536 8", 0), "module 0\nok");
+        assert_eq!(s.say("module t.two 65536 8", 0), "module 1\nok");
+        let patch = "node a t.one\nnode b t.two\nwire a.value -> b.a";
+        assert_eq!(s.say(&format!("load\n{patch}"), 0), "ok");
+        assert_eq!(s.say("run 48000", 0), "ok");
+        assert_eq!(block(&mut s), 2);
+        for n in 2..50 {
+            assert_eq!(s.say("module t.one 65536 8", 0), format!("module {n}\nok"));
+            assert_eq!(block(&mut s), 2);
+        }
+        assert_eq!(s.stage().held_for_old_modules(), 0);
+        // The patch stops compiling, and then a module is loaded again: the
+        // program from before goes on, with the module it was planned with.
+        assert_eq!(s.say("kind\nkind t.two\nin other value", 0), "ok");
+        assert_eq!(s.say("module t.one 65536 8", 0), "module 50\nok");
+        assert_eq!(block(&mut s), 2);
+        assert_eq!(block(&mut s), 2);
+        // Mended, the new module runs and the old one is let go.
+        assert_eq!(s.say("kind\nkind t.two\nin a value", 0), "ok");
+        assert_eq!(block(&mut s), 2);
+        assert_eq!(s.stage().held_for_old_modules(), 0);
+        assert_eq!(s.say("told", 0), "ok");
+    }
+
+    #[test]
     fn a_node_takes_the_state_of_one_that_leaves_in_the_same_edit() {
         let mut s = Session::new();
         let kind = "kind t.big\nlimit memory 1\nout value value";

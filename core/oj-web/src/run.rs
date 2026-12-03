@@ -137,6 +137,9 @@ pub struct Stage {
     sample_rate: u32,
     modules: Vec<Module>,
     by_kind: BTreeMap<String, usize>,
+    /// Modules that another took the place of while a program planned
+    /// with them may still run.
+    retired: Vec<usize>,
     states: BTreeMap<String, State>,
     going: Option<Going>,
     /// The ids of the nodes that run, as the program counts them.
@@ -220,16 +223,29 @@ impl Stage {
         // A block under way may point into what is let go here.
         self.stop_block();
         let before = self.by_kind.insert(id.to_string(), self.modules.len() - 1);
-        if let Some(old) = before {
-            // The module this one takes the place of keeps its number, and
-            // nothing else: its nodes start new in this one.
-            let old = &mut self.modules[old];
-            old.mirror = Vec::new();
-            old.laid = Vec::new();
-            old.free = Vec::new();
-        }
+        // The module this one takes the place of is still what the program
+        // that runs was planned with, and stays whole while a patch that
+        // does not compile keeps that program going. What it holds is let
+        // go when the next program is in place.
+        self.retired.extend(before);
         self.stale = true;
         Ok(self.modules.len() - 1)
+    }
+
+    /// Bytes held for modules that another took the place of.
+    #[cfg(test)]
+    pub fn held_for_old_modules(&self) -> usize {
+        let current: Vec<usize> = self.by_kind.values().copied().collect();
+        let old = (0..self.modules.len()).filter(|k| !current.contains(k));
+        old.map(|k| {
+            let module = &self.modules[k];
+            module.mirror.capacity()
+                + module.laid.capacity()
+                + module.free.capacity()
+                + module.layout.ports.capacity()
+                + module.layout.types.capacity()
+        })
+        .sum()
     }
 
     /// The kinds changed: one was said anew, or the patch inside one. What
@@ -379,6 +395,20 @@ impl Stage {
             }
         }
         self.absent = absent;
+        // No node is planned with a module that another took the place
+        // of, so what those held is let go and a long session of loading
+        // modules again does not grow.
+        for k in core::mem::take(&mut self.retired) {
+            self.states.retain(|_, state| state.module != k);
+            self.failed.retain(|_, module| *module != k);
+            let old = &mut self.modules[k];
+            old.mirror = Vec::new();
+            old.laid = Vec::new();
+            old.free = Vec::new();
+            old.layout.ports = Vec::new();
+            old.layout.triggers = Vec::new();
+            old.layout.types = Vec::new();
+        }
         self.names = program.nodes.clone();
         let heard = program
             .steps
