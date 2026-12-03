@@ -39,6 +39,8 @@ Where nodes are drawn is not part of a patch. After adding nodes, run `oj layout
 
 `oj merge <patch> <other patch>` takes the edits of a copy that was changed elsewhere into a patch: the later of two writes to one input wins, a node added on one side survives a deletion on the other, and the changes are put on the end of the patch file as ops. It reads `<patch>.log` beside each file; leave those files alone and commit them with the patch. Exit code 1 with "does not compile" means the merge is written and needs one more op to mend it, usually an `unwire`.
 
+Two served copies merge as edits are made with `oj link <patch> <other patch>`, which runs until one engine ends. While a merge has left a patch that does not compile, `oj tell <patch> check` says so and the engine runs the patch as it last compiled: mend it with one op.
+
 ## Editing a patch
 
 Prefer `oj op` for a single change. It refuses an op that would break the patch, leaves the file unchanged when it refuses, and prints the op that undoes the change.

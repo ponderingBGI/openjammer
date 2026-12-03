@@ -11,6 +11,11 @@
 //!   changes, at most [`WATCH_RATE`] times a second.
 //! - `patch`: the patch as `is <op>` lines. `kinds`: one `kind <json>` line
 //!   per kind. `check`: whether the patch on disk and its kinds are in use.
+//! - `sync`: the engine keeps a merge log from now on and answers every
+//!   edit so far as a `stamped <line>`. To this client it then says
+//!   `stamped <line>` for each edit made here by anyone. `merge <line>` gives
+//!   it an edit stamped elsewhere. Two engines, or an engine and a page,
+//!   that pass each other these lines hold the same patch.
 //! - `stop` ends the service and `bye` ends the conversation.
 //!
 //! To every client the engine says `op <op>` for each op it took from anyone,
@@ -22,7 +27,7 @@
 use crate::kinds::{self, Library};
 use crate::play::Player;
 use crate::BLOCK;
-use oj_core::{compile, Const, Kinds, Op, Patch, Slot};
+use oj_core::{compile, diff, Clock, Const, Doc, Kinds, Op, Patch, Slot, Stamped};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -208,6 +213,8 @@ struct Client {
     word: String,
     /// Watched ports as the client wrote them, with what was last said.
     watches: Vec<(String, Option<String>)>,
+    /// Whether it asked for the stamped form of every edit.
+    synced: bool,
 }
 
 struct Service {
@@ -224,6 +231,11 @@ struct Service {
     clients: HashMap<u64, Client>,
     /// What `ctl.print` nodes last showed, so that only a change is said.
     shown: HashMap<String, oj_core::Blob>,
+    /// The merge log and this computer's clock, once a client said `sync`.
+    sync: Option<(Doc, Clock)>,
+    /// A merge left a patch that does not compile: the patch held here is
+    /// ahead of the one that runs, until an op or a merge mends it.
+    broken: bool,
     stop: bool,
 }
 
@@ -281,6 +293,8 @@ pub fn serve(options: &Options, ready: &mut dyn FnMut(&str)) -> Result<(), Vec<S
         player,
         clients: HashMap::new(),
         shown: HashMap::new(),
+        sync: None,
+        broken: false,
         stop: false,
     };
     service.run(&rx, options.sample_rate);
@@ -571,6 +585,7 @@ impl Service {
                         since: Instant::now(),
                         word,
                         watches: Vec::new(),
+                        synced: false,
                     },
                 );
             }
@@ -580,7 +595,10 @@ impl Service {
             Said::Left(client) => drop(self.clients.remove(&client)),
             Said::Line(client, line) => self.line(client, &line),
             Said::File(text) => match self.reload(&text) {
-                Ok(()) => self.tell_all("reloaded"),
+                Ok(()) => {
+                    self.tell_all("reloaded");
+                    self.stamp_edits();
+                }
                 Err(problems) => {
                     for problem in problems {
                         self.tell_all(&format!("problem {problem}"));
@@ -614,6 +632,7 @@ impl Service {
             .swap(program, &self.library)
             .map_err(|e| vec![e])?;
         self.running.clone_from(&self.specs);
+        self.broken = false;
         Ok(())
     }
 
@@ -692,6 +711,17 @@ impl Service {
                 .map(|l| format!("kind {}", l.trim().trim_end_matches(',')))
                 .collect()),
             ["check"] => self.check(),
+            ["sync"] => self.start_sync().map(|()| {
+                if let Some(found) = self.clients.get_mut(&client) {
+                    found.synced = true;
+                }
+                let ops = self.sync.iter().flat_map(|(doc, _)| doc.ops());
+                ops.map(|op| format!("stamped {op}")).collect()
+            }),
+            ["merge", ..] => {
+                let stamped = line.trim_start().trim_start_matches("merge");
+                self.merge(client, stamped)
+            }
             ["layout"] => self.layout().and_then(|(_, layout)| {
                 crate::layout::check(&layout)?;
                 let ops = layout.ops();
@@ -705,7 +735,7 @@ impl Service {
                 self.op(line)
             }
             [word, ..] => Err(vec![format!(
-                "unknown request '{word}' (an op, watch, unwatch, patch, kinds, check, layout, stop or bye)"
+                "unknown request '{word}' (an op, watch, unwatch, patch, kinds, check, layout, sync, merge, stop or bye)"
             )]),
         };
         match answer {
@@ -776,6 +806,15 @@ impl Service {
             &self.library,
         ));
         let text = std::fs::read_to_string(&self.path).map_err(|e| vec![e.to_string()])?;
+        if self.broken {
+            if let Err(errors) = compile(&self.patch, &self.specs) {
+                problems.extend(errors.iter().map(ToString::to_string));
+            }
+            problems.push(
+                "the patch does not compile since a merge: the engine runs it as it last compiled"
+                    .to_string(),
+            );
+        }
         match Patch::parse(&text) {
             Ok(patch) if patch == self.patch => {}
             Ok(patch) => {
@@ -793,14 +832,10 @@ impl Service {
     }
 
     /// Apply one op from a client: to the patch that runs, then to the file.
-    fn op(&mut self, line: &str) -> Result<Vec<String>, Vec<String>> {
-        let op = Op::parse(line)
-            .map_err(|e| vec![e.to_string()])?
-            .ok_or_else(|| vec!["empty op".to_string()])?;
-        let _turn =
-            crate::turn(&self.path).map_err(|e| vec![format!("{}: {e}", self.path.display())])?;
-        // A save that the watcher has not seen yet comes first: the op is
-        // made on the file as it is, not on the text from before the save.
+    /// Take in a save that the watcher has not seen yet, so that what comes
+    /// next is made on the file as it is, not on the text from before the
+    /// save. The caller holds the patch's turn.
+    fn catch_up(&mut self, refused: &str) -> Result<(), Vec<String>> {
         let saved = {
             let mut known = self.text.lock().unwrap_or_else(|e| e.into_inner());
             match std::fs::read_to_string(&self.path) {
@@ -811,27 +846,48 @@ impl Service {
                 _ => None,
             }
         };
-        if let Some(text) = saved {
-            match self.reload(&text) {
-                Ok(()) => self.tell_all("reloaded"),
-                Err(mut problems) => {
-                    for problem in &problems {
-                        self.tell_all(&format!("problem {problem}"));
-                    }
-                    problems.push("the op was not made: mend the patch file first".to_string());
-                    return Err(problems);
+        let Some(text) = saved else { return Ok(()) };
+        match self.reload(&text) {
+            Ok(()) => {
+                self.tell_all("reloaded");
+                // The save is an edit of its own, whatever comes of the
+                // request that found it.
+                self.stamp_edits();
+                Ok(())
+            }
+            Err(mut problems) => {
+                for problem in &problems {
+                    self.tell_all(&format!("problem {problem}"));
                 }
+                problems.push(format!("{refused}: mend the patch file first"));
+                Err(problems)
             }
         }
+    }
+
+    fn op(&mut self, line: &str) -> Result<Vec<String>, Vec<String>> {
+        let op = Op::parse(line)
+            .map_err(|e| vec![e.to_string()])?
+            .ok_or_else(|| vec!["empty op".to_string()])?;
+        let _turn =
+            crate::turn(&self.path).map_err(|e| vec![format!("{}: {e}", self.path.display())])?;
+        self.catch_up("the op was not made")?;
         let undo = self.patch.apply(&op).map_err(|e| vec![e.to_string()])?;
         let take_back = |service: &mut Service| {
             for op in &undo {
                 let _ = service.patch.apply(op);
             }
         };
+        // A patch that a merge left not compiling takes any op that applies,
+        // so that it can be mended one op at a time.
+        let was_broken = self.broken;
+        let mut still = Vec::new();
         if let Err(reasons) = self.rebuild() {
-            take_back(self);
-            return Err(reasons);
+            if !was_broken {
+                take_back(self);
+                return Err(reasons);
+            }
+            still = reasons;
         }
         let mut known = self.text.lock().unwrap_or_else(|e| e.into_inner());
         let mut text = known.clone();
@@ -848,7 +904,142 @@ impl Service {
         *known = text;
         drop(known);
         self.tell_all(&format!("op {op}"));
+        for problem in still {
+            self.tell_all(&format!("problem {problem}"));
+        }
+        self.stamp_edits();
         Ok(undo.iter().map(|op| format!("undo {op}")).collect())
+    }
+
+    /// Keep a merge log from now on: read the one beside the patch and stamp
+    /// what the patch holds that it does not.
+    fn start_sync(&mut self) -> Result<(), Vec<String>> {
+        if self.sync.is_none() {
+            // Two engines of one user would sign with the same name and
+            // could give two edits the same stamp, so that one is taken for
+            // the other. Each engine signs as its computer and its patch.
+            let file = self
+                .path
+                .canonicalize()
+                .unwrap_or_else(|_| self.path.clone());
+            let mut hash = crate::hash::Sha256::default();
+            hash.update(file.to_string_lossy().as_bytes());
+            let copy = crate::hash::hex(&hash.finish());
+            let peer = crate::sync::peer().map_err(|e| vec![e])?;
+            let peer = format!("{peer}-{}", &copy[..8]);
+            let text = self.text.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            let kept = crate::sync::open(&self.path, &text, &peer)?;
+            crate::sync::save(&self.path, &kept.doc).map_err(|e| vec![e.to_string()])?;
+            self.sync = Some((kept.doc, kept.clock));
+        }
+        Ok(())
+    }
+
+    fn tell_synced(&mut self, but: Option<u64>, line: &str) {
+        let synced: Vec<u64> = self
+            .clients
+            .iter()
+            .filter(|(id, c)| c.synced && Some(**id) != but)
+            .map(|(id, _)| *id)
+            .collect();
+        for client in synced {
+            self.tell(client, line);
+        }
+    }
+
+    /// Stamp what the patch holds that the log does not, and say it to the
+    /// clients that sync. Called after every edit made here.
+    fn stamp_edits(&mut self) {
+        let Some((doc, clock)) = &mut self.sync else {
+            return;
+        };
+        let now = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as u64);
+        let mut lines = Vec::new();
+        for op in diff(&doc.patch(), &self.patch) {
+            let stamped = doc.stamp(&op, clock.tick(now));
+            lines.push(format!("stamped {stamped}"));
+            doc.merge(stamped);
+        }
+        if lines.is_empty() {
+            return;
+        }
+        if let Err(e) = crate::sync::save(&self.path, doc) {
+            lines.push(format!("problem the merge log was not written: {e}"));
+        }
+        for line in lines {
+            self.tell_synced(None, &line);
+        }
+    }
+
+    /// Take in an edit that was stamped elsewhere. The log always takes it,
+    /// so that every peer ends with the same patch. The engine runs the
+    /// result when it compiles, and says the problems when it does not.
+    fn merge(&mut self, client: u64, line: &str) -> Result<Vec<String>, Vec<String>> {
+        let stamped = Stamped::parse(line)
+            .map_err(|e| vec![e.to_string()])?
+            .ok_or_else(|| vec!["expected: merge <stamped op>".to_string()])?;
+        // The patch file and the log are written in this patch's turn, on
+        // the file as it is now.
+        let _turn =
+            crate::turn(&self.path).map_err(|e| vec![format!("{}: {e}", self.path.display())])?;
+        self.catch_up("the edit was not merged")?;
+        self.start_sync()?;
+        self.stamp_edits();
+        let Some((doc, clock)) = &mut self.sync else {
+            return Ok(Vec::new());
+        };
+        clock.see(&stamped.stamp);
+        let pass_on = format!("stamped {stamped}");
+        let before = doc.clone();
+        if !doc.merge(stamped) {
+            return Ok(Vec::new());
+        }
+        let merged = doc.patch();
+        let ops = diff(&self.patch, &merged);
+        // The patch file is written before the log. A log that is ahead of
+        // its patch would have the next edit undo what was merged; a patch
+        // that is ahead of its log only has the edit stamped once more.
+        if !ops.is_empty() {
+            let mut known = self.text.lock().unwrap_or_else(|e| e.into_inner());
+            let mut text = known.clone();
+            if !text.is_empty() && !text.ends_with('\n') {
+                text.push('\n');
+            }
+            for op in &ops {
+                text.push_str(&format!("{op}\n"));
+            }
+            if let Err(e) = crate::replace(&self.path, &text) {
+                // Nothing was taken: the log held here is as it was.
+                *doc = before;
+                return Err(vec![format!("{}: {e}", self.path.display())]);
+            }
+            *known = text;
+        }
+        let saved = crate::sync::save(&self.path, doc);
+        self.tell_synced(Some(client), &pass_on);
+        if let Err(e) = saved {
+            self.tell_all(&format!("problem the merge log was not written: {e}"));
+        }
+        if ops.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.patch = merged;
+        let problems = self.rebuild().err().unwrap_or_default();
+        self.broken = !problems.is_empty();
+        for op in &ops {
+            self.tell_all(&format!("op {op}"));
+        }
+        for problem in &problems {
+            self.tell_all(&format!("problem {problem}"));
+        }
+        if self.broken {
+            self.tell_all(
+                "problem the merged patch does not compile: the engine keeps running the patch as it was, and takes any op that applies",
+            );
+        }
+        Ok(Vec::new())
     }
 
     /// What an output holds now, as it is written in a `value` line.

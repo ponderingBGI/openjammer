@@ -140,8 +140,9 @@ pub fn open_beside(
 pub fn save(path: &Path, doc: &Doc) -> std::io::Result<()> {
     let mut text = String::from(
         "# The merge log of the patch beside it: every edit with who made it and when.\n\
-         # Written by `oj merge`. Without it the patch still runs, but a copy that was\n\
-         # edited elsewhere can no longer be merged into it cleanly.\n",
+         # Written by `oj merge` and by an engine that syncs. Without it the patch still\n\
+         # runs, but a copy that was edited elsewhere can no longer be merged into it\n\
+         # cleanly.\n",
     );
     for op in doc.ops() {
         text.push_str(&format!("{op}\n"));

@@ -40,6 +40,9 @@ oj: run Openjammer patches
                                          an op, watch <node.port>, patch, kinds,
                                          check or stop; --listen N keeps printing
                                          what it says for N seconds
+  oj link <patch> <other patch>        pass the edits of two served patches to
+                                         each other as they are made, until one
+                                         of the engines ends
   oj layout <patch>                    give every node a place on the canvas in
                                          <patch>.layout, keeping the places and
                                          drawings that are there
@@ -175,6 +178,7 @@ fn main() -> ExitCode {
             tell(Path::new(patch), &line.join(" "), &args)
         }
         ["layout", patch] => layout(Path::new(patch)),
+        ["link", patch, other] => link(Path::new(patch), Path::new(other)),
         ["merge", patch] => merge(Path::new(patch), None, &args),
         ["merge", patch, other] => merge(Path::new(patch), Some(Path::new(other)), &args),
         ["bench"] => bench(1000, &args),
@@ -670,6 +674,42 @@ fn tell(patch: &Path, line: &str, args: &Args) -> Outcome {
         true => Err(Vec::new()),
         false => Ok(()),
     }
+}
+
+/// Pass the edits of two served patches to each other until one engine
+/// hangs up. Each engine says every edit as a stamped op, and takes the
+/// other's with `merge`.
+fn link(one: &Path, other: &Path) -> Outcome {
+    use std::io::{BufRead, Write};
+    let (read_one, mut write_one) = oj::serve::connect(one).map_err(|e| vec![e])?;
+    let (read_other, mut write_other) = oj::serve::connect(other).map_err(|e| vec![e])?;
+    for write in [&mut write_one, &mut write_other] {
+        writeln!(write, "sync").map_err(|e| vec![e.to_string()])?;
+    }
+    println!("{} and {} are linked", one.display(), other.display());
+    let (tx, rx) = std::sync::mpsc::channel();
+    let pass = |from: &Path, read: Box<dyn BufRead + Send>, mut to: Box<dyn Write + Send>| {
+        let from = from.display().to_string();
+        let tx = tx.clone();
+        std::thread::spawn(move || {
+            for line in read.lines() {
+                let Ok(line) = line else { break };
+                if let Some(stamped) = line.strip_prefix("stamped ") {
+                    if writeln!(to, "merge {stamped}").is_err() {
+                        break;
+                    }
+                } else if line.starts_with("why ") || line.starts_with("problem ") {
+                    eprintln!("{from}: {line}");
+                }
+            }
+            let _ = tx.send(from);
+        });
+    };
+    pass(one, Box::new(read_one), write_other);
+    pass(other, Box::new(read_other), write_one);
+    let ended = rx.recv().unwrap_or_default();
+    println!("the engine serving {ended} ended: the link is closed");
+    Ok(())
 }
 
 /// Bring the log of a patch up to date, and merge another copy into it.
