@@ -31,6 +31,10 @@ oj tell song.oj stop
 
 The engine follows the files too: edit the patch or a `kind.rs`, save, and it takes the change over, keeping the state of the nodes that stay. Run `oj tell <patch> check` after such an edit: `refused` with `why` lines means your file is not in use and the patch as it was keeps running. `oj tell` exits non-zero when the answer is `refused`. Watch a node inside a kind made of a patch as `wah/lfo.value`. A served patch makes no sound yet; use `oj render` to hear or measure audio.
 
+## Layout
+
+Where nodes are drawn is not part of a patch. After adding nodes, run `oj layout <patch>`: it gives each new node a place in `<patch>.layout` and leaves existing places alone. Notes, boxes and arrows for people are nodes of `draw.text`, `draw.rect`, `draw.arrow` and `draw.ink` in that file, edited with `oj op <patch>.layout ...`. Never put positions in the patch itself.
+
 ## Merging
 
 `oj merge <patch> <other patch>` takes the edits of a copy that was changed elsewhere into a patch: the later of two writes to one input wins, a node added on one side survives a deletion on the other, and the changes are put on the end of the patch file as ops. It reads `<patch>.log` beside each file; leave those files alone and commit them with the patch. Exit code 1 with "does not compile" means the merge is written and needs one more op to mend it, usually an `unwire`.

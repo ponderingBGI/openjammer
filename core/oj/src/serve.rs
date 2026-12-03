@@ -611,11 +611,19 @@ impl Service {
                 .map(|l| format!("kind {}", l.trim().trim_end_matches(',')))
                 .collect()),
             ["check"] => self.check(),
+            ["layout"] => self.layout().map(|(_, layout)| {
+                let ops = layout.ops();
+                ops.iter().map(|op| format!("at {op}")).collect()
+            }),
+            ["layout", ..] => {
+                let op = line.trim_start().trim_start_matches("layout");
+                self.layout_op(op)
+            }
             [word, ..] if matches!(*word, "node" | "del" | "wire" | "unwire" | "set" | "unset") => {
                 self.op(line)
             }
             [word, ..] => Err(vec![format!(
-                "unknown request '{word}' (an op, watch, unwatch, patch, kinds, check, stop or bye)"
+                "unknown request '{word}' (an op, watch, unwatch, patch, kinds, check, layout, stop or bye)"
             )]),
         };
         match answer {
@@ -634,6 +642,38 @@ impl Service {
                 self.tell(client, "refused");
             }
         }
+    }
+
+    /// The layout beside the patch, as its file holds it now. The engine
+    /// does not run a layout, so it keeps none in memory: the file is the
+    /// layout, whoever wrote it last.
+    fn layout(&self) -> Result<(String, Patch), Vec<String>> {
+        let file = crate::layout::file(&self.path);
+        let text = match std::fs::read_to_string(&file) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(e) => return Err(vec![format!("{}: {e}", file.display())]),
+        };
+        let layout = crate::layout::read(&file.display().to_string(), &text)?;
+        Ok((text, layout))
+    }
+
+    /// Apply one op from a client to the layout file and tell everyone.
+    fn layout_op(&mut self, line: &str) -> Result<Vec<String>, Vec<String>> {
+        let op = Op::parse(line)
+            .map_err(|e| vec![e.to_string()])?
+            .ok_or_else(|| vec!["empty op".to_string()])?;
+        let (mut text, mut layout) = self.layout()?;
+        let undo = layout.apply(&op).map_err(|e| vec![e.to_string()])?;
+        crate::layout::check(&layout)?;
+        if !text.is_empty() && !text.ends_with('\n') {
+            text.push('\n');
+        }
+        text.push_str(&format!("{op}\n"));
+        let file = crate::layout::file(&self.path);
+        crate::replace(&file, &text).map_err(|e| vec![format!("{}: {e}", file.display())])?;
+        self.tell_all(&format!("layout {op}"));
+        Ok(undo.iter().map(|op| format!("undo {op}")).collect())
     }
 
     /// Whether what is on disk is what runs.

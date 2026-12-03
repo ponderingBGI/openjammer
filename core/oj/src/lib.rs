@@ -8,6 +8,7 @@
 pub mod confine;
 pub mod hash;
 pub mod kinds;
+pub mod layout;
 pub mod play;
 pub mod png;
 pub mod sandbox;

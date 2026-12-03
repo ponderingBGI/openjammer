@@ -5,7 +5,8 @@
 //! an output to an input, a **clock** drives nodes, a **patch** is a graph as
 //! plain text, and an **op** is one change to a patch.
 //!
-//! This crate knows no kinds. It has no dependencies, no `std`, no `unsafe`,
+//! This crate knows no kinds that run; the only ones it names are the layout's,
+//! which say where things are drawn. It has no dependencies, no `std`, no `unsafe`,
 //! and it never allocates inside [`Engine::block`]. Whoever embeds it supplies
 //! a [`Runner`] that executes kinds: the `oj` host runs them as sandboxed
 //! WebAssembly, and the tests here run plain closures.
@@ -36,6 +37,7 @@ mod exec;
 mod format;
 mod inline;
 mod kind;
+mod layout;
 mod patch;
 mod sync;
 mod text;
@@ -45,6 +47,7 @@ pub use compile::{
 };
 pub use exec::{Blob, Engine, Event, Io, Runner, EVENTS_PER_BLOCK};
 pub use kind::{parse_kind, Fail, Flow, KindSpec, Kinds, PortSpec, MAX_CHANNELS};
+pub use layout::{check_layout, layout_kinds, stale_places, tidy_layout, LAYOUT_KINDS};
 pub use patch::{Node, Op, Patch, PortRef, Wire};
 pub use sync::{diff, Clock, Doc, Stamp, Stamped};
 pub use text::{Const, Error};
