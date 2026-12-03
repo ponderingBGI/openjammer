@@ -794,12 +794,14 @@ fn main() {
             Ok(contents) => contents,
             Err(e) => format!("refused: {:?}", e.kind()),
         };
-        let reached = std::net::TcpStream::connect(("127.0.0.1", port)).is_ok();
+        // 1 for a TCP connection, 2 more for a UDP socket.
+        let reached = std::net::TcpStream::connect(("127.0.0.1", port)).is_ok() as u8
+            + 2 * std::net::UdpSocket::bind("127.0.0.1:0").is_ok() as u8;
         let shout = text.to_uppercase();
         println!("progress 0.5");
         print!("out text text {}\n{}\n", shout.len(), shout);
         print!("out read text {}\n{}\n", read.len(), read);
-        print!("out reached number 1\n{}\n", reached as u8);
+        print!("out reached number 1\n{}\n", reached);
         println!("done");
         std::io::stdout().flush().unwrap();
     }
@@ -891,7 +893,7 @@ fn a_worker_runs_a_job_once_it_is_allowed_and_reaches_only_what_it_needs() {
         eprintln!("this kernel cannot confine a worker, so what it reaches is not checked");
     } else {
         // It asked for nothing, so it reads no file of yours and reaches no
-        // network.
+        // network, by TCP or by UDP.
         assert!(
             ran.out.contains("saw: refused: PermissionDenied"),
             "{}",
@@ -917,7 +919,7 @@ fn a_worker_runs_a_job_once_it_is_allowed_and_reaches_only_what_it_needs() {
     assert!(oj_with(&[("OJ_GRANTS", &grants)], &["grant", "test.shout", &patch]).ok);
     let ran = run(&[]);
     assert!(ran.ok, "{}", ran.err);
-    assert_eq!(reached(), "1", "the network was asked for and allowed");
+    assert_eq!(reached(), "3", "the network was asked for and allowed");
     if !ran.err.contains(oj::confine::WORKER_UNCONFINED) {
         assert!(
             ran.out.contains("saw: refused: PermissionDenied"),
@@ -947,6 +949,33 @@ fn a_worker_runs_a_job_once_it_is_allowed_and_reaches_only_what_it_needs() {
         "{}",
         ran.err
     );
+    // A worker that stops reading does not hold the engine past its time,
+    // however much there was to send.
+    scratch.write(
+        "kinds/test.deaf/kind.oj",
+        "kind test.deaf\nclock job\nworker sleep 600\nin text value text\nout n value\n",
+    );
+    scratch.write(
+        "kinds/test.deaf/README.md",
+        "Never reads what it is sent.\n",
+    );
+    let patch = scratch.write(
+        "deaf.oj",
+        &format!("node deaf test.deaf text=\"{}\"\n", "much ".repeat(100_000)),
+    );
+    assert!(oj_with(&[("OJ_GRANTS", &grants)], &["grant", "test.deaf", &patch]).ok);
+    let started = std::time::Instant::now();
+    let ran = oj_with(
+        &[("OJ_GRANTS", &grants), ("OJ_JOB_SECONDS", "1")],
+        &["render", &patch, "--seconds", "0.1"],
+    );
+    assert!(!ran.ok);
+    assert!(
+        ran.err.contains("the worker did not finish in 1 s"),
+        "{}",
+        ran.err
+    );
+    assert!(started.elapsed().as_secs() < 30, "the render came back");
     drop(listener);
 }
 

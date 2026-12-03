@@ -3,9 +3,9 @@
 //! A kind's source is compiled by the host's `rustc`, and source can ask the
 //! compiler to read files while it builds. On Linux the compiler therefore
 //! runs under Landlock: it can read its own toolchain and the system's
-//! libraries, write inside one build folder, and, where the kernel can limit
-//! it (Linux 6.7), open no TCP connection. Landlock does not cover UDP, so
-//! that much of the network stays reachable.
+//! libraries and write inside one build folder. Landlock closes TCP only
+//! (from Linux 6.7), so the network is closed with a seccomp filter instead,
+//! which lets the process open no socket but a local one: no TCP, no UDP.
 //! `oj` does this by starting itself again as a helper that gives up those
 //! rights and then becomes `rustc`, so no step runs with more than it needs.
 
@@ -43,15 +43,56 @@ const SYSTEM: &[&str] = &[
 fn confine(toolchain: &Path, build: &Path) -> Result<bool, String> {
     let (read, write) = ([toolchain.to_path_buf()], [build.to_path_buf()]);
     if restrict(&read, &write, false, true).is_ok() {
-        return Ok(true);
+        return Ok(close_sockets());
     }
     restrict(&read, &write, false, false).map_err(|e| e.to_string())?;
+    close_sockets();
     Ok(false)
 }
 
+/// Lets this process, and every one it starts, open no socket but a local
+/// one (`AF_UNIX`): no TCP, no UDP, no raw socket. Returns whether the
+/// kernel took the filter.
+///
+/// `io_uring` is closed too, because it can open sockets without the call
+/// this filter looks at. A program that tries it is told it is not there
+/// and falls back to ordinary calls.
+#[cfg(target_os = "linux")]
+fn close_sockets() -> bool {
+    use seccompiler::{
+        apply_filter, BpfProgram, SeccompAction, SeccompCmpArgLen, SeccompCmpOp, SeccompCondition,
+        SeccompFilter, SeccompRule,
+    };
+    let filter = || -> Result<BpfProgram, seccompiler::Error> {
+        let not_local = SeccompCondition::new(
+            0,
+            SeccompCmpArgLen::Dword,
+            SeccompCmpOp::Ne,
+            libc::AF_UNIX as u64,
+        )?;
+        let rules = [
+            (libc::SYS_socket, vec![SeccompRule::new(vec![not_local])?]),
+            // No conditions: every call matches.
+            (libc::SYS_io_uring_setup, Vec::new()),
+        ];
+        let arch = std::env::consts::ARCH
+            .try_into()
+            .map_err(seccompiler::Error::Backend)?;
+        let filter = SeccompFilter::new(
+            rules.into_iter().collect(),
+            SeccompAction::Allow,
+            SeccompAction::Errno(libc::EACCES as u32),
+            arch,
+        )?;
+        Ok(filter.try_into()?)
+    };
+    filter().and_then(|program| apply_filter(&program)).is_ok()
+}
+
 /// Applies the limits. With `whole`, fails without changing anything unless
-/// the kernel enforces every file right. The TCP limit is added where the
-/// kernel has it (Linux 6.7) either way.
+/// the kernel enforces every file right. Landlock's own TCP limit is added
+/// where the kernel has it (Linux 6.7); [`close_sockets`] is what closes the
+/// network for good.
 #[cfg(target_os = "linux")]
 fn restrict(
     read: &[PathBuf],
@@ -146,21 +187,19 @@ pub fn worker_helper(mut args: impl Iterator<Item = OsString>) -> i32 {
 #[cfg(target_os = "linux")]
 fn confine_worker(read: &[PathBuf], write: &[PathBuf], net: bool) -> bool {
     // A worker also reads what programs commonly need to start and to
-    // resolve names. Closing the network needs Linux 6.7.
+    // resolve names.
     let mut read = read.to_vec();
     read.extend(["/etc", "/dev/urandom", "/proc/self"].map(PathBuf::from));
-    let closes_network = net || {
-        use landlock::{Access, AccessNet, CompatLevel, Compatible, Ruleset, RulesetAttr, ABI};
-        Ruleset::default()
-            .set_compatibility(CompatLevel::HardRequirement)
-            .handle_access(AccessNet::from_all(ABI::V4))
-            .is_ok()
-    };
-    if closes_network && restrict(&read, write, net, true).is_ok() {
-        return true;
+    if restrict(&read, write, net, true).is_ok() {
+        // A worker that did not ask for the network gets none of it, UDP
+        // included, or it does not count as confined.
+        return net || close_sockets();
     }
     // An older kernel still applies the limits it has.
     let _ = restrict(&read, write, net, false);
+    if !net {
+        close_sockets();
+    }
     false
 }
 

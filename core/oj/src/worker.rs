@@ -28,7 +28,7 @@
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
@@ -105,7 +105,7 @@ enum Reply {
 /// A running worker program.
 pub struct Worker {
     child: Child,
-    stdin: ChildStdin,
+    requests: std::sync::mpsc::Sender<Vec<u8>>,
     replies: Receiver<Reply>,
     scratch: PathBuf,
 }
@@ -166,12 +166,29 @@ impl Worker {
                 run.env(name, value);
             }
         }
+        // Whether a worker that cannot be confined may run at all is for
+        // the person to say, not for the kind: the helper must hear it.
+        if let Some(value) = helper.and(std::env::var_os(crate::confine::REQUIRE)) {
+            run.env(crate::confine::REQUIRE, value);
+        }
         let mut child = run
             .spawn()
             .map_err(|e| format!("cannot start {}: {e}", program.display()))?;
-        let stdin = child.stdin.take().ok_or("the worker has no input")?;
+        let mut stdin = child.stdin.take().ok_or("the worker has no input")?;
         let stdout = child.stdout.take().ok_or("the worker has no output")?;
         let (send, replies) = channel();
+        // Requests are written on a thread of their own: a worker that
+        // stops reading must not hold up the engine past the job's time.
+        let (requests, to_write) = channel::<Vec<u8>>();
+        let stopped = send.clone();
+        std::thread::spawn(move || {
+            for request in to_write {
+                if let Err(e) = stdin.write_all(&request).and_then(|()| stdin.flush()) {
+                    let _ = stopped.send(Reply::Fail(format!("the worker stopped reading ({e})")));
+                    return;
+                }
+            }
+        });
         std::thread::spawn(move || {
             let mut from = BufReader::new(stdout);
             loop {
@@ -184,7 +201,7 @@ impl Worker {
         });
         Ok(Worker {
             child,
-            stdin,
+            requests,
             replies,
             scratch,
         })
@@ -202,10 +219,9 @@ impl Worker {
             request.push(b'\n');
         }
         request.extend_from_slice(b"end\n");
-        self.stdin
-            .write_all(&request)
-            .and_then(|()| self.stdin.flush())
-            .map_err(|e| format!("the worker stopped reading ({e})"))?;
+        self.requests
+            .send(request)
+            .map_err(|_| "the worker stopped reading".to_string())?;
         let until = Instant::now() + patience;
         let mut outs = Vec::new();
         loop {

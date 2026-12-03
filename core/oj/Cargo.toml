@@ -14,3 +14,7 @@ wasmtime = { version = "51", default-features = false, features = ["cranelift", 
 # Confines the compiler that builds kinds. Linux only; elsewhere builds are not confined.
 [target.'cfg(target_os = "linux")'.dependencies]
 landlock = "0.4"
+# Closes every kind of network socket to a confined process, UDP included,
+# which Landlock cannot.
+seccompiler = "0.5"
+libc = "0.2"
