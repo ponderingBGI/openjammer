@@ -97,8 +97,11 @@ pub const MAX_FRAMES: usize = (u32::MAX as usize - 36) / 4;
 
 /// What a render produced.
 pub struct Rendered {
-    /// Samples received by `audio.out` nodes.
+    /// Samples received by `audio.out` nodes: for each frame one sample per
+    /// channel.
     pub samples: Vec<f32>,
+    /// How many channels the samples have.
+    pub channels: usize,
     /// What `ctl.probe` nodes read, one entry per tick in time order.
     pub probes: Vec<Probe>,
     /// What `ctl.print` nodes read, one entry each time a text changed.
@@ -226,6 +229,7 @@ pub fn render(loaded: &Loaded, seconds: f32, sample_rate: u32) -> Result<Rendere
         prints,
         pictures,
         samples: std::mem::take(&mut sandbox.output),
+        channels: sandbox.channels,
         faults: std::mem::take(&mut sandbox.faults),
         jobs: (sandbox.results.ran, sandbox.results.reused),
         took,

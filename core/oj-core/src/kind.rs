@@ -5,6 +5,7 @@ use crate::text::{is_name, key_value, number, words, Const, Error};
 use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::{String, ToString};
+use alloc::vec;
 use alloc::vec::Vec;
 
 /// How data moves through a port.
@@ -101,6 +102,13 @@ pub struct PortSpec {
     /// An input leads to one or more inputs (`-> delay.time`) and an output
     /// comes from one output (`<- mix.audio`). Empty for every other kind.
     pub inner: Vec<PortRef>,
+    /// The formats the port takes or gives, most wanted first: channel
+    /// counts for audio (`1`, `2`), pixel formats for a picture (`rgba8`).
+    /// Empty for a type that has no formats.
+    pub formats: Vec<String>,
+    /// For an output: the input whose format it always has, written
+    /// `formats=as:<input>`. Its `formats` are then that input's.
+    pub follows: Option<String>,
 }
 
 /// A kind as the core sees it: an id and its ports, in manifest order.
@@ -137,6 +145,10 @@ pub struct KindSpec {
     /// The manifest does not hold it: whoever reads the kind's `patch.oj`
     /// puts it here.
     pub patch: Option<Patch>,
+    /// From a `converts <type> <from> -> <to>` line: the kind turns one
+    /// format of a type into another, and the compiler may put it on a wire
+    /// whose two ends share no format.
+    pub converts: Option<(String, String, String)>,
 }
 
 impl PortSpec {
@@ -197,6 +209,7 @@ pub fn parse_kind(text: &str) -> Result<KindSpec, Vec<Error>> {
     let mut needs: Vec<(String, String)> = Vec::new();
     let mut worker: Vec<String> = Vec::new();
     let (mut time_limit, mut memory_limit) = (None, None);
+    let mut converts = None;
     for (i, line) in text.lines().enumerate() {
         let w = words(line);
         let Some(&head) = w.first() else { continue };
@@ -236,6 +249,15 @@ pub fn parse_kind(text: &str) -> Result<KindSpec, Vec<Error>> {
                 },
                 _ => Err(Error::new(
                     "expected: limit time <seconds>, or limit memory <mebibytes>",
+                )),
+            },
+            "converts" => match w.as_slice() {
+                [_, ty, from, "->", to] if converts.is_none() => {
+                    converts = Some((ty.to_string(), from.to_string(), to.to_string()));
+                    Ok(())
+                }
+                _ => Err(Error::new(
+                    "expected once: converts <type> <from> -> <to>, such as converts audio 1 -> 2",
                 )),
             },
             "worker" => match w.as_slice() {
@@ -293,7 +315,7 @@ pub fn parse_kind(text: &str) -> Result<KindSpec, Vec<Error>> {
                 Ok(())
             }),
             other => Err(Error::new(format!(
-                "unknown statement '{other}' (expected kind, clock, limit, needs, worker, in or out)"
+                "unknown statement '{other}' (expected kind, clock, converts, limit, needs, worker, in or out)"
             ))),
         };
         if let Err(e) = result {
@@ -341,6 +363,8 @@ pub fn parse_kind(text: &str) -> Result<KindSpec, Vec<Error>> {
                 unit: String::new(),
                 fail: Fail::Zero,
                 inner: Vec::new(),
+                formats: Vec::new(),
+                follows: None,
             });
         }
     }
@@ -350,6 +374,49 @@ pub fn parse_kind(text: &str) -> Result<KindSpec, Vec<Error>> {
                 "port '{}': fail=bypass passes a stream input on, and the kind has none",
                 out.name
             )));
+        }
+    }
+    // An output that follows an input has that input's formats.
+    for out in &mut outs {
+        let Some(followed) = out.follows.clone() else {
+            continue;
+        };
+        match ins.iter().find(|p| p.name == followed) {
+            Some(input) if (input.flow, &input.ty) == (out.flow, &out.ty) => {
+                out.formats = input.formats.clone();
+            }
+            _ => errors.push(Error::new(format!(
+                "port '{}': formats=as:{followed} names no input that carries {}",
+                out.name, out.ty
+            ))),
+        }
+    }
+    if let Some((ty, from, to)) = &mut converts {
+        // Channel counts may be written by name here too.
+        for word in [&mut *from, &mut *to] {
+            *word = match (ty.as_str(), word.as_str()) {
+                ("audio", "mono") => "1".to_string(),
+                ("audio", "stereo") => "2".to_string(),
+                _ => word.clone(),
+            };
+        }
+        let one = |ports: &[PortSpec], format: &String| {
+            let mut of_type = ports.iter().filter(|p| p.ty == *ty);
+            let fits = of_type
+                .next()
+                .is_some_and(|p| p.formats == [format.clone()] && p.follows.is_none());
+            fits && of_type.next().is_none()
+        };
+        if from == to || !one(&ins, from) || !one(&outs, to) {
+            errors.push(Error::new(format!(
+                "converts {ty} {from} -> {to}: the kind needs one {ty} input with formats={from}, one {ty} output with formats={to}, and two different formats"
+            )));
+        }
+        let wired = |p: &PortSpec| p.flow != Flow::Value || p.default == Const::Nothing;
+        if ins.iter().filter(|p| wired(p)).count() != 1 {
+            errors.push(Error::new(
+                "a kind that converts is put on a wire by the compiler, so its other inputs are values with a default",
+            ));
         }
     }
     let ports = || ins.iter().chain(&outs);
@@ -364,10 +431,11 @@ pub fn parse_kind(text: &str) -> Result<KindSpec, Vec<Error>> {
             || job
             || !needs.is_empty()
             || !worker.is_empty()
+            || converts.is_some()
             || time_limit.or(memory_limit.map(|m| m as f32)).is_some()
         {
             errors.push(Error::new(
-                "a kind made of a patch takes no clock, limit, needs or worker line: the nodes inside have their own",
+                "a kind made of a patch takes no clock, converts, limit, needs or worker line: the nodes inside have their own",
             ));
         }
     }
@@ -393,8 +461,21 @@ pub fn parse_kind(text: &str) -> Result<KindSpec, Vec<Error>> {
             time_limit,
             memory_limit,
             patch: None,
+            converts,
         }),
         _ => Err(errors),
+    }
+}
+
+/// The most channels a stream may have.
+pub const MAX_CHANNELS: u8 = 64;
+
+/// What a port of this type takes when its manifest does not say.
+fn default_formats(ty: &str) -> Vec<String> {
+    match ty {
+        "audio" => vec!["1".to_string()],
+        "picture" => vec!["rgba8".to_string()],
+        _ => Vec::new(),
     }
 }
 
@@ -485,6 +566,8 @@ fn port(w: &[&str]) -> Result<PortSpec, Error> {
             Flow::Stream | Flow::Event => Fail::Zero,
         },
         inner,
+        formats: default_formats(ty),
+        follows: None,
     };
     if !p.inner.is_empty() {
         if keys.iter().any(|word| word.starts_with("fail=")) {
@@ -498,6 +581,62 @@ fn port(w: &[&str]) -> Result<PortSpec, Error> {
                 "port '{name}': an input that leads inside states its default (default=...), \
                  which the inputs it leads to are set to"
             )));
+        }
+    }
+    // The formats a port takes or gives.
+    let (said, keys): (Vec<&str>, Vec<&str>) = keys
+        .iter()
+        .copied()
+        .partition(|word| word.starts_with("formats="));
+    let keys = keys.as_slice();
+    for word in said {
+        let list = &word[8..];
+        if !p.inner.is_empty() {
+            return Err(Error::new(format!(
+                "port '{name}': the ports inside say which formats they take"
+            )));
+        }
+        if p.formats.is_empty() {
+            return Err(Error::new(format!(
+                "port '{name}': only audio (channel counts such as 1,2) and a picture (rgba8) have formats"
+            )));
+        }
+        if let Some(input) = list.strip_prefix("as:") {
+            if w[0] != "out" || !is_name(input) {
+                return Err(Error::new(format!(
+                    "port '{name}': formats=as:<input> is for an output that has the format of one of the kind's inputs"
+                )));
+            }
+            p.follows = Some(input.to_string());
+            continue;
+        }
+        p.formats.clear();
+        for format in list.split(',') {
+            let count = format.parse::<u8>().ok();
+            let format = match (ty, format) {
+                ("audio", "mono") => "1".to_string(),
+                ("audio", "stereo") => "2".to_string(),
+                ("audio", other) => match count.filter(|c| (1..=MAX_CHANNELS).contains(c)) {
+                    Some(count) => count.to_string(),
+                    None => {
+                        return Err(Error::new(format!(
+                            "port '{name}': '{other}' is not a channel count (1 to {MAX_CHANNELS}, mono or stereo)"
+                        )))
+                    }
+                },
+                (_, "rgba8") => format.to_string(),
+                (_, other) => {
+                    return Err(Error::new(format!(
+                        "port '{name}': unknown picture format '{other}' (there is rgba8)"
+                    )))
+                }
+            };
+            if p.formats.contains(&format) {
+                return Err(Error::new(format!(
+                    "port '{name}': format '{format}' is listed twice"
+                )));
+            }
+            p.formats.push(format);
         }
     }
     // What an output does on failure may be said for any flow but events,
@@ -558,7 +697,7 @@ fn port(w: &[&str]) -> Result<PortSpec, Error> {
             }
             other => {
                 return Err(Error::new(format!(
-                    "unknown key '{other}' (expected default, min, max, unit or fail)"
+                    "unknown key '{other}' (expected default, min, max, unit, formats or fail)"
                 )))
             }
         }

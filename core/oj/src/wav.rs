@@ -3,8 +3,9 @@
 use std::io::Write;
 use std::path::Path;
 
-/// Write mono 32-bit float samples as a WAV file.
-pub fn write(path: &Path, samples: &[f32], sample_rate: u32) -> std::io::Result<()> {
+/// Write 32-bit float samples as a WAV file: for each frame one sample per
+/// channel.
+pub fn write(path: &Path, samples: &[f32], channels: u16, sample_rate: u32) -> std::io::Result<()> {
     if samples.len() > crate::MAX_FRAMES {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
@@ -18,10 +19,10 @@ pub fn write(path: &Path, samples: &[f32], sample_rate: u32) -> std::io::Result<
     out.extend(b"WAVEfmt ");
     out.extend(16u32.to_le_bytes());
     out.extend(3u16.to_le_bytes()); // IEEE float
-    out.extend(1u16.to_le_bytes()); // mono
+    out.extend(channels.to_le_bytes());
     out.extend(sample_rate.to_le_bytes());
-    out.extend((sample_rate * 4).to_le_bytes());
-    out.extend(4u16.to_le_bytes());
+    out.extend((sample_rate * 4 * channels as u32).to_le_bytes());
+    out.extend((4 * channels).to_le_bytes());
     out.extend(32u16.to_le_bytes());
     out.extend(b"data");
     out.extend(data.to_le_bytes());

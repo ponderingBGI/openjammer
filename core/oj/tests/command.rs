@@ -120,7 +120,8 @@ fn every_example_checks_and_renders_the_same_audio_twice() {
             assert!(ran.ok, "{}", ran.err);
             renders.push(wav_samples(&wav));
         }
-        assert_eq!(renders[0].len(), 24_000);
+        // Half a second, in one channel or two.
+        assert!(matches!(renders[0].len(), 24_000 | 48_000));
         assert!(
             renders[0].iter().any(|s| s.abs() > 0.05),
             "{patch_arg} rendered silence"
@@ -1871,4 +1872,124 @@ fn an_op_right_after_a_save_keeps_what_was_saved() {
             "the saved node runs"
         );
     }
+}
+
+#[test]
+fn stereo_is_carried_and_converted_without_being_asked() {
+    let scratch = Scratch::new("stereo");
+    // One sine hard left through a gain, which takes one or two channels
+    // and gives what it got.
+    let patch = scratch.write(
+        "side.oj",
+        "node osc audio.sine level=0.5\nnode side audio.pan pan=-1\nnode half audio.gain gain=0.5\nnode out audio.out\n\
+         wire osc.audio -> side.audio\nwire side.audio -> half.audio\nwire half.audio -> out.audio\n",
+    );
+    let wav = scratch.0.join("out.wav");
+    let ran = oj(&[
+        "render",
+        &patch,
+        "--seconds",
+        "0.5",
+        "--out",
+        &wav.display().to_string(),
+    ]);
+    assert!(ran.ok, "{}", ran.err);
+    let bytes = std::fs::read(&wav).unwrap();
+    assert_eq!(
+        u16::from_le_bytes([bytes[22], bytes[23]]),
+        2,
+        "two channels"
+    );
+    assert_eq!(
+        bytes.len(),
+        44 + 24_000 * 2 * 4,
+        "half a second of two channels"
+    );
+    let samples = wav_samples(&wav);
+    let peak = |side: usize| {
+        let frames = samples.as_chunks::<2>().0.iter().skip(4_800);
+        frames.fold(0f32, |m, frame| m.max(frame[side].abs()))
+    };
+    assert!(
+        (peak(0) - 0.25).abs() < 0.01,
+        "left is the whole sound: {}",
+        peak(0)
+    );
+    assert!(peak(1) < 0.001, "right is silent: {}", peak(1));
+
+    // A stereo sound into a mono input: the compiler puts a converter on
+    // the wire and says so.
+    let patch = scratch.write(
+        "down.oj",
+        "node osc audio.sine level=0.5\nnode side audio.pan pan=-1\nnode lp audio.lowpass cutoff=20000\nnode out audio.out\n\
+         wire osc.audio -> side.audio\nwire side.audio -> lp.audio\nwire lp.audio -> out.audio\n",
+    );
+    let ran = oj(&["check", &patch, "--formats"]);
+    assert!(
+        ran.out
+            .contains("side.audio -> lp.audio: 2 channels, made 1 channel by audio.mono"),
+        "{}",
+        ran.out
+    );
+    assert!(
+        ran.out.contains("lp.audio -> out.audio: 1 channel"),
+        "{}",
+        ran.out
+    );
+    let ran = oj(&[
+        "render",
+        &patch,
+        "--seconds",
+        "0.5",
+        "--out",
+        &wav.display().to_string(),
+    ]);
+    assert!(ran.ok, "{}", ran.err);
+    let bytes = std::fs::read(&wav).unwrap();
+    assert_eq!(u16::from_le_bytes([bytes[22], bytes[23]]), 1, "one channel");
+    let late = &wav_samples(&wav)[4_800..];
+    let peak = late.iter().fold(0f32, |m, s| m.max(s.abs()));
+    assert!((peak - 0.25).abs() < 0.02, "half of one side: {peak}");
+
+    // A mono and a stereo output together are heard in stereo, the mono
+    // one on both sides.
+    let patch = scratch.write(
+        "both.oj",
+        "node a audio.sine freq=200 level=0.25\nnode b audio.sine freq=300 level=0.25\nnode side audio.pan pan=1\n\
+         node one audio.out\nnode two audio.out\n\
+         wire a.audio -> one.audio\nwire b.audio -> side.audio\nwire side.audio -> two.audio\n",
+    );
+    let ran = oj(&[
+        "render",
+        &patch,
+        "--seconds",
+        "0.5",
+        "--out",
+        &wav.display().to_string(),
+    ]);
+    assert!(ran.ok, "{}", ran.err);
+    let samples = wav_samples(&wav);
+    let peak = |side: usize| {
+        let frames = samples.as_chunks::<2>().0.iter().skip(4_800);
+        frames.fold(0f32, |m, frame| m.max(frame[side].abs()))
+    };
+    assert!(
+        (peak(0) - 0.25).abs() < 0.01,
+        "left has the mono sound only: {}",
+        peak(0)
+    );
+    assert!(peak(1) > 0.4, "right has both: {}", peak(1));
+
+    // The kinds say what they take.
+    let listed = oj(&["kinds", "--json"]);
+    assert!(
+        listed.out.contains(r#"{"name":"audio","flow":"stream","type":"audio","formats":["1","2"],"as":"audio","fail":"zero"}"#),
+        "{}",
+        listed.out
+    );
+    assert!(
+        listed.out.contains(r#""converts":["audio","2","1"]"#),
+        "{}",
+        listed.out
+    );
 }

@@ -153,6 +153,25 @@ for trigger in p.events(IN_STEP) {
 
 One output holds at most 64 events per block; `emit` returns `false` for the ones that do not fit. An event whose frame is past the end of the block is moved to the block's last frame. An event list starts every block empty, so a kind that fails emits nothing.
 
+### Formats: channels and converters
+
+A type can come in more than one format. Audio has a channel count and a picture a pixel format. A port says what it takes or gives with `formats=`, most wanted first; without it a stream is mono and a picture is `rgba8`.
+
+```text
+kind audio.gain
+in  audio  stream formats=1,2        # takes mono or stereo
+in  gain   value default=1 min=0 max=4 unit=x
+out audio  stream formats=as:audio   # gives what it was given
+```
+
+- Channel counts run from 1 to 64; `mono` and `stereo` may be written for 1 and 2. `formats=as:<input>` on an output means it always has the format of that input.
+- You never choose a format in a patch. The receiving side says what it takes and the sending side decides: an output gives the first format in its own list that every reader takes. `oj check <patch> --formats` shows what each wire carries.
+- When two ends share no format, the compiler looks for a kind that says `converts <type> <from> -> <to>` and puts it on the wire: `audio.mono` (`converts audio 2 -> 1`) and `audio.widen` (`converts audio 1 -> 2`) are shipped. The converter is a node named after the input it leads to, such as `lp/~audio`. Where no kind converts, the wire is refused and the message names both sides.
+- In `kind.rs`, `p.channels(IN_AUDIO)` is the count for this run, and `p.input_channel(IN_AUDIO, 0)` and `p.output_channel(OUT_AUDIO, 1)` are single channels. `p.input` and `p.output` are the first channel, so a mono kind needs none of this.
+- `audio.out` takes one or two channels. A render is stereo as soon as one `audio.out` gets a stereo stream, and a mono output is then heard on both sides.
+
+`audio.pan` places a mono sound in stereo, `audio.gain` works on either, and `examples/wide.oj` is a stereo patch. The other shipped audio kinds are mono; a stereo stream wired into one is mixed down by `audio.mono`.
+
 ### Clocks
 
 A clock decides when a node runs. The compiler picks each node's clock; a patch never names one.
@@ -309,7 +328,7 @@ To every client the engine also says `op <op>` for each op it took from anyone, 
 ## Not built yet
 
 - Clocks on their own threads, jobs that run beside the patch instead of holding it up, and MIDI devices as a source of notes.
-- Picture formats other than 8-bit sRGB, reading picture and video files, and compressed PNG output. A picture is copied into a kind's memory when it changes and out again when one is made; that copy is the sandbox's cost per megapixel and has not been measured yet.
+- Stereo versions of the shipped filters and mixers, and more than two channels at `audio.out`. Picture formats other than 8-bit sRGB, reading picture and video files, and compressed PNG output. A picture is copied into a kind's memory when it changes and out again when one is made; that copy is the sandbox's cost per megapixel and has not been measured yet.
 - Live audio output: a served patch runs in time but is not heard. A WebSocket door for clients in a browser.
 - A shipped image generation kind: the worker mechanism it needs is built, a kind that calls a real service is not. Confining a worker on macOS and Windows, and limiting a worker's network to the host it names.
 - Plugin hosting (VST, CLAP) and hardware drivers.

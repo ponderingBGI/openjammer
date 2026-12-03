@@ -53,10 +53,19 @@ pub struct Io<'a> {
 impl Io<'_> {
     /// Samples of a stream input.
     pub fn stream(&self, input: &Input) -> &[f32] {
+        self.channel(input, 0)
+    }
+
+    /// Samples of one channel of a stream input, counted from 0. A channel
+    /// the stream does not have is silent, as is every channel when nothing
+    /// is wired.
+    pub fn channel(&self, input: &Input, channel: usize) -> &[f32] {
+        let frames = self.frames.min(self.block);
         match input.slot {
-            Slot::Stream(b) => {
-                &self.streams[b as usize * self.block..][..self.frames.min(self.block)]
+            Slot::Stream(b) if b != SILENCE && channel < input.channels as usize => {
+                &self.streams[(b as usize + channel) * self.block..][..frames]
             }
+            Slot::Stream(_) => &self.streams[..frames],
             _ => &[],
         }
     }
@@ -112,18 +121,41 @@ impl Io<'_> {
         }
     }
 
-    /// Copy a stream input to a stream output, as a node that lets its
-    /// sound through untouched does.
-    pub fn pass(&mut self, input: &Input, slot: Slot) {
-        let (Slot::Stream(from), Slot::Stream(to)) = (input.slot, slot) else {
+    /// Buffer of one channel of a step's stream output, to be filled.
+    /// Empty for a channel the output does not have.
+    pub fn channel_out(&mut self, step: &Step, out: usize, channel: usize) -> &mut [f32] {
+        let frames = self.frames.min(self.block);
+        match step.outs.get(out) {
+            Some(Slot::Stream(b)) if *b != SILENCE && channel < step.channels[out] as usize => {
+                &mut self.streams[(*b as usize + channel) * self.block..][..frames]
+            }
+            _ => &mut [],
+        }
+    }
+
+    /// Copy a stream input of a step to one of its stream outputs, as a node
+    /// that lets its sound through untouched does. When the output has more
+    /// channels than the input, the input's last channel fills the rest.
+    pub fn pass(&mut self, step: &Step, input: usize, out: usize) {
+        let (Some(from), Some(Slot::Stream(to))) = (step.ins.get(input), step.outs.get(out)) else {
             return;
         };
-        if to == SILENCE || from == to {
+        let Slot::Stream(source) = from.slot else {
+            return;
+        };
+        if *to == SILENCE {
             return;
         }
         let frames = self.frames.min(self.block);
-        let (from, to) = (from as usize * self.block, to as usize * self.block);
-        self.streams.copy_within(from..from + frames, to);
+        for channel in 0..step.channels[out] as usize {
+            let of = channel.min(from.channels.max(1) as usize - 1);
+            let from = match source {
+                SILENCE => 0,
+                b => (b as usize + of) * self.block,
+            };
+            let to = (*to as usize + channel) * self.block;
+            self.streams.copy_within(from..from + frames, to);
+        }
     }
 
     /// Publish a value output.

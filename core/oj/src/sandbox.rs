@@ -310,8 +310,12 @@ pub struct Sandbox {
     states: HashMap<String, (usize, usize)>,
     plan: Vec<Plan>,
     node_ids: Vec<String>,
-    /// Everything `audio.out` nodes received, in order.
+    /// Everything `audio.out` nodes received, in order: for each frame one
+    /// sample per channel.
     pub output: Vec<f32>,
+    /// How many channels [`Sandbox::output`] has: the most that any
+    /// `audio.out` node of the prepared program is given.
+    pub channels: usize,
     /// The `audio.out` node that runs first in a block. It starts the block's
     /// samples and every other one adds to them.
     first_out: Option<u32>,
@@ -370,6 +374,7 @@ impl Sandbox {
             node_ids: Vec::new(),
             output: Vec::new(),
             first_out: None,
+            channels: 1,
             probed: Vec::new(),
             printed: Vec::new(),
             pictured: Vec::new(),
@@ -492,6 +497,12 @@ impl Sandbox {
             stays
         });
         self.seen.retain(|node, _| here.contains(node.as_str()));
+        let outs = program
+            .steps
+            .iter()
+            .filter(|step| matches!(targets[step.kind as usize], Target::Out));
+        let widest = outs.filter_map(|step| Some(step.ins.first()?.channels as usize));
+        self.channels = widest.max().unwrap_or(1);
         self.first_out = program
             .steps
             .iter()
@@ -539,14 +550,25 @@ impl Sandbox {
         // Layout, placed after everything the module brought with it.
         let table = memory.data_size(&self.store);
         // The table holds one address per port, then the address where the
-        // texts of the current run end.
+        // texts of the current run end, then how many channels each port
+        // has in this run.
         let shapes: Vec<(Flow, &str)> = spec
             .ins
             .iter()
             .chain(&spec.outs)
             .map(|p| (p.flow, p.ty.as_str()))
             .collect();
-        let mut next = table + ((shapes.len() + 1) * 4).next_multiple_of(16);
+        let mut next = table + ((shapes.len() * 2 + 1) * 4).next_multiple_of(16);
+        // A stream port has room for the most channels it may carry.
+        let most: Vec<usize> = spec
+            .ins
+            .iter()
+            .chain(&spec.outs)
+            .map(|p| {
+                let counts = p.formats.iter().filter_map(|f| f.parse::<usize>().ok());
+                counts.max().unwrap_or(1)
+            })
+            .collect();
         let triggers = spec
             .ins
             .iter()
@@ -554,10 +576,10 @@ impl Sandbox {
             .map(|p| p.flow == Flow::Event && p.ty == "trigger")
             .collect();
         let mut ports = Vec::with_capacity(shapes.len());
-        for shape in &shapes {
+        for (shape, channels) in shapes.iter().zip(&most) {
             ports.push(next);
             next += match shape {
-                (Flow::Stream, _) => self.max_block * 4,
+                (Flow::Stream, _) => self.max_block * 4 * channels,
                 (Flow::Value, "colour") => 16,
                 (Flow::Value, "number") => 4,
                 (Flow::Value, _) => BLOB_HEAD,
@@ -653,14 +675,20 @@ impl Runner for Sandbox {
                 let Some(input) = step.ins.first() else {
                     return;
                 };
-                let block = io.stream(input);
+                // The frames of all channels lie side by side. A patch with
+                // several outputs hears their sum, and an output with fewer
+                // channels than the patch has fills the rest with its last.
+                let wide = self.channels;
                 if self.first_out == Some(step.node) {
-                    self.output.extend_from_slice(block);
-                } else {
-                    // A patch with several outputs hears their sum.
-                    let start = self.output.len() - block.len();
-                    for (sum, sample) in self.output[start..].iter_mut().zip(block) {
-                        *sum += sample;
+                    let more = self.output.len() + io.frames * wide;
+                    self.output.resize(more, 0.0);
+                }
+                let start = self.output.len().saturating_sub(io.frames * wide);
+                for channel in 0..wide {
+                    let of = channel.min(input.channels.max(1) as usize - 1);
+                    let frames = self.output[start..].chunks_exact_mut(wide);
+                    for (frame, sample) in frames.zip(io.channel(input, of)) {
+                        frame[channel] += sample;
                     }
                 }
                 return;
@@ -747,13 +775,16 @@ impl Sandbox {
             let at = loaded.ports[port];
             match input.slot {
                 Slot::Stream(_) => {
-                    for (bytes, sample) in data[at..]
-                        .as_chunks_mut::<4>()
-                        .0
-                        .iter_mut()
-                        .zip(io.stream(input))
-                    {
-                        *bytes = sample.to_le_bytes();
+                    // Channels lie one after another, each `frames` long.
+                    for channel in 0..input.channels as usize {
+                        for (bytes, sample) in data[at + channel * io.frames * 4..]
+                            .as_chunks_mut::<4>()
+                            .0
+                            .iter_mut()
+                            .zip(io.channel(input, channel))
+                        {
+                            *bytes = sample.to_le_bytes();
+                        }
                     }
                 }
                 Slot::Value(_) => data[at..at + 4].copy_from_slice(&io.value(input).to_le_bytes()),
@@ -819,6 +850,11 @@ impl Sandbox {
         }
         let arena_word = loaded.table + (step.ins.len() + step.outs.len()) * 4;
         data[arena_word..arena_word + 4].copy_from_slice(&(arena as u32).to_le_bytes());
+        let counts = step.ins.iter().map(|input| input.channels);
+        for (port, count) in counts.chain(step.channels.iter().copied()).enumerate() {
+            let at = arena_word + 4 + port * 4;
+            data[at..at + 4].copy_from_slice(&(count as u32).to_le_bytes());
+        }
         // The watchdog counts whole ticks and the first may be nearly over,
         // so one more makes sure a kind is never stopped early.
         let ticks = (loaded.seconds / TICK.as_secs_f32()).ceil() as u64 + 1;
@@ -891,12 +927,15 @@ impl Sandbox {
             };
             match slot {
                 Slot::Stream(_) => {
-                    for (sample, bytes) in io
-                        .stream_out(*slot)
-                        .iter_mut()
-                        .zip(data[at..].as_chunks::<4>().0)
-                    {
-                        *sample = read(bytes);
+                    let frames = io.frames;
+                    for channel in 0..step.channels[port] as usize {
+                        for (sample, bytes) in io
+                            .channel_out(step, port, channel)
+                            .iter_mut()
+                            .zip(data[at + channel * frames * 4..].as_chunks::<4>().0)
+                        {
+                            *sample = read(bytes);
+                        }
                     }
                 }
                 Slot::Value(_) => io.set_value(*slot, read(&data[at..at + 4])),
@@ -1238,14 +1277,16 @@ impl Sandbox {
 /// What a failed node gives on every block: each output does what its kind
 /// said it does on failure.
 fn silence(step: &Step, io: &mut Io<'_>) {
-    for (slot, failed) in step.outs.iter().zip(&step.failed) {
+    for (out, (slot, failed)) in step.outs.iter().zip(&step.failed).enumerate() {
         match (slot, failed) {
-            (Slot::Stream(_), Failed::Bypass(input)) => {
-                io.pass(&step.ins[*input as usize], *slot);
-            }
+            (Slot::Stream(_), Failed::Bypass(input)) => io.pass(step, *input as usize, out),
             // A stream buffer is shared with other nodes, so there is
             // nothing of this node's to hold.
-            (Slot::Stream(_), _) => io.stream_out(*slot).fill(0.0),
+            (Slot::Stream(_), _) => {
+                for channel in 0..step.channels[out] as usize {
+                    io.channel_out(step, out, channel).fill(0.0);
+                }
+            }
             // Event lists start every block empty, which is what a failed
             // kind emits.
             (Slot::Event(_), _) | (_, Failed::Hold) => {}
