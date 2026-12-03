@@ -892,6 +892,25 @@ fn a_kind_made_of_a_patch_is_checked_like_any_other() {
         assert!(said.contains(expected), "{manifest:?} gave: {said}");
     }
 
+    // The patch inside is held to its kinds like any patch, also where its
+    // nodes are of kinds made of a patch and are replaced in turn.
+    for (inside, expected) in [
+        ("node q quiet by=3", "node 'q': by=3 is outside 0..1"),
+        ("node q quiet typo=9", "kind 'quiet' has no input 'typo'"),
+        (
+            "node q quiet\nnode g gain\nwire q.loud -> g.audio",
+            "kind 'quiet' has no output 'loud'",
+        ),
+        ("node q nothing", "node 'q': unknown kind 'nothing'"),
+    ] {
+        let kinds = with_patches(&[QUIET, ("kind outer\nin audio stream -> q.audio", inside)]);
+        let said = problems("node x outer", &kinds);
+        assert!(
+            said.contains("kind 'outer': inside its patch: ") && said.contains(expected),
+            "{inside:?} gave: {said}"
+        );
+    }
+
     // A kind may not contain itself, however far down.
     let kinds = with_patches(&[
         ("kind a\nin audio stream -> inner.audio", "node inner b"),

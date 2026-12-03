@@ -148,9 +148,18 @@ fn replace(
     flat
 }
 
-/// Check that every port of a kind made of a patch leads to a port inside
-/// that carries the same thing.
+/// Check the patch inside a kind as any patch is checked, and that every
+/// port of the kind leads to a port inside that carries the same thing.
 fn check(spec: &KindSpec, body: &Patch, kinds: &Kinds, errors: &mut Vec<Error>) {
+    // The nodes inside are held to their kinds' manifests before they are
+    // replaced: afterwards a value on a port that does not exist, or a wire
+    // to one, would be dropped without a word.
+    for problem in crate::compile::problems(body, kinds) {
+        errors.push(Error::new(format!(
+            "kind '{}': inside its patch: {problem}",
+            spec.id
+        )));
+    }
     let mut fail = |port: &str, what: String| {
         errors.push(Error::new(format!(
             "kind '{}': port '{port}' {what}",

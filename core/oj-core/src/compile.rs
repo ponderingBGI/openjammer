@@ -160,6 +160,13 @@ pub fn compile(patch: &Patch, kinds: &Kinds) -> Result<Program, Vec<Error>> {
     build(patch, kinds, false)?.ok_or_else(Vec::new)
 }
 
+/// What is wrong with `patch` as it is written: its kinds, the values it
+/// sets and its wires. A kind made of a patch counts as a kind like any
+/// other here.
+pub(crate) fn problems(patch: &Patch, kinds: &Kinds) -> Vec<Error> {
+    build(patch, kinds, true).err().unwrap_or_default()
+}
+
 /// Check `patch` and, unless only the check is wanted, schedule it.
 fn build(patch: &Patch, kinds: &Kinds, check: bool) -> Result<Option<Program>, Vec<Error>> {
     let mut errors = Vec::new();
