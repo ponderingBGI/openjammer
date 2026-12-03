@@ -2116,3 +2116,22 @@ fn a_merge_that_does_not_compile_is_written_and_reported() {
     assert!(text.contains("set one.gain 0.5"), "{text}");
     assert!(oj(&["check", &a]).ok);
 }
+
+#[test]
+fn two_patches_without_a_log_written_at_the_same_moment_both_come_through() {
+    let scratch = Scratch::new("merge-moment");
+    let a = scratch.write("a.oj", "node a audio.gain\n");
+    let b = scratch.write("b.oj", "node b audio.gain\n");
+    let moment = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+    for file in [&a, &b] {
+        let file = std::fs::File::options().write(true).open(file).unwrap();
+        file.set_modified(moment).unwrap();
+    }
+    let ran = oj_with(&[("OJ_PEER", "anna")], &["merge", &a, &b]);
+    assert!(ran.ok, "{} {}", ran.out, ran.err);
+    let text = std::fs::read_to_string(&a).unwrap();
+    assert!(
+        text.contains("node a ") && text.contains("node b "),
+        "{text}"
+    );
+}

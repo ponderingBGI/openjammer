@@ -71,6 +71,20 @@ fn millis(time: SystemTime) -> u64 {
 /// Read the log of the patch at `path`, whose text is `text`, and stamp as
 /// `peer` whatever the file holds that the log does not.
 pub fn open(path: &Path, text: &str, peer: &str) -> Result<Kept, Vec<String>> {
+    open_beside(path, text, peer, None)
+}
+
+/// Like [`open`], for a copy that is about to be merged into `beside`: what
+/// is stamped now gets no stamp that `beside` already holds. Two files
+/// without a log that were written in the same millisecond on one computer
+/// would otherwise give different edits the same stamp, and one would be
+/// taken for a copy of the other.
+pub fn open_beside(
+    path: &Path,
+    text: &str,
+    peer: &str,
+    beside: Option<&Doc>,
+) -> Result<Kept, Vec<String>> {
     let name = path.display();
     let patch = Patch::parse(text).map_err(|errors| {
         errors
@@ -101,6 +115,13 @@ pub fn open(path: &Path, text: &str, peer: &str) -> Result<Kept, Vec<String>> {
     let written = std::fs::metadata(path)
         .and_then(|m| m.modified())
         .unwrap_or_else(|_| SystemTime::now());
+    // The time the next stamp made here will carry.
+    let now = millis(written).max(doc.latest().map_or(0, |stamp| stamp.time));
+    for taken in beside.iter().flat_map(|doc| doc.ops()) {
+        if taken.stamp.peer == peer && taken.stamp.time == now {
+            clock.see(&taken.stamp);
+        }
+    }
     let caught_up = diff(&doc.patch(), &patch);
     for op in &caught_up {
         let stamped = doc.stamp(op, clock.tick(millis(written)));

@@ -565,7 +565,7 @@ fn merge(path: &Path, other: Option<&Path>, args: &Args) -> Outcome {
     let mut text = read(path)?;
     let mut mine = oj::sync::open(path, &text, &peer)?;
     if let Some(other) = other {
-        let theirs = oj::sync::open(other, &read(other)?, &peer)?;
+        let theirs = oj::sync::open_beside(other, &read(other)?, &peer, Some(&mine.doc))?;
         if theirs.had_log && !theirs.caught_up.is_empty() {
             return Err(vec![
                 format!("{} holds edits its log does not know yet", other.display()),
@@ -587,8 +587,11 @@ fn merge(path: &Path, other: Option<&Path>, args: &Args) -> Outcome {
     }
     let merged = mine.doc.patch();
     let changes = oj_core::diff(&mine.patch, &merged);
-    oj::sync::save(path, &mine.doc).map_err(|e| vec![format!("{name}: {e}")])?;
+    let log = oj::sync::log_file(path);
+    let save =
+        || oj::sync::save(path, &mine.doc).map_err(|e| vec![format!("{}: {e}", log.display())]);
     if changes.is_empty() {
+        save()?;
         match (other, mine.had_log) {
             (Some(other), _) => println!("{name}: nothing new in {}", other.display()),
             (None, true) => println!(
@@ -609,7 +612,13 @@ fn merge(path: &Path, other: Option<&Path>, args: &Args) -> Outcome {
     for op in &changes {
         text.push_str(&format!("{op}\n"));
     }
+    // The patch is written before the log. When the log cannot be written
+    // after it, the next merge finds the merged patch and stamps what the
+    // log lacks as edits made here, so nothing that came in is lost. The
+    // other way round, it would take the old patch for edits that undo the
+    // merge.
     oj::replace(path, &text).map_err(|e| vec![format!("{name}: {e}")])?;
+    save()?;
     println!("{name}: merged, {} change(s)", changes.len());
     for op in &changes {
         println!("  {op}");
