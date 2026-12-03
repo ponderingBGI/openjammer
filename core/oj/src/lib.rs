@@ -5,6 +5,7 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+pub mod confine;
 pub mod kinds;
 pub mod sandbox;
 pub mod wav;

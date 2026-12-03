@@ -300,6 +300,53 @@ fn replacing_a_patch_never_writes_through_a_link_left_at_its_temporary_name() {
     assert!(std::fs::symlink_metadata(&beside).is_ok());
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn the_confined_compiler_cannot_read_outside_its_build_folder() {
+    let scratch = Scratch::new("confine");
+    let secret = scratch.write("secret.txt", "do not read me");
+    let build = scratch.0.join("build");
+    std::fs::create_dir_all(&build).unwrap();
+    let inside = build.join("inside.txt");
+    std::fs::write(&inside, "fine").unwrap();
+    let toolchain = Command::new("rustc")
+        .args(["--print", "sysroot"])
+        .output()
+        .unwrap();
+    let toolchain = String::from_utf8(toolchain.stdout).unwrap();
+    let compile = |reads: &str| {
+        let source = build.join("build.rs");
+        std::fs::write(
+            &source,
+            format!("#![no_std]\n#[panic_handler]\nfn p(_: &core::panic::PanicInfo) -> ! {{ loop {{}} }}\npub static S: &[u8] = include_bytes!({reads:?});\n"),
+        )
+        .unwrap();
+        oj(&[
+            oj::confine::HELPER_WORD,
+            toolchain.trim(),
+            build.to_str().unwrap(),
+            "--edition",
+            "2021",
+            "--target",
+            "wasm32-unknown-unknown",
+            "--crate-type",
+            "cdylib",
+            "-o",
+            build.join("k.wasm").to_str().unwrap(),
+            source.to_str().unwrap(),
+        ])
+    };
+    let allowed = compile(inside.to_str().unwrap());
+    if allowed.err.starts_with(oj::confine::UNCONFINED) {
+        eprintln!("skipped: this kernel cannot confine the compiler");
+        return;
+    }
+    assert!(allowed.ok, "{}", allowed.err);
+    let refused = compile(&secret);
+    assert!(!refused.ok);
+    assert!(refused.err.contains("Permission denied"), "{}", refused.err);
+}
+
 #[test]
 fn an_oscillator_stays_in_range_when_one_step_is_several_turns() {
     let scratch = Scratch::new("fold");

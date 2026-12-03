@@ -5,12 +5,14 @@
 //! the first one with a given id wins, so a patch's own `kinds/` folder
 //! overrides the user's, which overrides the shipped ones.
 
+use crate::confine::{HELPER_WORD, REQUIRE, UNCONFINED};
 use oj_core::{parse_kind, KindSpec, Kinds};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 /// The source every kind is built with. Changing it rebuilds every kind.
@@ -18,6 +20,63 @@ pub const PRELUDE: &str = include_str!("kind_prelude.rs");
 
 /// Kinds the host provides itself, because they touch the outside world.
 const HOST_KINDS: &[&str] = &["kind audio.out\nin audio stream"];
+
+static HELPER: OnceLock<PathBuf> = OnceLock::new();
+static UNCONFINED_BUILD: AtomicBool = AtomicBool::new(false);
+
+/// Builds kinds through `oj`, the program at this path, so that the compiler
+/// runs confined where the system allows it. A program that embeds this
+/// library and does not call this builds kinds with an unconfined compiler.
+pub fn confine_builds_with(oj: PathBuf) {
+    let _ = HELPER.set(oj);
+}
+
+/// Whether any kind was built by a compiler that was not confined.
+pub fn built_unconfined() -> bool {
+    UNCONFINED_BUILD.load(Ordering::Relaxed)
+}
+
+/// What the compiler keeps of the caller's environment: enough to find its
+/// own toolchain.
+fn toolchain_env() -> impl Iterator<Item = (std::ffi::OsString, std::ffi::OsString)> {
+    const KEEP: [&str; 6] = [
+        "PATH",
+        "HOME",
+        "RUSTUP_HOME",
+        "CARGO_HOME",
+        "RUSTUP_TOOLCHAIN",
+        "TMPDIR",
+    ];
+    std::env::vars_os().filter(|(k, _)| KEEP.iter().any(|name| k == name))
+}
+
+/// Refuses a build whose compiler would not be confined when the caller
+/// requires confinement.
+fn unconfined_allowed(id: &str, required: bool) -> Result<(), String> {
+    if required {
+        return Err(format!(
+            "kind '{id}' was not built: {UNCONFINED}, and {REQUIRE} is set"
+        ));
+    }
+    Ok(())
+}
+
+/// The folder of the toolchain `rustc` resolves to, asked once.
+fn toolchain() -> Option<&'static PathBuf> {
+    static TOOLCHAIN: OnceLock<Option<PathBuf>> = OnceLock::new();
+    TOOLCHAIN
+        .get_or_init(|| {
+            let out = Command::new("rustc")
+                .env_clear()
+                .envs(toolchain_env())
+                .args(["--print", "sysroot"])
+                .output()
+                .ok()?;
+            let path = PathBuf::from(String::from_utf8(out.stdout).ok()?.trim());
+            (out.status.success() && crate::confine::rustc_in(&path).is_file()).then_some(path)
+        })
+        .as_ref()
+}
 
 /// A kind and where it came from.
 pub struct Found {
@@ -141,7 +200,7 @@ impl Library {
                  rename the identifier if this is a false match."
             ));
         }
-        let wrapper = wrapper(&found.spec, &source_path);
+        let wrapper = wrapper(&found.spec);
         let hash = fnv1a(&[PRELUDE, &found.manifest, &source, &wrapper]);
         let cache = dir.parent().unwrap_or(dir).join(".cache");
         let module = cache.join(format!("{id}.{hash:016x}.wasm"));
@@ -159,7 +218,7 @@ impl Library {
         ));
         std::fs::create_dir_all(&build)
             .map_err(|e| format!("cannot create {}: {e}", build.display()))?;
-        let built = Self::build(id, &build, &wrapper);
+        let built = Self::build(id, dir, &build, &wrapper, &source);
         let moved = built.and_then(|took| {
             std::fs::rename(build.join("kind.wasm"), &module)
                 .map_err(|e| format!("cannot write {}: {e}", module.display()))?;
@@ -182,27 +241,44 @@ impl Library {
     }
 
     /// Compiles one kind's wrapper to `kind.wasm` inside `build`.
-    fn build(id: &str, build: &Path, wrapper: &str) -> Result<Duration, String> {
+    fn build(
+        id: &str,
+        dir: &Path,
+        build: &Path,
+        wrapper: &str,
+        source: &str,
+    ) -> Result<Duration, String> {
         let wrapper_path = build.join("build.rs");
         let write = |p: &Path, text: &str| {
             std::fs::write(p, text).map_err(|e| format!("cannot write {}: {e}", p.display()))
         };
         write(&build.join("prelude.rs"), PRELUDE)?;
+        // The source is built from a copy, so the compiler needs to read
+        // nothing outside the build folder and its own toolchain.
+        write(&build.join("kind.rs"), source)?;
         write(&wrapper_path, wrapper)?;
         let started = Instant::now();
-        // The compiler sees none of the caller's environment, only what it needs
-        // to find its own toolchain.
-        let keep = [
-            "PATH",
-            "HOME",
-            "RUSTUP_HOME",
-            "CARGO_HOME",
-            "RUSTUP_TOOLCHAIN",
-            "TMPDIR",
-        ];
-        let output = Command::new("rustc")
-            .env_clear()
-            .envs(std::env::vars_os().filter(|(k, _)| keep.iter().any(|name| k == name)))
+        // With a helper the compiler runs confined (see `confine.rs`).
+        // Without one it is the `rustc` on the path with almost none of the
+        // caller's environment.
+        let mut command = match (HELPER.get(), toolchain()) {
+            (Some(helper), Some(toolchain)) => {
+                let mut command = Command::new(helper);
+                command.arg(HELPER_WORD).arg(toolchain).arg(build);
+                command
+            }
+            _ => {
+                unconfined_allowed(id, std::env::var_os(REQUIRE).is_some())?;
+                UNCONFINED_BUILD.store(true, Ordering::Relaxed);
+                let mut command = Command::new("rustc");
+                command.env_clear().envs(toolchain_env());
+                command
+            }
+        };
+        let mut remap = build.as_os_str().to_owned();
+        remap.push("=");
+        remap.push(dir);
+        let output = command
             .args(["--edition", "2021", "--target", "wasm32-unknown-unknown"])
             .args(["--crate-type", "cdylib", "--crate-name", "kind"])
             .args([
@@ -213,16 +289,24 @@ impl Library {
                 "-C",
                 "strip=symbols",
             ])
+            // Errors name the kind's own folder, not the copy.
+            .arg("--remap-path-prefix")
+            .arg(remap)
             .arg("-o")
             .arg(build.join("kind.wasm"))
             .arg(&wrapper_path)
             .output()
             .map_err(|e| format!("cannot run rustc to build '{id}': {e}"))?;
+        let mut stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        if let Some(rest) = stderr.strip_prefix(UNCONFINED) {
+            UNCONFINED_BUILD.store(true, Ordering::Relaxed);
+            stderr = rest.trim_start().to_string();
+        }
         if !output.status.success() {
             let hint = "\n(kinds build with: rustup target add wasm32-unknown-unknown)";
             return Err(format!(
                 "kind '{id}' did not compile:\n{}{hint}",
-                String::from_utf8_lossy(&output.stderr).trim_end()
+                stderr.trim_end()
             ));
         }
         Ok(started.elapsed())
@@ -324,7 +408,7 @@ fn build_time_reach(source: &str) -> Option<&str> {
 
 /// The crate root a kind is built from: the prelude, the port constants from
 /// the manifest, the kind's own source, and the two exported functions.
-fn wrapper(spec: &KindSpec, source: &Path) -> String {
+fn wrapper(spec: &KindSpec) -> String {
     let mut consts = String::new();
     let names = spec
         .ins
@@ -367,7 +451,7 @@ mod ports {{
 mod kind {{
     use super::ports::*;
     use super::prelude::*;
-    include!({source:?});
+    include!("kind.rs");
 }}
 
 #[no_mangle]
@@ -384,11 +468,6 @@ pub unsafe extern "C" fn oj_process(state: i32, table: i32, frames: i32, sample_
 "#,
         id = spec.id,
         ports = spec.ins.len() + spec.outs.len(),
-        source = source
-            .canonicalize()
-            .unwrap_or_else(|_| source.to_path_buf())
-            .display()
-            .to_string(),
     )
 }
 
@@ -415,4 +494,16 @@ fn quote(text: &str) -> String {
         }
     }
     out + "\""
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_required_sandbox_refuses_an_unconfined_build() {
+        assert!(unconfined_allowed("test.kind", false).is_ok());
+        let refused = unconfined_allowed("test.kind", true).unwrap_err();
+        assert!(refused.contains("test.kind") && refused.contains(REQUIRE));
+    }
 }

@@ -76,6 +76,16 @@ fn parse_args() -> Result<Args, String> {
 }
 
 fn main() -> ExitCode {
+    let mut raw = std::env::args_os().skip(1);
+    if raw
+        .next()
+        .is_some_and(|word| word == oj::confine::HELPER_WORD)
+    {
+        return ExitCode::from(oj::confine::helper(raw).clamp(0, 255) as u8);
+    }
+    if let Ok(me) = std::env::current_exe() {
+        kinds::confine_builds_with(me);
+    }
     let args = match parse_args() {
         Ok(args) => args,
         Err(e) => return fail(&[e]),
@@ -105,6 +115,13 @@ fn main() -> ExitCode {
             };
         }
     };
+    if kinds::built_unconfined() {
+        eprintln!(
+            "note: {}. Build kinds from people you do not trust in a container, or set {} to refuse.",
+            oj::confine::UNCONFINED,
+            oj::confine::REQUIRE
+        );
+    }
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(lines) => fail(&lines),
