@@ -14,6 +14,7 @@ pub mod png;
 pub mod sandbox;
 pub mod serve;
 pub mod sync;
+pub mod trust;
 pub mod wav;
 pub mod worker;
 pub mod ws;
@@ -55,6 +56,11 @@ pub fn parse(path: &Path, text: &str, extra_kinds: &[PathBuf]) -> Result<Loaded,
             .collect::<Vec<_>>()
     })?;
     let library = Library::discover(&kinds::roots(Some(path), extra_kinds));
+    // A patch whose kinds are not trusted as they are does not load.
+    let untrusted = trust::problems(path, &patch, &library);
+    if !untrusted.is_empty() {
+        return Err(untrusted);
+    }
     Ok(Loaded { patch, library })
 }
 

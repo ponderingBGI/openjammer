@@ -89,6 +89,8 @@ To reuse a group of nodes, make a **kind made of a patch**: the folder holds `ki
 
 `oj check` reads only `kind.oj` (and `patch.oj` for a kind made of a patch). `kind.rs` is compiled by `oj build` and `oj render`, which rebuild only the kinds whose files changed and print a compile error with the kind's folder. Run `oj build <patch>` after editing a `kind.rs`: naming the patch includes the `kinds/` folder beside it, which plain `oj build` does not see.
 
+A patch can pin its kinds: `oj pin <patch>` writes `<patch>.pins`, and a pinned kind that changed does not run until it is pinned again. When you edit a kind of a pinned patch on purpose, run `oj pin <patch>` after the edit and say so. When `oj` reports a kind that is "not the version this patch was pinned to" and you did not change it, stop and tell the person: do not pin over it. If `oj` says the trust mode is `locked`, pinning and granting are not yours to do there.
+
 ## Where things are
 
 | Path | Edit it? |

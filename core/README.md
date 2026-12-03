@@ -409,6 +409,22 @@ say("layout tidy");                  // a place for every node
 - A merge may leave a patch that does not compile. It is still taken, the answer says the problems, and such a patch takes any op that applies until it compiles again.
 - The module checks, edits, lays out and merges. It does not run kinds yet, so a page makes no sound with it alone.
 
+## Trust: pinning kinds
+
+A kind is code, and a kind folder can change after you looked at it. `oj pin song.oj` writes `song.oj.pins`: every kind the patch uses that is made of files, each with the hash of everything in its folder. It includes the kinds inside a kind made of a patch and the converters the compiler puts on wires. From then on a pinned kind that is no longer that version does not run: `oj check`, `oj render` and a served patch all refuse, and name the kind. Look at what changed, then run `oj pin` again. Keep the pins file with the patch when you give it to someone.
+
+The trust mode says what has to be pinned. It is the word in `OJ_TRUST`, or in `~/.config/openjammer/trust`:
+
+| Mode | A kind runs when | Unconfined builds and workers |
+|---|---|---|
+| `open` (the default) | it is there; pins are kept when the patch has them | allowed, with a note |
+| `cautious` | it is a shipped kind, or it is pinned | refused |
+| `locked` | it is pinned | refused |
+
+A locked computer runs other people's patches and decides nothing itself: `oj pin` and `oj grant` are refused there, so pins and the list of allowed workers come from someone who looked. A word that is not a mode stops `oj` instead of falling back to open.
+
+Pins say a kind is the one that was looked at. They do not say who made it: signed kinds are not built yet.
+
 ## What the engine guarantees
 
 - A patch that does not compile never runs. `oj check` prints every problem at once, each naming the node and port.
@@ -429,7 +445,7 @@ say("layout tidy");                  // a place for every node
 | Path | What |
 |---|---|
 | `oj-core/` | patch, ops, kind manifests, compiler, executor, merge rules, layout rules. `no_std`, no dependencies, no `unsafe` |
-| `oj/` | the `oj` command: kind discovery and build, the WebAssembly sandbox, the service, its socket and its WebSocket door, the merge log, the layout file, WAV and PNG output |
+| `oj/` | the `oj` command: kind discovery and build, the WebAssembly sandbox, the service, its socket and its WebSocket door, the merge log, the layout file, pins and the trust mode, WAV and PNG output |
 | `kinds/` | the shipped kinds |
 | `examples/` | patches that the tests render |
 | `oj-web/` | the core for the browser: one WebAssembly module that edits, checks, lays out and merges |
@@ -443,6 +459,7 @@ say("layout tidy");                  // a place for every node
 - Stereo versions of the shipped filters and mixers, and more than two channels at `audio.out`. Picture formats other than 8-bit sRGB, reading picture and video files, and compressed PNG output. A picture is copied into a kind's memory when it changes and out again when one is made; that copy is the sandbox's cost per megapixel and has not been measured yet.
 - Live audio output: a served patch runs in time but is not heard. Running kinds in the browser. An engine that serves a patch taking part in a live merge.
 - A shipped image generation kind: the worker mechanism it needs is built, a kind that calls a real service is not. Confining a worker on macOS and Windows, and limiting a worker's network to the host it names.
+- Signed kinds, and kinds built to native code once they are frozen.
 - Plugin hosting (VST, CLAP) and hardware drivers.
 - Changing a kind's `State` layout resets that kind's nodes; there is no migration.
 

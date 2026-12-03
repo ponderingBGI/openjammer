@@ -23,6 +23,9 @@ oj: run Openjammer patches
   oj fmt <patch>                       rewrite a patch as its shortest op list
   oj kinds [<patch>] [--json]          list every kind with its ports and ranges;
                                          naming a patch adds the kinds beside it
+  oj pin <patch>                       pin the kinds a patch uses to what they are
+                                         now, in <patch>.pins; a pinned kind that
+                                         changes does not run until pinned again
   oj grant <kind> [<patch>]            allow this version of a kind to run its worker
                                          program with what its manifest needs
   oj build [patch]                     build every kind that changed, with the
@@ -145,6 +148,13 @@ fn main() -> ExitCode {
         Ok(args) => args,
         Err(e) => return fail(&[e]),
     };
+    // Outside the open mode nothing is built or run unconfined. This is said
+    // through the environment, where the helpers that confine look for it.
+    match oj::trust::mode() {
+        Ok(oj::trust::Mode::Open) => {}
+        Ok(_) => std::env::set_var(oj::confine::REQUIRE, "1"),
+        Err(e) => return fail(&[e]),
+    }
     let words: Vec<&str> = args.words.iter().map(String::as_str).collect();
     let result = match words.as_slice() {
         ["check", patch] => check(Path::new(patch), &args),
@@ -155,6 +165,7 @@ fn main() -> ExitCode {
         ["fmt", patch] => fmt(Path::new(patch)),
         ["kinds"] => list_kinds(None, &args),
         ["kinds", patch] => list_kinds(Some(Path::new(patch)), &args),
+        ["pin", patch] => pin(Path::new(patch), &args),
         ["grant", kind] => grant(kind, None, &args),
         ["grant", kind, patch] => grant(kind, Some(Path::new(patch)), &args),
         ["build"] => build(None, &args),
@@ -530,7 +541,36 @@ fn list_kinds(patch: Option<&Path>, args: &Args) -> Outcome {
     }
 }
 
+/// Pin the kinds a patch uses to what they are now.
+fn pin(path: &Path, args: &Args) -> Outcome {
+    let name = path.display();
+    let text = std::fs::read_to_string(path).map_err(|e| vec![format!("{name}: {e}")])?;
+    let patch = Patch::parse(&text).map_err(|errors| {
+        errors
+            .iter()
+            .map(|e| format!("{name}: {e}"))
+            .collect::<Vec<_>>()
+    })?;
+    let library = Library::discover(&kinds::roots(Some(path), &args.kinds));
+    let said = oj::trust::pin(path, &patch, &library)?;
+    println!(
+        "{}: {} kind(s) pinned",
+        oj::trust::pins_file(path).display(),
+        said.len()
+    );
+    for (id, what) in said {
+        println!("  {id}: {what}");
+    }
+    Ok(())
+}
+
 fn grant(kind: &str, patch: Option<&Path>, args: &Args) -> Outcome {
+    if oj::trust::mode().map_err(|e| vec![e])? == oj::trust::Mode::Locked {
+        return Err(vec![format!(
+            "in locked mode this computer does not allow a worker: what is allowed is the list in {}",
+            kinds::grants_file().display()
+        )]);
+    }
     let library = Library::discover(&kinds::roots(patch, &args.kinds));
     let found = library
         .kinds

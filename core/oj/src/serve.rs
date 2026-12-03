@@ -598,6 +598,10 @@ impl Service {
 
     /// Compile the patch as it stands and run it from now on.
     fn rebuild(&mut self) -> Result<(), Vec<String>> {
+        let untrusted = crate::trust::problems(&self.path, &self.patch, &self.library);
+        if !untrusted.is_empty() {
+            return Err(untrusted);
+        }
         let program = compile(&self.patch, &self.specs)
             .map_err(|errors| errors.iter().map(ToString::to_string).collect::<Vec<_>>())?;
         self.player

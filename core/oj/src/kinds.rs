@@ -151,6 +151,16 @@ pub struct Library {
     pub problems: Vec<String>,
 }
 
+/// Where the shipped kinds are: beside an installed `oj`, or in the source
+/// tree.
+pub fn shipped_root() -> PathBuf {
+    let root = match std::env::var_os("OJ_HOME") {
+        Some(home) => Path::new(&home).join("kinds"),
+        None => Path::new(env!("CARGO_MANIFEST_DIR")).join("../kinds"),
+    };
+    root.canonicalize().unwrap_or(root)
+}
+
 /// The folders to search for a patch at `patch`, nearest first.
 pub fn roots(patch: Option<&Path>, extra: &[PathBuf]) -> Vec<PathBuf> {
     let mut roots = Vec::new();
@@ -164,11 +174,7 @@ pub fn roots(patch: Option<&Path>, extra: &[PathBuf]) -> Vec<PathBuf> {
     if let Some(home) = std::env::var_os("HOME") {
         roots.push(Path::new(&home).join(".config/openjammer/kinds"));
     }
-    // The shipped kinds: beside an installed `oj`, or in the source tree.
-    roots.push(match std::env::var_os("OJ_HOME") {
-        Some(home) => Path::new(&home).join("kinds"),
-        None => Path::new(env!("CARGO_MANIFEST_DIR")).join("../kinds"),
-    });
+    roots.push(shipped_root());
     // Clean paths read better in listings and errors.
     roots
         .into_iter()
