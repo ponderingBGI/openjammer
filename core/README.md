@@ -360,6 +360,48 @@ oj tell song.oj layout set lp.y 200        # or through the engine, which tells 
 - Through the engine, `layout <op>` is answered like an op and said to every client as `layout <op>`; `layout` alone lists the file as `at <op>` lines. The engine keeps no layout in memory: the file is the layout, so an edit by hand is there at the next request.
 - `oj merge` merges the layout beside a patch with it, by the same rules and with a log of its own (`song.oj.layout.log`).
 
+## In the browser
+
+`oj-web` is the core as one WebAssembly module of about 330 KB with no imports: a page loads it and holds a patch in it without any server.
+
+```bash
+cargo build --release -p oj-web --target wasm32-unknown-unknown   # target/wasm32-unknown-unknown/release/oj_web.wasm
+```
+
+A page talks to it in the lines of the socket, so a canvas speaks one language whether the patch is held by an engine on the computer or by the module in the page. It writes a request, calls `oj_say` and reads the answer:
+
+```js
+const { instance } = await WebAssembly.instantiateStreaming(fetch("oj_web.wasm"), {});
+const wasm = instance.exports;
+function say(text) {
+  const request = new TextEncoder().encode(text);
+  // Ask for the place first: the memory may grow, and then its buffer is a new one.
+  const at = wasm.oj_request(request.length);
+  new Uint8Array(wasm.memory.buffer, at, request.length).set(request);
+  const length = wasm.oj_say(Date.now());
+  return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.oj_answer(), length));
+}
+say("kind\n" + manifestText);        // once for each kind: the text of its kind.oj
+say("load\n" + patchText);           // "ok", or "why ..." lines and "refused"
+say("set lp.cutoff 800");            // "undo unset lp.cutoff\nok"
+say("layout tidy");                  // a place for every node
+```
+
+| Request | Answer |
+|---|---|
+| `kind`, with a manifest after the first line | the kind is known from now on |
+| `load`, with a patch after the first line | the patch is this one |
+| an op | `undo <op>` lines, and with a peer name a `stamped <line>` |
+| `patch`, `check` | the patch as `is <op>` lines; `ok` when it compiles |
+| `peer <name>` | ops are stamped from now on, and what is loaded is stamped now |
+| `merge`, with stamped ops after the first line | `op <op>` for each change, and `problem <reason>` lines if the patch does not compile now |
+| `log` | every stamped op as a `stamped <line>` |
+| `layout` before `load`, an op, `patch`, `check`, `merge`, `log` or `tidy` | the same for the layout, which lists as `at <op>` lines |
+
+- **Two pages merge live.** Each says `peer <name>` and sends the other the `stamped` lines it is answered with, over any connection; the other says `merge` with them. Both then hold the same patch, by the rules of [merging](#merging-two-copies). A page that kept a log says `peer`, then `merge` with the log, and does not `load`.
+- A merge may leave a patch that does not compile. It is still taken, the answer says the problems, and such a patch takes any op that applies until it compiles again.
+- The module checks, edits, lays out and merges. It does not run kinds yet, so a page makes no sound with it alone.
+
 ## What the engine guarantees
 
 - A patch that does not compile never runs. `oj check` prints every problem at once, each naming the node and port.
@@ -383,6 +425,7 @@ oj tell song.oj layout set lp.y 200        # or through the engine, which tells 
 | `oj/` | the `oj` command: kind discovery and build, the WebAssembly sandbox, the service and its socket, the merge log, the layout file, WAV and PNG output |
 | `kinds/` | the shipped kinds |
 | `examples/` | patches that the tests render |
+| `oj-web/` | the core for the browser: one WebAssembly module that edits, checks, lays out and merges |
 | `SKILL.md` | the same guide written for coding agents |
 
 `core/` is its own Cargo workspace, so the current app's build does not change.
@@ -391,7 +434,7 @@ oj tell song.oj layout set lp.y 200        # or through the engine, which tells 
 
 - Clocks on their own threads, jobs that run beside the patch instead of holding it up, and MIDI devices as a source of notes.
 - Stereo versions of the shipped filters and mixers, and more than two channels at `audio.out`. Picture formats other than 8-bit sRGB, reading picture and video files, and compressed PNG output. A picture is copied into a kind's memory when it changes and out again when one is made; that copy is the sandbox's cost per megapixel and has not been measured yet.
-- Live audio output: a served patch runs in time but is not heard. A WebSocket door for clients in a browser. Engines that merge each other's ops live, as they are made.
+- Live audio output: a served patch runs in time but is not heard. A WebSocket door for clients in a browser. Running kinds in the browser. An engine that serves a patch taking part in a live merge.
 - A shipped image generation kind: the worker mechanism it needs is built, a kind that calls a real service is not. Confining a worker on macOS and Windows, and limiting a worker's network to the host it names.
 - Plugin hosting (VST, CLAP) and hardware drivers.
 - Changing a kind's `State` layout resets that kind's nodes; there is no migration.

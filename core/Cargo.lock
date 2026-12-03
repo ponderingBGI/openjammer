@@ -575,6 +575,13 @@ name = "oj-core"
 version = "0.0.0"
 
 [[package]]
+name = "oj-web"
+version = "0.0.0"
+dependencies = [
+ "oj-core",
+]
+
+[[package]]
 name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
