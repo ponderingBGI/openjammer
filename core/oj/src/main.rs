@@ -34,6 +34,9 @@ oj: run Openjammer patches
                                          an op, watch <node.port>, patch, kinds,
                                          check or stop; --listen N keeps printing
                                          what it says for N seconds
+  oj layout <patch>                    give every node a place on the canvas in
+                                         <patch>.layout, keeping the places and
+                                         drawings that are there
   oj merge <patch> [<other patch>]     merge a copy that was edited elsewhere into
                                          a patch, using the logs beside them
                                          (<patch>.log); alone, start or update
@@ -154,6 +157,7 @@ fn main() -> ExitCode {
         ["tell", patch, line @ ..] if !line.is_empty() => {
             tell(Path::new(patch), &line.join(" "), &args)
         }
+        ["layout", patch] => layout(Path::new(patch)),
         ["merge", patch] => merge(Path::new(patch), None, &args),
         ["merge", patch, other] => merge(Path::new(patch), Some(Path::new(other)), &args),
         ["bench"] => bench(1000, &args),
@@ -202,9 +206,37 @@ fn problems(loaded: &oj::Loaded, name: &Path) -> Vec<String> {
     lines
 }
 
+/// Read a layout file and check it. `Ok(None)` when there is none.
+fn read_layout(path: &Path) -> Result<Option<(String, Patch)>, Vec<String>> {
+    let name = path.display().to_string();
+    match std::fs::read_to_string(path) {
+        Ok(text) => {
+            let layout = oj::layout::read(&name, &text)?;
+            Ok(Some((text, layout)))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(vec![format!("{name}: {e}")]),
+    }
+}
+
 fn check(path: &Path, args: &Args) -> Outcome {
+    if oj::layout::is_layout(path) {
+        let (_, layout) =
+            read_layout(path)?.ok_or_else(|| vec![format!("{}: no such file", path.display())])?;
+        println!("{}: ok ({} items)", path.display(), layout.nodes.len());
+        return Ok(());
+    }
     let loaded = load(path, &args.kinds)?;
-    let lines = problems(&loaded, path);
+    let mut lines = problems(&loaded, path);
+    // The layout beside a patch is checked with it.
+    let beside = oj::layout::file(path);
+    let layout = match read_layout(&beside) {
+        Ok(layout) => layout,
+        Err(more) => {
+            lines.extend(more);
+            None
+        }
+    };
     if !lines.is_empty() {
         return Err(lines);
     }
@@ -214,6 +246,22 @@ fn check(path: &Path, args: &Args) -> Outcome {
         loaded.patch.nodes.len(),
         loaded.patch.wires.len()
     );
+    if let Some((_, layout)) = layout {
+        let gone = oj::layout::stale(&loaded.patch, &layout);
+        println!("{}: ok ({} items)", beside.display(), layout.nodes.len());
+        if !gone.is_empty() {
+            println!(
+                "note: it places {} that the patch does not have; `oj layout` tidies it",
+                gone.join(", ")
+            );
+        }
+        for drawing in oj::layout::taken(&loaded.patch, &layout) {
+            println!(
+                "note: `{}` is a {} with the id of a node of the patch, so the node has no place; give the drawing another id",
+                drawing.id, drawing.kind
+            );
+        }
+    }
     if args.clocks {
         let program = compile(&loaded.patch, &loaded.library.specs())
             .map_err(|errors| errors.iter().map(ToString::to_string).collect::<Vec<_>>())?;
@@ -356,19 +404,34 @@ fn run_render(path: &Path, args: &Args) -> Outcome {
 fn apply_op(path: &Path, line: &str, args: &Args) -> Outcome {
     // The text read here is the text that is checked and the text that is
     // written back, so the file never receives an op that was checked
-    // against something else.
+    // against something else, and nobody else writes it in between.
+    let _turn = oj::turn(path).map_err(|e| vec![format!("{}: {e}", path.display())])?;
     let mut text =
         std::fs::read_to_string(path).map_err(|e| vec![format!("{}: {e}", path.display())])?;
-    let mut loaded = oj::parse(path, &text, &args.kinds)?;
     let op = Op::parse(line)
         .map_err(|e| vec![e.to_string()])?
         .ok_or_else(|| vec!["empty op".to_string()])?;
-    let undo = loaded.patch.apply(&op).map_err(|e| vec![e.to_string()])?;
-    compile(&loaded.patch, &loaded.library.specs()).map_err(|errors| {
-        let mut lines: Vec<String> = errors.iter().map(ToString::to_string).collect();
+    let refused = |mut lines: Vec<String>| {
         lines.push("the op was refused and the file is unchanged".to_string());
         lines
-    })?;
+    };
+    let undo = if oj::layout::is_layout(path) {
+        // Like a patch, a layout is checked after the op and not before, so
+        // an op can mend a layout that is wrong.
+        let mut layout = Patch::parse(&text).map_err(|errors| {
+            let named = errors.iter().map(|e| format!("{}: {e}", path.display()));
+            named.collect::<Vec<_>>()
+        })?;
+        let undo = layout.apply(&op).map_err(|e| vec![e.to_string()])?;
+        oj::layout::check(&layout).map_err(refused)?;
+        undo
+    } else {
+        let mut loaded = oj::parse(path, &text, &args.kinds)?;
+        let undo = loaded.patch.apply(&op).map_err(|e| vec![e.to_string()])?;
+        compile(&loaded.patch, &loaded.library.specs())
+            .map_err(|errors| refused(errors.iter().map(ToString::to_string).collect()))?;
+        undo
+    };
     if !text.is_empty() && !text.ends_with('\n') {
         text.push('\n');
     }
@@ -383,6 +446,7 @@ fn apply_op(path: &Path, line: &str, args: &Args) -> Outcome {
 
 fn fmt(path: &Path) -> Outcome {
     let name = path.display();
+    let _turn = oj::turn(path).map_err(|e| vec![format!("{name}: {e}")])?;
     let text = std::fs::read_to_string(path).map_err(|e| vec![format!("{name}: {e}")])?;
     let patch = Patch::parse(&text).map_err(|errors| {
         errors
@@ -556,12 +620,13 @@ fn tell(patch: &Path, line: &str, args: &Args) -> Outcome {
 }
 
 /// Bring the log of a patch up to date, and merge another copy into it.
-fn merge(path: &Path, other: Option<&Path>, args: &Args) -> Outcome {
+fn merge_file(path: &Path, other: Option<&Path>, args: &Args) -> Outcome {
     let read = |path: &Path| {
         std::fs::read_to_string(path).map_err(|e| vec![format!("{}: {e}", path.display())])
     };
     let name = path.display();
     let peer = oj::sync::peer().map_err(|e| vec![e])?;
+    let _turn = oj::turn(path).map_err(|e| vec![format!("{name}: {e}")])?;
     let mut text = read(path)?;
     let mut mine = oj::sync::open(path, &text, &peer)?;
     if let Some(other) = other {
@@ -623,17 +688,109 @@ fn merge(path: &Path, other: Option<&Path>, args: &Args) -> Outcome {
     for op in &changes {
         println!("  {op}");
     }
-    let compiled = oj::parse(path, &text, &args.kinds).and_then(|loaded| {
-        compile(&loaded.patch, &loaded.library.specs())
-            .map(drop)
-            .map_err(|errors| errors.iter().map(ToString::to_string).collect())
-    });
+    let compiled = if oj::layout::is_layout(path) {
+        oj::layout::read(&name.to_string(), &text).map(drop)
+    } else {
+        oj::parse(path, &text, &args.kinds).and_then(|loaded| {
+            compile(&loaded.patch, &loaded.library.specs())
+                .map(drop)
+                .map_err(|errors| errors.iter().map(ToString::to_string).collect())
+        })
+    };
     compiled.map_err(|mut lines: Vec<String>| {
         lines.push(format!(
             "{name} is merged and written, but it does not compile: mend it with an op or by hand"
         ));
         lines
     })
+}
+
+/// Merge a patch, and with it the layout beside it when there is one: a
+/// layout is merged by the same rules, with a log of its own.
+fn merge(path: &Path, other: Option<&Path>, args: &Args) -> Outcome {
+    let first = merge_file(path, other, args);
+    let beside = oj::layout::file(path);
+    let theirs = other.map(oj::layout::file);
+    let second = match (beside.exists(), &theirs) {
+        _ if oj::layout::is_layout(path) => Ok(()),
+        (true, Some(theirs)) if theirs.exists() => merge_file(&beside, Some(theirs), args),
+        // An empty layout to merge into is made only if there is still
+        // none: one that someone wrote a moment ago is kept as it is.
+        (false, Some(theirs)) if theirs.exists() => {
+            let made = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&beside);
+            match made {
+                Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => {
+                    Err(vec![format!("{}: {e}", beside.display())])
+                }
+                _ => merge_file(&beside, Some(theirs), args),
+            }
+        }
+        // The other side has no layout: the log of this one still takes in
+        // what was edited here.
+        (true, _) => merge_file(&beside, None, args),
+        (false, _) => Ok(()),
+    };
+    match (first, second) {
+        (Ok(()), Ok(())) => Ok(()),
+        (first, second) => Err([first.err(), second.err()]
+            .into_iter()
+            .flatten()
+            .flatten()
+            .collect()),
+    }
+}
+
+/// Give every node of a patch a place in the layout beside it.
+fn layout(path: &Path) -> Outcome {
+    let name = path.display();
+    let text = std::fs::read_to_string(path).map_err(|e| vec![format!("{name}: {e}")])?;
+    let patch = Patch::parse(&text).map_err(|errors| {
+        errors
+            .iter()
+            .map(|e| format!("{name}: {e}"))
+            .collect::<Vec<_>>()
+    })?;
+    let beside = oj::layout::file(path);
+    let _turn = oj::turn(&beside).map_err(|e| vec![format!("{}: {e}", beside.display())])?;
+    let (mut text, layout) = read_layout(&beside)?.unwrap_or_default();
+    // An id is used once in a layout, so a drawing that has the id of a node
+    // leaves that node without a place. That is said, not passed over.
+    let taken = oj::layout::taken(&patch, &layout);
+    if !taken.is_empty() {
+        let mut lines: Vec<String> = taken
+            .iter()
+            .map(|n| {
+                format!(
+                    "{}: `{}` is a {} with the id of a node of the patch, so the node can have no place",
+                    beside.display(),
+                    n.id,
+                    n.kind
+                )
+            })
+            .collect();
+        lines.push("give the drawing another id, then run `oj layout` again".to_string());
+        return Err(lines);
+    }
+    let ops = oj::layout::tidy(&patch, &layout);
+    if ops.is_empty() {
+        println!("{}: every node has its place", beside.display());
+        return Ok(());
+    }
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    for op in &ops {
+        text.push_str(&format!("{op}\n"));
+    }
+    oj::replace(&beside, &text).map_err(|e| vec![format!("{}: {e}", beside.display())])?;
+    println!("{}: {} change(s)", beside.display(), ops.len());
+    for op in &ops {
+        println!("  {op}");
+    }
+    Ok(())
 }
 
 fn build(patch: Option<&Path>, args: &Args) -> Outcome {

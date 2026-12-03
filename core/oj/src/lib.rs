@@ -8,6 +8,7 @@
 pub mod confine;
 pub mod hash;
 pub mod kinds;
+pub mod layout;
 pub mod play;
 pub mod png;
 pub mod sandbox;
@@ -77,6 +78,38 @@ pub fn replace(path: &Path, text: &str) -> std::io::Result<()> {
         let _ = std::fs::remove_file(&beside);
     }
     written
+}
+
+/// Held while a file is read, changed and replaced, so that two writers do
+/// not both start from the same text and one of them loses its change. The
+/// file is free again when this is dropped.
+pub struct Turn(#[allow(dead_code)] std::fs::File);
+
+/// Wait for a turn at changing a file. Every writer of a patch or a layout
+/// takes one: `oj op`, `oj layout`, `oj merge` and the service of `oj serve`.
+///
+/// The lock is a file of its own, named after the path of the file it stands
+/// for and kept in `~/.cache/openjammer/locks` (or the temporary folder when
+/// there is no home), because the file itself is replaced by every write and
+/// a lock on it would be a lock on the old copy.
+pub fn turn(path: &Path) -> std::io::Result<Turn> {
+    let folder = path.parent().filter(|p| !p.as_os_str().is_empty());
+    let folder = std::fs::canonicalize(folder.unwrap_or(Path::new(".")))?;
+    let whole = folder.join(path.file_name().unwrap_or_default());
+    let mut name = hash::Sha256::default();
+    name.update(whole.as_os_str().as_encoded_bytes());
+    let locks = match std::env::var_os("HOME") {
+        Some(home) if !home.is_empty() => Path::new(&home).join(".cache/openjammer/locks"),
+        _ => std::env::temp_dir().join("openjammer-locks"),
+    };
+    std::fs::create_dir_all(&locks)?;
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(locks.join(format!("{}.lock", hash::hex(&name.finish()))))?;
+    file.lock()?;
+    Ok(Turn(file))
 }
 
 /// Where the results of jobs are kept between runs: the folder in

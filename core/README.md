@@ -288,9 +288,10 @@ A client says `hello oj 1` and then one request a line. `oj tell` does the greet
 | `patch` | the patch that runs, as `is <op>` lines |
 | `kinds` | one `kind <json>` line per kind |
 | `check` | `ok` when the patch file and the kinds on disk are what runs |
+| `layout`, `layout <op>` | the layout file as `at <op>` lines; or an op on it, answered like an op |
 | `stop`, `bye` | end the service, or the conversation |
 
-To every client the engine also says `op <op>` for each op it took from anyone, `failed <reason>` when a node fails, `print <node> <text>` for a `ctl.print`, `reloaded` when it took over a patch file that something else changed, and `problem <reason>` when a file on disk could not be used.
+To every client the engine also says `op <op>` for each op it took from anyone, `failed <reason>` when a node fails, `print <node> <text>` for a `ctl.print`, `layout <op>` for each op on the layout, `reloaded` when it took over a patch file that something else changed, and `problem <reason>` when a file on disk could not be used.
 
 - An op that would not compile is refused and changes nothing. The patch that last compiled keeps running whatever arrives.
 - The engine follows the files. Save the patch in an editor, or run `oj op` on it, and the engine takes the new file over; if it does not compile, the engine says why and keeps running the patch as it was. Edit a kind's `kind.rs` and the rebuilt kind takes the place of the old one between two blocks. Kinds are built on a thread of their own, so the patch does not wait for the compiler.
@@ -326,6 +327,39 @@ A merge always gives a patch, but it may not compile: two wires that are each fi
 
 Two engines that serve the same patch do not yet send each other ops as they are made; merging is between files.
 
+## Where things are: the layout
+
+A patch says what is connected, not where it is drawn. Positions, sizes and drawings live in a second file beside it, `song.oj.layout`, written in the same six ops. The engine never runs it, and a patch without one works: a canvas lays it out itself.
+
+```
+node osc place x=0 y=0
+node lp place x=240 y=0 colour=1,0.6,0.1
+node note draw.text x=40 y=-60 text="the bass"
+node hint draw.arrow from="note" to="osc"
+```
+
+```bash
+oj layout song.oj                          # a place for every node that has none
+oj op song.oj.layout set lp.y 200          # edit it like a patch
+oj tell song.oj layout set lp.y 200        # or through the engine, which tells every client
+```
+
+| Kind | What it is | Inputs |
+|---|---|---|
+| `place` | where the patch node of the same id is drawn | `x`, `y`, `z`, `w`, `h` (0 lets the canvas choose), `colour`, `folded` |
+| `draw.rect` | a box, to frame a group | `x`, `y`, `z`, `w`, `h`, `colour`, `fill`, `line`, `round`, `text` |
+| `draw.text` | a note | `x`, `y`, `z`, `w`, `text`, `size`, `colour` |
+| `draw.arrow` | an arrow from `x`,`y` to `x2`,`y2`; `from` and `to` name items its ends follow | `x`, `y`, `z`, `x2`, `y2`, `from`, `to`, `colour`, `line`, `text` |
+| `draw.ink` | a freehand line: `points` is `x,y` pairs with spaces between, from its `x`,`y` | `x`, `y`, `z`, `points`, `colour`, `line` |
+
+- One unit is one pixel at a zoom of one. `x` grows to the right, `y` downwards. Every item also takes `z`: items are drawn from the lowest `z` up, and items with the same `z` in the order of their ids. The order of the file means nothing, as in a patch, so a merge keeps what is on top.
+- `oj check song.oj` checks the layout too: an unknown kind, a value out of range or a wire in a layout is a problem. A place whose node is gone is only noted, and `oj layout` removes it.
+- `oj layout` puts new nodes in columns from left to right along the wires, below what already stands in a column, and never moves a place that exists.
+- An id is used once in a layout, so a drawing with the id of a node leaves that node without a place: `oj check` notes it and `oj layout` refuses until the drawing has another id.
+- Every writer of a patch or a layout (`oj op`, `oj layout`, `oj merge`, the engine) waits for its turn at the file, so ops made at the same moment from several programs all arrive. An op is checked after it is applied, so an op can mend a layout that is wrong.
+- Through the engine, `layout <op>` is answered like an op and said to every client as `layout <op>`; `layout` alone lists the file as `at <op>` lines. The engine keeps no layout in memory: the file is the layout, so an edit by hand is there at the next request.
+- `oj merge` merges the layout beside a patch with it, by the same rules and with a log of its own (`song.oj.layout.log`).
+
 ## What the engine guarantees
 
 - A patch that does not compile never runs. `oj check` prints every problem at once, each naming the node and port.
@@ -345,8 +379,8 @@ Two engines that serve the same patch do not yet send each other ops as they are
 
 | Path | What |
 |---|---|
-| `oj-core/` | patch, ops, kind manifests, compiler, executor, merge rules. `no_std`, no dependencies, no `unsafe` |
-| `oj/` | the `oj` command: kind discovery and build, the WebAssembly sandbox, the service and its socket, the merge log, WAV and PNG output |
+| `oj-core/` | patch, ops, kind manifests, compiler, executor, merge rules, layout rules. `no_std`, no dependencies, no `unsafe` |
+| `oj/` | the `oj` command: kind discovery and build, the WebAssembly sandbox, the service and its socket, the merge log, the layout file, WAV and PNG output |
 | `kinds/` | the shipped kinds |
 | `examples/` | patches that the tests render |
 | `SKILL.md` | the same guide written for coding agents |
