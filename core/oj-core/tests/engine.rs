@@ -1,8 +1,8 @@
 //! The compiler and the executor together, with kinds written as plain Rust.
 
 use oj_core::{
-    compile, parse_kind, Blob, Const, Engine, Event, Io, KindSpec, Kinds, Patch, Runner, Slot,
-    Step, AUDIO, EVENTS_PER_BLOCK, MAIN, SILENCE,
+    compile, parse_kind, Blob, Const, Engine, Event, Fail, Failed, Io, KindSpec, Kinds, Patch,
+    Runner, Slot, Step, AUDIO, EVENTS_PER_BLOCK, MAIN, SILENCE,
 };
 
 fn kinds() -> Kinds {
@@ -715,4 +715,36 @@ fn a_job_gets_busy_and_progress_and_runs_on_the_main_clock() {
     .unwrap();
     let program = compile(&patch, &kinds).unwrap();
     assert_eq!(program.clocks[..3], [MAIN, MAIN, MAIN]);
+}
+
+#[test]
+fn a_manifest_says_what_an_output_does_on_failure_and_what_the_kind_may_use() {
+    let kind = parse_kind(
+        "kind k\nlimit time 2.5\nlimit memory 64\nin audio stream\nin side stream\n\
+         out side stream fail=bypass\nout audio stream\nout level value\nout gate value fail=zero\nout hits event trigger",
+    )
+    .unwrap();
+    assert_eq!((kind.time_limit, kind.memory_limit), (Some(2.5), Some(64)));
+    let fails: Vec<Fail> = kind.outs.iter().map(|p| p.fail).collect();
+    assert_eq!(
+        fails,
+        [Fail::Bypass, Fail::Zero, Fail::Hold, Fail::Zero, Fail::Zero]
+    );
+    // A bypassed output carries the input of its own name.
+    let kinds: Kinds = [("k".to_string(), kind)].into_iter().collect();
+    let program = compile(&Patch::parse("node n k").unwrap(), &kinds).unwrap();
+    assert_eq!(program.steps[0].failed[0], Failed::Bypass(1));
+    for bad in [
+        "kind k\nin a value fail=zero",
+        "kind k\nout a stream fail=hold",
+        "kind k\nout a value fail=bypass",
+        "kind k\nout a stream fail=bypass",
+        "kind k\nout a event trigger fail=zero",
+        "kind k\nout a value fail=sometimes",
+        "kind k\nlimit time 0",
+        "kind k\nlimit memory 1.5",
+        "kind k\nlimit speed 3",
+    ] {
+        assert!(parse_kind(bad).is_err(), "{bad:?} must be refused");
+    }
 }

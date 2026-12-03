@@ -111,6 +111,20 @@ impl Io<'_> {
         }
     }
 
+    /// Copy a stream input to a stream output, as a node that lets its
+    /// sound through untouched does.
+    pub fn pass(&mut self, input: &Input, slot: Slot) {
+        let (Slot::Stream(from), Slot::Stream(to)) = (input.slot, slot) else {
+            return;
+        };
+        if to == SILENCE || from == to {
+            return;
+        }
+        let frames = self.frames.min(self.block);
+        let (from, to) = (from as usize * self.block, to as usize * self.block);
+        self.streams.copy_within(from..from + frames, to);
+    }
+
     /// Publish a value output.
     pub fn set_value(&mut self, slot: Slot, value: f32) {
         if let Slot::Value(v) = slot {

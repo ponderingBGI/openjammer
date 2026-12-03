@@ -219,19 +219,12 @@ fn a_kind_that_panics_is_silenced_and_the_patch_keeps_running() {
     );
 }
 
-#[test]
-fn a_failed_kind_stops_driving_the_values_it_set() {
-    let scratch = Scratch::new("crashvalue");
-    scratch.kind(
-        "test.open",
-        "kind test.open\nout gain value\n",
-        "pub struct State { blocks: u32 }\npub fn process(s: &mut State, p: &Ports) {\n    s.blocks += 1;\n    p.set(OUT_GAIN, 1.0);\n    let reach = if s.blocks > 3 { 99 } else { 0 };\n    let _ = [0u8; 1][reach];\n}\n",
-    );
-    let patch = scratch.write(
-        "crash.oj",
-        "node osc audio.sine\nnode open test.open\nnode amp audio.gain\nnode out audio.out\n\
-         wire open.gain -> amp.gain\nwire osc.audio -> amp.audio\nwire amp.audio -> out.audio\n",
-    );
+/// Render a patch whose node `open` sets a gain and fails after three
+/// blocks, and return the peak before and well after the failure.
+fn peaks_around_a_failure(name: &str, manifest: &str, source: &str, patch: &str) -> (f32, f32) {
+    let scratch = Scratch::new(name);
+    scratch.kind("test.fails", manifest, source);
+    let patch = scratch.write("crash.oj", patch);
     let wav = scratch.0.join("out.wav");
     let ran = oj(&[
         "render",
@@ -241,15 +234,156 @@ fn a_failed_kind_stops_driving_the_values_it_set() {
         "--out",
         &wav.display().to_string(),
     ]);
-    assert!(ran.err.contains("node 'open' was silenced"), "{}", ran.err);
+    assert!(ran.err.contains("node 'bad' was silenced"), "{}", ran.err);
     let samples = wav_samples(&wav);
-    let early_peak = samples[..128].iter().fold(0f32, |m, s| m.max(s.abs()));
-    let late_peak = samples[4_800..].iter().fold(0f32, |m, s| m.max(s.abs()));
+    let peak = |part: &[f32]| part.iter().fold(0f32, |m, s| m.max(s.abs()));
+    (peak(&samples[..128]), peak(&samples[4_800..]))
+}
+
+const OPENS_THEN_FAILS: &str = "pub struct State { blocks: u32 }\npub fn process(s: &mut State, p: &Ports) {\n    s.blocks += 1;\n    p.set(OUT_GAIN, 1.0);\n    let reach = if s.blocks > 3 { 99 } else { 0 };\n    let _ = [0u8; 1][reach];\n}\n";
+const GATED: &str =
+    "node osc audio.sine\nnode bad test.fails\nnode amp audio.gain\nnode out audio.out\n\
+     wire bad.gain -> amp.gain\nwire osc.audio -> amp.audio\nwire amp.audio -> out.audio\n";
+
+#[test]
+fn a_failed_kind_holds_the_values_it_set() {
+    let manifest = "kind test.fails\nout gain value\n";
+    let (early, late) = peaks_around_a_failure("crashhold", manifest, OPENS_THEN_FAILS, GATED);
+    assert!(early > 0.1, "the gate was open at first, peak {early}");
+    assert!(late > 0.1, "and stays where the kind left it, peak {late}");
+}
+
+#[test]
+fn a_failed_kind_drops_a_value_that_says_zero() {
+    let manifest = "kind test.fails\nout gain value fail=zero\n";
+    let (early, late) = peaks_around_a_failure("crashzero", manifest, OPENS_THEN_FAILS, GATED);
+    assert!(early > 0.1, "the gate was open at first, peak {early}");
+    assert_eq!(late, 0.0, "the value the failed kind set is gone");
+}
+
+#[test]
+fn a_failed_effect_is_silent_or_lets_the_sound_through() {
+    let source = "pub struct State { blocks: u32 }\npub fn process(s: &mut State, p: &Ports) {\n    s.blocks += 1;\n    for (out, x) in p.output(OUT_AUDIO).iter_mut().zip(p.input(IN_AUDIO)) {\n        *out = *x * 0.5;\n    }\n    let reach = if s.blocks > 3 { 99 } else { 0 };\n    let _ = [0u8; 1][reach];\n}\n";
+    let patch = "node osc audio.sine level=0.8\nnode bad test.fails\nnode out audio.out\n\
+                 wire osc.audio -> bad.audio\nwire bad.audio -> out.audio\n";
+    let silent = "kind test.fails\nin audio stream\nout audio stream\n";
+    let (early, late) = peaks_around_a_failure("crashsilent", silent, source, patch);
     assert!(
-        early_peak > 0.1,
-        "the gate was open at first, peak {early_peak}"
+        early > 0.01 && early < 0.45,
+        "halved at first, peak {early}"
     );
-    assert_eq!(late_peak, 0.0, "the value the failed kind set is gone");
+    assert_eq!(late, 0.0, "a stream is silent unless it says otherwise");
+    let through = "kind test.fails\nin audio stream\nout audio stream fail=bypass\n";
+    let (_, late) = peaks_around_a_failure("crashbypass", through, source, patch);
+    assert!(late > 0.7, "the sound passes untouched, peak {late}");
+}
+
+#[test]
+fn a_job_that_failed_runs_again_when_its_inputs_change() {
+    let scratch = Scratch::new("jobagain");
+    // Counts its ticks: 0, 0, 1, 2, 3 over a second.
+    scratch.kind(
+        "test.count",
+        "kind test.count\nclock own\nin rate value default=4\nout n value\n",
+        "pub struct State { n: u32 }\npub fn process(s: &mut State, p: &Ports) {\n    p.set(OUT_N, s.n as f32);\n    if p.frames > 0 { s.n += 1; }\n}\n",
+    );
+    // Cannot do 1.
+    scratch.kind(
+        "test.picky",
+        "kind test.picky\nclock job\nin v value\nout tens value\n",
+        "pub struct State;\npub fn process(_: &mut State, p: &Ports) {\n    let v = p.value(IN_V);\n    let _ = [0u8; 1][(v == 1.0) as usize];\n    p.set(OUT_TENS, v * 10.0 + 5.0);\n}\n",
+    );
+    let patch = scratch.write(
+        "again.oj",
+        "node count test.count\nnode job test.picky\nnode read ctl.probe rate=20\n\
+         wire count.n -> job.v\nwire job.tens -> read.a\nwire job.busy -> read.b\n",
+    );
+    let csv = scratch.0.join("out.csv");
+    let csv = csv.display().to_string();
+    let ran = oj(&["render", &patch, "--seconds", "1", "--values", &csv]);
+    assert!(!ran.ok);
+    assert_eq!(
+        ran.err.matches("node 'job' failed a job").count(),
+        1,
+        "{}",
+        ran.err
+    );
+    assert!(ran.out.contains("jobs: 3 ran"), "{}", ran.out);
+    let rows = std::fs::read_to_string(&csv).unwrap();
+    let tens: Vec<&str> = rows
+        .lines()
+        .skip(1)
+        .map(|l| l.split(',').nth(2).unwrap())
+        .collect();
+    assert!(tens.contains(&"5") && tens.contains(&"25"), "{rows}");
+    assert!(!tens.contains(&"15"), "the failed job gave nothing: {rows}");
+    assert_eq!(rows.lines().last().unwrap(), "0.950000,read,35,0,0,0");
+}
+
+#[test]
+fn a_kind_is_held_to_the_time_and_memory_it_may_use() {
+    let scratch = Scratch::new("limits");
+    // Half a megapixel is 2 MiB of pixels: too much for a kind allowed two, which a kind's own start takes half of.
+    scratch.kind(
+        "test.big",
+        "kind test.big\nlimit memory 2\nout picture value picture\n",
+        "pub struct State;\npub fn process(_: &mut State, p: &Ports) {\n    p.new_picture(OUT_PICTURE, 1024, 512);\n}\n",
+    );
+    scratch.kind(
+        "test.roomy",
+        "kind test.roomy\nlimit memory 8\nout picture value picture\n",
+        "pub struct State;\npub fn process(_: &mut State, p: &Ports) {\n    p.new_picture(OUT_PICTURE, 1024, 512);\n}\n",
+    );
+    // About a third of a second of work in one run.
+    let slow = "pub struct State { n: u32 }\npub fn process(s: &mut State, p: &Ports) {\n    if p.frames == 0 { return; }\n    for i in 0..SPINS {\n        s.n = s.n.wrapping_mul(31).wrapping_add(i) ^ (s.n >> 3);\n    }\n    p.set(OUT_N, 1.0);\n}\n";
+    scratch.kind(
+        "test.slow",
+        "kind test.slow\nclock own\nin rate value default=1\nout n value\n",
+        &slow.replace("SPINS", "2_000_000_000u32"),
+    );
+    scratch.kind(
+        "test.patient",
+        "kind test.patient\nclock own\nlimit time 30\nin rate value default=1\nout n value\n",
+        &slow.replace("SPINS", "2_000_000_000u32"),
+    );
+    let patch = scratch.write(
+        "limits.oj",
+        "node big test.big\nnode roomy test.roomy\nnode a picture.out\nnode b picture.out\n\
+         wire big.picture -> a.picture\nwire roomy.picture -> b.picture\n\
+         node slow test.slow\nnode patient test.patient\nnode read ctl.probe rate=2\n\
+         wire slow.n -> read.a\nwire patient.n -> read.b\n",
+    );
+    let csv = scratch.0.join("out.csv");
+    let ran = oj(&[
+        "render",
+        &patch,
+        "--seconds",
+        "1",
+        "--values",
+        &csv.display().to_string(),
+    ]);
+    assert!(
+        ran.err.contains("node 'big' was silenced") && ran.err.contains("2 MiB"),
+        "{}",
+        ran.err
+    );
+    assert!(
+        ran.err
+            .contains("node 'slow' was silenced: it ran for longer than the 0.1 s"),
+        "{}",
+        ran.err
+    );
+    assert!(
+        !ran.err.contains("'roomy'") && !ran.err.contains("'patient'"),
+        "{}",
+        ran.err
+    );
+    let rows = std::fs::read_to_string(&csv).unwrap();
+    let last = rows.lines().last().unwrap();
+    assert!(
+        last.ends_with(",0,1,0,0"),
+        "only the patient kind finished: {last}"
+    );
 }
 
 #[test]
@@ -723,12 +857,12 @@ fn a_job_runs_when_its_inputs_change_and_is_answered_from_kept_results() {
     }
     assert_eq!(run().0, "jobs: 1 ran, 0 answered from kept results");
 
-    // A job that fails is silenced and nothing is kept for it.
+    // A job that fails is reported and nothing is kept for it.
     square("[0.0][v as usize]");
     for _ in 0..2 {
         let ran = oj_keeping(&store, &["render", &patch, "--seconds", "0.1"]);
         assert!(!ran.ok);
-        assert!(ran.err.contains("node 'sq' was silenced"), "{}", ran.err);
+        assert!(ran.err.contains("node 'sq' failed a job"), "{}", ran.err);
         assert!(
             !ran.out.contains("answered from kept results"),
             "{}",
@@ -931,13 +1065,13 @@ fn a_worker_runs_a_job_once_it_is_allowed_and_reaches_only_what_it_needs() {
     let ran = run(&[]);
     assert!(ran.out.contains("saw: read me"), "{} {}", ran.out, ran.err);
 
-    // A worker that fails or never answers silences its node.
+    // A worker that fails or never answers fails the job.
     write("fail", &shared);
     let ran = run(&[]);
     assert!(!ran.ok);
     assert!(
         ran.err
-            .contains("node 'shout' was silenced: the worker failed: asked to"),
+            .contains("node 'shout' failed a job: the worker failed: asked to"),
         "{}",
         ran.err
     );

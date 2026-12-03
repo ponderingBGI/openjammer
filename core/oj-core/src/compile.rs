@@ -1,7 +1,7 @@
 //! The graph compiler: checks a patch against its kinds and turns it into a
 //! flat schedule the executor can run without thinking.
 
-use crate::kind::{Flow, Kinds, PortSpec};
+use crate::kind::{Fail, Flow, Kinds, PortSpec};
 use crate::patch::Patch;
 use crate::text::{Const, Error};
 use alloc::collections::{BTreeMap, BinaryHeap};
@@ -60,6 +60,19 @@ pub struct Step {
     pub ins: Vec<Input>,
     /// Outputs in the kind's manifest order.
     pub outs: Vec<Slot>,
+    /// What each output does once the node has failed, in the same order.
+    pub failed: Vec<Failed>,
+}
+
+/// What one output of a failed node does on every block from then on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Failed {
+    /// It goes to nothing: silence, 0, black, the empty text.
+    Zero,
+    /// It keeps what it last held.
+    Hold,
+    /// It carries the stream of the input with this index in [`Step::ins`].
+    Bypass(u32),
 }
 
 /// The clock every node with a stream or an event port runs on.
@@ -431,11 +444,34 @@ pub fn compile(patch: &Patch, kinds: &Kinds) -> Result<Program, Vec<Error>> {
             }
         }
         out_slots[i] = outs.clone();
+        let failed = spec
+            .outs
+            .iter()
+            .map(|port| match port.fail {
+                Fail::Zero => Failed::Zero,
+                Fail::Hold => Failed::Hold,
+                // The input of the same name, else the first stream input.
+                // The kind's manifest was checked to have one.
+                Fail::Bypass => {
+                    let streams = || {
+                        spec.ins
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, p)| p.flow == Flow::Stream)
+                    };
+                    let found = streams()
+                        .find(|(_, p)| p.name == port.name)
+                        .or_else(|| streams().next());
+                    found.map_or(Failed::Zero, |(at, _)| Failed::Bypass(at as u32))
+                }
+            })
+            .collect();
         let step = Step {
             node: i as u32,
             kind,
             ins,
             outs,
+            failed,
         };
         match clocks[i] {
             AUDIO => steps.push(step),

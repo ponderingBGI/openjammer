@@ -13,7 +13,9 @@
 
 use crate::hash;
 use crate::kinds::Library;
-use oj_core::{Blob, Event, Flow, Io, KindSpec, Program, Runner, Slot, Step, EVENTS_PER_BLOCK};
+use oj_core::{
+    Blob, Event, Failed, Flow, Io, KindSpec, Program, Runner, Slot, Step, EVENTS_PER_BLOCK,
+};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -49,17 +51,55 @@ pub fn picture_size(bytes: &[u8]) -> Option<(u32, u32)> {
     let after = bytes.len().checked_sub(PICTURE_HEAD)?;
     (word(8)? == RGBA8 && after == pixels).then_some((width, height))
 }
-/// Watchdog ticks a kind may run for in a block.
-const PATIENCE: u64 = 2;
-/// Watchdog ticks a job may run for: ten minutes.
-const JOB_PATIENCE: u64 = 12_000;
-/// Watchdog ticks a job may run for: `OJ_JOB_SECONDS` when it is set, for
-/// jobs that are known to be quick or slow.
-fn job_patience() -> u64 {
-    let seconds = std::env::var("OJ_JOB_SECONDS")
-        .ok()
-        .and_then(|s| s.parse::<u64>().ok());
-    seconds.map_or(JOB_PATIENCE, |s| s.max(1) * 1000 / TICK.as_millis() as u64)
+/// Seconds one run of a node may take unless its kind says otherwise.
+const PATIENCE: f32 = 0.1;
+/// Seconds a job may take unless its kind says otherwise: ten minutes.
+const JOB_PATIENCE: f32 = 600.0;
+/// Mebibytes a kind may use for all its nodes unless it says otherwise.
+const MEMORY: u32 = 256;
+
+/// How long one run of a node of this kind may take, in seconds: its
+/// `limit time`, else the host's. `OJ_JOB_SECONDS` overrides both for a job.
+fn time_limit(spec: &KindSpec) -> f32 {
+    let said = std::env::var("OJ_JOB_SECONDS").ok();
+    let said = said
+        .and_then(|s| s.parse::<f32>().ok())
+        .filter(|s| *s > 0.0);
+    match (spec.job, said) {
+        (true, Some(seconds)) => seconds,
+        (true, None) => spec.time_limit.unwrap_or(JOB_PATIENCE),
+        (false, _) => spec.time_limit.unwrap_or(PATIENCE),
+    }
+}
+
+/// What the sandbox holds its kinds to. Every growth of a kind's memory,
+/// by the host or by the kind, is checked against the kind in turn.
+struct Limits {
+    /// Bytes the memory of the kind in turn may reach.
+    memory: usize,
+    /// Whether a growth was refused since this was last cleared.
+    refused: bool,
+}
+
+impl wasmtime::ResourceLimiter for Limits {
+    fn memory_growing(
+        &mut self,
+        _current: usize,
+        desired: usize,
+        _maximum: Option<usize>,
+    ) -> wasmtime::Result<bool> {
+        self.refused |= desired > self.memory;
+        Ok(desired <= self.memory)
+    }
+
+    fn table_growing(
+        &mut self,
+        _current: usize,
+        desired: usize,
+        _maximum: Option<usize>,
+    ) -> wasmtime::Result<bool> {
+        Ok(desired <= 65_536)
+    }
 }
 
 /// How often the watchdog ticks. A kind stuck for two ticks is stopped.
@@ -86,6 +126,11 @@ struct Loaded {
     laid_at: usize,
     state_bytes: usize,
     next_state: usize,
+    /// Bytes the kind's memory may reach, and the same in mebibytes.
+    room: usize,
+    mebibytes: u32,
+    /// Seconds one run of a node may take.
+    seconds: f32,
 }
 
 #[derive(Clone, Copy)]
@@ -252,7 +297,7 @@ impl Results {
 /// The sandbox: a [`Runner`] for the core's engine.
 pub struct Sandbox {
     engine: Engine,
-    store: Store<()>,
+    store: Store<Limits>,
     max_block: usize,
     loaded: Vec<Loaded>,
     by_kind: HashMap<String, usize>,
@@ -278,7 +323,6 @@ pub struct Sandbox {
     /// The results of jobs.
     pub results: Results,
     seen: HashMap<String, Seen>,
-    patience: u64,
     /// Whether the kind being run is a job, whose outputs start clean.
     fresh: bool,
     worked: Vec<Worked>,
@@ -301,8 +345,16 @@ impl Sandbox {
                 ticker.increment_epoch();
             }
         });
+        let mut store = Store::new(
+            &engine,
+            Limits {
+                memory: 0,
+                refused: false,
+            },
+        );
+        store.limiter(|limits| limits);
         Ok(Sandbox {
-            store: Store::new(&engine, ()),
+            store,
             engine,
             max_block,
             loaded: Vec::new(),
@@ -318,7 +370,6 @@ impl Sandbox {
             faults: Vec::new(),
             results: Results::default(),
             seen: HashMap::new(),
-            patience: PATIENCE,
             fresh: false,
             worked: Vec::new(),
             worked_by_kind: HashMap::new(),
@@ -433,8 +484,20 @@ impl Sandbox {
             ));
         }
         self.store.set_epoch_deadline(2);
-        let instance = Instance::new(&mut self.store, &module, &[])
-            .map_err(|e| format!("kind '{id}': {e}"))?;
+        let mebibytes = spec.memory_limit.unwrap_or(MEMORY);
+        let room = mebibytes as usize * (1 << 20);
+        self.store.data_mut().memory = room;
+        let full = |what: &str| {
+            format!(
+                "kind '{id}' needs more than the {mebibytes} MiB it may use for {what} \
+                 (a 'limit memory' line in its kind.oj sets another size)"
+            )
+        };
+        let instance =
+            Instance::new(&mut self.store, &module, &[]).map_err(|e| match e.to_string() {
+                e if e.contains("memory") => full("what it starts with"),
+                e => format!("kind '{id}': {e}"),
+            })?;
         let missing = |what: &str| format!("kind '{id}' does not export {what}");
         let memory = instance
             .get_memory(&mut self.store, "memory")
@@ -479,7 +542,7 @@ impl Sandbox {
         let grow = (next - table).div_ceil(PAGE) as u64;
         memory
             .grow(&mut self.store, grow)
-            .map_err(|e| format!("kind '{id}': {e}"))?;
+            .map_err(|_| full("its ports"))?;
         let data = memory.data_mut(&mut self.store);
         for (port, at) in ports.iter().enumerate() {
             data[table + port * 4..][..4].copy_from_slice(&(*at as u32).to_le_bytes());
@@ -497,6 +560,9 @@ impl Sandbox {
             laid_at: 0,
             state_bytes,
             next_state: next,
+            room,
+            mebibytes,
+            seconds: time_limit(spec),
         })
     }
 
@@ -513,10 +579,14 @@ impl Sandbox {
         let have = loaded.memory.data_size(&self.store);
         if end > have {
             let pages = (end - have).div_ceil(PAGE) as u64;
-            loaded
-                .memory
-                .grow(&mut self.store, pages)
-                .map_err(|e| format!("out of memory for node '{node}': {e}"))?;
+            self.store.data_mut().memory = loaded.room;
+            loaded.memory.grow(&mut self.store, pages).map_err(|_| {
+                format!(
+                    "node '{node}' does not fit: its kind may use {} MiB for all its nodes \
+                     (a 'limit memory' line in its kind.oj sets another size)",
+                    loaded.mebibytes
+                )
+            })?;
         }
         // Every node starts with a zeroed state. The memory past the last
         // state may have held the texts of an earlier run.
@@ -592,6 +662,7 @@ impl Sandbox {
     /// and publish what it wrote.
     fn run_wasm(&mut self, k: usize, plan: Plan, step: &Step, io: &mut Io<'_>) {
         let loaded = &mut self.loaded[k];
+        self.store.data_mut().memory = loaded.room;
         // Blobs go after the last node state, one after another. The kind
         // writes its own after them.
         let mut arena = loaded.next_state.next_multiple_of(16);
@@ -620,7 +691,11 @@ impl Sandbox {
                     let pages = (arena + need - have).div_ceil(PAGE) as u64;
                     if loaded.memory.grow(&mut self.store, pages).is_err() {
                         loaded.laid.clear();
-                        return self.fault(step, io, "it was given more than its memory holds");
+                        let reason = format!(
+                            "it was given more than the {} MiB its kind may use",
+                            loaded.mebibytes
+                        );
+                        return self.fault(step, io, &reason);
                     }
                 }
             }
@@ -703,7 +778,11 @@ impl Sandbox {
         }
         let arena_word = loaded.table + (step.ins.len() + step.outs.len()) * 4;
         data[arena_word..arena_word + 4].copy_from_slice(&(arena as u32).to_le_bytes());
-        self.store.set_epoch_deadline(self.patience);
+        // The watchdog counts whole ticks and the first may be nearly over,
+        // so one more makes sure a kind is never stopped early.
+        let ticks = (loaded.seconds / TICK.as_secs_f32()).ceil() as u64 + 1;
+        self.store.data_mut().refused = false;
+        self.store.set_epoch_deadline(ticks);
         let call = (
             plan.state as i32,
             loaded.table as i32,
@@ -711,9 +790,22 @@ impl Sandbox {
             io.sample_rate,
         );
         if let Err(trap) = loaded.process.call(&mut self.store, call) {
-            let reason = trap.to_string();
-            let reason = reason.lines().next().unwrap_or("trap");
-            return self.fault(step, io, &format!("its kind failed ({reason})"));
+            let reason = match trap.downcast_ref::<wasmtime::Trap>() {
+                Some(wasmtime::Trap::Interrupt) => format!(
+                    "it ran for longer than the {} s one run may take",
+                    loaded.seconds
+                ),
+                _ if self.store.data().refused => format!(
+                    "it needs more than the {} MiB its kind may use",
+                    loaded.mebibytes
+                ),
+                _ => {
+                    let reason = trap.to_string();
+                    let reason = reason.lines().next().unwrap_or("trap");
+                    format!("its kind failed ({reason})")
+                }
+            };
+            return self.fault(step, io, &reason);
         }
         let mut outside = false;
         // Every number a kind produces is checked before anything else sees it.
@@ -865,10 +957,7 @@ impl Sandbox {
                 })
                 .map(|worker| none.insert(worker)),
         }
-        .and_then(|worker| {
-            let seconds = job_patience() * TICK.as_millis() as u64 / 1000;
-            worker.run(&inputs, Duration::from_secs(seconds))
-        });
+        .and_then(|worker| worker.run(&inputs, Duration::from_secs_f32(time_limit(&worked.spec))));
         let outs = match answer {
             Ok(outs) => outs,
             Err(reason) => {
@@ -979,6 +1068,7 @@ impl Sandbox {
             .iter()
             .map(String::as_str)
             .collect();
+        let faults = self.faults.len();
         match self.results.get(&key, &types) {
             Some(kept) => {
                 for (slot, item) in outs.iter().zip(kept) {
@@ -1000,15 +1090,16 @@ impl Sandbox {
                         let loaded = &self.loaded[k];
                         let state = plan.state..plan.state + loaded.state_bytes;
                         loaded.memory.data_mut(&mut self.store)[state].fill(0);
-                        self.patience = job_patience();
                         self.fresh = true;
                         self.run_wasm(k, plan, step, io);
                         self.fresh = false;
-                        self.patience = PATIENCE;
                     }
                     _ => {}
                 }
-                if matches!(self.plan[step.node as usize].target, Target::Faulted) {
+                if self.faults.len() > faults {
+                    // The same inputs would fail the same way: the node
+                    // waits for other ones.
+                    self.seen.insert(node, Seen { numbers, blobs });
                     return;
                 }
                 let kept = outs
@@ -1032,26 +1123,41 @@ impl Sandbox {
 }
 
 impl Sandbox {
-    /// Silence a node for good and say why.
+    /// Say why a node failed and put its outputs where they go on failure.
+    /// A node is stopped for good. A job only loses this run: it is a
+    /// function of its inputs, so it runs again when they change.
     fn fault(&mut self, step: &Step, io: &mut Io<'_>, reason: &str) {
         let node = &self.node_ids[step.node as usize];
-        self.faults
-            .push(format!("node '{node}' was silenced: {reason}"));
-        self.plan[step.node as usize].target = Target::Faulted;
+        let plan = &mut self.plan[step.node as usize];
+        if plan.job {
+            self.faults
+                .push(format!("node '{node}' failed a job: {reason}"));
+        } else {
+            self.faults
+                .push(format!("node '{node}' was silenced: {reason}"));
+            plan.target = Target::Faulted;
+        }
         silence(step, io);
     }
 }
 
+/// What a failed node gives on every block: each output does what its kind
+/// said it does on failure.
 fn silence(step: &Step, io: &mut Io<'_>) {
-    for slot in &step.outs {
-        match slot {
-            Slot::Stream(_) => io.stream_out(*slot).fill(0.0),
-            Slot::Value(_) => io.set_value(*slot, 0.0),
-            Slot::Colour(_) => io.set_colour(*slot, [0.0, 0.0, 0.0, 1.0]),
-            Slot::Blob(_) => io.set_blob(*slot, Blob::from(&[][..])),
+    for (slot, failed) in step.outs.iter().zip(&step.failed) {
+        match (slot, failed) {
+            (Slot::Stream(_), Failed::Bypass(input)) => {
+                io.pass(&step.ins[*input as usize], *slot);
+            }
+            // A stream buffer is shared with other nodes, so there is
+            // nothing of this node's to hold.
+            (Slot::Stream(_), _) => io.stream_out(*slot).fill(0.0),
             // Event lists start every block empty, which is what a failed
             // kind emits.
-            Slot::Event(_) => {}
+            (Slot::Event(_), _) | (_, Failed::Hold) => {}
+            (Slot::Value(_), _) => io.set_value(*slot, 0.0),
+            (Slot::Colour(_), _) => io.set_colour(*slot, [0.0, 0.0, 0.0, 1.0]),
+            (Slot::Blob(_), _) => io.set_blob(*slot, Blob::from(&[][..])),
         }
     }
 }

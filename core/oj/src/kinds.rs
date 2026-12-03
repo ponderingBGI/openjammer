@@ -423,7 +423,7 @@ impl Library {
     pub fn json(&self) -> String {
         let mut out = String::from("[");
         for (i, (id, found)) in self.kinds.iter().enumerate() {
-            let ports = |list: &[oj_core::PortSpec]| {
+            let ports = |list: &[oj_core::PortSpec], is_out: bool| {
                 let items: Vec<String> = list
                     .iter()
                     .map(|p| {
@@ -454,6 +454,17 @@ impl Library {
                                 let _ = write!(s, ",\"unit\":{}", quote(&p.unit));
                             }
                         }
+                        if is_out {
+                            let _ = write!(
+                                s,
+                                ",\"fail\":\"{}\"",
+                                match p.fail {
+                                    oj_core::Fail::Zero => "zero",
+                                    oj_core::Fail::Hold => "hold",
+                                    oj_core::Fail::Bypass => "bypass",
+                                }
+                            );
+                        }
                         s + "}"
                     })
                     .collect();
@@ -469,6 +480,12 @@ impl Library {
             }
             if found.spec.job {
                 more.push_str(",\"clock\":\"job\"");
+            }
+            if let Some(seconds) = found.spec.time_limit {
+                let _ = write!(more, ",\"time\":{seconds}");
+            }
+            if let Some(mebibytes) = found.spec.memory_limit {
+                let _ = write!(more, ",\"memory\":{mebibytes}");
             }
             if !found.spec.worker.is_empty() {
                 let needs: Vec<String> = found
@@ -490,8 +507,8 @@ impl Library {
                 "{}\n  {{\"id\":{},\"dir\":{dir},\"in\":[{}],\"out\":[{}]{more}}}",
                 if i > 0 { "," } else { "" },
                 quote(id),
-                ports(&found.spec.ins),
-                ports(&found.spec.outs)
+                ports(&found.spec.ins, false),
+                ports(&found.spec.outs, true)
             );
         }
         out + "\n]"
