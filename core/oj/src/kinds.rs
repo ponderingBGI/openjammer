@@ -23,6 +23,10 @@ const HOST_KINDS: &[&str] = &[
     "kind audio.out\nin audio stream",
     "kind ctl.probe\nclock own\nin rate value default=50 min=1 max=1000 unit=Hz\n\
      in a value\nin b value\nin c value\nin d value",
+    "kind ctl.print\nclock own\nin rate value default=10 min=1 max=1000 unit=Hz\n\
+     in text value text",
+    "kind picture.out\nclock own\nin rate value default=30 min=1 max=240 unit=Hz\n\
+     in picture value picture",
 ];
 
 static HELPER: OnceLock<PathBuf> = OnceLock::new();
@@ -331,7 +335,16 @@ impl Library {
                             quote(&p.ty)
                         );
                         if p.flow == oj_core::Flow::Value {
-                            let _ = write!(s, ",\"default\":{}", p.default);
+                            let _ = match &p.default {
+                                oj_core::Const::Number(v) => write!(s, ",\"default\":{v}"),
+                                oj_core::Const::Colour([r, g, b, a]) => {
+                                    write!(s, ",\"default\":[{r},{g},{b},{a}]")
+                                }
+                                oj_core::Const::Text(text) => {
+                                    write!(s, ",\"default\":{}", quote(text))
+                                }
+                                oj_core::Const::Nothing => write!(s, ",\"default\":null"),
+                            };
                             if p.min.is_finite() {
                                 let _ = write!(s, ",\"min\":{}", p.min);
                             }
@@ -448,6 +461,8 @@ fn panic(_: &core::panic::PanicInfo) -> ! {{
 mod prelude {{
     pub const PORT_COUNT: usize = {ports};
     pub const MAX_EVENTS: usize = {events};
+    pub const PICTURE_HEAD: usize = {head};
+    pub const RGBA8: u32 = {rgba8};
     include!("prelude.rs");
 }}
 
@@ -475,6 +490,8 @@ pub unsafe extern "C" fn oj_process(state: i32, table: i32, frames: i32, sample_
         id = spec.id,
         ports = spec.ins.len() + spec.outs.len(),
         events = oj_core::EVENTS_PER_BLOCK,
+        head = crate::sandbox::PICTURE_HEAD,
+        rgba8 = crate::sandbox::RGBA8,
     )
 }
 

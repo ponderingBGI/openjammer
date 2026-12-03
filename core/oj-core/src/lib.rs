@@ -37,8 +37,10 @@ mod kind;
 mod patch;
 mod text;
 
-pub use compile::{compile, Input, Program, Slot, Step, Tick, AUDIO, NO_EVENTS, SILENCE};
-pub use exec::{Engine, Event, Io, Runner, EVENTS_PER_BLOCK};
+pub use compile::{
+    compile, Input, Program, Slot, Step, Tick, AUDIO, MAIN, NO_BLOB, NO_EVENTS, SILENCE,
+};
+pub use exec::{Blob, Engine, Event, Io, Runner, EVENTS_PER_BLOCK};
 pub use kind::{parse_kind, Flow, KindSpec, Kinds, PortSpec};
 pub use patch::{Node, Op, Patch, PortRef, Wire};
-pub use text::Error;
+pub use text::{Const, Error};

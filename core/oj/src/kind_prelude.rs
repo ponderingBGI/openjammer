@@ -6,6 +6,8 @@
 /// constants the host generates from the manifest.
 pub struct Ports {
     table: *const u32,
+    /// Where the next text this block makes will start.
+    arena: core::cell::Cell<usize>,
     /// Frames to render in this block.
     pub frames: usize,
     /// Sample rate of the clock, in Hz.
@@ -15,7 +17,8 @@ pub struct Ports {
 impl Ports {
     #[doc(hidden)]
     pub unsafe fn new(table: *const u32, frames: usize, sample_rate: f32) -> Ports {
-        Ports { table, frames, sample_rate }
+        let arena = core::cell::Cell::new(*table.add(PORT_COUNT) as usize);
+        Ports { table, arena, frames, sample_rate }
     }
 
     fn ptr(&self, port: usize) -> *mut f32 {
@@ -43,6 +46,97 @@ impl Ports {
     /// Publish a value output.
     pub fn set(&self, port: usize, value: f32) {
         unsafe { *self.ptr(port) = value }
+    }
+
+    /// Current colour of a colour input: red, green, blue and alpha in
+    /// linear light, where 1 is full and alpha 1 is solid.
+    pub fn colour(&self, port: usize) -> [f32; 4] {
+        unsafe { *(self.ptr(port) as *const [f32; 4]) }
+    }
+
+    /// Publish a colour output.
+    pub fn set_colour(&self, port: usize, colour: [f32; 4]) {
+        unsafe { *(self.ptr(port) as *mut [f32; 4]) = colour }
+    }
+
+    /// Current text of a text input. Empty when nothing is wired or set.
+    pub fn text(&self, port: usize) -> &str {
+        let head = self.ptr(port) as *const u32;
+        unsafe {
+            // The host only hands a kind text that is valid UTF-8.
+            let bytes = core::slice::from_raw_parts(*head as *const u8, *head.add(1) as usize);
+            core::str::from_utf8_unchecked(bytes)
+        }
+    }
+
+    /// Publish a text output. An output that is not written in a block keeps
+    /// the text it had.
+    pub fn set_text(&self, port: usize, text: &str) {
+        self.write(port, format_args!("{text}"));
+    }
+
+    /// Current bytes of a `bytes` input, or of an input of a type of your
+    /// own. Empty when nothing is wired.
+    pub fn bytes(&self, port: usize) -> &[u8] {
+        let head = self.ptr(port) as *const u32;
+        unsafe { core::slice::from_raw_parts(*head as *const u8, *head.add(1) as usize) }
+    }
+
+    /// Publish `len` bytes on a `bytes` output, or on an output of a type of
+    /// your own, and return them to be filled. They start as zeros. An
+    /// output that is not written in a block keeps what it had.
+    #[allow(clippy::mut_from_ref)]
+    pub fn new_bytes(&self, port: usize, len: usize) -> &mut [u8] {
+        let start = self.arena.get();
+        let end = reserve(start, len);
+        let head = self.ptr(port) as *mut u32;
+        unsafe {
+            *head = start as u32;
+            *head.add(1) = len as u32;
+            self.arena.set((end + 15) & !15);
+            let bytes = core::slice::from_raw_parts_mut(start as *mut u8, len);
+            bytes.fill(0);
+            bytes
+        }
+    }
+
+    /// Current picture of a picture input. It has no pixels when nothing is
+    /// wired.
+    pub fn picture(&self, port: usize) -> Picture<'_> {
+        let bytes = self.bytes(port);
+        if bytes.len() < PICTURE_HEAD {
+            return Picture { width: 0, height: 0, pixels: &[] };
+        }
+        let word = |i: usize| u32::from_le_bytes([bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]]);
+        // The host only hands a kind pictures whose size matches their pixels.
+        Picture { width: word(0) as usize, height: word(4) as usize, pixels: &bytes[PICTURE_HEAD..] }
+    }
+
+    /// Publish a picture of `width` by `height` pixels and return its pixels
+    /// to be filled: four bytes each (red, green, blue, alpha), rows from the
+    /// top, sRGB with straight alpha. They start clear.
+    #[allow(clippy::mut_from_ref)]
+    pub fn new_picture(&self, port: usize, width: usize, height: usize) -> &mut [u8] {
+        let bytes = self.new_bytes(port, PICTURE_HEAD + width * height * 4);
+        bytes[0..4].copy_from_slice(&(width as u32).to_le_bytes());
+        bytes[4..8].copy_from_slice(&(height as u32).to_le_bytes());
+        bytes[8..12].copy_from_slice(&RGBA8.to_le_bytes());
+        &mut bytes[PICTURE_HEAD..]
+    }
+
+    /// Publish a text output from formatted pieces:
+    /// `p.write(OUT_TEXT, format_args!("{} dB", level))`.
+    pub fn write(&self, port: usize, text: core::fmt::Arguments) {
+        let start = self.arena.get();
+        let mut writer = Writer { end: start };
+        // The writer never fails: it traps when the kind's memory is full.
+        let _ = core::fmt::write(&mut writer, text);
+        let head = self.ptr(port) as *mut u32;
+        unsafe {
+            *head = start as u32;
+            *head.add(1) = (writer.end - start) as u32;
+        }
+        self.arena.set((writer.end + 15) & !15);
     }
 
     /// Events of an event input, in frame order. Empty when nothing is wired.
@@ -73,6 +167,107 @@ impl Ports {
     /// Seconds this block lasts.
     pub fn seconds(&self) -> f32 {
         self.frames as f32 / self.sample_rate
+    }
+}
+
+/// Appends text at the end of the kind's memory, asking for more memory when
+/// it runs out.
+struct Writer {
+    end: usize,
+}
+
+/// Make sure the kind's memory reaches `len` bytes past `start`, asking for
+/// more when it does not, and return where that ends.
+fn reserve(start: usize, len: usize) -> usize {
+    let end = start.checked_add(len).unwrap();
+    let have = core::arch::wasm32::memory_size(0) * 65536;
+    if end > have {
+        let pages = (end - have + 65535) / 65536;
+        assert!(core::arch::wasm32::memory_grow(0, pages) != usize::MAX);
+    }
+    end
+}
+
+/// A picture: 8-bit sRGB pixels with straight alpha.
+#[derive(Clone, Copy)]
+pub struct Picture<'a> {
+    /// Pixels in a row.
+    pub width: usize,
+    /// Rows.
+    pub height: usize,
+    /// Four bytes per pixel (red, green, blue, alpha), rows from the top.
+    pub pixels: &'a [u8],
+}
+
+/// The 8-bit sRGB byte nearest to an amount of linear light from 0 to 1.
+/// `srgb_byte(linear_light(byte))` is `byte` for every byte.
+pub fn srgb_byte(linear: f32) -> u8 {
+    // The table rises, so halving the range eight times finds the last byte
+    // that is not brighter than `linear`.
+    let (mut low, mut high) = (0usize, 255usize);
+    while low < high {
+        let middle = (low + high + 1) / 2;
+        if LINEAR[middle] <= linear {
+            low = middle;
+        } else {
+            high = middle - 1;
+        }
+    }
+    let nearer_next = low < 255 && LINEAR[low + 1] - linear < linear - LINEAR[low];
+    low as u8 + nearer_next as u8
+}
+
+/// The amount of linear light, 0 to 1, for an 8-bit sRGB byte.
+pub fn linear_light(srgb: u8) -> f32 {
+    LINEAR[srgb as usize]
+}
+
+/// Linear light for each sRGB byte, worked out when the kind is built.
+static LINEAR: [f32; 256] = {
+    let mut table = [0.0; 256];
+    let mut byte = 0;
+    while byte < 256 {
+        let s = byte as f32 / 255.0;
+        table[byte] = if s <= 0.040_45 {
+            s / 12.92
+        } else {
+            // t to the power 2.4 is t squared times the fifth root of t,
+            // squared. The root comes from Newton's method.
+            let t = (s + 0.055) / 1.055;
+            let mut r = 1.0f32;
+            let mut step = 0;
+            while step < 40 {
+                let r4 = r * r * r * r;
+                r -= (r4 * r - t) / (5.0 * r4);
+                step += 1;
+            }
+            t * t * r * r
+        };
+        byte += 1;
+    }
+    table
+};
+
+/// Square root, by Newton's method. Accurate to 0.001% for 0 and up.
+pub fn root(x: f32) -> f32 {
+    if x <= 0.0 {
+        return 0.0;
+    }
+    // Halving the exponent gives a first guess within a factor of 1.5.
+    let mut r = f32::from_bits((x.to_bits() >> 1) + 0x1fc0_0000);
+    r = 0.5 * (r + x / r);
+    r = 0.5 * (r + x / r);
+    0.5 * (r + x / r)
+}
+
+impl core::fmt::Write for Writer {
+    fn write_str(&mut self, text: &str) -> core::fmt::Result {
+        let end = reserve(self.end, text.len());
+        unsafe {
+            core::ptr::copy_nonoverlapping(text.as_ptr(), self.end as *mut u8, text.len());
+        }
+        self.end = end;
+        Ok(())
     }
 }
 

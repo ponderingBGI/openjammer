@@ -12,7 +12,7 @@ oj: run Openjammer patches
 
   oj check <patch> [--clocks]          validate a patch and print every problem;
                                          --clocks lists the clock of each node
-  oj render <patch> [--seconds N] [--out FILE.wav] [--values FILE.csv] [--rate HZ]
+  oj render <patch> [--seconds N] [--out FILE.wav] [--values FILE.csv] [--pictures DIR] [--rate HZ]
                                        run a patch on the offline clock; --values
                                          writes what its ctl.probe nodes read
   oj op <patch> <op ...>               apply one op to a patch file, e.g.
@@ -36,6 +36,7 @@ struct Args {
     json: bool,
     clocks: bool,
     values: Option<PathBuf>,
+    pictures: Option<PathBuf>,
     seconds: f32,
     rate: u32,
     out: Option<PathBuf>,
@@ -48,6 +49,7 @@ fn parse_args() -> Result<Args, String> {
         json: false,
         clocks: false,
         values: None,
+        pictures: None,
         seconds: 2.0,
         rate: 48_000,
         out: None,
@@ -59,6 +61,7 @@ fn parse_args() -> Result<Args, String> {
             "--kinds" => args.kinds.push(value("--kinds")?.into()),
             "--out" => args.out = Some(value("--out")?.into()),
             "--values" => args.values = Some(value("--values")?.into()),
+            "--pictures" => args.pictures = Some(value("--pictures")?.into()),
             "--json" => args.json = true,
             "--clocks" => args.clocks = true,
             "--seconds" => {
@@ -171,7 +174,8 @@ fn check(path: &Path, args: &Args) -> Outcome {
         let program = compile(&loaded.patch, &loaded.library.specs())
             .map_err(|errors| errors.iter().map(ToString::to_string).collect::<Vec<_>>())?;
         for (node, clock) in program.nodes.iter().zip(&program.clocks) {
-            match clock.checked_sub(1) {
+            match clock.checked_sub(2) {
+                None if *clock == oj_core::MAIN => println!("  {node}: main"),
                 None => println!("  {node}: audio"),
                 Some(tick) => {
                     let own = &program.nodes[program.ticks[tick as usize].node as usize];
@@ -198,7 +202,8 @@ fn run_render(path: &Path, args: &Args) -> Outcome {
         .map(|s| (*s as f64).powi(2))
         .sum::<f64>()
         / n)
-        .sqrt();
+        .sqrt()
+        .abs();
     println!(
         "rendered {:.2} s in {:.3} s ({:.0}x real time), peak {peak:.3}, rms {rms:.3}",
         args.seconds,
@@ -206,13 +211,36 @@ fn run_render(path: &Path, args: &Args) -> Outcome {
         args.seconds as f64 / done.took.as_secs_f64().max(1e-9),
     );
     if done.samples.is_empty() {
-        if done.probes.is_empty() {
+        if done.probes.is_empty() && done.prints.is_empty() && done.pictures.is_empty() {
             println!("nothing reached an audio.out node, so there is no audio to write");
         }
     } else if let Some(out) = &args.out {
         wav::write(out, &done.samples, args.rate)
             .map_err(|e| vec![format!("{}: {e}", out.display())])?;
         println!("wrote {}", out.display());
+    }
+    for print in &done.prints {
+        println!("{:.3} s  {}: {}", print.seconds, print.node, print.text);
+    }
+    for picture in &done.pictures {
+        let Some(dir) = &args.pictures else {
+            println!(
+                "{}: a picture of {} by {} ({} during the render); add --pictures DIR to keep the last one",
+                picture.node, picture.width, picture.height, picture.changes
+            );
+            continue;
+        };
+        let file = dir.join(format!("{}.png", picture.node));
+        std::fs::create_dir_all(dir)
+            .and_then(|()| oj::png::write(&file, picture.width, picture.height, &picture.rgba))
+            .map_err(|e| vec![format!("{}: {e}", file.display())])?;
+        println!(
+            "wrote {} ({} by {}, the last of {} during the render)",
+            file.display(),
+            picture.width,
+            picture.height,
+            picture.changes
+        );
     }
     if let Some(out) = &args.values {
         let mut text = String::from("seconds,node,a,b,c,d\n");
@@ -309,7 +337,10 @@ fn list_kinds(args: &Args) -> Outcome {
                     .iter()
                     .map(|p| match p.flow {
                         oj_core::Flow::Stream => format!("{}~", p.name),
-                        oj_core::Flow::Value => format!("{}={}{}", p.name, p.default, p.unit),
+                        oj_core::Flow::Value if p.ty == "number" => {
+                            format!("{}={}{}", p.name, p.default, p.unit)
+                        }
+                        oj_core::Flow::Value => format!("{}:{}", p.name, p.ty),
                         oj_core::Flow::Event => format!("{}!{}", p.name, p.ty),
                     })
                     .collect();

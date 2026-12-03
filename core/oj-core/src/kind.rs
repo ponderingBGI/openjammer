@@ -1,6 +1,6 @@
 //! Kind manifests: what a type of node looks like from outside.
 
-use crate::text::{is_name, key_value, number, words, Error};
+use crate::text::{is_name, key_value, number, words, Const, Error};
 use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::{String, ToString};
@@ -11,7 +11,8 @@ use alloc::vec::Vec;
 pub enum Flow {
     /// Dense samples on every tick of the clock, such as audio.
     Stream,
-    /// One number where the latest value wins, such as a slider or a level.
+    /// One thing where the latest wins: a number such as a slider or a
+    /// level, a colour, or a text.
     Value,
     /// Things that happen at an exact frame inside a block, such as a note.
     Event,
@@ -37,13 +38,20 @@ impl Flow {
         }
     }
 
-    /// The types a port of this flow may carry today.
+    /// The built-in types a port of this flow may carry.
     pub fn types(self) -> &'static [&'static str] {
         match self {
             Flow::Stream => &["audio"],
-            Flow::Value => &["number"],
+            Flow::Value => &["number", "colour", "text", "picture", "bytes"],
             Flow::Event => &["note", "trigger"],
         }
+    }
+
+    /// Whether a port of this flow may carry `ty`. A value may also carry a
+    /// type of the kind author's own, named with a dot (`model.weights`):
+    /// the core hands it on untouched and joins it only to the same name.
+    pub fn carries(self, ty: &str) -> bool {
+        self.types().contains(&ty) || (self == Flow::Value && is_name(ty) && ty.contains('.'))
     }
 }
 
@@ -58,14 +66,16 @@ pub struct PortSpec {
     pub name: String,
     /// How data moves through the port.
     pub flow: Flow,
-    /// What the data is: `audio`, `number`, `note` or `trigger`. A wire joins
-    /// two ports of the same flow and the same type.
+    /// What the data is: `audio`, `number`, `colour`, `text`, `picture`,
+    /// `bytes`, `note`, `trigger` or a dotted name of the author's own. A
+    /// wire joins two ports of the same flow and the same type.
     pub ty: String,
-    /// Value an unwired value input starts with.
-    pub default: f32,
-    /// Lowest value the kind accepts. The engine clamps to it.
+    /// What an unwired value input starts with: 0, black, the empty text or
+    /// nothing, unless the manifest says otherwise.
+    pub default: Const,
+    /// Lowest number the kind accepts. The engine clamps to it.
     pub min: f32,
-    /// Highest value the kind accepts. The engine clamps to it.
+    /// Highest number the kind accepts. The engine clamps to it.
     pub max: f32,
     /// Unit shown beside the control, such as `Hz` or `s`. May be empty.
     pub unit: String,
@@ -85,6 +95,22 @@ pub struct KindSpec {
     pub own_clock: bool,
 }
 
+impl PortSpec {
+    /// `true` when the port carries a blob: bytes of any length, such as a
+    /// text or a picture, that the engine hands on without copying.
+    pub fn is_blob(&self) -> bool {
+        self.flow == Flow::Value && !matches!(self.ty.as_str(), "number" | "colour")
+    }
+}
+
+impl KindSpec {
+    /// `true` when a port of this kind carries a blob. Such a kind makes
+    /// new memory while it runs, so it never runs on the audio clock.
+    pub fn has_blobs(&self) -> bool {
+        self.ins.iter().chain(&self.outs).any(PortSpec::is_blob)
+    }
+}
+
 /// The kinds a patch may use, by id.
 pub type Kinds = BTreeMap<String, KindSpec>;
 
@@ -98,8 +124,10 @@ pub type Kinds = BTreeMap<String, KindSpec>;
 /// ```
 ///
 /// A port line is `in|out <name> <flow> [<type>] [key=value ...]`. The type
-/// may be left out for a stream (`audio`) and a value (`number`); an event
-/// port names its type, `note` or `trigger`.
+/// may be left out for a stream (`audio`) and a value (`number`); a value
+/// may also be a `colour`, a `text`, a `picture`, `bytes` or a dotted name
+/// of the author's own, and an event port names its type, `note` or
+/// `trigger`.
 ///
 /// Every problem in the text is returned, not only the first.
 pub fn parse_kind(text: &str) -> Result<KindSpec, Vec<Error>> {
@@ -175,6 +203,12 @@ pub fn parse_kind(text: &str) -> Result<KindSpec, Vec<Error>> {
             "a kind with its own clock has value ports only (streams and events run on the audio clock)",
         ));
     }
+    let ports = || ins.iter().chain(&outs);
+    if ports().any(PortSpec::is_blob) && ports().any(|p| p.flow != Flow::Value) {
+        errors.push(Error::new(
+            "a kind with a text, picture or bytes port has value ports only (streams and events run on the audio clock, where these cannot be made)",
+        ));
+    }
     match (id, errors.is_empty()) {
         (Some(id), true) => Ok(KindSpec {
             id,
@@ -212,13 +246,18 @@ fn port(w: &[&str]) -> Result<PortSpec, Error> {
         _ => (None, &w[3..]),
     };
     let ty = match ty.or(flow.default_type()) {
-        Some(ty) if flow.types().contains(&ty) => ty,
+        Some(ty) if flow.carries(ty) => ty,
         Some(ty) => {
             return Err(Error::new(format!(
-                "port '{name}': {} {} port cannot have type '{ty}' (expected {})",
+                "port '{name}': {} {} port cannot have type '{ty}' (expected {}{})",
                 if flow == Flow::Event { "an" } else { "a" },
                 flow.name(),
-                flow.types().join(" or ")
+                flow.types().join(" or "),
+                if flow == Flow::Value {
+                    ", or a name of your own with a dot in it"
+                } else {
+                    ""
+                }
             )))
         }
         None => {
@@ -232,7 +271,12 @@ fn port(w: &[&str]) -> Result<PortSpec, Error> {
         name: name.to_string(),
         flow,
         ty: ty.to_string(),
-        default: 0.0,
+        default: match ty {
+            "colour" => Const::Colour([0.0, 0.0, 0.0, 1.0]),
+            "text" => Const::Text(String::new()),
+            "number" | "audio" | "note" | "trigger" => Const::Number(0.0),
+            _ => Const::Nothing,
+        },
         min: f32::NEG_INFINITY,
         max: f32::INFINITY,
         unit: String::new(),
@@ -242,11 +286,36 @@ fn port(w: &[&str]) -> Result<PortSpec, Error> {
             .ok_or_else(|| Error::new(format!("expected key=value, found '{word}'")))?;
         let num =
             || number(v).ok_or_else(|| Error::new(format!("'{k}' needs a number, found '{v}'")));
+        let numeric = |k: &str| match ty {
+            "number" => Ok(()),
+            _ => Err(Error::new(format!(
+                "port '{name}': only a number has a {k}"
+            ))),
+        };
         match k {
-            "default" => p.default = num()?,
-            "min" => p.min = num()?,
-            "max" => p.max = num()?,
-            "unit" => p.unit = v.to_string(),
+            "default" => {
+                let value =
+                    Const::parse(v).map_err(|e| Error::new(format!("'default': {}", e.msg)))?;
+                if value.type_name() != ty {
+                    return Err(Error::new(format!(
+                        "port '{name}': the default {value} is a {} and the port carries {ty}",
+                        value.type_name()
+                    )));
+                }
+                p.default = value;
+            }
+            "min" => {
+                numeric("min")?;
+                p.min = num()?
+            }
+            "max" => {
+                numeric("max")?;
+                p.max = num()?
+            }
+            "unit" => {
+                numeric("unit")?;
+                p.unit = v.to_string()
+            }
             other => {
                 return Err(Error::new(format!(
                     "unknown key '{other}' (expected default, min, max or unit)"
@@ -264,7 +333,7 @@ fn port(w: &[&str]) -> Result<PortSpec, Error> {
     if p.min > p.max {
         return Err(Error::new(format!("port '{name}': min is above max")));
     }
-    if p.default < p.min || p.default > p.max {
+    if p.default.number().is_some_and(|d| d < p.min || d > p.max) {
         return Err(Error::new(format!(
             "port '{name}': default is outside min..max"
         )));

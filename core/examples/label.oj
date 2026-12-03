@@ -1,0 +1,21 @@
+# A slow sweep seen three ways: as a number on a probe, as a colour whose
+# hue it turns, and as a line of text a print node shows twice a second.
+# Render it:  oj render examples/label.oj --seconds 2 --values label.csv
+# See which clock runs what:  oj check examples/label.oj --clocks
+
+node sweep  ctl.lfo      rate=0.5
+node shade  colour.hsv
+node parts  colour.split
+node look   ctl.probe    rate=10
+node shown  text.number  digits=2
+node label  text.join    a="the sweep is at"
+node say    ctl.print    rate=2
+
+wire sweep.value  -> shade.hue
+wire shade.colour -> parts.colour
+wire parts.red    -> look.a
+wire parts.green  -> look.b
+wire parts.blue   -> look.c
+wire sweep.value  -> shown.value
+wire shown.text   -> label.b
+wire label.text   -> say.text

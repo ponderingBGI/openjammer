@@ -1,0 +1,22 @@
+# A picture that fades between day and night, and a tone that follows how
+# bright the picture is. The pictures are made on the main clock, 60 times a
+# second, shown 30 times a second, and the tone runs on the audio clock.
+# Render it:  oj render examples/wash.oj --seconds 2 --out wash.wav --pictures .
+# See which clock runs what:  oj check examples/wash.oj --clocks
+
+node day    picture.fill    colour=0.5,0.7,1 to=1,0.9,0.6 blend=1 width=160 height=90
+node night  picture.fill    colour=0,0,0.05 width=160 height=90
+node sweep  ctl.lfo         rate=0.5
+node fade   picture.blend
+node show   picture.out
+node read   picture.average
+node tone   audio.sine      freq=220
+node out    audio.out
+
+wire sweep.value     -> fade.mix
+wire day.picture     -> fade.a
+wire night.picture   -> fade.b
+wire fade.picture    -> show.picture
+wire fade.picture    -> read.picture
+wire read.brightness -> tone.level
+wire tone.audio      -> out.audio
