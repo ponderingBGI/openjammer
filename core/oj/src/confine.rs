@@ -145,7 +145,9 @@ pub const WORKER_UNCONFINED: &str = "oj: the worker is not confined on this syst
 /// Confines this process to the kind's folder, the scratch folder and what
 /// was allowed, then runs the program in it and returns its exit code.
 pub fn worker_helper(mut args: impl Iterator<Item = OsString>) -> i32 {
-    let (Some(scratch), Some(dir), Some(net)) = (args.next(), args.next(), args.next()) else {
+    let (Some(scratch), Some(dir), Some(net), Some(must)) =
+        (args.next(), args.next(), args.next(), args.next())
+    else {
         eprintln!("oj __worker is run by oj itself");
         return 2;
     };
@@ -163,7 +165,7 @@ pub fn worker_helper(mut args: impl Iterator<Item = OsString>) -> i32 {
         }
     };
     if !confine_worker(&read, &write, net == "net") {
-        if std::env::var_os(REQUIRE).is_some() {
+        if must == "must" {
             eprintln!("{WORKER_UNCONFINED}, and {REQUIRE} is set, so it was not started");
             return 1;
         }

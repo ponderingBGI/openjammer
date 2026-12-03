@@ -957,7 +957,8 @@ fn main() {
         };
         // 1 for a TCP connection, 2 more for a UDP socket.
         let reached = std::net::TcpStream::connect(("127.0.0.1", port)).is_ok() as u8
-            + 2 * std::net::UdpSocket::bind("127.0.0.1:0").is_ok() as u8;
+            + 2 * std::net::UdpSocket::bind("127.0.0.1:0").is_ok() as u8
+            + 4 * std::env::var_os("OJ_REQUIRE_SANDBOX").is_some() as u8;
         let shout = text.to_uppercase();
         println!("progress 0.5");
         print!("out text text {}\n{}\n", shout.len(), shout);
@@ -1081,6 +1082,18 @@ fn a_worker_runs_a_job_once_it_is_allowed_and_reaches_only_what_it_needs() {
     let ran = run(&[]);
     assert!(ran.ok, "{}", ran.err);
     assert_eq!(reached(), "3", "the network was asked for and allowed");
+    // Your settings for oj are not the worker's to read: it sees only the
+    // names its kind asked for.
+    let strict = run(&[("OJ_REQUIRE_SANDBOX", "1")]);
+    if strict.ok {
+        assert_eq!(reached(), "3", "the worker saw OJ_REQUIRE_SANDBOX");
+    } else {
+        assert!(
+            strict.err.contains(oj::confine::WORKER_UNCONFINED),
+            "{}",
+            strict.err
+        );
+    }
     if !ran.err.contains(oj::confine::WORKER_UNCONFINED) {
         assert!(
             ran.out.contains("saw: refused: PermissionDenied"),
