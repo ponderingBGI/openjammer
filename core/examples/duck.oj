@@ -1,0 +1,17 @@
+# One sound controls another: the level of a slow pulse sets how loud a
+# chord is. The envelope turns a stream into a value that any input can use.
+
+node pulse  audio.sine     freq=2 level=1
+node env    audio.envelope attack=0.01 release=0.2
+node low    audio.sine     freq=220
+node high   audio.sine     freq=330
+node chord  audio.mix
+node amp    audio.gain
+node out    audio.out
+
+wire pulse.audio -> env.audio
+wire low.audio   -> chord.a
+wire high.audio  -> chord.b
+wire chord.audio -> amp.audio
+wire env.level   -> amp.gain
+wire amp.audio   -> out.audio

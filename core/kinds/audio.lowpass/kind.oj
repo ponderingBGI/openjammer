@@ -1,0 +1,4 @@
+kind audio.lowpass
+in  audio  stream
+in  cutoff value default=1000 min=20 max=20000 unit=Hz
+out audio  stream

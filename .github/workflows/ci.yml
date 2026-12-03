@@ -38,6 +38,7 @@ jobs:
     outputs:
       engine: ${{ steps.plan.outputs.engine }}
       web: ${{ steps.plan.outputs.web }}
+      core: ${{ steps.plan.outputs.core }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -55,6 +56,7 @@ jobs:
           if [ "${{ github.event_name }}" != "pull_request" ]; then
             echo "engine=true" >> "$GITHUB_OUTPUT"
             echo "web=true" >> "$GITHUB_OUTPUT"
+            echo "core=true" >> "$GITHUB_OUTPUT"
             echo "Non-PR event -> full run."
             exit 0
           fi
@@ -83,6 +85,7 @@ jobs:
             echo "Plan not fully trustworthy (ok=$ok changed=$changed unrecognized=$unrec) -> FULL gate."
             echo "engine=true" >> "$GITHUB_OUTPUT"
             echo "web=true" >> "$GITHUB_OUTPUT"
+            echo "core=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
@@ -97,11 +100,17 @@ jobs:
           else
             echo "web=false" >> "$GITHUB_OUTPUT"
           fi
+          if echo "$recipes" | grep -qw 'core'; then
+            echo "core=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "core=false" >> "$GITHUB_OUTPUT"
+          fi
       - name: Write merge-gate selection
         shell: bash
         env:
           ENGINE: ${{ steps.plan.outputs.engine }}
           WEB: ${{ steps.plan.outputs.web }}
+          CORE: ${{ steps.plan.outputs.core }}
         run: |
           mkdir -p ci-gate-selection
           {
@@ -111,6 +120,9 @@ jobs:
             fi
             if [ "$WEB" = "true" ]; then
               echo "Web (control plane)"
+            fi
+            if [ "$CORE" = "true" ]; then
+              echo "Core (new foundation)"
             fi
             if [ "$ENGINE" = "true" ] || [ "$WEB" = "true" ]; then
               echo "Windows native build + audio gate"
@@ -127,6 +139,39 @@ jobs:
           path: ci-gate-selection/expected-jobs.txt
           if-no-files-found: error
           retention-days: 1
+
+  core:
+    name: Core (new foundation)
+    needs: changes
+    if: needs.changes.outputs.core == 'true'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: core
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # core/ is its own Cargo workspace with no system dependencies, so it takes
+      # the toolchain straight from rust-toolchain.toml (stable, rustfmt, clippy
+      # and the wasm32 target its tests compile kinds for) instead of setup-rust.
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: |
+          rustup toolchain install || rustup show
+          rustup target list --installed
+      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+        with:
+          workspaces: core
+      - name: Format
+        run: cargo fmt --all -- --check
+      - name: Clippy (-D warnings)
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Test
+        run: cargo test --workspace
+      # Prints the block time for 1,000 sandboxed nodes. It reports only: shared
+      # runners are too noisy to fail a merge on a timing.
+      - name: Report the block time for 1,000 nodes
+        run: cargo run --release -p oj -- bench 1000
 
   engine:
     name: Engine (Rust workspace)

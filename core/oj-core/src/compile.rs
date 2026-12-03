@@ -1,0 +1,323 @@
+//! The graph compiler: checks a patch against its kinds and turns it into a
+//! flat schedule the executor can run without thinking.
+
+use crate::kind::{Flow, Kinds, PortSpec};
+use crate::patch::Patch;
+use crate::text::Error;
+use alloc::collections::{BTreeMap, BinaryHeap};
+use alloc::format;
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
+use core::cmp::Reverse;
+
+/// The stream buffer that is always silent. Unwired stream inputs read it and
+/// nothing ever writes it.
+pub const SILENCE: u32 = 0;
+
+/// Where a port's data lives while a block runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Slot {
+    /// Index of a buffer in the stream pool.
+    Stream(u32),
+    /// Index of a cell in the value pool.
+    Value(u32),
+}
+
+/// One input of a step.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Input {
+    /// Where to read it.
+    pub slot: Slot,
+    /// Lower bound from the kind's manifest. The executor clamps to it.
+    pub min: f32,
+    /// Upper bound from the kind's manifest.
+    pub max: f32,
+}
+
+/// One node in running order.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Step {
+    /// Index into [`Program::nodes`].
+    pub node: u32,
+    /// Index into [`Program::kinds`].
+    pub kind: u32,
+    /// Inputs in the kind's manifest order.
+    pub ins: Vec<Input>,
+    /// Outputs in the kind's manifest order.
+    pub outs: Vec<Slot>,
+}
+
+/// A compiled patch.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Program {
+    /// Nodes in an order where every node runs after its sources.
+    pub steps: Vec<Step>,
+    /// Number of stream buffers needed, including [`SILENCE`].
+    pub streams: u32,
+    /// Starting contents of the value pool: set values, defaults and zeros.
+    pub values: Vec<f32>,
+    /// Node ids, indexed by [`Step::node`].
+    pub nodes: Vec<String>,
+    /// Kind ids in use, indexed by [`Step::kind`].
+    pub kinds: Vec<String>,
+}
+
+/// Check `patch` against `kinds` and build its schedule.
+///
+/// Every problem is reported at once, each naming its node and port. Stream
+/// buffers are assigned by liveness: a buffer returns to the free list after
+/// its last reader has run, so large patches need few of them.
+pub fn compile(patch: &Patch, kinds: &Kinds) -> Result<Program, Vec<Error>> {
+    let mut errors = Vec::new();
+    let index: BTreeMap<&str, usize> = patch
+        .nodes
+        .iter()
+        .enumerate()
+        .map(|(i, n)| (n.id.as_str(), i))
+        .collect();
+    let specs: Vec<_> = patch
+        .nodes
+        .iter()
+        .map(|n| {
+            let spec = kinds.get(&n.kind);
+            if spec.is_none() {
+                errors.push(Error::new(format!(
+                    "node '{}': unknown kind '{}'",
+                    n.id, n.kind
+                )));
+            }
+            spec
+        })
+        .collect();
+
+    // Values given by `set` must name a value input and sit inside its range.
+    for (node, spec) in patch.nodes.iter().zip(&specs) {
+        let Some(spec) = spec else { continue };
+        for (port, value) in &node.sets {
+            match spec.ins.iter().find(|p| p.name == *port) {
+                None => errors.push(Error::new(format!(
+                    "node '{}': kind '{}' has no input '{port}'{}",
+                    node.id,
+                    spec.id,
+                    list(&spec.ins)
+                ))),
+                Some(p) if p.flow != Flow::Value => errors.push(Error::new(format!(
+                    "node '{}': input '{port}' is a stream and cannot be set to a number",
+                    node.id
+                ))),
+                Some(p) if *value < p.min || *value > p.max => errors.push(Error::new(format!(
+                    "node '{}': {port}={value} is outside {}..{}",
+                    node.id, p.min, p.max
+                ))),
+                Some(_) => {}
+            }
+        }
+    }
+
+    // Resolve wires to (source node, output index) per (node, input index).
+    let mut sources: Vec<Vec<Option<(usize, usize)>>> = specs
+        .iter()
+        .map(|s| vec![None; s.map_or(0, |s| s.ins.len())])
+        .collect();
+    let mut readers: Vec<Vec<u32>> = vec![Vec::new(); patch.nodes.len()];
+    for wire in &patch.wires {
+        let (Some(&from), Some(&to)) = (
+            index.get(wire.from.node.as_str()),
+            index.get(wire.to.node.as_str()),
+        ) else {
+            continue; // Patch::apply refuses wires to missing nodes.
+        };
+        let (Some(from_spec), Some(to_spec)) = (specs[from], specs[to]) else {
+            continue;
+        };
+        let out = from_spec.outs.iter().position(|p| p.name == wire.from.port);
+        let inp = to_spec.ins.iter().position(|p| p.name == wire.to.port);
+        if out.is_none() {
+            errors.push(Error::new(format!(
+                "wire {} -> {}: kind '{}' has no output '{}'{}",
+                wire.from,
+                wire.to,
+                from_spec.id,
+                wire.from.port,
+                list(&from_spec.outs)
+            )));
+        }
+        if inp.is_none() {
+            errors.push(Error::new(format!(
+                "wire {} -> {}: kind '{}' has no input '{}'{}",
+                wire.from,
+                wire.to,
+                to_spec.id,
+                wire.to.port,
+                list(&to_spec.ins)
+            )));
+        }
+        let (Some(out), Some(inp)) = (out, inp) else {
+            continue;
+        };
+        let (a, b) = (from_spec.outs[out].flow, to_spec.ins[inp].flow);
+        if a != b {
+            errors.push(Error::new(format!(
+                "wire {} -> {}: a {} output cannot feed a {} input (put a converter node between them)",
+                wire.from,
+                wire.to,
+                a.name(),
+                b.name()
+            )));
+            continue;
+        }
+        sources[to][inp] = Some((from, out));
+        readers[from].push(to as u32);
+    }
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+    let specs: Vec<_> = specs.into_iter().flatten().collect();
+
+    // Order: Kahn's algorithm, lowest node index first so the result is stable.
+    let n = patch.nodes.len();
+    let mut waiting: Vec<u32> = sources
+        .iter()
+        .map(|s| s.iter().flatten().count() as u32)
+        .collect();
+    let mut ready: BinaryHeap<Reverse<u32>> = (0..n as u32)
+        .filter(|&i| waiting[i as usize] == 0)
+        .map(Reverse)
+        .collect();
+    let mut order = Vec::with_capacity(n);
+    while let Some(Reverse(i)) = ready.pop() {
+        order.push(i as usize);
+        for &r in &readers[i as usize] {
+            waiting[r as usize] -= 1;
+            if waiting[r as usize] == 0 {
+                ready.push(Reverse(r));
+            }
+        }
+    }
+    if order.len() < n {
+        return Err(vec![cycle(patch, &sources, &waiting)]);
+    }
+
+    // Slots. Value outputs and unwired value inputs each get their own cell.
+    // Stream outputs take a buffer from the free list and give it back after
+    // the last reader.
+    let mut kind_index: BTreeMap<&str, u32> = BTreeMap::new();
+    let mut kind_ids = Vec::new();
+    let mut values: Vec<f32> = Vec::new();
+    let mut out_slots: Vec<Vec<Slot>> = vec![Vec::new(); n];
+    let mut uses: Vec<Vec<u32>> = specs.iter().map(|s| vec![0; s.outs.len()]).collect();
+    for node_sources in &sources {
+        for &(from, out) in node_sources.iter().flatten() {
+            uses[from][out] += 1;
+        }
+    }
+    let mut free: Vec<u32> = Vec::new();
+    let mut streams = 1; // buffer 0 is SILENCE
+    let mut steps = Vec::with_capacity(n);
+    for &i in &order {
+        let (node, spec) = (&patch.nodes[i], specs[i]);
+        let kind = *kind_index.entry(spec.id.as_str()).or_insert_with(|| {
+            kind_ids.push(spec.id.clone());
+            kind_ids.len() as u32 - 1
+        });
+        let ins: Vec<Input> = spec
+            .ins
+            .iter()
+            .enumerate()
+            .map(|(k, port)| {
+                let slot = match (sources[i][k], port.flow) {
+                    (Some((from, out)), _) => out_slots[from][out],
+                    (None, Flow::Stream) => Slot::Stream(SILENCE),
+                    (None, Flow::Value) => {
+                        let set = node.sets.iter().find(|(name, _)| *name == port.name);
+                        values.push(set.map_or(port.default, |(_, v)| *v));
+                        Slot::Value(values.len() as u32 - 1)
+                    }
+                };
+                Input {
+                    slot,
+                    min: port.min,
+                    max: port.max,
+                }
+            })
+            .collect();
+        // Outputs are assigned before this node's inputs are freed, so an
+        // output never shares a buffer with an input of the same node.
+        let outs: Vec<Slot> = spec
+            .outs
+            .iter()
+            .map(|port| match port.flow {
+                Flow::Value => {
+                    values.push(0.0);
+                    Slot::Value(values.len() as u32 - 1)
+                }
+                Flow::Stream => Slot::Stream(free.pop().unwrap_or_else(|| {
+                    streams += 1;
+                    streams - 1
+                })),
+            })
+            .collect();
+        for &(from, out) in sources[i].iter().flatten() {
+            uses[from][out] -= 1;
+            if let (0, Slot::Stream(b)) = (uses[from][out], out_slots[from][out]) {
+                free.push(b);
+            }
+        }
+        for (k, slot) in outs.iter().enumerate() {
+            if let (0, Slot::Stream(b)) = (uses[i][k], *slot) {
+                free.push(b); // nothing reads this output
+            }
+        }
+        out_slots[i] = outs.clone();
+        steps.push(Step {
+            node: i as u32,
+            kind,
+            ins,
+            outs,
+        });
+    }
+    Ok(Program {
+        steps,
+        streams,
+        values,
+        nodes: patch.nodes.iter().map(|n| n.id.clone()).collect(),
+        kinds: kind_ids,
+    })
+}
+
+/// " (it has: a, b)" for error messages, so the fix is in the message.
+fn list(ports: &[PortSpec]) -> String {
+    if ports.is_empty() {
+        return String::from(" (it has none)");
+    }
+    let names: Vec<&str> = ports.iter().map(|p| p.name.as_str()).collect();
+    format!(" (it has: {})", names.join(", "))
+}
+
+/// Name one cycle among the nodes the sort could not place.
+fn cycle(patch: &Patch, sources: &[Vec<Option<(usize, usize)>>], waiting: &[u32]) -> Error {
+    // Every stuck node has a stuck source, so walking sources must repeat.
+    let stuck = |i: usize| waiting[i] > 0;
+    let mut at = (0..waiting.len()).find(|&i| stuck(i)).unwrap_or(0);
+    let mut seen: Vec<usize> = Vec::new();
+    while !seen.contains(&at) {
+        seen.push(at);
+        at = sources[at]
+            .iter()
+            .flatten()
+            .map(|&(from, _)| from)
+            .find(|&f| stuck(f))
+            .unwrap_or(at);
+    }
+    let start = seen.iter().position(|&i| i == at).unwrap_or(0);
+    let mut names: Vec<&str> = seen[start..]
+        .iter()
+        .map(|&i| patch.nodes[i].id.as_str())
+        .collect();
+    names.reverse(); // sources were walked backwards
+    Error::new(format!(
+        "feedback loop through: {} (a loop is only allowed through a delay node, which is not built yet)",
+        names.join(" -> ")
+    ))
+}

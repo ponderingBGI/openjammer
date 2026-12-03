@@ -1,0 +1,418 @@
+//! Finding kinds on disk and building them to WebAssembly.
+//!
+//! A kind is a folder named after its id that holds `kind.oj` (the manifest),
+//! `kind.rs` (the source) and `README.md`. Folders are searched in order and
+//! the first one with a given id wins, so a patch's own `kinds/` folder
+//! overrides the user's, which overrides the shipped ones.
+
+use oj_core::{parse_kind, KindSpec, Kinds};
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+
+/// The source every kind is built with. Changing it rebuilds every kind.
+pub const PRELUDE: &str = include_str!("kind_prelude.rs");
+
+/// Kinds the host provides itself, because they touch the outside world.
+const HOST_KINDS: &[&str] = &["kind audio.out\nin audio stream"];
+
+/// A kind and where it came from.
+pub struct Found {
+    /// Its ports.
+    pub spec: KindSpec,
+    /// Its folder, or `None` for a kind the host provides.
+    pub dir: Option<PathBuf>,
+    manifest: String,
+}
+
+/// Every kind visible from a set of folders.
+pub struct Library {
+    /// Kinds by id.
+    pub kinds: BTreeMap<String, Found>,
+    /// Folders that look like kinds but are broken, with the reason.
+    pub problems: Vec<String>,
+}
+
+/// The folders to search for a patch at `patch`, nearest first.
+pub fn roots(patch: Option<&Path>, extra: &[PathBuf]) -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    if let Some(dir) = patch.and_then(Path::parent) {
+        roots.push(dir.join("kinds"));
+    }
+    roots.extend(extra.iter().cloned());
+    if let Some(list) = std::env::var_os("OJ_KINDS") {
+        roots.extend(std::env::split_paths(&list));
+    }
+    if let Some(home) = std::env::var_os("HOME") {
+        roots.push(Path::new(&home).join(".config/openjammer/kinds"));
+    }
+    // The shipped kinds: beside an installed `oj`, or in the source tree.
+    roots.push(match std::env::var_os("OJ_HOME") {
+        Some(home) => Path::new(&home).join("kinds"),
+        None => Path::new(env!("CARGO_MANIFEST_DIR")).join("../kinds"),
+    });
+    // Clean paths read better in listings and errors.
+    roots
+        .into_iter()
+        .map(|r| r.canonicalize().unwrap_or(r))
+        .collect()
+}
+
+impl Library {
+    /// Read every kind folder under `roots`. The first id found wins.
+    pub fn discover(roots: &[PathBuf]) -> Library {
+        let mut lib = Library {
+            kinds: BTreeMap::new(),
+            problems: Vec::new(),
+        };
+        for text in HOST_KINDS {
+            let spec = parse_kind(text).expect("host kind manifests are valid");
+            lib.kinds.insert(
+                spec.id.clone(),
+                Found {
+                    spec,
+                    dir: None,
+                    manifest: text.to_string(),
+                },
+            );
+        }
+        for root in roots {
+            // A root that does not exist is normal: most are optional. One that
+            // exists and cannot be read would silently hand its kinds' names to
+            // a later root, so it is reported.
+            let entries = match std::fs::read_dir(root) {
+                Ok(entries) => entries,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(e) => {
+                    lib.problems.push(format!("{}: {e}", root.display()));
+                    continue;
+                }
+            };
+            let mut dirs: Vec<PathBuf> = Vec::new();
+            for entry in entries {
+                match entry {
+                    Ok(entry) if entry.path().join("kind.oj").is_file() => dirs.push(entry.path()),
+                    Ok(_) => {}
+                    Err(e) => lib.problems.push(format!("{}: {e}", root.display())),
+                }
+            }
+            dirs.sort();
+            for dir in dirs {
+                match read(&dir) {
+                    Ok(found) => {
+                        lib.kinds.entry(found.spec.id.clone()).or_insert(found);
+                    }
+                    Err(problem) => lib.problems.push(format!("{}: {problem}", dir.display())),
+                }
+            }
+        }
+        lib
+    }
+
+    /// The manifests alone, as the core wants them.
+    pub fn specs(&self) -> Kinds {
+        self.kinds
+            .iter()
+            .map(|(id, f)| (id.clone(), f.spec.clone()))
+            .collect()
+    }
+
+    /// The WebAssembly module for a kind, built now if its source changed.
+    /// Returns the bytes and how long the compiler ran (zero on a cache hit).
+    pub fn wasm(&self, id: &str) -> Result<(Vec<u8>, Duration), String> {
+        let found = self
+            .kinds
+            .get(id)
+            .ok_or_else(|| format!("unknown kind '{id}'"))?;
+        let dir = found
+            .dir
+            .as_ref()
+            .ok_or_else(|| format!("'{id}' is provided by the host and has no module"))?;
+        let source_path = dir.join("kind.rs");
+        let source = std::fs::read_to_string(&source_path)
+            .map_err(|e| format!("{}: {e}", source_path.display()))?;
+        if let Some(word) = build_time_reach(&source) {
+            return Err(format!(
+                "kind '{id}': kind.rs uses `{word}`, which can read files or the environment while \
+                 the kind is built. A kind is one file that reaches nothing outside itself; \
+                 rename the identifier if this is a false match."
+            ));
+        }
+        let wrapper = wrapper(&found.spec, &source_path);
+        let hash = fnv1a(&[PRELUDE, &found.manifest, &source, &wrapper]);
+        let cache = dir.parent().unwrap_or(dir).join(".cache");
+        let module = cache.join(format!("{id}.{hash:016x}.wasm"));
+        if let Ok(bytes) = std::fs::read(&module) {
+            return Ok((bytes, Duration::ZERO));
+        }
+        // Build in a folder only this call uses and move the finished module
+        // into place, so two runs building the same kind at once cannot see each
+        // other's half-written files.
+        static BUILDS: AtomicU64 = AtomicU64::new(0);
+        let build = cache.join(format!(
+            "build.{}.{}.{id}",
+            std::process::id(),
+            BUILDS.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&build)
+            .map_err(|e| format!("cannot create {}: {e}", build.display()))?;
+        let built = Self::build(id, &build, &wrapper);
+        let moved = built.and_then(|took| {
+            std::fs::rename(build.join("kind.wasm"), &module)
+                .map_err(|e| format!("cannot write {}: {e}", module.display()))?;
+            Ok(took)
+        });
+        let _ = std::fs::remove_dir_all(&build);
+        let took = moved?;
+        // This build replaces every older build of the same kind.
+        for old in std::fs::read_dir(&cache).into_iter().flatten().flatten() {
+            let name = old.file_name().to_string_lossy().into_owned();
+            if name.starts_with(&format!("{id}."))
+                && name.ends_with(".wasm")
+                && old.path() != module
+            {
+                let _ = std::fs::remove_file(old.path());
+            }
+        }
+        let bytes = std::fs::read(&module).map_err(|e| format!("{}: {e}", module.display()))?;
+        Ok((bytes, took))
+    }
+
+    /// Compiles one kind's wrapper to `kind.wasm` inside `build`.
+    fn build(id: &str, build: &Path, wrapper: &str) -> Result<Duration, String> {
+        let wrapper_path = build.join("build.rs");
+        let write = |p: &Path, text: &str| {
+            std::fs::write(p, text).map_err(|e| format!("cannot write {}: {e}", p.display()))
+        };
+        write(&build.join("prelude.rs"), PRELUDE)?;
+        write(&wrapper_path, wrapper)?;
+        let started = Instant::now();
+        // The compiler sees none of the caller's environment, only what it needs
+        // to find its own toolchain.
+        let keep = [
+            "PATH",
+            "HOME",
+            "RUSTUP_HOME",
+            "CARGO_HOME",
+            "RUSTUP_TOOLCHAIN",
+            "TMPDIR",
+        ];
+        let output = Command::new("rustc")
+            .env_clear()
+            .envs(std::env::vars_os().filter(|(k, _)| keep.iter().any(|name| k == name)))
+            .args(["--edition", "2021", "--target", "wasm32-unknown-unknown"])
+            .args(["--crate-type", "cdylib", "--crate-name", "kind"])
+            .args([
+                "-C",
+                "opt-level=3",
+                "-C",
+                "panic=abort",
+                "-C",
+                "strip=symbols",
+            ])
+            .arg("-o")
+            .arg(build.join("kind.wasm"))
+            .arg(&wrapper_path)
+            .output()
+            .map_err(|e| format!("cannot run rustc to build '{id}': {e}"))?;
+        if !output.status.success() {
+            let hint = "\n(kinds build with: rustup target add wasm32-unknown-unknown)";
+            return Err(format!(
+                "kind '{id}' did not compile:\n{}{hint}",
+                String::from_utf8_lossy(&output.stderr).trim_end()
+            ));
+        }
+        Ok(started.elapsed())
+    }
+
+    /// The kinds as JSON, for agents and interfaces.
+    pub fn json(&self) -> String {
+        let mut out = String::from("[");
+        for (i, (id, found)) in self.kinds.iter().enumerate() {
+            let ports = |list: &[oj_core::PortSpec]| {
+                let items: Vec<String> = list
+                    .iter()
+                    .map(|p| {
+                        let mut s = format!(
+                            "{{\"name\":{},\"flow\":\"{}\"",
+                            quote(&p.name),
+                            p.flow.name()
+                        );
+                        if p.flow == oj_core::Flow::Value {
+                            let _ = write!(s, ",\"default\":{}", p.default);
+                            if p.min.is_finite() {
+                                let _ = write!(s, ",\"min\":{}", p.min);
+                            }
+                            if p.max.is_finite() {
+                                let _ = write!(s, ",\"max\":{}", p.max);
+                            }
+                            if !p.unit.is_empty() {
+                                let _ = write!(s, ",\"unit\":{}", quote(&p.unit));
+                            }
+                        }
+                        s + "}"
+                    })
+                    .collect();
+                items.join(",")
+            };
+            let dir = found
+                .dir
+                .as_ref()
+                .map_or("null".to_string(), |d| quote(&d.display().to_string()));
+            let _ = write!(
+                out,
+                "{}\n  {{\"id\":{},\"dir\":{dir},\"in\":[{}],\"out\":[{}]}}",
+                if i > 0 { "," } else { "" },
+                quote(id),
+                ports(&found.spec.ins),
+                ports(&found.spec.outs)
+            );
+        }
+        out + "\n]"
+    }
+}
+
+fn read(dir: &Path) -> Result<Found, String> {
+    let manifest =
+        std::fs::read_to_string(dir.join("kind.oj")).map_err(|e| format!("kind.oj: {e}"))?;
+    let spec = parse_kind(&manifest).map_err(|errors| {
+        let lines: Vec<String> = errors.iter().map(|e| format!("kind.oj: {e}")).collect();
+        lines.join("; ")
+    })?;
+    let folder = dir
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    if folder != spec.id {
+        return Err(format!(
+            "the folder must be named after its kind, '{}'",
+            spec.id
+        ));
+    }
+    for needed in ["kind.rs", "README.md"] {
+        if !dir.join(needed).is_file() {
+            return Err(format!(
+                "{needed} is missing (a kind is kind.oj, kind.rs and README.md)"
+            ));
+        }
+    }
+    Ok(Found {
+        spec,
+        dir: Some(dir.to_path_buf()),
+        manifest,
+    })
+}
+
+/// The first identifier in a kind's source that could pull host data into the
+/// module while it is built: the file and environment macros, inline assembly
+/// and `mod` (which loads another file). Comments are scanned too, so that no
+/// trick with strings and comments can hide one.
+///
+/// This is a guard for honest mistakes and casual attempts. The build is not an
+/// operating-system sandbox; see the README.
+fn build_time_reach(source: &str) -> Option<&str> {
+    source
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .find(|word| {
+            word.contains("include")
+                || matches!(*word, "env" | "option_env" | "mod" | "asm" | "global_asm")
+        })
+}
+
+/// The crate root a kind is built from: the prelude, the port constants from
+/// the manifest, the kind's own source, and the two exported functions.
+fn wrapper(spec: &KindSpec, source: &Path) -> String {
+    let mut consts = String::new();
+    let names = spec
+        .ins
+        .iter()
+        .map(|p| ("IN", p))
+        .chain(spec.outs.iter().map(|p| ("OUT", p)));
+    for (i, (side, port)) in names.enumerate() {
+        let name: String = port
+            .name
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() {
+                    c.to_ascii_uppercase()
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let _ = writeln!(consts, "    pub const {side}_{name}: usize = {i};");
+    }
+    format!(
+        r#"#![no_std]
+#![allow(dead_code)]
+// Built by oj for kind '{id}'. Edit kind.rs, not this file.
+
+#[panic_handler]
+fn panic(_: &core::panic::PanicInfo) -> ! {{
+    // A panic becomes a trap. The host silences the node and reports it.
+    core::arch::wasm32::unreachable()
+}}
+
+mod prelude {{
+    pub const PORT_COUNT: usize = {ports};
+    include!("prelude.rs");
+}}
+
+mod ports {{
+{consts}}}
+
+mod kind {{
+    use super::ports::*;
+    use super::prelude::*;
+    include!({source:?});
+}}
+
+#[no_mangle]
+pub extern "C" fn oj_state_bytes() -> i32 {{
+    core::mem::size_of::<kind::State>() as i32
+}}
+
+#[no_mangle]
+pub unsafe extern "C" fn oj_process(state: i32, table: i32, frames: i32, sample_rate: f32) {{
+    let state = &mut *(state as *mut kind::State);
+    let ports = prelude::Ports::new(table as *const u32, frames as usize, sample_rate);
+    kind::process(state, &ports);
+}}
+"#,
+        id = spec.id,
+        ports = spec.ins.len() + spec.outs.len(),
+        source = source
+            .canonicalize()
+            .unwrap_or_else(|_| source.to_path_buf())
+            .display()
+            .to_string(),
+    )
+}
+
+fn fnv1a(parts: &[&str]) -> u64 {
+    let mut hash = 0xcbf29ce484222325u64;
+    for part in parts {
+        for byte in part.bytes().chain([0]) {
+            hash = (hash ^ byte as u64).wrapping_mul(0x100000001b3);
+        }
+    }
+    hash
+}
+
+fn quote(text: &str) -> String {
+    let mut out = String::from("\"");
+    for c in text.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            c if (c as u32) < 0x20 => {
+                let _ = write!(out, "\\u{:04x}", c as u32);
+            }
+            c => out.push(c),
+        }
+    }
+    out + "\""
+}

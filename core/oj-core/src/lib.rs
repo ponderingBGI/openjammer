@@ -1,0 +1,44 @@
+//! Openjammer core.
+//!
+//! Seven concepts and nothing else: a **kind** is a type of node, a **node** is
+//! one instance of it, a **port** is a typed input or output, a **wire** joins
+//! an output to an input, a **clock** drives nodes, a **patch** is a graph as
+//! plain text, and an **op** is one change to a patch.
+//!
+//! This crate knows no kinds. It has no dependencies, no `std`, no `unsafe`,
+//! and it never allocates inside [`Engine::block`]. Whoever embeds it supplies
+//! a [`Runner`] that executes kinds: the `oj` host runs them as sandboxed
+//! WebAssembly, and the tests here run plain closures.
+//!
+//! ```
+//! use oj_core::{compile, parse_kind, Kinds, Patch};
+//!
+//! let mut kinds = Kinds::new();
+//! for text in [
+//!     "kind audio.saw\nin freq value default=220 min=20 max=20000 unit=Hz\nout audio stream",
+//!     "kind audio.out\nin audio stream",
+//! ] {
+//!     let kind = parse_kind(text).unwrap();
+//!     kinds.insert(kind.id.clone(), kind);
+//! }
+//! let patch = Patch::parse("node osc audio.saw freq=110\nnode out audio.out\nwire osc.audio -> out.audio").unwrap();
+//! let program = compile(&patch, &kinds).unwrap();
+//! assert_eq!(program.steps.len(), 2);
+//! ```
+#![no_std]
+#![forbid(unsafe_code)]
+#![warn(missing_docs)]
+
+extern crate alloc;
+
+mod compile;
+mod exec;
+mod kind;
+mod patch;
+mod text;
+
+pub use compile::{compile, Input, Program, Slot, Step, SILENCE};
+pub use exec::{Engine, Io, Runner};
+pub use kind::{parse_kind, Flow, KindSpec, Kinds, PortSpec};
+pub use patch::{Node, Op, Patch, PortRef, Wire};
+pub use text::Error;
