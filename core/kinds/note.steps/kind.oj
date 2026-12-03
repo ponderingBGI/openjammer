@@ -1,0 +1,13 @@
+kind note.steps
+in  step event trigger
+in  s1 value default=60 min=-1 max=127
+in  s2 value default=-1 min=-1 max=127
+in  s3 value default=-1 min=-1 max=127
+in  s4 value default=-1 min=-1 max=127
+in  s5 value default=-1 min=-1 max=127
+in  s6 value default=-1 min=-1 max=127
+in  s7 value default=-1 min=-1 max=127
+in  s8 value default=-1 min=-1 max=127
+in  length value default=8 min=1 max=8
+in  velocity value default=0.8 min=0 max=1
+out notes event note

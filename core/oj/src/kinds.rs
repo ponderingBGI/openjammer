@@ -321,9 +321,10 @@ impl Library {
                     .iter()
                     .map(|p| {
                         let mut s = format!(
-                            "{{\"name\":{},\"flow\":\"{}\"",
+                            "{{\"name\":{},\"flow\":\"{}\",\"type\":{}",
                             quote(&p.name),
-                            p.flow.name()
+                            p.flow.name(),
+                            quote(&p.ty)
                         );
                         if p.flow == oj_core::Flow::Value {
                             let _ = write!(s, ",\"default\":{}", p.default);
@@ -442,6 +443,7 @@ fn panic(_: &core::panic::PanicInfo) -> ! {{
 
 mod prelude {{
     pub const PORT_COUNT: usize = {ports};
+    pub const MAX_EVENTS: usize = {events};
     include!("prelude.rs");
 }}
 
@@ -468,6 +470,7 @@ pub unsafe extern "C" fn oj_process(state: i32, table: i32, frames: i32, sample_
 "#,
         id = spec.id,
         ports = spec.ins.len() + spec.outs.len(),
+        events = oj_core::EVENTS_PER_BLOCK,
     )
 }
 

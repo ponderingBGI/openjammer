@@ -13,6 +13,8 @@ pub enum Flow {
     Stream,
     /// One number where the latest value wins, such as a slider or a level.
     Value,
+    /// Things that happen at an exact frame inside a block, such as a note.
+    Event,
 }
 
 impl Flow {
@@ -21,6 +23,26 @@ impl Flow {
         match self {
             Flow::Stream => "stream",
             Flow::Value => "value",
+            Flow::Event => "event",
+        }
+    }
+
+    /// The type a port of this flow has when its manifest line names none.
+    /// An event port must always name its type.
+    pub fn default_type(self) -> Option<&'static str> {
+        match self {
+            Flow::Stream => Some("audio"),
+            Flow::Value => Some("number"),
+            Flow::Event => None,
+        }
+    }
+
+    /// The types a port of this flow may carry today.
+    pub fn types(self) -> &'static [&'static str] {
+        match self {
+            Flow::Stream => &["audio"],
+            Flow::Value => &["number"],
+            Flow::Event => &["note", "trigger"],
         }
     }
 }
@@ -36,6 +58,9 @@ pub struct PortSpec {
     pub name: String,
     /// How data moves through the port.
     pub flow: Flow,
+    /// What the data is: `audio`, `number`, `note` or `trigger`. A wire joins
+    /// two ports of the same flow and the same type.
+    pub ty: String,
     /// Value an unwired value input starts with.
     pub default: f32,
     /// Lowest value the kind accepts. The engine clamps to it.
@@ -68,6 +93,10 @@ pub type Kinds = BTreeMap<String, KindSpec>;
 /// in  cutoff value default=1000 min=20 max=20000 unit=Hz
 /// out audio  stream
 /// ```
+///
+/// A port line is `in|out <name> <flow> [<type>] [key=value ...]`. The type
+/// may be left out for a stream (`audio`) and a value (`number`); an event
+/// port names its type, `note` or `trigger`.
 ///
 /// Every problem in the text is returned, not only the first.
 pub fn parse_kind(text: &str) -> Result<KindSpec, Vec<Error>> {
@@ -141,29 +170,52 @@ fn port(w: &[&str]) -> Result<PortSpec, Error> {
         [_, name, flow, ..] if is_name(name) && !name.contains('.') => (*name, *flow),
         _ => {
             return Err(Error::new(
-                "expected: in|out <name> <stream|value> [key=value ...]",
+                "expected: in|out <name> <stream|value|event> [type] [key=value ...]",
             ))
         }
     };
     let flow = match flow {
         "stream" => Flow::Stream,
         "value" => Flow::Value,
-        "event" => return Err(Error::new("event ports are designed but not built yet")),
+        "event" => Flow::Event,
         other => {
             return Err(Error::new(format!(
-                "unknown flow '{other}' (expected stream or value)"
+                "unknown flow '{other}' (expected stream, value or event)"
+            )))
+        }
+    };
+    // The word after the flow is the type unless it is a key=value.
+    let (ty, keys) = match w.get(3) {
+        Some(word) if !word.contains('=') => (Some(*word), &w[4..]),
+        _ => (None, &w[3..]),
+    };
+    let ty = match ty.or(flow.default_type()) {
+        Some(ty) if flow.types().contains(&ty) => ty,
+        Some(ty) => {
+            return Err(Error::new(format!(
+                "port '{name}': {} {} port cannot have type '{ty}' (expected {})",
+                if flow == Flow::Event { "an" } else { "a" },
+                flow.name(),
+                flow.types().join(" or ")
+            )))
+        }
+        None => {
+            return Err(Error::new(format!(
+                "port '{name}': an event port names its type ({})",
+                flow.types().join(" or ")
             )))
         }
     };
     let mut p = PortSpec {
         name: name.to_string(),
         flow,
+        ty: ty.to_string(),
         default: 0.0,
         min: f32::NEG_INFINITY,
         max: f32::INFINITY,
         unit: String::new(),
     };
-    for word in &w[3..] {
+    for word in keys {
         let (k, v) = key_value(word)
             .ok_or_else(|| Error::new(format!("expected key=value, found '{word}'")))?;
         let num =
@@ -180,8 +232,12 @@ fn port(w: &[&str]) -> Result<PortSpec, Error> {
             }
         }
     }
-    if flow == Flow::Stream && w.len() > 3 {
-        return Err(Error::new("a stream port takes no default, range or unit"));
+    if flow != Flow::Value && !keys.is_empty() {
+        return Err(Error::new(format!(
+            "{} {} port takes no default, range or unit",
+            if flow == Flow::Event { "an" } else { "a" },
+            flow.name()
+        )));
     }
     if p.min > p.max {
         return Err(Error::new(format!("port '{name}': min is above max")));

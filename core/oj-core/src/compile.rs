@@ -15,6 +15,10 @@ use core::cmp::Reverse;
 /// nothing ever writes it.
 pub const SILENCE: u32 = 0;
 
+/// The event list that is always empty. Unwired event inputs read it and
+/// nothing ever writes it.
+pub const NO_EVENTS: u32 = 0;
+
 /// Where a port's data lives while a block runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Slot {
@@ -22,6 +26,8 @@ pub enum Slot {
     Stream(u32),
     /// Index of a cell in the value pool.
     Value(u32),
+    /// Index of a list in the event pool.
+    Event(u32),
 }
 
 /// One input of a step.
@@ -55,6 +61,8 @@ pub struct Program {
     pub steps: Vec<Step>,
     /// Number of stream buffers needed, including [`SILENCE`].
     pub streams: u32,
+    /// Number of event lists needed, including [`NO_EVENTS`].
+    pub events: u32,
     /// Starting contents of the value pool: set values, defaults and zeros.
     pub values: Vec<f32>,
     /// Node ids, indexed by [`Step::node`].
@@ -103,8 +111,10 @@ pub fn compile(patch: &Patch, kinds: &Kinds) -> Result<Program, Vec<Error>> {
                     list(&spec.ins)
                 ))),
                 Some(p) if p.flow != Flow::Value => errors.push(Error::new(format!(
-                    "node '{}': input '{port}' is a stream and cannot be set to a number",
-                    node.id
+                    "node '{}': input '{port}' is {} {} and cannot be set to a number",
+                    node.id,
+                    article(p.flow),
+                    p.flow.name()
                 ))),
                 Some(p) if *value < p.min || *value > p.max => errors.push(Error::new(format!(
                     "node '{}': {port}={value} is outside {}..{}",
@@ -159,11 +169,21 @@ pub fn compile(patch: &Patch, kinds: &Kinds) -> Result<Program, Vec<Error>> {
         let (a, b) = (from_spec.outs[out].flow, to_spec.ins[inp].flow);
         if a != b {
             errors.push(Error::new(format!(
-                "wire {} -> {}: a {} output cannot feed a {} input (put a converter node between them)",
+                "wire {} -> {}: {} {} output cannot feed {} {} input (put a converter node between them)",
                 wire.from,
                 wire.to,
+                article(a),
                 a.name(),
+                article(b),
                 b.name()
+            )));
+            continue;
+        }
+        let (a, b) = (&from_spec.outs[out].ty, &to_spec.ins[inp].ty);
+        if a != b {
+            errors.push(Error::new(format!(
+                "wire {} -> {}: the output carries '{a}' and the input takes '{b}' (put a converter node between them)",
+                wire.from, wire.to
             )));
             continue;
         }
@@ -214,6 +234,7 @@ pub fn compile(patch: &Patch, kinds: &Kinds) -> Result<Program, Vec<Error>> {
     }
     let mut free: Vec<u32> = Vec::new();
     let mut streams = 1; // buffer 0 is SILENCE
+    let mut events = 1; // list 0 is NO_EVENTS
     let mut steps = Vec::with_capacity(n);
     for &i in &order {
         let (node, spec) = (&patch.nodes[i], specs[i]);
@@ -229,6 +250,7 @@ pub fn compile(patch: &Patch, kinds: &Kinds) -> Result<Program, Vec<Error>> {
                 let slot = match (sources[i][k], port.flow) {
                     (Some((from, out)), _) => out_slots[from][out],
                     (None, Flow::Stream) => Slot::Stream(SILENCE),
+                    (None, Flow::Event) => Slot::Event(NO_EVENTS),
                     (None, Flow::Value) => {
                         let set = node.sets.iter().find(|(name, _)| *name == port.name);
                         values.push(set.map_or(port.default, |(_, v)| *v));
@@ -256,6 +278,12 @@ pub fn compile(patch: &Patch, kinds: &Kinds) -> Result<Program, Vec<Error>> {
                     streams += 1;
                     streams - 1
                 })),
+                // An event list is cleared at the start of every block, so
+                // each output keeps its own.
+                Flow::Event => {
+                    events += 1;
+                    Slot::Event(events - 1)
+                }
             })
             .collect();
         for &(from, out) in sources[i].iter().flatten() {
@@ -280,10 +308,20 @@ pub fn compile(patch: &Patch, kinds: &Kinds) -> Result<Program, Vec<Error>> {
     Ok(Program {
         steps,
         streams,
+        events,
         values,
         nodes: patch.nodes.iter().map(|n| n.id.clone()).collect(),
         kinds: kind_ids,
     })
+}
+
+/// "a" or "an", to go before a flow's name.
+fn article(flow: Flow) -> &'static str {
+    if flow == Flow::Event {
+        "an"
+    } else {
+        "a"
+    }
 }
 
 /// " (it has: a, b)" for error messages, so the fix is in the message.

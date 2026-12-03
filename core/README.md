@@ -99,7 +99,39 @@ pub fn process(state: &mut State, p: &Ports) {
 
 `oj` generates the `IN_*` and `OUT_*` constants from `kind.oj` and supplies `Ports` (`oj/src/kind_prelude.rs`). `State` starts as all zero bytes and is one per node.
 
-Two flows exist today: a `stream` is one sample per frame, a `value` is one number per block. The third flow in the design, `event`, is not built; a `kind.oj` that names it is refused.
+### Ports: flow and type
+
+A port line is `in|out <name> <flow> [<type>] [key=value ...]`.
+
+| Flow | What moves | Types |
+|---|---|---|
+| `stream` | one sample per frame | `audio` (the default) |
+| `value` | one number per block; the latest wins | `number` (the default) |
+| `event` | things that happen on an exact frame of the block | `note`, `trigger` (name one) |
+
+A wire joins two ports of the same flow and the same type. Anything else needs a converter kind between them, and `oj check` says so.
+
+### Events
+
+An event port carries a list of events per block, in frame order. A `trigger` means "now" and carries one number. A `note` is a MIDI 2.0 channel voice message, so a note has 16-bit velocity.
+
+```
+kind note.steps
+in  step  event trigger
+in  s1    value default=60 min=-1 max=127
+out notes event note
+```
+
+```rust
+for trigger in p.events(IN_STEP) {
+    let frame = trigger.frame as usize;
+    p.emit(OUT_NOTES, Event::note_on(frame, 60, 0.8));
+}
+```
+
+`p.events(port)` reads an input and `p.emit(port, event)` writes an output. `Event::trigger`, `Event::note_on` and `Event::note_off` build events, `event.value()` and `event.note()` read them, and `key_hz(key)` turns a MIDI key into a frequency. A kind that plays notes walks its frames and applies each event on its own frame (`kinds/audio.pluck/kind.rs` shows how), so timing does not depend on the block size.
+
+One output holds at most 64 events per block; `emit` returns `false` for the ones that do not fit. An event whose frame is past the end of the block is moved to the block's last frame. An event list starts every block empty, so a kind that fails emits nothing.
 
 Kinds are looked up in this order, and the first folder that has a kind wins, so a patch can override a shipped kind by copying its folder:
 
@@ -124,7 +156,7 @@ Kinds are looked up in this order, and the first folder that has a kind wins, so
 
 ## Speed
 
-`oj bench 1000` runs 1,000 nodes with every kind in its own sandboxed module. On a shared 2.3 GHz cloud Xeon a block of 64 frames at 48 kHz takes a median of 125 µs, which is 9% of the 1,333 µs the block allows (125 ns per node). The slowest block in a run varies on that shared machine and has not been measured on real audio hardware.
+`oj bench 1000` runs 1,000 nodes with every kind in its own sandboxed module. On a shared 2.3 GHz cloud Xeon a block of 64 frames at 48 kHz takes a median of about 130 µs, which is 10% of the 1,333 µs the block allows (130 ns per node). The slowest block in a run varies on that shared machine and has not been measured on real audio hardware.
 
 ## Layout
 
@@ -140,7 +172,8 @@ Kinds are looked up in this order, and the first folder that has a kind wins, so
 
 ## Not built yet
 
-- The `event` flow (notes, triggers, MIDI) and clocks other than offline audio.
+- Clocks other than offline audio, and MIDI devices as a source of notes.
+- Value types other than a number (text, colour, picture).
 - Live audio output, live reload on save and the ops socket that a canvas or agent connects to. Edits go through the file today.
 - A patch used as a kind inside another patch.
 - Job kinds with capabilities (image generation, files, network).
