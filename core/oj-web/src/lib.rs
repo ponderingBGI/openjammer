@@ -136,6 +136,7 @@ impl Session {
             ["kind"] if !layout => {
                 let kind = parse_kind(body).map_err(|errors| texts(&errors))?;
                 self.kinds.insert(kind.id.clone(), kind);
+                self.stage.kinds_changed();
                 Ok(Vec::new())
             }
             ["inside", kind] if !layout => {
@@ -147,6 +148,7 @@ impl Session {
                     )]
                 })?;
                 spec.patch = Some(patch);
+                self.stage.kinds_changed();
                 Ok(Vec::new())
             }
             ["module", kind, memory, state] if !layout => {
@@ -437,6 +439,75 @@ mod tests {
             assert_eq!(session.say(&format!("kind\n{kind}"), 0), "ok");
         }
         session
+    }
+
+    /// Play the page for one block without any kind: do nothing that is
+    /// asked, and count how often a kind would have been called.
+    fn block(session: &mut Session) -> usize {
+        session.run(BLOCK);
+        let mut calls = 0;
+        while let Some(todo) = session.stage().todo() {
+            calls += (todo[0] == 2) as usize;
+        }
+        calls
+    }
+
+    #[test]
+    fn a_patch_inside_a_kind_that_changes_is_run_from_the_next_block() {
+        let mut s = Session::new();
+        for kind in [
+            "kind t.one\nin a value\nout value value",
+            "kind t.wrap\nout value value <- a.value",
+        ] {
+            assert_eq!(s.say(&format!("kind\n{kind}"), 0), "ok");
+        }
+        assert_eq!(s.say("inside t.wrap\nnode a t.one", 0), "ok");
+        assert_eq!(s.say("module t.one 65536 0", 0), "module 0\nok");
+        assert_eq!(s.say("load\nnode w t.wrap", 0), "ok");
+        assert_eq!(s.say("run 48000", 0), "ok");
+        block(&mut s);
+        assert!(s.say("watch w/b.value", 0).ends_with("refused"));
+        let inside = "node a t.one\nnode b t.one\nwire b.value -> a.a";
+        assert_eq!(s.say(&format!("inside t.wrap\n{inside}"), 0), "ok");
+        block(&mut s);
+        assert_eq!(s.say("watch w/b.value", 0), "value w/b.value 0\nok");
+    }
+
+    #[test]
+    fn a_job_runs_again_when_its_module_is_loaded_anew() {
+        let mut s = Session::new();
+        let kind = "kind t.job\nclock job\nin seed value\nout value value";
+        assert_eq!(s.say(&format!("kind\n{kind}"), 0), "ok");
+        assert_eq!(s.say("module t.job 65536 0", 0), "module 0\nok");
+        assert_eq!(s.say("load\nnode j t.job", 0), "ok");
+        assert_eq!(s.say("run 48000", 0), "ok");
+        // A job runs once for the inputs it has, however many blocks pass.
+        let calls: usize = (0..10).map(|_| block(&mut s)).sum();
+        assert_eq!(calls, 1);
+        assert_eq!(s.say("module t.job 65536 0", 0), "module 1\nok");
+        let calls: usize = (0..10).map(|_| block(&mut s)).sum();
+        assert_eq!(calls, 1);
+        assert_eq!(s.say("set j.seed 2", 0), "undo unset j.seed\nok");
+        let calls: usize = (0..10).map(|_| block(&mut s)).sum();
+        assert_eq!(calls, 1);
+    }
+
+    #[test]
+    fn a_page_that_never_asks_loses_the_oldest_lines() {
+        let mut s = Session::new();
+        let kind = "kind ctl.print\nclock own\nin rate value default=10 min=1 max=1000\nin text value text";
+        assert_eq!(s.say(&format!("kind\n{kind}"), 0), "ok");
+        assert_eq!(s.say("load\nnode say ctl.print rate=1000", 0), "ok");
+        assert_eq!(s.say("run 48000", 0), "ok");
+        for n in 0..1100 {
+            assert!(s.say(&format!("set say.text \"{n}\""), 0).ends_with("ok"));
+            block(&mut s);
+        }
+        let told = s.say("told", 0);
+        let lines: Vec<&str> = told.lines().collect();
+        assert_eq!(lines.len(), 1001, "a thousand lines and ok");
+        assert_eq!(lines[999], "print say \"1099\"");
+        assert_eq!(s.say("told", 0), "ok");
     }
 
     #[test]

@@ -91,6 +91,8 @@ struct State {
 
 /// The inputs a job node last ran with, to see that nothing changed.
 struct Seen {
+    /// The module that ran: one loaded anew runs again.
+    module: usize,
     numbers: Vec<u32>,
     blobs: Vec<Blob>,
 }
@@ -195,6 +197,12 @@ impl Stage {
         self.by_kind.insert(id.to_string(), self.modules.len() - 1);
         self.stale = true;
         Ok(self.modules.len() - 1)
+    }
+
+    /// The kinds changed: one was said anew, or the patch inside one. What
+    /// runs is compiled again before the next block.
+    pub fn kinds_changed(&mut self) {
+        self.stale = true;
     }
 
     /// Run `patch` from now on, at this sample rate.
@@ -542,8 +550,7 @@ impl Stage {
                     let node = self.node(step);
                     if self.shown.get(&node) != Some(blob) {
                         let text = String::from_utf8_lossy(blob).into_owned();
-                        self.told
-                            .push(format!("print {node} {}", Const::Text(text)));
+                        self.tell(format!("print {node} {}", Const::Text(text)));
                         self.shown.insert(node, blob.clone());
                     }
                 }
@@ -557,10 +564,13 @@ impl Stage {
         };
         let node = self.node(step);
         if planned.job {
-            let seen = job_inputs(step, io);
+            let seen = job_inputs(k, step, io);
             let same = |(a, b): (&Blob, &Blob)| Blob::ptr_eq(a, b) || a == b;
             if self.seen.get(&node).is_some_and(|was| {
-                was.numbers == seen.numbers && was.blobs.iter().zip(&seen.blobs).all(same)
+                was.module == k
+                    && was.numbers == seen.numbers
+                    && was.blobs.len() == seen.blobs.len()
+                    && was.blobs.iter().zip(&seen.blobs).all(same)
             }) {
                 return false;
             }
@@ -799,8 +809,9 @@ fn order(what: u32, module: u32, [a, b, c]: [u32; 3], last: u32) -> Todo {
 }
 
 /// The inputs a job reads, to see whether it has to run again.
-fn job_inputs(step: &Step, io: &Io<'_>) -> Seen {
+fn job_inputs(module: usize, step: &Step, io: &Io<'_>) -> Seen {
     let mut seen = Seen {
+        module,
         numbers: Vec::new(),
         blobs: Vec::new(),
     };
