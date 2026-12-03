@@ -1,0 +1,19 @@
+# A job makes a picture once and a lamp colour follows it: the plasma runs
+# when its inputs change, not on every tick, and its result is kept, so the
+# second render of this file answers from the kept results.
+# Render it:  oj render examples/still.oj --seconds 1 --pictures .
+# See which clock runs what:  oj check examples/still.oj --clocks
+
+node art    picture.plasma  seed=7 width=320 height=180 low=0.02,0,0.2 high=1,0.5,0.1
+node show   picture.out
+node read   picture.average
+node parts  colour.split
+node look   ctl.probe       rate=4
+
+wire art.picture   -> show.picture
+wire art.picture   -> read.picture
+wire read.colour   -> parts.colour
+wire parts.red     -> look.a
+wire parts.green   -> look.b
+wire parts.blue    -> look.c
+wire art.progress  -> look.d

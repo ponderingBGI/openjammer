@@ -19,6 +19,8 @@ oj: run Openjammer patches
                                          oj op song.oj set lp.cutoff 800
   oj fmt <patch>                       rewrite a patch as its shortest op list
   oj kinds [--json]                    list every kind with its ports and ranges
+  oj grant <kind> [<patch>]            allow this version of a kind to run its worker
+                                         program with what its manifest needs
   oj build [patch]                     build every kind that changed, with the
                                          patch's own kinds/ when a patch is named
   oj bench [NODES]                     time a large patch against the audio deadline
@@ -88,11 +90,14 @@ fn parse_args() -> Result<Args, String> {
 
 fn main() -> ExitCode {
     let mut raw = std::env::args_os().skip(1);
-    if raw
-        .next()
-        .is_some_and(|word| word == oj::confine::HELPER_WORD)
-    {
-        return ExitCode::from(oj::confine::helper(raw).clamp(0, 255) as u8);
+    match raw.next() {
+        Some(word) if word == oj::confine::HELPER_WORD => {
+            return ExitCode::from(oj::confine::helper(raw).clamp(0, 255) as u8);
+        }
+        Some(word) if word == oj::worker::WORKER_WORD => {
+            return ExitCode::from(oj::confine::worker_helper(raw).clamp(0, 255) as u8);
+        }
+        _ => {}
     }
     if let Ok(me) = std::env::current_exe() {
         kinds::confine_builds_with(me);
@@ -110,6 +115,8 @@ fn main() -> ExitCode {
         }
         ["fmt", patch] => fmt(Path::new(patch)),
         ["kinds"] => list_kinds(&args),
+        ["grant", kind] => grant(kind, None, &args),
+        ["grant", kind, patch] => grant(kind, Some(Path::new(patch)), &args),
         ["build"] => build(None, &args),
         ["build", patch] => build(Some(Path::new(patch)), &args),
         ["bench"] => bench(1000, &args),
@@ -218,6 +225,12 @@ fn run_render(path: &Path, args: &Args) -> Outcome {
         wav::write(out, &done.samples, args.rate)
             .map_err(|e| vec![format!("{}: {e}", out.display())])?;
         println!("wrote {}", out.display());
+    }
+    if done.jobs != (0, 0) {
+        println!(
+            "jobs: {} ran, {} answered from kept results",
+            done.jobs.0, done.jobs.1
+        );
     }
     for print in &done.prints {
         println!("{:.3} s  {}: {}", print.seconds, print.node, print.text);
@@ -346,10 +359,16 @@ fn list_kinds(args: &Args) -> Outcome {
                     .collect();
                 names.join(" ")
             };
-            let place = found
+            let mut place = found
                 .dir
                 .as_ref()
                 .map_or("(host)".to_string(), |d| d.display().to_string());
+            if !found.spec.worker.is_empty() {
+                place.push_str(match library.allowed(id) {
+                    Ok(true) => " (worker, allowed)",
+                    _ => " (worker, not allowed yet: oj grant)",
+                });
+            }
             println!(
                 "{id:<16} in: {:<40} out: {:<10} {place}",
                 ports(&found.spec.ins),
@@ -364,11 +383,41 @@ fn list_kinds(args: &Args) -> Outcome {
     }
 }
 
+fn grant(kind: &str, patch: Option<&Path>, args: &Args) -> Outcome {
+    let library = Library::discover(&kinds::roots(patch, &args.kinds));
+    let found = library
+        .kinds
+        .get(kind)
+        .ok_or_else(|| vec![format!("unknown kind '{kind}'")])?;
+    if found.spec.worker.is_empty() {
+        println!("{kind} runs in the sandbox and can reach nothing, so there is nothing to allow");
+        return Ok(());
+    }
+    println!(
+        "{kind} runs this program on your computer, in {}:",
+        found
+            .dir
+            .as_ref()
+            .map_or_else(String::new, |d| d.display().to_string())
+    );
+    println!("  {}", found.spec.worker.join(" "));
+    for (what, detail) in &found.spec.needs {
+        println!("  needs {what} {detail}");
+    }
+    library.allow(kind).map_err(|e| vec![e])?;
+    println!(
+        "allowed, for this version of the kind only, in {}",
+        kinds::grants_file().display()
+    );
+    Ok(())
+}
+
 fn build(patch: Option<&Path>, args: &Args) -> Outcome {
     let library = Library::discover(&kinds::roots(patch, &args.kinds));
     let mut errors = library.problems.clone();
     for (id, found) in &library.kinds {
-        if found.dir.is_none() {
+        // Host kinds and kinds run by a worker have nothing to build.
+        if found.dir.is_none() || !found.spec.worker.is_empty() {
             continue;
         }
         match library.wasm(id) {

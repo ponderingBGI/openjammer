@@ -6,10 +6,12 @@
 #![warn(missing_docs)]
 
 pub mod confine;
+pub mod hash;
 pub mod kinds;
 pub mod png;
 pub mod sandbox;
 pub mod wav;
+pub mod worker;
 
 use kinds::Library;
 use oj_core::{compile, Engine, Patch};
@@ -74,6 +76,20 @@ pub fn replace(path: &Path, text: &str) -> std::io::Result<()> {
     written
 }
 
+/// Where the results of jobs are kept between runs: the folder in
+/// `OJ_STORE`, or `~/.cache/openjammer/results`. An empty `OJ_STORE` keeps
+/// them for the length of a run only.
+pub fn results_dir() -> Option<PathBuf> {
+    match std::env::var_os("OJ_STORE") {
+        Some(dir) if dir.is_empty() => None,
+        Some(dir) => Some(PathBuf::from(dir)),
+        None => {
+            let home = std::env::var_os("HOME")?;
+            Some(Path::new(&home).join(".cache/openjammer/results"))
+        }
+    }
+}
+
 /// The longest render, in frames: what a WAV file's 32-bit sizes can hold.
 pub const MAX_FRAMES: usize = (u32::MAX as usize - 36) / 4;
 
@@ -90,6 +106,8 @@ pub struct Rendered {
     pub pictures: Vec<Picture>,
     /// Nodes silenced because their kind failed.
     pub faults: Vec<String>,
+    /// How many jobs ran, and how many were answered from kept results.
+    pub jobs: (usize, usize),
     /// Time spent running blocks, excluding kind builds.
     pub took: std::time::Duration,
 }
@@ -182,6 +200,7 @@ pub fn render(loaded: &Loaded, seconds: f32, sample_rate: u32) -> Result<Rendere
     let program = compile(&loaded.patch, &loaded.library.specs())
         .map_err(|errors| errors.iter().map(ToString::to_string).collect::<Vec<_>>())?;
     let mut sandbox = sandbox::Sandbox::new(BLOCK).map_err(|e| vec![e])?;
+    sandbox.results.dir = results_dir();
     sandbox
         .prepare(&program, &loaded.library)
         .map_err(|e| vec![e])?;
@@ -297,6 +316,7 @@ pub fn render(loaded: &Loaded, seconds: f32, sample_rate: u32) -> Result<Rendere
         pictures,
         samples: std::mem::take(&mut sandbox.output),
         faults: std::mem::take(&mut sandbox.faults),
+        jobs: (sandbox.results.ran, sandbox.results.reused),
         took,
     })
 }

@@ -65,9 +65,9 @@ pub struct Step {
 /// The clock every node with a stream or an event port runs on.
 pub const AUDIO: u32 = 0;
 
-/// The clock of nodes that carry blobs and that no node with a clock of its
-/// own reads. The host ticks it a few dozen times a second, off the audio
-/// thread, because these nodes make new memory while they run.
+/// The clock of jobs, and of nodes that carry blobs and that no node with a
+/// clock of its own reads. The host ticks it a few dozen times a second, off
+/// the audio thread, because these nodes make new memory while they run.
 pub const MAIN: u32 = 1;
 
 /// The nodes one own-clock node drives, in running order.
@@ -126,7 +126,8 @@ impl Program {
 /// the nodes that read it; when they are on different clocks, or nothing
 /// reads it, it runs on the audio clock and the others see its latest value.
 /// A node of a kind with a blob port never runs on the audio clock: it takes
-/// the main clock instead.
+/// the main clock instead. A job is always on the main clock, where the host
+/// runs it only when its inputs have changed.
 ///
 /// Every problem is reported at once, each naming its node and port. Stream
 /// buffers are assigned by liveness: a buffer returns to the free list after
@@ -310,6 +311,11 @@ pub fn compile(patch: &Patch, kinds: &Kinds) -> Result<Program, Vec<Error>> {
             .chain(&spec.outs)
             .any(|p| p.flow != Flow::Value);
         if spec.own_clock || timed {
+            continue;
+        }
+        if spec.job {
+            // The host looks at every job in one place, on the main clock.
+            clocks[i] = MAIN;
             continue;
         }
         let mut read_by = readers[i].iter().map(|&r| clocks[r as usize]);

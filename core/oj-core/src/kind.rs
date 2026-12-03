@@ -93,6 +93,18 @@ pub struct KindSpec {
     /// `true` when every node of this kind is a clock of its own, ticked by
     /// the host (a lighting universe, a display). Written `clock own`.
     pub own_clock: bool,
+    /// `true` when the kind is a job: it runs only when its inputs change,
+    /// may take as long as it needs, and its results are kept. Written
+    /// `clock job`. A job has two more outputs than its manifest lists,
+    /// `busy` and `progress`.
+    pub job: bool,
+    /// What the kind asks to reach outside itself, one entry per `needs`
+    /// line: the capability and its detail, such as `("net",
+    /// "api.example.com")`. The host decides what is granted.
+    pub needs: Vec<(String, String)>,
+    /// The program that runs the kind when it is not source, with its
+    /// arguments, from a `worker` line. Empty for every other kind.
+    pub worker: Vec<String>,
 }
 
 impl PortSpec {
@@ -123,6 +135,10 @@ pub type Kinds = BTreeMap<String, KindSpec>;
 /// out audio  stream
 /// ```
 ///
+/// `clock own` makes every node a clock of its own, `clock job` makes the
+/// kind a job, `needs <capability> [detail]` asks for something outside the
+/// kind, and `worker <program> [argument ...]` names the program that runs it.
+///
 /// A port line is `in|out <name> <flow> [<type>] [key=value ...]`. The type
 /// may be left out for a stream (`audio`) and a value (`number`); a value
 /// may also be a `colour`, a `text`, a `picture`, `bytes` or a dotted name
@@ -136,6 +152,9 @@ pub fn parse_kind(text: &str) -> Result<KindSpec, Vec<Error>> {
     let mut outs: Vec<PortSpec> = Vec::new();
     let mut errors = Vec::new();
     let mut own_clock = false;
+    let mut job = false;
+    let mut needs: Vec<(String, String)> = Vec::new();
+    let mut worker: Vec<String> = Vec::new();
     for (i, line) in text.lines().enumerate() {
         let w = words(line);
         let Some(&head) = w.first() else { continue };
@@ -145,8 +164,27 @@ pub fn parse_kind(text: &str) -> Result<KindSpec, Vec<Error>> {
                     own_clock = true;
                     Ok(())
                 }
-                [_, "job"] => Err(Error::new("job kinds are designed but not built yet")),
-                _ => Err(Error::new("expected: clock own")),
+                [_, "job"] => {
+                    job = true;
+                    Ok(())
+                }
+                _ => Err(Error::new("expected: clock own, or clock job")),
+            },
+            "needs" => match w.as_slice() {
+                [_, what, detail @ ..] if is_name(what) => {
+                    needs.push((what.to_string(), detail.join(" ")));
+                    Ok(())
+                }
+                _ => Err(Error::new("expected: needs <capability> [detail]")),
+            },
+            "worker" => match w.as_slice() {
+                [_, program, ..] if worker.is_empty() => {
+                    worker = w[1..].iter().map(|word| word.to_string()).collect();
+                    let _ = program;
+                    Ok(())
+                }
+                [_, _, ..] => Err(Error::new("a manifest names one worker")),
+                _ => Err(Error::new("expected: worker <program> [argument ...]")),
             },
             "kind" => match w.as_slice() {
                 [_, name] if is_name(name) && id.is_none() => {
@@ -188,7 +226,7 @@ pub fn parse_kind(text: &str) -> Result<KindSpec, Vec<Error>> {
                 Ok(())
             }),
             other => Err(Error::new(format!(
-                "unknown statement '{other}' (expected kind, clock, in or out)"
+                "unknown statement '{other}' (expected kind, clock, needs, worker, in or out)"
             ))),
         };
         if let Err(e) = result {
@@ -203,6 +241,40 @@ pub fn parse_kind(text: &str) -> Result<KindSpec, Vec<Error>> {
             "a kind with its own clock has value ports only (streams and events run on the audio clock)",
         ));
     }
+    if own_clock && job {
+        errors.push(Error::new(
+            "a kind is a clock of its own or a job, not both",
+        ));
+    }
+    if job && ins.iter().chain(&outs).any(|p| p.flow != Flow::Value) {
+        errors.push(Error::new(
+            "a job has value ports only (streams and events run on the audio clock, which never waits)",
+        ));
+    }
+    if !worker.is_empty() && !job {
+        errors.push(Error::new(
+            "a kind run by a worker is a job: add the line 'clock job'",
+        ));
+    }
+    if job {
+        // Every job reports whether it is running and how far it is.
+        for name in ["busy", "progress"] {
+            if outs.iter().any(|p| p.name == name) {
+                errors.push(Error::new(format!(
+                    "a job already has an output '{name}': do not declare it"
+                )));
+            }
+            outs.push(PortSpec {
+                name: name.to_string(),
+                flow: Flow::Value,
+                ty: "number".to_string(),
+                default: Const::Number(0.0),
+                min: 0.0,
+                max: 1.0,
+                unit: String::new(),
+            });
+        }
+    }
     let ports = || ins.iter().chain(&outs);
     if ports().any(PortSpec::is_blob) && ports().any(|p| p.flow != Flow::Value) {
         errors.push(Error::new(
@@ -215,6 +287,9 @@ pub fn parse_kind(text: &str) -> Result<KindSpec, Vec<Error>> {
             ins,
             outs,
             own_clock,
+            job,
+            needs,
+            worker,
         }),
         _ => Err(errors),
     }

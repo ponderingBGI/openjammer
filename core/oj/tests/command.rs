@@ -10,8 +10,21 @@ struct Ran {
 }
 
 fn oj(args: &[&str]) -> Ran {
+    // Job results are kept for the length of a run only, unless a test asks.
+    oj_keeping("", args)
+}
+
+/// Run `oj` with the results of jobs kept in the folder `store`.
+fn oj_keeping(store: &str, args: &[&str]) -> Ran {
+    oj_with(&[("OJ_STORE", store)], args)
+}
+
+/// Run `oj` with these environment variables set.
+fn oj_with(env: &[(&str, &str)], args: &[&str]) -> Ran {
     let output = Command::new(env!("CARGO_BIN_EXE_oj"))
         .args(args)
+        .env("OJ_STORE", "")
+        .envs(env.iter().copied())
         .output()
         .expect("oj runs");
     Ran {
@@ -634,6 +647,388 @@ fn a_picture_is_made_checked_and_written_as_a_file() {
     let ran = oj(&["render", &patch, "--seconds", "0.1"]);
     assert!(!ran.ok);
     assert!(ran.err.contains("node 'torn' was silenced"), "{}", ran.err);
+}
+
+#[test]
+fn a_job_runs_when_its_inputs_change_and_is_answered_from_kept_results() {
+    let scratch = Scratch::new("job");
+    let store = scratch.0.join("store").display().to_string();
+    let square = |body: &str| {
+        scratch.kind(
+            "test.square",
+            "kind test.square\nclock job\nin value value\nin name value text\n\
+             out value value\nout text value text\n",
+            &format!(
+                "pub struct State {{ runs: f32 }}\n\
+                 pub fn process(state: &mut State, p: &Ports) {{\n\
+                     state.runs += 1.0;\n\
+                     let v = p.value(IN_VALUE);\n\
+                     p.set(OUT_VALUE, {body} + state.runs / 1000.0);\n\
+                     p.write(OUT_TEXT, format_args!(\"{{}} squared\", p.text(IN_NAME)));\n\
+                 }}\n"
+            ),
+        );
+    };
+    square("v * v");
+    let patch = scratch.write(
+        "job.oj",
+        "node sq test.square value=3 name=\"three\"\nnode look ctl.probe rate=10\n\
+         node say ctl.print\nwire sq.value -> look.a\nwire sq.busy -> look.b\n\
+         wire sq.progress -> look.c\nwire sq.text -> say.text\n",
+    );
+    let csv = scratch.0.join("v.csv").display().to_string();
+    let run = || {
+        let ran = oj_keeping(
+            &store,
+            &["render", &patch, "--seconds", "1", "--values", &csv],
+        );
+        assert!(ran.ok, "{}", ran.err);
+        let jobs = ran.out.lines().find(|l| l.starts_with("jobs:")).unwrap();
+        let rows = std::fs::read_to_string(&csv).unwrap();
+        (
+            jobs.to_string(),
+            rows.lines().last().unwrap().to_string(),
+            ran.out,
+        )
+    };
+
+    // Sixty ticks of the main clock, one run: the inputs never changed. The
+    // job starts from a clean state, so its count of runs is 1.
+    let (jobs, last, out) = run();
+    assert_eq!(jobs, "jobs: 1 ran, 0 answered from kept results");
+    assert_eq!(last, "0.900000,look,9.001,0,1,0", "value, busy, progress");
+    assert!(out.contains("say: three squared"), "{out}");
+
+    // The same request in a later run is answered without running.
+    let (jobs, last, out) = run();
+    assert_eq!(jobs, "jobs: 0 ran, 1 answered from kept results");
+    assert_eq!(last, "0.900000,look,9.001,0,1,0");
+    assert!(out.contains("say: three squared"), "{out}");
+
+    // A new input is a new request, and going back is answered again.
+    assert!(oj(&["op", &patch, "set sq.value 4"]).ok);
+    assert_eq!(run().0, "jobs: 1 ran, 0 answered from kept results");
+    assert!(oj(&["op", &patch, "set sq.value 3"]).ok);
+    assert_eq!(run().0, "jobs: 0 ran, 1 answered from kept results");
+
+    // A changed kind never answers with a result of the old one.
+    square("v * v * v");
+    let (jobs, last, _) = run();
+    assert_eq!(jobs, "jobs: 1 ran, 0 answered from kept results");
+    assert_eq!(last, "0.900000,look,27.001,0,1,0");
+
+    // A kept result that was damaged is not used.
+    for file in std::fs::read_dir(scratch.0.join("store")).unwrap() {
+        std::fs::write(file.unwrap().path(), b"not a result").unwrap();
+    }
+    assert_eq!(run().0, "jobs: 1 ran, 0 answered from kept results");
+
+    // A job that fails is silenced and nothing is kept for it.
+    square("[0.0][v as usize]");
+    for _ in 0..2 {
+        let ran = oj_keeping(&store, &["render", &patch, "--seconds", "0.1"]);
+        assert!(!ran.ok);
+        assert!(ran.err.contains("node 'sq' was silenced"), "{}", ran.err);
+        assert!(
+            !ran.out.contains("answered from kept results"),
+            "{}",
+            ran.out
+        );
+    }
+
+    // A job is a kind with value ports only, and it cannot be a clock too.
+    scratch.kind(
+        "test.loud",
+        "kind test.loud\nclock job\nout audio stream\n",
+        "",
+    );
+    let ran = oj(&["check", &patch]);
+    assert!(
+        ran.err.contains("a job has value ports only"),
+        "{}",
+        ran.err
+    );
+}
+
+/// A worker for the tests: it shouts its text back, reads the file it is
+/// told to, and says whether it could connect to a port on this computer.
+const WORKER: &str = r#"
+use std::io::{BufRead, Read, Write};
+fn main() {
+    let stdin = std::io::stdin();
+    let mut input = stdin.lock();
+    loop {
+        let mut line = String::new();
+        if input.read_line(&mut line).unwrap() == 0 {
+            return;
+        }
+        let (mut text, mut file, mut port) = (String::new(), String::new(), 0u16);
+        loop {
+            line.clear();
+            input.read_line(&mut line).unwrap();
+            let words: Vec<&str> = line.split_whitespace().collect();
+            if words[0] == "end" {
+                break;
+            }
+            let mut bytes = vec![0; words[3].parse::<usize>().unwrap() + 1];
+            input.read_exact(&mut bytes).unwrap();
+            bytes.pop();
+            let value = String::from_utf8(bytes).unwrap();
+            match words[1] {
+                "text" => text = value,
+                "file" => file = value,
+                _ => port = value.parse::<f32>().unwrap() as u16,
+            }
+        }
+        match text.as_str() {
+            "fail" => {
+                println!("fail asked to");
+                continue;
+            }
+            "hang" => loop {
+                std::thread::sleep(std::time::Duration::from_secs(1));
+            },
+            _ => {}
+        }
+        let read = match std::fs::read_to_string(&file) {
+            Ok(contents) => contents,
+            Err(e) => format!("refused: {:?}", e.kind()),
+        };
+        // 1 for a TCP connection, 2 more for a UDP socket.
+        let reached = std::net::TcpStream::connect(("127.0.0.1", port)).is_ok() as u8
+            + 2 * std::net::UdpSocket::bind("127.0.0.1:0").is_ok() as u8;
+        let shout = text.to_uppercase();
+        println!("progress 0.5");
+        print!("out text text {}\n{}\n", shout.len(), shout);
+        print!("out read text {}\n{}\n", read.len(), read);
+        print!("out reached number 1\n{}\n", reached);
+        println!("done");
+        std::io::stdout().flush().unwrap();
+    }
+}
+"#;
+
+#[test]
+fn a_worker_runs_a_job_once_it_is_allowed_and_reaches_only_what_it_needs() {
+    let scratch = Scratch::new("worker");
+    let grants = scratch.0.join("grants").display().to_string();
+    let secret = scratch.write("secret.txt", "do not read me");
+    let shared = scratch.write("shared/notes.txt", "read me");
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let manifest = |needs: &str| {
+        format!(
+            "kind test.shout\nclock job\nworker ./worker\n{needs}in text value text\n\
+             in file value text\nin port value min=0 max=65535\nout text value text\n\
+             out read value text\nout reached value\n"
+        )
+    };
+    scratch.kind("test.shout", &manifest(""), WORKER);
+    let dir = scratch.0.join("kinds/test.shout");
+    let built = Command::new("rustc")
+        .args(["-O", "-o"])
+        .arg(dir.join("worker"))
+        .arg(dir.join("kind.rs"))
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    std::fs::remove_file(dir.join("kind.rs")).unwrap();
+    let write = |text: &str, file: &str| {
+        scratch.write(
+            "w.oj",
+            &format!(
+                "node shout test.shout text=\"{text}\" file=\"{file}\" port={port}\n\
+                 node say ctl.print\nnode saw ctl.print\nnode look ctl.probe rate=10\n\
+                 wire shout.text -> say.text\nwire shout.read -> saw.text\n\
+                 wire shout.reached -> look.a\n"
+            ),
+        )
+    };
+    let patch = write("hello", &secret);
+    let csv = scratch.0.join("v.csv").display().to_string();
+    let run = |env: &[(&str, &str)]| {
+        let mut all = vec![("OJ_GRANTS", grants.as_str())];
+        all.extend_from_slice(env);
+        oj_with(
+            &all,
+            &["render", &patch, "--seconds", "0.3", "--values", &csv],
+        )
+    };
+    let reached = || {
+        let rows = std::fs::read_to_string(&csv).unwrap();
+        rows.lines()
+            .last()
+            .unwrap()
+            .split(',')
+            .nth(2)
+            .unwrap()
+            .to_string()
+    };
+
+    // A program on your computer runs only after you allowed it.
+    let ran = run(&[]);
+    assert!(!ran.ok);
+    assert!(
+        ran.err.contains("allow it with: oj grant test.shout"),
+        "{}",
+        ran.err
+    );
+    let ran = oj_with(&[("OJ_GRANTS", &grants)], &["grant", "test.shout", &patch]);
+    assert!(
+        ran.ok && ran.out.contains("./worker"),
+        "{} {}",
+        ran.out,
+        ran.err
+    );
+
+    let ran = run(&[]);
+    assert!(ran.ok, "{}", ran.err);
+    assert!(ran.out.contains("say: HELLO"), "{}", ran.out);
+    assert!(ran.out.contains("jobs: 1 ran"), "{}", ran.out);
+    if ran.err.contains(oj::confine::WORKER_UNCONFINED) {
+        eprintln!("this kernel cannot confine a worker, so what it reaches is not checked");
+    } else {
+        // It asked for nothing, so it reads no file of yours and reaches no
+        // network, by TCP or by UDP.
+        assert!(
+            ran.out.contains("saw: refused: PermissionDenied"),
+            "{}",
+            ran.out
+        );
+        assert_eq!(reached(), "0");
+    }
+
+    // A kind that asks for more is another version: it is allowed again,
+    // and then gets what it asked for and nothing else.
+    let needs = format!(
+        "needs net localhost\nneeds files read {}\n",
+        scratch.0.join("shared").display()
+    );
+    scratch.write("kinds/test.shout/kind.oj", &manifest(&needs));
+    let ran = run(&[]);
+    assert!(!ran.ok);
+    assert!(
+        ran.err.contains("needs: net localhost; files read"),
+        "{}",
+        ran.err
+    );
+    assert!(oj_with(&[("OJ_GRANTS", &grants)], &["grant", "test.shout", &patch]).ok);
+    let ran = run(&[]);
+    assert!(ran.ok, "{}", ran.err);
+    assert_eq!(reached(), "3", "the network was asked for and allowed");
+    if !ran.err.contains(oj::confine::WORKER_UNCONFINED) {
+        assert!(
+            ran.out.contains("saw: refused: PermissionDenied"),
+            "{}",
+            ran.out
+        );
+    }
+    write("hello", &shared);
+    let ran = run(&[]);
+    assert!(ran.out.contains("saw: read me"), "{} {}", ran.out, ran.err);
+
+    // A worker that fails or never answers silences its node.
+    write("fail", &shared);
+    let ran = run(&[]);
+    assert!(!ran.ok);
+    assert!(
+        ran.err
+            .contains("node 'shout' was silenced: the worker failed: asked to"),
+        "{}",
+        ran.err
+    );
+    write("hang", &shared);
+    let ran = run(&[("OJ_JOB_SECONDS", "1")]);
+    assert!(!ran.ok);
+    assert!(
+        ran.err.contains("the worker did not finish in 1 s"),
+        "{}",
+        ran.err
+    );
+    // A worker that stops reading does not hold the engine past its time,
+    // however much there was to send.
+    scratch.write(
+        "kinds/test.deaf/kind.oj",
+        "kind test.deaf\nclock job\nworker sleep 600\nin text value text\nout n value\n",
+    );
+    scratch.write(
+        "kinds/test.deaf/README.md",
+        "Never reads what it is sent.\n",
+    );
+    let patch = scratch.write(
+        "deaf.oj",
+        &format!("node deaf test.deaf text=\"{}\"\n", "much ".repeat(100_000)),
+    );
+    assert!(oj_with(&[("OJ_GRANTS", &grants)], &["grant", "test.deaf", &patch]).ok);
+    let started = std::time::Instant::now();
+    let ran = oj_with(
+        &[("OJ_GRANTS", &grants), ("OJ_JOB_SECONDS", "1")],
+        &["render", &patch, "--seconds", "0.1"],
+    );
+    assert!(!ran.ok);
+    assert!(
+        ran.err.contains("the worker did not finish in 1 s"),
+        "{}",
+        ran.err
+    );
+    assert!(started.elapsed().as_secs() < 30, "the render came back");
+
+    // A worker that leaves an output out fails its job: nothing stale is
+    // kept as its result. And a hidden file is part of what was allowed.
+    scratch.write(
+        "kinds/test.half/kind.oj",
+        "kind test.half\nclock job\nworker sh ./.run\nin n value\nout a value\nout b value\n",
+    );
+    scratch.write("kinds/test.half/README.md", "Sends one output of two.\n");
+    let hidden = scratch.write(
+        "kinds/test.half/.run",
+        "while read line; do case \"$line\" in end) printf 'out a number 1\\n1\\ndone\\n';; esac; done\n",
+    );
+    let patch = scratch.write("half.oj", "node half test.half n=1\n");
+    let granted = [("OJ_GRANTS", grants.as_str())];
+    assert!(oj_with(&granted, &["grant", "test.half", &patch]).ok);
+    let ran = oj_with(&granted, &["render", &patch, "--seconds", "0.1"]);
+    assert!(!ran.ok);
+    assert!(
+        ran.err.contains("its worker did not send the output 'b'"),
+        "{}",
+        ran.err
+    );
+    std::fs::write(&hidden, "exit 0\n").unwrap();
+    let ran = oj_with(&granted, &["render", &patch, "--seconds", "0.1"]);
+    assert!(ran.err.contains("oj grant test.half"), "{}", ran.err);
+    drop(listener);
+}
+
+#[test]
+fn a_job_starts_from_clean_outputs_whatever_another_node_wrote() {
+    let scratch = Scratch::new("clean");
+    // The kind writes its output only when asked to.
+    scratch.kind(
+        "test.maybe",
+        "kind test.maybe\nclock job\nin write value default=0 min=0 max=1\nout n value\n",
+        "pub struct State;\npub fn process(_: &mut State, p: &Ports) {\n    if p.value(IN_WRITE) > 0.5 {\n        p.set(OUT_N, 9.0);\n    }\n}\n",
+    );
+    let patch = scratch.write(
+        "clean.oj",
+        "node a test.maybe write=1\nnode b test.maybe\nnode pa ctl.probe\nnode pb ctl.probe\nwire a.n -> pa.a\nwire b.n -> pb.a\n",
+    );
+    let csv = scratch.0.join("values.csv").display().to_string();
+    let ran = oj(&["render", &patch, "--seconds", "0.1", "--values", &csv]);
+    assert!(ran.ok, "{}", ran.err);
+    let values = std::fs::read_to_string(&csv).unwrap();
+    assert!(
+        values.lines().any(|l| l.contains("pa") && l.contains(",9")),
+        "{values}"
+    );
+    assert!(
+        !values.lines().any(|l| l.contains("pb") && l.contains(",9")),
+        "{values}"
+    );
 }
 
 #[test]
