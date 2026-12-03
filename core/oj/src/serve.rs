@@ -15,7 +15,9 @@
 //!   edit so far as a `stamped <line>`. To this client it then says
 //!   `stamped <line>` for each edit made here by anyone. `merge <line>` gives
 //!   it an edit stamped elsewhere. Two engines, or an engine and a page,
-//!   that pass each other these lines hold the same patch.
+//!   that pass each other these lines hold the same patch. The layout
+//!   beside the patch goes the same way, as `layout stamped <line>` and
+//!   `layout merge <line>`.
 //! - `stop` ends the service and `bye` ends the conversation.
 //!
 //! To every client the engine says `op <op>` for each op it took from anyone,
@@ -50,6 +52,8 @@ const BACKLOG: usize = 4096;
 const LINE: u64 = 1 << 20;
 /// How often the files on disk are looked at.
 const LOOK: Duration = Duration::from_millis(150);
+/// How many edits of a layout that cannot be read are kept for later.
+const WAITING: usize = 10_000;
 
 /// How to serve a patch.
 pub struct Options {
@@ -233,6 +237,11 @@ struct Service {
     shown: HashMap<String, oj_core::Blob>,
     /// The merge log and this computer's clock, once a client said `sync`.
     sync: Option<(Doc, Clock)>,
+    /// The same for the layout beside the patch.
+    layout_sync: Option<(Doc, Clock)>,
+    /// Edits of the layout that came while its file could not be read. They
+    /// are taken in once it can.
+    layout_waiting: Vec<Stamped>,
     /// A merge left a patch that does not compile: the patch held here is
     /// ahead of the one that runs, until an op or a merge mends it.
     broken: bool,
@@ -294,6 +303,8 @@ pub fn serve(options: &Options, ready: &mut dyn FnMut(&str)) -> Result<(), Vec<S
         clients: HashMap::new(),
         shown: HashMap::new(),
         sync: None,
+        layout_sync: None,
+        layout_waiting: Vec::new(),
         broken: false,
         stop: false,
     };
@@ -711,12 +722,20 @@ impl Service {
                 .map(|l| format!("kind {}", l.trim().trim_end_matches(',')))
                 .collect()),
             ["check"] => self.check(),
-            ["sync"] => self.start_sync().map(|()| {
+            ["sync"] => self.start_sync_in_turn().map(|()| {
+                // A layout that cannot be read does not keep the patch from
+                // being synced: its problems are said, and it is left out.
+                let layout = self.layout_stamped().unwrap_or_else(|problems| {
+                    let said = problems.iter().map(|p| format!("problem {p}"));
+                    said.collect()
+                });
                 if let Some(found) = self.clients.get_mut(&client) {
                     found.synced = true;
                 }
                 let ops = self.sync.iter().flat_map(|(doc, _)| doc.ops());
-                ops.map(|op| format!("stamped {op}")).collect()
+                let mut lines: Vec<String> = ops.map(|op| format!("stamped {op}")).collect();
+                lines.extend(layout);
+                lines
             }),
             ["merge", ..] => {
                 let stamped = line.trim_start().trim_start_matches("merge");
@@ -727,6 +746,11 @@ impl Service {
                 let ops = layout.ops();
                 Ok(ops.iter().map(|op| format!("at {op}")).collect())
             }),
+            ["layout", "merge", ..] => {
+                let stamped = line.trim_start().trim_start_matches("layout");
+                let stamped = stamped.trim_start().trim_start_matches("merge");
+                self.layout_merge(client, stamped)
+            }
             ["layout", ..] => {
                 let op = line.trim_start().trim_start_matches("layout");
                 self.layout_op(op)
@@ -784,15 +808,221 @@ impl Service {
         // write the same file from other processes.
         let _turn = crate::turn(&file).map_err(|e| vec![format!("{}: {e}", file.display())])?;
         let (mut text, mut layout) = self.layout()?;
+        // A layout that a merge left wrong takes any op that applies, so
+        // that it can be mended one op at a time. An op that makes a sound
+        // layout wrong is refused.
+        let was_wrong = crate::layout::check(&layout).is_err();
         let undo = layout.apply(&op).map_err(|e| vec![e.to_string()])?;
-        crate::layout::check(&layout)?;
+        let still = match crate::layout::check(&layout) {
+            Ok(()) => Vec::new(),
+            Err(problems) if was_wrong => problems,
+            Err(problems) => return Err(problems),
+        };
         if !text.is_empty() && !text.ends_with('\n') {
             text.push('\n');
         }
         text.push_str(&format!("{op}\n"));
         crate::replace(&file, &text).map_err(|e| vec![format!("{}: {e}", file.display())])?;
         self.tell_all(&format!("layout {op}"));
+        for problem in still {
+            self.tell_all(&format!("problem {problem}"));
+        }
+        if self.sync.is_some() {
+            match self.stamp_layout(&text, &layout) {
+                Ok(()) => self.layout_catch_up(&mut text, &mut layout),
+                Err(problems) => {
+                    for problem in problems {
+                        self.tell_all(&format!("problem {problem}"));
+                    }
+                }
+            }
+        }
         Ok(undo.iter().map(|op| format!("undo {op}")).collect())
+    }
+
+    /// Stamp what the layout file holds that its log does not, and say it to
+    /// the clients that sync. The first call reads the log beside the
+    /// layout. The caller holds the layout's turn and gives the file as it
+    /// is now.
+    fn stamp_layout(&mut self, text: &str, layout: &Patch) -> Result<(), Vec<String>> {
+        let file = crate::layout::file(&self.path);
+        if self.layout_sync.is_none() {
+            let peer = self.replica()?;
+            let kept = crate::sync::open(&file, text, &peer)?;
+            if !kept.caught_up.is_empty() {
+                crate::sync::save(&file, &kept.doc).map_err(|e| vec![e.to_string()])?;
+            }
+            // A client that syncs already is here only when the layout
+            // could not be read before: it is told everything, and takes
+            // again what it knows without harm.
+            let lines: Vec<String> = kept
+                .doc
+                .ops()
+                .map(|op| format!("layout stamped {op}"))
+                .collect();
+            self.layout_sync = Some((kept.doc, kept.clock));
+            for line in lines {
+                self.tell_synced(None, &line);
+            }
+            return Ok(());
+        }
+        let Some((doc, clock)) = &mut self.layout_sync else {
+            return Ok(());
+        };
+        let now = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as u64);
+        let mut lines = Vec::new();
+        for op in diff(&doc.patch(), layout) {
+            let stamped = doc.stamp(&op, clock.tick(now));
+            lines.push(format!("layout stamped {stamped}"));
+            doc.merge(stamped);
+        }
+        if lines.is_empty() {
+            return Ok(());
+        }
+        let saved = crate::sync::save(&file, doc);
+        for line in lines {
+            self.tell_synced(None, &line);
+        }
+        saved.map_err(|e| vec![format!("the layout's merge log was not written: {e}")])
+    }
+
+    /// Every edit of the layout so far, each as a `layout stamped` line.
+    fn layout_stamped(&mut self) -> Result<Vec<String>, Vec<String>> {
+        let file = crate::layout::file(&self.path);
+        let _turn = crate::turn(&file).map_err(|e| vec![format!("{}: {e}", file.display())])?;
+        let (mut text, mut layout) = self.layout()?;
+        self.stamp_layout(&text, &layout)?;
+        self.layout_catch_up(&mut text, &mut layout);
+        let ops = self.layout_sync.iter().flat_map(|(doc, _)| doc.ops());
+        Ok(ops.map(|op| format!("layout stamped {op}")).collect())
+    }
+
+    /// Take in an edit of the layout that was stamped elsewhere. Like a
+    /// merge of the patch, the log always takes it; a layout that is wrong
+    /// afterwards is said, and an op can mend it.
+    fn layout_merge(&mut self, client: u64, line: &str) -> Result<Vec<String>, Vec<String>> {
+        let stamped = Stamped::parse(line)
+            .map_err(|e| vec![e.to_string()])?
+            .ok_or_else(|| vec!["expected: layout merge <stamped op>".to_string()])?;
+        self.start_sync_in_turn()?;
+        let file = crate::layout::file(&self.path);
+        let _turn = crate::turn(&file).map_err(|e| vec![format!("{}: {e}", file.display())])?;
+        // A layout that cannot be read now may be mended later: the edit is
+        // kept until then, so that the other side need not say it again.
+        let (mut text, mut layout) = match self.layout() {
+            Ok(read) => read,
+            Err(mut problems) => {
+                if self.layout_waiting.len() < WAITING {
+                    self.layout_waiting.push(stamped);
+                    problems.push(
+                        "the edit is kept and taken in once the layout can be read".to_string(),
+                    );
+                }
+                return Err(problems);
+            }
+        };
+        self.stamp_layout(&text, &layout)?;
+        self.layout_catch_up(&mut text, &mut layout);
+        self.layout_take(Some(client), stamped, &mut text, &mut layout)?;
+        Ok(Vec::new())
+    }
+
+    /// Take in the edits that came while the layout could not be read. The
+    /// caller holds the layout's turn and has brought its log up to date.
+    fn layout_catch_up(&mut self, text: &mut String, layout: &mut Patch) {
+        for stamped in std::mem::take(&mut self.layout_waiting) {
+            if let Err(problems) = self.layout_take(None, stamped.clone(), text, layout) {
+                self.layout_waiting.push(stamped);
+                for problem in problems {
+                    self.tell_all(&format!("problem {problem}"));
+                }
+            }
+        }
+    }
+
+    /// Take one stamped edit into the layout, whose file is `text` and holds
+    /// `layout`; both are left as the file is afterwards. It is passed on
+    /// to every client that syncs but the one it came `from`.
+    fn layout_take(
+        &mut self,
+        from: Option<u64>,
+        stamped: Stamped,
+        text: &mut String,
+        layout: &mut Patch,
+    ) -> Result<(), Vec<String>> {
+        let file = crate::layout::file(&self.path);
+        let Some((doc, clock)) = &mut self.layout_sync else {
+            return Ok(());
+        };
+        clock.see(&stamped.stamp);
+        let pass_on = format!("layout stamped {stamped}");
+        let before = doc.clone();
+        if !doc.merge(stamped) {
+            return Ok(());
+        }
+        let merged = doc.patch();
+        let ops = diff(layout, &merged);
+        // The file first and its log after, as for the patch.
+        if !ops.is_empty() {
+            let mut next = text.clone();
+            if !next.is_empty() && !next.ends_with('\n') {
+                next.push('\n');
+            }
+            for op in &ops {
+                next.push_str(&format!("{op}\n"));
+            }
+            if let Err(e) = crate::replace(&file, &next) {
+                *doc = before;
+                return Err(vec![format!("{}: {e}", file.display())]);
+            }
+            *text = next;
+        }
+        let saved = crate::sync::save(&file, doc);
+        self.tell_synced(from, &pass_on);
+        if let Err(e) = saved {
+            self.tell_all(&format!(
+                "problem the layout's merge log was not written: {e}"
+            ));
+        }
+        for op in &ops {
+            self.tell_all(&format!("layout {op}"));
+        }
+        if let Err(problems) = crate::layout::check(&merged) {
+            for problem in problems {
+                self.tell_all(&format!("problem {problem}"));
+            }
+        }
+        *layout = merged;
+        Ok(())
+    }
+
+    /// Start the merge log from a request that does not hold the patch's
+    /// turn: the log is read and written in that turn, so that an `oj merge`
+    /// at the same moment is not written over.
+    fn start_sync_in_turn(&mut self) -> Result<(), Vec<String>> {
+        if self.sync.is_some() {
+            return Ok(());
+        }
+        let _turn =
+            crate::turn(&self.path).map_err(|e| vec![format!("{}: {e}", self.path.display())])?;
+        self.start_sync()
+    }
+
+    /// The name this engine signs with. Two engines of one user would sign
+    /// with the same name and could give two edits the same stamp, so that
+    /// one is taken for the other: each signs as its computer and its patch.
+    fn replica(&self) -> Result<String, Vec<String>> {
+        let file = self
+            .path
+            .canonicalize()
+            .unwrap_or_else(|_| self.path.clone());
+        let mut hash = crate::hash::Sha256::default();
+        hash.update(file.to_string_lossy().as_bytes());
+        let copy = crate::hash::hex(&hash.finish());
+        let peer = crate::sync::peer().map_err(|e| vec![e])?;
+        Ok(format!("{peer}-{}", &copy[..8]))
     }
 
     /// Whether what is on disk is what runs.
@@ -915,18 +1145,7 @@ impl Service {
     /// what the patch holds that it does not.
     fn start_sync(&mut self) -> Result<(), Vec<String>> {
         if self.sync.is_none() {
-            // Two engines of one user would sign with the same name and
-            // could give two edits the same stamp, so that one is taken for
-            // the other. Each engine signs as its computer and its patch.
-            let file = self
-                .path
-                .canonicalize()
-                .unwrap_or_else(|_| self.path.clone());
-            let mut hash = crate::hash::Sha256::default();
-            hash.update(file.to_string_lossy().as_bytes());
-            let copy = crate::hash::hex(&hash.finish());
-            let peer = crate::sync::peer().map_err(|e| vec![e])?;
-            let peer = format!("{peer}-{}", &copy[..8]);
+            let peer = self.replica()?;
             let text = self.text.lock().unwrap_or_else(|e| e.into_inner()).clone();
             let kept = crate::sync::open(&self.path, &text, &peer)?;
             crate::sync::save(&self.path, &kept.doc).map_err(|e| vec![e.to_string()])?;

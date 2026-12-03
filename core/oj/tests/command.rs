@@ -2587,7 +2587,7 @@ fn a_served_kind_that_was_refused_runs_once_it_is_pinned_again() {
 
 #[test]
 fn two_served_patches_that_are_linked_end_up_the_same() {
-    let scratch = Scratch::new("link");
+    let scratch = Scratch::new("linked");
     let lfo = "node lfo ctl.lfo rate=2\n";
     let here = scratch.write("here/song.oj", lfo);
     let there = scratch.write("there/song.oj", lfo);
@@ -2664,9 +2664,92 @@ fn two_served_patches_that_are_linked_end_up_the_same() {
         assert!(ran.ok, "{} {}", ran.out, ran.err);
     }
 
+    // The layout goes the same way: a place made on one side is on the
+    // other, and when both move it they end with the same place.
+    let places = |patch: &str| {
+        let mut lines: Vec<String> = oj(&["tell", patch, "layout"])
+            .out
+            .lines()
+            .filter_map(|l| l.strip_prefix("at "))
+            .map(str::to_string)
+            .collect();
+        lines.sort();
+        lines
+    };
+    let placed = |holding: &str| {
+        let (a, b) = (places(&here), places(&there));
+        a == b && a.iter().any(|line| line.contains(holding))
+    };
+    assert!(oj(&["tell", &here, "layout node slow place x=40 y=80"]).ok);
+    until("ben has anna's place", || placed("x=40"));
+    assert!(oj(&["tell", &here, "layout set slow.x 100"]).ok);
+    assert!(oj(&["tell", &there, "layout set slow.x 200"]).ok);
+    assert!(oj(&["tell", &there, "layout node note draw.text text=\"hi\""]).ok);
+    until("both hold the same layout", || placed("node note"));
+    for patch in [&here, &there] {
+        let ran = oj(&["check", &format!("{patch}.layout")]);
+        assert!(ran.ok, "{} {}", ran.out, ran.err);
+    }
+
     // The link ends when an engine does.
     assert!(oj(&["tell", &there, "stop"]).ok);
     until("the link ends", || link.try_wait().unwrap().is_some());
+}
+
+#[test]
+fn a_layout_that_is_mended_while_linked_reaches_the_other_side_whole() {
+    let scratch = Scratch::new("linklayout");
+    let lfo = "node lfo ctl.lfo rate=2\nnode slow ctl.lfo\n";
+    let here = scratch.write("here/song.oj", lfo);
+    let there = scratch.write("there/song.oj", lfo);
+    // The layout on one side cannot be read when the link is made.
+    scratch.write("here/song.oj.layout", "this is not a layout\n");
+    let _anna = Serving::start_with(&[("OJ_PEER", "anna")], &here, &[]);
+    let _ben = Serving::start_with(&[("OJ_PEER", "ben")], &there, &[]);
+    let mut link = Command::new(env!("CARGO_BIN_EXE_oj"))
+        .args(["link", &here, &there])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    until("the link is made", || {
+        oj(&["tell", &there, "node linked ctl.lfo"]).ok
+            && oj(&["tell", &here, "patch"]).out.contains("node linked")
+    });
+    // An edit the other side makes meanwhile cannot be taken in yet.
+    assert!(oj(&["tell", &there, "layout node linked place x=7 y=7"]).ok);
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    // It is mended by hand, and then edited through the engine: the other
+    // side gets what the hand wrote too.
+    scratch.write("here/song.oj.layout", "node lfo place x=10 y=20\n");
+    assert!(oj(&["tell", &here, "layout node slow place x=40 y=80"]).ok);
+    until("ben has the whole layout", || {
+        let ran = oj(&["tell", &there, "layout"]);
+        ran.out.contains("node lfo place") && ran.out.contains("node slow place")
+    });
+    // And the edit that waited is in the mended layout.
+    until("anna has the edit that waited", || {
+        oj(&["tell", &here, "layout"])
+            .out
+            .contains("node linked place")
+    });
+    assert!(oj(&["tell", &there, "stop"]).ok);
+    until("the link ends", || link.try_wait().unwrap().is_some());
+}
+
+#[test]
+fn a_served_layout_that_is_wrong_is_mended_one_op_at_a_time() {
+    let scratch = Scratch::new("mendlayout");
+    let patch = scratch.write("song.oj", "node a ctl.lfo\nnode b ctl.lfo\n");
+    scratch.write("song.oj.layout", "node a place w=-5\nnode b place w=-5\n");
+    let _serving = Serving::start(&patch, &[]);
+    // Two things are wrong: taking one away leaves the other, and is taken.
+    let ran = oj(&["tell", &patch, "layout del a"]);
+    assert!(ran.ok, "{} {}", ran.out, ran.err);
+    let ran = oj(&["tell", &patch, "layout set b.w 50"]);
+    assert!(ran.ok, "{} {}", ran.out, ran.err);
+    // A layout that is right does not take an op that makes it wrong.
+    assert!(!oj(&["tell", &patch, "layout node a place w=-5"]).ok);
 }
 
 #[test]

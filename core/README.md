@@ -291,6 +291,7 @@ A client says `hello oj 1` and then one request a line. `oj tell` does the greet
 | `layout`, `layout <op>` | the layout file as `at <op>` lines; or an op on it, answered like an op |
 | `sync` | every edit so far as a `stamped <line>`, then `ok`; from then on this client also hears `stamped <line>` for each edit made here |
 | `merge <stamped op>` | `ok` once the edit is in the log; `op <op>` lines go to everyone for what it changed |
+| `layout merge <stamped op>` | the same for the layout: a client that said `sync` hears `layout stamped <line>` for each edit of the layout, and gives one made elsewhere back with this |
 | `stop`, `bye` | end the service, or the conversation |
 
 To every client the engine also says `op <op>` for each op it took from anyone, `failed <reason>` when a node fails, `print <node> <text>` for a `ctl.print`, `layout <op>` for each op on the layout, `reloaded` when it took over a patch file that something else changed, and `problem <reason>` when a file on disk could not be used.
@@ -351,7 +352,7 @@ oj link song.oj theirs/song.oj        # until one of the engines ends
 - An engine passes an edit it merged on to its other clients that sync, so several engines and pages linked in a row or a ring end up the same.
 - `oj link` reaches engines through their socket files, on this computer. To link with another computer, bring its socket here over a connection you trust (`ssh -L ./theirs/song.oj.sock:/path/there/song.oj.sock`, with a copy of the patch at `theirs/song.oj`). The engine has no door to the network of its own.
 - Start from copies that share a log. Two copies that were each given a log apart count as different work, and their nodes are added to each other.
-- The layout file is not merged live yet: `oj merge` merges it.
+- The layout beside the patch goes the same way: the engines say `layout stamped <line>` and take `layout merge <line>`, and `oj link` passes these too. A change made to the layout file by another program (`oj op`, `oj layout`, an editor) is passed on with the next layout edit made through the engine.
 
 ## Where things are: the layout
 
