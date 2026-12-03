@@ -78,6 +78,21 @@ fn build_folder(built: Option<PathBuf>, turn: &str) -> Result<PathBuf, String> {
         .create(&base)
         .and_then(|()| maker.recursive(false).create(&build))
         .map_err(|e| format!("cannot create {}: {e}", build.display()))?;
+    // Where others can write the folder above and rename what lies in it,
+    // the new folder is not this build's alone: nothing is built there.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&base).map(|m| m.permissions().mode());
+        if mode.map_or(true, |mode| mode & 0o022 != 0 && mode & 0o1000 == 0) {
+            let _ = std::fs::remove_dir(&build);
+            return Err(format!(
+                "{} can be written by other users: kinds are not built there. \
+                 Set HOME or TMPDIR to a folder only you can write.",
+                base.display()
+            ));
+        }
+    }
     Ok(build)
 }
 
@@ -854,6 +869,22 @@ mod tests {
         // A folder that is already there is not taken over.
         assert!(build_folder(None, &turn).is_err());
         std::fs::remove_dir(&build).unwrap();
+        // A folder above that others can write and rename in is refused.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let open = std::env::temp_dir().join(format!("oj-build-open.{}", std::process::id()));
+            std::fs::create_dir_all(open.join("builds")).unwrap();
+            let loose = std::fs::Permissions::from_mode(0o777);
+            std::fs::set_permissions(open.join("builds"), loose).unwrap();
+            let refused = build_folder(Some(open.join("built")), &turn).unwrap_err();
+            assert!(refused.contains("written by other users"), "{refused}");
+            assert!(std::fs::read_dir(open.join("builds"))
+                .unwrap()
+                .next()
+                .is_none());
+            std::fs::remove_dir_all(&open).unwrap();
+        }
         // With a list of builds it lies beside the list.
         let home = std::env::temp_dir().join(format!("oj-build-home.{}", std::process::id()));
         let build = build_folder(Some(home.join("built")), &turn).unwrap();
