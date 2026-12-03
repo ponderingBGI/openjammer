@@ -26,10 +26,11 @@
 //! it: width, height, the format word 1 and a spare word, each four bytes
 //! with the low byte first, then four sRGB bytes a pixel.
 
+use std::io::Read;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::mpsc::{channel, Receiver, RecvTimeoutError};
+use std::sync::mpsc::{channel, sync_channel, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 /// The first argument that makes `oj` confine itself and become a worker.
@@ -95,6 +96,12 @@ pub struct Item {
     pub bytes: Vec<u8>,
 }
 
+/// How many answers of a worker wait to be read before it is made to wait.
+const REPLIES: usize = 64;
+
+/// The longest line a worker may send. The bytes of an output are not a line.
+const LINE: usize = 4096;
+
 enum Reply {
     Progress,
     Out(Item),
@@ -136,7 +143,18 @@ impl Worker {
             None => PathBuf::from(program),
         };
         // Only Linux can confine a worker, so only there is the helper used.
-        let mut run = match helper.filter(|_| cfg!(target_os = "linux")) {
+        // Without it nothing confines the worker, and a person who asked for
+        // that to be refused is not given an unconfined one.
+        let helper = helper.filter(|_| cfg!(target_os = "linux"));
+        if helper.is_none() && std::env::var_os(crate::confine::REQUIRE).is_some() {
+            let _ = std::fs::remove_dir_all(&scratch);
+            return Err(format!(
+                "{}, and {} is set, so it was not started",
+                crate::confine::WORKER_UNCONFINED,
+                crate::confine::REQUIRE
+            ));
+        }
+        let mut run = match helper {
             Some(oj) => {
                 let mut run = Command::new(oj);
                 run.arg(WORKER_WORD).arg(&scratch).arg(dir);
@@ -176,7 +194,9 @@ impl Worker {
             .map_err(|e| format!("cannot start {}: {e}", program.display()))?;
         let mut stdin = child.stdin.take().ok_or("the worker has no input")?;
         let stdout = child.stdout.take().ok_or("the worker has no output")?;
-        let (send, replies) = channel();
+        // The worker waits when it says more than the engine has read, so
+        // one that talks without being asked cannot fill the memory.
+        let (send, replies) = sync_channel(REPLIES);
         // Requests are written on a thread of their own: a worker that
         // stops reading must not hold up the engine past the job's time.
         let (requests, to_write) = channel::<Vec<u8>>();
@@ -184,7 +204,8 @@ impl Worker {
         std::thread::spawn(move || {
             for request in to_write {
                 if let Err(e) = stdin.write_all(&request).and_then(|()| stdin.flush()) {
-                    let _ = stopped.send(Reply::Fail(format!("the worker stopped reading ({e})")));
+                    let _ =
+                        stopped.try_send(Reply::Fail(format!("the worker stopped reading ({e})")));
                     return;
                 }
             }
@@ -210,6 +231,12 @@ impl Worker {
     /// Run one job: send the inputs and wait up to `patience` for the
     /// outputs.
     pub fn run(&mut self, inputs: &[Item], patience: Duration) -> Result<Vec<Item>, String> {
+        // Whatever the worker said since its last answer was not asked for.
+        match self.replies.try_recv() {
+            Ok(Reply::Fail(reason)) => return Err(reason),
+            Ok(_) => return Err("the worker spoke when no job was running".to_string()),
+            Err(_) => {}
+        }
         let mut request = b"run\n".to_vec();
         for item in inputs {
             request.extend_from_slice(
@@ -255,8 +282,11 @@ impl Drop for Worker {
 /// `out` line. Anything unexpected ends the conversation.
 fn read_reply(from: &mut impl BufRead) -> Result<Reply, String> {
     let mut line = String::new();
-    match from.read_line(&mut line) {
+    match from.by_ref().take(LINE as u64).read_line(&mut line) {
         Ok(0) => return Err("the worker stopped before it answered".to_string()),
+        Ok(_) if !line.ends_with('\n') && line.len() >= LINE => {
+            return Err(format!("the worker sent a line longer than {LINE} bytes"))
+        }
         Ok(_) => {}
         Err(e) => return Err(format!("the worker's answer could not be read ({e})")),
     }

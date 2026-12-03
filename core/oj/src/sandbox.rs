@@ -119,6 +119,8 @@ struct Worked {
     spec: KindSpec,
     dir: PathBuf,
     identity: [u8; 32],
+    /// The hash of the folder, taken before the person's yes was looked up.
+    folder: [u8; 32],
     allowed: crate::worker::Allowed,
     running: Option<crate::worker::Worker>,
 }
@@ -137,6 +139,9 @@ struct Seen {
     blobs: Vec<Blob>,
 }
 
+/// How many bytes of results are held in memory at once.
+const RESULTS_BYTES: usize = 256 << 20;
+
 /// The results of jobs, each under the hash of the kind and the inputs that
 /// produced it. The same request is answered from here without running.
 #[derive(Default)]
@@ -144,6 +149,9 @@ pub struct Results {
     /// The folder results are also kept in, so that they outlive a run.
     pub dir: Option<PathBuf>,
     kept: HashMap<[u8; 32], Vec<Kept>>,
+    /// The keys in the order they were taken in, and the bytes they hold.
+    order: std::collections::VecDeque<[u8; 32]>,
+    bytes: usize,
     /// How many jobs ran.
     pub ran: usize,
     /// How many were answered from the results instead.
@@ -182,9 +190,35 @@ impl Results {
             });
         }
         rest.is_empty().then(|| {
-            self.kept.insert(*key, kept.clone());
+            self.keep(*key, kept.clone());
             kept
         })
+    }
+
+    /// Hold a result in memory, and let go of the oldest ones when together
+    /// they pass [`RESULTS_BYTES`]. A result let go of is read from the
+    /// folder again, or made again when nothing is kept there.
+    fn keep(&mut self, key: [u8; 32], kept: Vec<Kept>) {
+        let size = |kept: &[Kept]| -> usize {
+            let one = |item: &Kept| match item {
+                Kept::Number(_) => 4,
+                Kept::Colour(_) => 16,
+                Kept::Blob(blob) => blob.len(),
+            };
+            kept.iter().map(one).sum()
+        };
+        self.bytes += size(&kept);
+        match self.kept.insert(key, kept) {
+            Some(old) => self.bytes -= size(&old),
+            None => self.order.push_back(key),
+        }
+        while self.bytes > RESULTS_BYTES && self.order.len() > 1 {
+            let oldest = self
+                .order
+                .pop_front()
+                .and_then(|key| self.kept.remove(&key));
+            self.bytes -= oldest.map_or(0, |old| size(&old));
+        }
     }
 
     fn put(&mut self, key: [u8; 32], kept: Vec<Kept>) {
@@ -211,7 +245,7 @@ impl Results {
                 let _ = std::fs::remove_file(&beside);
             }
         }
-        self.kept.insert(key, kept);
+        self.keep(key, kept);
     }
 }
 
@@ -245,6 +279,8 @@ pub struct Sandbox {
     pub results: Results,
     seen: HashMap<String, Seen>,
     patience: u64,
+    /// Whether the kind being run is a job, whose outputs start clean.
+    fresh: bool,
     worked: Vec<Worked>,
     worked_by_kind: HashMap<String, usize>,
     watchdog_stop: Arc<AtomicBool>,
@@ -283,6 +319,7 @@ impl Sandbox {
             results: Results::default(),
             seen: HashMap::new(),
             patience: PATIENCE,
+            fresh: false,
             worked: Vec::new(),
             worked_by_kind: HashMap::new(),
             watchdog_stop: stop,
@@ -305,6 +342,7 @@ impl Sandbox {
                 (None, _) if id == "picture.out" => Target::Picture,
                 (None, _) => Target::Out,
                 (Some(dir), _) if !found.spec.worker.is_empty() => {
+                    let folder = crate::kinds::folder_now(dir)?;
                     let identity = library.identity(id)?;
                     if !library.allowed(id)? {
                         let needs: Vec<String> = found
@@ -328,6 +366,7 @@ impl Sandbox {
                         spec: found.spec.clone(),
                         dir: dir.clone(),
                         identity,
+                        folder,
                         allowed: crate::worker::Allowed::from_needs(&found.spec.needs)?,
                         running: None,
                     };
@@ -635,13 +674,31 @@ impl Sandbox {
             }
         }
         // An event output starts every block empty, and a text output
-        // starts unwritten.
+        // starts unwritten. The nodes of a kind share the place their
+        // numbers are written to, so each finds its own there: what it last
+        // put out, or nothing if it is a job, which starts clean.
+        let fresh = self.fresh;
         for (port, slot) in step.outs.iter().enumerate() {
             let at = loaded.ports[step.ins.len() + port];
             match slot {
                 Slot::Event(_) => data[at..at + 4].fill(0),
                 Slot::Blob(_) => data[at..at + 8].fill(0),
-                _ => {}
+                Slot::Value(_) if fresh => data[at..at + 4].fill(0),
+                Slot::Colour(_) if fresh => data[at..at + 16].fill(0),
+                Slot::Value(_) => {
+                    data[at..at + 4].copy_from_slice(&io.value_out(*slot).to_le_bytes());
+                }
+                Slot::Colour(_) => {
+                    for (bytes, part) in data[at..at + 16]
+                        .as_chunks_mut::<4>()
+                        .0
+                        .iter_mut()
+                        .zip(io.colour_out(*slot))
+                    {
+                        *bytes = part.to_le_bytes();
+                    }
+                }
+                Slot::Stream(_) => {}
             }
         }
         let arena_word = loaded.table + (step.ins.len() + step.outs.len()) * 4;
@@ -695,7 +752,12 @@ impl Sandbox {
                     };
                     let (start, len) = (word(0), word(4));
                     if start == 0 {
-                        continue; // not written: the output keeps its text
+                        // Not written: the output keeps its text, but a job
+                        // made nothing.
+                        if fresh {
+                            io.set_blob(*slot, Blob::from(&[][..]));
+                        }
+                        continue;
                     }
                     let Some(bytes) = data.get(start..start + len).filter(|_| len <= MAX_BLOB)
                     else {
@@ -781,13 +843,27 @@ impl Sandbox {
             .collect();
         let answer = match &mut worked.running {
             Some(worker) => Ok(worker),
-            none => Worker::start(
-                Library::helper().map(PathBuf::as_path),
-                &worked.dir,
-                &worked.spec.worker,
-                &worked.allowed,
-            )
-            .map(|worker| none.insert(worker)),
+            // The program is started some time after the person's yes was
+            // looked up, so the folder is looked at again just before.
+            none => crate::kinds::folder_now(&worked.dir)
+                .and_then(|now| {
+                    match now == worked.folder {
+                    true => Ok(()),
+                    false => Err(
+                        "the files of its kind changed after they were allowed: run the patch again"
+                            .to_string(),
+                    ),
+                }
+                })
+                .and_then(|()| {
+                    Worker::start(
+                        Library::helper().map(PathBuf::as_path),
+                        &worked.dir,
+                        &worked.spec.worker,
+                        &worked.allowed,
+                    )
+                })
+                .map(|worker| none.insert(worker)),
         }
         .and_then(|worker| {
             let seconds = job_patience() * TICK.as_millis() as u64 / 1000;
@@ -801,8 +877,21 @@ impl Sandbox {
                 return self.fault(step, io, &reason);
             }
         };
-        let mut wrong = None;
+        // An output the worker left out would keep what an earlier job put
+        // there, and that would be kept as this job's result.
+        let sent = |port: &oj_core::PortSpec| outs.iter().any(|item| item.port == port.name);
+        let declared = step.outs.len().saturating_sub(2);
+        let mut wrong = worked
+            .spec
+            .outs
+            .iter()
+            .take(declared)
+            .find(|port| !sent(port))
+            .map(|port| format!("its worker did not send the output '{}'", port.name));
         for item in outs {
+            if wrong.is_some() {
+                break;
+            }
             let ports = worked.spec.outs.iter().zip(&step.outs);
             let Some((port, slot)) = ports.into_iter().find(|(p, _)| p.name == item.port) else {
                 wrong = Some(format!(
@@ -875,6 +964,8 @@ impl Sandbox {
         };
         let mut key = hash::Sha256::default();
         key.piece(&identity);
+        // A kind is told the sample rate, so a result may depend on it.
+        key.update(&io.sample_rate.to_le_bytes());
         for number in &numbers {
             key.update(&number.to_le_bytes());
         }
@@ -910,7 +1001,9 @@ impl Sandbox {
                         let state = plan.state..plan.state + loaded.state_bytes;
                         loaded.memory.data_mut(&mut self.store)[state].fill(0);
                         self.patience = job_patience();
+                        self.fresh = true;
                         self.run_wasm(k, plan, step, io);
+                        self.fresh = false;
                         self.patience = PATIENCE;
                     }
                     _ => {}

@@ -976,7 +976,59 @@ fn a_worker_runs_a_job_once_it_is_allowed_and_reaches_only_what_it_needs() {
         ran.err
     );
     assert!(started.elapsed().as_secs() < 30, "the render came back");
+
+    // A worker that leaves an output out fails its job: nothing stale is
+    // kept as its result. And a hidden file is part of what was allowed.
+    scratch.write(
+        "kinds/test.half/kind.oj",
+        "kind test.half\nclock job\nworker sh ./.run\nin n value\nout a value\nout b value\n",
+    );
+    scratch.write("kinds/test.half/README.md", "Sends one output of two.\n");
+    let hidden = scratch.write(
+        "kinds/test.half/.run",
+        "while read line; do case \"$line\" in end) printf 'out a number 1\\n1\\ndone\\n';; esac; done\n",
+    );
+    let patch = scratch.write("half.oj", "node half test.half n=1\n");
+    let granted = [("OJ_GRANTS", grants.as_str())];
+    assert!(oj_with(&granted, &["grant", "test.half", &patch]).ok);
+    let ran = oj_with(&granted, &["render", &patch, "--seconds", "0.1"]);
+    assert!(!ran.ok);
+    assert!(
+        ran.err.contains("its worker did not send the output 'b'"),
+        "{}",
+        ran.err
+    );
+    std::fs::write(&hidden, "exit 0\n").unwrap();
+    let ran = oj_with(&granted, &["render", &patch, "--seconds", "0.1"]);
+    assert!(ran.err.contains("oj grant test.half"), "{}", ran.err);
     drop(listener);
+}
+
+#[test]
+fn a_job_starts_from_clean_outputs_whatever_another_node_wrote() {
+    let scratch = Scratch::new("clean");
+    // The kind writes its output only when asked to.
+    scratch.kind(
+        "test.maybe",
+        "kind test.maybe\nclock job\nin write value default=0 min=0 max=1\nout n value\n",
+        "pub struct State;\npub fn process(_: &mut State, p: &Ports) {\n    if p.value(IN_WRITE) > 0.5 {\n        p.set(OUT_N, 9.0);\n    }\n}\n",
+    );
+    let patch = scratch.write(
+        "clean.oj",
+        "node a test.maybe write=1\nnode b test.maybe\nnode pa ctl.probe\nnode pb ctl.probe\nwire a.n -> pa.a\nwire b.n -> pb.a\n",
+    );
+    let csv = scratch.0.join("values.csv").display().to_string();
+    let ran = oj(&["render", &patch, "--seconds", "0.1", "--values", &csv]);
+    assert!(ran.ok, "{}", ran.err);
+    let values = std::fs::read_to_string(&csv).unwrap();
+    assert!(
+        values.lines().any(|l| l.contains("pa") && l.contains(",9")),
+        "{values}"
+    );
+    assert!(
+        !values.lines().any(|l| l.contains("pb") && l.contains(",9")),
+        "{values}"
+    );
 }
 
 #[test]

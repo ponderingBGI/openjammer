@@ -49,6 +49,44 @@ pub fn grants_file() -> PathBuf {
     }
 }
 
+/// Add every file of a worker's folder to a hash, each with its name. A
+/// worker can read and run any file in its folder, so every one of them is
+/// part of its version: hidden files and the README too.
+fn hash_folder(dir: &Path, hash: &mut crate::hash::Sha256) -> Result<(), String> {
+    let mut files = Vec::new();
+    let mut folders = vec![dir.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        let entries =
+            std::fs::read_dir(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+        for entry in entries {
+            let path = entry
+                .map_err(|e| format!("{}: {e}", folder.display()))?
+                .path();
+            if path.is_dir() {
+                folders.push(path);
+            } else {
+                files.push(path);
+            }
+        }
+    }
+    files.sort();
+    for path in files {
+        let name = path.strip_prefix(dir).unwrap_or(&path);
+        hash.piece(name.to_string_lossy().as_bytes());
+        let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        hash.piece(&bytes);
+    }
+    Ok(())
+}
+
+/// The hash of a worker's folder as it is now, to see that it is still the
+/// folder that was allowed.
+pub fn folder_now(dir: &Path) -> Result<[u8; 32], String> {
+    let mut hash = crate::hash::Sha256::default();
+    hash_folder(dir, &mut hash)?;
+    Ok(hash.finish())
+}
+
 /// Whether any kind was built by a compiler that was not confined.
 pub fn built_unconfined() -> bool {
     UNCONFINED_BUILD.load(Ordering::Relaxed)
@@ -214,34 +252,7 @@ impl Library {
             Some(dir) if found.spec.worker.is_empty() => {
                 hash.piece(&read(&dir.join("kind.rs"))?);
             }
-            // A worker may be made of any files, so all of them count,
-            // except the README and what starts with a dot.
-            Some(dir) => {
-                let mut files = Vec::new();
-                let mut folders = vec![dir.clone()];
-                while let Some(folder) = folders.pop() {
-                    let entries = std::fs::read_dir(&folder)
-                        .map_err(|e| format!("{}: {e}", folder.display()))?;
-                    for entry in entries.flatten() {
-                        let (path, name) = (entry.path(), entry.file_name());
-                        if name.to_string_lossy().starts_with('.') || path == dir.join("README.md")
-                        {
-                            continue;
-                        }
-                        if path.is_dir() {
-                            folders.push(path);
-                        } else {
-                            files.push(path);
-                        }
-                    }
-                }
-                files.sort();
-                for path in files {
-                    let name = path.strip_prefix(dir).unwrap_or(&path);
-                    hash.piece(name.to_string_lossy().as_bytes());
-                    hash.piece(&read(&path)?);
-                }
-            }
+            Some(dir) => hash_folder(dir, &mut hash)?,
         }
         Ok(hash.finish())
     }
