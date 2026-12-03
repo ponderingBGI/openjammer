@@ -2323,3 +2323,145 @@ fn tidying_a_layout_while_ops_are_made_loses_none_of_them() {
     let kept = std::fs::read_to_string(&layout).unwrap();
     assert_eq!(kept.lines().count(), 8, "{kept}");
 }
+
+/// A WebSocket client with only what a test needs: it opens, sends a text
+/// and reads texts.
+#[derive(Debug)]
+struct Page(std::net::TcpStream);
+
+impl Page {
+    fn open(address: &str, host: &str) -> Result<Page, String> {
+        use std::io::{Read, Write};
+        let mut stream = std::net::TcpStream::connect(address).unwrap();
+        let opening = format!(
+            "GET / HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\nConnection: keep-alive, Upgrade\r\n\
+             Origin: http://localhost:5173\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
+             Sec-WebSocket-Version: 13\r\n\r\n"
+        );
+        stream.write_all(opening.as_bytes()).unwrap();
+        let mut head = Vec::new();
+        let mut byte = [0u8; 1];
+        while !head.ends_with(b"\r\n\r\n") {
+            if stream.read(&mut byte).unwrap_or(0) == 0 {
+                break;
+            }
+            head.push(byte[0]);
+        }
+        let head = String::from_utf8_lossy(&head).into_owned();
+        match head.starts_with("HTTP/1.1 101") {
+            true if head.contains("Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=") => {
+                Ok(Page(stream))
+            }
+            _ => Err(head),
+        }
+    }
+
+    fn say(&mut self, text: &str) {
+        use std::io::Write;
+        let mask = [7u8, 99, 200, 31];
+        let mut frame = vec![0x81];
+        match text.len() {
+            n @ 0..=125 => frame.push(0x80 | n as u8),
+            n => {
+                frame.push(0x80 | 126);
+                frame.extend_from_slice(&(n as u16).to_be_bytes());
+            }
+        }
+        frame.extend_from_slice(&mask);
+        frame.extend(text.bytes().enumerate().map(|(i, b)| b ^ mask[i % 4]));
+        self.0.write_all(&frame).unwrap();
+    }
+
+    /// The next text the engine says, or `None` when it hung up.
+    fn hear(&mut self) -> Option<String> {
+        use std::io::Read;
+        let mut head = [0u8; 2];
+        self.0.read_exact(&mut head).ok()?;
+        assert_eq!(head[0], 0x81, "one whole text");
+        let len = match head[1] {
+            126 => {
+                let mut more = [0u8; 2];
+                self.0.read_exact(&mut more).ok()?;
+                u16::from_be_bytes(more) as usize
+            }
+            n => n as usize,
+        };
+        let mut text = vec![0u8; len];
+        self.0.read_exact(&mut text).ok()?;
+        Some(String::from_utf8(text).unwrap())
+    }
+
+    /// Everything said up to and with `ok` or `refused`.
+    fn answer(&mut self) -> Vec<String> {
+        let mut lines = Vec::new();
+        while let Some(line) = self.hear() {
+            let last = line == "ok" || line == "refused" || line.starts_with("ok ");
+            lines.push(line);
+            if last {
+                break;
+            }
+        }
+        lines
+    }
+}
+
+#[test]
+fn a_page_talks_to_a_served_patch_over_websocket() {
+    let scratch = Scratch::new("servews");
+    let patch = scratch.write("live.oj", "node lfo ctl.lfo\n");
+    let refused = oj(&["serve", &patch, "--ws", "0.0.0.0:0"]);
+    assert!(
+        !refused.ok && refused.err.contains("this computer only"),
+        "{}",
+        refused.err
+    );
+
+    let _serving = Serving::start(&patch, &["--ws", "127.0.0.1:0"]);
+    let door = format!("{patch}.ws");
+    until("the door for pages is written down", || {
+        std::fs::read_to_string(&door).is_ok_and(|text| text.ends_with('\n'))
+    });
+    let found = std::fs::read_to_string(&door).unwrap();
+    let (address, word) = found.trim().split_once(' ').unwrap();
+    let address = address.strip_prefix("ws://").unwrap();
+
+    // A page that knows the word speaks the lines of the socket.
+    let mut page = Page::open(address, address).unwrap();
+    page.say(&format!("hello oj 1 {word}"));
+    assert_eq!(page.answer(), ["ok oj 1"]);
+    page.say("set lfo.rate 3");
+    assert_eq!(
+        page.answer(),
+        ["op set lfo.rate 3", "undo unset lfo.rate", "ok"]
+    );
+    page.say("wire lfo.value -> lfo.nothing");
+    assert_eq!(page.answer().last().unwrap(), "refused");
+    // It hears what other clients do, and they what it does.
+    assert!(oj(&["tell", &patch, "set lfo.rate 4"]).ok);
+    assert_eq!(page.hear().unwrap(), "op set lfo.rate 4");
+    page.say("patch");
+    assert_eq!(page.answer(), ["is node lfo ctl.lfo rate=4", "ok"]);
+
+    // A page without the word is turned away, and so is one that was led
+    // here under another name, or anything that is not a WebSocket opening.
+    let mut stranger = Page::open(address, address).unwrap();
+    stranger.say("hello oj 1");
+    assert!(stranger.hear().unwrap().starts_with("refused"));
+    assert_eq!(stranger.hear(), None);
+    let turned = Page::open(address, "evil.example:80").unwrap_err();
+    assert!(turned.starts_with("HTTP/1.1 400"), "{turned}");
+
+    // A page that opens and then says nothing is let go after a moment, so
+    // silent connections cannot fill the service.
+    let mut silent = Page::open(address, address).unwrap();
+    silent
+        .0
+        .set_read_timeout(Some(std::time::Duration::from_secs(20)))
+        .unwrap();
+    let opened = std::time::Instant::now();
+    assert_eq!(silent.hear(), None);
+    assert!(opened.elapsed() < std::time::Duration::from_secs(15));
+
+    assert!(oj(&["tell", &patch, "stop"]).ok);
+    until("the door for pages is gone", || !Path::new(&door).exists());
+}
