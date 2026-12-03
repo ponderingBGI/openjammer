@@ -82,12 +82,19 @@ fn build_folder(built: Option<PathBuf>, turn: &str) -> Result<PathBuf, String> {
     // the new folder is not this build's alone: nothing is built there.
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        let mode = std::fs::metadata(&base).map(|m| m.permissions().mode());
-        if mode.map_or(true, |mode| mode & 0o022 != 0 && mode & 0o1000 == 0) {
+        use std::os::unix::fs::MetadataExt;
+        // The owner of a folder can rename in it too, sticky or not: the
+        // folder above belongs to this user or to the system.
+        let safe = |above: std::fs::Metadata, made: std::fs::Metadata| {
+            let mode = above.mode();
+            let owned = above.uid() == made.uid() || above.uid() == 0;
+            owned && (mode & 0o022 == 0 || mode & 0o1000 != 0)
+        };
+        let both = std::fs::metadata(&base).and_then(|a| Ok((a, std::fs::metadata(&build)?)));
+        if !both.is_ok_and(|(above, made)| safe(above, made)) {
             let _ = std::fs::remove_dir(&build);
             return Err(format!(
-                "{} can be written by other users: kinds are not built there. \
+                "{} belongs to or can be written by other users: kinds are not built there. \
                  Set HOME or TMPDIR to a folder only you can write.",
                 base.display()
             ));
