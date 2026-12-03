@@ -57,6 +57,13 @@ fn confine(_: &Path, _: &Path) -> Result<bool, String> {
     Ok(false)
 }
 
+/// The compiler inside a toolchain folder.
+pub fn rustc_in(toolchain: &Path) -> PathBuf {
+    toolchain
+        .join("bin")
+        .join(format!("rustc{}", std::env::consts::EXE_SUFFIX))
+}
+
 /// The helper: `oj __compile <toolchain> <build> <rustc arguments...>`.
 /// Confines this process, then runs the toolchain's `rustc` in it and returns
 /// its exit code.
@@ -76,7 +83,7 @@ pub fn helper(mut args: impl Iterator<Item = OsString>) -> i32 {
     }
     // The limits pass to every process this one starts, so the compiler and
     // its linker run inside them.
-    let status = Command::new(toolchain.join("bin").join("rustc"))
+    let status = Command::new(rustc_in(&toolchain))
         .args(args)
         .env_clear()
         .env("TMPDIR", &build)

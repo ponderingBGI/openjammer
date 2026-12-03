@@ -5,7 +5,7 @@
 //! the first one with a given id wins, so a patch's own `kinds/` folder
 //! overrides the user's, which overrides the shipped ones.
 
-use crate::confine::{HELPER_WORD, UNCONFINED};
+use crate::confine::{HELPER_WORD, REQUIRE, UNCONFINED};
 use oj_core::{parse_kind, KindSpec, Kinds};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -50,6 +50,17 @@ fn toolchain_env() -> impl Iterator<Item = (std::ffi::OsString, std::ffi::OsStri
     std::env::vars_os().filter(|(k, _)| KEEP.iter().any(|name| k == name))
 }
 
+/// Refuses a build whose compiler would not be confined when the caller
+/// requires confinement.
+fn unconfined_allowed(id: &str, required: bool) -> Result<(), String> {
+    if required {
+        return Err(format!(
+            "kind '{id}' was not built: {UNCONFINED}, and {REQUIRE} is set"
+        ));
+    }
+    Ok(())
+}
+
 /// The folder of the toolchain `rustc` resolves to, asked once.
 fn toolchain() -> Option<&'static PathBuf> {
     static TOOLCHAIN: OnceLock<Option<PathBuf>> = OnceLock::new();
@@ -62,7 +73,7 @@ fn toolchain() -> Option<&'static PathBuf> {
                 .output()
                 .ok()?;
             let path = PathBuf::from(String::from_utf8(out.stdout).ok()?.trim());
-            (out.status.success() && path.join("bin").join("rustc").is_file()).then_some(path)
+            (out.status.success() && crate::confine::rustc_in(&path).is_file()).then_some(path)
         })
         .as_ref()
 }
@@ -257,6 +268,7 @@ impl Library {
                 command
             }
             _ => {
+                unconfined_allowed(id, std::env::var_os(REQUIRE).is_some())?;
                 UNCONFINED_BUILD.store(true, Ordering::Relaxed);
                 let mut command = Command::new("rustc");
                 command.env_clear().envs(toolchain_env());
@@ -482,4 +494,16 @@ fn quote(text: &str) -> String {
         }
     }
     out + "\""
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_required_sandbox_refuses_an_unconfined_build() {
+        assert!(unconfined_allowed("test.kind", false).is_ok());
+        let refused = unconfined_allowed("test.kind", true).unwrap_err();
+        assert!(refused.contains("test.kind") && refused.contains(REQUIRE));
+    }
 }
