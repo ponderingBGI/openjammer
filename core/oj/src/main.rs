@@ -34,6 +34,10 @@ oj: run Openjammer patches
                                          an op, watch <node.port>, patch, kinds,
                                          check or stop; --listen N keeps printing
                                          what it says for N seconds
+  oj merge <patch> [<other patch>]     merge a copy that was edited elsewhere into
+                                         a patch, using the logs beside them
+                                         (<patch>.log); alone, start or update
+                                         the log of a patch
   oj bench [NODES]                     time a large patch against the audio deadline
 
 Ops: node <id> <kind> [port=value ...] | del <id> | wire <a.out> -> <b.in>
@@ -150,6 +154,8 @@ fn main() -> ExitCode {
         ["tell", patch, line @ ..] if !line.is_empty() => {
             tell(Path::new(patch), &line.join(" "), &args)
         }
+        ["merge", patch] => merge(Path::new(patch), None, &args),
+        ["merge", patch, other] => merge(Path::new(patch), Some(Path::new(other)), &args),
         ["bench"] => bench(1000, &args),
         ["bench", n] => match n.parse() {
             Ok(n) => bench(n, &args),
@@ -547,6 +553,87 @@ fn tell(patch: &Path, line: &str, args: &Args) -> Outcome {
         true => Err(Vec::new()),
         false => Ok(()),
     }
+}
+
+/// Bring the log of a patch up to date, and merge another copy into it.
+fn merge(path: &Path, other: Option<&Path>, args: &Args) -> Outcome {
+    let read = |path: &Path| {
+        std::fs::read_to_string(path).map_err(|e| vec![format!("{}: {e}", path.display())])
+    };
+    let name = path.display();
+    let peer = oj::sync::peer().map_err(|e| vec![e])?;
+    let mut text = read(path)?;
+    let mut mine = oj::sync::open(path, &text, &peer)?;
+    if let Some(other) = other {
+        let theirs = oj::sync::open_beside(other, &read(other)?, &peer, Some(&mine.doc))?;
+        if theirs.had_log && !theirs.caught_up.is_empty() {
+            return Err(vec![
+                format!("{} holds edits its log does not know yet", other.display()),
+                format!(
+                    "run `oj merge {}` on the computer where it is edited, and bring both files",
+                    other.display()
+                ),
+            ]);
+        }
+        if !theirs.had_log {
+            println!(
+                "note: {} has no log, so it is merged as new work: what was deleted in it is not deleted here",
+                other.display()
+            );
+        }
+        for stamped in theirs.doc.ops() {
+            mine.doc.merge(stamped.clone());
+        }
+    }
+    let merged = mine.doc.patch();
+    let changes = oj_core::diff(&mine.patch, &merged);
+    let log = oj::sync::log_file(path);
+    let save =
+        || oj::sync::save(path, &mine.doc).map_err(|e| vec![format!("{}: {e}", log.display())]);
+    if changes.is_empty() {
+        save()?;
+        match (other, mine.had_log) {
+            (Some(other), _) => println!("{name}: nothing new in {}", other.display()),
+            (None, true) => println!(
+                "{name}: the log took in {} edit(s) made since it was written",
+                mine.caught_up.len()
+            ),
+            (None, false) => println!(
+                "{name}: log started in {}",
+                oj::sync::log_file(path).display()
+            ),
+        }
+        return Ok(());
+    }
+    // The changes go onto the end of the file as ops, like any other edit.
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    for op in &changes {
+        text.push_str(&format!("{op}\n"));
+    }
+    // The patch is written before the log. When the log cannot be written
+    // after it, the next merge finds the merged patch and stamps what the
+    // log lacks as edits made here, so nothing that came in is lost. The
+    // other way round, it would take the old patch for edits that undo the
+    // merge.
+    oj::replace(path, &text).map_err(|e| vec![format!("{name}: {e}")])?;
+    save()?;
+    println!("{name}: merged, {} change(s)", changes.len());
+    for op in &changes {
+        println!("  {op}");
+    }
+    let compiled = oj::parse(path, &text, &args.kinds).and_then(|loaded| {
+        compile(&loaded.patch, &loaded.library.specs())
+            .map(drop)
+            .map_err(|errors| errors.iter().map(ToString::to_string).collect())
+    });
+    compiled.map_err(|mut lines: Vec<String>| {
+        lines.push(format!(
+            "{name} is merged and written, but it does not compile: mend it with an op or by hand"
+        ));
+        lines
+    })
 }
 
 fn build(patch: Option<&Path>, args: &Args) -> Outcome {

@@ -309,7 +309,7 @@ impl Patch {
 }
 
 /// A patch holds only numbers its text form can carry.
-fn finite(port: &str, value: &Const) -> Result<(), Error> {
+pub(crate) fn finite(port: &str, value: &Const) -> Result<(), Error> {
     let ok = match value {
         Const::Number(v) => v.is_finite(),
         Const::Colour(parts) => parts.iter().all(|v| v.is_finite()),

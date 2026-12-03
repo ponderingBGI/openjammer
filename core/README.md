@@ -298,6 +298,34 @@ To every client the engine also says `op <op>` for each op it took from anyone, 
 - The socket file is for its owner alone. `--tcp 127.0.0.1:0` listens on a TCP port of this computer instead, for systems without socket files: `song.oj.sock` is then a small file holding the address and a secret word that a client must say in its greeting, so a web page that posts to the port is turned away. The engine refuses to listen on any address that is not this computer's own.
 - A served patch is not heard yet: its sound is made and let go until live audio is built. Values, colours, texts, pictures and jobs are live. A job holds the engine while it runs.
 
+## Merging two copies
+
+Two people, or a person and an agent, can edit copies of one patch apart and merge them afterwards. Nobody's copy is the main one.
+
+```bash
+oj merge song.oj                 # start the log song.oj.log, or bring it up to date
+# give someone song.oj and song.oj.log; both of you edit
+oj merge song.oj theirs/song.oj  # take in what they did
+```
+
+The patch file stays clean text. Beside it, `song.oj.log` holds the same edits as stamped ops: each op with the time it was made, a counter and the name of the computer that made it, such as `1796295857447.0@p3fa91c07 ... set osc.freq 330`. Editing by hand, `oj op` and `oj serve` leave the log alone; the next `oj merge` sees what the file holds that the log does not and stamps it with the time the file was last written.
+
+The rules of a merge depend on the ops alone, never on the order they arrive in, so everyone who has seen the same ops holds the same patch and the same log:
+
+- **A node that is added wins over a deletion that had not seen it.** A `del` removes the additions of that node its author knew. A node of the same id added elsewhere at the same time survives.
+- **On one input the later op wins.** An input has a slot for its wire and a slot for its constant, and in each the op with the latest stamp counts: of two `set` on `osc.freq`, the later one is the value on both sides.
+- **An op on a deleted node is kept and does nothing.** It does not come back to life on a new node that takes the same id.
+
+A merge always gives a patch, but it may not compile: two wires that are each fine can close a loop. `oj merge` then writes the patch, prints the problems and exits non-zero, and one op or a hand edit mends it. The changes a merge makes are put on the end of the patch file as ops, so comments stay where they are.
+
+- `oj merge` refuses a copy whose log is behind its file: run `oj merge <that patch>` where it is edited first, so its edits are stamped by the computer that made them.
+- A patch that never had a log is merged as new work: its nodes and values are added, and what was deleted in it is not deleted here.
+- The name a computer signs with is made up on first use and kept in `~/.config/openjammer/peer`; `OJ_PEER` overrides it. It says nothing about the person or the computer.
+- A write that a later write to the same input replaces is dropped from the log, so the log stays about as long as the patch plus what was deleted. Delete the log when no copy is left to merge.
+- A library that embeds `oj-core` uses `Doc`, `Clock` and `Stamped` directly: `Doc::stamp` an op made here, `Doc::merge` an op from anywhere, `Doc::patch` for the result.
+
+Two engines that serve the same patch do not yet send each other ops as they are made; merging is between files.
+
 ## What the engine guarantees
 
 - A patch that does not compile never runs. `oj check` prints every problem at once, each naming the node and port.
@@ -317,8 +345,8 @@ To every client the engine also says `op <op>` for each op it took from anyone, 
 
 | Path | What |
 |---|---|
-| `oj-core/` | patch, ops, kind manifests, compiler, executor. `no_std`, no dependencies, no `unsafe` |
-| `oj/` | the `oj` command: kind discovery and build, the WebAssembly sandbox, the service and its socket, WAV and PNG output |
+| `oj-core/` | patch, ops, kind manifests, compiler, executor, merge rules. `no_std`, no dependencies, no `unsafe` |
+| `oj/` | the `oj` command: kind discovery and build, the WebAssembly sandbox, the service and its socket, the merge log, WAV and PNG output |
 | `kinds/` | the shipped kinds |
 | `examples/` | patches that the tests render |
 | `SKILL.md` | the same guide written for coding agents |
@@ -329,7 +357,7 @@ To every client the engine also says `op <op>` for each op it took from anyone, 
 
 - Clocks on their own threads, jobs that run beside the patch instead of holding it up, and MIDI devices as a source of notes.
 - Stereo versions of the shipped filters and mixers, and more than two channels at `audio.out`. Picture formats other than 8-bit sRGB, reading picture and video files, and compressed PNG output. A picture is copied into a kind's memory when it changes and out again when one is made; that copy is the sandbox's cost per megapixel and has not been measured yet.
-- Live audio output: a served patch runs in time but is not heard. A WebSocket door for clients in a browser.
+- Live audio output: a served patch runs in time but is not heard. A WebSocket door for clients in a browser. Engines that merge each other's ops live, as they are made.
 - A shipped image generation kind: the worker mechanism it needs is built, a kind that calls a real service is not. Confining a worker on macOS and Windows, and limiting a worker's network to the host it names.
 - Plugin hosting (VST, CLAP) and hardware drivers.
 - Changing a kind's `State` layout resets that kind's nodes; there is no migration.
