@@ -11,7 +11,7 @@ Build the command once: `cd core && cargo build --release`. It is then `core/tar
 
 ## The loop
 
-1. `oj kinds --json` to see every kind, its ports, defaults, ranges and units. Do not guess port names.
+1. `oj kinds <patch> --json` to see every kind, its ports, defaults, ranges and units, with the kinds in the `kinds/` folder beside the patch. Do not guess port names.
 2. Write or edit the patch.
 3. `oj check <patch>`. It prints every problem at once and names the node and port. Fix all of them.
 4. `oj render <patch> --seconds 2 --out out.wav`. Read the line it prints: a peak of 0 means silence. If a kind crashed or hung, the command exits non-zero and names the silenced node.
@@ -62,7 +62,9 @@ Create `kinds/<id>/` beside your patch with `kind.oj`, `kind.rs` and `README.md`
 
 A job that needs the network, a GPU or a library is a **worker kind**: `kind.oj` gets `clock job`, `worker ./program` (or a program on the path, such as `worker python3 worker.py`) and `needs net [host]`, `needs files read|write <folder>` or `needs env <NAME>` lines, and the folder holds the program instead of `kind.rs`. The program reads requests on standard input and answers on standard output; the conversation is described under "Workers" in `core/README.md`. A worker runs only after the person allowed that exact version with `oj grant <kind> <patch>`. Do not run `oj grant` for a kind the person has not asked you to allow: tell them what it needs and let them decide.
 
-`oj check` reads only `kind.oj`. `kind.rs` is compiled by `oj build` and `oj render`, which rebuild only the kinds whose files changed and print a compile error with the kind's folder. Run `oj build <patch>` after editing a `kind.rs`: naming the patch includes the `kinds/` folder beside it, which plain `oj build` does not see.
+To reuse a group of nodes, make a **kind made of a patch**: the folder holds `kind.oj`, `patch.oj` and `README.md`, with no `kind.rs`. Every port line ends in where it leads inside: `in rate value default=0.5 min=0 max=100 -> lfo.rate` (several inputs may follow the arrow) and `out audio stream <- lp.audio`. A number, colour or text input must state `default=`. Nothing is compiled; a node `wah` of the kind becomes the nodes `wah/lfo`, `wah/lp` and so on, which is how `oj check --clocks` and failure reports name them. `core/kinds/audio.sweep` is one to copy.
+
+`oj check` reads only `kind.oj` (and `patch.oj` for a kind made of a patch). `kind.rs` is compiled by `oj build` and `oj render`, which rebuild only the kinds whose files changed and print a compile error with the kind's folder. Run `oj build <patch>` after editing a `kind.rs`: naming the patch includes the `kinds/` folder beside it, which plain `oj build` does not see.
 
 ## Where things are
 

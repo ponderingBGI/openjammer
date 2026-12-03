@@ -20,7 +20,7 @@ pub struct PortRef {
 }
 
 impl PortRef {
-    fn parse(word: &str) -> Result<PortRef, Error> {
+    pub(crate) fn parse(word: &str) -> Result<PortRef, Error> {
         // Node ids may contain dots, port names may not: split at the last one.
         match word.rsplit_once('.') {
             Some((node, port)) if is_name(node) && is_name(port) => Ok(PortRef {
@@ -323,7 +323,7 @@ fn finite(port: &str, value: &Const) -> Result<(), Error> {
 }
 
 /// Set `port` in a node's values, returning what it held before.
-fn put(sets: &mut Vec<(String, Const)>, port: &str, value: Const) -> Option<Const> {
+pub(crate) fn put(sets: &mut Vec<(String, Const)>, port: &str, value: Const) -> Option<Const> {
     match sets.iter_mut().find(|(k, _)| k == port) {
         Some((_, v)) => Some(core::mem::replace(v, value)),
         None => {

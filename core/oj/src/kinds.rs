@@ -249,6 +249,9 @@ impl Library {
             |path: &Path| std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()));
         match &found.dir {
             None => {}
+            Some(dir) if found.spec.patch.is_some() => {
+                hash.piece(&read(&dir.join("patch.oj"))?);
+            }
             Some(dir) if found.spec.worker.is_empty() => {
                 hash.piece(&read(&dir.join("kind.rs"))?);
             }
@@ -481,6 +484,9 @@ impl Library {
             if found.spec.job {
                 more.push_str(",\"clock\":\"job\"");
             }
+            if found.spec.patch.is_some() {
+                more.push_str(",\"patch\":true");
+            }
             if let Some(seconds) = found.spec.time_limit {
                 let _ = write!(more, ",\"time\":{seconds}");
             }
@@ -518,7 +524,7 @@ impl Library {
 fn read(dir: &Path) -> Result<Found, String> {
     let manifest =
         std::fs::read_to_string(dir.join("kind.oj")).map_err(|e| format!("kind.oj: {e}"))?;
-    let spec = parse_kind(&manifest).map_err(|errors| {
+    let mut spec = parse_kind(&manifest).map_err(|errors| {
         let lines: Vec<String> = errors.iter().map(|e| format!("kind.oj: {e}")).collect();
         lines.join("; ")
     })?;
@@ -541,6 +547,23 @@ fn read(dir: &Path) -> Result<Found, String> {
     }
     crate::worker::Allowed::from_needs(&spec.needs).map_err(|e| format!("kind.oj: {e}"))?;
     let body = match spec.worker.first() {
+        // A kind whose ports lead inside is made of a patch.
+        None if spec.is_patch() => {
+            let text = std::fs::read_to_string(dir.join("patch.oj"))
+                .map_err(|e| format!("patch.oj: {e} (the ports in kind.oj lead into it)"))?;
+            spec.patch = Some(oj_core::Patch::parse(&text).map_err(|errors| {
+                let lines: Vec<String> = errors.iter().map(|e| format!("patch.oj: {e}")).collect();
+                lines.join("; ")
+            })?);
+            "patch.oj".to_string()
+        }
+        None if dir.join("patch.oj").is_file() && !dir.join("kind.rs").is_file() => {
+            return Err(
+                "kind.oj: the kind has a patch.oj, so every port says where it leads inside \
+                 (in <name> ... -> node.port, out <name> ... <- node.port)"
+                    .to_string(),
+            )
+        }
         None => "kind.rs".to_string(),
         // A worker named `./file` is part of the kind; any other is a
         // program on the path.
@@ -555,7 +578,8 @@ fn read(dir: &Path) -> Result<Found, String> {
     for needed in [body.as_str(), "README.md"] {
         if !dir.join(needed).is_file() {
             return Err(format!(
-                "{needed} is missing (a kind is kind.oj, README.md, and kind.rs or its worker)"
+                "{needed} is missing (a kind is kind.oj, README.md, and kind.rs, a patch.oj or \
+                 its worker)"
             ));
         }
     }

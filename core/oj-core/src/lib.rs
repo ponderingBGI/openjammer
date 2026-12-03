@@ -33,6 +33,7 @@ extern crate alloc;
 
 mod compile;
 mod exec;
+mod inline;
 mod kind;
 mod patch;
 mod text;

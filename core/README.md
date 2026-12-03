@@ -228,7 +228,26 @@ out audio stream fail=bypass
 out level value  fail=zero
 ```
 
-`oj kinds` lists every kind with its ports, ranges and where it was found; `oj kinds --json` prints the same for programs.
+### A kind made of a patch
+
+A kind can be a patch instead of source: a few nodes that are used as one. Its folder holds `patch.oj` in place of `kind.rs`, and every port in `kind.oj` ends in where it leads inside.
+
+```text
+kind audio.sweep
+in  audio  stream                                    -> lp.audio
+in  rate   value default=0.5 min=0.001 max=100 unit=Hz -> lfo.rate
+out audio  stream                                    <- lp.audio
+```
+
+- An input leads to one or more inputs inside (`-> first.by second.by`), and an output comes from one output inside (`<- lp.audio`). Both ends carry the same flow and type.
+- A number, colour or text input states its `default=`. The inputs it leads to are set to that, or to what the node using the kind sets, and a wire into the port reaches all of them. The range in the manifest holds what a patch may `set`; a wired value is held to the range of the port inside.
+- Before anything is scheduled, a node of such a kind is replaced by the nodes inside it, so it costs nothing while running. Inside the node `wah` the node `lp` is `wah/lp`: that is the name in `oj check --clocks` and in a failure report.
+- The nodes inside may be of kinds made of a patch themselves, as deep as you like. A kind may not contain itself.
+- Such a kind has no `clock`, `limit`, `needs` or `worker` line and no `fail=`: the nodes inside have their own.
+
+`audio.sweep` is the shipped one and `examples/sweep.oj` uses it twice.
+
+`oj kinds` lists every kind with its ports, ranges and where it was found; `oj kinds --json` prints the same for programs. Name a patch (`oj kinds song.oj`) to include the kinds in the `kinds/` folder beside it.
 
 ## What the engine guarantees
 
@@ -262,7 +281,6 @@ out level value  fail=zero
 - Clocks on their own threads, jobs that run beside the patch instead of making a render wait, and MIDI devices as a source of notes.
 - Picture formats other than 8-bit sRGB, reading picture and video files, and compressed PNG output. A picture is copied into a kind's memory when it changes and out again when one is made; that copy is the sandbox's cost per megapixel and has not been measured yet.
 - Live audio output, live reload on save and the ops socket that a canvas or agent connects to. Edits go through the file today.
-- A patch used as a kind inside another patch.
 - A shipped image generation kind: the worker mechanism it needs is built, a kind that calls a real service is not. Confining a worker on macOS and Windows, and limiting a worker's network to the host it names.
 - Plugin hosting (VST, CLAP) and hardware drivers.
 - Changing a kind's `State` layout resets that kind's nodes; there is no migration.

@@ -1,5 +1,6 @@
 //! Kind manifests: what a type of node looks like from outside.
 
+use crate::patch::{Patch, PortRef};
 use crate::text::{is_name, key_value, number, words, Const, Error};
 use alloc::collections::BTreeMap;
 use alloc::format;
@@ -96,6 +97,10 @@ pub struct PortSpec {
     /// For an output: what it does once the kind has failed. Written
     /// `fail=zero`, `fail=hold` or `fail=bypass`.
     pub fail: Fail,
+    /// In a kind made of a patch: the ports inside that this one stands for.
+    /// An input leads to one or more inputs (`-> delay.time`) and an output
+    /// comes from one output (`<- mix.audio`). Empty for every other kind.
+    pub inner: Vec<PortRef>,
 }
 
 /// A kind as the core sees it: an id and its ports, in manifest order.
@@ -128,6 +133,10 @@ pub struct KindSpec {
     /// The most memory the kind may use for all its nodes, in mebibytes,
     /// from a `limit memory` line. `None` leaves it to the host.
     pub memory_limit: Option<u32>,
+    /// The patch a kind is made of, when its ports lead to nodes inside it.
+    /// The manifest does not hold it: whoever reads the kind's `patch.oj`
+    /// puts it here.
+    pub patch: Option<Patch>,
 }
 
 impl PortSpec {
@@ -139,6 +148,14 @@ impl PortSpec {
 }
 
 impl KindSpec {
+    /// Whether the kind is made of a patch: its ports lead to nodes inside.
+    pub fn is_patch(&self) -> bool {
+        self.ins
+            .iter()
+            .chain(&self.outs)
+            .any(|p| !p.inner.is_empty())
+    }
+
     /// `true` when a port of this kind carries a blob. Such a kind makes
     /// new memory while it runs, so it never runs on the audio clock.
     pub fn has_blobs(&self) -> bool {
@@ -323,6 +340,7 @@ pub fn parse_kind(text: &str) -> Result<KindSpec, Vec<Error>> {
                 max: 1.0,
                 unit: String::new(),
                 fail: Fail::Zero,
+                inner: Vec::new(),
             });
         }
     }
@@ -335,6 +353,24 @@ pub fn parse_kind(text: &str) -> Result<KindSpec, Vec<Error>> {
         }
     }
     let ports = || ins.iter().chain(&outs);
+    if ports().any(|p| !p.inner.is_empty()) {
+        for p in ports().filter(|p| p.inner.is_empty()) {
+            errors.push(Error::new(format!(
+                "port '{}': in a kind made of a patch every port leads inside (-> node.port, or <- node.port for an output)",
+                p.name
+            )));
+        }
+        if own_clock
+            || job
+            || !needs.is_empty()
+            || !worker.is_empty()
+            || time_limit.or(memory_limit.map(|m| m as f32)).is_some()
+        {
+            errors.push(Error::new(
+                "a kind made of a patch takes no clock, limit, needs or worker line: the nodes inside have their own",
+            ));
+        }
+    }
     if ports().any(PortSpec::is_blob) && ports().any(|p| p.flow != Flow::Value) {
         errors.push(Error::new(
             "a kind with a text, picture or bytes port has value ports only (streams and events run on the audio clock, where these cannot be made)",
@@ -356,12 +392,35 @@ pub fn parse_kind(text: &str) -> Result<KindSpec, Vec<Error>> {
             worker,
             time_limit,
             memory_limit,
+            patch: None,
         }),
         _ => Err(errors),
     }
 }
 
 fn port(w: &[&str]) -> Result<PortSpec, Error> {
+    // A port of a kind made of a patch ends in where it leads inside.
+    let arrow = w.iter().position(|word| matches!(*word, "->" | "<-"));
+    let (w, leads) = match arrow {
+        Some(at) => (&w[..at], Some((w[at], &w[at + 1..]))),
+        None => (w, None),
+    };
+    let mut inner = Vec::new();
+    match (w.first().copied(), leads) {
+        (_, None) => {}
+        (Some("in"), Some(("->", to))) if !to.is_empty() => {
+            for word in to {
+                inner.push(PortRef::parse(word)?);
+            }
+        }
+        (Some("out"), Some(("<-", [from]))) => inner.push(PortRef::parse(from)?),
+        _ => {
+            return Err(Error::new(
+                "an input leads to inputs inside (-> node.port [node.port ...]) and an output \
+                 comes from one output inside (<- node.port)",
+            ))
+        }
+    }
     let (name, flow) = match w {
         // No dots in port names: `node.port` splits at the last dot.
         [_, name, flow, ..] if is_name(name) && !name.contains('.') => (*name, *flow),
@@ -425,7 +484,22 @@ fn port(w: &[&str]) -> Result<PortSpec, Error> {
             Flow::Value => Fail::Hold,
             Flow::Stream | Flow::Event => Fail::Zero,
         },
+        inner,
     };
+    if !p.inner.is_empty() {
+        if keys.iter().any(|word| word.starts_with("fail=")) {
+            return Err(Error::new(format!(
+                "port '{name}': the nodes inside say what they do on failure"
+            )));
+        }
+        let stated = keys.iter().any(|word| word.starts_with("default="));
+        if w[0] == "in" && matches!(ty, "number" | "colour" | "text") && !stated {
+            return Err(Error::new(format!(
+                "port '{name}': an input that leads inside states its default (default=...), \
+                 which the inputs it leads to are set to"
+            )));
+        }
+    }
     // What an output does on failure may be said for any flow but events,
     // whose lists start every block empty.
     let (fails, keys): (Vec<&str>, Vec<&str>) = keys

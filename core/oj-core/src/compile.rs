@@ -145,7 +145,23 @@ impl Program {
 /// Every problem is reported at once, each naming its node and port. Stream
 /// buffers are assigned by liveness: a buffer returns to the free list after
 /// its last reader has run, so large patches need few of them.
+///
+/// A node of a kind made of a patch is replaced by the nodes inside it, named
+/// `<node>/<inner node>`, so the program holds only kinds that run.
 pub fn compile(patch: &Patch, kinds: &Kinds) -> Result<Program, Vec<Error>> {
+    if crate::inline::needed(patch, kinds) {
+        // The patch as written is checked first, so that a mistake is
+        // reported in the words its author used.
+        build(patch, kinds, true)?;
+        let flat = crate::inline::flatten(patch, kinds)?;
+        return compile(&flat, kinds);
+    }
+    // A build that is not only a check always gives a program.
+    build(patch, kinds, false)?.ok_or_else(Vec::new)
+}
+
+/// Check `patch` and, unless only the check is wanted, schedule it.
+fn build(patch: &Patch, kinds: &Kinds, check: bool) -> Result<Option<Program>, Vec<Error>> {
     let mut errors = Vec::new();
     let index: BTreeMap<&str, usize> = patch
         .nodes
@@ -277,6 +293,9 @@ pub fn compile(patch: &Patch, kinds: &Kinds) -> Result<Program, Vec<Error>> {
     }
     if !errors.is_empty() {
         return Err(errors);
+    }
+    if check {
+        return Ok(None);
     }
     let specs: Vec<_> = specs.into_iter().flatten().collect();
 
@@ -479,7 +498,7 @@ pub fn compile(patch: &Patch, kinds: &Kinds) -> Result<Program, Vec<Error>> {
             tick => ticks[tick as usize - 2].steps.push(step),
         }
     }
-    Ok(Program {
+    Ok(Some(Program {
         steps,
         main,
         ticks,
@@ -490,7 +509,7 @@ pub fn compile(patch: &Patch, kinds: &Kinds) -> Result<Program, Vec<Error>> {
         blobs,
         nodes: patch.nodes.iter().map(|n| n.id.clone()).collect(),
         kinds: kind_ids,
-    })
+    }))
 }
 
 /// "a" or "an", to go before a flow's name.
