@@ -832,9 +832,18 @@ impl Service {
             if !kept.caught_up.is_empty() {
                 crate::sync::save(&file, &kept.doc).map_err(|e| vec![e.to_string()])?;
             }
-            // No client syncs yet, or it would have been read before: there
-            // is no one to say these to.
+            // A client that syncs already is here only when the layout
+            // could not be read before: it is told everything, and takes
+            // again what it knows without harm.
+            let lines: Vec<String> = kept
+                .doc
+                .ops()
+                .map(|op| format!("layout stamped {op}"))
+                .collect();
             self.layout_sync = Some((kept.doc, kept.clock));
+            for line in lines {
+                self.tell_synced(None, &line);
+            }
             return Ok(());
         }
         let Some((doc, clock)) = &mut self.layout_sync else {

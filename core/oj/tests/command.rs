@@ -2587,7 +2587,7 @@ fn a_served_kind_that_was_refused_runs_once_it_is_pinned_again() {
 
 #[test]
 fn two_served_patches_that_are_linked_end_up_the_same() {
-    let scratch = Scratch::new("link");
+    let scratch = Scratch::new("linked");
     let lfo = "node lfo ctl.lfo rate=2\n";
     let here = scratch.write("here/song.oj", lfo);
     let there = scratch.write("there/song.oj", lfo);
@@ -2692,6 +2692,38 @@ fn two_served_patches_that_are_linked_end_up_the_same() {
     }
 
     // The link ends when an engine does.
+    assert!(oj(&["tell", &there, "stop"]).ok);
+    until("the link ends", || link.try_wait().unwrap().is_some());
+}
+
+#[test]
+fn a_layout_that_is_mended_while_linked_reaches_the_other_side_whole() {
+    let scratch = Scratch::new("linklayout");
+    let lfo = "node lfo ctl.lfo rate=2\nnode slow ctl.lfo\n";
+    let here = scratch.write("here/song.oj", lfo);
+    let there = scratch.write("there/song.oj", lfo);
+    // The layout on one side cannot be read when the link is made.
+    scratch.write("here/song.oj.layout", "this is not a layout\n");
+    let _anna = Serving::start_with(&[("OJ_PEER", "anna")], &here, &[]);
+    let _ben = Serving::start_with(&[("OJ_PEER", "ben")], &there, &[]);
+    let mut link = Command::new(env!("CARGO_BIN_EXE_oj"))
+        .args(["link", &here, &there])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    until("the link is made", || {
+        oj(&["tell", &there, "node linked ctl.lfo"]).ok
+            && oj(&["tell", &here, "patch"]).out.contains("node linked")
+    });
+    // It is mended by hand, and then edited through the engine: the other
+    // side gets what the hand wrote too.
+    scratch.write("here/song.oj.layout", "node lfo place x=10 y=20\n");
+    assert!(oj(&["tell", &here, "layout node slow place x=40 y=80"]).ok);
+    until("ben has the whole layout", || {
+        let ran = oj(&["tell", &there, "layout"]);
+        ran.out.contains("node lfo place") && ran.out.contains("node slow place")
+    });
     assert!(oj(&["tell", &there, "stop"]).ok);
     until("the link ends", || link.try_wait().unwrap().is_some());
 }
