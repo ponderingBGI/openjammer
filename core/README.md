@@ -429,20 +429,25 @@ say("layout tidy");                  // a place for every node
 - A merge may leave a patch that does not compile. It is still taken, the answer says the problems, and such a patch takes any op that applies until it compiles again.
 ### Running kinds in a page
 
-A kind is a WebAssembly module of its own, and the core imports nothing, so it cannot call one. The page does. `oj build song.oj --out web/kinds` fills a folder with what the page needs: for every kind its `<kind>.oj`, for a built kind its `<kind>.wasm`, and for a kind made of a patch its `<kind>.patch.oj`.
+A kind is a WebAssembly module of its own, and the core imports nothing, so it cannot call one. The page does. `oj build song.oj --out web/kinds` fills a folder with what the page needs: `kinds.txt` with the id of every kind on a line, for every kind its `<kind>.oj`, for a built kind its `<kind>.wasm`, and for a kind made of a patch its `<kind>.patch.oj`. It refuses a folder where one of these would be the patch itself.
 
 ```js
-const kinds = [];                    // the instance of each kind's module, by the number the core gives it
+const kinds = [];                    // the exports of each kind's module, by the number the core gives it
+const text = async (file) => { const got = await fetch(`kinds/${file}`); return got.ok ? got.text() : null; };
 async function kind(id) {
-  say("kind\n" + await (await fetch(`kinds/${id}.oj`)).text());
+  say("kind\n" + await text(`${id}.oj`));
+  const inside = await text(`${id}.patch.oj`);                 // a kind made of a patch
+  if (inside !== null) return say(`inside ${id}\n${inside}`);
   const file = await fetch(`kinds/${id}.wasm`);
-  if (!file.ok) return;              // a host kind such as audio.out, or a kind made of a patch
+  if (!file.ok) return;                                         // a host kind such as audio.out
   const { instance } = await WebAssembly.instantiateStreaming(file, {});
   const { memory, oj_state_bytes } = instance.exports;
   const answer = say(`module ${id} ${memory.buffer.byteLength} ${oj_state_bytes()}`);   // "module 3\nok"
   kinds[Number(answer.split(/\s/)[1])] = instance.exports;
 }
 
+for (const id of (await text("kinds.txt")).split("\n").filter(Boolean)) await kind(id);
+say("load\n" + patchText);
 say("run 48000");                    // the loaded patch runs from now on, at this sample rate
 
 // One block of sound, at most 128 frames, and every tick of another clock that falls inside it.
@@ -477,12 +482,13 @@ function block(frames) {
 | `inside <kind>`, with a patch after the first line | the kind made of a patch holds this patch |
 | `module <kind> <bytes of its memory> <bytes of a node's state>` | `module <number>`: the page keeps the instance under it |
 | `run <sample rate>` | the patch runs from now on; an edit is taken in at the next block |
-| `told` | what happened since it was last asked: `print <node> <text>` and `failed <reason>` lines |
+| `told` | what happened since it was last asked: `print <node> <text>` and `failed <reason>` lines, the newest 1,000 |
 | `watch <node>.<port>` | `value <port> <what the output holds now>` |
 
 - An edit that leaves a patch that does not compile is not run: the patch as it was keeps running, as with a served engine.
 - A node whose kind has no module in the page, or is run by a worker program, does what its kind does on failure, and `told` says so once. Load the module and it runs.
-- A kind that fails is silenced and the rest runs on. A job runs when its inputs change; the page keeps no results between sessions.
+- A kind that fails is silenced and the rest runs on. Its node stays silent through later edits, until the page loads the kind's module anew or says `run` again. A job runs when its inputs change; the page keeps no results between sessions.
+- A module is used for the `kind.oj` it was loaded with. Say another `kind.oj` for it and its nodes are silent, and said so, until the module is loaded again. Loading a module, like `oj_run`, lets go of a block that is under way.
 - A page cannot stop a kind that runs on, and a kind may grow its own memory as far as the browser lets it. `limit memory` holds for what the core asks of a kind's memory, and `limit time` does not hold. Run the core and the kinds in a worker thread of the page, which the page can end, when the kinds are not yours.
 - `picture.out` and `ctl.probe` say nothing by themselves in a page: `watch` what is wired into them. Pixels of a picture are not handed to the page yet.
 

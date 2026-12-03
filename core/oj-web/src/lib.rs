@@ -27,7 +27,7 @@
 //! | `inside <kind>` with a patch as its body | the kind made of a patch holds this patch |
 //! | `module <kind> <memory bytes> <state bytes>` | `module <number>` for a kind's module the page instantiated |
 //! | `run <sample rate>` | the patch runs from now on, see [`Stage`] |
-//! | `told` | `print <node> <text>` and `failed <reason>` lines since it was last asked |
+//! | `told` | `print <node> <text>` and `failed <reason>` lines since it was last asked: the newest 1,000, so ask often enough |
 //! | `watch <node>.<port>` | `value <port> <what the output holds now>` |
 //!
 //! An op that would break a patch that compiles is refused. A patch that a
@@ -171,7 +171,7 @@ impl Session {
             }
             ["told"] if !layout => Ok(self.stage.told()),
             ["watch", port] if !layout => {
-                let now = self.stage.read(&self.kinds, port).map_err(|why| vec![why])?;
+                let now = self.stage.read(port).map_err(|why| vec![why])?;
                 Ok(vec![format!("value {port} {now}")])
             }
             ["peer", name] if !layout => {
@@ -450,6 +450,78 @@ mod tests {
             calls += (todo[0] == 2) as usize;
         }
         calls
+    }
+
+    #[test]
+    fn a_module_is_used_only_for_the_kind_it_was_loaded_for() {
+        let mut s = Session::new();
+        assert_eq!(s.say("kind\nkind t.one\nout value value", 0), "ok");
+        assert_eq!(s.say("module t.one 65536 8", 0), "module 0\nok");
+        assert_eq!(s.say("load\nnode a t.one", 0), "ok");
+        assert_eq!(s.say("run 48000", 0), "ok");
+        assert_eq!(block(&mut s), 1);
+        // The kind gets a second output. Until the next block the program
+        // that runs has one, and after it the module no longer fits.
+        let wider = "kind t.one\nout value value\nout more value";
+        assert_eq!(s.say(&format!("kind\n{wider}"), 0), "ok");
+        assert!(s.say("watch a.more", 0).ends_with("refused"));
+        assert_eq!(block(&mut s), 0);
+        assert_eq!(
+            s.say("told", 0),
+            "failed node 'a' was silenced: its kind 't.one' changed since its module was \
+             loaded: load the module again\nok"
+        );
+        assert_eq!(s.say("watch a.more", 0), "value a.more 0\nok");
+        assert_eq!(s.say("module t.one 65536 8", 0), "module 1\nok");
+        assert_eq!(block(&mut s), 1);
+        assert_eq!(s.say("told", 0), "ok");
+        // A memory at the end of what can be addressed is refused, not wrapped.
+        let far = s.say(&format!("module t.one {} 8", u32::MAX - 20), 0);
+        assert!(far.ends_with("refused"), "{far}");
+    }
+
+    #[test]
+    fn a_node_takes_the_state_of_one_that_leaves_in_the_same_edit() {
+        let mut s = Session::new();
+        let kind = "kind t.big\nlimit memory 1\nout value value";
+        assert_eq!(s.say(&format!("kind\n{kind}"), 0), "ok");
+        // One state of this size fits in the kind's mebibyte, not two.
+        assert_eq!(s.say("module t.big 65536 600000", 0), "module 0\nok");
+        assert_eq!(s.say("load\nnode a t.big", 0), "ok");
+        assert_eq!(s.say("run 48000", 0), "ok");
+        assert_eq!(block(&mut s), 1);
+        assert_eq!(s.say("load\nnode b t.big", 0), "ok");
+        assert_eq!(block(&mut s), 1);
+        assert_eq!(s.say("told", 0), "ok");
+        assert_eq!(s.say("load\nnode b t.big\nnode c t.big", 0), "ok");
+        block(&mut s);
+        let told = s.say("told", 0);
+        assert!(
+            told.contains("node 'c' was silenced: it does not fit"),
+            "{told}"
+        );
+    }
+
+    #[test]
+    fn a_block_that_is_let_go_leaves_nothing_half_done() {
+        let mut s = Session::new();
+        let kind = "kind t.job\nclock job\nin seed value\nin words value text\nout value value";
+        assert_eq!(s.say(&format!("kind\n{kind}"), 0), "ok");
+        assert_eq!(s.say("module t.job 65536 8", 0), "module 0\nok");
+        assert_eq!(s.say("load\nnode j t.job words=\"hello\"", 0), "ok");
+        assert_eq!(s.say("run 48000", 0), "ok");
+        // The page takes the first thing to do for the job and then starts
+        // over: the job was not called, so it is still to run, from a
+        // state filled with zero and with its text copied in again.
+        s.run(BLOCK);
+        assert_eq!(s.stage().todo().map(|todo| todo[0]), Some(4));
+        s.run(BLOCK);
+        let mut did = Vec::new();
+        while let Some(todo) = s.stage().todo() {
+            did.push(todo[0]);
+        }
+        assert_eq!(did, [4, 1, 1, 2, 3], "zero, ports, text, call, read");
+        assert_eq!(block(&mut s), 0);
     }
 
     #[test]

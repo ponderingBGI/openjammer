@@ -38,7 +38,7 @@ impl Player {
 
     /// Frames run so far.
     pub fn done(&self) -> usize {
-        self.beat.done()
+        self.beat.done() as usize
     }
 
     fn run(&mut self, clock: u32, frames: usize) {

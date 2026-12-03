@@ -97,6 +97,15 @@ struct Seen {
     blobs: Vec<Blob>,
 }
 
+/// What was noted for a node when the page was given work for it.
+struct Pending {
+    node: String,
+    module: usize,
+    job: bool,
+    /// Whether its state had been filled with zero before.
+    was_clean: bool,
+}
+
 #[derive(Clone, Copy, PartialEq, Default)]
 enum Phase {
     /// Between two nodes.
@@ -117,6 +126,9 @@ struct Going {
     /// given, and none when the patch has no `audio.out`.
     channels: usize,
     primed: bool,
+    /// The outputs of each kind as the running program was compiled with
+    /// them: the name and the type, in the order of its slots.
+    outs: BTreeMap<String, Vec<(String, String)>>,
 }
 
 /// The kinds a page loaded and the patch it runs with them.
@@ -138,6 +150,13 @@ pub struct Stage {
     told: Vec<String>,
     shown: BTreeMap<String, Blob>,
     seen: BTreeMap<String, Seen>,
+    /// Nodes that failed while they ran, with the module they ran in. Such
+    /// a node stays silent until its module is loaded anew or the patch is
+    /// run again.
+    failed: BTreeMap<String, usize>,
+    /// The node the page is doing work for, so a block that is let go
+    /// leaves nothing half done.
+    pending: Option<Pending>,
     /// Nodes whose kind cannot run here and that were said so.
     absent: BTreeMap<String, String>,
     /// Clocks still to run in this call: the clock and its frames.
@@ -172,10 +191,14 @@ impl Stage {
             return Err(format!("kind '{id}' is not made of a module"));
         }
         let mebibytes = spec.memory_limit.unwrap_or(MEMORY);
-        let room = mebibytes as usize * (1 << 20);
-        let table = memory.next_multiple_of(16);
-        let layout = Layout::new(spec, table, BLOCK);
-        if layout.end > room || state_bytes > room {
+        let room = (mebibytes as usize).saturating_mul(1 << 20);
+        // How much the ports take is counted from nothing first, so that a
+        // memory near the largest address cannot wrap around the check.
+        let ports = Layout::new(spec, 0, BLOCK).end as u64;
+        let fits = memory as u64 + 16 + ports <= room as u64 && state_bytes <= room;
+        let table = memory.saturating_add(15) / 16 * 16;
+        let layout = Layout::new(spec, if fits { table } else { 0 }, BLOCK);
+        if !fits {
             return Err(format!(
                 "kind '{id}' needs more than the {mebibytes} MiB it may use for its ports \
                  (a 'limit memory' line in its kind.oj sets another size)"
@@ -194,7 +217,17 @@ impl Stage {
             laid: Vec::new(),
             laid_at: 0,
         });
-        self.by_kind.insert(id.to_string(), self.modules.len() - 1);
+        // A block under way may point into what is let go here.
+        self.stop_block();
+        let before = self.by_kind.insert(id.to_string(), self.modules.len() - 1);
+        if let Some(old) = before {
+            // The module this one takes the place of keeps its number, and
+            // nothing else: its nodes start new in this one.
+            let old = &mut self.modules[old];
+            old.mirror = Vec::new();
+            old.laid = Vec::new();
+            old.free = Vec::new();
+        }
         self.stale = true;
         Ok(self.modules.len() - 1)
     }
@@ -220,6 +253,8 @@ impl Stage {
         self.seen.clear();
         self.shown.clear();
         self.absent.clear();
+        self.failed.clear();
+        self.pending = None;
         for module in &mut self.modules {
             module.next_state = module.layout.end;
             module.free.clear();
@@ -232,7 +267,19 @@ impl Stage {
         Ok(())
     }
 
+    /// Let go of the block under way. What was noted for a node the page
+    /// had not finished is taken back: a job runs again, the blobs are
+    /// copied again, and a state that was to be filled with zero still is.
     fn stop_block(&mut self) {
+        if let Some(pending) = self.pending.take() {
+            if pending.job {
+                self.seen.remove(&pending.node);
+            }
+            self.modules[pending.module].laid.clear();
+            if let Some(state) = self.states.get_mut(&pending.node) {
+                state.clean = pending.was_clean;
+            }
+        }
         self.clocks.clear();
         self.queue.clear();
         self.got.clear();
@@ -252,54 +299,6 @@ impl Stage {
             };
             program.nodes.len()
         ];
-        let mut absent = BTreeMap::new();
-        for step in program.all_steps() {
-            let node = &program.nodes[step.node as usize];
-            let id = &program.kinds[step.kind as usize];
-            let spec = kinds.get(id);
-            let job = spec.is_some_and(|spec| spec.job);
-            let mut target = match (id.as_str(), self.by_kind.get(id)) {
-                ("audio.out", _) => Target::Out,
-                ("ctl.print", _) => Target::Print,
-                ("ctl.probe" | "picture.out", _) => Target::Quiet,
-                (_, Some(&k)) => Target::Wasm(k),
-                (_, None) => Target::Silent,
-            };
-            let mut state = 0;
-            if let Target::Wasm(k) = target {
-                match self.state_for(node, k) {
-                    Some(at) => state = at,
-                    None => {
-                        target = Target::Silent;
-                        let mebibytes = self.modules[k].mebibytes;
-                        absent.insert(
-                            node.clone(),
-                            format!(
-                                "node '{node}' was silenced: it does not fit, its kind may use \
-                                 {mebibytes} MiB for all its nodes"
-                            ),
-                        );
-                    }
-                }
-            } else if target == Target::Silent {
-                let why = match spec.is_some_and(|spec| !spec.worker.is_empty()) {
-                    true => "is run by a program on a computer and cannot run in a page",
-                    false => "has no module in this page",
-                };
-                absent.insert(
-                    node.clone(),
-                    format!("node '{node}' was silenced: its kind '{id}' {why}"),
-                );
-            }
-            plan[step.node as usize] = Plan { target, state, job };
-        }
-        for (node, why) in &absent {
-            if self.absent.get(node) != Some(why) {
-                self.tell(format!("failed {why}"));
-            }
-        }
-        self.absent = absent;
-        self.names = program.nodes.clone();
         // A node that is gone gives its state back, so that a node added
         // later under its id starts new and a long session does not grow.
         let modules = &mut self.modules;
@@ -310,13 +309,82 @@ impl Stage {
             }
             stays
         });
+        self.failed.retain(|node, _| program.nodes.contains(node));
         self.seen.retain(|node, _| program.nodes.contains(node));
         self.shown.retain(|node, _| program.nodes.contains(node));
-        let outs = program
+        let mut absent = BTreeMap::new();
+        let mut outs = BTreeMap::new();
+        for step in program.all_steps() {
+            let node = &program.nodes[step.node as usize];
+            let id = &program.kinds[step.kind as usize];
+            let spec = kinds.get(id);
+            let job = spec.is_some_and(|spec| spec.job);
+            if let Some(spec) = spec {
+                let ports = spec.outs.iter();
+                let named = ports.map(|p| (p.name.clone(), p.ty.clone())).collect();
+                outs.entry(id.clone()).or_insert_with(|| named);
+            }
+            // A module is used only for the kind it was loaded for: after
+            // its kind.oj changed, its ports lie elsewhere.
+            let same = |k: usize| {
+                let loaded = &self.modules[k].layout;
+                spec.is_some_and(|spec| *loaded == Layout::new(spec, loaded.table, BLOCK))
+            };
+            let mut why = None;
+            let mut target = match (id.as_str(), self.by_kind.get(id).copied()) {
+                ("audio.out", _) => Target::Out,
+                ("ctl.print", _) => Target::Print,
+                ("ctl.probe" | "picture.out", _) => Target::Quiet,
+                (_, Some(k)) if !same(k) => {
+                    why = Some(format!(
+                        "its kind '{id}' changed since its module was loaded: load the module again"
+                    ));
+                    Target::Silent
+                }
+                // It failed in this module and was said so then.
+                (_, Some(k)) if self.failed.get(node) == Some(&k) => Target::Silent,
+                (_, Some(k)) => Target::Wasm(k),
+                (_, None) if spec.is_some_and(|spec| !spec.worker.is_empty()) => {
+                    why = Some(format!(
+                        "its kind '{id}' is run by a program on a computer and cannot run in a page"
+                    ));
+                    Target::Silent
+                }
+                (_, None) => {
+                    why = Some(format!("its kind '{id}' has no module in this page"));
+                    Target::Silent
+                }
+            };
+            let mut state = 0;
+            if let Target::Wasm(k) = target {
+                match self.state_for(node, k) {
+                    Some(at) => state = at,
+                    None => {
+                        target = Target::Silent;
+                        let mebibytes = self.modules[k].mebibytes;
+                        why = Some(format!(
+                            "it does not fit, its kind may use {mebibytes} MiB for all its nodes"
+                        ));
+                    }
+                }
+            }
+            if let Some(why) = why {
+                absent.insert(node.clone(), format!("node '{node}' was silenced: {why}"));
+            }
+            plan[step.node as usize] = Plan { target, state, job };
+        }
+        for (node, why) in &absent {
+            if self.absent.get(node) != Some(why) {
+                self.tell(format!("failed {why}"));
+            }
+        }
+        self.absent = absent;
+        self.names = program.nodes.clone();
+        let heard = program
             .steps
             .iter()
             .filter(|step| program.kinds[step.kind as usize] == "audio.out");
-        let channels = outs
+        let channels = heard
             .filter_map(|step| Some(step.ins.first()?.channels as usize))
             .max()
             .unwrap_or(0);
@@ -336,6 +404,7 @@ impl Stage {
                     plan,
                     channels,
                     primed: going.primed,
+                    outs,
                 });
             }
             None => {
@@ -345,6 +414,7 @@ impl Stage {
                     plan,
                     channels,
                     primed: false,
+                    outs,
                 });
             }
         }
@@ -443,6 +513,7 @@ impl Stage {
     fn finish_step(&mut self) {
         self.phase = Phase::Idle;
         self.fresh = false;
+        self.pending = None;
         self.got.clear();
         if let Some((_, _, index)) = &mut self.at {
             *index += 1;
@@ -632,6 +703,12 @@ impl Stage {
         if let Some(state) = self.states.get_mut(&node) {
             state.clean = true;
         }
+        self.pending = Some(Pending {
+            node,
+            module: k as usize,
+            job: planned.job,
+            was_clean: clean,
+        });
         let at = module.mirror.as_ptr() as usize;
         let ports = [table as u32, at as u32, (layout.end - table) as u32];
         self.queue.push_back(order(WRITE, k, ports, 0));
@@ -728,6 +805,9 @@ impl Stage {
             self.tell(format!("failed node '{node}' failed a job: {reason}"));
         } else {
             self.tell(format!("failed node '{node}' was silenced: {reason}"));
+            if let Target::Wasm(k) = planned.target {
+                self.failed.insert(node, k);
+            }
             planned.target = Target::Silent;
         }
         abi::silence(step, io);
@@ -753,7 +833,7 @@ impl Stage {
     }
 
     /// What an output holds now, as it is written in a `value` line.
-    pub fn read(&self, kinds: &Kinds, port: &str) -> Result<String, String> {
+    pub fn read(&self, port: &str) -> Result<String, String> {
         let going = self
             .going
             .as_ref()
@@ -767,19 +847,20 @@ impl Stage {
             .find(|step| program.nodes[step.node as usize] == node)
             .ok_or_else(|| format!("there is no node '{node}' that runs"))?;
         let kind = &program.kinds[step.kind as usize];
-        let outs = &kinds
-            .get(kind)
-            .ok_or_else(|| format!("kind '{kind}' is not known"))?
-            .outs;
-        let at = outs.iter().position(|p| p.name == name).ok_or_else(|| {
-            let names: Vec<&str> = outs.iter().map(|p| p.name.as_str()).collect();
+        // The outputs are the ones the running program was compiled with:
+        // a kind.oj said since is not in use before the next block.
+        let none = Vec::new();
+        let outs = going.outs.get(kind).unwrap_or(&none);
+        let found = outs.iter().zip(&step.outs).find(|((n, _), _)| n == name);
+        let ((_, ty), slot) = found.ok_or_else(|| {
+            let names: Vec<&str> = outs.iter().map(|(n, _)| n.as_str()).collect();
             format!(
                 "kind '{kind}' has no output '{name}' (it has: {})",
                 names.join(", ")
             )
         })?;
         let engine = &going.engine;
-        Ok(match (step.outs[at], outs[at].ty.as_str()) {
+        Ok(match (*slot, ty.as_str()) {
             (slot @ Slot::Value(_), _) => engine.value(slot).unwrap_or(0.0).to_string(),
             (slot @ Slot::Colour(_), _) => {
                 let [r, g, b, a] = engine.colour(slot).unwrap_or_default();

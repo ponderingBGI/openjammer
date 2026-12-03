@@ -1315,6 +1315,18 @@ fn build_fills_a_folder_with_what_a_page_needs_to_run_the_kinds() {
     assert!(has("audio.sweep.oj") && has("audio.sweep.patch.oj") && !has("audio.sweep.wasm"));
     let module = std::fs::read(out.join("test.local.wasm")).unwrap();
     assert_eq!(&module[..4], b"\0asm");
+    let listed = std::fs::read_to_string(out.join("kinds.txt")).unwrap();
+    assert!(listed.lines().any(|id| id == "test.local"), "{listed}");
+    assert!(listed.lines().any(|id| id == "audio.out"), "{listed}");
+
+    // A patch that lies where a kind's file would be written is left alone.
+    let text = "node o audio.out\n";
+    let named = scratch.write("audio.out.oj", text);
+    let ran = oj(&["build", &named, "--out", &scratch.0.display().to_string()]);
+    assert!(!ran.ok, "{}", ran.out);
+    assert!(ran.err.contains("over the patch itself"), "{}", ran.err);
+    assert_eq!(std::fs::read_to_string(&named).unwrap(), text);
+    assert!(!scratch.0.join("kinds.txt").exists());
 }
 
 #[cfg(unix)]

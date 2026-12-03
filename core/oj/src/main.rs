@@ -31,7 +31,9 @@ oj: run Openjammer patches
   oj build [patch] [--out DIR]         build every kind that changed, with the
                                          patch's own kinds/ when a patch is named;
                                          --out fills a folder with what a page
-                                         needs to run them: <kind>.oj, <kind>.wasm
+                                         needs to run them: kinds.txt, <kind>.oj
+                                         for every kind, <kind>.wasm for a built
+                                         one, <kind>.patch.oj for one made of a patch
   oj serve <patch> [--tcp ADDRESS] [--ws ADDRESS]
                                        keep a patch running and take ops for it on
                                          the socket <patch>.sock; it follows the
@@ -897,12 +899,41 @@ fn build(patch: Option<&Path>, args: &Args) -> Outcome {
     let mut errors = library.problems.clone();
     // With --out, a folder gets what a page needs to run the kinds: each
     // kind's manifest, its module, and the patch a kind is made of.
+    // The patch may lie in that folder under a name a kind's file takes.
+    let source = patch.and_then(|patch| patch.canonicalize().ok());
     let put = |name: String, bytes: &[u8]| -> Result<(), String> {
         let Some(dir) = &args.out else { return Ok(()) };
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let file = dir.join(name);
+        if source.is_some() && file.canonicalize().ok() == source {
+            return Err(format!(
+                "{}: --out would write over the patch itself: name another folder",
+                file.display()
+            ));
+        }
         std::fs::write(&file, bytes).map_err(|e| format!("{}: {e}", file.display()))
     };
+    // Nothing is written when one of the files would be the patch.
+    let names = library.kinds.iter().flat_map(|(id, found)| {
+        let inner = found.inner().map(|_| format!("{id}.patch.oj"));
+        [Some(format!("{id}.oj")), Some(format!("{id}.wasm")), inner]
+    });
+    let taken = names
+        .flatten()
+        .chain(["kinds.txt".to_string()])
+        .find(|name| {
+            let file = args.out.as_ref().map(|dir| dir.join(name));
+            source.is_some() && file.and_then(|file| file.canonicalize().ok()) == source
+        });
+    if let Some(name) = taken {
+        return Err(vec![format!(
+            "--out would write {name} over the patch itself: name another folder"
+        )]);
+    }
+    let list: Vec<&str> = library.kinds.keys().map(String::as_str).collect();
+    if let Err(e) = put("kinds.txt".to_string(), (list.join("\n") + "\n").as_bytes()) {
+        errors.push(e);
+    }
     for (id, found) in &library.kinds {
         let mut wrote = put(format!("{id}.oj"), found.manifest().as_bytes());
         if let (Ok(()), Some(inner)) = (&wrote, found.inner()) {

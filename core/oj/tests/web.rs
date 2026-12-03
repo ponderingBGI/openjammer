@@ -305,6 +305,15 @@ fn a_page_keeps_running_through_a_kind_that_fails_and_through_edits() {
     );
     assert_eq!(loud(&page.run(64)), 0.0);
     assert_eq!(page.say("told"), "ok");
+    // It stays silent through an edit elsewhere, and runs again once the
+    // page loads its kind's module anew.
+    assert_eq!(page.say("set osc.freq 220"), "undo set osc.freq 440\nok");
+    assert_eq!(loud(&page.run(64)), 0.0);
+    assert_eq!(page.say("told"), "ok");
+    page.load("audio.gain", &library.wasm("audio.gain").unwrap().0);
+    page.run(64);
+    assert!(loud(&page.run(64)) > 0.01);
+    assert_eq!(page.say("told"), "ok");
     let value = page.say("watch osc.audio");
     assert!(
         value.starts_with("why ") && value.ends_with("refused"),
