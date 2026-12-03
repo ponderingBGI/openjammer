@@ -1,6 +1,7 @@
 //! The block executor: runs a compiled program one block at a time.
 
 use crate::compile::{Input, Program, Slot, Step, NO_BLOB, NO_EVENTS, SILENCE};
+use alloc::collections::BTreeMap;
 use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -223,6 +224,42 @@ impl Engine {
             program,
             sample_rate,
             block: max_block,
+        }
+    }
+
+    /// Take over what the nodes of `old` last gave: every value, colour,
+    /// text and other blob output of a node that is in both programs under
+    /// the same id and kind. A patch that is edited while it runs keeps its
+    /// held values and the results of its jobs this way. Streams and events
+    /// are made anew on every block and are not carried.
+    pub fn carry(&mut self, old: &Engine) {
+        let before: BTreeMap<&str, &Step> = old
+            .program
+            .all_steps()
+            .map(|step| (old.program.nodes[step.node as usize].as_str(), step))
+            .collect();
+        for step in self.program.all_steps() {
+            let Some(was) = before.get(self.program.nodes[step.node as usize].as_str()) else {
+                continue;
+            };
+            if self.program.kinds[step.kind as usize] != old.program.kinds[was.kind as usize] {
+                continue;
+            }
+            for pair in step.outs.iter().zip(&was.outs) {
+                match pair {
+                    (Slot::Value(to), Slot::Value(from)) => {
+                        self.values[*to as usize] = old.values[*from as usize];
+                    }
+                    (Slot::Colour(to), Slot::Colour(from)) => {
+                        let (to, from) = (*to as usize, *from as usize);
+                        self.values[to..to + 4].copy_from_slice(&old.values[from..from + 4]);
+                    }
+                    (Slot::Blob(to @ 1..), Slot::Blob(from)) => {
+                        self.blobs[*to as usize] = old.blobs[*from as usize].clone();
+                    }
+                    _ => {}
+                }
+            }
         }
     }
 

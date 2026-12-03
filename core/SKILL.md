@@ -18,6 +18,19 @@ Build the command once: `cd core && cargo build --release`. It is then `core/tar
 
 To check numbers instead of sound, add a `ctl.probe` node, wire up to four value outputs into `a` to `d`, and run `oj render <patch> --values out.csv`. It writes one row per reading (`seconds,node,a,b,c,d`), `rate` times a second. To check a text, wire it into a `ctl.print` node: `oj render` prints `<seconds> s  <node>: <text>` each time it changes. To check a colour, put a `colour.split` in front of a probe. To check a picture, wire it into a `picture.out` node and run `oj render <patch> --pictures DIR`: it writes `DIR/<node>.png`, which you can open and look at. `picture.average` in front of a probe gives its brightness as a number.
 
+## A patch that keeps running
+
+`oj serve <patch>` runs a patch in time until it is told to stop. Start it in the background, then talk to it with `oj tell`:
+
+```bash
+oj tell song.oj set lp.cutoff 800            # an op; answered with its undo and ok, or why and refused
+oj tell song.oj watch lfo.value --listen 1   # prints value lines for a second
+oj tell song.oj check                        # ok when the files on disk are what runs
+oj tell song.oj stop
+```
+
+The engine follows the files too: edit the patch or a `kind.rs`, save, and it takes the change over, keeping the state of the nodes that stay. Run `oj tell <patch> check` after such an edit: `refused` with `why` lines means your file is not in use and the patch as it was keeps running. `oj tell` exits non-zero when the answer is `refused`. Watch a node inside a kind made of a patch as `wah/lfo.value`. A served patch makes no sound yet; use `oj render` to hear or measure audio.
+
 ## Editing a patch
 
 Prefer `oj op` for a single change. It refuses an op that would break the patch, leaves the file unchanged when it refuses, and prints the op that undoes the change.
@@ -77,4 +90,4 @@ To reuse a group of nodes, make a **kind made of a patch**: the folder holds `ki
 
 ## Not available yet
 
-MIDI devices, live audio output, live reload, a shipped image generation kind, reading picture or video files, VST hosting and hardware drivers are designed but not built. Say so when a task needs one; do not fake it with a workaround.
+MIDI devices, live audio output, a shipped image generation kind, reading picture or video files, VST hosting and hardware drivers are designed but not built. Say so when a task needs one; do not fake it with a workaround.

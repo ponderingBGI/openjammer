@@ -159,6 +159,12 @@ impl Worker {
                 let mut run = Command::new(oj);
                 run.arg(WORKER_WORD).arg(&scratch).arg(dir);
                 run.arg(if allowed.net { "net" } else { "no-net" });
+                // Whether a worker that cannot be confined may run at all
+                // is for the person to say, not for the kind. The helper
+                // hears it as a word, so the setting itself reaches the
+                // program only when its kind asked for it.
+                let must = std::env::var_os(crate::confine::REQUIRE).is_some();
+                run.arg(if must { "must" } else { "may" });
                 for (flag, paths) in [("--read", &allowed.read), ("--write", &allowed.write)] {
                     for path in paths {
                         run.arg(flag).arg(path);
@@ -183,11 +189,6 @@ impl Worker {
             if let Some(value) = std::env::var_os(name) {
                 run.env(name, value);
             }
-        }
-        // Whether a worker that cannot be confined may run at all is for
-        // the person to say, not for the kind: the helper must hear it.
-        if let Some(value) = helper.and(std::env::var_os(crate::confine::REQUIRE)) {
-            run.env(crate::confine::REQUIRE, value);
         }
         let mut child = run
             .spawn()
