@@ -2664,6 +2664,33 @@ fn two_served_patches_that_are_linked_end_up_the_same() {
         assert!(ran.ok, "{} {}", ran.out, ran.err);
     }
 
+    // The layout goes the same way: a place made on one side is on the
+    // other, and when both move it they end with the same place.
+    let places = |patch: &str| {
+        let mut lines: Vec<String> = oj(&["tell", patch, "layout"])
+            .out
+            .lines()
+            .filter_map(|l| l.strip_prefix("at "))
+            .map(str::to_string)
+            .collect();
+        lines.sort();
+        lines
+    };
+    let placed = |holding: &str| {
+        let (a, b) = (places(&here), places(&there));
+        a == b && a.iter().any(|line| line.contains(holding))
+    };
+    assert!(oj(&["tell", &here, "layout node slow place x=40 y=80"]).ok);
+    until("ben has anna's place", || placed("x=40"));
+    assert!(oj(&["tell", &here, "layout set slow.x 100"]).ok);
+    assert!(oj(&["tell", &there, "layout set slow.x 200"]).ok);
+    assert!(oj(&["tell", &there, "layout node note draw.text text=\"hi\""]).ok);
+    until("both hold the same layout", || placed("node note"));
+    for patch in [&here, &there] {
+        let ran = oj(&["check", &format!("{patch}.layout")]);
+        assert!(ran.ok, "{} {}", ran.out, ran.err);
+    }
+
     // The link ends when an engine does.
     assert!(oj(&["tell", &there, "stop"]).ok);
     until("the link ends", || link.try_wait().unwrap().is_some());

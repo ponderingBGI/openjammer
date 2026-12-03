@@ -698,6 +698,10 @@ fn link(one: &Path, other: &Path) -> Outcome {
                     if writeln!(to, "merge {stamped}").is_err() {
                         break;
                     }
+                } else if let Some(stamped) = line.strip_prefix("layout stamped ") {
+                    if writeln!(to, "layout merge {stamped}").is_err() {
+                        break;
+                    }
                 } else if line.starts_with("why ") || line.starts_with("problem ") {
                     eprintln!("{from}: {line}");
                 }
