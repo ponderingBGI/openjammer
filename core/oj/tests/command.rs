@@ -2716,6 +2716,9 @@ fn a_layout_that_is_mended_while_linked_reaches_the_other_side_whole() {
         oj(&["tell", &there, "node linked ctl.lfo"]).ok
             && oj(&["tell", &here, "patch"]).out.contains("node linked")
     });
+    // An edit the other side makes meanwhile cannot be taken in yet.
+    assert!(oj(&["tell", &there, "layout node linked place x=7 y=7"]).ok);
+    std::thread::sleep(std::time::Duration::from_millis(500));
     // It is mended by hand, and then edited through the engine: the other
     // side gets what the hand wrote too.
     scratch.write("here/song.oj.layout", "node lfo place x=10 y=20\n");
@@ -2724,8 +2727,29 @@ fn a_layout_that_is_mended_while_linked_reaches_the_other_side_whole() {
         let ran = oj(&["tell", &there, "layout"]);
         ran.out.contains("node lfo place") && ran.out.contains("node slow place")
     });
+    // And the edit that waited is in the mended layout.
+    until("anna has the edit that waited", || {
+        oj(&["tell", &here, "layout"])
+            .out
+            .contains("node linked place")
+    });
     assert!(oj(&["tell", &there, "stop"]).ok);
     until("the link ends", || link.try_wait().unwrap().is_some());
+}
+
+#[test]
+fn a_served_layout_that_is_wrong_is_mended_one_op_at_a_time() {
+    let scratch = Scratch::new("mendlayout");
+    let patch = scratch.write("song.oj", "node a ctl.lfo\nnode b ctl.lfo\n");
+    scratch.write("song.oj.layout", "node a place w=-5\nnode b place w=-5\n");
+    let _serving = Serving::start(&patch, &[]);
+    // Two things are wrong: taking one away leaves the other, and is taken.
+    let ran = oj(&["tell", &patch, "layout del a"]);
+    assert!(ran.ok, "{} {}", ran.out, ran.err);
+    let ran = oj(&["tell", &patch, "layout set b.w 50"]);
+    assert!(ran.ok, "{} {}", ran.out, ran.err);
+    // A layout that is right does not take an op that makes it wrong.
+    assert!(!oj(&["tell", &patch, "layout node a place w=-5"]).ok);
 }
 
 #[test]
