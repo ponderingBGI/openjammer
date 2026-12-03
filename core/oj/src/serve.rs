@@ -54,6 +54,17 @@ pub struct Options {
     /// Listen on this TCP address of this computer instead of a socket file,
     /// such as `127.0.0.1:0`.
     pub tcp: Option<String>,
+    /// Also listen for WebSocket clients, such as a page in a browser, on
+    /// this TCP address of this computer.
+    pub ws: Option<String>,
+}
+
+/// Where the WebSocket door of a served patch is written down: its address
+/// and the word a client must say, in a file for the owner alone.
+pub fn web_door(patch: &Path) -> PathBuf {
+    let mut name = patch.as_os_str().to_owned();
+    name.push(".ws");
+    PathBuf::from(name)
 }
 
 /// Where the service of a patch is found: the file beside the patch that is
@@ -73,6 +84,7 @@ enum Door {
     #[cfg(unix)]
     File(std::os::unix::net::UnixListener),
     Tcp(std::net::TcpListener),
+    Web(std::net::TcpListener),
 }
 
 impl Door {
@@ -91,6 +103,19 @@ impl Door {
                 let (read, end) = (stream.try_clone()?, stream.try_clone()?);
                 let end = move || drop(end.shutdown(std::net::Shutdown::Both));
                 Ok(((Box::new(read), Box::new(stream)), Box::new(end)))
+            }
+            Door::Web(listener) => {
+                let (mut stream, _) = listener.accept()?;
+                let _ = stream.set_nodelay(true);
+                // The opening is short: whoever does not send it soon is
+                // not kept waiting for, so the door stays open for others.
+                stream.set_read_timeout(Some(Duration::from_secs(2)))?;
+                crate::ws::handshake(&mut stream)?;
+                stream.set_read_timeout(None)?;
+                let end = stream.try_clone()?;
+                let (read, write) = crate::ws::halves(stream)?;
+                let end = move || drop(end.shutdown(std::net::Shutdown::Both));
+                Ok(((Box::new(read), Box::new(write)), Box::new(end)))
             }
         }
     }
@@ -160,7 +185,9 @@ pub fn connect(patch: &Path) -> Result<Conversation, String> {
 
 /// What reaches the engine from the other threads.
 enum Said {
-    Joined(u64, SyncSender<String>),
+    /// A client came in: its number, where to write to it, and the word
+    /// its door asks for.
+    Joined(u64, SyncSender<String>, String),
     Line(u64, String),
     Left(u64),
     /// The patch file holds this text now, and nobody here wrote it.
@@ -172,6 +199,8 @@ enum Said {
 struct Client {
     out: SyncSender<String>,
     greeted: bool,
+    /// The word this client must say in its greeting.
+    word: String,
     /// Watched ports as the client wrote them, with what was last said.
     watches: Vec<(String, Option<String>)>,
 }
@@ -188,7 +217,6 @@ struct Service {
     running: Kinds,
     player: Player,
     clients: HashMap<u64, Client>,
-    secret: String,
     /// What `ctl.print` nodes last showed, so that only a change is said.
     shown: HashMap<String, oj_core::Blob>,
     stop: bool,
@@ -219,7 +247,16 @@ pub fn serve(options: &Options, ready: &mut dyn FnMut(&str)) -> Result<(), Vec<S
         .map_err(|e| vec![format!("{}: {e}", at.display())])?;
     let (tx, rx) = mpsc::channel();
     let text = Arc::new(Mutex::new(text));
-    greet_at(door, tx.clone());
+    greet_at(door, tx.clone(), secret.clone());
+    let web = web_door(path);
+    if let Some(address) = &options.ws {
+        // A page cannot read the file the word is in: whoever opens the
+        // page gives it the word.
+        let word = self::secret();
+        let door = listen_web(&web, address, &word)
+            .map_err(|e| vec![format!("{}: {e}", web.display())])?;
+        greet_at(door, tx.clone(), word);
+    }
     look_at_files(
         path.clone(),
         options.kinds.clone(),
@@ -238,12 +275,14 @@ pub fn serve(options: &Options, ready: &mut dyn FnMut(&str)) -> Result<(), Vec<S
         specs,
         player,
         clients: HashMap::new(),
-        secret,
         shown: HashMap::new(),
         stop: false,
     };
     service.run(&rx, options.sample_rate);
     let _ = std::fs::remove_file(&at);
+    if options.ws.is_some() {
+        let _ = std::fs::remove_file(&web);
+    }
     Ok(())
 }
 
@@ -287,21 +326,43 @@ fn listen(at: &Path, tcp: Option<&str>, secret: &str) -> std::io::Result<Door> {
     Ok(Door::Tcp(listener))
 }
 
+/// Listen for WebSocket clients on an address of this computer, and write
+/// the address down with the word a client must say.
+fn listen_web(at: &Path, address: &str, word: &str) -> std::io::Result<Door> {
+    use std::io::{Error, ErrorKind};
+    let listener = std::net::TcpListener::bind(address)?;
+    if !listener.local_addr()?.ip().is_loopback() {
+        return Err(Error::new(
+            ErrorKind::InvalidInput,
+            "the engine listens on this computer only (127.0.0.1 or ::1): what it is told runs \
+             kinds, so it is not for a network",
+        ));
+    }
+    let _ = std::fs::remove_file(at);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = options.open(at)?;
+    writeln!(file, "ws://{} {word}", listener.local_addr()?)?;
+    Ok(Door::Web(listener))
+}
+
 /// Let clients in on a thread of their own. Each gets a thread that reads
 /// its lines and one that writes to it, so a slow client holds up nobody.
-fn greet_at(door: Door, tx: Sender<Said>) {
+fn greet_at(door: Door, tx: Sender<Said>, word: String) {
+    // Clients are numbered across every door.
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     std::thread::spawn(move || {
-        let mut next = 0u64;
         loop {
             let Ok(((read, mut write), end)) = door.open() else {
                 // The door may be gone for good; do not spin on it.
                 std::thread::sleep(Duration::from_millis(100));
                 continue;
             };
-            next += 1;
-            let client = next;
+            let client = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
             let (out, lines) = mpsc::sync_channel::<String>(BACKLOG);
-            if tx.send(Said::Joined(client, out)).is_err() {
+            if tx.send(Said::Joined(client, out, word.clone())).is_err() {
                 return;
             }
             std::thread::spawn(move || {
@@ -487,17 +548,18 @@ impl Service {
 
     fn hear(&mut self, said: Said) {
         match said {
-            Said::Joined(client, out) if self.clients.len() < CLIENTS => {
+            Said::Joined(client, out, word) if self.clients.len() < CLIENTS => {
                 self.clients.insert(
                     client,
                     Client {
                         out,
                         greeted: false,
+                        word,
                         watches: Vec::new(),
                     },
                 );
             }
-            Said::Joined(_, out) => {
+            Said::Joined(_, out, _) => {
                 let _ = out.try_send("refused".to_string());
             }
             Said::Left(client) => drop(self.clients.remove(&client)),
@@ -562,7 +624,7 @@ impl Service {
         let words: Vec<&str> = line.split_whitespace().collect();
         if !found.greeted {
             let greeting = matches!(words.as_slice(), ["hello", "oj", version, rest @ ..]
-                if version.parse() == Ok(VERSION) && rest.join(" ") == self.secret);
+                if version.parse() == Ok(VERSION) && rest.join(" ") == found.word);
             if greeting {
                 found.greeted = true;
                 self.tell(client, &format!("ok oj {VERSION}"));

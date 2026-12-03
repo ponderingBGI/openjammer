@@ -297,6 +297,13 @@ To every client the engine also says `op <op>` for each op it took from anyone, 
 - The engine follows the files. Save the patch in an editor, or run `oj op` on it, and the engine takes the new file over; if it does not compile, the engine says why and keeps running the patch as it was. Edit a kind's `kind.rs` and the rebuilt kind takes the place of the old one between two blocks. Kinds are built on a thread of their own, so the patch does not wait for the compiler.
 - A node that is still there after an edit keeps its state, what its outputs last held and the beat of its clock. A rebuilt kind's nodes keep their state when the new `State` has the same size. A node that is deleted and added again starts new.
 - The socket file is for its owner alone. `--tcp 127.0.0.1:0` listens on a TCP port of this computer instead, for systems without socket files: `song.oj.sock` is then a small file holding the address and a secret word that a client must say in its greeting, so a web page that posts to the port is turned away. The engine refuses to listen on any address that is not this computer's own.
+- **A page in a browser** comes in over WebSocket: `oj serve song.oj --ws 127.0.0.1:0` opens a second door and writes its address and a secret word into `song.oj.ws`, a file for its owner alone. The page says the same lines, one text message each, and starts with `hello oj 1 <word>`; whoever opens the page gives it the address and the word, because a page cannot read the file. A page without the word is turned away, and so is one that reached the door under a name that is not this computer's.
+
+  ```js
+  const ws = new WebSocket("ws://127.0.0.1:41234");
+  ws.onopen = () => { ws.send("hello oj 1 " + word); ws.send("watch lfo.value"); };
+  ws.onmessage = (m) => console.log(m.data);   // "ok oj 1", "value lfo.value 0.42", "ok", ...
+  ```
 - A served patch is not heard yet: its sound is made and let go until live audio is built. Values, colours, texts, pictures and jobs are live. A job holds the engine while it runs.
 
 ## Merging two copies
@@ -422,7 +429,7 @@ say("layout tidy");                  // a place for every node
 | Path | What |
 |---|---|
 | `oj-core/` | patch, ops, kind manifests, compiler, executor, merge rules, layout rules. `no_std`, no dependencies, no `unsafe` |
-| `oj/` | the `oj` command: kind discovery and build, the WebAssembly sandbox, the service and its socket, the merge log, the layout file, WAV and PNG output |
+| `oj/` | the `oj` command: kind discovery and build, the WebAssembly sandbox, the service, its socket and its WebSocket door, the merge log, the layout file, WAV and PNG output |
 | `kinds/` | the shipped kinds |
 | `examples/` | patches that the tests render |
 | `oj-web/` | the core for the browser: one WebAssembly module that edits, checks, lays out and merges |
@@ -434,7 +441,7 @@ say("layout tidy");                  // a place for every node
 
 - Clocks on their own threads, jobs that run beside the patch instead of holding it up, and MIDI devices as a source of notes.
 - Stereo versions of the shipped filters and mixers, and more than two channels at `audio.out`. Picture formats other than 8-bit sRGB, reading picture and video files, and compressed PNG output. A picture is copied into a kind's memory when it changes and out again when one is made; that copy is the sandbox's cost per megapixel and has not been measured yet.
-- Live audio output: a served patch runs in time but is not heard. A WebSocket door for clients in a browser. Running kinds in the browser. An engine that serves a patch taking part in a live merge.
+- Live audio output: a served patch runs in time but is not heard. Running kinds in the browser. An engine that serves a patch taking part in a live merge.
 - A shipped image generation kind: the worker mechanism it needs is built, a kind that calls a real service is not. Confining a worker on macOS and Windows, and limiting a worker's network to the host it names.
 - Plugin hosting (VST, CLAP) and hardware drivers.
 - Changing a kind's `State` layout resets that kind's nodes; there is no migration.

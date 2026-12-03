@@ -27,9 +27,12 @@ oj: run Openjammer patches
                                          program with what its manifest needs
   oj build [patch]                     build every kind that changed, with the
                                          patch's own kinds/ when a patch is named
-  oj serve <patch> [--tcp ADDRESS]     keep a patch running and take ops for it on
+  oj serve <patch> [--tcp ADDRESS] [--ws ADDRESS]
+                                       keep a patch running and take ops for it on
                                          the socket <patch>.sock; it follows the
-                                         patch file and the kinds as they change
+                                         patch file and the kinds as they change;
+                                         --ws 127.0.0.1:0 also lets a page in a
+                                         browser in, over WebSocket
   oj tell <patch> <line ...>           say one line to the engine serving a patch:
                                          an op, watch <node.port>, patch, kinds,
                                          check or stop; --listen N keeps printing
@@ -62,6 +65,7 @@ struct Args {
     rate: u32,
     out: Option<PathBuf>,
     tcp: Option<String>,
+    ws: Option<String>,
     listen: f32,
 }
 
@@ -78,6 +82,7 @@ fn parse_args() -> Result<Args, String> {
         rate: 48_000,
         out: None,
         tcp: None,
+        ws: None,
         listen: 0.0,
     };
     let mut it = std::env::args().skip(1);
@@ -89,6 +94,7 @@ fn parse_args() -> Result<Args, String> {
             "--values" => args.values = Some(value("--values")?.into()),
             "--pictures" => args.pictures = Some(value("--pictures")?.into()),
             "--tcp" => args.tcp = Some(value("--tcp")?),
+            "--ws" => args.ws = Some(value("--ws")?),
             "--listen" => {
                 args.listen = value("--listen")?
                     .parse()
@@ -559,9 +565,16 @@ fn serve(patch: &Path, args: &Args) -> Outcome {
         kinds: args.kinds.clone(),
         sample_rate: args.rate,
         tcp: args.tcp.clone(),
+        ws: args.ws.clone(),
     };
     oj::serve::serve(&options, &mut |at| {
         println!("serving {} at {at}", patch.display());
+        if args.ws.is_some() {
+            println!(
+                "a page finds it at the address in {}, and says the word beside it in its greeting",
+                oj::serve::web_door(patch).display()
+            );
+        }
         println!(
             "say a line to it with: oj tell {} <line>   (stop ends it)",
             patch.display()

@@ -16,6 +16,7 @@ pub mod serve;
 pub mod sync;
 pub mod wav;
 pub mod worker;
+pub mod ws;
 
 use kinds::Library;
 use oj_core::{compile, Patch};
