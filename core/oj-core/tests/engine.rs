@@ -1,6 +1,9 @@
 //! The compiler and the executor together, with kinds written as plain Rust.
 
-use oj_core::{compile, parse_kind, Engine, Io, Kinds, Patch, Runner, Slot, Step, SILENCE};
+use oj_core::{
+    compile, parse_kind, Engine, Event, Io, Kinds, Patch, Runner, Slot, Step, EVENTS_PER_BLOCK,
+    SILENCE,
+};
 
 fn kinds() -> Kinds {
     [
@@ -203,6 +206,145 @@ fn manifests_reject_what_they_do_not_understand() {
         "kind a\nin a-b value\nin A_b value",
         "kind a\nin a.b value",
         "kind a\nin note event",
+    ] {
+        assert!(parse_kind(bad).is_err(), "should be rejected: {bad:?}");
+    }
+}
+
+fn event_kinds() -> Kinds {
+    [
+        "kind beat\nout tick event trigger",
+        "kind keys\nin step event trigger\nout notes event note",
+        "kind count\nin notes event note\nout seen value",
+    ]
+    .into_iter()
+    .map(|text| {
+        let kind = parse_kind(text).unwrap();
+        (kind.id.clone(), kind)
+    })
+    .collect()
+}
+
+/// `beat` emits triggers at the frames it is given, in that order. `keys`
+/// passes each one on as a note. `count` records what arrives.
+struct Events {
+    kinds: Vec<String>,
+    frames: Vec<u32>,
+    arrived: Vec<Event>,
+    accepted: usize,
+}
+
+impl Runner for Events {
+    fn run(&mut self, step: &Step, io: &mut Io<'_>) {
+        match self.kinds[step.kind as usize].as_str() {
+            "beat" => {
+                for &frame in &self.frames {
+                    let event = Event {
+                        frame,
+                        data: [frame, 0, 0],
+                    };
+                    self.accepted += io.emit(step.outs[0], event) as usize;
+                }
+            }
+            "keys" => {
+                let heard: Vec<Event> = io.events(&step.ins[0]).to_vec();
+                for event in heard {
+                    io.emit(step.outs[0], event);
+                }
+            }
+            "count" => {
+                self.arrived = io.events(&step.ins[0]).to_vec();
+                io.set_value(step.outs[0], self.arrived.len() as f32);
+            }
+            other => panic!("no such test kind: {other}"),
+        }
+    }
+}
+
+const CHAIN: &str = "node b beat\nnode k keys\nnode c count\n\
+                     wire b.tick -> k.step\nwire k.notes -> c.notes";
+
+fn run_events(text: &str, frames: Vec<u32>, blocks: usize) -> Events {
+    let program = compile(&Patch::parse(text).unwrap(), &event_kinds()).unwrap();
+    let mut runner = Events {
+        kinds: program.kinds.clone(),
+        frames,
+        arrived: Vec::new(),
+        accepted: 0,
+    };
+    let mut engine = Engine::new(program, 48_000.0, 64);
+    for _ in 0..blocks {
+        engine.block(&mut runner, 64);
+    }
+    runner
+}
+
+#[test]
+fn events_arrive_in_frame_order_inside_the_block() {
+    // Emitted out of order, one of them past the end of the block.
+    let ran = run_events(CHAIN, vec![40, 3, 900, 3, 17], 1);
+    let frames: Vec<u32> = ran.arrived.iter().map(|e| e.frame).collect();
+    assert_eq!(frames, [3, 3, 17, 40, 63]);
+    // The late one kept its payload when its frame was moved.
+    assert_eq!(ran.arrived[4].data[0], 900);
+}
+
+#[test]
+fn an_event_list_starts_every_block_empty() {
+    let ran = run_events(CHAIN, vec![5], 3);
+    assert_eq!(ran.arrived.len(), 1, "events do not pile up across blocks");
+}
+
+#[test]
+fn an_unwired_event_input_is_empty_and_a_full_list_drops_the_rest() {
+    let ran = run_events("node c count", vec![], 1);
+    assert!(ran.arrived.is_empty());
+    let ran = run_events(CHAIN, (0..100).collect(), 1);
+    assert_eq!(ran.accepted, EVENTS_PER_BLOCK);
+    assert_eq!(ran.arrived.len(), EVENTS_PER_BLOCK);
+}
+
+#[test]
+fn a_wire_joins_only_ports_of_the_same_flow_and_type() {
+    let errors = |text: &str| -> Vec<String> {
+        compile(&Patch::parse(text).unwrap(), &event_kinds())
+            .unwrap_err()
+            .iter()
+            .map(ToString::to_string)
+            .collect()
+    };
+    let wrong_type = errors("node b beat\nnode c count\nwire b.tick -> c.notes");
+    assert!(
+        wrong_type[0].contains("'trigger'") && wrong_type[0].contains("'note'"),
+        "{wrong_type:?}"
+    );
+    let wrong_flow = errors("node c count\nnode k keys\nwire c.seen -> k.step");
+    assert!(
+        wrong_flow[0].contains("a value output cannot feed an event input"),
+        "{wrong_flow:?}"
+    );
+    let set = errors("node k keys step=1");
+    assert!(set[0].contains("is an event and cannot be set"), "{set:?}");
+}
+
+#[test]
+fn an_event_port_names_a_type_it_can_carry() {
+    let kind = parse_kind(
+        "kind k\nin a event note\nout b event trigger\nin c value number\nin d stream audio",
+    )
+    .unwrap();
+    assert_eq!(kind.ins[0].ty, "note");
+    assert_eq!(kind.outs[0].ty, "trigger");
+    assert_eq!(
+        (kind.ins[1].ty.as_str(), kind.ins[2].ty.as_str()),
+        ("number", "audio")
+    );
+    for bad in [
+        "kind k\nin a event",
+        "kind k\nin a event audio",
+        "kind k\nin a value note",
+        "kind k\nin a stream picture",
+        "kind k\nin a event note default=1",
     ] {
         assert!(parse_kind(bad).is_err(), "should be rejected: {bad:?}");
     }

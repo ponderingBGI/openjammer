@@ -270,6 +270,7 @@ fn list_kinds(args: &Args) -> Outcome {
                     .map(|p| match p.flow {
                         oj_core::Flow::Stream => format!("{}~", p.name),
                         oj_core::Flow::Value => format!("{}={}{}", p.name, p.default, p.unit),
+                        oj_core::Flow::Event => format!("{}!{}", p.name, p.ty),
                     })
                     .collect();
                 names.join(" ")

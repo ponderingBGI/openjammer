@@ -124,7 +124,7 @@ fn the_example_in_every_kind_readme_is_a_valid_patch() {
         assert!(ran.ok, "{}: {}", readme.display(), ran.err);
         checked += 1;
     }
-    assert!(checked >= 8);
+    assert!(checked >= 11);
 }
 
 #[test]
@@ -250,6 +250,82 @@ fn two_outputs_are_heard_together_on_one_timeline() {
         (0.45..0.55).contains(&peak),
         "the two outputs add up, peak {peak}"
     );
+}
+
+#[test]
+fn a_note_starts_on_its_own_frame_not_at_the_start_of_a_block() {
+    // Four ticks a second at 48 kHz: the second tick is frame 12,000, which
+    // is frame 32 of a block of 64. The first note has faded by then.
+    let scratch = Scratch::new("frames");
+    let patch = scratch.write(
+        "beat.oj",
+        "node beat ctl.pulse rate=4\nnode steps note.steps s1=69 length=1 velocity=1\n\
+         node voice audio.pluck decay=0.02 level=1\nnode out audio.out\n\
+         wire beat.tick -> steps.step\nwire steps.notes -> voice.notes\n\
+         wire voice.audio -> out.audio\n",
+    );
+    let wav = scratch.0.join("out.wav");
+    let ran = oj(&[
+        "render",
+        &patch,
+        "--seconds",
+        "0.3",
+        "--out",
+        &wav.display().to_string(),
+    ]);
+    assert!(ran.ok, "{}", ran.err);
+    let samples = wav_samples(&wav);
+    assert!(samples[0].abs() > 0.5, "the first note starts on frame 0");
+    let before = samples[11_900..12_000]
+        .iter()
+        .fold(0f32, |m, s| m.max(s.abs()));
+    assert!(before < 0.001, "silent before the tick, peak {before}");
+    assert!(
+        samples[12_000].abs() > 0.5,
+        "the second note starts on frame 12,000, found {}",
+        samples[12_000]
+    );
+}
+
+#[test]
+fn a_kind_that_floods_its_event_output_is_held_to_the_limit() {
+    // A kind writes its own event count, so the host must not trust it.
+    let scratch = Scratch::new("flood");
+    scratch.kind(
+        "test.flood",
+        "kind test.flood\nout tick event trigger\n",
+        "pub struct State { x: u32 }\n\
+         pub fn process(_: &mut State, p: &Ports) {\n\
+             while p.emit(OUT_TICK, Event::trigger(9999, 1.0)) {}\n\
+         }\n",
+    );
+    scratch.kind(
+        "test.count",
+        "kind test.count\nin tick event trigger\nout audio stream\n",
+        "pub struct State { x: u32 }\n\
+         pub fn process(_: &mut State, p: &Ports) {\n\
+             let events = p.events(IN_TICK);\n\
+             let last = events.last().map_or(0, |e| e.frame);\n\
+             p.output(OUT_AUDIO).fill(events.len() as f32 + last as f32 / 1000.0);\n\
+         }\n",
+    );
+    let patch = scratch.write(
+        "flood.oj",
+        "node f test.flood\nnode c test.count\nnode out audio.out\n\
+         wire f.tick -> c.tick\nwire c.audio -> out.audio\n",
+    );
+    let wav = scratch.0.join("out.wav");
+    let ran = oj(&[
+        "render",
+        &patch,
+        "--seconds",
+        "0.01",
+        "--out",
+        &wav.display().to_string(),
+    ]);
+    assert!(ran.ok, "{}", ran.err);
+    // 64 events, the last one moved to the block's last frame, 63.
+    assert_eq!(wav_samples(&wav)[0], 64.063);
 }
 
 #[test]
@@ -447,7 +523,7 @@ fn kinds_json_lists_ports_with_ranges() {
     assert!(ran.ok, "{}", ran.err);
     assert!(
         ran.out.contains(
-            r#"{"name":"cutoff","flow":"value","default":1000,"min":20,"max":20000,"unit":"Hz"}"#
+            r#"{"name":"cutoff","flow":"value","type":"number","default":1000,"min":20,"max":20000,"unit":"Hz"}"#
         ),
         "{}",
         ran.out
