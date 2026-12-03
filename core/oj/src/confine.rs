@@ -3,8 +3,9 @@
 //! A kind's source is compiled by the host's `rustc`, and source can ask the
 //! compiler to read files while it builds. On Linux the compiler therefore
 //! runs under Landlock: it can read its own toolchain and the system's
-//! libraries, write inside one build folder, and open no TCP connection.
-//! Landlock does not cover UDP, so that much of the network stays reachable.
+//! libraries, write inside one build folder, and, where the kernel can limit
+//! it (Linux 6.7), open no TCP connection. Landlock does not cover UDP, so
+//! that much of the network stays reachable.
 //! `oj` does this by starting itself again as a helper that gives up those
 //! rights and then becomes `rustc`, so no step runs with more than it needs.
 
