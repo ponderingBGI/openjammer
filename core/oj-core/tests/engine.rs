@@ -937,3 +937,141 @@ fn a_kind_made_of_a_patch_is_checked_like_any_other() {
         assert!(parse_kind(bad).is_err(), "{bad:?} must be refused");
     }
 }
+
+/// Kinds with channel counts: a stereo source, a kind that takes either and
+/// gives what it got, a mono-only meter, and converters both ways.
+fn wide_kinds() -> Kinds {
+    let mut kinds = kinds();
+    for text in [
+        "kind wide\nin value value default=1 min=0 max=10\nout audio stream formats=2",
+        "kind either\nin audio stream formats=2,1\nout audio stream formats=as:audio",
+        "kind both\nin value value default=1\nout audio stream formats=1,2",
+        "kind takes2\nin audio stream formats=stereo",
+        "kind takes4\nin audio stream formats=4",
+        "kind to1\nconverts audio 2 -> 1\nin audio stream formats=2\nout audio stream",
+        "kind to2\nconverts audio mono -> stereo\nin audio stream\nout audio stream formats=2",
+    ] {
+        let kind = parse_kind(text).unwrap();
+        kinds.insert(kind.id.clone(), kind);
+    }
+    kinds
+}
+
+#[test]
+fn a_wire_carries_the_first_format_its_ends_share() {
+    let kinds = wide_kinds();
+    let program = |text: &str| compile(&Patch::parse(text).unwrap(), &kinds).unwrap();
+    let carried = |text: &str| -> Vec<String> {
+        let formats = program(text).formats;
+        let lines = formats
+            .iter()
+            .map(|(from, to, format)| format!("{from} -> {to}: {format}"));
+        lines.collect()
+    };
+    // A kind that takes either gets what the sender has, and hands it on.
+    assert_eq!(
+        carried("node a wide\nnode b either\nnode c takes2\nwire a.audio -> b.audio\nwire b.audio -> c.audio"),
+        ["a.audio -> b.audio: 2 channels", "b.audio -> c.audio: 2 channels"]
+    );
+    // The sender decides: it gives the first format of its own that every
+    // reader takes.
+    assert_eq!(
+        carried("node a both\nnode c takes2\nnode d either\nwire a.audio -> c.audio\nwire a.audio -> d.audio"),
+        ["a.audio -> c.audio: 2 channels", "a.audio -> d.audio: 2 channels"]
+    );
+    assert_eq!(
+        carried("node a both\nnode d either\nwire a.audio -> d.audio"),
+        ["a.audio -> d.audio: 1 channel"]
+    );
+    // An unwired input has the format it wants most, and so has what follows it.
+    assert_eq!(
+        carried("node b either\nnode c takes2\nwire b.audio -> c.audio"),
+        ["b.audio -> c.audio: 2 channels"]
+    );
+
+    // Ends that share no format get a converter between them, under a name
+    // no patch can write.
+    let with = program("node a wide\nnode m meter\nnode c takes2\nwire a.audio -> m.audio\nwire a.audio -> c.audio");
+    assert_eq!(with.nodes, ["a", "m", "c", "m/~audio"]);
+    assert!(with.kinds.contains(&"to1".to_string()));
+    let with = program("node a const\nnode c takes2\nwire a.audio -> c.audio");
+    assert_eq!(with.nodes, ["a", "c", "c/~audio"]);
+    // Where nothing converts, the wire is refused with both sides named.
+    let refused = compile(
+        &Patch::parse("node a wide\nnode c takes4\nwire a.audio -> c.audio").unwrap(),
+        &kinds,
+    )
+    .unwrap_err();
+    assert_eq!(
+        refused[0].to_string(),
+        "wire a.audio -> c.audio: the output gives 2 channels and the input takes 4 channels, and no kind converts between them"
+    );
+
+    for bad in [
+        "kind k\nin a stream formats=0",
+        "kind k\nin a stream formats=65",
+        "kind k\nin a stream formats=1,1",
+        "kind k\nin a value formats=1",
+        "kind k\nin a stream formats=as:b",
+        "kind k\nin a value\nout b stream formats=as:a",
+        "kind k\nout b stream formats=as:gone",
+        "kind k\nin a value picture formats=rgb9",
+        "kind k\nconverts audio 1 -> 1\nin a stream\nout b stream",
+        "kind k\nconverts audio 1 -> 2\nin a stream\nout b stream",
+        "kind k\nconverts audio 1 -> 2\nin a stream\nin c stream\nout b stream formats=2",
+    ] {
+        assert!(parse_kind(bad).is_err(), "{bad:?} must be refused");
+    }
+}
+
+#[test]
+fn a_stream_of_several_channels_keeps_them_apart() {
+    struct Sides(Vec<String>, Vec<(f32, f32)>);
+    impl Runner for Sides {
+        fn run(&mut self, step: &Step, io: &mut Io<'_>) {
+            match self.0[step.kind as usize].as_str() {
+                "wide" => {
+                    let v = io.value(&step.ins[0]);
+                    io.channel_out(step, 0, 0).fill(v);
+                    io.channel_out(step, 0, 1).fill(-v);
+                    // A channel the output does not have is nowhere.
+                    assert!(io.channel_out(step, 0, 2).is_empty());
+                }
+                "either" => {
+                    assert_eq!((step.ins[0].channels, step.channels[0]), (2, 2));
+                    for channel in 0..2 {
+                        let input = io.channel(&step.ins[0], channel).to_vec();
+                        io.channel_out(step, 0, channel).copy_from_slice(&input);
+                    }
+                }
+                "takes2" => {
+                    let left = io.channel(&step.ins[0], 0)[0];
+                    self.1.push((left, io.channel(&step.ins[0], 1)[0]));
+                    // A channel the stream does not have is silent.
+                    assert_eq!(io.channel(&step.ins[0], 2)[0], 0.0);
+                }
+                other => panic!("no such test kind: {other}"),
+            }
+        }
+    }
+    let patch = "node a wide value=3\nnode b wide value=5\nnode x either\nnode y either\nnode p takes2\nnode q takes2\nnode r takes2\n\
+                 wire a.audio -> x.audio\nwire b.audio -> y.audio\nwire x.audio -> p.audio\nwire y.audio -> q.audio";
+    let program = compile(&Patch::parse(patch).unwrap(), &wide_kinds()).unwrap();
+    let mut runner = Sides(program.kinds.clone(), Vec::new());
+    let mut engine = Engine::new(program, 48_000.0, 64);
+    engine.block(&mut runner, 64);
+    engine.block(&mut runner, 64);
+    // Two stereo paths at once never share a buffer, and an unwired stereo
+    // input is silent on both sides.
+    assert_eq!(
+        runner.1,
+        [
+            (3.0, -3.0),
+            (5.0, -5.0),
+            (0.0, 0.0),
+            (3.0, -3.0),
+            (5.0, -5.0),
+            (0.0, 0.0)
+        ]
+    );
+}

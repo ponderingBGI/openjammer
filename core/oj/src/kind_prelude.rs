@@ -26,16 +26,40 @@ impl Ports {
         unsafe { *self.table.add(port) as *mut f32 }
     }
 
-    /// Samples of a stream input. Silent when nothing is wired to it.
+    /// Samples of a stream input: its first channel. Silent when nothing is
+    /// wired to it.
     pub fn input(&self, port: usize) -> &[f32] {
-        unsafe { core::slice::from_raw_parts(self.ptr(port), self.frames) }
+        self.input_channel(port, 0)
     }
 
-    /// Buffer of a stream output. Fill all of it.
+    /// Buffer of a stream output: its first channel. Fill all of it.
     #[allow(clippy::mut_from_ref)]
     pub fn output(&self, port: usize) -> &mut [f32] {
+        self.output_channel(port, 0)
+    }
+
+    /// How many channels a stream port has in this block: one of the counts
+    /// in its `formats`, chosen when the patch was wired.
+    pub fn channels(&self, port: usize) -> usize {
+        assert!(port < PORT_COUNT);
+        unsafe { *self.table.add(PORT_COUNT + 1 + port) as usize }
+    }
+
+    /// Samples of one channel of a stream input, counted from 0.
+    pub fn input_channel(&self, port: usize, channel: usize) -> &[f32] {
+        assert!(channel < self.channels(port));
+        unsafe { core::slice::from_raw_parts(self.ptr(port).add(channel * self.frames), self.frames) }
+    }
+
+    /// Buffer of one channel of a stream output, counted from 0. Fill every
+    /// channel the output has.
+    #[allow(clippy::mut_from_ref)]
+    pub fn output_channel(&self, port: usize, channel: usize) -> &mut [f32] {
+        assert!(channel < self.channels(port));
         // The host never gives an output the same memory as an input.
-        unsafe { core::slice::from_raw_parts_mut(self.ptr(port), self.frames) }
+        unsafe {
+            core::slice::from_raw_parts_mut(self.ptr(port).add(channel * self.frames), self.frames)
+        }
     }
 
     /// Current number of a value input, already inside its manifest range.

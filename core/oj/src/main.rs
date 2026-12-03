@@ -10,8 +10,11 @@ use std::time::Instant;
 const USAGE: &str = "\
 oj: run Openjammer patches
 
-  oj check <patch> [--clocks]          validate a patch and print every problem;
-                                         --clocks lists the clock of each node
+  oj check <patch> [--clocks] [--formats]
+                                       validate a patch and print every problem;
+                                         --clocks lists the clock of each node,
+                                         --formats what each wire carries and
+                                         the converters put on wires
   oj render <patch> [--seconds N] [--out FILE.wav] [--values FILE.csv] [--pictures DIR] [--rate HZ]
                                        run a patch on the offline clock; --values
                                          writes what its ctl.probe nodes read
@@ -45,6 +48,7 @@ struct Args {
     kinds: Vec<PathBuf>,
     json: bool,
     clocks: bool,
+    formats: bool,
     values: Option<PathBuf>,
     pictures: Option<PathBuf>,
     seconds: f32,
@@ -60,6 +64,7 @@ fn parse_args() -> Result<Args, String> {
         kinds: Vec::new(),
         json: false,
         clocks: false,
+        formats: false,
         values: None,
         pictures: None,
         seconds: 2.0,
@@ -86,6 +91,7 @@ fn parse_args() -> Result<Args, String> {
             }
             "--json" => args.json = true,
             "--clocks" => args.clocks = true,
+            "--formats" => args.formats = true,
             "--seconds" => {
                 args.seconds = value("--seconds")?
                     .parse()
@@ -216,6 +222,41 @@ fn check(path: &Path, args: &Args) -> Outcome {
             }
         }
     }
+    if args.formats {
+        let program = compile(&loaded.patch, &loaded.library.specs())
+            .map_err(|errors| errors.iter().map(ToString::to_string).collect::<Vec<_>>())?;
+        // A converter the compiler put on a wire is a node named after the
+        // input it leads to. The two wires it sits between are shown as the
+        // one that was written.
+        let node = |port: &str| {
+            port.rsplit_once('.')
+                .map_or(port, |(node, _)| node)
+                .to_string()
+        };
+        let kind = |id: &str| {
+            let at = program.nodes.iter().position(|node| node == id)?;
+            let step = program.all_steps().find(|step| step.node as usize == at)?;
+            Some(program.kinds[step.kind as usize].clone())
+        };
+        let into: std::collections::HashMap<String, (&String, &String)> = program
+            .formats
+            .iter()
+            .filter(|(_, to, _)| to.contains("/~"))
+            .map(|(from, to, format)| (node(to), (from, format)))
+            .collect();
+        for (from, to, format) in &program.formats {
+            if to.contains("/~") {
+                continue;
+            }
+            match into.get(&node(from)) {
+                Some((source, given)) => println!(
+                    "  {source} -> {to}: {given}, made {format} by {}",
+                    kind(&node(from)).unwrap_or_default()
+                ),
+                None => println!("  {from} -> {to}: {format}"),
+            }
+        }
+    }
     Ok(())
 }
 
@@ -247,7 +288,7 @@ fn run_render(path: &Path, args: &Args) -> Outcome {
             println!("nothing reached an audio.out node, so there is no audio to write");
         }
     } else if let Some(out) = &args.out {
-        wav::write(out, &done.samples, args.rate)
+        wav::write(out, &done.samples, done.channels as u16, args.rate)
             .map_err(|e| vec![format!("{}: {e}", out.display())])?;
         println!("wrote {}", out.display());
     }
@@ -374,7 +415,9 @@ fn list_kinds(patch: Option<&Path>, args: &Args) -> Outcome {
                 let names: Vec<String> = list
                     .iter()
                     .map(|p| match p.flow {
-                        oj_core::Flow::Stream => format!("{}~", p.name),
+                        // A mono stream is `name~`; other channel counts follow.
+                        oj_core::Flow::Stream if p.formats == ["1"] => format!("{}~", p.name),
+                        oj_core::Flow::Stream => format!("{}~{}", p.name, p.formats.join(",")),
                         oj_core::Flow::Value if p.ty == "number" => {
                             format!("{}={}{}", p.name, p.default, p.unit)
                         }

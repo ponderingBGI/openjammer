@@ -47,6 +47,9 @@ pub struct Input {
     pub min: f32,
     /// Upper bound from the kind's manifest.
     pub max: f32,
+    /// For a stream: how many channels it has, in as many buffers one after
+    /// another from the slot's. 1 for everything else.
+    pub channels: u8,
 }
 
 /// One node in running order.
@@ -62,6 +65,9 @@ pub struct Step {
     pub outs: Vec<Slot>,
     /// What each output does once the node has failed, in the same order.
     pub failed: Vec<Failed>,
+    /// How many channels each output has, in the same order: as many
+    /// buffers one after another from a stream's slot, and 1 for the rest.
+    pub channels: Vec<u8>,
 }
 
 /// What one output of a failed node does on every block from then on.
@@ -120,6 +126,9 @@ pub struct Program {
     pub nodes: Vec<String>,
     /// Kind ids in use, indexed by [`Step::kind`].
     pub kinds: Vec<String>,
+    /// Every wire whose type has formats, with the one it carries: the
+    /// output, the input, and the format in words.
+    pub formats: Vec<(String, String, String)>,
 }
 
 impl Program {
@@ -156,8 +165,27 @@ pub fn compile(patch: &Patch, kinds: &Kinds) -> Result<Program, Vec<Error>> {
         let flat = crate::inline::flatten(patch, kinds)?;
         return compile(&flat, kinds);
     }
-    // A build that is not only a check always gives a program.
-    build(patch, kinds, false)?.ok_or_else(Vec::new)
+    match build(patch, kinds, false)? {
+        Built::Program(program) => Ok(*program),
+        // Wires whose ends share no format got a converter each. With
+        // those in place every wire has a format, so this ends here.
+        Built::Converted(with) => match build(&with, kinds, false)? {
+            Built::Program(program) => Ok(*program),
+            _ => Err(vec![Error::new(
+                "the converters did not settle the formats",
+            )]),
+        },
+        Built::Checked => Err(Vec::new()),
+    }
+}
+
+/// What [`build`] came to.
+enum Built {
+    /// The patch fits its kinds; nothing more was asked.
+    Checked,
+    /// The patch needs converters on some wires: here it is with them.
+    Converted(Patch),
+    Program(alloc::boxed::Box<Program>),
 }
 
 /// What is wrong with `patch` as it is written: its kinds, the values it
@@ -168,7 +196,7 @@ pub(crate) fn problems(patch: &Patch, kinds: &Kinds) -> Vec<Error> {
 }
 
 /// Check `patch` and, unless only the check is wanted, schedule it.
-fn build(patch: &Patch, kinds: &Kinds, check: bool) -> Result<Option<Program>, Vec<Error>> {
+fn build(patch: &Patch, kinds: &Kinds, check: bool) -> Result<Built, Vec<Error>> {
     let mut errors = Vec::new();
     let index: BTreeMap<&str, usize> = patch
         .nodes
@@ -302,7 +330,7 @@ fn build(patch: &Patch, kinds: &Kinds, check: bool) -> Result<Option<Program>, V
         return Err(errors);
     }
     if check {
-        return Ok(None);
+        return Ok(Built::Checked);
     }
     let specs: Vec<_> = specs.into_iter().flatten().collect();
 
@@ -328,6 +356,27 @@ fn build(patch: &Patch, kinds: &Kinds, check: bool) -> Result<Option<Program>, V
     }
     if order.len() < n {
         return Err(vec![cycle(patch, &sources, &waiting)]);
+    }
+
+    // Formats: what each wire carries, and the wires that need a converter.
+    let formats = crate::format::decide(patch, &specs, &sources, &order, kinds)?;
+    if !formats.converters.is_empty() {
+        let with = crate::format::convert(patch, &specs, &formats.converters, kinds);
+        return Ok(Built::Converted(with));
+    }
+    let channels = |format: &Option<String>| -> u8 {
+        let count = format.as_ref().and_then(|f| f.parse().ok());
+        count.unwrap_or(1)
+    };
+    let mut carried = Vec::new();
+    for wire in &patch.wires {
+        let to = index[wire.to.node.as_str()];
+        let at = specs[to].ins.iter().position(|p| p.name == wire.to.port);
+        if let Some((port, Some(format))) = at.map(|at| (&specs[to].ins[at], &formats.ins[to][at]))
+        {
+            let words = crate::format::words(&port.ty, format);
+            carried.push((format!("{}", wire.from), format!("{}", wire.to), words));
+        }
     }
 
     // Clocks, readers before their sources.
@@ -377,13 +426,16 @@ fn build(patch: &Patch, kinds: &Kinds, check: bool) -> Result<Option<Program>, V
     let mut blobs: Vec<Vec<u8>> = vec![Vec::new()]; // blob 0 is NO_BLOB
     let mut main = Vec::new();
     let mut out_slots: Vec<Vec<Slot>> = vec![Vec::new(); n];
+    let mut out_widths: Vec<Vec<u8>> = vec![Vec::new(); n];
     let mut uses: Vec<Vec<u32>> = specs.iter().map(|s| vec![0; s.outs.len()]).collect();
     for node_sources in &sources {
         for &(from, out) in node_sources.iter().flatten() {
             uses[from][out] += 1;
         }
     }
-    let mut free: Vec<u32> = Vec::new();
+    // Free buffers by how many channels they hold: a stream of several
+    // channels is as many buffers in a row.
+    let mut free: BTreeMap<u8, Vec<u32>> = BTreeMap::new();
     let mut streams = 1; // buffer 0 is SILENCE
     let mut events = 1; // list 0 is NO_EVENTS
     let mut steps = Vec::with_capacity(n);
@@ -425,15 +477,29 @@ fn build(patch: &Patch, kinds: &Kinds, check: bool) -> Result<Option<Program>, V
                     slot,
                     min: port.min,
                     max: port.max,
+                    channels: match port.flow {
+                        Flow::Stream => channels(&formats.ins[i][k]),
+                        _ => 1,
+                    },
                 }
             })
             .collect();
         // Outputs are assigned before this node's inputs are freed, so an
         // output never shares a buffer with an input of the same node.
+        let widths: Vec<u8> = spec
+            .outs
+            .iter()
+            .enumerate()
+            .map(|(k, port)| match port.flow {
+                Flow::Stream => channels(&formats.outs[i][k]),
+                _ => 1,
+            })
+            .collect();
         let outs: Vec<Slot> = spec
             .outs
             .iter()
-            .map(|port| match port.flow {
+            .zip(&widths)
+            .map(|(port, &width)| match port.flow {
                 Flow::Value if port.is_blob() => {
                     blobs.push(Vec::new());
                     Slot::Blob(blobs.len() as u32 - 1)
@@ -446,10 +512,13 @@ fn build(patch: &Patch, kinds: &Kinds, check: bool) -> Result<Option<Program>, V
                     values.push(0.0);
                     Slot::Value(values.len() as u32 - 1)
                 }
-                Flow::Stream => Slot::Stream(free.pop().unwrap_or_else(|| {
-                    streams += 1;
-                    streams - 1
-                })),
+                Flow::Stream => {
+                    let again = free.get_mut(&width).and_then(Vec::pop);
+                    Slot::Stream(again.unwrap_or_else(|| {
+                        streams += width as u32;
+                        streams - width as u32
+                    }))
+                }
                 // An event list is cleared at the start of every block, so
                 // each output keeps its own.
                 Flow::Event => {
@@ -461,15 +530,16 @@ fn build(patch: &Patch, kinds: &Kinds, check: bool) -> Result<Option<Program>, V
         for &(from, out) in sources[i].iter().flatten() {
             uses[from][out] -= 1;
             if let (0, Slot::Stream(b)) = (uses[from][out], out_slots[from][out]) {
-                free.push(b);
+                free.entry(out_widths[from][out]).or_default().push(b);
             }
         }
         for (k, slot) in outs.iter().enumerate() {
             if let (0, Slot::Stream(b)) = (uses[i][k], *slot) {
-                free.push(b); // nothing reads this output
+                free.entry(widths[k]).or_default().push(b); // nothing reads this output
             }
         }
         out_slots[i] = outs.clone();
+        out_widths[i] = widths.clone();
         let failed = spec
             .outs
             .iter()
@@ -498,6 +568,7 @@ fn build(patch: &Patch, kinds: &Kinds, check: bool) -> Result<Option<Program>, V
             ins,
             outs,
             failed,
+            channels: widths,
         };
         match clocks[i] {
             AUDIO => steps.push(step),
@@ -505,7 +576,7 @@ fn build(patch: &Patch, kinds: &Kinds, check: bool) -> Result<Option<Program>, V
             tick => ticks[tick as usize - 2].steps.push(step),
         }
     }
-    Ok(Some(Program {
+    Ok(Built::Program(alloc::boxed::Box::new(Program {
         steps,
         main,
         ticks,
@@ -516,7 +587,8 @@ fn build(patch: &Patch, kinds: &Kinds, check: bool) -> Result<Option<Program>, V
         blobs,
         nodes: patch.nodes.iter().map(|n| n.id.clone()).collect(),
         kinds: kind_ids,
-    }))
+        formats: carried,
+    })))
 }
 
 /// "a" or "an", to go before a flow's name.

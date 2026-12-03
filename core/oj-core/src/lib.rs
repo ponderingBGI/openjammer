@@ -33,6 +33,7 @@ extern crate alloc;
 
 mod compile;
 mod exec;
+mod format;
 mod inline;
 mod kind;
 mod patch;
@@ -42,6 +43,6 @@ pub use compile::{
     compile, Failed, Input, Program, Slot, Step, Tick, AUDIO, MAIN, NO_BLOB, NO_EVENTS, SILENCE,
 };
 pub use exec::{Blob, Engine, Event, Io, Runner, EVENTS_PER_BLOCK};
-pub use kind::{parse_kind, Fail, Flow, KindSpec, Kinds, PortSpec};
+pub use kind::{parse_kind, Fail, Flow, KindSpec, Kinds, PortSpec, MAX_CHANNELS};
 pub use patch::{Node, Op, Patch, PortRef, Wire};
 pub use text::{Const, Error};

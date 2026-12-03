@@ -1,4 +1,4 @@
 kind audio.gain
-in  audio  stream
+in  audio  stream formats=1,2
 in  gain   value default=1 min=0 max=4 unit=x
-out audio  stream
+out audio  stream formats=as:audio

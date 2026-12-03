@@ -20,7 +20,7 @@ pub const PRELUDE: &str = include_str!("kind_prelude.rs");
 
 /// Kinds the host provides itself, because they touch the outside world.
 const HOST_KINDS: &[&str] = &[
-    "kind audio.out\nin audio stream",
+    "kind audio.out\nin audio stream formats=1,2",
     "kind ctl.probe\nclock own\nin rate value default=50 min=1 max=1000 unit=Hz\n\
      in a value\nin b value\nin c value\nin d value",
     "kind ctl.print\nclock own\nin rate value default=10 min=1 max=1000 unit=Hz\n\
@@ -457,6 +457,13 @@ impl Library {
                                 let _ = write!(s, ",\"unit\":{}", quote(&p.unit));
                             }
                         }
+                        if !p.formats.is_empty() {
+                            let list: Vec<String> = p.formats.iter().map(|f| quote(f)).collect();
+                            let _ = write!(s, ",\"formats\":[{}]", list.join(","));
+                        }
+                        if let Some(input) = &p.follows {
+                            let _ = write!(s, ",\"as\":{}", quote(input));
+                        }
                         if is_out {
                             let _ = write!(
                                 s,
@@ -486,6 +493,15 @@ impl Library {
             }
             if found.spec.patch.is_some() {
                 more.push_str(",\"patch\":true");
+            }
+            if let Some((ty, from, to)) = &found.spec.converts {
+                let _ = write!(
+                    more,
+                    ",\"converts\":[{},{},{}]",
+                    quote(ty),
+                    quote(from),
+                    quote(to)
+                );
             }
             if let Some(seconds) = found.spec.time_limit {
                 let _ = write!(more, ",\"time\":{seconds}");
