@@ -1535,10 +1535,16 @@ struct Serving(std::process::Child);
 impl Serving {
     /// Serve `patch` and wait until the engine listens.
     fn start(patch: &str, more: &[&str]) -> Serving {
+        Serving::start_with(&[], patch, more)
+    }
+
+    /// The same with these environment variables set.
+    fn start_with(env: &[(&str, &str)], patch: &str, more: &[&str]) -> Serving {
         let child = Command::new(env!("CARGO_BIN_EXE_oj"))
             .args(["serve", patch])
             .args(more)
             .env("OJ_STORE", "")
+            .envs(env.iter().copied())
             .stdout(std::process::Stdio::null())
             .spawn()
             .expect("oj serve starts");
@@ -2577,4 +2583,117 @@ fn a_served_kind_that_was_refused_runs_once_it_is_pinned_again() {
     until("the kind that was pinned again runs", || {
         watched(&patch, "j.by") == 200.0
     });
+}
+
+#[test]
+fn two_served_patches_that_are_linked_end_up_the_same() {
+    let scratch = Scratch::new("link");
+    let lfo = "node lfo ctl.lfo rate=2\n";
+    let here = scratch.write("here/song.oj", lfo);
+    let there = scratch.write("there/song.oj", lfo);
+    // The copy travels with its log, so both know the same beginning.
+    let ran = oj_with(&[("OJ_PEER", "anna")], &["merge", &here]);
+    assert!(ran.ok, "{}", ran.err);
+    std::fs::copy(format!("{here}.log"), format!("{there}.log")).unwrap();
+    let _anna = Serving::start_with(&[("OJ_PEER", "anna")], &here, &[]);
+    let _ben = Serving::start_with(&[("OJ_PEER", "ben")], &there, &[]);
+    let mut link = Command::new(env!("CARGO_BIN_EXE_oj"))
+        .args(["link", &here, &there])
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let ops = |patch: &str| {
+        let ran = oj(&["tell", patch, "patch"]);
+        assert!(ran.ok, "{}", ran.err);
+        let mut ops: Vec<String> = ran
+            .out
+            .lines()
+            .filter_map(|l| l.strip_prefix("is "))
+            .map(str::to_string)
+            .collect();
+        ops.sort();
+        ops
+    };
+    let same = |holding: &str| {
+        let (a, b) = (ops(&here), ops(&there));
+        a == b && a.iter().any(|op| op.contains(holding))
+    };
+
+    // An edit on either side reaches the other while both run.
+    assert!(oj(&["tell", &here, "node slow ctl.lfo rate=0.5"]).ok);
+    until("ben has anna's node", || same("node slow"));
+    assert!(oj(&["tell", &there, "set slow.rate 0.25"]).ok);
+    until("anna has ben's value", || same("rate=0.25"));
+    assert!((watched(&here, "slow.value")).is_finite());
+
+    // Both change the same control: both end with one of the two values,
+    // the same one. A node one adds while the other edits survives.
+    assert!(oj(&["tell", &here, "set lfo.rate 5"]).ok);
+    assert!(oj(&["tell", &there, "set lfo.rate 7"]).ok);
+    assert!(oj(&["tell", &there, "node extra ctl.lfo"]).ok);
+    until("both hold the same patch", || same("node extra"));
+    let rate = |patch: &str| {
+        ops(patch)
+            .iter()
+            .find(|op| op.starts_with("node lfo "))
+            .cloned()
+    };
+    assert_eq!(rate(&here), rate(&there));
+
+    // A file edited by hand on one side is passed on too.
+    let text = std::fs::read_to_string(&here).unwrap();
+    std::fs::write(&here, format!("{text}node hand ctl.lfo\n")).unwrap();
+    until("the hand edit arrives", || same("node hand"));
+    // What each engine holds is what its file holds.
+    for patch in [&here, &there] {
+        let ran = oj(&["tell", patch, "check"]);
+        assert!(ran.ok, "{} {}", ran.out, ran.err);
+    }
+
+    // The link ends when an engine does.
+    assert!(oj(&["tell", &there, "stop"]).ok);
+    until("the link ends", || link.try_wait().unwrap().is_some());
+}
+
+#[test]
+fn a_merge_that_does_not_compile_is_kept_and_mended_while_the_old_patch_runs() {
+    let scratch = Scratch::new("livemerge");
+    let patch = scratch.write("song.oj", "node a ctl.lfo\nnode b ctl.lfo\n");
+    let _serving = Serving::start_with(&[("OJ_PEER", "anna")], &patch, &[]);
+    let ran = oj(&["tell", &patch, "sync"]);
+    let stamp = |node: &str| {
+        let line = ran
+            .out
+            .lines()
+            .find(|l| l.ends_with(&format!("node {node} ctl.lfo")));
+        line.unwrap().split(' ').nth(1).unwrap().to_string()
+    };
+    let (a, b) = (stamp("a"), stamp("b"));
+    assert!(oj(&["tell", &patch, "wire a.value -> b.rate"]).ok);
+    // Someone else wired the other way round at the same time: each edit
+    // is fine alone, together they are a loop.
+    let far = format!("merge 9000000000000.0@zed {a} {b} wire b.value -> a.rate");
+    let ran = oj(&["tell", &patch, &far]);
+    assert!(
+        ran.ok && ran.out.contains("problem feedback loop"),
+        "{}",
+        ran.out
+    );
+    let ran = oj(&["tell", &patch, "check"]);
+    assert!(!ran.ok && ran.out.contains("since a merge"), "{}", ran.out);
+    // The same edit again changes nothing, and what is not an edit is refused.
+    let ran = oj(&["tell", &patch, &far]);
+    assert!(ran.ok && !ran.out.contains("op "), "{}", ran.out);
+    assert!(!oj(&["tell", &patch, "merge wire b.value -> a.rate"]).ok);
+    // The patch takes ops until it compiles again, and then runs.
+    assert!(oj(&["tell", &patch, "node c ctl.lfo"]).ok);
+    assert!(oj(&["tell", &patch, "unwire a.rate"]).ok);
+    let ran = oj(&["tell", &patch, "check"]);
+    assert!(ran.ok, "{}", ran.out);
+    assert!(watched(&patch, "c.value").is_finite());
+    let log = std::fs::read_to_string(format!("{patch}.log")).unwrap();
+    assert!(
+        log.contains("unwire a.rate") && !log.contains("@zed"),
+        "{log}"
+    );
 }

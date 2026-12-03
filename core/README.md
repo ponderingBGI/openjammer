@@ -289,6 +289,8 @@ A client says `hello oj 1` and then one request a line. `oj tell` does the greet
 | `kinds` | one `kind <json>` line per kind |
 | `check` | `ok` when the patch file and the kinds on disk are what runs |
 | `layout`, `layout <op>` | the layout file as `at <op>` lines; or an op on it, answered like an op |
+| `sync` | every edit so far as a `stamped <line>`, then `ok`; from then on this client also hears `stamped <line>` for each edit made here |
+| `merge <stamped op>` | `ok` once the edit is in the log; `op <op>` lines go to everyone for what it changed |
 | `stop`, `bye` | end the service, or the conversation |
 
 To every client the engine also says `op <op>` for each op it took from anyone, `failed <reason>` when a node fails, `print <node> <text>` for a `ctl.print`, `layout <op>` for each op on the layout, `reloaded` when it took over a patch file that something else changed, and `problem <reason>` when a file on disk could not be used.
@@ -316,7 +318,7 @@ oj merge song.oj                 # start the log song.oj.log, or bring it up to 
 oj merge song.oj theirs/song.oj  # take in what they did
 ```
 
-The patch file stays clean text. Beside it, `song.oj.log` holds the same edits as stamped ops: each op with the time it was made, a counter and the name of the computer that made it, such as `1796295857447.0@p3fa91c07 ... set osc.freq 330`. Editing by hand, `oj op` and `oj serve` leave the log alone; the next `oj merge` sees what the file holds that the log does not and stamps it with the time the file was last written.
+The patch file stays clean text. Beside it, `song.oj.log` holds the same edits as stamped ops: each op with the time it was made, a counter and the name of the computer that made it, such as `1796295857447.0@p3fa91c07 ... set osc.freq 330`. Editing by hand, `oj op` and an engine that nobody asked to sync leave the log alone; the next `oj merge` sees what the file holds that the log does not and stamps it with the time the file was last written.
 
 The rules of a merge depend on the ops alone, never on the order they arrive in, so everyone who has seen the same ops holds the same patch and the same log:
 
@@ -332,7 +334,24 @@ A merge always gives a patch, but it may not compile: two wires that are each fi
 - A write that a later write to the same input replaces is dropped from the log, so the log stays about as long as the patch plus what was deleted. Delete the log when no copy is left to merge.
 - A library that embeds `oj-core` uses `Doc`, `Clock` and `Stamped` directly: `Doc::stamp` an op made here, `Doc::merge` an op from anywhere, `Doc::patch` for the result.
 
-Two engines that serve the same patch do not yet send each other ops as they are made; merging is between files.
+### Merging while both run
+
+Two served copies of a patch merge as the edits are made:
+
+```bash
+oj serve song.oj &                    # yours
+oj serve theirs/song.oj &             # a copy that left with its log
+oj link song.oj theirs/song.oj        # until one of the engines ends
+```
+
+`oj link` is small: it says `sync` to both engines and hands each `stamped` line of one to the other as `merge`. Anything that carries lines can do the same, which is how an engine and a page merge live: the page's module answers its edits with the same `stamped` lines (see [In the browser](#in-the-browser)), and takes the engine's with `merge`.
+
+- An engine that was asked to `sync` keeps `song.oj.log` itself from then on. It stamps every edit made there as it is made: an op from a client, and the file saved in an editor.
+- An edit from elsewhere always goes into the log, so both sides end with the same patch. When the result does not compile, the engine says the problems, keeps running the patch as it last compiled, and takes any op that applies until it compiles again. `check` says so in the meantime.
+- An engine passes an edit it merged on to its other clients that sync, so several engines and pages linked in a row or a ring end up the same.
+- `oj link` reaches engines through their socket files, on this computer. To link with another computer, bring its socket here over a connection you trust (`ssh -L ./theirs/song.oj.sock:/path/there/song.oj.sock`, with a copy of the patch at `theirs/song.oj`). The engine has no door to the network of its own.
+- Start from copies that share a log. Two copies that were each given a log apart count as different work, and their nodes are added to each other.
+- The layout file is not merged live yet: `oj merge` merges it.
 
 ## Where things are: the layout
 
@@ -457,7 +476,7 @@ Pins say a kind is the one that was looked at. They do not say who made it: sign
 
 - Clocks on their own threads, jobs that run beside the patch instead of holding it up, and MIDI devices as a source of notes.
 - Stereo versions of the shipped filters and mixers, and more than two channels at `audio.out`. Picture formats other than 8-bit sRGB, reading picture and video files, and compressed PNG output. A picture is copied into a kind's memory when it changes and out again when one is made; that copy is the sandbox's cost per megapixel and has not been measured yet.
-- Live audio output: a served patch runs in time but is not heard. Running kinds in the browser. An engine that serves a patch taking part in a live merge.
+- Live audio output: a served patch runs in time but is not heard. Running kinds in the browser. Merging the layout file while engines run.
 - A shipped image generation kind: the worker mechanism it needs is built, a kind that calls a real service is not. Confining a worker on macOS and Windows, and limiting a worker's network to the host it names.
 - Signed kinds, and kinds built to native code once they are frozen.
 - Plugin hosting (VST, CLAP) and hardware drivers.
