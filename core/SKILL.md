@@ -16,7 +16,7 @@ Build the command once: `cd core && cargo build --release`. It is then `core/tar
 3. `oj check <patch>`. It prints every problem at once and names the node and port. Fix all of them.
 4. `oj render <patch> --seconds 2 --out out.wav`. Read the line it prints: a peak of 0 means silence. If a kind crashed or hung, the command exits non-zero and names the silenced node.
 
-To check numbers instead of sound, add a `ctl.probe` node, wire up to four value outputs into `a` to `d`, and run `oj render <patch> --values out.csv`. It writes one row per reading (`seconds,node,a,b,c,d`), `rate` times a second.
+To check numbers instead of sound, add a `ctl.probe` node, wire up to four value outputs into `a` to `d`, and run `oj render <patch> --values out.csv`. It writes one row per reading (`seconds,node,a,b,c,d`), `rate` times a second. To check a text, wire it into a `ctl.print` node: `oj render` prints `<seconds> s  <node>: <text>` each time it changes. To check a colour, put a `colour.split` in front of a probe. To check a picture, wire it into a `picture.out` node and run `oj render <patch> --pictures DIR`: it writes `DIR/<node>.png`, which you can open and look at. `picture.average` in front of a probe gives its brightness as a number.
 
 ## Editing a patch
 
@@ -34,12 +34,14 @@ Writing the file directly is fine for a new patch or a large change. Run `oj che
 
 Ops: `node <id> <kind> [port=value ...]`, `del <id>`, `wire <a.out> -> <b.in>`, `unwire <b.in>`, `set <a.in> <value>`, `unset <a.in>`. `#` starts a comment.
 
+Write a value by the type of its port: a number as `0.5`, a colour as `1,0.5,0` or `1,0.5,0,0.8` (red, green, blue, alpha in linear light, no spaces), a text in double quotes as `prompt="a red fox"` (`\"`, `\\` and `\n` inside). In a shell, wrap the whole op in single quotes: `oj op p.oj 'set label.a "good evening"'`.
+
 Rules the compiler enforces:
 
 - An input takes one wire. To combine two sources, add a mix node.
-- A wire joins two ports of the same flow (`stream`, `value` or `event`) and the same type. Put a converter kind between them (`audio.envelope` turns a stream into a value). `oj kinds` shows a stream port as `name~`, a value as `name=default` and an event as `name!type`.
+- A wire joins two ports of the same flow (`stream`, `value` or `event`) and the same type. Put a converter kind between them (`audio.envelope` turns a stream into a value). `oj kinds` shows a stream port as `name~`, a number as `name=default`, any other value as `name:type` and an event as `name!type`. A picture, bytes or a dotted type of a kind's own cannot be written in a patch: wire one in.
 - No feedback loops.
-- You never choose a clock. `oj check <patch> --clocks` shows which clock runs each node: a node with a stream or event port is on the audio clock, and a node that only feeds a `ctl.probe` runs at the probe's rate.
+- You never choose a clock. `oj check <patch> --clocks` shows which clock runs each node: a node with a stream or event port is on the audio clock, a node that only feeds a `ctl.probe` or a `ctl.print` runs at that node's rate, and a node with a text, picture or bytes port that would otherwise land on the audio clock runs on the main clock, 60 times a second.
 - A `set` must be inside the port's range.
 - Sound reaches the output only through a node of kind `audio.out`.
 
@@ -47,9 +49,11 @@ Rules the compiler enforces:
 
 Create `kinds/<id>/` beside your patch with `kind.oj`, `kind.rs` and `README.md`. All three are required and the folder name is the kind id. Copy a shipped kind from `core/kinds/` as a start. A kind beside the patch overrides a shipped kind of the same id.
 
-- `kind.oj` declares ports: `in <name> stream`, `in <name> value default= min= max= unit=`, `in <name> event note|trigger`, and the same with `out`.
+- `kind.oj` declares ports: `in <name> stream`, `in <name> value default= min= max= unit=`, `in <name> value colour default=1,0.5,0`, `in <name> value text default="..."`, `in <name> event note|trigger`, `in <name> value picture`, `in <name> value bytes`, `in <name> value <your.type>`, and the same with `out`. A kind with a text, picture or bytes port has value ports only.
 - `kind.rs` defines `pub struct State` and `pub fn process(state: &mut State, p: &Ports)`. Use the generated `IN_<NAME>` and `OUT_<NAME>` constants with `p.input`, `p.output`, `p.value` and `p.set`. `p.frames`, `p.sample_rate` and `p.seconds()` describe the block. On a clock of its own, a node first runs once with `p.frames` at 0, before time starts.
 - Events: `p.events(IN_X)` is the block's events in frame order and `p.emit(OUT_X, event)` adds one (at most 64 per output per block). Build them with `Event::trigger(frame, value)`, `Event::note_on(frame, key, velocity)` and `Event::note_off(frame, key)`; read them with `event.frame`, `event.value()` and `event.note()`. `key_hz(key)` gives a note's frequency. Apply each event on its own frame while you walk the block, as `core/kinds/audio.pluck/kind.rs` does.
+- Colour: `p.colour(IN_X)` gives `[red, green, blue, alpha]` and `p.set_colour(OUT_X, [r, g, b, a])` publishes one. Text: `p.text(IN_X)` is a `&str`; publish with `p.set_text(OUT_X, text)` or `p.write(OUT_X, format_args!("{a} {b:.2}"))`. A text output you do not write keeps its last text.
+- Pictures: `p.picture(IN_X)` gives `.width`, `.height` and `.pixels` (four sRGB bytes a pixel, rows from the top; empty when nothing is wired). `p.new_picture(OUT_X, width, height)` returns clear pixels to fill. Convert with `srgb_byte(linear)` and `linear_light(byte)`. Other data: `p.bytes(IN_X)` and `p.new_bytes(OUT_X, len)`.
 - `State` starts as zero bytes. Keep only plain numbers and arrays in it.
 - There is no standard library, no allocation, no files, no network and no clock. `kind.rs` is one file: `mod`, `include!`, `include_str!`, `include_bytes!`, `env!`, `option_env!` and inline assembly are refused, even inside a comment. Helpers available: `sine(turns)`, `abs(x)`, `smoothing(seconds, sample_rate)`, `key_hz(key)`.
 - A panic or an endless loop silences that node and is reported by `oj render`; it does not stop the patch.
@@ -67,4 +71,4 @@ Create `kinds/<id>/` beside your patch with `kind.oj`, `kind.rs` and `README.md`
 
 ## Not available yet
 
-MIDI devices, live audio output, live reload, image or video kinds, VST hosting and hardware drivers are designed but not built. Say so when a task needs one; do not fake it with a workaround.
+MIDI devices, live audio output, live reload, image generation, reading picture or video files, VST hosting and hardware drivers are designed but not built. Say so when a task needs one; do not fake it with a workaround.

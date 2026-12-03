@@ -1,8 +1,13 @@
 //! The block executor: runs a compiled program one block at a time.
 
-use crate::compile::{Input, Program, Slot, Step, NO_EVENTS, SILENCE};
+use crate::compile::{Input, Program, Slot, Step, NO_BLOB, NO_EVENTS, SILENCE};
+use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
+
+/// Bytes of any length that never change once made, such as a text. Handing
+/// one on is handing on a pointer, so a wire never copies it.
+pub type Blob = Arc<[u8]>;
 
 /// Executes kinds. The core calls it once per step per block.
 ///
@@ -41,6 +46,7 @@ pub struct Io<'a> {
     values: &'a mut [f32],
     events: &'a mut [Event],
     counts: &'a mut [u32],
+    blobs: &'a mut [Blob],
 }
 
 impl Io<'_> {
@@ -111,6 +117,48 @@ impl Io<'_> {
             self.values[v as usize] = value;
         }
     }
+
+    /// Current colour of a colour input: red, green, blue and alpha in
+    /// linear light.
+    pub fn colour(&self, input: &Input) -> [f32; 4] {
+        match input.slot {
+            Slot::Colour(v) => {
+                let c = &self.values[v as usize..][..4];
+                [c[0], c[1], c[2], c[3]]
+            }
+            _ => [0.0, 0.0, 0.0, 1.0],
+        }
+    }
+
+    /// Publish a colour output.
+    pub fn set_colour(&mut self, slot: Slot, colour: [f32; 4]) {
+        if let Slot::Colour(v) = slot {
+            self.values[v as usize..][..4].copy_from_slice(&colour);
+        }
+    }
+
+    /// Current blob of a blob input, such as the bytes of a text.
+    pub fn blob(&self, input: &Input) -> &Blob {
+        match input.slot {
+            Slot::Blob(b) => &self.blobs[b as usize],
+            _ => &self.blobs[NO_BLOB as usize],
+        }
+    }
+
+    /// The blob an output holds now.
+    pub fn blob_out(&self, slot: Slot) -> &Blob {
+        match slot {
+            Slot::Blob(b) => &self.blobs[b as usize],
+            _ => &self.blobs[NO_BLOB as usize],
+        }
+    }
+
+    /// Publish a blob output. The pool keeps the pointer, not a copy.
+    pub fn set_blob(&mut self, slot: Slot, blob: Blob) {
+        if let Slot::Blob(b @ 1..) = slot {
+            self.blobs[b as usize] = blob;
+        }
+    }
 }
 
 /// A program plus the buffers it runs in.
@@ -122,6 +170,7 @@ pub struct Engine {
     values: Vec<f32>,
     events: Vec<Event>,
     counts: Vec<u32>,
+    blobs: Vec<Blob>,
 }
 
 impl Engine {
@@ -133,6 +182,11 @@ impl Engine {
             values: program.values.clone(),
             events: vec![Event::default(); program.events as usize * EVENTS_PER_BLOCK],
             counts: vec![0; program.events as usize],
+            blobs: program
+                .blobs
+                .iter()
+                .map(|bytes| Blob::from(bytes.as_slice()))
+                .collect(),
             program,
             sample_rate,
             block: max_block,
@@ -155,27 +209,27 @@ impl Engine {
             "block of {frames} frames exceeds the engine's maximum"
         );
         self.counts.fill(0);
-        let mut io = Io {
-            frames,
-            sample_rate: self.sample_rate,
-            block: self.block,
-            streams: &mut self.streams,
-            values: &mut self.values,
-            events: &mut self.events,
-            counts: &mut self.counts,
-        };
-        for step in &self.program.steps {
-            runner.run(step, &mut io);
-        }
+        self.run(runner, frames, |program| &program.steps);
+    }
+
+    /// Run the nodes of the main clock once. `frames` is how many audio
+    /// frames have passed since its last tick. The engine does not allocate
+    /// here, but the nodes that run may: this is where blobs are made.
+    pub fn main(&mut self, runner: &mut dyn Runner, frames: usize) {
+        self.run(runner, frames, |program| &program.main);
     }
 
     /// Run the nodes of one own-clock node once. `frames` is how many audio
     /// frames have passed since its last tick, so a kind's `seconds()` is the
-    /// time since it last ran. Never allocates.
+    /// time since it last ran.
     ///
     /// # Panics
     /// If `tick` is not an index into the program's ticks.
     pub fn tick(&mut self, runner: &mut dyn Runner, tick: usize, frames: usize) {
+        self.run(runner, frames, |program| &program.ticks[tick].steps);
+    }
+
+    fn run(&mut self, runner: &mut dyn Runner, frames: usize, steps: impl Fn(&Program) -> &[Step]) {
         let mut io = Io {
             frames,
             sample_rate: self.sample_rate,
@@ -184,9 +238,29 @@ impl Engine {
             values: &mut self.values,
             events: &mut self.events,
             counts: &mut self.counts,
+            blobs: &mut self.blobs,
         };
-        for step in &self.program.ticks[tick].steps {
+        for step in steps(&self.program) {
             runner.run(step, &mut io);
+        }
+    }
+
+    /// Current blob in a blob slot, for displays and tests.
+    pub fn blob(&self, slot: Slot) -> Option<&Blob> {
+        match slot {
+            Slot::Blob(b) => self.blobs.get(b as usize),
+            _ => None,
+        }
+    }
+
+    /// Current colour in a colour slot, for displays and tests.
+    pub fn colour(&self, slot: Slot) -> Option<[f32; 4]> {
+        match slot {
+            Slot::Colour(v) => {
+                let c = self.values.get(v as usize..v as usize + 4)?;
+                Some([c[0], c[1], c[2], c[3]])
+            }
+            _ => None,
         }
     }
 

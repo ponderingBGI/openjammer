@@ -3,7 +3,7 @@
 //! A patch file is a list of ops, one per line. Reading a patch is applying
 //! its ops in order, so the file format and the edit language are one thing.
 
-use crate::text::{is_name, key_value, number, words, Error};
+use crate::text::{is_name, key_value, words, Const, Error};
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec;
@@ -48,7 +48,7 @@ pub struct Node {
     /// Id of the node's kind.
     pub kind: String,
     /// Values given to unwired value inputs, in the order they were set.
-    pub sets: Vec<(String, f32)>,
+    pub sets: Vec<(String, Const)>,
 }
 
 /// A connection from one output to one input.
@@ -70,7 +70,7 @@ pub enum Op {
         /// Its kind.
         kind: String,
         /// Initial values for value inputs.
-        sets: Vec<(String, f32)>,
+        sets: Vec<(String, Const)>,
     },
     /// `del <id>`: remove a node and every wire touching it.
     Del {
@@ -89,7 +89,7 @@ pub enum Op {
         /// The input.
         port: PortRef,
         /// Its new value.
-        value: f32,
+        value: Const,
     },
     /// `unset <node.port>`: return a value input to its kind's default.
     Unset {
@@ -110,8 +110,7 @@ impl Op {
                     let (k, v) = key_value(word).filter(|(k, _)| is_name(k)).ok_or_else(|| {
                         Error::new(format!("expected port=value, found '{word}'"))
                     })?;
-                    let v = number(v)
-                        .ok_or_else(|| Error::new(format!("'{k}' needs a number, found '{v}'")))?;
+                    let v = Const::parse(v).map_err(|e| Error::new(format!("'{k}': {}", e.msg)))?;
                     parsed.push((k.to_string(), v));
                 }
                 Op::Node {
@@ -134,8 +133,7 @@ impl Op {
             ["unwire", ..] => return Err(Error::new("expected: unwire <node.port>")),
             ["set", port, value] => Op::Set {
                 port: PortRef::parse(port)?,
-                value: number(value)
-                    .ok_or_else(|| Error::new(format!("set needs a number, found '{value}'")))?,
+                value: Const::parse(value)?,
             },
             ["set", ..] => return Err(Error::new("expected: set <node.port> <value>")),
             ["unset", port] => Op::Unset {
@@ -214,8 +212,8 @@ impl Patch {
                     sets: Vec::new(),
                 };
                 for (port, value) in sets {
-                    finite(port, *value)?;
-                    put(&mut node.sets, port, *value);
+                    finite(port, value)?;
+                    put(&mut node.sets, port, value.clone());
                 }
                 self.nodes.push(node);
                 Ok(vec![Op::Del { id: id.clone() }])
@@ -259,8 +257,8 @@ impl Patch {
             }
             Op::Set { port, value } => {
                 let at = self.index(&port.node)?;
-                finite(&port.port, *value)?;
-                let old = put(&mut self.nodes[at].sets, &port.port, *value);
+                finite(&port.port, value)?;
+                let old = put(&mut self.nodes[at].sets, &port.port, value.clone());
                 Ok(vec![match old {
                     Some(value) => Op::Set {
                         port: port.clone(),
@@ -311,8 +309,13 @@ impl Patch {
 }
 
 /// A patch holds only numbers its text form can carry.
-fn finite(port: &str, value: f32) -> Result<(), Error> {
-    if value.is_finite() {
+fn finite(port: &str, value: &Const) -> Result<(), Error> {
+    let ok = match value {
+        Const::Number(v) => v.is_finite(),
+        Const::Colour(parts) => parts.iter().all(|v| v.is_finite()),
+        Const::Text(_) | Const::Nothing => true,
+    };
+    if ok {
         Ok(())
     } else {
         Err(Error::new(format!("{port}={value} is not a finite number")))
@@ -320,7 +323,7 @@ fn finite(port: &str, value: f32) -> Result<(), Error> {
 }
 
 /// Set `port` in a node's values, returning what it held before.
-fn put(sets: &mut Vec<(String, f32)>, port: &str, value: f32) -> Option<f32> {
+fn put(sets: &mut Vec<(String, Const)>, port: &str, value: Const) -> Option<Const> {
     match sets.iter_mut().find(|(k, _)| k == port) {
         Some((_, v)) => Some(core::mem::replace(v, value)),
         None => {
@@ -349,7 +352,10 @@ set lp.cutoff 800
         let p = Patch::parse(TEXT).unwrap();
         assert_eq!(p.nodes.len(), 3);
         assert_eq!(p.wires.len(), 2);
-        assert_eq!(p.node("lp").unwrap().sets, [("cutoff".to_string(), 800.0)]);
+        assert_eq!(
+            p.node("lp").unwrap().sets,
+            [("cutoff".to_string(), Const::Number(800.0))]
+        );
     }
 
     #[test]
@@ -433,15 +439,47 @@ set lp.cutoff 800
     }
 
     #[test]
+    fn text_and_colour_values_survive_a_round_trip() {
+        let text = "node say text.join a=\"a red fox # not a comment\" b=\"say \\\"hi\\\"\\n\" # comment\nnode lamp light.par colour=1,0.5,0 dim=0.25,0.5,1,0.5\nset say.b \"x y\"";
+        let patch = Patch::parse(text).unwrap();
+        let say = patch.node("say").unwrap();
+        assert_eq!(
+            say.sets[0].1,
+            Const::Text("a red fox # not a comment".into())
+        );
+        assert_eq!(say.sets[1].1, Const::Text("x y".into()));
+        let lamp = patch.node("lamp").unwrap();
+        assert_eq!(lamp.sets[0].1, Const::Colour([1.0, 0.5, 0.0, 1.0]));
+        assert_eq!(lamp.sets[1].1, Const::Colour([0.25, 0.5, 1.0, 0.5]));
+        let written: Vec<String> = patch.ops().iter().map(ToString::to_string).collect();
+        let again = Patch::parse(&written.join("\n")).unwrap();
+        assert_eq!(again, patch);
+        let tricky = Const::Text("say \"hi\"\\\n".into());
+        assert_eq!(Const::parse(&tricky.to_string()).unwrap(), tricky);
+        for bad in [
+            "node a k t=\"open",
+            "node a k t=\"a\"b",
+            "node a k c=1,2",
+            "node a k c=1,x,3",
+        ] {
+            assert!(Patch::parse(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
     fn a_value_text_cannot_carry_is_refused() {
         let mut patch = Patch::parse("node a gain").unwrap();
         let before = patch.ops();
         let port = PortRef::parse("a.gain").unwrap();
-        for value in [f32::NAN, f32::INFINITY] {
+        for value in [
+            Const::Number(f32::NAN),
+            Const::Number(f32::INFINITY),
+            Const::Colour([0.0, f32::NAN, 0.0, 1.0]),
+        ] {
             assert!(patch
                 .apply(&Op::Set {
                     port: port.clone(),
-                    value
+                    value: value.clone(),
                 })
                 .is_err());
             let node = Op::Node {

@@ -3,7 +3,7 @@
 
 use crate::kind::{Flow, Kinds, PortSpec};
 use crate::patch::Patch;
-use crate::text::Error;
+use crate::text::{Const, Error};
 use alloc::collections::{BTreeMap, BinaryHeap};
 use alloc::format;
 use alloc::string::String;
@@ -19,6 +19,9 @@ pub const SILENCE: u32 = 0;
 /// nothing ever writes it.
 pub const NO_EVENTS: u32 = 0;
 
+/// The blob that is always empty. Nothing ever writes it.
+pub const NO_BLOB: u32 = 0;
+
 /// Where a port's data lives while a block runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Slot {
@@ -28,6 +31,11 @@ pub enum Slot {
     Value(u32),
     /// Index of a list in the event pool.
     Event(u32),
+    /// Index of the first of four cells in the value pool: red, green, blue
+    /// and alpha.
+    Colour(u32),
+    /// Index of a blob in the blob pool.
+    Blob(u32),
 }
 
 /// One input of a step.
@@ -57,6 +65,11 @@ pub struct Step {
 /// The clock every node with a stream or an event port runs on.
 pub const AUDIO: u32 = 0;
 
+/// The clock of nodes that carry blobs and that no node with a clock of its
+/// own reads. The host ticks it a few dozen times a second, off the audio
+/// thread, because these nodes make new memory while they run.
+pub const MAIN: u32 = 1;
+
 /// The nodes one own-clock node drives, in running order.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Tick {
@@ -73,10 +86,13 @@ pub struct Program {
     /// The nodes of the audio clock, in an order where every node runs after
     /// its sources.
     pub steps: Vec<Step>,
+    /// The nodes of the main clock, in running order.
+    pub main: Vec<Step>,
     /// One schedule per own-clock node. The host decides when each ticks.
     pub ticks: Vec<Tick>,
     /// The clock each node runs on, indexed like [`Program::nodes`]:
-    /// [`AUDIO`], or one more than an index into [`Program::ticks`].
+    /// [`AUDIO`], [`MAIN`], or two more than an index into
+    /// [`Program::ticks`].
     pub clocks: Vec<u32>,
     /// Number of stream buffers needed, including [`SILENCE`].
     pub streams: u32,
@@ -84,6 +100,9 @@ pub struct Program {
     pub events: u32,
     /// Starting contents of the value pool: set values, defaults and zeros.
     pub values: Vec<f32>,
+    /// Starting contents of the blob pool: [`NO_BLOB`], set texts, defaults
+    /// and empties.
+    pub blobs: Vec<Vec<u8>>,
     /// Node ids, indexed by [`Step::node`].
     pub nodes: Vec<String>,
     /// Kind ids in use, indexed by [`Step::kind`].
@@ -95,6 +114,7 @@ impl Program {
     pub fn all_steps(&self) -> impl Iterator<Item = &Step> {
         self.steps
             .iter()
+            .chain(&self.main)
             .chain(self.ticks.iter().flat_map(|t| &t.steps))
     }
 }
@@ -105,6 +125,8 @@ impl Program {
 /// a `clock own` kind is a clock itself. Any other node runs on the clock of
 /// the nodes that read it; when they are on different clocks, or nothing
 /// reads it, it runs on the audio clock and the others see its latest value.
+/// A node of a kind with a blob port never runs on the audio clock: it takes
+/// the main clock instead.
 ///
 /// Every problem is reported at once, each naming its node and port. Stream
 /// buffers are assigned by liveness: a buffer returns to the free list after
@@ -132,7 +154,8 @@ pub fn compile(patch: &Patch, kinds: &Kinds) -> Result<Program, Vec<Error>> {
         })
         .collect();
 
-    // Values given by `set` must name a value input and sit inside its range.
+    // Values given by `set` must name a value input of their own type and,
+    // for a number, sit inside its range.
     for (node, spec) in patch.nodes.iter().zip(&specs) {
         let Some(spec) = spec else { continue };
         for (port, value) in &node.sets {
@@ -144,16 +167,31 @@ pub fn compile(patch: &Patch, kinds: &Kinds) -> Result<Program, Vec<Error>> {
                     list(&spec.ins)
                 ))),
                 Some(p) if p.flow != Flow::Value => errors.push(Error::new(format!(
-                    "node '{}': input '{port}' is {} {} and cannot be set to a number",
+                    "node '{}': input '{port}' is {} {} and cannot be set",
                     node.id,
                     article(p.flow),
                     p.flow.name()
                 ))),
-                Some(p) if *value < p.min || *value > p.max => errors.push(Error::new(format!(
-                    "node '{}': {port}={value} is outside {}..{}",
-                    node.id, p.min, p.max
+                Some(p) if p.ty != value.type_name() => errors.push(Error::new(format!(
+                    "node '{}': input '{port}' carries {} and {value} is a {}{}",
+                    node.id,
+                    p.ty,
+                    value.type_name(),
+                    match p.ty.as_str() {
+                        "text" => " (write a text in double quotes)",
+                        "colour" => " (write a colour as red,green,blue such as 1,0.5,0)",
+                        "number" => "",
+                        _ => " (it cannot be written in a patch: wire one in)",
+                    }
                 ))),
-                Some(_) => {}
+                Some(p) => {
+                    if let Some(v) = value.number().filter(|v| *v < p.min || *v > p.max) {
+                        errors.push(Error::new(format!(
+                            "node '{}': {port}={v} is outside {}..{}",
+                            node.id, p.min, p.max
+                        )));
+                    }
+                }
             }
         }
     }
@@ -261,7 +299,7 @@ pub fn compile(patch: &Patch, kinds: &Kinds) -> Result<Program, Vec<Error>> {
                 node: i as u32,
                 steps: Vec::new(),
             });
-            clocks[i] = ticks.len() as u32;
+            clocks[i] = ticks.len() as u32 + 1;
         }
     }
     for &i in order.iter().rev() {
@@ -275,9 +313,13 @@ pub fn compile(patch: &Patch, kinds: &Kinds) -> Result<Program, Vec<Error>> {
             continue;
         }
         let mut read_by = readers[i].iter().map(|&r| clocks[r as usize]);
-        clocks[i] = match read_by.next() {
+        let common = match read_by.next() {
             Some(first) if read_by.all(|c| c == first) => first,
             _ => AUDIO,
+        };
+        clocks[i] = match common {
+            AUDIO if spec.has_blobs() => MAIN,
+            clock => clock,
         };
     }
 
@@ -287,6 +329,8 @@ pub fn compile(patch: &Patch, kinds: &Kinds) -> Result<Program, Vec<Error>> {
     let mut kind_index: BTreeMap<&str, u32> = BTreeMap::new();
     let mut kind_ids = Vec::new();
     let mut values: Vec<f32> = Vec::new();
+    let mut blobs: Vec<Vec<u8>> = vec![Vec::new()]; // blob 0 is NO_BLOB
+    let mut main = Vec::new();
     let mut out_slots: Vec<Vec<Slot>> = vec![Vec::new(); n];
     let mut uses: Vec<Vec<u32>> = specs.iter().map(|s| vec![0; s.outs.len()]).collect();
     for node_sources in &sources {
@@ -315,8 +359,21 @@ pub fn compile(patch: &Patch, kinds: &Kinds) -> Result<Program, Vec<Error>> {
                     (None, Flow::Event) => Slot::Event(NO_EVENTS),
                     (None, Flow::Value) => {
                         let set = node.sets.iter().find(|(name, _)| *name == port.name);
-                        values.push(set.map_or(port.default, |(_, v)| *v));
-                        Slot::Value(values.len() as u32 - 1)
+                        match set.map_or(&port.default, |(_, v)| v) {
+                            Const::Number(v) => {
+                                values.push(*v);
+                                Slot::Value(values.len() as u32 - 1)
+                            }
+                            Const::Colour(parts) => {
+                                values.extend_from_slice(parts);
+                                Slot::Colour(values.len() as u32 - 4)
+                            }
+                            Const::Text(text) => {
+                                blobs.push(text.as_bytes().to_vec());
+                                Slot::Blob(blobs.len() as u32 - 1)
+                            }
+                            Const::Nothing => Slot::Blob(NO_BLOB),
+                        }
                     }
                 };
                 Input {
@@ -332,6 +389,14 @@ pub fn compile(patch: &Patch, kinds: &Kinds) -> Result<Program, Vec<Error>> {
             .outs
             .iter()
             .map(|port| match port.flow {
+                Flow::Value if port.is_blob() => {
+                    blobs.push(Vec::new());
+                    Slot::Blob(blobs.len() as u32 - 1)
+                }
+                Flow::Value if port.ty == "colour" => {
+                    values.extend_from_slice(&[0.0, 0.0, 0.0, 1.0]);
+                    Slot::Colour(values.len() as u32 - 4)
+                }
                 Flow::Value => {
                     values.push(0.0);
                     Slot::Value(values.len() as u32 - 1)
@@ -368,16 +433,19 @@ pub fn compile(patch: &Patch, kinds: &Kinds) -> Result<Program, Vec<Error>> {
         };
         match clocks[i] {
             AUDIO => steps.push(step),
-            tick => ticks[tick as usize - 1].steps.push(step),
+            MAIN => main.push(step),
+            tick => ticks[tick as usize - 2].steps.push(step),
         }
     }
     Ok(Program {
         steps,
+        main,
         ticks,
         clocks,
         streams,
         events,
         values,
+        blobs,
         nodes: patch.nodes.iter().map(|n| n.id.clone()).collect(),
         kinds: kind_ids,
     })

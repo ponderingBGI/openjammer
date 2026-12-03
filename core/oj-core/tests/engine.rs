@@ -1,8 +1,8 @@
 //! The compiler and the executor together, with kinds written as plain Rust.
 
 use oj_core::{
-    compile, parse_kind, Engine, Event, Io, Kinds, Patch, Runner, Slot, Step, AUDIO,
-    EVENTS_PER_BLOCK, SILENCE,
+    compile, parse_kind, Blob, Const, Engine, Event, Io, KindSpec, Kinds, Patch, Runner, Slot,
+    Step, AUDIO, EVENTS_PER_BLOCK, MAIN, SILENCE,
 };
 
 fn kinds() -> Kinds {
@@ -168,7 +168,7 @@ fn every_problem_is_reported_with_its_node_and_port() {
     let expect = [
         "node 'a': unknown kind 'nope'",
         "node 'g': gain=9 is outside 0..4",
-        "node 'g': input 'audio' is a stream and cannot be set to a number",
+        "node 'g': input 'audio' is a stream and cannot be set",
         "node 'g': kind 'gain' has no input 'pan' (it has: audio, gain)",
         "wire m.level -> o.audio: a value output cannot feed a stream input (put a converter node between them)",
         "wire g.left -> o.right: kind 'gain' has no output 'left' (it has: audio)",
@@ -413,7 +413,7 @@ fn a_value_node_runs_on_the_clock_of_the_node_that_reads_it() {
     );
     assert_eq!(
         on,
-        [("r".into(), 1), ("d".into(), 1), ("l".into(), 1)],
+        [("r".into(), 2), ("d".into(), 2), ("l".into(), 2)],
         "the whole chain belongs to the lamp"
     );
 }
@@ -428,8 +428,8 @@ fn a_node_read_from_two_clocks_or_from_none_runs_on_the_audio_clock() {
         on,
         [
             ("r".into(), AUDIO),
-            ("a".into(), 1),
-            ("b".into(), 2),
+            ("a".into(), 2),
+            ("b".into(), 3),
             ("idle".into(), AUDIO)
         ]
     );
@@ -488,6 +488,190 @@ fn a_kind_with_its_own_clock_has_value_ports_only() {
         "kind k\nclock own\nout tick event trigger",
         "kind k\nclock fast",
         "kind k\nclock job",
+    ] {
+        assert!(parse_kind(bad).is_err(), "should be rejected: {bad:?}");
+    }
+}
+
+fn value_kinds() -> Kinds {
+    [
+        "kind osc\nout audio stream",
+        "kind gain\nin audio stream\nin gain value default=1\nout audio stream",
+        "kind say\nin a value text default=\"good day\"\nin b value text\nout text value text",
+        "kind length\nin text value text\nout value value",
+        "kind tint\nin colour value colour default=1,0.5,0\nin gain value default=1\nout colour value colour",
+        "kind screen\nclock own\nin rate value default=40\nin text value text\nin colour value colour",
+    ]
+    .into_iter()
+    .map(|text| {
+        let kind = parse_kind(text).unwrap();
+        (kind.id.clone(), kind)
+    })
+    .collect()
+}
+
+/// `say` joins its texts, `tint` scales a colour, `screen` records both.
+#[derive(Default)]
+struct Values {
+    kinds: Vec<String>,
+    shown: Vec<(String, [f32; 4])>,
+}
+
+impl Runner for Values {
+    fn run(&mut self, step: &Step, io: &mut Io<'_>) {
+        match self.kinds[step.kind as usize].as_str() {
+            "osc" | "gain" => {}
+            "say" => {
+                let joined = [&io.blob(&step.ins[0])[..], &io.blob(&step.ins[1])[..]].concat();
+                io.set_blob(step.outs[0], Blob::from(joined));
+            }
+            "length" => {
+                let length = io.blob(&step.ins[0]).len() as f32;
+                io.set_value(step.outs[0], length);
+            }
+            "tint" => {
+                let gain = io.value(&step.ins[1]);
+                let colour = io.colour(&step.ins[0]).map(|part| part * gain);
+                io.set_colour(step.outs[0], colour);
+            }
+            "screen" => self.shown.push((
+                String::from_utf8(io.blob(&step.ins[1]).to_vec()).unwrap(),
+                io.colour(&step.ins[2]),
+            )),
+            other => panic!("no such test kind: {other}"),
+        }
+    }
+}
+
+#[test]
+fn text_and_colour_travel_as_values_with_their_defaults_and_sets() {
+    let patch = Patch::parse(
+        "node hello say b=\" to you\"\nnode again say b=\"!\"\nnode warm tint gain=0.5\n\
+         node cool tint colour=0,0.5,1,0.5\nnode both tint\nnode s screen\nnode t screen\n\
+         wire hello.text -> again.a\nwire again.text -> s.text\nwire warm.colour -> s.colour\n\
+         wire cool.colour -> both.colour\nwire both.colour -> t.colour",
+    )
+    .unwrap();
+    let program = compile(&patch, &value_kinds()).unwrap();
+    let mut runner = Values {
+        kinds: program.kinds.clone(),
+        ..Default::default()
+    };
+    let mut engine = Engine::new(program, 48_000.0, 64);
+    engine.tick(&mut runner, 0, 1200);
+    engine.tick(&mut runner, 1, 1200);
+    assert_eq!(
+        runner.shown,
+        [
+            ("good day to you!".to_string(), [0.5, 0.25, 0.0, 0.5]),
+            (String::new(), [0.0, 0.5, 1.0, 0.5]),
+        ]
+    );
+}
+
+#[test]
+fn a_node_that_carries_text_never_runs_on_the_audio_clock() {
+    let patch = Patch::parse(
+        "node alone say\nnode words say\nnode count length\nnode o osc\nnode g gain\n\
+         node shown say\nnode s screen\n\
+         wire words.text -> count.text\nwire count.value -> g.gain\nwire o.audio -> g.audio\n\
+         wire shown.text -> s.text",
+    )
+    .unwrap();
+    let program = compile(&patch, &value_kinds()).unwrap();
+    let on: Vec<(&str, u32)> = program
+        .nodes
+        .iter()
+        .map(String::as_str)
+        .zip(program.clocks.iter().copied())
+        .collect();
+    assert_eq!(
+        on,
+        [
+            ("alone", MAIN),
+            ("words", MAIN),
+            ("count", MAIN),
+            ("o", AUDIO),
+            ("g", AUDIO),
+            ("shown", 2),
+            ("s", 2),
+        ],
+        "text read by nothing, or on its way to the audio clock, is made on the main clock"
+    );
+    // The audio clock reads the latest number the main clock left.
+    let gain = program.steps[1].ins[1];
+    let mut runner = Values {
+        kinds: program.kinds.clone(),
+        ..Default::default()
+    };
+    let mut engine = Engine::new(program, 48_000.0, 64);
+    engine.block(&mut runner, 64);
+    assert_eq!(engine.value(gain.slot), Some(0.0));
+    engine.main(&mut runner, 800);
+    assert_eq!(
+        engine.value(gain.slot),
+        Some(8.0),
+        "the length of 'good day'"
+    );
+}
+
+#[test]
+fn a_set_must_be_of_the_type_its_input_carries() {
+    let patch = Patch::parse(
+        "node a say a=3\nnode b tint colour=\"red\" gain=1,1,1\nnode c tint colour=1,0,0\n\
+         wire a.text -> c.colour",
+    )
+    .unwrap();
+    let found: Vec<String> = compile(&patch, &value_kinds())
+        .unwrap_err()
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    assert_eq!(
+        found,
+        [
+            "node 'a': input 'a' carries text and 3 is a number (write a text in double quotes)",
+            "node 'b': input 'colour' carries colour and \"red\" is a text (write a colour as red,green,blue such as 1,0.5,0)",
+            "node 'b': input 'gain' carries number and 1,1,1 is a colour",
+            "wire a.text -> c.colour: the output carries 'text' and the input takes 'colour' (put a converter node between them)",
+        ]
+    );
+}
+
+#[test]
+fn a_manifest_gives_each_type_a_default_it_can_hold() {
+    let kind = parse_kind(
+        "kind k\nin a value text\nin b value colour\nin c value\nin d value text default=\"two words\"\n\
+         in e value picture\nin f value bytes\nin g value model.weights",
+    )
+    .unwrap();
+    assert!(kind.ins[4..]
+        .iter()
+        .all(|p| p.default == Const::Nothing && p.is_blob()));
+    let kind = KindSpec {
+        ins: kind.ins[..4].to_vec(),
+        ..kind
+    };
+    let defaults: Vec<&Const> = kind.ins.iter().map(|p| &p.default).collect();
+    assert_eq!(
+        defaults,
+        [
+            &Const::Text(String::new()),
+            &Const::Colour([0.0, 0.0, 0.0, 1.0]),
+            &Const::Number(0.0),
+            &Const::Text("two words".into()),
+        ]
+    );
+    for bad in [
+        "kind k\nin a value text default=3",
+        "kind k\nin a value colour default=\"red\"",
+        "kind k\nin a value default=1,0,0",
+        "kind k\nin a value text min=0",
+        "kind k\nin a value colour unit=Hz",
+        "kind k\nin a value nubmer",
+        "kind k\nin a value picture default=1",
+        "kind k\nin a value text\nout audio stream",
+        "kind k\nin notes event note\nout text value text",
     ] {
         assert!(parse_kind(bad).is_err(), "should be rejected: {bad:?}");
     }

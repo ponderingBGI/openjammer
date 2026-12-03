@@ -78,6 +78,21 @@ fn every_example_checks_and_renders_the_same_audio_twice() {
         let patch_arg = patch.display().to_string();
         let checked = oj(&["check", &patch_arg]);
         assert!(checked.ok, "{}", checked.err);
+        // An example without an output is compared by what it prints.
+        if !std::fs::read_to_string(&patch)
+            .unwrap()
+            .contains("audio.out")
+        {
+            let said = |ran: Ran| -> Vec<String> {
+                assert!(ran.ok, "{}", ran.err);
+                let lines = ran.out.lines().filter(|l| !l.starts_with("rendered"));
+                lines.map(str::to_string).collect()
+            };
+            let first = said(oj(&["render", &patch_arg, "--seconds", "2"]));
+            assert!(first.len() > 1, "{patch_arg} printed nothing");
+            assert_eq!(first, said(oj(&["render", &patch_arg, "--seconds", "2"])));
+            continue;
+        }
         let mut renders = Vec::new();
         for take in ["a.wav", "b.wav"] {
             let wav = scratch.0.join(take);
@@ -436,6 +451,189 @@ fn clocks_tick_in_time_order_without_drift_at_a_rate_something_drives() {
             "reading {k}: {now} then {later}"
         );
     }
+}
+
+#[test]
+fn text_is_printed_when_it_changes_and_a_lone_text_node_runs_on_the_main_clock() {
+    let example = core_dir().join("examples/label.oj");
+    let ran = oj(&["render", &example.display().to_string(), "--seconds", "2"]);
+    assert!(ran.ok, "{}", ran.err);
+    let said: Vec<&str> = ran.out.lines().filter(|l| l.contains("say:")).collect();
+    assert_eq!(
+        said,
+        [
+            "0.000 s  say: the sweep is at 0.50",
+            "0.500 s  say: the sweep is at 1.00",
+            "1.000 s  say: the sweep is at 0.50",
+            "1.500 s  say: the sweep is at 0.00",
+        ]
+    );
+
+    // The length of a text nothing with a clock reads sets a level: the text
+    // is made on the main clock and the audio clock hears its latest number.
+    let scratch = Scratch::new("main");
+    scratch.kind(
+        "test.length",
+        "kind test.length\nin text value text\nout value value\n",
+        "pub struct State;\n\
+         pub fn process(_: &mut State, p: &Ports) {\n\
+             p.set(OUT_VALUE, p.text(IN_TEXT).len() as f32 / 100.0);\n\
+         }\n",
+    );
+    let patch = scratch.write(
+        "main.oj",
+        "node words text.join a=\"caf\u{e9}\" b=\"au lait\" between=\" # \"\n\
+         node count test.length\nnode tone audio.sine\nnode out audio.out\n\
+         wire words.text -> count.text\nwire count.value -> tone.level\n\
+         wire tone.audio -> out.audio\n",
+    );
+    let ran = oj(&["check", &patch, "--clocks"]);
+    assert!(ran.ok, "{}", ran.err);
+    assert!(ran.out.contains("  words: main"), "{}", ran.out);
+    assert!(ran.out.contains("  count: main"), "{}", ran.out);
+    assert!(ran.out.contains("  tone: audio"), "{}", ran.out);
+    let wav = scratch.0.join("out.wav");
+    let ran = oj(&[
+        "render",
+        &patch,
+        "--seconds",
+        "0.1",
+        "--out",
+        &wav.display().to_string(),
+    ]);
+    assert!(ran.ok, "{}", ran.err);
+    let peak = wav_samples(&wav).iter().fold(0f32, |m, s| m.max(s.abs()));
+    // "café # au lait" is 15 bytes.
+    assert!((peak - 0.15).abs() < 0.002, "peak {peak}");
+}
+
+#[test]
+fn text_that_is_not_valid_reaches_its_readers_repaired() {
+    let scratch = Scratch::new("text");
+    // Bytes that are not UTF-8 reach the reader as valid text.
+    scratch.kind(
+        "test.broken",
+        "kind test.broken\nout text value text\n",
+        "pub struct State;\n\
+         pub fn process(_: &mut State, p: &Ports) {\n\
+             let mut raw = [b'a', b'x', b'b'];\n\
+             raw[1] = 0xff;\n\
+             let bad = unsafe { core::str::from_utf8_unchecked(&raw) };\n\
+             p.set_text(OUT_TEXT, bad);\n\
+         }\n",
+    );
+    let patch = scratch.write(
+        "broken.oj",
+        "node b test.broken\nnode say ctl.print\nwire b.text -> say.text\n",
+    );
+    let ran = oj(&["render", &patch, "--seconds", "0.2"]);
+    assert!(ran.ok, "{}", ran.err);
+    assert!(ran.out.contains("say: a\u{fffd}b"), "{}", ran.out);
+}
+
+#[test]
+fn a_picture_is_made_checked_and_written_as_a_file() {
+    let scratch = Scratch::new("picture");
+    // A kind of the author's own type hands bytes to a reader of that type.
+    scratch.kind(
+        "test.pack",
+        "kind test.pack\nout pack value test.pack\nout bad value picture\n",
+        "pub struct State;\n\
+         pub fn process(_: &mut State, p: &Ports) {\n\
+             p.new_bytes(OUT_PACK, 100_000)[99_999] = 7;\n\
+         }\n",
+    );
+    scratch.kind(
+        "test.unpack",
+        "kind test.unpack\nin pack value test.pack\nout value value\n",
+        "pub struct State;\n\
+         pub fn process(_: &mut State, p: &Ports) {\n\
+             let pack = p.bytes(IN_PACK);\n\
+             p.set(OUT_VALUE, pack.len() as f32 + *pack.last().unwrap_or(&0) as f32);\n\
+         }\n",
+    );
+    let patch = scratch.write(
+        "p.oj",
+        "node grey picture.fill colour=0.5,0.2,1 width=3 height=2\nnode show picture.out\n\
+         node read picture.average\nnode pack test.pack\nnode open test.unpack\n\
+         node look ctl.probe rate=10\n\
+         wire grey.picture -> show.picture\nwire grey.picture -> read.picture\n\
+         wire read.brightness -> look.a\nwire open.value -> look.b\nwire pack.pack -> open.pack\n",
+    );
+    let dir = scratch.0.join("out");
+    let csv = scratch.0.join("v.csv");
+    let ran = oj(&[
+        "render",
+        &patch,
+        "--seconds",
+        "0.5",
+        "--pictures",
+        &dir.display().to_string(),
+        "--values",
+        &csv.display().to_string(),
+    ]);
+    assert!(ran.ok, "{}", ran.err);
+    assert!(
+        ran.out
+            .contains("(3 by 2, the last of 1 during the render)"),
+        "one picture, because the same pixels again are not a change: {}",
+        ran.out
+    );
+    let png = std::fs::read(dir.join("show.png")).unwrap();
+    assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+    assert_eq!(&png[16..24], [0, 0, 0, 3, 0, 0, 0, 2], "width and height");
+    // The pixels are stored as they are: after the 8 bytes of file mark, the
+    // 25 of the first chunk, 8 of the next one's head, 2 of the stream's and
+    // 5 of the block's comes the first row's filter byte, then the pixels.
+    assert_eq!(
+        &png[49..53],
+        [188, 124, 255, 255],
+        "linear 0.5, 0.2, 1 in sRGB"
+    );
+    let text = std::fs::read_to_string(&csv).unwrap();
+    let last: Vec<f32> = text
+        .lines()
+        .last()
+        .unwrap()
+        .split(',')
+        .skip(2)
+        .map(|v| v.parse().unwrap())
+        .collect();
+    let expected = 0.2126 * 0.5 + 0.7152 * 0.2 + 0.0722;
+    assert!((last[0] - expected).abs() < 0.01, "brightness {}", last[0]);
+    assert_eq!(last[1], 100_007.0, "the bytes arrived whole");
+
+    // A wire joins a type of one's own only to the same name.
+    let patch = scratch.write(
+        "q.oj",
+        "node pack test.pack\nnode read picture.average\nwire pack.pack -> read.picture\n",
+    );
+    let ran = oj(&["check", &patch]);
+    assert!(
+        ran.err
+            .contains("the output carries 'test.pack' and the input takes 'picture'"),
+        "{}",
+        ran.err
+    );
+
+    // A picture whose size does not match its pixels silences its maker.
+    scratch.kind(
+        "test.torn",
+        "kind test.torn\nout picture value picture\n",
+        "pub struct State;\n\
+         pub fn process(_: &mut State, p: &Ports) {\n\
+             let pixels = p.new_picture(OUT_PICTURE, 4, 4);\n\
+             let head = unsafe { pixels.as_mut_ptr().sub(PICTURE_HEAD) as *mut u32 };\n\
+             unsafe { *head = 400 };\n\
+         }\n",
+    );
+    let patch = scratch.write(
+        "r.oj",
+        "node torn test.torn\nnode show picture.out\nwire torn.picture -> show.picture\n",
+    );
+    let ran = oj(&["render", &patch, "--seconds", "0.1"]);
+    assert!(!ran.ok);
+    assert!(ran.err.contains("node 'torn' was silenced"), "{}", ran.err);
 }
 
 #[test]

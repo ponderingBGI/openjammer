@@ -46,6 +46,8 @@ Every line is an op. The same six ops edit a patch and are the file format:
 
 A parameter is a value input. Wire something into it and it is modulated; leave it unwired and it holds its constant. There is no separate parameter system.
 
+A constant is written by its type: a number as `0.5`, a colour as `red,green,blue` or `red,green,blue,alpha` with no spaces (`1,0.5,0`), and a text in double quotes (`prompt="a red fox"`). Inside the quotes, `\"` is a quote, `\\` a backslash and `\n` a new line.
+
 `oj op <patch> <op>` applies one op, appends it to the file only if the patch still compiles, and prints the op that undoes it:
 
 ```
@@ -106,10 +108,28 @@ A port line is `in|out <name> <flow> [<type>] [key=value ...]`.
 | Flow | What moves | Types |
 |---|---|---|
 | `stream` | one sample per frame | `audio` (the default) |
-| `value` | one number per block; the latest wins | `number` (the default) |
+| `value` | one thing per block; the latest wins | `number` (the default), `colour`, `text`, `picture`, `bytes`, or a name of your own with a dot in it |
 | `event` | things that happen on an exact frame of the block | `note`, `trigger` (name one) |
 
 A wire joins two ports of the same flow and the same type. Anything else needs a converter kind between them, and `oj check` says so.
+
+### Colour and text
+
+A `colour` is four numbers: red, green, blue and alpha in linear light, where 1 is full. A kind reads one with `p.colour(port)` and writes one with `p.set_colour(port, [r, g, b, a])`. `colour.hsv`, `colour.mix` and `colour.split` are the shipped kinds.
+
+A `text` can be any length. A kind reads one with `p.text(port)` and writes one with `p.set_text(port, text)` or `p.write(port, format_args!("{} dB", level))`. An output a kind does not write in a block keeps its text. Wiring a text hands on a pointer, never a copy, and the same text written again does not count as a change. `text.join` and `text.number` are the shipped kinds, and the host kind `ctl.print` shows a text each time it changes.
+
+`examples/label.oj` shows a sweep as a colour and as a line of text.
+
+### Pictures and bytes
+
+A `picture` is one frame of pixels: 8-bit sRGB with straight alpha, four bytes a pixel, rows from the top. A video is a picture that changes. A kind reads one with `p.picture(port)`, which gives `width`, `height` and `pixels`, and makes one with `p.new_picture(port, width, height)`, which returns the pixels to fill. `srgb_byte(linear)` and `linear_light(byte)` convert between a pixel's bytes and the linear light a `colour` uses. The engine refuses a picture whose size does not match its pixels.
+
+`picture.fill`, `picture.blend` and `picture.average` are the shipped kinds. `picture.average` is the bridge to everything else: its `brightness` and `colour` outputs let a picture drive a sound or a lamp with one wire. The host kind `picture.out` shows a picture, and `oj render --pictures DIR` writes the last one each such node read as `DIR/<node>.png`. `examples/wash.oj` fades between two pictures and lets a tone follow the brightness.
+
+`bytes` is anything else, read with `p.bytes(port)` and made with `p.new_bytes(port, len)`. A type name with a dot in it, such as `model.weights`, is a type of your own: the core hands it on untouched and a wire joins it only to a port of the same name. That is how a handle from another system passes through a patch.
+
+Text, pictures and bytes are **blobs**: they never change once made, a wire hands on a pointer, and the same bytes written again do not count as a change. A kind with a blob port has value ports only, because blobs are made off the audio clock (see below).
 
 ### Events
 
@@ -140,10 +160,11 @@ A clock decides when a node runs. The compiler picks each node's clock; a patch 
 - A node with a stream or an event port runs on the **audio clock**, once per block.
 - A kind whose manifest says `clock own` makes every node of it a clock of its own, ticked by the host at the rate on its first input. Lighting universes and displays will be kinds like this. Such a kind has value ports only.
 - Any other node runs on the clock of the nodes that read it. If they are on different clocks, or nothing reads it, it runs on the audio clock.
+- A node with a text, picture or bytes port never runs on the audio clock, because making one makes new memory. When the rule above would put it there, it runs on the **main clock** instead, which the host ticks 60 times a second.
 
-Only values cross between clocks, and the reader sees the latest one. So a slow clock can follow something on the audio clock with one wire and no converter. On a clock of its own a kind's `p.frames` is the number of audio frames until its next tick, as a block's is, which keeps `p.seconds()` right. Before time starts, every node on such a clock runs once with `p.frames` at 0, so its values exist before anything reads them.
+Only values cross between clocks, and the reader sees the latest one. So a slow clock can follow something on the audio clock with one wire and no converter. On a clock of its own a kind's `p.frames` is the number of audio frames until its next tick, as a block's is, which keeps `p.seconds()` right. Before time starts, every node on such a clock or on the main clock runs once with `p.frames` at 0, so its values exist before anything reads them.
 
-`ctl.probe` is a host kind with its own clock: it reads four numbers `rate` times a second, and `oj render --values FILE.csv` writes what it read. `oj check <patch> --clocks` lists the clock of every node. `examples/follow.oj` reads a level from the audio clock and a sweep that runs on the probe's clock.
+`ctl.probe` is a host kind with its own clock: it reads four numbers `rate` times a second, and `oj render --values FILE.csv` writes what it read. `ctl.print` is its twin for text: `oj render` prints a line each time the text it reads has changed. `oj check <patch> --clocks` lists the clock of every node. `examples/follow.oj` reads a level from the audio clock and a sweep that runs on the probe's clock.
 
 One thread runs every clock today, in time order: ticks that are due at the same moment run with a clock that another reads from first. Clocks on their own threads arrive with live output.
 
@@ -166,7 +187,7 @@ Kinds are looked up in this order, and the first folder that has a kind wins, so
 - Building a kind is confined on Linux. `oj` compiles `kind.rs` with the host's `rustc`, and on Linux 6.2 or newer that compiler runs under Landlock: it can read its own toolchain and the system's libraries, write only inside one build folder, and (from Linux 6.7) open no TCP connection. Landlock does not cover UDP, so the compiler can still send UDP packets; run the build in a container without a network if that matters to you. The compiler gets none of the caller's environment. `oj` also refuses source that names the macros that read files or the environment (`include_bytes!`, `env!` and their relatives), inline assembly or `mod`.
 - On macOS, Windows and Linux kernels older than 6.2 the compiler does not count as confined and you should rely only on that refusal. Linux 5.13 to 6.1 still applies the limits it has, but they cannot stop the compiler from emptying a file. `oj` prints a note when this happens. Build kinds from people you do not trust in a container there, or set `OJ_REQUIRE_SANDBOX=1` to make such a build fail. A program that uses the `oj` library directly must call `kinds::confine_builds_with` to get the confined compiler.
 - A kind that panics, or runs past its time limit, is stopped and outputs silence. The rest of the patch keeps running and `oj render` reports the fault.
-- A value input is clamped to the range in `kind.oj` before the kind sees it. An output that is not a finite number becomes 0.
+- A value input is clamped to the range in `kind.oj` before the kind sees it. An output that is not a finite number becomes 0, in a colour and in a trigger too. A text that is not valid UTF-8 is repaired before anything reads it, and a kind that publishes a picture whose size does not match its pixels is silenced.
 
 ## Speed
 
@@ -187,7 +208,7 @@ Kinds are looked up in this order, and the first folder that has a kind wins, so
 ## Not built yet
 
 - Clocks on their own threads, job kinds, and MIDI devices as a source of notes.
-- Value types other than a number (text, colour, picture).
+- Picture formats other than 8-bit sRGB, reading picture and video files, and compressed PNG output. A picture is copied into a kind's memory when it changes and out again when one is made; that copy is the sandbox's cost per megapixel and has not been measured yet.
 - Live audio output, live reload on save and the ops socket that a canvas or agent connects to. Edits go through the file today.
 - A patch used as a kind inside another patch.
 - Job kinds with capabilities (image generation, files, network).
