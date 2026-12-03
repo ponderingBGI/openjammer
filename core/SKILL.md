@@ -59,6 +59,8 @@ Create `kinds/<id>/` beside your patch with `kind.oj`, `kind.rs` and `README.md`
 - There is no standard library, no allocation, no files, no network and no clock. `kind.rs` is one file: `mod`, `include!`, `include_str!`, `include_bytes!`, `env!`, `option_env!` and inline assembly are refused, even inside a comment. Helpers available: `sine(turns)`, `abs(x)`, `smoothing(seconds, sample_rate)`, `key_hz(key)`.
 - A panic or an endless loop silences that node and is reported by `oj render`; it does not stop the patch.
 
+A job that needs the network, a GPU or a library is a **worker kind**: `kind.oj` gets `clock job`, `worker ./program` (or a program on the path, such as `worker python3 worker.py`) and `needs net [host]`, `needs files read|write <folder>` or `needs env <NAME>` lines, and the folder holds the program instead of `kind.rs`. The program reads requests on standard input and answers on standard output; the conversation is described under "Workers" in `core/README.md`. A worker runs only after the person allowed that exact version with `oj grant <kind> <patch>`. Do not run `oj grant` for a kind the person has not asked you to allow: tell them what it needs and let them decide.
+
 `oj check` reads only `kind.oj`. `kind.rs` is compiled by `oj build` and `oj render`, which rebuild only the kinds whose files changed and print a compile error with the kind's folder. Run `oj build <patch>` after editing a `kind.rs`: naming the patch includes the `kinds/` folder beside it, which plain `oj build` does not see.
 
 ## Where things are
@@ -72,4 +74,4 @@ Create `kinds/<id>/` beside your patch with `kind.oj`, `kind.rs` and `README.md`
 
 ## Not available yet
 
-MIDI devices, live audio output, live reload, image generation, reading picture or video files, VST hosting and hardware drivers are designed but not built. Say so when a task needs one; do not fake it with a workaround.
+MIDI devices, live audio output, live reload, a shipped image generation kind, reading picture or video files, VST hosting and hardware drivers are designed but not built. Say so when a task needs one; do not fake it with a workaround.

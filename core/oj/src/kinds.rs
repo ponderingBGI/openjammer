@@ -39,6 +39,16 @@ pub fn confine_builds_with(oj: PathBuf) {
     let _ = HELPER.set(oj);
 }
 
+/// The file that lists what the person has allowed: `OJ_GRANTS`, or
+/// `~/.config/openjammer/grants`.
+pub fn grants_file() -> PathBuf {
+    match (std::env::var_os("OJ_GRANTS"), std::env::var_os("HOME")) {
+        (Some(file), _) => PathBuf::from(file),
+        (None, Some(home)) => Path::new(&home).join(".config/openjammer/grants"),
+        (None, None) => PathBuf::from("openjammer-grants"),
+    }
+}
+
 /// Whether any kind was built by a compiler that was not confined.
 pub fn built_unconfined() -> bool {
     UNCONFINED_BUILD.load(Ordering::Relaxed)
@@ -197,12 +207,72 @@ impl Library {
         let mut hash = crate::hash::Sha256::default();
         hash.piece(PRELUDE.as_bytes())
             .piece(found.manifest.as_bytes());
-        if let Some(dir) = &found.dir {
-            let path = dir.join("kind.rs");
-            let source = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-            hash.piece(&source);
+        let read =
+            |path: &Path| std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()));
+        match &found.dir {
+            None => {}
+            Some(dir) if found.spec.worker.is_empty() => {
+                hash.piece(&read(&dir.join("kind.rs"))?);
+            }
+            // A worker may be made of any files, so all of them count,
+            // except the README and what starts with a dot.
+            Some(dir) => {
+                let mut files = Vec::new();
+                let mut folders = vec![dir.clone()];
+                while let Some(folder) = folders.pop() {
+                    let entries = std::fs::read_dir(&folder)
+                        .map_err(|e| format!("{}: {e}", folder.display()))?;
+                    for entry in entries.flatten() {
+                        let (path, name) = (entry.path(), entry.file_name());
+                        if name.to_string_lossy().starts_with('.') || path == dir.join("README.md")
+                        {
+                            continue;
+                        }
+                        if path.is_dir() {
+                            folders.push(path);
+                        } else {
+                            files.push(path);
+                        }
+                    }
+                }
+                files.sort();
+                for path in files {
+                    let name = path.strip_prefix(dir).unwrap_or(&path);
+                    hash.piece(name.to_string_lossy().as_bytes());
+                    hash.piece(&read(&path)?);
+                }
+            }
         }
         Ok(hash.finish())
+    }
+
+    /// Whether the person has allowed this exact version of a kind to run
+    /// its worker with what its manifest needs.
+    pub fn allowed(&self, id: &str) -> Result<bool, String> {
+        let line = format!("allow {id} {}", crate::hash::hex(&self.identity(id)?));
+        let text = std::fs::read_to_string(grants_file()).unwrap_or_default();
+        Ok(text.lines().any(|l| l.trim() == line))
+    }
+
+    /// Allow this exact version of a kind to run its worker. A changed kind
+    /// is a different version and has to be allowed again.
+    pub fn allow(&self, id: &str) -> Result<(), String> {
+        if self.allowed(id)? {
+            return Ok(());
+        }
+        let file = grants_file();
+        let line = format!("allow {id} {}\n", crate::hash::hex(&self.identity(id)?));
+        let mut text = std::fs::read_to_string(&file).unwrap_or_default();
+        text.push_str(&line);
+        file.parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| std::fs::write(&file, text))
+            .map_err(|e| format!("{}: {e}", file.display()))
+    }
+
+    /// The program that starts confined workers, when there is one.
+    pub fn helper() -> Option<&'static PathBuf> {
+        HELPER.get()
     }
 
     /// The WebAssembly module for a kind, built now if its source changed.
@@ -382,9 +452,31 @@ impl Library {
                 .dir
                 .as_ref()
                 .map_or("null".to_string(), |d| quote(&d.display().to_string()));
+            let mut more = String::new();
+            if found.spec.own_clock {
+                more.push_str(",\"clock\":\"own\"");
+            }
+            if found.spec.job {
+                more.push_str(",\"clock\":\"job\"");
+            }
+            if !found.spec.worker.is_empty() {
+                let needs: Vec<String> = found
+                    .spec
+                    .needs
+                    .iter()
+                    .map(|(what, detail)| quote(format!("{what} {detail}").trim()))
+                    .collect();
+                let _ = write!(
+                    more,
+                    ",\"worker\":{},\"needs\":[{}],\"allowed\":{}",
+                    quote(&found.spec.worker.join(" ")),
+                    needs.join(","),
+                    self.allowed(id).unwrap_or(false)
+                );
+            }
             let _ = write!(
                 out,
-                "{}\n  {{\"id\":{},\"dir\":{dir},\"in\":[{}],\"out\":[{}]}}",
+                "{}\n  {{\"id\":{},\"dir\":{dir},\"in\":[{}],\"out\":[{}]{more}}}",
                 if i > 0 { "," } else { "" },
                 quote(id),
                 ports(&found.spec.ins),
@@ -412,16 +504,30 @@ fn read(dir: &Path) -> Result<Found, String> {
             spec.id
         ));
     }
-    if !spec.worker.is_empty() || !spec.needs.is_empty() {
+    if spec.worker.is_empty() && !spec.needs.is_empty() {
         return Err(
-            "kind.oj: kinds run by a worker, and the 'needs' lines that go with them, are not built yet"
+            "kind.oj: a kind built from source can reach nothing outside itself, so it has no \
+             'needs' lines; they belong to a kind run by a 'worker'"
                 .to_string(),
         );
     }
-    for needed in ["kind.rs", "README.md"] {
+    crate::worker::Allowed::from_needs(&spec.needs).map_err(|e| format!("kind.oj: {e}"))?;
+    let body = match spec.worker.first() {
+        None => "kind.rs".to_string(),
+        // A worker named `./file` is part of the kind; any other is a
+        // program on the path.
+        Some(program) => match program.strip_prefix("./") {
+            Some(file) if file.contains("..") => {
+                return Err("kind.oj: the worker is a file in the kind's own folder".to_string())
+            }
+            Some(file) => file.to_string(),
+            None => "README.md".to_string(),
+        },
+    };
+    for needed in [body.as_str(), "README.md"] {
         if !dir.join(needed).is_file() {
             return Err(format!(
-                "{needed} is missing (a kind is kind.oj, kind.rs and README.md)"
+                "{needed} is missing (a kind is kind.oj, README.md, and kind.rs or its worker)"
             ));
         }
     }

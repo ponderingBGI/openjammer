@@ -176,6 +176,28 @@ A kind whose manifest says `clock job` is a job: work that may take long and tha
 
 `picture.plasma` is the shipped job and `examples/still.oj` uses it.
 
+### Workers
+
+A job that needs what a sandboxed kind cannot have (the network, a GPU, a large library, a model) is run by a **worker**: a separate program in any language. This is how image generation and other outside services join a patch. The kind's folder holds `kind.oj`, `README.md` and the program, and the manifest names it and what it needs:
+
+```
+kind image.generate
+clock job
+worker ./generate
+needs net api.example.com
+needs env EXAMPLE_API_KEY
+in  prompt  value text
+out picture value picture
+```
+
+- `worker ./file` is a file in the kind's folder; a bare name such as `python3 worker.py` is a program on the path.
+- `needs net [host]` opens the network, `needs files read|write <folder>` opens a folder (from the root or from `~/`), and `needs env <NAME>` passes one environment variable. A worker gets nothing else: it starts with an almost empty environment, in its kind's folder.
+- **You allow it first.** A worker is a program on your computer, so `oj render` refuses a kind with one until you run `oj grant <kind> [<patch>]`, which shows the program and its `needs` lines and records your yes in `~/.config/openjammer/grants` (or the file in `OJ_GRANTS`). The yes is for that exact version: when any file of the kind changes, it is asked again.
+- **On Linux it is confined** by Landlock to what it asked for: it reads its own folder, the system's programs and the folders it named, writes a scratch folder and the folders it named, and reaches the network only with `needs net`. The host on a `needs net` line is for you to read; the system opens or closes the network as a whole. Elsewhere, and on Linux older than 6.7, a worker is not confined: `oj` prints a note, and `OJ_REQUIRE_SANDBOX=1` refuses to start it.
+- The engine starts the program once and keeps it for every job of that kind, so a model is loaded once. A worker that fails, sends something that does not fit its ports, or does not answer in ten minutes (`OJ_JOB_SECONDS` changes that) silences its node, and the next job gets a fresh program.
+
+The two talk over the program's standard input and output. The engine sends `run`, then for each input a line `in <port> <type> <bytes>` followed by that many bytes and a new line, then `end`. The worker answers with any number of `progress <0 to 1>` lines, then for each output `out <port> <type> <bytes>` with its bytes and a new line, then `done`; or with `fail <reason>`. A number travels as text (`0.5`), a colour as four numbers with commas, a text as UTF-8, and a picture as 16 bytes of header (width, height, the format word 1 and a spare word, each four bytes, low byte first) followed by four sRGB bytes a pixel. The results of a worker are kept like those of any job.
+
 `ctl.probe` is a host kind with its own clock: it reads four numbers `rate` times a second, and `oj render --values FILE.csv` writes what it read. `ctl.print` is its twin for text: `oj render` prints a line each time the text it reads has changed. `oj check <patch> --clocks` lists the clock of every node. `examples/follow.oj` reads a level from the audio clock and a sweep that runs on the probe's clock.
 
 One thread runs every clock today, in time order: ticks that are due at the same moment run with a clock that another reads from first. Clocks on their own threads arrive with live output.
@@ -195,7 +217,7 @@ Kinds are looked up in this order, and the first folder that has a kind wins, so
 - A patch that does not compile never runs. `oj check` prints every problem at once, each naming the node and port.
 - The work order is fixed at compile time and is the same on every machine: a patch renders to the same samples each time.
 - Running a block allocates nothing.
-- A running kind cannot reach outside its own memory. It has no imports: no files, no network, no clock.
+- A running kind cannot reach outside its own memory. It has no imports: no files, no network, no clock. The one exception is a kind run by a worker, which you allow by name and version and which is confined on Linux to what its manifest asks for.
 - Building a kind is confined on Linux. `oj` compiles `kind.rs` with the host's `rustc`, and on Linux 6.2 or newer that compiler runs under Landlock: it can read its own toolchain and the system's libraries, write only inside one build folder, and (from Linux 6.7) open no TCP connection. Landlock does not cover UDP, so the compiler can still send UDP packets; run the build in a container without a network if that matters to you. The compiler gets none of the caller's environment. `oj` also refuses source that names the macros that read files or the environment (`include_bytes!`, `env!` and their relatives), inline assembly or `mod`.
 - On macOS, Windows and Linux kernels older than 6.2 the compiler does not count as confined and you should rely only on that refusal. Linux 5.13 to 6.1 still applies the limits it has, but they cannot stop the compiler from emptying a file. `oj` prints a note when this happens. Build kinds from people you do not trust in a container there, or set `OJ_REQUIRE_SANDBOX=1` to make such a build fail. A program that uses the `oj` library directly must call `kinds::confine_builds_with` to get the confined compiler.
 - A kind that panics, or runs past its time limit, is stopped and outputs silence. The rest of the patch keeps running and `oj render` reports the fault.
@@ -223,7 +245,7 @@ Kinds are looked up in this order, and the first folder that has a kind wins, so
 - Picture formats other than 8-bit sRGB, reading picture and video files, and compressed PNG output. A picture is copied into a kind's memory when it changes and out again when one is made; that copy is the sandbox's cost per megapixel and has not been measured yet.
 - Live audio output, live reload on save and the ops socket that a canvas or agent connects to. Edits go through the file today.
 - A patch used as a kind inside another patch.
-- Kinds run by a worker program, and the `needs` lines that grant one the network or files (image generation needs both). The manifest already reads `worker` and `needs` lines and refuses them.
+- A shipped image generation kind: the worker mechanism it needs is built, a kind that calls a real service is not. Confining a worker on macOS and Windows, and limiting a worker's network to the host it names.
 - Plugin hosting (VST, CLAP) and hardware drivers.
 - Changing a kind's `State` layout resets that kind's nodes; there is no migration.
 

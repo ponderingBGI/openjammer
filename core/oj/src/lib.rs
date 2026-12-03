@@ -11,6 +11,7 @@ pub mod kinds;
 pub mod png;
 pub mod sandbox;
 pub mod wav;
+pub mod worker;
 
 use kinds::Library;
 use oj_core::{compile, Engine, Patch};

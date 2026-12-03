@@ -29,7 +29,7 @@ const EVENT_BYTES: usize = 16;
 /// Bytes of a blob port's buffer: the address and the length of the blob.
 const BLOB_HEAD: usize = 16;
 /// The largest blob one output may publish.
-const MAX_BLOB: usize = 1 << 28;
+pub const MAX_BLOB: usize = 1 << 28;
 /// Bytes before a picture's pixels: width, height, format and a spare word.
 pub const PICTURE_HEAD: usize = 16;
 /// The one pixel format so far: 8-bit sRGB with straight alpha.
@@ -53,6 +53,15 @@ pub fn picture_size(bytes: &[u8]) -> Option<(u32, u32)> {
 const PATIENCE: u64 = 2;
 /// Watchdog ticks a job may run for: ten minutes.
 const JOB_PATIENCE: u64 = 12_000;
+/// Watchdog ticks a job may run for: `OJ_JOB_SECONDS` when it is set, for
+/// jobs that are known to be quick or slow.
+fn job_patience() -> u64 {
+    let seconds = std::env::var("OJ_JOB_SECONDS")
+        .ok()
+        .and_then(|s| s.parse::<u64>().ok());
+    seconds.map_or(JOB_PATIENCE, |s| s.max(1) * 1000 / TICK.as_millis() as u64)
+}
+
 /// How often the watchdog ticks. A kind stuck for two ticks is stopped.
 const TICK: Duration = Duration::from_millis(50);
 
@@ -91,6 +100,8 @@ enum Target {
     Print,
     /// The host's `picture.out`: records the picture it is given.
     Picture,
+    /// A job run by the worker program with this index.
+    Worker(usize),
     /// A node whose kind trapped. It outputs silence from then on.
     Faulted,
 }
@@ -101,6 +112,15 @@ struct Plan {
     state: usize,
     /// A job runs only when its inputs have changed.
     job: bool,
+}
+
+/// A kind run by a worker program, which is started when it is first needed.
+struct Worked {
+    spec: KindSpec,
+    dir: PathBuf,
+    identity: [u8; 32],
+    allowed: crate::worker::Allowed,
+    running: Option<crate::worker::Worker>,
 }
 
 /// What a job's outputs held when it finished.
@@ -225,6 +245,8 @@ pub struct Sandbox {
     pub results: Results,
     seen: HashMap<String, Seen>,
     patience: u64,
+    worked: Vec<Worked>,
+    worked_by_kind: HashMap<String, usize>,
     watchdog_stop: Arc<AtomicBool>,
 }
 
@@ -261,6 +283,8 @@ impl Sandbox {
             results: Results::default(),
             seen: HashMap::new(),
             patience: PATIENCE,
+            worked: Vec::new(),
+            worked_by_kind: HashMap::new(),
             watchdog_stop: stop,
         })
     }
@@ -280,6 +304,49 @@ impl Sandbox {
                 (None, _) if id == "ctl.print" => Target::Print,
                 (None, _) if id == "picture.out" => Target::Picture,
                 (None, _) => Target::Out,
+                (Some(dir), _) if !found.spec.worker.is_empty() => {
+                    let identity = library.identity(id)?;
+                    if !library.allowed(id)? {
+                        let needs: Vec<String> = found
+                            .spec
+                            .needs
+                            .iter()
+                            .map(|(what, detail)| format!("{what} {detail}").trim().to_string())
+                            .collect();
+                        return Err(format!(
+                            "kind '{id}' is run by a program on this computer ('{}'){}. \
+                             If you trust this version of it, allow it with: oj grant {id}",
+                            found.spec.worker.join(" "),
+                            if needs.is_empty() {
+                                String::new()
+                            } else {
+                                format!(" and needs: {}", needs.join("; "))
+                            }
+                        ));
+                    }
+                    let worked = Worked {
+                        spec: found.spec.clone(),
+                        dir: dir.clone(),
+                        identity,
+                        allowed: crate::worker::Allowed::from_needs(&found.spec.needs)?,
+                        running: None,
+                    };
+                    // A changed worker is another program: the old one stops.
+                    let at = match self.worked_by_kind.get(id) {
+                        Some(&at) if self.worked[at].identity == identity => at,
+                        Some(&at) => {
+                            self.worked[at] = worked;
+                            at
+                        }
+                        None => {
+                            self.worked.push(worked);
+                            self.worked_by_kind
+                                .insert(id.clone(), self.worked.len() - 1);
+                            self.worked.len() - 1
+                        }
+                    };
+                    Target::Worker(at)
+                }
                 (Some(_), Some(&k)) => Target::Wasm(k),
                 (Some(_), None) => {
                     let (wasm, _) = library.wasm(id)?;
@@ -471,10 +538,11 @@ impl Runner for Sandbox {
                 }
                 return;
             }
+            Target::Worker(_) => return self.run_job(plan, step, io),
             Target::Faulted => return silence(step, io),
         };
         if plan.job {
-            return self.run_job(k, plan, step, io);
+            return self.run_job(plan, step, io);
         }
         self.run_wasm(k, plan, step, io);
     }
@@ -690,9 +758,92 @@ impl Sandbox {
         }
     }
 
+    /// Hand one job to its worker program and publish what comes back,
+    /// checked like the outputs of any kind.
+    fn run_worker(&mut self, w: usize, step: &Step, io: &mut Io<'_>) {
+        use crate::worker::{Item, Worker};
+        let worked = &mut self.worked[w];
+        let join = |parts: [f32; 4]| parts.map(|v| v.to_string()).join(",");
+        let inputs: Vec<Item> = worked
+            .spec
+            .ins
+            .iter()
+            .zip(&step.ins)
+            .map(|(port, input)| Item {
+                port: port.name.clone(),
+                ty: port.ty.clone(),
+                bytes: match input.slot {
+                    Slot::Colour(_) => join(io.colour(input)).into_bytes(),
+                    Slot::Blob(_) => io.blob(input).to_vec(),
+                    _ => io.value(input).to_string().into_bytes(),
+                },
+            })
+            .collect();
+        let answer = match &mut worked.running {
+            Some(worker) => Ok(worker),
+            none => Worker::start(
+                Library::helper().map(PathBuf::as_path),
+                &worked.dir,
+                &worked.spec.worker,
+                &worked.allowed,
+            )
+            .map(|worker| none.insert(worker)),
+        }
+        .and_then(|worker| {
+            let seconds = job_patience() * TICK.as_millis() as u64 / 1000;
+            worker.run(&inputs, Duration::from_secs(seconds))
+        });
+        let outs = match answer {
+            Ok(outs) => outs,
+            Err(reason) => {
+                // Whatever went wrong, the next job gets a fresh program.
+                self.worked[w].running = None;
+                return self.fault(step, io, &reason);
+            }
+        };
+        let mut wrong = None;
+        for item in outs {
+            let ports = worked.spec.outs.iter().zip(&step.outs);
+            let Some((port, slot)) = ports.into_iter().find(|(p, _)| p.name == item.port) else {
+                wrong = Some(format!(
+                    "its worker sent an output '{}' it does not have",
+                    item.port
+                ));
+                break;
+            };
+            let text = String::from_utf8_lossy(&item.bytes);
+            let numbers: Vec<f32> = text
+                .split(',')
+                .filter_map(|word| word.trim().parse().ok())
+                .filter(|v: &f32| v.is_finite())
+                .collect();
+            match (port.ty.as_str(), numbers.as_slice()) {
+                ("number", [v]) => io.set_value(*slot, *v),
+                ("colour", [r, g, b, a]) => io.set_colour(*slot, [*r, *g, *b, *a]),
+                ("number" | "colour", _) => {
+                    wrong = Some(format!(
+                        "its worker sent '{text}' as the {} '{}'",
+                        port.ty, port.name
+                    ));
+                }
+                ("text", _) => io.set_blob(*slot, Blob::from(text.as_bytes())),
+                ("picture", _) if picture_size(&item.bytes).is_none() => {
+                    wrong = Some(format!(
+                        "its worker sent a picture '{}' whose size does not match its pixels",
+                        port.name
+                    ));
+                }
+                _ => io.set_blob(*slot, Blob::from(item.bytes)),
+            }
+        }
+        if let Some(reason) = wrong {
+            self.fault(step, io, &reason);
+        }
+    }
+
     /// Run a job node if its inputs have changed since it last ran, or
     /// answer from the results when the same request was made before.
-    fn run_job(&mut self, k: usize, plan: Plan, step: &Step, io: &mut Io<'_>) {
+    fn run_job(&mut self, plan: Plan, step: &Step, io: &mut Io<'_>) {
         let mut numbers = Vec::new();
         let mut blobs = Vec::new();
         for input in &step.ins {
@@ -710,8 +861,20 @@ impl Sandbox {
                 return;
             }
         }
+        let (identity, types): (_, Vec<String>) = match plan.target {
+            Target::Wasm(k) => (self.loaded[k].identity, self.loaded[k].types.clone()),
+            Target::Worker(w) => {
+                let spec = &self.worked[w].spec;
+                let ports = spec.ins.iter().chain(&spec.outs);
+                (
+                    self.worked[w].identity,
+                    ports.map(|p| p.ty.clone()).collect(),
+                )
+            }
+            _ => return,
+        };
         let mut key = hash::Sha256::default();
-        key.piece(&self.loaded[k].identity);
+        key.piece(&identity);
         for number in &numbers {
             key.update(&number.to_le_bytes());
         }
@@ -721,7 +884,7 @@ impl Sandbox {
         let key = key.finish();
         // The last two outputs are the job's own: busy and progress.
         let (outs, own) = step.outs.split_at(step.outs.len().saturating_sub(2));
-        let types: Vec<&str> = self.loaded[k].types[step.ins.len()..][..outs.len()]
+        let types: Vec<&str> = types[step.ins.len()..][..outs.len()]
             .iter()
             .map(String::as_str)
             .collect();
@@ -737,14 +900,21 @@ impl Sandbox {
                 self.results.reused += 1;
             }
             None => {
-                // A job is a function of its inputs: it starts from a clean
-                // state every time, and may run for much longer than a block.
-                let loaded = &self.loaded[k];
-                let state = plan.state..plan.state + loaded.state_bytes;
-                loaded.memory.data_mut(&mut self.store)[state].fill(0);
-                self.patience = JOB_PATIENCE;
-                self.run_wasm(k, plan, step, io);
-                self.patience = PATIENCE;
+                match plan.target {
+                    Target::Worker(w) => self.run_worker(w, step, io),
+                    Target::Wasm(k) => {
+                        // A job is a function of its inputs: it starts from a
+                        // clean state every time, and may run for much longer
+                        // than a block.
+                        let loaded = &self.loaded[k];
+                        let state = plan.state..plan.state + loaded.state_bytes;
+                        loaded.memory.data_mut(&mut self.store)[state].fill(0);
+                        self.patience = job_patience();
+                        self.run_wasm(k, plan, step, io);
+                        self.patience = PATIENCE;
+                    }
+                    _ => {}
+                }
                 if matches!(self.plan[step.node as usize].target, Target::Faulted) {
                     return;
                 }
