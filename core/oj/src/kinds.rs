@@ -413,13 +413,18 @@ impl Library {
         std::fs::create_dir_all(&build)
             .map_err(|e| format!("cannot create {}: {e}", build.display()))?;
         let built = Self::build(id, dir, &build, &wrapper, &source);
+        // The module is read where the compiler left it, in the folder only
+        // this call uses, and those bytes are what runs and what is written
+        // down: the copy in the cache is for later runs, and is checked then.
         let moved = built.and_then(|took| {
-            std::fs::rename(build.join("kind.wasm"), &module)
+            let made = build.join("kind.wasm");
+            let bytes = std::fs::read(&made).map_err(|e| format!("{}: {e}", made.display()))?;
+            std::fs::rename(&made, &module)
                 .map_err(|e| format!("cannot write {}: {e}", module.display()))?;
-            Ok(took)
+            Ok((bytes, took))
         });
         let _ = std::fs::remove_dir_all(&build);
-        let took = moved?;
+        let (bytes, took) = moved?;
         // This build replaces every older build of the same kind.
         for old in std::fs::read_dir(&cache).into_iter().flatten().flatten() {
             let name = old.file_name().to_string_lossy().into_owned();
@@ -430,7 +435,6 @@ impl Library {
                 let _ = std::fs::remove_file(old.path());
             }
         }
-        let bytes = std::fs::read(&module).map_err(|e| format!("{}: {e}", module.display()))?;
         remember_built(&version, &bytes);
         Ok((bytes, took))
     }
