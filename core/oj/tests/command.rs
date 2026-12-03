@@ -371,6 +371,74 @@ fn a_trigger_that_carries_no_real_number_arrives_as_zero() {
 }
 
 #[test]
+fn clocks_tick_in_time_order_without_drift_at_a_rate_something_drives() {
+    let scratch = Scratch::new("ticks");
+    let rows = |patch: &str, seconds: &str| -> Vec<Vec<f32>> {
+        let csv = scratch.0.join("v.csv");
+        let ran = oj(&[
+            "render",
+            patch,
+            "--seconds",
+            seconds,
+            "--rate",
+            "8000",
+            "--values",
+            &csv.display().to_string(),
+        ]);
+        assert!(ran.ok, "{}", ran.err);
+        let text = std::fs::read_to_string(&csv).unwrap();
+        let cells = |line: &str| -> Vec<f32> {
+            let numbers = line.split(',').filter_map(|cell| cell.parse().ok());
+            numbers.collect()
+        };
+        text.lines().skip(1).map(cells).collect()
+    };
+
+    // The rate comes from a node on the probe's own clock, and is known
+    // before the first tick is timed.
+    let patch = scratch.write(
+        "rate.oj",
+        "node fast ctl.scale low=100 high=100\nnode look ctl.probe\nwire fast.value -> look.rate\n",
+    );
+    assert_eq!(rows(&patch, "1").len(), 100);
+
+    // A counter with its own clock and a probe, both 1,000 times a second:
+    // eight ticks of each fall in the first block, and the probe sees the
+    // counter as it was at each of them.
+    scratch.kind(
+        "test.count",
+        "kind test.count\nclock own\nin rate value default=1000 min=1 max=1000\nout value value\n",
+        "pub struct State { ticks: f32 }\n\
+         pub fn process(state: &mut State, p: &Ports) {\n\
+             if p.frames > 0 { state.ticks += 1.0; }\n\
+             p.set(OUT_VALUE, state.ticks);\n\
+         }\n",
+    );
+    let patch = scratch.write(
+        "order.oj",
+        "node look ctl.probe rate=1000\nnode count test.count\nwire count.value -> look.a\n",
+    );
+    let seen: Vec<f32> = rows(&patch, "0.008").iter().map(|row| row[1]).collect();
+    assert_eq!(seen, [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]);
+
+    // 900 ticks a second do not divide 8,000 frames. A sweep on that clock
+    // is still back where it started after exactly one second.
+    let patch = scratch.write(
+        "drift.oj",
+        "node sweep ctl.lfo rate=1\nnode look ctl.probe rate=900\nwire sweep.value -> look.a\n",
+    );
+    let read = rows(&patch, "1.2");
+    assert_eq!(read.len(), 1080);
+    for k in [0, 100, 179] {
+        let (now, later) = (read[k][1], read[k + 900][1]);
+        assert!(
+            (now - later).abs() < 0.002,
+            "reading {k}: {now} then {later}"
+        );
+    }
+}
+
+#[test]
 fn a_probe_reads_on_its_own_clock_and_check_lists_the_clocks() {
     let example = core_dir().join("examples/follow.oj");
     let example = example.display().to_string();

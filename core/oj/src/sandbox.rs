@@ -271,6 +271,8 @@ impl Runner for Sandbox {
                 }
                 return;
             }
+            // The run for no frames before time starts is not a reading.
+            Target::Probe if io.frames == 0 => return,
             Target::Probe => {
                 // Input 0 is the rate, which the host reads to time the ticks.
                 let mut read = [0.0; 4];
