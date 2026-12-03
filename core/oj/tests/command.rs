@@ -2231,3 +2231,70 @@ fn a_layout_is_made_checked_edited_and_merged_like_a_patch() {
         "node osc place x=-100 y=0\nnode out place x=480 y=300\n"
     );
 }
+
+#[test]
+fn an_op_can_mend_a_layout_that_is_wrong() {
+    let scratch = Scratch::new("layout-mend");
+    let patch = scratch.write("song.oj", "node osc audio.saw\n");
+    let layout = scratch.write("song.oj.layout", "node osc place w=-5\n");
+    assert!(!oj(&["check", &patch]).ok);
+    // An op that leaves it wrong is refused, one that mends it is taken.
+    let ran = oj(&["op", &layout, "set", "osc.y", "10"]);
+    assert!(!ran.ok && ran.err.contains("unchanged"), "{}", ran.err);
+    let ran = oj(&["op", &layout, "set", "osc.w", "5"]);
+    assert!(ran.ok, "{}", ran.err);
+    assert!(oj(&["check", &patch]).ok);
+}
+
+#[test]
+fn a_drawing_with_the_id_of_a_node_is_said_and_not_passed_over() {
+    let scratch = Scratch::new("layout-taken");
+    let patch = scratch.write("song.oj", "node osc audio.saw\nnode lp audio.lowpass\n");
+    scratch.write("song.oj.layout", "node osc draw.text text=\"the bass\"\n");
+    let ran = oj(&["layout", &patch]);
+    assert!(
+        !ran.ok && ran.err.contains("`osc` is a draw.text"),
+        "{}",
+        ran.err
+    );
+    let ran = oj(&["check", &patch]);
+    assert!(
+        ran.ok && ran.out.contains("`osc` is a draw.text"),
+        "{}",
+        ran.out
+    );
+}
+
+#[test]
+fn a_layout_alone_on_one_side_still_gets_its_log_when_patches_merge() {
+    let scratch = Scratch::new("layout-one-side");
+    let a = scratch.write("a/song.oj", "node osc audio.saw\n");
+    let b = scratch.write("b/song.oj", "node osc audio.saw\n");
+    scratch.write("a/song.oj.layout", "node osc place x=40\n");
+    let ran = oj(&["merge", &a, &b]);
+    assert!(ran.ok, "{}", ran.err);
+    assert!(std::path::Path::new(&format!("{a}.layout.log")).exists());
+}
+
+#[test]
+fn layout_ops_made_at_the_same_moment_all_arrive() {
+    let scratch = Scratch::new("layout-turns");
+    let patch = scratch.write("song.oj", "node osc audio.saw\n");
+    let layout = scratch.write("song.oj.layout", "");
+    let _ = patch;
+    let writers: Vec<_> = (0..12)
+        .map(|i| {
+            let layout = layout.clone();
+            std::thread::spawn(move || {
+                let id = format!("note{i}");
+                let ran = oj(&["op", &layout, "node", &id, "draw.text", "x=1"]);
+                assert!(ran.ok, "{}", ran.err);
+            })
+        })
+        .collect();
+    for writer in writers {
+        writer.join().unwrap();
+    }
+    let kept = std::fs::read_to_string(&layout).unwrap();
+    assert_eq!(kept.lines().count(), 12, "{kept}");
+}

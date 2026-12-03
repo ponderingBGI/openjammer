@@ -255,6 +255,12 @@ fn check(path: &Path, args: &Args) -> Outcome {
                 gone.join(", ")
             );
         }
+        for drawing in oj::layout::taken(&loaded.patch, &layout) {
+            println!(
+                "note: `{}` is a {} with the id of a node of the patch, so the node has no place; give the drawing another id",
+                drawing.id, drawing.kind
+            );
+        }
     }
     if args.clocks {
         let program = compile(&loaded.patch, &loaded.library.specs())
@@ -398,7 +404,8 @@ fn run_render(path: &Path, args: &Args) -> Outcome {
 fn apply_op(path: &Path, line: &str, args: &Args) -> Outcome {
     // The text read here is the text that is checked and the text that is
     // written back, so the file never receives an op that was checked
-    // against something else.
+    // against something else, and nobody else writes it in between.
+    let _turn = oj::turn(path).map_err(|e| vec![format!("{}: {e}", path.display())])?;
     let mut text =
         std::fs::read_to_string(path).map_err(|e| vec![format!("{}: {e}", path.display())])?;
     let op = Op::parse(line)
@@ -409,7 +416,12 @@ fn apply_op(path: &Path, line: &str, args: &Args) -> Outcome {
         lines
     };
     let undo = if oj::layout::is_layout(path) {
-        let mut layout = oj::layout::read(&path.display().to_string(), &text)?;
+        // Like a patch, a layout is checked after the op and not before, so
+        // an op can mend a layout that is wrong.
+        let mut layout = Patch::parse(&text).map_err(|errors| {
+            let named = errors.iter().map(|e| format!("{}: {e}", path.display()));
+            named.collect::<Vec<_>>()
+        })?;
         let undo = layout.apply(&op).map_err(|e| vec![e.to_string()])?;
         oj::layout::check(&layout).map_err(refused)?;
         undo
@@ -613,6 +625,7 @@ fn merge_file(path: &Path, other: Option<&Path>, args: &Args) -> Outcome {
     };
     let name = path.display();
     let peer = oj::sync::peer().map_err(|e| vec![e])?;
+    let _turn = oj::turn(path).map_err(|e| vec![format!("{name}: {e}")])?;
     let mut text = read(path)?;
     let mut mine = oj::sync::open(path, &text, &peer)?;
     if let Some(other) = other {
@@ -699,12 +712,14 @@ fn merge(path: &Path, other: Option<&Path>, args: &Args) -> Outcome {
     let theirs = other.map(oj::layout::file);
     let second = match (beside.exists(), &theirs) {
         _ if oj::layout::is_layout(path) => Ok(()),
-        (true, None) => merge_file(&beside, None, args),
         (true, Some(theirs)) if theirs.exists() => merge_file(&beside, Some(theirs), args),
         (false, Some(theirs)) if theirs.exists() => std::fs::write(&beside, "")
             .map_err(|e| vec![format!("{}: {e}", beside.display())])
             .and_then(|()| merge_file(&beside, Some(theirs), args)),
-        _ => Ok(()),
+        // The other side has no layout: the log of this one still takes in
+        // what was edited here.
+        (true, _) => merge_file(&beside, None, args),
+        (false, _) => Ok(()),
     };
     match (first, second) {
         (Ok(()), Ok(())) => Ok(()),
@@ -727,7 +742,26 @@ fn layout(path: &Path) -> Outcome {
             .collect::<Vec<_>>()
     })?;
     let beside = oj::layout::file(path);
+    let _turn = oj::turn(&beside).map_err(|e| vec![format!("{}: {e}", beside.display())])?;
     let (mut text, layout) = read_layout(&beside)?.unwrap_or_default();
+    // An id is used once in a layout, so a drawing that has the id of a node
+    // leaves that node without a place. That is said, not passed over.
+    let taken = oj::layout::taken(&patch, &layout);
+    if !taken.is_empty() {
+        let mut lines: Vec<String> = taken
+            .iter()
+            .map(|n| {
+                format!(
+                    "{}: `{}` is a {} with the id of a node of the patch, so the node can have no place",
+                    beside.display(),
+                    n.id,
+                    n.kind
+                )
+            })
+            .collect();
+        lines.push("give the drawing another id, then run `oj layout` again".to_string());
+        return Err(lines);
+    }
     let ops = oj::layout::tidy(&patch, &layout);
     if ops.is_empty() {
         println!("{}: every node has its place", beside.display());

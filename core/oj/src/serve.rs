@@ -611,9 +611,10 @@ impl Service {
                 .map(|l| format!("kind {}", l.trim().trim_end_matches(',')))
                 .collect()),
             ["check"] => self.check(),
-            ["layout"] => self.layout().map(|(_, layout)| {
+            ["layout"] => self.layout().and_then(|(_, layout)| {
+                crate::layout::check(&layout)?;
                 let ops = layout.ops();
-                ops.iter().map(|op| format!("at {op}")).collect()
+                Ok(ops.iter().map(|op| format!("at {op}")).collect())
             }),
             ["layout", ..] => {
                 let op = line.trim_start().trim_start_matches("layout");
@@ -646,7 +647,8 @@ impl Service {
 
     /// The layout beside the patch, as its file holds it now. The engine
     /// does not run a layout, so it keeps none in memory: the file is the
-    /// layout, whoever wrote it last.
+    /// layout, whoever wrote it last. It is parsed here and not checked, so
+    /// that an op can mend a layout that is wrong.
     fn layout(&self) -> Result<(String, Patch), Vec<String>> {
         let file = crate::layout::file(&self.path);
         let text = match std::fs::read_to_string(&file) {
@@ -654,7 +656,10 @@ impl Service {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
             Err(e) => return Err(vec![format!("{}: {e}", file.display())]),
         };
-        let layout = crate::layout::read(&file.display().to_string(), &text)?;
+        let layout = Patch::parse(&text).map_err(|errors| {
+            let named = errors.iter().map(|e| format!("{}: {e}", file.display()));
+            named.collect::<Vec<_>>()
+        })?;
         Ok((text, layout))
     }
 
@@ -663,6 +668,10 @@ impl Service {
         let op = Op::parse(line)
             .map_err(|e| vec![e.to_string()])?
             .ok_or_else(|| vec!["empty op".to_string()])?;
+        let file = crate::layout::file(&self.path);
+        // Read, checked and replaced in one turn: `oj op` and `oj layout`
+        // write the same file from other processes.
+        let _turn = crate::turn(&file).map_err(|e| vec![format!("{}: {e}", file.display())])?;
         let (mut text, mut layout) = self.layout()?;
         let undo = layout.apply(&op).map_err(|e| vec![e.to_string()])?;
         crate::layout::check(&layout)?;
@@ -670,7 +679,6 @@ impl Service {
             text.push('\n');
         }
         text.push_str(&format!("{op}\n"));
-        let file = crate::layout::file(&self.path);
         crate::replace(&file, &text).map_err(|e| vec![format!("{}: {e}", file.display())])?;
         self.tell_all(&format!("layout {op}"));
         Ok(undo.iter().map(|op| format!("undo {op}")).collect())
@@ -701,6 +709,8 @@ impl Service {
         let op = Op::parse(line)
             .map_err(|e| vec![e.to_string()])?
             .ok_or_else(|| vec!["empty op".to_string()])?;
+        let _turn =
+            crate::turn(&self.path).map_err(|e| vec![format!("{}: {e}", self.path.display())])?;
         // A save that the watcher has not seen yet comes first: the op is
         // made on the file as it is, not on the text from before the save.
         let saved = {

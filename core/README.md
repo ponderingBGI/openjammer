@@ -355,6 +355,8 @@ oj tell song.oj layout set lp.y 200        # or through the engine, which tells 
 - One unit is one pixel at a zoom of one. `x` grows to the right, `y` downwards. Every item also takes `z`: items are drawn from the lowest `z` up, and items with the same `z` in the order of their ids. The order of the file means nothing, as in a patch, so a merge keeps what is on top.
 - `oj check song.oj` checks the layout too: an unknown kind, a value out of range or a wire in a layout is a problem. A place whose node is gone is only noted, and `oj layout` removes it.
 - `oj layout` puts new nodes in columns from left to right along the wires, below what already stands in a column, and never moves a place that exists.
+- An id is used once in a layout, so a drawing with the id of a node leaves that node without a place: `oj check` notes it and `oj layout` refuses until the drawing has another id.
+- Every writer of a patch or a layout (`oj op`, `oj layout`, `oj merge`, the engine) waits for its turn at the file, so ops made at the same moment from several programs all arrive. An op is checked after it is applied, so an op can mend a layout that is wrong.
 - Through the engine, `layout <op>` is answered like an op and said to every client as `layout <op>`; `layout` alone lists the file as `at <op>` lines. The engine keeps no layout in memory: the file is the layout, so an edit by hand is there at the next request.
 - `oj merge` merges the layout beside a patch with it, by the same rules and with a log of its own (`song.oj.layout.log`).
 

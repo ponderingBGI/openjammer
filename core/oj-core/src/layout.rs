@@ -131,6 +131,14 @@ pub fn stale_places<'a>(patch: &Patch, layout: &'a Patch) -> Vec<&'a str> {
         .collect()
 }
 
+/// The drawings that have the id of a node of the patch. An id is used once
+/// in a layout, so such a node can have no place until the drawing has
+/// another id: [`tidy_layout`] leaves it out, and the caller says so.
+pub fn taken_ids<'a>(patch: &Patch, layout: &'a Patch) -> Vec<&'a Node> {
+    let drawings = layout.nodes.iter().filter(|n| n.kind != "place");
+    drawings.filter(|n| patch.node(&n.id).is_some()).collect()
+}
+
 /// The ops that tidy a layout for a patch: a place for every node that has
 /// none, and no place for a node that is gone. Places that exist stay where
 /// they are.

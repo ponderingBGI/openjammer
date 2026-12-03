@@ -48,7 +48,8 @@ pub use compile::{
 pub use exec::{Blob, Engine, Event, Io, Runner, EVENTS_PER_BLOCK};
 pub use kind::{parse_kind, Fail, Flow, KindSpec, Kinds, PortSpec, MAX_CHANNELS};
 pub use layout::{
-    check_layout, drawn as drawn_layout, layout_kinds, stale_places, tidy_layout, LAYOUT_KINDS,
+    check_layout, drawn as drawn_layout, layout_kinds, stale_places, taken_ids, tidy_layout,
+    LAYOUT_KINDS,
 };
 pub use patch::{Node, Op, Patch, PortRef, Wire};
 pub use sync::{diff, Clock, Doc, Stamp, Stamped};

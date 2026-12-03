@@ -13,7 +13,8 @@
 
 use oj_core::Patch;
 pub use oj_core::{
-    check_layout as check, layout_kinds as kinds, stale_places as stale, tidy_layout as tidy,
+    check_layout as check, layout_kinds as kinds, stale_places as stale, taken_ids as taken,
+    tidy_layout as tidy,
 };
 use std::path::{Path, PathBuf};
 
