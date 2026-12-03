@@ -61,18 +61,18 @@ fn built_file() -> Option<PathBuf> {
 }
 
 /// A new folder for one build, which only this user can open. It lies beside
-/// the list of builds, outside any kinds folder; without a home folder it
-/// lies in the cache of the kinds folder. A folder that is already there is
-/// never taken over.
-fn build_folder(cache: &Path, turn: &str) -> Result<PathBuf, String> {
-    let base = match built_file() {
+/// the list of builds, or in the system's folder for temporary files when
+/// there is no home folder: never in a kinds folder, which others may be
+/// able to write. A folder that is already there is never taken over.
+fn build_folder(built: Option<PathBuf>, turn: &str) -> Result<PathBuf, String> {
+    let base = match built {
         Some(file) => file.with_file_name("builds"),
-        None => cache.to_path_buf(),
+        None => std::env::temp_dir(),
     };
     let mut maker = std::fs::DirBuilder::new();
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut maker, 0o700);
-    let build = base.join(format!("build.{turn}"));
+    let build = base.join(format!("openjammer-build.{turn}"));
     maker
         .recursive(true)
         .create(&base)
@@ -432,7 +432,7 @@ impl Library {
             std::process::id(),
             BUILDS.fetch_add(1, Ordering::Relaxed)
         );
-        let build = build_folder(&cache, &turn)?;
+        let build = build_folder(built_file(), &turn)?;
         std::fs::create_dir_all(&cache)
             .map_err(|e| format!("cannot create {}: {e}", cache.display()))?;
         let built = Self::build(id, dir, &build, &wrapper, &source);
@@ -838,6 +838,28 @@ fn quote(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_build_folder_is_new_private_and_outside_the_kinds_folder() {
+        let turn = format!("test.{}", std::process::id());
+        // Without a home folder it lies with the temporary files.
+        let build = build_folder(None, &turn).unwrap();
+        assert_eq!(build.parent().unwrap(), std::env::temp_dir());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&build).unwrap().permissions().mode();
+            assert_eq!(mode & 0o077, 0, "others can open the build folder");
+        }
+        // A folder that is already there is not taken over.
+        assert!(build_folder(None, &turn).is_err());
+        std::fs::remove_dir(&build).unwrap();
+        // With a list of builds it lies beside the list.
+        let home = std::env::temp_dir().join(format!("oj-build-home.{}", std::process::id()));
+        let build = build_folder(Some(home.join("built")), &turn).unwrap();
+        assert_eq!(build.parent().unwrap(), home.join("builds"));
+        std::fs::remove_dir_all(&home).unwrap();
+    }
 
     #[test]
     fn a_required_sandbox_refuses_an_unconfined_build() {
