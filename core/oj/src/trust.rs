@@ -182,19 +182,36 @@ pub fn problems(path: &Path, patch: &Patch, library: &Library) -> Vec<String> {
         Ok(pins) => pins,
         Err(problems) => return problems,
     };
-    let now = match hashes(&used(patch, library), library) {
+    // With no pins in open mode there is nothing to hold a kind to, and a
+    // patch is checked with the manifests alone, as before.
+    if mode == Mode::Open && pins.is_none() {
+        return Vec::new();
+    }
+    let shipped = kinds::shipped_root();
+    let is_ours = |id: &str| {
+        let dir = library.kinds.get(id).and_then(|found| found.dir.as_ref());
+        dir.is_some_and(|dir| dir.starts_with(&shipped))
+    };
+    // Only a kind that is held to something is hashed: one that is pinned,
+    // or one the mode wants pinned.
+    let mut held = used(patch, library);
+    held.retain(|id| {
+        let pinned = pins.as_ref().is_some_and(|pins| pins.contains_key(id));
+        pinned
+            || match mode {
+                Mode::Open => false,
+                Mode::Cautious => !is_ours(id),
+                Mode::Locked => true,
+            }
+    });
+    let now = match hashes(&held, library) {
         Ok(now) => now,
         Err(problems) => return problems,
     };
-    let shipped = kinds::shipped_root();
     let mut problems = Vec::new();
     for (id, hash) in &now {
         let pinned = pins.as_ref().and_then(|pins| pins.get(id));
-        let ours = library
-            .kinds
-            .get(id)
-            .and_then(|found| found.dir.as_ref())
-            .is_some_and(|dir| dir.starts_with(&shipped));
+        let ours = is_ours(id);
         match (pinned, mode) {
             (Some(pinned), _) if pinned == hash => {}
             (Some(_), _) => problems.push(format!(

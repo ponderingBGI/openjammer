@@ -2536,3 +2536,30 @@ fn a_pinned_kind_that_changed_does_not_run_and_the_trust_mode_says_what_must_be_
         ran.err
     );
 }
+
+#[test]
+fn a_served_kind_that_was_refused_runs_once_it_is_pinned_again() {
+    let scratch = Scratch::new("servepins");
+    let manifest = "kind test.times\nclock job\nin v value\nout by value\n";
+    let source = "pub struct State;\npub fn process(_: &mut State, p: &Ports) {\n    p.set(OUT_BY, p.value(IN_V) * FACTOR);\n}\n";
+    scratch.kind("test.times", manifest, &source.replace("FACTOR", "10.0"));
+    let patch = scratch.write("job.oj", "node j test.times v=2\n");
+    assert!(oj(&["pin", &patch]).ok);
+    let _serving = Serving::start(&patch, &[]);
+    until("the job ran", || watched(&patch, "j.by") == 20.0);
+    scratch.write(
+        "kinds/test.times/kind.rs",
+        &source.replace("FACTOR", "100.0"),
+    );
+    until("the changed kind is refused", || {
+        !oj(&["tell", &patch, "check"]).ok
+    });
+    // The engine has looked at the changed kind and turned it down by the
+    // time the pins change, so only the pins can bring it in.
+    std::thread::sleep(std::time::Duration::from_secs(2));
+    assert_eq!(watched(&patch, "j.by"), 20.0, "the pinned program runs");
+    assert!(oj(&["pin", &patch]).ok);
+    until("the kind that was pinned again runs", || {
+        watched(&patch, "j.by") == 200.0
+    });
+}

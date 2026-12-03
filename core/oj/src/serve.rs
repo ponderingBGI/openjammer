@@ -441,12 +441,18 @@ fn look_at_files(
     mut kinds_were: Vec<(PathBuf, u64, Option<SystemTime>)>,
     tx: Sender<Said>,
 ) {
+    // The pins are looked at with the kinds: a kind that was refused for
+    // not being the pinned version is taken once it is pinned again.
+    let pins = crate::trust::pins_file(&path);
+    let mut pins_were = std::fs::read(&pins).ok();
     std::thread::spawn(move || loop {
         std::thread::sleep(LOOK);
         let roots = kinds::roots(Some(&path), &extra);
         let kinds_are = fingerprint(&roots);
-        if kinds_are != kinds_were {
+        let pins_are = std::fs::read(&pins).ok();
+        if kinds_are != kinds_were || pins_are != pins_were {
             kinds_were = kinds_are;
+            pins_were = pins_are;
             let library = Library::discover(&roots);
             let mut problems = library.problems.clone();
             for (id, found) in &library.kinds {
@@ -762,6 +768,13 @@ impl Service {
     /// Whether what is on disk is what runs.
     fn check(&mut self) -> Result<Vec<String>, Vec<String>> {
         let mut problems = self.library.problems.clone();
+        // A kind on disk that the pins or the trust mode do not allow is
+        // not what runs: the engine keeps the program it has.
+        problems.extend(crate::trust::problems(
+            &self.path,
+            &self.patch,
+            &self.library,
+        ));
         let text = std::fs::read_to_string(&self.path).map_err(|e| vec![e.to_string()])?;
         match Patch::parse(&text) {
             Ok(patch) if patch == self.patch => {}
