@@ -536,6 +536,11 @@ impl Stage {
             _ => "it published a text, picture or bytes that do not fit what it said",
         };
         self.queue.clear();
+        // The copy of its blobs may be among what was not done, so the next
+        // node that is given the same ones copies them again.
+        if let Some(pending) = &self.pending {
+            self.modules[pending.module].laid.clear();
+        }
         self.with_step(|stage, plan, step, io| stage.fault(plan, step, io, reason));
         self.finish_step();
     }
