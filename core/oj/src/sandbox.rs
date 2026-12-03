@@ -44,7 +44,8 @@ pub fn picture_size(bytes: &[u8]) -> Option<(u32, u32)> {
     let pixels = (width as usize)
         .checked_mul(height as usize)?
         .checked_mul(4)?;
-    (word(8)? == RGBA8 && bytes.len() - PICTURE_HEAD == pixels).then_some((width, height))
+    let after = bytes.len().checked_sub(PICTURE_HEAD)?;
+    (word(8)? == RGBA8 && after == pixels).then_some((width, height))
 }
 /// How often the watchdog ticks. A kind stuck for two ticks is stopped.
 const TICK: Duration = Duration::from_millis(50);
@@ -587,5 +588,22 @@ fn silence(step: &Step, io: &mut Io<'_>) {
             // kind emits.
             Slot::Event(_) => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_picture_cut_short_in_its_header_is_refused() {
+        let mut bytes = Vec::new();
+        for word in [0u32, 0, RGBA8] {
+            bytes.extend_from_slice(&word.to_le_bytes());
+        }
+        assert_eq!(picture_size(&bytes), None);
+        bytes.extend_from_slice(&0u32.to_le_bytes());
+        assert_eq!(picture_size(&bytes), Some((0, 0)));
+        assert_eq!(picture_size(&[]), Some((0, 0)));
     }
 }
