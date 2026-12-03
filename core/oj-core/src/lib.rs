@@ -32,6 +32,7 @@
 
 extern crate alloc;
 
+pub mod abi;
 mod compile;
 mod exec;
 mod format;

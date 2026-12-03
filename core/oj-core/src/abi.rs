@@ -1,0 +1,402 @@
+//! How a node's inputs and outputs lie in the memory of its kind's module.
+//!
+//! A kind is a WebAssembly module that imports nothing. Whoever runs it owns
+//! a part of its memory: a table of port addresses, then one buffer per
+//! port, then the node states, then the texts, pictures and other bytes of
+//! the current run. A stream port's buffer holds a block of samples per
+//! channel, a number port's holds one number, a colour port's holds four, an
+//! event port's holds a count followed by the events, and a port for bytes
+//! holds their address and length.
+//!
+//! The `oj` host and a page in a browser both run kinds, and both lay a run
+//! out with what is here, so a kind behaves the same in either. Every
+//! function takes `data`, a part of the kind's memory, and `base`, the
+//! address of its first byte: the host passes the whole memory, and a page
+//! passes a copy of the part it sends over.
+
+use crate::compile::{Failed, Slot, Step};
+use crate::exec::{Blob, Event, Io, EVENTS_PER_BLOCK};
+use crate::kind::{Flow, KindSpec};
+use alloc::borrow::Cow;
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+
+/// Bytes of one page of a module's memory.
+pub const PAGE: usize = 65536;
+/// An event port's buffer starts with its count, padded so events are aligned.
+pub const EVENT_HEAD: usize = 16;
+/// Bytes of one event in a kind's memory: the frame and three words.
+pub const EVENT_BYTES: usize = 16;
+/// Bytes of a blob port's buffer: the address and the length of the blob.
+pub const BLOB_HEAD: usize = 16;
+/// The largest blob one output may publish.
+pub const MAX_BLOB: usize = 1 << 28;
+/// Bytes before a picture's pixels: width, height, format and a spare word.
+pub const PICTURE_HEAD: usize = 16;
+/// The one pixel format so far: 8-bit sRGB with straight alpha.
+pub const RGBA8: u32 = 1;
+
+/// Whether `bytes` are a picture a kind may be given: empty, or a header
+/// whose size matches the pixels that follow.
+pub fn picture_size(bytes: &[u8]) -> Option<(u32, u32)> {
+    if bytes.is_empty() {
+        return Some((0, 0));
+    }
+    let word = |i: usize| Some(u32::from_le_bytes(bytes.get(i..i + 4)?.try_into().ok()?));
+    let (width, height) = (word(0)?, word(4)?);
+    let pixels = (width as usize)
+        .checked_mul(height as usize)?
+        .checked_mul(4)?;
+    let after = bytes.len().checked_sub(PICTURE_HEAD)?;
+    (word(8)? == RGBA8 && after == pixels).then_some((width, height))
+}
+
+fn word(data: &[u8], at: usize) -> u32 {
+    let b = &data[at..at + 4];
+    u32::from_le_bytes([b[0], b[1], b[2], b[3]])
+}
+
+fn number(bytes: &[u8]) -> f32 {
+    let v = f32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+    if v.is_finite() {
+        v
+    } else {
+        0.0
+    }
+}
+
+/// Where the ports of one kind lie in its module's memory.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Layout {
+    /// Address of the table: one address per port, then the address where
+    /// the blobs of the current run end, then how many channels each port
+    /// has in this run.
+    pub table: usize,
+    /// Address of each port's buffer, inputs first.
+    pub ports: Vec<usize>,
+    /// For each port, inputs first: whether its events carry a number.
+    pub triggers: Vec<bool>,
+    /// For each port, inputs first: its type.
+    pub types: Vec<String>,
+    /// Whether a port carries a blob, so each run lays blobs out in memory.
+    pub has_blobs: bool,
+    /// The first address after the port buffers, where node states start.
+    pub end: usize,
+}
+
+impl Layout {
+    /// The layout of `spec` with its table at `table`, which is where the
+    /// memory the module brought with it ends, for blocks of up to
+    /// `max_block` frames.
+    pub fn new(spec: &KindSpec, table: usize, max_block: usize) -> Layout {
+        let ports_of = || spec.ins.iter().chain(&spec.outs);
+        let count = ports_of().count();
+        let mut next = table + ((count * 2 + 1) * 4).next_multiple_of(16);
+        let mut ports = Vec::with_capacity(count);
+        for p in ports_of() {
+            // A stream port has room for the most channels it may carry.
+            let counts = p.formats.iter().filter_map(|f| f.parse::<usize>().ok());
+            let channels = counts.max().unwrap_or(1);
+            ports.push(next);
+            next += match (p.flow, p.ty.as_str()) {
+                (Flow::Stream, _) => max_block * 4 * channels,
+                (Flow::Value, "colour") => 16,
+                (Flow::Value, "number") => 4,
+                (Flow::Value, _) => BLOB_HEAD,
+                (Flow::Event, _) => EVENT_HEAD + EVENTS_PER_BLOCK * EVENT_BYTES,
+            }
+            .next_multiple_of(16);
+        }
+        Layout {
+            table,
+            ports,
+            triggers: ports_of()
+                .map(|p| p.flow == Flow::Event && p.ty == "trigger")
+                .collect(),
+            types: ports_of().map(|p| p.ty.to_string()).collect(),
+            has_blobs: spec.has_blobs(),
+            end: next,
+        }
+    }
+
+    /// Write the address of every port into the table. Done once, after the
+    /// memory has grown to hold [`Layout::end`].
+    pub fn write_table(&self, data: &mut [u8], base: usize) {
+        for (port, at) in self.ports.iter().enumerate() {
+            data[self.table - base + port * 4..][..4].copy_from_slice(&(*at as u32).to_le_bytes());
+        }
+    }
+
+    /// Lay out the inputs of one run of a node, the address where its blobs
+    /// end and the channels of each port.
+    ///
+    /// The input blobs go one after another from `arena`, and their bytes
+    /// are written only if `copy` says so: a run that reads the same blobs as
+    /// the one before finds them where they were. Returns the address after
+    /// the last blob.
+    pub fn write_inputs(
+        &self,
+        step: &Step,
+        io: &Io<'_>,
+        data: &mut [u8],
+        base: usize,
+        mut arena: usize,
+        copy: bool,
+    ) -> usize {
+        for (port, input) in step.ins.iter().enumerate() {
+            let at = self.ports[port] - base;
+            match input.slot {
+                Slot::Stream(_) => {
+                    // Channels lie one after another, each `frames` long.
+                    for channel in 0..input.channels as usize {
+                        for (bytes, sample) in data[at + channel * io.frames * 4..]
+                            .as_chunks_mut::<4>()
+                            .0
+                            .iter_mut()
+                            .zip(io.channel(input, channel))
+                        {
+                            *bytes = sample.to_le_bytes();
+                        }
+                    }
+                }
+                Slot::Value(_) => data[at..at + 4].copy_from_slice(&io.value(input).to_le_bytes()),
+                Slot::Colour(_) => {
+                    for (bytes, part) in data[at..at + 16]
+                        .as_chunks_mut::<4>()
+                        .0
+                        .iter_mut()
+                        .zip(io.colour(input))
+                    {
+                        *bytes = part.to_le_bytes();
+                    }
+                }
+                Slot::Blob(_) => {
+                    let blob = io.blob(input);
+                    if copy {
+                        data[arena - base..arena - base + blob.len()].copy_from_slice(blob);
+                    }
+                    data[at..at + 4].copy_from_slice(&(arena as u32).to_le_bytes());
+                    data[at + 4..at + 8].copy_from_slice(&(blob.len() as u32).to_le_bytes());
+                    arena += blob.len().next_multiple_of(16);
+                }
+                Slot::Event(_) => {
+                    let events = io.events(input);
+                    data[at..at + 4].copy_from_slice(&(events.len() as u32).to_le_bytes());
+                    let slots = data[at + EVENT_HEAD..].as_chunks_mut::<EVENT_BYTES>().0;
+                    for (slot, event) in slots.iter_mut().zip(events) {
+                        let words = [event.frame, event.data[0], event.data[1], event.data[2]];
+                        for (bytes, word) in slot.as_chunks_mut::<4>().0.iter_mut().zip(words) {
+                            *bytes = word.to_le_bytes();
+                        }
+                    }
+                }
+            }
+        }
+        let arena_word = self.table - base + (step.ins.len() + step.outs.len()) * 4;
+        data[arena_word..arena_word + 4].copy_from_slice(&(arena as u32).to_le_bytes());
+        let counts = step.ins.iter().map(|input| input.channels);
+        for (port, count) in counts.chain(step.channels.iter().copied()).enumerate() {
+            let at = arena_word + 4 + port * 4;
+            data[at..at + 4].copy_from_slice(&(count as u32).to_le_bytes());
+        }
+        arena
+    }
+
+    /// Make the outputs of one run of a node ready. An event output starts
+    /// every block empty, and a text output starts unwritten. The nodes of a
+    /// kind share the place their numbers are written to, so each finds its
+    /// own there: what it last put out, or nothing if it is a job, which
+    /// starts clean (`fresh`).
+    pub fn clear_outputs(
+        &self,
+        step: &Step,
+        io: &Io<'_>,
+        data: &mut [u8],
+        base: usize,
+        fresh: bool,
+    ) {
+        for (port, slot) in step.outs.iter().enumerate() {
+            let at = self.ports[step.ins.len() + port] - base;
+            match slot {
+                Slot::Event(_) => data[at..at + 4].fill(0),
+                Slot::Blob(_) => data[at..at + 8].fill(0),
+                Slot::Value(_) if fresh => data[at..at + 4].fill(0),
+                Slot::Colour(_) if fresh => data[at..at + 16].fill(0),
+                Slot::Value(_) => {
+                    data[at..at + 4].copy_from_slice(&io.value_out(*slot).to_le_bytes());
+                }
+                Slot::Colour(_) => {
+                    for (bytes, part) in data[at..at + 16]
+                        .as_chunks_mut::<4>()
+                        .0
+                        .iter_mut()
+                        .zip(io.colour_out(*slot))
+                    {
+                        *bytes = part.to_le_bytes();
+                    }
+                }
+                Slot::Stream(_) => {}
+            }
+        }
+    }
+
+    /// The address and length of every blob the run published, in the order
+    /// of the outputs. A page asks for these bytes before it reads the run.
+    pub fn published(&self, step: &Step, data: &[u8], base: usize) -> Vec<(usize, usize)> {
+        let first_out = step.ins.len();
+        let outs = step.outs.iter().enumerate();
+        outs.filter(|(_, slot)| matches!(slot, Slot::Blob(_)))
+            .map(|(port, _)| {
+                let at = self.ports[first_out + port] - base;
+                (word(data, at) as usize, word(data, at + 4) as usize)
+            })
+            .filter(|(start, _)| *start != 0)
+            .collect()
+    }
+
+    /// Whether everything the run published is there and is what its port
+    /// says. `bytes` gives the bytes at an address of the kind's memory, or
+    /// nothing when they are not all inside it. Nothing of a call is
+    /// published unless all of it fits: an output that holds its value on
+    /// failure holds the last good one.
+    pub fn fits<'a>(
+        &self,
+        step: &Step,
+        data: &[u8],
+        base: usize,
+        bytes: &dyn Fn(usize, usize) -> Option<&'a [u8]>,
+    ) -> bool {
+        let first_out = step.ins.len();
+        step.outs.iter().enumerate().all(|(port, slot)| {
+            let at = self.ports[first_out + port] - base;
+            if !matches!(slot, Slot::Blob(_)) || word(data, at) == 0 {
+                return true;
+            }
+            let (start, len) = (word(data, at) as usize, word(data, at + 4) as usize);
+            match bytes(start, len).filter(|_| len <= MAX_BLOB) {
+                Some(found) if self.types[first_out + port] == "picture" => {
+                    picture_size(found).is_some()
+                }
+                found => found.is_some(),
+            }
+        })
+    }
+
+    /// Publish what a run wrote, each number checked before anything else
+    /// sees it. Call it only when [`Layout::fits`]. Returns whether an
+    /// output was left out because it did not fit after all.
+    pub fn read_outputs<'a>(
+        &self,
+        step: &Step,
+        io: &mut Io<'_>,
+        data: &[u8],
+        base: usize,
+        fresh: bool,
+        bytes: &dyn Fn(usize, usize) -> Option<&'a [u8]>,
+    ) -> bool {
+        let mut outside = false;
+        let first_out = step.ins.len();
+        for (port, slot) in step.outs.iter().enumerate() {
+            let at = self.ports[first_out + port] - base;
+            match slot {
+                Slot::Stream(_) => {
+                    let frames = io.frames;
+                    for channel in 0..step.channels[port] as usize {
+                        for (sample, bytes) in io
+                            .channel_out(step, port, channel)
+                            .iter_mut()
+                            .zip(data[at + channel * frames * 4..].as_chunks::<4>().0)
+                        {
+                            *sample = number(bytes);
+                        }
+                    }
+                }
+                Slot::Value(_) => io.set_value(*slot, number(&data[at..at + 4])),
+                Slot::Colour(_) => {
+                    let parts = data[at..at + 16].as_chunks::<4>().0;
+                    let part = |i: usize| number(&parts[i]);
+                    io.set_colour(*slot, [part(0), part(1), part(2), part(3)]);
+                }
+                Slot::Blob(_) => {
+                    let (start, len) = (word(data, at) as usize, word(data, at + 4) as usize);
+                    if start == 0 {
+                        // Not written: the output keeps its text, but a job
+                        // made nothing.
+                        if fresh {
+                            io.set_blob(*slot, Blob::from(&[][..]));
+                        }
+                        continue;
+                    }
+                    let Some(found) = bytes(start, len).filter(|_| len <= MAX_BLOB) else {
+                        outside = true;
+                        continue;
+                    };
+                    // What a kind produces is checked like its numbers: a text
+                    // is repaired, and a picture must be as large as it says.
+                    let checked = match self.types[first_out + port].as_str() {
+                        "text" => String::from_utf8_lossy(found),
+                        "picture" if picture_size(found).is_none() => {
+                            outside = true;
+                            continue;
+                        }
+                        _ => Cow::Borrowed(""),
+                    };
+                    let found = match &checked {
+                        Cow::Borrowed("") => found,
+                        text => text.as_bytes(),
+                    };
+                    // The same bytes again keep the blob readers already hold.
+                    if **io.blob_out(*slot) != *found {
+                        io.set_blob(*slot, Blob::from(found));
+                    }
+                }
+                Slot::Event(_) => {
+                    // The count is the kind's word, so it is capped, and the
+                    // engine puts the events in frame order inside the block.
+                    let count = (word(data, at) as usize).min(EVENTS_PER_BLOCK);
+                    let trigger = self.triggers[first_out + port];
+                    for n in 0..count {
+                        let e = at + EVENT_HEAD + n * EVENT_BYTES;
+                        // A trigger carries a number, checked like any other.
+                        // A note's words are bit fields and pass as they are.
+                        let first = match trigger {
+                            true if !f32::from_bits(word(data, e + 4)).is_finite() => 0,
+                            _ => word(data, e + 4),
+                        };
+                        io.emit(
+                            *slot,
+                            Event {
+                                frame: word(data, e),
+                                data: [first, word(data, e + 8), word(data, e + 12)],
+                            },
+                        );
+                    }
+                }
+            }
+        }
+        outside
+    }
+}
+
+/// What a failed node gives on every block: each output does what its kind
+/// said it does on failure.
+pub fn silence(step: &Step, io: &mut Io<'_>) {
+    for (out, (slot, failed)) in step.outs.iter().zip(&step.failed).enumerate() {
+        match (slot, failed) {
+            (Slot::Stream(_), Failed::Bypass(input)) => io.pass(step, *input as usize, out),
+            // A stream buffer is shared with other nodes, so there is
+            // nothing of this node's to hold.
+            (Slot::Stream(_), _) => {
+                for channel in 0..step.channels[out] as usize {
+                    io.channel_out(step, out, channel).fill(0.0);
+                }
+            }
+            // Event lists start every block empty, which is what a failed
+            // kind emits.
+            (Slot::Event(_), _) | (_, Failed::Hold) => {}
+            (Slot::Value(_), _) => io.set_value(*slot, 0.0),
+            (Slot::Colour(_), _) => io.set_colour(*slot, [0.0, 0.0, 0.0, 1.0]),
+            (Slot::Blob(_), _) => io.set_blob(*slot, Blob::from(&[][..])),
+        }
+    }
+}

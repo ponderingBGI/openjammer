@@ -13,9 +13,7 @@
 
 use crate::hash;
 use crate::kinds::Library;
-use oj_core::{
-    Blob, Event, Failed, Flow, Io, KindSpec, Program, Runner, Slot, Step, EVENTS_PER_BLOCK,
-};
+use oj_core::{Blob, Io, KindSpec, Program, Runner, Slot, Step};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -23,34 +21,9 @@ use std::sync::Arc;
 use std::time::Duration;
 use wasmtime::{Config, Engine, Instance, Memory, Module, Store, TypedFunc};
 
-const PAGE: usize = 65536;
-/// An event port's buffer starts with its count, padded so events are aligned.
-const EVENT_HEAD: usize = 16;
-/// Bytes of one event in a kind's memory: the frame and three words.
-const EVENT_BYTES: usize = 16;
-/// Bytes of a blob port's buffer: the address and the length of the blob.
-const BLOB_HEAD: usize = 16;
-/// The largest blob one output may publish.
-pub const MAX_BLOB: usize = 1 << 28;
-/// Bytes before a picture's pixels: width, height, format and a spare word.
-pub const PICTURE_HEAD: usize = 16;
-/// The one pixel format so far: 8-bit sRGB with straight alpha.
-pub const RGBA8: u32 = 1;
+pub use oj_core::abi::{picture_size, MAX_BLOB, PICTURE_HEAD, RGBA8};
+use oj_core::abi::{silence, Layout, PAGE};
 
-/// Whether `bytes` are a picture a kind may be given: empty, or a header
-/// whose size matches the pixels that follow.
-pub fn picture_size(bytes: &[u8]) -> Option<(u32, u32)> {
-    if bytes.is_empty() {
-        return Some((0, 0));
-    }
-    let word = |i: usize| Some(u32::from_le_bytes(bytes.get(i..i + 4)?.try_into().ok()?));
-    let (width, height) = (word(0)?, word(4)?);
-    let pixels = (width as usize)
-        .checked_mul(height as usize)?
-        .checked_mul(4)?;
-    let after = bytes.len().checked_sub(PICTURE_HEAD)?;
-    (word(8)? == RGBA8 && after == pixels).then_some((width, height))
-}
 /// Seconds one run of a node may take unless its kind says otherwise.
 const PATIENCE: f32 = 0.1;
 /// Seconds a job may take unless its kind says otherwise: ten minutes.
@@ -108,18 +81,11 @@ const TICK: Duration = Duration::from_millis(50);
 struct Loaded {
     memory: Memory,
     process: TypedFunc<(i32, i32, i32, f32), ()>,
-    table: usize,
-    /// Address of each port's buffer, inputs first.
-    ports: Vec<usize>,
-    /// For each port, inputs first: whether its events carry a number.
-    triggers: Vec<bool>,
-    /// Whether a port carries a blob, so each run lays blobs out in memory.
-    has_blobs: bool,
+    /// Where its ports lie in its memory.
+    layout: Layout,
     /// The hash of everything the kind is built from. A job's results are
     /// kept under it, so a changed kind never answers with an old result.
     identity: [u8; 32],
-    /// For each port, inputs first: its type when it carries a blob.
-    types: Vec<String>,
     /// The input blobs the last run left in memory, and where they start.
     /// A run that reads the same ones does not copy them again.
     laid: Vec<Blob>,
@@ -549,60 +515,17 @@ impl Sandbox {
             .map_err(|_| missing("oj_process"))?;
         // Layout, placed after everything the module brought with it.
         let table = memory.data_size(&self.store);
-        // The table holds one address per port, then the address where the
-        // texts of the current run end, then how many channels each port
-        // has in this run.
-        let shapes: Vec<(Flow, &str)> = spec
-            .ins
-            .iter()
-            .chain(&spec.outs)
-            .map(|p| (p.flow, p.ty.as_str()))
-            .collect();
-        let mut next = table + ((shapes.len() * 2 + 1) * 4).next_multiple_of(16);
-        // A stream port has room for the most channels it may carry.
-        let most: Vec<usize> = spec
-            .ins
-            .iter()
-            .chain(&spec.outs)
-            .map(|p| {
-                let counts = p.formats.iter().filter_map(|f| f.parse::<usize>().ok());
-                counts.max().unwrap_or(1)
-            })
-            .collect();
-        let triggers = spec
-            .ins
-            .iter()
-            .chain(&spec.outs)
-            .map(|p| p.flow == Flow::Event && p.ty == "trigger")
-            .collect();
-        let mut ports = Vec::with_capacity(shapes.len());
-        for (shape, channels) in shapes.iter().zip(&most) {
-            ports.push(next);
-            next += match shape {
-                (Flow::Stream, _) => self.max_block * 4 * channels,
-                (Flow::Value, "colour") => 16,
-                (Flow::Value, "number") => 4,
-                (Flow::Value, _) => BLOB_HEAD,
-                (Flow::Event, _) => EVENT_HEAD + EVENTS_PER_BLOCK * EVENT_BYTES,
-            }
-            .next_multiple_of(16);
-        }
+        let layout = Layout::new(spec, table, self.max_block);
+        let next = layout.end;
         let grow = (next - table).div_ceil(PAGE) as u64;
         memory
             .grow(&mut self.store, grow)
             .map_err(|_| full("its ports"))?;
-        let data = memory.data_mut(&mut self.store);
-        for (port, at) in ports.iter().enumerate() {
-            data[table + port * 4..][..4].copy_from_slice(&(*at as u32).to_le_bytes());
-        }
+        layout.write_table(memory.data_mut(&mut self.store), 0);
         Ok(Loaded {
             memory,
             process,
-            table,
-            ports,
-            triggers,
-            has_blobs: spec.has_blobs(),
-            types: shapes.iter().map(|(_, ty)| ty.to_string()).collect(),
+            layout,
             identity: [0; 32],
             replaces: None,
             free: Vec::new(),
@@ -734,9 +657,9 @@ impl Sandbox {
         self.store.data_mut().memory = loaded.room;
         // Blobs go after the last node state, one after another. The kind
         // writes its own after them.
-        let mut arena = loaded.next_state.next_multiple_of(16);
+        let arena = loaded.next_state.next_multiple_of(16);
         let mut copy = false;
-        if loaded.has_blobs {
+        if loaded.layout.has_blobs {
             let blobs = || {
                 let ins = step.ins.iter();
                 ins.filter(|i| matches!(i.slot, Slot::Blob(_)))
@@ -771,90 +694,9 @@ impl Sandbox {
         }
         let loaded = &self.loaded[k];
         let data = loaded.memory.data_mut(&mut self.store);
-        for (port, input) in step.ins.iter().enumerate() {
-            let at = loaded.ports[port];
-            match input.slot {
-                Slot::Stream(_) => {
-                    // Channels lie one after another, each `frames` long.
-                    for channel in 0..input.channels as usize {
-                        for (bytes, sample) in data[at + channel * io.frames * 4..]
-                            .as_chunks_mut::<4>()
-                            .0
-                            .iter_mut()
-                            .zip(io.channel(input, channel))
-                        {
-                            *bytes = sample.to_le_bytes();
-                        }
-                    }
-                }
-                Slot::Value(_) => data[at..at + 4].copy_from_slice(&io.value(input).to_le_bytes()),
-                Slot::Colour(_) => {
-                    for (bytes, part) in data[at..at + 16]
-                        .as_chunks_mut::<4>()
-                        .0
-                        .iter_mut()
-                        .zip(io.colour(input))
-                    {
-                        *bytes = part.to_le_bytes();
-                    }
-                }
-                Slot::Blob(_) => {
-                    let blob = io.blob(input);
-                    if copy {
-                        data[arena..arena + blob.len()].copy_from_slice(blob);
-                    }
-                    data[at..at + 4].copy_from_slice(&(arena as u32).to_le_bytes());
-                    data[at + 4..at + 8].copy_from_slice(&(blob.len() as u32).to_le_bytes());
-                    arena += blob.len().next_multiple_of(16);
-                }
-                Slot::Event(_) => {
-                    let events = io.events(input);
-                    data[at..at + 4].copy_from_slice(&(events.len() as u32).to_le_bytes());
-                    let slots = data[at + EVENT_HEAD..].as_chunks_mut::<EVENT_BYTES>().0;
-                    for (slot, event) in slots.iter_mut().zip(events) {
-                        let words = [event.frame, event.data[0], event.data[1], event.data[2]];
-                        for (bytes, word) in slot.as_chunks_mut::<4>().0.iter_mut().zip(words) {
-                            *bytes = word.to_le_bytes();
-                        }
-                    }
-                }
-            }
-        }
-        // An event output starts every block empty, and a text output
-        // starts unwritten. The nodes of a kind share the place their
-        // numbers are written to, so each finds its own there: what it last
-        // put out, or nothing if it is a job, which starts clean.
         let fresh = self.fresh;
-        for (port, slot) in step.outs.iter().enumerate() {
-            let at = loaded.ports[step.ins.len() + port];
-            match slot {
-                Slot::Event(_) => data[at..at + 4].fill(0),
-                Slot::Blob(_) => data[at..at + 8].fill(0),
-                Slot::Value(_) if fresh => data[at..at + 4].fill(0),
-                Slot::Colour(_) if fresh => data[at..at + 16].fill(0),
-                Slot::Value(_) => {
-                    data[at..at + 4].copy_from_slice(&io.value_out(*slot).to_le_bytes());
-                }
-                Slot::Colour(_) => {
-                    for (bytes, part) in data[at..at + 16]
-                        .as_chunks_mut::<4>()
-                        .0
-                        .iter_mut()
-                        .zip(io.colour_out(*slot))
-                    {
-                        *bytes = part.to_le_bytes();
-                    }
-                }
-                Slot::Stream(_) => {}
-            }
-        }
-        let arena_word = loaded.table + (step.ins.len() + step.outs.len()) * 4;
-        data[arena_word..arena_word + 4].copy_from_slice(&(arena as u32).to_le_bytes());
-        let counts = step.ins.iter().map(|input| input.channels);
-        for (port, count) in counts.chain(step.channels.iter().copied()).enumerate() {
-            let at = arena_word + 4 + port * 4;
-            data[at..at + 4].copy_from_slice(&(count as u32).to_le_bytes());
-        }
+        loaded.layout.clear_outputs(step, io, data, 0, fresh);
+        loaded.layout.write_inputs(step, io, data, 0, arena, copy);
         // The watchdog counts whole ticks and the first may be nearly over,
         // so one more makes sure a kind is never stopped early.
         let ticks = (loaded.seconds / TICK.as_secs_f32()).ceil() as u64 + 1;
@@ -862,7 +704,7 @@ impl Sandbox {
         self.store.set_epoch_deadline(ticks);
         let call = (
             plan.state as i32,
-            loaded.table as i32,
+            loaded.layout.table as i32,
             io.frames as i32,
             io.sample_rate,
         );
@@ -884,132 +726,19 @@ impl Sandbox {
             };
             return self.fault(step, io, &reason);
         }
-        let mut outside = false;
         // Every number a kind produces is checked before anything else sees it.
         let data = loaded.memory.data(&self.store);
-        let first_out = step.ins.len();
+        let bytes = |start: usize, len: usize| data.get(start..start.checked_add(len)?);
         // Nothing of a call is published unless all of it fits: an output
         // that holds its value on failure holds the last good one.
-        let fits = step.outs.iter().enumerate().all(|(port, slot)| {
-            let at = loaded.ports[first_out + port];
-            let word = |i: usize| {
-                let b = &data[at + i..at + i + 4];
-                u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize
-            };
-            if !matches!(slot, Slot::Blob(_)) || word(0) == 0 {
-                return true;
-            }
-            let (start, len) = (word(0), word(4));
-            let bytes = start.checked_add(len).and_then(|end| data.get(start..end));
-            match bytes.filter(|_| len <= MAX_BLOB) {
-                Some(bytes) if loaded.types[first_out + port] == "picture" => {
-                    picture_size(bytes).is_some()
-                }
-                found => found.is_some(),
-            }
-        });
-        if !fits {
+        if !loaded.layout.fits(step, data, 0, &bytes) {
             return self.fault(
                 step,
                 io,
                 "it published a text, picture or bytes that do not fit what it said",
             );
         }
-        for (port, slot) in step.outs.iter().enumerate() {
-            let at = loaded.ports[first_out + port];
-            let read = |bytes: &[u8]| {
-                let v = f32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
-                if v.is_finite() {
-                    v
-                } else {
-                    0.0
-                }
-            };
-            match slot {
-                Slot::Stream(_) => {
-                    let frames = io.frames;
-                    for channel in 0..step.channels[port] as usize {
-                        for (sample, bytes) in io
-                            .channel_out(step, port, channel)
-                            .iter_mut()
-                            .zip(data[at + channel * frames * 4..].as_chunks::<4>().0)
-                        {
-                            *sample = read(bytes);
-                        }
-                    }
-                }
-                Slot::Value(_) => io.set_value(*slot, read(&data[at..at + 4])),
-                Slot::Colour(_) => {
-                    let parts = data[at..at + 16].as_chunks::<4>().0;
-                    let part = |i: usize| read(&parts[i]);
-                    io.set_colour(*slot, [part(0), part(1), part(2), part(3)]);
-                }
-                Slot::Blob(_) => {
-                    let word = |i: usize| {
-                        let b = &data[at + i..at + i + 4];
-                        u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize
-                    };
-                    let (start, len) = (word(0), word(4));
-                    if start == 0 {
-                        // Not written: the output keeps its text, but a job
-                        // made nothing.
-                        if fresh {
-                            io.set_blob(*slot, Blob::from(&[][..]));
-                        }
-                        continue;
-                    }
-                    let Some(bytes) = data.get(start..start + len).filter(|_| len <= MAX_BLOB)
-                    else {
-                        outside = true;
-                        continue;
-                    };
-                    // What a kind produces is checked like its numbers: a text
-                    // is repaired, and a picture must be as large as it says.
-                    let checked = match loaded.types[first_out + port].as_str() {
-                        "text" => String::from_utf8_lossy(bytes),
-                        "picture" if picture_size(bytes).is_none() => {
-                            outside = true;
-                            continue;
-                        }
-                        _ => std::borrow::Cow::Borrowed(""),
-                    };
-                    let bytes = match &checked {
-                        std::borrow::Cow::Borrowed("") => bytes,
-                        text => text.as_bytes(),
-                    };
-                    // The same bytes again keep the blob readers already hold.
-                    if **io.blob_out(*slot) != *bytes {
-                        io.set_blob(*slot, Blob::from(bytes));
-                    }
-                }
-                Slot::Event(_) => {
-                    // The count is the kind's word, so it is capped, and the
-                    // engine puts the events in frame order inside the block.
-                    let word = |i: usize| {
-                        let b = &data[at + i..at + i + 4];
-                        u32::from_le_bytes([b[0], b[1], b[2], b[3]])
-                    };
-                    let count = (word(0) as usize).min(EVENTS_PER_BLOCK);
-                    let trigger = loaded.triggers[first_out + port];
-                    for n in 0..count {
-                        let e = EVENT_HEAD + n * EVENT_BYTES;
-                        // A trigger carries a number, checked like any other.
-                        // A note's words are bit fields and pass as they are.
-                        let first = match trigger {
-                            true if !f32::from_bits(word(e + 4)).is_finite() => 0,
-                            _ => word(e + 4),
-                        };
-                        io.emit(
-                            *slot,
-                            Event {
-                                frame: word(e),
-                                data: [first, word(e + 8), word(e + 12)],
-                            },
-                        );
-                    }
-                }
-            }
-        }
+        let outside = loaded.layout.read_outputs(step, io, data, 0, fresh, &bytes);
         if outside {
             self.fault(
                 step,
@@ -1150,7 +879,7 @@ impl Sandbox {
         }
         let node = self.node_ids[step.node as usize].clone();
         let (identity, types): (_, Vec<String>) = match plan.target {
-            Target::Wasm(k) => (self.loaded[k].identity, self.loaded[k].types.clone()),
+            Target::Wasm(k) => (self.loaded[k].identity, self.loaded[k].layout.types.clone()),
             Target::Worker(w) => {
                 let spec = &self.worked[w].spec;
                 let ports = spec.ins.iter().chain(&spec.outs);
@@ -1271,29 +1000,6 @@ impl Sandbox {
             plan.target = Target::Faulted;
         }
         silence(step, io);
-    }
-}
-
-/// What a failed node gives on every block: each output does what its kind
-/// said it does on failure.
-fn silence(step: &Step, io: &mut Io<'_>) {
-    for (out, (slot, failed)) in step.outs.iter().zip(&step.failed).enumerate() {
-        match (slot, failed) {
-            (Slot::Stream(_), Failed::Bypass(input)) => io.pass(step, *input as usize, out),
-            // A stream buffer is shared with other nodes, so there is
-            // nothing of this node's to hold.
-            (Slot::Stream(_), _) => {
-                for channel in 0..step.channels[out] as usize {
-                    io.channel_out(step, out, channel).fill(0.0);
-                }
-            }
-            // Event lists start every block empty, which is what a failed
-            // kind emits.
-            (Slot::Event(_), _) | (_, Failed::Hold) => {}
-            (Slot::Value(_), _) => io.set_value(*slot, 0.0),
-            (Slot::Colour(_), _) => io.set_colour(*slot, [0.0, 0.0, 0.0, 1.0]),
-            (Slot::Blob(_), _) => io.set_blob(*slot, Blob::from(&[][..])),
-        }
     }
 }
 
