@@ -73,26 +73,30 @@ fn build_folder(built: Option<PathBuf>, turn: &str) -> Result<PathBuf, String> {
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut maker, 0o700);
     let build = base.join(format!("openjammer-build.{turn}"));
-    maker
-        .recursive(true)
-        .create(&base)
-        .and_then(|()| maker.recursive(false).create(&build))
-        .map_err(|e| format!("cannot create {}: {e}", build.display()))?;
-    // Where others can write the folder above and rename what lies in it,
-    // the new folder is not this build's alone: nothing is built there.
+    let cannot = |e: std::io::Error| format!("cannot create {}: {e}", build.display());
+    maker.recursive(true).create(&base).map_err(cannot)?;
+    // Whoever owns the folder above, or can write it where it is not
+    // sticky, can rename what lies in it. It is looked at before the new
+    // folder is made: it belongs to this user or to the system, and no one
+    // else can rename in it. Otherwise nothing is built there.
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        // The owner of a folder can rename in it too, sticky or not: the
-        // folder above belongs to this user or to the system.
-        let safe = |above: std::fs::Metadata, made: std::fs::Metadata| {
+        // Who this is, read from a file made here just now: the open file
+        // is asked, not its name, so a rename cannot answer for it.
+        let probe = base.join(format!("openjammer-who.{turn}"));
+        let made = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&probe);
+        let me = made.and_then(|file| file.metadata()).map(|m| m.uid());
+        let _ = std::fs::remove_file(&probe);
+        let me = me.map_err(cannot)?;
+        let safe = |above: std::fs::Metadata| {
             let mode = above.mode();
-            let owned = above.uid() == made.uid() || above.uid() == 0;
-            owned && (mode & 0o022 == 0 || mode & 0o1000 != 0)
+            (above.uid() == me || above.uid() == 0) && (mode & 0o022 == 0 || mode & 0o1000 != 0)
         };
-        let both = std::fs::metadata(&base).and_then(|a| Ok((a, std::fs::metadata(&build)?)));
-        if !both.is_ok_and(|(above, made)| safe(above, made)) {
-            let _ = std::fs::remove_dir(&build);
+        if !std::fs::metadata(&base).is_ok_and(safe) {
             return Err(format!(
                 "{} belongs to or can be written by other users: kinds are not built there. \
                  Set HOME or TMPDIR to a folder only you can write.",
@@ -100,6 +104,7 @@ fn build_folder(built: Option<PathBuf>, turn: &str) -> Result<PathBuf, String> {
             ));
         }
     }
+    maker.recursive(false).create(&build).map_err(cannot)?;
     Ok(build)
 }
 
