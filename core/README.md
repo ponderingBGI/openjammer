@@ -164,6 +164,18 @@ A clock decides when a node runs. The compiler picks each node's clock; a patch 
 
 Only values cross between clocks, and the reader sees the latest one. So a slow clock can follow something on the audio clock with one wire and no converter. On a clock of its own a kind's `p.frames` is the number of audio frames until its next tick, as a block's is, which keeps `p.seconds()` right. Before time starts, every node on such a clock or on the main clock runs once with `p.frames` at 0, so its values exist before anything reads them.
 
+### Jobs
+
+A kind whose manifest says `clock job` is a job: work that may take long and that nothing should wait for, such as making a picture.
+
+- A job runs when its inputs change, not on every tick. Until then its outputs keep what they had.
+- A job is a function of its inputs. Its `State` is cleared before every run, and it may run for up to ten minutes where another kind has a tenth of a second.
+- Its result is kept under a hash of the kind's files and the inputs. The same request again, in this run or a later one, is answered from the kept results without running; `oj render` prints how many jobs ran and how many were answered. Results are kept in `~/.cache/openjammer/results`, or the folder in `OJ_STORE`; an empty `OJ_STORE` keeps them for one run only.
+- Every job has two more outputs than its manifest lists: `busy` and `progress`. A render waits for each job, so there they read 0 and 1 once it has run; they exist so that a patch is ready for an engine that does not wait.
+- A job has value ports only and always runs on the main clock.
+
+`picture.plasma` is the shipped job and `examples/still.oj` uses it.
+
 `ctl.probe` is a host kind with its own clock: it reads four numbers `rate` times a second, and `oj render --values FILE.csv` writes what it read. `ctl.print` is its twin for text: `oj render` prints a line each time the text it reads has changed. `oj check <patch> --clocks` lists the clock of every node. `examples/follow.oj` reads a level from the audio clock and a sweep that runs on the probe's clock.
 
 One thread runs every clock today, in time order: ticks that are due at the same moment run with a clock that another reads from first. Clocks on their own threads arrive with live output.
@@ -207,11 +219,11 @@ Kinds are looked up in this order, and the first folder that has a kind wins, so
 
 ## Not built yet
 
-- Clocks on their own threads, job kinds, and MIDI devices as a source of notes.
+- Clocks on their own threads, jobs that run beside the patch instead of making a render wait, and MIDI devices as a source of notes.
 - Picture formats other than 8-bit sRGB, reading picture and video files, and compressed PNG output. A picture is copied into a kind's memory when it changes and out again when one is made; that copy is the sandbox's cost per megapixel and has not been measured yet.
 - Live audio output, live reload on save and the ops socket that a canvas or agent connects to. Edits go through the file today.
 - A patch used as a kind inside another patch.
-- Job kinds with capabilities (image generation, files, network).
+- Kinds run by a worker program, and the `needs` lines that grant one the network or files (image generation needs both). The manifest already reads `worker` and `needs` lines and refuses them.
 - Plugin hosting (VST, CLAP) and hardware drivers.
 - Changing a kind's `State` layout resets that kind's nodes; there is no migration.
 

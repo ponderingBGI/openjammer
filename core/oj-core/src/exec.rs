@@ -145,6 +145,25 @@ impl Io<'_> {
         }
     }
 
+    /// The number a value output holds now.
+    pub fn value_out(&self, slot: Slot) -> f32 {
+        match slot {
+            Slot::Value(v) => self.values[v as usize],
+            _ => 0.0,
+        }
+    }
+
+    /// The colour a colour output holds now.
+    pub fn colour_out(&self, slot: Slot) -> [f32; 4] {
+        match slot {
+            Slot::Colour(v) => {
+                let c = &self.values[v as usize..][..4];
+                [c[0], c[1], c[2], c[3]]
+            }
+            _ => [0.0, 0.0, 0.0, 1.0],
+        }
+    }
+
     /// The blob an output holds now.
     pub fn blob_out(&self, slot: Slot) -> &Blob {
         match slot {

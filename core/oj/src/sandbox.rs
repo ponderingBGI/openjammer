@@ -11,9 +11,11 @@
 //! inputs and write its outputs. A kind that traps or runs too long is
 //! silenced and reported, and the rest of the patch keeps running.
 
+use crate::hash;
 use crate::kinds::Library;
 use oj_core::{Blob, Event, Flow, Io, KindSpec, Program, Runner, Slot, Step, EVENTS_PER_BLOCK};
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -47,6 +49,10 @@ pub fn picture_size(bytes: &[u8]) -> Option<(u32, u32)> {
     let after = bytes.len().checked_sub(PICTURE_HEAD)?;
     (word(8)? == RGBA8 && after == pixels).then_some((width, height))
 }
+/// Watchdog ticks a kind may run for in a block.
+const PATIENCE: u64 = 2;
+/// Watchdog ticks a job may run for: ten minutes.
+const JOB_PATIENCE: u64 = 12_000;
 /// How often the watchdog ticks. A kind stuck for two ticks is stopped.
 const TICK: Duration = Duration::from_millis(50);
 
@@ -60,6 +66,9 @@ struct Loaded {
     triggers: Vec<bool>,
     /// Whether a port carries a blob, so each run lays blobs out in memory.
     has_blobs: bool,
+    /// The hash of everything the kind is built from. A job's results are
+    /// kept under it, so a changed kind never answers with an old result.
+    identity: [u8; 32],
     /// For each port, inputs first: its type when it carries a blob.
     types: Vec<String>,
     /// The input blobs the last run left in memory, and where they start.
@@ -90,6 +99,100 @@ enum Target {
 struct Plan {
     target: Target,
     state: usize,
+    /// A job runs only when its inputs have changed.
+    job: bool,
+}
+
+/// What a job's outputs held when it finished.
+#[derive(Clone)]
+enum Kept {
+    Number(f32),
+    Colour([f32; 4]),
+    Blob(Blob),
+}
+
+/// The inputs a job node last ran with, to see cheaply that nothing changed.
+struct Seen {
+    numbers: Vec<u32>,
+    blobs: Vec<Blob>,
+}
+
+/// The results of jobs, each under the hash of the kind and the inputs that
+/// produced it. The same request is answered from here without running.
+#[derive(Default)]
+pub struct Results {
+    /// The folder results are also kept in, so that they outlive a run.
+    pub dir: Option<PathBuf>,
+    kept: HashMap<[u8; 32], Vec<Kept>>,
+    /// How many jobs ran.
+    pub ran: usize,
+    /// How many were answered from the results instead.
+    pub reused: usize,
+}
+
+impl Results {
+    fn get(&mut self, key: &[u8; 32], types: &[&str]) -> Option<Vec<Kept>> {
+        if let Some(kept) = self.kept.get(key) {
+            return Some(kept.clone());
+        }
+        // A file can be damaged or changed by hand, so it is checked like
+        // anything else from outside: a result that does not fit is not one.
+        let bytes = std::fs::read(self.dir.as_ref()?.join(hash::hex(key))).ok()?;
+        let mut rest = bytes.as_slice();
+        let mut kept = Vec::with_capacity(types.len());
+        for ty in types {
+            let (len, after) = rest.split_first_chunk::<8>()?;
+            let (body, after) = after.split_at_checked(u64::from_le_bytes(*len) as usize)?;
+            rest = after;
+            let floats = || {
+                let parts = body
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .map(|b| f32::from_le_bytes(*b));
+                parts.filter(|v| v.is_finite()).collect::<Vec<f32>>()
+            };
+            kept.push(match *ty {
+                "number" if body.len() == 4 => Kept::Number(*floats().first()?),
+                "colour" if body.len() == 16 => Kept::Colour(floats().try_into().ok()?),
+                "number" | "colour" => return None,
+                "text" if std::str::from_utf8(body).is_err() => return None,
+                "picture" if picture_size(body).is_none() => return None,
+                _ => Kept::Blob(Blob::from(body)),
+            });
+        }
+        rest.is_empty().then(|| {
+            self.kept.insert(*key, kept.clone());
+            kept
+        })
+    }
+
+    fn put(&mut self, key: [u8; 32], kept: Vec<Kept>) {
+        if let Some(dir) = &self.dir {
+            let mut bytes = Vec::new();
+            for item in &kept {
+                let body: Vec<u8> = match item {
+                    Kept::Number(v) => v.to_le_bytes().to_vec(),
+                    Kept::Colour(c) => c.iter().flat_map(|v| v.to_le_bytes()).collect(),
+                    Kept::Blob(blob) => blob.to_vec(),
+                };
+                bytes.extend_from_slice(&(body.len() as u64).to_le_bytes());
+                bytes.extend_from_slice(&body);
+            }
+            // Written beside its name and moved into place, so a reader
+            // never finds half a result. A result that cannot be written is
+            // only not kept.
+            let name = hash::hex(&key);
+            let beside = dir.join(format!("{name}.{}.tmp", std::process::id()));
+            let written = std::fs::create_dir_all(dir)
+                .and_then(|()| std::fs::write(&beside, bytes))
+                .and_then(|()| std::fs::rename(&beside, dir.join(name)));
+            if written.is_err() {
+                let _ = std::fs::remove_file(&beside);
+            }
+        }
+        self.kept.insert(key, kept);
+    }
 }
 
 /// The sandbox: a [`Runner`] for the core's engine.
@@ -118,6 +221,10 @@ pub struct Sandbox {
     pub pictured: Vec<(u32, Blob)>,
     /// Nodes that were silenced, with the reason.
     pub faults: Vec<String>,
+    /// The results of jobs.
+    pub results: Results,
+    seen: HashMap<String, Seen>,
+    patience: u64,
     watchdog_stop: Arc<AtomicBool>,
 }
 
@@ -151,6 +258,9 @@ impl Sandbox {
             printed: Vec::new(),
             pictured: Vec::new(),
             faults: Vec::new(),
+            results: Results::default(),
+            seen: HashMap::new(),
+            patience: PATIENCE,
             watchdog_stop: stop,
         })
     }
@@ -173,7 +283,8 @@ impl Sandbox {
                 (Some(_), Some(&k)) => Target::Wasm(k),
                 (Some(_), None) => {
                     let (wasm, _) = library.wasm(id)?;
-                    let loaded = self.load(id, &wasm, &found.spec)?;
+                    let mut loaded = self.load(id, &wasm, &found.spec)?;
+                    loaded.identity = library.identity(id)?;
                     self.loaded.push(loaded);
                     self.by_kind.insert(id.clone(), self.loaded.len() - 1);
                     Target::Wasm(self.loaded.len() - 1)
@@ -184,7 +295,8 @@ impl Sandbox {
         self.plan = vec![
             Plan {
                 target: Target::Faulted,
-                state: 0
+                state: 0,
+                job: false,
             };
             program.nodes.len()
         ];
@@ -194,7 +306,8 @@ impl Sandbox {
                 Target::Wasm(k) => self.state_for(&program.nodes[step.node as usize], k)?,
                 _ => 0,
             };
-            self.plan[step.node as usize] = Plan { target, state };
+            let job = library.kinds[&program.kinds[step.kind as usize]].spec.job;
+            self.plan[step.node as usize] = Plan { target, state, job };
         }
         self.first_out = program
             .steps
@@ -273,6 +386,7 @@ impl Sandbox {
             triggers,
             has_blobs: spec.has_blobs(),
             types: shapes.iter().map(|(_, ty)| ty.to_string()).collect(),
+            identity: [0; 32],
             laid: Vec::new(),
             laid_at: 0,
             state_bytes,
@@ -359,6 +473,17 @@ impl Runner for Sandbox {
             }
             Target::Faulted => return silence(step, io),
         };
+        if plan.job {
+            return self.run_job(k, plan, step, io);
+        }
+        self.run_wasm(k, plan, step, io);
+    }
+}
+
+impl Sandbox {
+    /// Run one node of a loaded kind: lay out its inputs, call it, and check
+    /// and publish what it wrote.
+    fn run_wasm(&mut self, k: usize, plan: Plan, step: &Step, io: &mut Io<'_>) {
         let loaded = &mut self.loaded[k];
         // Blobs go after the last node state, one after another. The kind
         // writes its own after them.
@@ -453,7 +578,7 @@ impl Runner for Sandbox {
         }
         let arena_word = loaded.table + (step.ins.len() + step.outs.len()) * 4;
         data[arena_word..arena_word + 4].copy_from_slice(&(arena as u32).to_le_bytes());
-        self.store.set_epoch_deadline(2);
+        self.store.set_epoch_deadline(self.patience);
         let call = (
             plan.state as i32,
             loaded.table as i32,
@@ -563,6 +688,83 @@ impl Runner for Sandbox {
                 "it published a text, picture or bytes that do not fit what it said",
             );
         }
+    }
+
+    /// Run a job node if its inputs have changed since it last ran, or
+    /// answer from the results when the same request was made before.
+    fn run_job(&mut self, k: usize, plan: Plan, step: &Step, io: &mut Io<'_>) {
+        let mut numbers = Vec::new();
+        let mut blobs = Vec::new();
+        for input in &step.ins {
+            match input.slot {
+                Slot::Value(_) => numbers.push(io.value(input).to_bits()),
+                Slot::Colour(_) => numbers.extend(io.colour(input).map(f32::to_bits)),
+                Slot::Blob(_) => blobs.push(io.blob(input).clone()),
+                Slot::Stream(_) | Slot::Event(_) => {}
+            }
+        }
+        let node = self.node_ids[step.node as usize].clone();
+        if let Some(seen) = self.seen.get(&node) {
+            let same = |(a, b): (&Blob, &Blob)| Blob::ptr_eq(a, b) || a == b;
+            if seen.numbers == numbers && seen.blobs.iter().zip(&blobs).all(same) {
+                return;
+            }
+        }
+        let mut key = hash::Sha256::default();
+        key.piece(&self.loaded[k].identity);
+        for number in &numbers {
+            key.update(&number.to_le_bytes());
+        }
+        for blob in &blobs {
+            key.piece(blob);
+        }
+        let key = key.finish();
+        // The last two outputs are the job's own: busy and progress.
+        let (outs, own) = step.outs.split_at(step.outs.len().saturating_sub(2));
+        let types: Vec<&str> = self.loaded[k].types[step.ins.len()..][..outs.len()]
+            .iter()
+            .map(String::as_str)
+            .collect();
+        match self.results.get(&key, &types) {
+            Some(kept) => {
+                for (slot, item) in outs.iter().zip(kept) {
+                    match item {
+                        Kept::Number(v) => io.set_value(*slot, v),
+                        Kept::Colour(c) => io.set_colour(*slot, c),
+                        Kept::Blob(blob) => io.set_blob(*slot, blob),
+                    }
+                }
+                self.results.reused += 1;
+            }
+            None => {
+                // A job is a function of its inputs: it starts from a clean
+                // state every time, and may run for much longer than a block.
+                let loaded = &self.loaded[k];
+                let state = plan.state..plan.state + loaded.state_bytes;
+                loaded.memory.data_mut(&mut self.store)[state].fill(0);
+                self.patience = JOB_PATIENCE;
+                self.run_wasm(k, plan, step, io);
+                self.patience = PATIENCE;
+                if matches!(self.plan[step.node as usize].target, Target::Faulted) {
+                    return;
+                }
+                let kept = outs
+                    .iter()
+                    .map(|slot| match slot {
+                        Slot::Colour(_) => Kept::Colour(io.colour_out(*slot)),
+                        Slot::Blob(_) => Kept::Blob(io.blob_out(*slot).clone()),
+                        _ => Kept::Number(io.value_out(*slot)),
+                    })
+                    .collect();
+                self.results.put(key, kept);
+                self.results.ran += 1;
+            }
+        }
+        if let [busy, progress] = own {
+            io.set_value(*busy, 0.0);
+            io.set_value(*progress, 1.0);
+        }
+        self.seen.insert(node, Seen { numbers, blobs });
     }
 }
 

@@ -10,8 +10,15 @@ struct Ran {
 }
 
 fn oj(args: &[&str]) -> Ran {
+    // Job results are kept for the length of a run only, unless a test asks.
+    oj_keeping("", args)
+}
+
+/// Run `oj` with the results of jobs kept in the folder `store`.
+fn oj_keeping(store: &str, args: &[&str]) -> Ran {
     let output = Command::new(env!("CARGO_BIN_EXE_oj"))
         .args(args)
+        .env("OJ_STORE", store)
         .output()
         .expect("oj runs");
     Ran {
@@ -634,6 +641,107 @@ fn a_picture_is_made_checked_and_written_as_a_file() {
     let ran = oj(&["render", &patch, "--seconds", "0.1"]);
     assert!(!ran.ok);
     assert!(ran.err.contains("node 'torn' was silenced"), "{}", ran.err);
+}
+
+#[test]
+fn a_job_runs_when_its_inputs_change_and_is_answered_from_kept_results() {
+    let scratch = Scratch::new("job");
+    let store = scratch.0.join("store").display().to_string();
+    let square = |body: &str| {
+        scratch.kind(
+            "test.square",
+            "kind test.square\nclock job\nin value value\nin name value text\n\
+             out value value\nout text value text\n",
+            &format!(
+                "pub struct State {{ runs: f32 }}\n\
+                 pub fn process(state: &mut State, p: &Ports) {{\n\
+                     state.runs += 1.0;\n\
+                     let v = p.value(IN_VALUE);\n\
+                     p.set(OUT_VALUE, {body} + state.runs / 1000.0);\n\
+                     p.write(OUT_TEXT, format_args!(\"{{}} squared\", p.text(IN_NAME)));\n\
+                 }}\n"
+            ),
+        );
+    };
+    square("v * v");
+    let patch = scratch.write(
+        "job.oj",
+        "node sq test.square value=3 name=\"three\"\nnode look ctl.probe rate=10\n\
+         node say ctl.print\nwire sq.value -> look.a\nwire sq.busy -> look.b\n\
+         wire sq.progress -> look.c\nwire sq.text -> say.text\n",
+    );
+    let csv = scratch.0.join("v.csv").display().to_string();
+    let run = || {
+        let ran = oj_keeping(
+            &store,
+            &["render", &patch, "--seconds", "1", "--values", &csv],
+        );
+        assert!(ran.ok, "{}", ran.err);
+        let jobs = ran.out.lines().find(|l| l.starts_with("jobs:")).unwrap();
+        let rows = std::fs::read_to_string(&csv).unwrap();
+        (
+            jobs.to_string(),
+            rows.lines().last().unwrap().to_string(),
+            ran.out,
+        )
+    };
+
+    // Sixty ticks of the main clock, one run: the inputs never changed. The
+    // job starts from a clean state, so its count of runs is 1.
+    let (jobs, last, out) = run();
+    assert_eq!(jobs, "jobs: 1 ran, 0 answered from kept results");
+    assert_eq!(last, "0.900000,look,9.001,0,1,0", "value, busy, progress");
+    assert!(out.contains("say: three squared"), "{out}");
+
+    // The same request in a later run is answered without running.
+    let (jobs, last, out) = run();
+    assert_eq!(jobs, "jobs: 0 ran, 1 answered from kept results");
+    assert_eq!(last, "0.900000,look,9.001,0,1,0");
+    assert!(out.contains("say: three squared"), "{out}");
+
+    // A new input is a new request, and going back is answered again.
+    assert!(oj(&["op", &patch, "set sq.value 4"]).ok);
+    assert_eq!(run().0, "jobs: 1 ran, 0 answered from kept results");
+    assert!(oj(&["op", &patch, "set sq.value 3"]).ok);
+    assert_eq!(run().0, "jobs: 0 ran, 1 answered from kept results");
+
+    // A changed kind never answers with a result of the old one.
+    square("v * v * v");
+    let (jobs, last, _) = run();
+    assert_eq!(jobs, "jobs: 1 ran, 0 answered from kept results");
+    assert_eq!(last, "0.900000,look,27.001,0,1,0");
+
+    // A kept result that was damaged is not used.
+    for file in std::fs::read_dir(scratch.0.join("store")).unwrap() {
+        std::fs::write(file.unwrap().path(), b"not a result").unwrap();
+    }
+    assert_eq!(run().0, "jobs: 1 ran, 0 answered from kept results");
+
+    // A job that fails is silenced and nothing is kept for it.
+    square("[0.0][v as usize]");
+    for _ in 0..2 {
+        let ran = oj_keeping(&store, &["render", &patch, "--seconds", "0.1"]);
+        assert!(!ran.ok);
+        assert!(ran.err.contains("node 'sq' was silenced"), "{}", ran.err);
+        assert!(
+            !ran.out.contains("answered from kept results"),
+            "{}",
+            ran.out
+        );
+    }
+
+    // A job is a kind with value ports only, and it cannot be a clock too.
+    scratch.kind(
+        "test.loud",
+        "kind test.loud\nclock job\nout audio stream\n",
+        "",
+    );
+    let ran = oj(&["check", &patch]);
+    assert!(
+        ran.err.contains("a job has value ports only"),
+        "{}",
+        ran.err
+    );
 }
 
 #[test]

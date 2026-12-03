@@ -487,7 +487,11 @@ fn a_kind_with_its_own_clock_has_value_ports_only() {
         "kind k\nclock own\nin audio stream",
         "kind k\nclock own\nout tick event trigger",
         "kind k\nclock fast",
-        "kind k\nclock job",
+        "kind k\nclock job\nclock own",
+        "kind k\nclock job\nin audio stream",
+        "kind k\nclock job\nout busy value",
+        "kind k\nworker ./run",
+        "kind k\nneeds",
     ] {
         assert!(parse_kind(bad).is_err(), "should be rejected: {bad:?}");
     }
@@ -675,4 +679,40 @@ fn a_manifest_gives_each_type_a_default_it_can_hold() {
     ] {
         assert!(parse_kind(bad).is_err(), "should be rejected: {bad:?}");
     }
+}
+
+#[test]
+fn a_job_gets_busy_and_progress_and_runs_on_the_main_clock() {
+    let job = parse_kind(
+        "kind make\nclock job\nneeds net api.example.com\nneeds files read\n\
+         worker ./make --fast\nin seed value\nout value value",
+    )
+    .unwrap();
+    assert!(job.job);
+    let outs: Vec<&str> = job.outs.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(outs, ["value", "busy", "progress"]);
+    assert_eq!(
+        job.needs,
+        [
+            ("net".to_string(), "api.example.com".to_string()),
+            ("files".to_string(), "read".to_string())
+        ]
+    );
+    assert_eq!(job.worker, ["./make", "--fast"]);
+
+    // Read by the audio clock, by a clock of its own or by nothing: a job
+    // is always on the main clock.
+    let mut kinds = value_kinds();
+    kinds.insert("make".into(), job);
+    kinds.insert(
+        "lamp".into(),
+        parse_kind("kind lamp\nclock own\nin rate value\nin level value").unwrap(),
+    );
+    let patch = Patch::parse(
+        "node a make\nnode b make\nnode c make\nnode o osc\nnode g gain\nnode l lamp\n\
+         wire a.value -> g.gain\nwire o.audio -> g.audio\nwire b.value -> l.level",
+    )
+    .unwrap();
+    let program = compile(&patch, &kinds).unwrap();
+    assert_eq!(program.clocks[..3], [MAIN, MAIN, MAIN]);
 }

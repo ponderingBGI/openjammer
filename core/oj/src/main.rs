@@ -219,6 +219,12 @@ fn run_render(path: &Path, args: &Args) -> Outcome {
             .map_err(|e| vec![format!("{}: {e}", out.display())])?;
         println!("wrote {}", out.display());
     }
+    if done.jobs != (0, 0) {
+        println!(
+            "jobs: {} ran, {} answered from kept results",
+            done.jobs.0, done.jobs.1
+        );
+    }
     for print in &done.prints {
         println!("{:.3} s  {}: {}", print.seconds, print.node, print.text);
     }

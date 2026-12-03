@@ -187,6 +187,24 @@ impl Library {
             .collect()
     }
 
+    /// The hash of everything a kind is built from: the prelude, its
+    /// manifest and its source.
+    pub fn identity(&self, id: &str) -> Result<[u8; 32], String> {
+        let found = self
+            .kinds
+            .get(id)
+            .ok_or_else(|| format!("unknown kind '{id}'"))?;
+        let mut hash = crate::hash::Sha256::default();
+        hash.piece(PRELUDE.as_bytes())
+            .piece(found.manifest.as_bytes());
+        if let Some(dir) = &found.dir {
+            let path = dir.join("kind.rs");
+            let source = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            hash.piece(&source);
+        }
+        Ok(hash.finish())
+    }
+
     /// The WebAssembly module for a kind, built now if its source changed.
     /// Returns the bytes and how long the compiler ran (zero on a cache hit).
     pub fn wasm(&self, id: &str) -> Result<(Vec<u8>, Duration), String> {
@@ -393,6 +411,12 @@ fn read(dir: &Path) -> Result<Found, String> {
             "the folder must be named after its kind, '{}'",
             spec.id
         ));
+    }
+    if !spec.worker.is_empty() || !spec.needs.is_empty() {
+        return Err(
+            "kind.oj: kinds run by a worker, and the 'needs' lines that go with them, are not built yet"
+                .to_string(),
+        );
     }
     for needed in ["kind.rs", "README.md"] {
         if !dir.join(needed).is_file() {
