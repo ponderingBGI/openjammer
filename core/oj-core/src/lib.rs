@@ -37,6 +37,7 @@ mod format;
 mod inline;
 mod kind;
 mod patch;
+mod sync;
 mod text;
 
 pub use compile::{
@@ -45,4 +46,5 @@ pub use compile::{
 pub use exec::{Blob, Engine, Event, Io, Runner, EVENTS_PER_BLOCK};
 pub use kind::{parse_kind, Fail, Flow, KindSpec, Kinds, PortSpec, MAX_CHANNELS};
 pub use patch::{Node, Op, Patch, PortRef, Wire};
+pub use sync::{diff, Clock, Doc, Stamp, Stamped};
 pub use text::{Const, Error};

@@ -1993,3 +1993,126 @@ fn stereo_is_carried_and_converted_without_being_asked() {
         listed.out
     );
 }
+
+#[test]
+fn two_copies_edited_apart_merge_into_the_same_patch() {
+    let scratch = Scratch::new("merge");
+    let base = "# song\nnode osc audio.saw freq=110\nnode lp audio.lowpass\nnode g audio.gain\nnode out audio.out\nwire osc.audio -> lp.audio\nwire lp.audio -> g.audio\nwire g.audio -> out.audio\n";
+    let a = scratch.write("a/song.oj", base);
+    let anna = |args: &[&str]| oj_with(&[("OJ_PEER", "anna")], args);
+    let ben = |args: &[&str]| oj_with(&[("OJ_PEER", "ben")], args);
+    let pause = || std::thread::sleep(std::time::Duration::from_millis(20));
+
+    // Anna starts the log and gives Ben the patch with it.
+    let ran = anna(&["merge", &a]);
+    assert!(
+        ran.ok && ran.out.contains("log started"),
+        "{} {}",
+        ran.out,
+        ran.err
+    );
+    let log = |patch: &str| std::fs::read_to_string(format!("{patch}.log")).unwrap();
+    let b = scratch.write("b/song.oj", base);
+    scratch.write("b/song.oj.log", &log(&a));
+
+    // Both edit. They set the same input; Ben, who is later, wins it.
+    pause();
+    for op in [["set", "lp.cutoff", "800"], ["set", "osc.freq", "220"]] {
+        assert!(anna(&[&["op", &a], &op[..]].concat()).ok);
+    }
+    pause();
+    for line in [
+        "set osc.freq 330",
+        "unwire g.audio",
+        "unwire out.audio",
+        "del g",
+        "wire lp.audio -> out.audio",
+    ] {
+        let words: Vec<&str> = ["op", &b].into_iter().chain(line.split(' ')).collect();
+        let ran = ben(&words);
+        assert!(ran.ok, "{line}: {}", ran.err);
+    }
+
+    // A copy whose log is behind its file is sent back to be brought up to date.
+    let ran = anna(&["merge", &a, &b]);
+    assert!(
+        !ran.ok && ran.err.contains("does not know yet"),
+        "{}",
+        ran.err
+    );
+    assert!(ben(&["merge", &b]).out.contains("took in"));
+
+    let ran = anna(&["merge", &a, &b]);
+    assert!(ran.ok, "{}", ran.err);
+    for change in ["del g", "set osc.freq 330", "wire lp.audio -> out.audio"] {
+        assert!(ran.out.contains(change), "{}", ran.out);
+    }
+    let ran = ben(&["merge", &b, &a]);
+    assert!(
+        ran.ok && ran.out.contains("set lp.cutoff 800"),
+        "{} {}",
+        ran.out,
+        ran.err
+    );
+
+    // Both hold the same patch and the same log, and a second merge finds
+    // nothing new.
+    assert_eq!(log(&a), log(&b));
+    let patch = |path: &str| {
+        assert!(oj(&["fmt", path]).ok);
+        let mut lines: Vec<String> = std::fs::read_to_string(path)
+            .unwrap()
+            .lines()
+            .map(str::to_string)
+            .collect();
+        lines.sort();
+        lines
+    };
+    assert_eq!(patch(&a), patch(&b));
+    assert!(patch(&a).contains(&"node osc audio.saw freq=330".to_string()));
+    assert!(!patch(&a).iter().any(|l| l.contains(" g ")));
+    assert!(anna(&["merge", &a, &b]).out.contains("nothing new"));
+    assert!(oj(&["check", &a]).ok);
+}
+
+#[test]
+fn a_merge_that_does_not_compile_is_written_and_reported() {
+    let scratch = Scratch::new("merge-loop");
+    let base = "node one audio.gain\nnode two audio.gain\n";
+    let a = scratch.write("a/loop.oj", base);
+    let anna = |args: &[&str]| oj_with(&[("OJ_PEER", "anna")], args);
+    let ben = |args: &[&str]| oj_with(&[("OJ_PEER", "ben")], args);
+    assert!(anna(&["merge", &a]).ok);
+    let b = scratch.write("b/loop.oj", base);
+    scratch.write(
+        "b/loop.oj.log",
+        &std::fs::read_to_string(format!("{a}.log")).unwrap(),
+    );
+    // Each wire is fine alone; together they close a loop.
+    assert!(anna(&["op", &a, "wire", "one.audio", "->", "two.audio"]).ok);
+    assert!(ben(&["op", &b, "wire", "two.audio", "->", "one.audio"]).ok);
+    assert!(ben(&["merge", &b]).ok);
+    let ran = anna(&["merge", &a, &b]);
+    assert!(!ran.ok, "{}", ran.out);
+    assert!(ran.err.contains("feedback loop"), "{}", ran.err);
+    assert!(ran.err.contains("merged and written"), "{}", ran.err);
+    let text = std::fs::read_to_string(&a).unwrap();
+    assert!(text.contains("wire two.audio -> one.audio"), "{text}");
+    // One op mends it.
+    std::fs::write(&a, format!("{text}unwire one.audio\n")).unwrap();
+    assert!(oj(&["check", &a]).ok);
+    assert!(anna(&["merge", &a]).ok);
+
+    // A patch that never had a log is merged as new work.
+    let c = scratch.write(
+        "c/loop.oj",
+        "node one audio.gain gain=0.5\nnode three audio.gain\n",
+    );
+    let ran = anna(&["merge", &a, &c]);
+    assert!(ran.ok, "{}", ran.err);
+    assert!(ran.out.contains("has no log"), "{}", ran.out);
+    let text = std::fs::read_to_string(&a).unwrap();
+    assert!(text.contains("node three audio.gain"), "{text}");
+    assert!(text.contains("set one.gain 0.5"), "{text}");
+    assert!(oj(&["check", &a]).ok);
+}

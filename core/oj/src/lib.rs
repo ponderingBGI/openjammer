@@ -12,6 +12,7 @@ pub mod play;
 pub mod png;
 pub mod sandbox;
 pub mod serve;
+pub mod sync;
 pub mod wav;
 pub mod worker;
 
