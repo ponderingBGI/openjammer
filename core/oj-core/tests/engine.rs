@@ -759,3 +759,181 @@ fn a_worker_cannot_ask_for_a_memory_limit_nobody_holds_it_to() {
     );
     assert!(oj_core::parse_kind(&format!("{job}limit time 5")).is_ok());
 }
+
+/// The test kinds and these kinds made of a patch, each given as its
+/// manifest and its patch.
+fn with_patches(made: &[(&str, &str)]) -> Kinds {
+    let mut kinds = kinds();
+    for (manifest, patch) in made {
+        let mut kind = parse_kind(manifest).unwrap();
+        kind.patch = Some(Patch::parse(patch).unwrap());
+        kinds.insert(kind.id.clone(), kind);
+    }
+    kinds
+}
+
+const QUIET: (&str, &str) = (
+    "kind quiet\nin audio stream -> turn.audio\nin by value default=0.5 min=0 max=1 -> turn.gain\nout audio stream <- turn.audio",
+    "node turn gain",
+);
+/// Two `quiet` in a row with one control for both, and a meter beside them.
+const TWICE: (&str, &str) = (
+    "kind twice\nin audio stream -> first.audio see.audio\nin by value default=1 min=0 max=1 -> first.by second.by\n\
+     out audio stream <- second.audio\nout level value <- see.level",
+    "node first quiet\nnode second quiet\nnode see meter\nwire first.audio -> second.audio",
+);
+
+#[test]
+fn a_kind_made_of_a_patch_is_replaced_by_the_nodes_inside_it() {
+    let kinds = with_patches(&[QUIET, TWICE]);
+    let patch = Patch::parse(
+        "node src const value=8\nnode fx twice by=0.5\nnode plain twice\nnode sum mix\nnode out out\n\
+         wire src.audio -> fx.audio\nwire src.audio -> plain.audio\n\
+         wire fx.audio -> sum.a\nwire plain.audio -> sum.b\nwire sum.audio -> out.audio",
+    )
+    .unwrap();
+    let program = compile(&patch, &kinds).unwrap();
+    // Only kinds that run are left, under names no patch can write.
+    assert_eq!(
+        program.nodes,
+        [
+            "src",
+            "fx/first/turn",
+            "fx/second/turn",
+            "fx/see",
+            "plain/first/turn",
+            "plain/second/turn",
+            "plain/see",
+            "sum",
+            "out"
+        ]
+    );
+    assert!(!program.kinds.iter().any(|k| k == "twice" || k == "quiet"));
+    let mut runner = Native {
+        kinds: program.kinds.clone(),
+        heard: Vec::new(),
+    };
+    let mut engine = Engine::new(program, 48_000.0, 64);
+    engine.block(&mut runner, 4);
+    // 8 * 0.5 * 0.5 through the node that was set, 8 * 1 * 1 through the
+    // one left at the kind's default.
+    assert_eq!(runner.heard, [10.0; 4]);
+
+    // A wired control reaches every input it leads to.
+    let wired = Patch::parse(
+        "node src const value=8\nnode knob const value=0.25\nnode read meter\nnode fx twice\nnode out out\n\
+         wire knob.audio -> read.audio\nwire read.level -> fx.by\n\
+         wire src.audio -> fx.audio\nwire fx.audio -> out.audio",
+    )
+    .unwrap();
+    let program = compile(&wired, &kinds).unwrap();
+    let mut runner = Native {
+        kinds: program.kinds.clone(),
+        heard: Vec::new(),
+    };
+    let mut engine = Engine::new(program, 48_000.0, 64);
+    engine.block(&mut runner, 4);
+    assert_eq!(runner.heard, [0.5; 4]);
+}
+
+#[test]
+fn a_kind_made_of_a_patch_is_checked_like_any_other() {
+    let kinds = with_patches(&[QUIET, TWICE]);
+    let problems = |text: &str, kinds: &Kinds| -> String {
+        let found = compile(&Patch::parse(text).unwrap(), kinds).unwrap_err();
+        let lines: Vec<String> = found.iter().map(|e| e.to_string()).collect();
+        lines.join("\n")
+    };
+    // The patch as written is checked against the kind's own ports.
+    let said = problems("node fx twice by=3", &kinds);
+    assert!(said.contains("node 'fx': by=3 is outside 0..1"), "{said}");
+    let said = problems(
+        "node fx twice\nnode out out\nwire fx.loud -> out.audio",
+        &kinds,
+    );
+    assert!(said.contains("kind 'twice' has no output 'loud'"), "{said}");
+
+    // A port must lead to a port that is there and carries the same thing.
+    for (manifest, expected) in [
+        (
+            "kind bad\nin a stream -> gone.audio",
+            "the patch has no node 'gone'",
+        ),
+        (
+            "kind bad\nin a stream -> turn.loud",
+            "kind 'gain' has no input 'loud'",
+        ),
+        (
+            "kind bad\nin a stream -> turn.gain",
+            "is a stream of audio and turn.gain is a value of number",
+        ),
+        (
+            "kind bad\nin a value default=9 -> turn.gain",
+            "has the default 9, outside the 0..4 of turn.gain",
+        ),
+        (
+            "kind bad\nin a stream -> turn.audio\nin b stream -> turn.audio",
+            "another port leads there already",
+        ),
+        (
+            "kind bad\nin a stream -> second.audio",
+            "that input is wired inside the patch",
+        ),
+        (
+            "kind bad\nout a value <- turn.audio",
+            "is a value of number and turn.audio is a stream of audio",
+        ),
+    ] {
+        let kinds = with_patches(&[(
+            manifest,
+            "node turn gain\nnode second gain\nwire turn.audio -> second.audio",
+        )]);
+        let said = problems("node x bad", &kinds);
+        assert!(said.contains(expected), "{manifest:?} gave: {said}");
+    }
+
+    // The patch inside is held to its kinds like any patch, also where its
+    // nodes are of kinds made of a patch and are replaced in turn.
+    for (inside, expected) in [
+        ("node q quiet by=3", "node 'q': by=3 is outside 0..1"),
+        ("node q quiet typo=9", "kind 'quiet' has no input 'typo'"),
+        (
+            "node q quiet\nnode g gain\nwire q.loud -> g.audio",
+            "kind 'quiet' has no output 'loud'",
+        ),
+        ("node q nothing", "node 'q': unknown kind 'nothing'"),
+    ] {
+        let kinds = with_patches(&[QUIET, ("kind outer\nin audio stream -> q.audio", inside)]);
+        let said = problems("node x outer", &kinds);
+        assert!(
+            said.contains("kind 'outer': inside its patch: ") && said.contains(expected),
+            "{inside:?} gave: {said}"
+        );
+    }
+
+    // A kind may not contain itself, however far down.
+    let kinds = with_patches(&[
+        ("kind a\nin audio stream -> inner.audio", "node inner b"),
+        ("kind b\nin audio stream -> inner.audio", "node inner a"),
+    ]);
+    let said = problems("node x a", &kinds);
+    assert!(
+        said.contains("kind 'a' contains itself (a > b > a)"),
+        "{said}"
+    );
+
+    // What a manifest cannot say.
+    for bad in [
+        "kind k\nin a stream -> x.a\nout b stream",
+        "kind k\nin a stream <- x.a",
+        "kind k\nout a stream -> x.a",
+        "kind k\nout a stream <- x.a y.a",
+        "kind k\nin a stream ->",
+        "kind k\nin a value -> x.a",
+        "kind k\nclock own\nin a value default=1 -> x.a",
+        "kind k\nlimit time 2\nin a value default=1 -> x.a",
+        "kind k\nout a value fail=zero <- x.a",
+    ] {
+        assert!(parse_kind(bad).is_err(), "{bad:?} must be refused");
+    }
+}

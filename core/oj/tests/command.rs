@@ -1450,3 +1450,67 @@ fn kinds_json_lists_ports_with_ranges() {
     );
     assert!(ran.out.contains(r#""id":"audio.out","dir":null"#));
 }
+
+#[test]
+fn a_kind_made_of_a_patch_is_used_like_any_other() {
+    let scratch = Scratch::new("patchkind");
+    scratch.write(
+        "kinds/my.tone/kind.oj",
+        "kind my.tone\nin level value default=0.5 min=0 max=1 -> osc.level\nout audio stream <- quiet.audio\n",
+    );
+    scratch.write(
+        "kinds/my.tone/patch.oj",
+        "node osc audio.sine freq=220\nnode quiet audio.gain gain=0.5\nwire osc.audio -> quiet.audio\n",
+    );
+    scratch.write("kinds/my.tone/README.md", "A sine at half its level.\n");
+    let patch = scratch.write(
+        "song.oj",
+        "node a my.tone\nnode out audio.out\nwire a.audio -> out.audio\n",
+    );
+    let peak = || {
+        let ran = oj(&["render", &patch, "--seconds", "0.1"]);
+        assert!(ran.ok, "{}", ran.err);
+        let at = ran.out.find("peak ").unwrap() + 5;
+        ran.out[at..at + 5].parse::<f32>().unwrap()
+    };
+    assert!((peak() - 0.25).abs() < 0.01, "0.5 inside, halved");
+    assert!(oj(&["op", &patch, "set a.level 0.8"]).ok);
+    assert!(
+        (peak() - 0.4).abs() < 0.01,
+        "the node's own port reaches inside"
+    );
+
+    // A setting outside the kind's own range is refused in its own words.
+    let ran = oj(&["op", &patch, "set a.level 2"]);
+    assert!(
+        !ran.ok && ran.err.contains("level=2 is outside 0..1"),
+        "{}",
+        ran.err
+    );
+
+    let listed = oj(&["kinds", &patch, "--json"]);
+    let line = listed
+        .out
+        .lines()
+        .find(|l| l.contains("\"my.tone\""))
+        .unwrap();
+    assert!(line.contains("\"patch\":true"), "{line}");
+    let clocks = oj(&["check", &patch, "--clocks"]);
+    assert!(clocks.out.contains("a/osc: audio"), "{}", clocks.out);
+
+    // A port that leads nowhere is reported with the kind's name.
+    scratch.write(
+        "kinds/my.tone/kind.oj",
+        "kind my.tone\nin level value default=0.5 min=0 max=1 -> osc.loud\nout audio stream <- quiet.audio\n",
+    );
+    let ran = oj(&["check", &patch]);
+    assert!(
+        !ran.ok && ran.err.contains("kind 'my.tone': port 'level' -> osc.loud"),
+        "{}",
+        ran.err
+    );
+    // And a kind whose ports lead inside needs its patch.
+    std::fs::remove_file(scratch.0.join("kinds/my.tone/patch.oj")).unwrap();
+    let ran = oj(&["check", &patch]);
+    assert!(!ran.ok && ran.err.contains("patch.oj"), "{}", ran.err);
+}

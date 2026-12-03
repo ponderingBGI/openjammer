@@ -18,7 +18,8 @@ oj: run Openjammer patches
   oj op <patch> <op ...>               apply one op to a patch file, e.g.
                                          oj op song.oj set lp.cutoff 800
   oj fmt <patch>                       rewrite a patch as its shortest op list
-  oj kinds [--json]                    list every kind with its ports and ranges
+  oj kinds [<patch>] [--json]          list every kind with its ports and ranges;
+                                         naming a patch adds the kinds beside it
   oj grant <kind> [<patch>]            allow this version of a kind to run its worker
                                          program with what its manifest needs
   oj build [patch]                     build every kind that changed, with the
@@ -114,7 +115,8 @@ fn main() -> ExitCode {
             apply_op(Path::new(patch), &op.join(" "), &args)
         }
         ["fmt", patch] => fmt(Path::new(patch)),
-        ["kinds"] => list_kinds(&args),
+        ["kinds"] => list_kinds(None, &args),
+        ["kinds", patch] => list_kinds(Some(Path::new(patch)), &args),
         ["grant", kind] => grant(kind, None, &args),
         ["grant", kind, patch] => grant(kind, Some(Path::new(patch)), &args),
         ["build"] => build(None, &args),
@@ -339,8 +341,8 @@ fn fmt(path: &Path) -> Outcome {
     Ok(())
 }
 
-fn list_kinds(args: &Args) -> Outcome {
-    let library = Library::discover(&kinds::roots(None, &args.kinds));
+fn list_kinds(patch: Option<&Path>, args: &Args) -> Outcome {
+    let library = Library::discover(&kinds::roots(patch, &args.kinds));
     if args.json {
         println!("{}", library.json());
     } else {
@@ -363,6 +365,9 @@ fn list_kinds(args: &Args) -> Outcome {
                 .dir
                 .as_ref()
                 .map_or("(host)".to_string(), |d| d.display().to_string());
+            if found.spec.patch.is_some() {
+                place.push_str(" (a patch)");
+            }
             if !found.spec.worker.is_empty() {
                 place.push_str(match library.allowed(id) {
                     Ok(true) => " (worker, allowed)",
@@ -416,8 +421,9 @@ fn build(patch: Option<&Path>, args: &Args) -> Outcome {
     let library = Library::discover(&kinds::roots(patch, &args.kinds));
     let mut errors = library.problems.clone();
     for (id, found) in &library.kinds {
-        // Host kinds and kinds run by a worker have nothing to build.
-        if found.dir.is_none() || !found.spec.worker.is_empty() {
+        // Host kinds, kinds run by a worker and kinds made of a patch have
+        // nothing to build.
+        if found.dir.is_none() || !found.spec.worker.is_empty() || found.spec.patch.is_some() {
             continue;
         }
         match library.wasm(id) {
