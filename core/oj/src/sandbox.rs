@@ -30,6 +30,8 @@ struct Loaded {
     table: usize,
     /// Address of each port's buffer, inputs first.
     ports: Vec<usize>,
+    /// For each port, inputs first: whether its events carry a number.
+    triggers: Vec<bool>,
     state_bytes: usize,
     next_state: usize,
 }
@@ -182,6 +184,12 @@ impl Sandbox {
         let table = memory.data_size(&self.store);
         let flows: Vec<Flow> = spec.ins.iter().chain(&spec.outs).map(|p| p.flow).collect();
         let mut next = table + (flows.len() * 4).next_multiple_of(16);
+        let triggers = spec
+            .ins
+            .iter()
+            .chain(&spec.outs)
+            .map(|p| p.flow == Flow::Event && p.ty == "trigger")
+            .collect();
         let mut ports = Vec::with_capacity(flows.len());
         for flow in &flows {
             ports.push(next);
@@ -205,6 +213,7 @@ impl Sandbox {
             process,
             table,
             ports,
+            triggers,
             state_bytes,
             next_state: next,
         })
@@ -358,13 +367,20 @@ impl Runner for Sandbox {
                         u32::from_le_bytes([b[0], b[1], b[2], b[3]])
                     };
                     let count = (word(0) as usize).min(EVENTS_PER_BLOCK);
+                    let trigger = loaded.triggers[first_out + port];
                     for n in 0..count {
                         let e = EVENT_HEAD + n * EVENT_BYTES;
+                        // A trigger carries a number, checked like any other.
+                        // A note's words are bit fields and pass as they are.
+                        let first = match trigger {
+                            true if !f32::from_bits(word(e + 4)).is_finite() => 0,
+                            _ => word(e + 4),
+                        };
                         io.emit(
                             *slot,
                             Event {
                                 frame: word(e),
-                                data: [word(e + 4), word(e + 8), word(e + 12)],
+                                data: [first, word(e + 8), word(e + 12)],
                             },
                         );
                     }

@@ -329,6 +329,48 @@ fn a_kind_that_floods_its_event_output_is_held_to_the_limit() {
 }
 
 #[test]
+fn a_trigger_that_carries_no_real_number_arrives_as_zero() {
+    // A reader that kept NaN in its state would stay broken for good.
+    let scratch = Scratch::new("nan");
+    scratch.kind(
+        "test.nan",
+        "kind test.nan\nout tick event trigger\n",
+        "pub struct State { x: u32 }\n\
+         pub fn process(_: &mut State, p: &Ports) {\n\
+             p.emit(OUT_TICK, Event::trigger(0, f32::NAN));\n\
+             p.emit(OUT_TICK, Event::trigger(1, f32::INFINITY));\n\
+             p.emit(OUT_TICK, Event::trigger(2, 0.25));\n\
+         }\n",
+    );
+    scratch.kind(
+        "test.sum",
+        "kind test.sum\nin tick event trigger\nout audio stream\n",
+        "pub struct State { sum: f32 }\n\
+         pub fn process(state: &mut State, p: &Ports) {\n\
+             state.sum = p.events(IN_TICK).iter().map(|e| e.value()).sum();\n\
+             let bad = if state.sum.is_finite() { 0.0 } else { 100.0 };\n\
+             p.output(OUT_AUDIO).fill(state.sum + bad);\n\
+         }\n",
+    );
+    let patch = scratch.write(
+        "nan.oj",
+        "node n test.nan\nnode s test.sum\nnode out audio.out\n\
+         wire n.tick -> s.tick\nwire s.audio -> out.audio\n",
+    );
+    let wav = scratch.0.join("out.wav");
+    let ran = oj(&[
+        "render",
+        &patch,
+        "--seconds",
+        "0.01",
+        "--out",
+        &wav.display().to_string(),
+    ]);
+    assert!(ran.ok, "{}", ran.err);
+    assert_eq!(wav_samples(&wav)[0], 0.25);
+}
+
+#[test]
 fn a_probe_reads_on_its_own_clock_and_check_lists_the_clocks() {
     let example = core_dir().join("examples/follow.oj");
     let example = example.display().to_string();
