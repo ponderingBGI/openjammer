@@ -184,6 +184,8 @@ enum Kept {
 
 /// The inputs a job node last ran with, to see cheaply that nothing changed.
 struct Seen {
+    /// The version of the kind that ran: a rebuilt kind runs again.
+    identity: [u8; 32],
     numbers: Vec<u32>,
     blobs: Vec<Blob>,
 }
@@ -1108,12 +1110,6 @@ impl Sandbox {
             }
         }
         let node = self.node_ids[step.node as usize].clone();
-        if let Some(seen) = self.seen.get(&node) {
-            let same = |(a, b): (&Blob, &Blob)| Blob::ptr_eq(a, b) || a == b;
-            if seen.numbers == numbers && seen.blobs.iter().zip(&blobs).all(same) {
-                return;
-            }
-        }
         let (identity, types): (_, Vec<String>) = match plan.target {
             Target::Wasm(k) => (self.loaded[k].identity, self.loaded[k].types.clone()),
             Target::Worker(w) => {
@@ -1126,6 +1122,15 @@ impl Sandbox {
             }
             _ => return,
         };
+        if let Some(seen) = self.seen.get(&node) {
+            let same = |(a, b): (&Blob, &Blob)| Blob::ptr_eq(a, b) || a == b;
+            if seen.identity == identity
+                && seen.numbers == numbers
+                && seen.blobs.iter().zip(&blobs).all(same)
+            {
+                return;
+            }
+        }
         let mut key = hash::Sha256::default();
         key.piece(&identity);
         // A kind is told the sample rate, so a result may depend on it.
@@ -1174,7 +1179,14 @@ impl Sandbox {
                 if self.faults.len() > faults {
                     // The same inputs would fail the same way: the node
                     // waits for other ones.
-                    self.seen.insert(node, Seen { numbers, blobs });
+                    self.seen.insert(
+                        node,
+                        Seen {
+                            identity,
+                            numbers,
+                            blobs,
+                        },
+                    );
                     return;
                 }
                 let kept = outs
@@ -1193,7 +1205,14 @@ impl Sandbox {
             io.set_value(*busy, 0.0);
             io.set_value(*progress, 1.0);
         }
-        self.seen.insert(node, Seen { numbers, blobs });
+        self.seen.insert(
+            node,
+            Seen {
+                identity,
+                numbers,
+                blobs,
+            },
+        );
     }
 }
 

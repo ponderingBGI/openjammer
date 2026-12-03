@@ -183,6 +183,9 @@ struct Service {
     patch: Patch,
     library: Library,
     specs: Kinds,
+    /// The kinds of the program that runs. They differ from `specs` while
+    /// the kinds on disk do not compile with the patch.
+    running: Kinds,
     player: Player,
     clients: HashMap<u64, Client>,
     secret: String,
@@ -231,6 +234,7 @@ pub fn serve(options: &Options, ready: &mut dyn FnMut(&str)) -> Result<(), Vec<S
         text,
         patch: loaded.patch,
         library: loaded.library,
+        running: specs.clone(),
         specs,
         player,
         clients: HashMap::new(),
@@ -527,7 +531,9 @@ impl Service {
             .map_err(|errors| errors.iter().map(ToString::to_string).collect::<Vec<_>>())?;
         self.player
             .swap(program, &self.library)
-            .map_err(|e| vec![e])
+            .map_err(|e| vec![e])?;
+        self.running.clone_from(&self.specs);
+        Ok(())
     }
 
     /// Take over the patch file as something else wrote it.
@@ -655,6 +661,30 @@ impl Service {
         let op = Op::parse(line)
             .map_err(|e| vec![e.to_string()])?
             .ok_or_else(|| vec!["empty op".to_string()])?;
+        // A save that the watcher has not seen yet comes first: the op is
+        // made on the file as it is, not on the text from before the save.
+        let saved = {
+            let mut known = self.text.lock().unwrap_or_else(|e| e.into_inner());
+            match std::fs::read_to_string(&self.path) {
+                Ok(text) if text != *known => {
+                    known.clone_from(&text);
+                    Some(text)
+                }
+                _ => None,
+            }
+        };
+        if let Some(text) = saved {
+            match self.reload(&text) {
+                Ok(()) => self.tell_all("reloaded"),
+                Err(mut problems) => {
+                    for problem in &problems {
+                        self.tell_all(&format!("problem {problem}"));
+                    }
+                    problems.push("the op was not made: mend the patch file first".to_string());
+                    return Err(problems);
+                }
+            }
+        }
         let undo = self.patch.apply(&op).map_err(|e| vec![e.to_string()])?;
         let take_back = |service: &mut Service| {
             for op in &undo {
@@ -704,7 +734,11 @@ impl Service {
                 })
             })?;
         let kind = &program.kinds[step.kind as usize];
-        let outs = &self.specs[kind].outs;
+        let outs = &self
+            .running
+            .get(kind)
+            .ok_or_else(|| refuse(format!("kind '{kind}' is not known")))?
+            .outs;
         let at = outs.iter().position(|p| p.name == name).ok_or_else(|| {
             let names: Vec<&str> = outs.iter().map(|p| p.name.as_str()).collect();
             refuse(format!(

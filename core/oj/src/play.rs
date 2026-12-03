@@ -138,9 +138,13 @@ impl Player {
             .zip(&self.ticking[1..])
             .map(|(tick, ticking)| (old.nodes[tick.node as usize].as_str(), ticking.next))
             .collect();
-        let mut ticking = vec![Ticking {
-            next: self.ticking[0].next,
-        }];
+        // A clock that nothing ran on did not tick: it starts now, and does
+        // not make up for the time it was idle.
+        let main = match self.order.contains(&0) {
+            true => self.ticking[0].next,
+            false => self.done as f64,
+        };
+        let mut ticking = vec![Ticking { next: main }];
         let mut fresh = Vec::new();
         for (k, tick) in program.ticks.iter().enumerate() {
             let beat = beats.get(program.nodes[tick.node as usize].as_str());

@@ -1777,3 +1777,98 @@ fn a_served_patch_on_tcp_takes_only_who_knows_the_word() {
         ran.out
     );
 }
+
+#[test]
+fn a_main_clock_that_starts_late_does_not_make_up_for_lost_time() {
+    let scratch = Scratch::new("lateclock");
+    let path = PathBuf::from(scratch.write("late.oj", TONE));
+    let program = |text: &str| {
+        let loaded = oj::parse(&path, text, &[]).unwrap();
+        let program = oj_core::compile(&loaded.patch, &loaded.library.specs()).unwrap();
+        (program, loaded.library)
+    };
+    let (silent, library) = program(TONE);
+    assert!(silent.main.is_empty(), "nothing is on the main clock yet");
+    let mut player = oj::play::Player::new(silent, &library, 48_000).unwrap();
+    player.prime();
+    // Two seconds pass with nothing on the main clock.
+    for _ in 0..1500 {
+        player.advance(oj::BLOCK, &mut |_, _| {});
+    }
+    let (busy, library) = program(&format!(
+        "{TONE}node plasma picture.plasma width=8 height=8\n"
+    ));
+    assert!(!busy.main.is_empty(), "the new node is on the main clock");
+    player.swap(busy, &library).unwrap();
+    let mut ticks = Vec::new();
+    player.advance(oj::BLOCK, &mut |_, at| ticks.push(at));
+    assert!(ticks.len() <= 1, "ticks of the idle time ran: {ticks:?}");
+    for _ in 0..750 {
+        player.advance(oj::BLOCK, &mut |_, at| ticks.push(at));
+    }
+    assert!(
+        ticks[0] >= 2.0,
+        "the first tick is in the past: {}",
+        ticks[0]
+    );
+    assert!(
+        (58..=62).contains(&ticks.len()),
+        "{} ticks in a second",
+        ticks.len()
+    );
+}
+
+#[test]
+fn a_served_job_runs_again_when_its_kind_is_rebuilt() {
+    let scratch = Scratch::new("servejob");
+    let manifest = "kind test.times\nclock job\nin v value\nout by value\n";
+    let source = "pub struct State;\npub fn process(_: &mut State, p: &Ports) {\n    p.set(OUT_BY, p.value(IN_V) * FACTOR);\n}\n";
+    scratch.kind("test.times", manifest, &source.replace("FACTOR", "10.0"));
+    let patch = scratch.write("job.oj", "node j test.times v=2\n");
+    let _serving = Serving::start(&patch, &[]);
+    until("the job ran", || watched(&patch, "j.by") == 20.0);
+    // The inputs stay as they are, and the kind is another one.
+    scratch.write(
+        "kinds/test.times/kind.rs",
+        &source.replace("FACTOR", "100.0"),
+    );
+    until("the rebuilt job ran", || watched(&patch, "j.by") == 200.0);
+
+    // The kind goes away while its output is watched: the engine says so
+    // and keeps running the patch it has.
+    std::fs::rename(
+        scratch.0.join("kinds/test.times"),
+        scratch.0.join("kinds/away"),
+    )
+    .unwrap();
+    until("the missing kind is seen", || {
+        !oj(&["tell", &patch, "check"]).ok
+    });
+    assert_eq!(watched(&patch, "j.by"), 200.0, "the old program runs");
+}
+
+#[test]
+fn an_op_right_after_a_save_keeps_what_was_saved() {
+    let scratch = Scratch::new("serverace");
+    let patch = scratch.write("race.oj", "node a ctl.lfo\n");
+    let _serving = Serving::start(&patch, &[]);
+    for round in 0..5 {
+        // Something else saves the file, and an op comes before the engine
+        // has looked at the file again.
+        let mut text = std::fs::read_to_string(&patch).unwrap();
+        text.push_str(&format!("node saved{round} ctl.lfo\n"));
+        std::fs::write(&patch, &text).unwrap();
+        let ran = oj(&["tell", &patch, &format!("node op{round} ctl.lfo")]);
+        assert!(ran.ok, "{} {}", ran.out, ran.err);
+        let text = std::fs::read_to_string(&patch).unwrap();
+        assert!(
+            text.contains(&format!("node saved{round} "))
+                && text.contains(&format!("node op{round} ")),
+            "round {round}: {text}"
+        );
+        assert!(
+            oj(&["tell", &patch, &format!("watch saved{round}.value")]).ok,
+            "the saved node runs"
+        );
+    }
+}
