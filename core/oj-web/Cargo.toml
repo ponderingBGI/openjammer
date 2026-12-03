@@ -1,6 +1,6 @@
 [package]
 name = "oj-web"
-description = "Openjammer core for the browser: patches, ops, checking, layout and merging as one WebAssembly module with no imports."
+description = "Openjammer core for the browser: patches, ops, checking, layout, merging and running as one WebAssembly module with no imports."
 edition.workspace = true
 version.workspace = true
 license.workspace = true

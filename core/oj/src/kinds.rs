@@ -240,6 +240,18 @@ pub struct Found {
     inner: Option<String>,
 }
 
+impl Found {
+    /// The text of its `kind.oj`.
+    pub fn manifest(&self) -> &str {
+        &self.manifest
+    }
+
+    /// For a kind made of a patch, the text of its `patch.oj`.
+    pub fn inner(&self) -> Option<&str> {
+        self.inner.as_deref()
+    }
+}
+
 /// Every kind visible from a set of folders.
 pub struct Library {
     /// Kinds by id.

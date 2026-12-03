@@ -367,13 +367,14 @@ impl Engine {
     /// [`Engine::block`], [`Engine::main`] and [`Engine::tick`].
     ///
     /// # Panics
-    /// If `frames` is larger than the `max_block` given to [`Engine::new`].
+    /// If the clock is [`AUDIO`] and `frames` is larger than the `max_block`
+    /// given to [`Engine::new`].
     pub fn begin(&mut self, clock: u32, frames: usize) {
-        assert!(
-            frames <= self.block,
-            "block of {frames} frames exceeds the engine's maximum"
-        );
         if clock == AUDIO {
+            assert!(
+                frames <= self.block,
+                "block of {frames} frames exceeds the engine's maximum"
+            );
             self.counts.fill(0);
         }
     }

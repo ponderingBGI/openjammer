@@ -6,6 +6,10 @@
 //! So a canvas speaks one language, whether the patch is held by an engine
 //! on the computer or by this module in the page.
 //!
+//! It runs the patch too. A kind is a module of its own that this one
+//! cannot call, so the page does what [`oj_next`] says until the block is
+//! done: copy bytes into a kind's memory, call the kind, copy bytes out.
+//!
 //! A request is text: a first line, and for some requests a body after it.
 //!
 //! | Request | Answer |
@@ -20,6 +24,11 @@
 //! | `log` | every stamped op as a `stamped <line>` |
 //! | `layout` and then any of the above but `kind` and `peer` | the same for the layout, which lists as `at <op>` lines |
 //! | `layout tidy` | a place for every node that has none, as `layout <op>` lines |
+//! | `inside <kind>` with a patch as its body | the kind made of a patch holds this patch |
+//! | `module <kind> <memory bytes> <state bytes>` | `module <number>` for a kind's module the page instantiated |
+//! | `run <sample rate>` | the patch runs from now on, see [`Stage`] |
+//! | `told` | `print <node> <text>` and `failed <reason>` lines since it was last asked |
+//! | `watch <node>.<port>` | `value <port> <what the output holds now>` |
 //!
 //! An op that would break a patch that compiles is refused. A patch that a
 //! merge left broken takes any op that applies, so that it can be mended.
@@ -43,6 +52,9 @@ use oj_core::{
 };
 use std::cell::RefCell;
 
+mod run;
+pub use run::{Stage, Todo, BLOCK, MAIN_RATE};
+
 /// A patch or a layout, with its stamped ops once there is a peer name.
 #[derive(Default)]
 struct Side {
@@ -57,6 +69,7 @@ pub struct Session {
     main: Side,
     layout: Side,
     clock: Option<Clock>,
+    stage: Stage,
 }
 
 type Answer = Result<Vec<String>, Vec<String>>;
@@ -84,6 +97,16 @@ impl Session {
         };
         lines.push(last.to_string());
         lines.join("\n")
+    }
+
+    /// Start a block of sound of the running patch, see [`Stage::run`].
+    pub fn run(&mut self, frames: usize) {
+        self.stage.run(&self.main.patch, &self.kinds, frames);
+    }
+
+    /// What runs the kinds, for whoever drives it without the exports.
+    pub fn stage(&mut self) -> &mut Stage {
+        &mut self.stage
     }
 
     fn side(&mut self, layout: bool) -> &mut Side {
@@ -114,6 +137,40 @@ impl Session {
                 let kind = parse_kind(body).map_err(|errors| texts(&errors))?;
                 self.kinds.insert(kind.id.clone(), kind);
                 Ok(Vec::new())
+            }
+            ["inside", kind] if !layout => {
+                let patch = Patch::parse(body).map_err(|errors| texts(&errors))?;
+                let known = self.kinds.get_mut(*kind).filter(|spec| spec.is_patch());
+                let spec = known.ok_or_else(|| {
+                    vec![format!(
+                        "'{kind}' is not a kind whose ports lead inside: say 'kind' with its kind.oj first"
+                    )]
+                })?;
+                spec.patch = Some(patch);
+                Ok(Vec::new())
+            }
+            ["module", kind, memory, state] if !layout => {
+                let number = |word: &str, what: &str| {
+                    let read = word.parse::<usize>();
+                    read.map_err(|_| vec![format!("'{word}' is not {what} in bytes")])
+                };
+                let (memory, state) = (
+                    number(memory, "the size of the module's memory")?,
+                    number(state, "the size of a node's state")?,
+                );
+                let at = self.stage.module(&self.kinds, kind, memory, state);
+                Ok(vec![format!("module {}", at.map_err(|why| vec![why])?)])
+            }
+            ["run", rate] if !layout => {
+                let rate = rate.parse::<u32>().ok().filter(|rate| *rate > 0);
+                let rate = rate.ok_or_else(|| vec!["expected: run <sample rate in Hz>".to_string()])?;
+                self.stage.start(&self.main.patch, &self.kinds, rate)?;
+                Ok(Vec::new())
+            }
+            ["told"] if !layout => Ok(self.stage.told()),
+            ["watch", port] if !layout => {
+                let now = self.stage.read(&self.kinds, port).map_err(|why| vec![why])?;
+                Ok(vec![format!("value {port} {now}")])
             }
             ["peer", name] if !layout => {
                 let clock = Clock::new(name).ok_or_else(|| {
@@ -317,6 +374,45 @@ pub extern "C" fn oj_say(now: f64) -> usize {
         *kept = answer;
         kept.len()
     })
+}
+
+/// Start a block of `frames` frames of sound, at most [`BLOCK`], for the
+/// patch that `run <sample rate>` started. Then ask [`oj_next`] until it
+/// says 0.
+#[no_mangle]
+pub extern "C" fn oj_run(frames: usize) {
+    SESSION.with_borrow_mut(|session| session.run(frames));
+}
+
+/// What to do next for the block, or 0 when it is done: the address of six
+/// words, which are described at [`Todo`].
+#[no_mangle]
+pub extern "C" fn oj_next() -> *const u32 {
+    SESSION.with_borrow_mut(|session| match session.stage.todo() {
+        Some(todo) => todo.as_ptr(),
+        None => std::ptr::null(),
+    })
+}
+
+/// The page could not do what [`oj_next`] last said: 1 when the kind
+/// failed while it ran, 2 when its memory would not grow, 3 when the bytes
+/// to read are not inside its memory. The node is silenced.
+#[no_mangle]
+pub extern "C" fn oj_failed(why: u32) {
+    SESSION.with_borrow_mut(|session| session.stage.failed(why));
+}
+
+/// Where the samples of the last block of sound are: for each frame one
+/// `f32` per channel. [`oj_heard_len`] says how many there are.
+#[no_mangle]
+pub extern "C" fn oj_heard() -> *const f32 {
+    SESSION.with_borrow(|session| session.stage.heard().as_ptr())
+}
+
+/// How many samples the last block of sound has, all channels together.
+#[no_mangle]
+pub extern "C" fn oj_heard_len() -> usize {
+    SESSION.with_borrow(|session| session.stage.heard().len())
 }
 
 /// Where the last answer is, as UTF-8.

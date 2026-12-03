@@ -28,8 +28,10 @@ oj: run Openjammer patches
                                          changes does not run until pinned again
   oj grant <kind> [<patch>]            allow this version of a kind to run its worker
                                          program with what its manifest needs
-  oj build [patch]                     build every kind that changed, with the
-                                         patch's own kinds/ when a patch is named
+  oj build [patch] [--out DIR]         build every kind that changed, with the
+                                         patch's own kinds/ when a patch is named;
+                                         --out fills a folder with what a page
+                                         needs to run them: <kind>.oj, <kind>.wasm
   oj serve <patch> [--tcp ADDRESS] [--ws ADDRESS]
                                        keep a patch running and take ops for it on
                                          the socket <patch>.sock; it follows the
@@ -893,13 +895,33 @@ fn layout(path: &Path) -> Outcome {
 fn build(patch: Option<&Path>, args: &Args) -> Outcome {
     let library = Library::discover(&kinds::roots(patch, &args.kinds));
     let mut errors = library.problems.clone();
+    // With --out, a folder gets what a page needs to run the kinds: each
+    // kind's manifest, its module, and the patch a kind is made of.
+    let put = |name: String, bytes: &[u8]| -> Result<(), String> {
+        let Some(dir) = &args.out else { return Ok(()) };
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let file = dir.join(name);
+        std::fs::write(&file, bytes).map_err(|e| format!("{}: {e}", file.display()))
+    };
     for (id, found) in &library.kinds {
+        let mut wrote = put(format!("{id}.oj"), found.manifest().as_bytes());
+        if let (Ok(()), Some(inner)) = (&wrote, found.inner()) {
+            wrote = put(format!("{id}.patch.oj"), inner.as_bytes());
+        }
+        if let Err(e) = wrote {
+            errors.push(e);
+            break;
+        }
         // Host kinds, kinds run by a worker and kinds made of a patch have
         // nothing to build.
         if found.dir.is_none() || !found.spec.worker.is_empty() || found.spec.patch.is_some() {
             continue;
         }
-        match library.wasm(id) {
+        let built = library.wasm(id).and_then(|(bytes, took)| {
+            put(format!("{id}.wasm"), &bytes)?;
+            Ok((bytes, took))
+        });
+        match built {
             Ok((bytes, took)) if took.is_zero() => {
                 println!("{id:<16} up to date ({} bytes)", bytes.len())
             }
