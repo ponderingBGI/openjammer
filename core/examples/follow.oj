@@ -1,0 +1,19 @@
+# A probe with its own clock reads a slow sweep and the loudness of a plucked
+# note 50 times a second, the way a light would follow them.
+# Render it:  oj render examples/follow.oj --seconds 2 --out follow.wav --values follow.csv
+# See which clock runs what:  oj check examples/follow.oj --clocks
+
+node beat   ctl.pulse      rate=2
+node steps  note.steps     s1=45
+node voice  audio.pluck    decay=0.3
+node level  audio.envelope
+node sweep  ctl.lfo        rate=1
+node look   ctl.probe      rate=50
+node out    audio.out
+
+wire beat.tick   -> steps.step
+wire steps.notes -> voice.notes
+wire voice.audio -> level.audio
+wire voice.audio -> out.audio
+wire level.level -> look.a
+wire sweep.value -> look.b

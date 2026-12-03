@@ -47,7 +47,9 @@ impl Io<'_> {
     /// Samples of a stream input.
     pub fn stream(&self, input: &Input) -> &[f32] {
         match input.slot {
-            Slot::Stream(b) => &self.streams[b as usize * self.block..][..self.frames],
+            Slot::Stream(b) => {
+                &self.streams[b as usize * self.block..][..self.frames.min(self.block)]
+            }
             _ => &[],
         }
     }
@@ -97,7 +99,7 @@ impl Io<'_> {
     pub fn stream_out(&mut self, slot: Slot) -> &mut [f32] {
         match slot {
             Slot::Stream(b) if b != SILENCE => {
-                &mut self.streams[b as usize * self.block..][..self.frames]
+                &mut self.streams[b as usize * self.block..][..self.frames.min(self.block)]
             }
             _ => &mut [],
         }
@@ -142,7 +144,8 @@ impl Engine {
         &self.program
     }
 
-    /// Run every step once for `frames` frames. Never allocates.
+    /// Run every node of the audio clock once for `frames` frames. Never
+    /// allocates.
     ///
     /// # Panics
     /// If `frames` is larger than the `max_block` given to [`Engine::new`].
@@ -162,6 +165,27 @@ impl Engine {
             counts: &mut self.counts,
         };
         for step in &self.program.steps {
+            runner.run(step, &mut io);
+        }
+    }
+
+    /// Run the nodes of one own-clock node once. `frames` is how many audio
+    /// frames have passed since its last tick, so a kind's `seconds()` is the
+    /// time since it last ran. Never allocates.
+    ///
+    /// # Panics
+    /// If `tick` is not an index into the program's ticks.
+    pub fn tick(&mut self, runner: &mut dyn Runner, tick: usize, frames: usize) {
+        let mut io = Io {
+            frames,
+            sample_rate: self.sample_rate,
+            block: self.block,
+            streams: &mut self.streams,
+            values: &mut self.values,
+            events: &mut self.events,
+            counts: &mut self.counts,
+        };
+        for step in &self.program.ticks[tick].steps {
             runner.run(step, &mut io);
         }
     }

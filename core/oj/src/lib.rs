@@ -77,13 +77,35 @@ pub const MAX_FRAMES: usize = (u32::MAX as usize - 36) / 4;
 pub struct Rendered {
     /// Samples received by `audio.out` nodes.
     pub samples: Vec<f32>,
+    /// What `ctl.probe` nodes read, one entry per tick in time order.
+    pub probes: Vec<Probe>,
     /// Nodes silenced because their kind failed.
     pub faults: Vec<String>,
     /// Time spent running blocks, excluding kind builds.
     pub took: std::time::Duration,
 }
 
+/// One reading of a `ctl.probe` node.
+pub struct Probe {
+    /// When it was taken, in seconds from the start.
+    pub seconds: f64,
+    /// The probe's node id.
+    pub node: String,
+    /// Its inputs `a`, `b`, `c` and `d`.
+    pub values: [f32; 4],
+}
+
+/// When one own-clock node ticks next and last ticked, in frames.
+struct Ticking {
+    next: f64,
+    last: f64,
+}
+
 /// Compile a patch and run it for `seconds` on the offline clock.
+///
+/// Time is counted in audio frames. A node with its own clock ticks at the
+/// rate on its first input, after the audio block that contains the tick, so
+/// it reads what the audio clock produced up to then.
 pub fn render(loaded: &Loaded, seconds: f32, sample_rate: u32) -> Result<Rendered, Vec<String>> {
     let frames = seconds as f64 * sample_rate as f64;
     if !(frames >= 0.0 && frames <= MAX_FRAMES as f64) {
@@ -97,16 +119,63 @@ pub fn render(loaded: &Loaded, seconds: f32, sample_rate: u32) -> Result<Rendere
     sandbox
         .prepare(&program, &loaded.library)
         .map_err(|e| vec![e])?;
+    let nodes = program.nodes.clone();
+    // The rate is the first input of the node that is the clock.
+    let rates: Vec<_> = program
+        .ticks
+        .iter()
+        .map(|tick| {
+            let own = tick.steps.iter().find(|step| step.node == tick.node);
+            own.and_then(|step| step.ins.first()).copied()
+        })
+        .collect();
+    let mut ticking: Vec<Ticking> = rates
+        .iter()
+        .map(|_| Ticking {
+            next: 0.0,
+            last: 0.0,
+        })
+        .collect();
     let mut engine = Engine::new(program, sample_rate as f32, BLOCK);
-    let mut left = frames as usize;
+    let total = frames as usize;
+    let mut done = 0;
+    let mut probes = Vec::new();
     let started = std::time::Instant::now();
-    while left > 0 {
-        let frames = left.min(BLOCK);
+    while done < total {
+        let frames = (total - done).min(BLOCK);
         engine.block(&mut sandbox, frames);
-        left -= frames;
+        done += frames;
+        for (k, clock) in ticking.iter_mut().enumerate() {
+            while clock.next < done as f64 {
+                let rate = rates[k]
+                    .and_then(|input| Some(engine.value(input.slot)?.clamp(input.min, input.max)))
+                    .filter(|rate| *rate > 0.0)
+                    .unwrap_or(50.0);
+                let period = sample_rate as f64 / rate as f64;
+                // The first tick stands for one whole period, like the rest.
+                let passed = if clock.next == 0.0 {
+                    period
+                } else {
+                    clock.next - clock.last
+                };
+                let before = sandbox.probed.len();
+                engine.tick(&mut sandbox, k, passed.round() as usize);
+                for (node, values) in sandbox.probed.drain(before..) {
+                    probes.push(Probe {
+                        seconds: clock.next / sample_rate as f64,
+                        node: nodes[node as usize].clone(),
+                        values,
+                    });
+                }
+                clock.last = clock.next;
+                clock.next += period;
+            }
+        }
     }
     let took = started.elapsed();
+    probes.sort_by(|a, b| a.seconds.total_cmp(&b.seconds));
     Ok(Rendered {
+        probes,
         samples: std::mem::take(&mut sandbox.output),
         faults: std::mem::take(&mut sandbox.faults),
         took,

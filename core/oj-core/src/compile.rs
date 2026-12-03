@@ -54,11 +54,30 @@ pub struct Step {
     pub outs: Vec<Slot>,
 }
 
+/// The clock every node with a stream or an event port runs on.
+pub const AUDIO: u32 = 0;
+
+/// The nodes one own-clock node drives, in running order.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Tick {
+    /// The node that is the clock, as an index into [`Program::nodes`].
+    pub node: u32,
+    /// The nodes that run on each tick, sources first. The clock's own node
+    /// is the last.
+    pub steps: Vec<Step>,
+}
+
 /// A compiled patch.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Program {
-    /// Nodes in an order where every node runs after its sources.
+    /// The nodes of the audio clock, in an order where every node runs after
+    /// its sources.
     pub steps: Vec<Step>,
+    /// One schedule per own-clock node. The host decides when each ticks.
+    pub ticks: Vec<Tick>,
+    /// The clock each node runs on, indexed like [`Program::nodes`]:
+    /// [`AUDIO`], or one more than an index into [`Program::ticks`].
+    pub clocks: Vec<u32>,
     /// Number of stream buffers needed, including [`SILENCE`].
     pub streams: u32,
     /// Number of event lists needed, including [`NO_EVENTS`].
@@ -71,7 +90,21 @@ pub struct Program {
     pub kinds: Vec<String>,
 }
 
-/// Check `patch` against `kinds` and build its schedule.
+impl Program {
+    /// Every step of every clock.
+    pub fn all_steps(&self) -> impl Iterator<Item = &Step> {
+        self.steps
+            .iter()
+            .chain(self.ticks.iter().flat_map(|t| &t.steps))
+    }
+}
+
+/// Check `patch` against `kinds` and build its schedules.
+///
+/// A node with a stream or an event port runs on the audio clock. A node of
+/// a `clock own` kind is a clock itself. Any other node runs on the clock of
+/// the nodes that read it; when they are on different clocks, or nothing
+/// reads it, it runs on the audio clock and the others see its latest value.
 ///
 /// Every problem is reported at once, each naming its node and port. Stream
 /// buffers are assigned by liveness: a buffer returns to the free list after
@@ -219,6 +252,35 @@ pub fn compile(patch: &Patch, kinds: &Kinds) -> Result<Program, Vec<Error>> {
         return Err(vec![cycle(patch, &sources, &waiting)]);
     }
 
+    // Clocks, readers before their sources.
+    let mut ticks: Vec<Tick> = Vec::new();
+    let mut clocks = vec![AUDIO; n];
+    for (i, spec) in specs.iter().enumerate() {
+        if spec.own_clock {
+            ticks.push(Tick {
+                node: i as u32,
+                steps: Vec::new(),
+            });
+            clocks[i] = ticks.len() as u32;
+        }
+    }
+    for &i in order.iter().rev() {
+        let spec = specs[i];
+        let timed = spec
+            .ins
+            .iter()
+            .chain(&spec.outs)
+            .any(|p| p.flow != Flow::Value);
+        if spec.own_clock || timed {
+            continue;
+        }
+        let mut read_by = readers[i].iter().map(|&r| clocks[r as usize]);
+        clocks[i] = match read_by.next() {
+            Some(first) if read_by.all(|c| c == first) => first,
+            _ => AUDIO,
+        };
+    }
+
     // Slots. Value outputs and unwired value inputs each get their own cell.
     // Stream outputs take a buffer from the free list and give it back after
     // the last reader.
@@ -298,15 +360,21 @@ pub fn compile(patch: &Patch, kinds: &Kinds) -> Result<Program, Vec<Error>> {
             }
         }
         out_slots[i] = outs.clone();
-        steps.push(Step {
+        let step = Step {
             node: i as u32,
             kind,
             ins,
             outs,
-        });
+        };
+        match clocks[i] {
+            AUDIO => steps.push(step),
+            tick => ticks[tick as usize - 1].steps.push(step),
+        }
     }
     Ok(Program {
         steps,
+        ticks,
+        clocks,
         streams,
         events,
         values,

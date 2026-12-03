@@ -16,6 +16,8 @@ Build the command once: `cd core && cargo build --release`. It is then `core/tar
 3. `oj check <patch>`. It prints every problem at once and names the node and port. Fix all of them.
 4. `oj render <patch> --seconds 2 --out out.wav`. Read the line it prints: a peak of 0 means silence. If a kind crashed or hung, the command exits non-zero and names the silenced node.
 
+To check numbers instead of sound, add a `ctl.probe` node, wire up to four value outputs into `a` to `d`, and run `oj render <patch> --values out.csv`. It writes one row per reading (`seconds,node,a,b,c,d`), `rate` times a second.
+
 ## Editing a patch
 
 Prefer `oj op` for a single change. It refuses an op that would break the patch, leaves the file unchanged when it refuses, and prints the op that undoes the change.
@@ -37,6 +39,7 @@ Rules the compiler enforces:
 - An input takes one wire. To combine two sources, add a mix node.
 - A wire joins two ports of the same flow (`stream`, `value` or `event`) and the same type. Put a converter kind between them (`audio.envelope` turns a stream into a value). `oj kinds` shows a stream port as `name~`, a value as `name=default` and an event as `name!type`.
 - No feedback loops.
+- You never choose a clock. `oj check <patch> --clocks` shows which clock runs each node: a node with a stream or event port is on the audio clock, and a node that only feeds a `ctl.probe` runs at the probe's rate.
 - A `set` must be inside the port's range.
 - Sound reaches the output only through a node of kind `audio.out`.
 

@@ -329,6 +329,62 @@ fn a_kind_that_floods_its_event_output_is_held_to_the_limit() {
 }
 
 #[test]
+fn a_probe_reads_on_its_own_clock_and_check_lists_the_clocks() {
+    let example = core_dir().join("examples/follow.oj");
+    let example = example.display().to_string();
+    let ran = oj(&["check", &example, "--clocks"]);
+    assert!(ran.ok, "{}", ran.err);
+    assert!(ran.out.contains("  level: audio"), "{}", ran.out);
+    assert!(
+        ran.out.contains("  sweep: the clock of 'look'"),
+        "{}",
+        ran.out
+    );
+    assert!(
+        ran.out.contains("  look: the clock of 'look'"),
+        "{}",
+        ran.out
+    );
+
+    let scratch = Scratch::new("probe");
+    let csv = scratch.0.join("values.csv");
+    let ran = oj(&[
+        "render",
+        &example,
+        "--seconds",
+        "2",
+        "--values",
+        &csv.display().to_string(),
+    ]);
+    assert!(ran.ok, "{}", ran.err);
+    let text = std::fs::read_to_string(&csv).unwrap();
+    let rows: Vec<Vec<&str>> = text
+        .lines()
+        .skip(1)
+        .map(|l| l.split(',').collect())
+        .collect();
+    assert_eq!(rows.len(), 100, "50 readings a second for 2 seconds");
+    assert_eq!(rows[1][..2], ["0.020000", "look"]);
+    // The sweep runs on the probe's clock: a 1 Hz sine read every 1/50 s
+    // starts in the middle, peaks a quarter of a second in, and repeats.
+    let sweep = |k: usize| rows[k][3].parse::<f32>().unwrap();
+    assert!((sweep(0) - 0.5).abs() < 0.005, "starts at {}", sweep(0));
+    assert!((sweep(25) - 0.5).abs() < 0.005, "half way at {}", sweep(25));
+    assert!(sweep(12) > 0.99 && sweep(13) > 0.99, "peak {}", sweep(12));
+    assert!(sweep(37) < 0.01 && sweep(38) < 0.01, "trough {}", sweep(37));
+    for k in 0..50 {
+        assert!(
+            (sweep(k) - sweep(k + 50)).abs() < 0.005,
+            "reading {k} repeats"
+        );
+    }
+    // The level comes from the audio clock: loud after the pluck, then fading.
+    let level = |k: usize| rows[k][2].parse::<f32>().unwrap();
+    assert!(level(2) > 0.05, "the pluck is heard, level {}", level(2));
+    assert!(level(20) < level(2) / 2.0, "and it fades");
+}
+
+#[test]
 fn a_kind_that_reads_a_file_while_it_is_built_is_refused() {
     let scratch = Scratch::new("reach");
     let secret = scratch.write("secret.txt", "do not read me");

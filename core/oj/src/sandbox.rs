@@ -40,6 +40,8 @@ enum Target {
     Wasm(usize),
     /// The host's `audio.out`: collects the stream it is given.
     Out,
+    /// The host's `ctl.probe`: records the numbers it is given on each tick.
+    Probe,
     /// A node whose kind trapped. It outputs silence from then on.
     Faulted,
 }
@@ -65,6 +67,9 @@ pub struct Sandbox {
     /// The `audio.out` node that runs first in a block. It starts the block's
     /// samples and every other one adds to them.
     first_out: Option<u32>,
+    /// What `ctl.probe` nodes read: the node and its four inputs, one entry
+    /// per tick, in order.
+    pub probed: Vec<(u32, [f32; 4])>,
     /// Nodes that were silenced, with the reason.
     pub faults: Vec<String>,
     watchdog_stop: Arc<AtomicBool>,
@@ -96,6 +101,7 @@ impl Sandbox {
             node_ids: Vec::new(),
             output: Vec::new(),
             first_out: None,
+            probed: Vec::new(),
             faults: Vec::new(),
             watchdog_stop: stop,
         })
@@ -112,6 +118,7 @@ impl Sandbox {
                 .get(id)
                 .ok_or_else(|| format!("unknown kind '{id}'"))?;
             targets.push(match (&found.dir, self.by_kind.get(id)) {
+                (None, _) if id == "ctl.probe" => Target::Probe,
                 (None, _) => Target::Out,
                 (Some(_), Some(&k)) => Target::Wasm(k),
                 (Some(_), None) => {
@@ -131,7 +138,7 @@ impl Sandbox {
             };
             program.nodes.len()
         ];
-        for step in &program.steps {
+        for step in program.all_steps() {
             let target = targets[step.kind as usize];
             let state = match target {
                 Target::Wasm(k) => self.state_for(&program.nodes[step.node as usize], k)?,
@@ -253,6 +260,15 @@ impl Runner for Sandbox {
                         *sum += sample;
                     }
                 }
+                return;
+            }
+            Target::Probe => {
+                // Input 0 is the rate, which the host reads to time the ticks.
+                let mut read = [0.0; 4];
+                for (value, input) in read.iter_mut().zip(&step.ins[1..]) {
+                    *value = io.value(input);
+                }
+                self.probed.push((step.node, read));
                 return;
             }
             Target::Faulted => return silence(step, io),

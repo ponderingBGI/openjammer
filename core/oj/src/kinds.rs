@@ -19,7 +19,11 @@ use std::time::{Duration, Instant};
 pub const PRELUDE: &str = include_str!("kind_prelude.rs");
 
 /// Kinds the host provides itself, because they touch the outside world.
-const HOST_KINDS: &[&str] = &["kind audio.out\nin audio stream"];
+const HOST_KINDS: &[&str] = &[
+    "kind audio.out\nin audio stream",
+    "kind ctl.probe\nclock own\nin rate value default=50 min=1 max=1000 unit=Hz\n\
+     in a value\nin b value\nin c value\nin d value",
+];
 
 static HELPER: OnceLock<PathBuf> = OnceLock::new();
 static UNCONFINED_BUILD: AtomicBool = AtomicBool::new(false);
