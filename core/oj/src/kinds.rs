@@ -60,6 +60,27 @@ fn built_file() -> Option<PathBuf> {
     Some(Path::new(&home).join(".cache/openjammer/built"))
 }
 
+/// A new folder for one build, which only this user can open. It lies beside
+/// the list of builds, outside any kinds folder; without a home folder it
+/// lies in the cache of the kinds folder. A folder that is already there is
+/// never taken over.
+fn build_folder(cache: &Path, turn: &str) -> Result<PathBuf, String> {
+    let base = match built_file() {
+        Some(file) => file.with_file_name("builds"),
+        None => cache.to_path_buf(),
+    };
+    let mut maker = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut maker, 0o700);
+    let build = base.join(format!("build.{turn}"));
+    maker
+        .recursive(true)
+        .create(&base)
+        .and_then(|()| maker.recursive(false).create(&build))
+        .map_err(|e| format!("cannot create {}: {e}", build.display()))?;
+    Ok(build)
+}
+
 fn built_line(version: &[u8; 32], module: &[u8]) -> String {
     let mut hash = crate::hash::Sha256::default();
     hash.update(module);
@@ -401,25 +422,29 @@ impl Library {
                 return Ok((bytes, Duration::ZERO));
             }
         }
-        // Build in a folder only this call uses and move the finished module
-        // into place, so two runs building the same kind at once cannot see each
-        // other's half-written files.
+        // Build in a folder only this call uses, made new and outside the
+        // kinds folder, so no one who can write the cache can reach the module
+        // between the compiler and the read below, and two runs building the
+        // same kind at once cannot see each other's half-written files.
         static BUILDS: AtomicU64 = AtomicU64::new(0);
-        let build = cache.join(format!(
-            "build.{}.{}.{id}",
+        let turn = format!(
+            "{}.{}.{id}",
             std::process::id(),
             BUILDS.fetch_add(1, Ordering::Relaxed)
-        ));
-        std::fs::create_dir_all(&build)
-            .map_err(|e| format!("cannot create {}: {e}", build.display()))?;
+        );
+        let build = build_folder(&cache, &turn)?;
+        std::fs::create_dir_all(&cache)
+            .map_err(|e| format!("cannot create {}: {e}", cache.display()))?;
         let built = Self::build(id, dir, &build, &wrapper, &source);
-        // The module is read where the compiler left it, in the folder only
-        // this call uses, and those bytes are what runs and what is written
-        // down: the copy in the cache is for later runs, and is checked then.
+        // The module is read where the compiler left it and those bytes are
+        // what runs and what is written down: the copy in the cache is for
+        // later runs, and is checked then.
         let moved = built.and_then(|took| {
             let made = build.join("kind.wasm");
             let bytes = std::fs::read(&made).map_err(|e| format!("{}: {e}", made.display()))?;
-            std::fs::rename(&made, &module)
+            let part = cache.join(format!("part.{turn}"));
+            std::fs::write(&part, &bytes)
+                .and_then(|()| std::fs::rename(&part, &module))
                 .map_err(|e| format!("cannot write {}: {e}", module.display()))?;
             Ok((bytes, took))
         });
