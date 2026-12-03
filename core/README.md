@@ -249,6 +249,36 @@ out audio  stream                                    <- lp.audio
 
 `oj kinds` lists every kind with its ports, ranges and where it was found; `oj kinds --json` prints the same for programs. Name a patch (`oj kinds song.oj`) to include the kinds in the `kinds/` folder beside it.
 
+## The engine as a service
+
+`oj serve song.oj` keeps a patch running and listens on the socket `song.oj.sock` beside it. Everything that edits or shows a running patch is a client of that socket: `oj tell`, an agent, and later the canvas and controller surfaces.
+
+```bash
+oj serve song.oj &
+oj tell song.oj set lp.cutoff 800        # an op: applied to what runs and to the file
+oj tell song.oj watch lfo.value --listen 2   # what a port holds, as it changes
+oj tell song.oj stop
+```
+
+A client says `hello oj 1` and then one request a line. `oj tell` does the greeting for you and prints the answer.
+
+| Request | Answer |
+|---|---|
+| an op (`node`, `del`, `wire`, `unwire`, `set`, `unset`) | `undo <op>` for each op that undoes it, then `ok`; or `why <reason>` lines, then `refused` |
+| `watch <node.port>`, `unwatch <node.port>` | `value <node.port> <value>` now and whenever the output changes, at most 30 times a second. A number, colour or text is written as in a patch; a picture as `picture 64x64` |
+| `patch` | the patch that runs, as `is <op>` lines |
+| `kinds` | one `kind <json>` line per kind |
+| `check` | `ok` when the patch file and the kinds on disk are what runs |
+| `stop`, `bye` | end the service, or the conversation |
+
+To every client the engine also says `op <op>` for each op it took from anyone, `failed <reason>` when a node fails, `print <node> <text>` for a `ctl.print`, `reloaded` when it took over a patch file that something else changed, and `problem <reason>` when a file on disk could not be used.
+
+- An op that would not compile is refused and changes nothing. The patch that last compiled keeps running whatever arrives.
+- The engine follows the files. Save the patch in an editor, or run `oj op` on it, and the engine takes the new file over; if it does not compile, the engine says why and keeps running the patch as it was. Edit a kind's `kind.rs` and the rebuilt kind takes the place of the old one between two blocks. Kinds are built on a thread of their own, so the patch does not wait for the compiler.
+- A node that is still there after an edit keeps its state, what its outputs last held and the beat of its clock. A rebuilt kind's nodes keep their state when the new `State` has the same size. A node that is deleted and added again starts new.
+- The socket file is for its owner alone. `--tcp 127.0.0.1:0` listens on a TCP port of this computer instead, for systems without socket files: `song.oj.sock` is then a small file holding the address and a secret word that a client must say in its greeting, so a web page that posts to the port is turned away. The engine refuses to listen on any address that is not this computer's own.
+- A served patch is not heard yet: its sound is made and let go until live audio is built. Values, colours, texts, pictures and jobs are live. A job holds the engine while it runs.
+
 ## What the engine guarantees
 
 - A patch that does not compile never runs. `oj check` prints every problem at once, each naming the node and port.
@@ -269,7 +299,7 @@ out audio  stream                                    <- lp.audio
 | Path | What |
 |---|---|
 | `oj-core/` | patch, ops, kind manifests, compiler, executor. `no_std`, no dependencies, no `unsafe` |
-| `oj/` | the `oj` command: kind discovery and build, the WebAssembly sandbox, WAV output |
+| `oj/` | the `oj` command: kind discovery and build, the WebAssembly sandbox, the service and its socket, WAV and PNG output |
 | `kinds/` | the shipped kinds |
 | `examples/` | patches that the tests render |
 | `SKILL.md` | the same guide written for coding agents |
@@ -278,9 +308,9 @@ out audio  stream                                    <- lp.audio
 
 ## Not built yet
 
-- Clocks on their own threads, jobs that run beside the patch instead of making a render wait, and MIDI devices as a source of notes.
+- Clocks on their own threads, jobs that run beside the patch instead of holding it up, and MIDI devices as a source of notes.
 - Picture formats other than 8-bit sRGB, reading picture and video files, and compressed PNG output. A picture is copied into a kind's memory when it changes and out again when one is made; that copy is the sandbox's cost per megapixel and has not been measured yet.
-- Live audio output, live reload on save and the ops socket that a canvas or agent connects to. Edits go through the file today.
+- Live audio output: a served patch runs in time but is not heard. A WebSocket door for clients in a browser.
 - A shipped image generation kind: the worker mechanism it needs is built, a kind that calls a real service is not. Confining a worker on macOS and Windows, and limiting a worker's network to the host it names.
 - Plugin hosting (VST, CLAP) and hardware drivers.
 - Changing a kind's `State` layout resets that kind's nodes; there is no migration.

@@ -24,6 +24,13 @@ oj: run Openjammer patches
                                          program with what its manifest needs
   oj build [patch]                     build every kind that changed, with the
                                          patch's own kinds/ when a patch is named
+  oj serve <patch> [--tcp ADDRESS]     keep a patch running and take ops for it on
+                                         the socket <patch>.sock; it follows the
+                                         patch file and the kinds as they change
+  oj tell <patch> <line ...>           say one line to the engine serving a patch:
+                                         an op, watch <node.port>, patch, kinds,
+                                         check or stop; --listen N keeps printing
+                                         what it says for N seconds
   oj bench [NODES]                     time a large patch against the audio deadline
 
 Ops: node <id> <kind> [port=value ...] | del <id> | wire <a.out> -> <b.in>
@@ -43,6 +50,8 @@ struct Args {
     seconds: f32,
     rate: u32,
     out: Option<PathBuf>,
+    tcp: Option<String>,
+    listen: f32,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -56,6 +65,8 @@ fn parse_args() -> Result<Args, String> {
         seconds: 2.0,
         rate: 48_000,
         out: None,
+        tcp: None,
+        listen: 0.0,
     };
     let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
@@ -65,6 +76,14 @@ fn parse_args() -> Result<Args, String> {
             "--out" => args.out = Some(value("--out")?.into()),
             "--values" => args.values = Some(value("--values")?.into()),
             "--pictures" => args.pictures = Some(value("--pictures")?.into()),
+            "--tcp" => args.tcp = Some(value("--tcp")?),
+            "--listen" => {
+                args.listen = value("--listen")?
+                    .parse()
+                    .ok()
+                    .filter(|s: &f32| *s >= 0.0 && s.is_finite())
+                    .ok_or("--listen needs a number of seconds")?
+            }
             "--json" => args.json = true,
             "--clocks" => args.clocks = true,
             "--seconds" => {
@@ -121,6 +140,10 @@ fn main() -> ExitCode {
         ["grant", kind, patch] => grant(kind, Some(Path::new(patch)), &args),
         ["build"] => build(None, &args),
         ["build", patch] => build(Some(Path::new(patch)), &args),
+        ["serve", patch] => serve(Path::new(patch), &args),
+        ["tell", patch, line @ ..] if !line.is_empty() => {
+            tell(Path::new(patch), &line.join(" "), &args)
+        }
         ["bench"] => bench(1000, &args),
         ["bench", n] => match n.parse() {
             Ok(n) => bench(n, &args),
@@ -415,6 +438,72 @@ fn grant(kind: &str, patch: Option<&Path>, args: &Args) -> Outcome {
         kinds::grants_file().display()
     );
     Ok(())
+}
+
+fn serve(patch: &Path, args: &Args) -> Outcome {
+    let options = oj::serve::Options {
+        patch: patch.to_path_buf(),
+        kinds: args.kinds.clone(),
+        sample_rate: args.rate,
+        tcp: args.tcp.clone(),
+    };
+    oj::serve::serve(&options, &mut |at| {
+        println!("serving {} at {at}", patch.display());
+        println!(
+            "say a line to it with: oj tell {} <line>   (stop ends it)",
+            patch.display()
+        );
+    })
+}
+
+/// Say one line to the engine serving a patch and print what it answers.
+fn tell(patch: &Path, line: &str, args: &Args) -> Outcome {
+    use std::io::{BufRead, Write};
+    let (read, mut write) = oj::serve::connect(patch).map_err(|e| vec![e])?;
+    writeln!(write, "{line}").map_err(|e| vec![e.to_string()])?;
+    // Lines are read on a thread of their own so that listening can end on
+    // time whether or not the engine says anything.
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for line in read.lines() {
+            if line
+                .map(|line| tx.send(line))
+                .map_or(true, |sent| sent.is_err())
+            {
+                break;
+            }
+        }
+    });
+    // Whoever reads this may stop early (`| head`), which is not a failure.
+    let say = |line: &str| writeln!(std::io::stdout(), "{line}").is_ok();
+    let mut refused = false;
+    loop {
+        let line = rx
+            .recv()
+            .map_err(|_| vec!["the engine hung up".to_string()])?;
+        if !say(&line) {
+            return Ok(());
+        }
+        match line.as_str() {
+            "ok" => break,
+            "refused" => {
+                refused = true;
+                break;
+            }
+            _ => {}
+        }
+    }
+    let until = Instant::now() + std::time::Duration::from_secs_f32(args.listen);
+    while let Some(left) = until.checked_duration_since(Instant::now()) {
+        match rx.recv_timeout(left) {
+            Ok(line) if say(&line) => {}
+            _ => break,
+        }
+    }
+    match refused {
+        true => Err(Vec::new()),
+        false => Ok(()),
+    }
 }
 
 fn build(patch: Option<&Path>, args: &Args) -> Outcome {

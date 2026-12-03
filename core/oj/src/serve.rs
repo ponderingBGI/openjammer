@@ -1,0 +1,763 @@
+//! The engine as a service: one patch that keeps running while clients edit
+//! it and watch it over a socket, one line at a time.
+//!
+//! A client says `hello oj 1` and then any of:
+//!
+//! - an op (`node`, `del`, `wire`, `unwire`, `set`, `unset`). The answer is
+//!   the ops that undo it, one `undo <op>` line each, then `ok`; or the
+//!   reasons it was refused, one `why <reason>` line each, then `refused`.
+//! - `watch <node.port>` and `unwatch <node.port>` for an output that carries
+//!   a value. The engine then says `value <node.port> <value>` whenever it
+//!   changes, at most [`WATCH_RATE`] times a second.
+//! - `patch`: the patch as `is <op>` lines. `kinds`: one `kind <json>` line
+//!   per kind. `check`: whether the patch on disk and its kinds are in use.
+//! - `stop` ends the service and `bye` ends the conversation.
+//!
+//! To every client the engine says `op <op>` for each op it took from anyone,
+//! in order, `failed <reason>` when a node fails, `print <node> <text>` for
+//! a `ctl.print`, `reloaded` when the patch file was changed by something
+//! else and taken over, and `problem <reason>` when a file on disk could not
+//! be used. The patch that last compiled keeps running through all of it.
+
+use crate::kinds::{self, Library};
+use crate::play::Player;
+use crate::BLOCK;
+use oj_core::{compile, Const, Kinds, Op, Patch, Slot};
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime};
+
+/// How often a watched port is reported at most, in Hz.
+pub const WATCH_RATE: f64 = 30.0;
+/// The version of the conversation, as said in `hello oj 1`.
+pub const VERSION: u32 = 1;
+/// Clients at once.
+const CLIENTS: usize = 64;
+/// Lines a client may be behind before it is dropped.
+const BACKLOG: usize = 4096;
+/// The longest line a client may send, in bytes.
+const LINE: u64 = 1 << 20;
+/// How often the files on disk are looked at.
+const LOOK: Duration = Duration::from_millis(150);
+
+/// How to serve a patch.
+pub struct Options {
+    /// The patch file.
+    pub patch: PathBuf,
+    /// More folders of kinds.
+    pub kinds: Vec<PathBuf>,
+    /// Sample rate of the audio clock.
+    pub sample_rate: u32,
+    /// Listen on this TCP address of this computer instead of a socket file,
+    /// such as `127.0.0.1:0`.
+    pub tcp: Option<String>,
+}
+
+/// Where the service of a patch is found: the file beside the patch that is
+/// its socket, or that holds its TCP address and the word a client must say.
+pub fn meeting_point(patch: &Path) -> PathBuf {
+    let mut name = patch.as_os_str().to_owned();
+    name.push(".sock");
+    PathBuf::from(name)
+}
+
+/// A connection, as two halves that can live on two threads.
+type Halves = (Box<dyn Read + Send>, Box<dyn Write + Send>);
+/// A connection the engine took, with a way to end it for both halves.
+type Taken = (Halves, Box<dyn Fn() + Send>);
+
+enum Door {
+    #[cfg(unix)]
+    File(std::os::unix::net::UnixListener),
+    Tcp(std::net::TcpListener),
+}
+
+impl Door {
+    fn open(&self) -> std::io::Result<Taken> {
+        match self {
+            #[cfg(unix)]
+            Door::File(listener) => {
+                let (stream, _) = listener.accept()?;
+                let (read, end) = (stream.try_clone()?, stream.try_clone()?);
+                let end = move || drop(end.shutdown(std::net::Shutdown::Both));
+                Ok(((Box::new(read), Box::new(stream)), Box::new(end)))
+            }
+            Door::Tcp(listener) => {
+                let (stream, _) = listener.accept()?;
+                let _ = stream.set_nodelay(true);
+                let (read, end) = (stream.try_clone()?, stream.try_clone()?);
+                let end = move || drop(end.shutdown(std::net::Shutdown::Both));
+                Ok(((Box::new(read), Box::new(stream)), Box::new(end)))
+            }
+        }
+    }
+}
+
+/// A word nobody can guess, for a door that any program on this computer
+/// can knock on.
+fn secret() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    let word = || {
+        let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
+        hasher.write_u64(std::process::id() as u64);
+        hasher.finish()
+    };
+    format!("{:016x}{:016x}", word(), word())
+}
+
+/// A client's end of a conversation: lines to read and a place to write.
+pub type Conversation = (BufReader<Box<dyn Read + Send>>, Box<dyn Write + Send>);
+
+/// Connect to the service of a patch as a client, already greeted.
+pub fn connect(patch: &Path) -> Result<Conversation, String> {
+    let at = meeting_point(patch);
+    let none = || {
+        format!(
+            "no engine is serving {} (start one with: oj serve {})",
+            patch.display(),
+            patch.display()
+        )
+    };
+    let mut word = String::new();
+    let (read, mut write): Halves = match std::fs::read_to_string(&at) {
+        // A file with text in it holds a TCP address and the secret word.
+        Ok(text) if !text.is_empty() => {
+            let mut parts = text.split_whitespace();
+            let address = parts.next().ok_or_else(none)?;
+            word = parts.next().unwrap_or_default().to_string();
+            let stream = std::net::TcpStream::connect(address).map_err(|_| none())?;
+            let _ = stream.set_nodelay(true);
+            let other = stream.try_clone().map_err(|e| e.to_string())?;
+            (Box::new(other), Box::new(stream))
+        }
+        _ => {
+            #[cfg(unix)]
+            {
+                let stream = std::os::unix::net::UnixStream::connect(&at).map_err(|_| none())?;
+                let other = stream.try_clone().map_err(|e| e.to_string())?;
+                (Box::new(other), Box::new(stream))
+            }
+            #[cfg(not(unix))]
+            return Err(none());
+        }
+    };
+    let mut read = BufReader::new(read);
+    writeln!(write, "hello oj {VERSION} {word}").map_err(|e| e.to_string())?;
+    let mut line = String::new();
+    read.read_line(&mut line).map_err(|e| e.to_string())?;
+    if line.trim() != format!("ok oj {VERSION}") {
+        return Err(format!(
+            "the engine serving {} did not take the greeting: {}",
+            patch.display(),
+            line.trim()
+        ));
+    }
+    Ok((read, write))
+}
+
+/// What reaches the engine from the other threads.
+enum Said {
+    Joined(u64, SyncSender<String>),
+    Line(u64, String),
+    Left(u64),
+    /// The patch file holds this text now, and nobody here wrote it.
+    File(String),
+    /// The kinds on disk changed.
+    Kinds(Box<Library>, Vec<String>),
+}
+
+struct Client {
+    out: SyncSender<String>,
+    greeted: bool,
+    /// Watched ports as the client wrote them, with what was last said.
+    watches: Vec<(String, Option<String>)>,
+}
+
+struct Service {
+    path: PathBuf,
+    /// The text of the patch file as this service last read or wrote it.
+    text: Arc<Mutex<String>>,
+    patch: Patch,
+    library: Library,
+    specs: Kinds,
+    player: Player,
+    clients: HashMap<u64, Client>,
+    secret: String,
+    /// What `ctl.print` nodes last showed, so that only a change is said.
+    shown: HashMap<String, oj_core::Blob>,
+    stop: bool,
+}
+
+/// Serve a patch until a client says `stop`. `ready` is called once the
+/// service listens, with where a client finds it.
+pub fn serve(options: &Options, ready: &mut dyn FnMut(&str)) -> Result<(), Vec<String>> {
+    let path = &options.patch;
+    let text =
+        std::fs::read_to_string(path).map_err(|e| vec![format!("{}: {e}", path.display())])?;
+    let loaded = crate::parse(path, &text, &options.kinds)?;
+    let specs = loaded.library.specs();
+    let program = compile(&loaded.patch, &specs)
+        .map_err(|errors| errors.iter().map(ToString::to_string).collect::<Vec<_>>())?;
+    let mut player =
+        Player::new(program, &loaded.library, options.sample_rate).map_err(|e| vec![e])?;
+    player.sandbox.results.dir = crate::results_dir();
+    player.prime();
+
+    let at = meeting_point(path);
+    let secret = if options.tcp.is_some() || cfg!(not(unix)) {
+        secret()
+    } else {
+        String::new()
+    };
+    let door = listen(&at, options.tcp.as_deref(), &secret)
+        .map_err(|e| vec![format!("{}: {e}", at.display())])?;
+    let (tx, rx) = mpsc::channel();
+    let text = Arc::new(Mutex::new(text));
+    greet_at(door, tx.clone());
+    look_at_files(
+        path.clone(),
+        options.kinds.clone(),
+        text.clone(),
+        fingerprint(&kinds::roots(Some(path), &options.kinds)),
+        tx,
+    );
+    ready(&at.display().to_string());
+
+    let mut service = Service {
+        path: path.clone(),
+        text,
+        patch: loaded.patch,
+        library: loaded.library,
+        specs,
+        player,
+        clients: HashMap::new(),
+        secret,
+        shown: HashMap::new(),
+        stop: false,
+    };
+    service.run(&rx, options.sample_rate);
+    let _ = std::fs::remove_file(&at);
+    Ok(())
+}
+
+/// Start listening. A socket file is for its owner alone. A TCP door is
+/// written down, with the secret word, in a file for its owner alone.
+fn listen(at: &Path, tcp: Option<&str>, secret: &str) -> std::io::Result<Door> {
+    use std::io::{Error, ErrorKind};
+    #[cfg(unix)]
+    if tcp.is_none() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::os::unix::net::{UnixListener, UnixStream};
+        if UnixStream::connect(at).is_ok() {
+            return Err(Error::new(
+                ErrorKind::AddrInUse,
+                "an engine is already serving this patch",
+            ));
+        }
+        // Nobody answers there: what is left is from a service that ended
+        // without tidying up.
+        let _ = std::fs::remove_file(at);
+        let listener = UnixListener::bind(at)?;
+        std::fs::set_permissions(at, std::fs::Permissions::from_mode(0o600))?;
+        return Ok(Door::File(listener));
+    }
+    let address = tcp.unwrap_or("127.0.0.1:0");
+    let listener = std::net::TcpListener::bind(address)?;
+    if !listener.local_addr()?.ip().is_loopback() {
+        return Err(Error::new(
+            ErrorKind::InvalidInput,
+            "the engine listens on this computer only (127.0.0.1 or ::1): what it is told runs \
+             kinds, so it is not for a network",
+        ));
+    }
+    let _ = std::fs::remove_file(at);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = options.open(at)?;
+    writeln!(file, "{} {secret}", listener.local_addr()?)?;
+    Ok(Door::Tcp(listener))
+}
+
+/// Let clients in on a thread of their own. Each gets a thread that reads
+/// its lines and one that writes to it, so a slow client holds up nobody.
+fn greet_at(door: Door, tx: Sender<Said>) {
+    std::thread::spawn(move || {
+        let mut next = 0u64;
+        loop {
+            let Ok(((read, mut write), end)) = door.open() else {
+                // The door may be gone for good; do not spin on it.
+                std::thread::sleep(Duration::from_millis(100));
+                continue;
+            };
+            next += 1;
+            let client = next;
+            let (out, lines) = mpsc::sync_channel::<String>(BACKLOG);
+            if tx.send(Said::Joined(client, out)).is_err() {
+                return;
+            }
+            std::thread::spawn(move || {
+                for line in lines {
+                    if writeln!(write, "{line}")
+                        .and_then(|()| write.flush())
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+                // The engine let this client go, or it stopped reading:
+                // either way the conversation is over for both halves.
+                end();
+            });
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                let mut read = BufReader::new(read);
+                loop {
+                    let mut line = String::new();
+                    match (&mut read).take(LINE).read_line(&mut line) {
+                        Ok(n) if n > 0 && line.ends_with('\n') => {
+                            let line = line.trim_end_matches(['\n', '\r']).to_string();
+                            if tx.send(Said::Line(client, line)).is_err() {
+                                return;
+                            }
+                        }
+                        // The end, an error, or a line with no end to it.
+                        _ => break,
+                    }
+                }
+                let _ = tx.send(Said::Left(client));
+            });
+        }
+    });
+}
+
+/// What the kind folders hold, cheaply: every file with its size and time.
+fn fingerprint(roots: &[PathBuf]) -> Vec<(PathBuf, u64, Option<SystemTime>)> {
+    let mut seen = Vec::new();
+    for root in roots {
+        let kinds = std::fs::read_dir(root).into_iter().flatten().flatten();
+        for kind in kinds {
+            let files = std::fs::read_dir(kind.path())
+                .into_iter()
+                .flatten()
+                .flatten();
+            for file in files {
+                let name = file.file_name();
+                let name = name.to_string_lossy();
+                // Build output and editors' leftovers are not the kind.
+                if name.starts_with('.') || name.ends_with('~') {
+                    continue;
+                }
+                if let Ok(meta) = file.metadata() {
+                    seen.push((file.path(), meta.len(), meta.modified().ok()));
+                }
+            }
+        }
+    }
+    seen.sort();
+    seen
+}
+
+/// Watch the patch file and the kind folders from a thread of their own. A
+/// changed kind is built here, so the engine never waits for the compiler.
+fn look_at_files(
+    path: PathBuf,
+    extra: Vec<PathBuf>,
+    known: Arc<Mutex<String>>,
+    mut kinds_were: Vec<(PathBuf, u64, Option<SystemTime>)>,
+    tx: Sender<Said>,
+) {
+    std::thread::spawn(move || loop {
+        std::thread::sleep(LOOK);
+        let roots = kinds::roots(Some(&path), &extra);
+        let kinds_are = fingerprint(&roots);
+        if kinds_are != kinds_were {
+            kinds_were = kinds_are;
+            let library = Library::discover(&roots);
+            let mut problems = library.problems.clone();
+            for (id, found) in &library.kinds {
+                let built = found.dir.is_some()
+                    && found.spec.worker.is_empty()
+                    && found.spec.patch.is_none();
+                if let Some(problem) = built.then(|| library.wasm(id).err()).flatten() {
+                    problems.push(problem);
+                }
+            }
+            if tx.send(Said::Kinds(Box::new(library), problems)).is_err() {
+                return;
+            }
+        }
+        // The file is read while the text is held: an op writes the file
+        // while it holds the text too, so this never takes a file from
+        // before an op for a change made after it.
+        let mut known = known.lock().unwrap_or_else(|e| e.into_inner());
+        if let Ok(text) = std::fs::read_to_string(&path) {
+            if *known != text {
+                known.clone_from(&text);
+                drop(known);
+                if tx.send(Said::File(text)).is_err() {
+                    return;
+                }
+            }
+        }
+    });
+}
+
+impl Service {
+    fn run(&mut self, rx: &Receiver<Said>, sample_rate: u32) {
+        let started = Instant::now();
+        // Frames of time that were let go because the engine was held up.
+        let mut dropped = 0usize;
+        let mut reported = Instant::now();
+        while !self.stop {
+            while let Ok(said) = rx.try_recv() {
+                self.hear(said);
+            }
+            let now = (started.elapsed().as_secs_f64() * sample_rate as f64) as usize;
+            let mut due = now.saturating_sub(dropped);
+            // After a long hold-up (a job, a build) time moves on without
+            // the engine rather than being caught up in a rush.
+            if due > self.player.done() + sample_rate as usize / 2 {
+                dropped += due - self.player.done() - BLOCK;
+                due = self.player.done() + BLOCK;
+            }
+            let mut printed = Vec::new();
+            while self.player.done() + BLOCK <= due {
+                self.player.advance(BLOCK, &mut |sandbox, _seconds| {
+                    sandbox.probed.clear();
+                    sandbox.pictured.clear();
+                    printed.append(&mut sandbox.printed);
+                });
+                // Nobody listens to a service's sound yet: it is let go.
+                self.player.sandbox.output.clear();
+            }
+            let mut prints = Vec::new();
+            for (node, blob) in printed {
+                let node = self.player.engine().program().nodes[node as usize].clone();
+                if self.shown.get(&node) != Some(&blob) {
+                    let text = String::from_utf8_lossy(&blob).into_owned();
+                    prints.push(format!("print {node} {}", Const::Text(text)));
+                    self.shown.insert(node, blob);
+                }
+            }
+            for line in prints {
+                self.tell_all(&line);
+            }
+            for fault in std::mem::take(&mut self.player.sandbox.faults) {
+                self.tell_all(&format!("failed {fault}"));
+            }
+            if reported.elapsed().as_secs_f64() >= 1.0 / WATCH_RATE {
+                reported = Instant::now();
+                self.report();
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    fn tell(&mut self, client: u64, line: &str) {
+        let full = match self.clients.get(&client) {
+            Some(found) => found.out.try_send(line.to_string()).is_err(),
+            None => false,
+        };
+        // A client that does not read is let go, so it holds nothing up.
+        if full {
+            self.clients.remove(&client);
+        }
+    }
+
+    fn tell_all(&mut self, line: &str) {
+        let greeted: Vec<u64> = self
+            .clients
+            .iter()
+            .filter(|(_, c)| c.greeted)
+            .map(|(id, _)| *id)
+            .collect();
+        for client in greeted {
+            self.tell(client, line);
+        }
+    }
+
+    fn hear(&mut self, said: Said) {
+        match said {
+            Said::Joined(client, out) if self.clients.len() < CLIENTS => {
+                self.clients.insert(
+                    client,
+                    Client {
+                        out,
+                        greeted: false,
+                        watches: Vec::new(),
+                    },
+                );
+            }
+            Said::Joined(_, out) => {
+                let _ = out.try_send("refused".to_string());
+            }
+            Said::Left(client) => drop(self.clients.remove(&client)),
+            Said::Line(client, line) => self.line(client, &line),
+            Said::File(text) => match self.reload(&text) {
+                Ok(()) => self.tell_all("reloaded"),
+                Err(problems) => {
+                    for problem in problems {
+                        self.tell_all(&format!("problem {problem}"));
+                    }
+                }
+            },
+            Said::Kinds(library, mut problems) => {
+                self.specs = library.specs();
+                self.library = *library;
+                // The patch as it runs is built again on the new kinds: a
+                // changed kind takes the place of the old one here.
+                if let Err(more) = self.rebuild() {
+                    problems.extend(more);
+                }
+                for problem in problems {
+                    self.tell_all(&format!("problem {problem}"));
+                }
+            }
+        }
+    }
+
+    /// Compile the patch as it stands and run it from now on.
+    fn rebuild(&mut self) -> Result<(), Vec<String>> {
+        let program = compile(&self.patch, &self.specs)
+            .map_err(|errors| errors.iter().map(ToString::to_string).collect::<Vec<_>>())?;
+        self.player
+            .swap(program, &self.library)
+            .map_err(|e| vec![e])
+    }
+
+    /// Take over the patch file as something else wrote it.
+    fn reload(&mut self, text: &str) -> Result<(), Vec<String>> {
+        let name = self.path.display().to_string();
+        let patch = Patch::parse(text).map_err(|errors| {
+            errors
+                .iter()
+                .map(|e| format!("{name}: {e}"))
+                .collect::<Vec<_>>()
+        })?;
+        let before = std::mem::replace(&mut self.patch, patch);
+        self.rebuild().map_err(|mut problems| {
+            self.patch = before;
+            problems.push(format!(
+                "{name} is not in use: the engine keeps running the patch as it was"
+            ));
+            problems
+        })
+    }
+
+    fn line(&mut self, client: u64, line: &str) {
+        let Some(found) = self.clients.get_mut(&client) else {
+            return;
+        };
+        let words: Vec<&str> = line.split_whitespace().collect();
+        if !found.greeted {
+            let greeting = matches!(words.as_slice(), ["hello", "oj", version, rest @ ..]
+                if version.parse() == Ok(VERSION) && rest.join(" ") == self.secret);
+            if greeting {
+                found.greeted = true;
+                self.tell(client, &format!("ok oj {VERSION}"));
+            } else {
+                // Whatever this is, it is not a client: say so and hang up.
+                self.tell(client, &format!("refused: say hello oj {VERSION} first"));
+                self.clients.remove(&client);
+            }
+            return;
+        }
+        let answer: Result<Vec<String>, Vec<String>> = match words.as_slice() {
+            [] => return,
+            ["bye"] => {
+                self.clients.remove(&client);
+                return;
+            }
+            ["stop"] => {
+                self.stop = true;
+                Ok(Vec::new())
+            }
+            ["watch", port] => self.read(port).map(|now| {
+                let line = format!("value {port} {now}");
+                if let Some(found) = self.clients.get_mut(&client) {
+                    found.watches.retain(|(name, _)| name != port);
+                    found.watches.push((port.to_string(), Some(now)));
+                }
+                // The answer ends in `ok`, and what the port holds comes
+                // before it so that no client has to wait for a change.
+                vec![line]
+            }),
+            ["unwatch", port] => {
+                found.watches.retain(|(name, _)| name != port);
+                Ok(Vec::new())
+            }
+            ["patch"] => Ok(self
+                .patch
+                .ops()
+                .iter()
+                .map(|op| format!("is {op}"))
+                .collect()),
+            ["kinds"] => Ok(self
+                .library
+                .json()
+                .lines()
+                .filter(|l| l.trim_start().starts_with('{'))
+                .map(|l| format!("kind {}", l.trim().trim_end_matches(',')))
+                .collect()),
+            ["check"] => self.check(),
+            [word, ..] if matches!(*word, "node" | "del" | "wire" | "unwire" | "set" | "unset") => {
+                self.op(line)
+            }
+            [word, ..] => Err(vec![format!(
+                "unknown request '{word}' (an op, watch, unwatch, patch, kinds, check, stop or bye)"
+            )]),
+        };
+        match answer {
+            Ok(lines) => {
+                for line in lines {
+                    self.tell(client, &line);
+                }
+                self.tell(client, "ok");
+            }
+            Err(reasons) => {
+                for reason in reasons {
+                    for line in reason.lines() {
+                        self.tell(client, &format!("why {line}"));
+                    }
+                }
+                self.tell(client, "refused");
+            }
+        }
+    }
+
+    /// Whether what is on disk is what runs.
+    fn check(&mut self) -> Result<Vec<String>, Vec<String>> {
+        let mut problems = self.library.problems.clone();
+        let text = std::fs::read_to_string(&self.path).map_err(|e| vec![e.to_string()])?;
+        match Patch::parse(&text) {
+            Ok(patch) if patch == self.patch => {}
+            Ok(patch) => {
+                if let Err(errors) = compile(&patch, &self.specs) {
+                    problems.extend(errors.iter().map(ToString::to_string));
+                }
+                problems.push("the patch file differs from the patch that runs".to_string());
+            }
+            Err(errors) => problems.extend(errors.iter().map(ToString::to_string)),
+        }
+        match problems.is_empty() {
+            true => Ok(Vec::new()),
+            false => Err(problems),
+        }
+    }
+
+    /// Apply one op from a client: to the patch that runs, then to the file.
+    fn op(&mut self, line: &str) -> Result<Vec<String>, Vec<String>> {
+        let op = Op::parse(line)
+            .map_err(|e| vec![e.to_string()])?
+            .ok_or_else(|| vec!["empty op".to_string()])?;
+        let undo = self.patch.apply(&op).map_err(|e| vec![e.to_string()])?;
+        let take_back = |service: &mut Service| {
+            for op in &undo {
+                let _ = service.patch.apply(op);
+            }
+        };
+        if let Err(reasons) = self.rebuild() {
+            take_back(self);
+            return Err(reasons);
+        }
+        let mut known = self.text.lock().unwrap_or_else(|e| e.into_inner());
+        let mut text = known.clone();
+        if !text.is_empty() && !text.ends_with('\n') {
+            text.push('\n');
+        }
+        text.push_str(&format!("{op}\n"));
+        if let Err(e) = crate::replace(&self.path, &text) {
+            drop(known);
+            take_back(self);
+            let _ = self.rebuild();
+            return Err(vec![format!("{}: {e}", self.path.display())]);
+        }
+        *known = text;
+        drop(known);
+        self.tell_all(&format!("op {op}"));
+        Ok(undo.iter().map(|op| format!("undo {op}")).collect())
+    }
+
+    /// What an output holds now, as it is written in a `value` line.
+    fn read(&self, port: &str) -> Result<String, Vec<String>> {
+        let engine = self.player.engine();
+        let program = engine.program();
+        let refuse = |why: String| vec![why];
+        let (node, name) = port
+            .rsplit_once('.')
+            .ok_or_else(|| refuse(format!("expected <node>.<port>, found '{port}'")))?;
+        let step = program
+            .all_steps()
+            .find(|step| program.nodes[step.node as usize] == node)
+            .ok_or_else(|| {
+                refuse(match self.patch.node(node) {
+                    Some(_) => format!(
+                        "node '{node}' is of a kind made of a patch and runs as the nodes \
+                         inside it: watch one of those, such as {node}/<inner node>.<port>"
+                    ),
+                    None => format!("there is no node '{node}'"),
+                })
+            })?;
+        let kind = &program.kinds[step.kind as usize];
+        let outs = &self.specs[kind].outs;
+        let at = outs.iter().position(|p| p.name == name).ok_or_else(|| {
+            let names: Vec<&str> = outs.iter().map(|p| p.name.as_str()).collect();
+            refuse(format!(
+                "kind '{kind}' has no output '{name}' (it has: {})",
+                names.join(", ")
+            ))
+        })?;
+        Ok(match (step.outs[at], outs[at].ty.as_str()) {
+            (slot @ Slot::Value(_), _) => engine.value(slot).unwrap_or(0.0).to_string(),
+            (slot @ Slot::Colour(_), _) => {
+                let [r, g, b, a] = engine.colour(slot).unwrap_or_default();
+                format!("{r},{g},{b},{a}")
+            }
+            (slot @ Slot::Blob(_), ty) => {
+                let blob = engine.blob(slot).map(|b| &b[..]).unwrap_or_default();
+                match (ty, crate::sandbox::picture_size(blob)) {
+                    ("text", _) => {
+                        Const::Text(String::from_utf8_lossy(blob).into_owned()).to_string()
+                    }
+                    ("picture", Some((width, height))) => format!("picture {width}x{height}"),
+                    _ => format!("{ty} {} bytes", blob.len()),
+                }
+            }
+            (Slot::Stream(_) | Slot::Event(_), _) => {
+                return Err(refuse(format!(
+                "{port} is not a value: put an audio.envelope behind a stream and watch its level"
+            )))
+            }
+        })
+    }
+
+    /// Say what changed on the watched ports.
+    fn report(&mut self) {
+        let mut lines = Vec::new();
+        let watched: Vec<(u64, String)> = self
+            .clients
+            .iter()
+            .flat_map(|(id, c)| c.watches.iter().map(|(port, _)| (*id, port.clone())))
+            .collect();
+        for (client, port) in watched {
+            // A port whose node is gone says nothing until it is back.
+            let Ok(now) = self.read(&port) else { continue };
+            let watches = self.clients.get_mut(&client).map(|c| &mut c.watches);
+            let entry = watches.and_then(|w| w.iter_mut().find(|(name, _)| *name == port));
+            if let Some((_, last)) = entry {
+                if last.as_deref() != Some(now.as_str()) {
+                    lines.push((client, format!("value {port} {now}")));
+                    *last = Some(now);
+                }
+            }
+        }
+        for (client, line) in lines {
+            self.tell(client, &line);
+        }
+    }
+}

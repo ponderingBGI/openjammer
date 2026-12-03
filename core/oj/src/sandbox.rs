@@ -126,6 +126,10 @@ struct Loaded {
     laid_at: usize,
     state_bytes: usize,
     next_state: usize,
+    /// The module this one took the place of when the kind's files changed.
+    replaces: Option<usize>,
+    /// States of nodes that are gone, to be given to new ones.
+    free: Vec<usize>,
     /// Bytes the kind's memory may reach, and the same in mebibytes.
     room: usize,
     mebibytes: u32,
@@ -387,7 +391,7 @@ impl Sandbox {
                 .kinds
                 .get(id)
                 .ok_or_else(|| format!("unknown kind '{id}'"))?;
-            targets.push(match (&found.dir, self.by_kind.get(id)) {
+            targets.push(match (&found.dir, self.by_kind.get(id).copied()) {
                 (None, _) if id == "ctl.probe" => Target::Probe,
                 (None, _) if id == "ctl.print" => Target::Print,
                 (None, _) if id == "picture.out" => Target::Picture,
@@ -437,11 +441,18 @@ impl Sandbox {
                     };
                     Target::Worker(at)
                 }
-                (Some(_), Some(&k)) => Target::Wasm(k),
-                (Some(_), None) => {
+                (Some(_), Some(k)) if self.loaded[k].identity == library.identity(id)? => {
+                    Target::Wasm(k)
+                }
+                // A kind that is new, or whose files changed since it was
+                // loaded. The changed one takes the place of the old between
+                // two blocks, and its nodes keep their state when the new
+                // source lays it out in as many bytes.
+                (Some(_), old) => {
                     let (wasm, _) = library.wasm(id)?;
                     let mut loaded = self.load(id, &wasm, &found.spec)?;
                     loaded.identity = library.identity(id)?;
+                    loaded.replaces = old;
                     self.loaded.push(loaded);
                     self.by_kind.insert(id.clone(), self.loaded.len() - 1);
                     Target::Wasm(self.loaded.len() - 1)
@@ -466,6 +477,19 @@ impl Sandbox {
             let job = library.kinds[&program.kinds[step.kind as usize]].spec.job;
             self.plan[step.node as usize] = Plan { target, state, job };
         }
+        // A node that is gone gives its state back, so that a node added
+        // later under its id starts new and a long session does not grow.
+        let here: std::collections::HashSet<&str> =
+            program.nodes.iter().map(String::as_str).collect();
+        let loaded = &mut self.loaded;
+        self.states.retain(|node, (kind, at)| {
+            let stays = here.contains(node.as_str());
+            if !stays {
+                loaded[*kind].free.push(*at);
+            }
+            stays
+        });
+        self.seen.retain(|node, _| here.contains(node.as_str()));
         self.first_out = program
             .steps
             .iter()
@@ -556,6 +580,8 @@ impl Sandbox {
             has_blobs: spec.has_blobs(),
             types: shapes.iter().map(|(_, ty)| ty.to_string()).collect(),
             identity: [0; 32],
+            replaces: None,
+            free: Vec::new(),
             laid: Vec::new(),
             laid_at: 0,
             state_bytes,
@@ -568,13 +594,22 @@ impl Sandbox {
 
     /// The address of a node's state, allocating zeroed memory the first time.
     fn state_for(&mut self, node: &str, kind: usize) -> Result<usize, String> {
+        // What the node's state held under the module this one replaced.
+        let mut kept = None;
         if let Some(&(k, at)) = self.states.get(node) {
             if k == kind {
                 return Ok(at);
             }
+            let old = &self.loaded[k];
+            if self.loaded[kind].replaces == Some(k)
+                && old.state_bytes == self.loaded[kind].state_bytes
+            {
+                kept = Some(old.memory.data(&self.store)[at..at + old.state_bytes].to_vec());
+            }
         }
         let loaded = &mut self.loaded[kind];
-        let at = loaded.next_state.next_multiple_of(16);
+        let reused = loaded.free.pop();
+        let at = reused.unwrap_or(loaded.next_state.next_multiple_of(16));
         let end = at + loaded.state_bytes;
         let have = loaded.memory.data_size(&self.store);
         if end > have {
@@ -590,8 +625,12 @@ impl Sandbox {
         }
         // Every node starts with a zeroed state. The memory past the last
         // state may have held the texts of an earlier run.
-        loaded.memory.data_mut(&mut self.store)[at..end].fill(0);
-        loaded.next_state = end;
+        let state = &mut loaded.memory.data_mut(&mut self.store)[at..end];
+        match kept {
+            Some(bytes) => state.copy_from_slice(&bytes),
+            None => state.fill(0),
+        }
+        loaded.next_state = loaded.next_state.max(end);
         self.states.insert(node.to_string(), (kind, at));
         Ok(at)
     }

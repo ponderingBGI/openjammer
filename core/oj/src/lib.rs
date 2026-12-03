@@ -8,13 +8,15 @@
 pub mod confine;
 pub mod hash;
 pub mod kinds;
+pub mod play;
 pub mod png;
 pub mod sandbox;
+pub mod serve;
 pub mod wav;
 pub mod worker;
 
 use kinds::Library;
-use oj_core::{compile, Engine, Patch};
+use oj_core::{compile, Patch};
 use std::path::{Path, PathBuf};
 
 /// Frames per block on the offline clock.
@@ -147,41 +149,6 @@ pub struct Picture {
     pub rgba: Vec<u8>,
 }
 
-/// When a clock ticks next, in frames from the start.
-struct Ticking {
-    next: f64,
-}
-
-/// The order in which clocks tick when they are due at the same instant: a
-/// clock that another one reads from goes first, and otherwise the main
-/// clock, then the one whose node comes first in the patch. The main clock
-/// is index 0 and own-clock node `k` is index `k + 1`.
-fn tie_order(program: &oj_core::Program) -> Vec<usize> {
-    let n = program.ticks.len() + 1;
-    let steps = |k: usize| match k.checked_sub(1) {
-        None => &program.main,
-        Some(tick) => &program.ticks[tick].steps,
-    };
-    let writes = |k: usize, slot: oj_core::Slot| {
-        let mut outs = steps(k).iter().flat_map(|step| &step.outs);
-        slot != oj_core::Slot::Blob(oj_core::NO_BLOB) && outs.any(|out| *out == slot)
-    };
-    let reads_from = |reader: usize, writer: usize| {
-        let mut ins = steps(reader).iter().flat_map(|s| &s.ins);
-        reader != writer && ins.any(|input| writes(writer, input.slot))
-    };
-    let mut order = Vec::with_capacity(n);
-    while order.len() < n {
-        let left = || (0..n).filter(|k| !order.contains(k));
-        // Two clocks that read from each other have no right order; the
-        // earlier node goes first.
-        let free = left().find(|&k| !left().any(|other| reads_from(k, other)));
-        let pick = free.or(left().next()).unwrap_or(0);
-        order.push(pick);
-    }
-    order
-}
-
 /// Compile a patch and run it for `seconds` on the offline clock.
 ///
 /// Time is counted in audio frames. A node with its own clock ticks at the
@@ -199,76 +166,20 @@ pub fn render(loaded: &Loaded, seconds: f32, sample_rate: u32) -> Result<Rendere
     }
     let program = compile(&loaded.patch, &loaded.library.specs())
         .map_err(|errors| errors.iter().map(ToString::to_string).collect::<Vec<_>>())?;
-    let mut sandbox = sandbox::Sandbox::new(BLOCK).map_err(|e| vec![e])?;
-    sandbox.results.dir = results_dir();
-    sandbox
-        .prepare(&program, &loaded.library)
-        .map_err(|e| vec![e])?;
     let nodes = program.nodes.clone();
-    // Clock 0 is the main clock, at a fixed rate. Clock k + 1 is own-clock
-    // node k, whose rate is the first input of the node that is the clock.
-    let rates: Vec<_> = std::iter::once(None)
-        .chain(program.ticks.iter().map(|tick| {
-            let own = tick.steps.iter().find(|step| step.node == tick.node);
-            own.and_then(|step| step.ins.first()).copied()
-        }))
-        .collect();
-    let mut ticking: Vec<Ticking> = rates.iter().map(|_| Ticking { next: 0.0 }).collect();
-    let order: Vec<usize> = tie_order(&program)
-        .into_iter()
-        .filter(|&k| k > 0 || !program.main.is_empty())
-        .collect();
-    let mut engine = Engine::new(program, sample_rate as f32, BLOCK);
-    let run = |engine: &mut Engine, sandbox: &mut sandbox::Sandbox, k: usize, frames| match k
-        .checked_sub(1)
-    {
-        None => engine.main(sandbox, frames),
-        Some(tick) => engine.tick(sandbox, tick, frames),
-    };
+    let mut player =
+        play::Player::new(program, &loaded.library, sample_rate).map_err(|e| vec![e])?;
+    player.sandbox.results.dir = results_dir();
     let total = frames as usize;
-    let mut done = 0;
     let mut probes = Vec::new();
     let mut prints: Vec<Print> = Vec::new();
     let mut shown: std::collections::HashMap<u32, oj_core::Blob> = Default::default();
     let mut seen: std::collections::BTreeMap<u32, (oj_core::Blob, usize)> = Default::default();
     let started = std::time::Instant::now();
-    // Before time starts, every node on the main clock or on a clock of its
-    // own runs once for no frames, so its values exist: the first audio
-    // block reads them, and a rate that something drives is known before the
-    // first tick is timed.
-    for &k in &order {
-        run(&mut engine, &mut sandbox, k, 0);
-    }
-    while done < total {
-        let frames = (total - done).min(BLOCK);
-        engine.block(&mut sandbox, frames);
-        done += frames;
-        // Ticks that fell inside this block run now, the earliest first, so
-        // a clock that reads another sees what it had at that moment.
-        loop {
-            let due = order
-                .iter()
-                .copied()
-                // Adding periods leaves a tick a hair early or late, so one
-                // that lands on the block's end waits for the next block.
-                .filter(|&k| ticking[k].next < done as f64 - 1e-6)
-                .min_by(|&a, &b| ticking[a].next.total_cmp(&ticking[b].next));
-            let Some(k) = due else { break };
-            let clock = &mut ticking[k];
-            let rate = match k {
-                0 => MAIN_RATE,
-                _ => rates[k]
-                    .and_then(|input| Some(engine.value(input.slot)?.clamp(input.min, input.max)))
-                    .filter(|rate| *rate > 0.0)
-                    .unwrap_or(50.0),
-            };
-            // A tick covers the time until the next one, as a block does.
-            // Both ends are counted in whole frames from the start, so the
-            // rounding never adds up.
-            let next = clock.next + sample_rate as f64 / rate as f64;
-            let covers = next.round() - clock.next.round();
-            run(&mut engine, &mut sandbox, k, covers as usize);
-            let seconds = clock.next / sample_rate as f64;
+    player.prime();
+    while player.done() < total {
+        let frames = (total - player.done()).min(BLOCK);
+        player.advance(frames, &mut |sandbox, seconds| {
             for (node, values) in sandbox.probed.drain(..) {
                 probes.push(Probe {
                     seconds,
@@ -293,9 +204,9 @@ pub fn render(loaded: &Loaded, seconds: f32, sample_rate: u32) -> Result<Rendere
                     None => drop(seen.insert(node, (blob, 1))),
                 }
             }
-            clock.next = next;
-        }
+        });
     }
+    let sandbox = &mut player.sandbox;
     let took = started.elapsed();
     let pictures = seen
         .into_iter()

@@ -1514,3 +1514,253 @@ fn a_kind_made_of_a_patch_is_used_like_any_other() {
     let ran = oj(&["check", &patch]);
     assert!(!ran.ok && ran.err.contains("patch.oj"), "{}", ran.err);
 }
+
+/// An `oj serve` that is ended when the test is.
+struct Serving(std::process::Child);
+
+impl Serving {
+    /// Serve `patch` and wait until the engine listens.
+    fn start(patch: &str, more: &[&str]) -> Serving {
+        let child = Command::new(env!("CARGO_BIN_EXE_oj"))
+            .args(["serve", patch])
+            .args(more)
+            .env("OJ_STORE", "")
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .expect("oj serve starts");
+        let serving = Serving(child);
+        let sock = format!("{patch}.sock");
+        until("the engine listens", || Path::new(&sock).exists());
+        serving
+    }
+}
+
+impl Drop for Serving {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// Wait until `done` is true, for at most a minute.
+fn until(what: &str, mut done: impl FnMut() -> bool) {
+    let started = std::time::Instant::now();
+    while !done() {
+        assert!(
+            started.elapsed().as_secs() < 60,
+            "waited too long for: {what}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+/// The last number the engine said for a watched port.
+fn watched(patch: &str, port: &str) -> f32 {
+    let ran = oj(&["tell", patch, "watch", port, "--listen", "0.2"]);
+    assert!(ran.ok, "{} {}", ran.out, ran.err);
+    let last = ran.out.lines().rfind(|l| l.starts_with("value ")).unwrap();
+    last.rsplit(' ').next().unwrap().parse().unwrap()
+}
+
+const COUNTS: &str = "pub struct State { n: u32 }\npub fn process(s: &mut State, p: &Ports) {\n    p.set(OUT_N, s.n as f32 + BASE);\n    if p.frames > 0 { s.n += 1; }\n}\n";
+
+#[test]
+fn a_served_patch_takes_ops_and_says_what_it_does() {
+    let scratch = Scratch::new("serve");
+    let patch = scratch.write(
+        "live.oj",
+        "# A title that stays.\nnode lfo ctl.lfo rate=2\nnode half ctl.scale high=0.5\nwire lfo.value -> half.value\n",
+    );
+    let _serving = Serving::start(&patch, &[]);
+
+    // An op is applied to what runs and to the file, and answered with the
+    // op that undoes it.
+    let ran = oj(&["tell", &patch, "set half.high 0.25"]);
+    assert_eq!(
+        ran.out,
+        "op set half.high 0.25\nundo set half.high 0.5\nok\n"
+    );
+    let text = std::fs::read_to_string(&patch).unwrap();
+    assert!(text.starts_with("# A title that stays.\n") && text.ends_with("set half.high 0.25\n"));
+
+    // A refused op changes neither.
+    let ran = oj(&["tell", &patch, "wire half.value -> lfo.nothing"]);
+    assert!(!ran.ok);
+    assert!(
+        ran.out
+            .contains("why wire half.value -> lfo.nothing: kind 'ctl.lfo' has no input 'nothing'"),
+        "{}",
+        ran.out
+    );
+    assert!(ran.out.ends_with("refused\n"), "{}", ran.out);
+    assert_eq!(std::fs::read_to_string(&patch).unwrap(), text);
+
+    // A watched port is said at once and then as it changes.
+    let ran = oj(&["tell", &patch, "watch half.value", "--listen", "0.5"]);
+    let values: Vec<f32> = ran
+        .out
+        .lines()
+        .filter_map(|l| l.strip_prefix("value half.value ")?.parse().ok())
+        .collect();
+    assert!(values.len() > 5, "{}", ran.out);
+    assert!(
+        values.iter().all(|v| (0.0..=0.25).contains(v)),
+        "{values:?}"
+    );
+    assert!(values.iter().any(|v| *v > 0.15), "it moves: {values:?}");
+    for (request, expected) in [
+        ("watch half.loud", "kind 'ctl.scale' has no output 'loud'"),
+        ("watch gone.value", "there is no node 'gone'"),
+        ("dance", "unknown request 'dance'"),
+    ] {
+        let ran = oj(&["tell", &patch, request]);
+        assert!(
+            !ran.ok && ran.out.contains(expected),
+            "{request}: {}",
+            ran.out
+        );
+    }
+
+    // Every client hears every op, whoever sent it.
+    let listener = {
+        let patch = patch.clone();
+        std::thread::spawn(move || oj(&["tell", &patch, "check", "--listen", "1.5"]))
+    };
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert!(oj(&["tell", &patch, "node extra ctl.lfo"]).ok);
+    let heard = listener.join().unwrap().out;
+    assert!(
+        heard.starts_with("ok\n") && heard.contains("op node extra ctl.lfo"),
+        "{heard}"
+    );
+    let ran = oj(&["tell", &patch, "patch"]);
+    assert!(ran.out.contains("is node extra ctl.lfo\n"), "{}", ran.out);
+
+    // `stop` ends the service and takes its socket away.
+    assert!(oj(&["tell", &patch, "stop"]).ok);
+    until("the socket is gone", || {
+        !Path::new(&format!("{patch}.sock")).exists()
+    });
+    let ran = oj(&["tell", &patch, "check"]);
+    assert!(
+        !ran.ok && ran.err.contains("no engine is serving"),
+        "{}",
+        ran.err
+    );
+}
+
+#[test]
+fn a_served_patch_follows_its_file_and_its_kinds() {
+    let scratch = Scratch::new("servefiles");
+    let manifest = "kind test.count\nclock own\nin rate value default=50\nout n value\n";
+    scratch.kind("test.count", manifest, &COUNTS.replace("BASE", "0.0"));
+    let text = "node c test.count\nnode half ctl.scale high=0.5\n";
+    let patch = scratch.write("live.oj", text);
+    let _serving = Serving::start(&patch, &[]);
+    until("the count runs", || watched(&patch, "c.n") > 10.0);
+
+    // The file is edited by something else: the engine takes it over, and
+    // the nodes that stay keep their state.
+    let before = watched(&patch, "c.n");
+    scratch.write("live.oj", &format!("{text}node more ctl.lfo\n"));
+    until("the new node is there", || {
+        oj(&["tell", &patch, "watch more.value"]).ok
+    });
+    assert!(watched(&patch, "c.n") > before, "the count went on");
+
+    // A file that does not compile is reported, and the patch as it was
+    // keeps running.
+    let listener = {
+        let patch = patch.clone();
+        std::thread::spawn(move || oj(&["tell", &patch, "check", "--listen", "2"]))
+    };
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    scratch.write("live.oj", &format!("{text}node more no.such.kind\n"));
+    let heard = listener.join().unwrap().out;
+    assert!(
+        heard.contains("problem node 'more': unknown kind 'no.such.kind'"),
+        "{heard}"
+    );
+    assert!(
+        oj(&["tell", &patch, "watch more.value"]).ok,
+        "the old patch runs"
+    );
+    let ran = oj(&["tell", &patch, "check"]);
+    assert!(
+        !ran.ok && ran.out.contains("differs from the patch that runs"),
+        "{}",
+        ran.out
+    );
+    scratch.write("live.oj", text);
+    until("the file is in use again", || {
+        oj(&["tell", &patch, "check"]).ok
+    });
+
+    // The kind's source changes: the rebuilt kind takes the place of the old
+    // one, and its nodes keep their state because it is laid out the same.
+    let before = watched(&patch, "c.n");
+    scratch.write(
+        "kinds/test.count/kind.rs",
+        &COUNTS.replace("BASE", "100000.0"),
+    );
+    until("the rebuilt kind runs", || {
+        watched(&patch, "c.n") >= 100_000.0
+    });
+    let after = watched(&patch, "c.n");
+    assert!(
+        after > 100_000.0 + before,
+        "the count went on: {before} then {after}"
+    );
+
+    // A kind that no longer builds is reported and the old one keeps running.
+    let listener = {
+        let patch = patch.clone();
+        std::thread::spawn(move || oj(&["tell", &patch, "check", "--listen", "5"]))
+    };
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    scratch.write(
+        "kinds/test.count/kind.rs",
+        "pub struct State;\nthis is not rust\n",
+    );
+    let heard = listener.join().unwrap().out;
+    assert!(heard.contains("problem "), "{heard}");
+    let still = watched(&patch, "c.n");
+    assert!(still > after, "the kind that built keeps counting: {still}");
+}
+
+#[test]
+fn a_served_patch_on_tcp_takes_only_who_knows_the_word() {
+    use std::io::{Read, Write};
+    let scratch = Scratch::new("servetcp");
+    let patch = scratch.write("live.oj", "node lfo ctl.lfo\n");
+    let refused = oj(&["serve", &patch, "--tcp", "0.0.0.0:0"]);
+    assert!(
+        !refused.ok && refused.err.contains("this computer only"),
+        "{}",
+        refused.err
+    );
+
+    let _serving = Serving::start(&patch, &["--tcp", "127.0.0.1:0"]);
+    let found = std::fs::read_to_string(format!("{patch}.sock")).unwrap();
+    let address = found.split_whitespace().next().unwrap();
+    // A client that reads the file gets in.
+    assert!(oj(&["tell", &patch, "set lfo.rate 3"]).ok);
+    // A web page that posts to the port does not: it cannot know the word,
+    // and what it sends is not a greeting.
+    for opening in [
+        "POST / HTTP/1.1\r\n\r\nset lfo.rate 9\n",
+        "hello oj 1\nset lfo.rate 9\n",
+    ] {
+        let mut stream = std::net::TcpStream::connect(address).unwrap();
+        stream.write_all(opening.as_bytes()).unwrap();
+        let mut answer = String::new();
+        let _ = stream.read_to_string(&mut answer);
+        assert!(answer.starts_with("refused"), "{opening:?} gave {answer:?}");
+    }
+    let ran = oj(&["tell", &patch, "patch"]);
+    assert!(
+        ran.out.contains("is node lfo ctl.lfo rate=3"),
+        "{}",
+        ran.out
+    );
+}
