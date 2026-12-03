@@ -121,6 +121,14 @@ impl Session {
                         "'{name}' is not a name: use letters, digits, '.', '_' and '-'"
                     )]
                 })?;
+                // A name may be said again, or after a merge: the new clock
+                // starts after every stamp held, so no stamp is made twice.
+                let mut clock = clock;
+                for layout in [false, true] {
+                    for stamped in self.side(layout).doc.ops() {
+                        clock.see(&stamped.stamp);
+                    }
+                }
                 self.clock = Some(clock);
                 // What is loaded becomes this peer's work.
                 let mut lines = Vec::new();
@@ -471,5 +479,18 @@ mod tests {
         let mend = stamped(mend);
         assert!(ben.say(&format!("merge\n{a}\n{mend}"), 8).ends_with("ok"));
         assert_eq!(ben.say("check", 0), "ok");
+    }
+
+    #[test]
+    fn saying_the_peer_name_again_does_not_make_a_stamp_twice() {
+        let mut s = session();
+        assert_eq!(s.say("peer anna", 10), "ok");
+        assert!(s.say("node osc audio.saw", 10).ends_with("ok"));
+        assert!(s.say("set osc.freq 110", 10).ends_with("ok"));
+        assert_eq!(s.say("peer anna", 10), "ok");
+        assert!(s.say("set osc.freq 330", 10).ends_with("ok"));
+        let log = s.say("log", 10);
+        assert!(log.contains("freq 330"), "{log}");
+        assert_eq!(s.say("patch", 10), "is node osc audio.saw freq=330\nok");
     }
 }

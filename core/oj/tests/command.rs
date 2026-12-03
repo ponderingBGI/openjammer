@@ -2451,6 +2451,17 @@ fn a_page_talks_to_a_served_patch_over_websocket() {
     let turned = Page::open(address, "evil.example:80").unwrap_err();
     assert!(turned.starts_with("HTTP/1.1 400"), "{turned}");
 
+    // A page that opens and then says nothing is let go after a moment, so
+    // silent connections cannot fill the service.
+    let mut silent = Page::open(address, address).unwrap();
+    silent
+        .0
+        .set_read_timeout(Some(std::time::Duration::from_secs(20)))
+        .unwrap();
+    let opened = std::time::Instant::now();
+    assert_eq!(silent.hear(), None);
+    assert!(opened.elapsed() < std::time::Duration::from_secs(15));
+
     assert!(oj(&["tell", &patch, "stop"]).ok);
     until("the door for pages is gone", || !Path::new(&door).exists());
 }

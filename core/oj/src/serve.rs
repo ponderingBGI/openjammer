@@ -36,6 +36,9 @@ pub const WATCH_RATE: f64 = 30.0;
 pub const VERSION: u32 = 1;
 /// Clients at once.
 const CLIENTS: usize = 64;
+/// How long a client may take to say its greeting. One that stays silent is
+/// let go, so that connections nobody greets on cannot fill the service.
+const GREETING: Duration = Duration::from_secs(3);
 /// Lines a client may be behind before it is dropped.
 const BACKLOG: usize = 4096;
 /// The longest line a client may send, in bytes.
@@ -199,6 +202,8 @@ enum Said {
 struct Client {
     out: SyncSender<String>,
     greeted: bool,
+    /// When it came in.
+    since: Instant,
     /// The word this client must say in its greeting.
     word: String,
     /// Watched ports as the client wrote them, with what was last said.
@@ -518,6 +523,9 @@ impl Service {
             if reported.elapsed().as_secs_f64() >= 1.0 / WATCH_RATE {
                 reported = Instant::now();
                 self.report();
+                // Letting a client go ends its conversation on both halves.
+                self.clients
+                    .retain(|_, c| c.greeted || c.since.elapsed() < GREETING);
             }
             std::thread::sleep(Duration::from_millis(1));
         }
@@ -554,6 +562,7 @@ impl Service {
                     Client {
                         out,
                         greeted: false,
+                        since: Instant::now(),
                         word,
                         watches: Vec::new(),
                     },
