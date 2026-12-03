@@ -604,7 +604,7 @@ impl Service {
 
     /// Compile the patch as it stands and run it from now on.
     fn rebuild(&mut self) -> Result<(), Vec<String>> {
-        let untrusted = crate::trust::problems(&self.path, &self.patch, &self.library);
+        let untrusted = crate::trust::hold(&self.path, &self.patch, &mut self.library);
         if !untrusted.is_empty() {
             return Err(untrusted);
         }

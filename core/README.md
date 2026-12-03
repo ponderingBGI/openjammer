@@ -411,7 +411,7 @@ say("layout tidy");                  // a place for every node
 
 ## Trust: pinning kinds
 
-A kind is code, and a kind folder can change after you looked at it. `oj pin song.oj` writes `song.oj.pins`: every kind the patch uses that is made of files, each with the hash of everything in its folder. It includes the kinds inside a kind made of a patch and the converters the compiler puts on wires. From then on a pinned kind that is no longer that version does not run: `oj check`, `oj render` and a served patch all refuse, and name the kind. Look at what changed, then run `oj pin` again. Keep the pins file with the patch when you give it to someone.
+A kind is code, and a kind folder can change after you looked at it. `oj pin song.oj` writes `song.oj.pins`: every kind the patch uses that is made of files, each with the hash of everything in its folder. It includes the kinds inside a kind made of a patch and the converters the compiler puts on wires. From then on a pinned kind that is no longer that version does not run: `oj check`, `oj render` and a served patch all refuse, and name the kind. Look at what changed, then run `oj pin` again. Keep the pins file with the patch when you give it to someone. A pinned kind is built from the source that was checked, and a built module in `kinds/.cache` is used for it only if this computer built it from that source (it keeps a list in `~/.cache/openjammer/built`); any other is built again.
 
 The trust mode says what has to be pinned. It is the word in `OJ_TRUST`, or in `~/.config/openjammer/trust`:
 

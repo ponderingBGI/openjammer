@@ -2506,6 +2506,21 @@ fn a_pinned_kind_that_changed_does_not_run_and_the_trust_mode_says_what_must_be_
         assert!(ran.ok, "{mode}: {}", ran.err);
     }
 
+    // A module that lies in the cache but was not built here from the
+    // pinned source is not run: the kind is built again.
+    assert!(oj(&["render", &patch, "--seconds", "0.1"]).ok);
+    let cache = scratch.0.join("kinds/.cache");
+    let module = std::fs::read_dir(&cache)
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.path())
+        .find(|path| path.extension().is_some_and(|e| e == "wasm"))
+        .unwrap();
+    std::fs::write(&module, b"\0asm\x01\0\0\0").unwrap();
+    let ran = oj(&["render", &patch, "--seconds", "0.1"]);
+    assert!(ran.ok, "{}", ran.err);
+    assert!(std::fs::read(&module).unwrap().len() > 8, "built again");
+
     // The kind changes under the patch: it does not run in any mode, until
     // someone pins what is there now.
     gain("0.25");

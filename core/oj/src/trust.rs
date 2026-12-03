@@ -93,12 +93,12 @@ pub fn used(patch: &Patch, library: &Library) -> BTreeSet<String> {
 fn hashes(
     ids: &BTreeSet<String>,
     library: &Library,
-) -> Result<BTreeMap<String, String>, Vec<String>> {
+) -> Result<BTreeMap<String, [u8; 32]>, Vec<String>> {
     let mut pins = BTreeMap::new();
     let mut problems = Vec::new();
     for id in ids {
         match library.identity(id) {
-            Ok(hash) => drop(pins.insert(id.clone(), crate::hash::hex(&hash))),
+            Ok(hash) => drop(pins.insert(id.clone(), hash)),
             Err(problem) => problems.push(problem),
         }
     }
@@ -158,6 +158,7 @@ pub fn pin(
     );
     let mut said = Vec::new();
     for (id, hash) in &now {
+        let hash = &crate::hash::hex(hash);
         text.push_str(&format!("pin {id} {hash}\n"));
         let what = match before.get(id) {
             Some(old) if old == hash => "same",
@@ -173,19 +174,38 @@ pub fn pin(
 /// What stops the patch at `path` from running under the trust mode and its
 /// pins. Empty when nothing does.
 pub fn problems(path: &Path, patch: &Patch, library: &Library) -> Vec<String> {
+    looked_at(path, patch, library).0
+}
+
+/// Check a patch like [`problems`], and hold the library to what was
+/// checked: a kind that was looked at here is built only from the version
+/// that was looked at, even if its file changes before it is built.
+pub fn hold(path: &Path, patch: &Patch, library: &mut Library) -> Vec<String> {
+    let (problems, held) = looked_at(path, patch, library);
+    library.held = held;
+    problems
+}
+
+/// The problems, and the version of every kind that was checked.
+fn looked_at(
+    path: &Path,
+    patch: &Patch,
+    library: &Library,
+) -> (Vec<String>, BTreeMap<String, [u8; 32]>) {
+    let none = BTreeMap::new;
     let mode = match mode() {
         Ok(mode) => mode,
-        Err(problem) => return vec![problem],
+        Err(problem) => return (vec![problem], none()),
     };
     let file = pins_file(path);
     let pins = match read(&file) {
         Ok(pins) => pins,
-        Err(problems) => return problems,
+        Err(problems) => return (problems, none()),
     };
     // With no pins in open mode there is nothing to hold a kind to, and a
     // patch is checked with the manifests alone, as before.
     if mode == Mode::Open && pins.is_none() {
-        return Vec::new();
+        return (Vec::new(), none());
     }
     let shipped = kinds::shipped_root();
     let is_ours = |id: &str| {
@@ -206,10 +226,11 @@ pub fn problems(path: &Path, patch: &Patch, library: &Library) -> Vec<String> {
     });
     let now = match hashes(&held, library) {
         Ok(now) => now,
-        Err(problems) => return problems,
+        Err(problems) => return (problems, none()),
     };
     let mut problems = Vec::new();
     for (id, hash) in &now {
+        let hash = &crate::hash::hex(hash);
         let pinned = pins.as_ref().and_then(|pins| pins.get(id));
         let ours = is_ours(id);
         match (pinned, mode) {
@@ -230,5 +251,5 @@ pub fn problems(path: &Path, patch: &Patch, library: &Library) -> Vec<String> {
             )),
         }
     }
-    problems
+    (problems, now)
 }

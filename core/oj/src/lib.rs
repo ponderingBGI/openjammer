@@ -55,9 +55,10 @@ pub fn parse(path: &Path, text: &str, extra_kinds: &[PathBuf]) -> Result<Loaded,
             .map(|e| format!("{name}: {e}"))
             .collect::<Vec<_>>()
     })?;
-    let library = Library::discover(&kinds::roots(Some(path), extra_kinds));
-    // A patch whose kinds are not trusted as they are does not load.
-    let untrusted = trust::problems(path, &patch, &library);
+    let mut library = Library::discover(&kinds::roots(Some(path), extra_kinds));
+    // A patch whose kinds are not trusted as they are does not load, and
+    // what loads is built from the versions that were looked at.
+    let untrusted = trust::hold(path, &patch, &mut library);
     if !untrusted.is_empty() {
         return Err(untrusted);
     }

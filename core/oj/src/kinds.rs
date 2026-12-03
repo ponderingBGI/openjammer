@@ -49,6 +49,52 @@ pub fn grants_file() -> PathBuf {
     }
 }
 
+/// Where this computer writes down the modules it built itself: the file in
+/// `OJ_BUILT`, or `~/.cache/openjammer/built`. Without a home there is no
+/// such record, and a held kind is built on every run.
+fn built_file() -> Option<PathBuf> {
+    if let Some(file) = std::env::var_os("OJ_BUILT") {
+        return Some(PathBuf::from(file));
+    }
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
+    Some(Path::new(&home).join(".cache/openjammer/built"))
+}
+
+fn built_line(version: &[u8; 32], module: &[u8]) -> String {
+    let mut hash = crate::hash::Sha256::default();
+    hash.update(module);
+    format!(
+        "built {} {}",
+        crate::hash::hex(version),
+        crate::hash::hex(&hash.finish())
+    )
+}
+
+/// Whether this computer built exactly this module from this version of a
+/// kind.
+fn built_here(version: &[u8; 32], module: &[u8]) -> bool {
+    let line = built_line(version, module);
+    let text = built_file().and_then(|file| std::fs::read_to_string(file).ok());
+    text.is_some_and(|text| text.lines().any(|l| l == line))
+}
+
+/// Write down that this computer built this module from this version.
+fn remember_built(version: &[u8; 32], module: &[u8]) {
+    use std::io::Write;
+    if built_here(version, module) {
+        return;
+    }
+    let Some(file) = built_file() else { return };
+    let _ = file.parent().map_or(Ok(()), std::fs::create_dir_all);
+    let opened = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(file);
+    if let Ok(mut opened) = opened {
+        let _ = opened.write_all(format!("{}\n", built_line(version, module)).as_bytes());
+    }
+}
+
 /// Add every file of a worker's folder to a hash, each with its name. A
 /// worker can read and run any file in its folder, so every one of them is
 /// part of its version: hidden files and the README too.
@@ -141,6 +187,9 @@ pub struct Found {
     /// Its folder, or `None` for a kind the host provides.
     pub dir: Option<PathBuf>,
     manifest: String,
+    /// For a kind made of a patch, the text of its `patch.oj` as it was
+    /// read: what runs, and so what its identity is the hash of.
+    inner: Option<String>,
 }
 
 /// Every kind visible from a set of folders.
@@ -149,6 +198,9 @@ pub struct Library {
     pub kinds: BTreeMap<String, Found>,
     /// Folders that look like kinds but are broken, with the reason.
     pub problems: Vec<String>,
+    /// The kinds that are held to a version, with its hash: set when the
+    /// pins were checked. Such a kind is built only from that version.
+    pub(crate) held: BTreeMap<String, [u8; 32]>,
 }
 
 /// Where the shipped kinds are: beside an installed `oj`, or in the source
@@ -188,6 +240,7 @@ impl Library {
         let mut lib = Library {
             kinds: BTreeMap::new(),
             problems: Vec::new(),
+            held: BTreeMap::new(),
         };
         for text in HOST_KINDS {
             let spec = parse_kind(text).expect("host kind manifests are valid");
@@ -197,6 +250,7 @@ impl Library {
                     spec,
                     dir: None,
                     manifest: text.to_string(),
+                    inner: None,
                 },
             );
         }
@@ -255,9 +309,12 @@ impl Library {
             |path: &Path| std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()));
         match &found.dir {
             None => {}
-            Some(dir) if found.spec.patch.is_some() => {
-                hash.piece(&read(&dir.join("patch.oj"))?);
-            }
+            // The patch inside was read when the kinds were found: that
+            // text runs, so that text is hashed, not the file as it is now.
+            Some(dir) if found.spec.patch.is_some() => match &found.inner {
+                Some(text) => drop(hash.piece(text.as_bytes())),
+                None => drop(hash.piece(&read(&dir.join("patch.oj"))?)),
+            },
             Some(dir) if found.spec.worker.is_empty() => {
                 hash.piece(&read(&dir.join("kind.rs"))?);
             }
@@ -316,12 +373,33 @@ impl Library {
                  rename the identifier if this is a false match."
             ));
         }
+        // The version of the text that is built here. A kind that is held to
+        // a version is built from that version only: the file may have
+        // changed since the pins were checked.
+        let version = {
+            let mut hash = crate::hash::Sha256::default();
+            hash.piece(PRELUDE.as_bytes())
+                .piece(found.manifest.as_bytes())
+                .piece(source.as_bytes());
+            hash.finish()
+        };
+        let held = self.held.get(id);
+        if held.is_some_and(|held| *held != version) {
+            return Err(format!(
+                "kind '{id}' changed after its pin was checked: it is not built"
+            ));
+        }
         let wrapper = wrapper(&found.spec);
         let hash = fnv1a(&[PRELUDE, &found.manifest, &source, &wrapper]);
         let cache = dir.parent().unwrap_or(dir).join(".cache");
         let module = cache.join(format!("{id}.{hash:016x}.wasm"));
         if let Ok(bytes) = std::fs::read(&module) {
-            return Ok((bytes, Duration::ZERO));
+            // A module that lies in the cache came from somewhere. For a
+            // kind that is held to a version, only one this computer built
+            // from that version is taken; any other is built again.
+            if held.is_none() || built_here(&version, &bytes) {
+                return Ok((bytes, Duration::ZERO));
+            }
         }
         // Build in a folder only this call uses and move the finished module
         // into place, so two runs building the same kind at once cannot see each
@@ -353,6 +431,7 @@ impl Library {
             }
         }
         let bytes = std::fs::read(&module).map_err(|e| format!("{}: {e}", module.display()))?;
+        remember_built(&version, &bytes);
         Ok((bytes, took))
     }
 
@@ -568,11 +647,13 @@ fn read(dir: &Path) -> Result<Found, String> {
         );
     }
     crate::worker::Allowed::from_needs(&spec.needs).map_err(|e| format!("kind.oj: {e}"))?;
+    let mut inner = None;
     let body = match spec.worker.first() {
         // A kind whose ports lead inside is made of a patch.
         None if spec.is_patch() => {
             let text = std::fs::read_to_string(dir.join("patch.oj"))
                 .map_err(|e| format!("patch.oj: {e} (the ports in kind.oj lead into it)"))?;
+            inner = Some(text.clone());
             spec.patch = Some(oj_core::Patch::parse(&text).map_err(|errors| {
                 let lines: Vec<String> = errors.iter().map(|e| format!("patch.oj: {e}")).collect();
                 lines.join("; ")
@@ -609,6 +690,7 @@ fn read(dir: &Path) -> Result<Found, String> {
         spec,
         dir: Some(dir.to_path_buf()),
         manifest,
+        inner,
     })
 }
 
@@ -733,5 +815,23 @@ mod tests {
         assert!(unconfined_allowed("test.kind", false).is_ok());
         let refused = unconfined_allowed("test.kind", true).unwrap_err();
         assert!(refused.contains("test.kind") && refused.contains(REQUIRE));
+    }
+
+    #[test]
+    fn a_held_kind_is_built_only_from_the_version_it_is_held_to() {
+        let root = std::env::temp_dir().join(format!("oj-held-{}", std::process::id()));
+        let dir = root.join("test.held");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("kind.oj"), "kind test.held\nout v value\n").unwrap();
+        std::fs::write(dir.join("README.md"), "A test kind.\n").unwrap();
+        std::fs::write(dir.join("kind.rs"), "pub struct State;\n").unwrap();
+        let mut library = Library::discover(std::slice::from_ref(&root));
+        let version = library.identity("test.held").unwrap();
+        library.held.insert("test.held".to_string(), version);
+        // The file changes after it was looked at: it is not built.
+        std::fs::write(dir.join("kind.rs"), "pub struct State; // other\n").unwrap();
+        let refused = library.wasm("test.held").unwrap_err();
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(refused.contains("changed after its pin"), "{refused}");
     }
 }
