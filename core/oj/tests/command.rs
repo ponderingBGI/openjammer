@@ -329,6 +329,172 @@ fn a_kind_that_floods_its_event_output_is_held_to_the_limit() {
 }
 
 #[test]
+fn a_trigger_that_carries_no_real_number_arrives_as_zero() {
+    // A reader that kept NaN in its state would stay broken for good.
+    let scratch = Scratch::new("nan");
+    scratch.kind(
+        "test.nan",
+        "kind test.nan\nout tick event trigger\n",
+        "pub struct State { x: u32 }\n\
+         pub fn process(_: &mut State, p: &Ports) {\n\
+             p.emit(OUT_TICK, Event::trigger(0, f32::NAN));\n\
+             p.emit(OUT_TICK, Event::trigger(1, f32::INFINITY));\n\
+             p.emit(OUT_TICK, Event::trigger(2, 0.25));\n\
+         }\n",
+    );
+    scratch.kind(
+        "test.sum",
+        "kind test.sum\nin tick event trigger\nout audio stream\n",
+        "pub struct State { sum: f32 }\n\
+         pub fn process(state: &mut State, p: &Ports) {\n\
+             state.sum = p.events(IN_TICK).iter().map(|e| e.value()).sum();\n\
+             let bad = if state.sum.is_finite() { 0.0 } else { 100.0 };\n\
+             p.output(OUT_AUDIO).fill(state.sum + bad);\n\
+         }\n",
+    );
+    let patch = scratch.write(
+        "nan.oj",
+        "node n test.nan\nnode s test.sum\nnode out audio.out\n\
+         wire n.tick -> s.tick\nwire s.audio -> out.audio\n",
+    );
+    let wav = scratch.0.join("out.wav");
+    let ran = oj(&[
+        "render",
+        &patch,
+        "--seconds",
+        "0.01",
+        "--out",
+        &wav.display().to_string(),
+    ]);
+    assert!(ran.ok, "{}", ran.err);
+    assert_eq!(wav_samples(&wav)[0], 0.25);
+}
+
+#[test]
+fn clocks_tick_in_time_order_without_drift_at_a_rate_something_drives() {
+    let scratch = Scratch::new("ticks");
+    let rows = |patch: &str, seconds: &str| -> Vec<Vec<f32>> {
+        let csv = scratch.0.join("v.csv");
+        let ran = oj(&[
+            "render",
+            patch,
+            "--seconds",
+            seconds,
+            "--rate",
+            "8000",
+            "--values",
+            &csv.display().to_string(),
+        ]);
+        assert!(ran.ok, "{}", ran.err);
+        let text = std::fs::read_to_string(&csv).unwrap();
+        let cells = |line: &str| -> Vec<f32> {
+            let numbers = line.split(',').filter_map(|cell| cell.parse().ok());
+            numbers.collect()
+        };
+        text.lines().skip(1).map(cells).collect()
+    };
+
+    // The rate comes from a node on the probe's own clock, and is known
+    // before the first tick is timed.
+    let patch = scratch.write(
+        "rate.oj",
+        "node fast ctl.scale low=100 high=100\nnode look ctl.probe\nwire fast.value -> look.rate\n",
+    );
+    assert_eq!(rows(&patch, "1").len(), 100);
+
+    // A counter with its own clock and a probe, both 1,000 times a second:
+    // eight ticks of each fall in the first block, and the probe sees the
+    // counter as it was at each of them.
+    scratch.kind(
+        "test.count",
+        "kind test.count\nclock own\nin rate value default=1000 min=1 max=1000\nout value value\n",
+        "pub struct State { ticks: f32 }\n\
+         pub fn process(state: &mut State, p: &Ports) {\n\
+             if p.frames > 0 { state.ticks += 1.0; }\n\
+             p.set(OUT_VALUE, state.ticks);\n\
+         }\n",
+    );
+    let patch = scratch.write(
+        "order.oj",
+        "node look ctl.probe rate=1000\nnode count test.count\nwire count.value -> look.a\n",
+    );
+    let seen: Vec<f32> = rows(&patch, "0.008").iter().map(|row| row[1]).collect();
+    assert_eq!(seen, [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]);
+
+    // 900 ticks a second do not divide 8,000 frames. A sweep on that clock
+    // is still back where it started after exactly one second.
+    let patch = scratch.write(
+        "drift.oj",
+        "node sweep ctl.lfo rate=1\nnode look ctl.probe rate=900\nwire sweep.value -> look.a\n",
+    );
+    let read = rows(&patch, "1.2");
+    assert_eq!(read.len(), 1080);
+    for k in [0, 100, 179] {
+        let (now, later) = (read[k][1], read[k + 900][1]);
+        assert!(
+            (now - later).abs() < 0.002,
+            "reading {k}: {now} then {later}"
+        );
+    }
+}
+
+#[test]
+fn a_probe_reads_on_its_own_clock_and_check_lists_the_clocks() {
+    let example = core_dir().join("examples/follow.oj");
+    let example = example.display().to_string();
+    let ran = oj(&["check", &example, "--clocks"]);
+    assert!(ran.ok, "{}", ran.err);
+    assert!(ran.out.contains("  level: audio"), "{}", ran.out);
+    assert!(
+        ran.out.contains("  sweep: the clock of 'look'"),
+        "{}",
+        ran.out
+    );
+    assert!(
+        ran.out.contains("  look: the clock of 'look'"),
+        "{}",
+        ran.out
+    );
+
+    let scratch = Scratch::new("probe");
+    let csv = scratch.0.join("values.csv");
+    let ran = oj(&[
+        "render",
+        &example,
+        "--seconds",
+        "2",
+        "--values",
+        &csv.display().to_string(),
+    ]);
+    assert!(ran.ok, "{}", ran.err);
+    let text = std::fs::read_to_string(&csv).unwrap();
+    let rows: Vec<Vec<&str>> = text
+        .lines()
+        .skip(1)
+        .map(|l| l.split(',').collect())
+        .collect();
+    assert_eq!(rows.len(), 100, "50 readings a second for 2 seconds");
+    assert_eq!(rows[1][..2], ["0.020000", "look"]);
+    // The sweep runs on the probe's clock: a 1 Hz sine read every 1/50 s
+    // starts in the middle, peaks a quarter of a second in, and repeats.
+    let sweep = |k: usize| rows[k][3].parse::<f32>().unwrap();
+    assert!((sweep(0) - 0.5).abs() < 0.005, "starts at {}", sweep(0));
+    assert!((sweep(25) - 0.5).abs() < 0.005, "half way at {}", sweep(25));
+    assert!(sweep(12) > 0.99 && sweep(13) > 0.99, "peak {}", sweep(12));
+    assert!(sweep(37) < 0.01 && sweep(38) < 0.01, "trough {}", sweep(37));
+    for k in 0..50 {
+        assert!(
+            (sweep(k) - sweep(k + 50)).abs() < 0.005,
+            "reading {k} repeats"
+        );
+    }
+    // The level comes from the audio clock: loud after the pluck, then fading.
+    let level = |k: usize| rows[k][2].parse::<f32>().unwrap();
+    assert!(level(2) > 0.05, "the pluck is heard, level {}", level(2));
+    assert!(level(20) < level(2) / 2.0, "and it fades");
+}
+
+#[test]
 fn a_kind_that_reads_a_file_while_it_is_built_is_refused() {
     let scratch = Scratch::new("reach");
     let secret = scratch.write("secret.txt", "do not read me");

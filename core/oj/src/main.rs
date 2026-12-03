@@ -10,9 +10,11 @@ use std::time::Instant;
 const USAGE: &str = "\
 oj: run Openjammer patches
 
-  oj check <patch>                     validate a patch and print every problem
-  oj render <patch> [--seconds N] [--out FILE.wav] [--rate HZ]
-                                       run a patch on the offline clock
+  oj check <patch> [--clocks]          validate a patch and print every problem;
+                                         --clocks lists the clock of each node
+  oj render <patch> [--seconds N] [--out FILE.wav] [--values FILE.csv] [--rate HZ]
+                                       run a patch on the offline clock; --values
+                                         writes what its ctl.probe nodes read
   oj op <patch> <op ...>               apply one op to a patch file, e.g.
                                          oj op song.oj set lp.cutoff 800
   oj fmt <patch>                       rewrite a patch as its shortest op list
@@ -32,6 +34,8 @@ struct Args {
     words: Vec<String>,
     kinds: Vec<PathBuf>,
     json: bool,
+    clocks: bool,
+    values: Option<PathBuf>,
     seconds: f32,
     rate: u32,
     out: Option<PathBuf>,
@@ -42,6 +46,8 @@ fn parse_args() -> Result<Args, String> {
         words: Vec::new(),
         kinds: Vec::new(),
         json: false,
+        clocks: false,
+        values: None,
         seconds: 2.0,
         rate: 48_000,
         out: None,
@@ -52,7 +58,9 @@ fn parse_args() -> Result<Args, String> {
         match arg.as_str() {
             "--kinds" => args.kinds.push(value("--kinds")?.into()),
             "--out" => args.out = Some(value("--out")?.into()),
+            "--values" => args.values = Some(value("--values")?.into()),
             "--json" => args.json = true,
+            "--clocks" => args.clocks = true,
             "--seconds" => {
                 args.seconds = value("--seconds")?
                     .parse()
@@ -159,6 +167,19 @@ fn check(path: &Path, args: &Args) -> Outcome {
         loaded.patch.nodes.len(),
         loaded.patch.wires.len()
     );
+    if args.clocks {
+        let program = compile(&loaded.patch, &loaded.library.specs())
+            .map_err(|errors| errors.iter().map(ToString::to_string).collect::<Vec<_>>())?;
+        for (node, clock) in program.nodes.iter().zip(&program.clocks) {
+            match clock.checked_sub(1) {
+                None => println!("  {node}: audio"),
+                Some(tick) => {
+                    let own = &program.nodes[program.ticks[tick as usize].node as usize];
+                    println!("  {node}: the clock of '{own}'");
+                }
+            }
+        }
+    }
     Ok(())
 }
 
@@ -185,11 +206,30 @@ fn run_render(path: &Path, args: &Args) -> Outcome {
         args.seconds as f64 / done.took.as_secs_f64().max(1e-9),
     );
     if done.samples.is_empty() {
-        println!("nothing reached an audio.out node, so there is no audio to write");
+        if done.probes.is_empty() {
+            println!("nothing reached an audio.out node, so there is no audio to write");
+        }
     } else if let Some(out) = &args.out {
         wav::write(out, &done.samples, args.rate)
             .map_err(|e| vec![format!("{}: {e}", out.display())])?;
         println!("wrote {}", out.display());
+    }
+    if let Some(out) = &args.values {
+        let mut text = String::from("seconds,node,a,b,c,d\n");
+        for probe in &done.probes {
+            let [a, b, c, d] = probe.values;
+            text.push_str(&format!(
+                "{:.6},{},{a},{b},{c},{d}\n",
+                probe.seconds, probe.node
+            ));
+        }
+        std::fs::write(out, text).map_err(|e| vec![format!("{}: {e}", out.display())])?;
+        println!("wrote {} readings to {}", done.probes.len(), out.display());
+    } else if !done.probes.is_empty() {
+        println!(
+            "{} probe readings were taken; add --values FILE.csv to keep them",
+            done.probes.len()
+        );
     }
     if done.faults.is_empty() {
         Ok(())

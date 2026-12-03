@@ -1,8 +1,8 @@
 //! The compiler and the executor together, with kinds written as plain Rust.
 
 use oj_core::{
-    compile, parse_kind, Engine, Event, Io, Kinds, Patch, Runner, Slot, Step, EVENTS_PER_BLOCK,
-    SILENCE,
+    compile, parse_kind, Engine, Event, Io, Kinds, Patch, Runner, Slot, Step, AUDIO,
+    EVENTS_PER_BLOCK, SILENCE,
 };
 
 fn kinds() -> Kinds {
@@ -345,6 +345,149 @@ fn an_event_port_names_a_type_it_can_carry() {
         "kind k\nin a value note",
         "kind k\nin a stream picture",
         "kind k\nin a event note default=1",
+    ] {
+        assert!(parse_kind(bad).is_err(), "should be rejected: {bad:?}");
+    }
+}
+
+fn clock_kinds() -> Kinds {
+    [
+        "kind osc\nout audio stream",
+        "kind meter\nin audio stream\nout level value",
+        "kind gain\nin audio stream\nin gain value default=1\nout audio stream",
+        "kind ramp\nout value value",
+        "kind double\nin value value\nout value value",
+        "kind lamp\nclock own\nin rate value default=40\nin level value",
+    ]
+    .into_iter()
+    .map(|text| {
+        let kind = parse_kind(text).unwrap();
+        (kind.id.clone(), kind)
+    })
+    .collect()
+}
+
+/// `ramp` counts the frames it is given. `lamp` records what it reads.
+#[derive(Default)]
+struct Clocks {
+    kinds: Vec<String>,
+    ran: Vec<String>,
+    frames: f32,
+    lit: Vec<f32>,
+}
+
+impl Runner for Clocks {
+    fn run(&mut self, step: &Step, io: &mut Io<'_>) {
+        let kind = self.kinds[step.kind as usize].clone();
+        match kind.as_str() {
+            "osc" => io.stream_out(step.outs[0]).fill(0.5),
+            "meter" => {
+                let level = io.stream(&step.ins[0]).first().copied().unwrap_or(0.0);
+                io.set_value(step.outs[0], level);
+            }
+            "gain" => {}
+            "ramp" => {
+                self.frames += io.frames as f32;
+                io.set_value(step.outs[0], self.frames);
+            }
+            "double" => {
+                let v = io.value(&step.ins[0]);
+                io.set_value(step.outs[0], v * 2.0);
+            }
+            "lamp" => self.lit.push(io.value(&step.ins[1])),
+            other => panic!("no such test kind: {other}"),
+        }
+        self.ran.push(kind);
+    }
+}
+
+fn clocks_of(text: &str) -> Vec<(String, u32)> {
+    let program = compile(&Patch::parse(text).unwrap(), &clock_kinds()).unwrap();
+    program.nodes.into_iter().zip(program.clocks).collect()
+}
+
+#[test]
+fn a_value_node_runs_on_the_clock_of_the_node_that_reads_it() {
+    let on = clocks_of(
+        "node r ramp\nnode d double\nnode l lamp\nwire r.value -> d.value\nwire d.value -> l.level",
+    );
+    assert_eq!(
+        on,
+        [("r".into(), 1), ("d".into(), 1), ("l".into(), 1)],
+        "the whole chain belongs to the lamp"
+    );
+}
+
+#[test]
+fn a_node_read_from_two_clocks_or_from_none_runs_on_the_audio_clock() {
+    let on = clocks_of(
+        "node r ramp\nnode a lamp\nnode b lamp\nnode idle ramp\n\
+         wire r.value -> a.level\nwire r.value -> b.level",
+    );
+    assert_eq!(
+        on,
+        [
+            ("r".into(), AUDIO),
+            ("a".into(), 1),
+            ("b".into(), 2),
+            ("idle".into(), AUDIO)
+        ]
+    );
+    let on = clocks_of(
+        "node r ramp\nnode o osc\nnode g gain\nnode l lamp\n\
+         wire o.audio -> g.audio\nwire r.value -> g.gain\nwire r.value -> l.level",
+    );
+    assert_eq!(on[0], ("r".into(), AUDIO), "audio reads it too");
+}
+
+#[test]
+fn a_tick_runs_only_its_own_nodes_and_reads_the_audio_clocks_latest_value() {
+    let text = "node o osc\nnode m meter\nnode r ramp\nnode l lamp\nnode far lamp\n\
+                wire o.audio -> m.audio\nwire m.level -> l.level\nwire r.value -> far.level";
+    let program = compile(&Patch::parse(text).unwrap(), &clock_kinds()).unwrap();
+    let mut runner = Clocks {
+        kinds: program.kinds.clone(),
+        ..Clocks::default()
+    };
+    let mut engine = Engine::new(program, 48_000.0, 64);
+
+    engine.tick(&mut runner, 0, 1200);
+    assert_eq!(runner.ran, ["lamp"]);
+    assert_eq!(runner.lit, [0.0], "nothing has run on the audio clock yet");
+
+    runner.ran.clear();
+    engine.block(&mut runner, 64);
+    assert_eq!(runner.ran, ["osc", "meter"], "a block runs no tick's nodes");
+
+    engine.tick(&mut runner, 0, 1200);
+    assert_eq!(
+        runner.lit,
+        [0.0, 0.5],
+        "the lamp sees the meter's last value"
+    );
+
+    // The second lamp's ramp runs on that lamp's clock and is told how many
+    // frames passed, however large.
+    runner.ran.clear();
+    engine.tick(&mut runner, 1, 1200);
+    engine.tick(&mut runner, 1, 1200);
+    assert_eq!(runner.ran, ["ramp", "lamp", "ramp", "lamp"]);
+    assert_eq!(runner.lit[2..], [1200.0, 2400.0]);
+}
+
+#[test]
+fn a_kind_with_its_own_clock_has_value_ports_only() {
+    assert!(
+        parse_kind("kind lamp\nclock own\nin level value")
+            .unwrap()
+            .own_clock
+    );
+    assert!(!parse_kind("kind k\nin level value").unwrap().own_clock);
+    for bad in [
+        "kind k\nclock own\nin audio stream",
+        "kind k\nclock own\nout tick event trigger",
+        "kind k\nclock fast",
+        "kind k\nclock job",
     ] {
         assert!(parse_kind(bad).is_err(), "should be rejected: {bad:?}");
     }

@@ -80,6 +80,9 @@ pub struct KindSpec {
     pub ins: Vec<PortSpec>,
     /// Outputs in declaration order.
     pub outs: Vec<PortSpec>,
+    /// `true` when every node of this kind is a clock of its own, ticked by
+    /// the host (a lighting universe, a display). Written `clock own`.
+    pub own_clock: bool,
 }
 
 /// The kinds a patch may use, by id.
@@ -104,10 +107,19 @@ pub fn parse_kind(text: &str) -> Result<KindSpec, Vec<Error>> {
     let mut ins: Vec<PortSpec> = Vec::new();
     let mut outs: Vec<PortSpec> = Vec::new();
     let mut errors = Vec::new();
+    let mut own_clock = false;
     for (i, line) in text.lines().enumerate() {
         let w = words(line);
         let Some(&head) = w.first() else { continue };
         let result = match head {
+            "clock" => match w.as_slice() {
+                [_, "own"] => {
+                    own_clock = true;
+                    Ok(())
+                }
+                [_, "job"] => Err(Error::new("job kinds are designed but not built yet")),
+                _ => Err(Error::new("expected: clock own")),
+            },
             "kind" => match w.as_slice() {
                 [_, name] if is_name(name) && id.is_none() => {
                     id = Some(name.to_string());
@@ -148,7 +160,7 @@ pub fn parse_kind(text: &str) -> Result<KindSpec, Vec<Error>> {
                 Ok(())
             }),
             other => Err(Error::new(format!(
-                "unknown statement '{other}' (expected kind, in or out)"
+                "unknown statement '{other}' (expected kind, clock, in or out)"
             ))),
         };
         if let Err(e) = result {
@@ -158,8 +170,18 @@ pub fn parse_kind(text: &str) -> Result<KindSpec, Vec<Error>> {
     if id.is_none() {
         errors.push(Error::new("missing 'kind <id>' line"));
     }
+    if own_clock && ins.iter().chain(&outs).any(|p| p.flow != Flow::Value) {
+        errors.push(Error::new(
+            "a kind with its own clock has value ports only (streams and events run on the audio clock)",
+        ));
+    }
     match (id, errors.is_empty()) {
-        (Some(id), true) => Ok(KindSpec { id, ins, outs }),
+        (Some(id), true) => Ok(KindSpec {
+            id,
+            ins,
+            outs,
+            own_clock,
+        }),
         _ => Err(errors),
     }
 }

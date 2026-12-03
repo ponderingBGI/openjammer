@@ -30,6 +30,8 @@ struct Loaded {
     table: usize,
     /// Address of each port's buffer, inputs first.
     ports: Vec<usize>,
+    /// For each port, inputs first: whether its events carry a number.
+    triggers: Vec<bool>,
     state_bytes: usize,
     next_state: usize,
 }
@@ -40,6 +42,8 @@ enum Target {
     Wasm(usize),
     /// The host's `audio.out`: collects the stream it is given.
     Out,
+    /// The host's `ctl.probe`: records the numbers it is given on each tick.
+    Probe,
     /// A node whose kind trapped. It outputs silence from then on.
     Faulted,
 }
@@ -65,6 +69,9 @@ pub struct Sandbox {
     /// The `audio.out` node that runs first in a block. It starts the block's
     /// samples and every other one adds to them.
     first_out: Option<u32>,
+    /// What `ctl.probe` nodes read: the node and its four inputs, one entry
+    /// per tick, in order.
+    pub probed: Vec<(u32, [f32; 4])>,
     /// Nodes that were silenced, with the reason.
     pub faults: Vec<String>,
     watchdog_stop: Arc<AtomicBool>,
@@ -96,6 +103,7 @@ impl Sandbox {
             node_ids: Vec::new(),
             output: Vec::new(),
             first_out: None,
+            probed: Vec::new(),
             faults: Vec::new(),
             watchdog_stop: stop,
         })
@@ -112,6 +120,7 @@ impl Sandbox {
                 .get(id)
                 .ok_or_else(|| format!("unknown kind '{id}'"))?;
             targets.push(match (&found.dir, self.by_kind.get(id)) {
+                (None, _) if id == "ctl.probe" => Target::Probe,
                 (None, _) => Target::Out,
                 (Some(_), Some(&k)) => Target::Wasm(k),
                 (Some(_), None) => {
@@ -131,7 +140,7 @@ impl Sandbox {
             };
             program.nodes.len()
         ];
-        for step in &program.steps {
+        for step in program.all_steps() {
             let target = targets[step.kind as usize];
             let state = match target {
                 Target::Wasm(k) => self.state_for(&program.nodes[step.node as usize], k)?,
@@ -175,6 +184,12 @@ impl Sandbox {
         let table = memory.data_size(&self.store);
         let flows: Vec<Flow> = spec.ins.iter().chain(&spec.outs).map(|p| p.flow).collect();
         let mut next = table + (flows.len() * 4).next_multiple_of(16);
+        let triggers = spec
+            .ins
+            .iter()
+            .chain(&spec.outs)
+            .map(|p| p.flow == Flow::Event && p.ty == "trigger")
+            .collect();
         let mut ports = Vec::with_capacity(flows.len());
         for flow in &flows {
             ports.push(next);
@@ -198,6 +213,7 @@ impl Sandbox {
             process,
             table,
             ports,
+            triggers,
             state_bytes,
             next_state: next,
         })
@@ -253,6 +269,17 @@ impl Runner for Sandbox {
                         *sum += sample;
                     }
                 }
+                return;
+            }
+            // The run for no frames before time starts is not a reading.
+            Target::Probe if io.frames == 0 => return,
+            Target::Probe => {
+                // Input 0 is the rate, which the host reads to time the ticks.
+                let mut read = [0.0; 4];
+                for (value, input) in read.iter_mut().zip(&step.ins[1..]) {
+                    *value = io.value(input);
+                }
+                self.probed.push((step.node, read));
                 return;
             }
             Target::Faulted => return silence(step, io),
@@ -342,13 +369,20 @@ impl Runner for Sandbox {
                         u32::from_le_bytes([b[0], b[1], b[2], b[3]])
                     };
                     let count = (word(0) as usize).min(EVENTS_PER_BLOCK);
+                    let trigger = loaded.triggers[first_out + port];
                     for n in 0..count {
                         let e = EVENT_HEAD + n * EVENT_BYTES;
+                        // A trigger carries a number, checked like any other.
+                        // A note's words are bit fields and pass as they are.
+                        let first = match trigger {
+                            true if !f32::from_bits(word(e + 4)).is_finite() => 0,
+                            _ => word(e + 4),
+                        };
                         io.emit(
                             *slot,
                             Event {
                                 frame: word(e),
-                                data: [word(e + 4), word(e + 8), word(e + 12)],
+                                data: [first, word(e + 8), word(e + 12)],
                             },
                         );
                     }
