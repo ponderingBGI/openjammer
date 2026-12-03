@@ -10,3 +10,7 @@ publish.workspace = true
 oj-core = { path = "../oj-core" }
 # The sandbox engine: the core's one heavy dependency, kept behind `sandbox.rs`.
 wasmtime = { version = "51", default-features = false, features = ["cranelift", "runtime"] }
+
+# Confines the compiler that builds kinds. Linux only; elsewhere builds are not confined.
+[target.'cfg(target_os = "linux")'.dependencies]
+landlock = "0.4"
