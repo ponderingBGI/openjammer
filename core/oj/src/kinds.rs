@@ -49,6 +49,100 @@ pub fn grants_file() -> PathBuf {
     }
 }
 
+/// Where this computer writes down the modules it built itself: the file in
+/// `OJ_BUILT`, or `~/.cache/openjammer/built`. Without a home there is no
+/// such record, and a held kind is built on every run.
+fn built_file() -> Option<PathBuf> {
+    if let Some(file) = std::env::var_os("OJ_BUILT") {
+        return Some(PathBuf::from(file));
+    }
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
+    Some(Path::new(&home).join(".cache/openjammer/built"))
+}
+
+/// A new folder for one build, which only this user can open. It lies beside
+/// the list of builds, or in the system's folder for temporary files when
+/// there is no home folder: never in a kinds folder, which others may be
+/// able to write. A folder that is already there is never taken over.
+fn build_folder(built: Option<PathBuf>, turn: &str) -> Result<PathBuf, String> {
+    let base = match built {
+        Some(file) => file.with_file_name("builds"),
+        None => std::env::temp_dir(),
+    };
+    let mut maker = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut maker, 0o700);
+    let build = base.join(format!("openjammer-build.{turn}"));
+    let cannot = |e: std::io::Error| format!("cannot create {}: {e}", build.display());
+    maker.recursive(true).create(&base).map_err(cannot)?;
+    // Whoever owns the folder above, or can write it where it is not
+    // sticky, can rename what lies in it. It is looked at before the new
+    // folder is made: it belongs to this user or to the system, and no one
+    // else can rename in it. Otherwise nothing is built there.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        // Who this is, read from a file made here just now: the open file
+        // is asked, not its name, so a rename cannot answer for it.
+        let probe = base.join(format!("openjammer-who.{turn}"));
+        let made = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&probe);
+        let me = made.and_then(|file| file.metadata()).map(|m| m.uid());
+        let _ = std::fs::remove_file(&probe);
+        let me = me.map_err(cannot)?;
+        let safe = |above: std::fs::Metadata| {
+            let mode = above.mode();
+            (above.uid() == me || above.uid() == 0) && (mode & 0o022 == 0 || mode & 0o1000 != 0)
+        };
+        if !std::fs::metadata(&base).is_ok_and(safe) {
+            return Err(format!(
+                "{} belongs to or can be written by other users: kinds are not built there. \
+                 Set HOME or TMPDIR to a folder only you can write.",
+                base.display()
+            ));
+        }
+    }
+    maker.recursive(false).create(&build).map_err(cannot)?;
+    Ok(build)
+}
+
+fn built_line(version: &[u8; 32], module: &[u8]) -> String {
+    let mut hash = crate::hash::Sha256::default();
+    hash.update(module);
+    format!(
+        "built {} {}",
+        crate::hash::hex(version),
+        crate::hash::hex(&hash.finish())
+    )
+}
+
+/// Whether this computer built exactly this module from this version of a
+/// kind.
+fn built_here(version: &[u8; 32], module: &[u8]) -> bool {
+    let line = built_line(version, module);
+    let text = built_file().and_then(|file| std::fs::read_to_string(file).ok());
+    text.is_some_and(|text| text.lines().any(|l| l == line))
+}
+
+/// Write down that this computer built this module from this version.
+fn remember_built(version: &[u8; 32], module: &[u8]) {
+    use std::io::Write;
+    if built_here(version, module) {
+        return;
+    }
+    let Some(file) = built_file() else { return };
+    let _ = file.parent().map_or(Ok(()), std::fs::create_dir_all);
+    let opened = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(file);
+    if let Ok(mut opened) = opened {
+        let _ = opened.write_all(format!("{}\n", built_line(version, module)).as_bytes());
+    }
+}
+
 /// Add every file of a worker's folder to a hash, each with its name. A
 /// worker can read and run any file in its folder, so every one of them is
 /// part of its version: hidden files and the README too.
@@ -141,6 +235,9 @@ pub struct Found {
     /// Its folder, or `None` for a kind the host provides.
     pub dir: Option<PathBuf>,
     manifest: String,
+    /// For a kind made of a patch, the text of its `patch.oj` as it was
+    /// read: what runs, and so what its identity is the hash of.
+    inner: Option<String>,
 }
 
 /// Every kind visible from a set of folders.
@@ -149,6 +246,19 @@ pub struct Library {
     pub kinds: BTreeMap<String, Found>,
     /// Folders that look like kinds but are broken, with the reason.
     pub problems: Vec<String>,
+    /// The kinds that are held to a version, with its hash: set when the
+    /// pins were checked. Such a kind is built only from that version.
+    pub(crate) held: BTreeMap<String, [u8; 32]>,
+}
+
+/// Where the shipped kinds are: beside an installed `oj`, or in the source
+/// tree.
+pub fn shipped_root() -> PathBuf {
+    let root = match std::env::var_os("OJ_HOME") {
+        Some(home) => Path::new(&home).join("kinds"),
+        None => Path::new(env!("CARGO_MANIFEST_DIR")).join("../kinds"),
+    };
+    root.canonicalize().unwrap_or(root)
 }
 
 /// The folders to search for a patch at `patch`, nearest first.
@@ -164,11 +274,7 @@ pub fn roots(patch: Option<&Path>, extra: &[PathBuf]) -> Vec<PathBuf> {
     if let Some(home) = std::env::var_os("HOME") {
         roots.push(Path::new(&home).join(".config/openjammer/kinds"));
     }
-    // The shipped kinds: beside an installed `oj`, or in the source tree.
-    roots.push(match std::env::var_os("OJ_HOME") {
-        Some(home) => Path::new(&home).join("kinds"),
-        None => Path::new(env!("CARGO_MANIFEST_DIR")).join("../kinds"),
-    });
+    roots.push(shipped_root());
     // Clean paths read better in listings and errors.
     roots
         .into_iter()
@@ -182,6 +288,7 @@ impl Library {
         let mut lib = Library {
             kinds: BTreeMap::new(),
             problems: Vec::new(),
+            held: BTreeMap::new(),
         };
         for text in HOST_KINDS {
             let spec = parse_kind(text).expect("host kind manifests are valid");
@@ -191,6 +298,7 @@ impl Library {
                     spec,
                     dir: None,
                     manifest: text.to_string(),
+                    inner: None,
                 },
             );
         }
@@ -249,9 +357,12 @@ impl Library {
             |path: &Path| std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()));
         match &found.dir {
             None => {}
-            Some(dir) if found.spec.patch.is_some() => {
-                hash.piece(&read(&dir.join("patch.oj"))?);
-            }
+            // The patch inside was read when the kinds were found: that
+            // text runs, so that text is hashed, not the file as it is now.
+            Some(dir) if found.spec.patch.is_some() => match &found.inner {
+                Some(text) => drop(hash.piece(text.as_bytes())),
+                None => drop(hash.piece(&read(&dir.join("patch.oj"))?)),
+            },
             Some(dir) if found.spec.worker.is_empty() => {
                 hash.piece(&read(&dir.join("kind.rs"))?);
             }
@@ -310,32 +421,62 @@ impl Library {
                  rename the identifier if this is a false match."
             ));
         }
+        // The version of the text that is built here. A kind that is held to
+        // a version is built from that version only: the file may have
+        // changed since the pins were checked.
+        let version = {
+            let mut hash = crate::hash::Sha256::default();
+            hash.piece(PRELUDE.as_bytes())
+                .piece(found.manifest.as_bytes())
+                .piece(source.as_bytes());
+            hash.finish()
+        };
+        let held = self.held.get(id);
+        if held.is_some_and(|held| *held != version) {
+            return Err(format!(
+                "kind '{id}' changed after its pin was checked: it is not built"
+            ));
+        }
         let wrapper = wrapper(&found.spec);
         let hash = fnv1a(&[PRELUDE, &found.manifest, &source, &wrapper]);
         let cache = dir.parent().unwrap_or(dir).join(".cache");
         let module = cache.join(format!("{id}.{hash:016x}.wasm"));
         if let Ok(bytes) = std::fs::read(&module) {
-            return Ok((bytes, Duration::ZERO));
+            // A module that lies in the cache came from somewhere. For a
+            // kind that is held to a version, only one this computer built
+            // from that version is taken; any other is built again.
+            if held.is_none() || built_here(&version, &bytes) {
+                return Ok((bytes, Duration::ZERO));
+            }
         }
-        // Build in a folder only this call uses and move the finished module
-        // into place, so two runs building the same kind at once cannot see each
-        // other's half-written files.
+        // Build in a folder only this call uses, made new and outside the
+        // kinds folder, so no one who can write the cache can reach the module
+        // between the compiler and the read below, and two runs building the
+        // same kind at once cannot see each other's half-written files.
         static BUILDS: AtomicU64 = AtomicU64::new(0);
-        let build = cache.join(format!(
-            "build.{}.{}.{id}",
+        let turn = format!(
+            "{}.{}.{id}",
             std::process::id(),
             BUILDS.fetch_add(1, Ordering::Relaxed)
-        ));
-        std::fs::create_dir_all(&build)
-            .map_err(|e| format!("cannot create {}: {e}", build.display()))?;
+        );
+        let build = build_folder(built_file(), &turn)?;
+        std::fs::create_dir_all(&cache)
+            .map_err(|e| format!("cannot create {}: {e}", cache.display()))?;
         let built = Self::build(id, dir, &build, &wrapper, &source);
+        // The module is read where the compiler left it and those bytes are
+        // what runs and what is written down: the copy in the cache is for
+        // later runs, and is checked then.
         let moved = built.and_then(|took| {
-            std::fs::rename(build.join("kind.wasm"), &module)
+            let made = build.join("kind.wasm");
+            let bytes = std::fs::read(&made).map_err(|e| format!("{}: {e}", made.display()))?;
+            let part = cache.join(format!("part.{turn}"));
+            std::fs::write(&part, &bytes)
+                .and_then(|()| std::fs::rename(&part, &module))
                 .map_err(|e| format!("cannot write {}: {e}", module.display()))?;
-            Ok(took)
+            Ok((bytes, took))
         });
         let _ = std::fs::remove_dir_all(&build);
-        let took = moved?;
+        let (bytes, took) = moved?;
         // This build replaces every older build of the same kind.
         for old in std::fs::read_dir(&cache).into_iter().flatten().flatten() {
             let name = old.file_name().to_string_lossy().into_owned();
@@ -346,7 +487,7 @@ impl Library {
                 let _ = std::fs::remove_file(old.path());
             }
         }
-        let bytes = std::fs::read(&module).map_err(|e| format!("{}: {e}", module.display()))?;
+        remember_built(&version, &bytes);
         Ok((bytes, took))
     }
 
@@ -562,11 +703,13 @@ fn read(dir: &Path) -> Result<Found, String> {
         );
     }
     crate::worker::Allowed::from_needs(&spec.needs).map_err(|e| format!("kind.oj: {e}"))?;
+    let mut inner = None;
     let body = match spec.worker.first() {
         // A kind whose ports lead inside is made of a patch.
         None if spec.is_patch() => {
             let text = std::fs::read_to_string(dir.join("patch.oj"))
                 .map_err(|e| format!("patch.oj: {e} (the ports in kind.oj lead into it)"))?;
+            inner = Some(text.clone());
             spec.patch = Some(oj_core::Patch::parse(&text).map_err(|errors| {
                 let lines: Vec<String> = errors.iter().map(|e| format!("patch.oj: {e}")).collect();
                 lines.join("; ")
@@ -603,6 +746,7 @@ fn read(dir: &Path) -> Result<Found, String> {
         spec,
         dir: Some(dir.to_path_buf()),
         manifest,
+        inner,
     })
 }
 
@@ -723,9 +867,65 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_build_folder_is_new_private_and_outside_the_kinds_folder() {
+        let turn = format!("test.{}", std::process::id());
+        // Without a home folder it lies with the temporary files.
+        let build = build_folder(None, &turn).unwrap();
+        assert_eq!(build.parent().unwrap(), std::env::temp_dir());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&build).unwrap().permissions().mode();
+            assert_eq!(mode & 0o077, 0, "others can open the build folder");
+        }
+        // A folder that is already there is not taken over.
+        assert!(build_folder(None, &turn).is_err());
+        std::fs::remove_dir(&build).unwrap();
+        // A folder above that others can write and rename in is refused.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let open = std::env::temp_dir().join(format!("oj-build-open.{}", std::process::id()));
+            std::fs::create_dir_all(open.join("builds")).unwrap();
+            let loose = std::fs::Permissions::from_mode(0o777);
+            std::fs::set_permissions(open.join("builds"), loose).unwrap();
+            let refused = build_folder(Some(open.join("built")), &turn).unwrap_err();
+            assert!(refused.contains("written by other users"), "{refused}");
+            assert!(std::fs::read_dir(open.join("builds"))
+                .unwrap()
+                .next()
+                .is_none());
+            std::fs::remove_dir_all(&open).unwrap();
+        }
+        // With a list of builds it lies beside the list.
+        let home = std::env::temp_dir().join(format!("oj-build-home.{}", std::process::id()));
+        let build = build_folder(Some(home.join("built")), &turn).unwrap();
+        assert_eq!(build.parent().unwrap(), home.join("builds"));
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
     fn a_required_sandbox_refuses_an_unconfined_build() {
         assert!(unconfined_allowed("test.kind", false).is_ok());
         let refused = unconfined_allowed("test.kind", true).unwrap_err();
         assert!(refused.contains("test.kind") && refused.contains(REQUIRE));
+    }
+
+    #[test]
+    fn a_held_kind_is_built_only_from_the_version_it_is_held_to() {
+        let root = std::env::temp_dir().join(format!("oj-held-{}", std::process::id()));
+        let dir = root.join("test.held");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("kind.oj"), "kind test.held\nout v value\n").unwrap();
+        std::fs::write(dir.join("README.md"), "A test kind.\n").unwrap();
+        std::fs::write(dir.join("kind.rs"), "pub struct State;\n").unwrap();
+        let mut library = Library::discover(std::slice::from_ref(&root));
+        let version = library.identity("test.held").unwrap();
+        library.held.insert("test.held".to_string(), version);
+        // The file changes after it was looked at: it is not built.
+        std::fs::write(dir.join("kind.rs"), "pub struct State; // other\n").unwrap();
+        let refused = library.wasm("test.held").unwrap_err();
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(refused.contains("changed after its pin"), "{refused}");
     }
 }

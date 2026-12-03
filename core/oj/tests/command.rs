@@ -2465,3 +2465,116 @@ fn a_page_talks_to_a_served_patch_over_websocket() {
     assert!(oj(&["tell", &patch, "stop"]).ok);
     until("the door for pages is gone", || !Path::new(&door).exists());
 }
+
+#[test]
+fn a_pinned_kind_that_changed_does_not_run_and_the_trust_mode_says_what_must_be_pinned() {
+    let scratch = Scratch::new("trust");
+    let patch = scratch.write("tone.oj", TONE);
+    let gain = |by: &str| {
+        scratch.kind(
+            "audio.gain",
+            "kind audio.gain\nin audio stream\nin gain value default=1 min=0 max=4\nout audio stream\n",
+            &format!("pub struct State;\npub fn process(_: &mut State, p: &Ports) {{\n    for (o, i) in p.output(OUT_AUDIO).iter_mut().zip(p.input(IN_AUDIO)) {{\n        *o = i * {by};\n    }}\n}}\n"),
+        );
+    };
+    gain("0.5");
+    let pins = format!("{patch}.pins");
+    let check = |mode: &str| oj_with(&[("OJ_TRUST", mode)], &["check", &patch]);
+
+    // Open: nothing has to be pinned. Cautious: the patch's own kind must
+    // be, the shipped ones need not. Locked: every kind must be.
+    assert!(check("open").ok);
+    let ran = check("cautious");
+    assert!(!ran.ok && ran.err.contains("'audio.gain'") && ran.err.contains("oj pin"));
+    assert!(!ran.err.contains("'audio.sine'"), "{}", ran.err);
+    let ran = check("locked");
+    assert!(!ran.ok && ran.err.contains("'audio.sine'") && ran.err.contains("'audio.gain'"));
+
+    // A locked computer does not pin, and does not allow a worker.
+    let ran = oj_with(&[("OJ_TRUST", "locked")], &["pin", &patch]);
+    assert!(!ran.ok && ran.err.contains("does not pin"), "{}", ran.err);
+    assert!(!Path::new(&pins).exists());
+    let ran = oj_with(&[("OJ_TRUST", "locked")], &["grant", "audio.gain", &patch]);
+    assert!(!ran.ok && ran.err.contains("locked mode"), "{}", ran.err);
+
+    // Pinned, the patch loads in every mode.
+    let ran = oj(&["pin", &patch]);
+    assert!(ran.ok, "{}", ran.err);
+    assert!(ran.out.contains("audio.gain: new") && ran.out.contains("audio.sine: new"));
+    for mode in ["open", "cautious", "locked"] {
+        let ran = check(mode);
+        assert!(ran.ok, "{mode}: {}", ran.err);
+    }
+
+    // A module that lies in the cache but was not built here from the
+    // pinned source is not run: the kind is built again.
+    assert!(oj(&["render", &patch, "--seconds", "0.1"]).ok);
+    let cache = scratch.0.join("kinds/.cache");
+    let module = std::fs::read_dir(&cache)
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.path())
+        .find(|path| path.extension().is_some_and(|e| e == "wasm"))
+        .unwrap();
+    std::fs::write(&module, b"\0asm\x01\0\0\0").unwrap();
+    let ran = oj(&["render", &patch, "--seconds", "0.1"]);
+    assert!(ran.ok, "{}", ran.err);
+    assert!(std::fs::read(&module).unwrap().len() > 8, "built again");
+
+    // The kind changes under the patch: it does not run in any mode, until
+    // someone pins what is there now.
+    gain("0.25");
+    for mode in ["open", "cautious", "locked"] {
+        let ran = check(mode);
+        assert!(
+            !ran.ok && ran.err.contains("not the version"),
+            "{mode}: {}",
+            ran.err
+        );
+    }
+    let ran = oj(&["pin", &patch]);
+    assert!(
+        ran.ok && ran.out.contains("audio.gain: changed") && ran.out.contains("audio.sine: same")
+    );
+    assert!(check("locked").ok);
+
+    // A pins file that cannot be read stops the patch; so does a mode that
+    // is not one.
+    std::fs::write(&pins, "pin audio.gain abc\n").unwrap();
+    let ran = check("open");
+    assert!(!ran.ok && ran.err.contains("line 1"), "{}", ran.err);
+    std::fs::remove_file(&pins).unwrap();
+    let ran = check("careful");
+    assert!(
+        !ran.ok && ran.err.contains("not a trust mode"),
+        "{}",
+        ran.err
+    );
+}
+
+#[test]
+fn a_served_kind_that_was_refused_runs_once_it_is_pinned_again() {
+    let scratch = Scratch::new("servepins");
+    let manifest = "kind test.times\nclock job\nin v value\nout by value\n";
+    let source = "pub struct State;\npub fn process(_: &mut State, p: &Ports) {\n    p.set(OUT_BY, p.value(IN_V) * FACTOR);\n}\n";
+    scratch.kind("test.times", manifest, &source.replace("FACTOR", "10.0"));
+    let patch = scratch.write("job.oj", "node j test.times v=2\n");
+    assert!(oj(&["pin", &patch]).ok);
+    let _serving = Serving::start(&patch, &[]);
+    until("the job ran", || watched(&patch, "j.by") == 20.0);
+    scratch.write(
+        "kinds/test.times/kind.rs",
+        &source.replace("FACTOR", "100.0"),
+    );
+    until("the changed kind is refused", || {
+        !oj(&["tell", &patch, "check"]).ok
+    });
+    // The engine has looked at the changed kind and turned it down by the
+    // time the pins change, so only the pins can bring it in.
+    std::thread::sleep(std::time::Duration::from_secs(2));
+    assert_eq!(watched(&patch, "j.by"), 20.0, "the pinned program runs");
+    assert!(oj(&["pin", &patch]).ok);
+    until("the kind that was pinned again runs", || {
+        watched(&patch, "j.by") == 200.0
+    });
+}
