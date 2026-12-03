@@ -33,6 +33,7 @@
 extern crate alloc;
 
 pub mod abi;
+mod beat;
 mod compile;
 mod exec;
 mod format;
@@ -43,6 +44,7 @@ mod patch;
 mod sync;
 mod text;
 
+pub use beat::{Beat, Due};
 pub use compile::{
     compile, Failed, Input, Program, Slot, Step, Tick, AUDIO, MAIN, NO_BLOB, NO_EVENTS, SILENCE,
 };
