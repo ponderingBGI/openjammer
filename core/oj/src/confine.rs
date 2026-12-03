@@ -3,7 +3,8 @@
 //! A kind's source is compiled by the host's `rustc`, and source can ask the
 //! compiler to read files while it builds. On Linux the compiler therefore
 //! runs under Landlock: it can read its own toolchain and the system's
-//! libraries, write inside one build folder, and open no network connection.
+//! libraries, write inside one build folder, and open no TCP connection.
+//! Landlock does not cover UDP, so that much of the network stays reachable.
 //! `oj` does this by starting itself again as a helper that gives up those
 //! rights and then becomes `rustc`, so no step runs with more than it needs.
 
@@ -19,6 +20,7 @@ pub const UNCONFINED: &str = "oj: the compiler is not confined on this system";
 pub const REQUIRE: &str = "OJ_REQUIRE_SANDBOX";
 
 /// System folders a dynamically linked compiler needs to start.
+#[cfg(target_os = "linux")]
 const SYSTEM: &[&str] = &[
     "/usr",
     "/lib",
@@ -31,25 +33,47 @@ const SYSTEM: &[&str] = &[
 
 /// Gives up every right except reading `toolchain` and the system libraries
 /// and writing inside `build`. Returns whether the limits are in force.
+///
+/// The limits count as in force only when the kernel enforces every file
+/// right, which needs Landlock's third version (Linux 6.2): before it a
+/// process could still cut short a file it may not write. An older kernel
+/// gets the limits it does support, and the answer is `false`.
 #[cfg(target_os = "linux")]
 fn confine(toolchain: &Path, build: &Path) -> Result<bool, String> {
+    if restrict(toolchain, build, true).is_ok() {
+        return Ok(true);
+    }
+    restrict(toolchain, build, false).map_err(|e| e.to_string())?;
+    Ok(false)
+}
+
+/// Applies the limits. With `whole`, fails without changing anything unless
+/// the kernel enforces every file right. The TCP limit is added where the
+/// kernel has it (Linux 6.7) either way.
+#[cfg(target_os = "linux")]
+fn restrict(toolchain: &Path, build: &Path, whole: bool) -> Result<(), landlock::RulesetError> {
     use landlock::{
-        path_beneath_rules, Access, AccessFs, AccessNet, Ruleset, RulesetAttr, RulesetCreatedAttr,
-        RulesetStatus, ABI,
+        path_beneath_rules, Access, AccessFs, AccessNet, CompatLevel, Compatible, Ruleset,
+        RulesetAttr, RulesetCreatedAttr, ABI,
     };
-    let abi = ABI::V4;
-    let read = AccessFs::from_read(abi);
+    let files = AccessFs::from_all(ABI::V3);
     let mut readable: Vec<PathBuf> = SYSTEM.iter().map(PathBuf::from).collect();
     readable.push(toolchain.to_path_buf());
-    let status = Ruleset::default()
-        .handle_access(AccessFs::from_all(abi))
-        .and_then(|r| r.handle_access(AccessNet::from_all(abi)))
-        .and_then(|r| r.create())
-        .and_then(|r| r.add_rules(path_beneath_rules(&readable, read)))
-        .and_then(|r| r.add_rules(path_beneath_rules([build], AccessFs::from_all(abi))))
-        .and_then(|r| r.restrict_self())
-        .map_err(|e| e.to_string())?;
-    Ok(status.ruleset != RulesetStatus::NotEnforced)
+    let level = if whole {
+        CompatLevel::HardRequirement
+    } else {
+        CompatLevel::BestEffort
+    };
+    Ruleset::default()
+        .set_compatibility(level)
+        .handle_access(files)?
+        .set_compatibility(CompatLevel::BestEffort)
+        .handle_access(AccessNet::from_all(ABI::V4))?
+        .create()?
+        .add_rules(path_beneath_rules(&readable, AccessFs::from_read(ABI::V3)))?
+        .add_rules(path_beneath_rules([build], files))?
+        .restrict_self()?;
+    Ok(())
 }
 
 #[cfg(not(target_os = "linux"))]
