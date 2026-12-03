@@ -850,6 +850,9 @@ impl Service {
         match self.reload(&text) {
             Ok(()) => {
                 self.tell_all("reloaded");
+                // The save is an edit of its own, whatever comes of the
+                // request that found it.
+                self.stamp_edits();
                 Ok(())
             }
             Err(mut problems) => {
@@ -912,7 +915,18 @@ impl Service {
     /// what the patch holds that it does not.
     fn start_sync(&mut self) -> Result<(), Vec<String>> {
         if self.sync.is_none() {
+            // Two engines of one user would sign with the same name and
+            // could give two edits the same stamp, so that one is taken for
+            // the other. Each engine signs as its computer and its patch.
+            let file = self
+                .path
+                .canonicalize()
+                .unwrap_or_else(|_| self.path.clone());
+            let mut hash = crate::hash::Sha256::default();
+            hash.update(file.to_string_lossy().as_bytes());
+            let copy = crate::hash::hex(&hash.finish());
             let peer = crate::sync::peer().map_err(|e| vec![e])?;
+            let peer = format!("{peer}-{}", &copy[..8]);
             let text = self.text.lock().unwrap_or_else(|e| e.into_inner()).clone();
             let kept = crate::sync::open(&self.path, &text, &peer)?;
             crate::sync::save(&self.path, &kept.doc).map_err(|e| vec![e.to_string()])?;
@@ -978,29 +992,39 @@ impl Service {
         };
         clock.see(&stamped.stamp);
         let pass_on = format!("stamped {stamped}");
+        let before = doc.clone();
         if !doc.merge(stamped) {
             return Ok(Vec::new());
         }
         let merged = doc.patch();
+        let ops = diff(&self.patch, &merged);
+        // The patch file is written before the log. A log that is ahead of
+        // its patch would have the next edit undo what was merged; a patch
+        // that is ahead of its log only has the edit stamped once more.
+        if !ops.is_empty() {
+            let mut known = self.text.lock().unwrap_or_else(|e| e.into_inner());
+            let mut text = known.clone();
+            if !text.is_empty() && !text.ends_with('\n') {
+                text.push('\n');
+            }
+            for op in &ops {
+                text.push_str(&format!("{op}\n"));
+            }
+            if let Err(e) = crate::replace(&self.path, &text) {
+                // Nothing was taken: the log held here is as it was.
+                *doc = before;
+                return Err(vec![format!("{}: {e}", self.path.display())]);
+            }
+            *known = text;
+        }
         let saved = crate::sync::save(&self.path, doc);
         self.tell_synced(Some(client), &pass_on);
-        saved.map_err(|e| vec![format!("the merge log was not written: {e}")])?;
-        let ops = diff(&self.patch, &merged);
+        if let Err(e) = saved {
+            self.tell_all(&format!("problem the merge log was not written: {e}"));
+        }
         if ops.is_empty() {
             return Ok(Vec::new());
         }
-        let mut known = self.text.lock().unwrap_or_else(|e| e.into_inner());
-        let mut text = known.clone();
-        if !text.is_empty() && !text.ends_with('\n') {
-            text.push('\n');
-        }
-        for op in &ops {
-            text.push_str(&format!("{op}\n"));
-        }
-        crate::replace(&self.path, &text)
-            .map_err(|e| vec![format!("{}: {e}", self.path.display())])?;
-        *known = text;
-        drop(known);
         self.patch = merged;
         let problems = self.rebuild().err().unwrap_or_default();
         self.broken = !problems.is_empty();

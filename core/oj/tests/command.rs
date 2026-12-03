@@ -2596,7 +2596,21 @@ fn two_served_patches_that_are_linked_end_up_the_same() {
     assert!(ran.ok, "{}", ran.err);
     std::fs::copy(format!("{here}.log"), format!("{there}.log")).unwrap();
     let _anna = Serving::start_with(&[("OJ_PEER", "anna")], &here, &[]);
-    let _ben = Serving::start_with(&[("OJ_PEER", "ben")], &there, &[]);
+    // Both engines run for the same user, as two copies on one computer
+    // do: each still signs with a name of its own.
+    let _ben = Serving::start_with(&[("OJ_PEER", "anna")], &there, &[]);
+    let signs = |patch: &str| {
+        let ran = oj(&["tell", patch, "sync"]);
+        assert!(ran.ok, "{}", ran.err);
+        assert!(oj(&["tell", patch, "node sign ctl.lfo"]).ok);
+        let log = std::fs::read_to_string(format!("{patch}.log")).unwrap();
+        let line = log.lines().find(|l| l.contains("node sign")).unwrap();
+        let (_, name) = line.split_once('@').unwrap();
+        name.split_whitespace().next().unwrap().to_string()
+    };
+    let (anna, ben) = (signs(&here), signs(&there));
+    assert!(anna.starts_with("anna-") && ben.starts_with("anna-"));
+    assert_ne!(anna, ben, "two engines sign with the same name");
     let mut link = Command::new(env!("CARGO_BIN_EXE_oj"))
         .args(["link", &here, &there])
         .stdout(std::process::Stdio::null())
