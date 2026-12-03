@@ -446,6 +446,7 @@ fn apply_op(path: &Path, line: &str, args: &Args) -> Outcome {
 
 fn fmt(path: &Path) -> Outcome {
     let name = path.display();
+    let _turn = oj::turn(path).map_err(|e| vec![format!("{name}: {e}")])?;
     let text = std::fs::read_to_string(path).map_err(|e| vec![format!("{name}: {e}")])?;
     let patch = Patch::parse(&text).map_err(|errors| {
         errors
@@ -713,9 +714,20 @@ fn merge(path: &Path, other: Option<&Path>, args: &Args) -> Outcome {
     let second = match (beside.exists(), &theirs) {
         _ if oj::layout::is_layout(path) => Ok(()),
         (true, Some(theirs)) if theirs.exists() => merge_file(&beside, Some(theirs), args),
-        (false, Some(theirs)) if theirs.exists() => std::fs::write(&beside, "")
-            .map_err(|e| vec![format!("{}: {e}", beside.display())])
-            .and_then(|()| merge_file(&beside, Some(theirs), args)),
+        // An empty layout to merge into is made only if there is still
+        // none: one that someone wrote a moment ago is kept as it is.
+        (false, Some(theirs)) if theirs.exists() => {
+            let made = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&beside);
+            match made {
+                Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => {
+                    Err(vec![format!("{}: {e}", beside.display())])
+                }
+                _ => merge_file(&beside, Some(theirs), args),
+            }
+        }
         // The other side has no layout: the log of this one still takes in
         // what was edited here.
         (true, _) => merge_file(&beside, None, args),

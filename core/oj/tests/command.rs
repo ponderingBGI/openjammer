@@ -2298,3 +2298,28 @@ fn layout_ops_made_at_the_same_moment_all_arrive() {
     let kept = std::fs::read_to_string(&layout).unwrap();
     assert_eq!(kept.lines().count(), 12, "{kept}");
 }
+
+#[test]
+fn tidying_a_layout_while_ops_are_made_loses_none_of_them() {
+    let scratch = Scratch::new("layout-fmt-turns");
+    let layout = scratch.write("song.oj.layout", "");
+    let writers: Vec<_> = (0..16)
+        .map(|i| {
+            let layout = layout.clone();
+            std::thread::spawn(move || {
+                if i % 2 == 0 {
+                    assert!(oj(&["fmt", &layout]).ok);
+                } else {
+                    let id = format!("note{i}");
+                    let ran = oj(&["op", &layout, "node", &id, "draw.text", "x=1"]);
+                    assert!(ran.ok, "{}", ran.err);
+                }
+            })
+        })
+        .collect();
+    for writer in writers {
+        writer.join().unwrap();
+    }
+    let kept = std::fs::read_to_string(&layout).unwrap();
+    assert_eq!(kept.lines().count(), 8, "{kept}");
+}
