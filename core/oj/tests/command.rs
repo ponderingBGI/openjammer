@@ -781,6 +781,33 @@ fn a_picture_is_made_checked_and_written_as_a_file() {
     let ran = oj(&["render", &patch, "--seconds", "0.1"]);
     assert!(!ran.ok);
     assert!(ran.err.contains("node 'torn' was silenced"), "{}", ran.err);
+
+    // Nothing of the call that failed is kept: a value that holds on
+    // failure holds what the last good call gave it.
+    scratch.kind(
+        "test.half",
+        "kind test.half\nout level value\nout picture value picture\n",
+        "pub struct State { calls: u32 }\n\
+         pub fn process(s: &mut State, p: &Ports) {\n\
+             s.calls += 1;\n\
+             p.set(OUT_LEVEL, if s.calls > 2 { 1.0 } else { 0.5 });\n\
+             let pixels = p.new_picture(OUT_PICTURE, 4, 4);\n\
+             if s.calls > 2 {\n\
+                 let head = unsafe { pixels.as_mut_ptr().sub(PICTURE_HEAD) as *mut u32 };\n\
+                 unsafe { *head = 400 };\n\
+             }\n\
+         }\n",
+    );
+    let patch = scratch.write(
+        "h.oj",
+        "node half test.half\nnode look ctl.probe rate=100\nwire half.level -> look.a\n",
+    );
+    let csv = scratch.0.join("h.csv").display().to_string();
+    let ran = oj(&["render", &patch, "--seconds", "0.5", "--values", &csv]);
+    assert!(ran.err.contains("node 'half' was silenced"), "{}", ran.err);
+    let values = std::fs::read_to_string(&csv).unwrap();
+    assert!(values.contains(",0.5"), "{values}");
+    assert!(!values.lines().any(|l| l.contains(",1,")), "{values}");
 }
 
 #[test]

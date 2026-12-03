@@ -811,6 +811,33 @@ impl Sandbox {
         // Every number a kind produces is checked before anything else sees it.
         let data = loaded.memory.data(&self.store);
         let first_out = step.ins.len();
+        // Nothing of a call is published unless all of it fits: an output
+        // that holds its value on failure holds the last good one.
+        let fits = step.outs.iter().enumerate().all(|(port, slot)| {
+            let at = loaded.ports[first_out + port];
+            let word = |i: usize| {
+                let b = &data[at + i..at + i + 4];
+                u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize
+            };
+            if !matches!(slot, Slot::Blob(_)) || word(0) == 0 {
+                return true;
+            }
+            let (start, len) = (word(0), word(4));
+            let bytes = start.checked_add(len).and_then(|end| data.get(start..end));
+            match bytes.filter(|_| len <= MAX_BLOB) {
+                Some(bytes) if loaded.types[first_out + port] == "picture" => {
+                    picture_size(bytes).is_some()
+                }
+                found => found.is_some(),
+            }
+        });
+        if !fits {
+            return self.fault(
+                step,
+                io,
+                "it published a text, picture or bytes that do not fit what it said",
+            );
+        }
         for (port, slot) in step.outs.iter().enumerate() {
             let at = loaded.ports[first_out + port];
             let read = |bytes: &[u8]| {
@@ -977,6 +1004,8 @@ impl Sandbox {
             .take(declared)
             .find(|port| !sent(port))
             .map(|port| format!("its worker did not send the output '{}'", port.name));
+        // Nothing of an answer is published unless all of it fits.
+        let mut publish: Vec<(Slot, Kept)> = Vec::new();
         for item in outs {
             if wrong.is_some() {
                 break;
@@ -996,26 +1025,33 @@ impl Sandbox {
                 .filter(|v: &f32| v.is_finite())
                 .collect();
             match (port.ty.as_str(), numbers.as_slice()) {
-                ("number", [v]) => io.set_value(*slot, *v),
-                ("colour", [r, g, b, a]) => io.set_colour(*slot, [*r, *g, *b, *a]),
+                ("number", [v]) => publish.push((*slot, Kept::Number(*v))),
+                ("colour", [r, g, b, a]) => publish.push((*slot, Kept::Colour([*r, *g, *b, *a]))),
                 ("number" | "colour", _) => {
                     wrong = Some(format!(
                         "its worker sent '{text}' as the {} '{}'",
                         port.ty, port.name
                     ));
                 }
-                ("text", _) => io.set_blob(*slot, Blob::from(text.as_bytes())),
+                ("text", _) => publish.push((*slot, Kept::Blob(Blob::from(text.as_bytes())))),
                 ("picture", _) if picture_size(&item.bytes).is_none() => {
                     wrong = Some(format!(
                         "its worker sent a picture '{}' whose size does not match its pixels",
                         port.name
                     ));
                 }
-                _ => io.set_blob(*slot, Blob::from(item.bytes)),
+                _ => publish.push((*slot, Kept::Blob(Blob::from(item.bytes)))),
             }
         }
         if let Some(reason) = wrong {
-            self.fault(step, io, &reason);
+            return self.fault(step, io, &reason);
+        }
+        for (slot, item) in publish {
+            match item {
+                Kept::Number(v) => io.set_value(slot, v),
+                Kept::Colour(c) => io.set_colour(slot, c),
+                Kept::Blob(blob) => io.set_blob(slot, blob),
+            }
         }
     }
 

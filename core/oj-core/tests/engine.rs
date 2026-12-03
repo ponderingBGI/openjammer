@@ -748,3 +748,14 @@ fn a_manifest_says_what_an_output_does_on_failure_and_what_the_kind_may_use() {
         assert!(parse_kind(bad).is_err(), "{bad:?} must be refused");
     }
 }
+
+#[test]
+fn a_worker_cannot_ask_for_a_memory_limit_nobody_holds_it_to() {
+    let job = "kind gen.image\nclock job\nworker ./run\nin n value\nout m value\n";
+    let errors = oj_core::parse_kind(&format!("{job}limit memory 64")).unwrap_err();
+    assert!(
+        errors[0].msg.contains("cannot have 'limit memory'"),
+        "{errors:?}"
+    );
+    assert!(oj_core::parse_kind(&format!("{job}limit time 5")).is_ok());
+}

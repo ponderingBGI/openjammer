@@ -340,6 +340,11 @@ pub fn parse_kind(text: &str) -> Result<KindSpec, Vec<Error>> {
             "a kind with a text, picture or bytes port has value ports only (streams and events run on the audio clock, where these cannot be made)",
         ));
     }
+    if !worker.is_empty() && memory_limit.is_some() {
+        errors.push(Error::new(
+            "a kind run by a worker cannot have 'limit memory': the engine does not hold a program's memory to a limit yet",
+        ));
+    }
     match (id, errors.is_empty()) {
         (Some(id), true) => Ok(KindSpec {
             id,
