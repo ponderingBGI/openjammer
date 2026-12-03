@@ -55,6 +55,20 @@ impl Flow {
     }
 }
 
+/// What an output does once its kind has failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fail {
+    /// It goes to nothing: silence, 0, black, the empty text. The default
+    /// for a stream.
+    Zero,
+    /// It keeps what it last held. The default for a value, so that a lamp
+    /// stays lit and a fader stays where it was.
+    Hold,
+    /// It passes on the stream input of the same name, or the kind's first
+    /// stream input: a failed effect lets the sound through untouched.
+    Bypass,
+}
+
 /// One input or output of a kind.
 ///
 /// A value input is also the kind's parameter: unwired, it holds `default` or
@@ -79,6 +93,9 @@ pub struct PortSpec {
     pub max: f32,
     /// Unit shown beside the control, such as `Hz` or `s`. May be empty.
     pub unit: String,
+    /// For an output: what it does once the kind has failed. Written
+    /// `fail=zero`, `fail=hold` or `fail=bypass`.
+    pub fail: Fail,
 }
 
 /// A kind as the core sees it: an id and its ports, in manifest order.
@@ -105,6 +122,12 @@ pub struct KindSpec {
     /// The program that runs the kind when it is not source, with its
     /// arguments, from a `worker` line. Empty for every other kind.
     pub worker: Vec<String>,
+    /// The longest one run of a node may take, in seconds, from a
+    /// `limit time` line. `None` leaves it to the host.
+    pub time_limit: Option<f32>,
+    /// The most memory the kind may use for all its nodes, in mebibytes,
+    /// from a `limit memory` line. `None` leaves it to the host.
+    pub memory_limit: Option<u32>,
 }
 
 impl PortSpec {
@@ -137,7 +160,8 @@ pub type Kinds = BTreeMap<String, KindSpec>;
 ///
 /// `clock own` makes every node a clock of its own, `clock job` makes the
 /// kind a job, `needs <capability> [detail]` asks for something outside the
-/// kind, and `worker <program> [argument ...]` names the program that runs it.
+/// kind, `worker <program> [argument ...]` names the program that runs it,
+/// and `limit time <seconds>` and `limit memory <mebibytes>` bound it.
 ///
 /// A port line is `in|out <name> <flow> [<type>] [key=value ...]`. The type
 /// may be left out for a stream (`audio`) and a value (`number`); a value
@@ -155,6 +179,7 @@ pub fn parse_kind(text: &str) -> Result<KindSpec, Vec<Error>> {
     let mut job = false;
     let mut needs: Vec<(String, String)> = Vec::new();
     let mut worker: Vec<String> = Vec::new();
+    let (mut time_limit, mut memory_limit) = (None, None);
     for (i, line) in text.lines().enumerate() {
         let w = words(line);
         let Some(&head) = w.first() else { continue };
@@ -177,6 +202,25 @@ pub fn parse_kind(text: &str) -> Result<KindSpec, Vec<Error>> {
                 }
                 _ => Err(Error::new("expected: needs <capability> [detail]")),
             },
+            "limit" => match w.as_slice() {
+                [_, "time", seconds] => match number(seconds).filter(|s| *s > 0.0) {
+                    Some(seconds) => {
+                        time_limit = Some(seconds);
+                        Ok(())
+                    }
+                    None => Err(Error::new("'limit time' needs seconds above 0")),
+                },
+                [_, "memory", size] => match size.parse::<u32>().ok().filter(|m| *m > 0) {
+                    Some(size) => {
+                        memory_limit = Some(size);
+                        Ok(())
+                    }
+                    None => Err(Error::new("'limit memory' needs whole mebibytes above 0")),
+                },
+                _ => Err(Error::new(
+                    "expected: limit time <seconds>, or limit memory <mebibytes>",
+                )),
+            },
             "worker" => match w.as_slice() {
                 [_, program, ..] if worker.is_empty() => {
                     worker = w[1..].iter().map(|word| word.to_string()).collect();
@@ -195,6 +239,12 @@ pub fn parse_kind(text: &str) -> Result<KindSpec, Vec<Error>> {
                 _ => Err(Error::new("expected: kind <id>")),
             },
             "in" | "out" => port(&w).and_then(|p| {
+                if head == "in" && w.iter().any(|word| word.starts_with("fail=")) {
+                    return Err(Error::new(format!(
+                        "port '{}': only an output says what it does on failure",
+                        p.name
+                    )));
+                }
                 let list = if head == "in" { &mut ins } else { &mut outs };
                 // Kind source names a port by a constant, which ignores case
                 // and punctuation, so two ports must differ beyond those.
@@ -226,7 +276,7 @@ pub fn parse_kind(text: &str) -> Result<KindSpec, Vec<Error>> {
                 Ok(())
             }),
             other => Err(Error::new(format!(
-                "unknown statement '{other}' (expected kind, clock, needs, worker, in or out)"
+                "unknown statement '{other}' (expected kind, clock, limit, needs, worker, in or out)"
             ))),
         };
         if let Err(e) = result {
@@ -272,13 +322,27 @@ pub fn parse_kind(text: &str) -> Result<KindSpec, Vec<Error>> {
                 min: 0.0,
                 max: 1.0,
                 unit: String::new(),
+                fail: Fail::Zero,
             });
+        }
+    }
+    for out in outs.iter().filter(|p| p.fail == Fail::Bypass) {
+        if !ins.iter().any(|p| p.flow == Flow::Stream) {
+            errors.push(Error::new(format!(
+                "port '{}': fail=bypass passes a stream input on, and the kind has none",
+                out.name
+            )));
         }
     }
     let ports = || ins.iter().chain(&outs);
     if ports().any(PortSpec::is_blob) && ports().any(|p| p.flow != Flow::Value) {
         errors.push(Error::new(
             "a kind with a text, picture or bytes port has value ports only (streams and events run on the audio clock, where these cannot be made)",
+        ));
+    }
+    if !worker.is_empty() && memory_limit.is_some() {
+        errors.push(Error::new(
+            "a kind run by a worker cannot have 'limit memory': the engine does not hold a program's memory to a limit yet",
         ));
     }
     match (id, errors.is_empty()) {
@@ -290,6 +354,8 @@ pub fn parse_kind(text: &str) -> Result<KindSpec, Vec<Error>> {
             job,
             needs,
             worker,
+            time_limit,
+            memory_limit,
         }),
         _ => Err(errors),
     }
@@ -355,7 +421,32 @@ fn port(w: &[&str]) -> Result<PortSpec, Error> {
         min: f32::NEG_INFINITY,
         max: f32::INFINITY,
         unit: String::new(),
+        fail: match flow {
+            Flow::Value => Fail::Hold,
+            Flow::Stream | Flow::Event => Fail::Zero,
+        },
     };
+    // What an output does on failure may be said for any flow but events,
+    // whose lists start every block empty.
+    let (fails, keys): (Vec<&str>, Vec<&str>) = keys
+        .iter()
+        .copied()
+        .partition(|word| word.starts_with("fail="));
+    let keys = keys.as_slice();
+    for word in fails {
+        p.fail = match (flow, &word[5..]) {
+            (Flow::Stream | Flow::Value, "zero") => Fail::Zero,
+            (Flow::Value, "hold") => Fail::Hold,
+            (Flow::Stream, "bypass") => Fail::Bypass,
+            (_, other) => {
+                return Err(Error::new(format!(
+                    "port '{name}': {} {} port cannot have fail={other} (a stream takes zero or bypass, a value zero or hold)",
+                    if flow == Flow::Event { "an" } else { "a" },
+                    flow.name()
+                )))
+            }
+        };
+    }
     for word in keys {
         let (k, v) = key_value(word)
             .ok_or_else(|| Error::new(format!("expected key=value, found '{word}'")))?;
@@ -393,7 +484,7 @@ fn port(w: &[&str]) -> Result<PortSpec, Error> {
             }
             other => {
                 return Err(Error::new(format!(
-                    "unknown key '{other}' (expected default, min, max or unit)"
+                    "unknown key '{other}' (expected default, min, max, unit or fail)"
                 )))
             }
         }

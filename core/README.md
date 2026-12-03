@@ -169,7 +169,7 @@ Only values cross between clocks, and the reader sees the latest one. So a slow 
 A kind whose manifest says `clock job` is a job: work that may take long and that nothing should wait for, such as making a picture.
 
 - A job runs when its inputs change, not on every tick. Until then its outputs keep what they had.
-- A job is a function of its inputs. Its `State` is cleared before every run, and it may run for up to ten minutes where another kind has a tenth of a second.
+- A job is a function of its inputs. Its `State` is cleared before every run, and it may run for up to ten minutes where another kind has a tenth of a second (`limit time` in its manifest sets another length, and `OJ_JOB_SECONDS` overrides it for every job).
 - Its result is kept under a hash of the kind's files, the inputs and the sample rate. A job starts from clean outputs each time, and a result that depends on anything else (a file, a service, the time) needs an input that changes with it, such as a seed or a version text. The same request again, in this run or a later one, is answered from the kept results without running; `oj render` prints how many jobs ran and how many were answered. Results are kept in `~/.cache/openjammer/results`, or the folder in `OJ_STORE`; an empty `OJ_STORE` keeps them for one run only. A run holds at most 256 MiB of results in memory and lets go of the oldest first.
 - Every job has two more outputs than its manifest lists: `busy` and `progress`. A render waits for each job, so there they read 0 and 1 once it has run; they exist so that a patch is ready for an engine that does not wait.
 - A job has value ports only and always runs on the main clock.
@@ -194,7 +194,7 @@ out picture value picture
 - `needs net [host]` opens the network, `needs files read|write <folder>` opens a folder (from the root or from `~/`), and `needs env <NAME>` passes one environment variable. A worker gets nothing else: it starts with an almost empty environment, in its kind's folder.
 - **You allow it first.** A worker is a program on your computer, so `oj render` refuses a kind with one until you run `oj grant <kind> [<patch>]`, which shows the program and its `needs` lines and records your yes in `~/.config/openjammer/grants` (or the file in `OJ_GRANTS`). The yes is for that exact version: when any file in the kind's folder changes, hidden files and the README too, it is asked again. The folder is looked at once more just before the program starts.
 - **On Linux it is confined** to what it asked for: it reads its own folder, the system's programs and the folders it named, writes a scratch folder and the folders it named, and reaches the network only with `needs net`. Without that line it can open no network socket at all, TCP or UDP. The host on a `needs net` line is for you to read; the system opens or closes the network as a whole. Elsewhere, and on Linux older than 6.2, a worker is not confined: `oj` prints a note, and `OJ_REQUIRE_SANDBOX=1` refuses to start it.
-- The engine starts the program once and keeps it for every job of that kind, so a model is loaded once. A worker that fails, sends something that does not fit its ports, or does not answer in ten minutes (`OJ_JOB_SECONDS` changes that) silences its node, and the next job gets a fresh program.
+- The engine starts the program once and keeps it for every job of that kind, so a model is loaded once. A worker that fails, sends something that does not fit its ports, or does not answer in ten minutes (`OJ_JOB_SECONDS` changes that) fails that job, and the next job gets a fresh program.
 
 The two talk over the program's standard input and output. The engine sends `run`, then for each input a line `in <port> <type> <bytes>` followed by that many bytes and a new line, then `end`. The worker answers with any number of `progress <0 to 1>` lines, then for each output `out <port> <type> <bytes>` with its bytes and a new line, then `done`; or with `fail <reason>`. A number travels as text (`0.5`), a colour as four numbers with commas, a text as UTF-8, and a picture as 16 bytes of header (width, height, the format word 1 and a spare word, each four bytes, low byte first) followed by four sRGB bytes a pixel. A worker must send every output its kind has, a line of at most 4096 bytes, and nothing when no job is running; otherwise the job fails. The results of a worker are kept like those of any job.
 
@@ -210,6 +210,24 @@ Kinds are looked up in this order, and the first folder that has a kind wins, so
 4. `~/.config/openjammer/kinds`
 5. the shipped `core/kinds`
 
+### Limits and failure
+
+Every kind is held to a time and a memory, and says what its outputs do when it fails.
+
+- One run of a node may take a tenth of a second, and a job ten minutes. `limit time <seconds>` in `kind.oj` sets another length. The watchdog looks 20 times a second, so a kind is stopped up to a twentieth of a second after its time is up, never before.
+- A kind may use 256 MiB for all its nodes together: their states, the texts and pictures they are given and the ones they make. `limit memory <mebibytes>` sets another size. A kind starts with about 1 MiB of its own. A worker program's memory is not limited yet, so a kind run by a worker cannot have this line.
+- A kind that panics, runs out of time or asks for more memory than it may use has failed. That node is stopped for good, `oj render` names it with the reason and exits non-zero, and the rest of the patch keeps running.
+- Each output of a failed node then does what its port says. A value keeps what it last held (`fail=hold`), so a lamp stays lit and a fader stays where it was; write `fail=zero` on a value that must drop, such as a gate. A stream goes silent (`fail=zero`); write `fail=bypass` on an effect's output and it carries the stream input of the same name, or the kind's first stream input, so the sound passes untouched. `audio.lowpass` does. An event output sends nothing.
+- A job that fails is not stopped for good. It is a function of its inputs, so its outputs do what their ports say, nothing is kept for those inputs, and it runs again when they change.
+
+```text
+kind my.reverb
+limit memory 64
+in  audio stream
+out audio stream fail=bypass
+out level value  fail=zero
+```
+
 `oj kinds` lists every kind with its ports, ranges and where it was found; `oj kinds --json` prints the same for programs.
 
 ## What the engine guarantees
@@ -220,7 +238,7 @@ Kinds are looked up in this order, and the first folder that has a kind wins, so
 - A running kind cannot reach outside its own memory. It has no imports: no files, no network, no clock. The one exception is a kind run by a worker, which you allow by name and version and which is confined on Linux to what its manifest asks for.
 - Building a kind is confined on Linux. `oj` compiles `kind.rs` with the host's `rustc`, and on Linux 6.2 or newer that compiler runs under Landlock: it can read its own toolchain and the system's libraries, write only inside one build folder, and open no network socket, TCP or UDP (a seccomp filter closes them, since Landlock covers TCP alone). The compiler gets none of the caller's environment. `oj` also refuses source that names the macros that read files or the environment (`include_bytes!`, `env!` and their relatives), inline assembly or `mod`.
 - On macOS, Windows and Linux kernels older than 6.2 the compiler does not count as confined and you should rely only on that refusal. Linux 5.13 to 6.1 still applies the limits it has, but they cannot stop the compiler from emptying a file. `oj` prints a note when this happens. Build kinds from people you do not trust in a container there, or set `OJ_REQUIRE_SANDBOX=1` to make such a build fail. A program that uses the `oj` library directly must call `kinds::confine_builds_with` to get the confined compiler.
-- A kind that panics, or runs past its time limit, is stopped and outputs silence. The rest of the patch keeps running and `oj render` reports the fault.
+- A kind that panics, runs past its time limit or asks for more memory than it may use is stopped, and each of its outputs does what its port says: hold, zero or bypass. The rest of the patch keeps running and `oj render` reports the fault.
 - A value input is clamped to the range in `kind.oj` before the kind sees it. An output that is not a finite number becomes 0, in a colour and in a trigger too. A text that is not valid UTF-8 is repaired before anything reads it, and a kind that publishes a picture whose size does not match its pixels is silenced.
 
 ## Speed
