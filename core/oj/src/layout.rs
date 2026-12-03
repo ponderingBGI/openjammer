@@ -7,7 +7,9 @@
 //! one, and a canvas may lay a patch out itself.
 //!
 //! One unit is one pixel at a zoom of one; `x` grows to the right and `y`
-//! downwards. Items are drawn in the order of the file, later ones on top.
+//! downwards. Items are drawn from the lowest `z` up, and items with the same
+//! `z` in the order of their ids: the order of the file means nothing, as in a
+//! patch, so a merge keeps what is on top.
 
 use oj_core::Patch;
 pub use oj_core::{
@@ -53,7 +55,7 @@ mod tests {
         assert_eq!(read("l", good).unwrap().nodes.len(), 5);
         for (bad, why) in [
             ("node osc audio.saw", "unknown kind"),
-            ("node osc place z=1", "z"),
+            ("node osc place depth=1", "depth"),
             ("node osc place x=hello", "x"),
             ("node osc place w=-5", "w"),
             (

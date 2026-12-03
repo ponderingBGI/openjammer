@@ -346,13 +346,13 @@ oj tell song.oj layout set lp.y 200        # or through the engine, which tells 
 
 | Kind | What it is | Inputs |
 |---|---|---|
-| `place` | where the patch node of the same id is drawn | `x`, `y`, `w`, `h` (0 lets the canvas choose), `colour`, `folded` |
-| `draw.rect` | a box, to frame a group | `x`, `y`, `w`, `h`, `colour`, `fill`, `line`, `round`, `text` |
-| `draw.text` | a note | `x`, `y`, `w`, `text`, `size`, `colour` |
-| `draw.arrow` | an arrow from `x`,`y` to `x2`,`y2`; `from` and `to` name items its ends follow | `x`, `y`, `x2`, `y2`, `from`, `to`, `colour`, `line`, `text` |
-| `draw.ink` | a freehand line: `points` is `x,y` pairs with spaces between, from its `x`,`y` | `x`, `y`, `points`, `colour`, `line` |
+| `place` | where the patch node of the same id is drawn | `x`, `y`, `z`, `w`, `h` (0 lets the canvas choose), `colour`, `folded` |
+| `draw.rect` | a box, to frame a group | `x`, `y`, `z`, `w`, `h`, `colour`, `fill`, `line`, `round`, `text` |
+| `draw.text` | a note | `x`, `y`, `z`, `w`, `text`, `size`, `colour` |
+| `draw.arrow` | an arrow from `x`,`y` to `x2`,`y2`; `from` and `to` name items its ends follow | `x`, `y`, `z`, `x2`, `y2`, `from`, `to`, `colour`, `line`, `text` |
+| `draw.ink` | a freehand line: `points` is `x,y` pairs with spaces between, from its `x`,`y` | `x`, `y`, `z`, `points`, `colour`, `line` |
 
-- One unit is one pixel at a zoom of one. `x` grows to the right, `y` downwards. Items are drawn in the order of the file, later ones on top.
+- One unit is one pixel at a zoom of one. `x` grows to the right, `y` downwards. Every item also takes `z`: items are drawn from the lowest `z` up, and items with the same `z` in the order of their ids. The order of the file means nothing, as in a patch, so a merge keeps what is on top.
 - `oj check song.oj` checks the layout too: an unknown kind, a value out of range or a wire in a layout is a problem. A place whose node is gone is only noted, and `oj layout` removes it.
 - `oj layout` puts new nodes in columns from left to right along the wires, below what already stands in a column, and never moves a place that exists.
 - Through the engine, `layout <op>` is answered like an op and said to every client as `layout <op>`; `layout` alone lists the file as `at <op>` lines. The engine keeps no layout in memory: the file is the layout, so an edit by hand is there at the next request.

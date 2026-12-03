@@ -7,7 +7,9 @@
 //! one, and a canvas may lay a patch out itself.
 //!
 //! One unit is one pixel at a zoom of one; `x` grows to the right and `y`
-//! downwards. Items are drawn in the order of the file, later ones on top.
+//! downwards. Items are drawn from the lowest `z` up, and items with the same
+//! `z` in the order of their ids: the order of the file means nothing, as in a
+//! patch, so a merge keeps what is on top.
 
 use crate::compile::compile;
 use crate::kind::{parse_kind, Kinds};
@@ -23,6 +25,7 @@ pub const LAYOUT_KINDS: [&str; 5] = [
     "kind place
 in x value default=0 min=-1000000 max=1000000
 in y value default=0 min=-1000000 max=1000000
+in z value default=0 min=-1000000 max=1000000
 in w value default=0 min=0 max=100000
 in h value default=0 min=0 max=100000
 in colour value colour default=0,0,0,0
@@ -30,6 +33,7 @@ in folded value default=0 min=0 max=1",
     "kind draw.rect
 in x value default=0 min=-1000000 max=1000000
 in y value default=0 min=-1000000 max=1000000
+in z value default=0 min=-1000000 max=1000000
 in w value default=200 min=0 max=100000
 in h value default=120 min=0 max=100000
 in colour value colour default=0.5,0.5,0.5
@@ -40,6 +44,7 @@ in text value text",
     "kind draw.text
 in x value default=0 min=-1000000 max=1000000
 in y value default=0 min=-1000000 max=1000000
+in z value default=0 min=-1000000 max=1000000
 in w value default=0 min=0 max=100000
 in text value text
 in size value default=16 min=1 max=1000
@@ -47,6 +52,7 @@ in colour value colour default=0.5,0.5,0.5",
     "kind draw.arrow
 in x value default=0 min=-1000000 max=1000000
 in y value default=0 min=-1000000 max=1000000
+in z value default=0 min=-1000000 max=1000000
 in x2 value default=100 min=-1000000 max=1000000
 in y2 value default=0 min=-1000000 max=1000000
 in from value text
@@ -57,10 +63,14 @@ in text value text",
     "kind draw.ink
 in x value default=0 min=-1000000 max=1000000
 in y value default=0 min=-1000000 max=1000000
+in z value default=0 min=-1000000 max=1000000
 in points value text
 in colour value colour default=0.5,0.5,0.5
 in line value default=2 min=0 max=100",
 ];
+
+/// The furthest a coordinate may be from the middle of the canvas.
+const EDGE: f32 = 1_000_000.0;
 
 /// How far apart `oj layout` puts the columns and rows of a patch.
 const COLUMN: f32 = 240.0;
@@ -98,6 +108,18 @@ pub fn check_layout(layout: &Patch) -> Result<(), Vec<String>> {
         true => Ok(()),
         false => Err(problems),
     }
+}
+
+/// The items of a layout in the order they are drawn, the last one on top:
+/// by `z`, and by id where that is the same.
+pub fn drawn(layout: &Patch) -> Vec<&Node> {
+    let z = |node: &Node| {
+        let set = node.sets.iter().find(|(k, _)| k == "z");
+        set.and_then(|(_, v)| v.number()).unwrap_or(0.0)
+    };
+    let mut items: Vec<&Node> = layout.nodes.iter().collect();
+    items.sort_by(|a, b| z(a).total_cmp(&z(b)).then_with(|| a.id.cmp(&b.id)));
+    items
 }
 
 /// The places in a layout whose node is not in the patch.
@@ -160,13 +182,18 @@ pub fn tidy_layout(patch: &Patch, layout: &Patch) -> Vec<Op> {
         if layout.node(&node.id).is_some() {
             continue;
         }
-        let y = floor[c];
+        // A column that is full to the edge of the canvas takes more nodes
+        // on its last row, so a layout that was valid stays valid.
+        let y = floor[c].min(EDGE);
         floor[c] = y + ROW;
         ops.push(Op::Node {
             id: node.id.clone(),
             kind: "place".to_string(),
             sets: vec![
-                ("x".to_string(), Const::Number(c as f32 * COLUMN)),
+                (
+                    "x".to_string(),
+                    Const::Number((c as f32 * COLUMN).min(EDGE)),
+                ),
                 ("y".to_string(), Const::Number(y)),
             ],
         });
@@ -177,6 +204,29 @@ pub fn tidy_layout(patch: &Patch, layout: &Patch) -> Vec<Op> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_full_column_keeps_the_layout_valid() {
+        let patch = Patch::parse("node a k\nnode b k").unwrap();
+        let mut layout = Patch::parse("node a place y=1000000").unwrap();
+        for op in tidy_layout(&patch, &layout) {
+            layout.apply(&op).unwrap();
+        }
+        check_layout(&layout).unwrap();
+    }
+
+    #[test]
+    fn what_is_on_top_does_not_depend_on_the_order_of_the_file() {
+        let one =
+            Patch::parse("node box draw.rect z=2\nnode note draw.text\nnode ink draw.ink").unwrap();
+        let other =
+            Patch::parse("node note draw.text\nnode ink draw.ink\nnode box draw.rect z=2").unwrap();
+        let ids = |layout: &Patch| -> Vec<String> {
+            drawn(layout).iter().map(|n| n.id.clone()).collect()
+        };
+        assert_eq!(ids(&one), ["ink", "note", "box"]);
+        assert_eq!(ids(&one), ids(&other));
+    }
 
     #[test]
     fn tidy_places_new_nodes_and_drops_places_of_nodes_that_are_gone() {

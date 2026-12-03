@@ -2175,7 +2175,7 @@ fn a_layout_is_made_checked_edited_and_merged_like_a_patch() {
         "text=\"the bass\"",
     ];
     assert!(oj(&note).ok);
-    let ran = oj(&["op", &layout, "set", "lp.z", "1"]);
+    let ran = oj(&["op", &layout, "set", "lp.depth", "1"]);
     assert!(
         !ran.ok && ran.err.contains("file is unchanged"),
         "{}",
