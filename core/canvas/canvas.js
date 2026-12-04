@@ -254,13 +254,16 @@ async function load() {
 }
 
 // Ask for ops one after another. What is answered undoes them, last first.
+// They are one edit: when the engine refuses one of them, those before it
+// are taken back, so that a refused edit leaves the patch as it was.
 async function run(lines) {
   let back = [];
   for (const line of lines) {
     const answer = await ask(line);
     if (!answer.ok) {
       if (!answer.gone) tell("refused", reasons(answer) || `the engine refused: ${line}`);
-      break;
+      for (const undo of back) await ask(undo);
+      return [];
     }
     const before = line.startsWith("layout ") ? "layout " : "";
     const undo = answer.lines.filter((l) => l.head === "undo").map((l) => before + l.rest);
@@ -729,7 +732,8 @@ async function commit(field) {
   const had = state.patch.nodes.get(node)?.sets.get(port);
   const typed = field.value.trim();
   if (!spec) return;
-  const now = typed === "" ? undefined : spec.type === "text" ? quote(unquote(typed)) : typed;
+  // A text field holds the text itself, quotation marks and all.
+  const now = field.value === "" || (typed === "" && spec.type !== "text") ? undefined : spec.type === "text" ? quote(field.value) : typed;
   if (now === had) return;
   const done = await act([now === undefined ? `unset ${node}.${port}` : `set ${node}.${port} ${now}`]);
   field.classList.toggle("bad", !done);
