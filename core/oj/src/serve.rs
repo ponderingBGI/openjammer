@@ -560,9 +560,15 @@ fn look_at_files(
 /// that is known. A program that saves a file empties it and then writes
 /// it, so a file read in between is empty or cut short: the text counts
 /// once it is read the same twice, a moment apart. A file that keeps
-/// changing is an error: it is not known yet what was saved.
-fn saved(path: &Path, known: &str) -> Result<Option<String>, ()> {
-    let Ok(mut text) = std::fs::read_to_string(path) else {
+/// changing is an error, since it is not known yet what was saved, and so
+/// is one that is there and cannot be read. A file that is gone is no save.
+fn saved(path: &Path, known: &str) -> Result<Option<String>, String> {
+    let read = || match std::fs::read_to_string(path) {
+        Ok(text) => Ok(Some(text)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("the patch file cannot be read ({e})")),
+    };
+    let Some(mut text) = read()? else {
         return Ok(None);
     };
     if text == known {
@@ -570,13 +576,15 @@ fn saved(path: &Path, known: &str) -> Result<Option<String>, ()> {
     }
     for _ in 0..5 {
         std::thread::sleep(Duration::from_millis(15));
-        let again = std::fs::read_to_string(path).map_err(|_| ())?;
+        let Some(again) = read()? else {
+            return Ok(None);
+        };
         if again == text {
             return Ok((text != known).then_some(text));
         }
         text = again;
     }
-    Err(())
+    Err("the patch file is being saved, try again".to_string())
 }
 
 impl Service {
@@ -1140,11 +1148,8 @@ impl Service {
             let mut known = self.text.lock().unwrap_or_else(|e| e.into_inner());
             // Nothing is made on a file that is being saved: what is
             // written next would take the place of the save.
-            let text = saved(&self.path, &known).map_err(|()| {
-                vec![format!(
-                    "{refused}: the patch file is being saved, try again"
-                )]
-            })?;
+            let text =
+                saved(&self.path, &known).map_err(|why| vec![format!("{refused}: {why}")])?;
             if let Some(text) = &text {
                 known.clone_from(text);
             }

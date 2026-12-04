@@ -133,6 +133,25 @@ kbd {
 .stroke:focus-visible { outline: none; filter: drop-shadow(0 0 4px var(--walnut)); }
 body.pen #paper, body.pen #paper * { cursor: crosshair; }
 
+/* How a chosen drawing looks: its colour, its fill and what it lies over. */
+#look { position: fixed; z-index: var(--z-panel); left: 16px; top: 64px; display: flex; align-items: center; gap: 8px; }
+#look[hidden] { display: none; }
+#look button {
+  height: 30px;
+  padding: 0 10px;
+  border: 1.5px solid var(--ink);
+  border-radius: var(--radius-sm);
+  background: var(--node-white);
+  color: var(--ink);
+  font: 600 17px/1 var(--font-sketch);
+  cursor: pointer;
+}
+#look button:hover { background: var(--surface-sand); }
+#look button[aria-pressed="true"] { background: var(--surface-sand); }
+#look .swatch { width: 26px; height: 26px; padding: 0; border-width: 2px; border-radius: 50%; background: var(--ink); }
+#look .swatch:hover { transform: scale(1.12); }
+#look button:focus-visible { outline: 2px solid var(--walnut); outline-offset: 2px; }
+
 /* The frame that chooses several things at once. */
 .frame {
   position: fixed;
