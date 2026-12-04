@@ -91,21 +91,25 @@ impl Layout {
     pub fn new(spec: &KindSpec, table: usize, max_block: usize) -> Layout {
         let ports_of = || spec.ins.iter().chain(&spec.outs);
         let count = ports_of().count();
-        let mut next = table + ((count * 2 + 1) * 4).next_multiple_of(16);
+        // Sizes are added without wrapping: a kind that asks for more than
+        // can be addressed gets a layout that ends at the last address,
+        // which fits in no memory.
+        let head = count.saturating_mul(8).saturating_add(4 + 15) / 16 * 16;
+        let mut next = table.saturating_add(head);
         let mut ports = Vec::with_capacity(count);
         for p in ports_of() {
             // A stream port has room for the most channels it may carry.
             let counts = p.formats.iter().filter_map(|f| f.parse::<usize>().ok());
             let channels = counts.max().unwrap_or(1);
             ports.push(next);
-            next += match (p.flow, p.ty.as_str()) {
-                (Flow::Stream, _) => max_block * 4 * channels,
+            let size = match (p.flow, p.ty.as_str()) {
+                (Flow::Stream, _) => max_block.saturating_mul(4).saturating_mul(channels),
                 (Flow::Value, "colour") => 16,
                 (Flow::Value, "number") => 4,
                 (Flow::Value, _) => BLOB_HEAD,
                 (Flow::Event, _) => EVENT_HEAD + EVENTS_PER_BLOCK * EVENT_BYTES,
-            }
-            .next_multiple_of(16);
+            };
+            next = next.saturating_add(size.saturating_add(15) / 16 * 16);
         }
         Layout {
             table,
@@ -398,5 +402,23 @@ pub fn silence(step: &Step, io: &mut Io<'_>) {
             (Slot::Colour(_), _) => io.set_colour(*slot, [0.0, 0.0, 0.0, 1.0]),
             (Slot::Blob(_), _) => io.set_blob(*slot, Blob::from(&[][..])),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::parse_kind;
+
+    #[test]
+    fn a_layout_larger_than_can_be_addressed_ends_at_the_last_address() {
+        let small =
+            parse_kind("kind t.small\nin audio stream formats=1,2\nout audio stream").unwrap();
+        let layout = Layout::new(&small, 65536, 128);
+        assert_eq!(layout.ports, [65536 + 32, 65536 + 32 + 1024]);
+        assert_eq!(layout.end, 65536 + 32 + 1024 + 512);
+        // Sizes that do not fit in an address do not wrap to a small one.
+        let far = Layout::new(&small, usize::MAX - 100, 128);
+        assert_eq!(far.end, usize::MAX);
     }
 }

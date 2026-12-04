@@ -495,17 +495,20 @@ mod tests {
             assert_eq!(s.say("module t.one 65536 8", 0), format!("module {n}\nok"));
             assert_eq!(block(&mut s), 2);
         }
-        assert_eq!(s.stage().held_for_old_modules(), 0);
-        // The patch stops compiling, and then a module is loaded again: the
-        // program from before goes on, with the module it was planned with.
+        assert_eq!(s.stage().modules_held(), 2);
+        // The patch stops compiling, and then a module is loaded again and
+        // again: the program from before goes on with the module it was
+        // planned with, and the ones in between are not kept.
         assert_eq!(s.say("kind\nkind t.two\nin other value", 0), "ok");
-        assert_eq!(s.say("module t.one 65536 8", 0), "module 50\nok");
-        assert_eq!(block(&mut s), 2);
-        assert_eq!(block(&mut s), 2);
-        // Mended, the new module runs and the old one is let go.
+        for n in 50..60 {
+            assert_eq!(s.say("module t.one 65536 8", 0), format!("module {n}\nok"));
+            assert_eq!(block(&mut s), 2);
+        }
+        assert_eq!(s.stage().modules_held(), 3);
+        // Mended, the newest module runs and the old one is let go.
         assert_eq!(s.say("kind\nkind t.two\nin a value", 0), "ok");
         assert_eq!(block(&mut s), 2);
-        assert_eq!(s.stage().held_for_old_modules(), 0);
+        assert_eq!(s.stage().modules_held(), 2);
         assert_eq!(s.say("told", 0), "ok");
     }
 

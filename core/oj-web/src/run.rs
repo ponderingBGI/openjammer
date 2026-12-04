@@ -61,6 +61,36 @@ struct Module {
     laid_at: usize,
 }
 
+/// The modules the page loaded, under the numbers the page keeps them by.
+/// A number is never given twice, so one that is let go leaves nothing.
+#[derive(Default)]
+struct Modules {
+    held: BTreeMap<usize, Module>,
+    next: usize,
+}
+
+impl Modules {
+    fn push(&mut self, module: Module) -> usize {
+        self.held.insert(self.next, module);
+        self.next += 1;
+        self.next - 1
+    }
+}
+
+impl core::ops::Index<usize> for Modules {
+    type Output = Module;
+    /// A module that a plan names is held for as long as the plan is.
+    fn index(&self, k: usize) -> &Module {
+        &self.held[&k]
+    }
+}
+
+impl core::ops::IndexMut<usize> for Modules {
+    fn index_mut(&mut self, k: usize) -> &mut Module {
+        self.held.get_mut(&k).expect("a planned module is held")
+    }
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Target {
     /// A node of the module with this index.
@@ -135,7 +165,7 @@ struct Going {
 #[derive(Default)]
 pub struct Stage {
     sample_rate: u32,
-    modules: Vec<Module>,
+    modules: Modules,
     by_kind: BTreeMap<String, usize>,
     /// Modules that another took the place of while a program planned
     /// with them may still run.
@@ -209,7 +239,7 @@ impl Stage {
         }
         let mut mirror = vec![0; layout.end - table];
         layout.write_table(&mut mirror, table);
-        self.modules.push(Module {
+        let number = self.modules.push(Module {
             next_state: layout.end,
             layout,
             state_bytes,
@@ -222,30 +252,37 @@ impl Stage {
         });
         // A block under way may point into what is let go here.
         self.stop_block();
-        let before = self.by_kind.insert(id.to_string(), self.modules.len() - 1);
-        // The module this one takes the place of is still what the program
-        // that runs was planned with, and stays whole while a patch that
-        // does not compile keeps that program going. What it holds is let
-        // go when the next program is in place.
-        self.retired.extend(before);
+        let before = self.by_kind.insert(id.to_string(), number);
+        if let Some(old) = before {
+            // The program that runs may be planned with the module this
+            // one takes the place of, and a patch that does not compile
+            // keeps that program going: then the old module stays whole
+            // until the next program is in place. Otherwise it goes now.
+            let plans = self.going.iter().flat_map(|going| &going.plan);
+            match plans
+                .into_iter()
+                .any(|plan| plan.target == Target::Wasm(old))
+            {
+                true => self.retired.push(old),
+                false => self.release(old),
+            }
+        }
         self.stale = true;
-        Ok(self.modules.len() - 1)
+        Ok(number)
     }
 
-    /// Bytes held for modules that another took the place of.
+    /// Let go of a module that no plan names any more, and of what was
+    /// noted of nodes in it.
+    fn release(&mut self, k: usize) {
+        self.states.retain(|_, state| state.module != k);
+        self.failed.retain(|_, module| *module != k);
+        self.modules.held.remove(&k);
+    }
+
+    /// How many modules are held.
     #[cfg(test)]
-    pub fn held_for_old_modules(&self) -> usize {
-        let current: Vec<usize> = self.by_kind.values().copied().collect();
-        let old = (0..self.modules.len()).filter(|k| !current.contains(k));
-        old.map(|k| {
-            let module = &self.modules[k];
-            module.mirror.capacity()
-                + module.laid.capacity()
-                + module.free.capacity()
-                + module.layout.ports.capacity()
-                + module.layout.types.capacity()
-        })
-        .sum()
+    pub fn modules_held(&self) -> usize {
+        self.modules.held.len()
     }
 
     /// The kinds changed: one was said anew, or the patch inside one. What
@@ -271,7 +308,7 @@ impl Stage {
         self.absent.clear();
         self.failed.clear();
         self.pending = None;
-        for module in &mut self.modules {
+        for module in self.modules.held.values_mut() {
             module.next_state = module.layout.end;
             module.free.clear();
             module.laid.clear();
@@ -291,7 +328,9 @@ impl Stage {
             if pending.job {
                 self.seen.remove(&pending.node);
             }
-            self.modules[pending.module].laid.clear();
+            if let Some(module) = self.modules.held.get_mut(&pending.module) {
+                module.laid.clear();
+            }
             if let Some(state) = self.states.get_mut(&pending.node) {
                 state.clean = pending.was_clean;
             }
@@ -317,11 +356,11 @@ impl Stage {
         ];
         // A node that is gone gives its state back, so that a node added
         // later under its id starts new and a long session does not grow.
-        let modules = &mut self.modules;
+        let modules = &mut self.modules.held;
         self.states.retain(|node, state| {
             let stays = program.nodes.contains(node);
-            if !stays {
-                modules[state.module].free.push(state.at);
+            if let (false, Some(module)) = (stays, modules.get_mut(&state.module)) {
+                module.free.push(state.at);
             }
             stays
         });
@@ -399,15 +438,7 @@ impl Stage {
         // of, so what those held is let go and a long session of loading
         // modules again does not grow.
         for k in core::mem::take(&mut self.retired) {
-            self.states.retain(|_, state| state.module != k);
-            self.failed.retain(|_, module| *module != k);
-            let old = &mut self.modules[k];
-            old.mirror = Vec::new();
-            old.laid = Vec::new();
-            old.free = Vec::new();
-            old.layout.ports = Vec::new();
-            old.layout.triggers = Vec::new();
-            old.layout.types = Vec::new();
+            self.release(k);
         }
         self.names = program.nodes.clone();
         let heard = program
@@ -457,7 +488,9 @@ impl Stage {
                 return Some(state.at);
             }
             // Its kind's module was loaded anew: the node starts new in it.
-            self.modules[state.module].free.push(state.at);
+            if let Some(old) = self.modules.held.get_mut(&state.module) {
+                old.free.push(state.at);
+            }
         }
         let module = &mut self.modules[k];
         let at = match module.free.pop() {
@@ -538,8 +571,9 @@ impl Stage {
         self.queue.clear();
         // The copy of its blobs may be among what was not done, so the next
         // node that is given the same ones copies them again.
-        if let Some(pending) = &self.pending {
-            self.modules[pending.module].laid.clear();
+        let pending = self.pending.as_ref().map(|pending| pending.module);
+        if let Some(module) = pending.and_then(|k| self.modules.held.get_mut(&k)) {
+            module.laid.clear();
         }
         self.with_step(|stage, plan, step, io| stage.fault(plan, step, io, reason));
         self.finish_step();
