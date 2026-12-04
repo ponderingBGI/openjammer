@@ -115,6 +115,17 @@ kbd {
   pointer-events: none;
 }
 
+/* What the layout draws beside the patch: boxes, notes, arrows and ink. */
+
+#notes, #ink { position: absolute; left: 0; top: 0; pointer-events: none; }
+#ink { width: 1px; height: 1px; overflow: visible; }
+#ink path, #ink polyline { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+#ink text { font: 18px var(--font-sketch); text-anchor: middle; paint-order: stroke; stroke: var(--paper); stroke-width: 5px; }
+.box { position: absolute; border-style: solid; }
+.box span, .note { font-family: var(--font-sketch); line-height: 1.25; white-space: pre-wrap; }
+.box span { position: absolute; left: 10px; top: 4px; font-size: 20px; }
+.note { position: absolute; width: max-content; max-width: 60ch; }
+
 /* A node: a white card drawn in ink, pressed onto the paper. */
 
 .node {
@@ -176,6 +187,17 @@ kbd {
 .port.wired { box-shadow: 0 0 8px var(--carry, var(--wire-other)); }
 .wiring .port:not(.can):not(.from) { opacity: 0.25; }
 .wiring .port.can { transform: scale(1.25); }
+
+/* The picture a node makes, or the one a picture.out is given. */
+.view {
+  display: block;
+  width: calc(100% - 24px);
+  max-width: 220px;
+  margin: 0 12px 10px;
+  border: 1.5px solid var(--ink);
+  border-radius: var(--radius-sm);
+  background: var(--paper-panel);
+}
 
 /* A value that can be typed or turned. The fill shows where it stands. */
 .field {

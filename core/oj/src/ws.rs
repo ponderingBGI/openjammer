@@ -63,7 +63,8 @@ fn sha1(bytes: &[u8]) -> [u8; 20] {
     out
 }
 
-fn base64(bytes: &[u8]) -> String {
+/// Bytes as base64 text, with padding.
+pub fn base64(bytes: &[u8]) -> String {
     const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::new();
     for three in bytes.chunks(3) {

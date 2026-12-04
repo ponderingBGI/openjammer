@@ -50,8 +50,8 @@ oj: run Openjammer patches
                                          patch served with --ws: a page that shows
                                          the patch as it runs, and edits it
   oj tell <patch> <line ...>           say one line to the engine serving a patch:
-                                         an op, watch <node.port>, patch, kinds,
-                                         check or stop; --listen N keeps printing
+                                         an op, watch <node.port>, pixels <node.port>,
+                                         patch, kinds, check or stop; --listen N keeps printing
                                          what it says for N seconds
   oj link <patch> <other patch>        pass the edits of two served patches to
                                          each other as they are made, until one
