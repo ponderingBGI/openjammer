@@ -2707,6 +2707,16 @@ fn a_frozen_patch_plays_the_same_with_no_compiler_while_its_kinds_are_edited() {
     let ran = oj(&["freeze", &patch]);
     assert!(!ran.ok && ran.err.contains("kind.oj"), "{}", ran.err);
     std::fs::write(&manifest, whole).unwrap();
+    // So is one in a folder whose name only starts like the frozen one's.
+    let near = scratch.0.join("tone.oj.frozen-more");
+    let near_arg = near.display().to_string();
+    scratch.write(
+        "tone.oj.frozen-more/audio.gain/kind.oj",
+        "kind audio.gain\nin audio what\n",
+    );
+    let ran = oj(&["freeze", &patch, "--kinds", &near_arg]);
+    assert!(!ran.ok && ran.err.contains("kind.oj"), "{}", ran.err);
+    std::fs::remove_dir_all(&near).unwrap();
     assert_eq!(peak(&bare), half);
 
     // Freezing again takes in the edit. A kind that is nowhere else any

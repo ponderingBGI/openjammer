@@ -39,18 +39,14 @@ pub fn freeze(
     let mut roots = kinds::roots(Some(path), extra_kinds);
     roots.retain(|root| *root != old && *root != frozen);
     roots.push(frozen.clone());
-    let mut library = Library::discover(&roots);
     // A kind that is edited and broken is not passed over for the one
     // frozen before. What is wrong with the old frozen folder itself does
     // not stop a new freeze: freezing again is how it is mended.
-    let broken = library.problems.iter();
-    let broken: Vec<String> = broken
-        .filter(|problem| !problem.starts_with(&frozen.display().to_string()))
-        .cloned()
-        .collect();
-    if !broken.is_empty() {
-        return Err(broken);
+    let edited = Library::discover(&roots[..roots.len() - 1]);
+    if !edited.problems.is_empty() {
+        return Err(edited.problems);
     }
+    let mut library = Library::discover(&roots);
     // Every kind is held to what it is now, as a pinned one is: a module
     // that lies in a cache is frozen only if this computer built it from
     // this source, and any other is built again.
@@ -174,10 +170,18 @@ fn swap(new: &Path, frozen: &Path) -> Result<(), String> {
         std::fs::rename(frozen, &aside).map_err(cannot)?;
     }
     if let Err(e) = std::fs::rename(new, frozen) {
-        if had {
-            let _ = std::fs::rename(&aside, frozen);
-        }
-        return Err(cannot(e));
+        let back = match had {
+            true => std::fs::rename(&aside, frozen),
+            false => Ok(()),
+        };
+        return Err(match back {
+            Ok(()) => cannot(e),
+            Err(_) => format!(
+                "{}; the kinds frozen before are in {}",
+                cannot(e),
+                aside.display()
+            ),
+        });
     }
     if had {
         let _ = std::fs::remove_dir_all(&aside);
