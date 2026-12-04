@@ -32,10 +32,12 @@ const state = {
   layout: blank(),
   auto: new Map(), // a place for each node the layout has none for
   held: null, // the node under the hand: { id, x, y }
+  lift: null, // the drawing under the hand: { id, dx, dy } or { id, w, h }
+  writing: null, // the drawing whose text is being written
   values: new Map(), // "node.port" -> what the output holds
   watched: new Set(),
   view: { x: 0, y: 0, zoom: 1 },
-  chosen: null, // { node } or { wire: its input }
+  chosen: null, // { node }, { wire: its input } or { drawn }
   wiring: null, // a wire that hangs from a port: { side, node, port, carry, x, y }
   undo: [],
   redo: [],
@@ -606,6 +608,12 @@ function drawNotes() {
     return Number.isNaN(n) ? otherwise : n;
   };
   const text = (node, key) => unquote(node.sets.get(key) ?? "");
+  // Where a drawing is, with the hand that may be moving it.
+  const lifted = (id) => (state.lift?.id === id ? state.lift : null);
+  const spot = (id, node) => ({
+    x: number(node, "x", 0) + (lifted(id)?.dx ?? 0),
+    y: number(node, "y", 0) + (lifted(id)?.dy ?? 0),
+  });
   // The middle of anything an arrow may point at.
   const middle = (id) => {
     const made = state.made.get(id);
@@ -616,7 +624,8 @@ function drawNotes() {
     const drawn = state.layout.nodes.get(id);
     if (!drawn) return null;
     const box = boxes.get(id);
-    return { x: number(drawn, "x", 0) + (box?.offsetWidth ?? 0) / 2, y: number(drawn, "y", 0) + (box?.offsetHeight ?? 0) / 2 };
+    const at = spot(id, drawn);
+    return { x: at.x + (box?.offsetWidth ?? 0) / 2, y: at.y + (box?.offsetHeight ?? 0) / 2 };
   };
   const svg = (into, name, set) => {
     const made = document.createElementNS(SVG, name);
@@ -629,57 +638,73 @@ function drawNotes() {
   const items = [...state.layout.nodes].filter(([, node]) => node.kind.startsWith("draw."));
   // Lowest first, whatever the kind; items of one height in the order of their names.
   items.sort(([a, x], [b, y]) => number(x, "z", 0) - number(y, "z", 0) || (a < b ? -1 : a > b ? 1 : 0));
+  const focused = document.activeElement?.dataset?.drawn;
   notes.replaceChildren();
+  // A drawing can be chosen, by the hand or by the keyboard.
+  const known = (el, id, what) => {
+    el.dataset.drawn = id;
+    el.tabIndex = 0;
+    el.setAttribute("role", "group");
+    el.setAttribute("aria-label", what);
+    el.classList.toggle("chosen", state.chosen?.drawn === id);
+    notes.append(el);
+  };
   for (const [id, node] of items) {
-    const x = number(node, "x", 0);
-    const y = number(node, "y", 0);
+    const { x, y } = spot(id, node);
     const colour = tint(node.sets.get("colour"));
     if (node.kind === "draw.rect") {
       const box = make("div", "box");
       Object.assign(box.style, {
         left: `${x}px`,
         top: `${y}px`,
-        width: `${number(node, "w", 200)}px`,
-        height: `${number(node, "h", 120)}px`,
+        width: `${lifted(id)?.w ?? number(node, "w", 200)}px`,
+        height: `${lifted(id)?.h ?? number(node, "h", 120)}px`,
         borderWidth: `${number(node, "line", 1)}px`,
         borderColor: colour,
         borderRadius: `${number(node, "round", 0)}px`,
         background: tint(node.sets.get("fill")),
         color: colour,
       });
-      if (text(node, "text")) box.append(make("span", "", text(node, "text")));
-      notes.append(box);
+      if (text(node, "text") && state.writing !== id) box.append(make("span", "", text(node, "text")));
+      known(box, id, `box ${id}: ${text(node, "text")}`);
       boxes.set(id, box);
     } else if (node.kind === "draw.text") {
       const note = make("div", "note", text(node, "text"));
       Object.assign(note.style, { left: `${x}px`, top: `${y}px`, fontSize: `${number(node, "size", 16)}px`, color: colour });
       if (number(node, "w", 0) > 0) note.style.width = `${number(node, "w", 0)}px`;
-      notes.append(note);
+      if (state.writing === id) note.classList.add("hid");
+      known(note, id, `note ${id}: ${text(node, "text")}`);
       boxes.set(id, note);
     } else if (node.kind === "draw.arrow" || node.kind === "draw.ink") {
       const stroke = document.createElementNS(SVG, "svg");
       stroke.setAttribute("class", "stroke");
-      notes.append(stroke);
+      known(stroke, id, `${node.kind === "draw.ink" ? "ink" : "arrow"} ${id}`);
       strokes.push({ node, stroke, x, y, colour });
     }
   }
   for (const { node, stroke, x, y, colour } of strokes) {
+    const id = stroke.dataset.drawn;
     if (node.kind === "draw.arrow") {
       const a = middle(text(node, "from")) ?? { x, y };
-      const b = middle(text(node, "to")) ?? { x: number(node, "x2", 100), y: number(node, "y2", 0) };
+      const far = { x: number(node, "x2", 100) + (lifted(id)?.dx ?? 0), y: number(node, "y2", 0) + (lifted(id)?.dy ?? 0) };
+      const b = middle(text(node, "to")) ?? far;
       const line = number(node, "line", 1);
       const turn = Math.atan2(b.y - a.y, b.x - a.x);
       const barb = (by) => `${b.x - Math.cos(turn + by) * (8 + line * 3)} ${b.y - Math.sin(turn + by) * (8 + line * 3)}`;
       svg(stroke, "path", { d: `M${a.x} ${a.y} L${b.x} ${b.y} M${barb(0.45)} L${b.x} ${b.y} L${barb(-0.45)}`, stroke: colour, "stroke-width": line });
+      svg(stroke, "path", { class: "hit", d: `M${a.x} ${a.y} L${b.x} ${b.y}` });
       if (text(node, "text")) {
         svg(stroke, "text", { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 - 6, fill: colour }).textContent = text(node, "text");
       }
     } else {
       const points = text(node, "points").split(/\s+/).filter(Boolean).map((point) => point.split(",").map(Number));
       const good = points.filter((point) => point.length === 2 && !point.some(Number.isNaN));
-      svg(stroke, "polyline", { points: good.map(([px, py]) => `${x + px},${y + py}`).join(" "), stroke: colour, "stroke-width": number(node, "line", 2) });
+      const line = good.map(([px, py]) => `${x + px},${y + py}`).join(" ");
+      svg(stroke, "polyline", { points: line, stroke: colour, "stroke-width": number(node, "line", 2) });
+      svg(stroke, "polyline", { class: "hit", points: line });
     }
   }
+  if (focused) notes.querySelector(`[data-drawn="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
 }
 
 function showValue(ref) {
@@ -748,6 +773,7 @@ function draw() {
   }
   if (state.chosen?.node && !state.patch.nodes.has(state.chosen.node)) state.chosen = null;
   if (state.chosen?.wire && !isWired(state.chosen.wire)) state.chosen = null;
+  if (state.chosen?.drawn && !state.layout.nodes.has(state.chosen.drawn)) state.chosen = null;
   drawWires();
   drawNotes();
   watch();
@@ -819,6 +845,7 @@ function fit() {
 function choose(chosen) {
   state.chosen = chosen;
   for (const [id, made] of state.made) made.el.classList.toggle("chosen", chosen?.node === id);
+  for (const drawn of notes.children) drawn.classList.toggle("chosen", chosen?.drawn === drawn.dataset.drawn);
   drawWires();
 }
 
@@ -840,8 +867,128 @@ async function moveTo(id, x, y) {
   draw();
 }
 
+// ---- Editing what the layout draws ---------------------------------------------
+
+const drawnNumber = (node, key, otherwise) => {
+  const n = Number(node.sets.get(key) ?? otherwise);
+  return Number.isNaN(n) ? otherwise : n;
+};
+
+// The drawing under a point of the window, and whether the point is on the
+// corner that sizes a box. A box is held by its edge and its label only, so
+// that the paper inside it can still be pressed.
+function drawnAt(event) {
+  // The pointer may be held by the paper, so the point is asked, not the event.
+  const under = document.elementFromPoint(event.clientX, event.clientY);
+  const own = under?.closest?.("[data-drawn]");
+  if (own) return { id: own.dataset.drawn, size: false };
+  if (under !== paper && under !== world) return null;
+  const p = toWorld(event.clientX, event.clientY);
+  const near = 8 / state.view.zoom;
+  const found = [...notes.children].reverse().find((el) => {
+    if (!el.classList.contains("box")) return false;
+    const [x, y, w, h] = [el.offsetLeft, el.offsetTop, el.offsetWidth, el.offsetHeight];
+    const within = (by) => p.x >= x - by && p.x <= x + w + by && p.y >= y - by && p.y <= y + h + by;
+    const label = el.firstElementChild?.getBoundingClientRect();
+    const onLabel = label && event.clientX >= label.left && event.clientX <= label.right && event.clientY >= label.top && event.clientY <= label.bottom;
+    return within(near) && (!within(-near) || onLabel);
+  });
+  if (!found) return null;
+  const corner = Math.hypot(p.x - found.offsetLeft - found.offsetWidth, p.y - found.offsetTop - found.offsetHeight);
+  return { id: found.dataset.drawn, size: corner < 2 * near };
+}
+
+// Write down where the hand left a drawing.
+async function putDrawn(lift) {
+  const node = state.layout.nodes.get(lift.id);
+  if (!node) return;
+  const lines = [];
+  const set = (key, value) => lines.push(`layout set ${lift.id}.${key} ${Math.round(value)}`);
+  if (lift.w !== undefined) {
+    set("w", lift.w);
+    set("h", lift.h);
+  } else {
+    const follows = (end) => node.kind === "draw.arrow" && unquote(node.sets.get(end) ?? "");
+    if (!follows("from")) {
+      set("x", drawnNumber(node, "x", 0) + lift.dx);
+      set("y", drawnNumber(node, "y", 0) + lift.dy);
+    }
+    if (node.kind === "draw.arrow" && !follows("to")) {
+      set("x2", drawnNumber(node, "x2", 100) + lift.dx);
+      set("y2", drawnNumber(node, "y2", 0) + lift.dy);
+    }
+    if (!lines.length) say("This arrow follows what it points at: move one of those.");
+  }
+  state.lift = lift;
+  if (lines.length) await act(lines);
+  state.lift = null;
+  drawNotes();
+}
+
+async function addDrawn(kind, at) {
+  const base = kind === "draw.text" ? "note" : "box";
+  const taken = (id) => state.patch.nodes.has(id) || state.layout.nodes.has(id);
+  let id = base;
+  for (let n = 2; taken(id); n++) id = `${base}${n}`;
+  const [x, y] = [Math.round(at.x), Math.round(at.y)];
+  const line = kind === "draw.text" ? `layout node ${id} draw.text x=${x} y=${y} size=20 text="note"` : `layout node ${id} draw.rect x=${x - 130} y=${y - 90} w=260 h=180 round=12`;
+  if (!(await act([line]))) return;
+  drawNotes();
+  choose({ drawn: id });
+  if (kind === "draw.text") write(id);
+  else notes.querySelector(`[data-drawn="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
+}
+
+// Write the text of a note, a box or an arrow where it is drawn.
+function write(id) {
+  const node = state.layout.nodes.get(id);
+  const drawn = notes.querySelector(`[data-drawn="${CSS.escape(id)}"]`);
+  if (!node || !drawn || node.kind === "draw.ink" || state.writing) return;
+  const had = unquote(node.sets.get("text") ?? "");
+  const box = drawn.getBoundingClientRect();
+  const at = toWorld(box.left, box.top);
+  const field = make("textarea", "writing");
+  field.value = had;
+  field.setAttribute("aria-label", `the text of ${id}`);
+  const note = node.kind === "draw.text";
+  Object.assign(field.style, {
+    left: `${at.x + (note ? -6 : 4)}px`,
+    top: `${at.y + (note ? -4 : 2)}px`,
+    width: `${Math.max(200, note ? drawn.offsetWidth + 40 : drawn.getBoundingClientRect().width / state.view.zoom - 12)}px`,
+    fontSize: `${note ? drawnNumber(node, "size", 16) : 20}px`,
+  });
+  state.writing = id;
+  drawNotes();
+  world.append(field);
+  field.focus();
+  field.select();
+  let done = false;
+  const end = async (keep) => {
+    if (done) return;
+    done = true;
+    state.writing = null;
+    field.remove();
+    const now = field.value.trim();
+    // A note with no text is nothing to see: it goes.
+    if (keep && note && !now) await act([`layout del ${id}`]);
+    else if (keep && now !== had) await act([now ? `layout set ${id}.text ${quote(now)}` : `layout unset ${id}.text`]);
+    drawNotes();
+    notes.querySelector(`[data-drawn="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
+  };
+  field.addEventListener("blur", () => end(true));
+  field.addEventListener("keydown", (event) => {
+    event.stopPropagation();
+    if (event.key === "Escape") end(false);
+    else if (event.key === "Enter" && !event.shiftKey) {
+      event.preventDefault();
+      end(true);
+    }
+  });
+}
+
 function remove() {
-  const { node, wire } = state.chosen ?? {};
+  const { node, wire, drawn } = state.chosen ?? {};
+  if (drawn) act([`layout del ${drawn}`]);
   if (wire) act([`unwire ${wire}`]);
   if (node) act([`del ${node}`, ...(hasPlace(node) ? [`layout del ${node}`] : [])]);
   choose(null);
@@ -988,9 +1135,18 @@ paper.addEventListener("pointerdown", (event) => {
   } else if (node) {
     choose({ node: node.dataset.id });
     return;
-  } else if (target.classList?.contains("hit")) {
+  } else if (target.classList?.contains("hit") && target.dataset.to) {
     choose({ wire: target.dataset.to });
     return;
+  } else if (target.closest?.(".writing")) {
+    return;
+  } else if (drawnAt(event) && event.button === 0) {
+    const { id, size } = drawnAt(event);
+    choose({ drawn: id });
+    const el = notes.querySelector(`[data-drawn="${CSS.escape(id)}"]`);
+    event.preventDefault();
+    el.focus({ preventScroll: true });
+    drag = { kind: "lift", id, size, x: event.clientX, y: event.clientY, w: el.offsetWidth, h: el.offsetHeight, moved: false };
   } else {
     choose(null);
     document.activeElement?.blur?.();
@@ -1041,6 +1197,10 @@ addEventListener("pointermove", (event) => {
     made.el.style.top = `${state.held.y}px`;
     drawWires();
     drawNotes();
+  } else if (drag.kind === "lift") {
+    const [by, down] = [dx / state.view.zoom, dy / state.view.zoom];
+    state.lift = drag.size ? { id: drag.id, w: Math.max(40, drag.w + by), h: Math.max(40, drag.h + down) } : { id: drag.id, dx: by, dy: down };
+    drawNotes();
   } else if (drag.kind === "turn") turn(event, false);
 });
 
@@ -1053,6 +1213,9 @@ addEventListener("pointerup", (event) => {
     state.made.get(done.id)?.el.classList.remove("carried");
     if (done.moved && state.held) moveTo(done.id, state.held.x, state.held.y);
     else state.made.get(done.id)?.el.focus({ preventScroll: true });
+  } else if (done.kind === "lift") {
+    if (done.moved && state.lift) putDrawn(state.lift);
+    else notes.querySelector(`[data-drawn="${CSS.escape(done.id)}"]`)?.focus({ preventScroll: true });
   } else if (done.kind === "wire") {
     const over = document.elementFromPoint(event.clientX, event.clientY)?.closest?.(".port");
     // A press and release on one port leaves the wire hanging, for a
@@ -1084,8 +1247,9 @@ addEventListener("pointerup", (event) => {
 });
 
 addEventListener("pointercancel", () => {
-  if (drag?.kind === "carry") {
+  if (drag?.kind === "carry" || drag?.kind === "lift") {
     state.held = null;
+    state.lift = null;
     draw();
   }
   drag = null;
@@ -1107,7 +1271,9 @@ paper.addEventListener(
 );
 
 paper.addEventListener("dblclick", (event) => {
-  if (event.target === paper || event.target === world) offer(event.clientX, event.clientY);
+  const drawn = drawnAt(event);
+  if (drawn) write(drawn.id);
+  else if (event.target === paper || event.target === world) offer(event.clientX, event.clientY);
 });
 
 // A port that is pressed with the keyboard: the wire hangs from it, and the
@@ -1123,6 +1289,8 @@ world.addEventListener("click", (event) => {
 world.addEventListener("focusin", (event) => {
   const node = event.target.closest?.(".node");
   if (node && state.chosen?.node !== node.dataset.id) choose({ node: node.dataset.id });
+  const drawn = event.target.dataset?.drawn;
+  if (drawn && state.chosen?.drawn !== drawn) choose({ drawn });
 });
 
 world.addEventListener("change", (event) => {
@@ -1181,6 +1349,9 @@ addEventListener("keydown", (event) => {
   if (key === "n" || key === "N") {
     event.preventDefault();
     offer(state.pointer.x, state.pointer.y);
+  } else if (key === "t" || key === "T" || key === "b" || key === "B") {
+    event.preventDefault();
+    addDrawn(key.toLowerCase() === "t" ? "draw.text" : "draw.rect", toWorld(state.pointer.x, state.pointer.y));
   } else if (key === "f" || key === "F") fit();
   else if (key === "+" || key === "=") zoomAt(innerWidth / 2, innerHeight / 2, 1.2);
   else if (key === "-") zoomAt(innerWidth / 2, innerHeight / 2, 1 / 1.2);
@@ -1193,6 +1364,14 @@ addEventListener("keydown", (event) => {
     const at = place(node);
     const to = { ArrowLeft: [-by, 0], ArrowRight: [by, 0], ArrowUp: [0, -by], ArrowDown: [0, by] }[key];
     moveTo(node, at.x + to[0], at.y + to[1]);
+  } else if (key.startsWith("Arrow") && state.chosen?.drawn && !event.target.closest?.("#tools, #foot")) {
+    event.preventDefault();
+    const by = event.shiftKey ? 40 : 8;
+    const to = { ArrowLeft: [-by, 0], ArrowRight: [by, 0], ArrowUp: [0, -by], ArrowDown: [0, by] }[key];
+    putDrawn({ id: state.chosen.drawn, dx: to[0], dy: to[1] });
+  } else if (key === "Enter" && event.target.dataset?.drawn) {
+    event.preventDefault();
+    write(event.target.dataset.drawn);
   } else if (key === "Enter" && event.target.classList?.contains("node")) {
     state.made.get(event.target.dataset.id)?.fields.values().next().value?.field.focus();
   }
@@ -1225,6 +1404,8 @@ byId("add").addEventListener("click", (event) => {
   offer(box.left, box.bottom + 10);
   dropAt = toWorld(innerWidth / 2, innerHeight / 2);
 });
+byId("note").addEventListener("click", () => addDrawn("draw.text", toWorld(innerWidth / 2, innerHeight / 2)));
+byId("box").addEventListener("click", () => addDrawn("draw.rect", toWorld(innerWidth / 2, innerHeight / 2)));
 byId("undo").addEventListener("click", () => step(state.undo, state.redo));
 byId("redo").addEventListener("click", () => step(state.redo, state.undo));
 byId("fit").addEventListener("click", fit);

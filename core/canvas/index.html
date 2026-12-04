@@ -19,6 +19,8 @@
 
 <nav id="tools" aria-label="Tools">
   <button id="add" type="button" title="Add a node (N)">Add a node</button>
+  <button id="note" type="button" title="Add a note (T)">Note</button>
+  <button id="box" type="button" title="Add a box (B)">Box</button>
   <button id="undo" type="button" title="Undo (Ctrl+Z)" disabled>Undo</button>
   <button id="redo" type="button" title="Redo (Ctrl+Shift+Z)" disabled>Redo</button>
   <button id="fit" type="button" title="Show the whole patch (F)">Fit</button>
@@ -26,10 +28,13 @@
     <summary>Keys</summary>
     <dl>
       <dt><kbd>N</kbd></dt><dd>add a node where the pointer is</dd>
+      <dt><kbd>T</kbd>, <kbd>B</kbd></dt><dd>add a note or a box where the pointer is</dd>
+      <dt>drag a note or a box edge</dt><dd>move it; the corner of a box sizes it</dd>
+      <dt>double-click, or <kbd>Enter</kbd></dt><dd>write the text of a note, a box or an arrow</dd>
       <dt>drag a port</dt><dd>wire it; or press a port, then the port it goes to</dd>
       <dt>drag a number</dt><dd>turn it; click it to type one</dd>
-      <dt><kbd>Delete</kbd></dt><dd>remove the chosen node or wire</dd>
-      <dt>arrow keys</dt><dd>move the chosen node</dd>
+      <dt><kbd>Delete</kbd></dt><dd>remove the chosen node, wire or drawing</dd>
+      <dt>arrow keys</dt><dd>move the chosen node or drawing</dd>
       <dt><kbd>Ctrl</kbd>+<kbd>Z</kbd></dt><dd>undo; with <kbd>Shift</kbd>, redo</dd>
       <dt>scroll</dt><dd>move the paper; with <kbd>Ctrl</kbd>, zoom</dd>
       <dt><kbd>F</kbd></dt><dd>show the whole patch</dd>
