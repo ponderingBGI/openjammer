@@ -99,7 +99,9 @@ enum Target {
     Out,
     /// `ctl.print`: says its text when it changes.
     Print,
-    /// `ctl.probe` and `picture.out`, which a page reads with `watch`.
+    /// `picture.out`: keeps the picture it reads, for the page to show.
+    Picture,
+    /// `ctl.probe`, which a page reads with `watch`.
     Quiet,
     /// A node that failed, or whose kind cannot run here.
     Silent,
@@ -182,6 +184,8 @@ pub struct Stage {
     /// Lines for the page, in the words of a service: `print` and `failed`.
     told: Vec<String>,
     shown: BTreeMap<String, Blob>,
+    /// The picture the page last asked for, held while the page reads it.
+    pixels: Option<Blob>,
     seen: BTreeMap<String, Seen>,
     /// Nodes that failed while they ran, with the module they ran in. Such
     /// a node stays silent until its module is loaded anew or the patch is
@@ -389,7 +393,8 @@ impl Stage {
             let mut target = match (id.as_str(), self.by_kind.get(id).copied()) {
                 ("audio.out", _) => Target::Out,
                 ("ctl.print", _) => Target::Print,
-                ("ctl.probe" | "picture.out", _) => Target::Quiet,
+                ("picture.out", _) => Target::Picture,
+                ("ctl.probe", _) => Target::Quiet,
                 (_, Some(k)) if !same(k) => {
                     why = Some(format!(
                         "its kind '{id}' changed since its module was loaded: load the module again"
@@ -696,6 +701,14 @@ impl Stage {
                 }
                 return false;
             }
+            Target::Picture => {
+                // Input 0 is the rate, as with a print.
+                if let Some(input) = step.ins.get(1).filter(|_| io.frames > 0) {
+                    let blob = io.blob(input).clone();
+                    self.shown.insert(self.node(step), blob);
+                }
+                return false;
+            }
             Target::Quiet => return false,
             Target::Silent => {
                 abi::silence(step, io);
@@ -901,8 +914,8 @@ impl Stage {
         std::mem::take(&mut self.told)
     }
 
-    /// What an output holds now, as it is written in a `value` line.
-    pub fn read(&self, port: &str) -> Result<String, String> {
+    /// The type and the slot of an output of the program that runs.
+    fn output(&self, port: &str) -> Result<(&Going, &str, Slot), String> {
         let going = self
             .going
             .as_ref()
@@ -918,8 +931,7 @@ impl Stage {
         let kind = &program.kinds[step.kind as usize];
         // The outputs are the ones the running program was compiled with:
         // a kind.oj said since is not in use before the next block.
-        let none = Vec::new();
-        let outs = going.outs.get(kind).unwrap_or(&none);
+        let outs = going.outs.get(kind).map(|outs| &outs[..]).unwrap_or(&[]);
         let found = outs.iter().zip(&step.outs).find(|((n, _), _)| n == name);
         let ((_, ty), slot) = found.ok_or_else(|| {
             let names: Vec<&str> = outs.iter().map(|(n, _)| n.as_str()).collect();
@@ -928,8 +940,54 @@ impl Stage {
                 names.join(", ")
             )
         })?;
+        Ok((going, ty, *slot))
+    }
+
+    /// Hold the picture `what` names for the page to show, and say how
+    /// large it is: the one a `picture.out` node last read, by the node's
+    /// id, or the one an output holds now, as `<node>.<port>`. Its pixels
+    /// are at [`Stage::pixels`] until this is asked again. A picture that
+    /// was never made has no pixels.
+    pub fn picture(&mut self, what: &str) -> Result<(u32, u32), String> {
+        let blob = match what.contains('.') {
+            true => {
+                let (going, ty, slot) = self.output(what)?;
+                if ty != "picture" {
+                    return Err(format!("{what} has the type '{ty}', not picture"));
+                }
+                going.engine.blob(slot).cloned()
+            }
+            false => {
+                let going = self.going.as_ref();
+                let going = going.ok_or("nothing runs: say 'run <sample rate>' first")?;
+                let at = self.names.iter().position(|name| name == what);
+                let at = at.ok_or_else(|| format!("there is no node '{what}' that runs"))?;
+                if going.plan[at].target != Target::Picture {
+                    return Err(format!(
+                        "'{what}' is not a picture.out: name an output, as <node>.<port>"
+                    ));
+                }
+                self.shown.get(what).cloned()
+            }
+        };
+        let blob = blob.unwrap_or_else(|| Blob::from(&[][..]));
+        let size = abi::picture_size(&blob).ok_or("it is not a picture the page can show")?;
+        self.pixels = Some(blob);
+        Ok(size)
+    }
+
+    /// The pixels of the picture [`Stage::picture`] last held: four bytes
+    /// a pixel, red, green, blue and alpha, rows from the top.
+    pub fn pixels(&self) -> &[u8] {
+        let held = self.pixels.as_deref().unwrap_or_default();
+        held.get(abi::PICTURE_HEAD..).unwrap_or_default()
+    }
+
+    /// What an output holds now, as it is written in a `value` line.
+    pub fn read(&self, port: &str) -> Result<String, String> {
+        let (going, ty, slot) = self.output(port)?;
         let engine = &going.engine;
-        Ok(match (*slot, ty.as_str()) {
+        Ok(match (slot, ty) {
             (slot @ Slot::Value(_), _) => engine.value(slot).unwrap_or(0.0).to_string(),
             (slot @ Slot::Colour(_), _) => {
                 let [r, g, b, a] = engine.colour(slot).unwrap_or_default();

@@ -78,6 +78,13 @@ impl Page {
         String::from_utf8(self.memory.data(&self.store)[at..at + length].to_vec()).unwrap()
     }
 
+    /// The pixels of the picture the last `pixels` request named.
+    fn pixels(&mut self) -> Vec<u8> {
+        let at = self.call::<(), u32>("oj_pixels", ()) as usize;
+        let length = self.call::<(), u32>("oj_pixels_len", ()) as usize;
+        self.memory.data(&self.store)[at..at + length].to_vec()
+    }
+
     /// Instantiate a kind's module and tell the core about it.
     fn load(&mut self, id: &str, wasm: &[u8]) {
         let module = Module::new(self.store.engine(), wasm).unwrap();
@@ -238,6 +245,21 @@ fn a_page_runs_every_example_to_the_samples_the_host_renders() {
                 page.say(&format!("watch {from}")),
                 format!("value {from} {size}\nok")
             );
+            // And the page gets the very pixels the host kept for it.
+            let shown = format!("{}x{}", picture.width, picture.height);
+            let node = &picture.node;
+            assert_eq!(
+                page.say(&format!("pixels {node}")),
+                format!("pixels {node} {shown}\nok"),
+                "{name}"
+            );
+            assert!(page.pixels() == picture.rgba, "{name}: the pixels differ");
+            assert_eq!(
+                page.say(&format!("pixels {from}")),
+                format!("pixels {from} {shown}\nok"),
+                "{name}"
+            );
+            assert_eq!(page.pixels().len(), picture.rgba.len(), "{name}");
         }
         ran += 1;
     }

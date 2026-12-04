@@ -29,6 +29,7 @@
 //! | `run <sample rate>` | the patch runs from now on, see [`Stage`] |
 //! | `told` | `print <node> <text>` and `failed <reason>` lines since it was last asked: the newest 1,000, so ask often enough |
 //! | `watch <node>.<port>` | `value <port> <what the output holds now>` |
+//! | `pixels <node>` or `pixels <node>.<port>` | `pixels <what> <width>x<height>` for the picture a `picture.out` node last read or an output holds; its pixels are at [`oj_pixels`] |
 //!
 //! An op that would break a patch that compiles is refused. A patch that a
 //! merge left broken takes any op that applies, so that it can be mended.
@@ -173,6 +174,10 @@ impl Session {
             ["watch", port] if !layout => {
                 let now = self.stage.read(port).map_err(|why| vec![why])?;
                 Ok(vec![format!("value {port} {now}")])
+            }
+            ["pixels", what] if !layout => {
+                let (width, height) = self.stage.picture(what).map_err(|why| vec![why])?;
+                Ok(vec![format!("pixels {what} {width}x{height}")])
             }
             ["peer", name] if !layout => {
                 let clock = Clock::new(name).ok_or_else(|| {
@@ -417,6 +422,21 @@ pub extern "C" fn oj_heard_len() -> usize {
     SESSION.with_borrow(|session| session.stage.heard().len())
 }
 
+/// Where the pixels of the picture the last `pixels` request named are:
+/// four bytes a pixel, red, green, blue and alpha, rows from the top, as a
+/// canvas takes them. [`oj_pixels_len`] says how many bytes. They stay
+/// until the next `pixels` request.
+#[no_mangle]
+pub extern "C" fn oj_pixels() -> *const u8 {
+    SESSION.with_borrow(|session| session.stage.pixels().as_ptr())
+}
+
+/// How many bytes the pixels at [`oj_pixels`] are.
+#[no_mangle]
+pub extern "C" fn oj_pixels_len() -> usize {
+    SESSION.with_borrow(|session| session.stage.pixels().len())
+}
+
 /// Where the last answer is, as UTF-8.
 #[no_mangle]
 pub extern "C" fn oj_answer() -> *const u8 {
@@ -594,6 +614,35 @@ mod tests {
         assert_eq!(s.say("set j.seed 2", 0), "undo unset j.seed\nok");
         let calls: usize = (0..10).map(|_| block(&mut s)).sum();
         assert_eq!(calls, 1);
+    }
+
+    #[test]
+    fn a_page_asks_for_the_pixels_of_a_picture_by_node_or_by_output() {
+        let mut s = session();
+        let fill = "kind picture.fill\nin width value default=4\nout picture value picture";
+        let show =
+            "kind picture.out\nclock own\nin rate value default=30\nin picture value picture";
+        assert_eq!(s.say(&format!("kind\n{fill}"), 0), "ok");
+        assert_eq!(s.say(&format!("kind\n{show}"), 0), "ok");
+        let patch = "node a picture.fill\nnode show picture.out\nnode saw audio.saw\n\
+                     wire a.picture -> show.picture";
+        assert_eq!(s.say(&format!("load\n{patch}"), 0), "ok");
+        assert!(s.say("pixels show", 0).ends_with("refused"));
+        assert_eq!(s.say("run 48000", 0), "ok");
+        block(&mut s);
+        // No kind ran here, so no picture was made: one without pixels.
+        assert_eq!(s.say("pixels show", 0), "pixels show 0x0\nok");
+        assert_eq!(s.say("pixels a.picture", 0), "pixels a.picture 0x0\nok");
+        assert!(s.stage().pixels().is_empty());
+        assert_eq!(
+            s.say("pixels saw", 0),
+            "why 'saw' is not a picture.out: name an output, as <node>.<port>\nrefused"
+        );
+        assert_eq!(
+            s.say("pixels saw.audio", 0),
+            "why saw.audio has the type 'audio', not picture\nrefused"
+        );
+        assert!(s.say("pixels nobody", 0).ends_with("refused"));
     }
 
     #[test]
