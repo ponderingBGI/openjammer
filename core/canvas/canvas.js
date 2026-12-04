@@ -34,6 +34,7 @@ const state = {
   held: null, // the node under the hand: { id, x, y }
   lift: null, // the drawing under the hand: { id, from, dx, dy } or { id, w, h }
   writing: null, // the drawing whose text is being written
+  pen: null, // "arrow" or "ink" while the hand draws one
   values: new Map(), // "node.port" -> what the output holds
   watched: new Set(),
   view: { x: 0, y: 0, zoom: 1 },
@@ -622,13 +623,22 @@ function drawNotes() {
     const made = state.made.get(id);
     if (made) {
       const at = place(id);
-      return { x: at.x + made.el.offsetWidth / 2, y: at.y + made.el.offsetHeight / 2 };
+      const [hw, hh] = [made.el.offsetWidth / 2, made.el.offsetHeight / 2];
+      return { x: at.x + hw, y: at.y + hh, hw, hh };
     }
     const drawn = state.layout.nodes.get(id);
     if (!drawn) return null;
     const box = boxes.get(id);
     const at = spot(id, drawn);
-    return { x: at.x + (box?.offsetWidth ?? 0) / 2, y: at.y + (box?.offsetHeight ?? 0) / 2 };
+    const [hw, hh] = [(box?.offsetWidth ?? 0) / 2, (box?.offsetHeight ?? 0) / 2];
+    return { x: at.x + hw, y: at.y + hh, hw, hh };
+  };
+  // An arrow stops at the edge of what it points at, where its head is seen.
+  const edge = (p, q) => {
+    if (!p.hw) return p;
+    const [dx, dy] = [q.x - p.x, q.y - p.y];
+    const t = Math.min(dx ? (p.hw + 6) / Math.abs(dx) : Infinity, dy ? (p.hh + 6) / Math.abs(dy) : Infinity);
+    return t >= 1 ? p : { x: p.x + dx * t, y: p.y + dy * t };
   };
   const svg = (into, name, set) => {
     const made = document.createElementNS(SVG, name);
@@ -688,10 +698,11 @@ function drawNotes() {
   for (const { node, stroke, x, y, colour } of strokes) {
     const id = stroke.dataset.drawn;
     if (node.kind === "draw.arrow") {
-      const a = middle(text(node, "from")) ?? { x, y };
+      const start = middle(text(node, "from")) ?? { x, y };
       const lift = lifted(id);
       const far = lift?.from ? { x: lift.from.x2 + lift.dx, y: lift.from.y2 + lift.dy } : { x: number(node, "x2", 100), y: number(node, "y2", 0) };
-      const b = middle(text(node, "to")) ?? far;
+      const stop = middle(text(node, "to")) ?? far;
+      const [a, b] = [edge(start, stop), edge(stop, start)];
       const line = number(node, "line", 1);
       const turn = Math.atan2(b.y - a.y, b.x - a.x);
       const barb = (by) => `${b.x - Math.cos(turn + by) * (8 + line * 3)} ${b.y - Math.sin(turn + by) * (8 + line * 3)}`;
@@ -944,11 +955,83 @@ async function putNow(lift) {
   drawNotes();
 }
 
-async function addDrawn(kind, at) {
-  const base = kind === "draw.text" ? "note" : "box";
+// A name that no node and no drawing has yet.
+function freeId(base) {
   const taken = (id) => state.patch.nodes.has(id) || state.layout.nodes.has(id);
   let id = base;
   for (let n = 2; taken(id); n++) id = `${base}${n}`;
+  return id;
+}
+
+// ---- The pen: an arrow or a line of ink drawn by hand ---------------------------
+
+let sketch = null; // the line that follows the pen until it is lifted
+
+function pen(what) {
+  // A line that is being drawn is let go with the pen.
+  if (drag?.kind === "pen") {
+    drag = null;
+    sketch?.remove();
+  }
+  state.pen = state.pen === what ? null : what;
+  document.body.classList.toggle("pen", Boolean(state.pen));
+  byId("arrow").setAttribute("aria-pressed", String(state.pen === "arrow"));
+  byId("ink").setAttribute("aria-pressed", String(state.pen === "ink"));
+  if (state.pen === "arrow") say("Draw an arrow: drag from one thing to another, or across the paper. Esc puts the pen down.");
+  else if (state.pen === "ink") say("Draw with ink: drag on the paper. Esc puts the pen down.");
+  else say("");
+}
+
+// The node, note or box under a point, for an arrow to follow.
+function itemAt(x, y) {
+  const under = document.elementFromPoint(x, y);
+  const node = under?.closest?.(".node")?.dataset.id;
+  if (node) return node;
+  const note = under?.closest?.(".note")?.dataset.drawn;
+  if (note) return note;
+  const p = toWorld(x, y);
+  const inside = (el) => p.x >= el.offsetLeft && p.x <= el.offsetLeft + el.offsetWidth && p.y >= el.offsetTop && p.y <= el.offsetTop + el.offsetHeight;
+  return [...notes.querySelectorAll(".box")].reverse().find(inside)?.dataset.drawn ?? null;
+}
+
+function trace(done) {
+  sketch ??= document.createElementNS(SVG, "svg");
+  sketch.setAttribute("class", "stroke wet");
+  const line = document.createElementNS(SVG, "polyline");
+  const ends = done.pen === "arrow" ? [done.points[0], done.points.at(-1)] : done.points;
+  line.setAttribute("points", ends.map((p) => `${p.x},${p.y}`).join(" "));
+  sketch.replaceChildren(line);
+  if (!sketch.isConnected) world.append(sketch);
+}
+
+// Write down what the pen drew.
+async function inked(done, x, y) {
+  sketch?.remove();
+  const first = done.points[0];
+  const last = done.points.at(-1);
+  let id;
+  let line;
+  if (done.pen === "arrow") {
+    const to = itemAt(x, y);
+    const far = Math.hypot(last.x - first.x, last.y - first.y) >= 12;
+    // An arrow goes somewhere: to another thing, or some way over the paper.
+    if (!(done.from && to && done.from !== to) && !far) return;
+    id = freeId("arrow");
+    const end = (name, item) => (item ? ` ${name}=${quote(item)}` : "");
+    line = `layout node ${id} draw.arrow x=${Math.round(first.x)} y=${Math.round(first.y)} x2=${Math.round(last.x)} y2=${Math.round(last.y)}${end("from", done.from)}${end("to", to === done.from ? null : to)}`;
+  } else {
+    if (done.points.length < 2) return;
+    id = freeId("ink");
+    const points = done.points.map((p) => `${Math.round(p.x - first.x)},${Math.round(p.y - first.y)}`).join(" ");
+    line = `layout node ${id} draw.ink x=${Math.round(first.x)} y=${Math.round(first.y)} points=${quote(points)}`;
+  }
+  if (!(await act([line]))) return;
+  drawNotes();
+  choose({ drawn: id });
+}
+
+async function addDrawn(kind, at) {
+  const id = freeId(kind === "draw.text" ? "note" : "box");
   const [x, y] = [Math.round(at.x), Math.round(at.y)];
   const line = kind === "draw.text" ? `layout node ${id} draw.text x=${x} y=${y} size=20 text="note"` : `layout node ${id} draw.rect x=${x - 130} y=${y - 90} w=260 h=180 round=12`;
   if (!(await act([line]))) return;
@@ -1139,7 +1222,11 @@ paper.addEventListener("pointerdown", (event) => {
   const field = target.closest?.(".field");
   const node = target.closest?.(".node");
   if (state.wiring && !dot) letGo();
-  if (dot) {
+  if (state.pen && event.button === 0 && !target.closest?.(".writing")) {
+    event.preventDefault();
+    document.activeElement?.blur?.();
+    drag = { kind: "pen", pen: state.pen, x: event.clientX, y: event.clientY, points: [toWorld(event.clientX, event.clientY)], from: state.pen === "arrow" ? itemAt(event.clientX, event.clientY) : null, moved: false };
+  } else if (dot) {
     event.preventDefault();
     if (state.wiring) return finish(dot);
     hang(dot, event.clientX, event.clientY);
@@ -1220,6 +1307,14 @@ addEventListener("pointermove", (event) => {
     made.el.style.top = `${state.held.y}px`;
     drawWires();
     drawNotes();
+  } else if (drag.kind === "pen") {
+    const at = toWorld(event.clientX, event.clientY);
+    const last = drag.points.at(-1);
+    // An arrow is its two ends. Ink keeps a point every few steps of the
+    // hand, and not without end.
+    if (drag.pen === "arrow") drag.points = [drag.points[0], at];
+    else if (Math.hypot(at.x - last.x, at.y - last.y) >= 4 / state.view.zoom && drag.points.length < 400) drag.points.push(at);
+    trace(drag);
   } else if (drag.kind === "lift") {
     const [by, down] = [dx / state.view.zoom, dy / state.view.zoom];
     state.lift = drag.size ? { id: drag.id, w: Math.max(40, drag.w + by), h: Math.max(40, drag.h + down) } : { id: drag.id, from: drag.from, dx: by, dy: down };
@@ -1236,6 +1331,9 @@ addEventListener("pointerup", (event) => {
     state.made.get(done.id)?.el.classList.remove("carried");
     if (done.moved && state.held) moveTo(done.id, state.held.x, state.held.y);
     else state.made.get(done.id)?.el.focus({ preventScroll: true });
+  } else if (done.kind === "pen") {
+    if (done.pen === "arrow") done.points = [done.points[0], toWorld(event.clientX, event.clientY)];
+    inked(done, event.clientX, event.clientY);
   } else if (done.kind === "lift") {
     if (done.moved && state.lift) putDrawn(state.lift);
     else notes.querySelector(`[data-drawn="${CSS.escape(done.id)}"]`)?.focus({ preventScroll: true });
@@ -1276,6 +1374,7 @@ addEventListener("pointercancel", () => {
     draw();
   }
   drag = null;
+  sketch?.remove();
   letGo();
 });
 
@@ -1355,6 +1454,7 @@ addEventListener("keydown", (event) => {
   if (key === "Escape") {
     if (!palette.hidden) return shut();
     if (state.wiring) return letGo();
+    if (state.pen) return pen(state.pen);
     for (const open of document.querySelectorAll("details[open]")) open.open = false;
     return choose(null);
   }
@@ -1375,7 +1475,9 @@ addEventListener("keydown", (event) => {
   } else if (key === "t" || key === "T" || key === "b" || key === "B") {
     event.preventDefault();
     addDrawn(key.toLowerCase() === "t" ? "draw.text" : "draw.rect", toWorld(state.pointer.x, state.pointer.y));
-  } else if (key === "f" || key === "F") fit();
+  } else if (key === "a" || key === "A") pen("arrow");
+  else if (key === "i" || key === "I") pen("ink");
+  else if (key === "f" || key === "F") fit();
   else if (key === "+" || key === "=") zoomAt(innerWidth / 2, innerHeight / 2, 1.2);
   else if (key === "-") zoomAt(innerWidth / 2, innerHeight / 2, 1 / 1.2);
   else if (key === "Delete" || key === "Backspace") {
@@ -1429,6 +1531,8 @@ byId("add").addEventListener("click", (event) => {
 });
 byId("note").addEventListener("click", () => addDrawn("draw.text", toWorld(innerWidth / 2, innerHeight / 2)));
 byId("box").addEventListener("click", () => addDrawn("draw.rect", toWorld(innerWidth / 2, innerHeight / 2)));
+byId("arrow").addEventListener("click", () => pen("arrow"));
+byId("ink").addEventListener("click", () => pen("ink"));
 byId("undo").addEventListener("click", () => step(state.undo, state.redo));
 byId("redo").addEventListener("click", () => step(state.redo, state.undo));
 byId("fit").addEventListener("click", fit);
