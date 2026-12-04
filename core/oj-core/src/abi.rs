@@ -23,6 +23,9 @@ use alloc::vec::Vec;
 
 /// Bytes of one page of a module's memory.
 pub const PAGE: usize = 65536;
+/// Which interface between host and kind this is. It goes up when a module
+/// built before would no longer be laid out or called the way it expects.
+pub const VERSION: u32 = 1;
 /// An event port's buffer starts with its count, padded so events are aligned.
 pub const EVENT_HEAD: usize = 16;
 /// Bytes of one event in a kind's memory: the frame and three words.

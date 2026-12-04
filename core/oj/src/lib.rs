@@ -1,11 +1,13 @@
 //! The Openjammer host library behind the `oj` command.
 //!
 //! [`kinds`] finds kind folders and builds them, [`sandbox`] runs them, and
-//! [`render`] ties both to the core's engine on the offline clock.
+//! [`render`] ties both to the core's engine on the offline clock. [`trust`]
+//! pins the kinds of a patch and [`freeze`] keeps them, built, beside it.
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
 pub mod confine;
+pub mod freeze;
 pub mod hash;
 pub mod kinds;
 pub mod layout;
