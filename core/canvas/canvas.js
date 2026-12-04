@@ -968,6 +968,11 @@ function freeId(base) {
 let sketch = null; // the line that follows the pen until it is lifted
 
 function pen(what) {
+  // A line that is being drawn is let go with the pen.
+  if (drag?.kind === "pen") {
+    drag = null;
+    sketch?.remove();
+  }
   state.pen = state.pen === what ? null : what;
   document.body.classList.toggle("pen", Boolean(state.pen));
   byId("arrow").setAttribute("aria-pressed", String(state.pen === "arrow"));
