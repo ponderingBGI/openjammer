@@ -1,0 +1,621 @@
+# Openjammer core
+
+The new foundation, built beside the current app. A patch is a text file of nodes and wires. Each node runs a kind, which is a small plugin compiled to WebAssembly and run in a sandbox. The `oj` command checks, edits and renders patches.
+
+The design and the reasons for it: [Openjammer core: a new foundation](https://claude.ai/artifact/San2eThqRe9Wp85W38j5me).
+
+## Try it
+
+You need Rust with the `wasm32-unknown-unknown` target (the repo's `rust-toolchain.toml` installs both).
+
+```bash
+cd core
+cargo build --release
+./target/release/oj check  examples/wobble.oj
+./target/release/oj render examples/wobble.oj --seconds 4 --out wobble.wav
+./target/release/oj bench 1000
+```
+
+The first run compiles each kind once (about 0.1 s each) and caches the result. Edit a `kind.rs` and only that kind is rebuilt on the next run.
+
+## A patch
+
+```
+node lfo    ctl.lfo        rate=0.5
+node sweep  ctl.scale      low=200 high=2400
+node osc    audio.saw      freq=110 level=0.4
+node lp     audio.lowpass
+node out    audio.out
+
+wire lfo.value   -> sweep.value
+wire sweep.value -> lp.cutoff
+wire osc.audio   -> lp.audio
+wire lp.audio    -> out.audio
+```
+
+Every line is an op. The same six ops edit a patch and are the file format:
+
+| Op | Meaning |
+|---|---|
+| `node <id> <kind> [port=value ...]` | add a node |
+| `del <id>` | remove a node and its wires |
+| `wire <a.out> -> <b.in>` | connect an output to an input (one wire per input) |
+| `unwire <b.in>` | disconnect an input |
+| `set <a.in> <value>` | give a value input a constant |
+| `unset <a.in>` | return it to the kind's default |
+
+A parameter is a value input. Wire something into it and it is modulated; leave it unwired and it holds its constant. There is no separate parameter system.
+
+A constant is written by its type: a number as `0.5`, a colour as `red,green,blue` or `red,green,blue,alpha` with no spaces (`1,0.5,0`), and a text in double quotes (`prompt="a red fox"`). Inside the quotes, `\"` is a quote, `\\` a backslash and `\n` a new line.
+
+`oj op <patch> <op>` applies one op, appends it to the file only if the patch still compiles, and prints the op that undoes it:
+
+```
+$ oj op song.oj set lp.cutoff 800
+applied: set lp.cutoff 800
+undo:    unset lp.cutoff
+$ oj op song.oj set osc.freq 99999
+node 'osc': freq=99999 is outside 20..20000
+the op was refused and the file is unchanged
+```
+
+`oj fmt <patch>` rewrites the file as the shortest op list that builds the same patch. It drops comments.
+
+## A kind
+
+A kind is a folder named after its id with three files. All three are required.
+
+```
+kinds/audio.lowpass/
+  kind.oj      the ports
+  kind.rs      the code
+  README.md    what it does, what to watch for, one example patch
+```
+
+`kind.oj`:
+
+```
+kind audio.lowpass
+in  audio  stream
+in  cutoff value default=1000 min=20 max=20000 unit=Hz
+out audio  stream
+```
+
+`kind.rs`:
+
+```rust
+/// The filter's last output sample.
+pub struct State {
+    last: f32,
+}
+
+pub fn process(state: &mut State, p: &Ports) {
+    let w = 6.2831855 * p.value(IN_CUTOFF) / p.sample_rate;
+    let k = w / (1.0 + w);
+    for (out, sample) in p.output(OUT_AUDIO).iter_mut().zip(p.input(IN_AUDIO)) {
+        state.last += k * (sample - state.last);
+        *out = state.last;
+    }
+}
+```
+
+`oj` generates the `IN_*` and `OUT_*` constants from `kind.oj` and supplies `Ports` (`oj/src/kind_prelude.rs`). `State` starts as all zero bytes and is one per node.
+
+### Ports: flow and type
+
+A port line is `in|out <name> <flow> [<type>] [key=value ...]`.
+
+| Flow | What moves | Types |
+|---|---|---|
+| `stream` | one sample per frame | `audio` (the default) |
+| `value` | one thing per block; the latest wins | `number` (the default), `colour`, `text`, `picture`, `bytes`, or a name of your own with a dot in it |
+| `event` | things that happen on an exact frame of the block | `note`, `trigger` (name one) |
+
+A wire joins two ports of the same flow and the same type. Anything else needs a converter kind between them, and `oj check` says so.
+
+### Colour and text
+
+A `colour` is four numbers: red, green, blue and alpha in linear light, where 1 is full. A kind reads one with `p.colour(port)` and writes one with `p.set_colour(port, [r, g, b, a])`. `colour.hsv`, `colour.mix` and `colour.split` are the shipped kinds.
+
+A `text` can be any length. A kind reads one with `p.text(port)` and writes one with `p.set_text(port, text)` or `p.write(port, format_args!("{} dB", level))`. An output a kind does not write in a block keeps its text. Wiring a text hands on a pointer, never a copy, and the same text written again does not count as a change. `text.join` and `text.number` are the shipped kinds, and the host kind `ctl.print` shows a text each time it changes.
+
+`examples/label.oj` shows a sweep as a colour and as a line of text.
+
+### Pictures and bytes
+
+A `picture` is one frame of pixels: 8-bit sRGB with straight alpha, four bytes a pixel, rows from the top. A video is a picture that changes. A kind reads one with `p.picture(port)`, which gives `width`, `height` and `pixels`, and makes one with `p.new_picture(port, width, height)`, which returns the pixels to fill. `srgb_byte(linear)` and `linear_light(byte)` convert between a pixel's bytes and the linear light a `colour` uses. The engine refuses a picture whose size does not match its pixels.
+
+`picture.fill`, `picture.blend` and `picture.average` are the shipped kinds. `picture.average` is the bridge to everything else: its `brightness` and `colour` outputs let a picture drive a sound or a lamp with one wire. The host kind `picture.out` shows a picture, and `oj render --pictures DIR` writes the last one each such node read as `DIR/<node>.png`. `examples/wash.oj` fades between two pictures and lets a tone follow the brightness.
+
+`bytes` is anything else, read with `p.bytes(port)` and made with `p.new_bytes(port, len)`. A type name with a dot in it, such as `model.weights`, is a type of your own: the core hands it on untouched and a wire joins it only to a port of the same name. That is how a handle from another system passes through a patch.
+
+Text, pictures and bytes are **blobs**: they never change once made, a wire hands on a pointer, and the same bytes written again do not count as a change. A kind with a blob port has value ports only, because blobs are made off the audio clock (see below).
+
+### Events
+
+An event port carries a list of events per block, in frame order. A `trigger` means "now" and carries one number. A `note` is a MIDI 2.0 channel voice message, so a note has 16-bit velocity.
+
+```
+kind note.steps
+in  step  event trigger
+in  s1    value default=60 min=-1 max=127
+out notes event note
+```
+
+```rust
+for trigger in p.events(IN_STEP) {
+    let frame = trigger.frame as usize;
+    p.emit(OUT_NOTES, Event::note_on(frame, 60, 0.8));
+}
+```
+
+`p.events(port)` reads an input and `p.emit(port, event)` writes an output. `Event::trigger`, `Event::note_on` and `Event::note_off` build events, `event.value()` and `event.note()` read them, and `key_hz(key)` turns a MIDI key into a frequency. A kind that plays notes walks its frames and applies each event on its own frame (`kinds/audio.pluck/kind.rs` shows how), so timing does not depend on the block size.
+
+One output holds at most 64 events per block; `emit` returns `false` for the ones that do not fit. An event whose frame is past the end of the block is moved to the block's last frame. An event list starts every block empty, so a kind that fails emits nothing.
+
+### Formats: channels and converters
+
+A type can come in more than one format. Audio has a channel count and a picture a pixel format. A port says what it takes or gives with `formats=`, most wanted first; without it a stream is mono and a picture is `rgba8`.
+
+```text
+kind audio.gain
+in  audio  stream formats=1,2        # takes mono or stereo
+in  gain   value default=1 min=0 max=4 unit=x
+out audio  stream formats=as:audio   # gives what it was given
+```
+
+- Channel counts run from 1 to 64; `mono` and `stereo` may be written for 1 and 2. `formats=as:<input>` on an output means it always has the format of that input.
+- You never choose a format in a patch. The receiving side says what it takes and the sending side decides: an output gives the first format in its own list that every reader takes. `oj check <patch> --formats` shows what each wire carries.
+- When two ends share no format, the compiler looks for a kind that says `converts <type> <from> -> <to>` and puts it on the wire: `audio.mono` (`converts audio 2 -> 1`) and `audio.widen` (`converts audio 1 -> 2`) are shipped. The converter is a node named after the input it leads to, such as `lp/~audio`. Where no kind converts, the wire is refused and the message names both sides.
+- In `kind.rs`, `p.channels(IN_AUDIO)` is the count for this run, and `p.input_channel(IN_AUDIO, 0)` and `p.output_channel(OUT_AUDIO, 1)` are single channels. `p.input` and `p.output` are the first channel, so a mono kind needs none of this.
+- `audio.out` takes one or two channels. A render is stereo as soon as one `audio.out` gets a stereo stream, and a mono output is then heard on both sides.
+
+`audio.pan` places a mono sound in stereo, `audio.gain` works on either, and `examples/wide.oj` is a stereo patch. The other shipped audio kinds are mono; a stereo stream wired into one is mixed down by `audio.mono`.
+
+### Clocks
+
+A clock decides when a node runs. The compiler picks each node's clock; a patch never names one.
+
+- A node with a stream or an event port runs on the **audio clock**, once per block.
+- A kind whose manifest says `clock own` makes every node of it a clock of its own, ticked by the host at the rate on its first input. Lighting universes and displays will be kinds like this. Such a kind has value ports only.
+- Any other node runs on the clock of the nodes that read it. If they are on different clocks, or nothing reads it, it runs on the audio clock.
+- A node with a text, picture or bytes port never runs on the audio clock, because making one makes new memory. When the rule above would put it there, it runs on the **main clock** instead, which the host ticks 60 times a second.
+
+Only values cross between clocks, and the reader sees the latest one. So a slow clock can follow something on the audio clock with one wire and no converter. On a clock of its own a kind's `p.frames` is the number of audio frames until its next tick, as a block's is, which keeps `p.seconds()` right. Before time starts, every node on such a clock or on the main clock runs once with `p.frames` at 0, so its values exist before anything reads them.
+
+### Jobs
+
+A kind whose manifest says `clock job` is a job: work that may take long and that nothing should wait for, such as making a picture.
+
+- A job runs when its inputs change, not on every tick. Until then its outputs keep what they had.
+- A job is a function of its inputs. Its `State` is cleared before every run, and it may run for up to ten minutes where another kind has a tenth of a second (`limit time` in its manifest sets another length, and `OJ_JOB_SECONDS` overrides it for every job).
+- Its result is kept under a hash of the kind's files, the inputs and the sample rate. A job starts from clean outputs each time, and a result that depends on anything else (a file, a service, the time) needs an input that changes with it, such as a seed or a version text. The same request again, in this run or a later one, is answered from the kept results without running; `oj render` prints how many jobs ran and how many were answered. Results are kept in `~/.cache/openjammer/results`, or the folder in `OJ_STORE`; an empty `OJ_STORE` keeps them for one run only. A run holds at most 256 MiB of results in memory and lets go of the oldest first.
+- Every job has two more outputs than its manifest lists: `busy` and `progress`. A render waits for each job, so there they read 0 and 1 once it has run; they exist so that a patch is ready for an engine that does not wait.
+- A job has value ports only and always runs on the main clock.
+
+`picture.plasma` is the shipped job and `examples/still.oj` uses it.
+
+### Workers
+
+A job that needs what a sandboxed kind cannot have (the network, a GPU, a large library, a model) is run by a **worker**: a separate program in any language. This is how image generation and other outside services join a patch. The kind's folder holds `kind.oj`, `README.md` and the program, and the manifest names it and what it needs:
+
+```
+kind image.generate
+clock job
+worker ./generate
+needs net api.example.com
+needs env EXAMPLE_API_KEY
+in  prompt  value text
+out picture value picture
+```
+
+- `worker ./file` is a file in the kind's folder; a bare name such as `python3 worker.py` is a program on the path.
+- `needs net [host]` opens the network, `needs files read|write <folder>` opens a folder (from the root or from `~/`), and `needs env <NAME>` passes one environment variable. A worker gets nothing else: it starts with an almost empty environment, in its kind's folder.
+- **You allow it first.** A worker is a program on your computer, so `oj render` refuses a kind with one until you run `oj grant <kind> [<patch>]`, which shows the program and its `needs` lines and records your yes in `~/.config/openjammer/grants` (or the file in `OJ_GRANTS`). The yes is for that exact version: when any file in the kind's folder changes, hidden files and the README too, it is asked again. The folder is looked at once more just before the program starts.
+- **On Linux it is confined** to what it asked for: it reads its own folder, the system's programs and the folders it named, writes a scratch folder and the folders it named, and reaches the network only with `needs net`. Without that line it can open no network socket at all, TCP or UDP. The host on a `needs net` line is for you to read; the system opens or closes the network as a whole. Elsewhere, and on Linux older than 6.2, a worker is not confined: `oj` prints a note, and `OJ_REQUIRE_SANDBOX=1` refuses to start it.
+- The engine starts the program once and keeps it for every job of that kind, so a model is loaded once. A worker that fails, sends something that does not fit its ports, or does not answer in ten minutes (`OJ_JOB_SECONDS` changes that) fails that job, and the next job gets a fresh program.
+
+The two talk over the program's standard input and output. The engine sends `run`, then for each input a line `in <port> <type> <bytes>` followed by that many bytes and a new line, then `end`. The worker answers with any number of `progress <0 to 1>` lines, then for each output `out <port> <type> <bytes>` with its bytes and a new line, then `done`; or with `fail <reason>`. A number travels as text (`0.5`), a colour as four numbers with commas, a text as UTF-8, and a picture as 16 bytes of header (width, height, the format word 1 and a spare word, each four bytes, low byte first) followed by four sRGB bytes a pixel. A worker must send every output its kind has, a line of at most 4096 bytes, and nothing when no job is running; otherwise the job fails. The results of a worker are kept like those of any job.
+
+`ctl.probe` is a host kind with its own clock: it reads four numbers `rate` times a second, and `oj render --values FILE.csv` writes what it read. `ctl.print` is its twin for text: `oj render` prints a line each time the text it reads has changed. `oj check <patch> --clocks` lists the clock of every node. `examples/follow.oj` reads a level from the audio clock and a sweep that runs on the probe's clock.
+
+One thread runs every clock today, in time order: ticks that are due at the same moment run with a clock that another reads from first. Clocks on their own threads arrive with live output.
+
+Kinds are looked up in this order, and the first folder that has a kind wins, so a patch can override a shipped kind by copying its folder:
+
+1. `kinds/` beside the patch
+2. `--kinds DIR`
+3. `$OJ_KINDS`
+4. `~/.config/openjammer/kinds`
+5. the shipped `core/kinds`
+
+### Limits and failure
+
+Every kind is held to a time and a memory, and says what its outputs do when it fails.
+
+- One run of a node may take a tenth of a second, and a job ten minutes. `limit time <seconds>` in `kind.oj` sets another length. The watchdog looks 20 times a second, so a kind is stopped up to a twentieth of a second after its time is up, never before.
+- A kind may use 256 MiB for all its nodes together: their states, the texts and pictures they are given and the ones they make. `limit memory <mebibytes>` sets another size. A kind starts with about 1 MiB of its own. A worker program's memory is not limited yet, so a kind run by a worker cannot have this line.
+- A kind that panics, runs out of time or asks for more memory than it may use has failed. That node is stopped for good, `oj render` names it with the reason and exits non-zero, and the rest of the patch keeps running.
+- Each output of a failed node then does what its port says. A value keeps what it last held (`fail=hold`), so a lamp stays lit and a fader stays where it was; write `fail=zero` on a value that must drop, such as a gate. A stream goes silent (`fail=zero`); write `fail=bypass` on an effect's output and it carries the stream input of the same name, or the kind's first stream input, so the sound passes untouched. `audio.lowpass` does. An event output sends nothing.
+- A job that fails is not stopped for good. It is a function of its inputs, so its outputs do what their ports say, nothing is kept for those inputs, and it runs again when they change.
+
+```text
+kind my.reverb
+limit memory 64
+in  audio stream
+out audio stream fail=bypass
+out level value  fail=zero
+```
+
+### A kind made of a patch
+
+A kind can be a patch instead of source: a few nodes that are used as one. Its folder holds `patch.oj` in place of `kind.rs`, and every port in `kind.oj` ends in where it leads inside.
+
+```text
+kind audio.sweep
+in  audio  stream                                    -> lp.audio
+in  rate   value default=0.5 min=0.001 max=100 unit=Hz -> lfo.rate
+out audio  stream                                    <- lp.audio
+```
+
+- An input leads to one or more inputs inside (`-> first.by second.by`), and an output comes from one output inside (`<- lp.audio`). Both ends carry the same flow and type.
+- A number, colour or text input states its `default=`. The inputs it leads to are set to that, or to what the node using the kind sets, and a wire into the port reaches all of them. The range in the manifest holds what a patch may `set`; a wired value is held to the range of the port inside.
+- Before anything is scheduled, a node of such a kind is replaced by the nodes inside it, so it costs nothing while running. Inside the node `wah` the node `lp` is `wah/lp`: that is the name in `oj check --clocks` and in a failure report.
+- The nodes inside may be of kinds made of a patch themselves, as deep as you like. A kind may not contain itself.
+- Such a kind has no `clock`, `limit`, `needs` or `worker` line and no `fail=`: the nodes inside have their own.
+
+`audio.sweep` is the shipped one and `examples/sweep.oj` uses it twice.
+
+`oj kinds` lists every kind with its ports, ranges and where it was found; `oj kinds --json` prints the same for programs. Name a patch (`oj kinds song.oj`) to include the kinds in the `kinds/` folder beside it.
+
+## The engine as a service
+
+`oj serve song.oj` keeps a patch running and listens on the socket `song.oj.sock` beside it. Everything that edits or shows a running patch is a client of that socket: `oj tell`, an agent, [the canvas](#the-canvas), and later controller surfaces.
+
+```bash
+oj serve song.oj &
+oj tell song.oj set lp.cutoff 800        # an op: applied to what runs and to the file
+oj tell song.oj watch lfo.value --listen 2   # what a port holds, as it changes
+oj tell song.oj stop
+```
+
+A client says `hello oj 1` and then one request a line. `oj tell` does the greeting for you and prints the answer.
+
+| Request | Answer |
+|---|---|
+| an op (`node`, `del`, `wire`, `unwire`, `set`, `unset`) | `undo <op>` for each op that undoes it, then `ok`; or `why <reason>` lines, then `refused` |
+| `watch <node.port>`, `unwatch <node.port>` | `value <node.port> <value>` now and whenever the output changes, at most 30 times a second. A number, colour or text is written as in a patch; a picture as `picture 64x64`. An output of a kind made of a patch is the output inside that it comes from |
+| `pixels <node.port>`, `pixels <node.port> <longest side>` | `pixels <node.port> <width>x<height> <base64>`: the picture the output holds now, four bytes a pixel (red, green, blue, alpha), rows from the top. A picture with a side longer than asked (256 when nothing is asked, at most 1024) is made smaller by leaving pixels out. A picture that was never made is `0x0` with no pixels |
+| `patch` | the patch that runs, as `is <op>` lines |
+| `kinds` | one `kind <json>` line per kind |
+| `check` | `ok` when the patch file and the kinds on disk are what runs |
+| `layout`, `layout <op>` | the layout file as `at <op>` lines; or an op on it, answered like an op |
+| `sync` | every edit so far as a `stamped <line>`, then `ok`; from then on this client also hears `stamped <line>` for each edit made here |
+| `merge <stamped op>` | `ok` once the edit is in the log; `op <op>` lines go to everyone for what it changed |
+| `layout merge <stamped op>` | the same for the layout: a client that said `sync` hears `layout stamped <line>` for each edit of the layout, and gives one made elsewhere back with this |
+| `stop`, `bye` | end the service, or the conversation |
+
+To every client the engine also says `op <op>` for each op it took from anyone, `failed <reason>` when a node fails, `print <node> <text>` for a `ctl.print`, `layout <op>` for each op on the layout, `reloaded` when it took over a patch file that something else changed, and `problem <reason>` when a file on disk could not be used.
+
+- An op that would not compile is refused and changes nothing. The patch that last compiled keeps running whatever arrives.
+- The engine follows the files. Save the patch in an editor, or run `oj op` on it, and the engine takes the new file over; if it does not compile, the engine says why and keeps running the patch as it was. Edit a kind's `kind.rs` and the rebuilt kind takes the place of the old one between two blocks. Kinds are built on a thread of their own, so the patch does not wait for the compiler.
+- A node that is still there after an edit keeps its state, what its outputs last held and the beat of its clock. A rebuilt kind's nodes keep their state when the new `State` has the same size. A node that is deleted and added again starts new.
+- The socket file is for its owner alone. `--tcp 127.0.0.1:0` listens on a TCP port of this computer instead, for systems without socket files: `song.oj.sock` is then a small file holding the address and a secret word that a client must say in its greeting, so a web page that posts to the port is turned away. The engine refuses to listen on any address that is not this computer's own.
+- **A page in a browser** comes in over WebSocket: `oj serve song.oj --ws 127.0.0.1:0` opens a second door and writes its address and a secret word into `song.oj.ws`, a file for its owner alone. The page says the same lines, one text message each, and starts with `hello oj 1 <word>`; whoever opens the page gives it the address and the word, because a page cannot read the file. A page without the word is turned away, and so is one that reached the door under a name that is not this computer's.
+
+  ```js
+  const ws = new WebSocket("ws://127.0.0.1:41234");
+  ws.onopen = () => { ws.send("hello oj 1 " + word); ws.send("watch lfo.value"); };
+  ws.onmessage = (m) => console.log(m.data);   // "ok oj 1", "value lfo.value 0.42", "ok", ...
+  ```
+- A served patch is not heard yet: its sound is made and let go until live audio is built. Values, colours, texts, pictures and jobs are live. A job holds the engine while it runs.
+
+## The canvas
+
+The canvas is a page that shows a served patch as it runs and edits it. It is a client of the engine like `oj tell`: every edit is an op the engine is asked for and may refuse.
+
+```bash
+oj serve song.oj --ws 127.0.0.1:0 &
+oj canvas song.oj                     # prints the link: http://127.0.0.1:41234/#<word>
+```
+
+Open the link in a browser on the same computer. The engine hands out the page at its WebSocket door, so nothing else has to run and nothing is fetched from the internet.
+
+- **Nodes and wires.** Each node is a card with its inputs on the left and its outputs on the right. A port's colour says what it carries: sound, a number, a text, a picture or a colour. An output that holds a value shows it as it changes.
+- **Pictures.** A node that makes a picture shows it, and so does a `picture.out` for the picture it is given. The page asks the engine for them a few times a second, 160 pixels wide at most.
+- **Notes and drawings.** The boxes, notes, arrows and ink of the layout (`draw.rect`, `draw.text`, `draw.arrow`, `draw.ink`) are drawn with the nodes. Press `T` for a note or `B` for a box where the pointer is, or use the `Note` and `Box` buttons. Drag a note to move it; a box is held by its edge or its label, so the paper inside it stays free, and the corner of a chosen box sizes it. Double-click a note, a box or an arrow, or press `Enter` on it, to write its text: `Enter` keeps it, `Shift+Enter` is a new line and `Esc` leaves it as it was. A note left empty goes. Press `A` for the arrow pen or `I` for the ink pen (or use the `Arrow` and `Ink` buttons), then drag; `Esc` puts the pen down. An arrow that starts or ends on a node, a note or a box follows it and stops at its edge. An arrow or a line of ink can be chosen, moved and removed; an arrow end that follows something stays with it.
+- **Edit.** Drag a card by its head. Drag from one port to another to wire them, or press a port and then the port it goes to. Drag a number to turn it, or click it to type one; an empty field goes back to the default. Double-click the paper, or press `N`, to add a node. `Delete` removes what is chosen. `Shift`+click chooses one thing more, `Shift`+drag on the paper draws a frame that chooses what it touches (a box when all of it is inside), and `Ctrl+A` chooses everything; what is chosen together is moved by dragging one of it or with the arrow keys, and removed with `Delete`, each as one step for undo. `Ctrl+Z` undoes and `Ctrl+Shift+Z` redoes, with the ops the engine answered.
+- **Keyboard.** Everything is reachable with Tab: `Enter` on a port picks a wire up and `Enter` on another puts it down, the arrow keys move the chosen node or drawing, and the arrow keys in a number step it. `Keys` on the page lists them all.
+- **Several at once.** What `oj tell`, an agent, an editor or a second canvas changes shows on the page as it happens. A refusal is said in the line at the foot with the engine's reason, and `failed` and `print` lines are kept under `Told`.
+- **Places.** A patch with no layout is laid out by the page in columns along the wires, and nothing is written. The first time you move a node, every place is written to `song.oj.layout`.
+- **What it may do.** The link holds the word of the door after the `#`, where a browser keeps it to itself. The page may load its own files and talk to the door it came from, and nothing else. It is handed out to a browser on this computer only.
+
+Turning a value or dragging a node asks for many `set` ops in a row. The engine keeps the last one of each input in the file, so a turn leaves one line; a line you wrote yourself with a comment is never replaced.
+
+The page is three plain files in `canvas/` with no build step. Not built yet in it: the colour and `z` of a drawing, the `z`, size and colour of a place, going inside a kind made of a patch, and a canvas for a patch held by the page's own module without an engine.
+
+## Merging two copies
+
+Two people, or a person and an agent, can edit copies of one patch apart and merge them afterwards. Nobody's copy is the main one.
+
+```bash
+oj merge song.oj                 # start the log song.oj.log, or bring it up to date
+# give someone song.oj and song.oj.log; both of you edit
+oj merge song.oj theirs/song.oj  # take in what they did
+```
+
+The patch file stays clean text. Beside it, `song.oj.log` holds the same edits as stamped ops: each op with the time it was made, a counter and the name of the computer that made it, such as `1796295857447.0@p3fa91c07 ... set osc.freq 330`. Editing by hand, `oj op` and an engine that nobody asked to sync leave the log alone; the next `oj merge` sees what the file holds that the log does not and stamps it with the time the file was last written.
+
+The rules of a merge depend on the ops alone, never on the order they arrive in, so everyone who has seen the same ops holds the same patch and the same log:
+
+- **A node that is added wins over a deletion that had not seen it.** A `del` removes the additions of that node its author knew. A node of the same id added elsewhere at the same time survives.
+- **On one input the later op wins.** An input has a slot for its wire and a slot for its constant, and in each the op with the latest stamp counts: of two `set` on `osc.freq`, the later one is the value on both sides.
+- **An op on a deleted node is kept and does nothing.** It does not come back to life on a new node that takes the same id.
+
+A merge always gives a patch, but it may not compile: two wires that are each fine can close a loop. `oj merge` then writes the patch, prints the problems and exits non-zero, and one op or a hand edit mends it. The changes a merge makes are put on the end of the patch file as ops, so comments stay where they are.
+
+- `oj merge` refuses a copy whose log is behind its file: run `oj merge <that patch>` where it is edited first, so its edits are stamped by the computer that made them.
+- A patch that never had a log is merged as new work: its nodes and values are added, and what was deleted in it is not deleted here.
+- The name a computer signs with is made up on first use and kept in `~/.config/openjammer/peer`; `OJ_PEER` overrides it. A served patch signs with that name and a short hash of where its file lies, so that two engines of one user never give two edits the same stamp. It says nothing about the person or the computer.
+- A write that a later write to the same input replaces is dropped from the log, so the log stays about as long as the patch plus what was deleted. Delete the log when no copy is left to merge.
+- A library that embeds `oj-core` uses `Doc`, `Clock` and `Stamped` directly: `Doc::stamp` an op made here, `Doc::merge` an op from anywhere, `Doc::patch` for the result.
+
+### Merging while both run
+
+Two served copies of a patch merge as the edits are made:
+
+```bash
+oj serve song.oj &                    # yours
+oj serve theirs/song.oj &             # a copy that left with its log
+oj link song.oj theirs/song.oj        # until one of the engines ends
+```
+
+`oj link` is small: it says `sync` to both engines and hands each `stamped` line of one to the other as `merge`. Anything that carries lines can do the same, which is how an engine and a page merge live: the page's module answers its edits with the same `stamped` lines (see [In the browser](#in-the-browser)), and takes the engine's with `merge`.
+
+- An engine that was asked to `sync` keeps `song.oj.log` itself from then on. It stamps every edit made there as it is made: an op from a client, and the file saved in an editor.
+- An edit from elsewhere always goes into the log, so both sides end with the same patch. When the result does not compile, the engine says the problems, keeps running the patch as it last compiled, and takes any op that applies until it compiles again. `check` says so in the meantime.
+- An engine passes an edit it merged on to its other clients that sync, so several engines and pages linked in a row or a ring end up the same.
+- `oj link` reaches engines through their socket files, on this computer. To link with another computer, bring its socket here over a connection you trust (`ssh -L ./theirs/song.oj.sock:/path/there/song.oj.sock`, with a copy of the patch at `theirs/song.oj`). The engine has no door to the network of its own.
+- Start from copies that share a log. Two copies that were each given a log apart count as different work, and their nodes are added to each other.
+- The layout beside the patch goes the same way: the engines say `layout stamped <line>` and take `layout merge <line>`, and `oj link` passes these too. A change made to the layout file by another program (`oj op`, `oj layout`, an editor) is passed on with the next layout edit made through the engine.
+
+## Where things are: the layout
+
+A patch says what is connected, not where it is drawn. Positions, sizes and drawings live in a second file beside it, `song.oj.layout`, written in the same six ops. The engine never runs it, and a patch without one works: a canvas lays it out itself.
+
+```
+node osc place x=0 y=0
+node lp place x=240 y=0 colour=1,0.6,0.1
+node note draw.text x=40 y=-60 text="the bass"
+node hint draw.arrow from="note" to="osc"
+```
+
+```bash
+oj layout song.oj                          # a place for every node that has none
+oj op song.oj.layout set lp.y 200          # edit it like a patch
+oj tell song.oj layout set lp.y 200        # or through the engine, which tells every client
+```
+
+| Kind | What it is | Inputs |
+|---|---|---|
+| `place` | where the patch node of the same id is drawn | `x`, `y`, `z`, `w`, `h` (0 lets the canvas choose), `colour`, `folded` |
+| `draw.rect` | a box, to frame a group | `x`, `y`, `z`, `w`, `h`, `colour`, `fill`, `line`, `round`, `text` |
+| `draw.text` | a note | `x`, `y`, `z`, `w`, `text`, `size`, `colour` |
+| `draw.arrow` | an arrow from `x`,`y` to `x2`,`y2`; `from` and `to` name items its ends follow | `x`, `y`, `z`, `x2`, `y2`, `from`, `to`, `colour`, `line`, `text` |
+| `draw.ink` | a freehand line: `points` is `x,y` pairs with spaces between, from its `x`,`y` | `x`, `y`, `z`, `points`, `colour`, `line` |
+
+- One unit is one pixel at a zoom of one. `x` grows to the right, `y` downwards. Every item also takes `z`: items are drawn from the lowest `z` up, and items with the same `z` in the order of their ids. The order of the file means nothing, as in a patch, so a merge keeps what is on top.
+- `oj check song.oj` checks the layout too: an unknown kind, a value out of range or a wire in a layout is a problem. A place whose node is gone is only noted, and `oj layout` removes it.
+- `oj layout` puts new nodes in columns from left to right along the wires, below what already stands in a column, and never moves a place that exists.
+- An id is used once in a layout, so a drawing with the id of a node leaves that node without a place: `oj check` notes it and `oj layout` refuses until the drawing has another id.
+- Every writer of a patch or a layout (`oj op`, `oj layout`, `oj merge`, the engine) waits for its turn at the file, so ops made at the same moment from several programs all arrive. An op is checked after it is applied, so an op can mend a layout that is wrong.
+- Through the engine, `layout <op>` is answered like an op and said to every client as `layout <op>`; `layout` alone lists the file as `at <op>` lines. The engine keeps no layout in memory: the file is the layout, so an edit by hand is there at the next request.
+- `oj merge` merges the layout beside a patch with it, by the same rules and with a log of its own (`song.oj.layout.log`).
+
+## In the browser
+
+`oj-web` is the core as one WebAssembly module of about 450 KB with no imports: a page loads it, holds a patch in it and runs it without any server.
+
+```bash
+cargo build --release -p oj-web --target wasm32-unknown-unknown   # target/wasm32-unknown-unknown/release/oj_web.wasm
+```
+
+A page talks to it in the lines of the socket, so a canvas speaks one language whether the patch is held by an engine on the computer or by the module in the page. It writes a request, calls `oj_say` and reads the answer:
+
+```js
+const { instance } = await WebAssembly.instantiateStreaming(fetch("oj_web.wasm"), {});
+const wasm = instance.exports;
+function say(text) {
+  const request = new TextEncoder().encode(text);
+  // Ask for the place first: the memory may grow, and then its buffer is a new one.
+  const at = wasm.oj_request(request.length);
+  new Uint8Array(wasm.memory.buffer, at, request.length).set(request);
+  const length = wasm.oj_say(Date.now());
+  return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.oj_answer(), length));
+}
+say("kind\n" + manifestText);        // once for each kind: the text of its kind.oj
+say("load\n" + patchText);           // "ok", or "why ..." lines and "refused"
+say("set lp.cutoff 800");            // "undo unset lp.cutoff\nok"
+say("layout tidy");                  // a place for every node
+```
+
+| Request | Answer |
+|---|---|
+| `kind`, with a manifest after the first line | the kind is known from now on |
+| `load`, with a patch after the first line | the patch is this one |
+| an op | `undo <op>` lines, and with a peer name a `stamped <line>` |
+| `patch`, `check` | the patch as `is <op>` lines; `ok` when it compiles |
+| `peer <name>` | ops are stamped from now on, and what is loaded is stamped now |
+| `merge`, with stamped ops after the first line | `op <op>` for each change, and `problem <reason>` lines if the patch does not compile now |
+| `log` | every stamped op as a `stamped <line>` |
+| `layout` before `load`, an op, `patch`, `check`, `merge`, `log` or `tidy` | the same for the layout, which lists as `at <op>` lines |
+
+- **Two pages merge live.** Each says `peer <name>` and sends the other the `stamped` lines it is answered with, over any connection; the other says `merge` with them. Both then hold the same patch, by the rules of [merging](#merging-two-copies). A page that kept a log says `peer`, then `merge` with the log, and does not `load`.
+- A merge may leave a patch that does not compile. It is still taken, the answer says the problems, and such a patch takes any op that applies until it compiles again.
+### Running kinds in a page
+
+A kind is a WebAssembly module of its own, and the core imports nothing, so it cannot call one. The page does. `oj build song.oj --out web/kinds` fills a folder with what the page needs: `kinds.txt` with the id of every kind on a line, for every kind its `<kind>.oj`, for a built kind its `<kind>.wasm`, and for a kind made of a patch its `<kind>.patch.oj`. It refuses a folder where one of these would be the patch itself.
+
+```js
+const kinds = [];                    // the exports of each kind's module, by the number the core gives it
+const text = async (file) => { const got = await fetch(`kinds/${file}`); return got.ok ? got.text() : null; };
+async function kind(id) {
+  say("kind\n" + await text(`${id}.oj`));
+  const inside = await text(`${id}.patch.oj`);                 // a kind made of a patch
+  if (inside !== null) return say(`inside ${id}\n${inside}`);
+  const file = await fetch(`kinds/${id}.wasm`);
+  if (!file.ok) return;                                         // a host kind such as audio.out
+  const { instance } = await WebAssembly.instantiateStreaming(file, {});
+  const { memory, oj_state_bytes } = instance.exports;
+  const answer = say(`module ${id} ${memory.buffer.byteLength} ${oj_state_bytes()}`);   // "module 3\nok"
+  kinds[Number(answer.split(/\s/)[1])] = instance.exports;
+}
+
+for (const id of (await text("kinds.txt")).split("\n").filter(Boolean)) await kind(id);
+say("load\n" + patchText);
+say("run 48000");                    // the loaded patch runs from now on, at this sample rate
+
+// One block of sound, at most 128 frames, and every tick of another clock that falls inside it.
+function block(frames) {
+  wasm.oj_run(frames);
+  for (let at; (at = wasm.oj_next()); ) {
+    const [what, k, a, b, len] = new Uint32Array(wasm.memory.buffer, at, 5);
+    const rate = new Float32Array(wasm.memory.buffer, at + 20, 1)[0];
+    const { memory, oj_process } = kinds[k];
+    try {
+      if (what === 2) { oj_process(a, b, len, rate); continue; }           // run a node
+      const short = a + len - memory.buffer.byteLength;
+      if (short > 0 && what === 3) { wasm.oj_failed(3); continue; }        // bytes that are not there
+      if (short > 0) memory.grow(Math.ceil(short / 65536));
+      const theirs = new Uint8Array(memory.buffer, a, len);
+      if (what === 4) { theirs.fill(0); continue; }                        // a clean state
+      const mine = new Uint8Array(wasm.memory.buffer, b, len);
+      if (what === 1) theirs.set(mine);                                    // into the kind
+      else mine.set(theirs);                                               // out of the kind
+    } catch {
+      wasm.oj_failed(what === 2 ? 1 : 2);                                  // the kind failed, or no memory
+    }
+  }
+  return new Float32Array(wasm.memory.buffer, wasm.oj_heard(), wasm.oj_heard_len()).slice();
+}
+```
+
+`block` returns what the `audio.out` nodes were given: for each frame one sample per channel. Everything else is decided in the core, by the code the `oj` host runs: where a node's inputs and outputs lie in its kind's memory, how what a kind wrote is checked, and when each clock ticks. A page renders the shipped examples to exactly the samples `oj render` gives; a test holds it to that.
+
+| Request | Answer |
+|---|---|
+| `inside <kind>`, with a patch after the first line | the kind made of a patch holds this patch |
+| `module <kind> <bytes of its memory> <bytes of a node's state>` | `module <number>`: the page keeps the instance under it |
+| `run <sample rate>` | the patch runs from now on; an edit is taken in at the next block |
+| `told` | what happened since it was last asked: `print <node> <text>` and `failed <reason>` lines, the newest 1,000 |
+| `watch <node>.<port>` | `value <port> <what the output holds now>` |
+| `pixels <node>` or `pixels <node>.<port>` | `pixels <what> <width>x<height>`, and the pixels are at `oj_pixels()`: the picture a `picture.out` node last read, or the one an output holds now |
+
+- An edit that leaves a patch that does not compile is not run: the patch as it was keeps running, as with a served engine.
+- A node whose kind has no module in the page, or is run by a worker program, does what its kind does on failure, and `told` says so once. Load the module and it runs.
+- A kind that fails is silenced and the rest runs on. Its node stays silent through later edits, until the page loads the kind's module anew or says `run` again. A job runs when its inputs change; the page keeps no results between sessions.
+- A module is used for the `kind.oj` it was loaded with. Say another `kind.oj` for it and its nodes are silent, and said so, until the module is loaded again. Loading a module, like `oj_run`, lets go of a block that is under way.
+- A page cannot stop a kind that runs on, and a kind may grow its own memory as far as the browser lets it. `limit memory` holds for what the core asks of a kind's memory, and `limit time` does not hold. Run the core and the kinds in a worker thread of the page, which the page can end, when the kinds are not yours.
+- A `picture.out` keeps the last picture it read, at its own rate, as the host does. `pixels <node>` holds it for the page: `oj_pixels()` is where its pixels are and `oj_pixels_len()` how many bytes, four a pixel as a canvas takes them, until the next `pixels` request. A picture that was never made is `0x0`. Draw it:
+
+  ```js
+  function show(node, canvas) {
+    const [, , size] = say(`pixels ${node}`).split("\n")[0].split(" ");   // "pixels show 160x90"
+    const [width, height] = size.split("x").map(Number);
+    if (!width || !height) return;
+    const pixels = new Uint8ClampedArray(wasm.memory.buffer, wasm.oj_pixels(), wasm.oj_pixels_len());
+    Object.assign(canvas, { width, height });
+    canvas.getContext("2d").putImageData(new ImageData(pixels.slice(), width, height), 0, 0);
+  }
+  ```
+
+- `ctl.probe` says nothing by itself in a page: `watch` what is wired into it.
+
+## Trust: pinning kinds
+
+A kind is code, and a kind folder can change after you looked at it. `oj pin song.oj` writes `song.oj.pins`: every kind the patch uses that is made of files, each with the hash of everything in its folder. It includes the kinds inside a kind made of a patch and the converters the compiler puts on wires. From then on a pinned kind that is no longer that version does not run: `oj check`, `oj render` and a served patch all refuse, and name the kind. Look at what changed, then run `oj pin` again. Keep the pins file with the patch when you give it to someone. A pinned kind is built from the source that was checked, and a built module in `kinds/.cache` is used for it only if this computer built it from that source (it keeps a list in `~/.cache/openjammer/built`, and builds in a folder of its own beside it); any other is built again.
+
+The trust mode says what has to be pinned. It is the word in `OJ_TRUST`, or in `~/.config/openjammer/trust`:
+
+| Mode | A kind runs when | Unconfined builds and workers |
+|---|---|---|
+| `open` (the default) | it is there; pins are kept when the patch has them | allowed, with a note |
+| `cautious` | it is a shipped kind, or it is pinned | refused |
+| `locked` | it is pinned | refused |
+
+A locked computer runs other people's patches and decides nothing itself: `oj pin` and `oj grant` are refused there, so pins and the list of allowed workers come from someone who looked. A word that is not a mode stops `oj` instead of falling back to open.
+
+Pins say a kind is the one that was looked at. They do not say who made it: signed kinds are not built yet.
+
+## Freezing a patch
+
+`oj freeze song.oj` keeps the kinds the patch uses beside it, built, in `song.oj.frozen`, and pins the patch to them. From then on:
+
+- The patch plays with no compiler on the computer: a frozen kind runs from its built module, `kind.wasm`, which lies beside its source.
+- The patch keeps playing the same while its kinds are edited further. Kinds are found in `<patch>.frozen` before anywhere else.
+- A module that is swapped afterwards does not run: the pin of a frozen kind is the hash of its manifest, its source and its module.
+
+Give someone the patch, its `.pins` file and its `.frozen` folder, and it plays there as it does here, in every trust mode. A frozen module is still sandboxed: it imports nothing and is held to its time and memory like any other kind. Only a folder whose name ends in `.frozen` may hold built modules; a `kind.wasm` in any other kinds folder is ignored.
+
+```sh
+oj freeze song.oj      # build, keep and pin; again after an edit, to take the edit in
+oj thaw song.oj        # remove song.oj.frozen: the kinds as they are edited run again
+oj pin song.oj         # after a thaw, pin what is there now
+```
+
+`oj freeze` takes each kind from where it is edited, not from the freeze before. A kind that is nowhere else any more is kept from the freeze before, and the output says `kept`. A kind run by a worker is a program of the computer it runs on and is not frozen. A locked computer neither freezes nor thaws. The file `interface` in the folder says which interface between host and kind the modules were built for; a later `oj` that changed it does not use them and asks you to freeze again.
+
+**Why frozen kinds are not native code.** Measured on one x86-64 computer, optimised builds, the same source in the sandbox and as native code: `audio.lowpass` takes 188 ns for a block of 64 frames in the sandbox and 240 ns native, so nothing is gained for audio. `picture.plasma` takes 119 ms for a picture of 1024 by 1024 in the sandbox and 55 ms native, so heavy picture arithmetic gains about two times. Native code inside the engine would need unsafe code there, and a kind could then crash or take over the engine. That is not worth two times on picture kinds, which run as jobs whose results are kept.
+
+## What the engine guarantees
+
+- A patch that does not compile never runs. `oj check` prints every problem at once, each naming the node and port.
+- The work order is fixed at compile time and is the same on every machine: a patch renders to the same samples each time.
+- Running a block allocates nothing.
+- A running kind cannot reach outside its own memory. It has no imports: no files, no network, no clock. The one exception is a kind run by a worker, which you allow by name and version and which is confined on Linux to what its manifest asks for.
+- Building a kind is confined on Linux. `oj` compiles `kind.rs` with the host's `rustc`, and on Linux 6.2 or newer that compiler runs under Landlock: it can read its own toolchain and the system's libraries, write only inside one build folder, and open no network socket, TCP or UDP (a seccomp filter closes them, since Landlock covers TCP alone). The compiler gets none of the caller's environment. `oj` also refuses source that names the macros that read files or the environment (`include_bytes!`, `env!` and their relatives), inline assembly or `mod`.
+- On macOS, Windows and Linux kernels older than 6.2 the compiler does not count as confined and you should rely only on that refusal. Linux 5.13 to 6.1 still applies the limits it has, but they cannot stop the compiler from emptying a file. `oj` prints a note when this happens. Build kinds from people you do not trust in a container there, or set `OJ_REQUIRE_SANDBOX=1` to make such a build fail. A program that uses the `oj` library directly must call `kinds::confine_builds_with` to get the confined compiler.
+- A kind that panics, runs past its time limit or asks for more memory than it may use is stopped, and each of its outputs does what its port says: hold, zero or bypass. The rest of the patch keeps running and `oj render` reports the fault.
+- A value input is clamped to the range in `kind.oj` before the kind sees it. An output that is not a finite number becomes 0, in a colour and in a trigger too. A text that is not valid UTF-8 is repaired before anything reads it, and a kind that publishes a picture whose size does not match its pixels is silenced.
+
+## Speed
+
+`oj bench 1000` runs 1,000 nodes with every kind in its own sandboxed module. On a shared 2.3 GHz cloud Xeon a block of 64 frames at 48 kHz takes a median of about 130 µs, which is 10% of the 1,333 µs the block allows (130 ns per node). The slowest block in a run varies on that shared machine and has not been measured on real audio hardware.
+
+## Layout
+
+| Path | What |
+|---|---|
+| `oj-core/` | patch, ops, kind manifests, compiler, executor, clock timing, where a run lies in a kind's memory, merge rules, layout rules. `no_std`, no dependencies, no `unsafe` |
+| `oj/` | the `oj` command: kind discovery and build, the WebAssembly sandbox, the service, its socket and its WebSocket door, the merge log, the layout file, pins and the trust mode, WAV and PNG output |
+| `kinds/` | the shipped kinds |
+| `examples/` | patches that the tests render |
+| `oj-web/` | the core for the browser: one WebAssembly module that edits, checks, lays out, merges and runs a patch |
+| `canvas/` | the canvas: a page of plain files that the engine hands out, and its fonts with their licences |
+| `SKILL.md` | the same guide written for coding agents |
+
+`core/` is its own Cargo workspace, so the current app's build does not change.
+
+## Not built yet
+
+- Clocks on their own threads, jobs that run beside the patch instead of holding it up, and MIDI devices as a source of notes.
+- Stereo versions of the shipped filters and mixers, and more than two channels at `audio.out`. Picture formats other than 8-bit sRGB, reading picture and video files, and compressed PNG output. A picture is copied into a kind's memory when it changes and out again when one is made; that copy is the sandbox's cost per megapixel and has not been measured yet.
+- Live audio output: a served patch runs in time but is not heard. On the canvas: what is listed under "The canvas".
+- A shipped image generation kind: the worker mechanism it needs is built, a kind that calls a real service is not. Confining a worker on macOS and Windows, and limiting a worker's network to the host it names.
+- Signed kinds. Kinds built to native code: measured and left out, see "Freezing a patch".
+- Plugin hosting (VST, CLAP) and hardware drivers.
+- Changing a kind's `State` layout resets that kind's nodes; there is no migration.
+
+## The name
+
+This command keeps the name `oj` (decided 29 November 2026). The repo's developer tool is also called `oj` today (`bun run oj`, in `scripts/oj`) and gets a new name before this command is installed on a shell path. Until then the two never meet: one runs through `bun run`, the other from `core/target`.
+
+## Tests
+
+```bash
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+```
+
+`just core` runs all three from the repo root, and CI runs it when anything under `core/` changes.

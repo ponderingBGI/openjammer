@@ -1,0 +1,20 @@
+[package]
+name = "oj"
+description = "The Openjammer host: finds kinds, builds them to WebAssembly, runs patches in a sandbox."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+oj-core = { path = "../oj-core" }
+# The sandbox engine: the core's one heavy dependency, kept behind `sandbox.rs`.
+wasmtime = { version = "51", default-features = false, features = ["cranelift", "runtime"] }
+
+# Confines the compiler that builds kinds. Linux only; elsewhere builds are not confined.
+[target.'cfg(target_os = "linux")'.dependencies]
+landlock = "0.4"
+# Closes every kind of network socket to a confined process, UDP included,
+# which Landlock cannot.
+seccompiler = "0.5"
+libc = "0.2"

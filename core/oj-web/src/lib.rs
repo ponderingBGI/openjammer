@@ -1,0 +1,819 @@
+//! Openjammer core for the browser.
+//!
+//! One WebAssembly module with no imports. A page keeps a patch in it and
+//! talks to it in the lines an engine is talked to over its socket: an op is
+//! answered with `undo` lines and `ok`, or with `why` lines and `refused`.
+//! So a canvas speaks one language, whether the patch is held by an engine
+//! on the computer or by this module in the page.
+//!
+//! It runs the patch too. A kind is a module of its own that this one
+//! cannot call, so the page does what [`oj_next`] says until the block is
+//! done: copy bytes into a kind's memory, call the kind, copy bytes out.
+//!
+//! A request is text: a first line, and for some requests a body after it.
+//!
+//! | Request | Answer |
+//! |---|---|
+//! | `kind` with a manifest as its body | the kind is known from now on |
+//! | `load` with a patch as its body | the patch is this one |
+//! | an op | `undo <op>` lines; with a peer name also `stamped <line>` |
+//! | `patch` | the patch as `is <op>` lines |
+//! | `check` | `ok` when the patch compiles |
+//! | `peer <name>` | ops are stamped from now on; what is loaded is stamped as `stamped <line>` lines |
+//! | `merge` with stamped ops as its body | `op <op>` for each change to the patch, `problem <reason>` if it does not compile now |
+//! | `log` | every stamped op as a `stamped <line>` |
+//! | `layout` and then any of the above but `kind` and `peer` | the same for the layout, which lists as `at <op>` lines |
+//! | `layout tidy` | a place for every node that has none, as `layout <op>` lines |
+//! | `inside <kind>` with a patch as its body | the kind made of a patch holds this patch |
+//! | `module <kind> <memory bytes> <state bytes>` | `module <number>` for a kind's module the page instantiated |
+//! | `run <sample rate>` | the patch runs from now on, see [`Stage`] |
+//! | `told` | `print <node> <text>` and `failed <reason>` lines since it was last asked: the newest 1,000, so ask often enough |
+//! | `watch <node>.<port>` | `value <port> <what the output holds now>` |
+//! | `pixels <node>` or `pixels <node>.<port>` | `pixels <what> <width>x<height>` for the picture a `picture.out` node last read or an output holds; its pixels are at [`oj_pixels`] |
+//!
+//! An op that would break a patch that compiles is refused. A patch that a
+//! merge left broken takes any op that applies, so that it can be mended.
+//!
+//! From JavaScript, with `wasm` the instance's exports:
+//!
+//! ```js
+//! function say(text) {
+//!   const request = new TextEncoder().encode(text);
+//!   // Ask for the place first: the memory may grow, and then its buffer is a new one.
+//!   const at = wasm.oj_request(request.length);
+//!   new Uint8Array(wasm.memory.buffer, at, request.length).set(request);
+//!   const length = wasm.oj_say(Date.now());
+//!   return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.oj_answer(), length));
+//! }
+//! ```
+
+use oj_core::{
+    check_layout, compile, diff, parse_kind, stale_places, tidy_layout, Clock, Doc, Kinds, Op,
+    Patch, Stamped,
+};
+use std::cell::RefCell;
+
+mod run;
+pub use run::{Stage, Todo, BLOCK, MAIN_RATE};
+
+/// A patch or a layout, with its stamped ops once there is a peer name.
+#[derive(Default)]
+struct Side {
+    patch: Patch,
+    doc: Doc,
+}
+
+/// What a page holds: the kinds it knows, a patch and its layout.
+#[derive(Default)]
+pub struct Session {
+    kinds: Kinds,
+    main: Side,
+    layout: Side,
+    clock: Option<Clock>,
+    stage: Stage,
+}
+
+type Answer = Result<Vec<String>, Vec<String>>;
+
+fn texts<T: ToString>(items: &[T]) -> Vec<String> {
+    items.iter().map(ToString::to_string).collect()
+}
+
+impl Session {
+    /// A session with no kinds and an empty patch.
+    pub fn new() -> Session {
+        Session::default()
+    }
+
+    /// Answer one request. `now` is the time in milliseconds since 1970,
+    /// which stamps are made of.
+    pub fn say(&mut self, request: &str, now: u64) -> String {
+        let (head, body) = request.split_once('\n').unwrap_or((request, ""));
+        let (mut lines, last) = match self.answer(head.trim(), body, now) {
+            Ok(lines) => (lines, "ok"),
+            Err(reasons) => {
+                let why = reasons.iter().flat_map(|r| r.lines());
+                (why.map(|line| format!("why {line}")).collect(), "refused")
+            }
+        };
+        lines.push(last.to_string());
+        lines.join("\n")
+    }
+
+    /// Start a block of sound of the running patch, see [`Stage::run`].
+    pub fn run(&mut self, frames: usize) {
+        self.stage.run(&self.main.patch, &self.kinds, frames);
+    }
+
+    /// What runs the kinds, for whoever drives it without the exports.
+    pub fn stage(&mut self) -> &mut Stage {
+        &mut self.stage
+    }
+
+    fn side(&mut self, layout: bool) -> &mut Side {
+        match layout {
+            true => &mut self.layout,
+            false => &mut self.main,
+        }
+    }
+
+    /// What is wrong with a patch, or with a layout.
+    fn problems(&self, layout: bool, patch: &Patch) -> Vec<String> {
+        match layout {
+            true => check_layout(patch).err().unwrap_or_default(),
+            false => compile(patch, &self.kinds)
+                .err()
+                .map_or(Vec::new(), |errors| texts(&errors)),
+        }
+    }
+
+    fn answer(&mut self, head: &str, body: &str, now: u64) -> Answer {
+        let (layout, rest) = match head.strip_prefix("layout") {
+            Some(rest) if rest.is_empty() || rest.starts_with(' ') => (true, rest.trim()),
+            _ => (false, head),
+        };
+        let words: Vec<&str> = rest.split_whitespace().collect();
+        match words.as_slice() {
+            ["kind"] if !layout => {
+                let kind = parse_kind(body).map_err(|errors| texts(&errors))?;
+                self.kinds.insert(kind.id.clone(), kind);
+                self.stage.kinds_changed();
+                Ok(Vec::new())
+            }
+            ["inside", kind] if !layout => {
+                let patch = Patch::parse(body).map_err(|errors| texts(&errors))?;
+                let known = self.kinds.get_mut(*kind).filter(|spec| spec.is_patch());
+                let spec = known.ok_or_else(|| {
+                    vec![format!(
+                        "'{kind}' is not a kind whose ports lead inside: say 'kind' with its kind.oj first"
+                    )]
+                })?;
+                spec.patch = Some(patch);
+                self.stage.kinds_changed();
+                Ok(Vec::new())
+            }
+            ["module", kind, memory, state] if !layout => {
+                let number = |word: &str, what: &str| {
+                    let read = word.parse::<usize>();
+                    read.map_err(|_| vec![format!("'{word}' is not {what} in bytes")])
+                };
+                let (memory, state) = (
+                    number(memory, "the size of the module's memory")?,
+                    number(state, "the size of a node's state")?,
+                );
+                let at = self.stage.module(&self.kinds, kind, memory, state);
+                Ok(vec![format!("module {}", at.map_err(|why| vec![why])?)])
+            }
+            ["run", rate] if !layout => {
+                let rate = rate.parse::<u32>().ok().filter(|rate| *rate > 0);
+                let rate = rate.ok_or_else(|| vec!["expected: run <sample rate in Hz>".to_string()])?;
+                self.stage.start(&self.main.patch, &self.kinds, rate)?;
+                Ok(Vec::new())
+            }
+            ["told"] if !layout => Ok(self.stage.told()),
+            ["watch", port] if !layout => {
+                let now = self.stage.read(port).map_err(|why| vec![why])?;
+                Ok(vec![format!("value {port} {now}")])
+            }
+            ["pixels", what] if !layout => {
+                let (width, height) = self.stage.picture(what).map_err(|why| vec![why])?;
+                Ok(vec![format!("pixels {what} {width}x{height}")])
+            }
+            ["peer", name] if !layout => {
+                let clock = Clock::new(name).ok_or_else(|| {
+                    vec![format!(
+                        "'{name}' is not a name: use letters, digits, '.', '_' and '-'"
+                    )]
+                })?;
+                // A name may be said again, or after a merge: the new clock
+                // starts after every stamp held, so no stamp is made twice.
+                let mut clock = clock;
+                for layout in [false, true] {
+                    for stamped in self.side(layout).doc.ops() {
+                        clock.see(&stamped.stamp);
+                    }
+                }
+                self.clock = Some(clock);
+                // What is loaded becomes this peer's work.
+                let mut lines = Vec::new();
+                for layout in [false, true] {
+                    let ops = diff(&self.side(layout).doc.patch(), &self.side(layout).patch);
+                    for op in &ops {
+                        lines.extend(self.stamp(layout, op, now));
+                    }
+                }
+                Ok(lines)
+            }
+            ["load"] => {
+                let patch = Patch::parse(body).map_err(|errors| texts(&errors))?;
+                let problems = self.problems(layout, &patch);
+                if !problems.is_empty() {
+                    return Err(problems);
+                }
+                // With a peer name, loading is an edit like any other.
+                let ops = diff(&self.side(layout).patch, &patch);
+                let mut lines = Vec::new();
+                if self.clock.is_some() {
+                    for op in &ops {
+                        lines.extend(self.stamp(layout, op, now));
+                    }
+                }
+                self.side(layout).patch = patch;
+                Ok(lines)
+            }
+            [] | ["patch"] if layout || !words.is_empty() => {
+                let said = if layout { "at" } else { "is" };
+                let ops = self.side(layout).patch.ops();
+                Ok(ops.iter().map(|op| format!("{said} {op}")).collect())
+            }
+            ["check"] => {
+                let problems = self.problems(layout, &self.side_ref(layout).patch);
+                match problems.is_empty() {
+                    true => Ok(Vec::new()),
+                    false => Err(problems),
+                }
+            }
+            ["log"] => {
+                let ops = self.side(layout).doc.ops();
+                Ok(ops.map(|s| format!("stamped {s}")).collect())
+            }
+            ["merge"] => self.merge(layout, body),
+            ["tidy"] if layout => {
+                let ops = tidy_layout(&self.main.patch, &self.layout.patch);
+                let mut lines = Vec::new();
+                for op in &ops {
+                    self.layout
+                        .patch
+                        .apply(op)
+                        .map_err(|e| vec![e.to_string()])?;
+                    lines.push(format!("layout {op}"));
+                    lines.extend(self.stamp(true, op, now));
+                }
+                Ok(lines)
+            }
+            [word, ..] if matches!(*word, "node" | "del" | "wire" | "unwire" | "set" | "unset") => {
+                self.op(layout, rest, now)
+            }
+            _ => Err(vec![format!(
+                "unknown request '{head}' (an op, kind, load, patch, check, peer, merge, log, or layout with one of these)"
+            )]),
+        }
+    }
+
+    fn side_ref(&self, layout: bool) -> &Side {
+        match layout {
+            true => &self.layout,
+            false => &self.main,
+        }
+    }
+
+    /// Stamp an op that was made here, if there is a peer name. The op is
+    /// stamped on the doc as it was before the op.
+    fn stamp(&mut self, layout: bool, op: &Op, now: u64) -> Option<String> {
+        let stamp = self.clock.as_mut()?.tick(now);
+        let doc = &mut self.side(layout).doc;
+        let stamped = doc.stamp(op, stamp);
+        let line = format!("stamped {stamped}");
+        doc.merge(stamped);
+        Some(line)
+    }
+
+    fn op(&mut self, layout: bool, line: &str, now: u64) -> Answer {
+        let op = Op::parse(line)
+            .map_err(|e| vec![e.to_string()])?
+            .ok_or_else(|| vec!["empty op".to_string()])?;
+        let sound = self
+            .problems(layout, &self.side_ref(layout).patch)
+            .is_empty();
+        let undo = self
+            .side(layout)
+            .patch
+            .apply(&op)
+            .map_err(|e| vec![e.to_string()])?;
+        let problems = self.problems(layout, &self.side_ref(layout).patch);
+        if sound && !problems.is_empty() {
+            for op in &undo {
+                let _ = self.side(layout).patch.apply(op);
+            }
+            return Err(problems);
+        }
+        let mut lines: Vec<String> = undo.iter().map(|op| format!("undo {op}")).collect();
+        lines.extend(self.stamp(layout, &op, now));
+        Ok(lines)
+    }
+
+    /// Take in stamped ops from other peers and say what they changed.
+    fn merge(&mut self, layout: bool, body: &str) -> Answer {
+        let Some(clock) = &mut self.clock else {
+            return Err(vec![
+                "say `peer <name>` first: merging needs a name for this side".to_string(),
+            ]);
+        };
+        let mut errors = Vec::new();
+        let mut taken = Vec::new();
+        for (i, line) in body.lines().enumerate() {
+            let line = line.strip_prefix("stamped ").unwrap_or(line);
+            match Stamped::parse(line) {
+                Ok(Some(stamped)) => taken.push(stamped),
+                Ok(None) => {}
+                Err(e) => errors.push(format!("line {}: {e}", i + 1)),
+            }
+        }
+        if !errors.is_empty() {
+            return Err(errors);
+        }
+        let side = match layout {
+            true => &mut self.layout,
+            false => &mut self.main,
+        };
+        for stamped in taken {
+            clock.see(&stamped.stamp);
+            side.doc.merge(stamped);
+        }
+        let merged = side.doc.patch();
+        let said = if layout { "layout" } else { "op" };
+        let mut lines: Vec<String> = diff(&side.patch, &merged)
+            .iter()
+            .map(|op| format!("{said} {op}"))
+            .collect();
+        side.patch = merged;
+        let problems = self.problems(layout, &self.side_ref(layout).patch);
+        lines.extend(
+            problems
+                .iter()
+                .flat_map(|p| p.lines())
+                .map(|p| format!("problem {p}")),
+        );
+        if layout {
+            let gone = stale_places(&self.main.patch, &self.layout.patch);
+            lines.extend(
+                gone.iter()
+                    .map(|id| format!("problem place '{id}' has no node")),
+            );
+        }
+        Ok(lines)
+    }
+}
+
+thread_local! {
+    static SESSION: RefCell<Session> = RefCell::new(Session::new());
+    static REQUEST: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+    static ANSWER: RefCell<String> = const { RefCell::new(String::new()) };
+}
+
+/// Make room for a request of `len` bytes and say where to write it.
+#[no_mangle]
+pub extern "C" fn oj_request(len: usize) -> *mut u8 {
+    REQUEST.with_borrow_mut(|request| {
+        request.clear();
+        request.resize(len, 0);
+        request.as_mut_ptr()
+    })
+}
+
+/// Answer the request that was written. `now` is `Date.now()`. Returns the
+/// length of the answer, which is at [`oj_answer`] until the next request.
+#[no_mangle]
+pub extern "C" fn oj_say(now: f64) -> usize {
+    let request = REQUEST.with_borrow(|request| String::from_utf8_lossy(request).into_owned());
+    let answer = SESSION.with_borrow_mut(|session| session.say(&request, now.max(0.0) as u64));
+    ANSWER.with_borrow_mut(|kept| {
+        *kept = answer;
+        kept.len()
+    })
+}
+
+/// Start a block of `frames` frames of sound, at most [`BLOCK`], for the
+/// patch that `run <sample rate>` started. Then ask [`oj_next`] until it
+/// says 0.
+#[no_mangle]
+pub extern "C" fn oj_run(frames: usize) {
+    SESSION.with_borrow_mut(|session| session.run(frames));
+}
+
+/// What to do next for the block, or 0 when it is done: the address of six
+/// words, which are described at [`Todo`].
+#[no_mangle]
+pub extern "C" fn oj_next() -> *const u32 {
+    SESSION.with_borrow_mut(|session| match session.stage.todo() {
+        Some(todo) => todo.as_ptr(),
+        None => std::ptr::null(),
+    })
+}
+
+/// The page could not do what [`oj_next`] last said: 1 when the kind
+/// failed while it ran, 2 when its memory would not grow, 3 when the bytes
+/// to read are not inside its memory. The node is silenced.
+#[no_mangle]
+pub extern "C" fn oj_failed(why: u32) {
+    SESSION.with_borrow_mut(|session| session.stage.failed(why));
+}
+
+/// Where the samples of the last block of sound are: for each frame one
+/// `f32` per channel. [`oj_heard_len`] says how many there are.
+#[no_mangle]
+pub extern "C" fn oj_heard() -> *const f32 {
+    SESSION.with_borrow(|session| session.stage.heard().as_ptr())
+}
+
+/// How many samples the last block of sound has, all channels together.
+#[no_mangle]
+pub extern "C" fn oj_heard_len() -> usize {
+    SESSION.with_borrow(|session| session.stage.heard().len())
+}
+
+/// Where the pixels of the picture the last `pixels` request named are:
+/// four bytes a pixel, red, green, blue and alpha, rows from the top, as a
+/// canvas takes them. [`oj_pixels_len`] says how many bytes. They stay
+/// until the next `pixels` request.
+#[no_mangle]
+pub extern "C" fn oj_pixels() -> *const u8 {
+    SESSION.with_borrow(|session| session.stage.pixels().as_ptr())
+}
+
+/// How many bytes the pixels at [`oj_pixels`] are.
+#[no_mangle]
+pub extern "C" fn oj_pixels_len() -> usize {
+    SESSION.with_borrow(|session| session.stage.pixels().len())
+}
+
+/// Where the last answer is, as UTF-8.
+#[no_mangle]
+pub extern "C" fn oj_answer() -> *const u8 {
+    ANSWER.with_borrow(|answer| answer.as_ptr())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const KINDS: [&str; 3] = [
+        "kind audio.saw\nin freq value default=220 min=20 max=20000\nout audio stream",
+        "kind audio.gain\nin audio stream\nin gain value default=1 min=0 max=4\nout audio stream",
+        "kind audio.out\nin audio stream",
+    ];
+
+    fn session() -> Session {
+        let mut session = Session::new();
+        for kind in KINDS {
+            assert_eq!(session.say(&format!("kind\n{kind}"), 0), "ok");
+        }
+        session
+    }
+
+    /// Play the page for one block without any kind: do nothing that is
+    /// asked, and count how often a kind would have been called.
+    fn block(session: &mut Session) -> usize {
+        session.run(BLOCK);
+        let mut calls = 0;
+        while let Some(todo) = session.stage().todo() {
+            calls += (todo[0] == 2) as usize;
+        }
+        calls
+    }
+
+    #[test]
+    fn a_module_is_used_only_for_the_kind_it_was_loaded_for() {
+        let mut s = Session::new();
+        assert_eq!(s.say("kind\nkind t.one\nout value value", 0), "ok");
+        assert_eq!(s.say("module t.one 65536 8", 0), "module 0\nok");
+        assert_eq!(s.say("load\nnode a t.one", 0), "ok");
+        assert_eq!(s.say("run 48000", 0), "ok");
+        assert_eq!(block(&mut s), 1);
+        // The kind gets a second output. Until the next block the program
+        // that runs has one, and after it the module no longer fits.
+        let wider = "kind t.one\nout value value\nout more value";
+        assert_eq!(s.say(&format!("kind\n{wider}"), 0), "ok");
+        assert!(s.say("watch a.more", 0).ends_with("refused"));
+        assert_eq!(block(&mut s), 0);
+        assert_eq!(
+            s.say("told", 0),
+            "failed node 'a' was silenced: its kind 't.one' changed since its module was \
+             loaded: load the module again\nok"
+        );
+        assert_eq!(s.say("watch a.more", 0), "value a.more 0\nok");
+        assert_eq!(s.say("module t.one 65536 8", 0), "module 1\nok");
+        assert_eq!(block(&mut s), 1);
+        assert_eq!(s.say("told", 0), "ok");
+        // A memory at the end of what can be addressed is refused, not wrapped.
+        let far = s.say(&format!("module t.one {} 8", u32::MAX - 20), 0);
+        assert!(far.ends_with("refused"), "{far}");
+    }
+
+    #[test]
+    fn a_module_that_is_loaded_again_and_again_leaves_nothing_behind() {
+        let mut s = Session::new();
+        assert_eq!(s.say("kind\nkind t.one\nout value value", 0), "ok");
+        assert_eq!(s.say("kind\nkind t.two\nin a value", 0), "ok");
+        assert_eq!(s.say("module t.one 65536 8", 0), "module 0\nok");
+        assert_eq!(s.say("module t.two 65536 8", 0), "module 1\nok");
+        let patch = "node a t.one\nnode b t.two\nwire a.value -> b.a";
+        assert_eq!(s.say(&format!("load\n{patch}"), 0), "ok");
+        assert_eq!(s.say("run 48000", 0), "ok");
+        assert_eq!(block(&mut s), 2);
+        for n in 2..50 {
+            assert_eq!(s.say("module t.one 65536 8", 0), format!("module {n}\nok"));
+            assert_eq!(block(&mut s), 2);
+        }
+        assert_eq!(s.stage().modules_held(), 2);
+        // The patch stops compiling, and then a module is loaded again and
+        // again: the program from before goes on with the module it was
+        // planned with, and the ones in between are not kept.
+        assert_eq!(s.say("kind\nkind t.two\nin other value", 0), "ok");
+        for n in 50..60 {
+            assert_eq!(s.say("module t.one 65536 8", 0), format!("module {n}\nok"));
+            assert_eq!(block(&mut s), 2);
+        }
+        assert_eq!(s.stage().modules_held(), 3);
+        // Mended, the newest module runs and the old one is let go.
+        assert_eq!(s.say("kind\nkind t.two\nin a value", 0), "ok");
+        assert_eq!(block(&mut s), 2);
+        assert_eq!(s.stage().modules_held(), 2);
+        assert_eq!(s.say("told", 0), "ok");
+    }
+
+    #[test]
+    fn a_node_takes_the_state_of_one_that_leaves_in_the_same_edit() {
+        let mut s = Session::new();
+        let kind = "kind t.big\nlimit memory 1\nout value value";
+        assert_eq!(s.say(&format!("kind\n{kind}"), 0), "ok");
+        // One state of this size fits in the kind's mebibyte, not two.
+        assert_eq!(s.say("module t.big 65536 600000", 0), "module 0\nok");
+        assert_eq!(s.say("load\nnode a t.big", 0), "ok");
+        assert_eq!(s.say("run 48000", 0), "ok");
+        assert_eq!(block(&mut s), 1);
+        assert_eq!(s.say("load\nnode b t.big", 0), "ok");
+        assert_eq!(block(&mut s), 1);
+        assert_eq!(s.say("told", 0), "ok");
+        assert_eq!(s.say("load\nnode b t.big\nnode c t.big", 0), "ok");
+        block(&mut s);
+        let told = s.say("told", 0);
+        assert!(
+            told.contains("node 'c' was silenced: it does not fit"),
+            "{told}"
+        );
+    }
+
+    #[test]
+    fn a_block_that_is_let_go_leaves_nothing_half_done() {
+        let mut s = Session::new();
+        let kind = "kind t.job\nclock job\nin seed value\nin words value text\nout value value";
+        assert_eq!(s.say(&format!("kind\n{kind}"), 0), "ok");
+        assert_eq!(s.say("module t.job 65536 8", 0), "module 0\nok");
+        assert_eq!(s.say("load\nnode j t.job words=\"hello\"", 0), "ok");
+        assert_eq!(s.say("run 48000", 0), "ok");
+        // The page takes the first thing to do for the job and then starts
+        // over: the job was not called, so it is still to run, from a
+        // state filled with zero and with its text copied in again.
+        s.run(BLOCK);
+        assert_eq!(s.stage().todo().map(|todo| todo[0]), Some(4));
+        s.run(BLOCK);
+        let mut did = Vec::new();
+        while let Some(todo) = s.stage().todo() {
+            did.push(todo[0]);
+        }
+        assert_eq!(did, [4, 1, 1, 2, 3], "zero, ports, text, call, read");
+        assert_eq!(block(&mut s), 0);
+    }
+
+    #[test]
+    fn a_patch_inside_a_kind_that_changes_is_run_from_the_next_block() {
+        let mut s = Session::new();
+        for kind in [
+            "kind t.one\nin a value\nout value value",
+            "kind t.wrap\nout value value <- a.value",
+        ] {
+            assert_eq!(s.say(&format!("kind\n{kind}"), 0), "ok");
+        }
+        assert_eq!(s.say("inside t.wrap\nnode a t.one", 0), "ok");
+        assert_eq!(s.say("module t.one 65536 0", 0), "module 0\nok");
+        assert_eq!(s.say("load\nnode w t.wrap", 0), "ok");
+        assert_eq!(s.say("run 48000", 0), "ok");
+        block(&mut s);
+        assert!(s.say("watch w/b.value", 0).ends_with("refused"));
+        let inside = "node a t.one\nnode b t.one\nwire b.value -> a.a";
+        assert_eq!(s.say(&format!("inside t.wrap\n{inside}"), 0), "ok");
+        block(&mut s);
+        assert_eq!(s.say("watch w/b.value", 0), "value w/b.value 0\nok");
+    }
+
+    #[test]
+    fn a_job_runs_again_when_its_module_is_loaded_anew() {
+        let mut s = Session::new();
+        let kind = "kind t.job\nclock job\nin seed value\nout value value";
+        assert_eq!(s.say(&format!("kind\n{kind}"), 0), "ok");
+        assert_eq!(s.say("module t.job 65536 0", 0), "module 0\nok");
+        assert_eq!(s.say("load\nnode j t.job", 0), "ok");
+        assert_eq!(s.say("run 48000", 0), "ok");
+        // A job runs once for the inputs it has, however many blocks pass.
+        let calls: usize = (0..10).map(|_| block(&mut s)).sum();
+        assert_eq!(calls, 1);
+        assert_eq!(s.say("module t.job 65536 0", 0), "module 1\nok");
+        let calls: usize = (0..10).map(|_| block(&mut s)).sum();
+        assert_eq!(calls, 1);
+        assert_eq!(s.say("set j.seed 2", 0), "undo unset j.seed\nok");
+        let calls: usize = (0..10).map(|_| block(&mut s)).sum();
+        assert_eq!(calls, 1);
+    }
+
+    #[test]
+    fn a_page_asks_for_the_pixels_of_a_picture_by_node_or_by_output() {
+        let mut s = session();
+        let fill = "kind picture.fill\nin width value default=4\nout picture value picture";
+        let show =
+            "kind picture.out\nclock own\nin rate value default=30\nin picture value picture";
+        assert_eq!(s.say(&format!("kind\n{fill}"), 0), "ok");
+        assert_eq!(s.say(&format!("kind\n{show}"), 0), "ok");
+        let patch = "node a picture.fill\nnode show picture.out\nnode saw audio.saw\n\
+                     node screen.main picture.out\n\
+                     wire a.picture -> show.picture\nwire a.picture -> screen.main.picture";
+        assert_eq!(s.say(&format!("load\n{patch}"), 0), "ok");
+        assert!(s.say("pixels show", 0).ends_with("refused"));
+        assert_eq!(s.say("run 48000", 0), "ok");
+        block(&mut s);
+        // No kind ran here, so no picture was made: one without pixels.
+        assert_eq!(s.say("pixels show", 0), "pixels show 0x0\nok");
+        assert_eq!(s.say("pixels a.picture", 0), "pixels a.picture 0x0\nok");
+        assert!(s.stage().pixels().is_empty());
+        // An id may hold dots: a node of that very name is found first.
+        assert_eq!(s.say("pixels screen.main", 0), "pixels screen.main 0x0\nok");
+        assert_eq!(
+            s.say("pixels saw", 0),
+            "why 'saw' is not a picture.out: name an output, as <node>.<port>\nrefused"
+        );
+        assert_eq!(
+            s.say("pixels saw.audio", 0),
+            "why saw.audio has the type 'audio', not picture\nrefused"
+        );
+        assert!(s.say("pixels nobody", 0).ends_with("refused"));
+    }
+
+    #[test]
+    fn a_page_that_never_asks_loses_the_oldest_lines() {
+        let mut s = Session::new();
+        let kind = "kind ctl.print\nclock own\nin rate value default=10 min=1 max=1000\nin text value text";
+        assert_eq!(s.say(&format!("kind\n{kind}"), 0), "ok");
+        assert_eq!(s.say("load\nnode say ctl.print rate=1000", 0), "ok");
+        assert_eq!(s.say("run 48000", 0), "ok");
+        for n in 0..1100 {
+            assert!(s.say(&format!("set say.text \"{n}\""), 0).ends_with("ok"));
+            block(&mut s);
+        }
+        let told = s.say("told", 0);
+        let lines: Vec<&str> = told.lines().collect();
+        assert_eq!(lines.len(), 1001, "a thousand lines and ok");
+        assert_eq!(lines[999], "print say \"1099\"");
+        assert_eq!(s.say("told", 0), "ok");
+    }
+
+    #[test]
+    fn a_page_edits_a_patch_in_the_lines_of_the_socket() {
+        let mut s = session();
+        assert_eq!(
+            s.say(
+                "load\nnode osc audio.saw\nnode out audio.out\nwire osc.audio -> out.audio",
+                0
+            ),
+            "ok"
+        );
+        assert_eq!(s.say("set osc.freq 110", 0), "undo unset osc.freq\nok");
+        assert_eq!(
+            s.say("patch", 0),
+            "is node osc audio.saw freq=110\nis node out audio.out\nis wire osc.audio -> out.audio\nok"
+        );
+        // An op that would break the patch is refused and changes nothing.
+        let said = s.say("set osc.freq 5", 0);
+        assert!(
+            said.starts_with("why ") && said.ends_with("\nrefused"),
+            "{said}"
+        );
+        let said = s.say("wire out.audio -> osc.freq", 0);
+        assert!(said.ends_with("refused"), "{said}");
+        assert_eq!(s.say("check", 0), "ok");
+        assert!(s.say("patch", 0).contains("freq=110"));
+        assert!(s.say("frob", 0).ends_with("refused"));
+        assert!(s.say("load\nnode a nothing.known", 0).ends_with("refused"));
+        assert!(s.say("kind\nnot a manifest", 0).ends_with("refused"));
+    }
+
+    #[test]
+    fn a_layout_is_kept_beside_the_patch() {
+        let mut s = session();
+        s.say(
+            "load\nnode osc audio.saw\nnode out audio.out\nwire osc.audio -> out.audio",
+            0,
+        );
+        assert_eq!(
+            s.say("layout tidy", 0),
+            "layout node osc place x=0 y=0\nlayout node out place x=240 y=0\nok"
+        );
+        assert_eq!(s.say("layout set out.y 80", 0), "undo set out.y 0\nok");
+        assert!(s.say("layout node n audio.saw", 0).ends_with("refused"));
+        assert_eq!(
+            s.say("layout", 0),
+            "at node osc place x=0 y=0\nat node out place x=240 y=80\nok"
+        );
+        assert_eq!(
+            s.say("layout load\nnode note draw.text text=\"hi\"", 0),
+            "ok"
+        );
+        assert_eq!(
+            s.say("layout patch", 0),
+            "at node note draw.text text=\"hi\"\nok"
+        );
+    }
+
+    #[test]
+    fn two_pages_that_send_each_other_their_stamped_ops_hold_the_same_patch() {
+        let stamped = |said: &str| -> String {
+            let lines = said.lines().filter(|l| l.starts_with("stamped "));
+            lines.collect::<Vec<_>>().join("\n")
+        };
+        let mut anna = session();
+        let mut ben = session();
+        anna.say(
+            "load\nnode osc audio.saw\nnode out audio.out\nwire osc.audio -> out.audio",
+            5,
+        );
+        let first = anna.say("peer anna", 10);
+        assert_eq!(first.lines().count(), 4, "{first}");
+        ben.say("peer ben", 11);
+        assert_eq!(
+            ben.say(&format!("merge\n{}", stamped(&first)), 12),
+            "op node osc audio.saw\nop node out audio.out\nop wire osc.audio -> out.audio\nok"
+        );
+        // Both edit at once: the same input, and a wire each that together
+        // would be two wires into one input.
+        let a = [
+            anna.say("set osc.freq 110", 20),
+            anna.say("node g audio.gain", 21),
+        ];
+        let b = [ben.say("set osc.freq 330", 22), ben.say("del out", 23)];
+        assert!(b[1].contains("undo node out audio.out"), "{}", b[1]);
+        let said = anna.say(
+            &format!("merge\n{}\n{}", stamped(&b[0]), stamped(&b[1])),
+            30,
+        );
+        assert_eq!(said, "op del out\nop set osc.freq 330\nok");
+        ben.say(
+            &format!("merge\n{}\n{}", stamped(&a[1]), stamped(&a[0])),
+            30,
+        );
+        assert_eq!(anna.say("log", 0), ben.say("log", 0));
+        let sorted = |said: String| {
+            let mut lines: Vec<String> = said.lines().map(str::to_string).collect();
+            lines.sort();
+            lines
+        };
+        assert_eq!(sorted(anna.say("patch", 0)), sorted(ben.say("patch", 0)));
+        assert!(anna
+            .say("patch", 0)
+            .contains("is node osc audio.saw freq=330"));
+        assert!(Session::new().say("merge\n", 0).ends_with("refused"));
+    }
+
+    #[test]
+    fn a_merge_that_does_not_compile_is_said_and_can_be_mended() {
+        let stamped = |said: String| -> String {
+            let lines = said.lines().filter(|l| l.starts_with("stamped "));
+            lines.collect::<Vec<_>>().join("\n")
+        };
+        let mut anna = session();
+        let mut ben = session();
+        let start = "load\nnode one audio.gain\nnode two audio.gain";
+        anna.say(start, 0);
+        let first = stamped(anna.say("peer anna", 1));
+        ben.say("peer ben", 1);
+        ben.say(&format!("merge\n{first}"), 2);
+        let a = stamped(anna.say("wire one.audio -> two.audio", 3));
+        let b = stamped(ben.say("wire two.audio -> one.audio", 4));
+        let said = anna.say(&format!("merge\n{b}"), 5);
+        assert!(said.contains("op wire two.audio -> one.audio"), "{said}");
+        assert!(
+            said.contains("problem ") && said.ends_with("\nok"),
+            "{said}"
+        );
+        assert!(anna.say("check", 0).ends_with("refused"));
+        // A broken patch takes an op that mends it, and one that does not.
+        assert!(anna.say("set one.gain 2", 6).ends_with("ok"));
+        let mend = anna.say("unwire one.audio", 7);
+        assert!(mend.ends_with("ok"), "{mend}");
+        assert_eq!(anna.say("check", 0), "ok");
+        let mend = stamped(mend);
+        assert!(ben.say(&format!("merge\n{a}\n{mend}"), 8).ends_with("ok"));
+        assert_eq!(ben.say("check", 0), "ok");
+    }
+
+    #[test]
+    fn saying_the_peer_name_again_does_not_make_a_stamp_twice() {
+        let mut s = session();
+        assert_eq!(s.say("peer anna", 10), "ok");
+        assert!(s.say("node osc audio.saw", 10).ends_with("ok"));
+        assert!(s.say("set osc.freq 110", 10).ends_with("ok"));
+        assert_eq!(s.say("peer anna", 10), "ok");
+        assert!(s.say("set osc.freq 330", 10).ends_with("ok"));
+        let log = s.say("log", 10);
+        assert!(log.contains("freq 330"), "{log}");
+        assert_eq!(s.say("patch", 10), "is node osc audio.saw freq=330\nok");
+    }
+}

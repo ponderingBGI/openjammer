@@ -1,0 +1,5 @@
+kind ctl.scale
+in  value  value default=0 min=0 max=1
+in  low    value default=0
+in  high   value default=1
+out value  value

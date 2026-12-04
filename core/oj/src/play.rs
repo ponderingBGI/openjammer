@@ -1,0 +1,98 @@
+//! Running a compiled patch through time: the audio clock in blocks, and
+//! the main clock and every clock of its own at their rates.
+
+use crate::kinds::Library;
+use crate::sandbox::Sandbox;
+use crate::{BLOCK, MAIN_RATE};
+use oj_core::{Beat, Engine, Program, MAIN};
+
+/// A program that is being run, and how far it has come.
+///
+/// Time is counted in audio frames, and [`Beat`] says when the main clock
+/// and every clock of its own tick.
+pub struct Player {
+    engine: Engine,
+    /// The sandbox the nodes run in, with what they recorded.
+    pub sandbox: Sandbox,
+    sample_rate: u32,
+    beat: Beat,
+}
+
+impl Player {
+    /// Load the kinds of `program` and stand at its start.
+    pub fn new(program: Program, library: &Library, sample_rate: u32) -> Result<Player, String> {
+        let mut sandbox = Sandbox::new(BLOCK)?;
+        sandbox.prepare(&program, library)?;
+        Ok(Player {
+            beat: Beat::new(&program, sample_rate, MAIN_RATE),
+            engine: Engine::new(program, sample_rate as f32, BLOCK),
+            sandbox,
+            sample_rate,
+        })
+    }
+
+    /// The engine, to read what a port holds.
+    pub fn engine(&self) -> &Engine {
+        &self.engine
+    }
+
+    /// Frames run so far.
+    pub fn done(&self) -> usize {
+        self.beat.done() as usize
+    }
+
+    fn run(&mut self, clock: u32, frames: usize) {
+        match clock {
+            MAIN => self.engine.main(&mut self.sandbox, frames),
+            own => self
+                .engine
+                .tick(&mut self.sandbox, own as usize - 2, frames),
+        }
+    }
+
+    /// Before time starts, run every node on the main clock or on a clock of
+    /// its own once for no frames, so its values exist: the first audio block
+    /// reads them, and a rate that something drives is known before the
+    /// first tick is timed.
+    pub fn prime(&mut self) {
+        for clock in self.beat.clocks() {
+            self.run(clock, 0);
+        }
+    }
+
+    /// Run `program` from now on in place of the one that was running. Nodes
+    /// that are in both keep their state, what they last gave and the beat
+    /// of their clocks. When the new program cannot be made ready, the old
+    /// one keeps running and the reason comes back.
+    pub fn swap(&mut self, program: Program, library: &Library) -> Result<(), String> {
+        if let Err(reason) = self.sandbox.prepare(&program, library) {
+            // Getting ready may have stopped half way: put the old plan back.
+            let _ = self.sandbox.prepare(self.engine.program(), library);
+            return Err(reason);
+        }
+        let fresh = self.beat.swap(self.engine.program(), &program);
+        let mut engine = Engine::new(program, self.sample_rate as f32, BLOCK);
+        engine.carry(&self.engine);
+        self.engine = engine;
+        // A clock that is new has not run yet: like at the start, it runs
+        // once for no frames so that its rate is known.
+        for clock in fresh {
+            self.run(clock, 0);
+        }
+        Ok(())
+    }
+
+    /// Run one audio block of `frames` frames, at most [`BLOCK`], and then
+    /// every tick of another clock that fell inside it, the earliest first,
+    /// so a clock that reads another sees what it had at that moment.
+    /// `after_tick` is called after each of those with the sandbox and the
+    /// tick's time in seconds.
+    pub fn advance(&mut self, frames: usize, after_tick: &mut dyn FnMut(&mut Sandbox, f64)) {
+        self.engine.block(&mut self.sandbox, frames);
+        self.beat.pass(frames);
+        while let Some(due) = self.beat.tick(&self.engine) {
+            self.run(due.clock, due.frames);
+            after_tick(&mut self.sandbox, due.seconds);
+        }
+    }
+}

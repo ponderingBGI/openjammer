@@ -1,0 +1,3 @@
+kind ctl.lfo
+in  rate   value default=1 min=0.001 max=100 unit=Hz
+out value  value
