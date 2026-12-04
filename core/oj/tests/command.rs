@@ -1700,6 +1700,21 @@ fn a_served_patch_takes_ops_and_says_what_it_does() {
     let kept = std::fs::read_to_string(format!("{patch}.layout")).unwrap();
     assert_eq!(kept, "node extra place x=40 y=80\n");
 
+    // A patch file that cannot be read is not written over by an op.
+    let was = std::fs::read(&patch).unwrap();
+    std::fs::write(&patch, [0xff, 0xfe, b'\n']).unwrap();
+    let ran = oj(&["tell", &patch, "node lost ctl.lfo"]);
+    assert!(
+        !ran.ok && ran.out.contains("the patch file cannot be read"),
+        "{}",
+        ran.out
+    );
+    assert_eq!(std::fs::read(&patch).unwrap(), [0xff, 0xfe, b'\n']);
+    std::fs::write(&patch, &was).unwrap();
+    until("the patch file is in use again", || {
+        oj(&["tell", &patch, "node found ctl.lfo"]).ok
+    });
+
     // `stop` ends the service and takes its socket away.
     assert!(oj(&["tell", &patch, "stop"]).ok);
     until("the socket is gone", || {

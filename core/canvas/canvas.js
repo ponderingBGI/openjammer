@@ -728,6 +728,7 @@ function drawNotes() {
     }
   }
   if (focused) notes.querySelector(`[data-drawn="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
+  showLook();
 }
 
 function showValue(ref) {
@@ -881,6 +882,69 @@ function marks() {
   for (const [id, made] of state.made) made.el.classList.toggle("chosen", isChosen("node", id));
   for (const drawn of notes.children) drawn.classList.toggle("chosen", isChosen("drawn", drawn.dataset.drawn));
   drawWires();
+  showLook();
+}
+
+// ---- How a drawing looks -----------------------------------------------------
+
+// The drawings that are chosen, alone or with others.
+function chosenDrawn() {
+  const ids = [...state.group].filter((key) => key.startsWith("drawn:")).map((key) => key.slice(6));
+  if (state.chosen?.drawn) ids.push(state.chosen.drawn);
+  return ids.filter((id) => state.layout.nodes.has(id));
+}
+
+function showLook() {
+  const nodes = chosenDrawn().map((id) => state.layout.nodes.get(id));
+  byId("look").hidden = !nodes.length;
+  const rects = nodes.filter((node) => node.kind === "draw.rect");
+  byId("filled").hidden = !rects.length;
+  byId("filled").setAttribute("aria-pressed", String(rects.length > 0 && rects.every((node) => node.sets.has("fill"))));
+}
+
+// A colour of the page as the linear light a layout writes.
+function linear(hex) {
+  const part = (at) => {
+    const c = parseInt(hex.slice(at, at + 2), 16) / 255;
+    return Number((c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4).toFixed(3));
+  };
+  return `${part(1)},${part(3)},${part(5)}`;
+}
+
+// A box is filled with its own colour, thin enough to read what lies in it.
+const fillOf = (colour) => `${(colour ?? "0.01,0.01,0.01").split(",").slice(0, 3).join(",")},0.15`;
+
+async function tintDrawn(hex) {
+  const lines = [];
+  for (const id of chosenDrawn()) {
+    const node = state.layout.nodes.get(id);
+    const colour = hex ? linear(hex) : undefined;
+    if (colour) lines.push(`layout set ${id}.colour ${colour}`);
+    else if (node.sets.has("colour")) lines.push(`layout unset ${id}.colour`);
+    if (node.sets.has("fill")) lines.push(`layout set ${id}.fill ${fillOf(colour)}`);
+  }
+  if (lines.length && (await act(lines))) drawNotes();
+}
+
+async function fillDrawn() {
+  const rects = chosenDrawn().filter((id) => state.layout.nodes.get(id).kind === "draw.rect");
+  const bare = rects.filter((id) => !state.layout.nodes.get(id).sets.has("fill"));
+  const lines = bare.length
+    ? bare.map((id) => `layout set ${id}.fill ${fillOf(state.layout.nodes.get(id).sets.get("colour"))}`)
+    : rects.map((id) => `layout unset ${id}.fill`);
+  if (lines.length && (await act(lines))) drawNotes();
+}
+
+// Bring what is chosen over every other drawing, or put it under them all,
+// in the order it has now.
+async function stack(front) {
+  const height = (id) => drawnNumber(state.layout.nodes.get(id), "z", 0);
+  const ids = chosenDrawn().sort((a, b) => height(a) - height(b) || (a < b ? -1 : 1));
+  const rest = [...state.layout.nodes].filter(([id, node]) => node.kind.startsWith("draw.") && !ids.includes(id)).map(([id]) => height(id));
+  if (!ids.length || !rest.length) return;
+  const from = front ? Math.max(...rest) + 1 : Math.min(...rest) - ids.length;
+  const lines = ids.map((id, i) => `layout set ${id}.z ${from + i}`).filter((line, i) => height(ids[i]) !== from + i);
+  if (lines.length && (await act(lines))) drawNotes();
 }
 
 function choose(chosen) {
@@ -1653,6 +1717,7 @@ addEventListener("keydown", (event) => {
   } else if (key === "a" || key === "A") pen("arrow");
   else if (key === "i" || key === "I") pen("ink");
   else if (key === "f" || key === "F") fit();
+  else if (key === "]" || key === "[") stack(key === "]");
   else if (key === "+" || key === "=") zoomAt(innerWidth / 2, innerHeight / 2, 1.2);
   else if (key === "-") zoomAt(innerWidth / 2, innerHeight / 2, 1 / 1.2);
   else if (key === "Delete" || key === "Backspace") {
@@ -1718,6 +1783,13 @@ byId("ink").addEventListener("click", () => pen("ink"));
 byId("undo").addEventListener("click", () => step(state.undo, state.redo));
 byId("redo").addEventListener("click", () => step(state.redo, state.undo));
 byId("fit").addEventListener("click", fit);
+for (const swatch of document.querySelectorAll("#look .swatch")) {
+  if (swatch.dataset.colour) swatch.style.background = swatch.dataset.colour;
+  swatch.addEventListener("click", () => tintDrawn(swatch.dataset.colour));
+}
+byId("filled").addEventListener("click", fillDrawn);
+byId("front").addEventListener("click", () => stack(true));
+byId("back").addEventListener("click", () => stack(false));
 
 addEventListener("resize", view);
 

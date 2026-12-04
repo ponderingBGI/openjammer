@@ -37,6 +37,7 @@
       <dt>drag a port</dt><dd>wire it; or press a port, then the port it goes to</dd>
       <dt>drag a number</dt><dd>turn it; click it to type one</dd>
       <dt><kbd>Shift</kbd>+click, <kbd>Shift</kbd>+drag</dt><dd>choose several things, one by one or with a frame over the paper; <kbd>Ctrl</kbd>+<kbd>A</kbd> chooses all</dd>
+      <dt><kbd>]</kbd>, <kbd>[</kbd></dt><dd>bring the chosen drawing to the front or send it to the back; its colour is chosen under the tools</dd>
       <dt><kbd>Delete</kbd></dt><dd>remove what is chosen</dd>
       <dt>arrow keys</dt><dd>move the chosen node or drawing</dd>
       <dt><kbd>Ctrl</kbd>+<kbd>Z</kbd></dt><dd>undo; with <kbd>Shift</kbd>, redo</dd>
@@ -46,6 +47,18 @@
     </dl>
   </details>
 </nav>
+
+<div id="look" role="toolbar" aria-label="How the chosen drawing looks" hidden>
+  <button type="button" class="swatch" data-colour="" title="Ink" aria-label="Colour: ink"></button>
+  <button type="button" class="swatch" data-colour="#6b5b4f" title="Walnut" aria-label="Colour: walnut"></button>
+  <button type="button" class="swatch" data-colour="#4a7c59" title="Pine" aria-label="Colour: pine"></button>
+  <button type="button" class="swatch" data-colour="#c68b3f" title="Ochre" aria-label="Colour: ochre"></button>
+  <button type="button" class="swatch" data-colour="#a65353" title="Clay" aria-label="Colour: clay"></button>
+  <button type="button" class="swatch" data-colour="#4a90c2" title="Blue" aria-label="Colour: blue"></button>
+  <button id="filled" type="button" title="Fill the box" aria-pressed="false">Fill</button>
+  <button id="front" type="button" title="Bring to the front (])">Front</button>
+  <button id="back" type="button" title="Send to the back ([)">Back</button>
+</div>
 
 <div id="palette" hidden>
   <label for="find">Add a node</label>
