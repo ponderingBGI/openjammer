@@ -545,16 +545,34 @@ fn look_at_files(
         // while it holds the text too, so this never takes a file from
         // before an op for a change made after it.
         let mut known = known.lock().unwrap_or_else(|e| e.into_inner());
-        if let Ok(text) = std::fs::read_to_string(&path) {
-            if *known != text {
-                known.clone_from(&text);
-                drop(known);
-                if tx.send(Said::File(text)).is_err() {
-                    return;
-                }
+        if let Some(text) = saved(&path, &known) {
+            known.clone_from(&text);
+            drop(known);
+            if tx.send(Said::File(text)).is_err() {
+                return;
             }
         }
     });
+}
+
+/// The text of a file that something else saved, when it is not the text
+/// that is known. A program that saves a file empties it and then writes
+/// it, so a file read in between is empty or cut short: the text counts
+/// once it is read the same twice, a moment apart.
+fn saved(path: &Path, known: &str) -> Option<String> {
+    let mut text = std::fs::read_to_string(path).ok()?;
+    if text == known {
+        return None;
+    }
+    for _ in 0..5 {
+        std::thread::sleep(Duration::from_millis(15));
+        let again = std::fs::read_to_string(path).ok()?;
+        if again == text {
+            return (text != known).then_some(text);
+        }
+        text = again;
+    }
+    None
 }
 
 impl Service {
@@ -1116,13 +1134,11 @@ impl Service {
     fn catch_up(&mut self, refused: &str) -> Result<(), Vec<String>> {
         let saved = {
             let mut known = self.text.lock().unwrap_or_else(|e| e.into_inner());
-            match std::fs::read_to_string(&self.path) {
-                Ok(text) if text != *known => {
-                    known.clone_from(&text);
-                    Some(text)
-                }
-                _ => None,
+            let text = saved(&self.path, &known);
+            if let Some(text) = &text {
+                known.clone_from(text);
             }
+            text
         };
         let Some(text) = saved else { return Ok(()) };
         match self.reload(&text) {
