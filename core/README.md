@@ -284,7 +284,8 @@ A client says `hello oj 1` and then one request a line. `oj tell` does the greet
 | Request | Answer |
 |---|---|
 | an op (`node`, `del`, `wire`, `unwire`, `set`, `unset`) | `undo <op>` for each op that undoes it, then `ok`; or `why <reason>` lines, then `refused` |
-| `watch <node.port>`, `unwatch <node.port>` | `value <node.port> <value>` now and whenever the output changes, at most 30 times a second. A number, colour or text is written as in a patch; a picture as `picture 64x64` |
+| `watch <node.port>`, `unwatch <node.port>` | `value <node.port> <value>` now and whenever the output changes, at most 30 times a second. A number, colour or text is written as in a patch; a picture as `picture 64x64`. An output of a kind made of a patch is the output inside that it comes from |
+| `pixels <node.port>`, `pixels <node.port> <longest side>` | `pixels <node.port> <width>x<height> <base64>`: the picture the output holds now, four bytes a pixel (red, green, blue, alpha), rows from the top. A picture with a side longer than asked (256 when nothing is asked, at most 1024) is made smaller by leaving pixels out. A picture that was never made is `0x0` with no pixels |
 | `patch` | the patch that runs, as `is <op>` lines |
 | `kinds` | one `kind <json>` line per kind |
 | `check` | `ok` when the patch file and the kinds on disk are what runs |
@@ -321,6 +322,8 @@ oj canvas song.oj                     # prints the link: http://127.0.0.1:41234/
 Open the link in a browser on the same computer. The engine hands out the page at its WebSocket door, so nothing else has to run and nothing is fetched from the internet.
 
 - **Nodes and wires.** Each node is a card with its inputs on the left and its outputs on the right. A port's colour says what it carries: sound, a number, a text, a picture or a colour. An output that holds a value shows it as it changes.
+- **Pictures.** A node that makes a picture shows it, and so does a `picture.out` for the picture it is given. The page asks the engine for them a few times a second, 160 pixels wide at most.
+- **Notes and drawings.** The boxes, notes, arrows and ink of the layout (`draw.rect`, `draw.text`, `draw.arrow`, `draw.ink`) are drawn under the nodes. They are made with `oj tell song.oj layout node ...` or in the layout file; the page does not edit them yet.
 - **Edit.** Drag a card by its head. Drag from one port to another to wire them, or press a port and then the port it goes to. Drag a number to turn it, or click it to type one; an empty field goes back to the default. Double-click the paper, or press `N`, to add a node. `Delete` removes the chosen node or wire. `Ctrl+Z` undoes and `Ctrl+Shift+Z` redoes, with the ops the engine answered.
 - **Keyboard.** Everything is reachable with Tab: `Enter` on a port picks a wire up and `Enter` on another puts it down, the arrow keys move the chosen node, and the arrow keys in a number step it. `Keys` on the page lists them all.
 - **Several at once.** What `oj tell`, an agent, an editor or a second canvas changes shows on the page as it happens. A refusal is said in the line at the foot with the engine's reason, and `failed` and `print` lines are kept under `Told`.
@@ -329,7 +332,7 @@ Open the link in a browser on the same computer. The engine hands out the page a
 
 Turning a value or dragging a node asks for many `set` ops in a row. The engine keeps the last one of each input in the file, so a turn leaves one line; a line you wrote yourself with a comment is never replaced.
 
-The page is three plain files in `canvas/` with no build step. Not built yet in it: notes and drawings from the layout, pictures, moving several nodes at once, going inside a kind made of a patch, and a canvas for a patch held by the page's own module without an engine.
+The page is three plain files in `canvas/` with no build step. Not built yet in it: making and moving notes and drawings, the `z`, size and colour of a place, moving several nodes at once, going inside a kind made of a patch, and a canvas for a patch held by the page's own module without an engine.
 
 ## Merging two copies
 
@@ -597,7 +600,7 @@ oj pin song.oj         # after a thaw, pin what is there now
 
 - Clocks on their own threads, jobs that run beside the patch instead of holding it up, and MIDI devices as a source of notes.
 - Stereo versions of the shipped filters and mixers, and more than two channels at `audio.out`. Picture formats other than 8-bit sRGB, reading picture and video files, and compressed PNG output. A picture is copied into a kind's memory when it changes and out again when one is made; that copy is the sandbox's cost per megapixel and has not been measured yet.
-- Live audio output: a served patch runs in time but is not heard. On the canvas: drawings, pictures, and what is listed under "The canvas".
+- Live audio output: a served patch runs in time but is not heard. On the canvas: what is listed under "The canvas".
 - A shipped image generation kind: the worker mechanism it needs is built, a kind that calls a real service is not. Confining a worker on macOS and Windows, and limiting a worker's network to the host it names.
 - Signed kinds. Kinds built to native code: measured and left out, see "Freezing a patch".
 - Plugin hosting (VST, CLAP) and hardware drivers.

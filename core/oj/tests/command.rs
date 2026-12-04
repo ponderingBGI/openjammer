@@ -2587,6 +2587,82 @@ fn the_engine_hands_out_the_canvas_and_a_turned_value_leaves_one_line() {
 }
 
 #[test]
+fn a_served_patch_gives_a_client_the_pixels_of_a_picture() {
+    let scratch = Scratch::new("pixels");
+    let patch = scratch.write(
+        "sky.oj",
+        "node sky picture.fill colour=1,0,0 width=40 height=20\nnode show picture.out\nnode lfo ctl.lfo\nwire sky.picture -> show.picture\n",
+    );
+    // A kind made of a patch gives the picture of the node inside it.
+    scratch.write(
+        "kinds/my.sky/kind.oj",
+        "kind my.sky\nout picture value picture <- fill.picture\n",
+    );
+    scratch.write(
+        "kinds/my.sky/patch.oj",
+        "node fill picture.fill colour=1,0,0 width=4 height=2\n",
+    );
+    scratch.write("kinds/my.sky/README.md", "A small red picture.\n");
+    let patch = scratch.write(
+        "sky.oj",
+        &format!(
+            "{}node made my.sky\n",
+            std::fs::read_to_string(&patch).unwrap()
+        ),
+    );
+    let _serving = Serving::start(&patch, &[]);
+    // So many opaque red pixels, as the answer writes them.
+    let red = |pixels: usize| {
+        let bytes = [255u8, 0, 0, 255].repeat(pixels);
+        oj::ws::base64(&bytes)
+    };
+    until("the picture is made", || {
+        oj(&["tell", &patch, "pixels sky.picture"])
+            .out
+            .contains("40x20")
+    });
+    let whole = oj(&["tell", &patch, "pixels sky.picture"]);
+    assert_eq!(
+        whole.out,
+        format!("pixels sky.picture 40x20 {}\nok\n", red(800))
+    );
+    // A longest side to fit in: the picture is made smaller, never larger.
+    let small = oj(&["tell", &patch, "pixels sky.picture 10"]);
+    assert_eq!(
+        small.out,
+        format!("pixels sky.picture 10x5 {}\nok\n", red(50))
+    );
+    until("the picture inside is made", || {
+        oj(&["tell", &patch, "pixels made.picture"])
+            .out
+            .contains("4x2")
+    });
+    assert_eq!(
+        oj(&["tell", &patch, "pixels made.picture"]).out,
+        format!("pixels made.picture 4x2 {}\nok\n", red(8))
+    );
+    assert!(oj(&["tell", &patch, "pixels made.nothing"])
+        .out
+        .contains("no output 'nothing'"));
+    let same = oj(&["tell", &patch, "pixels sky.picture 1000"]);
+    assert_eq!(same.out, whole.out);
+    for (asked, why) in [
+        ("pixels lfo.value", "not picture"),
+        ("pixels sky.nothing", "no output"),
+        ("pixels sky.picture 0", "from 1 to 1024"),
+        ("pixels sky.picture 5000", "from 1 to 1024"),
+    ] {
+        let refused = oj(&["tell", &patch, asked]);
+        assert!(
+            !refused.ok && refused.out.contains(why),
+            "{asked}: {}",
+            refused.out
+        );
+    }
+    assert!(oj(&["tell", &patch, "stop"]).ok);
+}
+
+#[test]
 fn a_pinned_kind_that_changed_does_not_run_and_the_trust_mode_says_what_must_be_pinned() {
     let scratch = Scratch::new("trust");
     let patch = scratch.write("tone.oj", TONE);

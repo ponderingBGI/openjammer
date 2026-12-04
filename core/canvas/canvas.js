@@ -12,6 +12,7 @@ const byId = (id) => document.getElementById(id);
 const paper = byId("paper");
 const world = byId("world");
 const wires = byId("wires");
+const notes = byId("notes");
 const palette = byId("palette");
 const find = byId("find");
 const found = byId("found");
@@ -38,7 +39,7 @@ const state = {
   wiring: null, // a wire that hangs from a port: { side, node, port, carry, x, y }
   undo: [],
   redo: [],
-  made: new Map(), // id -> { el, shape, ins, outs }
+  made: new Map(), // id -> { el, shape, ins, outs, fields, view }
   pointer: { x: innerWidth / 2, y: innerHeight / 2 },
 };
 
@@ -194,6 +195,7 @@ function hear(line) {
     case "kind":
     case "at":
     case "why":
+    case "pixels":
       waiting[0]?.lines.push({ head, rest });
       break;
     case "op":
@@ -420,6 +422,19 @@ function build(id, node) {
   for (const port of kind?.in ?? []) rows.append(inRow(id, port, made));
   for (const port of kind?.out ?? []) rows.append(outRow(id, port, made));
   el.append(head, rows);
+  // A node that makes a picture shows it, and so does one that only takes
+  // one in, like a picture.out.
+  const makes = (kind?.out ?? []).find((port) => port.type === "picture");
+  const takes = kind?.out?.length ? undefined : (kind?.in ?? []).find((port) => port.type === "picture");
+  if (makes || takes) {
+    const view = make("canvas", "view");
+    view.width = 160;
+    view.height = 90;
+    view.setAttribute("role", "img");
+    view.setAttribute("aria-label", `the picture of ${id}`);
+    el.append(view);
+    made.view = { canvas: view, out: makes?.name, input: takes?.name, busy: false, last: "" };
+  }
   return made;
 }
 
@@ -529,6 +544,144 @@ function drawWires() {
   }
 }
 
+// ---- Pictures ------------------------------------------------------------------
+
+// The output whose picture a node shows.
+function pictured(id, view) {
+  if (view.out) return `${id}.${view.out}`;
+  return state.patch.wires.find((wire) => wire.to === `${id}.${view.input}`)?.from;
+}
+
+function paint(view, rest) {
+  if (rest === view.last) return;
+  view.last = rest;
+  const [, size, coded] = rest.split(" ");
+  const [width, height] = (size ?? "").split("x").map(Number);
+  const brush = view.canvas.getContext("2d");
+  if (!width || !height || !coded) return brush.clearRect(0, 0, view.canvas.width, view.canvas.height);
+  const bytes = Uint8ClampedArray.from(atob(coded), (c) => c.charCodeAt(0));
+  if (bytes.length !== width * height * 4) return;
+  // The frame of a picture keeps its shape, so a picture of another shape
+  // moves nothing on the paper.
+  if (view.canvas.width !== width || view.canvas.height !== height) Object.assign(view.canvas, { width, height });
+  brush.putImageData(new ImageData(bytes, width, height), 0, 0);
+}
+
+// Pictures are asked for, a few times a second, while the page is looked at.
+setInterval(() => {
+  if (document.hidden || !socket || socket.readyState !== WebSocket.OPEN) return;
+  for (const [id, made] of state.made) {
+    const view = made.view;
+    if (!view || view.busy) continue;
+    const ref = pictured(id, view);
+    // A picture.out that nothing is wired into shows nothing.
+    if (!ref) {
+      paint(view, "");
+      continue;
+    }
+    view.busy = true;
+    ask(`pixels ${ref} 160`).then((answer) => {
+      view.busy = false;
+      // The wire may have gone while the engine answered.
+      if (pictured(id, view) !== ref) return paint(view, "");
+      const line = answer.lines.find((l) => l.head === "pixels");
+      if (line) paint(view, line.rest);
+    });
+  }
+}, 250);
+
+// ---- What the layout draws -------------------------------------------------------
+
+// A colour is linear light, as a patch writes it. One that is not set is
+// left to the page, which draws in ink.
+function tint(text) {
+  if (!text) return "";
+  const [r, g, b, a = 1] = text.split(",").map(Number);
+  return `color(srgb-linear ${r} ${g} ${b} / ${a})`;
+}
+
+function drawNotes() {
+  const number = (node, key, otherwise) => {
+    const n = Number(node.sets.get(key) ?? otherwise);
+    return Number.isNaN(n) ? otherwise : n;
+  };
+  const text = (node, key) => unquote(node.sets.get(key) ?? "");
+  // The middle of anything an arrow may point at.
+  const middle = (id) => {
+    const made = state.made.get(id);
+    if (made) {
+      const at = place(id);
+      return { x: at.x + made.el.offsetWidth / 2, y: at.y + made.el.offsetHeight / 2 };
+    }
+    const drawn = state.layout.nodes.get(id);
+    if (!drawn) return null;
+    const box = boxes.get(id);
+    return { x: number(drawn, "x", 0) + (box?.offsetWidth ?? 0) / 2, y: number(drawn, "y", 0) + (box?.offsetHeight ?? 0) / 2 };
+  };
+  const svg = (into, name, set) => {
+    const made = document.createElementNS(SVG, name);
+    for (const [key, value] of Object.entries(set)) if (value !== "") made.setAttribute(key, value);
+    into.append(made);
+    return made;
+  };
+  const boxes = new Map(); // the boxes and notes that are drawn, for arrows to find
+  const strokes = []; // arrows and ink, drawn once every box has its size
+  const items = [...state.layout.nodes].filter(([, node]) => node.kind.startsWith("draw."));
+  // Lowest first, whatever the kind; items of one height in the order of their names.
+  items.sort(([a, x], [b, y]) => number(x, "z", 0) - number(y, "z", 0) || (a < b ? -1 : a > b ? 1 : 0));
+  notes.replaceChildren();
+  for (const [id, node] of items) {
+    const x = number(node, "x", 0);
+    const y = number(node, "y", 0);
+    const colour = tint(node.sets.get("colour"));
+    if (node.kind === "draw.rect") {
+      const box = make("div", "box");
+      Object.assign(box.style, {
+        left: `${x}px`,
+        top: `${y}px`,
+        width: `${number(node, "w", 200)}px`,
+        height: `${number(node, "h", 120)}px`,
+        borderWidth: `${number(node, "line", 1)}px`,
+        borderColor: colour,
+        borderRadius: `${number(node, "round", 0)}px`,
+        background: tint(node.sets.get("fill")),
+        color: colour,
+      });
+      if (text(node, "text")) box.append(make("span", "", text(node, "text")));
+      notes.append(box);
+      boxes.set(id, box);
+    } else if (node.kind === "draw.text") {
+      const note = make("div", "note", text(node, "text"));
+      Object.assign(note.style, { left: `${x}px`, top: `${y}px`, fontSize: `${number(node, "size", 16)}px`, color: colour });
+      if (number(node, "w", 0) > 0) note.style.width = `${number(node, "w", 0)}px`;
+      notes.append(note);
+      boxes.set(id, note);
+    } else if (node.kind === "draw.arrow" || node.kind === "draw.ink") {
+      const stroke = document.createElementNS(SVG, "svg");
+      stroke.setAttribute("class", "stroke");
+      notes.append(stroke);
+      strokes.push({ node, stroke, x, y, colour });
+    }
+  }
+  for (const { node, stroke, x, y, colour } of strokes) {
+    if (node.kind === "draw.arrow") {
+      const a = middle(text(node, "from")) ?? { x, y };
+      const b = middle(text(node, "to")) ?? { x: number(node, "x2", 100), y: number(node, "y2", 0) };
+      const line = number(node, "line", 1);
+      const turn = Math.atan2(b.y - a.y, b.x - a.x);
+      const barb = (by) => `${b.x - Math.cos(turn + by) * (8 + line * 3)} ${b.y - Math.sin(turn + by) * (8 + line * 3)}`;
+      svg(stroke, "path", { d: `M${a.x} ${a.y} L${b.x} ${b.y} M${barb(0.45)} L${b.x} ${b.y} L${barb(-0.45)}`, stroke: colour, "stroke-width": line });
+      if (text(node, "text")) {
+        svg(stroke, "text", { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 - 6, fill: colour }).textContent = text(node, "text");
+      }
+    } else {
+      const points = text(node, "points").split(/\s+/).filter(Boolean).map((point) => point.split(",").map(Number));
+      const good = points.filter((point) => point.length === 2 && !point.some(Number.isNaN));
+      svg(stroke, "polyline", { points: good.map(([px, py]) => `${x + px},${y + py}`).join(" "), stroke: colour, "stroke-width": number(node, "line", 2) });
+    }
+  }
+}
+
 function showValue(ref) {
   const [id, name] = split(ref);
   const live = state.made.get(id)?.outs.get(name);
@@ -537,10 +690,9 @@ function showValue(ref) {
   live.live.className = "live";
   live.live.style.background = "";
   if (live.port.type === "colour" && value) {
-    const [r, g, b, a = 1] = value.split(",").map(Number);
     live.live.className = "live swatch";
     live.live.textContent = "";
-    live.live.style.background = `rgb(${r * 255} ${g * 255} ${b * 255} / ${a})`;
+    live.live.style.background = tint(value);
     live.live.title = value;
   } else if (value.startsWith("picture ")) live.live.textContent = value.slice(8).replace("x", "×");
   else live.live.textContent = short(unquote(value));
@@ -597,6 +749,7 @@ function draw() {
   if (state.chosen?.node && !state.patch.nodes.has(state.chosen.node)) state.chosen = null;
   if (state.chosen?.wire && !isWired(state.chosen.wire)) state.chosen = null;
   drawWires();
+  drawNotes();
   watch();
   byId("empty").hidden = state.patch.nodes.size > 0 || !socket || socket.readyState !== WebSocket.OPEN;
 }
@@ -638,6 +791,12 @@ function zoomAt(x, y, by) {
 
 function fit() {
   const boxes = [...state.made].map(([id, made]) => ({ ...place(id), w: made.el.offsetWidth, h: made.el.offsetHeight }));
+  for (const drawn of notes.children) {
+    // An arrow or a line of ink says where it is in the units of the paper.
+    const stroke = drawn.matches("svg") ? drawn.getBBox() : null;
+    if (stroke) boxes.push({ x: stroke.x, y: stroke.y, w: stroke.width, h: stroke.height });
+    else boxes.push({ x: drawn.offsetLeft, y: drawn.offsetTop, w: drawn.offsetWidth, h: drawn.offsetHeight });
+  }
   if (!boxes.length) {
     state.view = { x: 0, y: 0, zoom: 1 };
     return view();
@@ -881,6 +1040,7 @@ addEventListener("pointermove", (event) => {
     made.el.style.left = `${state.held.x}px`;
     made.el.style.top = `${state.held.y}px`;
     drawWires();
+    drawNotes();
   } else if (drag.kind === "turn") turn(event, false);
 });
 

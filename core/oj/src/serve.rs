@@ -744,6 +744,8 @@ impl Service {
                 found.watches.retain(|(name, _)| name != port);
                 Ok(Vec::new())
             }
+            ["pixels", port] => self.pixels(port, None).map(|line| vec![line]),
+            ["pixels", port, most] => self.pixels(port, Some(most)).map(|line| vec![line]),
             ["patch"] => Ok(self
                 .patch
                 .ops()
@@ -795,7 +797,7 @@ impl Service {
                 self.op(line)
             }
             [word, ..] => Err(vec![format!(
-                "unknown request '{word}' (an op, watch, unwatch, patch, kinds, check, layout, sync, merge, stop or bye)"
+                "unknown request '{word}' (an op, watch, unwatch, pixels, patch, kinds, check, layout, sync, merge, stop or bye)"
             )]),
         };
         match answer {
@@ -1291,22 +1293,38 @@ impl Service {
         Ok(Vec::new())
     }
 
-    /// What an output holds now, as it is written in a `value` line.
-    fn read(&self, port: &str) -> Result<String, Vec<String>> {
+    /// Where an output of a running node is held, and its type.
+    fn output(&self, port: &str) -> Result<(Slot, String), Vec<String>> {
         let engine = self.player.engine();
         let program = engine.program();
         let refuse = |why: String| vec![why];
         let (node, name) = port
             .rsplit_once('.')
             .ok_or_else(|| refuse(format!("expected <node>.<port>, found '{port}'")))?;
+        // An output of a kind made of a patch is the output inside that it
+        // comes from, however deep that is.
+        let (mut inner, mut name) = (node.to_string(), name.to_string());
+        let mut kind = self.patch.node(node).map(|n| n.kind.clone());
+        while let Some(spec) = kind.as_deref().and_then(|kind| self.running.get(kind)) {
+            let Some(body) = &spec.patch else { break };
+            let leads = spec.outs.iter().find(|p| p.name == name);
+            let Some(from) = leads.and_then(|p| p.inner.first()) else {
+                break;
+            };
+            kind = body.node(&from.node).map(|n| n.kind.clone());
+            inner = format!("{inner}/{}", from.node);
+            name = from.port.clone();
+        }
+        let (node, name) = (inner.as_str(), name.as_str());
         let step = program
             .all_steps()
             .find(|step| program.nodes[step.node as usize] == node)
             .ok_or_else(|| {
                 refuse(match self.patch.node(node) {
-                    Some(_) => format!(
-                        "node '{node}' is of a kind made of a patch and runs as the nodes \
-                         inside it: watch one of those, such as {node}/<inner node>.<port>"
+                    Some(made) => format!(
+                        "node '{node}' is of the kind '{}', which is made of a patch and has \
+                         no output '{name}'",
+                        made.kind
                     ),
                     None => format!("there is no node '{node}'"),
                 })
@@ -1324,7 +1342,52 @@ impl Service {
                 names.join(", ")
             ))
         })?;
-        Ok(match (step.outs[at], outs[at].ty.as_str()) {
+        Ok((step.outs[at], outs[at].ty.clone()))
+    }
+
+    /// The picture an output holds now, for a client to show: its size and
+    /// its pixels in base64, four bytes a pixel, rows from the top. A
+    /// picture with a side longer than `most` is made smaller by leaving
+    /// pixels out, so that a large picture is not a line of many megabytes.
+    fn pixels(&self, port: &str, most: Option<&str>) -> Result<String, Vec<String>> {
+        let most = match most.map(str::parse::<u32>) {
+            None => 256,
+            Some(Ok(most)) if (1..=1024).contains(&most) => most,
+            Some(_) => return Err(vec!["the longest side is a number from 1 to 1024".into()]),
+        };
+        let (slot, ty) = self.output(port)?;
+        if ty != "picture" {
+            return Err(vec![format!("{port} has the type '{ty}', not picture")]);
+        }
+        let blob = self.player.engine().blob(slot);
+        let blob = blob.map(|b| &b[..]).unwrap_or_default();
+        let (width, height) = crate::sandbox::picture_size(blob)
+            .ok_or_else(|| vec![format!("{port} does not hold a picture that can be shown")])?;
+        if width == 0 || height == 0 {
+            return Ok(format!("pixels {port} 0x0"));
+        }
+        let rgba = &blob[crate::sandbox::PICTURE_HEAD..];
+        let by = width.max(height).div_ceil(most).max(1);
+        let (wide, high) = (width.div_ceil(by), height.div_ceil(by));
+        let mut small = Vec::with_capacity((wide * high * 4) as usize);
+        for y in 0..high {
+            for x in 0..wide {
+                let at = ((y * by * width + x * by) * 4) as usize;
+                small.extend_from_slice(&rgba[at..at + 4]);
+            }
+        }
+        Ok(format!(
+            "pixels {port} {wide}x{high} {}",
+            crate::ws::base64(&small)
+        ))
+    }
+
+    /// What an output holds now, as it is written in a `value` line.
+    fn read(&self, port: &str) -> Result<String, Vec<String>> {
+        let engine = self.player.engine();
+        let (slot, ty) = self.output(port)?;
+        let refuse = |why: String| vec![why];
+        Ok(match (slot, ty.as_str()) {
             (slot @ Slot::Value(_), _) => engine.value(slot).unwrap_or(0.0).to_string(),
             (slot @ Slot::Colour(_), _) => {
                 let [r, g, b, a] = engine.colour(slot).unwrap_or_default();
