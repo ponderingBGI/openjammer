@@ -902,8 +902,12 @@ function showLook() {
   byId("filled").setAttribute("aria-pressed", String(rects.length > 0 && rects.every((node) => node.sets.has("fill"))));
 }
 
-// A colour of the page as the linear light a layout writes.
-function linear(hex) {
+// A colour of the page's theme, by the name of its variable, as the linear
+// light a layout writes. The browser reads the colour, however it is written.
+function linear(name) {
+  const brush = document.createElement("canvas").getContext("2d");
+  brush.fillStyle = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  const hex = brush.fillStyle;
   const part = (at) => {
     const c = parseInt(hex.slice(at, at + 2), 16) / 255;
     return Number((c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4).toFixed(3));
@@ -914,11 +918,11 @@ function linear(hex) {
 // A box is filled with its own colour, thin enough to read what lies in it.
 const fillOf = (colour) => `${(colour ?? "0.01,0.01,0.01").split(",").slice(0, 3).join(",")},0.15`;
 
-async function tintDrawn(hex) {
+async function tintDrawn(name) {
   const lines = [];
   for (const id of chosenDrawn()) {
     const node = state.layout.nodes.get(id);
-    const colour = hex ? linear(hex) : undefined;
+    const colour = name ? linear(name) : undefined;
     if (colour) lines.push(`layout set ${id}.colour ${colour}`);
     else if (node.sets.has("colour")) lines.push(`layout unset ${id}.colour`);
     if (node.sets.has("fill")) lines.push(`layout set ${id}.fill ${fillOf(colour)}`);
@@ -1784,7 +1788,7 @@ byId("undo").addEventListener("click", () => step(state.undo, state.redo));
 byId("redo").addEventListener("click", () => step(state.redo, state.undo));
 byId("fit").addEventListener("click", fit);
 for (const swatch of document.querySelectorAll("#look .swatch")) {
-  if (swatch.dataset.colour) swatch.style.background = swatch.dataset.colour;
+  if (swatch.dataset.colour) swatch.style.background = `var(${swatch.dataset.colour})`;
   swatch.addEventListener("click", () => tintDrawn(swatch.dataset.colour));
 }
 byId("filled").addEventListener("click", fillDrawn);
