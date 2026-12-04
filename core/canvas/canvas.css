@@ -125,7 +125,38 @@ kbd {
 .box { position: absolute; border: 1px solid var(--ink-soft); color: var(--ink); }
 .box span, .note { font-family: var(--font-sketch); line-height: 1.25; white-space: pre-wrap; overflow-wrap: anywhere; }
 .box span { position: absolute; left: 10px; right: 10px; top: 4px; font-size: 20px; }
-.note { position: absolute; width: max-content; max-width: 60ch; color: var(--ink); }
+.note { position: absolute; width: max-content; max-width: 60ch; color: var(--ink); pointer-events: auto; cursor: grab; }
+.note.hid { visibility: hidden; }
+.stroke .hit { stroke: transparent; stroke-width: 14px; pointer-events: stroke; cursor: grab; }
+.box.chosen, .note.chosen { outline: 2px dashed var(--walnut); outline-offset: 4px; }
+.stroke.chosen { filter: drop-shadow(0 0 3px var(--walnut)); }
+.stroke:focus-visible { outline: none; filter: drop-shadow(0 0 4px var(--walnut)); }
+/* The corner that sizes a chosen box. */
+.box.chosen::after {
+  content: "";
+  position: absolute;
+  right: -7px;
+  bottom: -7px;
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--ink);
+  border-radius: 3px;
+  background: var(--node-white);
+}
+.writing {
+  position: absolute;
+  z-index: var(--z-panel);
+  min-height: 2.6em;
+  padding: 2px 6px;
+  border: 2px solid var(--walnut);
+  border-radius: var(--radius-sm);
+  background: var(--node-white);
+  color: var(--ink);
+  font-family: var(--font-sketch);
+  line-height: 1.25;
+  resize: none;
+  field-sizing: content;
+}
 
 /* A node: a white card drawn in ink, pressed onto the paper. */
 
