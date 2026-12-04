@@ -103,9 +103,12 @@ fn is_here(host: &str) -> bool {
     matches!(name, "127.0.0.1" | "localhost" | "::1")
 }
 
-/// Read a client's opening request and answer it. Anything that is not a
-/// WebSocket opening for this computer is answered with an error and refused.
-pub fn handshake(stream: &mut TcpStream) -> Result<()> {
+/// Read a client's opening request and answer it: `true` when a WebSocket
+/// conversation is open from here on. A plain request for a file of the
+/// canvas is answered with the file, and that is all of it (`false`).
+/// Anything else, and anything that did not ask this computer by its own
+/// name, is answered with an error and refused.
+pub fn handshake(stream: &mut TcpStream) -> Result<bool> {
     let mut head = Vec::new();
     let mut byte = [0u8; 1];
     while !head.ends_with(b"\r\n\r\n") {
@@ -136,6 +139,18 @@ pub fn handshake(stream: &mut TcpStream) -> Result<()> {
         && header("Sec-WebSocket-Version") == Some("13")
         && header("Host").is_some_and(is_here);
     let Some(key) = key.filter(|_| fits) else {
+        // A page asks for its files before it opens a conversation. They
+        // hold no secret, and are still for this computer's own name only.
+        let host = header("Host").filter(|host| is_here(host));
+        let path = first
+            .strip_prefix("GET ")
+            .and_then(|rest| rest.split(' ').next());
+        let plain = header("Upgrade").is_none();
+        let file = path.filter(|_| plain).and_then(crate::canvas::file);
+        if let (Some(host), Some(file)) = (host, file) {
+            stream.write_all(&crate::canvas::answer(host, file))?;
+            return Ok(false);
+        }
         let _ = stream.write_all(
             b"HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
         );
@@ -146,7 +161,8 @@ pub fn handshake(stream: &mut TcpStream) -> Result<()> {
          Sec-WebSocket-Accept: {}\r\n\r\n",
         accept_key(key)
     );
-    stream.write_all(answer.as_bytes())
+    stream.write_all(answer.as_bytes())?;
+    Ok(true)
 }
 
 /// Send one frame from the server, which is never masked.

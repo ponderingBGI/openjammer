@@ -46,6 +46,9 @@ oj: run Openjammer patches
                                          patch file and the kinds as they change;
                                          --ws 127.0.0.1:0 also lets a page in a
                                          browser in, over WebSocket
+  oj canvas <patch>                    print the link that opens the canvas of a
+                                         patch served with --ws: a page that shows
+                                         the patch as it runs, and edits it
   oj tell <patch> <line ...>           say one line to the engine serving a patch:
                                          an op, watch <node.port>, patch, kinds,
                                          check or stop; --listen N keeps printing
@@ -186,6 +189,11 @@ fn main() -> ExitCode {
         ["build"] => build(None, &args),
         ["build", patch] => build(Some(Path::new(patch)), &args),
         ["serve", patch] => serve(Path::new(patch), &args),
+        // The link holds the word of the door: it is printed for whoever
+        // asked, and written nowhere.
+        ["canvas", patch] => oj::canvas::link(Path::new(patch))
+            .map(|link| println!("{link}"))
+            .map_err(|e| vec![e]),
         ["tell", patch, line @ ..] if !line.is_empty() => {
             tell(Path::new(patch), &line.join(" "), &args)
         }
@@ -663,6 +671,10 @@ fn serve(patch: &Path, args: &Args) -> Outcome {
             println!(
                 "a page finds it at the address in {}, and says the word beside it in its greeting",
                 oj::serve::web_door(patch).display()
+            );
+            println!(
+                "see and edit it in a browser: oj canvas {}   (prints the link)",
+                patch.display()
             );
         }
         println!(

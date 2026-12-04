@@ -270,7 +270,7 @@ out audio  stream                                    <- lp.audio
 
 ## The engine as a service
 
-`oj serve song.oj` keeps a patch running and listens on the socket `song.oj.sock` beside it. Everything that edits or shows a running patch is a client of that socket: `oj tell`, an agent, and later the canvas and controller surfaces.
+`oj serve song.oj` keeps a patch running and listens on the socket `song.oj.sock` beside it. Everything that edits or shows a running patch is a client of that socket: `oj tell`, an agent, [the canvas](#the-canvas), and later controller surfaces.
 
 ```bash
 oj serve song.oj &
@@ -308,6 +308,28 @@ To every client the engine also says `op <op>` for each op it took from anyone, 
   ws.onmessage = (m) => console.log(m.data);   // "ok oj 1", "value lfo.value 0.42", "ok", ...
   ```
 - A served patch is not heard yet: its sound is made and let go until live audio is built. Values, colours, texts, pictures and jobs are live. A job holds the engine while it runs.
+
+## The canvas
+
+The canvas is a page that shows a served patch as it runs and edits it. It is a client of the engine like `oj tell`: every edit is an op the engine is asked for and may refuse.
+
+```bash
+oj serve song.oj --ws 127.0.0.1:0 &
+oj canvas song.oj                     # prints the link: http://127.0.0.1:41234/#<word>
+```
+
+Open the link in a browser on the same computer. The engine hands out the page at its WebSocket door, so nothing else has to run and nothing is fetched from the internet.
+
+- **Nodes and wires.** Each node is a card with its inputs on the left and its outputs on the right. A port's colour says what it carries: sound, a number, a text, a picture or a colour. An output that holds a value shows it as it changes.
+- **Edit.** Drag a card by its head. Drag from one port to another to wire them, or press a port and then the port it goes to. Drag a number to turn it, or click it to type one; an empty field goes back to the default. Double-click the paper, or press `N`, to add a node. `Delete` removes the chosen node or wire. `Ctrl+Z` undoes and `Ctrl+Shift+Z` redoes, with the ops the engine answered.
+- **Keyboard.** Everything is reachable with Tab: `Enter` on a port picks a wire up and `Enter` on another puts it down, the arrow keys move the chosen node, and the arrow keys in a number step it. `Keys` on the page lists them all.
+- **Several at once.** What `oj tell`, an agent, an editor or a second canvas changes shows on the page as it happens. A refusal is said in the line at the foot with the engine's reason, and `failed` and `print` lines are kept under `Told`.
+- **Places.** A patch with no layout is laid out by the page in columns along the wires, and nothing is written. The first time you move a node, every place is written to `song.oj.layout`.
+- **What it may do.** The link holds the word of the door after the `#`, where a browser keeps it to itself. The page may load its own files and talk to the door it came from, and nothing else. It is handed out to a browser on this computer only.
+
+Turning a value or dragging a node asks for many `set` ops in a row. The engine keeps the last one of each input in the file, so a turn leaves one line; a line you wrote yourself with a comment is never replaced.
+
+The page is three plain files in `canvas/` with no build step. Not built yet in it: notes and drawings from the layout, pictures, moving several nodes at once, going inside a kind made of a patch, and a canvas for a patch held by the page's own module without an engine.
 
 ## Merging two copies
 
@@ -566,6 +588,7 @@ oj pin song.oj         # after a thaw, pin what is there now
 | `kinds/` | the shipped kinds |
 | `examples/` | patches that the tests render |
 | `oj-web/` | the core for the browser: one WebAssembly module that edits, checks, lays out, merges and runs a patch |
+| `canvas/` | the canvas: a page of plain files that the engine hands out, and its fonts with their licences |
 | `SKILL.md` | the same guide written for coding agents |
 
 `core/` is its own Cargo workspace, so the current app's build does not change.
@@ -574,7 +597,7 @@ oj pin song.oj         # after a thaw, pin what is there now
 
 - Clocks on their own threads, jobs that run beside the patch instead of holding it up, and MIDI devices as a source of notes.
 - Stereo versions of the shipped filters and mixers, and more than two channels at `audio.out`. Picture formats other than 8-bit sRGB, reading picture and video files, and compressed PNG output. A picture is copied into a kind's memory when it changes and out again when one is made; that copy is the sandbox's cost per megapixel and has not been measured yet.
-- Live audio output: a served patch runs in time but is not heard. In a page, a canvas to see and edit a patch on.
+- Live audio output: a served patch runs in time but is not heard. On the canvas: drawings, pictures, and what is listed under "The canvas".
 - A shipped image generation kind: the worker mechanism it needs is built, a kind that calls a real service is not. Confining a worker on macOS and Windows, and limiting a worker's network to the host it names.
 - Signed kinds. Kinds built to native code: measured and left out, see "Freezing a patch".
 - Plugin hosting (VST, CLAP) and hardware drivers.
