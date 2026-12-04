@@ -240,13 +240,15 @@ pub struct Found {
     inner: Option<String>,
     /// For a frozen kind, its built module as it was read: what runs.
     module: Option<Vec<u8>>,
+    /// Whether it was found among the frozen kinds of a patch.
+    frozen: bool,
 }
 
 impl Found {
-    /// Whether this is a frozen kind: one that runs from the module built
-    /// when its patch was frozen.
+    /// Whether this is a frozen kind: one kept beside its patch, which
+    /// runs from the module built when the patch was frozen.
     pub fn frozen(&self) -> bool {
-        self.module.is_some()
+        self.frozen
     }
 
     /// The text of its `kind.oj`.
@@ -341,6 +343,7 @@ impl Library {
                     manifest: text.to_string(),
                     inner: None,
                     module: None,
+                    frozen: false,
                 },
             );
         }
@@ -413,8 +416,13 @@ impl Library {
             }
         }
         let mut hash = crate::hash::Sha256::default();
-        hash.piece(PRELUDE.as_bytes())
-            .piece(found.manifest.as_bytes());
+        // A frozen kind made of a patch is its manifest and that patch: it
+        // does not change with the host that runs it.
+        match found.frozen {
+            true => hash.piece(b"frozen"),
+            false => hash.piece(PRELUDE.as_bytes()),
+        };
+        hash.piece(found.manifest.as_bytes());
         match &found.dir {
             None => {}
             // The patch inside was read when the kinds were found: that
@@ -804,12 +812,14 @@ fn read(dir: &Path) -> Result<Found, String> {
         manifest,
         inner,
         module: None,
+        frozen: false,
     })
 }
 
 /// Give a kind found among frozen ones its built module. A kind made of a
 /// patch has none, and a kind run by a worker is never frozen.
 fn with_module(mut found: Found, dir: &Path, frozen: bool) -> Result<Found, String> {
+    found.frozen = frozen;
     if frozen && found.spec.patch.is_none() {
         if !found.spec.worker.is_empty() {
             return Err("a kind run by a worker cannot be frozen".to_string());

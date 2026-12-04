@@ -39,7 +39,15 @@ pub fn freeze(
     let mut roots = kinds::roots(Some(path), extra_kinds);
     roots.retain(|root| *root != old && *root != frozen);
     roots.push(frozen.clone());
-    let library = Library::discover(&roots);
+    let mut library = Library::discover(&roots);
+    // Every kind is held to what it is now, as a pinned one is: a module
+    // that lies in a cache is frozen only if this computer built it from
+    // this source, and any other is built again.
+    let mut held = std::collections::BTreeMap::new();
+    for id in trust::used(patch, &library) {
+        held.insert(id.clone(), library.identity(&id).map_err(|e| vec![e])?);
+    }
+    library.held = held;
     oj_core::compile(patch, &library.specs()).map_err(|errors| {
         let name = path.display();
         let lines = errors.iter().map(|e| format!("{name}: {e}"));

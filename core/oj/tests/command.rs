@@ -2634,6 +2634,18 @@ fn a_frozen_patch_plays_the_same_with_no_compiler_while_its_kinds_are_edited() {
     assert!(frozen.join("mine.txt").is_file());
     std::fs::remove_dir_all(&frozen).unwrap();
 
+    // A module that lies in the cache but was not built here from this
+    // source is not frozen: the kind is built again.
+    assert!(oj(&["render", &patch, "--seconds", "0.1"]).ok);
+    let cache = scratch.0.join("kinds/.cache");
+    let cached = std::fs::read_dir(&cache)
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.path())
+        .find(|path| path.extension().is_some_and(|e| e == "wasm"))
+        .unwrap();
+    std::fs::write(&cached, b"\0asm\x01\0\0\0").unwrap();
+
     // Frozen, the patch has its kinds beside it, built, and is pinned.
     let ran = oj(&["freeze", &patch]);
     assert!(ran.ok, "{}", ran.err);
@@ -2642,6 +2654,12 @@ fn a_frozen_patch_plays_the_same_with_no_compiler_while_its_kinds_are_edited() {
         assert!(frozen.join("audio.gain").join(file).is_file(), "{file}");
     }
     assert!(Path::new(&format!("{patch}.pins")).is_file());
+    assert!(
+        std::fs::read(frozen.join("audio.gain/kind.wasm"))
+            .unwrap()
+            .len()
+            > 8
+    );
     let half = peak(&bare);
     assert!(half > 0.1, "{half}");
 
