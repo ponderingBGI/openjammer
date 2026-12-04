@@ -484,13 +484,27 @@ function block(frames) {
 | `run <sample rate>` | the patch runs from now on; an edit is taken in at the next block |
 | `told` | what happened since it was last asked: `print <node> <text>` and `failed <reason>` lines, the newest 1,000 |
 | `watch <node>.<port>` | `value <port> <what the output holds now>` |
+| `pixels <node>` or `pixels <node>.<port>` | `pixels <what> <width>x<height>`, and the pixels are at `oj_pixels()`: the picture a `picture.out` node last read, or the one an output holds now |
 
 - An edit that leaves a patch that does not compile is not run: the patch as it was keeps running, as with a served engine.
 - A node whose kind has no module in the page, or is run by a worker program, does what its kind does on failure, and `told` says so once. Load the module and it runs.
 - A kind that fails is silenced and the rest runs on. Its node stays silent through later edits, until the page loads the kind's module anew or says `run` again. A job runs when its inputs change; the page keeps no results between sessions.
 - A module is used for the `kind.oj` it was loaded with. Say another `kind.oj` for it and its nodes are silent, and said so, until the module is loaded again. Loading a module, like `oj_run`, lets go of a block that is under way.
 - A page cannot stop a kind that runs on, and a kind may grow its own memory as far as the browser lets it. `limit memory` holds for what the core asks of a kind's memory, and `limit time` does not hold. Run the core and the kinds in a worker thread of the page, which the page can end, when the kinds are not yours.
-- `picture.out` and `ctl.probe` say nothing by themselves in a page: `watch` what is wired into them. Pixels of a picture are not handed to the page yet.
+- A `picture.out` keeps the last picture it read, at its own rate, as the host does. `pixels <node>` holds it for the page: `oj_pixels()` is where its pixels are and `oj_pixels_len()` how many bytes, four a pixel as a canvas takes them, until the next `pixels` request. A picture that was never made is `0x0`. Draw it:
+
+  ```js
+  function show(node, canvas) {
+    const [, , size] = say(`pixels ${node}`).split("\n")[0].split(" ");   // "pixels show 160x90"
+    const [width, height] = size.split("x").map(Number);
+    if (!width || !height) return;
+    const pixels = new Uint8ClampedArray(wasm.memory.buffer, wasm.oj_pixels(), wasm.oj_pixels_len());
+    Object.assign(canvas, { width, height });
+    canvas.getContext("2d").putImageData(new ImageData(pixels.slice(), width, height), 0, 0);
+  }
+  ```
+
+- `ctl.probe` says nothing by itself in a page: `watch` what is wired into it.
 
 ## Trust: pinning kinds
 
@@ -540,7 +554,7 @@ Pins say a kind is the one that was looked at. They do not say who made it: sign
 
 - Clocks on their own threads, jobs that run beside the patch instead of holding it up, and MIDI devices as a source of notes.
 - Stereo versions of the shipped filters and mixers, and more than two channels at `audio.out`. Picture formats other than 8-bit sRGB, reading picture and video files, and compressed PNG output. A picture is copied into a kind's memory when it changes and out again when one is made; that copy is the sandbox's cost per megapixel and has not been measured yet.
-- Live audio output: a served patch runs in time but is not heard. In a page, a picture's pixels and a canvas to see a patch on.
+- Live audio output: a served patch runs in time but is not heard. In a page, a canvas to see and edit a patch on.
 - A shipped image generation kind: the worker mechanism it needs is built, a kind that calls a real service is not. Confining a worker on macOS and Windows, and limiting a worker's network to the host it names.
 - Signed kinds, and kinds built to native code once they are frozen.
 - Plugin hosting (VST, CLAP) and hardware drivers.
