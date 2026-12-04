@@ -39,6 +39,8 @@ const state = {
   watched: new Set(),
   view: { x: 0, y: 0, zoom: 1 },
   chosen: null, // { node }, { wire: its input } or { drawn }
+  group: new Set(), // several chosen at once, as "node:<id>" and "drawn:<id>"
+  shift: null, // a group that is being moved: { dx, dy, from: where each began }
   wiring: null, // a wire that hangs from a port: { side, node, port, carry, x, y }
   undo: [],
   redo: [],
@@ -443,6 +445,8 @@ function build(id, node) {
 
 function place(id) {
   if (state.held?.id === id) return state.held;
+  const began = state.shift?.from.get(`node:${id}`);
+  if (began) return { x: began.x + state.shift.dx, y: began.y + state.shift.dy };
   const put = state.layout.nodes.get(id);
   if (put?.kind === "place") return { x: Number(put.sets.get("x") ?? 0), y: Number(put.sets.get("y") ?? 0) };
   return state.auto.get(id) ?? { x: 0, y: 0 };
@@ -610,7 +614,11 @@ function drawNotes() {
   };
   const text = (node, key) => unquote(node.sets.get(key) ?? "");
   // Where a drawing is, with the hand that may be moving it.
-  const lifted = (id) => (state.lift?.id === id ? state.lift : null);
+  const lifted = (id) => {
+    if (state.lift?.id === id) return state.lift;
+    const began = state.shift?.from.get(`drawn:${id}`);
+    return began ? { from: began, dx: state.shift.dx, dy: state.shift.dy } : null;
+  };
   // A lifted drawing is counted from where it was when the hand took it, so
   // that a place written meanwhile is not moved a second time.
   const spot = (id, node) => {
@@ -659,7 +667,7 @@ function drawNotes() {
     el.tabIndex = 0;
     el.setAttribute("role", "group");
     el.setAttribute("aria-label", what);
-    el.classList.toggle("chosen", state.chosen?.drawn === id);
+    el.classList.toggle("chosen", isChosen("drawn", id));
     notes.append(el);
   };
   for (const [id, node] of items) {
@@ -780,12 +788,11 @@ function draw() {
     showFields(id);
   }
   settle();
-  for (const [id, made] of state.made) {
-    const at = place(id);
-    made.el.style.left = `${at.x}px`;
-    made.el.style.top = `${at.y}px`;
-    made.el.classList.toggle("chosen", state.chosen?.node === id);
+  for (const key of state.group) {
+    const id = key.slice(key.indexOf(":") + 1);
+    if (!(key.startsWith("node:") ? state.patch.nodes : state.layout.nodes).has(id)) state.group.delete(key);
   }
+  lay();
   if (state.chosen?.node && !state.patch.nodes.has(state.chosen.node)) state.chosen = null;
   if (state.chosen?.wire && !isWired(state.chosen.wire)) state.chosen = null;
   if (state.chosen?.drawn && !state.layout.nodes.has(state.chosen.drawn)) state.chosen = null;
@@ -857,11 +864,88 @@ function fit() {
 
 // ---- Editing -----------------------------------------------------------------
 
-function choose(chosen) {
-  state.chosen = chosen;
-  for (const [id, made] of state.made) made.el.classList.toggle("chosen", chosen?.node === id);
-  for (const drawn of notes.children) drawn.classList.toggle("chosen", chosen?.drawn === drawn.dataset.drawn);
+// Whether a node or a drawing is chosen, alone or with others.
+const isChosen = (what, id) => state.chosen?.[what] === id || state.group.has(`${what}:${id}`);
+
+// Put every node where it is, and mark what is chosen.
+function lay() {
+  for (const [id, made] of state.made) {
+    const at = place(id);
+    made.el.style.left = `${at.x}px`;
+    made.el.style.top = `${at.y}px`;
+    made.el.classList.toggle("chosen", isChosen("node", id));
+  }
+}
+
+function marks() {
+  for (const [id, made] of state.made) made.el.classList.toggle("chosen", isChosen("node", id));
+  for (const drawn of notes.children) drawn.classList.toggle("chosen", isChosen("drawn", drawn.dataset.drawn));
   drawWires();
+}
+
+function choose(chosen) {
+  if (state.group.size) say("");
+  state.group.clear();
+  state.chosen = chosen;
+  marks();
+}
+
+// Several things are chosen together: with Shift, or with a frame drawn
+// over them. The one that was chosen alone joins them.
+function group(keys) {
+  state.chosen = null;
+  state.group = new Set(keys);
+  marks();
+  const n = state.group.size;
+  say(n ? `${n} chosen: drag one or press the arrows to move them, Delete removes them, Esc lets go.` : "");
+}
+
+function pick(key) {
+  const { node, drawn } = state.chosen ?? {};
+  const keys = new Set(state.group);
+  if (node) keys.add(`node:${node}`);
+  if (drawn) keys.add(`drawn:${drawn}`);
+  if (!keys.delete(key)) keys.add(key);
+  group(keys);
+}
+
+// Where everything in the group is, for a move to count from.
+function groupPlaces() {
+  const from = new Map();
+  for (const key of state.group) {
+    const id = key.slice(key.indexOf(":") + 1);
+    const at = key.startsWith("node:") ? (state.patch.nodes.has(id) ? { ...place(id) } : null) : whereDrawn(id);
+    if (at) from.set(key, at);
+  }
+  return from;
+}
+
+// Write down where a group was moved to, as one step that one undo takes back.
+async function shiftNow(dx, dy, from) {
+  from ??= groupPlaces();
+  if (!from.size) return;
+  const lines = [];
+  // As with one node: what the page laid out is written down first.
+  if ([...from.keys()].some((key) => key.startsWith("node:"))) {
+    for (const other of state.patch.nodes.keys()) {
+      if (from.has(`node:${other}`) || hasPlace(other)) continue;
+      const at = place(other);
+      lines.push(`layout node ${other} place x=${Math.round(at.x)} y=${Math.round(at.y)}`);
+    }
+  }
+  for (const [key, began] of from) {
+    const id = key.slice(key.indexOf(":") + 1);
+    if (!key.startsWith("node:")) lines.push(...putLines(id, began, dx, dy));
+    else if (state.patch.nodes.has(id)) {
+      const [x, y] = [Math.round(began.x + dx), Math.round(began.y + dy)];
+      if (hasPlace(id)) lines.push(`layout set ${id}.x ${x}`, `layout set ${id}.y ${y}`);
+      else lines.push(`layout node ${id} place x=${x} y=${y}`);
+    }
+  }
+  state.shift = { dx, dy, from };
+  if (lines.length) await act(lines);
+  state.shift = null;
+  draw();
 }
 
 // Put a node at a place. The first time a node is moved, every node that
@@ -925,28 +1009,36 @@ function whereDrawn(id) {
 let putting = Promise.resolve();
 const putDrawn = (lift) => (putting = putting.then(() => putNow(lift)));
 
+// The lines that move a drawing from where it began.
+function putLines(id, from, dx, dy) {
+  const node = state.layout.nodes.get(id);
+  if (!node) return [];
+  const lines = [];
+  const set = (key, value) => lines.push(`layout set ${id}.${key} ${Math.round(value)}`);
+  // An end follows what it names only while that is there, as it is drawn.
+  const there = (item) => state.made.has(item) || state.layout.nodes.has(item);
+  const follows = (end) => node.kind === "draw.arrow" && there(unquote(node.sets.get(end) ?? ""));
+  if (!follows("from")) {
+    set("x", from.x + dx);
+    set("y", from.y + dy);
+  }
+  if (node.kind === "draw.arrow" && !follows("to")) {
+    set("x2", from.x2 + dx);
+    set("y2", from.y2 + dy);
+  }
+  return lines;
+}
+
 // Write down where the hand left a drawing.
 async function putNow(lift) {
   const node = state.layout.nodes.get(lift.id);
   if (!node) return;
   if (lift.w === undefined) lift.from ??= whereDrawn(lift.id);
-  const lines = [];
-  const set = (key, value) => lines.push(`layout set ${lift.id}.${key} ${Math.round(value)}`);
+  let lines = [];
   if (lift.w !== undefined) {
-    set("w", lift.w);
-    set("h", lift.h);
+    lines = [`layout set ${lift.id}.w ${Math.round(lift.w)}`, `layout set ${lift.id}.h ${Math.round(lift.h)}`];
   } else {
-    // An end follows what it names only while that is there, as it is drawn.
-    const there = (id) => state.made.has(id) || state.layout.nodes.has(id);
-    const follows = (end) => node.kind === "draw.arrow" && there(unquote(node.sets.get(end) ?? ""));
-    if (!follows("from")) {
-      set("x", lift.from.x + lift.dx);
-      set("y", lift.from.y + lift.dy);
-    }
-    if (node.kind === "draw.arrow" && !follows("to")) {
-      set("x2", lift.from.x2 + lift.dx);
-      set("y2", lift.from.y2 + lift.dy);
-    }
+    lines = putLines(lift.id, lift.from, lift.dx, lift.dy);
     if (!lines.length) say("This arrow follows what it points at: move one of those.");
   }
   state.lift = lift;
@@ -1093,6 +1185,16 @@ function write(id) {
 }
 
 function remove() {
+  if (state.group.size) {
+    const lines = [];
+    for (const key of state.group) {
+      const id = key.slice(key.indexOf(":") + 1);
+      if (!key.startsWith("node:")) lines.push(`layout del ${id}`);
+      else lines.push(`del ${id}`, ...(hasPlace(id) ? [`layout del ${id}`] : []));
+    }
+    act(lines);
+    return choose(null);
+  }
   const { node, wire, drawn } = state.chosen ?? {};
   if (drawn) act([`layout del ${drawn}`]);
   if (wire) act([`unwire ${wire}`]);
@@ -1238,10 +1340,17 @@ paper.addEventListener("pointerdown", (event) => {
     const { port } = state.made.get(field.dataset.node).fields.get(field.dataset.port);
     const now = Number(field.value === "" ? port.default : field.value);
     drag = { kind: "turn", field, port, x: event.clientX, share: toShare(port, Number.isNaN(now) ? port.min : now), moved: false, asked: [], last: 0 };
+  } else if (node && event.shiftKey && event.button === 0) {
+    pick(`node:${node.dataset.id}`);
+    return;
   } else if (node && target.closest(".head") && event.button === 0) {
-    choose({ node: node.dataset.id });
-    const at = place(node.dataset.id);
-    drag = { kind: "carry", id: node.dataset.id, x: event.clientX, y: event.clientY, from: at, moved: false };
+    if (state.group.has(`node:${node.dataset.id}`)) {
+      drag = { kind: "group", x: event.clientX, y: event.clientY, from: groupPlaces(), moved: false };
+    } else {
+      choose({ node: node.dataset.id });
+      const at = place(node.dataset.id);
+      drag = { kind: "carry", id: node.dataset.id, x: event.clientX, y: event.clientY, from: at, moved: false };
+    }
   } else if (node) {
     choose({ node: node.dataset.id });
     return;
@@ -1252,11 +1361,25 @@ paper.addEventListener("pointerdown", (event) => {
     return;
   } else if (drawnAt(event) && event.button === 0) {
     const { id, size } = drawnAt(event);
-    choose({ drawn: id });
-    const el = notes.querySelector(`[data-drawn="${CSS.escape(id)}"]`);
     event.preventDefault();
-    el.focus({ preventScroll: true });
-    drag = { kind: "lift", id, size, from: whereDrawn(id), x: event.clientX, y: event.clientY, w: el.offsetWidth, h: el.offsetHeight, moved: false };
+    if (event.shiftKey) return pick(`drawn:${id}`);
+    if (state.group.has(`drawn:${id}`)) {
+      drag = { kind: "group", x: event.clientX, y: event.clientY, from: groupPlaces(), moved: false };
+    } else {
+      choose({ drawn: id });
+      const el = notes.querySelector(`[data-drawn="${CSS.escape(id)}"]`);
+      el.focus({ preventScroll: true });
+      drag = { kind: "lift", id, size, from: whereDrawn(id), x: event.clientX, y: event.clientY, w: el.offsetWidth, h: el.offsetHeight, moved: false };
+    }
+  } else if (event.shiftKey && event.button === 0) {
+    // A frame drawn over the paper chooses what it touches, on top of what
+    // was chosen before.
+    event.preventDefault();
+    const { node: one, drawn } = state.chosen ?? {};
+    const had = new Set(state.group);
+    if (one) had.add(`node:${one}`);
+    if (drawn) had.add(`drawn:${drawn}`);
+    drag = { kind: "frame", x: event.clientX, y: event.clientY, had, moved: false };
   } else {
     choose(null);
     document.activeElement?.blur?.();
@@ -1271,7 +1394,33 @@ paper.addEventListener("pointerdown", (event) => {
 paper.addEventListener("mousedown", (event) => {
   const field = event.target.closest?.(".field.turns");
   if (field && field !== document.activeElement) event.preventDefault();
+  // Shift chooses one thing more: the keyboard stays where it is, and no
+  // text is marked on the way.
+  if (event.shiftKey && !event.target.closest?.(".field, .writing, .port")) event.preventDefault();
 });
+
+// What a frame over the paper touches. A box is taken when all of it is
+// inside, since a box is drawn around other things.
+function framed(done, x, y) {
+  const [left, right] = [Math.min(done.x, x), Math.max(done.x, x)];
+  const [top, bottom] = [Math.min(done.y, y), Math.max(done.y, y)];
+  frame ??= make("div", "frame");
+  Object.assign(frame.style, { left: `${left}px`, top: `${top}px`, width: `${right - left}px`, height: `${bottom - top}px` });
+  if (!frame.isConnected) document.body.append(frame);
+  const keys = new Set(done.had);
+  const touched = (el, whole) => {
+    const box = el.getBoundingClientRect();
+    if (whole) return box.left >= left && box.right <= right && box.top >= top && box.bottom <= bottom;
+    return box.left <= right && box.right >= left && box.top <= bottom && box.bottom >= top;
+  };
+  for (const [id, made] of state.made) if (touched(made.el, false)) keys.add(`node:${id}`);
+  for (const drawn of notes.children) {
+    const el = drawn.matches("svg") ? drawn.querySelector(".hit") : drawn;
+    if (el && touched(el, drawn.classList.contains("box"))) keys.add(`drawn:${drawn.dataset.drawn}`);
+  }
+  return keys;
+}
+let frame = null; // the frame that is drawn while several things are chosen
 
 function turn(event, last) {
   const { field, port } = drag;
@@ -1307,6 +1456,14 @@ addEventListener("pointermove", (event) => {
     made.el.style.top = `${state.held.y}px`;
     drawWires();
     drawNotes();
+  } else if (drag.kind === "group") {
+    state.shift = { dx: dx / state.view.zoom, dy: dy / state.view.zoom, from: drag.from };
+    lay();
+    drawWires();
+    drawNotes();
+  } else if (drag.kind === "frame") {
+    const keys = framed(drag, event.clientX, event.clientY);
+    if (keys.size !== state.group.size || [...keys].some((key) => !state.group.has(key))) group(keys);
   } else if (drag.kind === "pen") {
     const at = toWorld(event.clientX, event.clientY);
     const last = drag.points.at(-1);
@@ -1331,6 +1488,11 @@ addEventListener("pointerup", (event) => {
     state.made.get(done.id)?.el.classList.remove("carried");
     if (done.moved && state.held) moveTo(done.id, state.held.x, state.held.y);
     else state.made.get(done.id)?.el.focus({ preventScroll: true });
+  } else if (done.kind === "group") {
+    const shift = state.shift;
+    if (done.moved && shift) putting = putting.then(() => shiftNow(shift.dx, shift.dy, shift.from));
+  } else if (done.kind === "frame") {
+    frame?.remove();
   } else if (done.kind === "pen") {
     if (done.pen === "arrow") done.points = [done.points[0], toWorld(event.clientX, event.clientY)];
     inked(done, event.clientX, event.clientY);
@@ -1368,12 +1530,14 @@ addEventListener("pointerup", (event) => {
 });
 
 addEventListener("pointercancel", () => {
-  if (drag?.kind === "carry" || drag?.kind === "lift") {
+  if (drag?.kind === "carry" || drag?.kind === "lift" || drag?.kind === "group") {
     state.held = null;
     state.lift = null;
+    state.shift = null;
     draw();
   }
   drag = null;
+  frame?.remove();
   sketch?.remove();
   letGo();
 });
@@ -1410,9 +1574,9 @@ world.addEventListener("click", (event) => {
 
 world.addEventListener("focusin", (event) => {
   const node = event.target.closest?.(".node");
-  if (node && state.chosen?.node !== node.dataset.id) choose({ node: node.dataset.id });
+  if (node && !isChosen("node", node.dataset.id)) choose({ node: node.dataset.id });
   const drawn = event.target.dataset?.drawn;
-  if (drawn && state.chosen?.drawn !== drawn) choose({ drawn });
+  if (drawn && !isChosen("drawn", drawn)) choose({ drawn });
 });
 
 world.addEventListener("change", (event) => {
@@ -1464,6 +1628,10 @@ addEventListener("keydown", (event) => {
       event.preventDefault();
       const redo = k === "y" || event.shiftKey;
       step(redo ? state.redo : state.undo, redo ? state.undo : state.redo);
+    } else if (k === "a") {
+      event.preventDefault();
+      const drawn = [...state.layout.nodes].filter(([, node]) => node.kind.startsWith("draw."));
+      group([...[...state.patch.nodes.keys()].map((id) => `node:${id}`), ...drawn.map(([id]) => `drawn:${id}`)]);
     }
     return;
   }
@@ -1481,8 +1649,13 @@ addEventListener("keydown", (event) => {
   else if (key === "+" || key === "=") zoomAt(innerWidth / 2, innerHeight / 2, 1.2);
   else if (key === "-") zoomAt(innerWidth / 2, innerHeight / 2, 1 / 1.2);
   else if (key === "Delete" || key === "Backspace") {
-    if (state.chosen) event.preventDefault();
+    if (state.chosen || state.group.size) event.preventDefault();
     remove();
+  } else if (key.startsWith("Arrow") && state.group.size && !event.target.closest?.("#tools, #foot")) {
+    event.preventDefault();
+    const by = event.shiftKey ? 40 : 8;
+    const to = { ArrowLeft: [-by, 0], ArrowRight: [by, 0], ArrowUp: [0, -by], ArrowDown: [0, by] }[key];
+    putting = putting.then(() => shiftNow(to[0], to[1]));
   } else if (key.startsWith("Arrow") && node && !event.target.closest?.("#tools, #foot")) {
     event.preventDefault();
     const by = event.shiftKey ? 40 : 8;

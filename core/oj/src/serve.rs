@@ -345,6 +345,14 @@ pub fn serve(options: &Options, ready: &mut dyn FnMut(&str)) -> Result<(), Vec<S
         stop: false,
     };
     service.run(&rx, options.sample_rate);
+    // Every client is let go, and what was said to it is written before the
+    // engine ends: the `ok` to a `stop` among it. A client that does not
+    // read is not waited for long.
+    service.clients.clear();
+    let patience = Instant::now() + Duration::from_secs(1);
+    while WRITING.load(std::sync::atomic::Ordering::SeqCst) > 0 && Instant::now() < patience {
+        std::thread::sleep(Duration::from_millis(1));
+    }
     let _ = std::fs::remove_file(&at);
     if options.ws.is_some() {
         let _ = std::fs::remove_file(&web);
@@ -414,6 +422,9 @@ fn listen_web(at: &Path, address: &str, word: &str) -> std::io::Result<Door> {
     Ok(Door::Web(welcome(listener)))
 }
 
+/// How many clients still have a thread that writes to them.
+static WRITING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 /// Let clients in on a thread of their own. Each gets a thread that reads
 /// its lines and one that writes to it, so a slow client holds up nobody.
 fn greet_at(door: Door, tx: Sender<Said>, word: String) {
@@ -431,6 +442,7 @@ fn greet_at(door: Door, tx: Sender<Said>, word: String) {
             if tx.send(Said::Joined(client, out, word.clone())).is_err() {
                 return;
             }
+            WRITING.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             std::thread::spawn(move || {
                 for line in lines {
                     if writeln!(write, "{line}")
@@ -440,6 +452,7 @@ fn greet_at(door: Door, tx: Sender<Said>, word: String) {
                         break;
                     }
                 }
+                WRITING.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
                 // The engine let this client go, or it stopped reading:
                 // either way the conversation is over for both halves.
                 end();
