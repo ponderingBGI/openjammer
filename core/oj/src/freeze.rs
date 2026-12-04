@@ -40,6 +40,17 @@ pub fn freeze(
     roots.retain(|root| *root != old && *root != frozen);
     roots.push(frozen.clone());
     let mut library = Library::discover(&roots);
+    // A kind that is edited and broken is not passed over for the one
+    // frozen before. What is wrong with the old frozen folder itself does
+    // not stop a new freeze: freezing again is how it is mended.
+    let broken = library.problems.iter();
+    let broken: Vec<String> = broken
+        .filter(|problem| !problem.starts_with(&frozen.display().to_string()))
+        .cloned()
+        .collect();
+    if !broken.is_empty() {
+        return Err(broken);
+    }
     // Every kind is held to what it is now, as a pinned one is: a module
     // that lies in a cache is frozen only if this computer built it from
     // this source, and any other is built again.
@@ -136,15 +147,9 @@ fn is_ours(frozen: &Path) -> bool {
     frozen.join(FROZEN_FOR).is_file()
 }
 
-/// Put the folder `new` where the frozen kinds of a patch are kept, in
-/// place of the ones frozen before.
-fn swap(new: &Path, frozen: &Path) -> Result<(), String> {
-    remove(frozen)?;
-    std::fs::rename(new, frozen).map_err(|e| format!("{}: {e}", frozen.display()))
-}
-
-/// Remove the frozen kinds of a patch, if it has any. Says whether it had.
-fn remove(frozen: &Path) -> Result<bool, String> {
+/// Why a folder at the place of frozen kinds cannot be replaced or
+/// removed, if it cannot. `Ok(false)` when nothing is there.
+fn there(frozen: &Path) -> Result<bool, String> {
     match std::fs::symlink_metadata(frozen) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
         Err(e) => Err(format!("{}: {e}", frozen.display())),
@@ -152,10 +157,42 @@ fn remove(frozen: &Path) -> Result<bool, String> {
             "{} is not a folder of frozen kinds: move it away first",
             frozen.display()
         )),
-        Ok(_) => std::fs::remove_dir_all(frozen)
-            .map(|()| true)
-            .map_err(|e| format!("{}: {e}", frozen.display())),
+        Ok(_) => Ok(true),
     }
+}
+
+/// Put the folder `new` where the frozen kinds of a patch are kept, in
+/// place of the ones frozen before. Those are moved aside first and removed
+/// last, so that a freeze that is cut short leaves one of the two whole.
+fn swap(new: &Path, frozen: &Path) -> Result<(), String> {
+    let cannot = |e: std::io::Error| format!("{}: {e}", frozen.display());
+    let mut aside = frozen.as_os_str().to_owned();
+    aside.push(format!(".{}.old", std::process::id()));
+    let aside = PathBuf::from(aside);
+    let had = there(frozen)?;
+    if had {
+        std::fs::rename(frozen, &aside).map_err(cannot)?;
+    }
+    if let Err(e) = std::fs::rename(new, frozen) {
+        if had {
+            let _ = std::fs::rename(&aside, frozen);
+        }
+        return Err(cannot(e));
+    }
+    if had {
+        let _ = std::fs::remove_dir_all(&aside);
+    }
+    Ok(())
+}
+
+/// Remove the frozen kinds of a patch, if it has any. Says whether it had.
+fn remove(frozen: &Path) -> Result<bool, String> {
+    if !there(frozen)? {
+        return Ok(false);
+    }
+    std::fs::remove_dir_all(frozen)
+        .map(|()| true)
+        .map_err(|e| format!("{}: {e}", frozen.display()))
 }
 
 /// Let a patch go back to the kinds as they are edited: remove its frozen

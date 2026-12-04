@@ -2691,7 +2691,23 @@ fn a_frozen_patch_plays_the_same_with_no_compiler_while_its_kinds_are_edited() {
     std::fs::write(&interface, "0\n").unwrap();
     let ran = oj(&["check", &patch]);
     assert!(!ran.ok, "{}", ran.out);
+    let ran = oj(&["kinds", &patch]);
+    assert!(
+        !ran.ok && ran.err.contains("frozen for another version"),
+        "{}",
+        ran.err
+    );
     std::fs::write(&interface, said).unwrap();
+
+    // A kind that is edited and broken is not passed over for the frozen
+    // one: the freeze says what is wrong, and the frozen kinds stay.
+    let manifest = scratch.0.join("kinds/audio.gain/kind.oj");
+    let whole = std::fs::read_to_string(&manifest).unwrap();
+    std::fs::write(&manifest, "kind audio.gain\nin audio what\n").unwrap();
+    let ran = oj(&["freeze", &patch]);
+    assert!(!ran.ok && ran.err.contains("kind.oj"), "{}", ran.err);
+    std::fs::write(&manifest, whole).unwrap();
+    assert_eq!(peak(&bare), half);
 
     // Freezing again takes in the edit. A kind that is nowhere else any
     // more is kept from the freeze before.
