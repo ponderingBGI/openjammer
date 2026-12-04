@@ -2891,9 +2891,11 @@ fn a_layout_that_is_mended_while_linked_reaches_the_other_side_whole() {
         .stderr(std::process::Stdio::null())
         .spawn()
         .unwrap();
+    // The node is made once: asked for again it is refused as already
+    // there, so the wait below only looks at the other side.
+    assert!(oj(&["tell", &there, "node linked ctl.lfo"]).ok);
     until("the link is made", || {
-        oj(&["tell", &there, "node linked ctl.lfo"]).ok
-            && oj(&["tell", &here, "patch"]).out.contains("node linked")
+        oj(&["tell", &here, "patch"]).out.contains("node linked")
     });
     // An edit the other side makes meanwhile cannot be taken in yet.
     assert!(oj(&["tell", &there, "layout node linked place x=7 y=7"]).ok);
