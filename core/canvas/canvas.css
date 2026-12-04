@@ -132,6 +132,16 @@ kbd {
 .stroke.chosen { filter: drop-shadow(0 0 3px var(--walnut)); }
 .stroke:focus-visible { outline: none; filter: drop-shadow(0 0 4px var(--walnut)); }
 body.pen #paper, body.pen #paper * { cursor: crosshair; }
+
+/* The frame that chooses several things at once. */
+.frame {
+  position: fixed;
+  z-index: 5;
+  pointer-events: none;
+  border: 1px dashed var(--walnut);
+  background: color-mix(in srgb, var(--walnut) 10%, transparent);
+  border-radius: 3px;
+}
 .stroke.wet { pointer-events: none; }
 .stroke.wet polyline { stroke-width: 2px; stroke-dasharray: 6 5; }
 #tools button[aria-pressed="true"] { background: var(--surface-sand); box-shadow: none; transform: translateY(2px); }

@@ -345,6 +345,14 @@ pub fn serve(options: &Options, ready: &mut dyn FnMut(&str)) -> Result<(), Vec<S
         stop: false,
     };
     service.run(&rx, options.sample_rate);
+    // Every client is let go, and what was said to it is written before the
+    // engine ends: the `ok` to a `stop` among it. A client that does not
+    // read is not waited for long.
+    service.clients.clear();
+    let patience = Instant::now() + Duration::from_secs(1);
+    while WRITING.load(std::sync::atomic::Ordering::SeqCst) > 0 && Instant::now() < patience {
+        std::thread::sleep(Duration::from_millis(1));
+    }
     let _ = std::fs::remove_file(&at);
     if options.ws.is_some() {
         let _ = std::fs::remove_file(&web);
@@ -414,6 +422,9 @@ fn listen_web(at: &Path, address: &str, word: &str) -> std::io::Result<Door> {
     Ok(Door::Web(welcome(listener)))
 }
 
+/// How many clients still have a thread that writes to them.
+static WRITING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 /// Let clients in on a thread of their own. Each gets a thread that reads
 /// its lines and one that writes to it, so a slow client holds up nobody.
 fn greet_at(door: Door, tx: Sender<Said>, word: String) {
@@ -431,6 +442,7 @@ fn greet_at(door: Door, tx: Sender<Said>, word: String) {
             if tx.send(Said::Joined(client, out, word.clone())).is_err() {
                 return;
             }
+            WRITING.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             std::thread::spawn(move || {
                 for line in lines {
                     if writeln!(write, "{line}")
@@ -440,6 +452,7 @@ fn greet_at(door: Door, tx: Sender<Said>, word: String) {
                         break;
                     }
                 }
+                WRITING.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
                 // The engine let this client go, or it stopped reading:
                 // either way the conversation is over for both halves.
                 end();
@@ -532,16 +545,38 @@ fn look_at_files(
         // while it holds the text too, so this never takes a file from
         // before an op for a change made after it.
         let mut known = known.lock().unwrap_or_else(|e| e.into_inner());
-        if let Ok(text) = std::fs::read_to_string(&path) {
-            if *known != text {
-                known.clone_from(&text);
-                drop(known);
-                if tx.send(Said::File(text)).is_err() {
-                    return;
-                }
+        // A file that is still being saved is looked at again next time.
+        if let Ok(Some(text)) = saved(&path, &known) {
+            known.clone_from(&text);
+            drop(known);
+            if tx.send(Said::File(text)).is_err() {
+                return;
             }
         }
     });
+}
+
+/// The text of a file that something else saved, when it is not the text
+/// that is known. A program that saves a file empties it and then writes
+/// it, so a file read in between is empty or cut short: the text counts
+/// once it is read the same twice, a moment apart. A file that keeps
+/// changing is an error: it is not known yet what was saved.
+fn saved(path: &Path, known: &str) -> Result<Option<String>, ()> {
+    let Ok(mut text) = std::fs::read_to_string(path) else {
+        return Ok(None);
+    };
+    if text == known {
+        return Ok(None);
+    }
+    for _ in 0..5 {
+        std::thread::sleep(Duration::from_millis(15));
+        let again = std::fs::read_to_string(path).map_err(|_| ())?;
+        if again == text {
+            return Ok((text != known).then_some(text));
+        }
+        text = again;
+    }
+    Err(())
 }
 
 impl Service {
@@ -1103,13 +1138,17 @@ impl Service {
     fn catch_up(&mut self, refused: &str) -> Result<(), Vec<String>> {
         let saved = {
             let mut known = self.text.lock().unwrap_or_else(|e| e.into_inner());
-            match std::fs::read_to_string(&self.path) {
-                Ok(text) if text != *known => {
-                    known.clone_from(&text);
-                    Some(text)
-                }
-                _ => None,
+            // Nothing is made on a file that is being saved: what is
+            // written next would take the place of the save.
+            let text = saved(&self.path, &known).map_err(|()| {
+                vec![format!(
+                    "{refused}: the patch file is being saved, try again"
+                )]
+            })?;
+            if let Some(text) = &text {
+                known.clone_from(text);
             }
+            text
         };
         let Some(text) = saved else { return Ok(()) };
         match self.reload(&text) {
