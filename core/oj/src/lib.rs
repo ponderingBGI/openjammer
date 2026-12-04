@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+pub mod canvas;
 pub mod confine;
 pub mod freeze;
 pub mod hash;
@@ -65,6 +66,43 @@ pub fn parse(path: &Path, text: &str, extra_kinds: &[PathBuf]) -> Result<Loaded,
         return Err(untrusted);
     }
     Ok(Loaded { patch, library })
+}
+
+/// Put an op on the end of the text of a patch or a layout.
+///
+/// A `set` takes the place of an earlier `set` of the same input when only
+/// `set` lines that this function wrote lie between them: those do not
+/// depend on each other, so the file holds the same patch. A value that is
+/// turned, or a node that is dragged, then leaves one line and not one for
+/// every step. A line that a person wrote differently is never touched.
+pub fn add_op(text: &mut String, op: &oj_core::Op) {
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    if let oj_core::Op::Set { port, .. } = op {
+        let mut end = text.len();
+        while end > 0 {
+            let start = text[..end - 1].rfind('\n').map_or(0, |at| at + 1);
+            let line = &text[start..end - 1];
+            // Only a line as this function writes it is looked at.
+            let earlier = match oj_core::Op::parse(line) {
+                Ok(Some(oj_core::Op::Set { port, value })) => Some((port, value)),
+                _ => None,
+            };
+            let Some((earlier, value)) = earlier else {
+                break;
+            };
+            if format!("set {earlier} {value}") != line {
+                break;
+            }
+            if earlier == *port {
+                text.replace_range(start..end, "");
+                break;
+            }
+            end = start;
+        }
+    }
+    text.push_str(&format!("{op}\n"));
 }
 
 /// Replace a file's contents in one step: the new text is written beside the
@@ -278,4 +316,43 @@ pub fn render(loaded: &Loaded, seconds: f32, sample_rate: u32) -> Result<Rendere
         jobs: (sandbox.results.ran, sandbox.results.reused),
         took,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_value_that_is_turned_leaves_one_line() {
+        let mut text = String::from("# a song\nnode osc audio.saw freq=110\nnode lp audio.lowpass");
+        let add = |text: &mut String, line: &str| {
+            add_op(text, &oj_core::Op::parse(line).unwrap().unwrap());
+        };
+        for line in [
+            "set osc.freq 120",
+            "set lp.cutoff 300",
+            "set osc.freq 130",
+            "set lp.cutoff 400",
+            "set osc.freq 140",
+        ] {
+            add(&mut text, line);
+        }
+        assert_eq!(
+            text,
+            "# a song\nnode osc audio.saw freq=110\nnode lp audio.lowpass\nset lp.cutoff 400\nset osc.freq 140\n"
+        );
+        // Whatever else lies between two sets keeps them both, and so does a
+        // line that a person wrote in a way of their own.
+        add(&mut text, "unset lp.cutoff");
+        add(&mut text, "set osc.freq 150");
+        assert!(
+            text.ends_with("set osc.freq 140\nunset lp.cutoff\nset osc.freq 150\n"),
+            "{text}"
+        );
+        let mut by_hand = String::from("set osc.freq 99   # the bass\n");
+        add(&mut by_hand, "set osc.freq 100");
+        assert_eq!(by_hand, "set osc.freq 99   # the bass\nset osc.freq 100\n");
+        let patch = oj_core::Patch::parse(&text).unwrap();
+        assert_eq!(patch.nodes.len(), 2, "the text is still a patch");
+    }
 }

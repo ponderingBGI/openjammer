@@ -29,7 +29,7 @@ oj tell song.oj check                        # ok when the files on disk are wha
 oj tell song.oj stop
 ```
 
-The engine follows the files too: edit the patch or a `kind.rs`, save, and it takes the change over, keeping the state of the nodes that stay. Run `oj tell <patch> check` after such an edit: `refused` with `why` lines means your file is not in use and the patch as it was keeps running. `oj tell` exits non-zero when the answer is `refused`. Watch a node inside a kind made of a patch as `wah/lfo.value`. A served patch makes no sound yet; use `oj render` to hear or measure audio. For a page in a browser, add `--ws 127.0.0.1:0`: the address and the word the page must say are in `<patch>.ws`.
+The engine follows the files too: edit the patch or a `kind.rs`, save, and it takes the change over, keeping the state of the nodes that stay. Run `oj tell <patch> check` after such an edit: `refused` with `why` lines means your file is not in use and the patch as it was keeps running. `oj tell` exits non-zero when the answer is `refused`. Watch a node inside a kind made of a patch as `wah/lfo.value`. A served patch makes no sound yet; use `oj render` to hear or measure audio. For a page in a browser, add `--ws 127.0.0.1:0`: the address and the word the page must say are in `<patch>.ws`. With that door open, `oj canvas <patch>` prints a link to the canvas, a page where a person sees the patch run and edits it; your ops show on it as you make them. The link holds the word of the door, so give it only to the person you work for.
 
 ## Layout
 

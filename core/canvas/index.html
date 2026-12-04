@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Openjammer canvas</title>
+<link rel="stylesheet" href="canvas.css">
+<script src="canvas.js" defer></script>
+</head>
+<body>
+<main id="paper" aria-label="The patch">
+  <div id="world">
+    <svg id="wires" aria-hidden="true"></svg>
+  </div>
+  <p id="empty" hidden>Nothing on the paper yet. Double-click it, or press <kbd>N</kbd>, to add a node.</p>
+</main>
+
+<nav id="tools" aria-label="Tools">
+  <button id="add" type="button" title="Add a node (N)">Add a node</button>
+  <button id="undo" type="button" title="Undo (Ctrl+Z)" disabled>Undo</button>
+  <button id="redo" type="button" title="Redo (Ctrl+Shift+Z)" disabled>Redo</button>
+  <button id="fit" type="button" title="Show the whole patch (F)">Fit</button>
+  <details id="keys">
+    <summary>Keys</summary>
+    <dl>
+      <dt><kbd>N</kbd></dt><dd>add a node where the pointer is</dd>
+      <dt>drag a port</dt><dd>wire it; or press a port, then the port it goes to</dd>
+      <dt>drag a number</dt><dd>turn it; click it to type one</dd>
+      <dt><kbd>Delete</kbd></dt><dd>remove the chosen node or wire</dd>
+      <dt>arrow keys</dt><dd>move the chosen node</dd>
+      <dt><kbd>Ctrl</kbd>+<kbd>Z</kbd></dt><dd>undo; with <kbd>Shift</kbd>, redo</dd>
+      <dt>scroll</dt><dd>move the paper; with <kbd>Ctrl</kbd>, zoom</dd>
+      <dt><kbd>F</kbd></dt><dd>show the whole patch</dd>
+      <dt><kbd>Esc</kbd></dt><dd>let go of a wire, a menu or a choice</dd>
+    </dl>
+  </details>
+</nav>
+
+<div id="palette" hidden>
+  <label for="find">Add a node</label>
+  <input id="find" type="text" autocomplete="off" spellcheck="false" placeholder="type to find a kind"
+         role="combobox" aria-expanded="true" aria-controls="found" aria-autocomplete="list">
+  <ul id="found" role="listbox" aria-label="Kinds"></ul>
+</div>
+
+<footer id="foot">
+  <span id="link" data-state="opening">opening</span>
+  <output id="said" aria-live="polite"></output>
+  <details id="told">
+    <summary>Told <span id="count">0</span></summary>
+    <ol id="log"></ol>
+  </details>
+  <span id="zoom">100%</span>
+</footer>
+</body>
+</html>

@@ -96,7 +96,48 @@ enum Door {
     #[cfg(unix)]
     File(std::os::unix::net::UnixListener),
     Tcp(std::net::TcpListener),
-    Web(std::net::TcpListener),
+    /// WebSocket conversations that are open, from [`welcome`].
+    Web(Receiver<std::net::TcpStream>),
+}
+
+/// The most clients that may be opening a conversation with a WebSocket
+/// door at one time. One more is not answered.
+const OPENING: usize = 32;
+
+/// Answer everyone who comes to a WebSocket door, each on a thread of its
+/// own, and hand on those that opened a conversation. A browser fetches the
+/// files of the canvas here and holds connections open that it may never
+/// use, so one caller must not keep the next one waiting.
+fn welcome(listener: std::net::TcpListener) -> Receiver<std::net::TcpStream> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let (open, opened) = mpsc::channel();
+    let opening = std::sync::Arc::new(AtomicUsize::new(0));
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else {
+                // The door may be gone for good; do not spin on it.
+                std::thread::sleep(Duration::from_millis(100));
+                continue;
+            };
+            if opening.fetch_add(1, Ordering::SeqCst) >= OPENING {
+                opening.fetch_sub(1, Ordering::SeqCst);
+                continue;
+            }
+            let (open, opening) = (open.clone(), opening.clone());
+            std::thread::spawn(move || {
+                let _ = stream.set_nodelay(true);
+                // The opening is short: whoever does not send it soon is
+                // not waited for.
+                let timed = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                let is_open = timed.and_then(|()| crate::ws::handshake(&mut stream));
+                opening.fetch_sub(1, Ordering::SeqCst);
+                if matches!(is_open, Ok(true)) && stream.set_read_timeout(None).is_ok() {
+                    let _ = open.send(stream);
+                }
+            });
+        }
+    });
+    opened
 }
 
 impl Door {
@@ -116,14 +157,9 @@ impl Door {
                 let end = move || drop(end.shutdown(std::net::Shutdown::Both));
                 Ok(((Box::new(read), Box::new(stream)), Box::new(end)))
             }
-            Door::Web(listener) => {
-                let (mut stream, _) = listener.accept()?;
-                let _ = stream.set_nodelay(true);
-                // The opening is short: whoever does not send it soon is
-                // not kept waiting for, so the door stays open for others.
-                stream.set_read_timeout(Some(Duration::from_secs(2)))?;
-                crate::ws::handshake(&mut stream)?;
-                stream.set_read_timeout(None)?;
+            Door::Web(opened) => {
+                let gone = |_| std::io::Error::other("the door is gone");
+                let stream = opened.recv().map_err(gone)?;
                 let end = stream.try_clone()?;
                 let (read, write) = crate::ws::halves(stream)?;
                 let end = move || drop(end.shutdown(std::net::Shutdown::Both));
@@ -375,7 +411,7 @@ fn listen_web(at: &Path, address: &str, word: &str) -> std::io::Result<Door> {
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     let mut file = options.open(at)?;
     writeln!(file, "ws://{} {word}", listener.local_addr()?)?;
-    Ok(Door::Web(listener))
+    Ok(Door::Web(welcome(listener)))
 }
 
 /// Let clients in on a thread of their own. Each gets a thread that reads
@@ -818,10 +854,7 @@ impl Service {
             Err(problems) if was_wrong => problems,
             Err(problems) => return Err(problems),
         };
-        if !text.is_empty() && !text.ends_with('\n') {
-            text.push('\n');
-        }
-        text.push_str(&format!("{op}\n"));
+        crate::add_op(&mut text, &op);
         crate::replace(&file, &text).map_err(|e| vec![format!("{}: {e}", file.display())])?;
         self.tell_all(&format!("layout {op}"));
         for problem in still {
@@ -1121,10 +1154,7 @@ impl Service {
         }
         let mut known = self.text.lock().unwrap_or_else(|e| e.into_inner());
         let mut text = known.clone();
-        if !text.is_empty() && !text.ends_with('\n') {
-            text.push('\n');
-        }
-        text.push_str(&format!("{op}\n"));
+        crate::add_op(&mut text, &op);
         if let Err(e) = crate::replace(&self.path, &text) {
             drop(known);
             take_back(self);

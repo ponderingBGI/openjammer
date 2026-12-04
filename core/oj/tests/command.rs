@@ -2507,6 +2507,86 @@ fn a_page_talks_to_a_served_patch_over_websocket() {
 }
 
 #[test]
+fn the_engine_hands_out_the_canvas_and_a_turned_value_leaves_one_line() {
+    use std::io::{Read, Write};
+    let scratch = Scratch::new("canvas");
+    let patch = scratch.write("live.oj", "node lfo ctl.lfo\n");
+    let none = oj(&["canvas", &patch]);
+    assert!(!none.ok && none.err.contains("--ws"), "{}", none.err);
+
+    let _serving = Serving::start(&patch, &["--ws", "127.0.0.1:0"]);
+    let door = format!("{patch}.ws");
+    until("the door for pages is written down", || {
+        std::fs::read_to_string(&door).is_ok_and(|text| text.ends_with('\n'))
+    });
+    let found = std::fs::read_to_string(&door).unwrap();
+    let (address, word) = found.trim().split_once(' ').unwrap();
+    let address = address.strip_prefix("ws://").unwrap();
+
+    // The link is the door, with the word where a browser keeps it to itself.
+    let link = oj(&["canvas", &patch]);
+    assert_eq!(link.out.trim(), format!("http://{address}/#{word}"));
+
+    // Someone who came and says nothing does not keep the next one waiting.
+    let _silent = std::net::TcpStream::connect(address).unwrap();
+    let get = |path: &str, host: &str| -> String {
+        let mut stream = std::net::TcpStream::connect(address).unwrap();
+        write!(stream, "GET {path} HTTP/1.1\r\nHost: {host}\r\n\r\n").unwrap();
+        let mut answer = Vec::new();
+        stream.read_to_end(&mut answer).unwrap();
+        String::from_utf8_lossy(&answer).into_owned()
+    };
+    let asked = std::time::Instant::now();
+    let page = get("/", address);
+    assert!(asked.elapsed() < std::time::Duration::from_secs(1));
+    assert!(page.starts_with("HTTP/1.1 200 OK\r\n"), "{page}");
+    assert!(page.contains("Content-Security-Policy: default-src 'none'; script-src 'self';"));
+    assert!(page.contains("<script src=\"canvas.js\" defer>"), "{page}");
+    assert!(!page.contains(word), "the page holds no secret");
+    for file in ["/canvas.js", "/canvas.css", "/fonts/caveat-bold.woff2"] {
+        assert!(
+            get(file, address).starts_with("HTTP/1.1 200 OK\r\n"),
+            "{file}"
+        );
+    }
+    // Nothing but the page's own files, and only under this computer's name.
+    for (path, host) in [
+        ("/live.oj", address),
+        ("/../live.oj", address),
+        ("/", "evil.example"),
+    ] {
+        assert!(get(path, host).starts_with("HTTP/1.1 400"), "{path} {host}");
+    }
+
+    // What the canvas does when a value is turned and a node is dragged:
+    // many sets of one input. The files keep the last of each.
+    let mut canvas = Page::open(address, address).unwrap();
+    canvas.say(&format!("hello oj 1 {word}"));
+    assert_eq!(canvas.answer(), ["ok oj 1"]);
+    canvas.say("layout node lfo place x=0 y=0");
+    canvas.answer();
+    for step in 1..=5 {
+        for line in [
+            format!("set lfo.rate {step}"),
+            format!("layout set lfo.x {}", step * 10),
+            format!("layout set lfo.y {}", step * 20),
+        ] {
+            canvas.say(&line);
+            assert_eq!(canvas.answer().last().unwrap(), "ok", "{line}");
+        }
+    }
+    assert_eq!(
+        std::fs::read_to_string(&patch).unwrap(),
+        "node lfo ctl.lfo\nset lfo.rate 5\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(format!("{patch}.layout")).unwrap(),
+        "node lfo place x=0 y=0\nset lfo.x 50\nset lfo.y 100\n"
+    );
+    assert!(oj(&["tell", &patch, "stop"]).ok);
+}
+
+#[test]
 fn a_pinned_kind_that_changed_does_not_run_and_the_trust_mode_says_what_must_be_pinned() {
     let scratch = Scratch::new("trust");
     let patch = scratch.write("tone.oj", TONE);
