@@ -32,7 +32,7 @@ const state = {
   layout: blank(),
   auto: new Map(), // a place for each node the layout has none for
   held: null, // the node under the hand: { id, x, y }
-  lift: null, // the drawing under the hand: { id, dx, dy } or { id, w, h }
+  lift: null, // the drawing under the hand: { id, from, dx, dy } or { id, w, h }
   writing: null, // the drawing whose text is being written
   values: new Map(), // "node.port" -> what the output holds
   watched: new Set(),
@@ -610,10 +610,13 @@ function drawNotes() {
   const text = (node, key) => unquote(node.sets.get(key) ?? "");
   // Where a drawing is, with the hand that may be moving it.
   const lifted = (id) => (state.lift?.id === id ? state.lift : null);
-  const spot = (id, node) => ({
-    x: number(node, "x", 0) + (lifted(id)?.dx ?? 0),
-    y: number(node, "y", 0) + (lifted(id)?.dy ?? 0),
-  });
+  // A lifted drawing is counted from where it was when the hand took it, so
+  // that a place written meanwhile is not moved a second time.
+  const spot = (id, node) => {
+    const lift = lifted(id);
+    if (lift?.from) return { x: lift.from.x + lift.dx, y: lift.from.y + lift.dy };
+    return { x: number(node, "x", 0), y: number(node, "y", 0) };
+  };
   // The middle of anything an arrow may point at.
   const middle = (id) => {
     const made = state.made.get(id);
@@ -686,7 +689,8 @@ function drawNotes() {
     const id = stroke.dataset.drawn;
     if (node.kind === "draw.arrow") {
       const a = middle(text(node, "from")) ?? { x, y };
-      const far = { x: number(node, "x2", 100) + (lifted(id)?.dx ?? 0), y: number(node, "y2", 0) + (lifted(id)?.dy ?? 0) };
+      const lift = lifted(id);
+      const far = lift?.from ? { x: lift.from.x2 + lift.dx, y: lift.from.y2 + lift.dy } : { x: number(node, "x2", 100), y: number(node, "y2", 0) };
       const b = middle(text(node, "to")) ?? far;
       const line = number(node, "line", 1);
       const turn = Math.atan2(b.y - a.y, b.x - a.x);
@@ -891,31 +895,46 @@ function drawnAt(event) {
     const within = (by) => p.x >= x - by && p.x <= x + w + by && p.y >= y - by && p.y <= y + h + by;
     const label = el.firstElementChild?.getBoundingClientRect();
     const onLabel = label && event.clientX >= label.left && event.clientX <= label.right && event.clientY >= label.top && event.clientY <= label.bottom;
-    return within(near) && (!within(-near) || onLabel);
+    return onLabel || (within(near) && !within(-near));
   });
   if (!found) return null;
   const corner = Math.hypot(p.x - found.offsetLeft - found.offsetWidth, p.y - found.offsetTop - found.offsetHeight);
   return { id: found.dataset.drawn, size: corner < 2 * near };
 }
 
+// Where a drawing is written to be, for a hand to count from.
+function whereDrawn(id) {
+  const node = state.layout.nodes.get(id);
+  if (!node) return null;
+  return { x: drawnNumber(node, "x", 0), y: drawnNumber(node, "y", 0), x2: drawnNumber(node, "x2", 100), y2: drawnNumber(node, "y2", 0) };
+}
+
+// Moves are written one after another, so that a second step starts where
+// the first one ended.
+let putting = Promise.resolve();
+const putDrawn = (lift) => (putting = putting.then(() => putNow(lift)));
+
 // Write down where the hand left a drawing.
-async function putDrawn(lift) {
+async function putNow(lift) {
   const node = state.layout.nodes.get(lift.id);
   if (!node) return;
+  if (lift.w === undefined) lift.from ??= whereDrawn(lift.id);
   const lines = [];
   const set = (key, value) => lines.push(`layout set ${lift.id}.${key} ${Math.round(value)}`);
   if (lift.w !== undefined) {
     set("w", lift.w);
     set("h", lift.h);
   } else {
-    const follows = (end) => node.kind === "draw.arrow" && unquote(node.sets.get(end) ?? "");
+    // An end follows what it names only while that is there, as it is drawn.
+    const there = (id) => state.made.has(id) || state.layout.nodes.has(id);
+    const follows = (end) => node.kind === "draw.arrow" && there(unquote(node.sets.get(end) ?? ""));
     if (!follows("from")) {
-      set("x", drawnNumber(node, "x", 0) + lift.dx);
-      set("y", drawnNumber(node, "y", 0) + lift.dy);
+      set("x", lift.from.x + lift.dx);
+      set("y", lift.from.y + lift.dy);
     }
     if (node.kind === "draw.arrow" && !follows("to")) {
-      set("x2", drawnNumber(node, "x2", 100) + lift.dx);
-      set("y2", drawnNumber(node, "y2", 0) + lift.dy);
+      set("x2", lift.from.x2 + lift.dx);
+      set("y2", lift.from.y2 + lift.dy);
     }
     if (!lines.length) say("This arrow follows what it points at: move one of those.");
   }
@@ -946,7 +965,9 @@ function write(id) {
   if (!node || !drawn || node.kind === "draw.ink" || state.writing) return;
   const had = unquote(node.sets.get("text") ?? "");
   const box = drawn.getBoundingClientRect();
-  const at = toWorld(box.left, box.top);
+  // An arrow is written at its middle, where its text is drawn.
+  const line = drawn.matches("svg") ? drawn.querySelector(".hit").getBBox() : null;
+  const at = line ? { x: line.x + line.width / 2 - 100, y: line.y + line.height / 2 - 34 } : toWorld(box.left, box.top);
   const field = make("textarea", "writing");
   field.value = had;
   field.setAttribute("aria-label", `the text of ${id}`);
@@ -954,7 +975,7 @@ function write(id) {
   Object.assign(field.style, {
     left: `${at.x + (note ? -6 : 4)}px`,
     top: `${at.y + (note ? -4 : 2)}px`,
-    width: `${Math.max(200, note ? drawn.offsetWidth + 40 : drawn.getBoundingClientRect().width / state.view.zoom - 12)}px`,
+    width: `${Math.max(200, note ? drawn.offsetWidth + 40 : line ? 0 : box.width / state.view.zoom - 12)}px`,
     fontSize: `${note ? drawnNumber(node, "size", 16) : 20}px`,
   });
   state.writing = id;
@@ -963,7 +984,9 @@ function write(id) {
   field.focus();
   field.select();
   let done = false;
-  const end = async (keep) => {
+  // After Enter or Esc the drawing is chosen again; after a press somewhere
+  // else, what was pressed keeps the keyboard.
+  const end = async (keep, back) => {
     if (done) return;
     done = true;
     state.writing = null;
@@ -973,15 +996,15 @@ function write(id) {
     if (keep && note && !now) await act([`layout del ${id}`]);
     else if (keep && now !== had) await act([now ? `layout set ${id}.text ${quote(now)}` : `layout unset ${id}.text`]);
     drawNotes();
-    notes.querySelector(`[data-drawn="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
+    if (back) notes.querySelector(`[data-drawn="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
   };
-  field.addEventListener("blur", () => end(true));
+  field.addEventListener("blur", () => end(true, false));
   field.addEventListener("keydown", (event) => {
     event.stopPropagation();
-    if (event.key === "Escape") end(false);
+    if (event.key === "Escape") end(false, true);
     else if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
-      end(true);
+      end(true, true);
     }
   });
 }
@@ -1146,7 +1169,7 @@ paper.addEventListener("pointerdown", (event) => {
     const el = notes.querySelector(`[data-drawn="${CSS.escape(id)}"]`);
     event.preventDefault();
     el.focus({ preventScroll: true });
-    drag = { kind: "lift", id, size, x: event.clientX, y: event.clientY, w: el.offsetWidth, h: el.offsetHeight, moved: false };
+    drag = { kind: "lift", id, size, from: whereDrawn(id), x: event.clientX, y: event.clientY, w: el.offsetWidth, h: el.offsetHeight, moved: false };
   } else {
     choose(null);
     document.activeElement?.blur?.();
@@ -1199,7 +1222,7 @@ addEventListener("pointermove", (event) => {
     drawNotes();
   } else if (drag.kind === "lift") {
     const [by, down] = [dx / state.view.zoom, dy / state.view.zoom];
-    state.lift = drag.size ? { id: drag.id, w: Math.max(40, drag.w + by), h: Math.max(40, drag.h + down) } : { id: drag.id, dx: by, dy: down };
+    state.lift = drag.size ? { id: drag.id, w: Math.max(40, drag.w + by), h: Math.max(40, drag.h + down) } : { id: drag.id, from: drag.from, dx: by, dy: down };
     drawNotes();
   } else if (drag.kind === "turn") turn(event, false);
 });
