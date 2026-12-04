@@ -949,25 +949,25 @@ impl Stage {
     /// are at [`Stage::pixels`] until this is asked again. A picture that
     /// was never made has no pixels.
     pub fn picture(&mut self, what: &str) -> Result<(u32, u32), String> {
-        let blob = match what.contains('.') {
-            true => {
+        let going = self.going.as_ref();
+        let going = going.ok_or("nothing runs: say 'run <sample rate>' first")?;
+        // An id may hold dots, so a node of that very name comes first.
+        let at = self.names.iter().position(|name| name == what);
+        let shows = at.is_some_and(|at| going.plan[at].target == Target::Picture);
+        let blob = match (shows, what.contains('.')) {
+            (true, _) => self.shown.get(what).cloned(),
+            (false, true) => {
                 let (going, ty, slot) = self.output(what)?;
                 if ty != "picture" {
                     return Err(format!("{what} has the type '{ty}', not picture"));
                 }
                 going.engine.blob(slot).cloned()
             }
-            false => {
-                let going = self.going.as_ref();
-                let going = going.ok_or("nothing runs: say 'run <sample rate>' first")?;
-                let at = self.names.iter().position(|name| name == what);
-                let at = at.ok_or_else(|| format!("there is no node '{what}' that runs"))?;
-                if going.plan[at].target != Target::Picture {
-                    return Err(format!(
-                        "'{what}' is not a picture.out: name an output, as <node>.<port>"
-                    ));
-                }
-                self.shown.get(what).cloned()
+            (false, false) => {
+                at.ok_or_else(|| format!("there is no node '{what}' that runs"))?;
+                return Err(format!(
+                    "'{what}' is not a picture.out: name an output, as <node>.<port>"
+                ));
             }
         };
         let blob = blob.unwrap_or_else(|| Blob::from(&[][..]));

@@ -625,7 +625,8 @@ mod tests {
         assert_eq!(s.say(&format!("kind\n{fill}"), 0), "ok");
         assert_eq!(s.say(&format!("kind\n{show}"), 0), "ok");
         let patch = "node a picture.fill\nnode show picture.out\nnode saw audio.saw\n\
-                     wire a.picture -> show.picture";
+                     node screen.main picture.out\n\
+                     wire a.picture -> show.picture\nwire a.picture -> screen.main.picture";
         assert_eq!(s.say(&format!("load\n{patch}"), 0), "ok");
         assert!(s.say("pixels show", 0).ends_with("refused"));
         assert_eq!(s.say("run 48000", 0), "ok");
@@ -634,6 +635,8 @@ mod tests {
         assert_eq!(s.say("pixels show", 0), "pixels show 0x0\nok");
         assert_eq!(s.say("pixels a.picture", 0), "pixels a.picture 0x0\nok");
         assert!(s.stage().pixels().is_empty());
+        // An id may hold dots: a node of that very name is found first.
+        assert_eq!(s.say("pixels screen.main", 0), "pixels screen.main 0x0\nok");
         assert_eq!(
             s.say("pixels saw", 0),
             "why 'saw' is not a picture.out: name an output, as <node>.<port>\nrefused"
