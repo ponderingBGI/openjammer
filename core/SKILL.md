@@ -93,6 +93,8 @@ To reuse a group of nodes, make a **kind made of a patch**: the folder holds `ki
 
 A patch can pin its kinds: `oj pin <patch>` writes `<patch>.pins`, and a pinned kind that changed does not run until it is pinned again. When you edit a kind of a pinned patch on purpose, run `oj pin <patch>` after the edit and say so. When `oj` reports a kind that is "not the version this patch was pinned to" and you did not change it, stop and tell the person: do not pin over it. If `oj` says the trust mode is `locked`, pinning and granting are not yours to do there.
 
+A patch with a `<patch>.frozen` folder runs the kinds in it, built, and not the ones you edit: an edit to a kind changes nothing there until `oj freeze <patch>` is run again. Freeze again only when the person wants the edit in the frozen patch, and say so. `oj thaw <patch>` removes the folder; do not thaw a patch someone froze without asking.
+
 ## Where things are
 
 | Path | Edit it? |

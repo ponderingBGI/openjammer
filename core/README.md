@@ -522,6 +522,26 @@ A locked computer runs other people's patches and decides nothing itself: `oj pi
 
 Pins say a kind is the one that was looked at. They do not say who made it: signed kinds are not built yet.
 
+## Freezing a patch
+
+`oj freeze song.oj` keeps the kinds the patch uses beside it, built, in `song.oj.frozen`, and pins the patch to them. From then on:
+
+- The patch plays with no compiler on the computer: a frozen kind runs from its built module, `kind.wasm`, which lies beside its source.
+- The patch keeps playing the same while its kinds are edited further. Kinds are found in `<patch>.frozen` before anywhere else.
+- A module that is swapped afterwards does not run: the pin of a frozen kind is the hash of its manifest, its source and its module.
+
+Give someone the patch, its `.pins` file and its `.frozen` folder, and it plays there as it does here, in every trust mode. A frozen module is still sandboxed: it imports nothing and is held to its time and memory like any other kind. Only a folder whose name ends in `.frozen` may hold built modules; a `kind.wasm` in any other kinds folder is ignored.
+
+```sh
+oj freeze song.oj      # build, keep and pin; again after an edit, to take the edit in
+oj thaw song.oj        # remove song.oj.frozen: the kinds as they are edited run again
+oj pin song.oj         # after a thaw, pin what is there now
+```
+
+`oj freeze` takes each kind from where it is edited, not from the freeze before. A kind that is nowhere else any more is kept from the freeze before, and the output says `kept`. A kind run by a worker is a program of the computer it runs on and is not frozen. A locked computer neither freezes nor thaws. The file `interface` in the folder says which interface between host and kind the modules were built for; a later `oj` that changed it does not use them and asks you to freeze again.
+
+**Why frozen kinds are not native code.** Measured on one x86-64 computer, optimised builds, the same source in the sandbox and as native code: `audio.lowpass` takes 188 ns for a block of 64 frames in the sandbox and 240 ns native, so nothing is gained for audio. `picture.plasma` takes 119 ms for a picture of 1024 by 1024 in the sandbox and 55 ms native, so heavy picture arithmetic gains about two times. Native code inside the engine would need unsafe code there, and a kind could then crash or take over the engine. That is not worth two times on picture kinds, which run as jobs whose results are kept.
+
 ## What the engine guarantees
 
 - A patch that does not compile never runs. `oj check` prints every problem at once, each naming the node and port.
@@ -556,7 +576,7 @@ Pins say a kind is the one that was looked at. They do not say who made it: sign
 - Stereo versions of the shipped filters and mixers, and more than two channels at `audio.out`. Picture formats other than 8-bit sRGB, reading picture and video files, and compressed PNG output. A picture is copied into a kind's memory when it changes and out again when one is made; that copy is the sandbox's cost per megapixel and has not been measured yet.
 - Live audio output: a served patch runs in time but is not heard. In a page, a canvas to see and edit a patch on.
 - A shipped image generation kind: the worker mechanism it needs is built, a kind that calls a real service is not. Confining a worker on macOS and Windows, and limiting a worker's network to the host it names.
-- Signed kinds, and kinds built to native code once they are frozen.
+- Signed kinds. Kinds built to native code: measured and left out, see "Freezing a patch".
 - Plugin hosting (VST, CLAP) and hardware drivers.
 - Changing a kind's `State` layout resets that kind's nodes; there is no migration.
 

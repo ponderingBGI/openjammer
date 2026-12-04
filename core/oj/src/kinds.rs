@@ -238,9 +238,19 @@ pub struct Found {
     /// For a kind made of a patch, the text of its `patch.oj` as it was
     /// read: what runs, and so what its identity is the hash of.
     inner: Option<String>,
+    /// For a frozen kind, its built module as it was read: what runs.
+    module: Option<Vec<u8>>,
+    /// Whether it was found among the frozen kinds of a patch.
+    frozen: bool,
 }
 
 impl Found {
+    /// Whether this is a frozen kind: one kept beside its patch, which
+    /// runs from the module built when the patch was frozen.
+    pub fn frozen(&self) -> bool {
+        self.frozen
+    }
+
     /// The text of its `kind.oj`.
     pub fn manifest(&self) -> &str {
         &self.manifest
@@ -273,9 +283,30 @@ pub fn shipped_root() -> PathBuf {
     root.canonicalize().unwrap_or(root)
 }
 
-/// The folders to search for a patch at `patch`, nearest first.
+/// Where the frozen kinds of a patch are kept: beside it, with `.frozen`
+/// added.
+pub fn frozen_root(patch: &Path) -> PathBuf {
+    let mut name = patch.as_os_str().to_owned();
+    name.push(".frozen");
+    PathBuf::from(name)
+}
+
+/// The file in a folder of frozen kinds that says which interface between
+/// host and kind its modules were built for.
+pub const FROZEN_FOR: &str = "interface";
+
+/// Whether a folder of kinds holds frozen ones: its name says so.
+fn holds_frozen(root: &Path) -> bool {
+    root.extension().is_some_and(|ending| ending == "frozen")
+}
+
+/// The folders to search for a patch at `patch`, nearest first: its frozen
+/// kinds come before every other.
 pub fn roots(patch: Option<&Path>, extra: &[PathBuf]) -> Vec<PathBuf> {
     let mut roots = Vec::new();
+    if let Some(patch) = patch {
+        roots.push(frozen_root(patch));
+    }
     if let Some(dir) = patch.and_then(Path::parent) {
         roots.push(dir.join("kinds"));
     }
@@ -311,6 +342,8 @@ impl Library {
                     dir: None,
                     manifest: text.to_string(),
                     inner: None,
+                    module: None,
+                    frozen: false,
                 },
             );
         }
@@ -326,6 +359,19 @@ impl Library {
                     continue;
                 }
             };
+            // Frozen modules were built for one interface between host and
+            // kind. Built for another, none of them is taken.
+            let frozen = holds_frozen(root);
+            if frozen {
+                let said = std::fs::read_to_string(root.join(FROZEN_FOR)).unwrap_or_default();
+                if said.trim() != oj_core::abi::VERSION.to_string() {
+                    lib.problems.push(format!(
+                        "{}: these kinds were frozen for another version of oj and are not used: freeze the patch again",
+                        root.display()
+                    ));
+                    continue;
+                }
+            }
             let mut dirs: Vec<PathBuf> = Vec::new();
             for entry in entries {
                 match entry {
@@ -336,7 +382,7 @@ impl Library {
             }
             dirs.sort();
             for dir in dirs {
-                match read(&dir) {
+                match read(&dir).and_then(|found| with_module(found, &dir, frozen)) {
                     Ok(found) => {
                         lib.kinds.entry(found.spec.id.clone()).or_insert(found);
                     }
@@ -362,11 +408,21 @@ impl Library {
             .kinds
             .get(id)
             .ok_or_else(|| format!("unknown kind '{id}'"))?;
-        let mut hash = crate::hash::Sha256::default();
-        hash.piece(PRELUDE.as_bytes())
-            .piece(found.manifest.as_bytes());
         let read =
             |path: &Path| std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()));
+        if let Some(dir) = &found.dir {
+            if found.spec.patch.is_none() && found.spec.worker.is_empty() {
+                return Ok(version(found, &read(&dir.join("kind.rs"))?));
+            }
+        }
+        let mut hash = crate::hash::Sha256::default();
+        // A frozen kind made of a patch is its manifest and that patch: it
+        // does not change with the host that runs it.
+        match found.frozen {
+            true => hash.piece(b"frozen"),
+            false => hash.piece(PRELUDE.as_bytes()),
+        };
+        hash.piece(found.manifest.as_bytes());
         match &found.dir {
             None => {}
             // The patch inside was read when the kinds were found: that
@@ -375,9 +431,6 @@ impl Library {
                 Some(text) => drop(hash.piece(text.as_bytes())),
                 None => drop(hash.piece(&read(&dir.join("patch.oj"))?)),
             },
-            Some(dir) if found.spec.worker.is_empty() => {
-                hash.piece(&read(&dir.join("kind.rs"))?);
-            }
             Some(dir) => hash_folder(dir, &mut hash)?,
         }
         Ok(hash.finish())
@@ -426,7 +479,9 @@ impl Library {
         let source_path = dir.join("kind.rs");
         let source = std::fs::read_to_string(&source_path)
             .map_err(|e| format!("{}: {e}", source_path.display()))?;
-        if let Some(word) = build_time_reach(&source) {
+        if found.module.is_some() {
+            // A frozen kind is not built: its module is what was pinned.
+        } else if let Some(word) = build_time_reach(&source) {
             return Err(format!(
                 "kind '{id}': kind.rs uses `{word}`, which can read files or the environment while \
                  the kind is built. A kind is one file that reaches nothing outside itself; \
@@ -436,18 +491,15 @@ impl Library {
         // The version of the text that is built here. A kind that is held to
         // a version is built from that version only: the file may have
         // changed since the pins were checked.
-        let version = {
-            let mut hash = crate::hash::Sha256::default();
-            hash.piece(PRELUDE.as_bytes())
-                .piece(found.manifest.as_bytes())
-                .piece(source.as_bytes());
-            hash.finish()
-        };
+        let version = version(found, source.as_bytes());
         let held = self.held.get(id);
         if held.is_some_and(|held| *held != version) {
             return Err(format!(
                 "kind '{id}' changed after its pin was checked: it is not built"
             ));
+        }
+        if let Some(module) = &found.module {
+            return Ok((module.clone(), Duration::ZERO));
         }
         let wrapper = wrapper(&found.spec);
         let hash = fnv1a(&[PRELUDE, &found.manifest, &source, &wrapper]);
@@ -759,7 +811,43 @@ fn read(dir: &Path) -> Result<Found, String> {
         dir: Some(dir.to_path_buf()),
         manifest,
         inner,
+        module: None,
+        frozen: false,
     })
+}
+
+/// Give a kind found among frozen ones its built module. A kind made of a
+/// patch has none, and a kind run by a worker is never frozen.
+fn with_module(mut found: Found, dir: &Path, frozen: bool) -> Result<Found, String> {
+    found.frozen = frozen;
+    if frozen && found.spec.patch.is_none() {
+        if !found.spec.worker.is_empty() {
+            return Err("a kind run by a worker cannot be frozen".to_string());
+        }
+        let module = std::fs::read(dir.join("kind.wasm"))
+            .map_err(|e| format!("kind.wasm: {e} (a frozen kind has its built module)"))?;
+        found.module = Some(module);
+    }
+    Ok(found)
+}
+
+/// The hash of what a kind built from source is made of. A kind that is not
+/// frozen is its source built with this host's prelude. A frozen kind is its
+/// module, which no longer depends on the host that runs it.
+fn version(found: &Found, source: &[u8]) -> [u8; 32] {
+    let mut hash = crate::hash::Sha256::default();
+    match &found.module {
+        Some(module) => hash
+            .piece(b"frozen")
+            .piece(found.manifest.as_bytes())
+            .piece(source)
+            .piece(module),
+        None => hash
+            .piece(PRELUDE.as_bytes())
+            .piece(found.manifest.as_bytes())
+            .piece(source),
+    };
+    hash.finish()
 }
 
 /// The first identifier in a kind's source that could pull host data into the

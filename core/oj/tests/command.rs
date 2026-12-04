@@ -2593,6 +2593,177 @@ fn a_pinned_kind_that_changed_does_not_run_and_the_trust_mode_says_what_must_be_
 }
 
 #[test]
+fn a_frozen_patch_plays_the_same_with_no_compiler_while_its_kinds_are_edited() {
+    let scratch = Scratch::new("freeze");
+    let patch = scratch.write("tone.oj", TONE);
+    let gain = |by: &str| {
+        scratch.kind(
+            "audio.gain",
+            "kind audio.gain\nin audio stream\nin gain value default=1 min=0 max=4\nout audio stream\n",
+            &format!("pub struct State;\npub fn process(_: &mut State, p: &Ports) {{\n    for (o, i) in p.output(OUT_AUDIO).iter_mut().zip(p.input(IN_AUDIO)) {{\n        *o = i * {by};\n    }}\n}}\n"),
+        );
+    };
+    gain("0.5");
+    let wav = scratch.0.join("tone.wav");
+    let wav_arg = wav.display().to_string();
+    // A computer with no compiler, which decides nothing itself.
+    let bare = [("PATH", "/nowhere"), ("OJ_TRUST", "locked")];
+    let peak = |env: &[(&str, &str)]| {
+        let ran = oj_with(
+            env,
+            &["render", &patch, "--seconds", "0.1", "--out", &wav_arg],
+        );
+        assert!(ran.ok, "{}", ran.err);
+        wav_samples(&wav).iter().fold(0.0f32, |a, b| a.max(b.abs()))
+    };
+    let frozen = scratch.0.join("tone.oj.frozen");
+
+    // A locked computer does not freeze. A folder that is in the way and is
+    // not one of frozen kinds is left alone.
+    let ran = oj_with(&[("OJ_TRUST", "locked")], &["freeze", &patch]);
+    assert!(
+        !ran.ok && ran.err.contains("does not freeze"),
+        "{}",
+        ran.err
+    );
+    std::fs::create_dir(&frozen).unwrap();
+    std::fs::write(frozen.join("mine.txt"), "keep").unwrap();
+    let ran = oj(&["freeze", &patch]);
+    assert!(!ran.ok && ran.err.contains("move it away"), "{}", ran.err);
+    assert!(!oj(&["thaw", &patch]).ok);
+    assert!(frozen.join("mine.txt").is_file());
+    std::fs::remove_dir_all(&frozen).unwrap();
+
+    // A module that lies in the cache but was not built here from this
+    // source is not frozen: the kind is built again.
+    assert!(oj(&["render", &patch, "--seconds", "0.1"]).ok);
+    let cache = scratch.0.join("kinds/.cache");
+    let cached = std::fs::read_dir(&cache)
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.path())
+        .find(|path| path.extension().is_some_and(|e| e == "wasm"))
+        .unwrap();
+    std::fs::write(&cached, b"\0asm\x01\0\0\0").unwrap();
+
+    // Frozen, the patch has its kinds beside it, built, and is pinned.
+    let ran = oj(&["freeze", &patch]);
+    assert!(ran.ok, "{}", ran.err);
+    assert!(ran.out.contains("audio.gain: frozen") && ran.out.contains("audio.sine: frozen"));
+    for file in ["kind.oj", "kind.rs", "kind.wasm", "README.md"] {
+        assert!(frozen.join("audio.gain").join(file).is_file(), "{file}");
+    }
+    assert!(Path::new(&format!("{patch}.pins")).is_file());
+    assert!(
+        std::fs::read(frozen.join("audio.gain/kind.wasm"))
+            .unwrap()
+            .len()
+            > 8
+    );
+    let half = peak(&bare);
+    assert!(half > 0.1, "{half}");
+
+    // The kind is edited further: the frozen patch plays as before, and
+    // without the frozen kinds it plays the edit.
+    gain("0.25");
+    assert_eq!(peak(&bare), half);
+
+    // A module that is swapped after the freeze does not run.
+    let module = frozen.join("audio.gain/kind.wasm");
+    let built = std::fs::read(&module).unwrap();
+    std::fs::write(
+        &module,
+        std::fs::read(frozen.join("audio.sine/kind.wasm")).unwrap(),
+    )
+    .unwrap();
+    let ran = oj(&["check", &patch]);
+    assert!(
+        !ran.ok && ran.err.contains("'audio.gain' is not the version"),
+        "{}",
+        ran.err
+    );
+    std::fs::write(&module, &built).unwrap();
+    assert!(oj(&["check", &patch]).ok);
+
+    // Kinds frozen for another interface between host and kind are not used.
+    let interface = frozen.join("interface");
+    let said = std::fs::read_to_string(&interface).unwrap();
+    std::fs::write(&interface, "0\n").unwrap();
+    let ran = oj(&["check", &patch]);
+    assert!(!ran.ok, "{}", ran.out);
+    let ran = oj(&["kinds", &patch]);
+    assert!(
+        !ran.ok && ran.err.contains("frozen for another version"),
+        "{}",
+        ran.err
+    );
+    std::fs::write(&interface, said).unwrap();
+
+    // A kind that is edited and broken is not passed over for the frozen
+    // one: the freeze says what is wrong, and the frozen kinds stay.
+    let manifest = scratch.0.join("kinds/audio.gain/kind.oj");
+    let whole = std::fs::read_to_string(&manifest).unwrap();
+    std::fs::write(&manifest, "kind audio.gain\nin audio what\n").unwrap();
+    let ran = oj(&["freeze", &patch]);
+    assert!(!ran.ok && ran.err.contains("kind.oj"), "{}", ran.err);
+    std::fs::write(&manifest, whole).unwrap();
+    // So is one in a folder whose name only starts like the frozen one's.
+    let near = scratch.0.join("tone.oj.frozen-more");
+    let near_arg = near.display().to_string();
+    scratch.write(
+        "tone.oj.frozen-more/audio.gain/kind.oj",
+        "kind audio.gain\nin audio what\n",
+    );
+    let ran = oj(&["freeze", &patch, "--kinds", &near_arg]);
+    assert!(!ran.ok && ran.err.contains("kind.oj"), "{}", ran.err);
+    std::fs::remove_dir_all(&near).unwrap();
+    assert_eq!(peak(&bare), half);
+
+    // Freezing again takes in the edit. A kind that is nowhere else any
+    // more is kept from the freeze before.
+    let empty = scratch.0.join("empty").display().to_string();
+    std::fs::remove_dir_all(scratch.0.join("kinds")).unwrap();
+    let ran = oj_with(&[("OJ_HOME", &empty)], &["freeze", &patch]);
+    assert!(
+        ran.ok && ran.out.contains("audio.gain: kept") && ran.out.contains("audio.sine: kept"),
+        "{}{}",
+        ran.out,
+        ran.err
+    );
+    assert_eq!(peak(&bare), half);
+    gain("0.25");
+    let ran = oj(&["freeze", &patch]);
+    assert!(
+        ran.ok && ran.out.contains("audio.gain: frozen"),
+        "{}{}",
+        ran.out,
+        ran.err
+    );
+    let quarter = peak(&bare);
+    assert!((quarter - half / 2.0).abs() < 0.01, "{quarter}");
+
+    // Thawed, the patch uses the kinds as they are edited, and says its
+    // pins are of the frozen ones.
+    gain("1.0");
+    let ran = oj(&["thaw", &patch]);
+    assert!(
+        ran.ok && ran.out.contains("oj pin") && !frozen.exists(),
+        "{}",
+        ran.err
+    );
+    assert!(oj(&["thaw", &patch]).out.contains("no frozen kinds"));
+    let ran = oj(&["check", &patch]);
+    assert!(
+        !ran.ok && ran.err.contains("not the version"),
+        "{}",
+        ran.err
+    );
+    assert!(oj(&["pin", &patch]).ok);
+    let whole = peak(&[]);
+    assert!((whole - half * 2.0).abs() < 0.01, "{whole}");
+}
+
+#[test]
 fn a_served_kind_that_was_refused_runs_once_it_is_pinned_again() {
     let scratch = Scratch::new("servepins");
     let manifest = "kind test.times\nclock job\nin v value\nout by value\n";
@@ -2746,9 +2917,11 @@ fn a_layout_that_is_mended_while_linked_reaches_the_other_side_whole() {
         .stderr(std::process::Stdio::null())
         .spawn()
         .unwrap();
+    // The node is made once: asked for again it is refused as already
+    // there, so the wait below only looks at the other side.
+    assert!(oj(&["tell", &there, "node linked ctl.lfo"]).ok);
     until("the link is made", || {
-        oj(&["tell", &there, "node linked ctl.lfo"]).ok
-            && oj(&["tell", &here, "patch"]).out.contains("node linked")
+        oj(&["tell", &here, "patch"]).out.contains("node linked")
     });
     // An edit the other side makes meanwhile cannot be taken in yet.
     assert!(oj(&["tell", &there, "layout node linked place x=7 y=7"]).ok);

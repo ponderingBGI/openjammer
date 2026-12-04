@@ -26,6 +26,12 @@ oj: run Openjammer patches
   oj pin <patch>                       pin the kinds a patch uses to what they are
                                          now, in <patch>.pins; a pinned kind that
                                          changes does not run until pinned again
+  oj freeze <patch>                    keep the kinds a patch uses, built, in
+                                         <patch>.frozen and pin the patch to them:
+                                         it then plays the same with no compiler
+                                         and while its kinds are edited further
+  oj thaw <patch>                      remove <patch>.frozen, so the patch uses
+                                         the kinds as they are edited again
   oj grant <kind> [<patch>]            allow this version of a kind to run its worker
                                          program with what its manifest needs
   oj build [patch] [--out DIR]         build every kind that changed, with the
@@ -60,7 +66,7 @@ Ops: node <id> <kind> [port=value ...] | del <id> | wire <a.out> -> <b.in>
      unwire <b.in> | set <a.in> <value> | unset <a.in>
 
 Options: --kinds DIR adds a folder of kinds (repeatable). Kinds are found in
-the patch's own kinds/ folder first, then --kinds, $OJ_KINDS,
+<patch>.frozen first, then the patch's own kinds/ folder, --kinds, $OJ_KINDS,
 ~/.config/openjammer/kinds and the shipped kinds.";
 
 struct Args {
@@ -173,6 +179,8 @@ fn main() -> ExitCode {
         ["kinds"] => list_kinds(None, &args),
         ["kinds", patch] => list_kinds(Some(Path::new(patch)), &args),
         ["pin", patch] => pin(Path::new(patch), &args),
+        ["freeze", patch] => freeze(Path::new(patch), &args),
+        ["thaw", patch] => thaw(Path::new(patch)),
         ["grant", kind] => grant(kind, None, &args),
         ["grant", kind, patch] => grant(kind, Some(Path::new(patch)), &args),
         ["build"] => build(None, &args),
@@ -568,6 +576,40 @@ fn pin(path: &Path, args: &Args) -> Outcome {
     );
     for (id, what) in said {
         println!("  {id}: {what}");
+    }
+    Ok(())
+}
+
+fn freeze(path: &Path, args: &Args) -> Outcome {
+    let name = path.display();
+    let text = std::fs::read_to_string(path).map_err(|e| vec![format!("{name}: {e}")])?;
+    let patch = Patch::parse(&text).map_err(|errors| {
+        errors
+            .iter()
+            .map(|e| format!("{name}: {e}"))
+            .collect::<Vec<_>>()
+    })?;
+    let said = oj::freeze::freeze(path, &patch, &args.kinds)?;
+    println!(
+        "{}: the kinds of {name}, built and pinned",
+        kinds::frozen_root(path).display()
+    );
+    for (id, what) in said {
+        println!("  {id}: {what}");
+    }
+    Ok(())
+}
+
+fn thaw(path: &Path) -> Outcome {
+    let frozen = kinds::frozen_root(path);
+    match oj::freeze::thaw(path).map_err(|e| vec![e])? {
+        true => println!(
+            "{} removed: {} uses the kinds as they are edited again. Its pins are of the frozen kinds: pin it again with: oj pin {}",
+            frozen.display(),
+            path.display(),
+            path.display()
+        ),
+        false => println!("{} has no frozen kinds", path.display()),
     }
     Ok(())
 }
