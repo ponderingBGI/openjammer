@@ -915,9 +915,9 @@ function pick(key) {
 }
 
 // Where everything in the group is, for a move to count from.
-function groupPlaces() {
+function groupPlaces(keys = state.group) {
   const from = new Map();
-  for (const key of state.group) {
+  for (const key of keys) {
     const id = key.slice(key.indexOf(":") + 1);
     const at = key.startsWith("node:") ? (state.patch.nodes.has(id) ? { ...place(id) } : null) : whereDrawn(id);
     if (at) from.set(key, at);
@@ -926,8 +926,8 @@ function groupPlaces() {
 }
 
 // Write down where a group was moved to, as one step that one undo takes back.
-async function shiftNow(dx, dy, from) {
-  from ??= groupPlaces();
+async function shiftNow(dx, dy, from, keys) {
+  from ??= groupPlaces(keys);
   if (!from.size) return;
   const lines = [];
   // As with one node: what the page laid out is written down first.
@@ -947,9 +947,11 @@ async function shiftNow(dx, dy, from) {
       else lines.push(`layout node ${id} place x=${x} y=${y}`);
     }
   }
-  state.shift = { dx, dy, from };
+  const shift = { dx, dy, from };
+  state.shift = shift;
   if (lines.length) await act(lines);
-  state.shift = null;
+  // A hand may have taken the group again meanwhile: its move stays.
+  if (state.shift === shift) state.shift = null;
   draw();
 }
 
@@ -1660,7 +1662,9 @@ addEventListener("keydown", (event) => {
     event.preventDefault();
     const by = event.shiftKey ? 40 : 8;
     const to = { ArrowLeft: [-by, 0], ArrowRight: [by, 0], ArrowUp: [0, -by], ArrowDown: [0, by] }[key];
-    putting = putting.then(() => shiftNow(to[0], to[1]));
+    // The step is for what is chosen now, whatever is chosen when its turn comes.
+    const keys = [...state.group];
+    putting = putting.then(() => shiftNow(to[0], to[1], undefined, keys));
   } else if (key.startsWith("Arrow") && node && !event.target.closest?.("#tools, #foot")) {
     event.preventDefault();
     const by = event.shiftKey ? 40 : 8;
