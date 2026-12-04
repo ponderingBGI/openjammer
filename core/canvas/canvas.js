@@ -13,7 +13,6 @@ const paper = byId("paper");
 const world = byId("world");
 const wires = byId("wires");
 const notes = byId("notes");
-const ink = byId("ink");
 const palette = byId("palette");
 const find = byId("find");
 const found = byId("found");
@@ -562,11 +561,10 @@ function paint(view, rest) {
   if (!width || !height || !coded) return brush.clearRect(0, 0, view.canvas.width, view.canvas.height);
   const bytes = Uint8ClampedArray.from(atob(coded), (c) => c.charCodeAt(0));
   if (bytes.length !== width * height * 4) return;
-  const resized = view.canvas.width !== width || view.canvas.height !== height;
-  if (resized) Object.assign(view.canvas, { width, height });
+  // The frame of a picture keeps its shape, so a picture of another shape
+  // moves nothing on the paper.
+  if (view.canvas.width !== width || view.canvas.height !== height) Object.assign(view.canvas, { width, height });
   brush.putImageData(new ImageData(bytes, width, height), 0, 0);
-  // A picture of another shape makes its node another height.
-  if (resized) drawWires();
 }
 
 // Pictures are asked for, a few times a second, while the page is looked at.
@@ -594,9 +592,12 @@ setInterval(() => {
 
 // ---- What the layout draws -------------------------------------------------------
 
+// A colour is linear light, as a patch writes it. One that is not set is
+// left to the page, which draws in ink.
 function tint(text) {
-  const [r, g, b, a = 1] = (text ?? "0.5,0.5,0.5").split(",").map(Number);
-  return `rgb(${r * 255} ${g * 255} ${b * 255} / ${a})`;
+  if (!text) return "";
+  const [r, g, b, a = 1] = text.split(",").map(Number);
+  return `color(srgb-linear ${r} ${g} ${b} / ${a})`;
 }
 
 function drawNotes() {
@@ -617,21 +618,18 @@ function drawNotes() {
     const box = boxes.get(id);
     return { x: number(drawn, "x", 0) + (box?.offsetWidth ?? 0) / 2, y: number(drawn, "y", 0) + (box?.offsetHeight ?? 0) / 2 };
   };
-  const svg = (name, set) => {
+  const svg = (into, name, set) => {
     const made = document.createElementNS(SVG, name);
-    for (const [key, value] of Object.entries(set)) made.setAttribute(key, value);
-    ink.append(made);
+    for (const [key, value] of Object.entries(set)) if (value !== "") made.setAttribute(key, value);
+    into.append(made);
     return made;
   };
   const boxes = new Map(); // the boxes and notes that are drawn, for arrows to find
+  const strokes = []; // arrows and ink, drawn once every box has its size
   const items = [...state.layout.nodes].filter(([, node]) => node.kind.startsWith("draw."));
-  const late = (kind) => (kind === "draw.arrow" || kind === "draw.ink" ? 1 : 0);
-  items.sort(
-    ([a, x], [b, y]) =>
-      late(x.kind) - late(y.kind) || number(x, "z", 0) - number(y, "z", 0) || (a < b ? -1 : a > b ? 1 : 0),
-  );
+  // Lowest first, whatever the kind; items of one height in the order of their names.
+  items.sort(([a, x], [b, y]) => number(x, "z", 0) - number(y, "z", 0) || (a < b ? -1 : a > b ? 1 : 0));
   notes.replaceChildren();
-  ink.replaceChildren();
   for (const [id, node] of items) {
     const x = number(node, "x", 0);
     const y = number(node, "y", 0);
@@ -646,10 +644,10 @@ function drawNotes() {
         borderWidth: `${number(node, "line", 1)}px`,
         borderColor: colour,
         borderRadius: `${number(node, "round", 0)}px`,
-        background: tint(node.sets.get("fill") ?? "0,0,0,0"),
+        background: tint(node.sets.get("fill")),
+        color: colour,
       });
       if (text(node, "text")) box.append(make("span", "", text(node, "text")));
-      box.style.color = colour;
       notes.append(box);
       boxes.set(id, box);
     } else if (node.kind === "draw.text") {
@@ -658,20 +656,28 @@ function drawNotes() {
       if (number(node, "w", 0) > 0) note.style.width = `${number(node, "w", 0)}px`;
       notes.append(note);
       boxes.set(id, note);
-    } else if (node.kind === "draw.arrow") {
+    } else if (node.kind === "draw.arrow" || node.kind === "draw.ink") {
+      const stroke = document.createElementNS(SVG, "svg");
+      stroke.setAttribute("class", "stroke");
+      notes.append(stroke);
+      strokes.push({ node, stroke, x, y, colour });
+    }
+  }
+  for (const { node, stroke, x, y, colour } of strokes) {
+    if (node.kind === "draw.arrow") {
       const a = middle(text(node, "from")) ?? { x, y };
       const b = middle(text(node, "to")) ?? { x: number(node, "x2", 100), y: number(node, "y2", 0) };
       const line = number(node, "line", 1);
       const turn = Math.atan2(b.y - a.y, b.x - a.x);
       const barb = (by) => `${b.x - Math.cos(turn + by) * (8 + line * 3)} ${b.y - Math.sin(turn + by) * (8 + line * 3)}`;
-      svg("path", { d: `M${a.x} ${a.y} L${b.x} ${b.y} M${barb(0.45)} L${b.x} ${b.y} L${barb(-0.45)}`, stroke: colour, "stroke-width": line });
+      svg(stroke, "path", { d: `M${a.x} ${a.y} L${b.x} ${b.y} M${barb(0.45)} L${b.x} ${b.y} L${barb(-0.45)}`, stroke: colour, "stroke-width": line });
       if (text(node, "text")) {
-        svg("text", { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 - 6, fill: colour }).textContent = text(node, "text");
+        svg(stroke, "text", { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 - 6, fill: colour }).textContent = text(node, "text");
       }
-    } else if (node.kind === "draw.ink") {
+    } else {
       const points = text(node, "points").split(/\s+/).filter(Boolean).map((point) => point.split(",").map(Number));
       const good = points.filter((point) => point.length === 2 && !point.some(Number.isNaN));
-      svg("polyline", { points: good.map(([px, py]) => `${x + px},${y + py}`).join(" "), stroke: colour, "stroke-width": number(node, "line", 2) });
+      svg(stroke, "polyline", { points: good.map(([px, py]) => `${x + px},${y + py}`).join(" "), stroke: colour, "stroke-width": number(node, "line", 2) });
     }
   }
 }
@@ -684,10 +690,9 @@ function showValue(ref) {
   live.live.className = "live";
   live.live.style.background = "";
   if (live.port.type === "colour" && value) {
-    const [r, g, b, a = 1] = value.split(",").map(Number);
     live.live.className = "live swatch";
     live.live.textContent = "";
-    live.live.style.background = `rgb(${r * 255} ${g * 255} ${b * 255} / ${a})`;
+    live.live.style.background = tint(value);
     live.live.title = value;
   } else if (value.startsWith("picture ")) live.live.textContent = value.slice(8).replace("x", "×");
   else live.live.textContent = short(unquote(value));
@@ -787,12 +792,10 @@ function zoomAt(x, y, by) {
 function fit() {
   const boxes = [...state.made].map(([id, made]) => ({ ...place(id), w: made.el.offsetWidth, h: made.el.offsetHeight }));
   for (const drawn of notes.children) {
-    boxes.push({ x: drawn.offsetLeft, y: drawn.offsetTop, w: drawn.offsetWidth, h: drawn.offsetHeight });
-  }
-  // Arrows and ink, in the units of the paper.
-  if (ink.children.length) {
-    const drawn = ink.getBBox();
-    boxes.push({ x: drawn.x, y: drawn.y, w: drawn.width, h: drawn.height });
+    // An arrow or a line of ink says where it is in the units of the paper.
+    const stroke = drawn.matches("svg") ? drawn.getBBox() : null;
+    if (stroke) boxes.push({ x: stroke.x, y: stroke.y, w: stroke.width, h: stroke.height });
+    else boxes.push({ x: drawn.offsetLeft, y: drawn.offsetTop, w: drawn.offsetWidth, h: drawn.offsetHeight });
   }
   if (!boxes.length) {
     state.view = { x: 0, y: 0, zoom: 1 };

@@ -284,7 +284,7 @@ A client says `hello oj 1` and then one request a line. `oj tell` does the greet
 | Request | Answer |
 |---|---|
 | an op (`node`, `del`, `wire`, `unwire`, `set`, `unset`) | `undo <op>` for each op that undoes it, then `ok`; or `why <reason>` lines, then `refused` |
-| `watch <node.port>`, `unwatch <node.port>` | `value <node.port> <value>` now and whenever the output changes, at most 30 times a second. A number, colour or text is written as in a patch; a picture as `picture 64x64` |
+| `watch <node.port>`, `unwatch <node.port>` | `value <node.port> <value>` now and whenever the output changes, at most 30 times a second. A number, colour or text is written as in a patch; a picture as `picture 64x64`. An output of a kind made of a patch is the output inside that it comes from |
 | `pixels <node.port>`, `pixels <node.port> <longest side>` | `pixels <node.port> <width>x<height> <base64>`: the picture the output holds now, four bytes a pixel (red, green, blue, alpha), rows from the top. A picture with a side longer than asked (256 when nothing is asked, at most 1024) is made smaller by leaving pixels out. A picture that was never made is `0x0` with no pixels |
 | `patch` | the patch that runs, as `is <op>` lines |
 | `kinds` | one `kind <json>` line per kind |

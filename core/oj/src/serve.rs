@@ -1301,14 +1301,30 @@ impl Service {
         let (node, name) = port
             .rsplit_once('.')
             .ok_or_else(|| refuse(format!("expected <node>.<port>, found '{port}'")))?;
+        // An output of a kind made of a patch is the output inside that it
+        // comes from, however deep that is.
+        let (mut inner, mut name) = (node.to_string(), name.to_string());
+        let mut kind = self.patch.node(node).map(|n| n.kind.clone());
+        while let Some(spec) = kind.as_deref().and_then(|kind| self.running.get(kind)) {
+            let Some(body) = &spec.patch else { break };
+            let leads = spec.outs.iter().find(|p| p.name == name);
+            let Some(from) = leads.and_then(|p| p.inner.first()) else {
+                break;
+            };
+            kind = body.node(&from.node).map(|n| n.kind.clone());
+            inner = format!("{inner}/{}", from.node);
+            name = from.port.clone();
+        }
+        let (node, name) = (inner.as_str(), name.as_str());
         let step = program
             .all_steps()
             .find(|step| program.nodes[step.node as usize] == node)
             .ok_or_else(|| {
                 refuse(match self.patch.node(node) {
-                    Some(_) => format!(
-                        "node '{node}' is of a kind made of a patch and runs as the nodes \
-                         inside it: watch one of those, such as {node}/<inner node>.<port>"
+                    Some(made) => format!(
+                        "node '{node}' is of the kind '{}', which is made of a patch and has \
+                         no output '{name}'",
+                        made.kind
                     ),
                     None => format!("there is no node '{node}'"),
                 })

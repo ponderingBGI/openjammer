@@ -2593,6 +2593,23 @@ fn a_served_patch_gives_a_client_the_pixels_of_a_picture() {
         "sky.oj",
         "node sky picture.fill colour=1,0,0 width=40 height=20\nnode show picture.out\nnode lfo ctl.lfo\nwire sky.picture -> show.picture\n",
     );
+    // A kind made of a patch gives the picture of the node inside it.
+    scratch.write(
+        "kinds/my.sky/kind.oj",
+        "kind my.sky\nout picture value picture <- fill.picture\n",
+    );
+    scratch.write(
+        "kinds/my.sky/patch.oj",
+        "node fill picture.fill colour=1,0,0 width=4 height=2\n",
+    );
+    scratch.write("kinds/my.sky/README.md", "A small red picture.\n");
+    let patch = scratch.write(
+        "sky.oj",
+        &format!(
+            "{}node made my.sky\n",
+            std::fs::read_to_string(&patch).unwrap()
+        ),
+    );
     let _serving = Serving::start(&patch, &[]);
     // So many opaque red pixels, as the answer writes them.
     let red = |pixels: usize| {
@@ -2615,6 +2632,18 @@ fn a_served_patch_gives_a_client_the_pixels_of_a_picture() {
         small.out,
         format!("pixels sky.picture 10x5 {}\nok\n", red(50))
     );
+    until("the picture inside is made", || {
+        oj(&["tell", &patch, "pixels made.picture"])
+            .out
+            .contains("4x2")
+    });
+    assert_eq!(
+        oj(&["tell", &patch, "pixels made.picture"]).out,
+        format!("pixels made.picture 4x2 {}\nok\n", red(8))
+    );
+    assert!(oj(&["tell", &patch, "pixels made.nothing"])
+        .out
+        .contains("no output 'nothing'"));
     let same = oj(&["tell", &patch, "pixels sky.picture 1000"]);
     assert_eq!(same.out, whole.out);
     for (asked, why) in [

@@ -117,14 +117,15 @@ kbd {
 
 /* What the layout draws beside the patch: boxes, notes, arrows and ink. */
 
-#notes, #ink { position: absolute; left: 0; top: 0; pointer-events: none; }
-#ink { width: 1px; height: 1px; overflow: visible; }
-#ink path, #ink polyline { fill: none; stroke-linecap: round; stroke-linejoin: round; }
-#ink text { font: 18px var(--font-sketch); text-anchor: middle; paint-order: stroke; stroke: var(--paper); stroke-width: 5px; }
-.box { position: absolute; border-style: solid; }
-.box span, .note { font-family: var(--font-sketch); line-height: 1.25; white-space: pre-wrap; }
-.box span { position: absolute; left: 10px; top: 4px; font-size: 20px; }
-.note { position: absolute; width: max-content; max-width: 60ch; }
+#notes { position: absolute; left: 0; top: 0; pointer-events: none; }
+.stroke { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; }
+.stroke path, .stroke polyline { fill: none; stroke: var(--ink); stroke-linecap: round; stroke-linejoin: round; }
+.stroke text { fill: var(--ink); font: 18px var(--font-sketch); text-anchor: middle; }
+.stroke text { paint-order: stroke; stroke: var(--paper); stroke-width: 5px; }
+.box { position: absolute; border: 1px solid var(--ink-soft); color: var(--ink); }
+.box span, .note { font-family: var(--font-sketch); line-height: 1.25; white-space: pre-wrap; overflow-wrap: anywhere; }
+.box span { position: absolute; left: 10px; right: 10px; top: 4px; font-size: 20px; }
+.note { position: absolute; width: max-content; max-width: 60ch; color: var(--ink); }
 
 /* A node: a white card drawn in ink, pressed onto the paper. */
 
@@ -193,6 +194,8 @@ kbd {
   display: block;
   width: calc(100% - 24px);
   max-width: 220px;
+  aspect-ratio: 4 / 3;
+  object-fit: contain;
   margin: 0 12px 10px;
   border: 1.5px solid var(--ink);
   border-radius: var(--radius-sm);
