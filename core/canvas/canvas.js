@@ -906,6 +906,11 @@ function pick(key) {
   if (node) keys.add(`node:${node}`);
   if (drawn) keys.add(`drawn:${drawn}`);
   if (!keys.delete(key)) keys.add(key);
+  // What was let go may hold the keyboard still: it gives it up, or the
+  // next time the paper is drawn it would be chosen again, alone.
+  const held = document.activeElement;
+  const own = held?.closest?.(".node")?.dataset.id ?? held?.dataset?.drawn;
+  if (own && !keys.has(`node:${own}`) && !keys.has(`drawn:${own}`)) held.blur();
   group(keys);
 }
 
