@@ -574,11 +574,18 @@ setInterval(() => {
   if (document.hidden || !socket || socket.readyState !== WebSocket.OPEN) return;
   for (const [id, made] of state.made) {
     const view = made.view;
-    const ref = view && !view.busy && pictured(id, view);
-    if (!ref) continue;
+    if (!view || view.busy) continue;
+    const ref = pictured(id, view);
+    // A picture.out that nothing is wired into shows nothing.
+    if (!ref) {
+      paint(view, "");
+      continue;
+    }
     view.busy = true;
     ask(`pixels ${ref} 160`).then((answer) => {
       view.busy = false;
+      // The wire may have gone while the engine answered.
+      if (pictured(id, view) !== ref) return paint(view, "");
       const line = answer.lines.find((l) => l.head === "pixels");
       if (line) paint(view, line.rest);
     });
@@ -781,6 +788,11 @@ function fit() {
   const boxes = [...state.made].map(([id, made]) => ({ ...place(id), w: made.el.offsetWidth, h: made.el.offsetHeight }));
   for (const drawn of notes.children) {
     boxes.push({ x: drawn.offsetLeft, y: drawn.offsetTop, w: drawn.offsetWidth, h: drawn.offsetHeight });
+  }
+  // Arrows and ink, in the units of the paper.
+  if (ink.children.length) {
+    const drawn = ink.getBBox();
+    boxes.push({ x: drawn.x, y: drawn.y, w: drawn.width, h: drawn.height });
   }
   if (!boxes.length) {
     state.view = { x: 0, y: 0, zoom: 1 };
