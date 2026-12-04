@@ -1,6 +1,6 @@
 //! The block executor: runs a compiled program one block at a time.
 
-use crate::compile::{Input, Program, Slot, Step, NO_BLOB, NO_EVENTS, SILENCE};
+use crate::compile::{Input, Program, Slot, Step, AUDIO, MAIN, NO_BLOB, NO_EVENTS, SILENCE};
 use alloc::collections::BTreeMap;
 use alloc::sync::Arc;
 use alloc::vec;
@@ -345,6 +345,67 @@ impl Engine {
         for step in steps(&self.program) {
             runner.run(step, &mut io);
         }
+    }
+
+    /// The nodes of one clock in running order: [`AUDIO`], [`MAIN`], or two
+    /// more than an index into the program's ticks. Empty for a clock the
+    /// program does not have.
+    pub fn schedule(&self, clock: u32) -> &[Step] {
+        match clock {
+            AUDIO => &self.program.steps,
+            MAIN => &self.program.main,
+            own => match self.program.ticks.get(own as usize - 2) {
+                Some(tick) => &tick.steps,
+                None => &[],
+            },
+        }
+    }
+
+    /// Start a block that is run one node at a time with [`Engine::step`].
+    /// A runner that cannot be called back, such as a page that runs each
+    /// kind itself, drives the engine this way instead of with
+    /// [`Engine::block`], [`Engine::main`] and [`Engine::tick`].
+    ///
+    /// # Panics
+    /// If the clock is [`AUDIO`] and `frames` is larger than the `max_block`
+    /// given to [`Engine::new`].
+    pub fn begin(&mut self, clock: u32, frames: usize) {
+        if clock == AUDIO {
+            assert!(
+                frames <= self.block,
+                "block of {frames} frames exceeds the engine's maximum"
+            );
+            self.counts.fill(0);
+        }
+    }
+
+    /// Give `run` the node at `index` of [`Engine::schedule`] and its view
+    /// of the buffers. Call it for every node of the clock in order after
+    /// [`Engine::begin`], as often for each as the runner needs. Returns
+    /// nothing when the clock has no such node.
+    pub fn step<R>(
+        &mut self,
+        clock: u32,
+        index: usize,
+        frames: usize,
+        run: impl FnOnce(&Step, &mut Io<'_>) -> R,
+    ) -> Option<R> {
+        let step = match clock {
+            AUDIO => self.program.steps.get(index),
+            MAIN => self.program.main.get(index),
+            own => self.program.ticks.get(own as usize - 2)?.steps.get(index),
+        }?;
+        let mut io = Io {
+            frames,
+            sample_rate: self.sample_rate,
+            block: self.block,
+            streams: &mut self.streams,
+            values: &mut self.values,
+            events: &mut self.events,
+            counts: &mut self.counts,
+            blobs: &mut self.blobs,
+        };
+        Some(run(step, &mut io))
     }
 
     /// Current blob in a blob slot, for displays and tests.

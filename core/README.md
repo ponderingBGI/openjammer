@@ -389,7 +389,7 @@ oj tell song.oj layout set lp.y 200        # or through the engine, which tells 
 
 ## In the browser
 
-`oj-web` is the core as one WebAssembly module of about 330 KB with no imports: a page loads it and holds a patch in it without any server.
+`oj-web` is the core as one WebAssembly module of about 450 KB with no imports: a page loads it, holds a patch in it and runs it without any server.
 
 ```bash
 cargo build --release -p oj-web --target wasm32-unknown-unknown   # target/wasm32-unknown-unknown/release/oj_web.wasm
@@ -427,7 +427,70 @@ say("layout tidy");                  // a place for every node
 
 - **Two pages merge live.** Each says `peer <name>` and sends the other the `stamped` lines it is answered with, over any connection; the other says `merge` with them. Both then hold the same patch, by the rules of [merging](#merging-two-copies). A page that kept a log says `peer`, then `merge` with the log, and does not `load`.
 - A merge may leave a patch that does not compile. It is still taken, the answer says the problems, and such a patch takes any op that applies until it compiles again.
-- The module checks, edits, lays out and merges. It does not run kinds yet, so a page makes no sound with it alone.
+### Running kinds in a page
+
+A kind is a WebAssembly module of its own, and the core imports nothing, so it cannot call one. The page does. `oj build song.oj --out web/kinds` fills a folder with what the page needs: `kinds.txt` with the id of every kind on a line, for every kind its `<kind>.oj`, for a built kind its `<kind>.wasm`, and for a kind made of a patch its `<kind>.patch.oj`. It refuses a folder where one of these would be the patch itself.
+
+```js
+const kinds = [];                    // the exports of each kind's module, by the number the core gives it
+const text = async (file) => { const got = await fetch(`kinds/${file}`); return got.ok ? got.text() : null; };
+async function kind(id) {
+  say("kind\n" + await text(`${id}.oj`));
+  const inside = await text(`${id}.patch.oj`);                 // a kind made of a patch
+  if (inside !== null) return say(`inside ${id}\n${inside}`);
+  const file = await fetch(`kinds/${id}.wasm`);
+  if (!file.ok) return;                                         // a host kind such as audio.out
+  const { instance } = await WebAssembly.instantiateStreaming(file, {});
+  const { memory, oj_state_bytes } = instance.exports;
+  const answer = say(`module ${id} ${memory.buffer.byteLength} ${oj_state_bytes()}`);   // "module 3\nok"
+  kinds[Number(answer.split(/\s/)[1])] = instance.exports;
+}
+
+for (const id of (await text("kinds.txt")).split("\n").filter(Boolean)) await kind(id);
+say("load\n" + patchText);
+say("run 48000");                    // the loaded patch runs from now on, at this sample rate
+
+// One block of sound, at most 128 frames, and every tick of another clock that falls inside it.
+function block(frames) {
+  wasm.oj_run(frames);
+  for (let at; (at = wasm.oj_next()); ) {
+    const [what, k, a, b, len] = new Uint32Array(wasm.memory.buffer, at, 5);
+    const rate = new Float32Array(wasm.memory.buffer, at + 20, 1)[0];
+    const { memory, oj_process } = kinds[k];
+    try {
+      if (what === 2) { oj_process(a, b, len, rate); continue; }           // run a node
+      const short = a + len - memory.buffer.byteLength;
+      if (short > 0 && what === 3) { wasm.oj_failed(3); continue; }        // bytes that are not there
+      if (short > 0) memory.grow(Math.ceil(short / 65536));
+      const theirs = new Uint8Array(memory.buffer, a, len);
+      if (what === 4) { theirs.fill(0); continue; }                        // a clean state
+      const mine = new Uint8Array(wasm.memory.buffer, b, len);
+      if (what === 1) theirs.set(mine);                                    // into the kind
+      else mine.set(theirs);                                               // out of the kind
+    } catch {
+      wasm.oj_failed(what === 2 ? 1 : 2);                                  // the kind failed, or no memory
+    }
+  }
+  return new Float32Array(wasm.memory.buffer, wasm.oj_heard(), wasm.oj_heard_len()).slice();
+}
+```
+
+`block` returns what the `audio.out` nodes were given: for each frame one sample per channel. Everything else is decided in the core, by the code the `oj` host runs: where a node's inputs and outputs lie in its kind's memory, how what a kind wrote is checked, and when each clock ticks. A page renders the shipped examples to exactly the samples `oj render` gives; a test holds it to that.
+
+| Request | Answer |
+|---|---|
+| `inside <kind>`, with a patch after the first line | the kind made of a patch holds this patch |
+| `module <kind> <bytes of its memory> <bytes of a node's state>` | `module <number>`: the page keeps the instance under it |
+| `run <sample rate>` | the patch runs from now on; an edit is taken in at the next block |
+| `told` | what happened since it was last asked: `print <node> <text>` and `failed <reason>` lines, the newest 1,000 |
+| `watch <node>.<port>` | `value <port> <what the output holds now>` |
+
+- An edit that leaves a patch that does not compile is not run: the patch as it was keeps running, as with a served engine.
+- A node whose kind has no module in the page, or is run by a worker program, does what its kind does on failure, and `told` says so once. Load the module and it runs.
+- A kind that fails is silenced and the rest runs on. Its node stays silent through later edits, until the page loads the kind's module anew or says `run` again. A job runs when its inputs change; the page keeps no results between sessions.
+- A module is used for the `kind.oj` it was loaded with. Say another `kind.oj` for it and its nodes are silent, and said so, until the module is loaded again. Loading a module, like `oj_run`, lets go of a block that is under way.
+- A page cannot stop a kind that runs on, and a kind may grow its own memory as far as the browser lets it. `limit memory` holds for what the core asks of a kind's memory, and `limit time` does not hold. Run the core and the kinds in a worker thread of the page, which the page can end, when the kinds are not yours.
+- `picture.out` and `ctl.probe` say nothing by themselves in a page: `watch` what is wired into them. Pixels of a picture are not handed to the page yet.
 
 ## Trust: pinning kinds
 
@@ -464,11 +527,11 @@ Pins say a kind is the one that was looked at. They do not say who made it: sign
 
 | Path | What |
 |---|---|
-| `oj-core/` | patch, ops, kind manifests, compiler, executor, merge rules, layout rules. `no_std`, no dependencies, no `unsafe` |
+| `oj-core/` | patch, ops, kind manifests, compiler, executor, clock timing, where a run lies in a kind's memory, merge rules, layout rules. `no_std`, no dependencies, no `unsafe` |
 | `oj/` | the `oj` command: kind discovery and build, the WebAssembly sandbox, the service, its socket and its WebSocket door, the merge log, the layout file, pins and the trust mode, WAV and PNG output |
 | `kinds/` | the shipped kinds |
 | `examples/` | patches that the tests render |
-| `oj-web/` | the core for the browser: one WebAssembly module that edits, checks, lays out and merges |
+| `oj-web/` | the core for the browser: one WebAssembly module that edits, checks, lays out, merges and runs a patch |
 | `SKILL.md` | the same guide written for coding agents |
 
 `core/` is its own Cargo workspace, so the current app's build does not change.
@@ -477,7 +540,7 @@ Pins say a kind is the one that was looked at. They do not say who made it: sign
 
 - Clocks on their own threads, jobs that run beside the patch instead of holding it up, and MIDI devices as a source of notes.
 - Stereo versions of the shipped filters and mixers, and more than two channels at `audio.out`. Picture formats other than 8-bit sRGB, reading picture and video files, and compressed PNG output. A picture is copied into a kind's memory when it changes and out again when one is made; that copy is the sandbox's cost per megapixel and has not been measured yet.
-- Live audio output: a served patch runs in time but is not heard. Running kinds in the browser. Merging the layout file while engines run.
+- Live audio output: a served patch runs in time but is not heard. In a page, a picture's pixels and a canvas to see a patch on.
 - A shipped image generation kind: the worker mechanism it needs is built, a kind that calls a real service is not. Confining a worker on macOS and Windows, and limiting a worker's network to the host it names.
 - Signed kinds, and kinds built to native code once they are frozen.
 - Plugin hosting (VST, CLAP) and hardware drivers.

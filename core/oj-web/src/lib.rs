@@ -6,6 +6,10 @@
 //! So a canvas speaks one language, whether the patch is held by an engine
 //! on the computer or by this module in the page.
 //!
+//! It runs the patch too. A kind is a module of its own that this one
+//! cannot call, so the page does what [`oj_next`] says until the block is
+//! done: copy bytes into a kind's memory, call the kind, copy bytes out.
+//!
 //! A request is text: a first line, and for some requests a body after it.
 //!
 //! | Request | Answer |
@@ -20,6 +24,11 @@
 //! | `log` | every stamped op as a `stamped <line>` |
 //! | `layout` and then any of the above but `kind` and `peer` | the same for the layout, which lists as `at <op>` lines |
 //! | `layout tidy` | a place for every node that has none, as `layout <op>` lines |
+//! | `inside <kind>` with a patch as its body | the kind made of a patch holds this patch |
+//! | `module <kind> <memory bytes> <state bytes>` | `module <number>` for a kind's module the page instantiated |
+//! | `run <sample rate>` | the patch runs from now on, see [`Stage`] |
+//! | `told` | `print <node> <text>` and `failed <reason>` lines since it was last asked: the newest 1,000, so ask often enough |
+//! | `watch <node>.<port>` | `value <port> <what the output holds now>` |
 //!
 //! An op that would break a patch that compiles is refused. A patch that a
 //! merge left broken takes any op that applies, so that it can be mended.
@@ -43,6 +52,9 @@ use oj_core::{
 };
 use std::cell::RefCell;
 
+mod run;
+pub use run::{Stage, Todo, BLOCK, MAIN_RATE};
+
 /// A patch or a layout, with its stamped ops once there is a peer name.
 #[derive(Default)]
 struct Side {
@@ -57,6 +69,7 @@ pub struct Session {
     main: Side,
     layout: Side,
     clock: Option<Clock>,
+    stage: Stage,
 }
 
 type Answer = Result<Vec<String>, Vec<String>>;
@@ -86,6 +99,16 @@ impl Session {
         lines.join("\n")
     }
 
+    /// Start a block of sound of the running patch, see [`Stage::run`].
+    pub fn run(&mut self, frames: usize) {
+        self.stage.run(&self.main.patch, &self.kinds, frames);
+    }
+
+    /// What runs the kinds, for whoever drives it without the exports.
+    pub fn stage(&mut self) -> &mut Stage {
+        &mut self.stage
+    }
+
     fn side(&mut self, layout: bool) -> &mut Side {
         match layout {
             true => &mut self.layout,
@@ -113,7 +136,43 @@ impl Session {
             ["kind"] if !layout => {
                 let kind = parse_kind(body).map_err(|errors| texts(&errors))?;
                 self.kinds.insert(kind.id.clone(), kind);
+                self.stage.kinds_changed();
                 Ok(Vec::new())
+            }
+            ["inside", kind] if !layout => {
+                let patch = Patch::parse(body).map_err(|errors| texts(&errors))?;
+                let known = self.kinds.get_mut(*kind).filter(|spec| spec.is_patch());
+                let spec = known.ok_or_else(|| {
+                    vec![format!(
+                        "'{kind}' is not a kind whose ports lead inside: say 'kind' with its kind.oj first"
+                    )]
+                })?;
+                spec.patch = Some(patch);
+                self.stage.kinds_changed();
+                Ok(Vec::new())
+            }
+            ["module", kind, memory, state] if !layout => {
+                let number = |word: &str, what: &str| {
+                    let read = word.parse::<usize>();
+                    read.map_err(|_| vec![format!("'{word}' is not {what} in bytes")])
+                };
+                let (memory, state) = (
+                    number(memory, "the size of the module's memory")?,
+                    number(state, "the size of a node's state")?,
+                );
+                let at = self.stage.module(&self.kinds, kind, memory, state);
+                Ok(vec![format!("module {}", at.map_err(|why| vec![why])?)])
+            }
+            ["run", rate] if !layout => {
+                let rate = rate.parse::<u32>().ok().filter(|rate| *rate > 0);
+                let rate = rate.ok_or_else(|| vec!["expected: run <sample rate in Hz>".to_string()])?;
+                self.stage.start(&self.main.patch, &self.kinds, rate)?;
+                Ok(Vec::new())
+            }
+            ["told"] if !layout => Ok(self.stage.told()),
+            ["watch", port] if !layout => {
+                let now = self.stage.read(port).map_err(|why| vec![why])?;
+                Ok(vec![format!("value {port} {now}")])
             }
             ["peer", name] if !layout => {
                 let clock = Clock::new(name).ok_or_else(|| {
@@ -319,6 +378,45 @@ pub extern "C" fn oj_say(now: f64) -> usize {
     })
 }
 
+/// Start a block of `frames` frames of sound, at most [`BLOCK`], for the
+/// patch that `run <sample rate>` started. Then ask [`oj_next`] until it
+/// says 0.
+#[no_mangle]
+pub extern "C" fn oj_run(frames: usize) {
+    SESSION.with_borrow_mut(|session| session.run(frames));
+}
+
+/// What to do next for the block, or 0 when it is done: the address of six
+/// words, which are described at [`Todo`].
+#[no_mangle]
+pub extern "C" fn oj_next() -> *const u32 {
+    SESSION.with_borrow_mut(|session| match session.stage.todo() {
+        Some(todo) => todo.as_ptr(),
+        None => std::ptr::null(),
+    })
+}
+
+/// The page could not do what [`oj_next`] last said: 1 when the kind
+/// failed while it ran, 2 when its memory would not grow, 3 when the bytes
+/// to read are not inside its memory. The node is silenced.
+#[no_mangle]
+pub extern "C" fn oj_failed(why: u32) {
+    SESSION.with_borrow_mut(|session| session.stage.failed(why));
+}
+
+/// Where the samples of the last block of sound are: for each frame one
+/// `f32` per channel. [`oj_heard_len`] says how many there are.
+#[no_mangle]
+pub extern "C" fn oj_heard() -> *const f32 {
+    SESSION.with_borrow(|session| session.stage.heard().as_ptr())
+}
+
+/// How many samples the last block of sound has, all channels together.
+#[no_mangle]
+pub extern "C" fn oj_heard_len() -> usize {
+    SESSION.with_borrow(|session| session.stage.heard().len())
+}
+
 /// Where the last answer is, as UTF-8.
 #[no_mangle]
 pub extern "C" fn oj_answer() -> *const u8 {
@@ -341,6 +439,179 @@ mod tests {
             assert_eq!(session.say(&format!("kind\n{kind}"), 0), "ok");
         }
         session
+    }
+
+    /// Play the page for one block without any kind: do nothing that is
+    /// asked, and count how often a kind would have been called.
+    fn block(session: &mut Session) -> usize {
+        session.run(BLOCK);
+        let mut calls = 0;
+        while let Some(todo) = session.stage().todo() {
+            calls += (todo[0] == 2) as usize;
+        }
+        calls
+    }
+
+    #[test]
+    fn a_module_is_used_only_for_the_kind_it_was_loaded_for() {
+        let mut s = Session::new();
+        assert_eq!(s.say("kind\nkind t.one\nout value value", 0), "ok");
+        assert_eq!(s.say("module t.one 65536 8", 0), "module 0\nok");
+        assert_eq!(s.say("load\nnode a t.one", 0), "ok");
+        assert_eq!(s.say("run 48000", 0), "ok");
+        assert_eq!(block(&mut s), 1);
+        // The kind gets a second output. Until the next block the program
+        // that runs has one, and after it the module no longer fits.
+        let wider = "kind t.one\nout value value\nout more value";
+        assert_eq!(s.say(&format!("kind\n{wider}"), 0), "ok");
+        assert!(s.say("watch a.more", 0).ends_with("refused"));
+        assert_eq!(block(&mut s), 0);
+        assert_eq!(
+            s.say("told", 0),
+            "failed node 'a' was silenced: its kind 't.one' changed since its module was \
+             loaded: load the module again\nok"
+        );
+        assert_eq!(s.say("watch a.more", 0), "value a.more 0\nok");
+        assert_eq!(s.say("module t.one 65536 8", 0), "module 1\nok");
+        assert_eq!(block(&mut s), 1);
+        assert_eq!(s.say("told", 0), "ok");
+        // A memory at the end of what can be addressed is refused, not wrapped.
+        let far = s.say(&format!("module t.one {} 8", u32::MAX - 20), 0);
+        assert!(far.ends_with("refused"), "{far}");
+    }
+
+    #[test]
+    fn a_module_that_is_loaded_again_and_again_leaves_nothing_behind() {
+        let mut s = Session::new();
+        assert_eq!(s.say("kind\nkind t.one\nout value value", 0), "ok");
+        assert_eq!(s.say("kind\nkind t.two\nin a value", 0), "ok");
+        assert_eq!(s.say("module t.one 65536 8", 0), "module 0\nok");
+        assert_eq!(s.say("module t.two 65536 8", 0), "module 1\nok");
+        let patch = "node a t.one\nnode b t.two\nwire a.value -> b.a";
+        assert_eq!(s.say(&format!("load\n{patch}"), 0), "ok");
+        assert_eq!(s.say("run 48000", 0), "ok");
+        assert_eq!(block(&mut s), 2);
+        for n in 2..50 {
+            assert_eq!(s.say("module t.one 65536 8", 0), format!("module {n}\nok"));
+            assert_eq!(block(&mut s), 2);
+        }
+        assert_eq!(s.stage().modules_held(), 2);
+        // The patch stops compiling, and then a module is loaded again and
+        // again: the program from before goes on with the module it was
+        // planned with, and the ones in between are not kept.
+        assert_eq!(s.say("kind\nkind t.two\nin other value", 0), "ok");
+        for n in 50..60 {
+            assert_eq!(s.say("module t.one 65536 8", 0), format!("module {n}\nok"));
+            assert_eq!(block(&mut s), 2);
+        }
+        assert_eq!(s.stage().modules_held(), 3);
+        // Mended, the newest module runs and the old one is let go.
+        assert_eq!(s.say("kind\nkind t.two\nin a value", 0), "ok");
+        assert_eq!(block(&mut s), 2);
+        assert_eq!(s.stage().modules_held(), 2);
+        assert_eq!(s.say("told", 0), "ok");
+    }
+
+    #[test]
+    fn a_node_takes_the_state_of_one_that_leaves_in_the_same_edit() {
+        let mut s = Session::new();
+        let kind = "kind t.big\nlimit memory 1\nout value value";
+        assert_eq!(s.say(&format!("kind\n{kind}"), 0), "ok");
+        // One state of this size fits in the kind's mebibyte, not two.
+        assert_eq!(s.say("module t.big 65536 600000", 0), "module 0\nok");
+        assert_eq!(s.say("load\nnode a t.big", 0), "ok");
+        assert_eq!(s.say("run 48000", 0), "ok");
+        assert_eq!(block(&mut s), 1);
+        assert_eq!(s.say("load\nnode b t.big", 0), "ok");
+        assert_eq!(block(&mut s), 1);
+        assert_eq!(s.say("told", 0), "ok");
+        assert_eq!(s.say("load\nnode b t.big\nnode c t.big", 0), "ok");
+        block(&mut s);
+        let told = s.say("told", 0);
+        assert!(
+            told.contains("node 'c' was silenced: it does not fit"),
+            "{told}"
+        );
+    }
+
+    #[test]
+    fn a_block_that_is_let_go_leaves_nothing_half_done() {
+        let mut s = Session::new();
+        let kind = "kind t.job\nclock job\nin seed value\nin words value text\nout value value";
+        assert_eq!(s.say(&format!("kind\n{kind}"), 0), "ok");
+        assert_eq!(s.say("module t.job 65536 8", 0), "module 0\nok");
+        assert_eq!(s.say("load\nnode j t.job words=\"hello\"", 0), "ok");
+        assert_eq!(s.say("run 48000", 0), "ok");
+        // The page takes the first thing to do for the job and then starts
+        // over: the job was not called, so it is still to run, from a
+        // state filled with zero and with its text copied in again.
+        s.run(BLOCK);
+        assert_eq!(s.stage().todo().map(|todo| todo[0]), Some(4));
+        s.run(BLOCK);
+        let mut did = Vec::new();
+        while let Some(todo) = s.stage().todo() {
+            did.push(todo[0]);
+        }
+        assert_eq!(did, [4, 1, 1, 2, 3], "zero, ports, text, call, read");
+        assert_eq!(block(&mut s), 0);
+    }
+
+    #[test]
+    fn a_patch_inside_a_kind_that_changes_is_run_from_the_next_block() {
+        let mut s = Session::new();
+        for kind in [
+            "kind t.one\nin a value\nout value value",
+            "kind t.wrap\nout value value <- a.value",
+        ] {
+            assert_eq!(s.say(&format!("kind\n{kind}"), 0), "ok");
+        }
+        assert_eq!(s.say("inside t.wrap\nnode a t.one", 0), "ok");
+        assert_eq!(s.say("module t.one 65536 0", 0), "module 0\nok");
+        assert_eq!(s.say("load\nnode w t.wrap", 0), "ok");
+        assert_eq!(s.say("run 48000", 0), "ok");
+        block(&mut s);
+        assert!(s.say("watch w/b.value", 0).ends_with("refused"));
+        let inside = "node a t.one\nnode b t.one\nwire b.value -> a.a";
+        assert_eq!(s.say(&format!("inside t.wrap\n{inside}"), 0), "ok");
+        block(&mut s);
+        assert_eq!(s.say("watch w/b.value", 0), "value w/b.value 0\nok");
+    }
+
+    #[test]
+    fn a_job_runs_again_when_its_module_is_loaded_anew() {
+        let mut s = Session::new();
+        let kind = "kind t.job\nclock job\nin seed value\nout value value";
+        assert_eq!(s.say(&format!("kind\n{kind}"), 0), "ok");
+        assert_eq!(s.say("module t.job 65536 0", 0), "module 0\nok");
+        assert_eq!(s.say("load\nnode j t.job", 0), "ok");
+        assert_eq!(s.say("run 48000", 0), "ok");
+        // A job runs once for the inputs it has, however many blocks pass.
+        let calls: usize = (0..10).map(|_| block(&mut s)).sum();
+        assert_eq!(calls, 1);
+        assert_eq!(s.say("module t.job 65536 0", 0), "module 1\nok");
+        let calls: usize = (0..10).map(|_| block(&mut s)).sum();
+        assert_eq!(calls, 1);
+        assert_eq!(s.say("set j.seed 2", 0), "undo unset j.seed\nok");
+        let calls: usize = (0..10).map(|_| block(&mut s)).sum();
+        assert_eq!(calls, 1);
+    }
+
+    #[test]
+    fn a_page_that_never_asks_loses_the_oldest_lines() {
+        let mut s = Session::new();
+        let kind = "kind ctl.print\nclock own\nin rate value default=10 min=1 max=1000\nin text value text";
+        assert_eq!(s.say(&format!("kind\n{kind}"), 0), "ok");
+        assert_eq!(s.say("load\nnode say ctl.print rate=1000", 0), "ok");
+        assert_eq!(s.say("run 48000", 0), "ok");
+        for n in 0..1100 {
+            assert!(s.say(&format!("set say.text \"{n}\""), 0).ends_with("ok"));
+            block(&mut s);
+        }
+        let told = s.say("told", 0);
+        let lines: Vec<&str> = told.lines().collect();
+        assert_eq!(lines.len(), 1001, "a thousand lines and ok");
+        assert_eq!(lines[999], "print say \"1099\"");
+        assert_eq!(s.say("told", 0), "ok");
     }
 
     #[test]

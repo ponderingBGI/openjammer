@@ -1295,6 +1295,40 @@ fn build_with_a_patch_compiles_the_kinds_beside_it() {
     assert!(!oj(&["build"]).out.contains("test.local"));
 }
 
+#[test]
+fn build_fills_a_folder_with_what_a_page_needs_to_run_the_kinds() {
+    let scratch = Scratch::new("for-a-page");
+    scratch.kind(
+        "test.local",
+        "kind test.local\nout audio stream\n",
+        "pub struct State;\npub fn process(_: &mut State, p: &Ports) {\n    p.output(OUT_AUDIO)[0] = 1.0;\n}\n",
+    );
+    let patch = scratch.write("local.oj", "node l test.local\n");
+    let out = scratch.0.join("page");
+    let ran = oj(&["build", &patch, "--out", &out.display().to_string()]);
+    assert!(ran.ok, "{}", ran.err);
+    let has = |name: &str| out.join(name).is_file();
+    // A built kind has its manifest and its module, a host kind its
+    // manifest alone, and a kind made of a patch the patch inside it.
+    assert!(has("test.local.oj") && has("test.local.wasm"));
+    assert!(has("audio.out.oj") && !has("audio.out.wasm"));
+    assert!(has("audio.sweep.oj") && has("audio.sweep.patch.oj") && !has("audio.sweep.wasm"));
+    let module = std::fs::read(out.join("test.local.wasm")).unwrap();
+    assert_eq!(&module[..4], b"\0asm");
+    let listed = std::fs::read_to_string(out.join("kinds.txt")).unwrap();
+    assert!(listed.lines().any(|id| id == "test.local"), "{listed}");
+    assert!(listed.lines().any(|id| id == "audio.out"), "{listed}");
+
+    // A patch that lies where a kind's file would be written is left alone.
+    let text = "node o audio.out\n";
+    let named = scratch.write("audio.out.oj", text);
+    let ran = oj(&["build", &named, "--out", &scratch.0.display().to_string()]);
+    assert!(!ran.ok, "{}", ran.out);
+    assert!(ran.err.contains("over the patch itself"), "{}", ran.err);
+    assert_eq!(std::fs::read_to_string(&named).unwrap(), text);
+    assert!(!scratch.0.join("kinds.txt").exists());
+}
+
 #[cfg(unix)]
 #[test]
 fn replacing_a_patch_never_writes_through_a_link_left_at_its_temporary_name() {
