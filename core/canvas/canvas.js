@@ -1146,8 +1146,15 @@ function taken() {
     const from = key.startsWith("node:") ? state.patch.nodes.get(id) : state.layout.nodes.get(id);
     if (!from) continue;
     const copy = { id, kind: from.kind, sets: [...from.sets] };
-    if (key.startsWith("node:")) nodes.push({ ...copy, at: { ...place(id) } });
-    else drawn.push(copy);
+    if (key.startsWith("node:")) {
+      nodes.push({ ...copy, at: { ...place(id) } });
+      continue;
+    }
+    // A place that is left out stands at its default; it is written down, so
+    // that the copy is moved from there and not left on the original.
+    const places = { x: 0, y: 0, ...(from.kind === "draw.arrow" ? { x2: 100, y2: 0 } : {}) };
+    for (const [name, value] of Object.entries(places)) if (!from.sets.has(name)) copy.sets.push([name, String(value)]);
+    drawn.push(copy);
   }
   const ids = new Set(nodes.map((node) => node.id));
   // A wire into a copied node is copied with it, wherever it comes from.
