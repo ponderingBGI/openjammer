@@ -324,9 +324,12 @@ A client says `hello oj 1` and then one request a line. `oj tell` does the greet
 | `merge <stamped op>` | `ok` once the edit is in the log; `op <op>` lines go to everyone for what it changed |
 | `layout merge <stamped op>` | the same for the layout: a client that said `sync` hears `layout stamped <line>` for each edit of the layout, and gives one made elsewhere back with this |
 | `audio` | `audio off`, or the device the patch plays on and what it has played (see [Live sound](#live-sound)) |
+| `note <node> on <key> [<velocity>]`, `note <node> off <key>`, `note <node> off all`, `note <node> bend <amount>`, `note <node> cc <controller> <value>`, `note <node> midi <bytes>`, each with `channel=<1 to 16>` and `at=<frame>` if wanted | `ok`: the note is played on a `keys.in` or `midi.in` node (see [Playing live](#playing-live)) |
+| `time` | `time <frame heard now> <frames made> <sample rate>`: the frames of the patch, counted from its start |
+| `notes` | `notes taken=<n> late=<n> most_late_ms=<ms> waiting=<n>`, then `midi <n> "<name>"` for each MIDI input that is open |
 | `stop`, `bye` | end the service, or the conversation |
 
-To every client the engine also says `op <op>` for each op it took from anyone, `failed <reason>` when a node fails, `print <node> <text>` for a `ctl.print`, `layout <op>` for each op on the layout, `reloaded` when it took over a patch file that something else changed, `problem <reason>` when a file on disk or the sound device could not be used, and `underrun <times> <milliseconds>` when the sound card was given silence because the engine was late.
+To every client the engine also says `op <op>` for each op it took from anyone, `failed <reason>` when a node fails, `print <node> <text>` for a `ctl.print`, `layout <op>` for each op on the layout, `reloaded` when it took over a patch file that something else changed, `problem <reason>` when a file on disk, the sound device or a MIDI input could not be used, `underrun <times> <milliseconds>` when the sound card was given silence because the engine was late, `played <node> <note>` when another client played a note (`played midi:<n> <note>` for a MIDI input), and `midi opened <n> "<name>"` and `midi closed "<name>"` when a MIDI input comes or goes.
 
 - An op that would not compile is refused and changes nothing. The patch that last compiled keeps running whatever arrives.
 - The engine follows the files. Save the patch in an editor, or run `oj op` on it, and the engine takes the new file over; if it does not compile, the engine says why and keeps running the patch as it was. Edit a kind's `kind.rs` and the rebuilt kind takes the place of the old one between two blocks. Kinds are built on a thread of their own, so the patch does not wait for the compiler.
@@ -360,6 +363,37 @@ oj serve song.oj --device "USB Audio" --latency 20
 - **No sound card here.** `--device null` takes sound at the rate a card would and plays nothing, and `--capture FILE.wav` writes what it took when the service ends (at most ten minutes). The tests use it: what the null device takes is, sample for sample, what `oj render` gives for the same patch.
 - **Sound cards are a build option.** They come through `cpal` behind the `cpal` feature, which is off by default because on Linux it needs the ALSA headers: `sudo apt install libasound2-dev`, then `cargo build --release --features cpal`. Without it `oj devices` lists only `null`, and `--play` says how to build it.
 
+### Playing live
+
+```bash
+oj serve examples/keys.oj --play --ws 127.0.0.1:0 &
+oj tell examples/keys.oj note keys on 64 0.9
+oj tell examples/keys.oj note keys off 64
+```
+
+A person plays a served patch from a MIDI controller, from the keys of the computer in [the canvas](#the-canvas), or from an agent. Two host kinds are where notes come into a patch:
+
+| Kind | Where the notes come from | Inputs | Outputs |
+|---|---|---|---|
+| `keys.in` | clients, with `note` requests | `channel`, `cc` | `notes`, `bend`, `wheel`, `sustain`, `control` |
+| `midi.in` | MIDI inputs of the computer, and clients | `device`, `channel`, `cc` | the same |
+
+- `notes` gives each note-on and note-off on its frame. `bend` is the pitch bend from -1 to 1, `wheel` the modulation wheel (controller 1), `sustain` the pedal (controller 64) as 0 or 1, and `control` the controller that the input `cc` names (74 when not set), each from 0 to 1. `channel` 0 takes every MIDI channel and 1 to 16 one only. `device` 0 takes every input, and 1 and up the input of that number in `oj devices`, which lists them by name: pull one out and those after it move up.
+- `audio.poly` is the shipped kind to play with: up to eight voices that are held while their key is down, with `bend` and `sustain` inputs. `examples/keys.oj` wires one behind a `keys.in`.
+- **Playing is not editing.** A `note` is not an op: it is not written to the patch file, not answered with an `undo`, not stamped and not merged, so a performance never fills the file or the undo history, and two people who merge a patch do not replay each other's playing. `oj link` does not pass notes either: each engine is played where it is heard, and a note sent on to another engine would arrive a network trip late, or twice in a ring. What is played is said to the other clients as `played <node> <note>`, so a second canvas or an agent sees it and can play it elsewhere on purpose.
+- A note goes to one node by its id, as `wah/keys` inside a kind made of a patch. A page that is closed with keys down lets them go, and so does a MIDI input that is pulled out. Any other client may leave while its note sounds: `oj tell <patch> note keys on 60` holds the key until `note keys off 60` is told. `note <node> off all` and controllers 120 and 123 let every key go.
+- `note <node> midi 90 3c 64` gives one MIDI message, in hex, as a device would: it goes through the node's channel filter. It lets a page pass on a MIDI device of the browser, and a test stand in for a device.
+- A render plays no notes. A served patch without `--play` takes them in time all the same, so values follow.
+
+**When a note is heard.** A note that has no `at=` is heard one latency after it arrived: the engine notes when its line or its MIDI message came in, takes the frame the card was playing at that moment, adds what the ring holds (`ahead` in `audio`), and gives the note on that frame of the block that holds it. So every note is late by the same time, the latency asked for, and not by however full the ring happened to be. `at=<frame>` places a note on a frame of the patch itself; `time` says which frame is heard now. A note whose frame was already made is given on the first frame of the next block and counted as `late` in `notes`.
+
+- The engine takes in requests and MIDI messages before every block it makes, not only between rounds of blocks, so a note is in time for its block. The worst case it adds to the latency is one block (64 frames, 1.3 ms at 48 kHz), when the note's block is being made as it arrives, and anything that holds the engine longer: a job, or an op that compiles a new kind.
+- MIDI arrives on threads of its own. Each input has a ring with one writer and one reader: the device's thread puts each message on it with the time it came, takes no lock and makes no memory, and the engine takes them off.
+- One output holds 64 events a block. A burst of more is spread over the next blocks in the order it came, never dropped: 1,000 notes at once are all played within about 21 ms.
+- Measured on the null device with `--latency 40`: twelve notes sent over two seconds were each heard 40.6 ms after they were sent, all within 0.06 ms of each other (`oj/tests/notes.rs` measures it). The 0.6 ms is the time a line takes to reach the engine. A sound card adds its own output latency, which is not measured yet.
+
+**MIDI devices are a build option.** They come through `midir` behind the `midir` feature, which is off by default because on Linux it needs the ALSA headers, as sound cards do: `cargo build --release --features midir`. Without it `oj devices` says so and a `midi.in` takes notes from clients only. The engine starts looking for inputs when the patch first has a `midi.in` node, and looks twice a second: a controller plugged in later is opened, one pulled out is let go and the patch plays on. A computer with no MIDI system is looked at every ten seconds and said so once.
+
 ## The canvas
 
 The canvas is a page that shows a served patch as it runs and edits it. It is a client of the engine like `oj tell`: every edit is an op the engine is asked for and may refuse.
@@ -375,6 +409,7 @@ Open the link in a browser on the same computer. The engine hands out the page a
 - **Pictures.** A node that makes a picture shows it, and so does a `picture.out` for the picture it is given. The page asks the engine for them a few times a second, 160 pixels wide at most.
 - **Notes and drawings.** The boxes, notes, arrows and ink of the layout (`draw.rect`, `draw.text`, `draw.arrow`, `draw.ink`) are drawn with the nodes. Press `T` for a note or `B` for a box where the pointer is, or use the `Note` and `Box` buttons. Drag a note to move it; a box is held by its edge or its label, so the paper inside it stays free, and the corner of a chosen box sizes it. Double-click a note, a box or an arrow, or press `Enter` on it, to write its text: `Enter` keeps it, `Shift+Enter` is a new line and `Esc` leaves it as it was. A note left empty goes. Press `A` for the arrow pen or `I` for the ink pen (or use the `Arrow` and `Ink` buttons), then drag; `Esc` puts the pen down. An arrow that starts or ends on a node, a note or a box follows it and stops at its edge. An arrow or a line of ink can be chosen, moved and removed; an arrow end that follows something stays with it. While a drawing is chosen, a row under the tools sets its colour from the page's palette, fills a box with its colour (`Fill`), and brings it to the front or sends it to the back (`Front` and `Back`, or `]` and `[`); these write `colour`, `fill` and `z` in the layout.
 - **Edit.** Drag a card by its head. Drag from one port to another to wire them, or press a port and then the port it goes to. Drag a number to turn it, or click it to type one; an empty field goes back to the default. Double-click the paper, or press `N`, to add a node. `Delete` removes what is chosen. `Shift`+click chooses one thing more, `Shift`+drag on the paper draws a frame that chooses what it touches (a box when all of it is inside), and `Ctrl+A` chooses everything; what is chosen together is moved by dragging one of it or with the arrow keys, and removed with `Delete`, each as one step for undo. `Ctrl+D` makes what is chosen again beside it, and `Ctrl+C` then `Ctrl+V` makes it again where the pointer is: copied nodes keep their values and the wires into them, an arrow between two copies joins the copies, and the copies are chosen. `Ctrl+Z` undoes and `Ctrl+Shift+Z` redoes, with the ops the engine answered.
+- **Playing.** While a `keys.in` node is chosen, or `Play` is pressed, the keys of the computer play it: `Z S X D C V ...` from C3 and `Q 2 W 3 E R ...` an octave up, as in a tracker; `-` and `=` move the octave. A bar shows the keys that are down, and the notes others play on the same node. The keys are found by where they lie, so the piano is the same on every keyboard layout. A key that is held repeats nothing, and every key is let go when the page loses the keyboard, is hidden or stops playing, so no note is left sounding. In this mode the piano keys and `-` and `=` play; everything else keeps its meaning (`Ctrl+Z`, `Delete`, the arrow keys, Tab), and `Esc` stops playing. Outside it the letters are the shortcuts below. Where the browser has Web MIDI, the `MIDI` button asks for its devices and passes what they play to the same node. The notes are not edits and are not in undo.
 - **Keyboard.** Everything is reachable with Tab: `Enter` on a port picks a wire up and `Enter` on another puts it down, the arrow keys move the chosen node or drawing, and the arrow keys in a number step it. `Keys` on the page lists them all.
 - **Several at once.** What `oj tell`, an agent, an editor or a second canvas changes shows on the page as it happens. A refusal is said in the line at the foot with the engine's reason, and `failed` and `print` lines are kept under `Told`.
 - **Places.** A patch with no layout is laid out by the page in columns along the wires, and nothing is written. The first time you move a node, every place is written to `song.oj.layout`.
@@ -637,7 +672,8 @@ oj pin song.oj         # after a thaw, pin what is there now
 | Path | What |
 |---|---|
 | `oj-core/` | patch, ops, kind manifests, compiler, executor, clock timing, where a run lies in a kind's memory, merge rules, layout rules. `no_std`, no dependencies, no `unsafe` |
-| `oj/` | the `oj` command: kind discovery and build, the WebAssembly sandbox, the service, its socket and its WebSocket door, live sound, the merge log, the layout file, pins and the trust mode, WAV and PNG output |
+| `oj/` | the `oj` command: kind discovery and build, the WebAssembly sandbox, the service, its socket and its WebSocket door, live sound, notes played live and MIDI devices, the merge log, the layout file, pins and the trust mode, WAV and PNG output |
+| `oj/host/` | the manifests and READMEs of host kinds that have them (`keys.in`, `midi.in`) |
 | `kinds/` | the shipped kinds |
 | `examples/` | patches that the tests render |
 | `oj-web/` | the core for the browser: one WebAssembly module that edits, checks, lays out, merges and runs a patch |
@@ -648,7 +684,8 @@ oj pin song.oj         # after a thaw, pin what is there now
 
 ## Not built yet
 
-- Clocks on their own threads, jobs that run beside the patch instead of holding it up, and MIDI devices as a source of notes.
+- Clocks on their own threads, and jobs that run beside the patch instead of holding it up.
+- In playing: MIDI output, MIDI 2.0 devices with their own 16-bit velocities, per-note expression (MPE), aftertouch, and a bend for each channel (`bend` is the last bend of any channel the node takes). Notes in a page that runs the module without an engine. MIDI devices have been tested with virtual devices only, not yet with a controller.
 - Stereo versions of the shipped filters and mixers, and more than two channels at `audio.out`. Picture formats other than 8-bit sRGB, reading picture and video files, and compressed PNG output. A picture is copied into a kind's memory when it changes and out again when one is made; that copy is the sandbox's cost per megapixel and has not been measured yet.
 - On the canvas: what is listed under "The canvas". In live sound: audio input, a choice of channels on the card, resampling, and compiling a new kind's module off the engine thread, so that adding a kind cannot be heard. A served patch with live sound has been tested on the null device only, not yet heard on a sound card.
 - Confining a worker on macOS and Windows, and limiting a worker's network to the host it names. The image generation kinds are tested against fakes of ComfyUI and of an images endpoint on this computer, not yet against a real server or service. Live progress from ComfyUI, which it sends only over a WebSocket.

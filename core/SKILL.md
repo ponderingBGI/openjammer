@@ -31,6 +31,20 @@ oj tell song.oj stop
 
 The engine follows the files too: edit the patch or a `kind.rs`, save, and it takes the change over, keeping the state of the nodes that stay. Run `oj tell <patch> check` after such an edit: `refused` with `why` lines means your file is not in use and the patch as it was keeps running. `oj tell` exits non-zero when the answer is `refused`. Watch a node inside a kind made of a patch as `wah/lfo.value`. `oj tell <patch> pixels <node.port> 64` answers with the picture an output holds, made to fit in 64 pixels, as `<width>x<height>` and base64 of its RGBA bytes. A served patch makes no sound unless it was started with `--play` (the person's sound card, which only they hear) or `--device null --capture FILE.wav`; to measure audio, use `oj render`. `oj tell <patch> audio` says what the device has played and how often it got silence because the engine was late. For a page in a browser, add `--ws 127.0.0.1:0`: the address and the word the page must say are in `<patch>.ws`. With that door open, `oj canvas <patch>` prints a link to the canvas, a page where a person sees the patch run and edits it; your ops show on it as you make them. The link holds the word of the door, so give it only to the person you work for.
 
+## Playing notes
+
+A served patch is played through a `keys.in` node (notes from clients) or a `midi.in` node (MIDI controllers, and clients). Wire its `notes` into a kind that plays them, such as `audio.poly`, and its `bend`, `wheel`, `sustain` and `control` value outputs where they are wanted.
+
+```bash
+oj tell song.oj note keys on 60 0.8          # heard one latency from now
+oj tell song.oj note keys off 60
+oj tell song.oj time                         # time <frame heard now> <frames made> <rate>
+oj tell song.oj 'note keys on 64 1 at=96000' # on that frame of the patch
+oj tell song.oj notes                        # taken, late, waiting, and the MIDI inputs
+```
+
+A note is not an op: it changes no file, has no undo and is not merged. A note sounds until its `off` is told, even after `oj tell` has left, so send an `off` for every `on` (or `note <node> off all`). `note <node> bend <-1 to 1>`, `note <node> cc <controller> <0 to 1>` and `note <node> midi <hex bytes>` work too, with `channel=<1 to 16>`. To check what notes do, serve with `--device null --capture FILE.wav` and read the file. MIDI controllers need an `oj` built with `--features midir`; `oj devices` lists them. Do not ask a person to play for a test: send the notes yourself.
+
 ## Layout
 
 Where nodes are drawn is not part of a patch. After adding nodes, run `oj layout <patch>`: it gives each new node a place in `<patch>.layout` and leaves existing places alone. Notes, boxes and arrows for people are nodes of `draw.text`, `draw.rect`, `draw.arrow` and `draw.ink` in that file, edited with `oj op <patch>.layout ...`. Never put positions in the patch itself.
@@ -108,4 +122,4 @@ A patch with a `<patch>.frozen` folder runs the kinds in it, built, and not the 
 
 To make a picture from a text, use `picture.comfyui` (a ComfyUI server; `server`, `checkpoint`, a picture in `image` for image to image, `workflow` for a workflow in the kind's `workflows/` folder) or `picture.openai` (an OpenAI-compatible images endpoint; the key in `OPENAI_API_KEY`). Both are workers: the person allows each with `oj grant`. Their READMEs list the inputs.
 
-MIDI devices, audio input, reading picture or video files, VST hosting and hardware drivers are designed but not built. Say so when a task needs one; do not fake it with a workaround.
+MIDI output, audio input, reading picture or video files, VST hosting and hardware drivers are designed but not built. Say so when a task needs one; do not fake it with a workaround.

@@ -88,7 +88,10 @@ impl Player {
     /// `after_tick` is called after each of those with the sandbox and the
     /// tick's time in seconds.
     pub fn advance(&mut self, frames: usize, after_tick: &mut dyn FnMut(&mut Sandbox, f64)) {
+        // Notes played live are given in the block that holds their frame.
+        self.sandbox.notes.begin(self.beat.done(), frames);
         self.engine.block(&mut self.sandbox, frames);
+        self.sandbox.notes.end();
         self.beat.pass(frames);
         while let Some(due) = self.beat.tick(&self.engine) {
             self.run(due.clock, due.frames);

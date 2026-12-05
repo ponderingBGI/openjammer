@@ -27,6 +27,10 @@ const HOST_KINDS: &[&str] = &[
      in text value text",
     "kind picture.out\nclock own\nin rate value default=30 min=1 max=240 unit=Hz\n\
      in picture value picture",
+    // Sources of notes played live. Their manifests and READMEs lie in
+    // `oj/host`, because there is no source to keep beside them.
+    include_str!("../host/keys.in/kind.oj"),
+    include_str!("../host/midi.in/kind.oj"),
 ];
 
 static HELPER: OnceLock<PathBuf> = OnceLock::new();

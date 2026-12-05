@@ -35,6 +35,8 @@
 //! one, it keeps time with the computer's clock and its sound is let go.
 
 use crate::kinds::{self, Library};
+use crate::midi::{self, Midi, Seen};
+use crate::notes::{Play, To, When};
 use crate::play::Player;
 use crate::sound::{self, Sound};
 use crate::BLOCK;
@@ -81,6 +83,9 @@ pub struct Options {
     /// Play the patch on this device. The patch then runs at the device's
     /// rate unless the settings name one.
     pub sound: Option<sound::Settings>,
+    /// Where `midi.in` nodes find their devices: `None` is this computer's
+    /// MIDI inputs, and a test gives [`crate::midi::Virtual`] devices.
+    pub midi: Option<crate::midi::Maker>,
 }
 
 /// Where the WebSocket door of a served patch is written down: its address
@@ -245,10 +250,11 @@ pub fn connect(patch: &Path) -> Result<Conversation, String> {
 
 /// What reaches the engine from the other threads.
 enum Said {
-    /// A client came in: its number, where to write to it, and the word
-    /// its door asks for.
-    Joined(u64, SyncSender<String>, String),
-    Line(u64, String),
+    /// A client came in: its number, where to write to it, the word its
+    /// door asks for, and whether that is the door for pages.
+    Joined(u64, SyncSender<String>, String, bool),
+    /// A line from a client, with the moment it arrived.
+    Line(u64, String, Instant),
     Left(u64),
     /// The patch file holds this text now, and nobody here wrote it.
     File(String),
@@ -267,6 +273,12 @@ struct Client {
     watches: Vec<(String, Option<String>)>,
     /// Whether it asked for the stamped form of every edit.
     synced: bool,
+    /// Whether it came in at the WebSocket door: a page, which may be
+    /// closed while a key is down.
+    page: bool,
+    /// The keys a page played that are still down: node, channel and key.
+    /// They are let go when it leaves.
+    down: Vec<(String, u8, u8)>,
 }
 
 struct Service {
@@ -296,6 +308,18 @@ struct Service {
     /// ahead of the one that runs, until an op or a merge mends it.
     broken: bool,
     stop: bool,
+    /// The sample rate the patch runs at.
+    rate: u32,
+    /// Without a device: when time started, and the frames of time that
+    /// were let go because the engine was held up.
+    started: Instant,
+    dropped: usize,
+    /// MIDI devices, once the patch has a `midi.in` node.
+    midi: Option<Midi>,
+    /// What makes the MIDI backend.
+    midi_maker: Option<midi::Maker>,
+    /// Messages taken off the MIDI rings, made once and used again.
+    taken: Vec<(Instant, midi::Message)>,
 }
 
 /// Serve a patch until a client says `stop`. `ready` is called once the
@@ -334,7 +358,7 @@ pub fn serve(
         .map_err(|e| vec![format!("{}: {e}", at.display())])?;
     let (tx, rx) = mpsc::channel();
     let text = Arc::new(Mutex::new(text));
-    greet_at(door, tx.clone(), secret.clone());
+    greet_at(door, tx.clone(), secret.clone(), false);
     let web = web_door(path);
     if let Some(address) = &options.ws {
         // A page cannot read the file the word is in: whoever opens the
@@ -342,7 +366,7 @@ pub fn serve(
         let word = self::secret();
         let door = listen_web(&web, address, &word)
             .map_err(|e| vec![format!("{}: {e}", web.display())])?;
-        greet_at(door, tx.clone(), word);
+        greet_at(door, tx.clone(), word, true);
     }
     look_at_files(
         path.clone(),
@@ -367,16 +391,24 @@ pub fn serve(
         layout_waiting: Vec::new(),
         broken: false,
         stop: false,
+        rate: sample_rate,
+        started: Instant::now(),
+        dropped: 0,
+        midi: None,
+        midi_maker: options.midi.clone(),
+        taken: Vec::new(),
     };
+    service.want_midi();
     // The ring is filled before the device starts, so that it starts with
     // sound and not with an underrun.
-    service.play();
+    service.play(None);
     if let Some(sound) = &mut service.sound {
         sound.start().map_err(|e| vec![e])?;
     }
     let playing = service.sound.as_ref().map(Sound::describe);
     ready(&at.display().to_string(), playing.as_deref());
-    service.run(&rx, sample_rate);
+    service.started = Instant::now();
+    service.run(&rx);
     // The device stops before anything else ends: its callback reads the
     // ring, which goes with the service.
     if let Some(sound) = &mut service.sound {
@@ -466,7 +498,7 @@ static WRITING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize:
 
 /// Let clients in on a thread of their own. Each gets a thread that reads
 /// its lines and one that writes to it, so a slow client holds up nobody.
-fn greet_at(door: Door, tx: Sender<Said>, word: String) {
+fn greet_at(door: Door, tx: Sender<Said>, word: String, page: bool) {
     // Clients are numbered across every door.
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     std::thread::spawn(move || {
@@ -478,7 +510,10 @@ fn greet_at(door: Door, tx: Sender<Said>, word: String) {
             };
             let client = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
             let (out, lines) = mpsc::sync_channel::<String>(BACKLOG);
-            if tx.send(Said::Joined(client, out, word.clone())).is_err() {
+            if tx
+                .send(Said::Joined(client, out, word.clone(), page))
+                .is_err()
+            {
                 return;
             }
             WRITING.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -504,7 +539,8 @@ fn greet_at(door: Door, tx: Sender<Said>, word: String) {
                     match (&mut read).take(LINE).read_line(&mut line) {
                         Ok(n) if n > 0 && line.ends_with('\n') => {
                             let line = line.trim_end_matches(['\n', '\r']).to_string();
-                            if tx.send(Said::Line(client, line)).is_err() {
+                            let said = Said::Line(client, line, Instant::now());
+                            if tx.send(said).is_err() {
                                 return;
                             }
                         }
@@ -627,36 +663,28 @@ fn saved(path: &Path, known: &str) -> Result<Option<String>, String> {
 }
 
 impl Service {
-    fn run(&mut self, rx: &Receiver<Said>, sample_rate: u32) {
-        let started = Instant::now();
-        // Frames of time that were let go because the engine was held up.
-        let mut dropped = 0usize;
+    fn run(&mut self, rx: &Receiver<Said>) {
+        let sample_rate = self.rate;
         let mut reported = Instant::now();
         while !self.stop {
-            while let Ok(said) = rx.try_recv() {
-                let began = Instant::now();
-                self.hear(said);
-                // How long one request held the engine: longer than the
-                // latency, and the card hears a gap.
-                if let Some(sound) = &mut self.sound {
-                    sound.held = sound.held.max(began.elapsed());
-                }
-            }
+            self.listen(rx);
+            self.take_midi();
             let printed = if self.sound.is_some() {
                 // The device keeps the time: the engine makes blocks while
                 // the ring has room, and is ahead by what the ring holds.
-                self.play()
+                self.play(Some(rx))
             } else {
-                let now = (started.elapsed().as_secs_f64() * sample_rate as f64) as usize;
-                let mut due = now.saturating_sub(dropped);
+                let now = (self.started.elapsed().as_secs_f64() * sample_rate as f64) as usize;
+                let mut due = now.saturating_sub(self.dropped);
                 // After a long hold-up (a job, a build) time moves on without
                 // the engine rather than being caught up in a rush.
                 if due > self.player.done() + sample_rate as usize / 2 {
-                    dropped += due - self.player.done() - BLOCK;
+                    self.dropped += due - self.player.done() - BLOCK;
                     due = self.player.done() + BLOCK;
                 }
                 let mut printed = Vec::new();
                 while self.player.done() + BLOCK <= due {
+                    self.take_midi();
                     printed.extend(self.block());
                     // Nobody listens: the sound is let go.
                     self.player.sandbox.output.clear();
@@ -693,6 +721,20 @@ impl Service {
         }
     }
 
+    /// Hear every request that has come, and keep the longest time one
+    /// held the engine.
+    fn listen(&mut self, rx: &Receiver<Said>) {
+        while let Ok(said) = rx.try_recv() {
+            let began = Instant::now();
+            self.hear(said);
+            // How long one request held the engine: longer than the
+            // latency, and the card hears a gap.
+            if let Some(sound) = &mut self.sound {
+                sound.held = sound.held.max(began.elapsed());
+            }
+        }
+    }
+
     /// Run one audio block and every tick that falls in it. What the
     /// `ctl.print` nodes read comes back.
     fn block(&mut self) -> Vec<(u32, oj_core::Blob)> {
@@ -709,13 +751,24 @@ impl Service {
     /// it. What the `ctl.print` nodes read comes back. At most one ring of
     /// blocks is made in a call: an engine slower than the card would
     /// otherwise always find room, and never hear its clients.
-    fn play(&mut self) -> Vec<(u32, oj_core::Blob)> {
+    ///
+    /// Before each block the requests that came and the messages of MIDI
+    /// devices are taken in, so that a note is in time for the block that
+    /// holds its frame and not one call later.
+    fn play(&mut self, rx: Option<&Receiver<Said>>) -> Vec<(u32, oj_core::Blob)> {
         let mut printed = Vec::new();
         let most = self.sound.as_ref().map_or(0, |s| s.format().ahead / BLOCK);
         for _ in 0..most {
             if !self.sound.as_ref().is_some_and(Sound::room) {
                 break;
             }
+            if let Some(rx) = rx {
+                self.listen(rx);
+                if self.stop {
+                    break;
+                }
+            }
+            self.take_midi();
             printed.extend(self.block());
             let sandbox = &mut self.player.sandbox;
             if let Some(sound) = &mut self.sound {
@@ -724,6 +777,173 @@ impl Service {
             sandbox.output.clear();
         }
         printed
+    }
+
+    /// The frame of the patch that is heard at the moment `at`, with a
+    /// fraction. On a device it is the frame the card plays then; without
+    /// one, the frame the computer's clock says.
+    fn heard(&self, at: Instant) -> f64 {
+        match &self.sound {
+            Some(sound) => sound.heard(at),
+            None => {
+                let since = at.checked_duration_since(self.started).unwrap_or_default();
+                (since.as_secs_f64() * self.rate as f64 - self.dropped as f64).max(0.0)
+            }
+        }
+    }
+
+    /// The frame a note that arrived at `at` is heard at: one latency later,
+    /// which is the frame the block made now will be heard at. Every note
+    /// is late by the same time, so playing is steady.
+    fn due(&self, at: Instant) -> u64 {
+        let ahead = self.sound.as_ref().map_or(0, |s| s.format().ahead);
+        (self.heard(at) + ahead as f64).round() as u64
+    }
+
+    /// Start looking for MIDI devices once the patch has a `midi.in` node.
+    fn want_midi(&mut self) {
+        let program = self.player.engine().program();
+        if self.midi.is_none() && program.kinds.iter().any(|k| k == "midi.in") {
+            let make = self.midi_maker.clone();
+            self.midi = Some(Midi::start(make.unwrap_or_else(|| Arc::new(midi::system))));
+        }
+    }
+
+    /// Take in what the MIDI devices played and what changed among them.
+    fn take_midi(&mut self) {
+        let Some(midi) = &mut self.midi else { return };
+        let seen = midi.changes();
+        self.player.sandbox.notes.listed.clone_from(&midi.listed);
+        let mut taken = std::mem::take(&mut self.taken);
+        midi.take(&mut taken);
+        // Mostly nothing came: then nothing is made.
+        if seen.is_empty() && taken.is_empty() {
+            self.taken = taken;
+            return;
+        }
+        let listed = midi.listed.clone();
+        let mut lines = Vec::new();
+        for change in seen {
+            match change {
+                Seen::Opened(device, name) => {
+                    let n = listed
+                        .iter()
+                        .position(|d| *d == device)
+                        .map_or(0, |n| n + 1);
+                    lines.push(format!("midi opened {n} {}", Const::Text(name)));
+                }
+                Seen::Closed(device, name) => {
+                    // A device pulled out with keys down lets them go.
+                    let now = self.due(Instant::now());
+                    let _ = self
+                        .player
+                        .sandbox
+                        .notes
+                        .put(now, To::Device(device), Play::Release);
+                    lines.push(format!("midi closed {}", Const::Text(name)));
+                }
+                Seen::Problem(problem) => lines.push(format!("problem {problem}")),
+            }
+        }
+        for (at, message) in taken.drain(..) {
+            let bytes = &message.bytes[..message.len as usize];
+            let Some(play) = Play::from_midi(bytes) else {
+                continue;
+            };
+            let frame = self.due(at);
+            if self
+                .player
+                .sandbox
+                .notes
+                .put(frame, To::Device(message.device), play)
+                .is_err()
+            {
+                continue;
+            }
+            if matches!(play, Play::On(..) | Play::Off(..)) {
+                let n = listed.iter().position(|d| *d == message.device);
+                let n = n.map_or(0, |n| n + 1);
+                lines.push(format!("played midi:{n} {}", play.words()));
+            }
+        }
+        self.taken = taken;
+        for line in lines {
+            self.tell_all(&line);
+        }
+    }
+
+    /// Whether a node of the running patch is a source of notes.
+    fn source(&self, node: &str) -> Result<(), String> {
+        let program = self.player.engine().program();
+        let step = program
+            .all_steps()
+            .find(|step| program.nodes[step.node as usize] == node)
+            .ok_or_else(|| format!("there is no node '{node}'"))?;
+        match program.kinds[step.kind as usize].as_str() {
+            "keys.in" | "midi.in" => Ok(()),
+            kind => Err(format!(
+                "node '{node}' is of the kind '{kind}': notes are played to a keys.in or a midi.in"
+            )),
+        }
+    }
+
+    /// A `note` request: put the note in line for its frame, and say it to
+    /// the other clients. Playing is not editing: nothing is written, kept
+    /// for undo or stamped.
+    fn note(
+        &mut self,
+        client: u64,
+        words: &[&str],
+        at: Instant,
+    ) -> Result<Vec<String>, Vec<String>> {
+        let (node, play, when) = crate::notes::parse(words).map_err(|e| vec![e])?;
+        self.source(&node).map_err(|e| vec![e])?;
+        let frame = match when {
+            When::Now => self.due(at),
+            When::At(frame) => frame,
+        };
+        let inbox = &mut self.player.sandbox.notes;
+        inbox
+            .put(frame, To::Node(node.clone()), play)
+            .map_err(|e| vec![e])?;
+        // A page that is closed with a key down lets it go. Another client,
+        // such as `oj tell`, may leave and have its note sound on.
+        if let Some(found) = self.clients.get_mut(&client).filter(|c| c.page) {
+            let down = &mut found.down;
+            match play {
+                Play::On(c, key, _) if !down.contains(&(node.clone(), c, key)) => {
+                    down.push((node.clone(), c, key));
+                }
+                Play::Off(c, key) => down.retain(|d| *d != (node.clone(), c, key)),
+                Play::Release => down.retain(|d| d.0 != node),
+                _ => {}
+            }
+        }
+        if matches!(play, Play::On(..) | Play::Off(..) | Play::Release) {
+            let line = format!("played {node} {}", play.words());
+            let others: Vec<u64> = self
+                .clients
+                .iter()
+                .filter(|(id, c)| c.greeted && **id != client)
+                .map(|(id, _)| *id)
+                .collect();
+            for other in others {
+                self.tell(other, &line);
+            }
+        }
+        Ok(Vec::new())
+    }
+
+    /// A client left: the keys it holds down are let go now.
+    fn let_go(&mut self, down: Vec<(String, u8, u8)>) {
+        let now = self.due(Instant::now());
+        for (node, channel, key) in down {
+            let _ = self
+                .player
+                .sandbox
+                .notes
+                .put(now, To::Node(node), Play::Off(channel, key));
+        }
     }
 
     fn tell(&mut self, client: u64, line: &str) {
@@ -751,7 +971,7 @@ impl Service {
 
     fn hear(&mut self, said: Said) {
         match said {
-            Said::Joined(client, out, word) if self.clients.len() < CLIENTS => {
+            Said::Joined(client, out, word, page) if self.clients.len() < CLIENTS => {
                 self.clients.insert(
                     client,
                     Client {
@@ -761,14 +981,20 @@ impl Service {
                         word,
                         watches: Vec::new(),
                         synced: false,
+                        page,
+                        down: Vec::new(),
                     },
                 );
             }
-            Said::Joined(_, out, _) => {
+            Said::Joined(_, out, _, _) => {
                 let _ = out.try_send("refused".to_string());
             }
-            Said::Left(client) => drop(self.clients.remove(&client)),
-            Said::Line(client, line) => self.line(client, &line),
+            Said::Left(client) => {
+                if let Some(left) = self.clients.remove(&client) {
+                    self.let_go(left.down);
+                }
+            }
+            Said::Line(client, line, at) => self.line(client, &line, at),
             Said::File(text) => match self.reload(&text) {
                 Ok(()) => {
                     self.tell_all("reloaded");
@@ -808,6 +1034,7 @@ impl Service {
             .map_err(|e| vec![e])?;
         self.running.clone_from(&self.specs);
         self.broken = false;
+        self.want_midi();
         Ok(())
     }
 
@@ -830,7 +1057,7 @@ impl Service {
         })
     }
 
-    fn line(&mut self, client: u64, line: &str) {
+    fn line(&mut self, client: u64, line: &str, at: Instant) {
         let Some(found) = self.clients.get_mut(&client) else {
             return;
         };
@@ -851,8 +1078,32 @@ impl Service {
         let answer: Result<Vec<String>, Vec<String>> = match words.as_slice() {
             [] => return,
             ["bye"] => {
-                self.clients.remove(&client);
+                if let Some(left) = self.clients.remove(&client) {
+                    self.let_go(left.down);
+                }
                 return;
+            }
+            ["note", rest @ ..] => self.note(client, rest, at),
+            ["time"] => Ok(vec![format!(
+                "time {} {} {}",
+                self.heard(at).floor() as u64,
+                self.player.done(),
+                self.rate
+            )]),
+            ["notes"] => {
+                let counts = self.player.sandbox.notes.counts();
+                let ms = counts.most_late as f64 * 1000.0 / self.rate as f64;
+                let mut lines = vec![format!(
+                    "notes taken={} late={} most_late_ms={ms:.1} waiting={}",
+                    counts.taken, counts.late, counts.waiting
+                )];
+                if let Some(midi) = &self.midi {
+                    for (n, device) in midi.listed.iter().enumerate() {
+                        let name = midi.names.get(device).cloned().unwrap_or_default();
+                        lines.push(format!("midi {} {}", n + 1, Const::Text(name)));
+                    }
+                }
+                Ok(lines)
             }
             ["stop"] => {
                 self.stop = true;
@@ -929,7 +1180,7 @@ impl Service {
                 self.op(line)
             }
             [word, ..] => Err(vec![format!(
-                "unknown request '{word}' (an op, watch, unwatch, pixels, patch, kinds, check, audio, layout, sync, merge, stop or bye)"
+                "unknown request '{word}' (an op, note, watch, unwatch, pixels, patch, kinds, check, audio, time, notes, layout, sync, merge, stop or bye)"
             )]),
         };
         match answer {

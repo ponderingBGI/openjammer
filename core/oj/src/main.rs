@@ -49,13 +49,14 @@ oj: run Openjammer patches
                                          it on the default sound card, --device
                                          on another (oj devices lists them), and
                                          --latency is how far ahead the engine runs
-  oj devices                           list the devices a patch can play on
+  oj devices                           list the devices a patch can play on, and
+                                         the MIDI inputs a midi.in node can take
   oj canvas <patch>                    print the link that opens the canvas of a
                                          patch served with --ws: a page that shows
                                          the patch as it runs, and edits it
   oj tell <patch> <line ...>           say one line to the engine serving a patch:
-                                         an op, watch <node.port>, pixels <node.port>,
-                                         patch, kinds, check or stop; --listen N keeps printing
+                                         an op, note <node> on <key>, watch <node.port>,
+                                         pixels <node.port>, patch, kinds, check or stop; --listen N keeps printing
                                          what it says for N seconds
   oj link <patch> <other patch>        pass the edits of two served patches to
                                          each other as they are made, until one
@@ -218,6 +219,9 @@ fn main() -> ExitCode {
         ["serve", patch] => serve(Path::new(patch), &args),
         ["devices"] => {
             for line in oj::sound::devices() {
+                println!("{line}");
+            }
+            for line in oj::midi::devices() {
                 println!("{line}");
             }
             Ok(())
@@ -706,6 +710,7 @@ fn serve(patch: &Path, args: &Args) -> Outcome {
                 capture: args.capture.clone(),
             }
         }),
+        midi: None,
     };
     oj::serve::serve(&options, &mut |at, playing| {
         println!("serving {} at {at}", patch.display());

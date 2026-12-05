@@ -115,6 +115,8 @@ enum Target {
     Print,
     /// The host's `picture.out`: records the picture it is given.
     Picture,
+    /// The host's `keys.in` or `midi.in`: gives the notes played live.
+    Notes(crate::notes::Source),
     /// A job run by the worker program with this index.
     Worker(usize),
     /// A node whose kind trapped. It outputs silence from then on.
@@ -296,6 +298,8 @@ pub struct Sandbox {
     pub pictured: Vec<(u32, Blob)>,
     /// Nodes that were silenced, with the reason.
     pub faults: Vec<String>,
+    /// Notes played live, waiting for their block.
+    pub notes: crate::notes::Inbox,
     /// The results of jobs.
     pub results: Results,
     seen: HashMap<String, Seen>,
@@ -345,6 +349,7 @@ impl Sandbox {
             printed: Vec::new(),
             pictured: Vec::new(),
             faults: Vec::new(),
+            notes: crate::notes::Inbox::default(),
             results: Results::default(),
             seen: HashMap::new(),
             fresh: false,
@@ -368,6 +373,8 @@ impl Sandbox {
                 (None, _) if id == "ctl.probe" => Target::Probe,
                 (None, _) if id == "ctl.print" => Target::Print,
                 (None, _) if id == "picture.out" => Target::Picture,
+                (None, _) if id == "keys.in" => Target::Notes(crate::notes::Source::Keys),
+                (None, _) if id == "midi.in" => Target::Notes(crate::notes::Source::Midi),
                 (None, _) => Target::Out,
                 (Some(dir), _) if !found.spec.worker.is_empty() => {
                     let folder = crate::kinds::folder_now(dir)?;
@@ -463,6 +470,11 @@ impl Sandbox {
             stays
         });
         self.seen.retain(|node, _| here.contains(node.as_str()));
+        let sources = program.all_steps().filter_map(|step| {
+            let source = matches!(targets[step.kind as usize], Target::Notes(_));
+            source.then(|| program.nodes[step.node as usize].as_str())
+        });
+        self.notes.prepare(sources);
         let outs = program
             .steps
             .iter()
@@ -638,6 +650,10 @@ impl Runner for Sandbox {
                     }
                 }
                 return;
+            }
+            Target::Notes(source) => {
+                let node = &self.node_ids[step.node as usize];
+                return self.notes.run(node, source, step, io);
             }
             Target::Worker(_) => return self.run_job(plan, step, io),
             Target::Faulted => return silence(step, io),

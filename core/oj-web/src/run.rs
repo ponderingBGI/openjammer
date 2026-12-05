@@ -395,6 +395,8 @@ impl Stage {
                 ("ctl.print", _) => Target::Print,
                 ("picture.out", _) => Target::Picture,
                 ("ctl.probe", _) => Target::Quiet,
+                // Notes played live reach an engine, not a page.
+                ("keys.in" | "midi.in", _) => Target::Quiet,
                 (_, Some(k)) if !same(k) => {
                     why = Some(format!(
                         "its kind '{id}' changed since its module was loaded: load the module again"

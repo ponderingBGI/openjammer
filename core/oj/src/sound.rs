@@ -99,8 +99,13 @@ impl Format {
 }
 
 /// What the callback counts. Written by the callback, read by the engine.
-#[derive(Default, Debug)]
+#[derive(Debug)]
 pub struct Stats {
+    /// The moment `called_at` counts from.
+    epoch: Instant,
+    /// When the callback last took sound, in nanoseconds after `epoch`.
+    /// With `played` it says which frame the card plays at any moment.
+    pub called_at: AtomicU64,
     /// Frames of the patch the device played.
     pub played: AtomicU64,
     /// Times the device asked for more than was ready.
@@ -109,6 +114,19 @@ pub struct Stats {
     pub silent: AtomicU64,
     /// The longest run of silence, in frames.
     pub longest: AtomicU64,
+}
+
+impl Default for Stats {
+    fn default() -> Stats {
+        Stats {
+            epoch: Instant::now(),
+            called_at: AtomicU64::new(0),
+            played: AtomicU64::new(0),
+            underruns: AtomicU64::new(0),
+            silent: AtomicU64::new(0),
+            longest: AtomicU64::new(0),
+        }
+    }
 }
 
 /// The reading end of the ring, which the device's callback owns.
@@ -156,6 +174,9 @@ impl Feed {
         } else {
             self.gap = 0;
         }
+        // Reading the clock makes no memory and takes no lock.
+        let now = stats.epoch.elapsed().as_nanos() as u64;
+        stats.called_at.store(now, Ordering::Release);
     }
 }
 
@@ -279,6 +300,11 @@ pub struct Sound {
     /// The longest one request to the engine held it, which the engine
     /// keeps here to say with the rest.
     pub held: Duration,
+    /// Frames of the patch put on rings so far.
+    pushed: u64,
+    /// Frames of the patch that no card played: what a lost device's ring
+    /// still held. The card plays frame `played + skipped` of the patch.
+    skipped: u64,
 }
 
 impl Sound {
@@ -308,6 +334,8 @@ impl Sound {
             looked_at: Instant::now(),
             last_loss: None,
             held: Duration::ZERO,
+            pushed: 0,
+            skipped: 0,
         }
     }
 
@@ -353,6 +381,10 @@ impl Sound {
         }
         let (ring, feed) = ring(format, &self.stats);
         (self.ring, self.feed, self.sink, self.format) = (ring, Some(feed), sink, format);
+        // What the old ring held is never played: the new one starts with
+        // the next frame the engine makes.
+        let played = self.stats.played.load(Ordering::Relaxed);
+        self.skipped = self.pushed.saturating_sub(played);
         Ok(())
     }
 
@@ -372,7 +404,35 @@ impl Sound {
         lay_out(from, channels, block, self.format.channels);
         if let Ok(chunk) = self.ring.write_chunk_uninit(block.len()) {
             chunk.fill_from_iter(block.iter().copied());
+            self.pushed += frames as u64;
         }
+    }
+
+    /// The frame of the patch the card plays at the moment `at`, with a
+    /// fraction: the frames it has taken, and the time since it last took
+    /// some at the rate it plays. It is never put further than one period
+    /// past what the card took, so a card that stopped is not run ahead of.
+    /// Before the card starts it is the first frame the card will play.
+    pub fn heard(&self, at: Instant) -> f64 {
+        let s = &self.stats;
+        // The callback writes `played` and then `called_at`: read until
+        // both are from the same call.
+        let (played, called) = loop {
+            let called = s.called_at.load(Ordering::Acquire);
+            let played = s.played.load(Ordering::Acquire);
+            if s.called_at.load(Ordering::Acquire) == called {
+                break (played, called);
+            }
+        };
+        let base = (played + self.skipped) as f64;
+        if called == 0 {
+            return base;
+        }
+        let since = at
+            .checked_duration_since(s.epoch + Duration::from_nanos(called))
+            .unwrap_or_default();
+        let more = since.as_secs_f64() * self.format.rate as f64;
+        base + more.min(self.format.period as f64)
     }
 
     /// What the device has done: `played`, `underruns`, `silent` and

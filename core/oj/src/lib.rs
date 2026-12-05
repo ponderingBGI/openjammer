@@ -12,6 +12,8 @@ pub mod freeze;
 pub mod hash;
 pub mod kinds;
 pub mod layout;
+pub mod midi;
+pub mod notes;
 pub mod play;
 pub mod png;
 pub mod sandbox;
