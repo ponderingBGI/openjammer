@@ -1,0 +1,332 @@
+//! Live sound from `oj serve`, on the null device: a device that takes sound
+//! at the rate a card would and plays nothing, so that none of this needs a
+//! sound card.
+
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command};
+use std::time::{Duration, Instant};
+
+/// The latency the edit test plays with, in milliseconds. Within it an edit
+/// leaves no gap at all. An edit that adds a kind the patch did not use yet
+/// compiles its module on the engine thread, which in a test build (wasmtime
+/// not optimised) holds the engine for up to about 80 ms; this covers it.
+const EDIT_LATENCY_MS: &str = "250";
+
+fn oj(args: &[&str]) -> (bool, String) {
+    let output = Command::new(env!("CARGO_BIN_EXE_oj"))
+        .args(args)
+        .env("OJ_STORE", "")
+        .output()
+        .expect("oj runs");
+    let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
+    text.push_str(&String::from_utf8_lossy(&output.stderr));
+    (output.status.success(), text)
+}
+
+/// A scratch folder that is removed when the test ends.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(name: &str) -> Scratch {
+        let dir = std::env::temp_dir().join(format!("oj-sound-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        Scratch(dir)
+    }
+
+    fn write(&self, path: &str, text: &str) -> String {
+        let full = self.0.join(path);
+        std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+        std::fs::write(&full, text).unwrap();
+        full.display().to_string()
+    }
+
+    fn path(&self, name: &str) -> String {
+        self.0.join(name).display().to_string()
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// An `oj serve` that is ended when the test is.
+struct Serving(Child);
+
+impl Serving {
+    fn start(patch: &str, more: &[&str]) -> Serving {
+        let child = Command::new(env!("CARGO_BIN_EXE_oj"))
+            .args(["serve", patch])
+            .args(more)
+            .env("OJ_STORE", "")
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .expect("oj serve starts");
+        let serving = Serving(child);
+        let sock = format!("{patch}.sock");
+        let started = Instant::now();
+        while !Path::new(&sock).exists() {
+            assert!(
+                started.elapsed().as_secs() < 60,
+                "the engine never listened"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        serving
+    }
+
+    /// Say `stop` and wait for the engine to end. It must end by itself,
+    /// soon, and well.
+    fn stop(mut self, patch: &str) {
+        let (ok, said) = oj(&["tell", patch, "stop"]);
+        assert!(ok, "{said}");
+        let asked = Instant::now();
+        loop {
+            if let Some(status) = self.0.try_wait().unwrap() {
+                assert!(status.success(), "the engine ended with {status}");
+                break;
+            }
+            assert!(
+                asked.elapsed() < Duration::from_secs(10),
+                "the engine did not end after stop"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!Path::new(&format!("{patch}.sock")).exists());
+    }
+}
+
+impl Drop for Serving {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// What the engine says of its device, by name.
+fn audio(patch: &str) -> std::collections::HashMap<String, String> {
+    let (ok, said) = oj(&["tell", patch, "audio"]);
+    assert!(ok, "{said}");
+    let line = said.lines().find(|l| l.starts_with("audio ")).unwrap();
+    line.split_whitespace()
+        .skip(1)
+        .filter_map(|word| word.split_once('='))
+        .map(|(k, v)| (k.to_string(), v.trim_matches('"').to_string()))
+        .collect()
+}
+
+fn count(patch: &str, name: &str) -> u64 {
+    audio(patch)[name].parse().unwrap()
+}
+
+fn wav(path: &str) -> (u16, Vec<f32>) {
+    let bytes = std::fs::read(path).unwrap();
+    let channels = u16::from_le_bytes([bytes[22], bytes[23]]);
+    let samples = bytes[44..]
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|b| f32::from_le_bytes(*b))
+        .collect();
+    (channels, samples)
+}
+
+#[test]
+fn a_played_patch_is_heard_as_it_renders_in_time_and_stops_when_told() {
+    let scratch = Scratch::new("heard");
+    let example =
+        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/wide.oj"))
+            .unwrap();
+    let patch = scratch.write("wide.oj", &example);
+    let capture = scratch.path("heard.wav");
+    let serving = Serving::start(
+        &patch,
+        &[
+            "--device",
+            "null",
+            "--latency",
+            "200",
+            "--capture",
+            &capture,
+        ],
+    );
+
+    let said = audio(&patch);
+    assert_eq!(said["device"], "null");
+    assert_eq!(
+        (said["rate"].as_str(), said["channels"].as_str()),
+        ("48000", "2")
+    );
+    // The device keeps time: in a second it plays a second, give or take
+    // how a test machine sleeps.
+    let (then, at) = (count(&patch, "played"), Instant::now());
+    std::thread::sleep(Duration::from_millis(1500));
+    let (now, took) = (count(&patch, "played"), at.elapsed());
+    let rate = (now - then) as f64 / took.as_secs_f64();
+    assert!(
+        (43_000.0..53_000.0).contains(&rate),
+        "{rate} frames a second"
+    );
+    assert_eq!(count(&patch, "underruns"), 0, "{:?}", audio(&patch));
+    serving.stop(&patch);
+
+    // What the card took is what a render of the same patch gives, sample
+    // for sample, from the first frame, held to full scale.
+    let (channels, heard) = wav(&capture);
+    assert_eq!(channels, 2);
+    let frames = heard.len() / 2;
+    assert!(frames > 48_000, "{frames} frames");
+    let seconds = format!("{}", frames as f64 / 48_000.0 + 0.1);
+    let rendered = scratch.path("rendered.wav");
+    let (ok, said) = oj(&["render", &patch, "--seconds", &seconds, "--out", &rendered]);
+    assert!(ok, "{said}");
+    let (_, expected) = wav(&rendered);
+    for (i, (got, want)) in heard.iter().zip(&expected).enumerate() {
+        let want = oj::sound::clip(*want);
+        assert!(
+            (got - want).abs() < 1e-6,
+            "frame {}, channel {}: heard {got}, rendered {want}",
+            i / 2,
+            i % 2
+        );
+    }
+    assert!(heard.iter().any(|s| s.abs() > 0.1), "it is not silent");
+}
+
+#[test]
+fn an_edit_while_playing_leaves_no_gap_in_the_sound() {
+    let scratch = Scratch::new("edit");
+    let patch = scratch.write(
+        "tone.oj",
+        "node osc audio.sine freq=440 level=0.5\nnode amp audio.gain\nnode out audio.out\n\
+         wire osc.audio -> amp.audio\nwire amp.audio -> out.audio\n",
+    );
+    let capture = scratch.path("edit.wav");
+    let serving = Serving::start(
+        &patch,
+        &[
+            "--device",
+            "null",
+            "--latency",
+            EDIT_LATENCY_MS,
+            "--capture",
+            &capture,
+        ],
+    );
+    std::thread::sleep(Duration::from_millis(300));
+    for op in [
+        "set osc.freq 220",
+        "node more audio.gain gain=0.5",
+        "wire amp.audio -> more.audio",
+        "unwire out.audio",
+        "wire more.audio -> out.audio",
+        "set more.gain 0.8",
+        "node osc2 audio.sine freq=330 level=0.2",
+        "node mix audio.mix",
+        "unwire out.audio",
+        "wire more.audio -> mix.a",
+        "wire osc2.audio -> mix.b",
+        "wire mix.audio -> out.audio",
+        "del more",
+        "wire amp.audio -> mix.a",
+    ] {
+        let (ok, said) = oj(&["tell", &patch, op]);
+        assert!(ok, "{op}: {said}");
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    std::thread::sleep(Duration::from_millis(300));
+    let said = audio(&patch);
+    serving.stop(&patch);
+    let longest: u64 = said["longest"].parse().unwrap();
+    assert_eq!(
+        longest, 0,
+        "a gap of {longest} frames while editing: {said:?}"
+    );
+
+    // A mono patch is heard on both sides, and the edits are heard.
+    let (channels, heard) = wav(&capture);
+    assert_eq!(channels, 2);
+    assert!(heard.as_chunks::<2>().0.iter().all(|[l, r]| l == r));
+    let late = &heard[heard.len() - 9600..];
+    assert!(
+        late.iter().any(|s| s.abs() > 0.05),
+        "the edited patch sounds"
+    );
+}
+
+#[test]
+fn an_engine_that_is_too_slow_plays_silence_and_says_so_once_a_second() {
+    let scratch = Scratch::new("slow");
+    // A few milliseconds of work in every block of 1.3 ms: the engine makes
+    // sound at well under the rate the card takes it.
+    scratch.write(
+        "kinds/test.slow/kind.oj",
+        "kind test.slow\nin audio stream\nout audio stream\n",
+    );
+    scratch.write(
+        "kinds/test.slow/kind.rs",
+        "pub struct State { n: u32 }\npub fn process(s: &mut State, p: &Ports) {\n    \
+         for i in 0..20_000_000u32 {\n        s.n = s.n.wrapping_mul(31).wrapping_add(i) ^ (s.n >> 3);\n    }\n    \
+         for (o, i) in p.output(OUT_AUDIO).iter_mut().zip(p.input(IN_AUDIO)) {\n        *o = *i + (s.n & 1) as f32 * 1e-9;\n    }\n}\n",
+    );
+    scratch.write("kinds/test.slow/README.md", "A test kind.\n");
+    let patch = scratch.write(
+        "slow.oj",
+        "node osc audio.sine\nnode slow test.slow\nnode out audio.out\n\
+         wire osc.audio -> slow.audio\nwire slow.audio -> out.audio\n",
+    );
+    // The kind is built before it is served, so that its build is no part
+    // of the time.
+    let (ok, said) = oj(&["build", &patch]);
+    assert!(ok, "{said}");
+    let serving = Serving::start(&patch, &["--device", "null", "--latency", "20"]);
+    let (ok, said) = oj(&["tell", &patch, "check", "--listen", "3.5"]);
+    assert!(ok, "{said}");
+    let lines: Vec<&str> = said
+        .lines()
+        .filter(|l| l.starts_with("underrun "))
+        .collect();
+    assert!(
+        (1..=5).contains(&lines.len()),
+        "said once a second at most: {said} {:?}",
+        audio(&patch)
+    );
+    let underruns = count(&patch, "underruns");
+    assert!(underruns > 10, "{:?}", audio(&patch));
+    // The engine still answers while it is late.
+    let (ok, said) = oj(&["tell", &patch, "set osc.freq 220"]);
+    assert!(ok, "{said}");
+    serving.stop(&patch);
+}
+
+#[test]
+fn devices_are_listed_and_a_wrong_request_is_refused_clearly() {
+    let (ok, said) = oj(&["devices"]);
+    assert!(ok && said.starts_with("null\t"), "{said}");
+    let scratch = Scratch::new("refused");
+    let patch = scratch.write("p.oj", "node out audio.out\n");
+    let capture = scratch.path("c.wav");
+    let (ok, said) = oj(&[
+        "serve",
+        &patch,
+        "--capture",
+        &capture,
+        "--device",
+        "default",
+    ]);
+    assert!(!ok && said.contains("--device null"), "{said}");
+    let (ok, said) = oj(&["serve", &patch, "--device", "null", "--latency", "0.5"]);
+    assert!(!ok && said.contains("--latency is 3 to 2000"), "{said}");
+    #[cfg(not(feature = "cpal"))]
+    {
+        let (ok, said) = oj(&["serve", &patch, "--play"]);
+        assert!(!ok && said.contains("built without sound cards"), "{said}");
+    }
+    // Without --play nothing is played, and the engine says so.
+    let serving = Serving::start(&patch, &[]);
+    let (ok, said) = oj(&["tell", &patch, "audio"]);
+    assert!(ok && said.contains("audio off"), "{said}");
+    serving.stop(&patch);
+}

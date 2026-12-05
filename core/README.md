@@ -323,9 +323,10 @@ A client says `hello oj 1` and then one request a line. `oj tell` does the greet
 | `sync` | every edit so far as a `stamped <line>`, then `ok`; from then on this client also hears `stamped <line>` for each edit made here |
 | `merge <stamped op>` | `ok` once the edit is in the log; `op <op>` lines go to everyone for what it changed |
 | `layout merge <stamped op>` | the same for the layout: a client that said `sync` hears `layout stamped <line>` for each edit of the layout, and gives one made elsewhere back with this |
+| `audio` | `audio off`, or the device the patch plays on and what it has played (see [Live sound](#live-sound)) |
 | `stop`, `bye` | end the service, or the conversation |
 
-To every client the engine also says `op <op>` for each op it took from anyone, `failed <reason>` when a node fails, `print <node> <text>` for a `ctl.print`, `layout <op>` for each op on the layout, `reloaded` when it took over a patch file that something else changed, and `problem <reason>` when a file on disk could not be used.
+To every client the engine also says `op <op>` for each op it took from anyone, `failed <reason>` when a node fails, `print <node> <text>` for a `ctl.print`, `layout <op>` for each op on the layout, `reloaded` when it took over a patch file that something else changed, `problem <reason>` when a file on disk or the sound device could not be used, and `underrun <times> <milliseconds>` when the sound card was given silence because the engine was late.
 
 - An op that would not compile is refused and changes nothing. The patch that last compiled keeps running whatever arrives.
 - The engine follows the files. Save the patch in an editor, or run `oj op` on it, and the engine takes the new file over; if it does not compile, the engine says why and keeps running the patch as it was. Edit a kind's `kind.rs` and the rebuilt kind takes the place of the old one between two blocks. Kinds are built on a thread of their own, so the patch does not wait for the compiler.
@@ -338,7 +339,26 @@ To every client the engine also says `op <op>` for each op it took from anyone, 
   ws.onopen = () => { ws.send("hello oj 1 " + word); ws.send("watch lfo.value"); };
   ws.onmessage = (m) => console.log(m.data);   // "ok oj 1", "value lfo.value 0.42", "ok", ...
   ```
-- A served patch is not heard yet: its sound is made and let go until live audio is built. Values, colours, texts, pictures and jobs are live. A job holds the engine while it runs.
+- A served patch is heard only with `--play` (see below). Without it, its sound is made and let go. Values, colours, texts, pictures and jobs are live either way. A job holds the engine while it runs.
+
+### Live sound
+
+```bash
+oj devices                              # where a patch can play
+oj serve song.oj --play                 # on the default sound card
+oj serve song.oj --device "USB Audio" --latency 20
+```
+
+- **Sound is asked for.** `oj serve` alone plays nothing, as before: agents, tests and the canvas start engines that nobody should hear. `--play` plays on the default output, and `--device <name>` on the one `oj devices` lists under that name (a part of the name is enough). A device that cannot be opened stops `oj serve` with the reason; it does not fall back to silence.
+- **The engine runs ahead of the card.** It makes blocks of 64 frames and puts them on a ring that the card's callback reads. `--latency` says how far ahead, in milliseconds (40 when not said, 3 to 2000). The card asks for about a quarter of that at a time. The callback only copies what is ready: it takes no lock, makes no memory and never waits for the engine.
+- **Late is silence, not a stall.** When the ring is empty the card plays silence. The engine counts it and says `underrun <times> <milliseconds>` to every client, at most once a second. A request that holds the engine longer than the latency is heard as a gap: a job, or an op that adds a kind the patch did not use yet (its module is compiled then, about 10 ms in a release build). Setting values, wiring and adding nodes of kinds in use take a few milliseconds.
+- **The rate is the card's.** A patch has no rate of its own: it runs at the rate it is served at. With `--play` that is the device's own rate, or `--rate` if you say one; a device that cannot play at that rate is refused with the rates it can. Nothing is resampled.
+- **Channels.** The `audio.out` nodes are summed, as in a render. A mono patch is heard on the first two channels of the card, a stereo patch on left and right, and a card with one channel hears the mean of the two. Further channels are silent.
+- **Nothing too loud reaches the card.** A sample that is not a number becomes silence. Up to 0.9 a sample is untouched; above it a soft curve bends it towards full scale, which it never reaches.
+- **A device that goes away** is opened again, and so is the default output when it changes under a patch that plays on the default. The patch keeps running meanwhile. A device that comes back at another rate is refused, and said.
+- `audio` answers `audio device="..." rate=48000 channels=2 period=256 ahead=1920 latency_ms=40.0 played=<frames> underruns=<times> silent=<frames> longest=<frames> held_ms=<ms>`: the frames played, the silences, the longest silence, and the longest that one request held the engine.
+- **No sound card here.** `--device null` takes sound at the rate a card would and plays nothing, and `--capture FILE.wav` writes what it took when the service ends (at most ten minutes). The tests use it: what the null device takes is, sample for sample, what `oj render` gives for the same patch.
+- **Sound cards are a build option.** They come through `cpal` behind the `cpal` feature, which is off by default because on Linux it needs the ALSA headers: `sudo apt install libasound2-dev`, then `cargo build --release --features cpal`. Without it `oj devices` lists only `null`, and `--play` says how to build it.
 
 ## The canvas
 
@@ -617,7 +637,7 @@ oj pin song.oj         # after a thaw, pin what is there now
 | Path | What |
 |---|---|
 | `oj-core/` | patch, ops, kind manifests, compiler, executor, clock timing, where a run lies in a kind's memory, merge rules, layout rules. `no_std`, no dependencies, no `unsafe` |
-| `oj/` | the `oj` command: kind discovery and build, the WebAssembly sandbox, the service, its socket and its WebSocket door, the merge log, the layout file, pins and the trust mode, WAV and PNG output |
+| `oj/` | the `oj` command: kind discovery and build, the WebAssembly sandbox, the service, its socket and its WebSocket door, live sound, the merge log, the layout file, pins and the trust mode, WAV and PNG output |
 | `kinds/` | the shipped kinds |
 | `examples/` | patches that the tests render |
 | `oj-web/` | the core for the browser: one WebAssembly module that edits, checks, lays out, merges and runs a patch |
@@ -629,8 +649,8 @@ oj pin song.oj         # after a thaw, pin what is there now
 ## Not built yet
 
 - Clocks on their own threads, jobs that run beside the patch instead of holding it up, and MIDI devices as a source of notes.
-- Stereo versions of `audio.lowpass` and `audio.mix`, and more than two channels at `audio.out`. Picture formats other than 8-bit sRGB, reading picture and video files, and compressed PNG output. A picture is copied into a kind's memory when it changes and out again when one is made; that copy is the sandbox's cost per megapixel and has not been measured yet.
-- Live audio output: a served patch runs in time but is not heard. On the canvas: what is listed under "The canvas".
+- Stereo versions of the shipped filters and mixers, and more than two channels at `audio.out`. Picture formats other than 8-bit sRGB, reading picture and video files, and compressed PNG output. A picture is copied into a kind's memory when it changes and out again when one is made; that copy is the sandbox's cost per megapixel and has not been measured yet.
+- On the canvas: what is listed under "The canvas". In live sound: audio input, a choice of channels on the card, resampling, and compiling a new kind's module off the engine thread, so that adding a kind cannot be heard. A served patch with live sound has been tested on the null device only, not yet heard on a sound card.
 - Confining a worker on macOS and Windows, and limiting a worker's network to the host it names. The image generation kinds are tested against fakes of ComfyUI and of an images endpoint on this computer, not yet against a real server or service. Live progress from ComfyUI, which it sends only over a WebSocket.
 - Signed kinds. Kinds built to native code: measured and left out, see "Freezing a patch".
 - Plugin hosting (VST, CLAP) and hardware drivers.

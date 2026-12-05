@@ -10,6 +10,17 @@ publish.workspace = true
 oj-core = { path = "../oj-core" }
 # The sandbox engine: the core's one heavy dependency, kept behind `sandbox.rs`.
 wasmtime = { version = "51", default-features = false, features = ["cranelift", "runtime"] }
+# The ring between the engine thread and the sound card's callback: one
+# writer, one reader, no locks and no allocation once made.
+rtrb = "0.3.4"
+# Sound cards, behind the `cpal` feature. On Linux it needs the ALSA headers
+# (libasound2-dev) to build, so it is off by default.
+cpal = { version = "0.18.1", optional = true }
+
+[features]
+default = []
+# Play a served patch on the computer's sound card (`oj serve --play`).
+cpal = ["dep:cpal"]
 
 # Confines the compiler that builds kinds. Linux only; elsewhere builds are not confined.
 [target.'cfg(target_os = "linux")'.dependencies]

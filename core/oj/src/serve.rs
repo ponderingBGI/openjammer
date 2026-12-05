@@ -18,16 +18,25 @@
 //!   that pass each other these lines hold the same patch. The layout
 //!   beside the patch goes the same way, as `layout stamped <line>` and
 //!   `layout merge <line>`.
+//! - `audio`: the device the patch plays on and what it has played, or
+//!   `audio off` when it plays on none.
 //! - `stop` ends the service and `bye` ends the conversation.
 //!
 //! To every client the engine says `op <op>` for each op it took from anyone,
 //! in order, `failed <reason>` when a node fails, `print <node> <text>` for
 //! a `ctl.print`, `reloaded` when the patch file was changed by something
-//! else and taken over, and `problem <reason>` when a file on disk could not
-//! be used. The patch that last compiled keeps running through all of it.
+//! else and taken over, `problem <reason>` when a file on disk or the sound
+//! device could not be used, and `underrun <times> <milliseconds>` at most
+//! once a second when the sound card was given silence because the engine
+//! was late. The patch that last compiled keeps running through all of it.
+//!
+//! Played on a device ([`crate::sound`]), the patch keeps time with the
+//! device: the engine runs ahead of it by the latency asked for. Without
+//! one, it keeps time with the computer's clock and its sound is let go.
 
 use crate::kinds::{self, Library};
 use crate::play::Player;
+use crate::sound::{self, Sound};
 use crate::BLOCK;
 use oj_core::{compile, diff, Clock, Const, Doc, Kinds, Op, Patch, Slot, Stamped};
 use std::collections::HashMap;
@@ -69,6 +78,9 @@ pub struct Options {
     /// Also listen for WebSocket clients, such as a page in a browser, on
     /// this TCP address of this computer.
     pub ws: Option<String>,
+    /// Play the patch on this device. The patch then runs at the device's
+    /// rate unless the settings name one.
+    pub sound: Option<sound::Settings>,
 }
 
 /// Where the WebSocket door of a served patch is written down: its address
@@ -268,6 +280,8 @@ struct Service {
     /// the kinds on disk do not compile with the patch.
     running: Kinds,
     player: Player,
+    /// The device the patch plays on, if any.
+    sound: Option<Sound>,
     clients: HashMap<u64, Client>,
     /// What `ctl.print` nodes last showed, so that only a change is said.
     shown: HashMap<String, oj_core::Blob>,
@@ -285,8 +299,12 @@ struct Service {
 }
 
 /// Serve a patch until a client says `stop`. `ready` is called once the
-/// service listens, with where a client finds it.
-pub fn serve(options: &Options, ready: &mut dyn FnMut(&str)) -> Result<(), Vec<String>> {
+/// service listens, with where a client finds it and, when the patch plays
+/// on a device, what [`Sound::describe`] says of it.
+pub fn serve(
+    options: &Options,
+    ready: &mut dyn FnMut(&str, Option<&str>),
+) -> Result<(), Vec<String>> {
     let path = &options.patch;
     let text =
         std::fs::read_to_string(path).map_err(|e| vec![format!("{}: {e}", path.display())])?;
@@ -294,8 +312,15 @@ pub fn serve(options: &Options, ready: &mut dyn FnMut(&str)) -> Result<(), Vec<S
     let specs = loaded.library.specs();
     let program = compile(&loaded.patch, &specs)
         .map_err(|errors| errors.iter().map(ToString::to_string).collect::<Vec<_>>())?;
-    let mut player =
-        Player::new(program, &loaded.library, options.sample_rate).map_err(|e| vec![e])?;
+    // The device is opened first: the patch runs at its rate.
+    let sound = match &options.sound {
+        Some(settings) => Some(Sound::open(settings, options.sample_rate).map_err(|e| vec![e])?),
+        None => None,
+    };
+    let sample_rate = sound
+        .as_ref()
+        .map_or(options.sample_rate, |s| s.format().rate);
+    let mut player = Player::new(program, &loaded.library, sample_rate).map_err(|e| vec![e])?;
     player.sandbox.results.dir = crate::results_dir();
     player.prime();
 
@@ -326,8 +351,6 @@ pub fn serve(options: &Options, ready: &mut dyn FnMut(&str)) -> Result<(), Vec<S
         fingerprint(&kinds::roots(Some(path), &options.kinds)),
         tx,
     );
-    ready(&at.display().to_string());
-
     let mut service = Service {
         path: path.clone(),
         text,
@@ -336,6 +359,7 @@ pub fn serve(options: &Options, ready: &mut dyn FnMut(&str)) -> Result<(), Vec<S
         running: specs.clone(),
         specs,
         player,
+        sound,
         clients: HashMap::new(),
         shown: HashMap::new(),
         sync: None,
@@ -344,7 +368,22 @@ pub fn serve(options: &Options, ready: &mut dyn FnMut(&str)) -> Result<(), Vec<S
         broken: false,
         stop: false,
     };
-    service.run(&rx, options.sample_rate);
+    // The ring is filled before the device starts, so that it starts with
+    // sound and not with an underrun.
+    service.play();
+    if let Some(sound) = &mut service.sound {
+        sound.start().map_err(|e| vec![e])?;
+    }
+    let playing = service.sound.as_ref().map(Sound::describe);
+    ready(&at.display().to_string(), playing.as_deref());
+    service.run(&rx, sample_rate);
+    // The device stops before anything else ends: its callback reads the
+    // ring, which goes with the service.
+    if let Some(sound) = &mut service.sound {
+        if let Err(e) = sound.stop() {
+            eprintln!("{e}");
+        }
+    }
     // Every client is let go, and what was said to it is written before the
     // engine ends: the `ok` to a `stop` among it. A client that does not
     // read is not waited for long.
@@ -595,26 +634,35 @@ impl Service {
         let mut reported = Instant::now();
         while !self.stop {
             while let Ok(said) = rx.try_recv() {
+                let began = Instant::now();
                 self.hear(said);
+                // How long one request held the engine: longer than the
+                // latency, and the card hears a gap.
+                if let Some(sound) = &mut self.sound {
+                    sound.held = sound.held.max(began.elapsed());
+                }
             }
-            let now = (started.elapsed().as_secs_f64() * sample_rate as f64) as usize;
-            let mut due = now.saturating_sub(dropped);
-            // After a long hold-up (a job, a build) time moves on without
-            // the engine rather than being caught up in a rush.
-            if due > self.player.done() + sample_rate as usize / 2 {
-                dropped += due - self.player.done() - BLOCK;
-                due = self.player.done() + BLOCK;
-            }
-            let mut printed = Vec::new();
-            while self.player.done() + BLOCK <= due {
-                self.player.advance(BLOCK, &mut |sandbox, _seconds| {
-                    sandbox.probed.clear();
-                    sandbox.pictured.clear();
-                    printed.append(&mut sandbox.printed);
-                });
-                // Nobody listens to a service's sound yet: it is let go.
-                self.player.sandbox.output.clear();
-            }
+            let printed = if self.sound.is_some() {
+                // The device keeps the time: the engine makes blocks while
+                // the ring has room, and is ahead by what the ring holds.
+                self.play()
+            } else {
+                let now = (started.elapsed().as_secs_f64() * sample_rate as f64) as usize;
+                let mut due = now.saturating_sub(dropped);
+                // After a long hold-up (a job, a build) time moves on without
+                // the engine rather than being caught up in a rush.
+                if due > self.player.done() + sample_rate as usize / 2 {
+                    dropped += due - self.player.done() - BLOCK;
+                    due = self.player.done() + BLOCK;
+                }
+                let mut printed = Vec::new();
+                while self.player.done() + BLOCK <= due {
+                    printed.extend(self.block());
+                    // Nobody listens: the sound is let go.
+                    self.player.sandbox.output.clear();
+                }
+                printed
+            };
             let mut prints = Vec::new();
             for (node, blob) in printed {
                 let node = self.player.engine().program().nodes[node as usize].clone();
@@ -630,6 +678,10 @@ impl Service {
             for fault in std::mem::take(&mut self.player.sandbox.faults) {
                 self.tell_all(&format!("failed {fault}"));
             }
+            let news = self.sound.as_mut().map(Sound::news).unwrap_or_default();
+            for line in news {
+                self.tell_all(&line);
+            }
             if reported.elapsed().as_secs_f64() >= 1.0 / WATCH_RATE {
                 reported = Instant::now();
                 self.report();
@@ -639,6 +691,39 @@ impl Service {
             }
             std::thread::sleep(Duration::from_millis(1));
         }
+    }
+
+    /// Run one audio block and every tick that falls in it. What the
+    /// `ctl.print` nodes read comes back.
+    fn block(&mut self) -> Vec<(u32, oj_core::Blob)> {
+        let mut printed = Vec::new();
+        self.player.advance(BLOCK, &mut |sandbox, _seconds| {
+            sandbox.probed.clear();
+            sandbox.pictured.clear();
+            printed.append(&mut sandbox.printed);
+        });
+        printed
+    }
+
+    /// Make blocks while the ring to the device has room, and put each on
+    /// it. What the `ctl.print` nodes read comes back. At most one ring of
+    /// blocks is made in a call: an engine slower than the card would
+    /// otherwise always find room, and never hear its clients.
+    fn play(&mut self) -> Vec<(u32, oj_core::Blob)> {
+        let mut printed = Vec::new();
+        let most = self.sound.as_ref().map_or(0, |s| s.format().ahead / BLOCK);
+        for _ in 0..most {
+            if !self.sound.as_ref().is_some_and(Sound::room) {
+                break;
+            }
+            printed.extend(self.block());
+            let sandbox = &mut self.player.sandbox;
+            if let Some(sound) = &mut self.sound {
+                sound.push(&sandbox.output, sandbox.channels, BLOCK);
+            }
+            sandbox.output.clear();
+        }
+        printed
     }
 
     fn tell(&mut self, client: u64, line: &str) {
@@ -803,6 +888,10 @@ impl Service {
                 .map(|l| format!("kind {}", l.trim().trim_end_matches(',')))
                 .collect()),
             ["check"] => self.check(),
+            ["audio"] => Ok(vec![self
+                .sound
+                .as_ref()
+                .map_or_else(|| "audio off".to_string(), Sound::describe)]),
             ["sync"] => self.start_sync_in_turn().map(|()| {
                 // A layout that cannot be read does not keep the patch from
                 // being synced: its problems are said, and it is left out.
@@ -840,7 +929,7 @@ impl Service {
                 self.op(line)
             }
             [word, ..] => Err(vec![format!(
-                "unknown request '{word}' (an op, watch, unwatch, pixels, patch, kinds, check, layout, sync, merge, stop or bye)"
+                "unknown request '{word}' (an op, watch, unwatch, pixels, patch, kinds, check, audio, layout, sync, merge, stop or bye)"
             )]),
         };
         match answer {

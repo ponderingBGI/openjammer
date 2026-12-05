@@ -40,12 +40,16 @@ oj: run Openjammer patches
                                          needs to run them: kinds.txt, <kind>.oj
                                          for every kind, <kind>.wasm for a built
                                          one, <kind>.patch.oj for one made of a patch
-  oj serve <patch> [--tcp ADDRESS] [--ws ADDRESS]
+  oj serve <patch> [--tcp ADDRESS] [--ws ADDRESS] [--play] [--device NAME] [--latency MS]
                                        keep a patch running and take ops for it on
                                          the socket <patch>.sock; it follows the
                                          patch file and the kinds as they change;
                                          --ws 127.0.0.1:0 also lets a page in a
-                                         browser in, over WebSocket
+                                         browser in, over WebSocket; --play plays
+                                         it on the default sound card, --device
+                                         on another (oj devices lists them), and
+                                         --latency is how far ahead the engine runs
+  oj devices                           list the devices a patch can play on
   oj canvas <patch>                    print the link that opens the canvas of a
                                          patch served with --ws: a page that shows
                                          the patch as it runs, and edits it
@@ -63,7 +67,8 @@ oj: run Openjammer patches
                                          a patch, using the logs beside them
                                          (<patch>.log); alone, start or update
                                          the log of a patch
-  oj bench [NODES]                     time a large patch against the audio deadline
+  oj bench [NODES] [--out FILE]        time a large patch against the audio deadline;
+                                         --out writes the patch it times
 
 Ops: node <id> <kind> [port=value ...] | del <id> | wire <a.out> -> <b.in>
      unwire <b.in> | set <a.in> <value> | unset <a.in>
@@ -86,6 +91,12 @@ struct Args {
     tcp: Option<String>,
     ws: Option<String>,
     listen: f32,
+    /// Whether `--rate` was said, rather than left at its default.
+    rate_given: bool,
+    play: bool,
+    device: Option<String>,
+    latency: f32,
+    capture: Option<PathBuf>,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -103,6 +114,11 @@ fn parse_args() -> Result<Args, String> {
         tcp: None,
         ws: None,
         listen: 0.0,
+        rate_given: false,
+        play: false,
+        device: None,
+        latency: oj::sound::LATENCY_MS,
+        capture: None,
     };
     let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
@@ -121,6 +137,16 @@ fn parse_args() -> Result<Args, String> {
                     .filter(|s: &f32| *s >= 0.0 && s.is_finite())
                     .ok_or("--listen needs a number of seconds")?
             }
+            "--play" => args.play = true,
+            "--device" => args.device = Some(value("--device")?),
+            "--capture" => args.capture = Some(value("--capture")?.into()),
+            "--latency" => {
+                args.latency = value("--latency")?
+                    .parse()
+                    .ok()
+                    .filter(|s: &f32| s.is_finite())
+                    .ok_or("--latency needs a number of milliseconds")?
+            }
             "--json" => args.json = true,
             "--clocks" => args.clocks = true,
             "--formats" => args.formats = true,
@@ -136,7 +162,8 @@ fn parse_args() -> Result<Args, String> {
                     .parse()
                     .ok()
                     .filter(|r| *r >= 8000)
-                    .ok_or("--rate needs a sample rate in Hz")?
+                    .ok_or("--rate needs a sample rate in Hz")?;
+                args.rate_given = true;
             }
             // `->` is part of the wire op, not an option.
             flag if flag.starts_with("--") => return Err(format!("unknown option '{flag}'")),
@@ -189,6 +216,12 @@ fn main() -> ExitCode {
         ["build"] => build(None, &args),
         ["build", patch] => build(Some(Path::new(patch)), &args),
         ["serve", patch] => serve(Path::new(patch), &args),
+        ["devices"] => {
+            for line in oj::sound::devices() {
+                println!("{line}");
+            }
+            Ok(())
+        }
         // The link holds the word of the door: it is printed for whoever
         // asked, and written nowhere.
         ["canvas", patch] => oj::canvas::link(Path::new(patch))
@@ -664,9 +697,21 @@ fn serve(patch: &Path, args: &Args) -> Outcome {
         sample_rate: args.rate,
         tcp: args.tcp.clone(),
         ws: args.ws.clone(),
+        // Naming a device or a file to capture to is asking to play.
+        sound: (args.play || args.device.is_some() || args.capture.is_some()).then(|| {
+            oj::sound::Settings {
+                device: args.device.clone(),
+                latency_ms: args.latency,
+                rate: args.rate_given.then_some(args.rate),
+                capture: args.capture.clone(),
+            }
+        }),
     };
-    oj::serve::serve(&options, &mut |at| {
+    oj::serve::serve(&options, &mut |at, playing| {
         println!("serving {} at {at}", patch.display());
+        if let Some(playing) = playing {
+            println!("playing: {playing}");
+        }
         if args.ws.is_some() {
             println!(
                 "a page finds it at the address in {}, and says the word beside it in its greeting",
@@ -1052,6 +1097,14 @@ fn bench(nodes: usize, args: &Args) -> Outcome {
         if v > 0 {
             text.push_str(&format!("wire m{}.audio -> m{v}.b\n", v - 1));
         }
+    }
+    // The last mix is heard, so that a served copy plays all of it.
+    text.push_str(&format!(
+        "node out audio.out\nwire m{}.audio -> out.audio\n",
+        voices - 1
+    ));
+    if let Some(out) = &args.out {
+        std::fs::write(out, &text).map_err(|e| vec![format!("{}: {e}", out.display())])?;
     }
     let patch =
         Patch::parse(&text).map_err(|e| e.iter().map(ToString::to_string).collect::<Vec<_>>())?;

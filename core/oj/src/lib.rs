@@ -16,6 +16,7 @@ pub mod play;
 pub mod png;
 pub mod sandbox;
 pub mod serve;
+pub mod sound;
 pub mod sync;
 pub mod trust;
 pub mod wav;
