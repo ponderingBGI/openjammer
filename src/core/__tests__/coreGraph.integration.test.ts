@@ -20,6 +20,8 @@ import { CoreSession } from '../CoreSession';
 import { NodeSocket } from './nodeSocket';
 import { _resetCoreModeForTests } from '../coreSwitch';
 import { docFromLines, type CoreDoc } from '../protocol';
+import { getCommand, type ActionCtx } from '../../store/commandRegistry';
+import { kindActionId } from '../kindActions';
 
 // Vitest runs from the repository root (see vitest.config.ts).
 const CORE = join(process.cwd(), 'core');
@@ -216,5 +218,16 @@ describe.skipIf(!OJ)('the graph store on a served patch', () => {
         other.close();
         await until('the edit from the other client', () => (store().nodes.get('sweep')!.data.high === 3000 ? true : undefined), 5000);
         expect(patch().nodes.get('sweep')!.sets.get('high')).toBe('3000');
+    });
+
+    it('offers every kind the engine has in the add-node menu, and a row adds and chooses it', async () => {
+        const add = getCommand(kindActionId('ctl.lfo'))!;
+        expect(add).toMatchObject({ title: 'Add Lfo', path: ['Control'] });
+        add.run({ point: { x: 40, y: 700 } } as ActionCtx);
+        await until('the lfo from the menu', () => (store().nodes.has('lfo2') ? true : undefined), 5000);
+        await settle();
+        expect(patch().nodes.get('lfo2')!.kind).toBe('ctl.lfo');
+        expect(layout().nodes.get('lfo2')!.sets.get('y')).toBe('700');
+        expect([...store().selectedNodeIds]).toEqual(['lfo2']);
     });
 });

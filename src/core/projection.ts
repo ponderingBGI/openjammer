@@ -333,11 +333,15 @@ export function clampToPort(kind: Kind | undefined, port: string, value: number)
     return v;
 }
 
-/** Add a node of a kind where the pointer is: the node, then its place. */
+/**
+ * Add a node of a kind where the pointer is: the node, then its place. With no
+ * position the node gets no place, and is laid out under everything like any
+ * node the layout does not know (`settle`).
+ */
 export function addNodeLines(
     model: CoreModel,
     kind: string,
-    position: Position,
+    position: Position | undefined,
     sets: ReadonlyMap<string, number> = new Map(),
     reserved: ReadonlySet<string> = new Set(),
 ): { id: string; lines: string[] } {
@@ -346,7 +350,10 @@ export function addNodeLines(
     const words = [...sets].map(([port, value]) => `${port}=${formatNumber(clampToPort(spec, port, value))}`);
     return {
         id,
-        lines: [[`node ${id} ${kind}`, ...words].join(' '), `layout node ${id} place x=${round(position.x)} y=${round(position.y)}`],
+        lines: [
+            [`node ${id} ${kind}`, ...words].join(' '),
+            ...(position ? [`layout node ${id} place x=${round(position.x)} y=${round(position.y)}`] : []),
+        ],
     };
 }
 

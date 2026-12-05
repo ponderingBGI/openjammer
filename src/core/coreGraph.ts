@@ -22,14 +22,17 @@
 
 import { getNodeDefinition } from '../engine/registry';
 import { registerDynamicPlugin } from '../engine/dynamicRegistry';
+import { registerAll } from '../store/commandRegistry';
 import type { NodeType, Position } from '../engine/types';
 import { useGraphStore } from '../store/graphStore';
 import { registerHistoryDriver, useHistoryStore, type EditVerb } from '../store/historyStore';
 import { useUIFeedbackStore } from '../store/uiFeedbackStore';
 import { logger } from '../utils/log';
 import { CoreSession, type CoreStatus } from './CoreSession';
+import { useCoreRuntime } from './coreRuntime';
 import type { CoreTarget } from './coreSwitch';
 import { OLD_TYPES_WITHOUT_KIND } from './faces';
+import { kindActions } from './kindActions';
 import {
     addNodeLines,
     connectLines,
@@ -100,8 +103,11 @@ export interface CoreGraphBinding {
     readonly session: CoreSession;
     /** The model the projection reads: what the engine said. */
     model(): CoreModel;
-    /** Add a node of any core kind (what the old menu cannot name yet). Resolves to its id, or null when refused. */
-    addKind(kind: string, position: Position, sets?: ReadonlyMap<string, number>): Promise<string | null>;
+    /**
+     * Add a node of any core kind, at a position or (without one) under
+     * everything. Resolves to its id, or null when refused.
+     */
+    addKind(kind: string, position?: Position, sets?: ReadonlyMap<string, number>): Promise<string | null>;
     /** Resolves once every asked edit has been answered and the store shows the result. */
     idle(): Promise<void>;
     /** Listen to notices: refusals, failures, problems, prints. */
@@ -164,6 +170,13 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     const registerKinds = () => {
         for (const unregister of registered.splice(0)) unregister();
         for (const kind of session.kinds.values()) registered.push(registerDynamicPlugin(`${CORE_PLUGIN_PREFIX}${kind.id}`, genericDefinition(kind)));
+        // The add-node menu and the palette: one action per kind.
+        registered.push(registerAll(kindActions(session.kinds.values(), (kind, ctx) => void addAndChoose(kind, ctx?.point))));
+    };
+    const addAndChoose = async (kind: string, position?: Position) => {
+        const id = await binding.addKind(kind, position);
+        // Chosen, like an add from the old menu: the visible answer to "which one is new".
+        if (id) store.setState({ selectedNodeIds: new Set([id]), selectedConnectionIds: new Set() });
     };
 
     const offs = [
@@ -178,6 +191,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         session.on('problem', (text) => notice({ level: 'problem', text })),
         session.on('print', (node, text) => notice({ level: 'print', text, node })),
         session.on('status', (status: CoreStatus, detail?: string) => {
+            useCoreRuntime.setState({ status, detail });
             if (status === 'refused' || status === 'retrying') notice({ level: 'problem', text: detail ?? status });
         }),
     ];
@@ -395,7 +409,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         schedule();
     }
 
-    return {
+    const binding: CoreGraphBinding = {
         session,
         model,
         async addKind(kind, position, sets = new Map()) {
@@ -433,8 +447,11 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 selectedNodeIds: new Set(),
                 selectedConnectionIds: new Set(),
             });
+            if (useCoreRuntime.getState().binding === binding) useCoreRuntime.setState({ binding: null, status: 'idle', detail: undefined });
         },
     };
+    useCoreRuntime.setState({ binding, status: session.status, detail: undefined });
+    return binding;
 }
 
 /** Start the switch's path: connect to the engine named in the address and attach the store. */
