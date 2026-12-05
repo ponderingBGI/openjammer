@@ -1,0 +1,13 @@
+kind picture.openai
+clock job
+worker python3 -B -E -s worker.py
+needs net
+needs env OPENAI_API_KEY
+in  prompt  value text default=""
+in  model   value text default="gpt-image-1"
+in  width   value default=1024 min=64 max=4096 unit=px
+in  height  value default=1024 min=64 max=4096 unit=px
+in  take    value default=1 min=0 max=16777215
+in  url     value text default="https://api.openai.com/v1"
+in  wait    value default=300 min=1 max=590 unit=s
+out picture value picture
