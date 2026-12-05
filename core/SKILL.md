@@ -106,4 +106,6 @@ A patch with a `<patch>.frozen` folder runs the kinds in it, built, and not the 
 
 ## Not available yet
 
-MIDI devices, live audio output, a shipped image generation kind, reading picture or video files, VST hosting and hardware drivers are designed but not built. Say so when a task needs one; do not fake it with a workaround.
+To make a picture from a text, use `picture.comfyui` (a ComfyUI server; `server`, `checkpoint`, a picture in `image` for image to image, `workflow` for a workflow in the kind's `workflows/` folder) or `picture.openai` (an OpenAI-compatible images endpoint; the key in `OPENAI_API_KEY`). Both are workers: the person allows each with `oj grant`. Their READMEs list the inputs.
+
+MIDI devices, live audio output, reading picture or video files, VST hosting and hardware drivers are designed but not built. Say so when a task needs one; do not fake it with a workaround.

@@ -217,6 +217,20 @@ out picture value picture
 
 The two talk over the program's standard input and output. The engine sends `run`, then for each input a line `in <port> <type> <bytes>` followed by that many bytes and a new line, then `end`. The worker answers with any number of `progress <0 to 1>` lines, then for each output `out <port> <type> <bytes>` with its bytes and a new line, then `done`; or with `fail <reason>`. A number travels as text (`0.5`), a colour as four numbers with commas, a text as UTF-8, and a picture as 16 bytes of header (width, height, the format word 1 and a spare word, each four bytes, low byte first) followed by four sRGB bytes a pixel. A worker must send every output its kind has, a line of at most 4096 bytes, and nothing when no job is running; otherwise the job fails. The results of a worker are kept like those of any job.
 
+### Making pictures with a model
+
+Two shipped kinds make a picture from a text. Both are jobs run by a worker written in Python 3 with the standard library only, so they need `python3` on the path and nothing else installed.
+
+- `picture.comfyui` sends the job to a [ComfyUI](https://github.com/comfyanonymous/ComfyUI) server, `127.0.0.1:8188` unless its `server` input says otherwise. Its inputs are `prompt`, `negative`, `checkpoint`, `seed`, `steps`, `cfg`, `width` and `height`. Wire a picture into `image` and it changes that picture instead, by `strength`. A workflow of your own, exported from ComfyUI in its API format, goes in the kind's `workflows/` folder with `"$prompt"`, `"$seed"` and the other input names where the patch should fill in a value; `workflow` names it.
+- `picture.openai` sends it to a service with an OpenAI-compatible images endpoint (`POST <url>/images/generations`), for a computer without a GPU. The key comes from `OPENAI_API_KEY` (`needs env`), never from the patch, and `url` is the service's address.
+
+```bash
+oj grant picture.comfyui examples/paint.oj     # once: it reaches the network
+oj render examples/paint.oj --seconds 1 --pictures .
+```
+
+The address of the server is an input and not a `needs` line, because the job's result is kept under its inputs: a picture from another server is another result. A secret such as a key is never an input, because a patch is text that people pass on. A failure says what to do about it in the line `oj render` prints: the server cannot be reached, the checkpoint is not on the server (with the list of those that are), ComfyUI's own error from a node, the key was refused, or the service took longer than `wait`. Each kind's README says more, and `examples/paint.oj` lets a lamp colour follow the picture.
+
 `ctl.probe` is a host kind with its own clock: it reads four numbers `rate` times a second, and `oj render --values FILE.csv` writes what it read. `ctl.print` is its twin for text: `oj render` prints a line each time the text it reads has changed. `oj check <patch> --clocks` lists the clock of every node. `examples/follow.oj` reads a level from the audio clock and a sweep that runs on the probe's clock.
 
 One thread runs every clock today, in time order: ticks that are due at the same moment run with a clock that another reads from first. Clocks on their own threads arrive with live output.
@@ -601,7 +615,7 @@ oj pin song.oj         # after a thaw, pin what is there now
 - Clocks on their own threads, jobs that run beside the patch instead of holding it up, and MIDI devices as a source of notes.
 - Stereo versions of the shipped filters and mixers, and more than two channels at `audio.out`. Picture formats other than 8-bit sRGB, reading picture and video files, and compressed PNG output. A picture is copied into a kind's memory when it changes and out again when one is made; that copy is the sandbox's cost per megapixel and has not been measured yet.
 - Live audio output: a served patch runs in time but is not heard. On the canvas: what is listed under "The canvas".
-- A shipped image generation kind: the worker mechanism it needs is built, a kind that calls a real service is not. Confining a worker on macOS and Windows, and limiting a worker's network to the host it names.
+- Confining a worker on macOS and Windows, and limiting a worker's network to the host it names. The image generation kinds are tested against fakes of ComfyUI and of an images endpoint on this computer, not yet against a real server or service. Live progress from ComfyUI, which it sends only over a WebSocket.
 - Signed kinds. Kinds built to native code: measured and left out, see "Freezing a patch".
 - Plugin hosting (VST, CLAP) and hardware drivers.
 - Changing a kind's `State` layout resets that kind's nodes; there is no migration.
