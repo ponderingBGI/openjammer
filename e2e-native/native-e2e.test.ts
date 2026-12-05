@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -11,6 +11,7 @@ const enabled = process.env.OJ_NATIVE_E2E_RUN === '1';
 const root = resolve(import.meta.dir, '..');
 const binary = process.env.OJ_NATIVE_APP ?? resolve(root, 'target', 'debug', process.platform === 'win32' ? 'openjammer.exe' : 'openjammer');
 let stateDir = '';
+const stateDirs: string[] = [];
 let outputDir = '';
 let driverProcess: ReturnType<typeof Bun.spawn> | null = null;
 let browser: TauriWebDriver;
@@ -61,13 +62,56 @@ async function startSession(): Promise<void> {
     // state — needs the app's mount-time listeners live, so wait for a
     // React-rendered surface before returning.
     await browser.waitFor('css selector', '[data-surface-root="canvas"]', 30_000);
+    await answerOnboarding();
 }
 
-beforeAll(async () => {
-    if (!enabled) return;
-    if (!existsSync(binary)) throw new Error(`Native app is not built: ${binary}`);
+/**
+ * Pre-answer the first-run onboarding, as the browser suites' `bootApp` does.
+ *
+ * A fresh profile opens on the three-tap onboarding dialog, which is modal: it
+ * keeps focus, so the Tab that `openStarter` sends never reaches the arrangement.
+ * Skipping it is not neutral either, because finishing installs a preset rig and
+ * starts it playing. So the answers are stored the way the app stores them and
+ * the page is reloaded once; a profile that already holds answers (a restart in
+ * the same profile, as N2's recovery does) is left alone.
+ */
+async function answerOnboarding(): Promise<void> {
+    const seeded = await browser.execute<boolean>(
+        "if (localStorage.getItem('oj-onboarding-v1')) return false;"
+        + " localStorage.setItem('oj-onboarding-v1', JSON.stringify({ exp: 'pro', goal: 'jam', theme: 'light' }));"
+        + ' setTimeout(() => location.reload(), 0); return true;',
+    );
+    if (!seeded) return;
+    const deadline = Date.now() + 30_000;
+    for (;;) {
+        // The old document can still answer for a moment after the reload is
+        // queued, so wait for a canvas WITHOUT the dialog rather than any canvas.
+        const ready = await browser.execute<boolean>(
+            "return document.readyState === 'complete' && !!document.querySelector('[data-surface-root=\"canvas\"]') && !document.querySelector('[aria-labelledby=\"ob-question\"]');",
+        ).catch(() => false);
+        if (ready) return;
+        if (Date.now() > deadline) throw new Error('the app did not come back without the onboarding dialog after the reload');
+        await Bun.sleep(250);
+    }
+}
+
+/**
+ * Each journey starts on a studio of its own: a new state directory (the app's
+ * data and the WebView's storage) behind a new tauri-driver.
+ *
+ * Journeys used to share one, which held only while a clean close forgot the
+ * song. It no longer does (`restoreSongOnCleanBoot`), so the second journey
+ * booted into the first one's song, with no starter on the page to open. A
+ * restart INSIDE a journey (N2's recovery) still reuses that journey's studio.
+ */
+async function freshStudio(): Promise<void> {
+    await browser?.quit();
+    if (driverProcess) {
+        driverProcess.kill();
+        await driverProcess.exited;
+    }
     stateDir = await mkdtemp(resolve(tmpdir(), 'openjammer-native-state-'));
-    outputDir = await mkdtemp(resolve(tmpdir(), 'openjammer-native-output-'));
+    stateDirs.push(stateDir);
     driverProcess = Bun.spawn(['tauri-driver'], {
         cwd: root,
         env: {
@@ -82,13 +126,24 @@ beforeAll(async () => {
         stdout: 'inherit', stderr: 'inherit',
     });
     await waitForDriver();
+}
+
+beforeAll(async () => {
+    if (!enabled) return;
+    if (!existsSync(binary)) throw new Error(`Native app is not built: ${binary}`);
+    outputDir = await mkdtemp(resolve(tmpdir(), 'openjammer-native-output-'));
+}, 30_000);
+
+beforeEach(async () => {
+    if (!enabled) return;
+    await freshStudio();
 }, 30_000);
 
 afterAll(async () => {
     if (!enabled) return;
     await browser?.quit();
     driverProcess?.kill();
-    await Promise.all([rm(stateDir, { recursive: true, force: true }), rm(outputDir, { recursive: true, force: true })]);
+    await Promise.all([...stateDirs, outputDir].map((dir) => rm(dir, { recursive: true, force: true })));
 });
 
 afterEach(async () => {
@@ -108,8 +163,8 @@ describe.skipIf(!enabled)('tauri-driver native journeys', () => {
         await browser.waitFor('xpath', '//*[@role="dialog" and @aria-label="Browser"]');
         await clickXpath('//*[@role="listbox"]//*[@role="option"][1]//button');
         const beforePlayhead = await browser.execute<string>('return document.querySelector(".arrangement-playhead")?.style.transform || ""');
-        await clickXpath('//button[@title="Play"]');
-        await browser.waitFor('xpath', '//button[@title="Stop"]');
+        await clickXpath('//button[@aria-label="Play"]');
+        await browser.waitFor('xpath', '//button[@aria-label="Stop"]');
         const playheadDeadline = Date.now() + 10_000;
         let afterPlayhead = beforePlayhead;
         while (afterPlayhead === beforePlayhead && Date.now() < playheadDeadline) {
@@ -117,7 +172,7 @@ describe.skipIf(!enabled)('tauri-driver native journeys', () => {
             afterPlayhead = await browser.execute<string>('return document.querySelector(".arrangement-playhead")?.style.transform || ""');
         }
         expect(afterPlayhead).not.toBe(beforePlayhead); // only authoritative engine Transport frames move it
-        await clickXpath('//button[@title="Stop"]');
+        await clickXpath('//button[@aria-label="Stop"]');
 
         await clickXpath('//button[@title="Export song"]');
         // VERIFY the dialog fields actually hold what was typed before
