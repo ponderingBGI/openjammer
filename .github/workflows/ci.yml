@@ -5,7 +5,9 @@ name: CI
 # TypeScript control plane (typecheck + tests + production build).
 #
 # Lane A (per-PR): an affected-selection `changes` job reads `oj plan --json` and
-# runs only the legs a PR actually touches. Non-PR events (push to main/canari,
+# runs only the old app's legs a PR actually touches. The new core (`core/`) is
+# outside that selection: its job runs on every event, needs neither Bun nor
+# `scripts/oj`, and the gate requires it by name. Non-PR events (push to main/canari,
 # manual dispatch) run EVERYTHING. The aggregate `gate` job is the single
 # required check: it starts immediately, watches the run live, and passes only
 # when every selected job is green — so skipping an unaffected leg never weakens
@@ -38,7 +40,6 @@ jobs:
     outputs:
       engine: ${{ steps.plan.outputs.engine }}
       web: ${{ steps.plan.outputs.web }}
-      core: ${{ steps.plan.outputs.core }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -56,7 +57,6 @@ jobs:
           if [ "${{ github.event_name }}" != "pull_request" ]; then
             echo "engine=true" >> "$GITHUB_OUTPUT"
             echo "web=true" >> "$GITHUB_OUTPUT"
-            echo "core=true" >> "$GITHUB_OUTPUT"
             echo "Non-PR event -> full run."
             exit 0
           fi
@@ -85,7 +85,6 @@ jobs:
             echo "Plan not fully trustworthy (ok=$ok changed=$changed unrecognized=$unrec) -> FULL gate."
             echo "engine=true" >> "$GITHUB_OUTPUT"
             echo "web=true" >> "$GITHUB_OUTPUT"
-            echo "core=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
@@ -100,17 +99,11 @@ jobs:
           else
             echo "web=false" >> "$GITHUB_OUTPUT"
           fi
-          if echo "$recipes" | grep -qw 'core'; then
-            echo "core=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "core=false" >> "$GITHUB_OUTPUT"
-          fi
       - name: Write merge-gate selection
         shell: bash
         env:
           ENGINE: ${{ steps.plan.outputs.engine }}
           WEB: ${{ steps.plan.outputs.web }}
-          CORE: ${{ steps.plan.outputs.core }}
         run: |
           mkdir -p ci-gate-selection
           {
@@ -120,9 +113,6 @@ jobs:
             fi
             if [ "$WEB" = "true" ]; then
               echo "Web (control plane)"
-            fi
-            if [ "$CORE" = "true" ]; then
-              echo "Core (new foundation)"
             fi
             if [ "$ENGINE" = "true" ] || [ "$WEB" = "true" ]; then
               echo "Windows native build + audio gate"
@@ -142,8 +132,10 @@ jobs:
 
   core:
     name: Core (new foundation)
-    needs: changes
-    if: needs.changes.outputs.core == 'true'
+    # Runs on every event, with no selection step: a full run costs minutes on
+    # one Linux runner, and a check that always runs cannot be skipped by a
+    # selection that went wrong. It uses neither Bun nor scripts/oj, so it outlives the
+    # old app. The Merge gate requires it by name (GATE_WATCH_REQUIRED_JOBS).
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -401,4 +393,10 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          # Jobs that run on every event; the gate requires each one by name.
+          GATE_WATCH_REQUIRED_JOBS: |
+            Core (new foundation)
+          # The old app's conditional jobs, as chosen by "Affected selection".
+          # Remove this line together with that job.
+          GATE_WATCH_SELECTION_ARTIFACT: ci-gate-selection
         run: bash scripts/ci/gate-watch.sh
