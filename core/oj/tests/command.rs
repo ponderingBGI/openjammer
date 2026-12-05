@@ -80,6 +80,16 @@ fn wav_samples(path: &Path) -> Vec<f32> {
         .collect()
 }
 
+/// Whether a patch has a node of a kind that a worker program runs.
+fn uses_a_worker(patch: &Path) -> bool {
+    let loaded = oj::load(patch, &[]).unwrap();
+    loaded
+        .patch
+        .nodes
+        .iter()
+        .any(|node| !loaded.library.kinds[&node.kind].spec.worker.is_empty())
+}
+
 const TONE: &str = "node osc audio.sine freq=440\nnode amp audio.gain\nnode out audio.out\n\
                     wire osc.audio -> amp.audio\nwire amp.audio -> out.audio\n";
 
@@ -91,6 +101,11 @@ fn every_example_checks_and_renders_the_same_audio_twice() {
         let patch_arg = patch.display().to_string();
         let checked = oj(&["check", &patch_arg]);
         assert!(checked.ok, "{}", checked.err);
+        // An example whose kind is run by a worker needs a server and your
+        // yes: `tests/pictures.rs` renders it against a fake server.
+        if uses_a_worker(&patch) {
+            continue;
+        }
         // An example without an output is compared by what it prints.
         if !std::fs::read_to_string(&patch)
             .unwrap()

@@ -201,6 +201,18 @@ fn a_page_runs_every_example_to_the_samples_the_host_renders() {
         }
         let name = path.file_name().unwrap().to_string_lossy().into_owned();
         let loaded = oj::load(&path, &[]).unwrap();
+        // A page does not run a kind made by a worker program, and the host
+        // runs one only once a person allowed it: `tests/pictures.rs`
+        // renders such an example against a fake server.
+        let kinds = &loaded.library.kinds;
+        if loaded
+            .patch
+            .nodes
+            .iter()
+            .any(|node| !kinds[&node.kind].spec.worker.is_empty())
+        {
+            continue;
+        }
         let rate = 48_000;
         let host = oj::render(&loaded, 0.5, rate).unwrap();
         assert!(host.faults.is_empty(), "{name}: {:?}", host.faults);
