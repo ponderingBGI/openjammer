@@ -3,8 +3,9 @@ import { useArrangementStore } from '../../store/arrangementStore';
 import { useEditingContextStore } from '../../store/editingContextStore';
 import { useTrackLaneViewStore } from '../../store/trackLaneViewStore';
 import { usePlayheadTransform } from './usePlayheadTransform';
+import { playheadGapMask, type PlayheadGap } from './playheadGapMask';
 
-export function PlayheadLayer({ pxPerTick, scrollRef, height }: { pxPerTick: number; scrollRef: RefObject<HTMLDivElement | null>; height: number }) {
+export function PlayheadLayer({ pxPerTick, scrollRef, height, gaps }: { pxPerTick: number; scrollRef: RefObject<HTMLDivElement | null>; height: number; gaps?: readonly PlayheadGap[] }) {
     const ref = useRef<HTMLDivElement>(null);
     const isPlaying = useArrangementStore((state) => state.isPlaying);
     const follow = useCallback((tick: number) => {
@@ -25,8 +26,13 @@ export function PlayheadLayer({ pxPerTick, scrollRef, height }: { pxPerTick: num
      *
      * This is the LINE only. Its 9px cap is `PlayheadCap`, inside the ruler's
      * own clipped viewport — see `.arrangement-playhead-cap`.
+     *
+     * `gaps` are the lanes with an inline roll open: that roll is a second
+     * viewport with its own playhead on its own axis, so the Song's line is
+     * masked out across it instead of crossing it at the Song's pixels.
      */
-    return <div ref={ref} className={`arrangement-playhead${isPlaying ? ' is-rolling' : ''}`} style={{ height }} aria-hidden="true" />;
+    const mask = playheadGapMask(gaps, height);
+    return <div ref={ref} className={`arrangement-playhead${isPlaying ? ' is-rolling' : ''}`} style={{ height, ...(mask ? { maskImage: mask, WebkitMaskImage: mask } : {}) }} aria-hidden="true" />;
 }
 
 /**
