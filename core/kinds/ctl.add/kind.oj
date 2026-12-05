@@ -1,0 +1,4 @@
+kind ctl.add
+in  a      value default=0
+in  b      value default=0
+out value  value
