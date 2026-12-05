@@ -70,7 +70,7 @@ function focusRoll(container: HTMLElement) {
 }
 
 /** Everything a stray arrangement shortcut would visibly damage. */
-function arrangementFingerprint() {
+function arrangementFingerprint({ withTool = true }: { withTool?: boolean } = {}) {
     const store = useArrangementStore.getState();
     const context = useEditingContextStore.getState();
     const viewport = context.viewports.arrangement;
@@ -80,7 +80,7 @@ function arrangementFingerprint() {
         transportPending: store.transportPending,
         punchEnabled: store.punchEnabled,
         clickEnabled: store.clickEnabled,
-        tool: viewport.tool,
+        tool: withTool ? viewport.tool : undefined,
         pxPerTick: viewport.pxPerTick,
         leftTick: viewport.leftTick,
         clipIds: viewport.selection.clipIds,
@@ -109,10 +109,6 @@ const SURFACE_LOCAL_ARRANGEMENT_KEYS: Array<[label: string, init: KeyboardEventI
     ['q (exit surface)', { key: 'q' }],
     ['[ (coarser grid)', { key: '[' }],
     ['] (finer grid)', { key: ']' }],
-    ['v (select tool)', { key: 'v' }],
-    ['b (draw tool)', { key: 'b' }],
-    ['x (erase tool)', { key: 'x' }],
-    ['k (knife tool)', { key: 'k' }],
     ['Enter (open piano roll)', { key: 'Enter' }],
     ['ArrowLeft', { key: 'ArrowLeft' }],
     ['ArrowRight', { key: 'ArrowRight' }],
@@ -159,6 +155,29 @@ describe('inline piano roll: arrangement bindings do not fall through', () => {
         expect(arrangementFingerprint()).toBe(before);
         expect(useHistoryStore.getState().cursor).toBe(historyBefore);
         // `arrangement.exit` / `arrangement.enter` would navigate the performer out mid-edit.
+        expect(useUiViewStore.getState().surface).toBe('arrangement');
+    });
+
+    /*
+     * F2: v/b/x/k are not arrangement bindings falling through. The roll owns
+     * them, and the INLINE roll reads `viewports.arrangement.tool` (one tool per
+     * viewport, written where it is read), so the key arms the tool this roll
+     * draws with. Nothing else of the Song may move: not the document, not the
+     * history, not the selection, not the surface.
+     */
+    it.each([['v', 'select'], ['b', 'draw'], ['x', 'erase'], ['k', 'knife']] as const)('%s arms the tool the inline roll reads and touches nothing else', (key, tool) => {
+        const { container } = openInlineRoll();
+        act(() => { useEditingContextStore.getState().setSelection('arrangement', { clipIds: [clipId] }); });
+        act(() => { useEditingContextStore.getState().setViewport('arrangement', { tool: key === 'v' ? 'erase' : 'select' }); });
+        focusRoll(container);
+        const before = arrangementFingerprint({ withTool: false });
+        const historyBefore = useHistoryStore.getState().cursor;
+
+        act(() => { resolveKeydown(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })); });
+
+        expect(useEditingContextStore.getState().viewports.arrangement.tool).toBe(tool);
+        expect(arrangementFingerprint({ withTool: false })).toBe(before);
+        expect(useHistoryStore.getState().cursor).toBe(historyBefore);
         expect(useUiViewStore.getState().surface).toBe('arrangement');
     });
 
