@@ -1164,8 +1164,10 @@ function taken() {
     const x = Number(sets.get("x"));
     const y = Number(sets.get("y"));
     if (from.kind === "draw.arrow") {
-      if (!sets.has("from")) spots.push({ x, y });
-      if (!sets.has("to")) spots.push({ x: Number(sets.get("x2")), y: Number(sets.get("y2")) });
+      // An end follows only a thing that is there; a name of nothing leaves it free.
+      const follows = (end) => sets.has(end) && (state.made.has(unquote(sets.get(end))) || state.layout.nodes.has(unquote(sets.get(end))));
+      if (!follows("from")) spots.push({ x, y });
+      if (!follows("to")) spots.push({ x: Number(sets.get("x2")), y: Number(sets.get("y2")) });
     } else if (from.kind === "draw.ink") {
       const points = unquote(sets.get("points") ?? "").split(/\s+/).filter(Boolean).map((point) => point.split(",").map(Number));
       for (const [px, py] of [[0, 0], ...points]) if (!Number.isNaN(px) && !Number.isNaN(py)) spots.push({ x: x + px, y: y + py });
