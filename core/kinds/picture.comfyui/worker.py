@@ -167,23 +167,38 @@ def make(inputs):
     prompt_id = reply.get("prompt_id", prompt_id)
     until = time.monotonic() + number(inputs, "wait")
     running = False
+
+    def late():
+        stop(base, prompt_id)
+        return Failed(f"ComfyUI did not finish in {number(inputs, 'wait'):g} s "
+                      "(the job was taken off its queue; raise 'wait' for slow models)")
+
+    def ask(path):
+        # No question waits longer than the job may still take.
+        left = until - time.monotonic()
+        if left <= 0:
+            raise late()
+        try:
+            return http("GET", base + path, timeout=min(60, left), what="ComfyUI")
+        except Failed:
+            if time.monotonic() >= until:
+                raise late() from None
+            stop(base, prompt_id)
+            raise
+
     while True:
-        status, data = http("GET", base + "/history/" + prompt_id, what="ComfyUI")
+        status, data = ask("/history/" + prompt_id)
         entry = json_of(data, "ComfyUI").get(prompt_id) if status == 200 else None
         # ComfyUI writes a job's history when the job has ended, either way.
         if entry:
             break
-        if time.monotonic() > until:
-            stop(base, prompt_id)
-            raise Failed(f"ComfyUI did not finish in {number(inputs, 'wait'):g} s "
-                         "(the job was taken off its queue; raise 'wait' for slow models)")
         if not running:
-            status, data = http("GET", base + "/queue", what="ComfyUI")
+            status, data = ask("/queue")
             queue = json_of(data, "ComfyUI") if status == 200 else {}
             if any(prompt_id in item for item in queue.get("queue_running", [])):
                 running = True
                 progress(0.3)
-        time.sleep(0.25)
+        time.sleep(min(0.25, max(0, until - time.monotonic())))
     state = entry.get("status", {})
     if state.get("status_str") == "error":
         said = [m[1] for m in state.get("messages", [])
