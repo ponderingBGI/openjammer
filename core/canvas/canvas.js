@@ -1133,6 +1133,7 @@ function freeId(base) {
 // ---- Copies -------------------------------------------------------------------
 
 let clip = null; // what was copied: nodes, the wires into them and drawings
+const claimed = new Set(); // names given to copies that have not arrived yet
 
 // What is chosen, as it is now, for a copy to be made of.
 function taken() {
@@ -1141,6 +1142,7 @@ function taken() {
   if (state.chosen?.drawn) keys.add(`drawn:${state.chosen.drawn}`);
   const nodes = [];
   const drawn = [];
+  const spots = [];
   for (const key of keys) {
     const id = key.slice(key.indexOf(":") + 1);
     const from = key.startsWith("node:") ? state.patch.nodes.get(id) : state.layout.nodes.get(id);
@@ -1148,6 +1150,7 @@ function taken() {
     const copy = { id, kind: from.kind, sets: [...from.sets] };
     if (key.startsWith("node:")) {
       nodes.push({ ...copy, at: { ...place(id) } });
+      spots.push(nodes.at(-1).at);
       continue;
     }
     // A place that is left out stands at its default; it is written down, so
@@ -1155,11 +1158,25 @@ function taken() {
     const places = { x: 0, y: 0, ...(from.kind === "draw.arrow" ? { x2: 100, y2: 0 } : {}) };
     for (const [name, value] of Object.entries(places)) if (!from.sets.has(name)) copy.sets.push([name, String(value)]);
     drawn.push(copy);
+    // Where it is seen to begin: an end of an arrow that follows a thing is
+    // drawn at that thing, and ink runs from its first point.
+    const sets = new Map(copy.sets);
+    const x = Number(sets.get("x"));
+    const y = Number(sets.get("y"));
+    if (from.kind === "draw.arrow") {
+      if (!sets.has("from")) spots.push({ x, y });
+      if (!sets.has("to")) spots.push({ x: Number(sets.get("x2")), y: Number(sets.get("y2")) });
+    } else if (from.kind === "draw.ink") {
+      const points = unquote(sets.get("points") ?? "").split(/\s+/).filter(Boolean).map((point) => point.split(",").map(Number));
+      for (const [px, py] of [[0, 0], ...points]) if (!Number.isNaN(px) && !Number.isNaN(py)) spots.push({ x: x + px, y: y + py });
+    } else spots.push({ x, y });
   }
   const ids = new Set(nodes.map((node) => node.id));
   // A wire into a copied node is copied with it, wherever it comes from.
   const wires = state.patch.wires.filter((wire) => ids.has(split(wire.to)[0])).map((wire) => ({ ...wire }));
-  return nodes.length || drawn.length ? { nodes, drawn, wires } : null;
+  // The top left corner of all of it, for a paste to count from.
+  const corner = spots.length ? { x: Math.min(...spots.map((spot) => spot.x)), y: Math.min(...spots.map((spot) => spot.y)) } : { x: 0, y: 0 };
+  return nodes.length || drawn.length ? { nodes, drawn, wires, corner } : null;
 }
 
 // Make what was copied again, moved by a step, as one edit; the copies are
@@ -1167,11 +1184,15 @@ function taken() {
 async function again(from, dx, dy) {
   if (!from) return;
   const names = new Map();
-  const used = new Set();
+  // Names of copies that are on their way are taken too, so that a second
+  // copy made before the first has arrived gets names of its own.
+  const used = claimed;
+  const mine = [];
   const name = (id) => {
     let made = freeId(id.replace(/\d+$/, "") || id);
     for (let n = 2; used.has(made); n++) made = freeId(`${id.replace(/\d+$/, "") || id}${n}`);
     used.add(made);
+    mine.push(made);
     names.set(id, made);
     return made;
   };
@@ -1198,7 +1219,9 @@ async function again(from, dx, dy) {
     if (!names.has(source) && !state.patch.nodes.has(source)) continue;
     lines.push(`wire ${names.get(source) ?? source}.${output} -> ${names.get(target)}.${input}`);
   }
-  if (!(await act(lines))) return;
+  const done = await act(lines);
+  for (const made of mine) claimed.delete(made);
+  if (!done) return;
   draw();
   document.activeElement?.blur?.();
   group([...from.nodes.map((node) => `node:${names.get(node.id)}`), ...from.drawn.map((item) => `drawn:${names.get(item.id)}`)]);
@@ -1783,19 +1806,17 @@ addEventListener("keydown", (event) => {
       group([...[...state.patch.nodes.keys()].map((id) => `node:${id}`), ...drawn.map(([id]) => `drawn:${id}`)]);
     } else if (k === "d") {
       event.preventDefault();
-      again(taken(), 24, 24);
-    } else if (k === "c" && !String(getSelection()) && taken()) {
+      // Not in the middle of a move: what is carried is not written down yet.
+      if (!drag) again(taken(), 24, 24);
+    } else if (k === "c" && !drag && !String(getSelection()) && taken()) {
       clip = taken();
       const count = clip.nodes.length + clip.drawn.length;
       say(`${count} copied: Ctrl+V makes ${count === 1 ? "it" : "them"} again where the pointer is.`);
     } else if (k === "v" && clip) {
       event.preventDefault();
       // The copies come where the pointer is, by their top left corner.
-      const spots = [...clip.nodes.map((node) => node.at), ...clip.drawn.map((item) => Object.fromEntries(item.sets.filter(([key]) => key === "x" || key === "y").map(([key, value]) => [key, Number(value)])))];
-      const left = Math.min(...spots.map((spot) => spot.x ?? 0));
-      const top = Math.min(...spots.map((spot) => spot.y ?? 0));
       const at = toWorld(state.pointer.x, state.pointer.y);
-      again(clip, at.x - left, at.y - top);
+      again(clip, at.x - clip.corner.x, at.y - clip.corner.y);
     }
     return;
   }
