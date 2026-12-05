@@ -467,6 +467,30 @@ describe('arrangementStore — the timeline SSOT + command-log', () => {
         expect(store().recordError).toContain('publish rejected');
     });
 
+    it('a take that runs to the song end is finalized even after a gesture republished the preview mid-take', async () => {
+        vi.useFakeTimers();
+        const unsubscribeLiveNotes = vi.fn();
+        executorSpies.subscribeLiveNotes.mockImplementationOnce(() => unsubscribeLiveNotes);
+        const trackId = store().arrangement!.tracks[0]!.id!;
+        store().armTrack(trackId, true);
+        await store().record();
+        expect(store().isRecording).toBe(true);
+
+        // A mixer gesture committed while recording republishes the preview,
+        // which replaces the end-of-song callback.
+        store().beginGesture('pan');
+        store().previewGesture({ kind: 'setTrackPan', trackId, pan: 0.5 });
+        store().commitGesture();
+
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(store().isPlaying).toBe(false);
+        expect(store().isRecording).toBe(false);
+        expect(store().recordStartTick).toBeNull();
+        expect(store().recordingBindings).toEqual([]);
+        expect(executorSpies.stopArrangementRecording).toHaveBeenCalledTimes(1);
+        expect(unsubscribeLiveNotes).toHaveBeenCalledTimes(1);
+    });
+
     it('TL-17 rejects recording completion from an earlier document generation', async () => {
         let releaseCapture!: () => void;
         executorSpies.stopArrangementRecording.mockImplementationOnce(() => new Promise((resolve) => {
