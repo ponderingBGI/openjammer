@@ -609,7 +609,7 @@ function App() {
       {/* The first run: three taps over the REAL studio, blurred behind it.
           Suppressed in Safe Mode — two aria-modal dialogs must never co-render
           (a held note beats a glitch: one calm surface at a time). */}
-      {!recovery.safeMode && <OnboardingHost onActivate={handleActivate} />}
+      {!recovery.safeMode && !isCoreMode() && <OnboardingHost onActivate={handleActivate} />}
 
       <div
         className={`surface-layer ${surface === 'canvas' ? 'surface-transition-in' : exitingSurface === 'canvas' ? 'surface-transition-out' : ''}`}
