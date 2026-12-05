@@ -78,6 +78,18 @@ impl Page {
         String::from_utf8(self.memory.data(&self.store)[at..at + length].to_vec()).unwrap()
     }
 
+    /// Say `blob <hash>` with these bytes as its body, as a page gives the
+    /// bytes a `blob:` constant names.
+    fn give(&mut self, hex: &str, bytes: &[u8]) -> String {
+        let mut request = format!("blob {hex}\n").into_bytes();
+        request.extend_from_slice(bytes);
+        let at = self.call::<u32, u32>("oj_request", request.len() as u32) as usize;
+        self.memory.data_mut(&mut self.store)[at..at + request.len()].copy_from_slice(&request);
+        let length = self.call::<f64, u32>("oj_say", 0.0) as usize;
+        let at = self.call::<(), u32>("oj_answer", ()) as usize;
+        String::from_utf8(self.memory.data(&self.store)[at..at + length].to_vec()).unwrap()
+    }
+
     /// The pixels of the picture the last `pixels` request named.
     fn pixels(&mut self) -> Vec<u8> {
         let at = self.call::<(), u32>("oj_pixels", ()) as usize;
@@ -220,6 +232,18 @@ fn a_page_runs_every_example_to_the_samples_the_host_renders() {
         let mut page = page_with_kinds(&loaded.library);
         let text = std::fs::read_to_string(&path).unwrap();
         assert_eq!(page.say(&format!("load\n{text}")), "ok", "{name}");
+        // The page gives the bytes the patch names, as it fetched them.
+        let mut store = oj::blobs::Store::beside(&path);
+        for hash in oj::blobs::named(&loaded.patch).keys() {
+            let hex = oj::hash::hex(hash);
+            assert!(page.say("missing").contains(&hex), "{name}");
+            let bytes = store.get(hash).unwrap();
+            let mut wrong = bytes.to_vec();
+            wrong[0] ^= 1;
+            assert!(page.give(&hex, &wrong).ends_with("refused"), "{name}");
+            assert_eq!(page.give(&hex, &bytes), "ok", "{name}");
+            assert_eq!(page.say("missing"), "ok", "{name}");
+        }
         assert_eq!(page.say(&format!("run {rate}")), "ok", "{name}");
         let mut samples = Vec::new();
         let mut prints = Vec::new();
@@ -275,7 +299,7 @@ fn a_page_runs_every_example_to_the_samples_the_host_renders() {
         }
         ran += 1;
     }
-    assert!(ran >= 9, "{ran} examples");
+    assert!(ran >= 10, "{ran} examples");
 }
 
 #[test]
@@ -405,4 +429,34 @@ fn the_core_runs_as_one_module_with_no_imports() {
         "{said}"
     );
     assert!(ask("patch").contains("is node lp audio.lowpass cutoff=800"));
+}
+
+#[test]
+fn a_page_plays_a_patch_before_its_blobs_and_takes_them_while_it_runs() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/kick.oj");
+    let loaded = oj::load(&path, &[]).unwrap();
+    let mut page = page_with_kinds(&loaded.library);
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(page.say(&format!("load\n{text}")), "ok");
+    assert_eq!(page.say("run 48000"), "ok");
+    let mut told = Vec::new();
+    let mut before = Vec::new();
+    for _ in 0..20 {
+        before.extend(page.run(oj::BLOCK));
+        told.extend(page.say("told").lines().map(str::to_string));
+    }
+    // It runs, silent where the sample would be, and says once what it lacks.
+    assert!(before.iter().all(|s| *s == 0.0));
+    let (hash, _) = oj::blobs::named(&loaded.patch).into_iter().next().unwrap();
+    let hex = oj::hash::hex(&hash);
+    let missing: Vec<&String> = told.iter().filter(|l| l.starts_with("missing")).collect();
+    assert_eq!(missing, [&format!("missing blob:{hex}")]);
+    let bytes = oj::blobs::Store::beside(&path).get(&hash).unwrap();
+    assert_eq!(page.give(&hex, &bytes), "ok");
+    // The next beat plays it.
+    let mut after = Vec::new();
+    for _ in 0..200 {
+        after.extend(page.run(oj::BLOCK));
+    }
+    assert!(after.iter().any(|s| s.abs() > 0.1));
 }

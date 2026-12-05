@@ -20,11 +20,18 @@
 //!   `layout merge <line>`.
 //! - `audio`: the device the patch plays on and what it has played, or
 //!   `audio off` when it plays on none.
+//! - `missing`: a `missing blob:<hash>...` line for each blob the patch
+//!   names whose bytes are not here. `fetch <hash>` answers with the bytes
+//!   of a blob the patch names, in `blob <hash> <size> <offset> <base64>`
+//!   lines of at most [`crate::blobs::PIECE`] bytes each. The same lines,
+//!   said to the engine, give it the bytes of a blob it lacks: each is
+//!   checked, and the whole against its hash.
 //! - `stop` ends the service and `bye` ends the conversation.
 //!
 //! To every client the engine says `op <op>` for each op it took from anyone,
 //! in order, `failed <reason>` when a node fails, `print <node> <text>` for
-//! a `ctl.print`, `reloaded` when the patch file was changed by something
+//! a `ctl.print`, `missing <blob>` once for each blob the patch names whose
+//! bytes are not here, `reloaded` when the patch file was changed by something
 //! else and taken over, `problem <reason>` when a file on disk or the sound
 //! device could not be used, and `underrun <times> <milliseconds>` at most
 //! once a second when the sound card was given silence because the engine
@@ -320,6 +327,12 @@ struct Service {
     midi_maker: Option<midi::Maker>,
     /// Messages taken off the MIDI rings, made once and used again.
     taken: Vec<(Instant, midi::Message)>,
+    /// The stored bytes of the patch.
+    store: crate::blobs::Store,
+    /// Blobs whose bytes are not here, with what was said about them.
+    lacking: std::collections::BTreeMap<[u8; 32], String>,
+    /// The bytes of blobs that are arriving in pieces.
+    arriving: HashMap<[u8; 32], Vec<u8>>,
 }
 
 /// Serve a patch until a client says `stop`. `ready` is called once the
@@ -346,6 +359,15 @@ pub fn serve(
         .map_or(options.sample_rate, |s| s.format().rate);
     let mut player = Player::new(program, &loaded.library, sample_rate).map_err(|e| vec![e])?;
     player.sandbox.results.dir = crate::results_dir();
+    // The bytes the patch names are in place before anything runs.
+    let mut store = crate::blobs::Store::beside(path);
+    let named = crate::blobs::named(&loaded.patch);
+    let mut lacking = std::collections::BTreeMap::new();
+    for (hash, lack) in player.stock(&mut store) {
+        let line = crate::blobs::say_lack(path, &store, &hash, named.get(&hash), &lack);
+        eprintln!("note: {line}");
+        lacking.insert(hash, line);
+    }
     player.prime();
 
     let at = meeting_point(path);
@@ -397,6 +419,9 @@ pub fn serve(
         midi: None,
         midi_maker: options.midi.clone(),
         taken: Vec::new(),
+        store,
+        lacking,
+        arriving: HashMap::new(),
     };
     service.want_midi();
     // The ring is filled before the device starts, so that it starts with
@@ -1035,7 +1060,117 @@ impl Service {
         self.running.clone_from(&self.specs);
         self.broken = false;
         self.want_midi();
+        self.restock();
         Ok(())
+    }
+
+    /// Give the running patch the bytes it names, and say once for each
+    /// blob whose bytes are not here.
+    fn restock(&mut self) {
+        let named = crate::blobs::named(&self.patch);
+        let mut lacking = std::collections::BTreeMap::new();
+        for (hash, lack) in self.player.stock(&mut self.store) {
+            let line =
+                crate::blobs::say_lack(&self.path, &self.store, &hash, named.get(&hash), &lack);
+            lacking.insert(hash, line);
+        }
+        let new: Vec<String> = lacking
+            .keys()
+            .filter(|hash| !self.lacking.contains_key(*hash))
+            .map(|hash| format!("missing {}", crate::blobs::describe(hash, named.get(hash))))
+            .collect();
+        self.arriving.retain(|hash, _| lacking.contains_key(hash));
+        self.lacking = lacking;
+        for line in new {
+            self.tell_all(&line);
+        }
+    }
+
+    /// `missing` lines for every blob whose bytes are not here.
+    fn missing(&self) -> Vec<String> {
+        let named = crate::blobs::named(&self.patch);
+        let lines = self
+            .lacking
+            .keys()
+            .map(|hash| format!("missing {}", crate::blobs::describe(hash, named.get(hash))));
+        lines.collect()
+    }
+
+    /// The bytes of a blob the patch names, as `blob` lines.
+    fn fetch(&mut self, hex: &str) -> Result<Vec<String>, Vec<String>> {
+        let hash = crate::hash::parse_hex(hex)
+            .ok_or_else(|| vec![format!("'{hex}' is not a hash: 64 small hex digits")])?;
+        if !crate::blobs::named(&self.patch).contains_key(&hash) {
+            return Err(vec![format!("the patch names no blob {hex}")]);
+        }
+        let blob = self
+            .store
+            .get(&hash)
+            .map_err(|_| vec![format!("the bytes of blob {hex} are not here either")])?;
+        if blob.is_empty() {
+            return Ok(vec![format!("blob {hex} 0 0")]);
+        }
+        let pieces = blob.chunks(crate::blobs::PIECE).enumerate();
+        let lines = pieces.map(|(i, piece)| {
+            let offset = i * crate::blobs::PIECE;
+            let text = crate::ws::base64(piece);
+            format!("blob {hex} {} {offset} {text}", blob.len())
+        });
+        Ok(lines.collect())
+    }
+
+    /// Take one piece of the bytes of a blob the patch names and lacks. The
+    /// pieces come in order; once all are here they are checked against the
+    /// hash, kept beside the patch and given to the inputs that name them.
+    fn take_piece(&mut self, words: &[&str]) -> Result<Vec<String>, Vec<String>> {
+        use oj_core::abi::MAX_BLOB;
+        let (hex, size, offset, text) = match words {
+            [hex, size, offset] => (*hex, *size, *offset, ""),
+            [hex, size, offset, text] => (*hex, *size, *offset, *text),
+            _ => {
+                return Err(vec![
+                    "expected: blob <hash> <size> <offset> <base64>".to_string()
+                ])
+            }
+        };
+        let hash = crate::hash::parse_hex(hex)
+            .ok_or_else(|| vec![format!("'{hex}' is not a hash: 64 small hex digits")])?;
+        let (Ok(size), Ok(offset)) = (size.parse::<usize>(), offset.parse::<usize>()) else {
+            return Err(vec!["the size and the offset are whole numbers".to_string()]);
+        };
+        if !self.lacking.contains_key(&hash) {
+            // Only bytes the patch asks for are taken, so that nobody can
+            // fill this computer's disk with what no patch names.
+            return Err(vec![format!("the patch does not lack blob {hex}")]);
+        }
+        if size > MAX_BLOB {
+            return Err(vec![format!(
+                "{size} bytes is more than a blob may hold ({MAX_BLOB} bytes)"
+            )]);
+        }
+        let piece =
+            crate::ws::unbase64(text).ok_or_else(|| vec!["the piece is not base64".to_string()])?;
+        let had = self.arriving.get(&hash).map_or(0, Vec::len);
+        if offset != had || had + piece.len() > size || (piece.is_empty() && size > 0) {
+            self.arriving.remove(&hash);
+            return Err(vec![format!(
+                "blob {hex}: the piece at {offset} does not follow the {had} bytes that came, so they are let go"
+            )]);
+        }
+        let bytes = self.arriving.entry(hash).or_default();
+        bytes.extend_from_slice(&piece);
+        if bytes.len() < size {
+            return Ok(Vec::new());
+        }
+        let bytes = self.arriving.remove(&hash).unwrap_or_default();
+        if crate::hash::of(&bytes) != hash {
+            return Err(vec![format!(
+                "blob {hex}: the bytes that came are not the ones its hash names, so they are let go"
+            )]);
+        }
+        self.store.put(&bytes).map_err(|e| vec![e])?;
+        self.restock();
+        Ok(Vec::new())
     }
 
     /// Take over the patch file as something else wrote it.
@@ -1143,6 +1278,9 @@ impl Service {
                 .sound
                 .as_ref()
                 .map_or_else(|| "audio off".to_string(), Sound::describe)]),
+            ["missing"] => Ok(self.missing()),
+            ["fetch", hash] => self.fetch(hash),
+            ["blob", rest @ ..] => self.take_piece(rest),
             ["sync"] => self.start_sync_in_turn().map(|()| {
                 // A layout that cannot be read does not keep the patch from
                 // being synced: its problems are said, and it is left out.
@@ -1156,6 +1294,8 @@ impl Service {
                 let ops = self.sync.iter().flat_map(|(doc, _)| doc.ops());
                 let mut lines: Vec<String> = ops.map(|op| format!("stamped {op}")).collect();
                 lines.extend(layout);
+                // Whoever syncs may hold the bytes this side lacks.
+                lines.extend(self.missing());
                 lines
             }),
             ["merge", ..] => {
@@ -1180,7 +1320,7 @@ impl Service {
                 self.op(line)
             }
             [word, ..] => Err(vec![format!(
-                "unknown request '{word}' (an op, note, watch, unwatch, pixels, patch, kinds, check, audio, time, notes, layout, sync, merge, stop or bye)"
+                "unknown request '{word}' (an op, note, watch, unwatch, pixels, patch, kinds, check, audio, time, notes, layout, sync, merge, missing, fetch, blob, stop or bye)"
             )]),
         };
         match answer {

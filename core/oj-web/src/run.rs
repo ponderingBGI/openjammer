@@ -12,9 +12,9 @@
 //! memory as far as the browser lets it. A page that runs kinds it does not
 //! trust runs this in a worker thread, which it can end.
 
-use oj_core::abi::{self, Layout, MAX_BLOB};
+use oj_core::abi::{self, Layout, Placed, Shelf, MAX_BLOB};
 use oj_core::{compile, Beat, Blob, Const, Engine, Io, Kinds, Patch, Program, Slot, Step, AUDIO};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 /// The most frames one block may have: the size a page's audio thread asks for.
 pub const BLOCK: usize = 128;
@@ -56,9 +56,10 @@ struct Module {
     /// A copy of the kind's memory from its table on: the ports, then room
     /// that is not used here for the node states, then the blobs of a run.
     mirror: Vec<u8>,
-    /// The input blobs the last run left in memory, and where they start.
-    laid: Vec<Blob>,
-    laid_at: usize,
+    /// The input blobs runs left in the kind's memory.
+    shelf: Shelf,
+    /// Where the blobs of the run under way lie.
+    placed: Placed,
 }
 
 /// The modules the page loaded, under the numbers the page keeps them by.
@@ -208,6 +209,10 @@ pub struct Stage {
     fresh: bool,
     /// The blobs the node being run published: where, and the bytes.
     got: Vec<(usize, Vec<u8>)>,
+    /// The bytes of `blob:` constants the page gave, checked, by hash.
+    given: BTreeMap<[u8; 32], Blob>,
+    /// The hashes whose bytes the page was told are missing.
+    said_missing: BTreeSet<[u8; 32]>,
 }
 
 impl Stage {
@@ -251,8 +256,8 @@ impl Stage {
             room,
             mebibytes,
             mirror,
-            laid: Vec::new(),
-            laid_at: 0,
+            shelf: Shelf::default(),
+            placed: Placed::default(),
         });
         // A block under way may point into what is let go here.
         self.stop_block();
@@ -315,7 +320,7 @@ impl Stage {
         for module in self.modules.held.values_mut() {
             module.next_state = module.layout.end;
             module.free.clear();
-            module.laid.clear();
+            module.shelf.clear();
         }
         self.stop_block();
         self.swap(program, kinds);
@@ -333,7 +338,7 @@ impl Stage {
                 self.seen.remove(&pending.node);
             }
             if let Some(module) = self.modules.held.get_mut(&pending.module) {
-                module.laid.clear();
+                module.shelf.clear();
             }
             if let Some(state) = self.states.get_mut(&pending.node) {
                 state.clean = pending.was_clean;
@@ -457,6 +462,7 @@ impl Stage {
             .max()
             .unwrap_or(0);
         let mut engine = Engine::new(program, self.sample_rate as f32, BLOCK);
+        self.stock(&mut engine);
         match self.going.take() {
             Some(mut going) => {
                 let fresh = going.beat.swap(going.engine.program(), engine.program());
@@ -580,7 +586,7 @@ impl Stage {
         // node that is given the same ones copies them again.
         let pending = self.pending.as_ref().map(|pending| pending.module);
         if let Some(module) = pending.and_then(|k| self.modules.held.get_mut(&k)) {
-            module.laid.clear();
+            module.shelf.clear();
         }
         self.with_step(|stage, plan, step, io| stage.fault(plan, step, io, reason));
         self.finish_step();
@@ -737,27 +743,20 @@ impl Stage {
         let fresh = self.fresh;
         let module = &mut self.modules[k];
         let table = module.layout.table;
-        // Blobs go after the last node state, one after another. The kind
-        // writes its own after them.
+        // Blobs go after the last node state, and stay there while
+        // something reads them. The kind writes its own after them.
         let arena = module.next_state.next_multiple_of(16);
-        let mut copy = false;
-        let mut need = 0;
+        module.placed.end = arena;
         if module.layout.has_blobs {
-            let blobs = || {
-                let ins = step.ins.iter();
-                ins.filter(|i| matches!(i.slot, Slot::Blob(_)))
-                    .map(|i| io.blob(i))
-            };
-            copy = module.laid_at != arena
-                || module.laid.len() != blobs().count()
-                || !module
-                    .laid
-                    .iter()
-                    .zip(blobs())
-                    .all(|(a, b)| Blob::ptr_eq(a, b));
-            need = blobs().map(|b| b.len().next_multiple_of(16)).sum();
-            if arena + need > module.room {
-                module.laid.clear();
+            let blobs = step
+                .ins
+                .iter()
+                .filter(|i| matches!(i.slot, Slot::Blob(_)))
+                .map(|i| io.blob(i));
+            if !module
+                .shelf
+                .place(arena, blobs, module.room, &mut module.placed)
+            {
                 let reason = format!(
                     "it was given more than the {} MiB its kind may use",
                     module.mebibytes
@@ -765,17 +764,16 @@ impl Stage {
                 self.fault(plan, step, io, &reason);
                 return false;
             }
-            if copy {
-                module.laid = blobs().cloned().collect();
-                module.laid_at = arena;
+            if module.mirror.len() < module.placed.end - table {
+                module.mirror.resize(module.placed.end - table, 0);
             }
-            if module.mirror.len() < arena + need - table {
-                module.mirror.resize(arena + need - table, 0);
-            }
+        } else {
+            module.placed.at.clear();
+            module.placed.copy.clear();
         }
         let layout = &module.layout;
         layout.clear_outputs(step, io, &mut module.mirror, table, fresh);
-        layout.write_inputs(step, io, &mut module.mirror, table, arena, copy);
+        layout.write_inputs(step, io, &mut module.mirror, table, &module.placed);
         let k = k as u32;
         // A node starts with a state of zeros, and a job starts with one
         // every time: it is a function of its inputs.
@@ -796,9 +794,13 @@ impl Stage {
         let at = module.mirror.as_ptr() as usize;
         let ports = [table as u32, at as u32, (layout.end - table) as u32];
         self.queue.push_back(order(WRITE, k, ports, 0));
-        if copy && need > 0 {
-            let blobs = [arena as u32, (at + arena - table) as u32, need as u32];
-            self.queue.push_back(order(WRITE, k, blobs, 0));
+        for (place, blob) in &module.placed.copy {
+            let blob = [
+                *place as u32,
+                (at + place - table) as u32,
+                blob.len() as u32,
+            ];
+            self.queue.push_back(order(WRITE, k, blob, 0));
         }
         let call = [planned.state as u32, table as u32, io.frames as u32];
         self.queue
@@ -898,6 +900,36 @@ impl Stage {
     }
 
     /// Keep a line for the page. A page that never asks loses the oldest.
+    /// Give `engine` the bytes the page gave for its `blob:` constants, and
+    /// tell the page once about each it has not given.
+    fn stock(&mut self, engine: &mut Engine) {
+        for (hash, given) in engine.stored() {
+            match self.given.get(&hash) {
+                Some(blob) => drop(engine.give(&hash, blob)),
+                None if !given && self.said_missing.insert(hash) => {
+                    self.tell(format!("missing blob:{}", oj_core::hash::hex(&hash)));
+                }
+                None => {}
+            }
+        }
+    }
+
+    /// Take the bytes of a `blob:` constant, which the caller checked
+    /// against their hash. Inputs that name them hold them from the next
+    /// node that runs on.
+    pub fn give(&mut self, hash: [u8; 32], bytes: Blob) {
+        if let Some(going) = &mut self.going {
+            going.engine.give(&hash, &bytes);
+        }
+        self.said_missing.remove(&hash);
+        self.given.insert(hash, bytes);
+    }
+
+    /// Whether the page gave the bytes of this hash.
+    pub fn has(&self, hash: &[u8; 32]) -> bool {
+        self.given.contains_key(hash)
+    }
+
     fn tell(&mut self, line: String) {
         if self.told.len() >= TOLD {
             self.told.remove(0);

@@ -30,6 +30,8 @@
 //! | `told` | `print <node> <text>` and `failed <reason>` lines since it was last asked: the newest 1,000, so ask often enough |
 //! | `watch <node>.<port>` | `value <port> <what the output holds now>` |
 //! | `pixels <node>` or `pixels <node>.<port>` | `pixels <what> <width>x<height>` for the picture a `picture.out` node last read or an output holds; its pixels are at [`oj_pixels`] |
+//! | `blob <hash>` with the bytes as its body | the bytes a `blob:` constant names, checked against the hash; `ok`, or `refused` when they are not those bytes |
+//! | `missing` | `missing blob:<hash>[:name]` for each blob the patch names whose bytes the page has not given |
 //!
 //! An op that would break a patch that compiles is refused. A patch that a
 //! merge left broken takes any op that applies, so that it can be mended.
@@ -48,8 +50,8 @@
 //! ```
 
 use oj_core::{
-    check_layout, compile, diff, parse_kind, stale_places, tidy_layout, Clock, Doc, Kinds, Op,
-    Patch, Stamped,
+    check_layout, compile, diff, parse_kind, stale_places, tidy_layout, Clock, Const, Doc, Kinds,
+    Op, Patch, Stamped,
 };
 use std::cell::RefCell;
 
@@ -98,6 +100,28 @@ impl Session {
         };
         lines.push(last.to_string());
         lines.join("\n")
+    }
+
+    /// Take the bytes of a `blob:` constant, said as the request
+    /// `blob <hash>` with the bytes as its body. They are checked against
+    /// the hash, and answered like any request.
+    pub fn give(&mut self, hex: &str, bytes: &[u8]) -> String {
+        let hash = oj_core::hash::parse_hex(hex);
+        let refused = |why: String| format!("why {why}\nrefused");
+        let Some(hash) = hash else {
+            return refused(format!("'{hex}' is not a hash: 64 small hex digits"));
+        };
+        if bytes.len() > oj_core::abi::MAX_BLOB {
+            return refused(format!(
+                "{} bytes is more than a blob may hold",
+                bytes.len()
+            ));
+        }
+        if oj_core::hash::of(bytes) != hash {
+            return refused(format!("the bytes are not the ones blob {hex} names"));
+        }
+        self.stage.give(hash, oj_core::Blob::from(bytes));
+        "ok".to_string()
     }
 
     /// Start a block of sound of the running patch, see [`Stage::run`].
@@ -171,6 +195,21 @@ impl Session {
                 Ok(Vec::new())
             }
             ["told"] if !layout => Ok(self.stage.told()),
+            ["missing"] if !layout => {
+                let mut lines = Vec::new();
+                for node in &self.main.patch.nodes {
+                    for (_, value) in &node.sets {
+                        let Const::Blob { hash, .. } = value else {
+                            continue;
+                        };
+                        let line = format!("missing {value}");
+                        if !self.stage.has(hash) && !lines.contains(&line) {
+                            lines.push(line);
+                        }
+                    }
+                }
+                Ok(lines)
+            }
             ["watch", port] if !layout => {
                 let now = self.stage.read(port).map_err(|why| vec![why])?;
                 Ok(vec![format!("value {port} {now}")])
@@ -375,8 +414,18 @@ pub extern "C" fn oj_request(len: usize) -> *mut u8 {
 /// length of the answer, which is at [`oj_answer`] until the next request.
 #[no_mangle]
 pub extern "C" fn oj_say(now: f64) -> usize {
-    let request = REQUEST.with_borrow(|request| String::from_utf8_lossy(request).into_owned());
-    let answer = SESSION.with_borrow_mut(|session| session.say(&request, now.max(0.0) as u64));
+    // The body of `blob <hash>` is bytes, not text, and is taken as it is.
+    let given = REQUEST.with_borrow(|request| {
+        let end = request.iter().position(|b| *b == b'\n')?;
+        let head = std::str::from_utf8(&request[..end]).ok()?;
+        let hex = head.trim().strip_prefix("blob ")?.trim().to_string();
+        let answer = SESSION.with_borrow_mut(|session| session.give(&hex, &request[end + 1..]));
+        Some(answer)
+    });
+    let answer = given.unwrap_or_else(|| {
+        let request = REQUEST.with_borrow(|request| String::from_utf8_lossy(request).into_owned());
+        SESSION.with_borrow_mut(|session| session.say(&request, now.max(0.0) as u64))
+    });
     ANSWER.with_borrow_mut(|kept| {
         *kept = answer;
         kept.len()

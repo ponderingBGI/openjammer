@@ -46,7 +46,7 @@ Every line is an op. The same six ops edit a patch and are the file format:
 
 A parameter is a value input. Wire something into it and it is modulated; leave it unwired and it holds its constant. There is no separate parameter system.
 
-A constant is written by its type: a number as `0.5`, a colour as `red,green,blue` or `red,green,blue,alpha` with no spaces (`1,0.5,0`), and a text in double quotes (`prompt="a red fox"`). Inside the quotes, `\"` is a quote, `\\` a backslash and `\n` a new line.
+A constant is written by its type: a number as `0.5`, a colour as `red,green,blue` or `red,green,blue,alpha` with no spaces (`1,0.5,0`), and a text in double quotes (`prompt="a red fox"`). Inside the quotes, `\"` is a quote, `\\` a backslash and `\n` a new line. Bytes kept outside the patch, such as a sample, are named by their hash: `sample=blob:<hash>:kick.wav` (see [Stored bytes](#stored-bytes-blob-constants)).
 
 `oj op <patch> <op>` applies one op, appends it to the file only if the patch still compiles, and prints the op that undoes it:
 
@@ -127,9 +127,37 @@ A `picture` is one frame of pixels: 8-bit sRGB with straight alpha, four bytes a
 
 `picture.fill`, `picture.blend` and `picture.average` are the shipped kinds. `picture.average` is the bridge to everything else: its `brightness` and `colour` outputs let a picture drive a sound or a lamp with one wire. The host kind `picture.out` shows a picture, and `oj render --pictures DIR` writes the last one each such node read as `DIR/<node>.png`. `examples/wash.oj` fades between two pictures and lets a tone follow the brightness.
 
-`bytes` is anything else, read with `p.bytes(port)` and made with `p.new_bytes(port, len)`. A type name with a dot in it, such as `model.weights`, is a type of your own: the core hands it on untouched and a wire joins it only to a port of the same name. That is how a handle from another system passes through a patch.
+`bytes` is anything else, read with `p.bytes(port)` and made with `p.new_bytes(port, len)`. A patch sets a `bytes` input to stored bytes with a `blob:` constant. A type name with a dot in it, such as `model.weights`, is a type of your own: the core hands it on untouched and a wire joins it only to a port of the same name. That is how a handle from another system passes through a patch.
 
-Text, pictures and bytes are **blobs**: they never change once made, a wire hands on a pointer, and the same bytes written again do not count as a change. A kind with a blob port has value ports only, because blobs are made off the audio clock (see below).
+Text, pictures and bytes are **blobs**: they never change once made, a wire hands on a pointer, and the same bytes written again do not count as a change. A kind that makes a blob has value ports only, because blobs are made off the audio clock (see below). A kind with a stream or an event port may take blobs in: `audio.sample` reads a sample where it lies.
+
+### Stored bytes: blob constants
+
+Some things a patch needs are not a number, a colour or a text: a sample, a recorded loop, a plugin's saved state, a key map, a soundfont. A patch names such bytes by their SHA-256 and never holds them:
+
+```
+node kick audio.sample sample=blob:e64574dc2c2eb8c2c4ef6d42daae2751d37c9d46055a51ebb98cdf836b316d0c:kick.wav
+```
+
+- The constant is `blob:` and the 64 small hex digits of the hash, and after another colon a name for people, which may be left out. It fits a `bytes` input. Two constants with the same hash name the same bytes, whatever their names.
+- The bytes lie beside the patch in `song.oj.blobs/`, one file each, named by its hash. A folder that many patches share is looked in after it: `OJ_BLOBS`, or `~/.local/share/openjammer/blobs` (an empty `OJ_BLOBS` means none). A file is checked against its name each time it is read, so a damaged or swapped file is never given to a kind.
+- **A patch loads before its bytes.** When the bytes a constant names are not there, or are damaged, the input is empty, as an unwired one is, and the rest runs. `oj render` says so in a note, and a served patch says `missing blob:<hash>...` once to its clients. When the bytes come, the input holds them from the next run of its node on.
+- A kind reads them with `p.bytes(port)`. They are copied into the kind's memory once and stay there while an input reads them, so two nodes that play two samples do not copy them again on every block. They count against the kind's memory limit (256 MiB unless `limit memory` says otherwise) once, however many of its nodes read them. A 50 MB sample fits five times; a kind that holds a large set of samples raises its `limit memory`. The copy is made on the clock of the node that reads them, the audio clock too, when the bytes first arrive.
+- A worker is given them like any other input: `in <port> bytes <length>` and the bytes.
+- A kind's manifest cannot name stored bytes as a default: a patch sets them.
+
+```bash
+oj blob add song.oj kick.wav kick.sample   # keep the file in song.oj.blobs and set kick.sample to it
+oj blob add song.oj kick.wav               # keep it and print the constant, for an op of your own
+oj blob add song.oj kick.wav --shared      # keep it in the shared folder instead
+oj blob list song.oj                       # each blob the patch names: size, where it lies, who reads it
+oj blob check song.oj                      # missing or damaged ones (exit 1), shared ones, unnamed files
+oj blob gc song.oj                         # remove the files beside the patch that nothing names
+```
+
+`oj blob gc` keeps what the patch or its merge log names, since a merge may bring that back. Nothing else removes stored bytes.
+
+`audio.sample` is the shipped kind that reads them: it plays a WAV of 16-bit whole numbers or 32-bit floats, mono or stereo, from the start each time a trigger arrives. `examples/kick.oj` plays a kick drum kept in `examples/kick.oj.blobs`.
 
 ### Events
 
@@ -195,7 +223,7 @@ A clock decides when a node runs. The compiler picks each node's clock; a patch 
 - A node with a stream or an event port runs on the **audio clock**, once per block.
 - A kind whose manifest says `clock own` makes every node of it a clock of its own, ticked by the host at the rate on its first input. Lighting universes and displays will be kinds like this. Such a kind has value ports only.
 - Any other node runs on the clock of the nodes that read it. If they are on different clocks, or nothing reads it, it runs on the audio clock.
-- A node with a text, picture or bytes port never runs on the audio clock, because making one makes new memory. When the rule above would put it there, it runs on the **main clock** instead, which the host ticks 60 times a second.
+- A node with a text, picture or bytes port and no stream or event port never runs on the audio clock, because making a blob makes new memory. When the rule above would put it there, it runs on the **main clock** instead, which the host ticks 60 times a second.
 
 Only values cross between clocks, and the reader sees the latest one. So a slow clock can follow something on the audio clock with one wire and no converter. On a clock of its own a kind's `p.frames` is the number of audio frames until its next tick, as a block's is, which keeps `p.seconds()` right. Before time starts, every node on such a clock or on the main clock runs once with `p.frames` at 0, so its values exist before anything reads them.
 
@@ -231,7 +259,7 @@ out picture value picture
 - **On Linux it is confined** to what it asked for: it reads its own folder, the system's programs and the folders it named, writes a scratch folder and the folders it named, and reaches the network only with `needs net`. Without that line it can open no network socket at all, TCP or UDP. The host on a `needs net` line is for you to read; the system opens or closes the network as a whole. Elsewhere, and on Linux older than 6.2, a worker is not confined: `oj` prints a note, and `OJ_REQUIRE_SANDBOX=1` refuses to start it.
 - The engine starts the program once and keeps it for every job of that kind, so a model is loaded once. A worker that fails, sends something that does not fit its ports, or does not answer in ten minutes (`OJ_JOB_SECONDS` changes that) fails that job, and the next job gets a fresh program.
 
-The two talk over the program's standard input and output. The engine sends `run`, then for each input a line `in <port> <type> <bytes>` followed by that many bytes and a new line, then `end`. The worker answers with any number of `progress <0 to 1>` lines, then for each output `out <port> <type> <bytes>` with its bytes and a new line, then `done`; or with `fail <reason>`. A number travels as text (`0.5`), a colour as four numbers with commas, a text as UTF-8, and a picture as 16 bytes of header (width, height, the format word 1 and a spare word, each four bytes, low byte first) followed by four sRGB bytes a pixel. A worker must send every output its kind has, a line of at most 4096 bytes, and nothing when no job is running; otherwise the job fails. The results of a worker are kept like those of any job.
+The two talk over the program's standard input and output. The engine sends `run`, then for each input a line `in <port> <type> <bytes>` followed by that many bytes and a new line, then `end`. The worker answers with any number of `progress <0 to 1>` lines, then for each output `out <port> <type> <bytes>` with its bytes and a new line, then `done`; or with `fail <reason>`. A number travels as text (`0.5`), a colour as four numbers with commas, a text as UTF-8, bytes (stored ones too) as they are, and a picture as 16 bytes of header (width, height, the format word 1 and a spare word, each four bytes, low byte first) followed by four sRGB bytes a pixel. A worker must send every output its kind has, a line of at most 4096 bytes, and nothing when no job is running; otherwise the job fails. The results of a worker are kept like those of any job.
 
 ### Making pictures with a model
 
@@ -320,16 +348,19 @@ A client says `hello oj 1` and then one request a line. `oj tell` does the greet
 | `kinds` | one `kind <json>` line per kind |
 | `check` | `ok` when the patch file and the kinds on disk are what runs |
 | `layout`, `layout <op>` | the layout file as `at <op>` lines; or an op on it, answered like an op |
-| `sync` | every edit so far as a `stamped <line>`, then `ok`; from then on this client also hears `stamped <line>` for each edit made here |
+| `sync` | every edit so far as a `stamped <line>`, and a `missing` line for each blob whose bytes are not here, then `ok`; from then on this client also hears `stamped <line>` for each edit made here |
 | `merge <stamped op>` | `ok` once the edit is in the log; `op <op>` lines go to everyone for what it changed |
 | `layout merge <stamped op>` | the same for the layout: a client that said `sync` hears `layout stamped <line>` for each edit of the layout, and gives one made elsewhere back with this |
 | `audio` | `audio off`, or the device the patch plays on and what it has played (see [Live sound](#live-sound)) |
 | `note <node> on <key> [<velocity>]`, `note <node> off <key>`, `note <node> off all`, `note <node> bend <amount>`, `note <node> cc <controller> <value>`, `note <node> midi <bytes>`, each with `channel=<1 to 16>` and `at=<frame>` if wanted | `ok`: the note is played on a `keys.in` or `midi.in` node (see [Playing live](#playing-live)) |
 | `time` | `time <frame heard now> <frames made> <sample rate>`: the frames of the patch, counted from its start |
 | `notes` | `notes taken=<n> late=<n> most_late_ms=<ms> waiting=<n>`, then `midi <n> "<name>"` for each MIDI input that is open |
+| `missing` | `missing blob:<hash>[:name] (read by <node.port>, ...)` for each blob the patch names whose bytes are not here |
+| `fetch <hash>` | the bytes of a blob the patch names, as `blob <hash> <size> <offset> <base64>` lines of at most 384 KiB of bytes each; `refused` when they are not here |
+| `blob <hash> <size> <offset> <base64>` | one piece of the bytes of a blob the patch lacks, in order from offset 0. Once all have come they are checked against the hash, kept in `song.oj.blobs` and given to the inputs that name them. Bytes the patch does not lack, a piece out of order, more than 256 MiB, or bytes that are not the ones the hash names are refused and let go |
 | `stop`, `bye` | end the service, or the conversation |
 
-To every client the engine also says `op <op>` for each op it took from anyone, `failed <reason>` when a node fails, `print <node> <text>` for a `ctl.print`, `layout <op>` for each op on the layout, `reloaded` when it took over a patch file that something else changed, `problem <reason>` when a file on disk, the sound device or a MIDI input could not be used, `underrun <times> <milliseconds>` when the sound card was given silence because the engine was late, `played <node> <note>` when another client played a note (`played midi:<n> <note>` for a MIDI input), and `midi opened <n> "<name>"` and `midi closed "<name>"` when a MIDI input comes or goes.
+To every client the engine also says `op <op>` for each op it took from anyone, `failed <reason>` when a node fails, `print <node> <text>` for a `ctl.print`, `layout <op>` for each op on the layout, `missing blob:<hash>...` once for each blob whose bytes are not here, `reloaded` when it took over a patch file that something else changed, `problem <reason>` when a file on disk, the sound device or a MIDI input could not be used, `underrun <times> <milliseconds>` when the sound card was given silence because the engine was late, `played <node> <note>` when another client played a note (`played midi:<n> <note>` for a MIDI input), and `midi opened <n> "<name>"` and `midi closed "<name>"` when a MIDI input comes or goes.
 
 - An op that would not compile is refused and changes nothing. The patch that last compiled keeps running whatever arrives.
 - The engine follows the files. Save the patch in an editor, or run `oj op` on it, and the engine takes the new file over; if it does not compile, the engine says why and keeps running the patch as it was. Edit a kind's `kind.rs` and the rebuilt kind takes the place of the old one between two blocks. Kinds are built on a thread of their own, so the patch does not wait for the compiler.
@@ -441,6 +472,7 @@ A merge always gives a patch, but it may not compile: two wires that are each fi
 
 - `oj merge` refuses a copy whose log is behind its file: run `oj merge <that patch>` where it is edited first, so its edits are stamped by the computer that made them.
 - A patch that never had a log is merged as new work: its nodes and values are added, and what was deleted in it is not deleted here.
+- A `blob:` constant merges like any value: of two `set` on one input, the later wins. The bytes the merged patch names come along: `oj merge` copies those this copy lacks from `theirs/song.oj.blobs`, each checked, and says `took` for each.
 - The name a computer signs with is made up on first use and kept in `~/.config/openjammer/peer`; `OJ_PEER` overrides it. A served patch signs with that name and a short hash of where its file lies, so that two engines of one user never give two edits the same stamp. It says nothing about the person or the computer.
 - A write that a later write to the same input replaces is dropped from the log, so the log stays about as long as the patch plus what was deleted. Delete the log when no copy is left to merge.
 - A library that embeds `oj-core` uses `Doc`, `Clock` and `Stamped` directly: `Doc::stamp` an op made here, `Doc::merge` an op from anywhere, `Doc::patch` for the result.
@@ -462,6 +494,7 @@ oj link song.oj theirs/song.oj        # until one of the engines ends
 - An engine passes an edit it merged on to its other clients that sync, so several engines and pages linked in a row or a ring end up the same.
 - `oj link` reaches engines through their socket files, on this computer. To link with another computer, bring its socket here over a connection you trust (`ssh -L ./theirs/song.oj.sock:/path/there/song.oj.sock`, with a copy of the patch at `theirs/song.oj`). The engine has no door to the network of its own.
 - Start from copies that share a log. Two copies that were each given a log apart count as different work, and their nodes are added to each other.
+- **Stored bytes come along.** When an engine says `missing blob:<hash>`, in the answer to `sync` or after a merge, `oj link` asks the other engine to `fetch` it and hands the `blob` lines it answers to the one that lacks it. An engine takes only bytes its patch names and lacks, in pieces that fit a line, at most 256 MiB, and keeps them only when they are the bytes their hash names. This is the same in every trust mode: the hash pins the bytes as tightly as a pin pins a kind, and the kinds that read them are held to their pins as usual. A page at the WebSocket door may say `missing`, `fetch` and `blob` like any client, and gives what it fetched to its own module with `blob <hash>` (see [In the browser](#in-the-browser)).
 - The layout beside the patch goes the same way: the engines say `layout stamped <line>` and take `layout merge <line>`, and `oj link` passes these too. A change made to the layout file by another program (`oj op`, `oj layout`, an editor) is passed on with the next layout edit made through the engine.
 
 ## Where things are: the layout
@@ -595,6 +628,8 @@ function block(frames) {
 | `told` | what happened since it was last asked: `print <node> <text>` and `failed <reason>` lines, the newest 1,000 |
 | `watch <node>.<port>` | `value <port> <what the output holds now>` |
 | `pixels <node>` or `pixels <node>.<port>` | `pixels <what> <width>x<height>`, and the pixels are at `oj_pixels()`: the picture a `picture.out` node last read, or the one an output holds now |
+| `blob <hash>`, with the bytes after the first line | the bytes a `blob:` constant names. They are checked against the hash and answered `ok`, or `refused` when they are not those bytes |
+| `missing` | `missing blob:<hash>[:name]` for each blob the patch names whose bytes the page has not given |
 
 - An edit that leaves a patch that does not compile is not run: the patch as it was keeps running, as with a served engine.
 - A node whose kind has no module in the page, or is run by a worker program, does what its kind does on failure, and `told` says so once. Load the module and it runs.
@@ -615,6 +650,19 @@ function block(frames) {
   ```
 
 - `ctl.probe` says nothing by itself in a page: `watch` what is wired into it.
+- A page gives the bytes of a blob itself, from wherever it got them (`oj blob` files, a fetch from an engine, a file the person dropped). The body of `blob <hash>` is bytes, not text, so it is written into the request as it is. Until the page gives them, the input is empty and `told` says `missing blob:<hash>` once.
+
+  ```js
+  function give(hash, bytes) {                       // bytes: a Uint8Array
+    const head = new TextEncoder().encode(`blob ${hash}\n`);
+    const at = wasm.oj_request(head.length + bytes.length);
+    const room = new Uint8Array(wasm.memory.buffer, at, head.length + bytes.length);
+    room.set(head);
+    room.set(bytes, head.length);
+    const length = wasm.oj_say(Date.now());          // "ok", or "why ..." and "refused"
+    return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.oj_answer(), length));
+  }
+  ```
 
 ## Trust: pinning kinds
 
@@ -640,7 +688,7 @@ Pins say a kind is the one that was looked at. They do not say who made it: sign
 - The patch keeps playing the same while its kinds are edited further. Kinds are found in `<patch>.frozen` before anywhere else.
 - A module that is swapped afterwards does not run: the pin of a frozen kind is the hash of its manifest, its source and its module.
 
-Give someone the patch, its `.pins` file and its `.frozen` folder, and it plays there as it does here, in every trust mode. A frozen module is still sandboxed: it imports nothing and is held to its time and memory like any other kind. Only a folder whose name ends in `.frozen` may hold built modules; a `kind.wasm` in any other kinds folder is ignored.
+Give someone the patch, its `.pins` file, its `.frozen` folder and its `.blobs` folder, and it plays there as it does here, in every trust mode. `oj freeze` copies into `song.oj.blobs` the stored bytes the patch names that lie only in the shared folder, and notes those that are nowhere. A frozen module is still sandboxed: it imports nothing and is held to its time and memory like any other kind. Only a folder whose name ends in `.frozen` may hold built modules; a `kind.wasm` in any other kinds folder is ignored.
 
 ```sh
 oj freeze song.oj      # build, keep and pin; again after an edit, to take the edit in
@@ -672,7 +720,7 @@ oj pin song.oj         # after a thaw, pin what is there now
 | Path | What |
 |---|---|
 | `oj-core/` | patch, ops, kind manifests, compiler, executor, clock timing, where a run lies in a kind's memory, merge rules, layout rules. `no_std`, no dependencies, no `unsafe` |
-| `oj/` | the `oj` command: kind discovery and build, the WebAssembly sandbox, the service, its socket and its WebSocket door, live sound, notes played live and MIDI devices, the merge log, the layout file, pins and the trust mode, WAV and PNG output |
+| `oj/` | the `oj` command: kind discovery and build, the WebAssembly sandbox, the service, its socket and its WebSocket door, live sound, notes played live and MIDI devices, the merge log, the layout file, stored bytes, pins and the trust mode, WAV and PNG output |
 | `oj/host/` | the manifests and READMEs of host kinds that have them (`keys.in`, `midi.in`) |
 | `kinds/` | the shipped kinds |
 | `examples/` | patches that the tests render |
@@ -692,6 +740,7 @@ oj pin song.oj         # after a thaw, pin what is there now
 - Signed kinds. Kinds built to native code: measured and left out, see "Freezing a patch".
 - Plugin hosting (VST, CLAP) and hardware drivers.
 - Changing a kind's `State` layout resets that kind's nodes; there is no migration.
+- Stored bytes: a kind reads a whole blob from its own memory, so a large one counts in full against the kind's limit. A read-only view handed over in pieces, so that a 1 GB soundfont needs only the part that plays, would need an import and is not built. Kinds made of a patch hold no stored bytes of their own. A page fetches bytes for itself; the module does not ask for them.
 
 ## The name
 

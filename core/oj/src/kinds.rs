@@ -654,7 +654,10 @@ impl Library {
                                 oj_core::Const::Text(text) => {
                                     write!(s, ",\"default\":{}", quote(text))
                                 }
-                                oj_core::Const::Nothing => write!(s, ",\"default\":null"),
+                                // A manifest cannot name stored bytes.
+                                oj_core::Const::Nothing | oj_core::Const::Blob { .. } => {
+                                    write!(s, ",\"default\":null")
+                                }
                             };
                             if p.min.is_finite() {
                                 let _ = write!(s, ",\"min\":{}", p.min);

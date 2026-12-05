@@ -1,6 +1,7 @@
 //! Running a compiled patch through time: the audio clock in blocks, and
 //! the main clock and every clock of its own at their rates.
 
+use crate::blobs::{Lack, Store};
 use crate::kinds::Library;
 use crate::sandbox::Sandbox;
 use crate::{BLOCK, MAIN_RATE};
@@ -34,6 +35,31 @@ impl Player {
     /// The engine, to read what a port holds.
     pub fn engine(&self) -> &Engine {
         &self.engine
+    }
+
+    /// Give the engine the bytes of every `blob:` constant it has not been
+    /// given yet, from `store`. Returns the hashes whose bytes the store
+    /// could not give, with why: the inputs that name them stay empty.
+    pub fn stock(&mut self, store: &mut Store) -> Vec<([u8; 32], Lack)> {
+        let mut lacking = Vec::new();
+        let stored = self.engine.stored();
+        for (hash, given) in &stored {
+            if *given {
+                continue;
+            }
+            match store.get(hash) {
+                Ok(blob) => drop(self.engine.give(hash, &blob)),
+                Err(lack) => lacking.push((*hash, lack)),
+            }
+        }
+        store.forget_all_but(&stored.into_keys().collect());
+        lacking
+    }
+
+    /// Give every input that names `hash` these bytes, which the caller
+    /// checked. Returns whether one does.
+    pub fn give(&mut self, hash: &[u8; 32], blob: &oj_core::Blob) -> bool {
+        self.engine.give(hash, blob)
     }
 
     /// Frames run so far.

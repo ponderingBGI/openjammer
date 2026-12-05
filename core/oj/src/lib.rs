@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+pub mod blobs;
 pub mod canvas;
 pub mod confine;
 pub mod freeze;
@@ -41,6 +42,8 @@ pub struct Loaded {
     pub patch: Patch,
     /// Kinds visible from the patch's folder.
     pub library: Library,
+    /// Where the patch file is, which says where its stored bytes are.
+    pub path: PathBuf,
 }
 
 /// Read a patch file and find its kinds. Problems come back as lines ready to
@@ -68,7 +71,11 @@ pub fn parse(path: &Path, text: &str, extra_kinds: &[PathBuf]) -> Result<Loaded,
     if !untrusted.is_empty() {
         return Err(untrusted);
     }
-    Ok(Loaded { patch, library })
+    Ok(Loaded {
+        patch,
+        library,
+        path: path.to_path_buf(),
+    })
 }
 
 /// Put an op on the end of the text of a patch or a layout.
@@ -196,6 +203,9 @@ pub struct Rendered {
     pub pictures: Vec<Picture>,
     /// Nodes silenced because their kind failed.
     pub faults: Vec<String>,
+    /// Stored bytes the patch names that were missing or damaged: the
+    /// inputs that name them were empty.
+    pub lacking: Vec<String>,
     /// How many jobs ran, and how many were answered from kept results.
     pub jobs: (usize, usize),
     /// Time spent running blocks, excluding kind builds.
@@ -258,6 +268,15 @@ pub fn render(loaded: &Loaded, seconds: f32, sample_rate: u32) -> Result<Rendere
     let mut player =
         play::Player::new(program, &loaded.library, sample_rate).map_err(|e| vec![e])?;
     player.sandbox.results.dir = results_dir();
+    let mut store = blobs::Store::beside(&loaded.path);
+    let lacking = player
+        .stock(&mut store)
+        .iter()
+        .map(|(hash, lack)| {
+            let named = blobs::named(&loaded.patch);
+            blobs::say_lack(&loaded.path, &store, hash, named.get(hash), lack)
+        })
+        .collect();
     let total = frames as usize;
     let mut probes = Vec::new();
     let mut prints: Vec<Print> = Vec::new();
@@ -316,6 +335,7 @@ pub fn render(loaded: &Loaded, seconds: f32, sample_rate: u32) -> Result<Rendere
         samples: std::mem::take(&mut sandbox.output),
         channels: sandbox.channels,
         faults: std::mem::take(&mut sandbox.faults),
+        lacking,
         jobs: (sandbox.results.ran, sandbox.results.reused),
         took,
     })

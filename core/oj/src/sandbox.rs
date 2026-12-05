@@ -22,7 +22,7 @@ use std::time::Duration;
 use wasmtime::{Config, Engine, Instance, Memory, Module, Store, TypedFunc};
 
 pub use oj_core::abi::{picture_size, MAX_BLOB, PICTURE_HEAD, RGBA8};
-use oj_core::abi::{silence, Layout, PAGE};
+use oj_core::abi::{silence, Layout, Placed, Shelf, PAGE};
 
 /// Seconds one run of a node may take unless its kind says otherwise.
 const PATIENCE: f32 = 0.1;
@@ -86,10 +86,12 @@ struct Loaded {
     /// The hash of everything the kind is built from. A job's results are
     /// kept under it, so a changed kind never answers with an old result.
     identity: [u8; 32],
-    /// The input blobs the last run left in memory, and where they start.
-    /// A run that reads the same ones does not copy them again.
-    laid: Vec<Blob>,
-    laid_at: usize,
+    /// The input blobs runs left in memory. A run that reads one that is
+    /// there does not copy it again.
+    shelf: Shelf,
+    /// Where the blobs of the run under way lie, kept so that a run makes
+    /// no new memory.
+    placed: Placed,
     state_bytes: usize,
     next_state: usize,
     /// The module this one took the place of when the kind's files changed.
@@ -541,8 +543,8 @@ impl Sandbox {
             identity: [0; 32],
             replaces: None,
             free: Vec::new(),
-            laid: Vec::new(),
-            laid_at: 0,
+            shelf: Shelf::default(),
+            placed: Placed::default(),
             state_bytes,
             next_state: next,
             room,
@@ -671,48 +673,41 @@ impl Sandbox {
     fn run_wasm(&mut self, k: usize, plan: Plan, step: &Step, io: &mut Io<'_>) {
         let loaded = &mut self.loaded[k];
         self.store.data_mut().memory = loaded.room;
-        // Blobs go after the last node state, one after another. The kind
-        // writes its own after them.
+        // Blobs go after the last node state, and stay there while
+        // something reads them. The kind writes its own after them.
         let arena = loaded.next_state.next_multiple_of(16);
-        let mut copy = false;
+        loaded.placed.end = arena;
         if loaded.layout.has_blobs {
-            let blobs = || {
-                let ins = step.ins.iter();
-                ins.filter(|i| matches!(i.slot, Slot::Blob(_)))
-                    .map(|i| io.blob(i))
-            };
-            // A kind that scribbles on its inputs sees its own scribbles
-            // again until an input changes. Nothing else ever does.
-            copy = loaded.laid_at != arena
-                || loaded.laid.len() != blobs().count()
-                || !loaded
-                    .laid
-                    .iter()
-                    .zip(blobs())
-                    .all(|(a, b)| Blob::ptr_eq(a, b));
-            if copy {
-                loaded.laid = blobs().cloned().collect();
-                loaded.laid_at = arena;
-                let need: usize = blobs().map(|b| b.len().next_multiple_of(16)).sum();
-                let have = loaded.memory.data_size(&self.store);
-                if arena + need > have {
-                    let pages = (arena + need - have).div_ceil(PAGE) as u64;
-                    if loaded.memory.grow(&mut self.store, pages).is_err() {
-                        loaded.laid.clear();
-                        let reason = format!(
-                            "it was given more than the {} MiB its kind may use",
-                            loaded.mebibytes
-                        );
-                        return self.fault(step, io, &reason);
-                    }
-                }
+            let blobs = step
+                .ins
+                .iter()
+                .filter(|i| matches!(i.slot, Slot::Blob(_)))
+                .map(|i| io.blob(i));
+            let have = loaded.memory.data_size(&self.store);
+            let fits = loaded
+                .shelf
+                .place(arena, blobs, loaded.room, &mut loaded.placed);
+            let pages = loaded.placed.end.saturating_sub(have).div_ceil(PAGE) as u64;
+            let grown = fits && (pages == 0 || loaded.memory.grow(&mut self.store, pages).is_ok());
+            if !grown {
+                loaded.shelf.clear();
+                let reason = format!(
+                    "it was given more than the {} MiB its kind may use",
+                    loaded.mebibytes
+                );
+                return self.fault(step, io, &reason);
             }
+        } else {
+            loaded.placed.at.clear();
+            loaded.placed.copy.clear();
         }
         let loaded = &self.loaded[k];
         let data = loaded.memory.data_mut(&mut self.store);
         let fresh = self.fresh;
         loaded.layout.clear_outputs(step, io, data, 0, fresh);
-        loaded.layout.write_inputs(step, io, data, 0, arena, copy);
+        loaded
+            .layout
+            .write_inputs(step, io, data, 0, &loaded.placed);
         // The watchdog counts whole ticks and the first may be nearly over,
         // so one more makes sure a kind is never stopped early.
         let ticks = (loaded.seconds / TICK.as_secs_f32()).ceil() as u64 + 1;
