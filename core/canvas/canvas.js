@@ -1132,6 +1132,9 @@ function freeId(base) {
 
 // ---- Copies -------------------------------------------------------------------
 
+// Something is being moved and is not written down yet: a copy taken now
+// would have some things where they are shown and others where they were.
+const carried = () => Boolean(drag || state.shift || state.lift);
 let clip = null; // what was copied: nodes, the wires into them and drawings
 const claimed = new Set(); // names given to copies that have not arrived yet
 
@@ -1810,9 +1813,10 @@ addEventListener("keydown", (event) => {
       event.preventDefault();
       // Not in the middle of a move: what is carried is not written down yet.
       // A move that was let go is written first, so that the copy starts from it.
-      if (!drag) putting.then(() => again(taken(), 24, 24));
+      if (!drag) putting.then(() => !carried() && again(taken(), 24, 24));
     } else if (k === "c" && !drag && !String(getSelection()) && taken()) {
       putting.then(() => {
+        if (carried()) return;
         clip = taken() ?? clip;
         const count = clip.nodes.length + clip.drawn.length;
         say(`${count} copied: Ctrl+V makes ${count === 1 ? "it" : "them"} again where the pointer is.`);
