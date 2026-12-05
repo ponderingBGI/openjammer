@@ -204,15 +204,19 @@ out audio  stream formats=as:audio   # gives what it was given
 
 | Kinds | What they do |
 |---|---|
-| `audio.sine`, `audio.saw`, `audio.pluck` | make sound; `audio.pluck` plays notes |
+| `audio.sine`, `audio.saw`, `audio.pluck`, `audio.poly` | make sound; `audio.pluck` plays notes, `audio.poly` holds up to eight voices while their keys are down (see [Playing live](#playing-live)) |
+| `audio.sample` | plays a WAV kept as a blob, from the start on each trigger (see [Stored bytes](#stored-bytes-blob-constants)) |
 | `audio.lowpass`, `audio.filter` | filter: a gentle low-pass, and a resonant low-pass, high-pass, band-pass or notch |
 | `audio.distortion`, `audio.delay`, `audio.reverb` | a soft clip, an echo with feedback, a room (Freeverb) |
 | `audio.gain`, `audio.mix`, `audio.pan`, `audio.mono`, `audio.widen` | level, sum, place in stereo, convert channels |
 | `audio.envelope`, `audio.sweep` | follow a level as a value; a filter swept by an LFO (a kind made of a patch) |
 | `ctl.lfo`, `ctl.pulse`, `note.steps` | a slow wave, a steady beat of triggers, a step sequence of notes |
 | `ctl.scale`, `ctl.add`, `ctl.subtract`, `ctl.multiply` | maths on values: 0..1 onto a range, `a + b`, `a - b`, `a * b` |
-| `colour.*`, `text.*`, `picture.*` | colours, texts and pictures, described above |
-| `audio.out`, `ctl.probe`, `ctl.print`, `picture.out` | host kinds, run by `oj` itself: hear, read numbers, print a text, show a picture |
+| `colour.hsv`, `colour.mix`, `colour.split` | colours, described above |
+| `text.join`, `text.number` | texts, described above |
+| `picture.fill`, `picture.plasma`, `picture.average`, `picture.blend` | pictures, described above |
+| `picture.comfyui`, `picture.openai` | make a picture from a text with a model (see [Making pictures with a model](#making-pictures-with-a-model)) |
+| `audio.out`, `ctl.probe`, `ctl.print`, `picture.out`, `keys.in`, `midi.in` | host kinds, run by `oj` itself: hear, read numbers, print a text, show a picture, take notes played live |
 
 `oj kinds` lists them with their ports. `examples/space.oj` uses the effects and the maths together.
 
