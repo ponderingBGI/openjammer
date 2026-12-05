@@ -1807,11 +1807,14 @@ addEventListener("keydown", (event) => {
     } else if (k === "d") {
       event.preventDefault();
       // Not in the middle of a move: what is carried is not written down yet.
-      if (!drag) again(taken(), 24, 24);
+      // A move that was let go is written first, so that the copy starts from it.
+      if (!drag) putting.then(() => again(taken(), 24, 24));
     } else if (k === "c" && !drag && !String(getSelection()) && taken()) {
-      clip = taken();
-      const count = clip.nodes.length + clip.drawn.length;
-      say(`${count} copied: Ctrl+V makes ${count === 1 ? "it" : "them"} again where the pointer is.`);
+      putting.then(() => {
+        clip = taken() ?? clip;
+        const count = clip.nodes.length + clip.drawn.length;
+        say(`${count} copied: Ctrl+V makes ${count === 1 ? "it" : "them"} again where the pointer is.`);
+      });
     } else if (k === "v" && clip) {
       event.preventDefault();
       // The copies come where the pointer is, by their top left corner.
