@@ -12,6 +12,8 @@ import { recoverFromStaleBundle } from './utils/staleBundleGuard'
 import './components/AppErrorBoundary.css'
 import { installE2EBridge } from './test/e2eBridge'
 import { PluginWindowShell } from './components/Plugins/PluginWindowShell'
+import { isCoreMode, readCoreTarget } from './core/coreSwitch'
+import { startCoreMode } from './core/coreGraph'
 
 // Route every console.* line into the DevLog ring (and thereby the AI agent's
 // get_logs tool) before anything else logs. Idempotent + StrictMode-safe.
@@ -36,6 +38,18 @@ if (initialTheme) applyTheme(initialTheme)
 // paint; a no-op in the browser (which has its own service-worker update path).
 void recoverFromStaleBundle()
 installE2EBridge()
+
+// The switch onto the new core (`?core=1&engine=127.0.0.1:<port>#<word>`), off
+// by default. Attached before the first render, so the graph store is already a
+// projection of the served patch when the canvas mounts.
+if (isCoreMode()) {
+  try {
+    const target = readCoreTarget(window.location)
+    if (target) void startCoreMode(target)
+  } catch (error) {
+    console.error('[core] the switch is on but the engine cannot be reached:', error)
+  }
+}
 
 const pluginWindowLabel = new URLSearchParams(window.location.search).get('plugin-window')
 createRoot(document.getElementById('root')!).render(

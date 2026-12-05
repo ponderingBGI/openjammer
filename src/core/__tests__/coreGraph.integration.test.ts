@@ -1,0 +1,220 @@
+/**
+ * The adapter against a real engine: `oj serve <copy of an example> --ws`, the
+ * graph store attached to it, and the player's intents driven through the
+ * store's own actions. Every assertion reads the patch and layout FILES on disk,
+ * because the engine writes them and that is what the switch promises.
+ *
+ * Needs the `oj` binary: `cd core && cargo build -p oj`. Without it this file
+ * skips, and says so.
+ */
+
+import { spawn, type ChildProcess } from 'node:child_process';
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { useGraphStore } from '../../store/graphStore';
+import { useHistoryStore } from '../../store/historyStore';
+import { attachCoreGraph, type CoreGraphBinding, type CoreNotice } from '../coreGraph';
+import { CoreSession } from '../CoreSession';
+import { NodeSocket } from './nodeSocket';
+import { _resetCoreModeForTests } from '../coreSwitch';
+import { docFromLines, type CoreDoc } from '../protocol';
+
+// Vitest runs from the repository root (see vitest.config.ts).
+const CORE = join(process.cwd(), 'core');
+const OJ = ['target/release/oj', 'target/debug/oj'].map((path) => join(CORE, path)).find((path) => existsSync(path));
+
+if (!OJ) {
+    console.warn('[core integration] skipped: no oj binary. Build it with `cd core && cargo build -p oj`.');
+}
+
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function until<T>(what: string, read: () => T | undefined, ms = 60_000): Promise<T> {
+    const end = Date.now() + ms;
+    for (;;) {
+        const value = read();
+        if (value !== undefined) return value;
+        if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+        await wait(50);
+    }
+}
+
+describe.skipIf(!OJ)('the graph store on a served patch', () => {
+    let dir = '';
+    let patchFile = '';
+    let engine: ChildProcess | null = null;
+    let session: CoreSession;
+    let binding: CoreGraphBinding;
+    const notices: CoreNotice[] = [];
+    let engineLog = '';
+
+    const patch = (): CoreDoc => docFromLines(readFileSync(patchFile, 'utf8').split('\n'));
+    const layout = (): CoreDoc => (existsSync(`${patchFile}.layout`) ? docFromLines(readFileSync(`${patchFile}.layout`, 'utf8').split('\n')) : docFromLines([]));
+    const store = () => useGraphStore.getState();
+    const settle = () => binding.idle();
+
+    beforeAll(async () => {
+        _resetCoreModeForTests(true);
+        dir = mkdtempSync(join(tmpdir(), 'oj-adapter-'));
+        patchFile = join(dir, 'wobble.oj');
+        copyFileSync(join(CORE, 'examples/wobble.oj'), patchFile);
+        engine = spawn(OJ!, ['serve', patchFile, '--ws', '127.0.0.1:0'], { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] });
+        engine.stdout!.on('data', (chunk) => (engineLog += String(chunk)));
+        engine.stderr!.on('data', (chunk) => (engineLog += String(chunk)));
+        const door = await until('the WebSocket door file', () => {
+            const text = existsSync(`${patchFile}.ws`) ? readFileSync(`${patchFile}.ws`, 'utf8').trim() : '';
+            return text.includes(' ') ? text : undefined;
+        });
+        const [url, word] = door.split(/\s+/) as [string, string];
+        session = new CoreSession({ url, word, socket: (at) => new NodeSocket(at), reconnect: false });
+        binding = attachCoreGraph(session);
+        binding.onNotice((notice) => notices.push(notice));
+        useHistoryStore.getState().clear();
+        await session.connect();
+        await settle();
+    }, 90_000);
+
+    afterAll(async () => {
+        if (session?.status === 'live') await session.request('stop');
+        session?.close();
+        binding?.detach();
+        engine?.kill();
+        _resetCoreModeForTests(undefined);
+        if (dir) rmSync(dir, { recursive: true, force: true });
+    });
+
+    it('shows the example patch with its nodes, wires and faces', () => {
+        expect(engineLog).toContain('serving');
+        const nodes = store().nodes;
+        expect([...nodes.keys()]).toEqual(['lfo', 'sweep', 'osc', 'lp', 'out']);
+        expect(nodes.get('out')!.type).toBe('speaker');
+        expect(nodes.get('lp')!.pluginId).toBe('core:audio.lowpass');
+        expect(nodes.get('osc')!.data).toMatchObject({ freq: 110, level: 0.4 });
+        expect([...store().connections.keys()].sort()).toEqual(['lp.audio', 'lp.cutoff', 'out.audio', 'sweep.value']);
+        expect(store().connectionsByNode.get('lp')!.size).toBe(3);
+    });
+
+    it('adds a node, connects it and sets a value, each written to the patch file', async () => {
+        const id = store().addNode('effect', { x: 600, y: 80 }, null, { effectType: 'filter' });
+        expect(id).toBe('filter');
+        await settle();
+        expect(patch().nodes.get('filter')!.kind).toBe('audio.filter');
+        expect(layout().nodes.get('filter')).toEqual({ kind: 'place', sets: new Map([['x', '600'], ['y', '80']]) });
+        expect(store().nodes.get('filter')!.type).toBe('effect');
+
+        expect(store().addConnection('osc', 'audio', 'filter', 'audio')).toBe('filter.audio');
+        await settle();
+        expect(patch().wires.get('filter.audio')).toBe('osc.audio');
+        expect(store().connections.get('filter.audio')!.type).toBe('audio');
+
+        store().updateNodeData('filter', { params: { frequency: 800, q: 0.707 } });
+        await settle();
+        expect(patch().nodes.get('filter')!.sets.get('cutoff')).toBe('800');
+        expect(store().nodes.get('filter')!.data).toMatchObject({ params: { frequency: 800 } });
+        expect(useHistoryStore.getState().entries).toHaveLength(3);
+    });
+
+    it('turns a knob as one gesture: many sets, one undo step', async () => {
+        store().beginGesture();
+        for (const value of [0.5, 1, 2, 3]) store().updateNodeData('osc', { level: value / 4 });
+        store().endGesture();
+        await settle();
+        expect(patch().nodes.get('osc')!.sets.get('level')).toBe('0.75');
+        const entries = useHistoryStore.getState().entries;
+        expect(entries).toHaveLength(4);
+        useHistoryStore.getState().undo();
+        await settle();
+        expect(patch().nodes.get('osc')!.sets.get('level')).toBe('0.4');
+        useHistoryStore.getState().redo();
+        await settle();
+        expect(patch().nodes.get('osc')!.sets.get('level')).toBe('0.75');
+    });
+
+    it('moves a node: the place goes to the layout file, and the rest of the paper is written down once', async () => {
+        store().beginGesture();
+        for (const x of [100, 150, 200]) store().moveNodes(new Map([['lp', { x, y: 333 }]]));
+        store().endGesture();
+        // Under the hand at once (the next microtask), before the engine has answered.
+        await Promise.resolve();
+        expect(store().nodes.get('lp')!.position).toEqual({ x: 200, y: 333 });
+        expect(layout().nodes.has('lp')).toBe(false);
+        await settle();
+        const places = layout();
+        expect(places.nodes.get('lp')!.sets.get('x')).toBe('200');
+        expect(places.nodes.get('lp')!.sets.get('y')).toBe('333');
+        for (const id of ['lfo', 'sweep', 'osc', 'out', 'filter']) expect(places.nodes.get(id)?.kind, id).toBe('place');
+        expect(store().nodes.get('lp')!.position).toEqual({ x: 200, y: 333 });
+    });
+
+    it('undoes with the engine\'s own undo lines, last edit first', async () => {
+        const history = useHistoryStore.getState();
+        history.undo(); // the move
+        await settle();
+        expect(layout().nodes.has('lp')).toBe(false);
+        history.undo(); // the knob turn
+        history.undo(); // the set
+        await settle();
+        expect(patch().nodes.get('osc')!.sets.get('level')).toBe('0.4');
+        expect(patch().nodes.get('filter')!.sets.has('cutoff')).toBe(false);
+        history.undo(); // the wire
+        await settle();
+        expect(patch().wires.has('filter.audio')).toBe(false);
+        expect(store().connections.has('filter.audio')).toBe(false);
+        history.redo();
+        history.redo();
+        await settle();
+        expect(patch().wires.get('filter.audio')).toBe('osc.audio');
+        expect(patch().nodes.get('filter')!.sets.get('cutoff')).toBe('800');
+    });
+
+    it('swaps the effect type as one edit that keeps the node, its wire and its place', async () => {
+        store().updateNodeData('filter', { effectType: 'delay', params: { time: 0.3, feedback: 0.4, mix: 0.3 } });
+        await settle();
+        expect(patch().nodes.get('filter')!.kind).toBe('audio.delay');
+        expect(patch().nodes.get('filter')!.sets.get('time')).toBe('0.3');
+        expect(patch().wires.get('filter.audio')).toBe('osc.audio');
+        expect(store().nodes.get('filter')!.data).toMatchObject({ effectType: 'delay' });
+        useHistoryStore.getState().undo();
+        await settle();
+        expect(patch().nodes.get('filter')!.kind).toBe('audio.filter');
+        expect(patch().nodes.get('filter')!.sets.get('cutoff')).toBe('800');
+        expect(patch().wires.get('filter.audio')).toBe('osc.audio');
+    });
+
+    it('says why the engine refused, and leaves the file as it was', async () => {
+        const before = readFileSync(patchFile, 'utf8');
+        const entries = useHistoryStore.getState().entries.length;
+        // A number into a sound input: the engine refuses the wire. Connecting
+        // first unwires what fed lp.audio, and that is taken back too.
+        store().addConnection('lfo', 'value', 'lp', 'audio');
+        await settle();
+        expect(notices.at(-1)).toMatchObject({ level: 'refused', node: 'lp' });
+        expect(notices.at(-1)!.text).toMatch(/lfo\.value/);
+        expect(patch().wires.get('lp.audio')).toBe('osc.audio');
+        expect(store().connections.get('lp.audio')!.sourceNodeId).toBe('osc');
+        expect(useHistoryStore.getState().entries.length).toBe(entries);
+        // The unwire and the wire that were taken back are lines in the file;
+        // what the file BUILDS is unchanged.
+        expect(docFromLines(readFileSync(patchFile, 'utf8').split('\n'))).toEqual(docFromLines(before.split('\n')));
+
+        store().addNode('looper', { x: 0, y: 0 });
+        expect(notices.at(-1)!.text).toMatch(/Looper: loops need recorded audio/);
+    });
+
+    it('deletes what is chosen, place and all, and follows an edit made by someone else', async () => {
+        useGraphStore.setState({ selectedNodeIds: new Set(['filter']), selectedConnectionIds: new Set() });
+        store().deleteSelected();
+        await settle();
+        expect(patch().nodes.has('filter')).toBe(false);
+        expect(layout().nodes.has('filter')).toBe(false);
+
+        const other = new CoreSession({ url: session.url, word: (session as unknown as { word: string }).word, socket: (at) => new NodeSocket(at), reconnect: false, autoLoad: false });
+        await other.connect();
+        await other.edit(['set sweep.high 3000']);
+        other.close();
+        await until('the edit from the other client', () => (store().nodes.get('sweep')!.data.high === 3000 ? true : undefined), 5000);
+        expect(patch().nodes.get('sweep')!.sets.get('high')).toBe('3000');
+    });
+});

@@ -1,0 +1,230 @@
+import { describe, expect, it } from 'vitest';
+import { KNOWN_PLUGIN_IDS } from '../../engine/types';
+import { FACE_TABLE, OLD_TYPES_WITHOUT_KIND, faceForKind } from '../faces';
+import { lastPerInput } from '../coreGraph';
+import {
+    addNodeLines,
+    connectLines,
+    CORE_KIND_KEY,
+    dataLines,
+    deleteLines,
+    emptyOverlay,
+    genericDefinition,
+    kindForNewNode,
+    kindParams,
+    moveLines,
+    projectGraph,
+    swapLines,
+    typeSwapLines,
+    type CoreModel,
+} from '../projection';
+import { docFromLines, emptyDoc, type Kind } from '../protocol';
+import shipped from './fixtures/kinds.json';
+
+// What `oj kinds --json` printed for the shipped kinds, folders shortened.
+const KINDS = new Map((shipped as Kind[]).map((kind) => [kind.id, kind]));
+
+const WOBBLE = [
+    'node lfo    ctl.lfo        rate=0.5',
+    'node sweep  ctl.scale      low=200 high=2400',
+    'node osc    audio.saw      freq=110 level=0.4',
+    'node lp     audio.lowpass',
+    'node out    audio.out',
+    'wire lfo.value   -> sweep.value',
+    'wire sweep.value -> lp.cutoff',
+    'wire osc.audio   -> lp.audio',
+    'wire lp.audio    -> out.audio',
+];
+
+function model(patch: string[], layout: string[] = []): CoreModel {
+    return { kinds: KINDS, patch: docFromLines(patch), layout: docFromLines(layout) };
+}
+
+describe('the face table', () => {
+    it('names only kinds the core ships, each once', () => {
+        const kinds = FACE_TABLE.map((entry) => entry.kind);
+        expect(new Set(kinds).size).toBe(kinds.length);
+        for (const kind of kinds) expect(KINDS.has(kind), kind).toBe(true);
+        for (const entry of FACE_TABLE) {
+            for (const binding of entry.bind) {
+                const port = KINDS.get(entry.kind)!.in.find((p) => p.name === binding.port);
+                expect(port, `${entry.kind}.${binding.port}`).toMatchObject({ flow: 'value', type: 'number' });
+            }
+        }
+    });
+
+    it('accounts for every old node type: drawn for a kind, or listed with what is missing', () => {
+        for (const type of KNOWN_PLUGIN_IDS) {
+            const faced = FACE_TABLE.some((entry) => entry.type === type);
+            const listed = type in OLD_TYPES_WITHOUT_KIND;
+            expect(faced !== listed, `${type}: faced=${faced} listed=${listed}`).toBe(true);
+        }
+    });
+});
+
+describe('projecting a patch onto the graph store', () => {
+    it('gives each node its face, ports by kind port name, and wires keyed by their input', () => {
+        const slice = projectGraph(model(WOBBLE), emptyOverlay());
+        expect(slice.rootNodeIds).toEqual(['lfo', 'sweep', 'osc', 'lp', 'out']);
+
+        const out = slice.nodes.get('out')!;
+        expect(out.type).toBe('speaker');
+        expect(out.pluginId).toBeUndefined();
+        expect(out.ports).toEqual([{ id: 'audio', name: 'Audio', type: 'audio', direction: 'input' }]);
+
+        // No face fits audio.lowpass, so the generic face draws it from the manifest.
+        const lp = slice.nodes.get('lp')!;
+        expect(lp.pluginId).toBe('core:audio.lowpass');
+        expect(lp.data).toMatchObject({ [CORE_KIND_KEY]: 'audio.lowpass', cutoff: 1000 });
+        expect(slice.nodes.get('osc')!.data).toMatchObject({ freq: 110, level: 0.4 });
+
+        expect(slice.connections.get('lp.cutoff')).toEqual({
+            id: 'lp.cutoff', sourceNodeId: 'sweep', sourcePortId: 'value', targetNodeId: 'lp', targetPortId: 'cutoff', type: 'control',
+        });
+        expect(slice.connections.get('out.audio')!.type).toBe('audio');
+        for (const node of slice.nodes.values()) expect(node.parentId).toBeNull();
+    });
+
+    it('binds an existing face to the kind: an effect card reads the filter inputs', () => {
+        const slice = projectGraph(model(['node f audio.filter cutoff=800']), emptyOverlay());
+        const f = slice.nodes.get('f')!;
+        expect(f.type).toBe('effect');
+        expect(f.data).toMatchObject({ effectType: 'filter', params: { frequency: 800, q: 0.707 } });
+    });
+
+    it('marks a node whose kind the engine does not know, with the ports its wires name', () => {
+        const slice = projectGraph(model(['node a ctl.lfo', 'node r my.reverb', 'wire a.value -> r.depth']), emptyOverlay());
+        const r = slice.nodes.get('r')!;
+        expect(r.data.pluginLoadError).toBe(true);
+        expect(r.ports).toEqual([{ id: 'depth', name: 'Depth', type: 'universal', direction: 'input' }]);
+    });
+
+    it('lays out nodes with no place in columns along the wires, and keeps those places', () => {
+        const overlay = emptyOverlay();
+        const m = model(WOBBLE, ['node osc place x=900 y=500']);
+        const slice = projectGraph(m, overlay);
+        expect(slice.nodes.get('osc')!.position).toEqual({ x: 900, y: 500 });
+        // With one node placed, the rest go under it, one after another.
+        const lfo = slice.nodes.get('lfo')!.position;
+        expect(lfo.x).toBe(900);
+        expect(lfo.y).toBeGreaterThan(500);
+
+        const fresh = emptyOverlay();
+        const columns = projectGraph(model(WOBBLE), fresh);
+        const x = (id: string) => columns.nodes.get(id)!.position.x;
+        expect(x('lfo')).toBe(40);
+        expect(x('osc')).toBe(40);
+        expect(x('sweep')).toBeGreaterThan(x('lfo'));
+        expect(x('lp')).toBeGreaterThan(x('sweep'));
+        expect(x('out')).toBeGreaterThan(x('lp'));
+        // The same places next time: nothing moves by itself.
+        expect(projectGraph(model(WOBBLE), fresh).nodes.get('out')!.position).toEqual(columns.nodes.get('out')!.position);
+    });
+
+    it('shows what is under the hand before the engine echoes it', () => {
+        const overlay = emptyOverlay();
+        overlay.positions.set('lp', { x: 7, y: 8 });
+        overlay.sets.set('lp.cutoff', '440');
+        overlay.ui.set('out', { volume: 0.5 });
+        const slice = projectGraph(model(WOBBLE, ['node lp place x=1 y=2']), overlay);
+        expect(slice.nodes.get('lp')!.position).toEqual({ x: 7, y: 8 });
+        expect(slice.nodes.get('lp')!.data.cutoff).toBe(440);
+        expect(slice.nodes.get('out')!.data.volume).toBe(0.5);
+    });
+
+    it('builds the generic face from the manifest: number inputs only, a range for each', () => {
+        const scale = kindParams(KINDS.get('ctl.scale')!);
+        expect(scale.map((p) => p.name)).toEqual(['value', 'low', 'high']);
+        expect(scale[0]).toMatchObject({ min: 0, max: 1, default: 0 });
+        // `low` has no range in its manifest: it still gets one a knob can turn.
+        expect(scale[1]!.min).toBeLessThan(0);
+        expect(scale[1]!.max).toBeGreaterThan(2400);
+        expect(kindParams(KINDS.get('text.join')!)).toEqual([]);
+        expect(genericDefinition(KINDS.get('audio.saw')!)).toMatchObject({ ui: 'auto', category: 'instruments', name: 'Saw' });
+    });
+});
+
+describe('intents become ops', () => {
+    it('adds a node with a free id and a place, and picks the kind an old type stands for', () => {
+        const m = model(WOBBLE, ['node filter draw.text x=0 y=0']);
+        const picked = kindForNewNode('effect', { effectType: 'filter' });
+        expect(picked).toMatchObject({ kind: 'audio.filter' });
+        expect(kindForNewNode('effect')).toMatchObject({ kind: 'audio.distortion' });
+        expect(kindForNewNode('looper')).toMatchObject({ refused: expect.stringContaining('no core kind') });
+        expect(addNodeLines(m, 'audio.filter', { x: 10.4, y: 20.6 }, new Map([['cutoff', 99999]]))).toEqual({
+            id: 'filter2',
+            lines: ['node filter2 audio.filter cutoff=20000', 'layout node filter2 place x=10 y=21'],
+        });
+        expect(addNodeLines(m, 'audio.filter', { x: 0, y: 0 }, new Map(), new Set(['filter2'])).id).toBe('filter3');
+    });
+
+    it('connects into an input, replacing its wire', () => {
+        const m = model(WOBBLE);
+        expect(connectLines(m, 'lfo.value', 'lp.cutoff')).toEqual(['unwire lp.cutoff', 'wire lfo.value -> lp.cutoff']);
+        expect(connectLines(m, 'lfo.value', 'osc.freq')).toEqual(['wire lfo.value -> osc.freq']);
+    });
+
+    it('deletes nodes with their places, and only the wires that are not going anyway', () => {
+        const m = model(WOBBLE, ['node lp place x=0 y=0']);
+        expect(deleteLines(m, ['lp', 'nope'], ['lp.cutoff', 'out.audio', 'osc.freq'])).toEqual(['del lp', 'layout del lp']);
+        expect(deleteLines(m, [], ['lp.cutoff'])).toEqual(['unwire lp.cutoff']);
+    });
+
+    it('writes every place the page chose the first time a node moves', () => {
+        const m = model(['node a ctl.lfo', 'node b ctl.lfo'], ['node b place x=5 y=5']);
+        const overlay = emptyOverlay();
+        projectGraph(m, overlay);
+        const auto = overlay.auto.get('a')!;
+        expect(moveLines(m, overlay, new Map([['b', { x: 50.2, y: 60 }]]))).toEqual([
+            `layout node a place x=${auto.x} y=${auto.y}`,
+            'layout set b.x 50',
+            'layout set b.y 60',
+        ]);
+    });
+
+    it('sets what a face turns, clamped to the input, and keeps the face fields with no input on screen', () => {
+        const m = model(['node f audio.filter', 'node o audio.out', 'node g audio.saw']);
+        const overlay = emptyOverlay();
+        expect(dataLines(m, overlay, 'f', { params: { frequency: 800, q: 0.707 } })).toEqual({ lines: ['set f.cutoff 800'], ui: {} });
+        expect(dataLines(m, overlay, 'o', { volume: 0.4 })).toEqual({ lines: [], ui: { volume: 0.4 } });
+        expect(dataLines(m, overlay, 'g', { freq: 50000, touchedParams: [0] })).toEqual({ lines: ['set g.freq 20000'], ui: { touchedParams: [0] } });
+        expect(dataLines(m, overlay, 'nope', {})).toMatchObject({ refused: expect.any(String) });
+    });
+
+    it('turns the effect type menu into a kind swap that keeps id, wires and the face values', () => {
+        const m = model(['node osc audio.saw', 'node f audio.filter cutoff=800', 'node out audio.out', 'wire osc.audio -> f.audio', 'wire f.audio -> out.audio']);
+        const asked = dataLines(m, emptyOverlay(), 'f', { effectType: 'delay', params: { time: 0, feedback: 0.4, mix: 0.3 } });
+        expect(asked).toEqual({
+            lines: [
+                'del f',
+                'node f audio.delay',
+                'wire osc.audio -> f.audio',
+                'wire f.audio -> out.audio',
+                'set f.time 0.001',
+                'set f.feedback 0.4',
+                'set f.mix 0.3',
+            ],
+            ui: {},
+        });
+        expect(dataLines(m, emptyOverlay(), 'f', { effectType: 'pitch' })).toMatchObject({ refused: expect.any(String) });
+    });
+
+    it('swaps a kind only where the ports carry the same thing', () => {
+        const m = model(['node a ctl.add b=2', 'node m audio.mix', 'node l ctl.lfo', 'wire l.value -> a.a']);
+        expect(typeSwapLines(m, 'a', 'subtract')).toEqual(['del a', 'node a ctl.subtract b=2', 'wire l.value -> a.a']);
+        expect(typeSwapLines(m, 'm', 'subtract')).toMatchObject({ refused: expect.stringContaining('audio.mix') });
+        expect(swapLines(m, 'a', 'no.such')).toMatchObject({ refused: expect.any(String) });
+        expect(swapLines(m, 'a', 'ctl.add')).toEqual([]);
+    });
+
+    it('folds a gesture to one line per input', () => {
+        expect(lastPerInput(['set a.x 1', 'set a.x 2', 'layout set a.x 3', 'set a.x 4'])).toEqual(['layout set a.x 3', 'set a.x 4']);
+        expect(lastPerInput(['node a ctl.lfo', 'set a.rate 2', 'set a.rate 3'])).toEqual(['node a ctl.lfo', 'set a.rate 2', 'set a.rate 3']);
+    });
+
+    it('gives the generic face to kinds with no face of their own', () => {
+        expect(faceForKind('audio.lowpass')).toBeUndefined();
+        expect(faceForKind('audio.filter')?.type).toBe('effect');
+        expect(projectGraph({ kinds: KINDS, patch: emptyDoc(), layout: emptyDoc() }, emptyOverlay()).nodes.size).toBe(0);
+    });
+});

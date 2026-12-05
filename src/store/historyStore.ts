@@ -40,8 +40,19 @@ export type TransportSnapshot = { loopEnabled: boolean; loopOn: boolean };
  */
 export type DocumentVerb = { kind: 'setArrangement'; arrangement: Arrangement | null; transport: TransportSnapshot };
 
+/**
+ * An edit of a patch served by the new core (`src/core`), as the core's own op
+ * lines: the ops that were asked for, or the `undo` lines the engine answered
+ * with. Applying one asks the engine again; it is never applied locally, so
+ * undo is the engine's undo (see `core/coreGraph.ts`).
+ */
+export interface CoreVerb {
+    lines: string[];
+}
+
 export type EditVerb =
     | { domain: 'graph'; verb: GraphVerb }
+    | { domain: 'core'; verb: CoreVerb }
     | { domain: 'arrangement'; verb: Verb }
     | { domain: 'document'; verb: DocumentVerb }
     /**

@@ -63,6 +63,7 @@ import { ArrangementSurface } from './components/Arrangement/ArrangementSurface'
 import { ExportHost } from './components/Export';
 import { PianoRollSurfaceHost } from './components/PianoRoll';
 import { logger } from './utils/log';
+import { isCoreMode } from './core/coreSwitch';
 import { getInvoke } from './ai/tauri';
 import './styles/global.css';
 
@@ -130,7 +131,9 @@ function App() {
   // only when no answers have ever been stored. On the browser tier its final
   // tap is also the autoplay gesture (see OnboardingHost).
   const onboardingAnswers = useOnboardingStore((s) => s.answers);
-  const showOnboarding = onboardingAnswers === null;
+  // On the core (`?core=1`) the page opens a patch the engine serves: the first
+  // run would install a rig into that patch, so it does not open there.
+  const showOnboarding = onboardingAnswers === null && !isCoreMode();
   const [toastTheme, setToastTheme] = useState<'light' | 'dark'>(() =>
     getSavedThemeId() === 'dark' ? 'dark' : 'light',
   );
@@ -200,7 +203,9 @@ function App() {
   // Initialize AudioGraphManager when audio context is ready
   const isAudioContextReady = useAudioStore((s) => s.isAudioContextReady);
   useEffect(() => {
-    if (!isAudioContextReady) return;
+    // On the core the graph store is a projection of the served patch: the old
+    // engine must not lower it. Sound on the core comes from `oj serve` / `oj-web`.
+    if (!isAudioContextReady || isCoreMode()) return;
 
     // Create subscription wrappers for graph store.
     // Zustand's subscribe returns an unsubscribe function. CRITICAL: the executor
@@ -288,8 +293,9 @@ function App() {
 
   // Autosave when graph changes (debounced) - using version counter for efficient change detection
   useEffect(() => {
-    // Only autosave if a project is open
-    if (!projectName || !projectHandleKey) return;
+    // Only autosave if a project is open. On the core the engine writes the
+    // patch and layout files itself, edit by edit.
+    if (!projectName || !projectHandleKey || isCoreMode()) return;
 
     // Initialize version ref with current state (after hydration is complete)
     if (lastVersionRef.current === null) {
@@ -338,7 +344,7 @@ function App() {
 
   // Periodic backup save every 30 seconds (checks if version changed)
   useEffect(() => {
-    if (!projectName || !projectHandleKey) return;
+    if (!projectName || !projectHandleKey || isCoreMode()) return;
 
     const interval = setInterval(async () => {
       if (isSavingRef.current) return;
@@ -364,7 +370,7 @@ function App() {
 
   // Save on tab close/switch
   useEffect(() => {
-    if (!projectName || !projectHandleKey) return;
+    if (!projectName || !projectHandleKey || isCoreMode()) return;
 
     const handleVisibilityChange = async () => {
       if (document.hidden && !isSavingRef.current) {
@@ -403,6 +409,9 @@ function App() {
   // native fsync tiers are Track B P1. The previous code wrote this blob only
   // when a folder was connected AND never read it back on boot.
   useEffect(() => {
+    // The core's patch is on disk already; a backup of its projection would
+    // be restored into the old engine's document on the next plain boot.
+    if (isCoreMode()) return;
     let timer: ReturnType<typeof setTimeout> | null = null;
     let lastBackupVersion = getDocumentVersion();
 
