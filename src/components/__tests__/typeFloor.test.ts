@@ -148,7 +148,6 @@ const KNOWN_FLOOR_DEBT: ReadonlyMap<string, readonly string[]> = new Map([
     ['src/components/Nodes/LooperNode.css', ['.looper-layer__name .oj-editable-label__text']],
     ['src/components/Nodes/PortPanelNode.css', ['.port-panel__name .oj-input']],
     ['src/components/Plugins/PluginsPanel.css', ['.plugin-browser__status-text']],
-    ['src/components/Settings/KeybindingsPanel.css', ['.keybindings-category-title', '.keybindings-surface-chip']],
     ['packages/oj-ui/src/components/DeviceSelect/DeviceSelect.css', ['.oj-device-select__latency']],
     ['packages/oj-ui/src/components/Field/Field.css', ['.oj-field__label', '.oj-field__description', '.oj-field__error']],
     ['packages/oj-ui/src/components/OffscreenPointer/OffscreenPointer.css', ['.oj-offscreen-pointer__label']],
