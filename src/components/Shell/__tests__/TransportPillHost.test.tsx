@@ -66,12 +66,23 @@ describe('TransportPillHost', () => {
         expect(tempo.getAttribute('title')).toBe('Add a Song node to set the tempo');
     });
 
-    it('unlocks audio on the play gesture, then runs the transport', () => {
-        const onRequestAudio = vi.fn();
+    it('unlocks audio on the play gesture, and that press means start', () => {
+        const onRequestAudio = vi.fn(() => useAudioStore.setState({ isAudioContextReady: true }));
         render(<TransportPillHost onRequestAudio={onRequestAudio} />);
         fireEvent.click(screen.getByRole('button', { name: 'Start sound' }));
         expect(onRequestAudio).toHaveBeenCalledTimes(1);
-        expect(useTransportStore.getState().isGloballyPaused).toBe(true);
+        expect(useTransportStore.getState().isGloballyPaused).toBe(false);
+        expect(executor.pauseContinuousSources).not.toHaveBeenCalled();
+        // Once audio is up the pill shows the running state; no second press.
+        expect(screen.getByRole('button', { name: 'Hold all sound' })).toBeInTheDocument();
+    });
+
+    it('releases held loopers when the unlocking press lands on a paused transport', () => {
+        useTransportStore.setState({ isGloballyPaused: true });
+        render(<TransportPillHost onRequestAudio={vi.fn()} />);
+        fireEvent.click(screen.getByRole('button', { name: 'Start sound' }));
+        expect(useTransportStore.getState().isGloballyPaused).toBe(false);
+        expect(executor.resumeContinuousSources).toHaveBeenCalledTimes(1);
     });
 
     it('does not ask for audio twice once it is running', () => {
