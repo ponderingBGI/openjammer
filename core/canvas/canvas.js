@@ -1130,6 +1130,73 @@ function freeId(base) {
   return id;
 }
 
+// ---- Copies -------------------------------------------------------------------
+
+let clip = null; // what was copied: nodes, the wires into them and drawings
+
+// What is chosen, as it is now, for a copy to be made of.
+function taken() {
+  const keys = new Set(state.group);
+  if (state.chosen?.node) keys.add(`node:${state.chosen.node}`);
+  if (state.chosen?.drawn) keys.add(`drawn:${state.chosen.drawn}`);
+  const nodes = [];
+  const drawn = [];
+  for (const key of keys) {
+    const id = key.slice(key.indexOf(":") + 1);
+    const from = key.startsWith("node:") ? state.patch.nodes.get(id) : state.layout.nodes.get(id);
+    if (!from) continue;
+    const copy = { id, kind: from.kind, sets: [...from.sets] };
+    if (key.startsWith("node:")) nodes.push({ ...copy, at: { ...place(id) } });
+    else drawn.push(copy);
+  }
+  const ids = new Set(nodes.map((node) => node.id));
+  // A wire into a copied node is copied with it, wherever it comes from.
+  const wires = state.patch.wires.filter((wire) => ids.has(split(wire.to)[0])).map((wire) => ({ ...wire }));
+  return nodes.length || drawn.length ? { nodes, drawn, wires } : null;
+}
+
+// Make what was copied again, moved by a step, as one edit; the copies are
+// chosen, so that they can be moved at once.
+async function again(from, dx, dy) {
+  if (!from) return;
+  const names = new Map();
+  const used = new Set();
+  const name = (id) => {
+    let made = freeId(id.replace(/\d+$/, "") || id);
+    for (let n = 2; used.has(made); n++) made = freeId(`${id.replace(/\d+$/, "") || id}${n}`);
+    used.add(made);
+    names.set(id, made);
+    return made;
+  };
+  const lines = [];
+  for (const node of from.nodes) {
+    const id = name(node.id);
+    lines.push(`node ${id} ${node.kind}${node.sets.map(([key, value]) => ` ${key}=${value}`).join("")}`);
+    lines.push(`layout node ${id} place x=${Math.round(node.at.x + dx)} y=${Math.round(node.at.y + dy)}`);
+  }
+  for (const item of from.drawn) name(item.id);
+  for (const item of from.drawn) {
+    const sets = item.sets.map(([key, value]) => {
+      if (["x", "y", "x2", "y2"].includes(key)) return [key, Math.round(Number(value) + (key.startsWith("x") ? dx : dy))];
+      // An arrow between two copies joins the copies.
+      if (key === "from" || key === "to") return [key, quote(names.get(unquote(value)) ?? unquote(value))];
+      return [key, value];
+    });
+    lines.push(`layout node ${names.get(item.id)} ${item.kind}${sets.map(([key, value]) => ` ${key}=${value}`).join("")}`);
+  }
+  for (const wire of from.wires) {
+    const [source, output] = split(wire.from);
+    const [target, input] = split(wire.to);
+    // The other end may be gone since the copy was taken.
+    if (!names.has(source) && !state.patch.nodes.has(source)) continue;
+    lines.push(`wire ${names.get(source) ?? source}.${output} -> ${names.get(target)}.${input}`);
+  }
+  if (!(await act(lines))) return;
+  draw();
+  document.activeElement?.blur?.();
+  group([...from.nodes.map((node) => `node:${names.get(node.id)}`), ...from.drawn.map((item) => `drawn:${names.get(item.id)}`)]);
+}
+
 // ---- The pen: an arrow or a line of ink drawn by hand ---------------------------
 
 let sketch = null; // the line that follows the pen until it is lifted
@@ -1707,6 +1774,21 @@ addEventListener("keydown", (event) => {
       event.preventDefault();
       const drawn = [...state.layout.nodes].filter(([, node]) => node.kind.startsWith("draw."));
       group([...[...state.patch.nodes.keys()].map((id) => `node:${id}`), ...drawn.map(([id]) => `drawn:${id}`)]);
+    } else if (k === "d") {
+      event.preventDefault();
+      again(taken(), 24, 24);
+    } else if (k === "c" && !String(getSelection()) && taken()) {
+      clip = taken();
+      const count = clip.nodes.length + clip.drawn.length;
+      say(`${count} copied: Ctrl+V makes ${count === 1 ? "it" : "them"} again where the pointer is.`);
+    } else if (k === "v" && clip) {
+      event.preventDefault();
+      // The copies come where the pointer is, by their top left corner.
+      const spots = [...clip.nodes.map((node) => node.at), ...clip.drawn.map((item) => Object.fromEntries(item.sets.filter(([key]) => key === "x" || key === "y").map(([key, value]) => [key, Number(value)])))];
+      const left = Math.min(...spots.map((spot) => spot.x ?? 0));
+      const top = Math.min(...spots.map((spot) => spot.y ?? 0));
+      const at = toWorld(state.pointer.x, state.pointer.y);
+      again(clip, at.x - left, at.y - top);
     }
     return;
   }
