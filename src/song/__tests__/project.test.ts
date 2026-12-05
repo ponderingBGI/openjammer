@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import fixture from './fixtures/arrangement-v1.json';
 import { arrangementForExport, readArrangement } from '../project';
+import { specToGraph } from '../spec';
 
 describe('arrangement project schema v2 migration', () => {
     it('migrates a real v1 fixture losslessly and reaches a fixed point', () => {
@@ -20,5 +21,60 @@ describe('arrangement project schema v2 migration', () => {
         const persisted = JSON.parse(JSON.stringify(arrangementForExport(migrated)));
         expect(readArrangement(persisted)).toEqual(migrated);
         expect(readArrangement(readArrangement(persisted))).toEqual(migrated);
+    });
+
+    describe('generic port names retired by the In/Out vocabulary', () => {
+        // A song saved before the rename persisted its wires by port NAME in its
+        // own graph. The canvas migration never sees that graph, so the loader
+        // has to bring it to the current names or lowering throws.
+        const saved = (version: 1 | 2) => ({
+            name: 'saved before the rename',
+            tempoBpm: 120,
+            ppq: 960,
+            ...(version === 2 ? { schemaVersion: 2 } : {}),
+            graph: {
+                nodes: [
+                    { ref: 'keys', type: 'keys' },
+                    { ref: 'fx', type: 'effect', data: { effectType: 'reverb' } },
+                    { ref: 'spk', type: 'speaker' },
+                ],
+                connections: [
+                    { from: 'keys:Output', to: 'fx:Audio In' },
+                    { from: 'fx:Audio Out', to: 'spk:Audio In' },
+                ],
+            },
+            tracks: [],
+        });
+
+        it.each([1, 2] as const)('reads a v%i song wired with the old names and lowers it', (version) => {
+            const arrangement = readArrangement(saved(version))!;
+            expect(arrangement.graph.connections).toEqual([
+                { from: 'keys:Out', to: 'fx:In' },
+                { from: 'fx:Out', to: 'spk:In' },
+            ]);
+            const { connections } = specToGraph(arrangement.graph);
+            expect([...connections.values()].map((c) => [c.sourceNodeId, c.sourcePortId, c.targetNodeId, c.targetPortId])).toEqual([
+                ['keys', 'audio-out', 'fx', 'audio-in'],
+                ['fx', 'audio-out', 'spk', 'audio-in'],
+            ]);
+        });
+
+        it('leaves current names, bare refs, real port names and unknown nodes alone', () => {
+            const blob = {
+                ...saved(2),
+                graph: {
+                    nodes: [
+                        { ref: 'keys', type: 'keys' },
+                        { ref: 'spk', type: 'speaker' },
+                    ],
+                    connections: [
+                        { from: 'keys:Out', to: 'spk' },
+                        { from: 'keys', to: 'keys:Pedal' },
+                        { from: 'ghost:Output', to: 'spk:In' },
+                    ],
+                },
+            };
+            expect(readArrangement(blob)!.graph.connections).toEqual(blob.graph.connections);
+        });
     });
 });

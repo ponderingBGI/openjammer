@@ -4,6 +4,7 @@ import { barToTick, timebase } from './time';
 import { normalizeArrangement } from './normalize';
 import type { Arrangement, ArrangementNote, MidiSource, Source } from './types';
 import { mapAutomationStates } from './automation';
+import { migrateSpecPortNames, type GraphSpec } from './spec';
 
 export const ARRANGEMENT_SCHEMA_VERSION = 2;
 
@@ -95,6 +96,11 @@ export function readArrangement(blob: unknown): Arrangement | undefined {
     const version = typeof blob.schemaVersion === 'number' ? blob.schemaVersion : 1;
     if (version > ARRANGEMENT_SCHEMA_VERSION) return undefined;
     if (typeof blob.tempoBpm !== 'number' || !isRecord(blob.graph) || !Array.isArray(blob.tracks)) return undefined;
-    if (version < ARRANGEMENT_SCHEMA_VERSION) return migrateV1toV2(blob as unknown as V1Arrangement);
-    return normalizeArrangement(blob as unknown as Arrangement);
+    // The graph's wires are named by port, so a song saved before the In/Out
+    // rename is brought to the current names here, once, for every version.
+    const saved = blob.graph as unknown as GraphSpec;
+    const graph = migrateSpecPortNames(saved);
+    const current = graph === saved ? blob : { ...blob, graph };
+    if (version < ARRANGEMENT_SCHEMA_VERSION) return migrateV1toV2(current as unknown as V1Arrangement);
+    return normalizeArrangement(current as unknown as Arrangement);
 }
