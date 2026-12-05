@@ -254,12 +254,15 @@ export function ExportDialog({ open, arrangement, onClose }: Props) {
                     </Field>
 
                     {native ? (
-                        <Field className="export-dialog__wide" label="Destination folder" htmlFor="export-destination">
-                            <div className="export-dialog__destination">
+                        // Field stamps its id onto its ONE child, so the input is that
+                        // child and the Choose button sits beside the Field: wrapped
+                        // together, the wrapper took the id and the label pointed at it.
+                        <div className="export-dialog__wide export-dialog__destination">
+                            <Field label="Destination folder" htmlFor="export-destination">
                                 <Input mono id="export-destination" value={destination} placeholder="Choose a folder or type its full path" onChange={(event) => setDestination(event.target.value)} disabled={busy} />
-                                <Button type="button" disabled={busy} onClick={() => void chooseDestination()}>Choose…</Button>
-                            </div>
-                        </Field>
+                            </Field>
+                            <Button type="button" disabled={busy} onClick={() => void chooseDestination()}>Choose…</Button>
+                        </div>
                     ) : <p className="export-dialog__destination-note export-dialog__wide">Destination: your browser’s Downloads folder.</p>}
                 </div>
 

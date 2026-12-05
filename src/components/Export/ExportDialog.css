@@ -61,12 +61,17 @@
 
 .export-dialog__destination {
     display: flex;
+    align-items: flex-end;
     gap: var(--space-sm);
+    /* The row carries the Field's own bottom margin, so the button lines up with the input. */
+    margin-bottom: var(--space-sm);
 }
 
-.export-dialog__destination .oj-input {
+/* The Field (label over input) takes the width; Choose… sits on the input's row. */
+.export-dialog__destination > .oj-field {
     min-width: 0;
     flex: 1;
+    margin-bottom: 0;
 }
 
 /* ── Preflight + advice ────────────────────────────────────────────────── */
