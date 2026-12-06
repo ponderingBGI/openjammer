@@ -430,7 +430,8 @@ impl Transport {
                 } => {
                     let left = (beats as f64 * len).round() as i64 - done;
                     let stop = end.min(t + left.max(0) as usize);
-                    let mut k = (done as f64 / len).ceil() as i64;
+                    // A beat whose frame rounds up to `done` is due now.
+                    let mut k = (done as f64 / len).floor() as i64;
                     loop {
                         let at = (k as f64 * len).round() as i64;
                         if k >= beats || at >= done + (stop - t) as i64 {
@@ -923,6 +924,36 @@ mod tests {
         );
         assert_eq!(heard.beats, [(96_000, 1.0), (120_000, 2.0)]);
         assert_eq!(heard.bars, [(96_000, 1.0)]);
+    }
+
+    #[test]
+    fn beats_are_on_their_frames_in_blocks_of_one_frame() {
+        let s = settings(133.33);
+        let mut t = Transport::new(RATE);
+        let mut heard = Heard::default();
+        run(&mut t, &s, &mut heard, 48_000 * 20, 1);
+        let (m, d) = exact(133.33);
+        let expected: Vec<u64> = (0..)
+            .map(|k: i128| ratio(k * 48_000 * 60 * d, m) as u64)
+            .take_while(|f| *f < 48_000 * 20)
+            .collect();
+        let got: Vec<u64> = heard.beats.iter().map(|b| b.0).collect();
+        assert_eq!(got, expected);
+    }
+
+    #[test]
+    fn a_count_in_clicks_on_its_frames_whatever_the_blocks() {
+        let mut s = settings(133.33);
+        s.count_in = 2;
+        let len = 48_000.0 * 60.0 / 133.33f32 as f64;
+        let expected: Vec<u64> = (0..8).map(|k| (k as f64 * len).round() as u64).collect();
+        for block in [1, 7, 64] {
+            let mut t = Transport::new(RATE);
+            let mut heard = Heard::default();
+            run(&mut t, &s, &mut heard, (8.0 * len) as u64 - 1, block);
+            let got: Vec<u64> = heard.clicks.iter().map(|c| c.0).collect();
+            assert_eq!(got, expected, "blocks of {block}");
+        }
     }
 
     #[test]
