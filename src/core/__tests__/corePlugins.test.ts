@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { CoreAnswer } from '../CoreSession';
 import { useCoreRuntime } from '../coreRuntime';
-import { dropParam, FACE_FIRST, pinParam, pluginFaceParams, savePluginStates, unpinParam, useCorePlugins } from '../corePlugins';
+import { attachCorePlugins, dropParam, FACE_FIRST, pinParam, pluginFaceParams, readParams, savePluginStates, unpinParam, useCorePlugins } from '../corePlugins';
+import type { CoreParam } from '../CoreSession';
 import { docFromLines } from '../protocol';
 import type { Kind } from '../protocol';
 
@@ -105,5 +106,18 @@ describe('saving the plugins\' states', () => {
         expect(asked).toEqual([]);
         useCoreRuntime.setState({ binding: null });
         expect((await savePluginStates()).unreachable).toBe(true);
+    });
+});
+
+describe('reading a plugin node\'s parameters', () => {
+    it('keeps nothing that arrives after its session was let go of', async () => {
+        let listed: (params: CoreParam[]) => void = () => {};
+        const session = { on: () => () => {}, params: () => new Promise<CoreParam[]>((resolve) => (listed = resolve)) };
+        const detach = attachCorePlugins(session as never);
+        const reading = readParams('m', session as never);
+        detach();
+        listed([{ index: 0, name: 'level_1', port: true }]);
+        expect(await reading).toBeNull();
+        expect(useCorePlugins.getState().params).toEqual({});
     });
 });

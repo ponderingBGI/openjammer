@@ -56,6 +56,9 @@ export const useCorePlugins = create<CorePluginsState>(() => EMPTY);
 
 const sessionNow = (): CoreSession | null => useCoreRuntime.getState().binding?.session ?? null;
 
+/** Counts each attach and detach: an answer read for an earlier one is not kept. */
+let attachment = 0;
+
 function without<T>(record: Readonly<Record<string, T>>, key: string): Readonly<Record<string, T>> {
     if (!(key in record)) return record;
     const next = { ...record };
@@ -80,6 +83,7 @@ export function pluginOf(session: CoreSession | null, node: string) {
  * what was shown.
  */
 export function attachCorePlugins(session: CoreSession): () => void {
+    attachment++;
     const set = (patch: Partial<CorePluginsState>) => useCorePlugins.setState(patch);
     const relist = () => {
         for (const node of Object.keys(useCorePlugins.getState().params)) void readParams(node, session);
@@ -116,6 +120,7 @@ export function attachCorePlugins(session: CoreSession): () => void {
     ];
     return () => {
         for (const off of offs) off();
+        attachment++;
         useCorePlugins.setState(EMPTY);
     };
 }
@@ -240,7 +245,10 @@ export async function savePluginStates(patience = SAVE_PATIENCE_MS): Promise<Plu
 /** List a plugin node's parameters again (`params`): its ports and those in `more`. */
 export async function readParams(node: string, session = sessionNow()): Promise<readonly CoreParam[] | null> {
     if (!session) return null;
+    const asked = attachment;
     const params = await session.params(node);
+    // Read for a session since let go of: what it says is not this page's any more.
+    if (asked !== attachment) return null;
     if (params) useCorePlugins.setState({ params: { ...useCorePlugins.getState().params, [node]: params } });
     return params;
 }
