@@ -1,7 +1,7 @@
 /**
  * The graph binding against a fake engine whose answers can be held back, for
- * the orders a real engine makes hard to catch: work still in flight when the
- * binding detaches.
+ * the orders a real engine makes hard to catch: an undo pressed while an edit
+ * waits for its answer, and work still in flight when the binding detaches.
  */
 
 import { afterEach, describe, expect, it } from 'vitest';
@@ -92,6 +92,27 @@ afterEach(() => {
 });
 
 describe('the graph binding', () => {
+    it('waits for an edit still being answered before an undo moves the history', async () => {
+        const { engine, binding: b } = await attach();
+        await b.setInput('lfo', 'rate', '2', 'A');
+        expect(useHistoryStore.getState().entries.map((e) => e.label)).toEqual(['A']);
+
+        engine.held = true;
+        const second = b.setInput('lfo', 'rate', '3', 'B');
+        await turn();
+        useHistoryStore.getState().undo();
+        engine.release();
+        await second;
+        await b.idle();
+        await turn();
+
+        // B was recorded, then undone: A stays in the history and its value in the engine.
+        const history = useHistoryStore.getState();
+        expect(history.entries.map((e) => e.label)).toEqual(['A', 'B']);
+        expect(history.cursor).toBe(1);
+        expect(engine.sets.get('lfo.rate')).toBe('2');
+    });
+
     it('lets nothing scheduled before a detach, or answered after it, reach the store or the history', async () => {
         const { engine, binding: b } = await attach();
         expect(useGraphStore.getState().nodes.has('lfo')).toBe(true);

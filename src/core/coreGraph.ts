@@ -289,6 +289,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 // What was shown ahead of the engine is now either its answer or refused.
                 for (const id of item.positions ?? []) if (!queue.some((q) => q.positions?.includes(id))) overlay.positions.delete(id);
                 for (const ref of item.sets ?? []) if (!queue.some((q) => q.sets?.includes(ref))) overlay.sets.delete(ref);
+                moveHistoryWhenRecorded();
                 schedule();
             }
         } finally {
@@ -318,6 +319,25 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     };
 
     // ---- history ---------------------------------------------------------------
+
+    /*
+     * Undo and redo wait for every edit still to be recorded. An edit is
+     * recorded when the engine answers it, at the history's cursor then: an
+     * undo that moved the cursor first would have that edit cut the entry it
+     * undid out of the history, while its inverse still ran after the edit.
+     */
+    const historyActions = { undo: useHistoryStore.getState().undo, redo: useHistoryStore.getState().redo };
+    const waitingMoves: Array<'undo' | 'redo'> = [];
+    const recordPending = () => batch !== null || queue.some((item) => item.record);
+    const moveHistoryWhenRecorded = () => {
+        while (waitingMoves.length && !recordPending()) historyActions[waitingMoves.shift()!]();
+    };
+    const moveHistory = (move: 'undo' | 'redo') => {
+        if (detached) return;
+        waitingMoves.push(move);
+        moveHistoryWhenRecorded();
+    };
+    useHistoryStore.setState({ undo: () => moveHistory('undo'), redo: () => moveHistory('redo') });
 
     const unregisterDriver = registerHistoryDriver((verbs) => {
         for (const item of verbs) {
@@ -494,6 +514,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             closing.open = false;
             batch = null;
             finishBatch(closing);
+            moveHistoryWhenRecorded();
         },
     };
     store.setState(replacement as Partial<GraphState>);
@@ -536,6 +557,8 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         },
         detach() {
             detached = true;
+            waitingMoves.length = 0;
+            useHistoryStore.setState(historyActions);
             for (const off of offs) off();
             unregisterDriver();
             for (const unregister of registered.splice(0)) unregister();
