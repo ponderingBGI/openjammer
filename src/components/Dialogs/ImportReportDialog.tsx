@@ -44,7 +44,7 @@ export function ImportReportDialog() {
                 <Callout variant={gaps ? 'warning' : 'success'} className="relink-banner">
                     {carried === 0
                         ? 'Nothing in this project could be carried onto the core.'
-                        : `${carried} node${carried === 1 ? '' : 's'} came over and ${carried === 1 ? 'sits' : 'sit'} to the right of what was there. Ctrl+Z takes the whole import back.`}
+                        : `${carried} node${carried === 1 ? '' : 's'} came over${report.beside ? ` and ${carried === 1 ? 'sits' : 'sit'} to the right of what was there` : ''}. Ctrl+Z takes the whole import back.`}
                     {gaps ? ' What did not come over is listed below.' : ' Everything in the file came over.'}
                 </Callout>
 

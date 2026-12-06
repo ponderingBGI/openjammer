@@ -91,6 +91,8 @@ export interface ImportReport {
     merged: number;
     /** What the engine refused when the ops were applied, filled in by whoever applies them. */
     refused: Array<{ line: string; why: string }>;
+    /** Whether the import was placed beside what a patch already showed (`at` was given). */
+    beside?: boolean;
 }
 
 /** Stored bytes the patch names. */
@@ -239,6 +241,51 @@ function idBase(kind: string, sets: ReadonlyMap<string, string>): string {
 // The import
 // ============================================================================
 
+/** How wide a face is, roughly, with the room beside it: the core's faces are wider than the old app's nodes. */
+const COLUMN = 400;
+/** Faces drawn wider than most (the sound input's meters and its note). */
+const WIDE: Readonly<Record<string, number>> = { 'audio.in': 640 };
+/** The room between two nodes of a column. */
+const GAP_Y = 48;
+
+/** A face's height, roughly, from the ports its kind draws: enough that faces do not overlap. */
+function faceHeight(kind: Kind | undefined): number {
+    const ports = Math.max(kind?.in.length ?? 4, kind?.out.length ?? 1);
+    return 300 + 45 * ports;
+}
+
+/**
+ * Lay the imported nodes out again for the core's faces, keeping the old
+ * picture's order: nodes that stood in one column of the old canvas (left
+ * edges within 160 of each other) stay in one, top to bottom, with room for
+ * their faces. The old places were made for smaller nodes, and the core's
+ * faces would land on top of each other there.
+ */
+function spread(nodes: Array<{ kind: string; at: Position }>, kinds: ReadonlyMap<string, Kind>): void {
+    if (nodes.length === 0) return;
+    const left = Math.min(...nodes.map((node) => node.at.x));
+    const top = Math.min(...nodes.map((node) => node.at.y));
+    const sorted = [...nodes].sort((a, b) => a.at.x - b.at.x || a.at.y - b.at.y);
+    const columns: Array<typeof nodes> = [];
+    let start = -Infinity;
+    for (const node of sorted) {
+        if (node.at.x > start + 160) {
+            columns.push([]);
+            start = node.at.x;
+        }
+        columns[columns.length - 1]!.push(node);
+    }
+    let x = left;
+    for (const column of columns) {
+        let y = top;
+        for (const node of column.sort((a, b) => a.at.y - b.at.y)) {
+            node.at = { x, y };
+            y += faceHeight(kinds.get(node.kind)) + GAP_Y;
+        }
+        x += Math.max(...column.map((node) => WIDE[node.kind] ?? COLUMN));
+    }
+}
+
 /** Make a core project from an old one. `kinds` are the engine's. */
 export async function importOldProject(json: unknown, kinds: ReadonlyMap<string, Kind>, options: ImportOptions = {}): Promise<CoreImport> {
     const project = readOldProject(json);
@@ -381,6 +428,7 @@ export async function importOldProject(json: unknown, kinds: ReadonlyMap<string,
 
     // ---- the ops ---------------------------------------------------------------
     const all = [...made.values(), ...extra];
+    spread(all, kinds);
     if (options.at && all.length) {
         const dx = options.at.x - Math.min(...all.map((node) => node.at.x));
         const dy = options.at.y - Math.min(...all.map((node) => node.at.y));

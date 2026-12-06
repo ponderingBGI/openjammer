@@ -329,6 +329,10 @@ export function AppMenuBar() {
             try {
                 const [{ importIntoCore }, text] = await Promise.all([import('../../core/coreImport'), file.text()]);
                 const report = await importIntoCore(binding, text);
+                await binding.idle();
+                // Bring what came into view, with what was there.
+                const bounds = useGraphStore.getState().getNodesBounds();
+                if (bounds) useCanvasStore.getState().fitToNodes(bounds, window.innerWidth, window.innerHeight);
                 useImportReport.getState().show(report);
             } catch (err) {
                 console.error('Failed to import the project:', err);

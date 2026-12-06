@@ -150,6 +150,19 @@ describe('everything the old app had', () => {
         expect(patch.wires.get('mix.b')).toBe('mic2.audio');
     });
 
+    it('lays the faces out in the old columns, none on another', async () => {
+        const made = await importOldProject(fixture('everything.workflow.json'), KINDS);
+        const places = [...docFromLines(made.layout).nodes.values()].map((p) => ({ x: Number(p.sets.get('x')), y: Number(p.sets.get('y')) }));
+        const byColumn = new Map<number, number[]>();
+        for (const place of places) byColumn.set(place.x, [...(byColumn.get(place.x) ?? []), place.y]);
+        const xs = [...byColumn.keys()].sort((a, b) => a - b);
+        for (let i = 1; i < xs.length; i++) expect(xs[i]! - xs[i - 1]!).toBeGreaterThanOrEqual(400);
+        for (const ys of byColumn.values()) {
+            ys.sort((a, b) => a - b);
+            for (let i = 1; i < ys.length; i++) expect(ys[i]! - ys[i - 1]!).toBeGreaterThanOrEqual(393);
+        }
+    });
+
     it('lands beside what is there, under free ids', async () => {
         const made = await importOldProject(fixture('jam-pro.workflow.json'), KINDS, { taken: new Set(['keys', 'out']), at: { x: 1000, y: 50 } });
         const patch = docFromLines(made.patch);

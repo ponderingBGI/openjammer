@@ -33,7 +33,7 @@ import { useEngineHealthStore } from '../../store/engineHealthStore';
 import { focusRig, installRigFor } from '../../rigs';
 import { logger } from '../../utils/log';
 import { isCoreMode } from '../../core/coreSwitch';
-import { reportHasGaps, useImportReport } from '../Dialogs/importReportStore';
+import { reportLostNodes, useImportReport } from '../Dialogs/importReportStore';
 import { Onboarding } from './Onboarding';
 
 const log = logger('onboarding');
@@ -64,7 +64,7 @@ export function OnboardingHost({ onActivate }: { onActivate: () => void }) {
                     .then(({ installRigOnCore }) => installRigOnCore(chosen.goal, chosen.exp))
                     .then((report) => {
                         if (!report) log.warn('the engine never came; no rig was added');
-                        else if (reportHasGaps(report)) useImportReport.getState().show(report);
+                        else if (reportLostNodes(report)) useImportReport.getState().show(report);
                     })
                     .catch((err: unknown) => log.warn('the rig could not be added on the core', { err: String(err) }));
                 return;

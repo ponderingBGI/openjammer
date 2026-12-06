@@ -82,7 +82,7 @@ export function CoreRelinkDialog() {
                 ) : (
                     <>
                         <Callout variant="info" className="relink-banner">
-                            {remaining} sample{remaining === 1 ? '' : 's'} the patch plays {remaining === 1 ? 'is' : 'are'} not beside it, so {remaining === 1 ? 'its node is' : 'their nodes are'} silent. Point at the folder they are in, or at each file. The same file plays at once; another file takes its place, and Ctrl+Z takes that back.
+                            {remaining} sample{remaining === 1 ? '' : 's'} the patch plays {remaining === 1 ? 'is' : 'are'} not beside it, so {remaining === 1 ? 'its node is' : 'their nodes are'} silent. Point at the folder {remaining === 1 ? 'it is' : 'they are'} in, or at {remaining === 1 ? 'the file' : 'each file'}. The same file plays at once; another file takes its place, and Ctrl+Z takes that back.
                         </Callout>
                         <List aria-label="Missing samples" className="relink-samples-list">
                             {missing.map((blob) => (

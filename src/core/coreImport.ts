@@ -32,7 +32,8 @@ export async function planImport(binding: CoreGraphBinding, json: unknown, sampl
     const taken = new Set([...model.patch.nodes.keys(), ...model.layout.nodes.keys()]);
     const shown = [...model.patch.nodes.keys()].map((id) => positionOf(model, { positions: new Map(), sets: new Map(), ui: new Map(), auto: new Map() }, id));
     const at = shown.length ? { x: Math.max(...shown.map((p) => p.x)) + 260 + GAP, y: Math.min(...shown.map((p) => p.y)) } : undefined;
-    return importOldProject(json, model.kinds, { taken, ...(at ? { at } : {}), sample });
+    const made = await importOldProject(json, model.kinds, { taken, ...(at ? { at } : {}), sample });
+    return { ...made, report: { ...made.report, beside: at !== undefined } };
 }
 
 /**

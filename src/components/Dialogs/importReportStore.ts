@@ -25,3 +25,11 @@ export function reportHasGaps(report: ImportReport): boolean {
     return report.dropped.length + report.lost.length + report.refused.length > 0;
 }
 
+/**
+ * Whether something the person put in did not come: a node not carried, or an
+ * op the engine refused. A setting said differently (a keyboard's rows) is not
+ * one; the first run shows its report only for this.
+ */
+export function reportLostNodes(report: ImportReport): boolean {
+    return report.dropped.length + report.refused.length > 0;
+}
