@@ -29,8 +29,8 @@ kill foreign code that never returns.
 | Format | Support | Backend and limits |
 |---|---|---|
 | CLAP | First-class on desktop | Pure-Rust `clack` host behind `oj-hosting/clap-host` (`core/oj-hosting`, reached by the old app through `ojhost/clap-host`); conformance, hostile probes, and the nightly OSS matrix cover params, notes, state, latency, tail, lifecycle, and output guarding. |
-| VST3 | Desktop, build-gated | JUCE 8 behind `oj-hosting/juce` (`ojhost/juce` in the old app); baseline scan/lifecycle is exercised nightly. It is not part of the fast hermetic CI lane. |
-| Audio Unit | macOS, build-gated | JUCE backend only; requires the macOS release toolchain and is not claimed on Linux or Windows. |
+| VST3 | Desktop, build-gated | JUCE 8 behind `oj-hosting/juce` (`ojhost/juce` in the old app). In the core, `oj-plughost --features juce` makes each VST3 a `vst3.<maker>.<name>` kind, a node like a CLAP (`core/README.md`, "VST3 and AU"). The nightly JUCE lane scans, plays, and round-trips the state of Dexed's VST3, and renders it as a core node. It is not part of the fast hermetic CI lane. |
+| Audio Unit | macOS, build-gated | JUCE backend only (`au.<maker>.<name>` kinds in the core); requires the macOS release toolchain and is not claimed on Linux or Windows. Compiled, not yet run. |
 | VST2 | Owner-provisioned legacy path | Disabled by default. OpenJammer does not distribute the discontinued SDK. |
 
 JUCE 8 does not host CLAP, and `clap-juce-extensions` is a plugin wrapper rather than a host
@@ -40,7 +40,7 @@ claimed cross-backend CLAP parity.
 
 Plugin GUI embedding is pending a `clack`/window-hosting upgrade. The pure-Rust CLAP path hosts DSP
 and a generic parameter surface today; do not interpret that as a promise that every vendor editor
-can be embedded. JUCE-gated builds can open supported editors in a native child window.
+can be embedded. JUCE-gated builds can open supported editors in a native window; in the core it floats in a window of its own, as a CLAP editor does.
 
 ## Quarantine and the Bench
 

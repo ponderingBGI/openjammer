@@ -139,7 +139,7 @@ jobs:
           OJ_N4_PLUGIN="$plugin" cargo test --manifest-path core/Cargo.toml -p oj-hosting --features clap-host --test native_journeys n4_timeline_synth_automation_state_reload_and_export -- --nocapture
 
   juce-vst3-parity:
-    name: P4 — JUCE VST3 lifecycle smoke
+    name: P4 — JUCE VST3 lifecycle smoke and VST3 as a core node
     runs-on: ubuntu-24.04
     timeout-minutes: 55
     env:
@@ -172,3 +172,13 @@ jobs:
         run: |
           plugin=$(find "$OJ_PLUGIN_CACHE/plugins/dexed" -name Dexed.vst3 -print -quit)
           OJHOST_JUCE_TEST_PLUGIN="$plugin" cargo test --manifest-path core/Cargo.toml -p oj-hosting --features juce --test conformance juce_vst3_oss_scan_and_lifecycle_smoke -- --nocapture
+      - name: The same VST3 as a node of the core, through oj-plughost with JUCE
+        # Scan, then render it silent with no notes and sounding with them, at
+        # two rates. `oj-plughost --features juce` is the host the release
+        # ships when JUCE is on (core/README.md, VST3 and AU).
+        run: |
+          plugin=$(find "$OJ_PLUGIN_CACHE/plugins/dexed" -name Dexed.vst3 -print -quit)
+          cargo build --manifest-path core/Cargo.toml -p oj-plughost --features juce
+          cargo clippy --manifest-path core/Cargo.toml -p oj-hosting -p oj-plughost --features oj-plughost/juce --all-targets -- -D warnings
+          OJ_TEST_VST3="$plugin" OJ_TEST_JUCE_HOST="$PWD/core/target/debug/oj-plughost" \
+            cargo test --manifest-path core/Cargo.toml -p oj --test plugins a_real_vst3_instrument_is_a_node_like_any_other -- --nocapture

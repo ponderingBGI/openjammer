@@ -163,6 +163,9 @@ jobs:
       # The workspace build above unifies oj-hosting's features with
       # oj-plughost's, so it is built and tested with its CLAP backend only.
       # Alone it is the scaffold (no backend), which the old app also builds.
+      # VST3 and AU (`oj-plughost --features juce`) are not built here: JUCE
+      # needs CMake and is fetched at build time. The nightly juce-vst3-parity
+      # lane builds them and plays a real VST3 through the core.
       - name: Plugin host scaffold (oj-hosting, no backend)
         run: |
           cargo clippy -p oj-hosting --all-targets -- -D warnings
@@ -237,8 +240,9 @@ jobs:
         # plugin-host path stays green on every commit. The hosting itself is
         # `core/oj-hosting`, whose own tests run in the Core job; its probe
         # plugins are built in the core's workspace. The JUCE VST3/AU backend
-        # (`--features juce`) needs CMake + a C++ toolchain + the VST3 SDK and is
-        # exercised by installer/release jobs.
+        # (`--features juce`, and `oj-plughost --features juce` for the core)
+        # needs CMake and a C++ toolchain; JUCE bundles the VST3 SDK. It is
+        # exercised nightly against a real VST3 and by installer/release jobs.
         run: |
           cargo clippy -p ojhost --features clap-host --all-targets -- -D warnings
           cargo build --manifest-path core/Cargo.toml -p oj-hosting-probes
