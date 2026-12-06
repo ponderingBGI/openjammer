@@ -8,10 +8,10 @@ publish.workspace = true
 
 [dependencies]
 oj-wire = { path = "../oj-wire" }
-# The CLAP host the app already has: scanning, loading, parameters, notes and
-# state, over clack (pure Rust, MIT OR Apache-2.0), with the editor, timer and
-# descriptor support this host's main loop needs.
-ojhost = { path = "../../crates/ojhost", features = ["clap-host"] }
+# The CLAP host: scanning, loading, parameters, notes and state, over clack
+# (pure Rust, MIT OR Apache-2.0), with the editor, timer and descriptor support
+# this host's main loop needs.
+oj-hosting = { path = "../oj-hosting", features = ["clap-host"] }
 
 [target.'cfg(unix)'.dependencies]
 # poll(2) for the descriptors a plugin's editor asks to be woken by.

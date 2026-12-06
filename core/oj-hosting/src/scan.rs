@@ -4,7 +4,7 @@
 //!
 //! # OOP posture
 //!
-//! The normal native build invokes `ojhost-scan-helper` once per candidate and
+//! The normal native build invokes `oj-hosting-scan-helper` once per candidate and
 //! treats a signal, abort, timeout, or malformed response as quarantine. The
 //! backend fallback exists only for embedders that do not ship the helper; the
 //! Tauri application always ships it beside the main executable.
@@ -595,7 +595,7 @@ fn scan_helper_path() -> Option<PathBuf> {
             return Some(path);
         }
     }
-    if let Some(path) = option_env!("CARGO_BIN_EXE_ojhost-scan-helper").map(PathBuf::from) {
+    if let Some(path) = option_env!("CARGO_BIN_EXE_oj-hosting-scan-helper").map(PathBuf::from) {
         if path.is_file() {
             return Some(path);
         }
@@ -603,16 +603,16 @@ fn scan_helper_path() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let dir = exe.parent()?;
     let name = if cfg!(windows) {
-        "ojhost-scan-helper.exe"
+        "oj-hosting-scan-helper.exe"
     } else {
-        "ojhost-scan-helper"
+        "oj-hosting-scan-helper"
     };
     let candidate = dir.join(name);
     if candidate.is_file() {
         return Some(candidate);
     }
     // Cargo integration tests execute from `target/debug/deps`; the binary
-    // target is its parent sibling at `target/debug/ojhost-scan-helper`.
+    // target is its parent sibling at `target/debug/oj-hosting-scan-helper`.
     dir.parent()
         .map(|parent| parent.join(name))
         .filter(|path| path.is_file())

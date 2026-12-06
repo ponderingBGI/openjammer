@@ -1,4 +1,4 @@
-//! Deterministic, deliberately unusual CLAP plug-ins used only by ojhost's
+//! Deterministic, deliberately unusual CLAP plug-ins used only by oj-hosting's
 //! conformance and adversarial suites. One real dynamic library exposes every descriptor;
 //! this keeps CI fast while still exercising CLAP's scan/load ABI boundary.
 

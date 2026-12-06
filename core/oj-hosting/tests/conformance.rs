@@ -4,26 +4,26 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
 
-use ojhost::{HostedEvent, HostedPlugin};
+use oj_hosting::{HostedEvent, HostedPlugin};
 
 fn probe_binary() -> &'static Path {
     static PATH: OnceLock<PathBuf> = OnceLock::new();
     PATH.get_or_init(|| {
-        let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
         let status = Command::new(env!("CARGO"))
             .current_dir(&workspace)
-            .args(["build", "-p", "ojhost-probes"])
+            .args(["build", "-p", "oj-hosting-probes"])
             .status()
             .expect("cargo builds CLAP probes");
         assert!(status.success(), "probe build failed");
         let library = workspace
             .join("target/debug")
             .join(if cfg!(target_os = "windows") {
-                "ojhost_probes.dll"
+                "oj_hosting_probes.dll"
             } else if cfg!(target_os = "macos") {
-                "libojhost_probes.dylib"
+                "liboj_hosting_probes.dylib"
             } else {
-                "libojhost_probes.so"
+                "liboj_hosting_probes.so"
             });
         let dir = std::env::temp_dir().join(format!("ojhost-probes-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("create probe staging directory");
@@ -47,11 +47,11 @@ fn process(plugin: &mut HostedPlugin, channels: usize, input_value: f32) -> Vec<
 fn all_real_clap_probes_obey_the_host_contract() {
     let clap = probe_binary();
     // SAFETY: the path is the just-built probe library and the exported symbol
-    // has the exact test-only ABI declared in ojhost-probes.
+    // has the exact test-only ABI declared in oj-hosting-probes.
     let library = unsafe { libloading::Library::new(clap) }.expect("open probe counter ABI");
     let live: libloading::Symbol<unsafe extern "C" fn() -> usize> =
         unsafe { library.get(b"oj_probe_live_instances") }.expect("probe counter symbol");
-    let descriptors = ojhost::scan(&[clap.parent().unwrap().to_owned()]).expect("scan probes");
+    let descriptors = oj_hosting::scan(&[clap.parent().unwrap().to_owned()]).expect("scan probes");
     assert_eq!(descriptors.len(), 14);
 
     let by_name = |name: &str| descriptors.iter().find(|d| d.name == name).unwrap();
@@ -90,9 +90,9 @@ fn all_real_clap_probes_obey_the_host_contract() {
 
         if descriptor.name == "probe-latency-N" {
             assert_eq!(plugin.latency_samples(), 257);
-            let _ = ojhost::take_latency_rescan_request();
+            let _ = oj_hosting::take_latency_rescan_request();
             plugin.restore_state(&513u32.to_le_bytes());
-            assert!(ojhost::take_latency_rescan_request());
+            assert!(oj_hosting::take_latency_rescan_request());
             plugin.deactivate();
             plugin.activate(48_000.0, 64);
             assert_eq!(plugin.latency_samples(), 513);
@@ -196,7 +196,8 @@ fn all_real_clap_probes_obey_the_host_contract() {
 #[cfg(feature = "juce")]
 fn juce_vst3_oss_scan_and_lifecycle_smoke() {
     let path = PathBuf::from(std::env::var_os("OJHOST_JUCE_TEST_PLUGIN").expect("VST3 test path"));
-    let descriptors = ojhost::scan(&[path.parent().unwrap().to_owned()]).expect("JUCE scans VST3");
+    let descriptors =
+        oj_hosting::scan(&[path.parent().unwrap().to_owned()]).expect("JUCE scans VST3");
     let descriptor = descriptors
         .iter()
         .find(|descriptor| Path::new(&descriptor.path) == path)

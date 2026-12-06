@@ -37,7 +37,7 @@ impl fmt::Display for HostError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             HostError::Unavailable => f.write_str(
-                "plugin hosting unavailable: build ojhost with `--features clap-host` \
+                "plugin hosting unavailable: build oj-hosting with `--features clap-host` \
                  (pure-Rust CLAP) or `--features juce` (VST3/AU) — see crate README",
             ),
             HostError::NotFound { path, uid } => {

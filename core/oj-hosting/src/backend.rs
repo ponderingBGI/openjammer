@@ -19,7 +19,7 @@
 //!   params / latency, then close it. Used by [`crate::scan`].
 //! * `open(desc, sample_rate, max_block) -> Result<Box<dyn HostedBackend>, _>`
 //!   — instantiate a live, processable plugin. Wrapped by
-//!   [`crate::node::PluginHostNode`] into a `DspInstance`.
+//!   [`crate::HostedPlugin`].
 
 use std::path::Path;
 
@@ -47,9 +47,8 @@ pub fn take_latency_rescan_request() -> bool {
 /// period in milliseconds).
 pub type MainThreadWaits = (Vec<(i32, u32)>, Vec<(u32, u32)>);
 
-/// The live, backend-specific half of a hosted plugin. The RT-safe
-/// [`crate::node::PluginHostNode`] owns one and forwards `DspInstance` calls to
-/// it. `process` is on the audio thread and MUST NOT allocate or lock — backends
+/// The live, backend-specific half of a hosted plugin. A [`crate::HostedPlugin`]
+/// owns one and forwards its calls to it. `process` is on the audio thread and MUST NOT allocate or lock — backends
 /// pre-allocate all scratch in [`HostedBackend::activate`].
 ///
 /// `Send` so the engine can move a freshly-loaded plugin onto the audio thread.
@@ -90,7 +89,7 @@ pub trait HostedBackend: Send {
     /// garbage and the caller must not trust it. The default has NO boundary: it
     /// calls [`process`] and reports no fault. The JUCE backend overrides it with
     /// the per-OS SEH / signal guard around `processBlock`. On a reported fault the
-    /// [`crate::node::PluginHostNode`] latches to a dry passthrough and never
+    /// caller (the old engine's `PluginHostNode`) latches to a dry passthrough and never
     /// re-enters the plugin this session ("a held note beats a glitch"; latch-and-
     /// quarantine, never resume out of foreign C++ that may hold the heap lock).
     fn process_guarded(

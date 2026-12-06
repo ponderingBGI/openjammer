@@ -6,24 +6,24 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
 
-use ojhost::{HostedEvent, HostedPlugin, PluginDescriptor};
+use oj_hosting::{HostedEvent, HostedPlugin, PluginDescriptor};
 
 fn probe_binary() -> &'static Path {
     static PATH: OnceLock<PathBuf> = OnceLock::new();
     PATH.get_or_init(|| {
-        let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
         assert!(Command::new(env!("CARGO"))
             .current_dir(&workspace)
-            .args(["build", "-p", "ojhost-probes"])
+            .args(["build", "-p", "oj-hosting-probes"])
             .status()
             .expect("cargo builds N4 probe")
             .success());
         let dylib = workspace.join("target/debug").join(if cfg!(windows) {
-            "ojhost_probes.dll"
+            "oj_hosting_probes.dll"
         } else if cfg!(target_os = "macos") {
-            "libojhost_probes.dylib"
+            "liboj_hosting_probes.dylib"
         } else {
-            "libojhost_probes.so"
+            "liboj_hosting_probes.so"
         });
         let dir = std::env::temp_dir().join(format!("openjammer-n4-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("create N4 staging dir");
@@ -36,13 +36,13 @@ fn probe_binary() -> &'static Path {
 fn n4_descriptor() -> PluginDescriptor {
     if let Some(path) = std::env::var_os("OJ_N4_PLUGIN").map(PathBuf::from) {
         let parent = path.parent().expect("real N4 plugin has a parent");
-        return ojhost::scan(&[parent.to_owned()])
+        return oj_hosting::scan(&[parent.to_owned()])
             .expect("scan real N4 synth")
             .into_iter()
             .find(|descriptor| descriptor.is_instrument && Path::new(&descriptor.path) == path)
             .expect("OJ_N4_PLUGIN names a scanned instrument");
     }
-    ojhost::probe_candidate(probe_binary())
+    oj_hosting::probe_candidate(probe_binary())
         .expect("scan N4 probes")
         .into_iter()
         .find(|descriptor| descriptor.name == "probe-notes")
