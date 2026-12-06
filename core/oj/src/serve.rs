@@ -840,14 +840,18 @@ impl Service {
         let seen = midi.changes();
         self.player.sandbox.notes.listed.clone_from(&midi.listed);
         let mut taken = std::mem::take(&mut self.taken);
-        midi.take(&mut taken);
+        let lost = midi.take(&mut taken);
         // Mostly nothing came: then nothing is made.
-        if seen.is_empty() && taken.is_empty() {
+        if seen.is_empty() && taken.is_empty() && lost.is_empty() {
             self.taken = taken;
             return;
         }
         let listed = midi.listed.clone();
         let mut lines = Vec::new();
+        let lost: Vec<(u16, String)> = lost
+            .into_iter()
+            .map(|d| (d, midi.names.get(&d).cloned().unwrap_or_default()))
+            .collect();
         for change in seen {
             match change {
                 Seen::Opened(device, name) => {
@@ -889,6 +893,16 @@ impl Service {
             }
         }
         self.taken = taken;
+        for (device, name) in lost {
+            // Its ring was full and messages were lost, a note-off maybe:
+            // the keys it holds are let go after what did come.
+            lines.push(format!(
+                "problem the MIDI input {name} sent more than was taken in time: its keys are let go"
+            ));
+            let frame = self.due(Instant::now());
+            let notes = &mut self.player.sandbox.notes;
+            notes.let_go(frame, To::Device(device), Play::Release);
+        }
         for line in lines {
             self.tell_all(&line);
         }
@@ -1231,7 +1245,8 @@ impl Service {
                 )];
                 if let Some(midi) = &self.midi {
                     for (n, device) in midi.listed.iter().enumerate() {
-                        let name = midi.names.get(device).cloned().unwrap_or_default();
+                        let name = midi.names.get(device).cloned();
+                        let name = name.unwrap_or_else(|| "(not open)".into());
                         lines.push(format!("midi {} {}", n + 1, Const::Text(name)));
                     }
                 }

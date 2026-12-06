@@ -28,13 +28,29 @@ pub type Connection = Box<dyn Send>;
 /// What a backend calls with the bytes of each message, on its own thread.
 pub type Deliver = Box<dyn FnMut(&[u8]) + Send>;
 
+/// One input of the computer.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Input {
+    /// What tells it apart from every other input, even one of the same
+    /// name: two controllers of the same make are two inputs.
+    pub id: String,
+    /// Its name, as `oj devices` lists it.
+    pub name: String,
+}
+
 /// Where MIDI inputs come from.
 pub trait Backend: Send {
-    /// The names of the inputs there are now.
-    fn inputs(&mut self) -> Result<Vec<String>, String>;
-    /// Open an input and call `deliver` with each message it sends.
-    fn connect(&mut self, name: &str, deliver: Deliver) -> Result<Connection, String>;
+    /// The inputs there are now, in the order `oj devices` lists them.
+    fn inputs(&mut self) -> Result<Vec<Input>, String>;
+    /// Open the input of this id and call `deliver` with each message it
+    /// sends.
+    fn connect(&mut self, id: &str, deliver: Deliver) -> Result<Connection, String>;
 }
+
+/// The number listed for an input that is there but could not be opened:
+/// it keeps its place, so the inputs after it keep their numbers, and no
+/// node hears it.
+pub const UNOPENED: u16 = u16::MAX;
 
 /// Makes the backend that a served patch takes its devices from.
 pub type Maker = Arc<dyn Fn() -> Box<dyn Backend> + Send + Sync>;
@@ -54,9 +70,9 @@ pub struct Message {
 
 /// What the looking thread tells the engine.
 pub enum Change {
-    /// An input was opened: its number, its name and the reading end of
-    /// its ring.
-    Opened(u16, String, rtrb::Consumer<Message>),
+    /// An input was opened: its number, its name, the reading end of its
+    /// ring and whether the ring was ever full.
+    Opened(u16, String, rtrb::Consumer<Message>, Arc<AtomicBool>),
     /// An input went away.
     Closed(u16),
     /// The inputs in the order `oj devices` lists them, by number.
@@ -80,7 +96,7 @@ pub enum Seen {
 /// the open inputs.
 pub struct Midi {
     changes: Receiver<Change>,
-    rings: Vec<(u16, rtrb::Consumer<Message>)>,
+    rings: Vec<(u16, rtrb::Consumer<Message>, Arc<AtomicBool>)>,
     /// Names of the open inputs, by number.
     pub names: BTreeMap<u16, String>,
     /// The inputs in the order `oj devices` lists them.
@@ -117,13 +133,13 @@ impl Midi {
         let mut seen = Vec::new();
         while let Ok(change) = self.changes.try_recv() {
             match change {
-                Change::Opened(device, name, ring) => {
-                    self.rings.push((device, ring));
+                Change::Opened(device, name, ring, lost) => {
+                    self.rings.push((device, ring, lost));
                     self.names.insert(device, name.clone());
                     seen.push(Seen::Opened(device, name));
                 }
                 Change::Closed(device) => {
-                    self.rings.retain(|(d, _)| *d != device);
+                    self.rings.retain(|(d, ..)| *d != device);
                     let name = self.names.remove(&device).unwrap_or_default();
                     seen.push(Seen::Closed(device, name));
                 }
@@ -135,13 +151,20 @@ impl Midi {
     }
 
     /// Every message waiting on the rings, each with the moment it arrived.
-    pub fn take(&mut self, into: &mut Vec<(Instant, Message)>) {
-        for (_, ring) in &mut self.rings {
+    /// Returns the inputs whose ring was full since they were last taken
+    /// from, so lost messages: a lost note-off would leave its key down.
+    pub fn take(&mut self, into: &mut Vec<(Instant, Message)>) -> Vec<u16> {
+        let mut lost = Vec::new();
+        for (device, ring, full) in &mut self.rings {
             while let Ok(message) = ring.pop() {
                 into.push((self.epoch + Duration::from_nanos(message.at), message));
             }
+            if full.swap(false, Ordering::Relaxed) {
+                lost.push(*device);
+            }
         }
         into.sort_by_key(|(at, _)| *at);
+        lost
     }
 }
 
@@ -153,6 +176,7 @@ impl Drop for Midi {
 
 /// The looking thread: open what was plugged in, let go of what went away.
 fn look(mut backend: Box<dyn Backend>, epoch: Instant, tell: &Sender<Change>, stop: &AtomicBool) {
+    // The open inputs by id: the number each was given, and its connection.
     let mut open: BTreeMap<String, (u16, Connection)> = BTreeMap::new();
     let mut next = 0u16;
     let mut listed = Vec::new();
@@ -167,56 +191,49 @@ fn look(mut backend: Box<dyn Backend>, epoch: Instant, tell: &Sender<Change>, st
     while !stop.load(Ordering::Relaxed) {
         let mut no_system = false;
         match backend.inputs() {
-            Ok(names) => {
-                open.retain(|name, (device, _)| {
-                    let stays = names.contains(name);
+            Ok(inputs) => {
+                open.retain(|id, (device, _)| {
+                    let stays = inputs.iter().any(|input| input.id == *id);
                     if !stays {
                         let _ = tell.send(Change::Closed(*device));
                     }
                     stays
                 });
-                for name in &names {
-                    if open.contains_key(name) {
+                let mut opened = Vec::new();
+                for input in &inputs {
+                    if open.contains_key(&input.id) {
                         continue;
                     }
-                    let (mut ring, reader) = rtrb::RingBuffer::new(RING);
+                    let (ring, reader) = rtrb::RingBuffer::new(RING);
+                    let lost = Arc::new(AtomicBool::new(false));
                     let device = next;
-                    let deliver: Deliver = Box::new(move |bytes: &[u8]| {
-                        // Only channel messages of up to three bytes are
-                        // played; system exclusive and the like are not.
-                        if bytes.is_empty() || bytes.len() > 3 || bytes[0] >= 0xf0 {
-                            return;
-                        }
-                        let mut message = Message {
-                            at: epoch.elapsed().as_nanos() as u64,
-                            device,
-                            len: bytes.len() as u8,
-                            ..Message::default()
-                        };
-                        message.bytes[..bytes.len()].copy_from_slice(bytes);
-                        // A full ring loses this message: the engine is
-                        // far behind, and it is not waited for.
-                        let _ = ring.push(message);
-                    });
-                    match backend.connect(name, deliver) {
+                    match backend.connect(&input.id, deliver(ring, lost.clone(), device, epoch)) {
                         Ok(connection) => {
-                            next = next.wrapping_add(1);
-                            open.insert(name.clone(), (device, connection));
-                            if tell
-                                .send(Change::Opened(device, name.clone(), reader))
-                                .is_err()
-                            {
-                                return;
-                            }
+                            next = next.wrapping_add(1) % UNOPENED;
+                            open.insert(input.id.clone(), (device, connection));
+                            opened.push(Change::Opened(device, input.name.clone(), reader, lost));
                         }
-                        Err(e) => say(format!("the MIDI input {name} could not be opened: {e}")),
+                        Err(e) => say(format!(
+                            "the MIDI input {} could not be opened: {e}",
+                            input.name
+                        )),
                     }
                 }
-                // Listed as `oj devices` lists them: by name.
-                let now: Vec<u16> = open.values().map(|(device, _)| *device).collect();
+                // Listed as `oj devices` lists them, an input that could not
+                // be opened too; and before what was opened is told, so a
+                // number is known before the first message of its input.
+                let now: Vec<u16> = inputs
+                    .iter()
+                    .map(|input| open.get(&input.id).map_or(UNOPENED, |(device, _)| *device))
+                    .collect();
                 if now != listed {
                     listed.clone_from(&now);
                     if tell.send(Change::Listed(now)).is_err() {
+                        return;
+                    }
+                }
+                for change in opened {
+                    if tell.send(change).is_err() {
                         return;
                     }
                 }
@@ -236,15 +253,43 @@ fn look(mut backend: Box<dyn Backend>, epoch: Instant, tell: &Sender<Change>, st
     }
 }
 
+/// What an input's own thread calls with each message: it is put on the
+/// ring with the time it arrived. A full ring loses it, as the engine is far
+/// behind and is not waited for, and says so on `lost`.
+fn deliver(
+    mut ring: rtrb::Producer<Message>,
+    lost: Arc<AtomicBool>,
+    device: u16,
+    epoch: Instant,
+) -> Deliver {
+    Box::new(move |bytes: &[u8]| {
+        // Only channel messages of up to three bytes are played; system
+        // exclusive and the like are not.
+        if bytes.is_empty() || bytes.len() > 3 || bytes[0] >= 0xf0 {
+            return;
+        }
+        let mut message = Message {
+            at: epoch.elapsed().as_nanos() as u64,
+            device,
+            len: bytes.len() as u8,
+            ..Message::default()
+        };
+        message.bytes[..bytes.len()].copy_from_slice(bytes);
+        if ring.push(message).is_err() {
+            lost.store(true, Ordering::Relaxed);
+        }
+    })
+}
+
 /// The inputs of this computer, one line each, numbered as `device` on a
 /// `midi.in` node counts them.
 pub fn devices() -> Vec<String> {
     match system().inputs() {
-        Ok(names) if names.is_empty() => vec!["midi\t(no MIDI input was found)".into()],
-        Ok(names) => names
+        Ok(inputs) if inputs.is_empty() => vec!["midi\t(no MIDI input was found)".into()],
+        Ok(inputs) => inputs
             .iter()
             .enumerate()
-            .map(|(i, name)| format!("midi {}\t{name}", i + 1))
+            .map(|(i, input)| format!("midi {}\t{}", i + 1, input.name))
             .collect(),
         Err(e) => vec![format!("midi\t({e})")],
     }
@@ -314,11 +359,16 @@ impl Drop for Opened {
 }
 
 impl Backend for Virtual {
-    fn inputs(&mut self) -> Result<Vec<String>, String> {
+    /// A virtual device's name is its id: there is one of each name.
+    fn inputs(&mut self) -> Result<Vec<Input>, String> {
         let plugged = self.0.lock().unwrap_or_else(|e| e.into_inner());
         let mut names = plugged.names.clone();
         names.sort();
-        Ok(names)
+        let input = |name: String| Input {
+            id: name.clone(),
+            name,
+        };
+        Ok(names.into_iter().map(input).collect())
     }
 
     fn connect(&mut self, name: &str, deliver: Deliver) -> Result<Connection, String> {
@@ -340,7 +390,7 @@ pub fn system() -> Box<dyn Backend> {
 /// MIDI system, so a device plugged in later is seen.
 #[cfg(feature = "midir")]
 mod system {
-    use super::{Backend, Connection, Deliver};
+    use super::{Backend, Connection, Deliver, Input};
 
     pub struct System;
 
@@ -351,31 +401,29 @@ mod system {
         Ok(input)
     }
 
-    fn names(input: &midir::MidiInput) -> Vec<(String, midir::MidiInputPort)> {
-        let mut named: Vec<_> = input
-            .ports()
-            .into_iter()
-            .filter_map(|port| Some((input.port_name(&port).ok()?, port)))
-            .collect();
-        named.sort_by(|a, b| a.0.cmp(&b.0));
-        named
-    }
-
     impl Backend for System {
-        fn inputs(&mut self) -> Result<Vec<String>, String> {
-            Ok(names(&client()?)
+        /// By name, and two of the same name by their ids: the order is
+        /// the same every time it is asked.
+        fn inputs(&mut self) -> Result<Vec<Input>, String> {
+            let input = client()?;
+            let mut inputs: Vec<Input> = input
+                .ports()
                 .into_iter()
-                .map(|(name, _)| name)
-                .collect())
+                .filter_map(|port| {
+                    let name = input.port_name(&port).ok()?;
+                    Some(Input {
+                        id: port.id(),
+                        name,
+                    })
+                })
+                .collect();
+            inputs.sort_by(|a, b| (&a.name, &a.id).cmp(&(&b.name, &b.id)));
+            Ok(inputs)
         }
 
-        fn connect(&mut self, name: &str, mut deliver: Deliver) -> Result<Connection, String> {
+        fn connect(&mut self, id: &str, mut deliver: Deliver) -> Result<Connection, String> {
             let input = client()?;
-            let port = names(&input)
-                .into_iter()
-                .find(|(n, _)| n == name)
-                .map(|(_, port)| port)
-                .ok_or("it went away")?;
+            let port = input.find_port_by_id(id).ok_or("it went away")?;
             let connection = input
                 .connect(&port, "oj", move |_, bytes, _| deliver(bytes), ())
                 .map_err(|e| e.to_string())?;
@@ -387,17 +435,113 @@ mod system {
 /// Without the `midir` feature there are no MIDI devices.
 #[cfg(not(feature = "midir"))]
 mod system {
-    use super::{Backend, Connection, Deliver};
+    use super::{Backend, Connection, Deliver, Input};
 
     pub struct System;
 
     impl Backend for System {
-        fn inputs(&mut self) -> Result<Vec<String>, String> {
+        fn inputs(&mut self) -> Result<Vec<Input>, String> {
             Err("this oj was built without MIDI devices: build it with --features midir".into())
         }
 
         fn connect(&mut self, _: &str, _: Deliver) -> Result<Connection, String> {
             Err("this oj was built without MIDI devices".into())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Inputs as a system may have them: one that cannot be opened, and
+    /// two of the same make with the same name.
+    struct Fake;
+
+    impl Backend for Fake {
+        fn inputs(&mut self) -> Result<Vec<Input>, String> {
+            let input = |id: &str, name: &str| Input {
+                id: id.into(),
+                name: name.into(),
+            };
+            Ok(vec![
+                input("Alpha", "Alpha"),
+                input("Bravo", "Bravo"),
+                input("Same 1", "Same"),
+                input("Same 2", "Same"),
+            ])
+        }
+
+        fn connect(&mut self, id: &str, _: Deliver) -> Result<Connection, String> {
+            match id {
+                "Alpha" => Err("busy".into()),
+                _ => Ok(Box::new(())),
+            }
+        }
+    }
+
+    #[test]
+    fn a_full_ring_is_said_once_its_messages_are_taken() {
+        let devices = Virtual::default();
+        let mut midi = Midi::start(devices.maker());
+        devices.plug("Alpha");
+        let started = Instant::now();
+        while !devices.is_open("Alpha") || midi.names.is_empty() {
+            midi.changes();
+            assert!(started.elapsed() < Duration::from_secs(10), "never opened");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let mut taken = Vec::new();
+        assert!(devices.send("Alpha", &[0x90, 60, 100]));
+        assert!(midi.take(&mut taken).is_empty(), "nothing was lost yet");
+        // A key goes down, the engine is held up, and the key-up is lost
+        // behind a ring of controller messages.
+        assert!(devices.send("Alpha", &[0x90, 61, 100]));
+        for _ in 0..RING {
+            devices.send("Alpha", &[0xb0, 1, 64]);
+        }
+        assert!(devices.send("Alpha", &[0x80, 61, 0]));
+        taken.clear();
+        let device = *midi.names.keys().next().unwrap();
+        assert_eq!(midi.take(&mut taken), [device]);
+        assert_eq!(taken.len(), RING);
+        assert!(midi.take(&mut taken).is_empty(), "said once");
+    }
+
+    #[test]
+    fn devices_are_numbered_as_oj_devices_lists_them_and_listed_first() {
+        let (tell, told) = mpsc::channel();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopped = stop.clone();
+        let looking =
+            std::thread::spawn(move || look(Box::new(Fake), Instant::now(), &tell, &stopped));
+        let mut changes = Vec::new();
+        let listed = loop {
+            match told.recv_timeout(Duration::from_secs(10)).expect("told") {
+                Change::Listed(listed) => break listed,
+                other => changes.push(other),
+            }
+        };
+        stop.store(true, Ordering::Relaxed);
+        looking.join().unwrap();
+        // A device's number is listed before its first message can be
+        // taken: else a node that hears it by number would miss it.
+        assert!(
+            !changes.iter().any(|c| matches!(c, Change::Opened(..))),
+            "opened before listed"
+        );
+        let opened: Vec<u16> = told
+            .try_iter()
+            .filter_map(|c| match c {
+                Change::Opened(device, ..) => Some(device),
+                _ => None,
+            })
+            .collect();
+        // Four inputs, as `oj devices` numbers them: the one that could not
+        // be opened keeps its place, and the two of the same name are two.
+        assert_eq!(listed.len(), 4, "{listed:?}");
+        assert!(!opened.contains(&listed[0]));
+        assert_eq!(opened.len(), 3, "{opened:?}");
+        assert_eq!(listed[1..], opened[..]);
     }
 }
