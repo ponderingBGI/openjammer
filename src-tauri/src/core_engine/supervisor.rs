@@ -152,8 +152,10 @@ impl Backoff {
 
 enum Ctl {
     Stop,
-    Restart,
-    Switch(PathBuf),
+    /// With the ask's number (see `Supervisor::asked`).
+    Restart(u64),
+    /// With the ask's number.
+    Switch(PathBuf, u64),
 }
 
 /// A status with its place in the order of changes: the page keeps the
@@ -182,6 +184,21 @@ impl Shared {
         self.changed.notify_all();
         // Told while still held, so changes are told in the order they happen.
         (self.notify)(&held);
+    }
+
+    /// Set `status` unless `stale()` holds, decided under the status lock.
+    /// Asks are numbered under the same lock (`Supervisor::ask`), so a status
+    /// for a start that a newer ask has called off is never published.
+    fn set_unless(&self, stale: &dyn Fn() -> bool, status: EngineStatus) -> bool {
+        let mut held = self.status.lock().unwrap_or_else(|p| p.into_inner());
+        if stale() {
+            return false;
+        }
+        held.seq += 1;
+        held.status = status;
+        self.changed.notify_all();
+        (self.notify)(&held);
+        true
     }
 }
 
@@ -271,17 +288,23 @@ impl Supervisor {
         let _ = tx.send(ctl);
     }
 
+    /// Number a restart or switch and send it. Numbered under the status
+    /// lock, so no status of a start it calls off is published after it.
+    fn ask(&self, ctl: impl FnOnce(u64) -> Ctl) {
+        let _held = self.shared.status.lock().unwrap_or_else(|p| p.into_inner());
+        let number = self.asked.fetch_add(1, Ordering::SeqCst) + 1;
+        self.send(ctl(number));
+    }
+
     /// Start the engine again now, counting from zero: after giving up, or
     /// when a person asks.
     pub fn restart(&self) {
-        self.asked.fetch_add(1, Ordering::SeqCst);
-        self.send(Ctl::Restart);
+        self.ask(Ctl::Restart);
     }
 
     /// Serve another patch: the engine is stopped and started on it.
     pub fn switch(&self, patch: PathBuf) {
-        self.asked.fetch_add(1, Ordering::SeqCst);
-        self.send(Ctl::Switch(patch));
+        self.ask(|number| Ctl::Switch(patch, number));
     }
 
     /// Stop the engine and the supervisor; waits for both. Safe to call twice.
@@ -313,16 +336,20 @@ fn run(
     let mut backoff = Backoff::new(policy);
     let mut started_at = Instant::now();
     let mut next_start = Some(Instant::now());
+    // The number of the last restart or switch read from `rx`. While a newer
+    // one waits there, nothing is started for the older.
+    let mut heard: u64 = 0;
     let patch_of = |spec: &EngineSpec| spec.patch.display().to_string();
     loop {
         if engine.is_none()
             && next_start.is_some_and(|at| Instant::now() >= at)
             && !cancel.load(Ordering::SeqCst)
+            && asked.load(Ordering::SeqCst) == heard
         {
             next_start = None;
-            // A stop, or a newer restart or switch (read from `rx` below),
-            // calls this start off.
-            let ask = asked.load(Ordering::SeqCst);
+            // A stop, or a restart or switch newer than the one this start is
+            // for (read from `rx` below), calls this start off.
+            let ask = heard;
             let called_off =
                 || cancel.load(Ordering::SeqCst) || asked.load(Ordering::SeqCst) != ask;
             shared.set(EngineStatus::Starting {
@@ -335,13 +362,17 @@ fn run(
                 }
                 Ok(started) => {
                     started_at = Instant::now();
-                    shared.set(EngineStatus::Running {
+                    let running = EngineStatus::Running {
                         patch: patch_of(&spec),
                         door: started.door.clone(),
                         pid: started.pid(),
                         restarts: backoff.failures(),
-                    });
-                    engine = Some(started);
+                    };
+                    if shared.set_unless(&called_off, running) {
+                        engine = Some(started);
+                    } else {
+                        started.stop(policy.stop_patience);
+                    }
                 }
                 Err(reason) if !called_off() => {
                     tracing::warn!(target: "core", "the engine could not start: {reason}");
@@ -362,14 +393,16 @@ fn run(
                 });
                 return;
             }
-            Ok(Ctl::Restart) => {
+            Ok(Ctl::Restart(number)) => {
+                heard = number;
                 if let Some(running) = engine.take() {
                     running.stop(policy.stop_patience);
                 }
                 backoff.reset();
                 next_start = Some(Instant::now());
             }
-            Ok(Ctl::Switch(patch)) => {
+            Ok(Ctl::Switch(patch, number)) => {
+                heard = number;
                 if let Some(running) = engine.take() {
                     running.stop(policy.stop_patience);
                 }
@@ -705,6 +738,38 @@ mod tests {
         let stopping = Instant::now();
         supervisor.stop();
         assert!(stopping.elapsed() < Duration::from_secs(3));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Two switches asked for one after the other: the start for the first
+    /// does not hold the second up.
+    #[cfg(unix)]
+    #[test]
+    fn a_second_switch_does_not_wait_for_the_first() {
+        let dir = scratch("twoswitches");
+        let mut slow = spec(never_serves(&dir), dir.join("a.oj"));
+        slow.ready_within = Duration::from_secs(30);
+        let (_seen, notify) = recorder();
+        let supervisor = Supervisor::start(slow, quick(), notify);
+        supervisor.wait_for(Duration::from_secs(5), |s| {
+            matches!(s, EngineStatus::Starting { .. })
+        });
+        std::thread::sleep(Duration::from_millis(200));
+        let c = dir.join("c.oj").display().to_string();
+        let asked = Instant::now();
+        supervisor.switch(dir.join("b.oj"));
+        supervisor.switch(dir.join("c.oj"));
+        let now = supervisor.wait_for(
+            Duration::from_secs(10),
+            |s| matches!(s, EngineStatus::Starting { patch, .. } if *patch == c),
+        );
+        assert_eq!(now.patch(), c, "{now:?}");
+        assert!(
+            asked.elapsed() < Duration::from_secs(3),
+            "the second switch waited {:?}",
+            asked.elapsed()
+        );
+        supervisor.stop();
         std::fs::remove_dir_all(dir).unwrap();
     }
 

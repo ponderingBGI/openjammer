@@ -17,7 +17,7 @@ ever does**.
 
 With `--core [PATCH]` or `OPENJAMMER_CORE=1` the shell does not build the old
 engine: `src/core_engine/` starts the new core's `oj serve` under a supervisor
-(restart with backoff, give up after five failures, stop on exit, killed with
+(restart with backoff, give up after five failed restarts, stop on exit, killed with
 the app on Linux) and opens the webview on `index.html?core=1&desktop=1`, which
 learns the engine's address and word through `core_engine_status` and the
 `core-engine` event. How to run it and where `oj` is found:
