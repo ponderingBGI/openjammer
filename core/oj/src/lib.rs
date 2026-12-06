@@ -337,6 +337,7 @@ pub fn render_hearing(
     let late = player.latency() as usize;
     let asked = frames as usize;
     let total = asked + late;
+    player.sandbox.recorders.pre_roll = late;
     let mut probes = Vec::new();
     let mut prints: Vec<Print> = Vec::new();
     let mut shown: std::collections::HashMap<u32, oj_core::Blob> = Default::default();

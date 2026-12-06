@@ -738,6 +738,49 @@ fn a_gate_records_while_it_is_open_and_a_take_stops_at_its_longest() {
 }
 
 #[test]
+fn a_take_in_a_render_lines_up_with_the_patch_when_a_path_is_late() {
+    let scratch = Scratch::new("record-late");
+    with_cue(&scratch);
+    let input = noise(48_000, 1);
+    let file = scratch.path("in.wav");
+    oj::wav::write(Path::new(&file), &input, 1, 48_000).unwrap();
+    // The output hears the input through a convolution, 256 frames late,
+    // so the recorder, which ends a path, hears it that late too. The
+    // render leaves those frames out of the take as it does of its sound.
+    let late = "node mic audio.in\nnode conv audio.convolution mix=0\nnode out audio.out\n\
+                wire mic.audio -> conv.audio\nwire conv.audio -> out.audio\nwire mic.audio -> rec.audio\n";
+    let render = |rec: &str| -> (String, Vec<f32>) {
+        let patch = scratch.write("p.oj", &format!("{rec}{late}"));
+        let takes = scratch.path("takes");
+        let _ = std::fs::remove_dir_all(&takes);
+        let (ok, said) = oj(&[
+            "render",
+            &patch,
+            "--seconds",
+            "1",
+            "--input-file",
+            &file,
+            "--takes",
+            &takes,
+        ]);
+        assert!(ok, "{said}");
+        let bytes = std::fs::read(Path::new(&takes).join("rec-1.wav")).unwrap();
+        (said, oj::wav::parse(&bytes).unwrap().samples)
+    };
+    // A gate held open from the first block takes the input from its
+    // first frame to its last, as it does with no late path.
+    let (said, take) = render("node rec audio.recorder gate=1\n");
+    assert!(said.contains("256"), "the render says it is late: {said}");
+    assert_eq!(take, input);
+    // Triggers come as late as the sound: 0.1 s to 0.3 s is still that.
+    let (_, take) = render(
+        "node rec audio.recorder\nnode on test.cue at=0.1\nnode off test.cue at=0.3\n\
+         wire on.cue -> rec.start\nwire off.cue -> rec.stop\n",
+    );
+    assert_eq!(take, &input[4_800..14_400]);
+}
+
+#[test]
 fn a_served_recorder_keeps_each_take_beside_the_patch_and_says_its_name() {
     let scratch = Scratch::new("record-serve");
     let input = noise(96_000, 1);

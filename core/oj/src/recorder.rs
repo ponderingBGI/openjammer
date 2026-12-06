@@ -41,6 +41,8 @@ struct Recorder {
     gate: bool,
     /// How long the last take was, in seconds.
     last: f32,
+    /// Frames the node has run for since it was made.
+    ran: usize,
     /// Takes made off the audio clock come back here.
     made: (Sender<Take>, Receiver<Take>),
 }
@@ -53,6 +55,7 @@ impl Recorder {
             recording: false,
             gate: false,
             last: 0.0,
+            ran: 0,
             made: mpsc::channel(),
         }
     }
@@ -70,6 +73,12 @@ pub struct Recorders {
     pub keep_in: Option<PathBuf>,
     /// The takes handed on since this was last emptied, in order.
     pub made: Vec<Take>,
+    /// Frames at the start that a take leaves out: in a render, the
+    /// patch's latency, which the render leaves out of its sound too, so
+    /// that a take lines up with the patch's own time. A recorder ends a
+    /// path, so it hears its stream that late, and before that only the
+    /// silence of the delay that lines it up.
+    pub pre_roll: usize,
 }
 
 impl Recorders {
@@ -135,7 +144,7 @@ impl Recorders {
                 }
                 s += 1;
             }
-            if recorder.recording {
+            if recorder.recording && recorder.ran + frame >= self.pre_roll {
                 for channel in 0..recorder.channels {
                     let sample = io.channel(audio, channel).get(frame).copied();
                     recorder.buffer.push(sample.unwrap_or(0.0));
@@ -145,6 +154,7 @@ impl Recorders {
                 }
             }
         }
+        recorder.ran += io.frames;
         for samples in finished {
             let frames = samples.len() / recorder.channels;
             recorder.last = frames as f32 / rate;
