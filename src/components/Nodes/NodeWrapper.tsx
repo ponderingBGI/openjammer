@@ -66,6 +66,8 @@ import { CORE_KIND_KEY, CORE_PLUGIN_PREFIX } from '../../core/nodeKeys';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { coreParts } from '../../core/coreParts';
 import { drivenFacePaths } from '../../core/faces';
+import { useCoreLive } from '../../core/coreLiveStore';
+import { focusEditor, toggleEditor } from '../../core/corePlugins';
 
 interface NodeWrapperProps {
     node: GraphNode;
@@ -138,6 +140,9 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     const coreKindId = (node.data as Record<string, unknown>)[CORE_KIND_KEY];
     const coreKind = typeof coreKindId === 'string' ? coreBinding?.session.kinds.get(coreKindId) : undefined;
     const isSchematic = SCHEMATIC_TYPES.includes(node.type);
+    // A hosted plugin on the core: how its host runs, as the engine last said.
+    const hosted = coreKind?.plugin;
+    const corePlugin = useCoreLive((s) => (hosted ? s.plugins[node.id] : undefined));
 
     // Check if this node is being hovered while connections are active
     const isHoveredWithConnections = isConnecting && hoverTarget?.nodeId === node.id;
@@ -409,15 +414,21 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     // undo history); clears automatically when the plugin resolves again. Renders
     // for ANY node type via the shared NodeShell header (a held note beats a glitch:
     // the project stays open and the player sees what's missing).
-    const pluginDegraded = (node.data as { pluginLoadError?: boolean }).pluginLoadError === true;
+    const coreStopped = corePlugin?.state === 'stopped' || corePlugin?.state === 'missing';
+    const pluginDegraded = (node.data as { pluginLoadError?: boolean }).pluginLoadError === true || coreStopped;
     const hostedDescriptor = (node.data as Record<string, unknown>)[HOSTED_PLUGIN_DESCRIPTOR_KEY] as HostedPluginDescriptor | undefined;
     const bypassed = (node.data as Record<string, unknown>).pluginBypassed === true || (node.data as Record<string, unknown>).pluginFaultKind === 'AutoBypassed';
+    const degradedWhy = hosted && corePlugin
+        ? corePlugin.state === 'missing'
+            ? `${hosted.name} is not on this computer: the node keeps its values and ${hosted.instrument ? 'is silent' : 'lets its sound through'}.`
+            : `${hosted.name} stopped${corePlugin.said ? ` (${corePlugin.said})` : ''}: ${hosted.instrument ? 'it is silent' : 'its sound passes through'}. Restart it from the node or the Bench.`
+        : 'This plugin is missing or crashed — audio is passing through. It will reconnect when the plugin returns (rescan your plugins).';
     const headerTitleNode: ReactNode = pluginDegraded ? (
         <>
             {headerTitle}
             <span
                 className="node-plugin-error-badge"
-                title="This plugin is missing or crashed — audio is passing through. It will reconnect when the plugin returns (rescan your plugins)."
+                title={degradedWhy}
                 aria-label="Plugin missing or crashed"
             >
                 !
@@ -556,15 +567,32 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
             data-canvas-node-root={node.id}
             position={node.position}
             dragging={isDragging}
-            className={`node ${node.type}${bypassed ? ' is-bypassed' : ''}${(node.data as Record<string, unknown>).pluginFaultKind === 'AutoBypassed' ? ' is-watchdog-bypassed' : ''}${pluginWindowOpen ? ' is-window-open' : ''}`}
+            className={`node ${node.type}${bypassed ? ' is-bypassed' : ''}${(node.data as Record<string, unknown>).pluginFaultKind === 'AutoBypassed' || coreStopped ? ' is-watchdog-bypassed' : ''}${pluginWindowOpen || corePlugin?.editor ? ' is-window-open' : ''}`}
+            data-plugin-state={corePlugin?.state}
+            onDoubleClick={hosted ? (event) => {
+                // A double-click on the card opens the plugin's own editor, or brings it
+                // forward; on a control, a field or a port it stays theirs.
+                if ((event.target as Element).closest('button, input, select, textarea, [role="slider"], .oj-knob, [data-port-id]')) return;
+                event.stopPropagation();
+                void focusEditor(node.id);
+            } : undefined}
             onClick={(e) => e.stopPropagation()}
             onMouseEnter={handleNodeMouseEnter}
             onMouseLeave={handleNodeMouseLeave}
         >
             <NodeShell
                 title={headerTitleNode}
-                nodeType={hostedDescriptor?.vendor || node.category}
-                headerAction={hostedDescriptor?.has_gui ? <button type="button" className="oj-node__window" aria-label={`${pluginWindowOpen ? 'Close' : 'Open'} ${hostedDescriptor.name} window`} aria-pressed={pluginWindowOpen} onMouseDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); if (!isTauri()) return; if (pluginWindowOpen) void getInvoke()?.('plugin_window_shell_close', { label: `plugin-${node.id.replace(/[^a-zA-Z0-9]/g, '-')}` }); else void getInvoke()?.('plugin_window_shell_open', { nodeId: node.id, projectId: 'current', pluginName: hostedDescriptor.name, owner: headerTitle, hasGui: hostedDescriptor.has_gui }); setPluginWindowOpen(!pluginWindowOpen); }}><span aria-hidden="true">↗</span></button> : undefined}
+                nodeType={hosted?.vendor || hostedDescriptor?.vendor || node.category}
+                headerAction={hosted ? <button
+                    type="button"
+                    className="oj-node__window"
+                    aria-label={`${corePlugin?.editor ? 'Close' : 'Open'} ${hosted.name} window`}
+                    aria-pressed={corePlugin?.editor === true}
+                    disabled={corePlugin !== undefined && corePlugin.state !== 'running'}
+                    title={corePlugin?.editor ? 'Close the plugin’s window' : 'Open the plugin’s own window (or double-click the node)'}
+                    onMouseDown={(event) => event.stopPropagation()}
+                    onClick={(event) => { event.stopPropagation(); void toggleEditor(node.id); }}
+                ><span aria-hidden="true">↗</span></button> : hostedDescriptor?.has_gui ? <button type="button" className="oj-node__window" aria-label={`${pluginWindowOpen ? 'Close' : 'Open'} ${hostedDescriptor.name} window`} aria-pressed={pluginWindowOpen} onMouseDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); if (!isTauri()) return; if (pluginWindowOpen) void getInvoke()?.('plugin_window_shell_close', { label: `plugin-${node.id.replace(/[^a-zA-Z0-9]/g, '-')}` }); else void getInvoke()?.('plugin_window_shell_open', { nodeId: node.id, projectId: 'current', pluginName: hostedDescriptor.name, owner: headerTitle, hasGui: hostedDescriptor.has_gui }); setPluginWindowOpen(!pluginWindowOpen); }}><span aria-hidden="true">↗</span></button> : undefined}
                 selected={isSelected}
                 dragging={isDragging}
                 agentPending={isAgentPending}

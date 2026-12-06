@@ -5,8 +5,9 @@
  * `audio.string`: the keys sounding, and a voice's family), `audio.sample`
  * (the sample, dropped or chosen, and a missing one supplied), `audio.in`
  * (what the engine hears), `audio.recorder` (record, and the takes kept),
- * `audio.looper` (where the loop is) and every plugin kind (how its host
- * runs, its own editor, saving its state, a restart after a crash).
+ * and `audio.looper` (where the loop is). A plugin kind has none: its editor,
+ * learn, its other parameters and a restart are part of its face
+ * (`CorePluginFace.tsx`) and its header.
  *
  * They sit above the generic face's dials. The old keyboard and sampler faces
  * are bound to the old engine's keyboard modes and buffers, so what is reused
@@ -238,42 +239,6 @@ export function LooperPanel({ node }: { node: GraphNode }) {
     </div>;
 }
 
-/** A plugin kind: how its host runs, its own editor, its state saved, a restart after a crash. */
-export function PluginPanel({ node }: { node: GraphNode }) {
-    const session = useCoreRuntime((state) => state.binding?.session);
-    const plugin = useCoreLive((state) => state.plugins[node.id]);
-    const [said, setSaid] = useState<string | null>(null);
-    const ask = (line: string) => {
-        if (!session) return;
-        setSaid(null);
-        void session.request(line).then((answer) => {
-            if (!answer.ok && !answer.gone) setSaid(answer.reasons.join('; ') || `the engine refused ${line}`);
-        });
-    };
-    const state = plugin?.state ?? 'starting';
-    return <div className="core-plugin" data-core-live-panel="plugin" data-plugin-state={state} onMouseDown={(event) => event.stopPropagation()}>
-        <div className="core-play__bar">
-            <Chip>{state}{plugin?.latency ? ` · ${plugin.latency} late` : ''}</Chip>
-            {state === 'stopped'
-                ? <Button variant="primary" onClick={() => ask(`restart ${node.id}`)} title={plugin?.said || 'Start its host anew'}>Restart</Button>
-                : <Button
-                    variant={plugin?.editor ? 'primary' : 'secondary'}
-                    aria-pressed={Boolean(plugin?.editor)}
-                    disabled={state !== 'running'}
-                    onClick={() => ask(`${plugin?.editor ? 'editor-close' : 'editor-open'} ${node.id}`)}
-                    title="The plugin's own editor, in a window of its own"
-                >
-                    Editor
-                </Button>}
-            <Button variant="secondary" disabled={state !== 'running'} onClick={() => ask(`save ${node.id}`)} title="Keep what the plugin holds now as its state, beside the patch">Save</Button>
-        </div>
-        {state === 'stopped' && plugin?.said && <p className="core-play__note core-play__note--problem">{plugin.said}</p>}
-        {state === 'missing' && <p className="core-play__note core-play__note--problem">Not on this computer: the node is a stub that keeps its values. Install the plugin and run oj plugins scan.</p>}
-        {plugin && !plugin.confined && state === 'running' && <p className="core-play__note">Runs unconfined.</p>}
-        {said && <p className="core-play__note core-play__note--problem" role="alert">{said}</p>}
-    </div>;
-}
-
 /** `audio.sample`: the sample it plays, a well to drop or choose another, and a missing one supplied. */
 export function SamplePanel({ node }: { node: GraphNode }) {
     const binding = useCoreRuntime((state) => state.binding);
@@ -377,7 +342,8 @@ export function SamplePanel({ node }: { node: GraphNode }) {
 
 /** The live panel for a kind, or nothing when it has none. */
 export function CoreLivePanel({ kind, node, plugin = false }: { kind: string; node: GraphNode; plugin?: boolean }) {
-    if (plugin) return <PluginPanel node={node} />;
+    // A plugin node has no panel above its dials: what it needs is part of its face (`CorePluginFace`).
+    if (plugin) return null;
     switch (kind) {
         case 'keys.in':
         case 'midi.in':
