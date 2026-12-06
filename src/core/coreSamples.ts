@@ -162,6 +162,26 @@ async function decode(bytes: ArrayBuffer): Promise<{ channels: Float32Array[]; r
 }
 
 /**
+ * A sound file as the kinds read it: a WAV of 16-bit whole numbers or 32-bit
+ * floats as it is, anything else the browser decodes written as a 32-bit float
+ * WAV named `<name>.wav`. A string says why it cannot be one.
+ */
+export async function asWav(raw: Uint8Array, fileName: string): Promise<{ bytes: Uint8Array; name: string; wav: Wav } | string> {
+    const name = blobName(fileName);
+    const wav = readWav(raw);
+    if (typeof wav !== 'string') return { bytes: raw, name, wav };
+    try {
+        const decoded = await decode(raw.slice().buffer as ArrayBuffer);
+        const bytes = writeWav(decoded.channels, decoded.rate);
+        const written = readWav(bytes);
+        if (typeof written === 'string') return `${fileName}: ${written}`;
+        return { bytes, name: `${name.replace(/\.[A-Za-z0-9]+$/, '')}.wav`, wav: written };
+    } catch (error) {
+        return `${fileName} is ${wav}, and the browser could not decode it (${error instanceof Error ? error.message : String(error)})`;
+    }
+}
+
+/**
  * Load a file into an `audio.sample` node: convert it when it must be, name it
  * by its hash, set the input, and send the bytes when the engine lacks them.
  */
@@ -177,20 +197,15 @@ export function loadSample(binding: CoreGraphBinding, nodeId: string, file: File
 export async function loadBlob(binding: CoreGraphBinding, nodeId: string, port: string, file: File, report: (load: SampleLoad) => void, as: 'wav' | 'raw'): Promise<void> {
     const refuse = (reason: string) => report({ stage: 'refused', name: file.name, reason });
     if (file.size > BLOB_MAX) return refuse(`${file.name} is larger than a blob may be (256 MiB)`);
-    let bytes: Uint8Array = new Uint8Array(await file.arrayBuffer());
+    const raw = new Uint8Array(await file.arrayBuffer());
+    let bytes: Uint8Array = raw;
     let name = blobName(file.name);
-    let wav = as === 'wav' ? readWav(bytes) : null;
-    if (typeof wav === 'string') {
-        report({ stage: 'converting', name: file.name });
-        try {
-            const decoded = await decode(bytes.buffer as ArrayBuffer);
-            bytes = writeWav(decoded.channels, decoded.rate);
-            name = `${name.replace(/\.[A-Za-z0-9]+$/, '')}.wav`;
-            wav = readWav(bytes);
-        } catch (error) {
-            return refuse(`${file.name} is ${wav}, and the browser could not decode it (${error instanceof Error ? error.message : String(error)})`);
-        }
-        if (typeof wav === 'string') return refuse(`${file.name}: ${wav}`);
+    let wav: Wav | null = null;
+    if (as === 'wav') {
+        if (typeof readWav(raw) === 'string') report({ stage: 'converting', name: file.name });
+        const made = await asWav(raw, file.name);
+        if (typeof made === 'string') return refuse(made);
+        ({ bytes, name, wav } = made);
     }
     if (bytes.length > BLOB_MAX) return refuse(`${file.name} is larger than a blob may be (256 MiB) once written as WAV`);
     const hash = await sha256Hex(bytes);

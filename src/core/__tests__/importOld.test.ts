@@ -1,0 +1,162 @@
+/**
+ * Old projects onto the core: the workflow files and `project.openjammer`
+ * folders the old app wrote, read into the ops of a patch and its layout.
+ *
+ * The fixtures in `fixtures/old/` were written by the old app's own code (its
+ * graph store, `installRig`, `exportWorkflow` and `collectSaveData`), not by
+ * hand: the three starter rigs, and one patch with every kind of node the old
+ * app had, wired as its store allowed.
+ */
+
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import kindsJson from './fixtures/kinds.json';
+import { importOldProject, readOldProject } from '../importOld';
+import { docFromLines, type Kind } from '../protocol';
+import { rigFor } from '../../rigs';
+import { rigWorkflow } from '../../rigs/rigWorkflow';
+
+const KINDS = new Map((kindsJson as unknown as Kind[]).map((kind) => [kind.id, kind]));
+const fixture = (name: string) => readFileSync(join(__dirname, 'fixtures/old', name), 'utf8');
+
+describe('reading an old project', () => {
+    it('reads both formats and refuses what is neither', () => {
+        expect(readOldProject(fixture('jam-pro.workflow.json')).format).toBe('workflow');
+        expect(readOldProject(fixture('sound-some.project.openjammer')).format).toBe('project');
+        expect(() => readOldProject('{')).toThrow(/not JSON/);
+        expect(() => readOldProject({ version: '2.0.0', nodes: [], connections: [] })).toThrow(/version 2\.0\.0/);
+        expect(() => readOldProject({ hello: 1 })).toThrow(/no nodes and connections/);
+    });
+});
+
+describe('the starter rigs', () => {
+    it('the jam rig the old app wrote is a playable patch', async () => {
+        const made = await importOldProject(fixture('jam-pro.workflow.json'), KINDS);
+        const patch = docFromLines(made.patch);
+        expect([...patch.nodes.values()].map((n) => n.kind).sort()).toEqual(['audio.delay', 'audio.out', 'audio.voice', 'audio.width', 'keys.in']);
+        expect(patch.nodes.get('epiano')?.sets.get('family')).toBe('2');
+        expect(patch.nodes.get('delay')?.sets.get('feedback')).toBe('0.34');
+        expect(patch.nodes.get('width')?.sets.get('width')).toBe('1.4');
+        expect(patch.wires.get('epiano.notes')).toBe('keys.notes');
+        expect(patch.wires.get('delay.audio')).toBe('epiano.audio');
+        expect(patch.wires.get('width.audio')).toBe('delay.audio');
+        expect(patch.wires.get('out.audio')).toBe('width.audio');
+        // The three rows of the keyboard are one wire of notes.
+        expect(made.report.merged).toBe(2);
+        expect(made.report.dropped).toEqual([]);
+        expect(made.report.folded).toBeGreaterThan(0);
+        expect(docFromLines(made.layout).nodes.get('keys')?.kind).toBe('place');
+    });
+
+    it('a rig spec goes the same road as the file the old app wrote of it', async () => {
+        const fromSpec = await importOldProject(rigWorkflow(rigFor('jam', 'pro')), KINDS);
+        const fromFile = await importOldProject(fixture('jam-pro.workflow.json'), KINDS);
+        expect(fromSpec.patch).toEqual(fromFile.patch);
+        expect(fromSpec.layout).toEqual(fromFile.layout);
+    });
+
+    it('the beat rig says that its song did not come', async () => {
+        const made = await importOldProject(fixture('beat-some.workflow.json'), KINDS);
+        expect(made.report.dropped.map((d) => d.type)).toEqual(['song']);
+        expect(made.report.dropped[0]!.why).toMatch(/timeline/);
+        expect(made.report.lost.some((l) => l.where === 'the song')).toBe(true);
+        expect(docFromLines(made.patch).nodes.get('percussion')?.sets.get('family')).toBe('14');
+    });
+
+    it('a project folder of the sound rig carries its filter settings', async () => {
+        const made = await importOldProject(fixture('sound-some.project.openjammer'), KINDS);
+        const patch = docFromLines(made.patch);
+        expect(patch.nodes.get('filter')?.kind).toBe('audio.filter');
+        expect(patch.nodes.get('filter')?.sets.get('cutoff')).toBe('900');
+        expect(patch.nodes.get('filter')?.sets.get('resonance')).toBe('2.4');
+        expect(patch.nodes.get('pan')?.sets.get('pan')).toBe('-0.25');
+        expect(made.report.dropped).toEqual([]);
+    });
+});
+
+describe('everything the old app had', () => {
+    it.each(['everything.workflow.json', 'everything.project.openjammer'])('%s: every node is a kind or is said', async (name) => {
+        const made = await importOldProject(fixture(name), KINDS);
+        const types = made.report.carried.map((c) => `${c.type} ${c.kind}`);
+        expect(types).toEqual(expect.arrayContaining([
+            'keyboard keys.in', 'midi midi.in', 'keys audio.voice', 'strings audio.voice', 'instrument audio.string', 'sampler audio.sampler',
+            'effect audio.filter', 'effect audio.distortion', 'multiplier audio.gain', 'multiplier audio.multiply', 'add audio.mix',
+            'looper audio.looper', 'microphone audio.in', 'recorder audio.recorder', 'speaker audio.out',
+        ]));
+        expect(made.report.dropped.map((d) => d.type)).toEqual(['library', 'song', 'container']);
+        for (const dropped of made.report.dropped) expect(dropped.why.length).toBeGreaterThan(10);
+        // The old app's own panels and drawn keys go with their parents, said as a count.
+        expect(made.report.folded).toBeGreaterThan(30);
+        const patch = docFromLines(made.patch);
+        // Settings that have an input come along; what has none is said.
+        expect(patch.nodes.get('midi')?.sets.get('channel')).toBe('2');
+        expect(patch.nodes.get('strings')?.sets.get('family')).toBe('8');
+        expect(patch.nodes.get('filter')?.sets.get('mode')).toBe('1');
+        expect(patch.nodes.get('distortion')?.sets.get('drive')).toBe('0.8');
+        expect(patch.nodes.get('out')?.sets.get('volume')).toBe('0.7');
+        expect(patch.nodes.get('sampler')?.sets.get('root1')).toBe('48');
+        expect(patch.wires.get('multiply.b')).toBe('mic.audio');
+        expect(patch.wires.get('voice.pedal')).toBe('keys.sustain');
+        const lost = made.report.lost.map((l) => `${l.where}: ${l.what}`);
+        expect(lost).toEqual(expect.arrayContaining([
+            expect.stringMatching(/^gain: the factor was 9; audio.gain takes 0 to 4/),
+            expect.stringMatching(/^sampler: the sample kick\.wav: the file holds its name, not its sound/),
+            expect.stringMatching(/^out: the output device/),
+            expect.stringMatching(/^Library → recorder: the wire from Library/),
+        ]));
+    });
+
+    it('a container in a project folder says what was inside it', async () => {
+        const made = await importOldProject(fixture('everything.project.openjammer'), KINDS);
+        expect(made.report.dropped.find((d) => d.type === 'container')!.why).toMatch(/the 1 node inside it is not carried over either/);
+        expect(made.report.carried.some((c) => c.type === 'pan')).toBe(false);
+    });
+
+    it('a sample this computer still has comes as a blob the sampler names', async () => {
+        const bytes = new Uint8Array([82, 73, 70, 70]);
+        const made = await importOldProject(fixture('everything.workflow.json'), KINDS, { sample: async (id) => (id === 'lib-item-kick' ? { name: 'kick.wav', bytes } : null) });
+        expect(made.blobs).toHaveLength(1);
+        expect(docFromLines(made.patch).nodes.get('sampler')?.sets.get('zone1')).toBe(`blob:${made.blobs[0]!.hash}:kick.wav`);
+        expect(made.report.lost.some((l) => /kick\.wav/.test(l.what))).toBe(false);
+    });
+
+    it('a plugin found here keeps its state; one that is not, and a Faust node, are said', async () => {
+        const plugin: Kind = { id: 'clap.com.acme.verb', dir: null, in: [{ name: 'audio', flow: 'stream', type: 'audio' }, { name: 'state', flow: 'value', type: 'bytes' }], out: [{ name: 'audio', flow: 'stream', type: 'audio' }], plugin: { format: 'clap', id: 'com.acme.verb', name: 'Verb', vendor: 'Acme', instrument: false, installed: true } };
+        const kinds = new Map([...KINDS, [plugin.id, plugin]]);
+        const node = (id: string, pluginId: string, data: Record<string, unknown>) => ({ id, type: 'effect', category: 'effects', position: { x: 0, y: 0 }, pluginId, data, ports: [] });
+        const made = await importOldProject({
+            version: '1.1.0', name: 'Plugins', nodes: [
+                node('a', 'host.plugin.verb', { hostedPluginDescriptor: { uid: 'com.acme.verb', format: 'clap', name: 'Verb', vendor: 'Acme' }, hostedPluginState: [1, 2, 3] }),
+                node('b', 'host.plugin.other', { hostedPluginDescriptor: { uid: 'com.other.synth', format: 'clap', name: 'Synth', vendor: 'Other' } }),
+                node('c', 'ai.dsp.1234', { faustSource: 'process = _;' }),
+            ], connections: [],
+        }, kinds);
+        expect(made.report.carried.map((c) => c.kind)).toEqual(['clap.com.acme.verb']);
+        expect(docFromLines(made.patch).nodes.get('plugin')?.sets.get('state')).toBe(`blob:${made.blobs[0]!.hash}:plugin-state.bin`);
+        expect(made.report.dropped.map((d) => d.why)).toEqual([expect.stringMatching(/Synth by Other is not among the plugins/), expect.stringMatching(/Faust/)]);
+    });
+
+    it('sounds that met at one input meet in a mixer', async () => {
+        const n = (id: string, type: string, x: number) => ({ id, type, category: 'effects', position: { x, y: 0 }, data: {}, ports: [] });
+        const w = (a: string, b: string) => ({ id: `${a}-${b}`, sourceNodeId: a, sourcePortId: 'audio-out', targetNodeId: b, targetPortId: 'audio-in', type: 'audio' });
+        const made = await importOldProject({ version: '1.0.0', name: 'Two', nodes: [n('m1', 'microphone', 0), n('m2', 'microphone', 0), n('m3', 'microphone', 0), n('s', 'speaker', 300)], connections: [w('m1', 's'), w('m2', 's'), w('m3', 's')] }, KINDS);
+        const patch = docFromLines(made.patch);
+        expect(made.report.added.map((a) => a.id)).toEqual(['mix', 'mix2']);
+        expect(patch.wires.get('out.audio')).toBe('mix2.audio');
+        expect(patch.wires.get('mix2.a')).toBe('mix.audio');
+        expect(patch.wires.get('mix2.b')).toBe('mic3.audio');
+        expect(patch.wires.get('mix.a')).toBe('mic.audio');
+        expect(patch.wires.get('mix.b')).toBe('mic2.audio');
+    });
+
+    it('lands beside what is there, under free ids', async () => {
+        const made = await importOldProject(fixture('jam-pro.workflow.json'), KINDS, { taken: new Set(['keys', 'out']), at: { x: 1000, y: 50 } });
+        const patch = docFromLines(made.patch);
+        expect(patch.nodes.has('keys2')).toBe(true);
+        expect(patch.nodes.has('out2')).toBe(true);
+        const places = [...docFromLines(made.layout).nodes.values()].map((p) => ({ x: Number(p.sets.get('x')), y: Number(p.sets.get('y')) }));
+        expect(Math.min(...places.map((p) => p.x))).toBe(1000);
+        expect(Math.min(...places.map((p) => p.y))).toBe(50);
+    });
+});
