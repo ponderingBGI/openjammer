@@ -217,6 +217,7 @@ out audio  stream formats=as:audio   # gives what it was given
 | `picture.fill`, `picture.plasma`, `picture.average`, `picture.blend` | pictures, described above |
 | `picture.comfyui`, `picture.openai` | make a picture from a text with a model (see [Making pictures with a model](#making-pictures-with-a-model)) |
 | `audio.out`, `ctl.probe`, `ctl.print`, `picture.out`, `keys.in`, `midi.in` | host kinds, run by `oj` itself: hear, read numbers, print a text, show a picture, take notes played live |
+| `clap.<plugin id>` | the CLAP plugins found on this computer by `oj plugins scan` (see [Plugins](#plugins)) |
 
 `oj kinds` lists them with their ports. `examples/space.oj` uses the effects and the maths together.
 
@@ -289,7 +290,8 @@ Kinds are looked up in this order, and the first folder that has a kind wins, so
 2. `--kinds DIR`
 3. `$OJ_KINDS`
 4. `~/.config/openjammer/kinds`
-5. the shipped `core/kinds`
+5. the plugins found by `oj plugins scan`, then the copies of their manifests a patch keeps in `song.oj.plugins`
+6. the shipped `core/kinds`
 
 ### Limits and failure
 
@@ -360,11 +362,14 @@ A client says `hello oj 1` and then one request a line. `oj tell` does the greet
 | `time` | `time <frame heard now> <frames made> <sample rate>`: the frames of the patch, counted from its start |
 | `notes` | `notes taken=<n> late=<n> most_late_ms=<ms> waiting=<n>`, then `midi <n> "<name>"` for each MIDI input that is open |
 | `missing` | `missing blob:<hash>[:name] (read by <node.port>, ...)` for each blob the patch names whose bytes are not here |
+| `plugins` | `plugin <node> <kind> starting\|running\|stopped\|missing latency=<frames> blocks=<n> late=<n> pid=<host> "<name or why>"` for each node of a plugin kind (see [Plugins](#plugins)) |
+| `restart <node>` | `ok`: the node's plugin host is started anew, and its nodes are given their state and values again |
+| `save <node>` | the plugin's state now is kept as a blob beside the patch and `state` is set to it: answered like the op `set <node>.state blob:...` |
 | `fetch <hash>` | the bytes of a blob the patch names, as `blob <hash> <size> <offset> <base64>` lines of at most 384 KiB of bytes each; `refused` when they are not here |
 | `blob <hash> <size> <offset> <base64>` | one piece of the bytes of a blob the patch lacks, in order from offset 0. Once all have come they are checked against the hash, kept in `song.oj.blobs` and given to the inputs that name them. Bytes the patch does not lack, a piece out of order, more than 256 MiB, or bytes that are not the ones the hash names are refused and let go |
 | `stop`, `bye` | end the service, or the conversation |
 
-To every client the engine also says `op <op>` for each op it took from anyone, `failed <reason>` when a node fails, `print <node> <text>` for a `ctl.print`, `layout <op>` for each op on the layout, `missing blob:<hash>...` once for each blob whose bytes are not here, `reloaded` when it took over a patch file that something else changed, `problem <reason>` when a file on disk, the sound device or a MIDI input could not be used, `underrun <times> <milliseconds>` when the sound card was given silence because the engine was late, `played <node> <note>` when another client played a note (`played midi:<n> <note>` for a MIDI input), and `midi opened <n> "<name>"` and `midi closed "<name>"` when a MIDI input comes or goes.
+To every client the engine also says `op <op>` for each op it took from anyone, `failed <reason>` when a node fails, `print <node> <text>` for a `ctl.print`, `layout <op>` for each op on the layout, `missing blob:<hash>...` once for each blob whose bytes are not here, `reloaded` when it took over a patch file that something else changed, `problem <reason>` when a file on disk, the sound device or a MIDI input could not be used, `underrun <times> <milliseconds>` when the sound card was given silence because the engine was late, `stopped <node> "<why>"` when a plugin node stopped, `note <text>` for what a plugin node has to say once (a plugin that is missing, native code that runs), `played <node> <note>` when another client played a note (`played midi:<n> <note>` for a MIDI input), and `midi opened <n> "<name>"` and `midi closed "<name>"` when a MIDI input comes or goes.
 
 - An op that would not compile is refused and changes nothing. The patch that last compiled keeps running whatever arrives.
 - The engine follows the files. Save the patch in an editor, or run `oj op` on it, and the engine takes the new file over; if it does not compile, the engine says why and keeps running the patch as it was. Edit a kind's `kind.rs` and the rebuilt kind takes the place of the old one between two blocks. Kinds are built on a thread of their own, so the patch does not wait for the compiler.
@@ -428,6 +433,32 @@ A person plays a served patch from a MIDI controller, from the keys of the compu
 - Measured on the null device with `--latency 40`: twelve notes sent over two seconds were each heard 40.6 ms after they were sent, all within 0.06 ms of each other (`oj/tests/notes.rs` measures it). The 0.6 ms is the time a line takes to reach the engine. A sound card adds its own output latency, which is not measured yet.
 
 **MIDI devices are a build option.** They come through `midir` behind the `midir` feature, which is off by default because on Linux it needs the ALSA headers, as sound cards do: `cargo build --release --features midir`. Without it `oj devices` says so and a `midi.in` takes notes from clients only. The engine starts looking for inputs when the patch first has a `midi.in` node, and looks twice a second: a controller plugged in later is opened, one pulled out is let go and the patch plays on. A computer with no MIDI system is looked at every ten seconds and said so once.
+
+## Plugins
+
+A CLAP plugin installed on the computer is a kind like any other: it is in `oj kinds`, a node of it is added with `node`, its sound is wired like a shipped effect's, and each of its parameters is a value input that can be set, wired, modulated and merged. It runs as native code in a host process beside the engine, never inside it, so a plugin that crashes or hangs stops its own node and nothing else.
+
+```bash
+oj plugins scan                        # find the plugins on this computer, once and after installing one
+oj plugins                             # what was found, as kinds
+oj op song.oj node verb clap.com.acme.verb mix=0.3
+oj render song.oj --seconds 4 --out song.wav
+```
+
+- **Scanning.** `oj plugins scan` looks in the folders of `CLAP_PATH` and the standard ones (`~/.clap`, `/usr/lib/clap` and `/usr/local/lib/clap` on Linux; `~/Library/Audio/Plug-Ins/CLAP` and `/Library/Audio/Plug-Ins/CLAP` on macOS; `Common Files\CLAP` on Windows), or only in those named with `--dir`. Each file is loaded by `oj-plughost probe` in a process of its own, so a file that crashes on loading is left out with a line that says so and the scan goes on. What it finds is kept in `~/.cache/openjammer/plugins` (or `OJ_PLUGINS`) with the size and time of each file: a file that did not change is not loaded again, and one that failed is not tried again until it changes.
+- **The kind.** A plugin's kind is `clap.` and the plugin's own id, such as `clap.com.acme.verb`, whatever folder its file lies in. Its ports are made from the plugin: the main audio input and output are `audio` streams with the plugin's channel count (a mono sound into a stereo plugin is widened on the wire, as for any kind), a plugin that takes notes has a `notes` event input, every plugin has a `state` input of `bytes`, and each parameter that is neither hidden nor read only is a value input named after it in small letters (`Cutoff Freq` is `cutoff_freq`), with the plugin's range and default. A plugin with more than 128 such parameters has its first 128 as ports. An effect's output lets the sound through when it fails (`fail=bypass`); an instrument's goes silent.
+- **Parameters.** An unwired parameter holds its constant; a wired one follows the wire. A value that changes reaches the plugin as a parameter event on the first frame of the block in which it changed: the same frame on which a shipped kind would take it, so a parameter swept by `ctl.lfo` renders the same as `audio.gain` swept by it, sample for sample. Ramps inside a block are not sent yet.
+- **Notes.** The `notes` of a `keys.in`, a `midi.in` or a `note.steps` reach a plugin's `notes` input on their own frames, as CLAP note events with their key, channel and velocity.
+- **State.** A plugin's own settings, beyond its parameters (a preset, a loaded sample, a wavetable), are its state: bytes that only the plugin understands. The `state` input names them by hash as a `blob:` constant, kept in `song.oj.blobs` like any other stored bytes. A served patch saves what a plugin holds now with `save <node>`, which keeps the bytes and sets `state` with an op that can be undone. When the node starts, and whenever `state` changes, the plugin is given the bytes first and then the values of its parameter ports, so the patch has the last word on a parameter.
+- **When a plugin crashes.** Its host process ends, the engine sees it at the next block, and every node of that plugin file is **stopped**: an effect lets its sound through and an instrument is silent, and the rest of the patch plays on. A served patch says `stopped <node> "<why>"` to its clients and `plugins` lists it as stopped; `restart <node>` starts the host anew and gives the plugin its state and values again. `oj render` names the node and exits non-zero, as for a kind that fails. A host that stops beating for two seconds is taken to hang, and is ended the same way.
+- **When a plugin is late.** Live, a block is waited for until a deadline (2 ms, or `OJ_PLUGIN_DEADLINE_MS`); a block that is late is let through (an effect) or silent (an instrument) and counted, never waited for, and the plugin is given the next block when it has caught up. `plugins` says how many blocks were late. A render waits for every block, so it is always the same.
+- **A plugin that is missing.** A patch keeps a copy of the manifest of each plugin it uses beside it, in `song.oj.plugins/` (written by `oj op`, `oj render` and a served patch, or by `oj plugins keep`). On a computer without the plugin, the node is a stub made from that copy: the patch checks, its wires, values and state stay as they are and merge as usual, the effect lets its sound through or the instrument is silent, and `oj render` notes `Missing: Name (Vendor)`. Install the plugin and scan, and it plays. Keep `song.oj.plugins/` with the patch, as `song.oj.blobs/`.
+- **Trust.** A plugin cannot be confined the way a kind or a worker is: it is native code that runs as you, in its own process. In the open trust mode it runs, and `oj render` notes once which file runs natively. The cautious and locked modes do not run plugins yet.
+- **Latency.** The latency a plugin reports is listed by `plugins` (`latency=<frames>`). It is not compensated yet: paths through a plugin with latency arrive that much later than parallel ones.
+
+**How it runs.** The engine starts one `oj-plughost serve` for each plugin file a patch uses; the plugins of one file share it, and its fate. Each node has a region of shared memory (`oj-wire`) holding one block: its frames, its events (parameter changes and notes, each on its frame) and its audio in and out. The engine writes a block, posts its number and waits; a thread of the host that waits on the region runs the plugin and posts the same number back. Each side wakes the other with a futex in the region on Linux (by looking every 50 µs elsewhere), so the hop takes no lock, makes no memory, and asks nothing of the system but the wake-up. Opening, closing and state go over the host's standard input and output, off the audio path. The unsafe code of this path, mapping the region and the futex, is in `oj-wire`; `oj` and `oj-core` have none, and the plugin itself is loaded by the CLAP host the app already had (`crates/ojhost`).
+
+Measured with `oj-plughost/examples/hop.rs`, a release build on a shared 4-core cloud machine, 20,000 blocks of 64 frames of stereo at 48 kHz through the test gain plugin, back to back (three runs): the round trip took 1.7 to 1.9 µs at the median, 15 to 18 µs at the 99th percentile, 27 to 36 µs at the 99.9th, and 72 to 276 µs at worst, against a block of 1,333 µs. It cost 2 to 3 µs of processor time per block on the engine's side and 1.5 µs on the host's, about 0.2% and 0.1% of a block. The test plugin does almost nothing, so this is the cost of the hop itself; a real plugin adds its own work on the host's side.
 
 ## The canvas
 
@@ -728,6 +759,9 @@ oj pin song.oj         # after a thaw, pin what is there now
 | `oj/host/` | the manifests and READMEs of host kinds that have them (`keys.in`, `midi.in`) |
 | `kinds/` | the shipped kinds |
 | `examples/` | patches that the tests render |
+| `oj-wire/` | the shared memory between the engine and a plugin host, and the only unsafe code of the plugin path |
+| `oj-plughost/` | `oj-plughost`, the process plugins run in: it scans one plugin file, or hosts plugins for an engine, through `crates/ojhost` |
+| `oj-plugtest/` | the CLAP plugins the tests host: a gain, a tone, one that crashes and one that is slow |
 | `oj-web/` | the core for the browser: one WebAssembly module that edits, checks, lays out, merges and runs a patch |
 | `canvas/` | the canvas: a page of plain files that the engine hands out, and its fonts with their licences |
 | `SKILL.md` | the same guide written for coding agents |
@@ -742,7 +776,8 @@ oj pin song.oj         # after a thaw, pin what is there now
 - On the canvas: what is listed under "The canvas". In live sound: audio input, a choice of channels on the card, resampling, and compiling a new kind's module off the engine thread, so that adding a kind cannot be heard. A served patch with live sound has been tested on the null device only, not yet heard on a sound card.
 - Confining a worker on macOS and Windows, and limiting a worker's network to the host it names. The image generation kinds are tested against fakes of ComfyUI and of an images endpoint on this computer, not yet against a real server or service. Live progress from ComfyUI, which it sends only over a WebSocket.
 - Signed kinds. Kinds built to native code: measured and left out, see "Freezing a patch".
-- Plugin hosting (VST, CLAP) and hardware drivers.
+- In plugins: the plugin's own editor window (`has_gui` is not read yet; it is designed to float, remembering its place per node), a change made in that window coming back as an op, presets as a list, VST3 and AU (the app's JUCE host has them behind its own feature; they are not wired to the core yet), latency compensation, ramps of a parameter inside a block, sidechains and more than one audio port a side, more than 128 parameter ports and a search for the rest, the plugin picker of the canvas, a host per instance rather than per file, the cautious and locked trust modes for plugins, and confining the host process. A served patch that saves a plugin's state, or opens a plugin it did not use yet, holds the engine while it does (a few milliseconds for the test plugins). Plugins have been tested with the test plugins in `oj-plugtest` only, on Linux, not yet with plugins from other makers.
+- Hardware drivers.
 - Changing a kind's `State` layout resets that kind's nodes; there is no migration.
 - Stored bytes: a kind reads a whole blob from its own memory, so a large one counts in full against the kind's limit. A read-only view handed over in pieces, so that a 1 GB soundfont needs only the part that plays, would need an import and is not built. Kinds made of a patch hold no stored bytes of their own. A page fetches bytes for itself; the module does not ask for them.
 

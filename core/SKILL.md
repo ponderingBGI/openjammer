@@ -111,6 +111,8 @@ A patch can pin its kinds: `oj pin <patch>` writes `<patch>.pins`, and a pinned 
 
 A patch with a `<patch>.frozen` folder runs the kinds in it, built, and not the ones you edit: an edit to a kind changes nothing there until `oj freeze <patch>` is run again. Freeze again only when the person wants the edit in the frozen patch, and say so. Freezing also copies the stored bytes that lie only in the shared folder into `<patch>.blobs`. `oj thaw <patch>` removes the folder; do not thaw a patch someone froze without asking.
 
+A **plugin** (CLAP) is a kind too, named `clap.<plugin id>`. `oj plugins scan` finds the installed ones (`--dir` adds a folder) and `oj plugins` lists them with their ports: `audio` in and out, `notes` for an instrument, `state` (the plugin's own saved settings, a blob) and one value input per parameter. Use one like any kind: `add verb clap.com.example.reverb`, connect `audio`, set its parameters. A plugin runs only when the trust mode is `open`. When the host of a plugin stops, `oj render` reports the node as stopped and the rest of the patch keeps playing; in `oj serve`, `restart <node>` starts it again and `save <node>` keeps the plugin's settings in the patch. A plugin missing on this machine shows as `(plugin missing here: ...)` in `oj kinds` and passes its sound through: say so rather than replacing it.
+
 ## Where things are
 
 | Path | Edit it? |
@@ -120,9 +122,10 @@ A patch with a `<patch>.frozen` folder runs the kinds in it, built, and not the 
 | `~/.config/openjammer/kinds` | yes, for kinds shared by all your patches |
 | `core/kinds` | only when changing a shipped kind for everyone |
 | `core/kinds/.cache`, `core/target` | never, they are build output |
+| `<patch>.plugins/`, `~/.cache/openjammer/plugins` | never, `oj plugins scan` and `oj` write them |
 
 ## Not available yet
 
 To make a picture from a text, use `picture.comfyui` (a ComfyUI server; `server`, `checkpoint`, a picture in `image` for image to image, `workflow` for a workflow in the kind's `workflows/` folder) or `picture.openai` (an OpenAI-compatible images endpoint; the key in `OPENAI_API_KEY`). Both are workers: the person allows each with `oj grant`. Their READMEs list the inputs.
 
-MIDI output, audio input, reading picture or video files, VST hosting and hardware drivers are designed but not built. Say so when a task needs one; do not fake it with a workaround.
+MIDI output, audio input, reading picture or video files, VST3 hosting, plugin editor windows and hardware drivers are designed but not built. Say so when a task needs one; do not fake it with a workaround.
