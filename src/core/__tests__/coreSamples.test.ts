@@ -1,7 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
-import { readWav, shapeOf, writeWav } from '../coreSamples';
+import { describe, expect, it, vi } from 'vitest';
+import type { CoreGraphBinding } from '../coreGraph';
+import { parseMissingLine } from '../coreLive';
+import { useCoreLive } from '../coreLiveStore';
+import { loadSample, readWav, shapeOf, writeWav, type SampleLoad } from '../coreSamples';
+import { docFromLines } from '../protocol';
 
 describe('samples for audio.sample', () => {
     it('reads the shipped kick, and a float WAV it writes, as the kind does', () => {
@@ -26,5 +30,26 @@ describe('samples for audio.sample', () => {
         new DataView(eight.buffer).setUint16(20, 1, true);
         new DataView(eight.buffer).setUint16(34, 8, true);
         expect(readWav(eight)).toMatch(/8-bit samples/);
+    });
+});
+
+describe('loading a sample', () => {
+    it('refuses, and keeps what is shown missing, when the blob check goes unanswered', async () => {
+        const other = parseMissingLine(`blob:${'f'.repeat(64)}:other.wav`)!;
+        const kept = new Map([[other.hash, other]]);
+        useCoreLive.setState({ missing: kept });
+        const sendBlob = vi.fn();
+        const binding = {
+            session: { patch: docFromLines(['node s audio.sample']), missingBlobs: vi.fn(async () => null), sendBlob },
+            setInput: vi.fn(async () => true),
+        } as unknown as CoreGraphBinding;
+        const left = Float32Array.from({ length: 480 }, (_, i) => Math.sin(i / 10) * 0.5);
+        const file = new File([writeWav([left], 48_000).buffer as ArrayBuffer], 'tone.wav');
+        const said: SampleLoad[] = [];
+        await loadSample(binding, 's', file, (load) => said.push(load));
+        expect(said.map((load) => load.stage)).not.toContain('done');
+        expect(said.at(-1)).toMatchObject({ stage: 'refused', reason: expect.stringMatching(/load tone\.wav again/) });
+        expect(sendBlob).not.toHaveBeenCalled();
+        expect(useCoreLive.getState().missing).toBe(kept);
     });
 });

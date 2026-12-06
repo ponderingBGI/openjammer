@@ -76,7 +76,7 @@ export function attachCoreLive(session: CoreSession): () => void {
     const readMissing = async () => {
         if (session.status !== 'live') return;
         const missing = await session.missingBlobs();
-        if (!alive) return;
+        if (!alive || !missing) return;
         useCoreLive.setState({ missing: new Map(missing.map((m) => [m.hash, m])) });
     };
     const poll = setInterval(() => {
@@ -152,10 +152,15 @@ export function attachCoreLive(session: CoreSession): () => void {
     };
 }
 
-/** Read the blobs the patch lacks again, after this page sent some bytes. */
-export async function refreshMissing(session: CoreSession): Promise<void> {
+/**
+ * Read the blobs the patch lacks again, after this page sent some bytes.
+ * Resolves to false, and keeps what is shown, when the engine did not answer.
+ */
+export async function refreshMissing(session: CoreSession): Promise<boolean> {
     const missing = await session.missingBlobs();
+    if (!missing) return false;
     useCoreLive.setState({ missing: new Map(missing.map((m) => [m.hash, m])) });
+    return true;
 }
 
 /**
