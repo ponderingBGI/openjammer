@@ -391,7 +391,13 @@ impl Stage {
         self.failed.retain(|node, _| program.nodes.contains(node));
         self.seen.retain(|node, _| program.nodes.contains(node));
         self.shown.retain(|node, _| program.nodes.contains(node));
-        self.outlets.retain(|node, _| program.nodes.contains(node));
+        // An output keeps its fader and meter only while its node is still
+        // an output: one that was another kind meanwhile starts again.
+        let outs: Vec<&String> = (program.all_steps())
+            .filter(|step| program.kinds[step.kind as usize] == "audio.out")
+            .map(|step| &program.nodes[step.node as usize])
+            .collect();
+        self.outlets.retain(|node, _| outs.contains(&node));
         let mut absent = BTreeMap::new();
         let mut outs = BTreeMap::new();
         for step in program.all_steps() {

@@ -567,6 +567,14 @@ mod tests {
         assert!(s.say("node x audio.saw", 0).ends_with("ok"));
         block(&mut s);
         assert_eq!(s.stage().outlets_held(), 1);
+        // An output that becomes another kind lets its fader go, so it
+        // starts again at its volume when it is an output once more.
+        assert!(s.say("kind out audio.gain", 0).ends_with("ok"));
+        block(&mut s);
+        assert_eq!(s.stage().outlets_held(), 0);
+        assert!(s.say("kind out audio.out", 0).ends_with("ok"));
+        block(&mut s);
+        assert_eq!(s.stage().outlets_held(), 1);
         // A run starts again: the output starts at its volume.
         assert_eq!(s.say("run 48000", 0), "ok");
         assert_eq!(s.stage().outlets_held(), 0);
