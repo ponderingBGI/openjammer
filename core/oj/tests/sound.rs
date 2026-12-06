@@ -657,6 +657,22 @@ const CUE: (&str, &str) = (
      s.n += p.frames as u32;\n}\n",
 );
 
+/// A gate that is open from `at` until `until`, a block at a time.
+const WINDOW: (&str, &str) = (
+    "kind test.window\nin at value default=0.1 min=0 max=100\nin until value default=0.2 min=0 max=100\nout gate value\n",
+    "pub struct State { n: u32 }\npub fn process(s: &mut State, p: &Ports) {\n    \
+     let from = (p.value(IN_AT) * p.sample_rate + 0.5) as u32;\n    \
+     let to = (p.value(IN_UNTIL) * p.sample_rate + 0.5) as u32;\n    \
+     p.set(OUT_GATE, if s.n >= from && s.n < to { 1.0 } else { 0.0 });\n    \
+     s.n += p.frames as u32;\n}\n",
+);
+
+fn with_window(scratch: &Scratch) {
+    scratch.write("kinds/test.window/kind.oj", WINDOW.0);
+    scratch.write("kinds/test.window/kind.rs", WINDOW.1);
+    scratch.write("kinds/test.window/README.md", "A test kind.\n");
+}
+
 fn with_cue(scratch: &Scratch) {
     scratch.write("kinds/test.cue/kind.oj", CUE.0);
     scratch.write("kinds/test.cue/kind.rs", CUE.1);
@@ -768,6 +784,7 @@ fn a_gate_records_while_it_is_open_and_a_take_stops_at_its_longest() {
 fn a_take_in_a_render_lines_up_with_the_patch_when_a_path_is_late() {
     let scratch = Scratch::new("record-late");
     with_cue(&scratch);
+    with_window(&scratch);
     let input = noise(48_000, 1);
     let file = scratch.path("in.wav");
     oj::wav::write(Path::new(&file), &input, 1, 48_000).unwrap();
@@ -805,6 +822,12 @@ fn a_take_in_a_render_lines_up_with_the_patch_when_a_path_is_late() {
          wire on.cue -> rec.start\nwire off.cue -> rec.stop\n",
     );
     assert_eq!(take, &input[4_800..14_400]);
+    // A gate is a value, which the engine does not delay: the recorder
+    // moves its edges as late as its stream, so 0.1 s to 0.2 s is that too.
+    let (_, take) = render(
+        "node rec audio.recorder\nnode w test.window at=0.1 until=0.2\nwire w.gate -> rec.gate\n",
+    );
+    assert_eq!(take, &input[4_800..9_600]);
 }
 
 #[test]

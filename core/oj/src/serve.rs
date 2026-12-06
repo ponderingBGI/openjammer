@@ -352,6 +352,9 @@ struct Service {
     arriving: HashMap<(u64, [u8; 32]), Vec<u8>>,
 }
 
+/// How long a service that stops waits for the takes still being made.
+const TAKES_PATIENCE: Duration = Duration::from_secs(5);
+
 /// Serve a patch until a client says `stop`. `ready` is called once the
 /// service listens, with where a client finds it and, when the patch plays
 /// on a device, what [`Sound::describe`] says of it.
@@ -392,8 +395,8 @@ pub fn serve(
     player.sandbox.plugins.live = true;
     // A take is made off the engine's thread, and kept beside the patch
     // by its hash as soon as it is.
-    player.sandbox.recorders.live = true;
-    player.sandbox.recorders.keep_in = Some(crate::blobs::own_dir(path));
+    let keep_in = Some(crate::blobs::own_dir(path));
+    player.sandbox.recorders.serve(sample_rate, keep_in);
     crate::plugins::keep(path, &loaded.patch, &loaded.library);
     // The bytes the patch names are in place before anything runs.
     let mut store = crate::blobs::Store::beside(path);
@@ -495,6 +498,20 @@ pub fn serve(
     };
     if let Some(input) = &mut service.input {
         let _ = input.stop();
+    }
+    // Takes that ended and are still being made are waited for a while,
+    // and said like any other.
+    let recorders = &mut service.player.sandbox.recorders;
+    let left = recorders.settle(Instant::now() + TAKES_PATIENCE);
+    for take in std::mem::take(&mut recorders.made) {
+        for line in service.recorded(&take) {
+            service.tell_all(&line);
+        }
+    }
+    if left > 0 {
+        service.tell_all(&format!(
+            "problem {left} takes were still being made when the service stopped, and are lost"
+        ));
     }
     // Every client is let go, and what was said to it is written before the
     // engine ends: the `ok` to a `stop` among it. A client that does not
