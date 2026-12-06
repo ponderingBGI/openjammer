@@ -4,16 +4,19 @@ import {
     blobLines,
     blobName,
     describeAudio,
+    formatRate,
     midiLine,
     noteLine,
     parseAudioLine,
     parseBlobRef,
+    parseDeviceLine,
     parseInputLine,
     parseMissingLine,
     parsePlayed,
     parsePluginLine,
     parseTimeLine,
     printBlobRef,
+    quoteDevice,
     sha256Hex,
 } from '../coreLive';
 import { parseConst, printConst } from '../protocol';
@@ -45,6 +48,24 @@ describe('the live lines', () => {
         expect(parseAudioLine('off')).toBeNull();
         // An engine from before muting always plays.
         expect(parseAudioLine('device="null" rate=48000 channels=2')?.muted).toBe(false);
+    });
+
+    it('says a rate in kHz, and reads whether the patch sounds, records or rolls', () => {
+        expect(formatRate(22050)).toBe('22.05 kHz');
+        expect(formatRate(44100)).toBe('44.1 kHz');
+        expect(formatRate(48000)).toBe('48 kHz');
+        const audio = parseAudioLine('device="null" rate=48000 channels=2 muted=no sounding=yes recording=1 rolling=2');
+        expect(audio).toMatchObject({ sounding: true, recording: 1, rolling: 2 });
+        expect(parseAudioLine('device="null" rate=48000 channels=2')).toMatchObject({ sounding: null });
+    });
+
+    it('reads a device of devices, and quotes a name as the engine reads it', () => {
+        expect(parseDeviceLine('"USB \\"Pro\\"" default=no current=yes channels=2 rate=48000 rates=44100,48000,96000')).toEqual({
+            name: 'USB "Pro"', isDefault: false, current: true, channels: 2, rate: 48000, rates: [44100, 48000, 96000],
+        });
+        expect(parseDeviceLine('null default=yes')).toBeNull();
+        expect(quoteDevice('a "b" \\c')).toBe('"a \\"b\\" \\\\c"');
+        expect(parseDeviceLine(`${quoteDevice('a "b" \\c')} default=yes`)?.name).toBe('a "b" \\c');
     });
 
     it('writes notes as the engine reads them, and reads what others played', () => {

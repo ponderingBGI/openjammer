@@ -184,12 +184,14 @@ export async function toggleWebMidi(node: string): Promise<void> {
 
 /**
  * Take the keys of the computer for one session. `chosen` says which node
- * they play now (see {@link playedNode}). Returns the function that lets go.
+ * they play now (see {@link playedNode}); `velocity` how hard a key is
+ * pressed (Settings, Audio: Key velocity). Returns the function that lets go.
  */
 export function installCoreKeys(
     session: CoreSession,
     chosen: () => string | null,
     onChoiceChange: (listener: () => void) => () => void,
+    velocity: () => number = () => KEY_VELOCITY,
 ): () => void {
     target = session;
     const held = new Map<string, { node: string; key: number }>();
@@ -220,7 +222,7 @@ export function installCoreKeys(
         if (event.repeat || held.has(event.code)) return;
         const key = base + 12 * useCoreKeys.getState().octave;
         held.set(event.code, { node, key });
-        pressKey(node, key);
+        pressKey(node, key, velocity());
     };
     const up = (event: KeyboardEvent) => {
         const was = held.get(event.code);

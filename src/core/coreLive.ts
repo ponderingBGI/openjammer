@@ -26,6 +26,14 @@ export interface CoreAudio {
     heldMs: number;
     /** Whether the card is given silence while the patch runs on. */
     muted: boolean;
+    /**
+     * Whether the patch is in use: sound reached the card in the last two
+     * seconds. `null` from an engine that does not say.
+     */
+    sounding: boolean | null;
+    /** Takes being recorded, and transports playing or counting in. */
+    recording: number;
+    rolling: number;
 }
 
 function settings(rest: string): Map<string, string> {
@@ -64,6 +72,9 @@ export function parseAudioLine(rest: string): CoreAudio | null {
         heldMs: number('held_ms'),
         // An engine from before muting has no such field, and always plays.
         muted: s.get('muted') === 'yes',
+        sounding: s.has('sounding') ? s.get('sounding') === 'yes' : null,
+        recording: number('recording'),
+        rolling: number('rolling'),
     };
 }
 
@@ -95,6 +106,40 @@ export function parseInputLine(rest: string): CoreInput | null {
         taken: number('taken'),
         dropped: number('dropped'),
     };
+}
+
+/** A sound device as `devices` lists it: an output a patch can play on, or an input it can hear. */
+export interface CoreDevice {
+    name: string;
+    /** The computer's default. */
+    isDefault: boolean;
+    /** The one the patch plays on, or hears, now. */
+    current: boolean;
+    channels: number;
+    /** Its own rate. */
+    rate: number;
+    /** The usual rates it can be opened at, and its own. */
+    rates: number[];
+}
+
+/** Read the rest of an `output "<name>" default=... current=... channels=... rate=... rates=...` (or `input ...`) line. */
+export function parseDeviceLine(rest: string): CoreDevice | null {
+    const quoted = /^"((?:[^"\\]|\\.)*)"(.*)$/.exec(rest);
+    if (!quoted) return null;
+    const s = settings(quoted[2]!);
+    return {
+        name: quoted[1]!.replace(/\\(.)/g, '$1'),
+        isDefault: s.get('default') === 'yes',
+        current: s.get('current') === 'yes',
+        channels: Number(s.get('channels')) || 0,
+        rate: Number(s.get('rate')) || 0,
+        rates: (s.get('rates') ?? '').split(',').map(Number).filter((r) => Number.isFinite(r) && r > 0),
+    };
+}
+
+/** A device name as `audio device` and `audio input` take it: in quotes, so spaces and quotes survive. */
+export function quoteDevice(name: string): string {
+    return `"${name.replace(/[\\"]/g, '\\$&')}"`;
 }
 
 /** What `plugins` says of one node of a plugin kind. */
@@ -134,7 +179,8 @@ export function parsePluginLine(rest: string): CorePlugin | null {
 /** The rate in kHz as people read it: `48 kHz`, `44.1 kHz`. */
 export function formatRate(rate: number): string {
     const khz = rate / 1000;
-    return `${Number.isInteger(khz) ? khz : khz.toFixed(1)} kHz`;
+    // 22050 is 22.05 kHz, not 22.1; 44100 stays 44.1.
+    return `${Number(khz.toFixed(2))} kHz`;
 }
 
 /** One sentence of what the card is doing, for a tooltip or a screen reader. */
