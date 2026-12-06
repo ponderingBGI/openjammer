@@ -639,3 +639,68 @@ fn a_late_plugin_is_let_go_for_its_block_and_counted() {
     );
     served.stop();
 }
+
+const DELAY: &str = "clap.org.openjammer.test.delay";
+
+/// A sine of 240 Hz through the delay plugin, which plays it 100 frames (half
+/// a cycle) late, mixed with the same sine straight from the oscillator.
+/// Lined up, the two add to twice the sine; a hundred frames apart, they
+/// cancel.
+fn beside_a_delay() -> String {
+    format!(
+        "node osc audio.sine freq=240 level=0.25\nnode d {DELAY}\nnode m audio.mix\nnode out audio.out\n\
+         wire osc.audio -> d.audio\nwire d.audio -> m.a\nwire osc.audio -> m.b\nwire m.audio -> out.audio\n"
+    )
+}
+
+#[test]
+fn a_plugin_that_reports_latency_has_the_paths_beside_it_lined_up() {
+    let s = Scratch::new("latency");
+    s.scan();
+    let dry = s.write(
+        "dry.oj",
+        "node osc audio.sine freq=240 level=0.25\nnode out audio.out\nwire osc.audio -> out.audio\n",
+    );
+    let (ok, said, dry, _) = s.render(&dry, "0.5");
+    assert!(ok, "{said}");
+    let patch = s.write("lined.oj", &beside_a_delay());
+    let (ok, said, got, channels) = s.render(&patch, "0.5");
+    assert!(ok, "{said}");
+    assert!(
+        said.contains("comes out 100 frames late"),
+        "the render says how late: {said}"
+    );
+    // The render runs 100 frames longer and leaves them out at its start,
+    // so the file lines up with the patch's own time, to the sample.
+    assert_eq!((channels, got.len()), (1, dry.len()));
+    let differs = got.iter().zip(&dry).position(|(g, d)| *g != d + d);
+    assert_eq!(differs, None, "the mix is twice the dry sine");
+    assert!(got.iter().any(|x| x.abs() > 0.49));
+}
+
+#[test]
+fn a_served_patch_lines_up_a_plugin_latency_too() {
+    let s = Scratch::new("latency-live");
+    s.scan();
+    let patch = s.write("lined.oj", &beside_a_delay());
+    let capture = s.path("lined.wav");
+    let mut served = Serving::start(&s, &patch, &["--capture", &capture]);
+    let said = served.wait_for("plugins", "running", Duration::from_secs(20));
+    assert!(said.contains("latency=100"), "{said}");
+    assert!(said.contains("latency 100"), "{said}");
+    std::thread::sleep(Duration::from_millis(500));
+    served.stop();
+    let (heard, _) = read_wav(Path::new(&capture));
+    assert!(heard.len() > 4800, "{}", heard.len());
+    // Out of step by half a cycle the two would cancel; in step they make
+    // twice the sine, all the way through: below the knee of the output's
+    // soft clip, every cycle of 200 frames peaks at 0.5.
+    let tail = &heard[heard.len() / 2..];
+    for window in tail.chunks(200) {
+        let peak = window.iter().fold(0f32, |m, x| m.max(x.abs()));
+        assert!(
+            window.len() < 200 || peak > 0.49,
+            "a cycle peaked at {peak}"
+        );
+    }
+}

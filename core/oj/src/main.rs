@@ -442,6 +442,12 @@ fn run_render(path: &Path, args: &Args) -> Outcome {
     for line in done.lacking.iter().chain(&done.plugins) {
         eprintln!("note: {line}");
     }
+    if done.latency > 0 {
+        eprintln!(
+            "note: the patch's sound comes out {} frames late, for the plugins in it; the paths beside them are delayed to match, and the render leaves those frames out at its start",
+            done.latency
+        );
+    }
     let n = done.samples.len().max(1) as f64;
     let peak = done.samples.iter().fold(0f32, |m, s| m.max(s.abs()));
     let rms = (done

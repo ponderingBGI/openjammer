@@ -149,6 +149,12 @@ pub struct KindSpec {
     /// format of a type into another, and the compiler may put it on a wire
     /// whose two ends share no format.
     pub converts: Option<(String, String, String)>,
+    /// How many frames late the kind's sound comes out, from a `latency
+    /// <frames>` line: a look-ahead limiter or a linear-phase filter says so.
+    /// The engine delays the paths beside it to match. A kind whose latency
+    /// is only known once it runs, such as a plugin, has 0 here and its host
+    /// tells the engine with [`crate::Engine::set_latency`].
+    pub latency: u32,
 }
 
 impl PortSpec {
@@ -191,7 +197,8 @@ pub type Kinds = BTreeMap<String, KindSpec>;
 /// `clock own` makes every node a clock of its own, `clock job` makes the
 /// kind a job, `needs <capability> [detail]` asks for something outside the
 /// kind, `worker <program> [argument ...]` names the program that runs it,
-/// and `limit time <seconds>` and `limit memory <mebibytes>` bound it.
+/// `limit time <seconds>` and `limit memory <mebibytes>` bound it, and
+/// `latency <frames>` says how late its sound comes out.
 ///
 /// A port line is `in|out <name> <flow> [<type>] [key=value ...]`. The type
 /// may be left out for a stream (`audio`) and a value (`number`); a value
@@ -211,6 +218,7 @@ pub fn parse_kind(text: &str) -> Result<KindSpec, Vec<Error>> {
     let mut worker: Vec<String> = Vec::new();
     let (mut time_limit, mut memory_limit) = (None, None);
     let mut converts = None;
+    let mut latency = 0;
     for (i, line) in text.lines().enumerate() {
         let w = words(line);
         let Some(&head) = w.first() else { continue };
@@ -251,6 +259,18 @@ pub fn parse_kind(text: &str) -> Result<KindSpec, Vec<Error>> {
                 _ => Err(Error::new(
                     "expected: limit time <seconds>, or limit memory <mebibytes>",
                 )),
+            },
+            "latency" => match w.as_slice() {
+                [_, frames] => match frames.parse::<u32>() {
+                    Ok(frames) if frames <= MAX_LATENCY => {
+                        latency = frames;
+                        Ok(())
+                    }
+                    _ => Err(Error::new(format!(
+                        "'latency' needs whole frames from 0 to {MAX_LATENCY}"
+                    ))),
+                },
+                _ => Err(Error::new("expected: latency <frames>")),
             },
             "converts" => match w.as_slice() {
                 [_, ty, from, "->", to] if converts.is_none() => {
@@ -316,7 +336,7 @@ pub fn parse_kind(text: &str) -> Result<KindSpec, Vec<Error>> {
                 Ok(())
             }),
             other => Err(Error::new(format!(
-                "unknown statement '{other}' (expected kind, clock, converts, limit, needs, worker, in or out)"
+                "unknown statement '{other}' (expected kind, clock, converts, latency, limit, needs, worker, in or out)"
             ))),
         };
         if let Err(e) = result {
@@ -465,10 +485,15 @@ pub fn parse_kind(text: &str) -> Result<KindSpec, Vec<Error>> {
             memory_limit,
             patch: None,
             converts,
+            latency,
         }),
         _ => Err(errors),
     }
 }
+
+/// The most frames late a kind may say it is: four seconds at 48 kHz. The
+/// engine delays other paths by up to this much to match.
+pub const MAX_LATENCY: u32 = 192_000;
 
 /// The most channels a stream may have.
 pub const MAX_CHANNELS: u8 = 64;

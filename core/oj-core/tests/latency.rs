@@ -1,0 +1,281 @@
+//! Latency compensation: a node whose sound comes out late makes the engine
+//! delay the paths beside it, so that what meets again lines up.
+
+use oj_core::{compile, parse_kind, Engine, Event, Io, Kinds, Patch, Runner, Step, AUDIO};
+use std::collections::HashMap;
+
+fn kinds() -> Kinds {
+    [
+        // Frame numbers from 1, so a sample says when it was made.
+        "kind count\nout audio stream",
+        // Late by its manifest: it plays its input 100 frames later.
+        "kind late\nlatency 100\nin audio stream\nout audio stream",
+        // Late by what its host says once it runs, as a plugin is.
+        "kind later\nin audio stream\nout audio stream",
+        "kind mix\nin a stream\nin b stream\nout audio stream",
+        "kind out\nin audio stream",
+        "kind ticks\nout hits event trigger",
+        "kind rec\nin audio stream\nin hits event trigger",
+    ]
+    .into_iter()
+    .map(|text| {
+        let kind = parse_kind(text).unwrap();
+        (kind.id.clone(), kind)
+    })
+    .collect()
+}
+
+/// Runs the test kinds. Each delaying node keeps its own line.
+#[derive(Default)]
+struct Native {
+    kinds: Vec<String>,
+    nodes: Vec<String>,
+    now: u64,
+    later: usize,
+    lines: HashMap<u32, Vec<f32>>,
+    heard: HashMap<String, Vec<f32>>,
+    hits: Vec<(String, u64)>,
+}
+
+impl Native {
+    fn delay(&mut self, step: &Step, io: &mut Io<'_>, frames: usize) {
+        let input: Vec<f32> = io.stream(&step.ins[0]).to_vec();
+        let line = self
+            .lines
+            .entry(step.node)
+            .or_insert_with(|| vec![0.0; frames]);
+        let mut out = Vec::with_capacity(input.len());
+        for sample in input {
+            line.push(sample);
+            out.push(line.remove(0));
+        }
+        io.stream_out(step.outs[0]).copy_from_slice(&out);
+    }
+}
+
+impl Runner for Native {
+    fn run(&mut self, step: &Step, io: &mut Io<'_>) {
+        let node = self.nodes[step.node as usize].clone();
+        match self.kinds[step.kind as usize].as_str() {
+            "count" => {
+                let now = self.now;
+                for (i, s) in io.stream_out(step.outs[0]).iter_mut().enumerate() {
+                    *s = (now + i as u64 + 1) as f32;
+                }
+            }
+            "late" => self.delay(step, io, 100),
+            "later" => {
+                let frames = self.later;
+                self.delay(step, io, frames)
+            }
+            "mix" => {
+                let a: Vec<f32> = io.stream(&step.ins[0]).to_vec();
+                let b: Vec<f32> = io.stream(&step.ins[1]).to_vec();
+                for (i, o) in io.stream_out(step.outs[0]).iter_mut().enumerate() {
+                    *o = a[i] - b[i];
+                }
+            }
+            "out" => {
+                let heard = io.stream(&step.ins[0]).to_vec();
+                self.heard.entry(node).or_default().extend(heard);
+            }
+            "ticks" => {
+                // One hit every 50 frames, at frame 50, 100, 150 ...
+                for i in 0..io.frames as u64 {
+                    let at = self.now + i;
+                    if at.is_multiple_of(50) && at > 0 {
+                        io.emit(
+                            step.outs[0],
+                            Event {
+                                frame: i as u32,
+                                data: [1.0f32.to_bits(), 0, 0],
+                            },
+                        );
+                    }
+                }
+            }
+            "rec" => {
+                let now = self.now;
+                for event in io.events(&step.ins[1]) {
+                    self.hits.push((node.clone(), now + event.frame as u64));
+                }
+                let heard = io.stream(&step.ins[0]).to_vec();
+                self.heard.entry(node).or_default().extend(heard);
+            }
+            other => panic!("no such test kind: {other}"),
+        }
+    }
+}
+
+fn start(text: &str) -> (Engine, Native) {
+    let program = compile(&Patch::parse(text).unwrap(), &kinds()).unwrap();
+    let runner = Native {
+        kinds: program.kinds.clone(),
+        nodes: program.nodes.clone(),
+        ..Native::default()
+    };
+    (Engine::new(program, 48_000.0, 64), runner)
+}
+
+/// Run blocks of these lengths, one after another.
+fn play(engine: &mut Engine, runner: &mut Native, blocks: &[usize]) {
+    for &frames in blocks {
+        engine.block(runner, frames);
+        runner.now += frames as u64;
+    }
+}
+
+/// What a node heard: the counted frames, `late` frames behind, with
+/// silence before them.
+fn behind(late: u64, frames: usize) -> Vec<f32> {
+    (0..frames as u64)
+        .map(|i| if i < late { 0.0 } else { (i - late + 1) as f32 })
+        .collect()
+}
+
+const SPLIT: &str = "node src count\nnode fx late\nnode mx mix\nnode o out\n\
+     wire src.audio -> fx.audio\nwire fx.audio -> mx.a\nwire src.audio -> mx.b\nwire mx.audio -> o.audio";
+
+#[test]
+fn a_dry_path_beside_a_late_one_is_delayed_to_match() {
+    let (mut engine, mut runner) = start(SPLIT);
+    // Blocks of odd lengths, so the delay crosses their edges every way.
+    let blocks = [64, 13, 64, 1, 64, 37, 64, 64];
+    play(&mut engine, &mut runner, &blocks);
+    // The mix takes the dry path from the late one: lined up, they cancel
+    // to the sample.
+    let heard = &runner.heard["o"];
+    assert_eq!(heard.len(), blocks.iter().sum::<usize>());
+    assert!(heard.iter().all(|s| *s == 0.0), "{heard:?}");
+    assert_eq!(engine.latency(), 100);
+    let node = |id: &str| engine.program().nodes.iter().position(|n| n == id).unwrap() as u32;
+    assert_eq!(engine.delays(), vec![(node("mx"), 1, 100)]);
+}
+
+#[test]
+fn without_a_latency_line_the_paths_do_not_meet() {
+    // The same patch, with a kind that is late without saying so: what the
+    // compensation fixes in the test above is really there.
+    let (mut engine, mut runner) = start(&SPLIT.replace("late", "later"));
+    runner.later = 100;
+    play(&mut engine, &mut runner, &[64, 64, 64]);
+    assert!(runner.heard["o"].iter().any(|s| *s != 0.0));
+    assert_eq!(engine.latency(), 0);
+}
+
+#[test]
+fn a_latency_a_host_reports_while_playing_lines_the_paths_up_from_then_on() {
+    let (mut engine, mut runner) = start(&SPLIT.replace("late", "later"));
+    runner.later = 37;
+    play(&mut engine, &mut runner, &[64]);
+    let fx = engine
+        .program()
+        .nodes
+        .iter()
+        .position(|n| n == "fx")
+        .unwrap() as u32;
+    assert!(engine.set_latency(fx, 37));
+    assert!(
+        !engine.set_latency(fx, 37),
+        "the same latency again changes nothing"
+    );
+    assert_eq!(engine.latency_of(fx), 37);
+    play(&mut engine, &mut runner, &[64, 64, 5, 64, 64]);
+    let heard = &runner.heard["o"];
+    // Once the dry path's delay has filled, the two cancel exactly.
+    assert!(heard[64 + 37..].iter().all(|s| *s == 0.0), "{heard:?}");
+    // Back to no latency: no delay is left.
+    runner.later = 0;
+    runner.lines.clear();
+    engine.set_latency(fx, 0);
+    assert!(engine.delays().is_empty());
+}
+
+#[test]
+fn every_end_of_a_path_lines_up_with_the_latest() {
+    let (mut engine, mut runner) = start(
+        "node src count\nnode fx late\nnode wet out\nnode dry out\n\
+         wire src.audio -> fx.audio\nwire fx.audio -> wet.audio\nwire src.audio -> dry.audio",
+    );
+    play(&mut engine, &mut runner, &[64, 64, 64, 10]);
+    assert_eq!(runner.heard["wet"], behind(100, 202));
+    assert_eq!(runner.heard["dry"], behind(100, 202));
+    assert_eq!(engine.latency(), 100);
+}
+
+#[test]
+fn events_beside_a_late_path_come_late_by_as_much() {
+    let (mut engine, mut runner) = start(
+        "node src count\nnode fx late\nnode t ticks\nnode r rec\n\
+         wire src.audio -> fx.audio\nwire fx.audio -> r.audio\nwire t.hits -> r.hits",
+    );
+    play(&mut engine, &mut runner, &[64, 64, 64, 64, 64]);
+    let at: Vec<u64> = runner.hits.iter().map(|(_, at)| *at).collect();
+    // Hits are made at 50, 100, 150 ... and reach the recorder 100 frames
+    // later, with the sound they were made beside.
+    assert_eq!(at, vec![150, 200, 250, 300]);
+    assert_eq!(runner.heard["r"], behind(100, 320));
+}
+
+#[test]
+fn running_one_node_at_a_time_lines_up_the_same() {
+    let (mut engine, mut runner) = start(SPLIT);
+    for _ in 0..6 {
+        engine.begin(AUDIO, 64);
+        for index in 0.. {
+            // A page's runner may run a node more than once: the delay is
+            // filled only the first time.
+            let ran = engine.step(AUDIO, index, 64, |step, io| runner.run(step, io));
+            if ran.is_none() {
+                break;
+            }
+        }
+        runner.now += 64;
+    }
+    let heard = &runner.heard["o"];
+    assert_eq!(heard.len(), 6 * 64);
+    assert!(heard.iter().all(|s| *s == 0.0), "{heard:?}");
+}
+
+#[test]
+fn an_edited_patch_keeps_what_a_host_said_of_a_node() {
+    let text = SPLIT.replace("late", "later");
+    let (mut engine, mut runner) = start(&text);
+    runner.later = 20;
+    let fx = engine
+        .program()
+        .nodes
+        .iter()
+        .position(|n| n == "fx")
+        .unwrap() as u32;
+    engine.set_latency(fx, 20);
+    play(&mut engine, &mut runner, &[64, 64]);
+    // The same patch with a node more: the delay is still there.
+    let program = compile(
+        &Patch::parse(&format!("{text}\nnode extra out")).unwrap(),
+        &kinds(),
+    )
+    .unwrap();
+    let mut next = Engine::new(program, 48_000.0, 64);
+    next.carry(&engine);
+    assert_eq!(next.latency(), 20);
+    let fx = next.program().nodes.iter().position(|n| n == "fx").unwrap() as u32;
+    assert_eq!(next.latency_of(fx), 20);
+    runner.kinds = next.program().kinds.clone();
+    runner.nodes = next.program().nodes.clone();
+    play(&mut next, &mut runner, &[64, 64]);
+    assert!(runner.heard["o"][128 + 20..].iter().all(|s| *s == 0.0));
+}
+
+#[test]
+fn a_latency_line_is_checked() {
+    assert_eq!(parse_kind("kind k\nlatency 64").unwrap().latency, 64);
+    for bad in [
+        "kind k\nlatency",
+        "kind k\nlatency -1",
+        "kind k\nlatency 1.5",
+        "kind k\nlatency 999999999",
+    ] {
+        assert!(parse_kind(bad).is_err(), "{bad}");
+    }
+}

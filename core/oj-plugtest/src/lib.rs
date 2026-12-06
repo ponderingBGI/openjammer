@@ -1,5 +1,5 @@
 //! CLAP plugins for the tests of the `oj` plugin path, so that they need no
-//! plugin from anyone else. One library holds four:
+//! plugin from anyone else. One library holds five:
 //!
 //! - `org.openjammer.test.gain`, an effect: stereo in and out, each sample
 //!   times the parameter `Gain` (0 to 2), applied on the frame its change
@@ -13,6 +13,8 @@
 //!   aborts its process when it reaches block number `After`.
 //! - `org.openjammer.test.slow`, an effect that lets its sound through and
 //!   sleeps `Delay` milliseconds in every block.
+//! - `org.openjammer.test.delay`, an effect that plays its sound
+//!   [`DELAY`] frames late, times `Level`, and says so as its latency.
 //!
 //! A library whose file name holds `crash-on-scan` aborts as soon as it is
 //! loaded, to test that a scan survives it.
@@ -47,16 +49,34 @@ enum Which {
     Tone,
     Crash,
     Slow,
+    Delay,
 }
 
-const IDS: [&str; 4] = [
+const IDS: [&str; 5] = [
     "org.openjammer.test.gain",
     "org.openjammer.test.tone",
     "org.openjammer.test.crash",
     "org.openjammer.test.slow",
+    "org.openjammer.test.delay",
 ];
-const NAMES: [&str; 4] = ["Test Gain", "Test Tone", "Test Crash", "Test Slow"];
-const WHICH: [Which; 4] = [Which::Gain, Which::Tone, Which::Crash, Which::Slow];
+const NAMES: [&str; 5] = [
+    "Test Gain",
+    "Test Tone",
+    "Test Crash",
+    "Test Slow",
+    "Test Delay",
+];
+const WHICH: [Which; 5] = [
+    Which::Gain,
+    Which::Tone,
+    Which::Crash,
+    Which::Slow,
+    Which::Delay,
+];
+
+/// How many frames late `org.openjammer.test.delay` plays: not a whole
+/// number of blocks, so a delay that is off by a block shows.
+pub const DELAY: usize = 100;
 
 impl Which {
     fn features(self) -> &'static [&'static CStr] {
@@ -73,6 +93,7 @@ impl Which {
             Which::Tone => (b"Level", 0.0, 1.0, 0.5),
             Which::Crash => (b"After", 0.0, 100_000.0, 100.0),
             Which::Slow => (b"Delay", 0.0, 100.0, 0.0),
+            Which::Delay => (b"Level", 0.0, 1.0, 1.0),
         }
     }
 }
@@ -109,6 +130,10 @@ struct Voice<'a> {
     key: i16,
     velocity: f64,
     sounding: bool,
+    /// The delay's last [`DELAY`] frames of each channel, and where the
+    /// next goes.
+    line: [Vec<f32>; 2],
+    at: usize,
 }
 
 struct Test;
@@ -143,6 +168,8 @@ impl<'a> PluginAudioProcessor<'a, Shared, Main<'a>> for Voice<'a> {
             key: -1,
             velocity: 0.0,
             sounding: false,
+            line: [vec![0.0; DELAY], vec![0.0; DELAY]],
+            at: 0,
         })
     }
 
@@ -222,6 +249,25 @@ impl<'a> PluginAudioProcessor<'a, Shared, Main<'a>> for Voice<'a> {
                         ChannelPair::InputOnly(_) => {}
                     }
                 }
+            } else if which == Which::Delay {
+                let at = self.at;
+                for (c, channel) in channels.iter_mut().enumerate().take(2) {
+                    let line = &mut self.line[c];
+                    match channel {
+                        ChannelPair::InputOutput(input, out) => {
+                            out[frame] = line[at] * value as f32;
+                            line[at] = input[frame];
+                        }
+                        ChannelPair::InPlace(buffer) => {
+                            let later = line[at] * value as f32;
+                            line[at] = buffer[frame];
+                            buffer[frame] = later;
+                        }
+                        ChannelPair::OutputOnly(out) => out[frame] = 0.0,
+                        ChannelPair::InputOnly(_) => {}
+                    }
+                }
+                self.at = (at + 1) % DELAY;
             } else {
                 let gain = if which == Which::Gain {
                     value as f32
@@ -360,7 +406,10 @@ impl PluginStateImpl for Main<'_> {
 
 impl PluginLatencyImpl for Main<'_> {
     fn get(&mut self) -> u32 {
-        0
+        match self.shared.which {
+            Which::Delay => DELAY as u32,
+            _ => 0,
+        }
     }
 }
 

@@ -50,7 +50,7 @@ pub use compile::{
     compile, Failed, Input, Program, Slot, Step, Tick, AUDIO, MAIN, NO_BLOB, NO_EVENTS, SILENCE,
 };
 pub use exec::{Blob, Engine, Event, Io, Runner, EVENTS_PER_BLOCK};
-pub use kind::{parse_kind, Fail, Flow, KindSpec, Kinds, PortSpec, MAX_CHANNELS};
+pub use kind::{parse_kind, Fail, Flow, KindSpec, Kinds, PortSpec, MAX_CHANNELS, MAX_LATENCY};
 pub use layout::{
     check_layout, drawn as drawn_layout, layout_kinds, stale_places, taken_ids, tidy_layout,
     LAYOUT_KINDS,

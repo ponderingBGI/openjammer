@@ -905,6 +905,10 @@ pub struct Hosts {
     pub notes: Vec<String>,
     /// Nodes that stopped since this was last emptied, with why.
     pub stopped: Vec<(String, String)>,
+    /// Nodes whose latency the engine has not been told yet, with how many
+    /// frames late their sound comes out: a plugin says once it is open,
+    /// and a node that stops passes its sound on with none.
+    pub latencies: Vec<(String, u32)>,
     zeros: Vec<f32>,
     seen: Vec<PathBuf>,
 }
@@ -928,6 +932,7 @@ impl Hosts {
             max_block,
             notes: Vec::new(),
             stopped: Vec::new(),
+            latencies: Vec::new(),
             zeros: vec![0.0; max_block],
             seen: Vec::new(),
         }
@@ -1076,6 +1081,7 @@ impl Hosts {
         match answer? {
             Answer::Line(f) if f.first().map(String::as_str) == Some("opened") => {
                 n.latency = f.get(2).and_then(|l| l.parse().ok()).unwrap_or(0);
+                self.latencies.push((node.to_string(), n.latency));
             }
             Answer::Line(f) if f.first().map(String::as_str) == Some("failed") => {
                 return Err(format!(
@@ -1213,6 +1219,7 @@ impl Hosts {
                 n.status = Status::Stopped(why.to_string());
                 n.region = None;
                 stopped.push((node.clone(), why.to_string()));
+                self.latencies.push((node.clone(), 0));
             }
         }
         stopped.sort();
@@ -1223,6 +1230,7 @@ impl Hosts {
         if let Some(n) = self.nodes.get_mut(node) {
             n.status = Status::Stopped(why.clone());
             n.region = None;
+            self.latencies.push((node.to_string(), 0));
         }
         self.stopped.push((node.to_string(), why));
     }
@@ -1253,6 +1261,41 @@ impl Hosts {
         Ok(())
     }
 
+    /// Open every node that has not opened yet, before time starts, so
+    /// that the engine knows each plugin's latency before the first block.
+    /// A node that does not open is stopped, as it would be in its block.
+    pub fn start(&mut self, sample_rate: f32) {
+        let mut fresh: Vec<String> = self
+            .nodes
+            .iter()
+            .filter(|(_, n)| n.status == Status::Fresh)
+            .map(|(node, _)| node.clone())
+            .collect();
+        fresh.sort();
+        for node in fresh {
+            if self.nodes[&node].status != Status::Fresh {
+                continue; // its host went down with another node's
+            }
+            if let Err(why) = self.open(&node, sample_rate) {
+                self.fail_open(&node, why);
+            }
+        }
+    }
+
+    /// A node did not open: stop its file's host when that is what went,
+    /// else the node alone.
+    fn fail_open(&mut self, node: &str, why: String) {
+        let file = self.nodes[node].plugin.file.clone();
+        let gone = file
+            .as_ref()
+            .and_then(|f| self.processes.get_mut(f))
+            .and_then(Process::gone);
+        match (gone, file) {
+            (Some(why), Some(file)) => self.stop_file(&file, &why),
+            _ => self.stop_node(node, why),
+        }
+    }
+
     /// Run one block of a plugin node.
     pub fn run(&mut self, node: &str, step: &Step, io: &mut oj_core::Io<'_>) {
         let Some(n) = self.nodes.get(node) else {
@@ -1262,15 +1305,7 @@ impl Hosts {
             Status::Running => {}
             Status::Fresh => {
                 if let Err(why) = self.open(node, io.sample_rate) {
-                    let file = self.nodes[node].plugin.file.clone();
-                    let gone = file
-                        .as_ref()
-                        .and_then(|f| self.processes.get_mut(f))
-                        .and_then(Process::gone);
-                    match (gone, file) {
-                        (Some(why), Some(file)) => self.stop_file(&file, &why),
-                        _ => self.stop_node(node, why),
-                    }
+                    self.fail_open(node, why);
                     return silence(step, io);
                 }
             }

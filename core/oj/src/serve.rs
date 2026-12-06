@@ -1377,7 +1377,11 @@ impl Service {
                 .as_ref()
                 .map_or_else(|| "audio off".to_string(), Sound::describe)]),
             ["missing"] => Ok(self.missing()),
-            ["plugins"] => Ok(self.player.sandbox.plugins.report()),
+            ["plugins"] => {
+                let mut lines = self.player.sandbox.plugins.report();
+                lines.push(format!("latency {}", self.player.latency()));
+                Ok(lines)
+            }
             ["restart", node] => self
                 .player
                 .sandbox

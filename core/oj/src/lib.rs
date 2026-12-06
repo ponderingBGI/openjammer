@@ -212,6 +212,11 @@ pub struct Rendered {
     pub plugins: Vec<String>,
     /// How many jobs ran, and how many were answered from kept results.
     pub jobs: (usize, usize),
+    /// How many frames late the patch's sound came out, for the plugins
+    /// and other kinds in it that are late: the render ran that much longer
+    /// and left that much out at its start, so the file lines up with the
+    /// patch's own time.
+    pub latency: u32,
     /// Time spent running blocks, excluding kind builds.
     pub took: std::time::Duration,
 }
@@ -282,7 +287,10 @@ pub fn render(loaded: &Loaded, seconds: f32, sample_rate: u32) -> Result<Rendere
             blobs::say_lack(&loaded.path, &store, hash, named.get(hash), lack)
         })
         .collect();
-    let total = frames as usize;
+    // The sound comes out as late as the latest path; the render runs that
+    // much longer and leaves it out at the start.
+    let late = player.latency() as usize;
+    let total = frames as usize + late;
     let mut probes = Vec::new();
     let mut prints: Vec<Print> = Vec::new();
     let mut shown: std::collections::HashMap<u32, oj_core::Blob> = Default::default();
@@ -338,11 +346,14 @@ pub fn render(loaded: &Loaded, seconds: f32, sample_rate: u32) -> Result<Rendere
             })
         })
         .collect();
+    let mut samples = std::mem::take(&mut sandbox.output);
+    samples.drain(..(late * sandbox.channels).min(samples.len()));
     Ok(Rendered {
         probes,
         prints,
         pictures,
-        samples: std::mem::take(&mut sandbox.output),
+        samples,
+        latency: late as u32,
         channels: sandbox.channels,
         faults: std::mem::take(&mut sandbox.faults),
         plugins: std::mem::take(&mut sandbox.plugins.notes),
