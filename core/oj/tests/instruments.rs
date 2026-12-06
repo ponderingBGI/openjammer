@@ -2296,6 +2296,35 @@ fn a_new_family_is_drawn_over_many_blocks() {
     }
 }
 
+#[test]
+fn a_voice_of_a_family_two_changes_ago_fades_before_its_note_is_drawn_over() {
+    let scratch = Scratch::new("voicethird");
+    // Keys held from 0 s, piano chosen at 0.1 s and epiano at 0.3 s: the
+    // keys note is drawn over for epiano, so its voice ends, but in 5 ms,
+    // not at once.
+    let family = "node f1 test.step low=0 high=1 at=0.1
+node f2 test.step low=0 high=1 at=0.3
+\
+                  node fam ctl.add
+wire f1.value -> fam.a
+wire f2.value -> fam.b
+\
+                  wire fam.value -> v.family
+";
+    let out = scratch.render(&voice_patch("", "key=48 off=2", family), &[], "0.6");
+    let end = out.iter().rposition(|s| *s != 0.0).unwrap();
+    assert!(
+        (14_400..19_200).contains(&end),
+        "the keys voice ends soon after 0.3 s, not at {end}"
+    );
+    let before = peak(&out[end - 4_800..end - 2_400]);
+    let last = peak(&out[end - 24..=end]);
+    assert!(
+        last < 0.01 * before,
+        "it fades: {last} in its last half millisecond, {before} before"
+    );
+}
+
 // ---------------------------------------------------------------------------
 // The old Karplus-Strong string (`crates/ojinstrument/src/karplus.rs` and
 // `KarplusString` in `crates/ojcore-dsp`), as it was written: f32

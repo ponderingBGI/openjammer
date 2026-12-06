@@ -20,6 +20,8 @@ const ATTACK: u32 = 1;
 const DECAY: u32 = 2;
 const SUSTAIN: u32 = 3;
 const RELEASE: u32 = 4;
+/// Fading out in 5 ms, before its note is drawn over.
+const STOPPING: u32 = 5;
 
 /// A family's recipe, as `voiceSynth.ts` had it: length, attack, release
 /// tail (0: its default of 0.05 s), stretch of the partials, vibrato rate
@@ -472,7 +474,12 @@ pub fn process(state: &mut State, p: &Ports) {
         // note is drawn whole, and a note on the first frame sounds.
         let mut drawing = begin(family);
         let current = state.current as usize;
-        draw(&RECIPES[family], &mut state.notes[current], &mut drawing, LONGEST);
+        draw(
+            &RECIPES[family],
+            &mut state.notes[current],
+            &mut drawing,
+            LONGEST,
+        );
         state.lengths[current] = drawing.at;
         state.gains[current] = gain_for(drawing.peak);
         state.drawn = wanted;
@@ -481,21 +488,27 @@ pub fn process(state: &mut State, p: &Ports) {
         state.drawing.family = 0;
     } else {
         // Another family is drawn into the other note a little each block,
-        // while new notes still play the family that sounds. Voices of the
-        // other note, from two families ago, stop when it is drawn over.
+        // while new notes still play the family that sounds. Voices still
+        // playing the other note, from two families ago, fade out first,
+        // and the drawing starts once they are silent.
         let other = 1 - state.current;
         if state.drawing.family != wanted {
-            state.drawing = begin(family);
+            let mut sounding = false;
             for voice in state.voices.iter_mut() {
-                if voice.buffer == other {
-                    voice.stage = IDLE;
-                    voice.level = 0.0;
+                if voice.buffer == other && voice.stage != IDLE {
+                    voice.stage = STOPPING;
+                    sounding = true;
                 }
+            }
+            if !sounding {
+                state.drawing = begin(family);
             }
         }
         let budget = p.frames.max(1) * DRAWN_PER_FRAME;
         let note = &mut state.notes[other as usize];
-        if draw(&RECIPES[family], note, &mut state.drawing, budget) {
+        if state.drawing.family == wanted
+            && draw(&RECIPES[family], note, &mut state.drawing, budget)
+        {
             state.lengths[other as usize] = state.drawing.at;
             state.gains[other as usize] = gain_for(state.drawing.peak);
             state.current = other;
@@ -513,6 +526,7 @@ pub fn process(state: &mut State, p: &Ports) {
     } else {
         exp(-1.0 / (release * rate).max(1.0) as f64) as f32
     };
+    let quick = exp(-9.21 / (0.005 * rate).max(1.0) as f64) as f32;
     let pedal = p.value(IN_PEDAL) >= 0.5;
     let bend = exp2((p.value(IN_BEND) * p.value(IN_RANGE)) as f64 / 12.0);
     let transpose = p.value(IN_TRANSPOSE);
@@ -578,15 +592,17 @@ pub fn process(state: &mut State, p: &Ports) {
             }
             let buffer = voice.buffer as usize;
             let note = &state.notes[buffer][..state.lengths[buffer] as usize];
-            let gain = envelope(voice, attack, decay, sustain, fall) * state.gains[buffer];
+            let gain = envelope(voice, attack, decay, sustain, fall, quick) * state.gains[buffer];
             let whole = voice.at as usize;
             let part = (voice.at - whole as f64) as f32;
-            let x = if whole + 1 < note.len() {
-                note[whole] * (1.0 - part) + note[whole + 1] * part
-            } else if whole < note.len() {
-                note[whole]
-            } else {
+            // Past the end is checked first: `whole` may be as large as a
+            // usize goes, after a long release far past the end.
+            let x = if whole >= note.len() {
                 0.0
+            } else if whole + 1 < note.len() {
+                note[whole] * (1.0 - part) + note[whole + 1] * part
+            } else {
+                note[whole]
             };
             voice.lp = flush(voice.lp + voice.bright * (x - voice.lp));
             sum += voice.lp * gain * voice.amp * level;
@@ -615,13 +631,21 @@ fn choose(voices: &[Voice; VOICES]) -> usize {
 }
 
 fn let_go(voice: &mut Voice) {
-    if voice.stage != IDLE {
+    if voice.stage != IDLE && voice.stage != STOPPING {
         voice.stage = RELEASE;
     }
 }
 
-/// One step of the old sampler's envelope.
-fn envelope(voice: &mut Voice, attack: f32, decay: f32, sustain: f32, fall: f32) -> f32 {
+/// One step of the old sampler's envelope, or of a voice fading out by
+/// `quick` a frame.
+fn envelope(
+    voice: &mut Voice,
+    attack: f32,
+    decay: f32,
+    sustain: f32,
+    fall: f32,
+    quick: f32,
+) -> f32 {
     match voice.stage {
         ATTACK => {
             voice.level += attack;
@@ -638,6 +662,13 @@ fn envelope(voice: &mut Voice, attack: f32, decay: f32, sustain: f32, fall: f32)
             }
         }
         SUSTAIN => voice.level = sustain,
+        STOPPING => {
+            voice.level *= quick;
+            if voice.level <= SILENCE {
+                voice.level = 0.0;
+                voice.stage = IDLE;
+            }
+        }
         _ => {
             voice.level *= fall;
             if voice.level <= SILENCE {
