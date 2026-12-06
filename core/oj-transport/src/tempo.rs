@@ -378,8 +378,21 @@ impl Map {
     }
 
     /// The frame a beat falls on, to the nearest whole frame. A beat before
-    /// the first tempo is found at that tempo.
+    /// the first tempo is found at that tempo. A beat that its tempo would
+    /// put on or after the frame the next tempo is pinned to falls on that
+    /// frame: from there on the playhead is at the next tempo's beat
+    /// ([`Map::beat_at`]), so it has reached this beat.
     pub fn frame_at(&self, beat: f64) -> i64 {
+        let at = self.tempos.partition_point(|t| t.beat <= beat);
+        let frame = self.frame_in(beat);
+        match self.tempos.get(at) {
+            Some(next) => frame.min(next.frame),
+            None => frame,
+        }
+    }
+
+    /// The frame a beat falls on at the tempo it is in.
+    fn frame_in(&self, beat: f64) -> i64 {
         let t = self.tempo_by_beat(beat);
         let q = beat - t.beat;
         let frames = if t.omega == 0.0 || q <= 0.0 {
@@ -466,9 +479,11 @@ impl Map {
         let index = ((beat - m.beat) / m.beat_len()).floor() as i64;
         let tick = self.tick(at, index);
         if self.frame_at(tick.at) >= frame {
-            // Rounding may put a beat a hair before the frame it falls on.
+            // Rounding may put a beat a hair before the frame it falls on;
+            // one that a pin puts on this frame is behind the playhead.
             let before = self.after(tick, -1);
-            if self.frame_at(before.at) >= frame {
+            let hair = self.bpm_at(beat) / (self.rate * 60.0);
+            if self.frame_at(before.at) >= frame && beat - before.at <= hair {
                 return before;
             }
             return tick;
