@@ -490,3 +490,107 @@ fn a_note_sent_now_is_heard_one_latency_later_and_steadily() {
     );
     assert!(spread < 5.0, "{late:?}");
 }
+
+/// A patch played offline, block by block, with notes put in by hand: the
+/// engine `oj serve` runs, without a sound card, a socket or a thread.
+struct Offline {
+    player: oj::play::Player,
+    library: oj::kinds::Library,
+    path: PathBuf,
+    heard: Vec<f32>,
+}
+
+impl Offline {
+    fn new(scratch: &Scratch, text: &str) -> Offline {
+        let path = PathBuf::from(scratch.write("offline.oj", text));
+        let loaded = oj::load(&path, &[]).unwrap();
+        let program = oj_core::compile(&loaded.patch, &loaded.library.specs()).unwrap();
+        let mut player = oj::play::Player::new(program, &loaded.library, RATE as u32).unwrap();
+        player.prime();
+        Offline {
+            player,
+            library: loaded.library,
+            path,
+            heard: Vec::new(),
+        }
+    }
+
+    /// Put a note in for the next block.
+    fn put(&mut self, to: To, play: Play) {
+        let frame = self.player.done() as u64;
+        self.player.sandbox.notes.put(frame, to, play).unwrap();
+    }
+
+    /// Run `blocks` blocks and keep what they gave.
+    fn run(&mut self, blocks: usize) {
+        for _ in 0..blocks {
+            self.player.advance(oj::BLOCK, &mut |_, _| {});
+            self.heard.append(&mut self.player.sandbox.output);
+        }
+    }
+
+    /// Run on for a tenth of a second, and say whether its end is silent:
+    /// every voice of the patch has a release far shorter than that.
+    fn falls_silent(&mut self) -> bool {
+        self.run(RATE as usize / 10 / oj::BLOCK);
+        let tail = &self.heard[self.heard.len() - 2 * oj::BLOCK..];
+        tail.iter().all(|s| *s == 0.0)
+    }
+
+    /// Run the patch with this text from now on, as an edit does.
+    fn edit(&mut self, text: &str) {
+        let loaded = oj::parse(&self.path, text, &[]).unwrap();
+        let program = oj_core::compile(&loaded.patch, &self.library.specs()).unwrap();
+        self.player.swap(program, &self.library).unwrap();
+    }
+}
+
+/// A `midi.in` node, chosen by `with`, playing a voice.
+fn from_midi(with: &str) -> String {
+    format!(
+        "node m midi.in {with}\nnode synth audio.poly release=0.01 attack=0.001\n\
+         node out audio.out\nwire m.notes -> synth.notes\nwire synth.audio -> out.audio\n"
+    )
+}
+
+#[test]
+fn a_device_pulled_out_with_a_key_down_lets_it_go() {
+    let scratch = Scratch::new("pulled");
+    let mut patch = Offline::new(&scratch, &from_midi("device=1"));
+    patch.player.sandbox.notes.listed = vec![5];
+    patch.put(To::Device(5), Play::On(0, 60, 1.0));
+    assert!(!patch.falls_silent(), "the key is down");
+    // Pulled out: the list no longer has it, and then its release comes.
+    patch.player.sandbox.notes.listed = vec![];
+    patch.put(To::Device(5), Play::Release);
+    assert!(patch.falls_silent(), "its key is let go");
+}
+
+#[test]
+fn a_key_up_reaches_the_node_its_key_down_did_when_what_it_hears_changed() {
+    let scratch = Scratch::new("moved");
+    // Another device is plugged in and listed before the one played.
+    let mut patch = Offline::new(&scratch, &from_midi("device=1"));
+    patch.player.sandbox.notes.listed = vec![5];
+    patch.put(To::Device(5), Play::On(0, 60, 1.0));
+    assert!(!patch.falls_silent());
+    patch.player.sandbox.notes.listed = vec![2, 5];
+    patch.put(To::Device(5), Play::Off(0, 60));
+    assert!(patch.falls_silent(), "the device's key-up is heard");
+
+    // The node's channel is edited while a key is down.
+    let mut patch = Offline::new(&scratch, &from_midi("channel=1"));
+    patch.put(To::Node("m".into()), Play::On(0, 60, 1.0));
+    assert!(!patch.falls_silent());
+    patch.edit(&from_midi("channel=2"));
+    patch.put(To::Node("m".into()), Play::Off(0, 60));
+    assert!(patch.falls_silent(), "a client's key-up is heard");
+
+    // A device that goes away lets go of its own keys only.
+    let mut patch = Offline::new(&scratch, &from_midi(""));
+    patch.player.sandbox.notes.listed = vec![5, 6];
+    patch.put(To::Device(6), Play::On(0, 64, 1.0));
+    patch.player.sandbox.notes.listed = vec![6];
+    patch.put(To::Device(5), Play::Release);
+    assert!(!patch.falls_silent(), "the other device's key stays down");
+}

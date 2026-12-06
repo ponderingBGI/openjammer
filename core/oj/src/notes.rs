@@ -34,8 +34,9 @@ pub enum Play {
     Bend(u8, f32),
     /// A controller of a channel: its number and a value from 0 to 1.
     Control(u8, u8, f32),
-    /// Every key that is down on the node stops, on every channel: a
-    /// device went away or a client left.
+    /// Keys stop on every channel: for a node, every key that is down on
+    /// it (`off all`); for a device that went away, the keys it put down,
+    /// on whichever nodes took them.
     Release,
 }
 
@@ -179,7 +180,8 @@ pub enum To {
     /// One `keys.in` or `midi.in` node, by its id.
     Node(String),
     /// Every `midi.in` node that listens to this device, by the number the
-    /// engine gave it when it was plugged in.
+    /// engine gave it when it was plugged in. A key-up, or the release of a
+    /// device that went away, also reaches the nodes its keys went down on.
     Device(u16),
 }
 
@@ -190,11 +192,14 @@ struct Waiting {
     play: Play,
 }
 
-/// What a note source holds between blocks: the keys that are down and
-/// the controllers' values.
+/// What a note source holds between blocks: the keys that are down, which
+/// device put each one down, and the controllers' values.
 #[derive(Clone)]
 struct Held {
     keys: [u128; 16],
+    /// The keys that a device put down, by its number. A key that comes up
+    /// is let go here too, whoever played it.
+    from: Vec<(u16, [u128; 16])>,
     bend: f32,
     controls: [f32; 128],
 }
@@ -203,9 +208,56 @@ impl Default for Held {
     fn default() -> Held {
         Held {
             keys: [0; 16],
+            from: Vec::new(),
             bend: 0.0,
             controls: [0.0; 128],
         }
+    }
+}
+
+impl Held {
+    /// The keys `device` put down that are down still.
+    fn from(&self, device: u16) -> [u128; 16] {
+        let mut keys = [0; 16];
+        if let Some((_, from)) = self.from.iter().find(|(d, _)| *d == device) {
+            for (c, keys) in keys.iter_mut().enumerate() {
+                *keys = from[c] & self.keys[c];
+            }
+        }
+        keys
+    }
+
+    /// Whether `key` is down on channel `c`, put down by `device`, or by
+    /// anyone for `None`.
+    fn holds(&self, device: Option<u16>, c: u8, key: u8) -> bool {
+        let keys = match device {
+            Some(d) => self.from(d)[c as usize],
+            None => self.keys[c as usize],
+        };
+        keys >> key & 1 == 1
+    }
+
+    fn down(&mut self, device: Option<u16>, c: u8, key: u8) {
+        self.keys[c as usize] |= 1 << key;
+        if let Some(d) = device {
+            match self.from.iter_mut().find(|(at, _)| *at == d) {
+                Some((_, keys)) => keys[c as usize] |= 1 << key,
+                None => {
+                    let mut keys = [0; 16];
+                    keys[c as usize] = 1 << key;
+                    self.from.push((d, keys));
+                }
+            }
+        }
+    }
+
+    /// Let go of the keys in `keys` on channel `c`, whoever put them down.
+    fn up(&mut self, c: u8, keys: u128) {
+        self.keys[c as usize] &= !keys;
+        for (_, from) in &mut self.from {
+            from[c as usize] &= !keys;
+        }
+        self.from.retain(|(_, from)| from.iter().any(|k| *k != 0));
     }
 }
 
@@ -348,7 +400,11 @@ impl Inbox {
         };
         let notes = step.outs.first().copied();
         for waiting in &self.due {
-            let mine = match &waiting.to {
+            let from = match waiting.to {
+                To::Device(d) => Some(d),
+                To::Node(_) => None,
+            };
+            let chosen = match &waiting.to {
                 To::Node(to) => to == node,
                 To::Device(d) => source == Source::Midi && device.is_none_or(|n| n == Some(*d)),
             };
@@ -356,7 +412,16 @@ impl Inbox {
                 .play
                 .channel()
                 .is_none_or(|c| channel == 0 || c + 1 == channel);
-            if !mine || !heard {
+            // A key comes up on the node it went down on, even when the
+            // device list, the device or the channel the node hears changed
+            // since: else its voice would sound on.
+            let ending = match (&waiting.to, waiting.play) {
+                (To::Node(to), _) if to != node => false,
+                (_, Play::Off(c, key)) => held.holds(from, c, key),
+                (To::Device(d), Play::Release) => held.from(*d).iter().any(|k| *k != 0),
+                _ => false,
+            };
+            if !(chosen && heard || ending) {
                 continue;
             }
             let late = self.start.saturating_sub(waiting.frame);
@@ -373,25 +438,32 @@ impl Inbox {
             };
             match waiting.play {
                 Play::On(c, key, velocity) => {
-                    held.keys[c as usize] |= 1 << key;
+                    held.down(from, c, key);
                     emit(voice(frame, 0x9, c, key, velocity));
                 }
                 Play::Off(c, key) => {
-                    held.keys[c as usize] &= !(1 << key);
+                    held.up(c, 1 << key);
                     emit(voice(frame, 0x8, c, key, 0.0));
                 }
                 Play::Bend(_, amount) => held.bend = amount,
                 Play::Control(c, number, v) => {
                     held.controls[number as usize] = v;
                     if matches!(number as usize, SOUND_OFF | NOTES_OFF) {
-                        let keys = std::mem::take(&mut held.keys[c as usize]);
+                        let keys = held.keys[c as usize];
+                        held.up(c, keys);
                         release(c, keys, frame, &mut emit);
                     }
                 }
                 Play::Release => {
-                    for c in 0..16u8 {
-                        let keys = std::mem::take(&mut held.keys[c as usize]);
-                        release(c, keys, frame, &mut emit);
+                    // A device that went away lets go of the keys it put
+                    // down; a client's `off all` of every key.
+                    let keys = match from {
+                        Some(d) => held.from(d),
+                        None => held.keys,
+                    };
+                    for (c, keys) in keys.into_iter().enumerate() {
+                        held.up(c as u8, keys);
+                        release(c as u8, keys, frame, &mut emit);
                     }
                 }
             }
