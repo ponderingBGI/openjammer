@@ -11,8 +11,9 @@ pub fn process(_: &mut State, p: &Ports) {
 }
 
 /// The old engine's master limiter: straight below half the ceiling, then a
-/// curve that comes ever closer to the ceiling and never passes it. A sample
-/// that is not a number, or infinite, is silence.
+/// curve that rises to three quarters of the ceiling as the sample rises to
+/// the ceiling, and the ceiling itself from there up, a step of a quarter of
+/// the ceiling. A sample that is not a number, or infinite, is silence.
 fn limit(x: f32, ceiling: f32) -> f32 {
     if !x.is_finite() {
         return 0.0;
