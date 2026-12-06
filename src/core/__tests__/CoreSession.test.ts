@@ -90,6 +90,19 @@ describe('CoreSession', () => {
         expect(loaded).toHaveBeenCalledTimes(1);
     });
 
+    it('keeps an op that lands between the patch and the layout answers of a load', async () => {
+        const engine = new FakeEngine();
+        // Another canvas edits after the engine answered `patch` and before it answers `layout`.
+        const answer = engine.answer.bind(engine);
+        engine.answer = (line) => (line === 'layout' ? ['op set lfo.rate 2', ...answer(line)] : answer(line));
+        const session = new CoreSession({ url: 'ws://127.0.0.1:1', word: 'secret', socket: engine.open });
+        const loaded = vi.fn();
+        session.on('loaded', loaded);
+        await session.connect();
+        expect(session.patch.nodes.get('lfo')!.sets.get('rate')).toBe('2');
+        expect(loaded.mock.calls[0]![0].patch.nodes.get('lfo').sets.get('rate')).toBe('2');
+    });
+
     it('is turned away with a wrong word and does not knock again', async () => {
         const engine = new FakeEngine();
         const session = new CoreSession({ url: 'ws://127.0.0.1:1', word: 'wrong', socket: engine.open, maxBackoffMs: 1 });

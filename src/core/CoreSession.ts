@@ -169,6 +169,8 @@ const ANSWER_HEADS = new Set([
 interface Waiting {
     line: string;
     lines: ServerLine[];
+    /** Runs the moment the answer is heard, before any later line is: for state that later lines change. */
+    heard?: (answer: CoreAnswer) => void;
     done: (answer: CoreAnswer) => void;
 }
 
@@ -400,7 +402,9 @@ export class CoreSession {
                 const request = this.waiting.shift();
                 if (!request) return;
                 const reasons = request.lines.filter((l) => l.head === 'why').map((l) => l.rest);
-                request.done({ ok: head === 'ok', lines: request.lines, reasons });
+                const answer = { ok: head === 'ok', lines: request.lines, reasons };
+                request.heard?.(answer);
+                request.done(answer);
                 return;
             }
             case 'op': {
@@ -531,6 +535,11 @@ export class CoreSession {
 
     /** Say one request and wait for its answer. */
     request(line: string): Promise<CoreAnswer> {
+        return this.ask(line);
+    }
+
+    /** {@link request}, with `heard` run as the answer arrives, before the lines that follow it. */
+    private ask(line: string, heard?: (answer: CoreAnswer) => void): Promise<CoreAnswer> {
         return new Promise((done) => {
             const socket = this.socket;
             if (!socket || socket.readyState !== OPEN || this.status !== 'live') {
@@ -541,7 +550,7 @@ export class CoreSession {
                 done({ ok: false, lines: [], reasons: ['one request is one line'] });
                 return;
             }
-            this.waiting.push({ line, lines: [], done });
+            this.waiting.push({ line, lines: [], heard, done });
             socket.send(line);
         });
     }
@@ -576,15 +585,25 @@ export class CoreSession {
         for (const line of back) await this.request(line);
     }
 
-    /** Read the kinds, the patch and the layout, and emit `loaded`. */
+    /**
+     * Read the kinds, the patch and the layout, and emit `loaded`. Each document
+     * is installed the moment its answer is heard: an `op` or `layout` line the
+     * engine says after that answer (another canvas editing while the rest of
+     * the load is in flight) then lands on the new document, not on the old one
+     * the snapshot is about to replace.
+     */
     async load(): Promise<CoreSnapshot | null> {
-        const [kinds, patch, layout] = await Promise.all([this.request('kinds'), this.request('patch'), this.request('layout')]);
+        const [kinds, patch, layout] = await Promise.all([
+            this.request('kinds'),
+            this.ask('patch', (answer) => {
+                this.patch = docFromLines(answer.lines.filter((l) => l.head === 'is').map((l) => l.rest));
+            }),
+            this.ask('layout', (answer) => {
+                this.layout = answer.ok ? docFromLines(answer.lines.filter((l) => l.head === 'at').map((l) => l.rest)) : emptyDoc();
+            }),
+        ]);
         if (kinds.gone || patch.gone || layout.gone) return null;
-        const snapshot: CoreSnapshot = {
-            kinds: new Map(),
-            patch: docFromLines(patch.lines.filter((l) => l.head === 'is').map((l) => l.rest)),
-            layout: layout.ok ? docFromLines(layout.lines.filter((l) => l.head === 'at').map((l) => l.rest)) : emptyDoc(),
-        };
+        const snapshot: CoreSnapshot = { kinds: new Map(), patch: this.patch, layout: this.layout };
         if (!layout.ok) snapshot.layoutProblem = layout.reasons.join('; ') || 'the layout cannot be read';
         for (const line of kinds.lines) {
             if (line.head !== 'kind') continue;
@@ -592,8 +611,6 @@ export class CoreSession {
             if (kind) snapshot.kinds.set(kind.id, kind);
         }
         this.kinds = snapshot.kinds;
-        this.patch = snapshot.patch;
-        this.layout = snapshot.layout;
         this.emit('loaded', snapshot);
         return snapshot;
     }
