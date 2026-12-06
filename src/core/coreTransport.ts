@@ -260,7 +260,10 @@ export function usePillTransport(readout: RefObject<HTMLElement | null>): PillTr
         const write = () => {
             const b = Number(hub.get(bar));
             const n = Number(hub.get(beat));
-            if (readout.current && Number.isFinite(b) && Number.isFinite(n) && b > 0) readout.current.textContent = barBeat(b, n);
+            if (!readout.current || !Number.isFinite(b) || !Number.isFinite(n) || b <= 0) return;
+            const text = barBeat(b, n);
+            readout.current.textContent = text;
+            readout.current.setAttribute('aria-label', `Playhead at ${text}`);
         };
         const offs = [hub.subscribe(bar, write), hub.subscribe(beat, write)];
         return () => offs.forEach((off) => off());

@@ -63,6 +63,19 @@ describe('TransportPill', () => {
         expect(onSeek).toHaveBeenCalledWith('9.3');
     });
 
+    it('opens the position editor on what the readout shows, and seeks nothing when left unchanged', () => {
+        const onSeek = vi.fn();
+        const ref = { current: null as HTMLSpanElement | null };
+        render(<TransportPill playing onPlayToggle={() => {}} position={{ display: '1.1', onSeek }} positionRef={ref} />);
+        // The owner wrote a rolling playhead straight onto the readout.
+        ref.current!.textContent = '3.2';
+        fireEvent.click(screen.getByRole('button', { name: 'Playhead at 1.1' }));
+        const input = screen.getByLabelText('Go to position') as HTMLInputElement;
+        expect(input.value).toBe('3.2');
+        fireEvent.blur(input);
+        expect(onSeek).not.toHaveBeenCalled();
+    });
+
     describe('tempo', () => {
         function Host({ onCommit }: { onCommit: (v: number) => void }) {
             const [value, setValue] = useState(120);

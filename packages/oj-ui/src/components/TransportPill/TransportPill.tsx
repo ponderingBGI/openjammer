@@ -98,7 +98,8 @@ export interface TransportPillProps extends Omit<HTMLAttributes<HTMLDivElement>,
      * tree on the transport's clock. The owner writes `textContent` here from the
      * app's shared animation frame instead; `position.display` remains what React
      * renders when the transport is still, and the two never fight because React
-     * leaves an unchanged text child alone.
+     * leaves an unchanged text child alone. The position editor opens on what
+     * the readout shows, written or rendered.
      */
     positionRef?: RefObject<HTMLSpanElement | null>;
     tempo?: TransportTempo;
@@ -283,7 +284,14 @@ function TempoZone({ tempo }: { tempo: TransportTempo }) {
 function PositionZone({ position, elementRef }: { position: TransportPosition; elementRef?: RefObject<HTMLSpanElement | null> }) {
     const [editing, setEditing] = useState(false);
     const [draft, setDraft] = useState('');
+    const [opened, setOpened] = useState('');
     const editable = typeof position.onSeek === 'function';
+    // Left as it opened, the field asks for nothing: a rolling playhead has
+    // moved on from there, and going back to it is not what was meant.
+    const commit = () => {
+        setEditing(false);
+        if (draft.trim() !== opened) position.onSeek?.(draft);
+    };
 
     if (editing) {
         return (
@@ -296,9 +304,9 @@ function PositionZone({ position, elementRef }: { position: TransportPosition; e
                     value={draft}
                     onChange={(e) => setDraft(e.target.value)}
                     onFocus={(e) => e.currentTarget.select()}
-                    onBlur={() => { setEditing(false); position.onSeek?.(draft); }}
+                    onBlur={commit}
                     onKeyDown={(e) => {
-                        if (e.key === 'Enter') { e.preventDefault(); setEditing(false); position.onSeek?.(draft); }
+                        if (e.key === 'Enter') { e.preventDefault(); commit(); }
                         else if (e.key === 'Escape') { e.preventDefault(); setEditing(false); }
                     }}
                 />
@@ -308,7 +316,11 @@ function PositionZone({ position, elementRef }: { position: TransportPosition; e
 
     const open = () => {
         if (!editable) return;
-        setDraft(position.display);
+        // What the readout shows, which the owner may have written there
+        // since `display` was rendered (`positionRef`).
+        const shown = elementRef?.current?.textContent?.trim() || position.display;
+        setDraft(shown);
+        setOpened(shown);
         setEditing(true);
     };
 

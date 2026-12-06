@@ -497,6 +497,27 @@ describe('TransportPillHost', () => {
             expect(transport).toHaveBeenLastCalledWith('seek 0', 'clock');
         });
 
+        it('opens the position editor on the watched bar and beat, not the last status', async () => {
+            await act(async () => {
+                render(<TransportPillHost onRequestAudio={vi.fn()} />);
+            });
+            act(() => {
+                say('clock.bar_number', '5');
+                say('clock.beat_number', '3');
+                for (const flush of frames.splice(0)) flush();
+            });
+            await act(async () => {
+                fireEvent.click(screen.getByRole('button', { name: 'Playhead at 5.3' }));
+            });
+            const input = screen.getByLabelText('Go to position') as HTMLInputElement;
+            expect(input.value).toBe('5.3');
+            // Left unchanged, it goes nowhere: not back to the status's 2.2.
+            await act(async () => {
+                fireEvent.blur(input);
+            });
+            expect(transport).not.toHaveBeenCalled();
+        });
+
         it('sets the tempo as an edit of the transport\'s bpm', async () => {
             await act(async () => {
                 render(<TransportPillHost onRequestAudio={vi.fn()} />);
