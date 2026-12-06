@@ -2069,3 +2069,67 @@ fn opening_an_open_editor_shows_it_again() {
     served.tell(&["editor-close", "g"]);
     listener.until("editor g closed", Duration::from_secs(10));
 }
+
+/// A real VST3 instrument as a node, through a plugin host built with JUCE:
+/// `OJ_TEST_VST3` names the bundle and `OJ_TEST_JUCE_HOST` the host
+/// (`cargo build -p oj-plughost --features juce`). Without them it says so
+/// and passes: no VST3 ships with the tests.
+#[test]
+fn a_real_vst3_instrument_is_a_node_like_any_other() {
+    let (Some(bundle), Some(host)) = (
+        std::env::var_os("OJ_TEST_VST3"),
+        std::env::var_os("OJ_TEST_JUCE_HOST"),
+    ) else {
+        eprintln!("OJ_TEST_VST3 and OJ_TEST_JUCE_HOST are not set: no VST3 to play");
+        return;
+    };
+    let host = host.to_string_lossy().into_owned();
+    let s = Scratch::new("vst3");
+    let bundle = PathBuf::from(bundle);
+    let dir = s.0.join("vst3");
+    std::fs::create_dir_all(&dir).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&bundle, dir.join(bundle.file_name().unwrap())).unwrap();
+    let env = [("OJ_PLUGHOST", host.as_str())];
+    let (ok, said) = s.oj_with(&["plugins", "scan", "--dir", &s.path("vst3")], &env);
+    assert!(ok, "{said}");
+    let (ok, listed) = s.oj_with(&["plugins"], &env);
+    assert!(ok, "{listed}");
+    let kind = listed
+        .split_whitespace()
+        .find(|word| word.starts_with("vst3."))
+        .unwrap_or_else(|| panic!("a vst3 kind: {said}{listed}"))
+        .to_string();
+    let rms = |samples: &[f32]| {
+        (samples.iter().map(|s| f64::from(*s).powi(2)).sum::<f64>() / samples.len().max(1) as f64)
+            .sqrt()
+    };
+    for (name, notes) in [("silent", ""), ("played", "wire steps.notes -> voice.notes\n")] {
+        let patch = s.write(
+            &format!("{name}.oj"),
+            &format!(
+                "node beat ctl.pulse rate=4\n\
+                 node steps note.steps s1=57 s2=60 s3=64 s4=69\n\
+                 node voice {kind}\n\
+                 node out audio.out\n\
+                 wire beat.tick -> steps.step\n\
+                 {notes}wire voice.audio -> out.audio\n"
+            ),
+        );
+        for rate in ["44100", "96000"] {
+            let out = format!("{patch}.{rate}.wav");
+            let (ok, said) = s.oj_with(
+                &["render", &patch, "--seconds", "1", "--rate", rate, "--out", &out],
+                &env,
+            );
+            assert!(ok, "{said}");
+            let (samples, _) = read_wav(Path::new(&out));
+            assert!(samples.iter().all(|s| s.is_finite()));
+            let level = rms(&samples);
+            match notes.is_empty() {
+                true => assert!(level < 1e-4, "{kind} at {rate} is silent with no notes: {level}"),
+                false => assert!(level > 1e-3, "{kind} at {rate} sounds with notes: {level}"),
+            }
+        }
+    }
+}
