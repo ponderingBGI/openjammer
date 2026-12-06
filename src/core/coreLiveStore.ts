@@ -121,6 +121,7 @@ export function attachCoreLive(session: CoreSession): () => void {
             void readAudio();
         }),
         session.on('underrun', () => void readAudio()),
+        session.on('audioChanged', () => void readAudio()),
         session.on('missing', (rest) => {
             const missing = parseMissingLine(rest);
             if (!missing) return;
