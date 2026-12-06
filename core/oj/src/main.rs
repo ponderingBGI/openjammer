@@ -81,6 +81,14 @@ oj: run Openjammer patches
                                          files beside the patch nothing names
   oj blob gc <patch>                   remove the files of <patch>.blobs that
                                          neither the patch nor its log names
+  oj plugins scan [--dir DIR ...]      find CLAP plugins in $CLAP_PATH and the
+                                         standard folders (or only in --dir), each
+                                         probed in a process of its own, and make
+                                         a kind of each: clap.<plugin id>
+  oj plugins                           list the plugins found, as kinds
+  oj plugins keep <patch>              keep the manifests of the plugins a patch
+                                         uses in <patch>.plugins, so that it opens
+                                         as stubs where they are missing
   oj bench [NODES] [--out FILE]        time a large patch against the audio deadline;
                                          --out writes the patch it times
 
@@ -115,6 +123,7 @@ struct Args {
     device: Option<String>,
     latency: f32,
     capture: Option<PathBuf>,
+    dirs: Vec<PathBuf>,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -138,12 +147,14 @@ fn parse_args() -> Result<Args, String> {
         device: None,
         latency: oj::sound::LATENCY_MS,
         capture: None,
+        dirs: Vec::new(),
     };
     let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
         let mut value = |name: &str| it.next().ok_or_else(|| format!("{name} needs a value"));
         match arg.as_str() {
             "--kinds" => args.kinds.push(value("--kinds")?.into()),
+            "--dir" => args.dirs.push(value("--dir")?.into()),
             "--out" => args.out = Some(value("--out")?.into()),
             "--values" => args.values = Some(value("--values")?.into()),
             "--pictures" => args.pictures = Some(value("--pictures")?.into()),
@@ -225,7 +236,7 @@ fn main() -> ExitCode {
         ["op", patch, op @ ..] if !op.is_empty() => {
             apply_op(Path::new(patch), &op.join(" "), &args)
         }
-        ["fmt", patch] => fmt(Path::new(patch)),
+        ["fmt", patch] => fmt(Path::new(patch), &args),
         ["kinds"] => list_kinds(None, &args),
         ["kinds", patch] => list_kinds(Some(Path::new(patch)), &args),
         ["pin", patch] => pin(Path::new(patch), &args),
@@ -262,8 +273,11 @@ fn main() -> ExitCode {
             blob_add(Path::new(patch), Path::new(file), Some(port), &args)
         }
         ["blob", "list", patch] => blob_list(Path::new(patch)),
-        ["blob", "check", patch] => blob_check(Path::new(patch)),
+        ["blob", "check", patch] => blob_check(Path::new(patch), &args),
         ["blob", "gc", patch] => blob_gc(Path::new(patch)),
+        ["plugins", "scan"] => plugins_scan(&args),
+        ["plugins"] => list_plugins(),
+        ["plugins", "keep", patch] => plugins_keep(Path::new(patch), &args),
         ["bench"] => bench(1000, &args),
         ["bench", n] => match n.parse() {
             Ok(n) => bench(n, &args),
@@ -425,8 +439,14 @@ fn run_render(path: &Path, args: &Args) -> Outcome {
         return Err(lines);
     }
     let done = render(&loaded, args.seconds, args.rate)?;
-    for line in &done.lacking {
+    for line in done.lacking.iter().chain(&done.plugins) {
         eprintln!("note: {line}");
+    }
+    if done.latency > 0 {
+        eprintln!(
+            "note: the patch's sound comes out {} frames late, for the plugins in it; the paths beside them are delayed to match, and the render leaves those frames out at its start",
+            done.latency
+        );
     }
     let n = done.samples.len().max(1) as f64;
     let peak = done.samples.iter().fold(0f32, |m, s| m.max(s.abs()));
@@ -539,9 +559,18 @@ fn apply_op_in_turn(path: &Path, line: &str, args: &Args) -> Outcome {
         undo
     } else {
         let mut loaded = oj::parse(path, &text, &args.kinds)?;
-        let undo = loaded.patch.apply(&op).map_err(|e| vec![e.to_string()])?;
-        compile(&loaded.patch, &loaded.library.specs())
+        let specs = loaded.library.specs();
+        let (dropped, undo) = loaded
+            .patch
+            .apply_with(&op, &specs)
+            .map_err(|e| vec![e.to_string()])?;
+        compile(&loaded.patch, &specs)
             .map_err(|errors| refused(errors.iter().map(ToString::to_string).collect()))?;
+        oj::plugins::keep(path, &loaded.patch, &loaded.library);
+        // What a `kind` op dropped is not written: the line says it.
+        for op in dropped {
+            println!("dropped: {op}");
+        }
         undo
     };
     if !text.is_empty() && !text.ends_with('\n') {
@@ -556,16 +585,11 @@ fn apply_op_in_turn(path: &Path, line: &str, args: &Args) -> Outcome {
     Ok(())
 }
 
-fn fmt(path: &Path) -> Outcome {
+fn fmt(path: &Path, args: &Args) -> Outcome {
     let name = path.display();
     let _turn = oj::turn(path).map_err(|e| vec![format!("{name}: {e}")])?;
     let text = std::fs::read_to_string(path).map_err(|e| vec![format!("{name}: {e}")])?;
-    let patch = Patch::parse(&text).map_err(|errors| {
-        errors
-            .iter()
-            .map(|e| format!("{name}: {e}"))
-            .collect::<Vec<_>>()
-    })?;
+    let patch = oj::read_patch(path, &text, &oj::kinds_of(path, &args.kinds))?;
     // Keep the comment block at the top of the file: it is the patch's title.
     let mut out: String = text
         .lines()
@@ -616,6 +640,12 @@ fn list_kinds(patch: Option<&Path>, args: &Args) -> Outcome {
             if found.spec.patch.is_some() {
                 place.push_str(" (a patch)");
             }
+            if let Some(plugin) = &found.plugin {
+                place = match &plugin.file {
+                    Some(file) => format!("(plugin: {}, {})", plugin.title(), file.display()),
+                    None => format!("(plugin missing here: {})", plugin.title()),
+                };
+            }
             if !found.spec.worker.is_empty() {
                 place.push_str(match library.allowed(id) {
                     Ok(true) => " (worker, allowed)",
@@ -633,6 +663,78 @@ fn list_kinds(patch: Option<&Path>, args: &Args) -> Outcome {
         Ok(())
     } else {
         Err(library.problems)
+    }
+}
+
+/// Find the plugins on this computer and make kinds of them.
+fn plugins_scan(args: &Args) -> Outcome {
+    let index = oj::plugins::index_dir().ok_or_else(|| {
+        vec![
+            "OJ_PLUGINS is empty and there is no HOME: there is nowhere to keep what a scan finds"
+                .to_string(),
+        ]
+    })?;
+    let host = oj::plugins::host_program().map_err(|e| vec![e])?;
+    let dirs = match args.dirs.is_empty() {
+        true => oj::plugins::standard_dirs(),
+        false => args.dirs.clone(),
+    };
+    let scanned = oj::plugins::scan(&dirs, &index, &host).map_err(|e| vec![e])?;
+    for (id, plugin) in &scanned.kinds {
+        println!(
+            "{id:<40} {}{}",
+            plugin.title(),
+            if plugin.instrument {
+                ", an instrument"
+            } else {
+                ""
+            }
+        );
+    }
+    for (file, why) in &scanned.quarantined {
+        println!("left out {}: {why}", file.display());
+    }
+    for why in &scanned.unread {
+        println!("could not read {why}: the kinds of plugins not found are kept");
+    }
+    println!(
+        "{} plugins in {} files probed now and {} known already; kinds kept in {}",
+        scanned.kinds.len(),
+        scanned.probed,
+        scanned.known,
+        index.display()
+    );
+    Ok(())
+}
+
+/// List the plugins found, as kinds with their ports.
+fn list_plugins() -> Outcome {
+    let library = Library::discover(&kinds::roots(None, &[]));
+    let mut none = true;
+    for (id, found) in &library.kinds {
+        let Some(plugin) = &found.plugin else {
+            continue;
+        };
+        none = false;
+        let ins: Vec<&str> = found.spec.ins.iter().map(|p| p.name.as_str()).collect();
+        println!("{id}  {}  in: {}", plugin.title(), ins.join(" "));
+    }
+    if none {
+        println!("no plugins found yet: run `oj plugins scan`");
+    }
+    Ok(())
+}
+
+/// Keep beside a patch the manifests of the plugins it uses.
+fn plugins_keep(path: &Path, args: &Args) -> Outcome {
+    let loaded = load(path, &args.kinds)?;
+    let (wrote, failed) = oj::plugins::keep(path, &loaded.patch, &loaded.library);
+    for id in wrote {
+        println!("kept {id} in {}", oj::plugins::kept_dir(path).display());
+    }
+    match failed.is_empty() {
+        true => Ok(()),
+        false => Err(failed),
     }
 }
 
@@ -662,12 +764,7 @@ fn pin(path: &Path, args: &Args) -> Outcome {
 fn freeze(path: &Path, args: &Args) -> Outcome {
     let name = path.display();
     let text = std::fs::read_to_string(path).map_err(|e| vec![format!("{name}: {e}")])?;
-    let patch = Patch::parse(&text).map_err(|errors| {
-        errors
-            .iter()
-            .map(|e| format!("{name}: {e}"))
-            .collect::<Vec<_>>()
-    })?;
+    let patch = oj::read_patch(path, &text, &oj::kinds_of(path, &args.kinds))?;
     let said = oj::freeze::freeze(path, &patch, &args.kinds)?;
     println!(
         "{}: the kinds of {name}, built and pinned",
@@ -722,6 +819,26 @@ fn grant(kind: &str, patch: Option<&Path>, args: &Args) -> Outcome {
         .kinds
         .get(kind)
         .ok_or_else(|| vec![format!("unknown kind '{kind}'")])?;
+    if let Some(plugin) = &found.plugin {
+        // A plugin is allowed by the hash of its file, for the cautious
+        // trust mode: the same file under any name, and no other.
+        let file = plugin.file.as_ref().ok_or_else(|| {
+            vec![format!(
+                "{kind} is a plugin that is not on this computer: there is no file to allow"
+            )]
+        })?;
+        let hash = oj::plugins::grant(kind, file).map_err(|e| vec![e])?;
+        println!(
+            "{kind} is {} ({}), native code that runs in a host process beside the engine",
+            plugin.title(),
+            file.display()
+        );
+        println!(
+            "allowed, for this file only (SHA-256 {hash}), in {}",
+            kinds::grants_file().display()
+        );
+        return Ok(());
+    }
     if found.spec.worker.is_empty() {
         println!("{kind} runs in the sandbox and can reach nothing, so there is nothing to allow");
         return Ok(());
@@ -895,9 +1012,10 @@ fn merge_file(path: &Path, other: Option<&Path>, args: &Args) -> Outcome {
     let peer = oj::sync::peer().map_err(|e| vec![e])?;
     let _turn = oj::turn(path).map_err(|e| vec![format!("{name}: {e}")])?;
     let mut text = read(path)?;
-    let mut mine = oj::sync::open(path, &text, &peer)?;
+    let mut mine = oj::sync::open(path, &text, &peer, &args.kinds)?;
     if let Some(other) = other {
-        let theirs = oj::sync::open_beside(other, &read(other)?, &peer, Some(&mine.doc))?;
+        let theirs =
+            oj::sync::open_beside(other, &read(other)?, &peer, Some(&mine.doc), &args.kinds)?;
         if theirs.had_log && !theirs.caught_up.is_empty() {
             return Err(vec![
                 format!("{} holds edits its log does not know yet", other.display()),
@@ -917,8 +1035,9 @@ fn merge_file(path: &Path, other: Option<&Path>, args: &Args) -> Outcome {
             mine.doc.merge(stamped.clone());
         }
     }
-    let merged = mine.doc.patch();
-    let changes = oj_core::diff(&mine.patch, &merged);
+    let kinds = oj::kinds_of(path, &args.kinds);
+    let merged = mine.doc.patch_with(&kinds);
+    let changes = oj_core::diff_with(&mine.patch, &merged, &kinds);
     let log = oj::sync::log_file(path);
     let save =
         || oj::sync::save(path, &mine.doc).map_err(|e| vec![format!("{}: {e}", log.display())]);
@@ -1210,11 +1329,17 @@ fn blob_list(path: &Path) -> Outcome {
 }
 
 /// Say what is missing, damaged, shared only or unused.
-fn blob_check(path: &Path) -> Outcome {
+fn blob_check(path: &Path, args: &Args) -> Outcome {
     let patch = read_patch(path)?;
+    // What the patch plays needs its bytes: a constant a later `kind` op
+    // dropped does not. What the file names is still kept.
+    let text =
+        std::fs::read_to_string(path).map_err(|e| vec![format!("{}: {e}", path.display())])?;
+    let playing = oj::read_patch(path, &text, &oj::kinds_of(path, &args.kinds))
+        .unwrap_or_else(|_| patch.clone());
     let mut store = oj::blobs::Store::beside(path);
-    let named = oj::blobs::named(&patch);
-    let problems = oj::blobs::lacking(path, &patch, &mut store);
+    let named = oj::blobs::named(&playing);
+    let problems = oj::blobs::lacking(path, &playing, &mut store);
     for (hash, about) in &named {
         if let Some((file, true)) = store.locate(hash) {
             println!(

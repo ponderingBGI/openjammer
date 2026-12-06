@@ -152,6 +152,9 @@ impl Client {
                 said if said.starts_with("played ") || said.starts_with("midi opened ") => {}
                 said if said.starts_with("midi closed ") => {}
                 said if said.starts_with("problem ") => {}
+                // Said to everyone at most once a second when the card was
+                // given silence: the test that cares asks `audio`.
+                said if said.starts_with("underrun ") => {}
                 // A watched port says what it holds whenever it changes.
                 said if said.starts_with("value ") && !line.starts_with("watch ") => {}
                 line => answer.push(line),

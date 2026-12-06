@@ -139,6 +139,10 @@ fn confine(_: &Path, _: &Path) -> Result<bool, String> {
 /// Printed on the worker helper's first line of stderr when it could not
 /// confine itself.
 pub const WORKER_UNCONFINED: &str = "oj: the worker is not confined on this system";
+/// Said on the worker helper's standard output, before a tab and why, when
+/// it did not start its program: so that a caller tells the helper's own
+/// failure from one of the program it runs.
+pub const WORKER_REFUSED: &str = "oj-worker-refused";
 
 /// The worker helper: `oj __worker <scratch> <kind folder> net|no-net
 /// [--read <folder>]... [--write <folder>]... -- <program> [argument ...]`.
@@ -164,17 +168,21 @@ pub fn worker_helper(mut args: impl Iterator<Item = OsString>) -> i32 {
             }
         }
     };
-    if !confine_worker(&read, &write, net == "net") {
+    let confined = confine_worker(&read, &write, net == "net");
+    if !confined {
         if must == "must" {
             eprintln!("{WORKER_UNCONFINED}, and {REQUIRE} is set, so it was not started");
+            println!("{WORKER_REFUSED}\tit cannot be confined on this system, and it must be");
             return 1;
         }
         eprintln!("{WORKER_UNCONFINED}");
     }
     // The helper becomes the program where the system allows it, so that
-    // stopping the worker stops the program and not only this helper.
+    // stopping the worker stops the program and not only this helper. The
+    // program is told whether it is confined, so that it can say so.
     let mut run = Command::new(&program);
-    run.args(args);
+    run.args(args)
+        .env("OJ_CONFINED", if confined { "yes" } else { "no" });
     #[cfg(unix)]
     let failed = std::os::unix::process::CommandExt::exec(&mut run);
     #[cfg(not(unix))]
@@ -182,7 +190,9 @@ pub fn worker_helper(mut args: impl Iterator<Item = OsString>) -> i32 {
         Ok(status) => return status.code().unwrap_or(1),
         Err(e) => e,
     };
-    eprintln!("cannot run {}: {failed}", PathBuf::from(program).display());
+    let why = format!("cannot run {}: {failed}", PathBuf::from(program).display());
+    eprintln!("{why}");
+    println!("{WORKER_REFUSED}\t{why}");
     1
 }
 

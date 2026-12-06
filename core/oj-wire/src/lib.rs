@@ -1,0 +1,541 @@
+//! The real-time wire between the `oj` engine and a plugin host.
+//!
+//! A plugin runs in a host process of its own, beside the engine. Each node
+//! of a plugin kind has one region of memory that both processes map: a
+//! header, the events of one block, the block's audio in and the audio the
+//! plugin gave back. The engine fills a block and posts its number; the host
+//! processes it and says it is done with the same number. Each side wakes the
+//! other through a futex in the region on Linux, and by looking every 50 µs
+//! elsewhere. Nobody takes a lock and nothing is allocated per block.
+//!
+//! The two sides take turns: the engine writes the inputs only while no block
+//! is posted, and the host writes the outputs only while one is. The engine
+//! never trusts what it reads back: every count is clamped to the shape the
+//! engine created the region with, and samples are copied out, never lent.
+//!
+//! This crate holds all the unsafe code of the plugin path (mapping memory and
+//! the futex calls), so that `oj` itself keeps `#![forbid(unsafe_code)]`.
+
+use memmap2::MmapRaw;
+use std::fs::OpenOptions;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::{Duration, Instant};
+
+/// The first word of every region: "OJPW".
+pub const MAGIC: u32 = 0x4f4a_5057;
+/// The layout of the region. A host built for another one refuses it.
+pub const VERSION: u32 = 1;
+/// The most events one block carries to the plugin.
+pub const MAX_EVENTS: usize = 256;
+/// The most channels on each side.
+pub const MAX_CHANNELS: u32 = 64;
+/// The longest block, in frames.
+pub const MAX_BLOCK: u32 = 8192;
+/// The most bytes of state a plugin host sends in one answer: a state is
+/// kept as a blob, and a blob holds at most this (`oj_core::abi::MAX_BLOB`).
+pub const MAX_STATE: usize = 1 << 28;
+
+const INS_AT: usize = 8;
+const OUTS_AT: usize = 12;
+const BLOCK_AT: usize = 16;
+// Each word that one side waits on has a cache line of its own.
+const REQUEST_AT: usize = 64;
+const DONE_AT: usize = 128;
+const BEAT_AT: usize = 192;
+const LATENCY_AT: usize = 196;
+const FRAMES_AT: usize = 256;
+const COUNT_AT: usize = 260;
+const STATUS_AT: usize = 264;
+const EVENTS_AT: usize = 320;
+const EVENT_BYTES: usize = 24;
+const AUDIO_AT: usize = EVENTS_AT + MAX_EVENTS * EVENT_BYTES;
+
+/// What one event is. The meaning of `a`, `b` and `value` depends on it.
+pub mod kind {
+    /// A parameter takes a value: `a` is the parameter's index in the plugin's
+    /// list, `value` the value.
+    pub const PARAM: u32 = 1;
+    /// A note starts: `a` is the key, `b` the MIDI channel, `value` the
+    /// velocity from 0 to 1.
+    pub const NOTE_ON: u32 = 2;
+    /// A note ends, with the same fields as [`NOTE_ON`].
+    pub const NOTE_OFF: u32 = 3;
+}
+
+/// One event of a block, on its frame.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Event {
+    /// The frame of the block it happens on.
+    pub frame: u32,
+    /// What it is: one of [`kind`].
+    pub kind: u32,
+    /// The first field.
+    pub a: u32,
+    /// The second field.
+    pub b: u32,
+    /// The value.
+    pub value: f64,
+}
+
+/// How many channels go in and out, and the longest block.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Shape {
+    /// Channels of audio given to the plugin.
+    pub ins: u32,
+    /// Channels of audio the plugin gives back.
+    pub outs: u32,
+    /// The longest block, in frames.
+    pub max_block: u32,
+}
+
+impl Shape {
+    fn valid(&self) -> bool {
+        self.ins <= MAX_CHANNELS
+            && self.outs <= MAX_CHANNELS
+            && (1..=MAX_BLOCK).contains(&self.max_block)
+    }
+
+    /// Bytes the region takes.
+    pub fn size(&self) -> usize {
+        AUDIO_AT + (self.ins + self.outs) as usize * self.max_block as usize * 4
+    }
+}
+
+/// One region, mapped into this process.
+pub struct Region {
+    map: MmapRaw,
+    shape: Shape,
+    path: PathBuf,
+}
+
+impl Region {
+    /// Make a new region in a file that must not exist yet, readable and
+    /// writable by this user alone. The engine does this.
+    pub fn create(path: &Path, shape: Shape) -> std::io::Result<Region> {
+        if !shape.valid() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("a region of {shape:?} is not one this wire carries"),
+            ));
+        }
+        let mut options = OpenOptions::new();
+        options.read(true).write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let file = options.open(path)?;
+        file.set_len(shape.size() as u64)?;
+        let map = MmapRaw::map_raw(&file)?;
+        let region = Region {
+            map,
+            shape,
+            path: path.to_path_buf(),
+        };
+        region.put(INS_AT, shape.ins);
+        region.put(OUTS_AT, shape.outs);
+        region.put(BLOCK_AT, shape.max_block);
+        region.put(4, VERSION);
+        // The magic word last, so a host never takes a region half made.
+        region.word(0).store(MAGIC, Ordering::Release);
+        Ok(region)
+    }
+
+    /// Map a region the engine made. The plugin host does this.
+    pub fn open(path: &Path) -> std::io::Result<Region> {
+        let file = OpenOptions::new().read(true).write(true).open(path)?;
+        let bad = |why: &str| std::io::Error::new(std::io::ErrorKind::InvalidData, why.to_string());
+        let len = file.metadata()?.len() as usize;
+        if len < AUDIO_AT {
+            return Err(bad("the region is too short"));
+        }
+        let map = MmapRaw::map_raw(&file)?;
+        if map.len() < AUDIO_AT {
+            return Err(bad("the region is too short"));
+        }
+        let mut region = Region {
+            map,
+            shape: Shape {
+                ins: 0,
+                outs: 0,
+                max_block: 1,
+            },
+            path: path.to_path_buf(),
+        };
+        if region.word(0).load(Ordering::Acquire) != MAGIC || region.get(4) != VERSION {
+            return Err(bad("the region is not one this host can read"));
+        }
+        let shape = Shape {
+            ins: region.get(INS_AT),
+            outs: region.get(OUTS_AT),
+            max_block: region.get(BLOCK_AT),
+        };
+        if !shape.valid() || shape.size() != region.map.len() {
+            return Err(bad("the region's shape does not match its size"));
+        }
+        region.shape = shape;
+        Ok(region)
+    }
+
+    /// The file the region lies in.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Its channels and longest block, as they were made.
+    pub fn shape(&self) -> Shape {
+        self.shape
+    }
+
+    fn word(&self, at: usize) -> &AtomicU32 {
+        assert!(at.is_multiple_of(4) && at + 4 <= AUDIO_AT);
+        // SAFETY: the map is at least AUDIO_AT bytes (checked when it was made
+        // or opened), page aligned, and lives as long as `self`; `at` is a
+        // multiple of 4 inside it. An AtomicU32 has the size and alignment of
+        // a u32, and every access to these words, in either process, is atomic.
+        unsafe { &*(self.map.as_mut_ptr().add(at) as *const AtomicU32) }
+    }
+
+    fn put(&self, at: usize, value: u32) {
+        self.word(at).store(value, Ordering::Relaxed);
+    }
+
+    fn get(&self, at: usize) -> u32 {
+        self.word(at).load(Ordering::Relaxed)
+    }
+
+    /// Post block `seq`: what was written for it may now be read by the host.
+    pub fn post(&self, seq: u32) {
+        let word = self.word(REQUEST_AT);
+        word.store(seq, Ordering::Release);
+        wake(word);
+    }
+
+    /// The block posted last.
+    pub fn request(&self) -> u32 {
+        self.word(REQUEST_AT).load(Ordering::Acquire)
+    }
+
+    /// Say that block `seq` is done: its outputs may now be read.
+    pub fn finish(&self, seq: u32) {
+        let word = self.word(DONE_AT);
+        word.store(seq, Ordering::Release);
+        wake(word);
+    }
+
+    /// The block done last.
+    pub fn done(&self) -> u32 {
+        self.word(DONE_AT).load(Ordering::Acquire)
+    }
+
+    /// Wake whoever waits for a block to be posted, without posting one: a
+    /// host thread that should look at whether it is still wanted.
+    pub fn nudge(&self) {
+        wake(self.word(REQUEST_AT));
+    }
+
+    /// Wait until a block other than `last` is posted, for at most `patience`.
+    /// Returns its number.
+    pub fn wait_request(&self, last: u32, patience: Duration) -> Option<u32> {
+        let word = self.word(REQUEST_AT);
+        let until = Instant::now() + patience;
+        loop {
+            let now = word.load(Ordering::Acquire);
+            if now != last {
+                return Some(now);
+            }
+            let left = until.checked_duration_since(Instant::now())?;
+            if left.is_zero() {
+                return None;
+            }
+            wait_on(word, now, left);
+        }
+    }
+
+    /// Wait until block `seq` is done, or `deadline` passes. Spins a little
+    /// first, because a block usually comes back within microseconds.
+    pub fn wait_done(&self, seq: u32, deadline: Instant) -> bool {
+        let word = self.word(DONE_AT);
+        for _ in 0..2000 {
+            if word.load(Ordering::Acquire) == seq {
+                return true;
+            }
+            std::hint::spin_loop();
+        }
+        loop {
+            let now = word.load(Ordering::Acquire);
+            if now == seq {
+                return true;
+            }
+            let left = match deadline.checked_duration_since(Instant::now()) {
+                Some(left) if !left.is_zero() => left,
+                _ => return false,
+            };
+            wait_on(word, now, left);
+        }
+    }
+
+    /// The host is alive: it counts up this word now and then.
+    pub fn beat(&self) {
+        self.word(BEAT_AT).fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// How often the host has said it is alive.
+    pub fn heartbeat(&self) -> u32 {
+        self.word(BEAT_AT).load(Ordering::Relaxed)
+    }
+
+    /// The plugin's latency in frames, as the host says it.
+    pub fn set_latency(&self, frames: u32) {
+        self.put(LATENCY_AT, frames);
+    }
+
+    /// The plugin's latency in frames.
+    pub fn latency(&self) -> u32 {
+        self.get(LATENCY_AT)
+    }
+
+    /// Whether the plugin refused the last block (0 when it took it).
+    pub fn set_status(&self, status: u32) {
+        self.put(STATUS_AT, status);
+    }
+
+    /// What the host said of the last block: 0 when the plugin took it.
+    pub fn status(&self) -> u32 {
+        self.get(STATUS_AT)
+    }
+
+    /// Write the frames and the events of the next block. Events past
+    /// [`MAX_EVENTS`] are left out; the count of those written is returned.
+    pub fn set_block(&self, frames: u32, events: &[Event]) -> usize {
+        let frames = frames.min(self.shape.max_block);
+        let count = events.len().min(MAX_EVENTS);
+        self.put(FRAMES_AT, frames);
+        for (i, event) in events[..count].iter().enumerate() {
+            let at = EVENTS_AT + i * EVENT_BYTES;
+            self.put(at, event.frame.min(frames.saturating_sub(1)));
+            self.put(at + 4, event.kind);
+            self.put(at + 8, event.a);
+            self.put(at + 12, event.b);
+            let bits = event.value.to_bits();
+            self.put(at + 16, bits as u32);
+            self.put(at + 20, (bits >> 32) as u32);
+        }
+        self.put(COUNT_AT, count as u32);
+        count
+    }
+
+    /// The frames of the posted block, held to the longest block.
+    pub fn frames(&self) -> u32 {
+        self.get(FRAMES_AT).min(self.shape.max_block)
+    }
+
+    /// How many events the posted block has, held to [`MAX_EVENTS`].
+    pub fn events(&self) -> usize {
+        (self.get(COUNT_AT) as usize).min(MAX_EVENTS)
+    }
+
+    /// Event `i` of the posted block.
+    pub fn event(&self, i: usize) -> Event {
+        let at = EVENTS_AT + i.min(MAX_EVENTS - 1) * EVENT_BYTES;
+        let bits = self.get(at + 16) as u64 | (self.get(at + 20) as u64) << 32;
+        Event {
+            frame: self.get(at),
+            kind: self.get(at + 4),
+            a: self.get(at + 8),
+            b: self.get(at + 12),
+            value: f64::from_bits(bits),
+        }
+    }
+
+    fn channel(&self, output: bool, channel: usize) -> Option<*mut f32> {
+        let (count, first) = match output {
+            false => (self.shape.ins, 0),
+            true => (self.shape.outs, self.shape.ins),
+        };
+        if channel >= count as usize {
+            return None;
+        }
+        let at = AUDIO_AT + (first as usize + channel) * self.shape.max_block as usize * 4;
+        // SAFETY: the shape was checked against the map's size, so the
+        // channel's `max_block` samples lie inside it, 4-aligned.
+        Some(unsafe { self.map.as_mut_ptr().add(at) as *mut f32 })
+    }
+
+    fn copy_to(&self, output: bool, channel: usize, samples: &[f32]) {
+        let Some(to) = self.channel(output, channel) else {
+            return;
+        };
+        let n = samples.len().min(self.shape.max_block as usize);
+        // SAFETY: `to` addresses `max_block` samples of the map (see
+        // `channel`), and `samples` is memory of this process, so the two do
+        // not overlap. The turn taking of the protocol means the other
+        // process does not touch these samples meanwhile; if it breaks it,
+        // what is read back is garbage numbers, which the engine cleans.
+        unsafe { std::ptr::copy_nonoverlapping(samples.as_ptr(), to, n) };
+    }
+
+    fn copy_from(&self, output: bool, channel: usize, samples: &mut [f32]) {
+        let Some(from) = self.channel(output, channel) else {
+            samples.fill(0.0);
+            return;
+        };
+        let n = samples.len().min(self.shape.max_block as usize);
+        // SAFETY: as in `copy_to`.
+        unsafe { std::ptr::copy_nonoverlapping(from, samples.as_mut_ptr(), n) };
+        samples[n..].fill(0.0);
+    }
+
+    /// Give the plugin a channel of audio for the next block.
+    pub fn write_in(&self, channel: usize, samples: &[f32]) {
+        self.copy_to(false, channel, samples);
+    }
+
+    /// Read a channel of audio given to the plugin. A channel the region does
+    /// not have is silent.
+    pub fn read_in(&self, channel: usize, samples: &mut [f32]) {
+        self.copy_from(false, channel, samples);
+    }
+
+    /// Write a channel of what the plugin gave.
+    pub fn write_out(&self, channel: usize, samples: &[f32]) {
+        self.copy_to(true, channel, samples);
+    }
+
+    /// Read a channel of what the plugin gave. A channel the region does not
+    /// have is silent.
+    pub fn read_out(&self, channel: usize, samples: &mut [f32]) {
+        self.copy_from(true, channel, samples);
+    }
+}
+
+/// Sleep until `word` may no longer hold `expected`, or `timeout` passes. It
+/// may also return early for no reason; callers look again.
+#[cfg(target_os = "linux")]
+fn wait_on(word: &AtomicU32, expected: u32, timeout: Duration) {
+    let timeout = timeout.min(Duration::from_secs(1));
+    let ts = libc::timespec {
+        tv_sec: timeout.as_secs() as libc::time_t,
+        tv_nsec: timeout.subsec_nanos() as libc::c_long,
+    };
+    // SAFETY: FUTEX_WAIT (not the private variant, so it works across
+    // processes that share the mapping) reads the aligned word at that
+    // address, which lives as long as the region, and the timespec lives
+    // through the call.
+    unsafe {
+        libc::syscall(
+            libc::SYS_futex,
+            word.as_ptr(),
+            libc::FUTEX_WAIT,
+            expected,
+            &ts as *const libc::timespec,
+            std::ptr::null::<u32>(),
+            0u32,
+        );
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn wake(word: &AtomicU32) {
+    // SAFETY: FUTEX_WAKE only uses the address to find waiters.
+    unsafe {
+        libc::syscall(libc::SYS_futex, word.as_ptr(), libc::FUTEX_WAKE, i32::MAX);
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn wait_on(_word: &AtomicU32, _expected: u32, timeout: Duration) {
+    std::thread::sleep(timeout.min(Duration::from_micros(50)));
+}
+
+#[cfg(not(target_os = "linux"))]
+fn wake(_word: &AtomicU32) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch(name: &str) -> PathBuf {
+        let path = std::env::temp_dir().join(format!("oj-wire-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        path
+    }
+
+    #[test]
+    fn a_block_goes_over_and_back() {
+        let path = scratch("block");
+        let shape = Shape {
+            ins: 2,
+            outs: 1,
+            max_block: 64,
+        };
+        let engine = Region::create(&path, shape).unwrap();
+        let host = Region::open(&path).unwrap();
+        assert_eq!(host.shape(), shape);
+        let ramp: Vec<f32> = (0..64).map(|i| i as f32).collect();
+        engine.write_in(1, &ramp);
+        let note = Event {
+            frame: 10,
+            kind: kind::NOTE_ON,
+            a: 60,
+            b: 0,
+            value: 0.5,
+        };
+        assert_eq!(engine.set_block(64, &[note]), 1);
+        engine.post(1);
+        let worker = std::thread::spawn(move || {
+            let seq = host.wait_request(0, Duration::from_secs(5)).unwrap();
+            assert_eq!((host.frames(), host.events()), (64, 1));
+            assert_eq!(host.event(0), note);
+            let mut got = vec![0.0; 64];
+            host.read_in(1, &mut got);
+            let doubled: Vec<f32> = got.iter().map(|s| s * 2.0).collect();
+            host.write_out(0, &doubled);
+            host.finish(seq);
+        });
+        assert!(engine.wait_done(1, Instant::now() + Duration::from_secs(5)));
+        worker.join().unwrap();
+        let mut out = vec![0.0; 64];
+        engine.read_out(0, &mut out);
+        assert_eq!(out[63], 126.0);
+        // A channel the region does not have reads as silence.
+        engine.read_out(3, &mut out);
+        assert!(out.iter().all(|s| *s == 0.0));
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn a_late_block_is_given_up_at_its_deadline() {
+        let path = scratch("late");
+        let shape = Shape {
+            ins: 0,
+            outs: 2,
+            max_block: 64,
+        };
+        let engine = Region::create(&path, shape).unwrap();
+        engine.post(7);
+        let began = Instant::now();
+        assert!(!engine.wait_done(7, began + Duration::from_millis(20)));
+        let took = began.elapsed();
+        assert!(took >= Duration::from_millis(20), "{took:?}");
+        assert!(took < Duration::from_millis(500), "{took:?}");
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn a_region_that_does_not_fit_its_shape_is_refused() {
+        let path = scratch("short");
+        std::fs::write(&path, vec![0u8; 100]).unwrap();
+        assert!(Region::open(&path).is_err());
+        std::fs::write(&path, vec![0u8; AUDIO_AT + 4]).unwrap();
+        assert!(Region::open(&path).is_err(), "no magic word");
+        std::fs::remove_file(&path).unwrap();
+        let too_wide = Shape {
+            ins: 65,
+            outs: 2,
+            max_block: 64,
+        };
+        assert!(Region::create(&path, too_wide).is_err());
+        // Nothing is left behind by a refused shape.
+        assert!(!path.exists());
+    }
+}

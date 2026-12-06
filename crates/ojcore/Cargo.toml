@@ -4,6 +4,8 @@ description = "OpenJammer plugin/extensibility ABI: one PluginManifest + one CLA
 edition.workspace = true
 version.workspace = true
 license.workspace = true
+# Never published: its dependencies are path-only, inside this repository.
+publish = false
 
 [features]
 # `std` pulls in the host-side RT plumbing (command ring + graph hot-swap) that

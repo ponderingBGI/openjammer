@@ -11,11 +11,12 @@
 //! - `open`, the default: pins are kept when a patch has them. Nothing has
 //!   to be pinned.
 //! - `cautious`: a kind that is not one of the shipped ones runs only when
-//!   it is pinned, and nothing is built or run unconfined.
+//!   it is pinned, a plugin only when its file is allowed by its hash
+//!   (`oj grant`), and nothing is built or run unconfined.
 //! - `locked`, for a computer that runs other people's patches: every kind
-//!   runs only when it is pinned, nothing is built or run unconfined, and
-//!   this computer neither pins nor allows a worker: both come with the
-//!   patch from someone who looked.
+//!   runs only when it is pinned, no plugin runs, nothing is built or run
+//!   unconfined, and this computer neither pins nor allows a worker: both
+//!   come with the patch from someone who looked.
 
 use crate::kinds::{self, Library};
 use oj_core::Patch;

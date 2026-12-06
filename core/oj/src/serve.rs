@@ -304,6 +304,13 @@ struct Service {
     clients: HashMap<u64, Client>,
     /// What `ctl.print` nodes last showed, so that only a change is said.
     shown: HashMap<String, oj_core::Blob>,
+    /// What the plugins' editors are changing, not made into ops yet or
+    /// not told as one change yet.
+    editing: HashMap<(String, crate::plugins::Param), Editing>,
+    /// Plugin nodes whose next touched control with no port gets one.
+    learning: std::collections::HashSet<String>,
+    /// The folders of kinds named when the service started.
+    extra: Vec<PathBuf>,
     /// The merge log and this computer's clock, once a client said `sync`.
     sync: Option<(Doc, Clock)>,
     /// The same for the layout beside the patch.
@@ -364,6 +371,10 @@ pub fn serve(
         .map_or(options.sample_rate, |s| s.format().rate);
     let mut player = Player::new(program, &loaded.library, sample_rate).map_err(|e| vec![e])?;
     player.sandbox.results.dir = crate::results_dir();
+    // A served patch is heard as it is made: a plugin that is late is let
+    // go for that block rather than waited for.
+    player.sandbox.plugins.live = true;
+    crate::plugins::keep(path, &loaded.patch, &loaded.library);
     // The bytes the patch names are in place before anything runs.
     let mut store = crate::blobs::Store::beside(path);
     let named = crate::blobs::named(&loaded.patch);
@@ -416,6 +427,9 @@ pub fn serve(
         sound,
         clients: HashMap::new(),
         shown: HashMap::new(),
+        editing: HashMap::new(),
+        learning: Default::default(),
+        extra: options.kinds.clone(),
         sync: None,
         layout_sync: None,
         layout_waiting: Vec::new(),
@@ -704,7 +718,431 @@ fn saved(path: &Path, known: &str) -> Result<Option<String>, String> {
     Err("the patch file is being saved, try again".to_string())
 }
 
+/// A parameter a plugin's editor is changing.
+struct Editing {
+    /// The value the patch gave it before: what undoing the change puts
+    /// back. `None` when the patch left it at its default.
+    before: Option<Const>,
+    /// A value the editor gave that is not an op yet.
+    pending: Option<f32>,
+    /// A person holds the control, and whether one let go of it.
+    held: bool,
+    let_go: bool,
+    /// An op was made for it.
+    made_one: bool,
+    /// When the last op for it was made, and when the editor last changed it.
+    made: Instant,
+    changed: Instant,
+}
+
+/// A `more` text with one parameter of a plugin given a value: its pair
+/// is changed where it is, or added at the end.
+fn more_with(plugin: &crate::plugins::Plugin, had: &str, index: u32, value: f32) -> Option<String> {
+    let name = plugin.others.iter().find(|(_, i)| *i == index)?.0.clone();
+    let mut pairs: Vec<String> = had
+        .split([';', '\n'])
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .map(String::from)
+        .collect();
+    let this = |pair: &String| {
+        let (wanted, _) = crate::plugins::read_more(plugin, pair.as_bytes());
+        wanted.first().is_some_and(|(i, _)| *i == index)
+    };
+    let pair = format!("{name}={}", Const::Number(value));
+    match pairs.iter().position(this) {
+        Some(at) => pairs[at] = pair,
+        None => pairs.push(pair),
+    }
+    Some(pairs.join("; "))
+}
+
+/// A `more` text without the pair of one parameter.
+fn more_without(plugin: &crate::plugins::Plugin, had: &str, index: u32) -> String {
+    let pairs: Vec<&str> = had
+        .split([';', '\n'])
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .filter(|pair| {
+            let (wanted, _) = crate::plugins::read_more(plugin, pair.as_bytes());
+            wanted.first().is_none_or(|(i, _)| *i != index)
+        })
+        .collect();
+    pairs.join("; ")
+}
+
+/// How often a parameter that an editor is changing becomes an op: often
+/// enough to be seen moving, seldom enough that a turned knob is not a
+/// flood of edits.
+const EDIT_EVERY: Duration = Duration::from_millis(100);
+
+/// A parameter an editor changed without a person holding it (a preset, a
+/// plugin that sends no gestures) is one change once it has been still for
+/// this long.
+const EDIT_SETTLES: Duration = Duration::from_millis(500);
+
 impl Service {
+    /// Make what the plugins' editors did into ops: one `set` for each
+    /// parameter that changed, at most every [`EDIT_EVERY`], all in one
+    /// edit; and, when a person lets go of a control (or a change settles),
+    /// one `edited <node> <undo op>` line, so that a client can undo the
+    /// whole gesture at once. A parameter that is wired keeps its wire: its
+    /// change is not an op, and the wire's value comes back.
+    fn take_edits(&mut self) {
+        use crate::plugins::{Edited, Param};
+        let now = Instant::now();
+        for edit in self.player.sandbox.plugins.take_edits() {
+            let (param, value, held) = match edit.what {
+                Edited::Closed => {
+                    self.tell_all(&format!("editor {} closed", edit.node));
+                    // A control held as the editor closed is let go of.
+                    for ((node, _), e) in self.editing.iter_mut() {
+                        if *node == edit.node {
+                            e.held = false;
+                            e.let_go = true;
+                        }
+                    }
+                    continue;
+                }
+                Edited::Begin(param) => (param, None, Some(true)),
+                Edited::End(param) => (param, None, Some(false)),
+                Edited::Value(param, value) => (param, Some(value), None),
+            };
+            // A parameter that has just become a port is changed by it.
+            let mut param = match param {
+                Param::Index(index) => match self.plugin(&edit.node).and_then(|p| {
+                    p.params
+                        .iter()
+                        .find(|(_, i)| *i == index)
+                        .map(|(port, _)| port.clone())
+                }) {
+                    Some(port) => Param::Port(port),
+                    None => Param::Index(index),
+                },
+                port => port,
+            };
+            // Learning: the first control touched that has no port gets one.
+            if let Param::Index(index) = param {
+                if self.learning.remove(&edit.node) {
+                    match self.expose(&edit.node, &index.to_string()) {
+                        Ok(port) => {
+                            self.tell_all(&format!("learned {}.{port}", edit.node));
+                            param = Param::Port(port);
+                        }
+                        Err(problems) => {
+                            for problem in problems {
+                                self.tell_all(&format!("problem {problem}"));
+                            }
+                            continue;
+                        }
+                    }
+                }
+            }
+            // A parameter with a port is set on it, one without in `more`.
+            let port = match &param {
+                Param::Port(port) => port.clone(),
+                Param::Index(_) => "more".to_string(),
+            };
+            let has_port = self
+                .specs
+                .get(self.kind_of(&edit.node).unwrap_or_default())
+                .is_some_and(|spec| spec.ins.iter().any(|p| p.name == port));
+            let wired = self
+                .patch
+                .wires
+                .iter()
+                .any(|w| w.to.node == edit.node && w.to.port == port);
+            if wired || !has_port {
+                continue;
+            }
+            let before = self.constant(&edit.node, &port);
+            let entry = self
+                .editing
+                .entry((edit.node.clone(), param.clone()))
+                .or_insert(Editing {
+                    before,
+                    pending: None,
+                    held: false,
+                    let_go: false,
+                    made_one: false,
+                    made: now - EDIT_EVERY,
+                    changed: now,
+                });
+            if let Some(held) = held {
+                entry.held = held;
+                entry.let_go |= !held;
+            }
+            if let Some(value) = value {
+                entry.pending = Some(value as f32);
+                entry.changed = now;
+            }
+        }
+        if self.editing.is_empty() {
+            return;
+        }
+        // The values that are due, as one edit.
+        let mut due = Vec::new();
+        let mut done = Vec::new();
+        for ((node, param), e) in self.editing.iter_mut() {
+            let letting_go = !e.held;
+            if let Some(value) = e.pending {
+                // Only a control let go of skips the wait: values that come
+                // with no gesture are as few as those of a held one.
+                if e.let_go || now.duration_since(e.made) >= EDIT_EVERY {
+                    due.push((node.clone(), param.clone(), value));
+                    e.pending = None;
+                    e.made = now;
+                }
+            }
+            let settled = now.duration_since(e.changed) >= EDIT_SETTLES;
+            if e.pending.is_none() && letting_go && (settled || e.let_go) {
+                done.push((node.clone(), param.clone()));
+            }
+        }
+        due.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
+        // A wire a client made since the value came keeps its input: the
+        // value is not set behind it.
+        let patch = &self.patch;
+        due.retain(|(node, param, _)| {
+            let port = match param {
+                Param::Port(port) => port.as_str(),
+                Param::Index(_) => "more",
+            };
+            !patch
+                .wires
+                .iter()
+                .any(|w| w.to.node == *node && w.to.port == port)
+        });
+        let made: Vec<(String, Param)> =
+            due.iter().map(|(n, p, _)| (n.clone(), p.clone())).collect();
+        let mut lines: Vec<String> = Vec::new();
+        let mut more: Vec<(String, String)> = Vec::new();
+        for (node, param, value) in due {
+            match param {
+                Param::Port(port) => {
+                    lines.push(format!("set {node}.{port} {}", Const::Number(value)))
+                }
+                Param::Index(index) => {
+                    // Into the node's `more`, as the ops before it left it.
+                    let had = match more.iter().position(|(n, _)| *n == node) {
+                        Some(at) => more.remove(at).1,
+                        None => match self.constant(&node, "more") {
+                            Some(Const::Text(text)) => text,
+                            _ => String::new(),
+                        },
+                    };
+                    let Some(text) = self
+                        .plugin(&node)
+                        .and_then(|p| more_with(p, &had, index, value))
+                    else {
+                        continue;
+                    };
+                    more.push((node, text));
+                }
+            }
+        }
+        for (node, text) in more {
+            lines.push(format!("set {node}.more {}", Const::Text(text)));
+        }
+        if !lines.is_empty() {
+            match self.ops(&lines) {
+                // Only a change that was made is undone.
+                Ok(_) => {
+                    for key in &made {
+                        if let Some(e) = self.editing.get_mut(key) {
+                            e.made_one = true;
+                        }
+                    }
+                }
+                Err(problems) => {
+                    for problem in problems {
+                        self.tell_all(&format!(
+                            "problem the editor's change was not made: {problem}"
+                        ));
+                    }
+                }
+            }
+        }
+        done.sort();
+        for key in done {
+            let Some(e) = self.editing.remove(&key).filter(|e| e.made_one) else {
+                continue;
+            };
+            let (node, param) = key;
+            let undo = match param {
+                Param::Port(port) => match e.before {
+                    Some(value) => format!("set {node}.{port} {value}"),
+                    None => format!("unset {node}.{port}"),
+                },
+                // Only this parameter's pair goes back to what it was: the
+                // others in `more` may have changed since.
+                Param::Index(index) => {
+                    let Some(plugin) = self.plugin(&node) else {
+                        continue;
+                    };
+                    let now = match self.constant(&node, "more") {
+                        Some(Const::Text(text)) => text,
+                        _ => String::new(),
+                    };
+                    let was = match &e.before {
+                        Some(Const::Text(text)) => {
+                            let (wanted, _) = crate::plugins::read_more(plugin, text.as_bytes());
+                            wanted.into_iter().find(|(i, _)| *i == index)
+                        }
+                        _ => None,
+                    };
+                    let text = match was {
+                        Some((_, value)) => more_with(plugin, &now, index, value),
+                        None => Some(more_without(plugin, &now, index)),
+                    };
+                    match text {
+                        Some(text) if !text.is_empty() => {
+                            format!("set {node}.more {}", Const::Text(text))
+                        }
+                        _ => format!("unset {node}.more"),
+                    }
+                }
+            };
+            self.tell_all(&format!("edited {node} {undo}"));
+        }
+    }
+
+    /// The constant a node's input has in the patch.
+    fn constant(&self, node: &str, port: &str) -> Option<Const> {
+        let node = self.patch.nodes.iter().find(|n| n.id == node)?;
+        node.sets
+            .iter()
+            .find(|(p, _)| p == port)
+            .map(|(_, v)| v.clone())
+    }
+
+    /// The kind of a node of the patch.
+    fn kind_of(&self, node: &str) -> Option<&str> {
+        let node = self.patch.nodes.iter().find(|n| n.id == node)?;
+        Some(node.kind.as_str())
+    }
+
+    /// The plugin of a node of a plugin kind, as the kinds have it now.
+    fn plugin(&self, node: &str) -> Option<&crate::plugins::Plugin> {
+        self.library.kinds.get(self.kind_of(node)?)?.plugin.as_ref()
+    }
+
+    /// Make a parameter of a node's plugin a port, by its index or name:
+    /// the patch's copy of the kind keeps the choice, and the kinds are
+    /// read again. The plugin plays on. Returns the port.
+    fn expose(&mut self, node: &str, param: &str) -> Result<String, Vec<String>> {
+        let kind = self
+            .kind_of(node)
+            .ok_or_else(|| vec![format!("no node '{node}'")])?
+            .to_string();
+        let plugin = self
+            .plugin(node)
+            .ok_or_else(|| vec![format!("node '{node}' is not a plugin")])?;
+        let index = match plugin
+            .others
+            .iter()
+            .find(|(name, i)| name == param || param.parse() == Ok(*i))
+        {
+            Some((_, index)) => *index,
+            None => match plugin
+                .params
+                .iter()
+                .find(|(port, i)| port == param || param.parse() == Ok(*i))
+            {
+                Some((port, _)) => return Ok(port.clone()),
+                None => {
+                    return Err(vec![format!(
+                        "{} has no parameter '{param}' to make a port: `params {node}` lists them",
+                        plugin.title()
+                    )])
+                }
+            },
+        };
+        // When the kind is full, the last port the patch does not use
+        // makes room.
+        let spare = plugin
+            .params
+            .iter()
+            .rev()
+            .map(|(port, _)| port.clone())
+            .find(|port| !self.uses(&kind, port));
+        let port = crate::plugins::expose(&self.path, &kind, plugin, index, spare.as_deref())
+            .map_err(|e| vec![e])?;
+        self.read_kinds()?;
+        if let Some(spare) = spare.filter(|p| {
+            self.plugin(node)
+                .is_some_and(|plugin| plugin.others.iter().any(|(o, _)| o == p))
+        }) {
+            self.tell_all(&format!("hidden {node}.{spare}"));
+        }
+        self.tell_all(&format!("exposed {node}.{port}"));
+        Ok(port)
+    }
+
+    /// Whether the patch sets or wires a port of a kind on any of its nodes.
+    fn uses(&self, kind: &str, port: &str) -> bool {
+        self.patch
+            .nodes
+            .iter()
+            .any(|n| n.kind == kind && n.sets.iter().any(|(p, _)| p == port))
+            || self
+                .patch
+                .wires
+                .iter()
+                .any(|w| w.to.port == port && self.kind_of(&w.to.node) == Some(kind))
+    }
+
+    /// Read the kinds again now, without waiting for the files to be seen
+    /// to change, and run the patch on them.
+    fn read_kinds(&mut self) -> Result<(), Vec<String>> {
+        self.library = Library::discover(&kinds::roots(Some(&self.path), &self.extra));
+        self.specs = self.library.specs();
+        self.rebuild()
+    }
+
+    /// Make a parameter port of a node's plugin reached by name again. A
+    /// port the patch sets or wires is kept.
+    fn hide(&mut self, node: &str, port: &str) -> Result<Vec<String>, Vec<String>> {
+        let kind = self
+            .kind_of(node)
+            .ok_or_else(|| vec![format!("no node '{node}'")])?
+            .to_string();
+        let used = self.uses(&kind, port);
+        if used {
+            return Err(vec![format!(
+                "{port} of {kind} has a value or a wire in the patch: unset or unwire it first"
+            )]);
+        }
+        let plugin = self
+            .plugin(node)
+            .ok_or_else(|| vec![format!("node '{node}' is not a plugin")])?;
+        crate::plugins::hide(&self.path, &kind, plugin, port).map_err(|e| vec![e])?;
+        self.read_kinds()?;
+        self.tell_all(&format!("hidden {node}.{port}"));
+        Ok(Vec::new())
+    }
+
+    /// Every parameter of a node's plugin: its index, its name, and the
+    /// port it has or `more` when it is reached by name.
+    fn params(&self, node: &str) -> Result<Vec<String>, Vec<String>> {
+        let plugin = self
+            .plugin(node)
+            .ok_or_else(|| vec![format!("node '{node}' is not a plugin")])?;
+        let mut lines: Vec<(u32, String)> = plugin
+            .params
+            .iter()
+            .map(|(port, i)| (*i, format!("param {node} {i} {port} port")))
+            .chain(
+                plugin
+                    .others
+                    .iter()
+                    .map(|(name, i)| (*i, format!("param {node} {i} {name} more"))),
+            )
+            .collect();
+        lines.sort();
+        Ok(lines.into_iter().map(|(_, line)| line).collect())
+    }
+
     fn run(&mut self, rx: &Receiver<Said>) {
         let sample_rate = self.rate;
         let mut reported = Instant::now();
@@ -751,6 +1189,15 @@ impl Service {
             for fault in std::mem::take(&mut self.player.sandbox.faults) {
                 self.tell_all(&format!("failed {fault}"));
             }
+            let plugins = &mut self.player.sandbox.plugins;
+            let stopped: Vec<String> = (plugins.stopped.drain(..))
+                .map(|(node, why)| format!("stopped {node} {}", Const::Text(why)))
+                .chain(plugins.notes.drain(..).map(|note| format!("note {note}")))
+                .collect();
+            for line in stopped {
+                self.tell_all(&line);
+            }
+            self.take_edits();
             let news = self.sound.as_mut().map(Sound::news).unwrap_or_default();
             for line in news {
                 self.tell_all(&line);
@@ -1126,6 +1573,7 @@ impl Service {
             .map_err(|e| vec![e])?;
         self.running.clone_from(&self.specs);
         self.broken = false;
+        crate::plugins::keep(&self.path, &self.patch, &self.library);
         self.want_midi();
         self.restock();
         Ok(())
@@ -1151,6 +1599,28 @@ impl Service {
             .retain(|(_, hash), _| lacking.contains_key(hash));
         self.lacking = lacking;
         self.unsaid.extend(new);
+    }
+
+    /// Keep the state a plugin node has now as a blob beside the patch, and
+    /// set the node's `state` to it with an op, which can be undone and is
+    /// merged like any other.
+    fn save_plugin(&mut self, node: &str) -> Result<Vec<String>, Vec<String>> {
+        let bytes = self
+            .player
+            .sandbox
+            .plugins
+            .save(node)
+            .map_err(|e| vec![e])?;
+        // One turn for the bytes and the op that names them, so that a
+        // `blob gc` between the two cannot take the bytes away.
+        let _turn =
+            crate::turn(&self.path).map_err(|e| vec![format!("{}: {e}", self.path.display())])?;
+        let hash = self.store.put(&bytes).map_err(|e| vec![e])?;
+        let constant = Const::Blob {
+            hash,
+            name: format!("{node}.state"),
+        };
+        self.ops_in_turn(&[format!("set {node}.state {constant}")])
     }
 
     /// `missing` lines for every blob whose bytes are not here.
@@ -1247,12 +1717,7 @@ impl Service {
     /// Take over the patch file as something else wrote it.
     fn reload(&mut self, text: &str) -> Result<(), Vec<String>> {
         let name = self.path.display().to_string();
-        let patch = Patch::parse(text).map_err(|errors| {
-            errors
-                .iter()
-                .map(|e| format!("{name}: {e}"))
-                .collect::<Vec<_>>()
-        })?;
+        let patch = crate::read_patch(&self.path, text, &self.specs)?;
         let before = std::mem::replace(&mut self.patch, patch);
         self.rebuild().map_err(|mut problems| {
             self.patch = before;
@@ -1346,6 +1811,43 @@ impl Service {
                 .as_ref()
                 .map_or_else(|| "audio off".to_string(), Sound::describe)]),
             ["missing"] => Ok(self.missing()),
+            ["plugins"] => {
+                let mut lines = self.player.sandbox.plugins.report();
+                lines.push(format!("latency {}", self.player.latency()));
+                Ok(lines)
+            }
+            ["restart", node] => self
+                .player
+                .sandbox
+                .plugins
+                .restart(node)
+                .map(|()| Vec::new())
+                .map_err(|e| vec![e]),
+            ["save", node] => self.save_plugin(node),
+            ["editor-open", node] => match self.player.sandbox.plugins.editor_open(node) {
+                Ok(()) => {
+                    self.tell_all(&format!("editor {node} open"));
+                    Ok(Vec::new())
+                }
+                Err(e) => Err(vec![e]),
+            },
+            ["editor-close", node] => match self.player.sandbox.plugins.editor_close(node) {
+                Ok(()) => {
+                    self.tell_all(&format!("editor {node} closed"));
+                    Ok(Vec::new())
+                }
+                Err(e) => Err(vec![e]),
+            },
+            ["learn", node] => match self.player.sandbox.plugins.plugin_of(node) {
+                Some(_) => {
+                    self.learning.insert(node.to_string());
+                    Ok(vec![format!("learning {node}")])
+                }
+                None => Err(vec![format!("node '{node}' is not a plugin")]),
+            },
+            ["expose", node, param] => self.expose(node, param).map(|_| Vec::new()),
+            ["hide", node, port] => self.hide(node, port),
+            ["params", node] => self.params(node),
             ["fetch", hash] => self.fetch(hash),
             ["blob", rest @ ..] => self.take_piece(client, rest),
             ["sync"] => self.start_sync_in_turn().map(|()| {
@@ -1383,11 +1885,16 @@ impl Service {
                 let op = line.trim_start().trim_start_matches("layout");
                 self.layout_op(op)
             }
-            [word, ..] if matches!(*word, "node" | "del" | "wire" | "unwire" | "set" | "unset") => {
+            [word, ..]
+                if matches!(
+                    *word,
+                    "node" | "del" | "wire" | "unwire" | "set" | "unset" | "kind"
+                ) =>
+            {
                 self.op(line)
             }
             [word, ..] => Err(vec![format!(
-                "unknown request '{word}' (an op, note, watch, unwatch, pixels, patch, kinds, check, audio, time, notes, layout, sync, merge, missing, fetch, blob, stop or bye)"
+                "unknown request '{word}' (an op, note, watch, unwatch, pixels, patch, kinds, check, audio, time, notes, layout, sync, merge, missing, fetch, blob, plugins, restart, save, editor-open, editor-close, learn, expose, hide, params, stop or bye)"
             )]),
         };
         match answer {
@@ -1473,7 +1980,7 @@ impl Service {
         let file = crate::layout::file(&self.path);
         if self.layout_sync.is_none() {
             let peer = self.replica()?;
-            let kept = crate::sync::open(&file, text, &peer)?;
+            let kept = crate::sync::open(&file, text, &peer, &self.extra)?;
             if !kept.caught_up.is_empty() {
                 crate::sync::save(&file, &kept.doc).map_err(|e| vec![e.to_string()])?;
             }
@@ -1670,7 +2177,7 @@ impl Service {
                     .to_string(),
             );
         }
-        match Patch::parse(&text) {
+        match Patch::parse_with(&text, &self.specs) {
             Ok(patch) if patch == self.patch => {}
             Ok(patch) => {
                 if let Err(errors) = compile(&patch, &self.specs) {
@@ -1722,18 +2229,50 @@ impl Service {
     }
 
     fn op(&mut self, line: &str) -> Result<Vec<String>, Vec<String>> {
-        let op = Op::parse(line)
-            .map_err(|e| vec![e.to_string()])?
-            .ok_or_else(|| vec!["empty op".to_string()])?;
+        self.ops(&[line.to_string()])
+    }
+
+    /// Make several ops as one edit: the patch is rebuilt and written once,
+    /// and every op is told. When one does not apply, none is made.
+    fn ops(&mut self, lines: &[String]) -> Result<Vec<String>, Vec<String>> {
         let _turn =
             crate::turn(&self.path).map_err(|e| vec![format!("{}: {e}", self.path.display())])?;
+        self.ops_in_turn(lines)
+    }
+
+    /// [`Service::ops`], with the patch's turn already held.
+    fn ops_in_turn(&mut self, lines: &[String]) -> Result<Vec<String>, Vec<String>> {
+        let mut parsed = Vec::with_capacity(lines.len());
+        for line in lines {
+            parsed.push(
+                Op::parse(line)
+                    .map_err(|e| vec![e.to_string()])?
+                    .ok_or_else(|| vec!["empty op".to_string()])?,
+            );
+        }
         self.catch_up("the op was not made")?;
-        let undo = self.patch.apply(&op).map_err(|e| vec![e.to_string()])?;
-        let take_back = |service: &mut Service| {
-            for op in &undo {
-                let _ = service.patch.apply(op);
+        // Taken back exactly, wires in their order, when the edit is not
+        // made: undoing a dropped wire would add it at the end.
+        let before = self.patch.clone();
+        let mut undo: Vec<Op> = Vec::new();
+        // What a `kind` op dropped, after the op: told, and not written.
+        let mut told: Vec<Op> = Vec::new();
+        for op in &parsed {
+            match self.patch.apply_with(op, &self.specs) {
+                Ok((dropped, back)) => {
+                    // Undone last first: each op's undo goes before those
+                    // of the ops made before it.
+                    undo.splice(0..0, back);
+                    told.push(op.clone());
+                    told.extend(dropped);
+                }
+                Err(e) => {
+                    self.patch = before;
+                    return Err(vec![e.to_string()]);
+                }
             }
-        };
+        }
+        let take_back = |service: &mut Service| service.patch = before.clone();
         // A patch that a merge left not compiling takes any op that applies,
         // so that it can be mended one op at a time.
         let was_broken = self.broken;
@@ -1747,7 +2286,9 @@ impl Service {
         }
         let mut known = self.text.lock().unwrap_or_else(|e| e.into_inner());
         let mut text = known.clone();
-        crate::add_op(&mut text, &op);
+        for op in &parsed {
+            crate::add_op(&mut text, op);
+        }
         if let Err(e) = crate::replace(&self.path, &text) {
             drop(known);
             take_back(self);
@@ -1756,7 +2297,9 @@ impl Service {
         }
         *known = text;
         drop(known);
-        self.tell_all(&format!("op {op}"));
+        for op in &told {
+            self.tell_all(&format!("op {op}"));
+        }
         for problem in still {
             self.tell_all(&format!("problem {problem}"));
         }
@@ -1770,7 +2313,7 @@ impl Service {
         if self.sync.is_none() {
             let peer = self.replica()?;
             let text = self.text.lock().unwrap_or_else(|e| e.into_inner()).clone();
-            let kept = crate::sync::open(&self.path, &text, &peer)?;
+            let kept = crate::sync::open(&self.path, &text, &peer, &self.extra)?;
             crate::sync::save(&self.path, &kept.doc).map_err(|e| vec![e.to_string()])?;
             self.sync = Some((kept.doc, kept.clock));
         }
@@ -1799,7 +2342,7 @@ impl Service {
             .duration_since(SystemTime::UNIX_EPOCH)
             .map_or(0, |d| d.as_millis() as u64);
         let mut lines = Vec::new();
-        for op in diff(&doc.patch(), &self.patch) {
+        for op in diff(&doc.patch_with(&self.specs), &self.patch) {
             let stamped = doc.stamp(&op, clock.tick(now));
             lines.push(format!("stamped {stamped}"));
             doc.merge(stamped);
@@ -1838,8 +2381,8 @@ impl Service {
         if !doc.merge(stamped) {
             return Ok(Vec::new());
         }
-        let merged = doc.patch();
-        let ops = diff(&self.patch, &merged);
+        let merged = doc.patch_with(&self.specs);
+        let ops = oj_core::diff_with(&self.patch, &merged, &self.specs);
         // The patch file is written before the log. A log that is ahead of
         // its patch would have the next edit undo what was merged; a patch
         // that is ahead of its log only has the edit stamped once more.
@@ -1867,10 +2410,21 @@ impl Service {
         if ops.is_empty() {
             return Ok(Vec::new());
         }
+        // Clients are told what a `kind` op drops as ops of their own, as
+        // for a swap made here: the file leaves them out, a client that
+        // does not know the kinds needs them.
+        let mut told = Vec::with_capacity(ops.len());
+        let mut patch = self.patch.clone();
+        for op in &ops {
+            told.push(op.clone());
+            if let Ok((dropped, _)) = patch.apply_with(op, &self.specs) {
+                told.extend(dropped);
+            }
+        }
         self.patch = merged;
         let problems = self.rebuild().err().unwrap_or_default();
         self.broken = !problems.is_empty();
-        for op in &ops {
+        for op in &told {
             self.tell_all(&format!("op {op}"));
         }
         for problem in &problems {

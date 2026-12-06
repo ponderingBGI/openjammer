@@ -42,6 +42,11 @@ pub fn take_latency_rescan_request() -> bool {
     LATENCY_RESCAN_REQUESTED.swap(false, Ordering::AcqRel)
 }
 
+/// What a plugin asked its host's main loop to wait on: file descriptors
+/// (with what to wait for: 1 read, 2 write, 4 error) and timers (an id and a
+/// period in milliseconds).
+pub type MainThreadWaits = (Vec<(i32, u32)>, Vec<(u32, u32)>);
+
 /// The live, backend-specific half of a hosted plugin. The RT-safe
 /// [`crate::node::PluginHostNode`] owns one and forwards `DspInstance` calls to
 /// it. `process` is on the audio thread and MUST NOT allocate or lock — backends
@@ -58,6 +63,14 @@ pub trait HostedBackend: Send {
     /// `process` will request. Backends allocate their channel/buffer scratch
     /// here. After this, [`HostedBackend::latency_samples`] is authoritative.
     fn activate(&mut self, sample_rate: f32, max_block: usize);
+
+    /// Off-RT: whether the last [`HostedBackend::activate`] took. A plugin
+    /// may refuse to activate (a sample rate or block size it cannot run
+    /// at), and then every block it is given stays silent. The default
+    /// backend always activates.
+    fn is_active(&self) -> bool {
+        true
+    }
 
     /// CLAP audio-thread lifecycle boundary. Called immediately before the
     /// first process block in a run; never performs main-thread work.
@@ -131,6 +144,47 @@ pub trait HostedBackend: Send {
     fn take_output_events(&mut self) -> Vec<HostedEvent> {
         Vec::new()
     }
+
+    /// Move the parameter gestures the plugin made since the last call into
+    /// `into`, keeping the backend's own list and its room: unlike
+    /// [`HostedBackend::take_param_gestures`], this never makes memory, so it
+    /// may be called on the audio thread after every block. It moves only as
+    /// many as `into` has room for; the rest wait for the next call.
+    fn drain_param_gestures(&mut self, _into: &mut Vec<ParamGesture>) {}
+
+    /// Open the plugin's own editor in a floating window of its own, titled
+    /// `title`, and show it. `[main-thread]`.
+    fn editor_open(&mut self, _title: &str) -> Result<(), String> {
+        Err("this plugin has no editor that this host can show".to_string())
+    }
+
+    /// Close the editor, if it is open. `[main-thread]`.
+    fn editor_close(&mut self) {}
+
+    /// Whether the person closed the editor's window since this was last
+    /// asked. The host closes what is left of it. `[main-thread]`.
+    fn editor_was_closed(&mut self) -> bool {
+        false
+    }
+
+    /// The file descriptors the plugin asked to be told about (with what to
+    /// wait for: 1 read, 2 write, 4 error) and the timers it asked for (an id
+    /// and a period in milliseconds), for a host's main loop to wait on.
+    fn main_thread_waits(&self) -> MainThreadWaits {
+        (Vec::new(), Vec::new())
+    }
+
+    /// Tell the plugin that a descriptor it asked about is ready.
+    /// `[main-thread]`.
+    fn on_fd(&mut self, _fd: i32, _flags: u32) {}
+
+    /// Tell the plugin that one of its timers is due. `[main-thread]`.
+    fn on_timer(&mut self, _id: u32) {}
+
+    /// Do what the plugin asked to have done on the main thread: its
+    /// callback, and a flush of its parameters while it is not processing.
+    /// `[main-thread]`.
+    fn main_thread_idle(&mut self) {}
 
     /// OFF-RT: consume a coalesced params/ports descriptor refresh request.
     fn take_descriptor_rescan_request(&self) -> bool {

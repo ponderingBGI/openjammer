@@ -255,7 +255,13 @@ impl Session {
                 Ok(lines)
             }
             ["load"] => {
-                let patch = Patch::parse(body).map_err(|errors| texts(&errors))?;
+                // Read knowing the kinds, as the file is: a `kind` op drops
+                // what does not fit the new kind, as one made here does.
+                let patch = match layout {
+                    true => Patch::parse(body),
+                    false => Patch::parse_with(body, &self.kinds),
+                }
+                .map_err(|errors| texts(&errors))?;
                 let problems = self.problems(layout, &patch);
                 if !problems.is_empty() {
                     return Err(problems);
@@ -301,7 +307,12 @@ impl Session {
                 }
                 Ok(lines)
             }
-            [word, ..] if matches!(*word, "node" | "del" | "wire" | "unwire" | "set" | "unset") => {
+            [word, ..]
+                if matches!(
+                    *word,
+                    "node" | "del" | "wire" | "unwire" | "set" | "unset" | "kind"
+                ) =>
+            {
                 self.op(layout, rest, now)
             }
             _ => Err(vec![format!(
@@ -335,10 +346,16 @@ impl Session {
         let sound = self
             .problems(layout, &self.side_ref(layout).patch)
             .is_empty();
-        let undo = self
+        // A swap drops what does not fit the new kind: the kinds are
+        // looked at for that op alone.
+        let kinds = match op {
+            Op::Kind { .. } => self.kinds.clone(),
+            _ => Kinds::new(),
+        };
+        let (dropped, undo) = self
             .side(layout)
             .patch
-            .apply(&op)
+            .apply_with(&op, &kinds)
             .map_err(|e| vec![e.to_string()])?;
         let problems = self.problems(layout, &self.side_ref(layout).patch);
         if sound && !problems.is_empty() {
@@ -349,6 +366,11 @@ impl Session {
         }
         let mut lines: Vec<String> = undo.iter().map(|op| format!("undo {op}")).collect();
         lines.extend(self.stamp(layout, &op, now));
+        // What the swap dropped is said and stamped as ops of their own.
+        for drop in &dropped {
+            lines.push(format!("op {drop}"));
+            lines.extend(self.stamp(layout, drop, now));
+        }
         Ok(lines)
     }
 
@@ -380,7 +402,9 @@ impl Session {
             clock.see(&stamped.stamp);
             side.doc.merge(stamped);
         }
-        let merged = side.doc.patch();
+        // A value set at the same time as a swap stays only where the new
+        // kind has its port.
+        let merged = side.doc.patch_with(&self.kinds);
         let said = if layout { "layout" } else { "op" };
         let mut lines: Vec<String> = diff(&side.patch, &merged)
             .iter()
@@ -530,6 +554,18 @@ mod tests {
             calls += (todo[0] == 2) as usize;
         }
         calls
+    }
+
+    #[test]
+    fn a_loaded_patch_drops_what_a_swap_in_it_does_not_fit() {
+        let mut s = session();
+        assert_eq!(s.say("kind\nkind ctl.one\nout value value", 0), "ok");
+        // The saw's frequency is wired, then the saw becomes a gain, which
+        // has no frequency: the wire goes with the swap, as in the file.
+        let patch = "node c ctl.one\nnode x audio.saw\nnode out audio.out\n\
+                     wire c.value -> x.freq\nwire x.audio -> out.audio\nkind x audio.gain";
+        assert_eq!(s.say(&format!("load\n{patch}"), 0), "ok");
+        assert_eq!(s.say("check", 0), "ok");
     }
 
     #[test]

@@ -1,0 +1,1931 @@
+//! Plugins as kinds, with the test plugins of `oj-plugtest`: scanning,
+//! rendering to the sample, parameters, notes, state, a plugin that crashes,
+//! one that is late, and a patch whose plugin is missing.
+//!
+//! No plugin from anyone else is needed: the tests build `oj-plughost` and
+//! the test plugin library with cargo, as the CLAP host's own tests build
+//! their probes.
+
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
+
+/// The plugin host and the test plugin library, built once.
+fn built() -> &'static (PathBuf, PathBuf) {
+    static BUILT: OnceLock<(PathBuf, PathBuf)> = OnceLock::new();
+    BUILT.get_or_init(|| {
+        let bin = Path::new(env!("CARGO_BIN_EXE_oj"))
+            .parent()
+            .unwrap()
+            .to_path_buf();
+        let mut cargo = Command::new(env!("CARGO"));
+        cargo.args(["build", "-q", "-p", "oj-plughost", "-p", "oj-plugtest"]);
+        if bin.file_name().is_some_and(|n| n == "release") {
+            cargo.arg("--release");
+        }
+        let status = cargo
+            .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/.."))
+            .status()
+            .expect("cargo runs");
+        assert!(status.success(), "the plugin host and test plugins build");
+        let library = match std::env::consts::OS {
+            "windows" => "oj_plugtest.dll",
+            "macos" => "liboj_plugtest.dylib",
+            _ => "liboj_plugtest.so",
+        };
+        let host = bin.join(format!("oj-plughost{}", std::env::consts::EXE_SUFFIX));
+        (host, bin.join(library))
+    })
+}
+
+/// A scratch folder with the test plugin in a folder of its own, an index of
+/// its own and its own home, removed when the test ends.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(name: &str) -> Scratch {
+        let dir = std::env::temp_dir().join(format!("oj-plugins-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("clap")).unwrap();
+        std::fs::create_dir_all(dir.join("home")).unwrap();
+        std::fs::copy(&built().1, dir.join("clap/oj-test.clap")).unwrap();
+        Scratch(dir)
+    }
+
+    fn path(&self, name: &str) -> String {
+        self.0.join(name).display().to_string()
+    }
+
+    fn write(&self, name: &str, text: &str) -> String {
+        std::fs::write(self.0.join(name), text).unwrap();
+        self.path(name)
+    }
+
+    fn oj(&self, args: &[&str]) -> (bool, String) {
+        self.oj_with(args, &[])
+    }
+
+    fn command(&self, args: &[&str], env: &[(&str, &str)]) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_oj"));
+        command
+            .args(args)
+            .env("HOME", self.0.join("home"))
+            .env("OJ_STORE", "")
+            .env("OJ_BLOBS", "")
+            .env("OJ_PLUGINS", self.0.join("index"))
+            .env("OJ_PLUGHOST", &built().0)
+            .env_remove("OJ_TRUST")
+            .env_remove("CLAP_PATH")
+            // Editors are stubs without a display; a test that wants a
+            // window names one.
+            .env_remove("DISPLAY");
+        for (key, value) in env {
+            command.env(key, value);
+        }
+        command
+    }
+
+    fn oj_with(&self, args: &[&str], env: &[(&str, &str)]) -> (bool, String) {
+        let output = self.command(args, env).output().expect("oj runs");
+        let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
+        text.push_str(&String::from_utf8_lossy(&output.stderr));
+        (output.status.success(), text)
+    }
+
+    fn scan(&self) -> String {
+        let (ok, said) = self.oj(&["plugins", "scan", "--dir", &self.path("clap")]);
+        assert!(ok, "{said}");
+        said
+    }
+
+    /// Render a patch and read back its samples and channels.
+    fn render(&self, patch: &str, seconds: &str) -> (bool, String, Vec<f32>, usize) {
+        let out = format!("{patch}.wav");
+        let (ok, said) = self.oj(&[
+            "render",
+            patch,
+            "--seconds",
+            seconds,
+            "--rate",
+            "48000",
+            "--out",
+            &out,
+        ]);
+        let (samples, channels) = read_wav(Path::new(&out));
+        (ok, said, samples, channels)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The samples of a WAV of 32-bit floats that `oj` wrote, and its channels.
+fn read_wav(path: &Path) -> (Vec<f32>, usize) {
+    let Ok(bytes) = std::fs::read(path) else {
+        return (Vec::new(), 0);
+    };
+    let channels = u16::from_le_bytes([bytes[22], bytes[23]]) as usize;
+    let samples = bytes[44..]
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|b| f32::from_le_bytes(*b))
+        .collect();
+    (samples, channels)
+}
+
+const GAIN: &str = "clap.org.openjammer.test.gain";
+
+/// How a process that aborted is said to have ended: by its signal on Unix,
+/// by its exit code elsewhere.
+#[cfg(unix)]
+const ABORTED: &str = " (signal 6 (abort))";
+#[cfg(not(unix))]
+const ABORTED: &str = " (";
+const TONE: &str = "clap.org.openjammer.test.tone";
+
+#[test]
+fn a_scan_makes_kinds_of_plugins_and_survives_a_file_that_crashes() {
+    let s = Scratch::new("scan");
+    std::fs::copy(&built().1, s.0.join("clap/crash-on-scan.clap")).unwrap();
+    let said = s.scan();
+    for id in [GAIN, TONE, "clap.org.openjammer.test.crash"] {
+        assert!(said.contains(id), "{said}");
+    }
+    assert!(
+        said.contains("Test Tone (Openjammer), an instrument"),
+        "{said}"
+    );
+    assert!(
+        said.contains(&format!(
+            "crash-on-scan.clap: it crashed while loading{ABORTED}"
+        )),
+        "the crashing file is left out and the scan goes on: {said}"
+    );
+    assert!(
+        said.contains("in 2 files probed now and 0 known already"),
+        "{said}"
+    );
+    // The plugins are kinds like any other, with their parameters as ports.
+    let manifest = std::fs::read_to_string(s.0.join("index").join(GAIN).join("kind.oj")).unwrap();
+    let lines: Vec<&str> = manifest.lines().filter(|l| !l.starts_with('#')).collect();
+    assert_eq!(
+        lines,
+        [
+            "kind clap.org.openjammer.test.gain",
+            "in  audio stream formats=2",
+            "in  state value bytes",
+            "in  ramp value default=0 min=0 max=1",
+            "in  gain value default=1 min=0 max=2",
+            "out audio stream formats=2 fail=bypass",
+        ]
+    );
+    let tone = std::fs::read_to_string(s.0.join("index").join(TONE).join("kind.oj")).unwrap();
+    assert!(tone.contains("in  notes event note\n"), "{tone}");
+    assert!(
+        tone.contains("out audio stream formats=1 fail=zero\n"),
+        "{tone}"
+    );
+    let (ok, kinds) = s.oj(&["kinds", "--json"]);
+    assert!(ok, "{kinds}");
+    assert!(
+        kinds.contains("\"plugin\":{\"format\":\"clap\",\"id\":\"org.openjammer.test.tone\",\"name\":\"Test Tone\",\"vendor\":\"Openjammer\",\"instrument\":true,\"installed\":true}"),
+        "{kinds}"
+    );
+    // A second scan probes nothing that did not change, the crashing file
+    // included; a file that changes is probed again.
+    let again = s.scan();
+    assert!(
+        again.contains("in 0 files probed now and 2 known already"),
+        "{again}"
+    );
+    assert!(again.contains("left out"), "{again}");
+    std::fs::remove_file(s.0.join("clap/crash-on-scan.clap")).unwrap();
+    std::fs::copy(&built().1, s.0.join("clap/oj-test.clap")).unwrap();
+    let file = std::fs::File::options()
+        .append(true)
+        .open(s.0.join("clap/oj-test.clap"))
+        .unwrap();
+    file.set_modified(std::time::SystemTime::now() + Duration::from_secs(5))
+        .unwrap();
+    let changed = s.scan();
+    assert!(
+        changed.contains("in 1 files probed now and 0 known already"),
+        "{changed}"
+    );
+    assert!(!changed.contains("left out"), "{changed}");
+}
+
+/// Whether the index holds the kind `id`.
+fn indexed(s: &Scratch, id: &str) -> bool {
+    s.0.join("index").join(id).join("plugin").is_file()
+}
+
+#[test]
+fn a_scan_that_cannot_read_a_folder_keeps_the_kinds_it_did_not_see() {
+    let s = Scratch::new("unread");
+    s.scan();
+    assert!(indexed(&s, GAIN));
+    // A folder named that is a file, not a folder: nothing can be read.
+    let not = s.write("not-a-folder", "");
+    let (ok, said) = s.oj(&["plugins", "scan", "--dir", &not]);
+    assert!(ok, "{said}");
+    assert!(said.contains("could not read"), "{said}");
+    assert!(indexed(&s, GAIN), "the kind is kept: {said}");
+    // A folder that can be read and holds nothing does forget them.
+    std::fs::create_dir_all(s.0.join("none")).unwrap();
+    let (ok, said) = s.oj(&["plugins", "scan", "--dir", &s.path("none")]);
+    assert!(ok, "{said}");
+    assert!(!indexed(&s, GAIN), "{said}");
+}
+
+#[test]
+fn a_scan_in_the_locked_mode_loads_no_plugin() {
+    let s = Scratch::new("scan-locked");
+    let (ok, said) = s.oj_with(
+        &["plugins", "scan", "--dir", &s.path("clap")],
+        &[("OJ_TRUST", "locked")],
+    );
+    assert!(!ok && said.contains("the trust mode is locked"), "{said}");
+    assert!(!indexed(&s, GAIN));
+}
+
+#[test]
+fn a_host_that_cannot_start_leaves_no_plugin_out() {
+    let s = Scratch::new("no-host");
+    let (ok, said) = s.oj_with(
+        &["plugins", "scan", "--dir", &s.path("clap")],
+        &[("OJ_PLUGHOST", &s.path("no-such-host"))],
+    );
+    assert!(!ok && said.contains("cannot start"), "{said}");
+    // With the host back, the file is probed and not left out.
+    let said = s.scan();
+    assert!(said.contains("in 1 files probed now"), "{said}");
+    assert!(!said.contains("left out"), "{said}");
+    assert!(indexed(&s, GAIN));
+}
+
+#[test]
+fn a_host_its_helper_cannot_run_leaves_no_plugin_out() {
+    let s = Scratch::new("host-not-run");
+    // There, but not a program: the helper that confines the host cannot
+    // become it, and says so rather than look like a plugin that crashed.
+    let host = s.write("not-a-program", "no");
+    let (ok, said) = s.oj_with(
+        &["plugins", "scan", "--dir", &s.path("clap")],
+        &[("OJ_PLUGHOST", host.as_str())],
+    );
+    assert!(
+        !ok && said.contains("the plugin host: cannot run"),
+        "{said}"
+    );
+    let said = s.scan();
+    assert!(said.contains("in 1 files probed now"), "{said}");
+    assert!(!said.contains("left out"), "{said}");
+    assert!(indexed(&s, GAIN));
+}
+
+#[test]
+fn a_helper_a_plugin_leaves_behind_does_not_hold_up_a_scan() {
+    let s = Scratch::new("helper");
+    std::fs::rename(
+        s.0.join("clap/oj-test.clap"),
+        s.0.join("clap/helper-on-scan.clap"),
+    )
+    .unwrap();
+    let began = Instant::now();
+    let said = s.scan();
+    assert!(
+        began.elapsed() < Duration::from_secs(20),
+        "the scan waited for the helper: {said}"
+    );
+    assert!(indexed(&s, GAIN), "what the probe said is read: {said}");
+    // The helper was there to wait for: a `sleep` with the fixture's length.
+    #[cfg(target_os = "linux")]
+    {
+        // `oj_plugtest::HELPER_SLEEP`.
+        let wanted = "sleep\x0030.017\0";
+        let helpers: Vec<u32> = std::fs::read_dir("/proc")
+            .unwrap()
+            .flatten()
+            .filter(|e| {
+                std::fs::read(e.path().join("cmdline")).is_ok_and(|c| c == wanted.as_bytes())
+            })
+            .filter_map(|e| e.file_name().to_string_lossy().parse().ok())
+            .collect();
+        assert!(!helpers.is_empty(), "the fixture started no helper");
+        for pid in helpers {
+            let _ = Command::new("kill").arg(pid.to_string()).status();
+        }
+    }
+}
+
+#[test]
+fn a_plugin_in_two_files_is_found_in_the_other_when_one_goes() {
+    let s = Scratch::new("twice");
+    // The first file in order wins the plugins both hold.
+    std::fs::copy(&built().1, s.0.join("clap/a-first.clap")).unwrap();
+    s.scan();
+    let plugin = || std::fs::read_to_string(s.0.join("index").join(GAIN).join("plugin")).unwrap();
+    assert!(plugin().contains("a-first.clap"), "{}", plugin());
+    // The file that won goes: the other one holds the same plugins.
+    std::fs::remove_file(s.0.join("clap/a-first.clap")).unwrap();
+    let said = s.scan();
+    assert!(indexed(&s, GAIN), "{said}");
+    assert!(plugin().contains("oj-test.clap"), "{}", plugin());
+}
+
+#[test]
+fn a_plugin_a_new_file_took_over_goes_back_when_that_file_goes() {
+    let s = Scratch::new("taken-over");
+    let plugin = || std::fs::read_to_string(s.0.join("index").join(GAIN).join("plugin")).unwrap();
+    s.scan();
+    assert!(plugin().contains("oj-test.clap"), "{}", plugin());
+    // A file earlier in order comes, and takes the plugin over.
+    std::fs::copy(&built().1, s.0.join("clap/a-first.clap")).unwrap();
+    s.scan();
+    assert!(plugin().contains("a-first.clap"), "{}", plugin());
+    // It goes: the plugin is the first file's again, which is still there.
+    std::fs::remove_file(s.0.join("clap/a-first.clap")).unwrap();
+    s.scan();
+    assert!(plugin().contains("oj-test.clap"), "{}", plugin());
+}
+
+#[test]
+fn keeping_manifests_says_when_it_cannot_and_looks_inside_kinds_made_of_a_patch() {
+    let s = Scratch::new("keep");
+    s.scan();
+    // A kind made of a patch with the gain plugin inside.
+    std::fs::create_dir_all(s.0.join("kinds/wrap")).unwrap();
+    s.write(
+        "kinds/wrap/kind.oj",
+        "kind wrap\nin audio stream -> g.audio\nout audio stream <- g.audio\n",
+    );
+    s.write("kinds/wrap/patch.oj", &format!("node g {GAIN}\n"));
+    s.write("kinds/wrap/README.md", "The gain plugin, wrapped.\n");
+    let patch = s.write(
+        "outer.oj",
+        "node osc audio.sine\nnode w wrap\nnode out audio.out\n\
+         wire osc.audio -> w.audio\nwire w.audio -> out.audio\n",
+    );
+    let (ok, said) = s.oj(&["plugins", "keep", &patch]);
+    assert!(ok, "{said}");
+    assert!(
+        s.0.join("outer.oj.plugins")
+            .join(GAIN)
+            .join("kind.oj")
+            .is_file(),
+        "{said}"
+    );
+    // Where the copies cannot be written, it says so and fails.
+    let other = s.write("other.oj", &format!("node g {GAIN}\n"));
+    s.write("other.oj.plugins", "a file where the folder would be");
+    let (ok, said) = s.oj(&["plugins", "keep", &other]);
+    assert!(!ok, "{said}");
+    assert!(said.contains("other.oj.plugins"), "{said}");
+}
+
+#[test]
+fn a_kind_of_source_may_keep_a_file_named_plugin() {
+    let s = Scratch::new("source-plugin-file");
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../kinds/audio.gain");
+    let to = s.0.join("kinds/my.gain");
+    std::fs::create_dir_all(&to).unwrap();
+    for entry in std::fs::read_dir(&src).unwrap() {
+        let entry = entry.unwrap();
+        if entry.path().is_file() {
+            std::fs::copy(entry.path(), to.join(entry.file_name())).unwrap();
+        }
+    }
+    let manifest = std::fs::read_to_string(to.join("kind.oj")).unwrap();
+    std::fs::write(
+        to.join("kind.oj"),
+        manifest.replacen("kind audio.gain", "kind my.gain", 1),
+    )
+    .unwrap();
+    std::fs::write(to.join("plugin"), "notes of this kind's own").unwrap();
+    let patch = s.write("p.oj", "node g my.gain\n");
+    let (ok, said) = s.oj(&["check", &patch]);
+    assert!(ok, "{said}");
+}
+
+#[test]
+fn a_plugin_whose_file_is_gone_plays_as_the_copy_the_patch_keeps() {
+    let s = Scratch::new("gone");
+    s.scan();
+    let patch = s.write(
+        "gone.oj",
+        &format!(
+            "node osc audio.sine freq=440\nnode g {GAIN} gain=0.5\nnode out audio.out\n\
+             wire osc.audio -> g.audio\nwire g.audio -> out.audio\n"
+        ),
+    );
+    let (ok, said) = s.oj(&["plugins", "keep", &patch]);
+    assert!(ok, "{said}");
+    // Uninstalled, and not scanned since.
+    std::fs::remove_file(s.0.join("clap/oj-test.clap")).unwrap();
+    let (ok, said, got, _) = s.render(&patch, "0.1");
+    assert!(ok, "the stub plays: {said}");
+    assert!(said.contains("Missing: Test Gain"), "{said}");
+    assert!(!said.contains("stopped"), "{said}");
+    assert!(got.iter().any(|x| x.abs() > 0.1), "the sound goes through");
+}
+
+#[test]
+fn an_effect_renders_to_the_sample() {
+    let s = Scratch::new("effect");
+    s.scan();
+    let dry = s.write(
+        "dry.oj",
+        "node osc audio.sine freq=440\nnode out audio.out\nwire osc.audio -> out.audio\n",
+    );
+    let wet = s.write(
+        "wet.oj",
+        &format!(
+            "node osc audio.sine freq=440\nnode g {GAIN} gain=0.5\nnode out audio.out\n\
+             wire osc.audio -> g.audio\nwire g.audio -> out.audio\n"
+        ),
+    );
+    let (ok, said, dry, _) = s.render(&dry, "1");
+    assert!(ok, "{said}");
+    let (ok, said, wet, channels) = s.render(&wet, "1");
+    assert!(ok, "{said}");
+    assert!(
+        said.contains("runs as native code in a host process of its own"),
+        "{said}"
+    );
+    // The plugin is stereo: the mono sine is widened, and both sides are
+    // exactly half of it.
+    assert_eq!(channels, 2);
+    assert_eq!(wet.len(), dry.len() * 2);
+    for (frame, x) in dry.iter().enumerate() {
+        assert_eq!(wet[frame * 2], x * 0.5, "frame {frame}");
+        assert_eq!(wet[frame * 2 + 1], x * 0.5, "frame {frame}");
+    }
+    assert!(dry.iter().any(|x| x.abs() > 0.4));
+    // The patch keeps the plugin's manifest beside it, without the file.
+    let kept = s.0.join("wet.oj.plugins").join(GAIN);
+    assert!(kept.join("kind.oj").is_file());
+    let plugin = std::fs::read_to_string(kept.join("plugin")).unwrap();
+    assert!(plugin.contains("id org.openjammer.test.gain\n"), "{plugin}");
+    assert!(!plugin.contains("file "), "{plugin}");
+}
+
+#[test]
+fn a_plugin_that_will_not_start_is_said_and_not_played_silent() {
+    let s = Scratch::new("inactive");
+    s.scan();
+    let patch = gain_patch(&s, "p.oj", false);
+    // The test plugins refuse to activate above 192 kHz.
+    let out = s.path("p.wav");
+    let (_, said) = s.oj(&[
+        "render",
+        &patch,
+        "--seconds",
+        "0.1",
+        "--rate",
+        "384000",
+        "--out",
+        &out,
+    ]);
+    assert!(
+        said.contains("did not open: the plugin would not start at 384000 Hz"),
+        "{said}"
+    );
+}
+
+#[test]
+fn a_plugin_stops_processing_on_the_thread_that_processed() {
+    let s = Scratch::new("threads");
+    s.scan();
+    let patch = gain_patch(&s, "p.oj", false);
+    let log = s.path("threads.txt");
+    let env = [
+        ("OJ_TEST_THREADS", log.as_str()),
+        ("OJ_PLUGINS_UNCONFINED", "1"),
+    ];
+    let served = Serving::start_with(&s, &patch, &[], &env);
+    served.wait_for("plugins", "running", Duration::from_secs(20));
+    // Taking the node away closes its plugin in the host, which goes on.
+    served.tell(&["del", "g"]);
+    let since = Instant::now();
+    let mut told = String::new();
+    while told.is_empty() && since.elapsed() < Duration::from_secs(10) {
+        std::thread::sleep(Duration::from_millis(20));
+        told = std::fs::read_to_string(&log).unwrap_or_default();
+    }
+    assert!(!told.is_empty(), "the plugin never stopped processing");
+    assert_eq!(told, "stop on the processing thread: yes\n");
+}
+
+/// The plugin hosts a process started, by pid.
+#[cfg(target_os = "linux")]
+fn hosts_of(parent: u32) -> Vec<u32> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir("/proc").unwrap().flatten() {
+        let Ok(stat) = std::fs::read_to_string(entry.path().join("stat")) else {
+            continue;
+        };
+        // pid (comm) state ppid ...
+        let Some((head, rest)) = stat.rsplit_once(") ") else {
+            continue;
+        };
+        let ppid = rest.split(' ').nth(1).and_then(|p| p.parse::<u32>().ok());
+        if ppid == Some(parent) && head.contains("(oj-plughost") {
+            found.push(entry.file_name().to_string_lossy().parse().unwrap());
+        }
+    }
+    found
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_host_no_node_plays_in_ends() {
+    let s = Scratch::new("host-ends");
+    s.scan();
+    let patch = gain_patch(&s, "p.oj", false);
+    let served = Serving::start(&s, &patch, &[]);
+    served.wait_for("plugins", "running", Duration::from_secs(20));
+    let pid = served.child.id();
+    assert_eq!(hosts_of(pid).len(), 1, "one host plays the gain");
+    served.tell(&["del", "g"]);
+    let since = Instant::now();
+    while !hosts_of(pid).is_empty() && since.elapsed() < Duration::from_secs(10) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(hosts_of(pid).is_empty(), "the host lives on with no node");
+}
+
+#[test]
+fn a_time_setting_that_is_no_duration_is_left_at_its_default() {
+    let s = Scratch::new("bad-times");
+    s.scan();
+    let patch = gain_patch(&s, "p.oj", false);
+    let out = s.path("p.wav");
+    for (name, value) in [
+        ("OJ_PLUGIN_STALL_MS", "inf"),
+        ("OJ_PLUGIN_DEADLINE_MS", "1e300"),
+    ] {
+        let (ok, said) = s.oj_with(
+            &["render", &patch, "--seconds", "0.1", "--out", &out],
+            &[(name, value)],
+        );
+        assert!(ok, "{name}={value}: {said}");
+    }
+}
+
+#[test]
+fn a_wired_parameter_reaches_the_plugin_on_the_frame_of_its_block() {
+    let s = Scratch::new("automation");
+    s.scan();
+    // The same sweep of a gain, once in the plugin and once in the shipped
+    // audio.gain, which applies a value from the first frame of its block.
+    let body = |gain: &str| {
+        format!(
+            "node osc audio.sine freq=440\nnode lfo ctl.lfo rate=3\nnode to ctl.scale low=0 high=2\n\
+             node g {gain}\nnode out audio.out\nwire lfo.value -> to.value\n\
+             wire to.value -> g.gain\nwire osc.audio -> g.audio\nwire g.audio -> out.audio\n"
+        )
+    };
+    let native = s.write("native.oj", &body("audio.gain"));
+    let plugged = s.write("plugged.oj", &body(GAIN));
+    let (ok, said, native, _) = s.render(&native, "1");
+    assert!(ok, "{said}");
+    let (ok, said, plugged, channels) = s.render(&plugged, "1");
+    assert!(ok, "{said}");
+    assert_eq!(channels, 2);
+    let left: Vec<f32> = plugged.iter().step_by(2).copied().collect();
+    assert_eq!(left.len(), native.len());
+    let differs = left.iter().zip(&native).position(|(a, b)| a != b);
+    assert_eq!(
+        differs, None,
+        "the plugin and audio.gain part at that frame"
+    );
+    // The gain did move, and changed only from one block of 64 frames to
+    // the next: within a block, the output is the dry sine times one number.
+    let dry = s.write(
+        "dry.oj",
+        "node osc audio.sine freq=440\nnode out audio.out\nwire osc.audio -> out.audio\n",
+    );
+    let (ok, said, dry, _) = s.render(&dry, "1");
+    assert!(ok, "{said}");
+    let gain_of = |block: usize| -> Vec<f32> {
+        (block * 64..block * 64 + 64)
+            .filter(|&i| dry[i].abs() > 0.05)
+            .map(|i| left[i] / dry[i])
+            .collect()
+    };
+    for block in [10, 100, 400] {
+        let gains = gain_of(block);
+        assert!(
+            gains.iter().all(|g| (g - gains[0]).abs() < 1e-5),
+            "block {block}: {gains:?}"
+        );
+    }
+    assert!((gain_of(10)[0] - gain_of(100)[0]).abs() > 0.05);
+}
+
+#[test]
+fn a_ramp_moves_a_parameter_over_its_block_to_the_sample() {
+    let s = Scratch::new("ramp");
+    s.scan();
+    let body = |ramp: &str| {
+        format!(
+            "node osc audio.sine freq=440\nnode lfo ctl.lfo rate=3\nnode to ctl.scale low=0 high=2\n\
+             node g {GAIN} ramp={ramp}\nnode out audio.out\nwire lfo.value -> to.value\n\
+             wire to.value -> g.gain\nwire osc.audio -> g.audio\nwire g.audio -> out.audio\n"
+        )
+    };
+    let dry = s.write(
+        "dry.oj",
+        "node osc audio.sine freq=440\nnode out audio.out\nwire osc.audio -> out.audio\n",
+    );
+    let (ok, said, dry, _) = s.render(&dry, "1");
+    assert!(ok, "{said}");
+    let stepped = s.write("stepped.oj", &body("0"));
+    let (ok, said, stepped, _) = s.render(&stepped, "1");
+    assert!(ok, "{said}");
+    let ramped = s.write("ramped.oj", &body("1"));
+    let (ok, said, ramped, _) = s.render(&ramped, "1");
+    assert!(ok, "{said}");
+    let left = |all: &[f32]| -> Vec<f32> { all.iter().step_by(2).copied().collect() };
+    let (stepped, ramped) = (left(&stepped), left(&ramped));
+    assert_eq!(ramped.len(), dry.len());
+    // Each block's value, from the plugin without a ramp, where it is one
+    // number for the whole block: read where the sine is loudest.
+    let blocks = dry.len() / 64;
+    let value: Vec<f64> = (0..blocks)
+        .map(|b| {
+            let i = (b * 64..b * 64 + 64)
+                .max_by(|x, y| dry[*x].abs().total_cmp(&dry[*y].abs()))
+                .unwrap();
+            stepped[i] as f64 / dry[i] as f64
+        })
+        .collect();
+    // With the ramp, frame f of a block is a straight line from the value
+    // before to the block's own, which it reaches on the block's last frame.
+    let mut worst = 0.0f64;
+    for b in 1..blocks {
+        for f in 0..64 {
+            let i = b * 64 + f;
+            let want = value[b - 1] + (value[b] - value[b - 1]) * (f + 1) as f64 / 64.0;
+            worst = worst.max((ramped[i] as f64 - dry[i] as f64 * want).abs());
+        }
+        assert_eq!(
+            ramped[b * 64 + 63],
+            stepped[b * 64 + 63],
+            "block {b} ends on its value"
+        );
+    }
+    assert!(worst < 1e-5, "{worst}");
+    // And it does move within a block: not one number, as without it.
+    let within: Vec<f32> = (100 * 64..101 * 64)
+        .filter(|&i| dry[i].abs() > 0.05)
+        .map(|i| ramped[i] / dry[i])
+        .collect();
+    assert!(
+        within.windows(2).any(|w| (w[0] - w[1]).abs() > 1e-5),
+        "{within:?}"
+    );
+}
+
+const MANY: &str = "clap.org.openjammer.test.many";
+
+#[test]
+fn a_plugin_with_more_parameters_than_ports_reaches_the_rest_by_name() {
+    let s = Scratch::new("many");
+    s.scan();
+    // 200 parameters: the first 128 are ports, the rest are reached by name
+    // in `more`.
+    let manifest = std::fs::read_to_string(s.0.join("index").join(MANY).join("kind.oj")).unwrap();
+    let ports = manifest
+        .lines()
+        .filter(|l| l.starts_with("in  level_"))
+        .count();
+    assert_eq!(ports, 128, "{manifest}");
+    assert!(manifest.contains("in  more value text\n"), "{manifest}");
+    assert!(!manifest.contains("level_150"), "{manifest}");
+    let dry = s.write(
+        "dry.oj",
+        "node osc audio.sine freq=440\nnode out audio.out\nwire osc.audio -> out.audio\n",
+    );
+    let (ok, said, dry, _) = s.render(&dry, "0.1");
+    assert!(ok, "{said}");
+    // The plugin's gain is Level 1 times Level 150: by its port name, or
+    // the name the plugin gives it, or its index.
+    for more in ["level_150=0.5", "Level 150 = 0.5", "149=0.5; level_151=1"] {
+        let patch = s.write(
+            "many.oj",
+            &format!(
+                "node osc audio.sine freq=440\nnode m {MANY} more=\"{more}\"\nnode out audio.out\n\
+                 wire osc.audio -> m.audio\nwire m.audio -> out.audio\n"
+            ),
+        );
+        let (ok, said, got, _) = s.render(&patch, "0.1");
+        assert!(ok, "{said}");
+        let left: Vec<f32> = got.iter().step_by(2).copied().collect();
+        assert_eq!(left.len(), dry.len(), "{more}: the whole render");
+        let differs = left.iter().zip(&dry).position(|(g, d)| *g != d * 0.5);
+        assert_eq!(differs, None, "{more}");
+    }
+    // A name that is no parameter is said, and the rest still plays.
+    let patch = s.write(
+        "typo.oj",
+        &format!(
+            "node osc audio.sine freq=440\nnode m {MANY} more=\"levle_150=0.5\"\nnode out audio.out\n\
+             wire osc.audio -> m.audio\nwire m.audio -> out.audio\n"
+        ),
+    );
+    let (ok, said, _, _) = s.render(&patch, "0.1");
+    assert!(ok, "{said}");
+    assert!(said.contains("has no parameter 'levle_150=0.5'"), "{said}");
+    // What no port reaches is in the plugin's state too: one saved with
+    // Level 150 at a quarter plays at a quarter.
+    let state = s.write(
+        "quarter.state",
+        "ojtest1 value=1 other=0.25 shape=0 played=0",
+    );
+    let patch = s.write(
+        "kept.oj",
+        &format!(
+            "node osc audio.sine freq=440\nnode m {MANY}\nnode out audio.out\n\
+             wire osc.audio -> m.audio\nwire m.audio -> out.audio\n"
+        ),
+    );
+    let (ok, said) = s.oj(&["blob", "add", &patch, &state, "m.state"]);
+    assert!(ok, "{said}");
+    let (ok, said, got, _) = s.render(&patch, "0.1");
+    assert!(ok, "{said}");
+    let left: Vec<f32> = got.iter().step_by(2).copied().collect();
+    assert_eq!(left.len(), dry.len());
+    let differs = left.iter().zip(&dry).position(|(g, d)| *g != d * 0.25);
+    assert_eq!(differs, None, "the state's Level 150");
+}
+
+#[test]
+fn touching_a_control_while_learning_makes_it_a_port_the_patch_keeps() {
+    let s = Scratch::new("learn");
+    s.scan();
+    let patch = s.write(
+        "learn.oj",
+        &format!(
+            "node osc audio.sine freq=440\nnode m {MANY}\nnode out audio.out\n\
+             wire osc.audio -> m.audio\nwire m.audio -> out.audio\n"
+        ),
+    );
+    let served = Serving::start(&s, &patch, &[]);
+    served.wait_for("plugins", "running", Duration::from_secs(20));
+    let listener = Listener::join(&patch);
+    let said = served.tell(&["params", "m"]);
+    assert!(said.contains("param m 0 level_1 port"), "{said}");
+    assert!(said.contains("param m 149 level_150 more"), "{said}");
+    let said = served.tell(&["learn", "m"]);
+    assert!(said.contains("learning m"), "{said}");
+    // The editor's hand turns Level 150, which has no port, to 0.75.
+    served.tell(&["editor-open", "m"]);
+    let heard = listener.until("edited m ", Duration::from_secs(10));
+    assert!(
+        heard.contains(&"learned m.level_150".to_string()),
+        "{heard:#?}"
+    );
+    assert!(
+        heard.contains(&"exposed m.level_150".to_string()),
+        "{heard:#?}"
+    );
+    assert_eq!(heard.last().unwrap(), "edited m unset m.level_150");
+    assert!(
+        heard.iter().any(|l| l == "op set m.level_150 0.75"),
+        "{heard:#?}"
+    );
+    // The plugin played on through it: its editor is still open.
+    let said = served.tell(&["plugins"]);
+    assert!(
+        said.contains("running") && said.contains("editor=open"),
+        "{said}"
+    );
+    let said = served.tell(&["params", "m"]);
+    assert!(said.contains("param m 149 level_150 port"), "{said}");
+    // A port with a value cannot be hidden.
+    let said = served.tell(&["hide", "m", "level_150"]);
+    assert!(said.contains("unset or unwire it first"), "{said}");
+    drop(served);
+    // The patch keeps the choice beside it, and it holds where the plugin
+    // is missing: the value on the new port is kept.
+    let kept = s.0.join("learn.oj.plugins").join(MANY);
+    let ports = std::fs::read_to_string(kept.join("ports")).unwrap();
+    assert!(ports.lines().any(|l| l == "149"), "{ports}");
+    assert!(std::fs::read_to_string(kept.join("kind.oj"))
+        .unwrap()
+        .contains("in  level_150 value"),);
+    let (ok, said) = s.oj(&["check", &patch]);
+    assert!(ok, "{said}");
+    let elsewhere = [("OJ_PLUGINS", s.path("empty"))];
+    let elsewhere: Vec<(&str, &str)> = elsewhere.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    let (ok, said) = s.oj_with(&["check", &patch], &elsewhere);
+    assert!(ok, "the stub has the chosen port: {said}");
+    let (ok, said) = s.oj_with(&["op", &patch, "set", "m.level_150", "0.5"], &elsewhere);
+    assert!(ok, "{said}");
+}
+
+/// The state a served node's plugin saves now, as text.
+fn saved_state(s: &Scratch, served: &Serving, patch: &str, node: &str) -> String {
+    let saved = served.tell(&["save", node]);
+    assert!(
+        saved.contains(&format!("op set {node}.state blob:")),
+        "{saved}"
+    );
+    let text = std::fs::read_to_string(patch).unwrap();
+    let last = text.lines().rev().find(|l| l.contains("blob:")).unwrap();
+    let hash = last
+        .split("blob:")
+        .nth(1)
+        .unwrap()
+        .split(':')
+        .next()
+        .unwrap();
+    let name = Path::new(patch).file_name().unwrap().to_string_lossy();
+    std::fs::read_to_string(s.0.join(format!("{name}.blobs")).join(hash)).unwrap()
+}
+
+#[test]
+fn a_value_set_by_name_comes_back_when_its_port_is_hidden_again() {
+    let s = Scratch::new("more-back");
+    s.scan();
+    let patch = s.write(
+        "back.oj",
+        &format!(
+            "node osc audio.sine freq=440\nnode m {MANY} more=\"level_150=0.5\"\nnode out audio.out\n\
+             wire osc.audio -> m.audio\nwire m.audio -> out.audio\n"
+        ),
+    );
+    let served = Serving::start(&s, &patch, &[]);
+    served.wait_for("plugins", "running", Duration::from_secs(20));
+    let settle = || std::thread::sleep(Duration::from_millis(300));
+    settle();
+    assert!(saved_state(&s, &served, &patch, "m").contains(" other=0.5"));
+    // Exposed, the port plays its own value, not the one set by name.
+    let said = served.tell(&["expose", "m", "level_150"]);
+    assert!(!said.contains("problem"), "{said}");
+    settle();
+    let state = saved_state(&s, &served, &patch, "m");
+    assert!(state.contains(" other=1"), "{state}");
+    // Hidden again, the value set by name is sent again.
+    let said = served.tell(&["hide", "m", "level_150"]);
+    assert!(!said.contains("problem"), "{said}");
+    settle();
+    let state = saved_state(&s, &served, &patch, "m");
+    assert!(state.contains(" other=0.5"), "{state}");
+}
+
+#[test]
+fn the_patch_values_go_again_over_a_state_given_while_playing() {
+    let s = Scratch::new("state-again");
+    s.scan();
+    let patch = gain_patch(&s, "again.oj", false);
+    let served = Serving::start(&s, &patch, &[]);
+    served.wait_for("plugins", "running", Duration::from_secs(20));
+    let settle = || std::thread::sleep(Duration::from_millis(300));
+    settle();
+    let saved = served.tell(&["save", "g"]);
+    let blob = saved
+        .split("op set g.state ")
+        .nth(1)
+        .and_then(|rest| rest.split_whitespace().next())
+        .unwrap_or_else(|| panic!("{saved}"))
+        .to_string();
+    served.tell(&["set", "g.gain", "0.75"]);
+    settle();
+    let state = saved_state(&s, &served, &patch, "g");
+    assert!(state.starts_with("ojtest1 value=0.75 "), "{state}");
+    // A state saved at 0.5, given back: the patch still says 0.75.
+    let said = served.tell(&["set", "g.state", &blob]);
+    assert!(!said.contains("problem"), "{said}");
+    settle();
+    let state = saved_state(&s, &served, &patch, "g");
+    assert!(state.starts_with("ojtest1 value=0.75 "), "{state}");
+}
+
+#[test]
+fn a_control_with_no_port_turned_in_the_editor_goes_into_more() {
+    let s = Scratch::new("more-edit");
+    s.scan();
+    let patch = s.write(
+        "more.oj",
+        &format!(
+            "node osc audio.sine freq=440\nnode m {MANY} more=\"level_151=1\"\nnode out audio.out\n\
+             wire osc.audio -> m.audio\nwire m.audio -> out.audio\n"
+        ),
+    );
+    let served = Serving::start(&s, &patch, &[]);
+    served.wait_for("plugins", "running", Duration::from_secs(20));
+    let listener = Listener::join(&patch);
+    served.tell(&["editor-open", "m"]);
+    let heard = listener.until("edited m ", Duration::from_secs(10));
+    assert!(
+        heard
+            .iter()
+            .any(|l| l == "op set m.more \"level_151=1; level_150=0.75\""),
+        "{heard:#?}"
+    );
+    assert_eq!(heard.last().unwrap(), "edited m set m.more \"level_151=1\"");
+    // Exposed by a client, by name, it is a port from then on.
+    let said = served.tell(&["expose", "m", "level_160"]);
+    assert!(!said.contains("problem"), "{said}");
+    let said = served.tell(&["params", "m"]);
+    assert!(said.contains("param m 159 level_160 port"), "{said}");
+    let said = served.tell(&["hide", "m", "level_160"]);
+    assert!(!said.contains("problem"), "{said}");
+    let said = served.tell(&["params", "m"]);
+    assert!(said.contains("param m 159 level_160 more"), "{said}");
+}
+
+/// What the gain plugin could reach, served with `env`: the words its saved
+/// state adds, and the `plugins` line.
+fn reached(s: &Scratch, name: &str, env: &[(&str, &str)]) -> (String, String) {
+    let patch = gain_patch(s, name, false);
+    let served = Serving::start_with(s, &patch, &[], env);
+    let report = served.wait_for("plugins", "running", Duration::from_secs(20));
+    let saved = served.tell(&["save", "g"]);
+    assert!(saved.contains("op set g.state blob:"), "{saved}");
+    let text = std::fs::read_to_string(&patch).unwrap();
+    let hash = text.lines().last().unwrap().split("blob:").nth(1).unwrap();
+    let hash = hash.split(':').next().unwrap();
+    let blobs = s.0.join(format!("{name}.blobs"));
+    let state = std::fs::read_to_string(blobs.join(hash)).unwrap();
+    (state, report)
+}
+
+#[test]
+fn a_plugin_host_reads_only_its_folder_and_opens_no_network() {
+    let s = Scratch::new("confined");
+    s.scan();
+    let secret = s.write("secret.txt", "not for plugins");
+    let snoop = [("OJ_TEST_SNOOP", secret.as_str())];
+    let (state, report) = reached(&s, "shut.oj", &snoop);
+    if report.contains("confined=no") {
+        eprintln!("skipped: this kernel cannot confine the plugin host");
+        return;
+    }
+    assert!(report.contains("confined=yes"), "{report}");
+    assert!(
+        state.ends_with(" read=denied write=denied net=denied"),
+        "{state}"
+    );
+    // The same plugin unconfined, as the open mode allows when asked:
+    // the checks above are real.
+    let open = [
+        ("OJ_TEST_SNOOP", secret.as_str()),
+        ("OJ_PLUGINS_UNCONFINED", "1"),
+    ];
+    let (state, report) = reached(&s, "open.oj", &open);
+    assert!(report.contains("confined=no"), "{report}");
+    assert!(state.ends_with(" read=ok write=ok net=ok"), "{state}");
+}
+
+#[test]
+fn in_cautious_mode_a_plugin_runs_only_when_its_file_is_allowed() {
+    let s = Scratch::new("cautious");
+    s.scan();
+    let patch = gain_patch(&s, "c.oj", false);
+    let grants = s.path("grants");
+    let out = s.path("c.wav");
+    let render = |env: &[(&str, &str)]| {
+        s.oj_with(&["render", &patch, "--seconds", "0.1", "--out", &out], env)
+    };
+    let cautious = [("OJ_TRUST", "cautious"), ("OJ_GRANTS", grants.as_str())];
+    let (ok, said) = render(&cautious);
+    assert!(!ok, "{said}");
+    assert!(
+        said.contains("the trust mode is cautious: this file")
+            && said.contains(&format!("oj grant {GAIN}")),
+        "{said}"
+    );
+    // Allowed by the SHA-256 of the file, as `oj grant` writes it (the test
+    // writes the line itself, into a grants file of its own).
+    let file = s.0.join("clap/oj-test.clap");
+    let hash = oj::hash::hex(&oj::hash::of(&std::fs::read(&file).unwrap()));
+    std::fs::write(&grants, format!("allow-plugin {hash} {GAIN}\n")).unwrap();
+    let (ok, said) = render(&cautious);
+    if said.contains("cannot be confined") {
+        // Cautious runs nothing unconfined: on a kernel that cannot confine
+        // the host, the plugin does not run, and says why.
+        assert!(!ok, "{said}");
+        eprintln!("skipped the rest: this kernel cannot confine the plugin host");
+        return;
+    }
+    assert!(ok, "{said}");
+    // Another file under the same name is not the one allowed.
+    let mut bytes = std::fs::read(&file).unwrap();
+    bytes.extend_from_slice(b"changed");
+    std::fs::write(&file, bytes).unwrap();
+    let (ok, said) = render(&cautious);
+    assert!(!ok && said.contains("is not allowed"), "{said}");
+    // Locked runs no plugin at all.
+    let (ok, said) = render(&[("OJ_TRUST", "locked"), ("OJ_GRANTS", grants.as_str())]);
+    assert!(!ok && said.contains("the trust mode is locked"), "{said}");
+}
+
+/// What `org.openjammer.test.tone` plays for key 69 from frame 0: the same
+/// arithmetic as the plugin, in the same order.
+fn tone(level: f64, velocity: f64, square: bool, frames: usize) -> Vec<f32> {
+    let step = 440.0 / 48_000.0;
+    let mut phase = 0.0f64;
+    (0..frames)
+        .map(|_| {
+            let shaped = match square {
+                true if phase < 0.5 => 1.0,
+                true => -1.0,
+                false => 4.0 * (phase - 0.5f64).abs() - 1.0,
+            };
+            phase += step;
+            if phase >= 1.0 {
+                phase -= 1.0;
+            }
+            (level * velocity * shaped) as f32
+        })
+        .collect()
+}
+
+/// A patch that plays key 69 for a quarter of a second, every half second.
+fn melody(state: &str) -> String {
+    format!(
+        "node beat ctl.pulse rate=4\nnode seq note.steps s1=69 s2=-1 length=2 velocity=0.8\n\
+         node s {TONE} level=0.5{state}\nnode out audio.out\n\
+         wire beat.tick -> seq.step\nwire seq.notes -> s.notes\nwire s.audio -> out.audio\n"
+    )
+}
+
+#[test]
+fn notes_reach_an_instrument_on_their_frames() {
+    let s = Scratch::new("notes");
+    s.scan();
+    let patch = s.write("melody.oj", &melody(""));
+    let (ok, said, got, channels) = s.render(&patch, "1");
+    assert!(ok, "{said}");
+    assert_eq!((channels, got.len()), (1, 48_000));
+    // A note-on at frames 0 and 24000, a note-off at 12000 and 36000.
+    let velocity = ((0.8f32 * 65535.0 + 0.5) as u32) as f64 / 65535.0;
+    let note = tone(0.5, velocity, false, 12_000);
+    assert_eq!(&got[..12_000], &note[..], "the first note");
+    assert!(got[12_000..24_000].iter().all(|x| *x == 0.0), "the rest");
+    assert_eq!(
+        &got[24_000..36_000],
+        &note[..],
+        "the second note starts anew"
+    );
+    assert!(got[36_000..].iter().all(|x| *x == 0.0));
+}
+
+#[test]
+fn notes_reach_an_instrument_that_takes_only_midi_on_their_frames() {
+    let s = Scratch::new("midi-notes");
+    s.scan();
+    let patch = s.write(
+        "melody.oj",
+        &melody("").replace(TONE, "clap.org.openjammer.test.miditone"),
+    );
+    let (ok, said, got, channels) = s.render(&patch, "1");
+    assert!(ok, "{said}");
+    assert_eq!((channels, got.len()), (1, 48_000));
+    // The same notes as for the tone, as MIDI: the velocity in seven bits.
+    let velocity = ((0.8f32 * 65535.0 + 0.5) as u32) as f64 / 65535.0;
+    let velocity = (velocity * 127.0).round() / 127.0;
+    let note = tone(0.5, velocity, false, 12_000);
+    assert_eq!(&got[..12_000], &note[..], "the first note");
+    assert!(got[12_000..24_000].iter().all(|x| *x == 0.0), "the rest");
+    assert_eq!(&got[24_000..36_000], &note[..], "the second note");
+    assert!(got[36_000..].iter().all(|x| *x == 0.0));
+}
+
+#[test]
+fn state_is_a_blob_that_restores_and_saves() {
+    let s = Scratch::new("state");
+    s.scan();
+    // A state no parameter reaches: the square shape, and notes played.
+    let state = s.write("square.state", "ojtest1 value=0.5 shape=1 played=7");
+    let patch = s.write("melody.oj", &melody(""));
+    let (ok, said) = s.oj(&["blob", "add", &patch, &state, "s.state"]);
+    assert!(ok, "{said}");
+    let (ok, said, got, _) = s.render(&patch, "1");
+    assert!(ok, "{said}");
+    let velocity = ((0.8f32 * 65535.0 + 0.5) as u32) as f64 / 65535.0;
+    assert_eq!(&got[..12_000], &tone(0.5, velocity, true, 12_000)[..]);
+    // A served patch saves what the plugin holds now as a blob beside it,
+    // with an op that can be undone.
+    let mut served = Serving::start(&s, &patch, &[]);
+    served.wait_for("plugins", "running", Duration::from_secs(20));
+    std::thread::sleep(Duration::from_millis(600));
+    let said = served.tell(&["save", "s"]);
+    assert!(said.contains("undo set s.state blob:"), "{said}");
+    served.stop();
+    let text = std::fs::read_to_string(&patch).unwrap();
+    let last = text.lines().last().unwrap();
+    let hash = last
+        .split("blob:")
+        .nth(1)
+        .unwrap()
+        .split(':')
+        .next()
+        .unwrap();
+    let saved = std::fs::read_to_string(s.0.join("melody.oj.blobs").join(hash)).unwrap();
+    assert!(
+        saved.starts_with("ojtest1 value=0.5 shape=1 played="),
+        "{saved}"
+    );
+    let played: u64 = saved.rsplit('=').next().unwrap().parse().unwrap();
+    assert!(
+        played > 7,
+        "it counted on from the state it was given: {saved}"
+    );
+    // The saved state renders as the one it came from.
+    let (ok, said, again, _) = s.render(&patch, "1");
+    assert!(ok, "{said}");
+    assert_eq!(again, got);
+}
+
+#[test]
+fn a_plugin_that_crashes_stops_its_node_and_the_rest_plays_on() {
+    let s = Scratch::new("crash");
+    s.scan();
+    // The instrument crashes on its tenth block. The saw beside it plays on.
+    let patch = s.write(
+        "crash.oj",
+        "node saw audio.saw freq=110 level=0.2\nnode c clap.org.openjammer.test.crash after=10\n\
+         node m audio.mix\nnode out audio.out\nnode quiet audio.sine freq=440 level=0\n\
+         wire quiet.audio -> c.audio\nwire c.audio -> m.a\nwire saw.audio -> m.b\n\
+         wire m.audio -> out.audio\n",
+    );
+    let (ok, said, got, _) = s.render(&patch, "1");
+    assert!(
+        !ok,
+        "a stopped node fails the render, as a failed kind does"
+    );
+    assert!(
+        said.contains(&format!("node 'c' stopped: its plugin host ended{ABORTED}")),
+        "{said}"
+    );
+    assert_eq!(got.len(), 48_000, "the whole second was rendered");
+    let late = &got[got.len() - 4800..];
+    assert!(
+        late.iter().any(|x| x.abs() > 0.1),
+        "the saw plays to the end"
+    );
+}
+
+const HANG: &str = "clap.org.openjammer.test.hang";
+
+/// A sine through the plugin that hangs in its tenth block, beside a saw.
+fn hanging() -> String {
+    format!(
+        "node saw audio.saw freq=110 level=0.2\nnode h {HANG} after=10\n\
+         node m audio.mix\nnode out audio.out\nnode quiet audio.sine freq=440 level=0\n\
+         wire quiet.audio -> h.audio\nwire h.audio -> m.a\nwire saw.audio -> m.b\n\
+         wire m.audio -> out.audio\n"
+    )
+}
+
+#[test]
+fn a_plugin_that_hangs_in_a_render_stops_its_node_and_the_render_ends() {
+    let s = Scratch::new("hang-render");
+    s.scan();
+    let patch = s.write("hang.oj", &hanging());
+    let out = format!("{patch}.wav");
+    let mut child = s
+        .command(
+            &[
+                "render",
+                &patch,
+                "--seconds",
+                "1",
+                "--rate",
+                "48000",
+                "--out",
+                &out,
+            ],
+            &[("OJ_PLUGIN_STALL_MS", "500")],
+        )
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("oj runs");
+    // The host beats on from its other threads: without a watch on the
+    // block itself the render would wait for ever.
+    let began = Instant::now();
+    while child.try_wait().unwrap().is_none() {
+        if began.elapsed() > Duration::from_secs(60) {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("the render waited for ever on a plugin that hangs");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let output = child.wait_with_output().unwrap();
+    let mut said = String::from_utf8_lossy(&output.stdout).into_owned();
+    said.push_str(&String::from_utf8_lossy(&output.stderr));
+    assert!(
+        !output.status.success(),
+        "a stopped node fails the render: {said}"
+    );
+    assert!(
+        said.contains("node 'h' stopped: its plugin hung: a block did not come back in 0.5 s"),
+        "{said}"
+    );
+    let (got, _) = read_wav(Path::new(&out));
+    assert_eq!(got.len(), 48_000, "the whole second was rendered");
+    assert!(
+        got[got.len() - 4800..].iter().any(|x| x.abs() > 0.1),
+        "the saw plays to the end"
+    );
+}
+
+#[test]
+fn a_served_plugin_that_hangs_is_stopped_and_restarts() {
+    let s = Scratch::new("hang-serve");
+    s.scan();
+    let patch = s.write("hang.oj", &hanging());
+    let mut served = Serving::start_with(&s, &patch, &[], &[("OJ_PLUGIN_STALL_MS", "500")]);
+    let said = served.wait_for("plugins", "stopped", Duration::from_secs(20));
+    assert!(
+        said.contains("its plugin hung: a block did not come back in 0.5 s"),
+        "{said}"
+    );
+    let before = served.tell(&["time"]);
+    std::thread::sleep(Duration::from_millis(300));
+    assert_ne!(before, served.tell(&["time"]), "the engine plays on");
+    // The person recovers: the plugin is told not to hang so soon, and a
+    // restart starts a new host that keeps running.
+    let said = served.tell(&["set", "h.after", "100000"]);
+    assert!(said.contains("undo set h.after 10"), "{said}");
+    let said = served.tell(&["restart", "h"]);
+    assert!(said.trim_end().ends_with("ok"), "{said}");
+    served.wait_for("plugins", "running", Duration::from_secs(20));
+    std::thread::sleep(Duration::from_secs(1));
+    let said = served.tell(&["plugins"]);
+    assert!(said.contains("running"), "{said}");
+    served.stop();
+}
+
+#[test]
+fn a_patch_whose_plugin_is_missing_keeps_its_wires_values_and_state() {
+    let s = Scratch::new("missing");
+    s.scan();
+    let patch = s.write(
+        "wet.oj",
+        &format!(
+            "node osc audio.sine freq=440\nnode g {GAIN} gain=0.25\nnode out audio.out\n\
+             wire osc.audio -> g.audio\nwire g.audio -> out.audio\n"
+        ),
+    );
+    let state = s.write("g.state", "ojtest1 value=0.25 shape=0 played=0");
+    let (ok, said) = s.oj(&["blob", "add", &patch, &state, "g.state"]);
+    assert!(ok, "{said}");
+    let before = std::fs::read_to_string(&patch).unwrap();
+    // On a computer without the plugin: an index that is empty.
+    let elsewhere = [("OJ_PLUGINS", s.path("empty"))];
+    let elsewhere: Vec<(&str, &str)> = elsewhere.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    let (ok, said) = s.oj_with(&["check", &patch], &elsewhere);
+    assert!(ok, "the stub compiles with its wires: {said}");
+    let (ok, said) = s.oj_with(&["kinds", &patch], &elsewhere);
+    assert!(
+        ok && said.contains("(plugin missing here: Test Gain (Openjammer))"),
+        "{said}"
+    );
+    let out = s.path("stub.wav");
+    let (ok, said) = s.oj_with(
+        &["render", &patch, "--seconds", "0.1", "--out", &out],
+        &elsewhere,
+    );
+    assert!(ok, "a missing plugin is a note, not a failure: {said}");
+    assert!(said.contains("Missing: Test Gain (Openjammer)"), "{said}");
+    // An effect lets the sound through, widened to what its output gives.
+    let (stub, channels) = read_wav(Path::new(&out));
+    assert_eq!(channels, 2);
+    assert!(
+        stub.iter().any(|x| x.abs() > 0.4),
+        "the dry sine, at full level"
+    );
+    // A value can still be set, and the file keeps what it held.
+    let (ok, said) = s.oj_with(&["op", &patch, "set", "g.gain", "0.75"], &elsewhere);
+    assert!(ok, "{said}");
+    let after = std::fs::read_to_string(&patch).unwrap();
+    assert_eq!(after, format!("{before}set g.gain 0.75\n"));
+    // Back where the plugin is, it plays with the same values.
+    let (ok, said, wet, _) = s.render(&patch, "0.1");
+    assert!(ok, "{said}");
+    assert!(wet.iter().all(|x| x.abs() <= 0.5 * 0.75 + 1e-6));
+    assert!(wet.iter().any(|x| x.abs() > 0.3));
+}
+
+/// An `oj serve` with plugins that is ended when the test is.
+struct Serving<'a> {
+    child: Child,
+    patch: String,
+    scratch: &'a Scratch,
+}
+
+impl<'a> Serving<'a> {
+    fn start(scratch: &'a Scratch, patch: &str, more: &[&str]) -> Serving<'a> {
+        Serving::start_with(scratch, patch, more, &[])
+    }
+
+    fn start_with(
+        scratch: &'a Scratch,
+        patch: &str,
+        more: &[&str],
+        env: &[(&str, &str)],
+    ) -> Serving<'a> {
+        let mut args = vec!["serve", patch, "--device", "null"];
+        args.extend_from_slice(more);
+        let mut env = env.to_vec();
+        env.push(("OJ_PLUGIN_DEADLINE_MS", "1000"));
+        let child = scratch
+            .command(&args, &env)
+            .stdout(Stdio::null())
+            .spawn()
+            .expect("oj serve starts");
+        let sock = format!("{patch}.sock");
+        let started = Instant::now();
+        while !Path::new(&sock).exists() {
+            assert!(
+                started.elapsed().as_secs() < 60,
+                "the engine never listened"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        Serving {
+            child,
+            patch: patch.to_string(),
+            scratch,
+        }
+    }
+
+    fn tell(&self, line: &[&str]) -> String {
+        let mut args = vec!["tell", self.patch.as_str()];
+        args.extend_from_slice(line);
+        self.scratch.oj(&args).1
+    }
+
+    /// Ask until the answer holds `word`.
+    fn wait_for(&self, ask: &str, word: &str, patience: Duration) -> String {
+        let began = Instant::now();
+        loop {
+            let said = self.tell(&[ask]);
+            if said.contains(word) {
+                return said;
+            }
+            assert!(began.elapsed() < patience, "never '{word}': {said}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    fn stop(&mut self) {
+        self.tell(&["stop"]);
+        let began = Instant::now();
+        while self.child.try_wait().unwrap().is_none() {
+            assert!(began.elapsed().as_secs() < 30, "the engine did not stop");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
+impl Drop for Serving<'_> {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+// Killed with a Unix signal.
+#[cfg(unix)]
+#[test]
+fn a_served_plugin_plays_stops_when_its_host_is_killed_and_restarts() {
+    let s = Scratch::new("serve");
+    s.scan();
+    let patch = s.write(
+        "live.oj",
+        &format!(
+            "node osc audio.sine freq=440\nnode g {GAIN} gain=0.5\nnode out audio.out\n\
+             wire osc.audio -> g.audio\nwire g.audio -> out.audio\n"
+        ),
+    );
+    let capture = s.path("live.wav");
+    let mut served = Serving::start(&s, &patch, &["--capture", &capture]);
+    let said = served.wait_for("plugins", "running", Duration::from_secs(20));
+    let pid: u32 = said
+        .split_whitespace()
+        .find_map(|w| w.strip_prefix("pid="))
+        .and_then(|p| p.parse().ok())
+        .expect("the host's process");
+    assert!(pid > 0, "{said}");
+    // A value set from a client reaches the plugin.
+    let said = served.tell(&["set", "g.gain", "0.25"]);
+    assert!(said.contains("undo set g.gain 0.5"), "{said}");
+    // Killing the host stops the node, and only it: time goes on.
+    let killed = Command::new("kill").args(["-9", &pid.to_string()]).status();
+    assert!(killed.is_ok_and(|s| s.success()));
+    let said = served.wait_for("plugins", "stopped", Duration::from_secs(10));
+    assert!(
+        said.contains("its plugin host ended (signal 9 (killed))"),
+        "{said}"
+    );
+    let before = served.tell(&["time"]);
+    std::thread::sleep(Duration::from_millis(300));
+    let after = served.tell(&["time"]);
+    assert_ne!(before, after, "the engine plays on");
+    // Restart brings it back, with the values the patch gives it.
+    let said = served.tell(&["restart", "g"]);
+    assert!(said.trim_end().ends_with("ok"), "{said}");
+    let said = served.wait_for("plugins", "running", Duration::from_secs(20));
+    assert!(!said.contains(&format!("pid={pid} ")), "a new host: {said}");
+    std::thread::sleep(Duration::from_millis(300));
+    served.stop();
+    let (heard, channels) = read_wav(Path::new(&capture));
+    assert_eq!(channels, 2);
+    let quarter = heard.iter().filter(|x| x.abs() > 0.1).count();
+    assert!(quarter > 1000, "the plugin was heard");
+    // While it was stopped the effect let the sine through untouched (0.5),
+    // and with the plugin it is never louder than that.
+    assert!(heard.iter().all(|x| x.abs() <= 0.5 + 1e-6));
+    assert!(
+        heard.iter().any(|x| x.abs() > 0.45),
+        "the sine went through while stopped"
+    );
+}
+
+#[test]
+fn an_unconfined_host_says_so_whatever_its_engine_was_told() {
+    let s = Scratch::new("said-confined");
+    s.scan();
+    let patch = s.write(
+        "p.oj",
+        &format!("node osc audio.sine\nnode g {GAIN}\nnode out audio.out\nwire osc.audio -> g.audio\nwire g.audio -> out.audio\n"),
+    );
+    let served = Serving::start_with(
+        &s,
+        &patch,
+        &[],
+        &[("OJ_PLUGINS_UNCONFINED", "1"), ("OJ_CONFINED", "yes")],
+    );
+    let said = served.wait_for("plugins", "running", Duration::from_secs(20));
+    assert!(said.contains("confined=no"), "{said}");
+}
+
+#[test]
+fn a_late_plugin_is_let_go_for_its_block_and_counted() {
+    let s = Scratch::new("late");
+    s.scan();
+    let patch = s.write(
+        "slow.oj",
+        "node osc audio.sine freq=440\nnode w clap.org.openjammer.test.slow delay=20\n\
+         node out audio.out\nwire osc.audio -> w.audio\nwire w.audio -> out.audio\n",
+    );
+    let child = s
+        .command(&["serve", &patch], &[("OJ_PLUGIN_DEADLINE_MS", "2")])
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut served = Serving {
+        child,
+        patch: patch.clone(),
+        scratch: &s,
+    };
+    let sock = format!("{patch}.sock");
+    let began = Instant::now();
+    while !Path::new(&sock).exists() {
+        assert!(began.elapsed().as_secs() < 60);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let said = served.wait_for("plugins", "late=", Duration::from_secs(20));
+    std::thread::sleep(Duration::from_millis(500));
+    let said2 = served.tell(&["plugins"]);
+    let late = |text: &str| -> u64 {
+        text.split_whitespace()
+            .find_map(|w| w.strip_prefix("late="))
+            .and_then(|n| n.parse().ok())
+            .unwrap_or(0)
+    };
+    assert!(late(&said2) > 10, "{said}\n{said2}");
+    assert!(
+        said2.contains("running"),
+        "a late plugin is not stopped: {said2}"
+    );
+    served.stop();
+}
+
+const DELAY: &str = "clap.org.openjammer.test.delay";
+
+/// A sine of 240 Hz through the delay plugin, which plays it 100 frames (half
+/// a cycle) late, mixed with the same sine straight from the oscillator.
+/// Lined up, the two add to twice the sine; a hundred frames apart, they
+/// cancel.
+fn beside_a_delay() -> String {
+    format!(
+        "node osc audio.sine freq=240 level=0.25\nnode d {DELAY}\nnode m audio.mix\nnode out audio.out\n\
+         wire osc.audio -> d.audio\nwire d.audio -> m.a\nwire osc.audio -> m.b\nwire m.audio -> out.audio\n"
+    )
+}
+
+#[test]
+fn a_render_with_latency_gives_values_only_for_the_time_asked() {
+    let s = Scratch::new("late-values");
+    s.scan();
+    let probed = |name: &str, patch: String| {
+        let patch = s.write(
+            name,
+            &format!("{patch}node lfo ctl.lfo rate=1\nnode read ctl.probe rate=1000\nwire lfo.value -> read.a\n"),
+        );
+        let csv = s.path(&format!("{name}.csv"));
+        let out = s.path(&format!("{name}.wav"));
+        let (ok, said) = s.oj(&[
+            "render",
+            &patch,
+            "--seconds",
+            "0.1",
+            "--rate",
+            "48000",
+            "--out",
+            &out,
+            "--values",
+            &csv,
+        ]);
+        assert!(ok, "{said}");
+        std::fs::read_to_string(&csv).unwrap()
+    };
+    let plain = "node osc audio.sine\nnode out audio.out\nwire osc.audio -> out.audio\n";
+    // The delay makes the render run 100 frames longer, for the sound only.
+    assert_eq!(
+        probed("late.oj", beside_a_delay()),
+        probed("plain.oj", plain.to_string())
+    );
+}
+
+#[test]
+fn a_plugin_that_reports_latency_has_the_paths_beside_it_lined_up() {
+    let s = Scratch::new("latency");
+    s.scan();
+    let dry = s.write(
+        "dry.oj",
+        "node osc audio.sine freq=240 level=0.25\nnode out audio.out\nwire osc.audio -> out.audio\n",
+    );
+    let (ok, said, dry, _) = s.render(&dry, "0.5");
+    assert!(ok, "{said}");
+    let patch = s.write("lined.oj", &beside_a_delay());
+    let (ok, said, got, channels) = s.render(&patch, "0.5");
+    assert!(ok, "{said}");
+    assert!(
+        said.contains("comes out 100 frames late"),
+        "the render says how late: {said}"
+    );
+    // The render runs 100 frames longer and leaves them out at its start,
+    // so the file lines up with the patch's own time, to the sample.
+    assert_eq!((channels, got.len()), (1, dry.len()));
+    let differs = got.iter().zip(&dry).position(|(g, d)| *g != d + d);
+    assert_eq!(differs, None, "the mix is twice the dry sine");
+    assert!(got.iter().any(|x| x.abs() > 0.49));
+}
+
+#[test]
+fn a_served_patch_lines_up_a_plugin_latency_too() {
+    let s = Scratch::new("latency-live");
+    s.scan();
+    let patch = s.write("lined.oj", &beside_a_delay());
+    let capture = s.path("lined.wav");
+    let mut served = Serving::start(&s, &patch, &["--capture", &capture]);
+    let said = served.wait_for("plugins", "running", Duration::from_secs(20));
+    assert!(said.contains("latency=100"), "{said}");
+    assert!(said.contains("latency 100"), "{said}");
+    std::thread::sleep(Duration::from_millis(500));
+    served.stop();
+    let (heard, _) = read_wav(Path::new(&capture));
+    assert!(heard.len() > 4800, "{}", heard.len());
+    // Out of step by half a cycle the two would cancel; in step they make
+    // twice the sine, all the way through: below the knee of the output's
+    // soft clip, every cycle of 200 frames peaks at 0.5.
+    let tail = &heard[heard.len() / 2..];
+    for window in tail.chunks(200) {
+        let peak = window.iter().fold(0f32, |m, x| m.max(x.abs()));
+        assert!(
+            window.len() < 200 || peak > 0.49,
+            "a cycle peaked at {peak}"
+        );
+    }
+}
+
+/// A client of a served patch that hears everything the engine tells.
+struct Listener {
+    heard: std::sync::mpsc::Receiver<String>,
+    _write: Box<dyn std::io::Write + Send>,
+}
+
+impl Listener {
+    fn join(patch: &str) -> Listener {
+        use std::io::BufRead;
+        let (read, write) = oj::serve::connect(Path::new(patch)).expect("a client joins");
+        let (tx, heard) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for line in read.lines() {
+                let Ok(line) = line else { return };
+                if tx.send(line).is_err() {
+                    return;
+                }
+            }
+        });
+        Listener {
+            heard,
+            _write: write,
+        }
+    }
+
+    /// Every line heard until one holds `word`, that one included.
+    fn until(&self, word: &str, patience: Duration) -> Vec<String> {
+        let began = Instant::now();
+        let mut lines = Vec::new();
+        loop {
+            let left = patience.saturating_sub(began.elapsed());
+            match self.heard.recv_timeout(left) {
+                Ok(line) => {
+                    let found = line.contains(word);
+                    lines.push(line);
+                    if found {
+                        return lines;
+                    }
+                }
+                Err(_) => panic!("never heard '{word}': {lines:#?}"),
+            }
+        }
+    }
+
+    /// What is heard in the next while.
+    fn during(&self, time: Duration) -> Vec<String> {
+        let began = Instant::now();
+        let mut lines = Vec::new();
+        while let Ok(line) = self
+            .heard
+            .recv_timeout(time.saturating_sub(began.elapsed()))
+        {
+            lines.push(line);
+        }
+        lines
+    }
+}
+
+fn gain_patch(s: &Scratch, name: &str, wired: bool) -> String {
+    let more = if wired {
+        "node lfo ctl.lfo rate=0.01\nnode to ctl.scale low=0.5 high=0.5\nwire lfo.value -> to.value\nwire to.value -> g.gain\n"
+    } else {
+        ""
+    };
+    s.write(
+        name,
+        &format!(
+            "node osc audio.sine freq=440\nnode g {GAIN} gain=0.5\nnode out audio.out\n\
+             wire osc.audio -> g.audio\nwire g.audio -> out.audio\n{more}"
+        ),
+    )
+}
+
+#[test]
+fn a_change_made_in_a_plugin_editor_comes_back_as_one_undoable_edit() {
+    let s = Scratch::new("editor");
+    s.scan();
+    let patch = gain_patch(&s, "edit.oj", false);
+    let served = Serving::start(&s, &patch, &[]);
+    served.wait_for("plugins", "running", Duration::from_secs(20));
+    let listener = Listener::join(&patch);
+    // No display here: the test plugin's editor is a stub with no window,
+    // and its hand turns the gain from 0.5 to 0.25 in a gesture of four
+    // steps, 20 ms apart, on a timer the plugin host runs.
+    let said = served.tell(&["editor-open", "g"]);
+    assert!(said.trim_end().ends_with("ok"), "{said}");
+    let heard = listener.until("edited g ", Duration::from_secs(10));
+    assert!(heard.contains(&"editor g open".to_string()), "{heard:#?}");
+    // The values became ops, at most one every tenth of a second: fewer than
+    // the editor's steps, and the last is where the hand stopped.
+    let ops: Vec<&String> = heard
+        .iter()
+        .filter(|l| l.starts_with("op set g.gain"))
+        .collect();
+    assert!(!ops.is_empty() && ops.len() < 4, "{heard:#?}");
+    assert_eq!(ops.last().unwrap().as_str(), "op set g.gain 0.25");
+    // One line tells how to undo the whole gesture: back to where it began.
+    assert_eq!(heard.last().unwrap(), "edited g set g.gain 0.5");
+    let text = std::fs::read_to_string(&patch).unwrap();
+    assert!(text.ends_with("set g.gain 0.25\n"), "{text}");
+    // The plugin holds the value it set, and the patch did not send its
+    // old one back: what the plugin saves says 0.25, long after.
+    std::thread::sleep(Duration::from_millis(1500));
+    let saved = served.tell(&["save", "g"]);
+    assert!(saved.contains("op set g.state blob:"), "{saved}");
+    let quiet = listener.during(Duration::from_millis(300));
+    assert!(
+        quiet.iter().all(|l| !l.starts_with("op set g.gain")),
+        "no echo: {quiet:#?}"
+    );
+    let text = std::fs::read_to_string(&patch).unwrap();
+    let hash = text
+        .lines()
+        .last()
+        .unwrap()
+        .split("blob:")
+        .nth(1)
+        .unwrap()
+        .split(':')
+        .next()
+        .unwrap()
+        .to_string();
+    let state = std::fs::read_to_string(s.0.join("edit.oj.blobs").join(hash)).unwrap();
+    assert!(state.starts_with("ojtest1 value=0.25 "), "{state}");
+    // Undoing the edit as a client would: the plugin follows the patch.
+    let said = served.tell(&["set", "g.gain", "0.5"]);
+    assert!(said.contains("undo set g.gain 0.25"), "{said}");
+    std::thread::sleep(Duration::from_millis(300));
+    served.tell(&["save", "g"]);
+    let text = std::fs::read_to_string(&patch).unwrap();
+    let hash = text.lines().last().unwrap().split("blob:").nth(1).unwrap();
+    let hash = hash.split(':').next().unwrap();
+    let state = std::fs::read_to_string(s.0.join("edit.oj.blobs").join(hash)).unwrap();
+    assert!(state.starts_with("ojtest1 value=0.5 "), "{state}");
+    // Closed by a client: every client hears it, and the plugin list says so.
+    let said = served.tell(&["editor-close", "g"]);
+    assert!(said.contains("editor g closed"), "{said}");
+    let said = served.tell(&["plugins"]);
+    assert!(said.contains("editor=closed"), "{said}");
+}
+
+/// A display no X server is on: no socket for it in the file system, none
+/// in the abstract namespace and no TCP port.
+fn unused_display() -> String {
+    let unix = std::fs::read_to_string("/proc/net/unix").unwrap_or_default();
+    let tcp = std::fs::read_to_string("/proc/net/tcp").unwrap_or_default()
+        + &std::fs::read_to_string("/proc/net/tcp6").unwrap_or_default();
+    (90..1000)
+        .find(|n| {
+            let socket = format!("/tmp/.X11-unix/X{n}");
+            let port = format!(":{:04X} ", 6000 + n);
+            !Path::new(&socket).exists() && !unix.contains(&socket) && !tcp.contains(&port)
+        })
+        .map(|n| format!(":{n}"))
+        .expect("a display number nothing uses")
+}
+
+#[test]
+fn an_editor_opens_as_a_stub_when_the_display_cannot_be_reached() {
+    let s = Scratch::new("no-display");
+    s.scan();
+    let patch = gain_patch(&s, "g.oj", false);
+    // A display is named, and nothing answers there.
+    let display = unused_display();
+    let served = Serving::start_with(&s, &patch, &[], &[("DISPLAY", display.as_str())]);
+    served.wait_for("plugins", "running", Duration::from_secs(20));
+    let said = served.tell(&["editor-open", "g"]);
+    assert!(said.trim_end().ends_with("ok"), "{said}");
+    std::thread::sleep(Duration::from_millis(300));
+    let said = served.tell(&["plugins"]);
+    assert!(
+        said.contains("running") && said.contains("editor=open"),
+        "{said}"
+    );
+}
+
+#[test]
+fn an_editor_window_the_person_closes_is_told_closed() {
+    let s = Scratch::new("editor-closes");
+    s.scan();
+    // The delay's editor turns its level to 0.5 and then closes itself, as
+    // a person closing the window does.
+    let patch = s.write(
+        "d.oj",
+        &format!(
+            "node osc audio.sine freq=440\nnode d {DELAY}\nnode out audio.out\n\
+             wire osc.audio -> d.audio\nwire d.audio -> out.audio\n"
+        ),
+    );
+    let served = Serving::start(&s, &patch, &[]);
+    served.wait_for("plugins", "running", Duration::from_secs(20));
+    let listener = Listener::join(&patch);
+    served.tell(&["editor-open", "d"]);
+    let heard = listener.until("editor d closed", Duration::from_secs(10));
+    let heard = [heard, listener.during(Duration::from_millis(800))].concat();
+    // The level was left at its default by the patch: undoing unsets it.
+    assert!(
+        heard.contains(&"edited d unset d.level".to_string()),
+        "{heard:#?}"
+    );
+    let said = served.tell(&["plugins"]);
+    assert!(said.contains("editor=closed"), "{said}");
+}
+
+#[test]
+fn a_wired_parameter_keeps_its_wire_when_the_editor_turns_it() {
+    let s = Scratch::new("editor-wired");
+    s.scan();
+    let patch = gain_patch(&s, "wired.oj", true);
+    let before = std::fs::read_to_string(&patch).unwrap();
+    let served = Serving::start(&s, &patch, &[]);
+    served.wait_for("plugins", "running", Duration::from_secs(20));
+    let listener = Listener::join(&patch);
+    // The editor opens, so that it does turn its control.
+    let said = served.tell(&["editor-open", "g"]);
+    assert!(said.trim_end().ends_with("ok"), "{said}");
+    let heard = listener.during(Duration::from_millis(2500));
+    assert!(heard.contains(&"editor g open".to_string()), "{heard:#?}");
+    assert!(
+        heard
+            .iter()
+            .all(|l| !l.starts_with("op ") && !l.starts_with("edited ")),
+        "the wire has the last word: {heard:#?}"
+    );
+    assert_eq!(std::fs::read_to_string(&patch).unwrap(), before);
+    // And the plugin is back on the wire's value once the editor's has had
+    // its moment.
+    served.tell(&["save", "g"]);
+    let text = std::fs::read_to_string(&patch).unwrap();
+    let hash = text.lines().last().unwrap().split("blob:").nth(1).unwrap();
+    let hash = hash.split(':').next().unwrap();
+    let state = std::fs::read_to_string(s.0.join("wired.oj.blobs").join(hash)).unwrap();
+    assert!(state.starts_with("ojtest1 value=0.5 "), "{state}");
+}
+
+#[test]
+#[ignore = "needs Xvfb, which CI does not have: run with `cargo test -- --ignored`"]
+fn an_editor_floats_in_a_window_of_its_own_on_a_display() {
+    let s = Scratch::new("editor-x11");
+    s.scan();
+    // A display of its own, on a number no one else uses.
+    let number = 90 + std::process::id() % 100;
+    let display = format!(":{number}");
+    let mut xvfb = Command::new("Xvfb")
+        .args([display.as_str(), "-screen", "0", "640x480x24"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("Xvfb starts");
+    struct Ends<'a>(&'a mut Child);
+    impl Drop for Ends<'_> {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let _ends = Ends(&mut xvfb);
+    let examples = built().0.parent().unwrap().join("examples");
+    let status = Command::new(env!("CARGO"))
+        .args(["build", "-q", "-p", "oj-plugtest", "--example", "xwindows"])
+        .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/.."))
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let windows = || -> String {
+        let out = Command::new(examples.join("xwindows"))
+            .env("DISPLAY", &display)
+            .output()
+            .unwrap();
+        // A list it could not get is not an empty one.
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    let began = Instant::now();
+    while Command::new(examples.join("xwindows"))
+        .env("DISPLAY", &display)
+        .output()
+        .map_or(true, |o| !o.status.success())
+    {
+        assert!(began.elapsed().as_secs() < 10, "Xvfb never answered");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let patch = gain_patch(&s, "x.oj", false);
+    let child = s
+        .command(
+            &["serve", &patch, "--device", "null"],
+            &[("OJ_PLUGIN_DEADLINE_MS", "1000"), ("DISPLAY", &display)],
+        )
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    let served = Serving {
+        child,
+        patch: patch.clone(),
+        scratch: &s,
+    };
+    let sock = format!("{patch}.sock");
+    while !Path::new(&sock).exists() {
+        assert!(began.elapsed().as_secs() < 60);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    served.wait_for("plugins", "running", Duration::from_secs(20));
+    assert!(!windows().contains("Test Gain"));
+    let said = served.tell(&["editor-open", "g"]);
+    assert!(said.trim_end().ends_with("ok"), "{said}");
+    // A window of the plugin's own, titled with the node and the plugin.
+    assert!(
+        windows().lines().any(|w| w == "g - Test Gain (Openjammer)"),
+        "{}",
+        windows()
+    );
+    served.tell(&["editor-close", "g"]);
+    assert!(!windows().contains("Test Gain"), "{}", windows());
+}

@@ -69,9 +69,10 @@ fn millis(time: SystemTime) -> u64 {
 }
 
 /// Read the log of the patch at `path`, whose text is `text`, and stamp as
-/// `peer` whatever the file holds that the log does not.
-pub fn open(path: &Path, text: &str, peer: &str) -> Result<Kept, Vec<String>> {
-    open_beside(path, text, peer, None)
+/// `peer` whatever the file holds that the log does not. `extra` are the
+/// folders of kinds given besides the patch's own (`--kinds`).
+pub fn open(path: &Path, text: &str, peer: &str, extra: &[PathBuf]) -> Result<Kept, Vec<String>> {
+    open_beside(path, text, peer, None, extra)
 }
 
 /// Like [`open`], for a copy that is about to be merged into `beside`: what
@@ -84,14 +85,10 @@ pub fn open_beside(
     text: &str,
     peer: &str,
     beside: Option<&Doc>,
+    extra: &[PathBuf],
 ) -> Result<Kept, Vec<String>> {
-    let name = path.display();
-    let patch = Patch::parse(text).map_err(|errors| {
-        errors
-            .iter()
-            .map(|e| format!("{name}: {e}"))
-            .collect::<Vec<_>>()
-    })?;
+    let kinds = crate::kinds_of(path, extra);
+    let patch = crate::read_patch(path, text, &kinds)?;
     let log = log_file(path);
     let (mut doc, had_log) = match std::fs::read_to_string(&log) {
         Ok(text) => {
@@ -122,7 +119,8 @@ pub fn open_beside(
             clock.see(&taken.stamp);
         }
     }
-    let caught_up = diff(&doc.patch(), &patch);
+    // A value a swap made pointless is not taken for an edit of this file.
+    let caught_up = diff(&doc.patch_with(&kinds), &patch);
     for op in &caught_up {
         let stamped = doc.stamp(op, clock.tick(millis(written)));
         doc.merge(stamped);

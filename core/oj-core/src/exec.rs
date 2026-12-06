@@ -1,7 +1,8 @@
 //! The block executor: runs a compiled program one block at a time.
 
 use crate::compile::{Input, Program, Slot, Step, AUDIO, MAIN, NO_BLOB, NO_EVENTS, SILENCE};
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, VecDeque};
+use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -227,6 +228,103 @@ impl Io<'_> {
     }
 }
 
+/// The most events a delayed event input holds while they wait, beyond
+/// those that leave in the block they come in.
+const DELAYED_EVENTS: usize = 1024;
+
+/// The room made for a delayed event input's queue: what it holds, and one
+/// block more, so that it never grows on the audio thread.
+const DELAYED_ROOM: usize = DELAYED_EVENTS + EVENTS_PER_BLOCK;
+
+/// One input of a step on the audio clock that is read late, so that what
+/// reaches the step from a path with less latency lines up with the path
+/// that has the most. The step reads a buffer of its own, which this fills
+/// from the input's source before the step runs.
+struct Delay {
+    /// Index of the step in [`Program::steps`].
+    step: usize,
+    /// Index of the input in [`Step::ins`].
+    input: usize,
+    /// Where the input read before it was delayed.
+    source: Slot,
+    /// The buffer or list the step reads now.
+    slot: Slot,
+    channels: usize,
+    /// How many frames late.
+    frames: usize,
+    /// For a stream: the last `frames` samples of each channel, one channel
+    /// after another, and where the next one goes.
+    line: Vec<f32>,
+    at: usize,
+    /// For events: those not given yet, with the frame of the audio clock
+    /// at which each is due, the earliest first. One that a block has no
+    /// room for stays, and is given on the first frame of the next.
+    waiting: VecDeque<(u64, Event)>,
+}
+
+impl Delay {
+    /// Fill the step's buffer or list for the block that starts at frame
+    /// `now` of the audio clock.
+    fn fill(&mut self, now: u64, frames: usize, block: usize, io: &mut Io<'_>) {
+        match (self.source, self.slot) {
+            (Slot::Stream(from), Slot::Stream(to)) => {
+                let length = self.frames;
+                for channel in 0..self.channels {
+                    let line = &mut self.line[channel * length..][..length];
+                    let from = (from as usize + channel) * block;
+                    let to = (to as usize + channel) * block;
+                    let mut at = self.at;
+                    for i in 0..frames {
+                        let sample = io.streams[from + i];
+                        io.streams[to + i] = core::mem::replace(&mut line[at], sample);
+                        at += 1;
+                        if at == length {
+                            at = 0;
+                        }
+                    }
+                }
+                self.at = (self.at + frames) % length;
+            }
+            (Slot::Event(from), Slot::Event(to)) => {
+                let end = now + frames as u64;
+                // Those due in this block leave it, which makes room for as
+                // many of those that come now.
+                let leaving = self.waiting.partition_point(|(due, _)| *due < end);
+                let count = io.counts[from as usize] as usize;
+                for i in 0..count {
+                    let event = io.events[from as usize * EVENTS_PER_BLOCK + i];
+                    let room = DELAYED_EVENTS + leaving;
+                    if self.waiting.len() < room.min(DELAYED_ROOM) {
+                        let due = now + event.frame as u64 + self.frames as u64;
+                        // After a latency got shorter, those still on their
+                        // way may be due later than one that comes now.
+                        match self.waiting.back() {
+                            Some((last, _)) if *last > due => {
+                                let at = self.waiting.partition_point(|(d, _)| *d <= due);
+                                self.waiting.insert(at, (due, event));
+                            }
+                            _ => self.waiting.push_back((due, event)),
+                        }
+                    }
+                }
+                // Given in order; one the block's list has no room for waits
+                // for the next block, with those after it.
+                while let Some(&(due, mut event)) = self.waiting.front() {
+                    if due >= end {
+                        break;
+                    }
+                    event.frame = due.saturating_sub(now) as u32;
+                    if !io.emit(Slot::Event(to), event) {
+                        break;
+                    }
+                    self.waiting.pop_front();
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 /// A program plus the buffers it runs in.
 pub struct Engine {
     program: Program,
@@ -237,13 +335,29 @@ pub struct Engine {
     events: Vec<Event>,
     counts: Vec<u32>,
     blobs: Vec<Blob>,
+    /// How many frames late each node's own sound comes out, indexed like
+    /// [`Program::nodes`].
+    own: Vec<u32>,
+    /// The inputs read late to line paths up, by step.
+    delays: Vec<Delay>,
+    /// How late the patch as a whole is: what every node that ends a path
+    /// is lined up to.
+    total: u32,
+    /// The frame of the audio clock at which the current block starts, and
+    /// the length of the block before.
+    now: u64,
+    last: usize,
+    /// The steps of the current block that [`Engine::step`] has filled the
+    /// delayed inputs of.
+    filled: usize,
 }
 
 impl Engine {
     /// Allocate everything `program` needs for blocks of up to `max_block`
     /// frames. This is the only place the engine allocates.
     pub fn new(program: Program, sample_rate: f32, max_block: usize) -> Engine {
-        Engine {
+        let own = program.latencies.clone();
+        let mut engine = Engine {
             streams: vec![0.0; program.streams as usize * max_block],
             values: program.values.clone(),
             events: vec![Event::default(); program.events as usize * EVENTS_PER_BLOCK],
@@ -256,6 +370,235 @@ impl Engine {
             program,
             sample_rate,
             block: max_block,
+            own,
+            delays: Vec::new(),
+            total: 0,
+            now: 0,
+            last: 0,
+            filled: 0,
+        };
+        engine.line_up();
+        engine
+    }
+
+    /// Say that a node's sound comes out `frames` frames late, as a plugin's
+    /// host says once the plugin is loaded. The engine then delays the
+    /// paths beside it so that everything that meets again lines up, and
+    /// lines every node that ends a path up with the latest one. Call it
+    /// between blocks; it makes new memory when the delays change, and a
+    /// delay that changes starts again from silence. Returns whether
+    /// anything changed. A node that is not on the audio clock or not in the
+    /// program is left alone.
+    pub fn set_latency(&mut self, node: u32, frames: u32) -> bool {
+        let frames = frames.min(crate::kind::MAX_LATENCY);
+        match self.own.get_mut(node as usize) {
+            Some(own) if *own != frames => {
+                *own = frames;
+                self.line_up();
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// How many frames late a node's own sound comes out.
+    pub fn latency_of(&self, node: u32) -> u32 {
+        self.own.get(node as usize).copied().unwrap_or(0)
+    }
+
+    /// How late the patch as a whole is, in frames: the sound that leaves
+    /// it is this much behind the events and values that made it. A render
+    /// to a file leaves this many frames out at its start.
+    pub fn latency(&self) -> u32 {
+        self.total
+    }
+
+    /// The inputs that are read late, as (node, input, frames), for reports
+    /// and tests.
+    pub fn delays(&self) -> Vec<(u32, usize, u32)> {
+        let steps = &self.program.steps;
+        self.delays
+            .iter()
+            .map(|d| (steps[d.step].node, d.input, d.frames as u32))
+            .collect()
+    }
+
+    /// Work out which inputs of the audio clock must be read late, and by
+    /// how much, from the latency of every node.
+    ///
+    /// A node's sound comes out as late as its latest stream or event input
+    /// plus its own latency. Each of its inputs that comes in earlier than
+    /// the latest is read late by the difference. A node whose streams and
+    /// events nobody reads ends a path, such as the one that plays the
+    /// sound: all of those are lined up with the latest of them, so a meter
+    /// shows what is heard. Values are not delayed.
+    fn line_up(&mut self) {
+        // Put every input back where it read before.
+        for delay in &self.delays {
+            self.program.steps[delay.step].ins[delay.input].slot = delay.source;
+        }
+        let mut old = core::mem::take(&mut self.delays);
+        self.streams
+            .truncate(self.program.streams as usize * self.block);
+        self.events
+            .truncate(self.program.events as usize * EVENTS_PER_BLOCK);
+        self.counts.truncate(self.program.events as usize);
+        let steps = &self.program.steps;
+
+        // How late each step's outputs are, and whether anyone reads them.
+        let mut late_at: BTreeMap<(bool, u32), (usize, u32)> = BTreeMap::new();
+        let mut lateness = vec![0u32; steps.len()];
+        let mut arrive = vec![0u32; steps.len()];
+        let mut read = vec![false; steps.len()];
+        let timed = |slot: Slot| match slot {
+            Slot::Stream(b) if b != SILENCE => Some((true, b)),
+            Slot::Event(e) if e != NO_EVENTS => Some((false, e)),
+            _ => None,
+        };
+        // The latest input of each step: the step that gives it and how late.
+        let mut inputs: Vec<Vec<Option<u32>>> = Vec::with_capacity(steps.len());
+        for (index, step) in steps.iter().enumerate() {
+            let mut each = Vec::with_capacity(step.ins.len());
+            for input in &step.ins {
+                let came = timed(input.slot).and_then(|key| late_at.get(&key)).copied();
+                if let Some((from, _)) = came {
+                    read[from] = true;
+                }
+                each.push(came.map(|(_, late)| late));
+            }
+            arrive[index] = each.iter().flatten().copied().max().unwrap_or(0);
+            let own = self.own.get(step.node as usize).copied().unwrap_or(0);
+            lateness[index] = arrive[index] + own;
+            for &out in &step.outs {
+                if let Some(key) = timed(out) {
+                    late_at.insert(key, (index, lateness[index]));
+                }
+            }
+            inputs.push(each);
+        }
+        // Every node that ends a path is lined up with the latest one.
+        let ends = |index: usize| !read[index] && inputs[index].iter().any(Option::is_some);
+        self.total = (0..steps.len())
+            .filter(|&i| ends(i))
+            .map(|i| lateness[i])
+            .max()
+            .unwrap_or(0);
+        let mut wanted = Vec::new();
+        for (index, step) in steps.iter().enumerate() {
+            let own = self.own.get(step.node as usize).copied().unwrap_or(0);
+            let target = match ends(index) {
+                true => self.total.saturating_sub(own).max(arrive[index]),
+                false => arrive[index],
+            };
+            for (k, came) in inputs[index].iter().enumerate() {
+                if let Some(late) = came.filter(|late| *late < target) {
+                    wanted.push((index, k, (target - late) as usize));
+                }
+            }
+        }
+
+        // Make the delays, keeping what a delay that did not change holds.
+        for (index, k, frames) in wanted {
+            let input = &mut self.program.steps[index].ins[k];
+            let source = input.slot;
+            let channels = input.channels.max(1) as usize;
+            let kept = old.iter().position(|d| {
+                d.step == index && d.input == k && d.frames == frames && d.source == source
+            });
+            // Events on their way through a delay that changed length are
+            // still given, each on the frame it was due.
+            let waited = match kept {
+                Some(_) => None,
+                None => old
+                    .iter()
+                    .position(|d| d.step == index && d.input == k && d.source == source)
+                    .map(|at| core::mem::take(&mut old[at].waiting)),
+            };
+            let mut delay = match kept {
+                Some(at) => old.swap_remove(at),
+                None => Delay {
+                    step: index,
+                    input: k,
+                    source,
+                    slot: source,
+                    channels,
+                    frames,
+                    line: Vec::new(),
+                    at: 0,
+                    waiting: VecDeque::new(),
+                },
+            };
+            delay.slot = match source {
+                Slot::Stream(_) => {
+                    let first = self.streams.len() / self.block;
+                    self.streams
+                        .resize(self.streams.len() + channels * self.block, 0.0);
+                    if delay.line.len() != channels * frames {
+                        delay.line = vec![0.0; channels * frames];
+                        delay.at = 0;
+                    }
+                    Slot::Stream(first as u32)
+                }
+                _ => {
+                    let list = self.counts.len();
+                    self.events
+                        .resize(self.events.len() + EVENTS_PER_BLOCK, Event::default());
+                    self.counts.push(0);
+                    if delay.waiting.capacity() < DELAYED_ROOM {
+                        delay.waiting = VecDeque::with_capacity(DELAYED_ROOM);
+                    }
+                    if let Some(waited) = waited {
+                        delay.waiting.extend(waited.into_iter().take(DELAYED_ROOM));
+                    }
+                    Slot::Event(list as u32)
+                }
+            };
+            input.slot = delay.slot;
+            self.delays.push(delay);
+        }
+        // An event input that is read on time now still gives what was on
+        // its way, each on the frame it was due, through a delay of none.
+        for was in old {
+            let same = |d: &Delay| d.step == was.step && d.input == was.input;
+            if was.waiting.is_empty()
+                || !matches!(was.source, Slot::Event(_))
+                || self.delays.iter().any(same)
+            {
+                continue;
+            }
+            let list = self.counts.len();
+            self.events
+                .resize(self.events.len() + EVENTS_PER_BLOCK, Event::default());
+            self.counts.push(0);
+            let slot = Slot::Event(list as u32);
+            self.program.steps[was.step].ins[was.input].slot = slot;
+            self.delays.push(Delay {
+                frames: 0,
+                slot,
+                ..was
+            });
+        }
+        self.delays.sort_by_key(|d| d.step);
+    }
+
+    /// Fill the delayed inputs of the step at `index` of the audio clock.
+    fn fill(&mut self, index: usize, frames: usize) {
+        let first = self.delays.partition_point(|d| d.step < index);
+        let mut io = Io {
+            frames,
+            sample_rate: self.sample_rate,
+            block: self.block,
+            streams: &mut self.streams,
+            values: &mut self.values,
+            events: &mut self.events,
+            counts: &mut self.counts,
+            blobs: &mut self.blobs,
+        };
+        for delay in self.delays[first..]
+            .iter_mut()
+            .take_while(|d| d.step == index)
+        {
+            delay.fill(self.now, frames, self.block, &mut io);
         }
     }
 
@@ -263,8 +606,46 @@ impl Engine {
     /// text and other blob output of a node that is in both programs under
     /// the same id and kind. A patch that is edited while it runs keeps its
     /// held values and the results of its jobs this way. Streams and events
-    /// are made anew on every block and are not carried.
+    /// are made anew on every block and are not carried, but what the delays
+    /// that line paths up hold is, for every delay that did not change.
     pub fn carry(&mut self, old: &Engine) {
+        // What a host said of a node's latency holds in the new program too,
+        // while the node is of the same kind.
+        let said: BTreeMap<(&str, &str), u32> = old
+            .program
+            .all_steps()
+            .filter(|step| {
+                let n = step.node as usize;
+                old.own.get(n) != old.program.latencies.get(n)
+            })
+            .map(|step| {
+                let n = step.node as usize;
+                let kind = old.program.kinds[step.kind as usize].as_str();
+                ((old.program.nodes[n].as_str(), kind), old.own[n])
+            })
+            .collect();
+        let mut changed = false;
+        let now: Vec<(usize, u32)> = self
+            .program
+            .all_steps()
+            .filter_map(|step| {
+                let n = step.node as usize;
+                let key = (
+                    self.program.nodes[n].as_str(),
+                    self.program.kinds[step.kind as usize].as_str(),
+                );
+                said.get(&key).map(|own| (n, *own))
+            })
+            .collect();
+        for (n, own) in now {
+            changed |= self.own[n] != own;
+            self.own[n] = own;
+        }
+        if changed {
+            self.line_up();
+        }
+        self.carry_delays(old);
+        self.now = old.now + old.last as u64;
         let before: BTreeMap<&str, &Step> = old
             .program
             .all_steps()
@@ -292,6 +673,127 @@ impl Engine {
                     _ => {}
                 }
             }
+        }
+    }
+
+    /// Take over what the delays of `old` hold: the samples and the events
+    /// still on their way of every delayed input that is the same in both
+    /// programs. That is the same input of a node with the same id and
+    /// kind, read from the same output of a node with the same id. Sound
+    /// goes on through a delay as late and with as many channels; events go
+    /// on whatever the delay, each on the frame it was due. An edit
+    /// elsewhere in the patch then does not put silence into a lined-up
+    /// path or drop the notes it was holding back. A delay whose length
+    /// changed starts from silence, as it does when a latency changes.
+    fn carry_delays(&mut self, old: &Engine) {
+        if old.delays.is_empty() {
+            return;
+        }
+        // Which node's output the step at `reader` reads in a slot of the
+        // audio clock: the last step before it that wrote there. A buffer
+        // nobody reads goes back to be given to others, so the first step
+        // that wrote it may be another node.
+        fn maker(program: &Program, reader: usize, slot: Slot) -> Option<(&str, usize)> {
+            program.steps[..reader].iter().rev().find_map(|step| {
+                let out = step.outs.iter().position(|o| *o == slot)?;
+                Some((program.nodes[step.node as usize].as_str(), out))
+            })
+        }
+        // What identifies a delay across programs.
+        fn identity(
+            program: &Program,
+            at: usize,
+            input: usize,
+            source: Slot,
+        ) -> Option<(String, String, usize, String, usize)> {
+            let step = &program.steps[at];
+            let (from, out) = maker(program, at, source)?;
+            Some((
+                program.nodes[step.node as usize].clone(),
+                program.kinds[step.kind as usize].clone(),
+                input,
+                from.into(),
+                out,
+            ))
+        }
+        let mut before: BTreeMap<_, &Delay> = old
+            .delays
+            .iter()
+            .filter_map(|d| Some((identity(&old.program, d.step, d.input, d.source)?, d)))
+            .collect();
+        for index in 0..self.delays.len() {
+            let delay = &self.delays[index];
+            let Some(key) = identity(&self.program, delay.step, delay.input, delay.source) else {
+                continue;
+            };
+            let Some(was) = before.remove(&key) else {
+                continue;
+            };
+            let delay = &mut self.delays[index];
+            match (was.source, delay.source) {
+                // Sound goes on only through a delay of the same length.
+                (Slot::Stream(_), Slot::Stream(_))
+                    if was.frames == delay.frames
+                        && was.channels == delay.channels
+                        && delay.line.len() == was.line.len() =>
+                {
+                    delay.line.copy_from_slice(&was.line);
+                    delay.at = was.at;
+                }
+                // Events are given on the frame they were due either way.
+                (Slot::Event(_), Slot::Event(_)) => {
+                    delay.waiting.clear();
+                    let room = delay.waiting.capacity();
+                    delay.waiting.extend(was.waiting.iter().copied().take(room));
+                }
+                _ => {}
+            }
+        }
+        // An event input that the new program reads on time still gives what
+        // was on its way in the old one, through a delay of none, as it does
+        // when a latency goes to nothing in one engine.
+        before.retain(|_, was| matches!(was.source, Slot::Event(_)) && !was.waiting.is_empty());
+        if before.is_empty() {
+            return;
+        }
+        let mut added = false;
+        for at in 0..self.program.steps.len() {
+            for input in 0..self.program.steps[at].ins.len() {
+                let source = self.program.steps[at].ins[input].slot;
+                if !matches!(source, Slot::Event(e) if e != NO_EVENTS)
+                    || self.delays.iter().any(|d| d.step == at && d.input == input)
+                {
+                    continue;
+                }
+                let Some(was) =
+                    identity(&self.program, at, input, source).and_then(|key| before.remove(&key))
+                else {
+                    continue;
+                };
+                let list = self.counts.len();
+                self.events
+                    .resize(self.events.len() + EVENTS_PER_BLOCK, Event::default());
+                self.counts.push(0);
+                let slot = Slot::Event(list as u32);
+                self.program.steps[at].ins[input].slot = slot;
+                let mut waiting = VecDeque::with_capacity(DELAYED_ROOM);
+                waiting.extend(was.waiting.iter().copied().take(DELAYED_ROOM));
+                self.delays.push(Delay {
+                    step: at,
+                    input,
+                    source,
+                    slot,
+                    channels: 1,
+                    frames: 0,
+                    line: Vec::new(),
+                    at: 0,
+                    waiting,
+                });
+                added = true;
+            }
+        }
+        if added {
+            self.delays.sort_by_key(|d| d.step);
         }
     }
 
@@ -339,7 +841,25 @@ impl Engine {
             "block of {frames} frames exceeds the engine's maximum"
         );
         self.counts.fill(0);
-        self.run(runner, frames, |program| &program.steps);
+        self.now += self.last as u64;
+        self.last = frames;
+        let mut io;
+        for index in 0..self.program.steps.len() {
+            if !self.delays.is_empty() {
+                self.fill(index, frames);
+            }
+            io = Io {
+                frames,
+                sample_rate: self.sample_rate,
+                block: self.block,
+                streams: &mut self.streams,
+                values: &mut self.values,
+                events: &mut self.events,
+                counts: &mut self.counts,
+                blobs: &mut self.blobs,
+            };
+            runner.run(&self.program.steps[index], &mut io);
+        }
     }
 
     /// Run the nodes of the main clock once. `frames` is how many audio
@@ -404,6 +924,9 @@ impl Engine {
                 "block of {frames} frames exceeds the engine's maximum"
             );
             self.counts.fill(0);
+            self.now += self.last as u64;
+            self.last = frames;
+            self.filled = 0;
         }
     }
 
@@ -418,6 +941,14 @@ impl Engine {
         frames: usize,
         run: impl FnOnce(&Step, &mut Io<'_>) -> R,
     ) -> Option<R> {
+        if clock == AUDIO && index >= self.filled && index < self.program.steps.len() {
+            // Delayed inputs are filled once a block, the first time their
+            // step is run.
+            for skipped in self.filled..=index {
+                self.fill(skipped, frames);
+            }
+            self.filled = index + 1;
+        }
         let step = match clock {
             AUDIO => self.program.steps.get(index),
             MAIN => self.program.main.get(index),

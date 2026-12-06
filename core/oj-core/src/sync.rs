@@ -164,7 +164,7 @@ impl Stamped {
             let word = rest.split_whitespace().next().unwrap_or("");
             let lists = match word {
                 "node" => Some(0),
-                "del" | "set" | "unset" | "unwire" => Some(1),
+                "del" | "set" | "unset" | "unwire" | "kind" => Some(1),
                 "wire" => Some(2),
                 _ => None,
             };
@@ -248,7 +248,7 @@ fn slot(op: &Op) -> Option<(&PortRef, bool)> {
     match op {
         Op::Set { port, .. } | Op::Unset { port } => Some((port, false)),
         Op::Wire(Wire { to, .. }) | Op::Unwire { to } => Some((to, true)),
-        Op::Node { .. } | Op::Del { .. } => None,
+        Op::Node { .. } | Op::Del { .. } | Op::Kind { .. } => None,
     }
 }
 
@@ -331,7 +331,7 @@ impl Doc {
         };
         let (about, from) = match op {
             Op::Node { .. } => (Vec::new(), Vec::new()),
-            Op::Del { id } => (of(id), Vec::new()),
+            Op::Del { id } | Op::Kind { id, .. } => (of(id), Vec::new()),
             Op::Wire(wire) => (of(&wire.to.node), of(&wire.from.node)),
             Op::Unwire { to: port } | Op::Set { port, .. } | Op::Unset { port } => {
                 (of(&port.node), Vec::new())
@@ -364,6 +364,66 @@ impl Doc {
             .collect()
     }
 
+    /// The nodes, without their values, in stamp order: a node stands
+    /// where its first addition does and has the kind of its latest
+    /// addition or `kind` op about one that lives. With them, for each
+    /// node whose kind a `kind` op gave, the kind it had before that op.
+    fn nodes(&self, alive: &BTreeMap<&Stamp, (&str, &str)>) -> (Vec<Node>, Vec<(String, String)>) {
+        let mut nodes: Vec<Node> = Vec::new();
+        let mut swapped: Vec<(String, String)> = Vec::new();
+        for s in self.ops.values() {
+            match &s.op {
+                Op::Node { .. } => {
+                    let Some((id, kind)) = alive.get(&s.stamp) else {
+                        continue;
+                    };
+                    swapped.retain(|(n, _)| n != id);
+                    match nodes.iter_mut().find(|n| n.id == *id) {
+                        Some(node) => node.kind = kind.to_string(),
+                        None => nodes.push(Node {
+                            id: id.to_string(),
+                            kind: kind.to_string(),
+                            sets: Vec::new(),
+                        }),
+                    }
+                }
+                Op::Kind { id, kind } => {
+                    let lives = s
+                        .about
+                        .iter()
+                        .any(|a| alive.get(a).is_some_and(|(n, _)| n == id));
+                    let Some(node) = nodes.iter_mut().find(|n| n.id == *id).filter(|_| lives)
+                    else {
+                        continue;
+                    };
+                    let was = core::mem::replace(&mut node.kind, kind.clone());
+                    swapped.retain(|(n, _)| n != id);
+                    swapped.push((id.clone(), was));
+                }
+                _ => {}
+            }
+        }
+        (nodes, swapped)
+    }
+
+    /// The patch these ops make, knowing the kinds: a node whose kind a
+    /// `kind` op changed keeps only what fits its new kind (see
+    /// [`crate::fit`]), whoever set it and whenever. So a value set at the
+    /// same time on a port the new kind lacks is dropped, and one on a port
+    /// it has alike is kept.
+    pub fn patch_with(&self, kinds: &crate::Kinds) -> Patch {
+        let mut patch = self.patch();
+        for (id, was) in self.nodes(&self.alive()).1 {
+            let Some(new) = patch.node(&id).and_then(|n| kinds.get(&n.kind)) else {
+                continue;
+            };
+            for drop in crate::fit(&patch, &id, kinds.get(&was), new) {
+                let _ = patch.apply(&drop);
+            }
+        }
+        patch
+    }
+
     /// The patch these ops make.
     ///
     /// A node that was added more than once has the kind of its latest
@@ -392,7 +452,7 @@ impl Doc {
                         put: Put::Value(Some(v)),
                     }));
                 }
-                Op::Del { .. } => {}
+                Op::Del { .. } | Op::Kind { .. } => {}
                 Op::Set { port, value } => writes.push(one(port, Put::Value(Some(value)))),
                 Op::Unset { port } => writes.push(one(port, Put::Value(None))),
                 Op::Wire(w) => writes.push(one(&w.to, Put::Wire(Some((&w.from, &s.from))))),
@@ -410,19 +470,7 @@ impl Doc {
         let mut latest: Vec<Write> = latest.into_values().collect();
         latest.sort_by_key(|w| (w.stamp, w.place));
 
-        let mut nodes: Vec<Node> = Vec::new();
-        // In stamp order, so a node stands where its first addition does and
-        // ends with the kind of its last.
-        for (id, kind) in alive.values() {
-            match nodes.iter_mut().find(|n| n.id == *id) {
-                Some(node) => node.kind = kind.to_string(),
-                None => nodes.push(Node {
-                    id: id.to_string(),
-                    kind: kind.to_string(),
-                    sets: Vec::new(),
-                }),
-            }
-        }
+        let mut nodes = self.nodes(&alive).0;
         let mut wires = Vec::new();
         for w in latest {
             match w.put {
@@ -447,12 +495,36 @@ impl Doc {
     }
 }
 
+/// [`diff`], for a patch read knowing its kinds ([`Patch::parse_with`]):
+/// an `unset` or `unwire` that a `kind` op before it already does is left
+/// out, so that the ops read back as the same patch.
+pub fn diff_with(from: &Patch, to: &Patch, kinds: &crate::Kinds) -> Vec<Op> {
+    let mut patch = from.clone();
+    let mut ops: Vec<Op> = diff(from, to)
+        .into_iter()
+        .filter(|op| patch.apply_with(op, kinds).is_ok())
+        .collect();
+    // A wire both ends keep can be dropped on the way, by a swap that
+    // changes one end before the other's swap makes it fit again: it is
+    // made again after them.
+    for wire in &to.wires {
+        if !patch.wires.contains(wire) {
+            let op = Op::Wire(wire.clone());
+            if patch.apply_with(&op, kinds).is_ok() {
+                ops.push(op);
+            }
+        }
+    }
+    ops
+}
+
 /// The ops that turn one patch into another, in an order in which each one
 /// applies. This is how an edit made in a text editor becomes ops.
 ///
-/// A node whose kind changed is removed and added again.
+/// A node whose kind changed is given the new kind with a `kind` op, and
+/// keeps its place.
 pub fn diff(from: &Patch, to: &Patch) -> Vec<Op> {
-    let same = |a: &Node| to.node(&a.id).is_some_and(|b| b.kind == a.kind);
+    let same = |a: &Node| to.node(&a.id).is_some();
     let stays = |id: &str| from.node(id).is_some_and(same);
     let mut ops: Vec<Op> = Vec::new();
     for node in from.nodes.iter().filter(|n| !same(n)) {
@@ -471,6 +543,12 @@ pub fn diff(from: &Patch, to: &Patch) -> Vec<Op> {
         let Some(new) = to.node(&old.id) else {
             continue;
         };
+        if new.kind != old.kind {
+            ops.push(Op::Kind {
+                id: old.id.clone(),
+                kind: new.kind.clone(),
+            });
+        }
         let port = |name: &str| PortRef {
             node: old.id.clone(),
             port: name.to_string(),
@@ -741,5 +819,157 @@ mod tests {
             assert_eq!(patch.wires.len(), to.wires.len());
         }
         assert_eq!(diff(&from, &from), []);
+    }
+
+    fn kinds() -> crate::Kinds {
+        [
+            "kind saw\nin freq value\nin level value\nout audio stream",
+            "kind sine\nin freq value\nin level value\nin phase value\nout audio stream",
+            "kind noise\nin level value\nin seed value\nout audio stream",
+            "kind lfo\nout value value",
+            "kind out\nin audio stream",
+        ]
+        .into_iter()
+        .map(|text| {
+            let kind = crate::parse_kind(text).unwrap();
+            (kind.id.clone(), kind)
+        })
+        .collect()
+    }
+
+    #[test]
+    fn a_value_set_after_a_swap_on_a_port_only_the_new_kind_has_is_kept() {
+        let kinds = kinds();
+        let mut anna = Peer::new("anna");
+        anna.does(1, "node osc saw");
+        anna.does(2, "kind osc sine");
+        // A saw has no phase: the set is for the sine, and fits it.
+        anna.does(3, "set osc.phase 0.5");
+        anna.does(3, "node l lfo");
+        anna.does(4, "wire l.value -> osc.phase");
+        let merged = anna.doc.patch_with(&kinds);
+        assert_eq!(
+            merged
+                .ops()
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>(),
+            [
+                "node osc sine phase=0.5",
+                "node l lfo",
+                "wire l.value -> osc.phase"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_kind_swap_and_a_set_made_at_once_merge_by_what_the_new_kind_has() {
+        let kinds = kinds();
+        for (first, second) in [(1u64, 2u64), (2, 1)] {
+            let mut anna = Peer::new("anna");
+            let mut ben = Peer::new("ben");
+            anna.does(1, "node osc saw freq=110 level=0.5");
+            anna.does(1, "node out out");
+            anna.does(1, "wire osc.audio -> out.audio");
+            ben.hears(&anna);
+            // Anna swaps the saw for noise, which has a level and no freq,
+            // and drops its freq as a served patch would.
+            anna.does(10 + first, "kind osc noise");
+            anna.does(10 + first, "unset osc.freq");
+            // At the same moment Ben sets both, not knowing.
+            ben.does(10 + second, "set osc.freq 220");
+            ben.does(10 + second, "set osc.level 0.25");
+            anna.hears(&ben);
+            ben.hears(&anna);
+            assert_eq!(anna.doc, ben.doc);
+            let merged = anna.doc.patch_with(&kinds);
+            // The kind and the wire stay, the level Ben set is kept (noise
+            // has one), and his freq is dropped (it has none), whichever
+            // came later.
+            assert_eq!(
+                merged
+                    .ops()
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>(),
+                [
+                    "node osc noise level=0.25",
+                    "node out out",
+                    "wire osc.audio -> out.audio",
+                ],
+                "{first} {second}"
+            );
+            // The swap is one op in the log, about the node it was made on.
+            let swaps: Vec<&Stamped> = anna
+                .doc
+                .ops()
+                .filter(|s| matches!(s.op, Op::Kind { .. }))
+                .collect();
+            assert_eq!(swaps.len(), 1);
+            let line = swaps[0].to_string();
+            assert_eq!(Stamped::parse(&line).unwrap().unwrap(), *swaps[0]);
+        }
+    }
+
+    #[test]
+    fn a_swap_on_a_deleted_node_does_nothing() {
+        let mut anna = Peer::new("anna");
+        let mut ben = Peer::new("ben");
+        anna.does(1, "node osc saw");
+        ben.hears(&anna);
+        anna.does(2, "del osc");
+        ben.does(3, "kind osc sine");
+        anna.hears(&ben);
+        ben.hears(&anna);
+        assert_eq!(anna.text(), Vec::<String>::new());
+        // A node added again later is not swapped by it.
+        anna.does(4, "node osc saw");
+        assert_eq!(anna.text(), ["node osc saw"]);
+    }
+
+    #[test]
+    fn diff_gives_a_swapped_node_a_kind_op_and_keeps_its_place() {
+        let kinds = kinds();
+        let from = Patch::parse(
+            "node osc saw freq=110 level=0.5\nnode l lfo\nnode out out\nwire osc.audio -> out.audio\nwire l.value -> osc.freq",
+        )
+        .unwrap();
+        let mut to = from.clone();
+        let (dropped, _) = to.apply_with(&op("kind osc noise"), &kinds).unwrap();
+        assert_eq!(dropped, [op("unset osc.freq"), op("unwire osc.freq")]);
+        let ops = diff(&from, &to);
+        assert_eq!(ops[0], op("kind osc noise"));
+        // Read back knowing the kinds, the kind op already drops what does
+        // not fit: those ops are left out of what is written.
+        let written = diff_with(&from, &to, &kinds);
+        assert_eq!(written, [op("kind osc noise")]);
+        let mut text: Vec<String> = from.ops().iter().map(ToString::to_string).collect();
+        text.extend(written.iter().map(ToString::to_string));
+        assert_eq!(Patch::parse_with(&text.join("\n"), &kinds).unwrap(), to);
+        assert_eq!(to.nodes[0].id, "osc");
+    }
+
+    #[test]
+    fn a_wire_both_swaps_keep_is_written_again_when_a_swap_drops_it() {
+        let mut kinds = kinds();
+        for text in ["kind ctl\nout audio value", "kind meter\nin audio value"] {
+            let kind = crate::parse_kind(text).unwrap();
+            kinds.insert(kind.id.clone(), kind);
+        }
+        let from = Patch::parse("node a saw\nnode b out\nwire a.audio -> b.audio").unwrap();
+        // The same wire, between value ports now: the first swap alone
+        // drops it, the second makes it fit again.
+        let to = Patch::parse("node a ctl\nnode b meter\nwire a.audio -> b.audio").unwrap();
+        let written = diff_with(&from, &to, &kinds);
+        let mut text: Vec<String> = from.ops().iter().map(ToString::to_string).collect();
+        text.extend(written.iter().map(ToString::to_string));
+        assert_eq!(
+            Patch::parse_with(&text.join("\n"), &kinds).unwrap(),
+            to,
+            "{written:?}"
+        );
+        // Swaps that keep the wire's ports as they are write no wire again.
+        let to = Patch::parse("node a sine\nnode b out\nwire a.audio -> b.audio").unwrap();
+        assert_eq!(diff_with(&from, &to, &kinds), [op("kind a sine")]);
     }
 }

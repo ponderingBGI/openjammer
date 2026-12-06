@@ -2160,6 +2160,150 @@ fn two_copies_edited_apart_merge_into_the_same_patch() {
 }
 
 #[test]
+fn a_refused_swap_leaves_the_patch_as_it_was() {
+    let scratch = Scratch::new("swap-refused");
+    let patch = scratch.write(
+        "swap.oj",
+        "node osc audio.saw\nnode d audio.distortion level=1.5\nnode out audio.out\n\
+         wire osc.audio -> d.audio\nwire d.audio -> out.audio\n",
+    );
+    let _serving = Serving::start(&patch, &[]);
+    // A sine has no audio input, so the first wire goes; and its level
+    // goes no higher than 1, so the swap is refused.
+    let ran = oj(&["tell", &patch, "kind d audio.sine"]);
+    assert!(!ran.out.contains("op kind"), "{}", ran.out);
+    let ran = oj(&["tell", &patch, "check"]);
+    assert!(
+        ran.ok && !ran.out.contains("differs"),
+        "{} {}",
+        ran.out,
+        ran.err
+    );
+}
+
+#[test]
+fn a_kind_op_swaps_a_node_in_place_and_says_what_it_dropped() {
+    let scratch = Scratch::new("swap");
+    let patch = scratch.write(
+        "swap.oj",
+        "node osc audio.saw freq=110 level=0.3\nnode lfo ctl.lfo rate=2\nnode sc ctl.scale low=200 high=2000\n\
+         node f audio.lowpass\nnode out audio.out\nwire osc.audio -> f.audio\nwire lfo.value -> sc.value\n\
+         wire sc.value -> f.cutoff\nwire f.audio -> out.audio\n",
+    );
+    let _serving = Serving::start(&patch, &[]);
+    // A gain has an audio input and output like the lowpass, and no cutoff:
+    // the wire into the cutoff is dropped, and said as its own op.
+    let ran = oj(&["tell", &patch, "kind f audio.gain"]);
+    assert_eq!(
+        ran.out,
+        "op kind f audio.gain\nop unwire f.cutoff\nundo kind f audio.lowpass\nundo wire sc.value -> f.cutoff\nok\n"
+    );
+    // The file has the one line, and reads back as the patch that runs.
+    let text = std::fs::read_to_string(&patch).unwrap();
+    assert!(
+        text.ends_with("wire f.audio -> out.audio\nkind f audio.gain\n"),
+        "{text}"
+    );
+    let ran = oj(&["check", &patch]);
+    assert!(ran.ok, "{} {}", ran.out, ran.err);
+    let ran = oj(&["tell", &patch, "check"]);
+    assert!(
+        ran.ok && !ran.out.contains("differs"),
+        "{} {}",
+        ran.out,
+        ran.err
+    );
+    // The values a sine has alike are kept: nothing is dropped.
+    let ran = oj(&["tell", &patch, "kind osc audio.sine"]);
+    assert_eq!(
+        ran.out,
+        "op kind osc audio.sine\nundo kind osc audio.saw\nok\n"
+    );
+    // Undone in the order given, it is the patch it was.
+    for line in [
+        "kind f audio.lowpass",
+        "wire sc.value -> f.cutoff",
+        "kind osc audio.saw",
+    ] {
+        let ran = oj(&["tell", &patch, line]);
+        assert!(ran.ok, "{line}: {}", ran.out);
+    }
+    drop(_serving);
+    assert!(oj(&["fmt", &patch]).ok);
+    let mut lines: Vec<String> = std::fs::read_to_string(&patch)
+        .unwrap()
+        .lines()
+        .map(str::to_string)
+        .collect();
+    lines.sort();
+    assert_eq!(
+        lines,
+        [
+            "node f audio.lowpass",
+            "node lfo ctl.lfo rate=2",
+            "node osc audio.saw freq=110 level=0.3",
+            "node out audio.out",
+            "node sc ctl.scale low=200 high=2000",
+            "wire f.audio -> out.audio",
+            "wire lfo.value -> sc.value",
+            "wire osc.audio -> f.audio",
+            "wire sc.value -> f.cutoff",
+        ]
+    );
+    // `oj op` says what it dropped, and writes the one line too.
+    let ran = oj(&["op", &patch, "kind", "f", "audio.gain"]);
+    assert!(ran.ok, "{}", ran.err);
+    assert!(ran.out.contains("dropped: unwire f.cutoff"), "{}", ran.out);
+    assert!(std::fs::read_to_string(&patch)
+        .unwrap()
+        .ends_with("wire sc.value -> f.cutoff\nkind f audio.gain\n"));
+    assert!(oj(&["check", &patch]).ok);
+}
+
+#[test]
+fn a_kind_swap_and_a_set_made_apart_merge_by_what_the_new_kind_has() {
+    let scratch = Scratch::new("merge-swap");
+    let base = "node osc audio.saw freq=110\nnode lp audio.lowpass\nnode out audio.out\nwire osc.audio -> lp.audio\nwire lp.audio -> out.audio\n";
+    let a = scratch.write("a/song.oj", base);
+    let anna = |args: &[&str]| oj_with(&[("OJ_PEER", "anna")], args);
+    let ben = |args: &[&str]| oj_with(&[("OJ_PEER", "ben")], args);
+    let pause = || std::thread::sleep(std::time::Duration::from_millis(20));
+    assert!(anna(&["merge", &a]).ok);
+    let log = |patch: &str| std::fs::read_to_string(format!("{patch}.log")).unwrap();
+    let b = scratch.write("b/song.oj", base);
+    scratch.write("b/song.oj.log", &log(&a));
+    pause();
+    // Anna makes the lowpass a gain; Ben, apart and later, sets its cutoff
+    // and the saw's frequency.
+    assert!(anna(&["op", &a, "kind", "lp", "audio.gain"]).ok);
+    assert!(anna(&["merge", &a]).ok);
+    pause();
+    for op in [["set", "lp.cutoff", "800"], ["set", "osc.freq", "220"]] {
+        let ran = ben(&[&["op", &b], &op[..]].concat());
+        assert!(ran.ok, "{}", ran.err);
+    }
+    assert!(ben(&["merge", &b]).ok);
+    let ran = anna(&["merge", &a, &b]);
+    assert!(ran.ok, "{} {}", ran.out, ran.err);
+    let ran = ben(&["merge", &b, &a]);
+    assert!(ran.ok, "{} {}", ran.out, ran.err);
+    assert_eq!(log(&a), log(&b));
+    // Both have the gain in the lowpass's place with its wires, Ben's
+    // frequency, and not his cutoff, which a gain does not have.
+    for path in [&a, &b] {
+        let ran = oj(&["check", path]);
+        assert!(ran.ok, "{path}: {} {}", ran.out, ran.err);
+        assert!(oj(&["fmt", path]).ok);
+        let text = std::fs::read_to_string(path).unwrap();
+        assert_eq!(
+            text,
+            "node osc audio.saw freq=220\nnode lp audio.gain\nnode out audio.out\nwire osc.audio -> lp.audio\nwire lp.audio -> out.audio\n",
+            "{path}"
+        );
+    }
+}
+
+#[test]
 fn a_merge_that_does_not_compile_is_written_and_reported() {
     let scratch = Scratch::new("merge-loop");
     let base = "node one audio.gain\nnode two audio.gain\n";
@@ -3365,6 +3509,19 @@ fn a_file_is_added_as_a_blob_and_played_sample_for_sample() {
         "{}",
         ran.err
     );
+}
+
+#[test]
+fn a_blob_a_swap_dropped_is_not_needed() {
+    let scratch = Scratch::new("blob-swapped");
+    let hex = "ab".repeat(32);
+    let patch = scratch.write(
+        "song.oj",
+        &format!("{SAMPLER}set s.sample blob:{hex}:kick.wav\nkind s audio.sine\n"),
+    );
+    // A sine has no sample: the bytes are not missing.
+    let ran = oj_blobs(&["blob", "check", &patch]);
+    assert!(ran.ok, "{} {}", ran.out, ran.err);
 }
 
 #[test]
