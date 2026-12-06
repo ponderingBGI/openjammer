@@ -21,7 +21,8 @@ allow = [
     "Apache-2.0 WITH LLVM-exception",
     "BSD-2-Clause",
     "BSD-3-Clause",
-    # ISC: libloading, only behind the off-by-default `cpal` and `midir` features.
+    # ISC: libloading, which the CLAP host (clack-host, in oj-hosting) loads
+    # plugins with, and the off-by-default `cpal` and `midir` features use.
     "ISC",
     "MIT",
     "Unicode-3.0",

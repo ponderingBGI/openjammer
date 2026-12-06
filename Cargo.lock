@@ -677,7 +677,6 @@ dependencies = [
  "bitflags 2.13.0",
  "clack-common",
  "clack-host",
- "clack-plugin",
  "clap-sys",
 ]
 
@@ -688,20 +687,9 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0f0d9f10d8ea9b1b79863aefb41fb8eae144db8491557cc58f91e16c8be32e55"
 dependencies = [
  "clack-common",
- "clack-plugin",
  "clap-sys",
  "libloading 0.8.9",
  "objc2-foundation",
-]
-
-[[package]]
-name = "clack-plugin"
-version = "0.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2fa04a5185c367bfd5566e616c9c20cec2abaee9bf8a6060a3f6e44b505d5f32"
-dependencies = [
- "clack-common",
- "clap-sys",
 ]
 
 [[package]]
@@ -3442,6 +3430,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "oj-hosting"
+version = "0.0.0"
+dependencies = [
+ "clack-extensions",
+ "clack-host",
+ "cmake",
+ "serde",
+ "serde_json",
+ "sha2 0.11.0",
+]
+
+[[package]]
 name = "oj-tauri"
 version = "0.0.0"
 dependencies = [
@@ -3552,26 +3552,11 @@ dependencies = [
 name = "ojhost"
 version = "0.0.0"
 dependencies = [
- "clack-extensions",
- "clack-host",
- "clack-plugin",
- "cmake",
  "codspeed-criterion-compat",
- "libloading 0.8.9",
+ "oj-hosting",
  "ojcore",
  "ojproto",
- "serde",
  "serde_json",
- "sha2 0.11.0",
- "toml 1.1.2+spec-1.1.0",
-]
-
-[[package]]
-name = "ojhost-probes"
-version = "0.0.0"
-dependencies = [
- "clack-extensions",
- "clack-plugin",
 ]
 
 [[package]]

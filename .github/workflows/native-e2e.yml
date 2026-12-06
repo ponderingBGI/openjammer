@@ -35,7 +35,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .cache/oj-plugins
-          key: p4-plugins-linux-${{ hashFiles('crates/ojhost/tests/fixtures/realworld-plugins.toml') }}
+          key: p4-plugins-linux-${{ hashFiles('core/oj-hosting/tests/fixtures/realworld-plugins.toml') }}
       - name: Prefer Dexed for N4 when the nightly cache was restored
         shell: bash
         run: |

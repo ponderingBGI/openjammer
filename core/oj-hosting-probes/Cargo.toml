@@ -1,10 +1,10 @@
 [package]
-name = "ojhost-probes"
-description = "Real CLAP conformance probes for the OpenJammer host"
+name = "oj-hosting-probes"
+description = "Deliberately unusual CLAP plugins that the conformance and robustness tests of oj-hosting host. Never shipped."
 edition.workspace = true
 version.workspace = true
 license.workspace = true
-publish = false
+publish.workspace = true
 
 [lib]
 crate-type = ["cdylib"]
@@ -12,4 +12,3 @@ crate-type = ["cdylib"]
 [dependencies]
 clack-plugin = "0.1.0"
 clack-extensions = { version = "0.1.0", features = ["clack-plugin", "audio-ports", "audio-ports-config", "latency", "note-ports", "params", "state", "tail"] }
-

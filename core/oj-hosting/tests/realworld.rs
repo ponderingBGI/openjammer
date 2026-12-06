@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use ojhost::{HostedEvent, HostedPlugin, PluginDescriptor};
+use oj_hosting::{HostedEvent, HostedPlugin, PluginDescriptor};
 use serde::Deserialize;
 
 const RATE: f32 = 48_000.0;
@@ -72,7 +72,7 @@ fn find_named(root: &Path, wanted: &str) -> Option<PathBuf> {
 
 fn descriptor_for(path: &Path, expected_name: &str) -> PluginDescriptor {
     let parent = path.parent().expect("plugin has a parent");
-    let descriptors = ojhost::scan(&[parent.to_owned()]).expect("real plugin scan succeeds");
+    let descriptors = oj_hosting::scan(&[parent.to_owned()]).expect("real plugin scan succeeds");
     descriptors
         .into_iter()
         // A single CLAP bundle may expose multiple descriptors. Surge XT, for

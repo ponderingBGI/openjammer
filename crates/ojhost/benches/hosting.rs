@@ -20,19 +20,21 @@ use std::{path::Path, process::Command, sync::OnceLock};
 fn probe_binary() -> &'static Path {
     static PATH: OnceLock<PathBuf> = OnceLock::new();
     PATH.get_or_init(|| {
-        let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        // The probes live beside the hosting code, in the core's workspace,
+        // and are built there.
+        let core = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../core");
         assert!(Command::new(env!("CARGO"))
-            .current_dir(&workspace)
-            .args(["build", "-p", "ojhost-probes", "--release"])
+            .current_dir(&core)
+            .args(["build", "-p", "oj-hosting-probes", "--release"])
             .status()
             .expect("cargo builds benchmark probes")
             .success());
-        let dylib = workspace.join("target/release").join(if cfg!(windows) {
-            "ojhost_probes.dll"
+        let dylib = core.join("target/release").join(if cfg!(windows) {
+            "oj_hosting_probes.dll"
         } else if cfg!(target_os = "macos") {
-            "libojhost_probes.dylib"
+            "liboj_hosting_probes.dylib"
         } else {
-            "libojhost_probes.so"
+            "liboj_hosting_probes.so"
         });
         let dir = std::env::temp_dir().join(format!("ojhost-bench-probes-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("create probe bench staging dir");

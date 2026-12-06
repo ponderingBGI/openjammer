@@ -28,8 +28,8 @@ kill foreign code that never returns.
 
 | Format | Support | Backend and limits |
 |---|---|---|
-| CLAP | First-class on desktop | Pure-Rust `clack` host behind `ojhost/clap-host`; conformance, hostile probes, and the nightly OSS matrix cover params, notes, state, latency, tail, lifecycle, and output guarding. |
-| VST3 | Desktop, build-gated | JUCE 8 behind `ojhost/juce`; baseline scan/lifecycle is exercised nightly. It is not part of the fast hermetic CI lane. |
+| CLAP | First-class on desktop | Pure-Rust `clack` host behind `oj-hosting/clap-host` (`core/oj-hosting`, reached by the old app through `ojhost/clap-host`); conformance, hostile probes, and the nightly OSS matrix cover params, notes, state, latency, tail, lifecycle, and output guarding. |
+| VST3 | Desktop, build-gated | JUCE 8 behind `oj-hosting/juce` (`ojhost/juce` in the old app); baseline scan/lifecycle is exercised nightly. It is not part of the fast hermetic CI lane. |
 | Audio Unit | macOS, build-gated | JUCE backend only; requires the macOS release toolchain and is not claimed on Linux or Windows. |
 | VST2 | Owner-provisioned legacy path | Disabled by default. OpenJammer does not distribute the discontinued SDK. |
 
@@ -56,7 +56,7 @@ and offers one recovery action. Saving remains available after the fault.
 ## The verified OSS matrix
 
 The checked-in matrix is
-[`crates/ojhost/tests/fixtures/realworld-plugins.toml`](../crates/ojhost/tests/fixtures/realworld-plugins.toml).
+[`core/oj-hosting/tests/fixtures/realworld-plugins.toml`](../core/oj-hosting/tests/fixtures/realworld-plugins.toml).
 It currently covers Surge XT, Dexed, Airwindows Consolidated, and ChowKick. Release asset URLs,
 versions/commits, source and binary licenses, SHA-256 hashes, plugin kind, and render policy are all
 reviewed data. Synths must produce finite, non-silent audio with a repeatable RMS envelope;
@@ -68,7 +68,7 @@ To propose support for another plugin:
 2. Add an immutable asset name and SHA-256 to the manifest; document both source and combined-binary
    licenses when they differ.
 3. Run `OJ_PLUGIN_IDS=your-id scripts/ci/fetch-plugins.sh`.
-4. Run `OJ_REALWORLD_PLUGINS=1 OJ_PLUGIN_IDS=your-id cargo test -p ojhost --features clap-host --test realworld -- --nocapture`.
+4. Run `OJ_REALWORLD_PLUGINS=1 OJ_PLUGIN_IDS=your-id cargo test --manifest-path core/Cargo.toml -p oj-hosting --features clap-host --test realworld -- --nocapture`.
 5. Add a fingerprint only when repeated renders show the DSP is deterministic. Synths and randomized
    effects use the envelope policy instead of a brittle sample hash.
 

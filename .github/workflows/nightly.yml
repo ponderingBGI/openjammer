@@ -118,19 +118,25 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-rust
+        with:
+          # The host and its tests build in the core's workspace.
+          cache-workspaces: |
+            . -> target
+            core -> target
       - name: Restore verified plugin artifacts
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .cache/oj-plugins
-          key: p4-plugins-linux-${{ hashFiles('crates/ojhost/tests/fixtures/realworld-plugins.toml') }}
+          key: p4-plugins-linux-${{ hashFiles('core/oj-hosting/tests/fixtures/realworld-plugins.toml') }}
       - name: Download, SHA-256 verify and extract the OSS matrix
         run: scripts/ci/fetch-plugins.sh
       - name: Full real-world scan → lifecycle → render → state matrix
-        run: cargo test -p ojhost --features clap-host --test realworld -- --nocapture
+        # The host lives in the core's workspace (core/oj-hosting).
+        run: cargo test --manifest-path core/Cargo.toml -p oj-hosting --features clap-host --test realworld -- --nocapture
       - name: N4 against the cached real synth (Dexed)
         run: |
           plugin=$(find "$OJ_PLUGIN_CACHE/plugins/dexed" -name Dexed.clap -print -quit)
-          OJ_N4_PLUGIN="$plugin" cargo test -p ojhost --features clap-host --test native_journeys n4_timeline_synth_automation_state_reload_and_export -- --nocapture
+          OJ_N4_PLUGIN="$plugin" cargo test --manifest-path core/Cargo.toml -p oj-hosting --features clap-host --test native_journeys n4_timeline_synth_automation_state_reload_and_export -- --nocapture
 
   juce-vst3-parity:
     name: P4 — JUCE VST3 lifecycle smoke
@@ -144,11 +150,16 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-rust
+        with:
+          # The host and its tests build in the core's workspace.
+          cache-workspaces: |
+            . -> target
+            core -> target
       - name: Restore the verified Dexed artifact
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .cache/oj-plugins
-          key: p4-plugins-linux-${{ hashFiles('crates/ojhost/tests/fixtures/realworld-plugins.toml') }}
+          key: p4-plugins-linux-${{ hashFiles('core/oj-hosting/tests/fixtures/realworld-plugins.toml') }}
       - name: Fetch Dexed when the cache is cold
         env:
           OJ_PLUGIN_IDS: dexed
@@ -160,4 +171,4 @@ jobs:
         # vendored here, so the fallback required by P4 uses Dexed's OSS VST3.
         run: |
           plugin=$(find "$OJ_PLUGIN_CACHE/plugins/dexed" -name Dexed.vst3 -print -quit)
-          OJHOST_JUCE_TEST_PLUGIN="$plugin" cargo test -p ojhost --features juce --test conformance juce_vst3_oss_scan_and_lifecycle_smoke -- --nocapture
+          OJHOST_JUCE_TEST_PLUGIN="$plugin" cargo test --manifest-path core/Cargo.toml -p oj-hosting --features juce --test conformance juce_vst3_oss_scan_and_lifecycle_smoke -- --nocapture

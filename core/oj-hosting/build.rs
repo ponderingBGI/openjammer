@@ -1,7 +1,7 @@
-//! Build script for `ojhost`.
+//! Build script for `oj-hosting`.
 //!
 //! In the DEFAULT (scaffold) and `clap-host` builds this is a NO-OP: it pulls no
-//! native toolchain and runs no CMake, so `cargo build -p ojhost` (and
+//! native toolchain and runs no CMake, so `cargo build -p oj-hosting` (and
 //! `cargo test`) work with nothing installed.
 //!
 //! With `--features juce` it drives CMake (via the `cmake` crate) to fetch JUCE 8
@@ -39,7 +39,7 @@ fn build_juce() {
     ensure_cmake();
     if !cmake_available() {
         panic!(
-            "ojhost/juce requires CMake, but none was found on PATH, in $CMAKE, or in a \
+            "oj-hosting/juce requires CMake, but none was found on PATH, in $CMAKE, or in a \
              Visual Studio / Build Tools install. Install CMake (or the VS \"C++ CMake \
              tools\" component), or build with `--no-default-features` / `plugin-host-scaffold`."
         );
@@ -136,7 +136,7 @@ fn ensure_cmake() {
     if !cmake_available() {
         if let Some(path) = discover_windows_cmake() {
             println!(
-                "cargo:warning=ojhost: CMake not on PATH; using {}",
+                "cargo:warning=oj-hosting: CMake not on PATH; using {}",
                 path.display()
             );
             std::env::set_var("CMAKE", path);
@@ -250,21 +250,21 @@ fn link_platform_libs() {
     let output = std::process::Command::new("clang")
         .arg("--print-resource-dir")
         .output()
-        .expect("ojhost/juce: failed to run `clang --print-resource-dir`");
+        .expect("oj-hosting/juce: failed to run `clang --print-resource-dir`");
     assert!(
         output.status.success(),
-        "ojhost/juce: `clang --print-resource-dir` failed with {}",
+        "oj-hosting/juce: `clang --print-resource-dir` failed with {}",
         output.status
     );
     let resource_dir = String::from_utf8(output.stdout)
-        .expect("ojhost/juce: clang resource directory was not UTF-8");
+        .expect("oj-hosting/juce: clang resource directory was not UTF-8");
     let runtime_dir = std::path::PathBuf::from(resource_dir.trim())
         .join("lib")
         .join("darwin");
     let runtime = runtime_dir.join("libclang_rt.osx.a");
     assert!(
         runtime.is_file(),
-        "ojhost/juce: missing Apple clang runtime at {}",
+        "oj-hosting/juce: missing Apple clang runtime at {}",
         runtime.display()
     );
     println!("cargo:rustc-link-search=native={}", runtime_dir.display());

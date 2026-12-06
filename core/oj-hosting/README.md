@@ -1,14 +1,18 @@
-# ojhost — third-party plugin host (UNIT U-JUCE)
+# oj-hosting — third-party plugin host
 
 Hosts **VST2 / VST3 / CLAP** (and **AU** on macOS) plugins so professional users can run
-their existing tools inside OpenJammer. A hosted plugin is "just a plugin": it
-implements [`ojcore::DspInstance`] and is minted by an [`ojcore::PluginLoader`]
-registered under the `host.plugin` manifest id, lowering to
-[`ojproto::PrimitiveKind::PluginHost`]. The engine drives it through the exact
-same node surface as a built-in.
+their existing tools inside OpenJammer. It knows no engine: a loaded plugin is a
+`HostedPlugin`. Two programs use it:
+
+* `oj-plughost` (beside it in `core/`) runs it in a process of its own for the
+  core's engine (`core/README.md`, "Plugins");
+* the old app's `crates/ojhost` wraps a `HostedPlugin` as an `ojcore::DspInstance`
+  registered under the `host.plugin` manifest id, and re-exports this crate's API
+  to the desktop shell. That adapter is the only place hosting meets the old
+  engine; this crate depends on none of its crates.
 
 **NATIVE-ONLY** — never compiled to `wasm32`. **All of OpenJammer's C++ is
-confined to this crate** (the JUCE backend); the rest of the engine stays Rust.
+confined to this crate** (the JUCE backend); the rest stays Rust.
 
 ## Backends (feature-gated, like `ojfaust`)
 
@@ -19,12 +23,12 @@ confined to this crate** (the JUCE backend); the rest of the engine stays Rust.
 | `--features juce` | VST2 + VST3 (+ AU on macOS) | CMake + C++ + VST3 SDK + owner-provisioned VST2 SDK headers | Bundled C++ JUCE 8, built by `build.rs` via CMake FetchContent. CLAP uses the separate clack backend. |
 
 The scaffold default is deliberate: the descriptor marshalling, scan cache,
-crash-blacklist, and the `DspInstance` bridge are all fully present and
+crash-blacklist, and the `HostedPlugin` handle are all fully present and
 unit-tested without any heavy dependency. Turning on a feature only swaps the
 *backend that actually opens a plugin*.
 
 ```rust
-use ojhost::{scan, HostedPlugin, HostingBackend};
+use oj_hosting::{scan, HostedPlugin, HostingBackend};
 let found = scan(&[std::path::PathBuf::from("/path/to/plugins")]).unwrap();
 // scaffold: empty; clap-host: real CLAP descriptors; juce: VST3/AU
 ```
@@ -72,8 +76,8 @@ OOP without changing the cache/blacklist file formats.
 ### Option A: CLAP only, no C++ (fastest)
 
 1. Build with the pure-Rust backend:
-   `cargo build -p ojhost --features clap-host`
-   (or for the app: `cargo build -p oj-tauri --features ojhost/clap-host`).
+   `cargo build -p oj-hosting --features clap-host` (in `core/`)
+   (or for the old app: `cargo build -p oj-tauri --features ojhost/clap-host`).
 2. From the UI, call `scan_plugins(dirs)` with your CLAP directories, e.g.
    `~/.clap`, `/usr/lib/clap`, `/Library/Audio/Plug-Ins/CLAP` (macOS).
 3. No extra system deps. CLAP only (no VST3/AU).
@@ -86,8 +90,8 @@ OOP without changing the cache/blacklist file formats.
    Linux also needs JUCE's hosting deps:
    `sudo apt-get install -y libasound2-dev libfreetype6-dev libx11-dev`.
 2. Build with the JUCE backend:
-   `cargo build -p ojhost --features juce`
-   (or `cargo build -p oj-tauri --features ojhost/juce`).
+   `cargo build -p oj-hosting --features juce` (in `core/`)
+   (or for the old app: `cargo build -p oj-tauri --features ojhost/juce`).
    The first build clones JUCE 8 via CMake FetchContent (a few hundred MB) and
    compiles it — expect several minutes.
 3. **VST3**: accept the Steinberg VST3 SDK license. JUCE 8 can fetch it; if your
@@ -124,5 +128,3 @@ and type-check. To finish enabling it in a real environment:
   params/state/note parity checked against the pure-Rust CLAP conformance suite.
 
 [`clack`]: https://github.com/prokopyl/clack
-[`ojcore::DspInstance`]: ../ojcore/src/dsp.rs
-[`ojcore::PluginLoader`]: ../ojcore/src/loader.rs

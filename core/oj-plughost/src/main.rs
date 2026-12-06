@@ -41,8 +41,8 @@
 //!
 //! When standard input closes, the engine has gone, and so does this.
 
+use oj_hosting::{HostedEvent, HostedPlugin, ParamGesture, PluginDescriptor};
 use oj_wire::{kind, Region};
-use ojhost::{HostedEvent, HostedPlugin, ParamGesture, PluginDescriptor};
 use std::collections::HashMap;
 use std::io::{BufRead, Read, Write};
 use std::path::Path;
@@ -77,7 +77,7 @@ fn field(text: &str) -> String {
 
 /// Print every plugin in a file, with its ports and parameters.
 fn probe(file: &Path) -> i32 {
-    let found = match ojhost::probe_candidate(file) {
+    let found = match oj_hosting::probe_candidate(file) {
         Ok(found) => found,
         Err(e) => {
             println!("failed\t{}", field(&e.to_string()));
@@ -601,7 +601,7 @@ fn open(
     let block: usize = block.parse().map_err(|_| "bad block".to_string())?;
     let key = (file.to_string(), id.to_string());
     if !known.contains_key(&key) {
-        let found = ojhost::probe_candidate(Path::new(file)).map_err(|e| e.to_string())?;
+        let found = oj_hosting::probe_candidate(Path::new(file)).map_err(|e| e.to_string())?;
         for desc in found {
             known.insert((file.to_string(), desc.uid.clone()), desc);
         }
