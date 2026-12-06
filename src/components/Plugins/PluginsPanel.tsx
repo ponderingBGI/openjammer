@@ -149,7 +149,14 @@ export function PluginsPanel({ initiallyOpen = false, context = 'browse', trackI
 
     const close = useCallback(() => setOpen(false), []);
     useModalKeymap('plugins', open, useMemo(() => [{ actionId: 'panel.plugins', run: () => { close(); return true; } }], [close]));
-    useBindingSet(useMemo(() => ({ id: 'plugins-toggle-mounted', scope: 'global' as const, entries: [{ actionId: 'panel.plugins', run: () => { setBrowserContext('browse'); setOpen((value) => !value); return true; } }] }), []));
+    // As an open asked for by event: on the core, a sound wire chosen now is where Insert puts what is picked.
+    useBindingSet(useMemo(() => ({ id: 'plugins-toggle-mounted', scope: 'global' as const, entries: [{ actionId: 'panel.plugins', run: () => {
+        const next = contextOnCore('browse');
+        setBrowserContext(next);
+        setFamilies(defaultBrowserFamilies(next));
+        setOpen((value) => !value);
+        return true;
+    } }] }), [contextOnCore]));
 
     useEffect(() => {
         const onOpen = (event: Event) => {

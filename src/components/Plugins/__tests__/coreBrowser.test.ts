@@ -9,11 +9,11 @@ const value = (name: string) => ({ name, flow: 'value' as const, type: 'number',
 const filter: Kind = { id: 'audio.filter', dir: null, in: [stream('audio'), value('cutoff')], out: [stream('audio')] };
 const lfo: Kind = { id: 'ctl.lfo', dir: null, in: [value('rate')], out: [{ name: 'value', flow: 'value', type: 'number' }] };
 const verb: Kind = {
-    id: 'clap.com.acme.verb', dir: null, in: [stream('audio', ['2']), { name: 'state', flow: 'value', type: 'bytes' }, value('mix'), { name: 'more', flow: 'value', type: 'text' }], out: [stream('audio', ['2'])],
+    id: 'clap.com.acme.verb', dir: null, in: [stream('audio', ['2']), { name: 'state', flow: 'value', type: 'bytes' }, value('mix'), value('ramp'), { name: 'more', flow: 'value', type: 'text' }], out: [stream('audio', ['2'])],
     plugin: { format: 'clap', id: 'com.acme.verb', name: 'Big Verb', vendor: 'Acme', instrument: false, installed: true, features: ['audio-effect', 'reverb', 'stereo'] },
 };
 const synth: Kind = {
-    id: 'clap.com.acme.synth', dir: null, in: [{ name: 'notes', flow: 'event', type: 'note' }, value('level')], out: [stream('audio', ['1'])],
+    id: 'clap.com.acme.synth', dir: null, in: [{ name: 'notes', flow: 'event', type: 'note' }, value('level'), value('ramp')], out: [stream('audio', ['1'])],
     plugin: { format: 'clap', id: 'com.acme.synth', name: 'Tiny Synth', vendor: 'Acme', instrument: true, installed: true },
 };
 const gone: Kind = { ...verb, id: 'clap.com.acme.gone', plugin: { ...verb.plugin!, name: 'Gone', installed: false } };
@@ -50,8 +50,10 @@ describe('the Browser on the core', () => {
     });
 
     it('says what a kind takes and gives', () => {
-        expect(describeKind(verb)).toBe('2 ch → 2 ch · 1 param on the node, more inside · clap.com.acme.verb');
+        expect(describeKind(verb)).toBe('2 ch → 2 ch · 1 param exposed, more inside · clap.com.acme.verb');
         expect(describeKind(synth)).toBe('no sound → 1 ch · takes notes · 1 param · clap.com.acme.synth');
+        // Every plugin kind has `ramp`; it is the node's, not the plugin's. A built-in counts each number it takes.
+        expect(describeKind(filter)).toBe('sound → sound · 1 param · audio.filter');
     });
 
     it('lists a VST3 and an AU as plugins with their format, and a plugin in two formats twice', () => {

@@ -44,7 +44,7 @@ oj: run Openjammer patches
                                          for every kind, <kind>.wasm for a built
                                          one, <kind>.patch.oj for one made of a patch
   oj serve <patch> [--tcp ADDRESS] [--ws ADDRESS] [--play] [--device NAME] [--latency MS]
-           [--input NAME] [--input-file FILE.wav] [--muted]
+           [--input NAME] [--input-file FILE.wav] [--muted] [--or-default]
                                        keep a patch running and take ops for it on
                                          the socket <patch>.sock; it follows the
                                          patch file and the kinds as they change;
@@ -58,7 +58,10 @@ oj: run Openjammer patches
                                          devices lists), --input-file FILE.wav a
                                          file played in time in its place;
                                          --muted starts it silent until a client
-                                         says audio unmute
+                                         says audio unmute; --or-default plays on
+                                         the default device at its own rate, and
+                                         hears no input, when the ones named
+                                         cannot be opened, and says so
   oj devices                           list the devices a patch can play on, the
                                          sound inputs audio.in can hear, and the
                                          MIDI inputs a midi.in node can take
@@ -67,8 +70,9 @@ oj: run Openjammer patches
                                          the patch as it runs, and edits it
   oj tell <patch> <line ...>           say one line to the engine serving a patch:
                                          an op, note <node> on <key>, watch <node.port>,
-                                         pixels <node.port>, patch, kinds, check, missing
-                                         or stop; --listen N keeps printing
+                                         pixels <node.port>, patch, kinds, check, missing,
+                                         audio, devices, audio device|input|rate|latency
+                                         <value> or stop; --listen N keeps printing
                                          what it says for N seconds
   oj link <patch> <other patch>        pass the edits of two served patches to
                                          each other as they are made, until one
@@ -93,7 +97,8 @@ oj: run Openjammer patches
   oj blob gc <patch>                   remove the files of <patch>.blobs that
                                          neither the patch nor its log names
   oj plugins scan [--dir DIR ...]      find plugins in $CLAP_PATH, $VST3_PATH and
-                                         the standard folders (or only in --dir),
+                                         the standard folders (or only in --dir, or
+                                         only in $OJ_CLAP_DIRS),
                                          of the formats the host hosts, each probed
                                          in a process of its own, and make a kind
                                          of each: clap.<plugin id>, and with a JUCE
@@ -135,6 +140,7 @@ struct Args {
     rate_given: bool,
     play: bool,
     muted: bool,
+    or_default: bool,
     device: Option<String>,
     latency: f32,
     capture: Option<PathBuf>,
@@ -163,6 +169,7 @@ fn parse_args() -> Result<Args, String> {
         rate_given: false,
         play: false,
         muted: false,
+        or_default: false,
         device: None,
         latency: oj::sound::LATENCY_MS,
         capture: None,
@@ -191,6 +198,7 @@ fn parse_args() -> Result<Args, String> {
             }
             "--play" => args.play = true,
             "--muted" => args.muted = true,
+            "--or-default" => args.or_default = true,
             "--device" => args.device = Some(value("--device")?),
             "--capture" => args.capture = Some(value("--capture")?.into()),
             "--input" => args.input = Some(value("--input")?),
@@ -953,6 +961,7 @@ fn serve(patch: &Path, args: &Args) -> Outcome {
             latency_ms: args.latency,
         }),
         midi: None,
+        or_default: args.or_default,
     };
     oj::serve::serve(&options, &mut |at, playing| {
         println!("serving {} at {at}", patch.display());

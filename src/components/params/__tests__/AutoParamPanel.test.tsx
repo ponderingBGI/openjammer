@@ -108,4 +108,16 @@ describe('AutoParamPanel', () => {
         expect(container.querySelector('.auto-param-panel__dials')).toBeNull();
         expect(container.querySelectorAll('.oj-param-row')).toHaveLength(9);
     });
+
+    it('keeps the filter while it still filters, though the list became short', () => {
+        const many = Array.from({ length: 25 }, (_, index) => ({ id: index, name: `p${index}`, min: 0, max: 1, default: 0.5 }));
+        const { rerender, container } = render(<AutoParamPanel node={makeNode({})} manifest={{ ...manifest, params: many }} />);
+        fireEvent.change(screen.getByLabelText('Filter parameters'), { target: { value: 'p24' } });
+        // One taken off the face: 24 shown, which is no longer a long list.
+        rerender(<AutoParamPanel node={makeNode({})} manifest={{ ...manifest, params: many.map((param) => (param.id === 0 ? { ...param, hidden: true } : param)) }} />);
+        expect(screen.getByLabelText('Filter parameters')).toHaveValue('p24');
+        fireEvent.change(screen.getByLabelText('Filter parameters'), { target: { value: '' } });
+        expect(container.querySelectorAll('.oj-param-row')).toHaveLength(24);
+        expect(screen.queryByLabelText('Filter parameters')).toBeNull();
+    });
 });

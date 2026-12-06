@@ -24,7 +24,11 @@ import { requestNewProject } from './newProjectDialog';
  */
 export function engineKeepsThePatch(): boolean {
     if (!isCoreMode()) return false;
-    void savePluginStates().then(({ saved, failed }) => {
+    void savePluginStates().then(({ saved, failed, unreachable }) => {
+        if (unreachable) {
+            toast.warning('Not saved: the engine is not connected', { id: 'core-save', description: 'Each edit it took is in the patch already. Plugin settings are kept once it is back: save again then.' });
+            return;
+        }
         const kept = saved.length ? `${saved.length} plugin${saved.length === 1 ? '’s settings' : 's’ settings'} kept with it.` : '';
         if (failed.length) {
             toast.warning('Saved, except some plugins', { id: 'core-save', description: failed.map((f) => `${f.node}: ${f.why}`).join('\n') });

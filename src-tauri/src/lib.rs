@@ -1236,7 +1236,9 @@ pub fn run() {
             update_rollback,
             core_engine::core_engine_status,
             core_engine::core_engine_restart,
-            core_engine::core_project
+            core_engine::core_project,
+            core_engine::core_audio_choice,
+            core_engine::core_audio_remember
         ])
         .build(tauri::generate_context!())
         .expect("error while building OpenJammer tauri application")

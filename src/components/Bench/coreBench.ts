@@ -20,7 +20,8 @@ export interface CoreBenchCard {
  * hang). Either way the node is out of the sound and the rest plays on.
  */
 export function coreBenchCopy(card: CoreBenchCard): { title: string; message: string } {
-    const hung = /hang|beat|not given back|answer/i.test(card.why);
+    // The engine's words: `its plugin host hung: it stopped beating`, `its plugin hung: a block did not come back`.
+    const hung = /hang|hung|beat|not given back|did not come back|answer/i.test(card.why);
     const effect = card.instrument ? 'It is silent' : 'Its sound passes straight through';
     return {
         title: hung ? `${card.pluginName} stopped answering.` : `${card.pluginName} crashed.`,

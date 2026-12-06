@@ -787,7 +787,12 @@ pub fn grant(kind: &str, file: &Path) -> Result<String, String> {
 /// The folders a scan looks in: those in `CLAP_PATH` and `VST3_PATH`, then
 /// the standard ones of each format. A scan looks only for the files of the
 /// formats its host hosts, so a folder of another format costs a listing.
+/// `OJ_CLAP_DIRS`, when set, names the only folders a scan looks in, as
+/// `--dir` does for `oj plugins scan`: a served patch scans no others.
 pub fn standard_dirs() -> Vec<PathBuf> {
+    if let Some(only) = std::env::var_os("OJ_CLAP_DIRS") {
+        return std::env::split_paths(&only).collect();
+    }
     let mut dirs = Vec::new();
     for list in ["CLAP_PATH", "VST3_PATH"] {
         if let Some(list) = std::env::var_os(list) {
@@ -2146,6 +2151,20 @@ impl Hosts {
             }
         }
         Ok(())
+    }
+
+    /// Start every plugin host anew, as [`Hosts::restart`] does for one:
+    /// the nodes open again on [`Hosts::start`], at the rate given there.
+    pub fn restart_all(&mut self) {
+        for (_, mut process) in self.processes.drain() {
+            process.end();
+        }
+        for n in self.nodes.values_mut() {
+            if n.plugin.file.is_some() {
+                n.status = Status::Fresh;
+                n.region = None;
+            }
+        }
     }
 
     /// One line for each plugin node: how it stands.
