@@ -3720,3 +3720,101 @@ fn served_patches_say_what_they_lack_and_fetch_it_from_each_other_when_linked() 
     assert!(oj(&["tell", &there, "stop"]).ok);
     until("the link ends", || link.try_wait().unwrap().is_some());
 }
+
+#[test]
+fn a_served_patch_hands_out_the_bytes_a_kind_made_of_a_patch_names() {
+    let scratch = Scratch::new("blob-inside");
+    let bytes = wav_file(1, 48_000, false, &[0.5; 100]);
+    let hex = oj::hash::hex(&oj::hash::of(&bytes));
+    let text = "node k my.kick\nnode out audio.out\nwire k.audio -> out.audio\n";
+    let inside = format!("node s audio.sample sample=blob:{hex}:kick.wav\n");
+    for side in ["here", "there"] {
+        let kind = "kind my.kick\nout audio stream <- s.audio\n";
+        scratch.write(&format!("{side}/kinds/my.kick/kind.oj"), kind);
+        scratch.write(&format!("{side}/kinds/my.kick/patch.oj"), &inside);
+        scratch.write(&format!("{side}/kinds/my.kick/README.md"), "A kick.\n");
+    }
+    let here = scratch.write("here/song.oj", text);
+    let there = scratch.write("there/song.oj", text);
+    std::fs::create_dir_all(format!("{here}.blobs")).unwrap();
+    std::fs::write(format!("{here}.blobs/{hex}"), &bytes).unwrap();
+    let env = [("OJ_BLOBS", "")];
+    let _here = Serving::start_with(&env, &here, &[]);
+    let _there = Serving::start_with(&env, &there, &[]);
+    // The one without the bytes asks for them, though no node of its own
+    // patch names them: a node inside its kind does.
+    let ran = oj(&["tell", &there, "missing"]);
+    assert!(
+        ran.out.contains(&format!("missing blob:{hex}")),
+        "{}",
+        ran.out
+    );
+    // And the one with them hands them out.
+    let ran = oj(&["tell", &here, &format!("fetch {hex}")]);
+    assert!(
+        ran.ok
+            && ran
+                .out
+                .starts_with(&format!("blob {hex} {} 0 ", bytes.len())),
+        "{}",
+        ran.out
+    );
+    // Still nothing that the running patch does not name.
+    let other = oj::hash::hex(&oj::hash::of(b"other"));
+    std::fs::write(format!("{here}.blobs/{other}"), b"other").unwrap();
+    assert!(!oj(&["tell", &here, &format!("fetch {other}")]).ok);
+}
+
+#[test]
+fn two_clients_that_send_the_same_bytes_at_once_do_not_spoil_each_other() {
+    use std::io::{BufRead, Write};
+    let scratch = Scratch::new("blob-twice");
+    let bytes = wav_file(1, 48_000, false, &[0.25; 250_000]);
+    assert!(bytes.len() > oj::blobs::PIECE, "two pieces");
+    let hex = oj::hash::hex(&oj::hash::of(&bytes));
+    let there = scratch.write("song.oj", &format!("{SAMPLER}set s.sample blob:{hex}\n"));
+    let _there = Serving::start_with(&[("OJ_BLOBS", "")], &there, &[]);
+    let pieces: Vec<String> = bytes
+        .chunks(oj::blobs::PIECE)
+        .enumerate()
+        .map(|(i, piece)| {
+            let text = oj::ws::base64(piece);
+            format!(
+                "blob {hex} {} {} {text}\n",
+                bytes.len(),
+                i * oj::blobs::PIECE
+            )
+        })
+        .collect();
+    let mut clients: Vec<_> = (0..2)
+        .map(|_| {
+            let (read, write) = oj::serve::connect(Path::new(&there)).unwrap();
+            (std::io::BufReader::new(read), write)
+        })
+        .collect();
+    // Two linked peers answer the same `missing` notice, a piece each in
+    // turn: neither spoils what the other sent.
+    for piece in &pieces {
+        for (read, write) in &mut clients {
+            write.write_all(piece.as_bytes()).unwrap();
+            write.flush().unwrap();
+            let mut answer = String::new();
+            loop {
+                answer.clear();
+                read.read_line(&mut answer).unwrap();
+                if answer.starts_with("ok") || answer.starts_with("refused") {
+                    break;
+                }
+                // Once one has given them all, the other's are not wanted.
+                if answer.starts_with("why") && !answer.contains("does not lack") {
+                    panic!("{answer}");
+                }
+            }
+        }
+    }
+    assert_eq!(oj(&["tell", &there, "missing"]).out, "ok\n");
+    assert_eq!(
+        std::fs::read(format!("{there}.blobs/{hex}")).unwrap(),
+        bytes
+    );
+}

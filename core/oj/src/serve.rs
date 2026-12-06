@@ -331,8 +331,9 @@ struct Service {
     store: crate::blobs::Store,
     /// Blobs whose bytes are not here, with what was said about them.
     lacking: std::collections::BTreeMap<[u8; 32], String>,
-    /// The bytes of blobs that are arriving in pieces.
-    arriving: HashMap<[u8; 32], Vec<u8>>,
+    /// The bytes of blobs that are arriving in pieces, by the client that
+    /// sends them: two linked peers may send the same at once.
+    arriving: HashMap<(u64, [u8; 32]), Vec<u8>>,
 }
 
 /// Serve a patch until a client says `stop`. `ready` is called once the
@@ -986,6 +987,7 @@ impl Service {
 
     /// Let a client go, and the keys it holds down.
     fn drop_client(&mut self, client: u64) {
+        self.arriving.retain(|(from, _), _| *from != client);
         if let Some(left) = self.clients.remove(&client) {
             self.let_go(left.down);
         }
@@ -1095,7 +1097,8 @@ impl Service {
             .filter(|hash| !self.lacking.contains_key(*hash))
             .map(|hash| format!("missing {}", crate::blobs::describe(hash, named.get(hash))))
             .collect();
-        self.arriving.retain(|hash, _| lacking.contains_key(hash));
+        self.arriving
+            .retain(|(_, hash), _| lacking.contains_key(hash));
         self.lacking = lacking;
         for line in new {
             self.tell_all(&line);
@@ -1116,7 +1119,11 @@ impl Service {
     fn fetch(&mut self, hex: &str) -> Result<Vec<String>, Vec<String>> {
         let hash = crate::hash::parse_hex(hex)
             .ok_or_else(|| vec![format!("'{hex}' is not a hash: 64 small hex digits")])?;
-        if !crate::blobs::named(&self.patch).contains_key(&hash) {
+        // What the running program names counts too: a node inside a kind
+        // made of a patch may name it.
+        let named = crate::blobs::named(&self.patch).contains_key(&hash)
+            || self.player.engine().stored().contains_key(&hash);
+        if !named {
             return Err(vec![format!("the patch names no blob {hex}")]);
         }
         let blob = self
@@ -1138,7 +1145,7 @@ impl Service {
     /// Take one piece of the bytes of a blob the patch names and lacks. The
     /// pieces come in order; once all are here they are checked against the
     /// hash, kept beside the patch and given to the inputs that name them.
-    fn take_piece(&mut self, words: &[&str]) -> Result<Vec<String>, Vec<String>> {
+    fn take_piece(&mut self, client: u64, words: &[&str]) -> Result<Vec<String>, Vec<String>> {
         use oj_core::abi::MAX_BLOB;
         let (hex, size, offset, text) = match words {
             [hex, size, offset] => (*hex, *size, *offset, ""),
@@ -1166,19 +1173,19 @@ impl Service {
         }
         let piece =
             crate::ws::unbase64(text).ok_or_else(|| vec!["the piece is not base64".to_string()])?;
-        let had = self.arriving.get(&hash).map_or(0, Vec::len);
+        let had = self.arriving.get(&(client, hash)).map_or(0, Vec::len);
         if offset != had || had + piece.len() > size || (piece.is_empty() && size > 0) {
-            self.arriving.remove(&hash);
+            self.arriving.remove(&(client, hash));
             return Err(vec![format!(
                 "blob {hex}: the piece at {offset} does not follow the {had} bytes that came, so they are let go"
             )]);
         }
-        let bytes = self.arriving.entry(hash).or_default();
+        let bytes = self.arriving.entry((client, hash)).or_default();
         bytes.extend_from_slice(&piece);
         if bytes.len() < size {
             return Ok(Vec::new());
         }
-        let bytes = self.arriving.remove(&hash).unwrap_or_default();
+        let bytes = self.arriving.remove(&(client, hash)).unwrap_or_default();
         if crate::hash::of(&bytes) != hash {
             return Err(vec![format!(
                 "blob {hex}: the bytes that came are not the ones its hash names, so they are let go"
@@ -1292,7 +1299,7 @@ impl Service {
                 .map_or_else(|| "audio off".to_string(), Sound::describe)]),
             ["missing"] => Ok(self.missing()),
             ["fetch", hash] => self.fetch(hash),
-            ["blob", rest @ ..] => self.take_piece(rest),
+            ["blob", rest @ ..] => self.take_piece(client, rest),
             ["sync"] => self.start_sync_in_turn().map(|()| {
                 // A layout that cannot be read does not keep the patch from
                 // being synced: its problems are said, and it is left out.
