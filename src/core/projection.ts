@@ -17,7 +17,7 @@
  *   is not built, so `parentId` is always null.
  */
 
-import { LIVE_FACES } from './liveFaces';
+import { liveFaceOf } from './liveFaces';
 import type { Connection, ConnectionType, GraphNode, NodeCategory, NodeDefinition, NodeType, PortDefinition, Position } from '../engine/types';
 import type { ParamDecl } from '../engine/manifest';
 import { AI_MANIFEST_PARAMS_KEY } from '../engine/dynamicRegistry';
@@ -192,7 +192,8 @@ export function kindParams(kind: Kind): ParamDecl[] {
 /** A category for a kind, by what it does with sound. */
 export function categoryOf(kind: Kind | undefined): NodeCategory {
     if (!kind) return 'utility';
-    if (kind.id === 'audio.out') return 'output';
+    if (kind.id === 'audio.out' || kind.id === 'audio.recorder') return 'output';
+    if (kind.id === 'audio.in' || kind.id === 'keys.in' || kind.id === 'midi.in') return 'input';
     const streamIn = kind.in.some((p) => p.flow === 'stream');
     const streamOut = kind.out.some((p) => p.flow === 'stream');
     if (kind.converts) return 'routing';
@@ -201,10 +202,25 @@ export function categoryOf(kind: Kind | undefined): NodeCategory {
     return 'utility';
 }
 
-/** A short name a person reads: `audio.filter` -> `Filter`. */
+/** Names for kinds whose last word alone says too little (`in`, `out`). */
+const KIND_NAMES: Readonly<Record<string, string>> = {
+    'audio.in': 'Sound in',
+    'audio.out': 'Sound out',
+    'keys.in': 'Keys in',
+    'midi.in': 'MIDI in',
+};
+
+/** A short name a person reads: `audio.filter` -> `Filter`, `midi.in` -> `MIDI in`. */
 export function kindLabel(kind: string): string {
+    const named = KIND_NAMES[kind];
+    if (named) return named;
     const last = kind.split('.').pop() ?? kind;
     return title(last);
+}
+
+/** The name a person reads for a kind: a plugin's own name, else {@link kindLabel}. */
+export function kindTitle(kind: Kind): string {
+    return kind.plugin?.name || kindLabel(kind.id);
 }
 
 /** The definition a generic face is registered with: `AutoParamPanel` over the kind's number inputs. */
@@ -213,8 +229,8 @@ export function genericDefinition(kind: Kind): NodeDefinition {
     return {
         type: 'effect',
         category: categoryOf(kind),
-        name: kindLabel(kind.id),
-        description: `${kind.id} (a core kind)`,
+        name: kindTitle(kind),
+        description: kind.plugin ? `${kind.plugin.name} by ${kind.plugin.vendor} (${kind.id}, a plugin)` : `${kind.id} (a core kind)`,
         ui: 'auto',
         defaultPorts: [],
         defaultData: { [AI_MANIFEST_PARAMS_KEY]: params },
@@ -222,6 +238,9 @@ export function genericDefinition(kind: Kind): NodeDefinition {
         canEnter: false,
     };
 }
+
+/** Above this many dials the generic panel folds them into groups. */
+const MANY_DIALS = 24;
 
 /** The height of the live outputs list under a face (`CoreOutputs`). */
 function outputsHeight(kind: Kind | undefined): number {
@@ -235,8 +254,9 @@ function outputsHeight(kind: Kind | undefined): number {
  * it (`settle`), to keep cards it places from covering each other.
  */
 function genericHeight(kind: Kind): number {
-    const dials = kind.in.filter(isNumberInput).length;
-    const rows = kind.in.filter((port) => isTextInput(port) || isColourInput(port)).length;
+    // Past 24 the panel shows pinned dials and folded groups, not every dial.
+    const dials = Math.min(MANY_DIALS, kind.in.filter(isNumberInput).length);
+    const rows = kind.in.filter((port) => isTextInput(port) || isColourInput(port) || isBytesInput(port)).length;
     return 40 + 32 * Math.max(1, kind.in.length, kind.out.length) + 95 * Math.ceil(dials / 3) + 36 * rows + outputsHeight(kind) + 24;
 }
 
@@ -248,9 +268,9 @@ function sizeOf(model: CoreModel, id: string): { width: number; height: number }
         const dims = getNodeDefinition(face.type).dimensions;
         return { width: dims?.width ?? 200, height: (dims?.height ?? 150) + outputsHeight(kind) };
     }
-    const live = node ? LIVE_FACES[node.kind] : undefined;
+    const live = liveFaceOf(kind, node?.kind);
     // The dial panel lays its dials in one row, about 78 px each.
-    const dials = kind ? kind.in.filter(isNumberInput).length : 0;
+    const dials = kind ? Math.min(6, kind.in.filter(isNumberInput).length) : 0;
     return {
         width: Math.max(live?.width ?? 200, 32 + 78 * dials),
         height: (kind ? genericHeight(kind) : 120) + (live?.extraHeight ?? 0),
@@ -565,7 +585,7 @@ export function addNodeLines(
 export function kindForNewNode(type: NodeType, initialData: Readonly<Record<string, unknown>> = {}): FaceEntry | Refusal {
     const rows = facesForType(type);
     const live = OLD_TYPES_AS_LIVE_KIND[type];
-    if (!rows.length && live) return { kind: live.kind, type, bind: [], unbound: live.lacks };
+    if (!rows.length && live) return { kind: live.kind, type, bind: [], unbound: live.lacks, ...(live.sets ? { start: live.sets } : {}) };
     if (!rows.length) return { refused: `${getNodeDefinition(type).name} has no core kind yet` };
     const first = rows[0]!;
     if (!first.identity) return first;
@@ -617,52 +637,18 @@ export function moveLines(model: CoreModel, overlay: CoreOverlay, positions: Rea
 }
 
 /**
- * Replace a node's kind, keeping its id, the constants and wires the new kind
- * has room for. Done here, on the client, as one atomic edit of plain ops:
- * `del`, `node` with the kept constants, then a `wire` per kept wire. The
- * engine's undo lines for those take it all back as one step.
- *
- * What the core should have instead, one op:
- *
- *     kind <id> <new-kind>
- *
- * - keeps the id and so the node's place in the layout (no layout op at all);
- * - keeps each constant whose input the new kind has with the same flow and
- *   type and whose value the new input takes, and each wire whose end on this
- *   node the new kind has with the same flow and type; drops the rest;
- * - broadcasts `op kind <id> <new-kind>`, then `op unset <id>.<port>` and
- *   `op unwire <input>` for exactly what it dropped, so a client applies it
- *   without knowing the rule (and without the kinds);
- * - answers with undo lines that restore it exactly: `kind <id> <old-kind>`,
- *   then a `set` per dropped constant and a `wire` per dropped wire;
- * - is appended to the patch file as that one line.
- *
- * Why it matters beyond fewer lines: `del` then `node` resets the node's state
- * in the running engine (a delay's buffer, a filter's memory) where a retype
- * could carry what the two kinds share; other clients see a node vanish and
- * come back; and under `sync`/merge a `set` stamped concurrently on the node
- * is lost to the `del`, where with `kind` it lands on the new kind if the
- * input is still there.
+ * Replace a node's kind, keeping its id: the core's own op, `kind <id> <kind>`.
+ * The engine keeps the node's place, the constants and wires of the ports the
+ * new kind has with the same flow and type, and the state the two share; it
+ * tells every client `op kind ...` and then an `op unset` or `op unwire` for
+ * each thing it dropped, and answers with the undo that puts it all back.
  */
 export function swapLines(model: CoreModel, id: string, kind: string): string[] | Refusal {
     const node = model.patch.nodes.get(id);
-    const next = model.kinds.get(kind);
     if (!node) return { refused: `there is no node '${id}'` };
-    if (!next) return { refused: `the engine does not know the kind '${kind}'` };
+    if (!model.kinds.has(kind)) return { refused: `the engine does not know the kind '${kind}'` };
     if (node.kind === kind) return [];
-    const takes = (name: string) => next.in.find((p) => p.name === name);
-    const gives = (name: string) => next.out.find((p) => p.name === name);
-    const old = model.kinds.get(node.kind);
-    const sameFlow = (a: KindPort | undefined, b: KindPort | undefined) => !a || !b || (a.flow === b.flow && a.type === b.type);
-    const sets = [...node.sets].filter(([port]) => takes(port)).map(([port, value]) => `${port}=${value}`);
-    const lines = [`del ${id}`, [`node ${id} ${kind}`, ...sets].join(' ')];
-    for (const [to, from] of model.patch.wires) {
-        const [toNode, toPort] = splitRef(to);
-        const [fromNode, fromPort] = splitRef(from);
-        if (toNode === id && takes(toPort) && sameFlow(old?.in.find((p) => p.name === toPort), takes(toPort))) lines.push(`wire ${from} -> ${to}`);
-        if (fromNode === id && toNode !== id && gives(fromPort) && sameFlow(old?.out.find((p) => p.name === fromPort), gives(fromPort))) lines.push(`wire ${from} -> ${to}`);
-    }
-    return lines;
+    return [`kind ${id} ${kind}`];
 }
 
 /**

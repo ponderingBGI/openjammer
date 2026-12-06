@@ -109,5 +109,9 @@ describe('CoreOutputs', () => {
         expect(readout(number, '1234.5678')).toBe('1230');
         expect(readout(number, '0.0001')).toBe('1.00e-4');
         expect(readout(number, undefined)).toBe('–');
+        // A recorder's take is bytes: its size is what shows.
+        const take = { name: 'take', flow: 'value', type: 'bytes' } as const;
+        expect(readout(take, 'bytes 235244 bytes')).toBe('229.7 KiB');
+        expect(readout(take, 'bytes 0 bytes')).toBe('empty');
     });
 });

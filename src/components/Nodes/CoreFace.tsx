@@ -7,13 +7,19 @@
  *   carries a value, what it brings now.
  * - A text input is a text field, a colour input a colour well. Each is written
  *   when the person is done (Enter or leaving the field; the well on change).
+ * - A `bytes` input (a sampler's zone, a SoundFont, an impulse response) is a
+ *   well: drop a file on it or choose one, and it becomes a blob the engine
+ *   keeps; a blob the patch names whose bytes are not here can be supplied.
  */
 
-import { memo, useMemo, useState } from 'react';
-import { Input } from '@openjammer/oj-ui';
+import { memo, useMemo, useRef, useState, type DragEvent } from 'react';
+import { Button, Input } from '@openjammer/oj-ui';
 import type { GraphNode, NodeData } from '../../engine/types';
 import type { PluginManifest } from '../../engine/manifest';
-import { CORE_DRIVEN_KEY, isColourInput, isTextInput } from '../../core/projection';
+import { CORE_DRIVEN_KEY, isBytesInput, isColourInput, isTextInput } from '../../core/projection';
+import { parseBlobRef } from '../../core/coreLive';
+import { useCoreLive } from '../../core/coreLiveStore';
+import { loadBlob, type SampleLoad } from '../../core/coreSamples';
 import { splitRef, type Kind, type KindPort } from '../../core/protocol';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { readout } from '../../core/readout';
@@ -85,6 +91,84 @@ function ColourRow({ node, port, value }: { node: GraphNode; port: KindPort; val
     </label>;
 }
 
+/** Kinds whose bytes inputs are WAV files: a file that is not one is converted first. */
+const WAV_KINDS = new Set(['audio.sample', 'audio.sampler', 'audio.convolution']);
+
+/** Number inputs a live panel above the face sets itself: a voice's family by name, a recorder's gate by its button. */
+const PANEL_NUMBERS: Readonly<Record<string, readonly string[]>> = { 'audio.voice': ['family'], 'audio.recorder': ['gate'] };
+
+/** Bytes inputs a live panel above the face draws itself. */
+const PANEL_BYTES: Readonly<Record<string, string>> = { 'audio.sample': 'sample' };
+
+/** What a file input offers for a kind's bytes. */
+function acceptFor(kind: string): string | undefined {
+    if (WAV_KINDS.has(kind)) return 'audio/*,.wav,.mp3,.ogg,.flac,.aiff,.m4a';
+    if (kind === 'audio.soundfont') return '.sf2';
+    return undefined;
+}
+
+/** A `bytes` input: what it names, and a well to drop or choose a file for it. */
+function BlobRow({ node, kind, port, value }: { node: GraphNode; kind: string; port: KindPort; value: string }) {
+    const binding = useCoreRuntime((state) => state.binding);
+    const ref = parseBlobRef(value);
+    const missing = useCoreLive((state) => (ref ? state.missing.has(ref.hash) : false));
+    const sending = useCoreLive((state) => (ref ? state.sending[ref.hash] : undefined));
+    const [load, setLoad] = useState<SampleLoad | null>(null);
+    const [over, setOver] = useState(false);
+    const fileRef = useRef<HTMLInputElement>(null);
+    const take = (file: File | undefined) => {
+        if (!file || !binding) return;
+        setLoad({ stage: 'reading', name: file.name });
+        void loadBlob(binding, node.id, port.name, file, setLoad, WAV_KINDS.has(kind) ? 'wav' : 'raw');
+    };
+    const drop = (event: DragEvent) => {
+        event.preventDefault();
+        event.stopPropagation();
+        setOver(false);
+        take(event.dataTransfer.files[0]);
+    };
+    const busy = load && load.stage !== 'done' && load.stage !== 'refused';
+    const shown = sending
+        ? `sending ${Math.round((100 * sending.sent) / Math.max(1, sending.size))}%`
+        : busy
+            ? `${load.stage}…`
+            : ref
+                ? `${ref.name || `${ref.hash.slice(0, 8)}…`}${missing ? ' (missing)' : ''}`
+                : 'empty';
+    return <div
+        className={`core-face__row core-face__blob${over ? ' is-drop-target' : ''}`}
+        data-core-blob={port.name}
+        data-blob-state={missing ? 'missing' : ref ? 'loaded' : 'empty'}
+        onDragOver={(event) => {
+            if (!event.dataTransfer.types.includes('Files')) return;
+            event.preventDefault();
+            event.stopPropagation();
+            setOver(true);
+        }}
+        onDragLeave={() => setOver(false)}
+        onDrop={drop}
+        onMouseDown={(event) => event.stopPropagation()}
+    >
+        <span className="core-face__name">{port.name}</span>
+        <span className={`core-face__file${missing ? ' core-face__file--missing' : ''}`} title={load?.stage === 'refused' ? load.reason : value || 'Drop a file here or choose one'}>{shown}</span>
+        <Button variant="secondary" className="core-face__load" aria-label={`${node.id} ${port.name}: ${missing ? 'supply' : ref ? 'replace' : 'load'}`} onClick={() => fileRef.current?.click()}>
+            {missing ? 'Supply…' : ref ? 'Replace…' : 'Load…'}
+        </Button>
+        <input
+            ref={fileRef}
+            type="file"
+            accept={acceptFor(kind)}
+            hidden
+            data-core-blob-input={`${node.id}.${port.name}`}
+            onChange={(event) => {
+                take(event.target.files?.[0]);
+                event.target.value = '';
+            }}
+        />
+        {load?.stage === 'refused' && <span className="core-face__problem" role="alert">{load.reason}</span>}
+    </div>;
+}
+
 /** The generic face for a node of a core kind. */
 export function CoreFace({ node, manifest, kind }: { node: GraphNode; manifest: PluginManifest; kind: Kind }) {
     const data = node.data as Record<string, unknown>;
@@ -92,17 +176,22 @@ export function CoreFace({ node, manifest, kind }: { node: GraphNode; manifest: 
     const drivenKey = Object.entries(driven).map(([port, from]) => `${port}<${from}`).join(',');
     // Driven inputs have no dial: the panel is given them hidden.
     const shown = useMemo<PluginManifest>(
-        () => ({ ...manifest, params: manifest.params.map((param) => (param.name in driven ? { ...param, hidden: true } : param)) }),
+        () => ({ ...manifest, params: manifest.params.map((param) => (param.name in driven || PANEL_NUMBERS[kind.id]?.includes(param.name) ? { ...param, hidden: true } : param)) }),
         // eslint-disable-next-line react-hooks/exhaustive-deps -- drivenKey is the content of `driven`
-        [manifest, drivenKey],
+        [manifest, drivenKey, kind.id],
     );
     const rows = kind.in.filter((port) => (isTextInput(port) || isColourInput(port)) && !(port.name in driven));
+    // A plugin's state is saved from its panel, not loaded from a file.
+    const blobs = kind.in.filter((port) => isBytesInput(port) && !(port.name in driven) && PANEL_BYTES[kind.id] !== port.name && !(kind.plugin && port.name === 'state'));
     return <div className="core-face">
         {shown.params.some((param) => !param.hidden) && <AutoParamPanel node={node} manifest={shown} />}
         {rows.length > 0 && <div className="core-face__rows">
             {rows.map((port) => (isTextInput(port)
                 ? <TextRow key={port.name} node={node} port={port} value={typeof data[port.name] === 'string' ? data[port.name] as string : ''} />
                 : <ColourRow key={port.name} node={node} port={port} value={(data[port.name] as [number, number, number, number]) ?? [0, 0, 0, 1]} />))}
+        </div>}
+        {blobs.length > 0 && <div className="core-face__rows" aria-label="Stored bytes">
+            {blobs.map((port) => <BlobRow key={port.name} node={node} kind={kind.id} port={port} value={typeof data[port.name] === 'string' ? data[port.name] as string : ''} />)}
         </div>}
         <CoreDrivenList node={node} kind={kind} />
     </div>;

@@ -6,6 +6,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CoreFace } from '../../components/Nodes/CoreFace';
+import { CoreLivePanel } from '../../components/Nodes/CoreLiveFaces';
 import { manifestForDynamic } from '../../engine/manifest';
 import { useGraphStore } from '../../store/graphStore';
 import { useCoreRuntime } from '../coreRuntime';
@@ -21,6 +22,9 @@ const PATCH = [
     'node lp audio.lowpass',
     'node join text.join a="hi"',
     'node plasma picture.plasma',
+    'node sf audio.soundfont',
+    `node sp audio.sampler zone1=blob:${'b'.repeat(64)}:piano.wav`,
+    'node v audio.voice family=8',
     'wire lfo.value -> sweep.value',
     'wire sweep.value -> lp.cutoff',
 ];
@@ -102,5 +106,26 @@ describe('CoreFace', () => {
         expect(low.value).toBe('#000033');
         fireEvent.change(low, { target: { value: '#ff0000' } });
         expect(updateNodeData).toHaveBeenCalledWith('plasma', { low: [1, 0, 0, 1] });
+    });
+
+    it('gives every bytes input a well to load a file, and says what it names', () => {
+        face('sf');
+        expect(screen.getByRole('button', { name: 'sf font: load' })).toBeTruthy();
+        expect((document.querySelector('[data-core-blob-input="sf.font"]') as HTMLInputElement).accept).toBe('.sf2');
+        cleanup();
+        face('sp');
+        const zones = document.querySelectorAll('[data-core-blob]');
+        expect(zones).toHaveLength(8);
+        expect(zones[0]!.textContent).toContain('piano.wav');
+        expect(screen.getByRole('button', { name: 'sp zone1: replace' })).toBeTruthy();
+    });
+
+    it('picks a voice family by name', () => {
+        render(<CoreLivePanel kind="audio.voice" node={nodes.get('v')!} />);
+        const family = screen.getByLabelText('v family') as HTMLSelectElement;
+        expect(family.value).toBe('8');
+        expect(family.selectedOptions[0]!.textContent).toBe('Strings');
+        fireEvent.change(family, { target: { value: '10' } });
+        expect(updateNodeData).toHaveBeenCalledWith('v', { family: 10 });
     });
 });

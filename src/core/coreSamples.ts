@@ -165,12 +165,21 @@ async function decode(bytes: ArrayBuffer): Promise<{ channels: Float32Array[]; r
  * Load a file into an `audio.sample` node: convert it when it must be, name it
  * by its hash, set the input, and send the bytes when the engine lacks them.
  */
-export async function loadSample(binding: CoreGraphBinding, nodeId: string, file: File, report: (load: SampleLoad) => void): Promise<void> {
+export function loadSample(binding: CoreGraphBinding, nodeId: string, file: File, report: (load: SampleLoad) => void): Promise<void> {
+    return loadBlob(binding, nodeId, 'sample', file, report, 'wav');
+}
+
+/**
+ * Load a file into any `bytes` input: `wav` converts what is not a WAV the
+ * kinds read (a sampler's zone, an impulse response), `raw` keeps the file's
+ * bytes as they are (a SoundFont). Then as {@link loadSample}.
+ */
+export async function loadBlob(binding: CoreGraphBinding, nodeId: string, port: string, file: File, report: (load: SampleLoad) => void, as: 'wav' | 'raw'): Promise<void> {
     const refuse = (reason: string) => report({ stage: 'refused', name: file.name, reason });
     if (file.size > BLOB_MAX) return refuse(`${file.name} is larger than a blob may be (256 MiB)`);
     let bytes: Uint8Array = new Uint8Array(await file.arrayBuffer());
     let name = blobName(file.name);
-    let wav = readWav(bytes);
+    let wav = as === 'wav' ? readWav(bytes) : null;
     if (typeof wav === 'string') {
         report({ stage: 'converting', name: file.name });
         try {
@@ -185,13 +194,13 @@ export async function loadSample(binding: CoreGraphBinding, nodeId: string, file
     }
     if (bytes.length > BLOB_MAX) return refuse(`${file.name} is larger than a blob may be (256 MiB) once written as WAV`);
     const hash = await sha256Hex(bytes);
-    shapes.set(hash, Promise.resolve(shapeOf(wav)));
+    if (wav) shapes.set(hash, Promise.resolve(shapeOf(wav)));
     report({ stage: 'sending', name: file.name });
     const session = binding.session;
     // The same bytes as the input names: they are supplied, and keep their name.
-    const named = parseBlobRef(session.patch.nodes.get(nodeId)?.sets.get('sample') ?? '');
+    const named = parseBlobRef(session.patch.nodes.get(nodeId)?.sets.get(port) ?? '');
     if (named?.hash !== hash) {
-        const set = await binding.setInput(nodeId, 'sample', `blob:${hash}:${name}`, 'Load sample');
+        const set = await binding.setInput(nodeId, port, `blob:${hash}:${name}`, port === 'sample' ? 'Load sample' : `Load ${port}`);
         if (!set) return refuse(`the engine did not take ${name} for ${nodeId}`);
     }
     const lacking = (await session.missingBlobs()).some((missing) => missing.hash === hash);

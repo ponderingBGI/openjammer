@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { KNOWN_PLUGIN_IDS } from '../../engine/types';
 import { FACE_TABLE, OLD_TYPES_AS_LIVE_KIND, OLD_TYPES_WITHOUT_KIND, faceForKind } from '../faces';
+import { LIVE_FACES } from '../liveFaces';
 import { lastPerInput } from '../coreGraph';
 import {
     CORE_DRIVEN_KEY,
@@ -64,9 +65,59 @@ describe('the face table', () => {
             const listed = type in OLD_TYPES_WITHOUT_KIND;
             expect([faced, live, listed].filter(Boolean), `${type}: faced=${faced} live=${live} listed=${listed}`).toHaveLength(1);
         }
-        for (const entry of Object.values(OLD_TYPES_AS_LIVE_KIND)) expect(['keys.in', 'midi.in', 'audio.poly', 'audio.sample']).toContain(entry!.kind);
+        for (const entry of Object.values(OLD_TYPES_AS_LIVE_KIND)) {
+            expect(KINDS.has(entry!.kind), entry!.kind).toBe(true);
+            for (const [port, value] of Object.entries(entry!.sets ?? {})) {
+                const spec = KINDS.get(entry!.kind)!.in.find((p) => p.name === port);
+                expect(spec, `${entry!.kind}.${port}`).toMatchObject({ flow: 'value', type: 'number' });
+                expect(value).toBeGreaterThanOrEqual(spec!.min ?? -Infinity);
+                expect(value).toBeLessThanOrEqual(spec!.max ?? Infinity);
+            }
+        }
         expect(kindForNewNode('keyboard')).toMatchObject({ kind: 'keys.in' });
-        expect(kindForNewNode('sampler')).toMatchObject({ kind: 'audio.sample' });
+        expect(kindForNewNode('sampler')).toMatchObject({ kind: 'audio.sampler' });
+        expect(kindForNewNode('strings')).toMatchObject({ kind: 'audio.voice', start: { family: 8, transpose: -12 } });
+        expect(kindForNewNode('microphone')).toMatchObject({ kind: 'audio.in' });
+        expect(kindForNewNode('recorder')).toMatchObject({ kind: 'audio.recorder' });
+        expect(kindForNewNode('looper')).toMatchObject({ kind: 'audio.looper' });
+        expect(kindForNewNode('width')).toMatchObject({ kind: 'audio.width' });
+        expect(kindForNewNode('subtract')).toMatchObject({ kind: 'audio.subtract' });
+    });
+
+    it('draws every kind the engine has as a usable node: a face of its own or the generic face from its manifest', () => {
+        const ids = [...KINDS.keys()];
+        // The new instruments, sound in, recording and looping are among them.
+        for (const id of ['audio.sampler', 'audio.soundfont', 'audio.voice', 'audio.string', 'audio.in', 'audio.out', 'audio.recorder', 'audio.looper', 'audio.convolution', 'keys.in', 'midi.in']) expect(ids).toContain(id);
+        const patch = ids.map((id, n) => `node n${n} ${id}`);
+        const slice = projectGraph(model(patch), emptyOverlay());
+        ids.forEach((id, n) => {
+            const node = slice.nodes.get(`n${n}`)!;
+            const kind = KINDS.get(id)!;
+            expect(node.data.pluginLoadError, id).toBeUndefined();
+            expect(node.ports.map((p) => p.id), id).toEqual([...kind.in, ...kind.out].map((p) => p.name));
+            if (faceForKind(id)) expect(node.pluginId, id).toBeUndefined();
+            else expect(node.pluginId, id).toBe(`core:${id}`);
+        });
+        for (const id of Object.keys(LIVE_FACES)) expect(KINDS.has(id), id).toBe(true);
+        expect(slice.nodes.get(`n${ids.indexOf('audio.in')}`)!.category).toBe('input');
+        // A sampler's zones and a SoundFont are bytes the generic face loads.
+        expect(slice.nodes.get(`n${ids.indexOf('audio.soundfont')}`)!.data).toMatchObject({ font: '' });
+    });
+
+    it('draws a plugin kind by the plugin\'s own name, with its parameters as dials', () => {
+        const verb: Kind = {
+            id: 'clap.com.acme.verb', dir: null,
+            in: [
+                { name: 'audio', flow: 'stream', type: 'audio', formats: ['2'] },
+                { name: 'state', flow: 'value', type: 'bytes', default: null },
+                { name: 'ramp', flow: 'value', type: 'number', default: 0, min: 0, max: 1 },
+                { name: 'mix', flow: 'value', type: 'number', default: 0.3, min: 0, max: 1 },
+            ],
+            out: [{ name: 'audio', flow: 'stream', type: 'audio', formats: ['2'], fail: 'bypass' }],
+            plugin: { format: 'clap', id: 'com.acme.verb', name: 'Acme Verb', vendor: 'Acme', instrument: false, installed: true },
+        };
+        expect(genericDefinition(verb)).toMatchObject({ name: 'Acme Verb', category: 'effects' });
+        expect(kindParams(verb).map((p) => p.name)).toEqual(['ramp', 'mix']);
     });
 });
 
@@ -78,7 +129,10 @@ describe('projecting a patch onto the graph store', () => {
         const out = slice.nodes.get('out')!;
         expect(out.type).toBe('speaker');
         expect(out.pluginId).toBeUndefined();
-        expect(out.ports).toEqual([{ id: 'audio', name: 'Audio', type: 'audio', direction: 'input' }]);
+        expect(out.ports.filter((p) => p.direction === 'input').map((p) => p.id)).toEqual(['audio', 'volume', 'mute']);
+        expect(out.ports[0]).toEqual({ id: 'audio', name: 'Audio', type: 'audio', direction: 'input' });
+        // The speaker's volume and mute are the audio.out inputs.
+        expect(out.data).toMatchObject({ volume: 1, isMuted: false });
 
         // No face fits audio.lowpass, so the generic face draws it from the manifest.
         const lp = slice.nodes.get('lp')!;
@@ -158,7 +212,7 @@ describe('intents become ops', () => {
         const picked = kindForNewNode('effect', { effectType: 'filter' });
         expect(picked).toMatchObject({ kind: 'audio.filter' });
         expect(kindForNewNode('effect')).toMatchObject({ kind: 'audio.distortion' });
-        expect(kindForNewNode('looper')).toMatchObject({ refused: expect.stringContaining('no core kind') });
+        expect(kindForNewNode('container')).toMatchObject({ refused: expect.stringContaining('no core kind') });
         expect(addNodeLines(m, 'audio.filter', { x: 10.4, y: 20.6 }, new Map([['cutoff', 99999]]))).toEqual({
             id: 'filter2',
             lines: ['node filter2 audio.filter cutoff=20000', 'layout node filter2 place x=10 y=21'],
@@ -194,7 +248,8 @@ describe('intents become ops', () => {
         const m = model(['node f audio.filter', 'node o audio.out', 'node g audio.saw']);
         const overlay = emptyOverlay();
         expect(dataLines(m, overlay, 'f', { params: { frequency: 800, q: 0.707 } })).toEqual({ lines: ['set f.cutoff 800'], ui: {} });
-        expect(dataLines(m, overlay, 'o', { volume: 0.4 })).toEqual({ lines: [], ui: { volume: 0.4 } });
+        expect(dataLines(m, overlay, 'o', { volume: 0.4 })).toEqual({ lines: ['set o.volume 0.4'], ui: {} });
+        expect(dataLines(m, overlay, 'o', { isMuted: true, deviceId: 'usb' })).toEqual({ lines: ['set o.mute 1'], ui: { deviceId: 'usb' } });
         expect(dataLines(m, overlay, 'g', { freq: 50000, touchedParams: [0] })).toEqual({ lines: ['set g.freq 20000'], ui: { touchedParams: [0] } });
         expect(dataLines(m, overlay, 'nope', {})).toMatchObject({ refused: expect.any(String) });
     });
@@ -204,10 +259,7 @@ describe('intents become ops', () => {
         const asked = dataLines(m, emptyOverlay(), 'f', { effectType: 'delay', params: { time: 0, feedback: 0.4, mix: 0.3 } });
         expect(asked).toEqual({
             lines: [
-                'del f',
-                'node f audio.delay',
-                'wire osc.audio -> f.audio',
-                'wire f.audio -> out.audio',
+                'kind f audio.delay',
                 'set f.time 0.001',
                 'set f.feedback 0.4',
                 'set f.mix 0.3',
@@ -219,8 +271,10 @@ describe('intents become ops', () => {
 
     it('swaps a kind only where the ports carry the same thing', () => {
         const m = model(['node a ctl.add b=2', 'node m audio.mix', 'node l ctl.lfo', 'wire l.value -> a.a']);
-        expect(typeSwapLines(m, 'a', 'subtract')).toEqual(['del a', 'node a ctl.subtract b=2', 'wire l.value -> a.a']);
-        expect(typeSwapLines(m, 'm', 'subtract')).toMatchObject({ refused: expect.stringContaining('audio.mix') });
+        expect(typeSwapLines(m, 'a', 'subtract')).toEqual(['kind a ctl.subtract']);
+        // A sound mix flips to a sound subtraction; an LFO has no Subtract.
+        expect(typeSwapLines(m, 'm', 'subtract')).toEqual(['kind m audio.subtract']);
+        expect(typeSwapLines(m, 'l', 'subtract')).toMatchObject({ refused: expect.stringContaining('ctl.lfo') });
         expect(swapLines(m, 'a', 'no.such')).toMatchObject({ refused: expect.any(String) });
         expect(swapLines(m, 'a', 'ctl.add')).toEqual([]);
     });

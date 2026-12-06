@@ -1,7 +1,12 @@
 /**
  * Live panels for the core kinds a person plays or loads: `keys.in` and
- * `midi.in` (a piano, Play, MIDI), `audio.poly` (the keys sounding) and
- * `audio.sample` (the sample, dropped or chosen, and a missing one supplied).
+ * `midi.in` (a piano, Play, MIDI), the instruments that play notes
+ * (`audio.poly`, `audio.voice`, `audio.sampler`, `audio.soundfont`,
+ * `audio.string`: the keys sounding, and a voice's family), `audio.sample`
+ * (the sample, dropped or chosen, and a missing one supplied), `audio.in`
+ * (what the engine hears), `audio.recorder` (record, and the takes kept),
+ * `audio.looper` (where the loop is) and every plugin kind (how its host
+ * runs, its own editor, saving its state, a restart after a crash).
  *
  * They sit above the generic face's dials. The old keyboard and sampler faces
  * are bound to the old engine's keyboard modes and buffers, so what is reused
@@ -11,7 +16,10 @@
  */
 
 import { memo, useEffect, useMemo, useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent } from 'react';
-import { Button, Callout, KeyTile, WaveformView } from '@openjammer/oj-ui';
+import { Button, Callout, Chip, KeyTile, Select, WaveformView } from '@openjammer/oj-ui';
+import type { NodeData } from '../../engine/types';
+import { useCoreValue } from '../../core/useCoreValue';
+import { LOOPER_STATES, VOICE_FAMILIES } from '../../core/liveFaces';
 import type { GraphNode } from '../../engine/types';
 import { pressKey, releaseKey, labelForKey, togglePlaying, toggleWebMidi, useCoreKeys, KEY_VELOCITY } from '../../core/coreKeys';
 import { useCoreLive } from '../../core/coreLiveStore';
@@ -121,8 +129,11 @@ export function PlayPanel({ node, kind }: { node: GraphNode; kind: string }) {
     </div>;
 }
 
-/** `audio.poly`: the notes it sounds, from whatever plays into it. */
-export function VoicesPanel({ node }: { node: GraphNode }) {
+/** How many voices an instrument kind holds at once, where its README says. */
+const VOICES: Readonly<Record<string, number>> = { 'audio.poly': 8, 'audio.voice': 16, 'audio.sampler': 16, 'audio.string': 16 };
+
+/** An instrument kind: the notes it sounds, from whatever plays into it. */
+export function VoicesPanel({ node, kind = 'audio.poly' }: { node: GraphNode; kind?: string }) {
     const session = useCoreRuntime((state) => state.binding?.session);
     // The node whose notes come in: read off the patch, not a store subscription.
     const from = useMemo(() => {
@@ -132,11 +143,134 @@ export function VoicesPanel({ node }: { node: GraphNode }) {
     }, [session, node.data]);
     const held = useHeld(from ?? '');
     const keys = [...held].sort((a, b) => a - b);
-    return <div className="core-voices" data-core-live-panel="audio.poly">
-        <span className="core-voices__count">{Math.min(8, keys.length)}/8</span>
+    const most = VOICES[kind];
+    return <div className="core-voices" data-core-live-panel={kind}>
+        <span className="core-voices__count">{most ? `${Math.min(most, keys.length)}/${most}` : keys.length}</span>
         <span className="core-voices__notes" aria-label={`${node.id} sounds`}>
-            {keys.length ? keys.slice(0, 8).map(noteName).join(' ') : from ? 'silent' : 'nothing plays into it'}
+            {keys.length ? keys.slice(0, most ?? 8).map(noteName).join(' ') : from ? 'silent' : 'nothing plays into it'}
         </span>
+    </div>;
+}
+
+/** `audio.voice`: the family it plays, by name, over the notes it sounds. */
+export function VoicePanel({ node }: { node: GraphNode }) {
+    const updateNodeData = useGraphStore((state) => state.updateNodeData);
+    const data = node.data as Record<string, unknown>;
+    const family = Math.round(typeof data.family === 'number' ? data.family : 0);
+    const driven = 'family' in ((data.coreDriven ?? {}) as Record<string, string>);
+    return <div className="core-voice" onMouseDown={(event) => event.stopPropagation()}>
+        <Select
+            aria-label={`${node.id} family`}
+            value={String(family)}
+            disabled={driven}
+            title={driven ? 'A wire drives the family' : 'The voice it plays'}
+            onChange={(event) => updateNodeData<NodeData>(node.id, { family: Number(event.target.value) })}
+        >
+            {VOICE_FAMILIES.map((name, n) => <option key={name} value={n}>{name}</option>)}
+        </Select>
+        <VoicesPanel node={node} kind="audio.voice" />
+    </div>;
+}
+
+/** `audio.in`: what the engine hears, or how to make it hear. */
+export function InputPanel({ node }: { node: GraphNode }) {
+    const input = useCoreLive((state) => state.input);
+    const known = useCoreLive((state) => state.audioKnown);
+    const peak = Number(useCoreValue(`${node.id}.peak`) ?? 0);
+    return <div className="core-input" data-core-live-panel="audio.in">
+        {input
+            ? <>
+                <Chip>{input.device}</Chip>
+                <span className="core-input__meter" aria-label={`${node.id} level`} style={{ '--core-input-level': Math.min(1, Math.max(0, peak)) } as React.CSSProperties} />
+            </>
+            : <p className="core-play__note">{known ? 'The engine hears no input: serve the patch with --input default (or --input-file a.wav).' : 'Asking the engine what it hears…'}</p>}
+    </div>;
+}
+
+/** `audio.recorder`: record while held open, and the takes it kept beside the patch. */
+export function RecorderPanel({ node }: { node: GraphNode }) {
+    const updateNodeData = useGraphStore((state) => state.updateNodeData);
+    const data = node.data as Record<string, unknown>;
+    const driven = (data.coreDriven ?? {}) as Record<string, string>;
+    const open = typeof data.gate === 'number' && data.gate >= 0.5;
+    const recording = Number(useCoreValue(`${node.id}.recording`) ?? 0) >= 0.5;
+    const takes = useCoreLive((state) => state.takes[node.id] ?? EMPTY_TAKES);
+    const triggered = 'start' in driven || 'stop' in driven;
+    return <div className="core-recorder" data-core-live-panel="audio.recorder" onMouseDown={(event) => event.stopPropagation()}>
+        <div className="core-play__bar">
+            <Button
+                variant={open ? 'primary' : 'secondary'}
+                aria-pressed={open}
+                disabled={'gate' in driven}
+                title={'gate' in driven ? `The gate is driven by ${driven.gate}` : open ? 'Stop the take' : 'Record until pressed again (holds the gate open)'}
+                onClick={() => updateNodeData<NodeData>(node.id, { gate: open ? 0 : 1 })}
+            >
+                {open ? 'Stop' : 'Record'}
+            </Button>
+            <output className="core-play__state" aria-live="polite">{recording ? 'Recording' : triggered ? 'Waits for start' : 'Ready'}</output>
+        </div>
+        {takes.length > 0 && <ul className="core-recorder__takes" aria-label={`${node.id} takes`}>
+            {[...takes].reverse().slice(0, 3).map((take) => {
+                const ref = parseBlobRef(take.constant);
+                return <li key={take.constant} title={`${take.constant}: set an input to it to keep the take in the patch`}>
+                    <span>{ref?.name || 'take'}</span>
+                    <span>{take.seconds.toFixed(2)} s</span>
+                </li>;
+            })}
+        </ul>}
+    </div>;
+}
+
+const EMPTY_TAKES: readonly { constant: string; seconds: number }[] = [];
+
+/** `audio.looper`: where the loop stands and how far round it is. */
+export function LooperPanel({ node }: { node: GraphNode }) {
+    const state = Math.round(Number(useCoreValue(`${node.id}.state`) ?? 0));
+    const position = Number(useCoreValue(`${node.id}.position`) ?? 0);
+    const driven = ((node.data as Record<string, unknown>).coreDriven ?? {}) as Record<string, string>;
+    const wired = ['record', 'play', 'stop', 'clear', 'undo'].filter((port) => port in driven);
+    return <div className="core-looper" data-core-live-panel="audio.looper">
+        <div className="core-play__bar">
+            <Chip>{LOOPER_STATES[state] ?? `state ${state}`}</Chip>
+            <span className="core-looper__ring" aria-label={`${node.id} position`} style={{ '--core-looper-at': Math.min(1, Math.max(0, position)) } as React.CSSProperties} />
+        </div>
+        <p className="core-play__note">{wired.length ? `Played by ${wired.map((port) => `${port} ← ${driven[port]}`).join(', ')}` : 'Wire a pulse or a controller into record, play and stop'}</p>
+    </div>;
+}
+
+/** A plugin kind: how its host runs, its own editor, its state saved, a restart after a crash. */
+export function PluginPanel({ node }: { node: GraphNode }) {
+    const session = useCoreRuntime((state) => state.binding?.session);
+    const plugin = useCoreLive((state) => state.plugins[node.id]);
+    const [said, setSaid] = useState<string | null>(null);
+    const ask = (line: string) => {
+        if (!session) return;
+        setSaid(null);
+        void session.request(line).then((answer) => {
+            if (!answer.ok && !answer.gone) setSaid(answer.reasons.join('; ') || `the engine refused ${line}`);
+        });
+    };
+    const state = plugin?.state ?? 'starting';
+    return <div className="core-plugin" data-core-live-panel="plugin" data-plugin-state={state} onMouseDown={(event) => event.stopPropagation()}>
+        <div className="core-play__bar">
+            <Chip>{state}{plugin?.latency ? ` · ${plugin.latency} late` : ''}</Chip>
+            {state === 'stopped'
+                ? <Button variant="primary" onClick={() => ask(`restart ${node.id}`)} title={plugin?.said || 'Start its host anew'}>Restart</Button>
+                : <Button
+                    variant={plugin?.editor ? 'primary' : 'secondary'}
+                    aria-pressed={Boolean(plugin?.editor)}
+                    disabled={state !== 'running'}
+                    onClick={() => ask(`${plugin?.editor ? 'editor-close' : 'editor-open'} ${node.id}`)}
+                    title="The plugin's own editor, in a window of its own"
+                >
+                    Editor
+                </Button>}
+            <Button variant="secondary" disabled={state !== 'running'} onClick={() => ask(`save ${node.id}`)} title="Keep what the plugin holds now as its state, beside the patch">Save</Button>
+        </div>
+        {state === 'stopped' && plugin?.said && <p className="core-play__note core-play__note--problem">{plugin.said}</p>}
+        {state === 'missing' && <p className="core-play__note core-play__note--problem">Not on this computer: the node is a stub that keeps its values. Install the plugin and run oj plugins scan.</p>}
+        {plugin && !plugin.confined && state === 'running' && <p className="core-play__note">Runs unconfined.</p>}
+        {said && <p className="core-play__note core-play__note--problem" role="alert">{said}</p>}
     </div>;
 }
 
@@ -236,15 +370,27 @@ export function SamplePanel({ node }: { node: GraphNode }) {
 }
 
 /** The live panel for a kind, or nothing when it has none. */
-export function CoreLivePanel({ kind, node }: { kind: string; node: GraphNode }) {
+export function CoreLivePanel({ kind, node, plugin = false }: { kind: string; node: GraphNode; plugin?: boolean }) {
+    if (plugin) return <PluginPanel node={node} />;
     switch (kind) {
         case 'keys.in':
         case 'midi.in':
             return <PlayPanel node={node} kind={kind} />;
         case 'audio.poly':
-            return <VoicesPanel node={node} />;
+        case 'audio.sampler':
+        case 'audio.soundfont':
+        case 'audio.string':
+            return <VoicesPanel node={node} kind={kind} />;
+        case 'audio.voice':
+            return <VoicePanel node={node} />;
         case 'audio.sample':
             return <SamplePanel node={node} />;
+        case 'audio.in':
+            return <InputPanel node={node} />;
+        case 'audio.recorder':
+            return <RecorderPanel node={node} />;
+        case 'audio.looper':
+            return <LooperPanel node={node} />;
         default:
             return null;
     }

@@ -13,6 +13,7 @@ import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { NodeType } from '../../engine/types';
 import { useGraphStore } from '../../store/graphStore';
 import { useHistoryStore } from '../../store/historyStore';
 import { attachCoreGraph, type CoreGraphBinding, type CoreNotice } from '../coreGraph';
@@ -207,8 +208,8 @@ describe.skipIf(!OJ)('the graph store on a served patch', () => {
         // what the file BUILDS is unchanged.
         expect(docFromLines(readFileSync(patchFile, 'utf8').split('\n'))).toEqual(docFromLines(before.split('\n')));
 
-        store().addNode('looper', { x: 0, y: 0 });
-        expect(notices.at(-1)!.text).toMatch(/Looper: loops need audio in/);
+        store().addNode('song', { x: 0, y: 0 });
+        expect(notices.at(-1)!.text).toMatch(/Song: the timeline is a plugin outside the core/);
     });
 
     it('deletes what is chosen, place and all, and follows an edit made by someone else', async () => {
@@ -280,5 +281,22 @@ describe.skipIf(!OJ)('the graph store on a served patch', () => {
         expect(patch().nodes.get('lfo2')!.kind).toBe('ctl.lfo');
         expect(layout().nodes.get('lfo2')!.sets.get('y')).toBe('700');
         expect([...store().selectedNodeIds]).toEqual(['lfo2']);
+    });
+
+    it('makes the old instruments, input, recorder and looper as the kinds that now stand for them', async () => {
+        const made = ['strings', 'sampler', 'microphone', 'recorder', 'looper', 'width'].map((type, n) => store().addNode(type as NodeType, { x: 40 + 260 * n, y: 1200 }));
+        await settle();
+        const kinds = made.map((id) => patch().nodes.get(id)?.kind);
+        expect(kinds).toEqual(['audio.voice', 'audio.sampler', 'audio.in', 'audio.recorder', 'audio.looper', 'audio.width']);
+        expect(Object.fromEntries(patch().nodes.get(made[0]!)!.sets)).toEqual({ family: '8', transpose: '-12' });
+        // The width face reads and writes the kind's input.
+        store().updateNodeData(made[5]!, { width: 1.5 });
+        await settle();
+        expect(patch().nodes.get(made[5]!)!.sets.get('width')).toBe('1.5');
+        // The speaker's mute is the audio.out input, written to the patch.
+        store().updateNodeData('out', { isMuted: true });
+        await settle();
+        expect(patch().nodes.get('out')!.sets.get('mute')).toBe('1');
+        expect(store().nodes.get('out')!.data).toMatchObject({ isMuted: true });
     });
 });

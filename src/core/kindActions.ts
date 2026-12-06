@@ -13,17 +13,20 @@
  */
 
 import type { Action, ActionCtx } from '../store/commandRegistry';
-import { kindLabel } from './projection';
+import { kindTitle } from './projection';
 import type { Kind } from './protocol';
 
 /** The menu group of each kind prefix, in the order the menu shows them. */
 export const KIND_GROUPS: Readonly<Record<string, string>> = {
     audio: 'Sound',
+    keys: 'Play',
+    midi: 'Play',
     note: 'Notes',
     ctl: 'Control',
     text: 'Text',
     colour: 'Colour',
     picture: 'Picture',
+    clap: 'Plugins',
 };
 
 /** The id prefix of a kind: `audio.filter` -> `audio`. */
@@ -52,15 +55,15 @@ const rank = (kind: string) => {
  * by name. `add` runs with the surface's context (the clicked canvas point).
  */
 export function kindActions(kinds: Iterable<Kind>, add: (kind: string, ctx?: ActionCtx) => void): Action[] {
-    const sorted = [...kinds].sort((a, b) => rank(a.id) - rank(b.id) || kindPrefix(a.id).localeCompare(kindPrefix(b.id)) || kindLabel(a.id).localeCompare(kindLabel(b.id)));
+    const sorted = [...kinds].sort((a, b) => rank(a.id) - rank(b.id) || kindGroup(a.id).localeCompare(kindGroup(b.id)) || kindTitle(a).localeCompare(kindTitle(b)));
     return sorted.map((kind): Action => {
         const group = kindGroup(kind.id);
         return {
             id: kindActionId(kind.id),
-            title: `Add ${kindLabel(kind.id)}`,
+            title: `Add ${kindTitle(kind)}`,
             group,
             path: [group],
-            keywords: [kind.id, kindPrefix(kind.id), ...kind.in.map((port) => port.name), ...kind.out.map((port) => port.name), 'add', 'node', 'create'],
+            keywords: [kind.id, kindPrefix(kind.id), ...(kind.plugin ? [kind.plugin.name, kind.plugin.vendor, 'plugin'] : []), ...kind.in.map((port) => port.name), ...kind.out.map((port) => port.name), 'add', 'node', 'create'],
             targets: ['global', 'canvasPoint', 'selection'],
             surfaces: ['palette', 'menu'],
             run: (ctx) => add(kind.id, ctx),

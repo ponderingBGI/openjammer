@@ -22,6 +22,8 @@ export interface FaceBinding {
     port: string;
     /** Where the face keeps it in `node.data`, e.g. `['params', 'frequency']`. */
     path: readonly string[];
+    /** The face keeps a switch (`true`/`false`) where the input holds 1 or 0 (a mute). */
+    boolean?: true;
 }
 
 /** One row of the table: a kind drawn by an existing face. */
@@ -40,6 +42,8 @@ export interface FaceEntry {
     bind: readonly FaceBinding[];
     /** What the face shows or lets you edit that the kind does not have, said plainly. */
     unbound?: string;
+    /** Constants a node added from the menu starts with. */
+    start?: Readonly<Record<string, number>>;
 }
 
 /**
@@ -74,22 +78,27 @@ export const FACE_TABLE: readonly FaceEntry[] = [
         ],
     },
     { kind: 'audio.pan', type: 'pan', bind: [{ port: 'pan', path: ['pan'] }] },
+    { kind: 'audio.width', type: 'width', bind: [{ port: 'width', path: ['width'] }] },
     {
         kind: 'audio.gain', type: 'multiplier', bind: [{ port: 'gain', path: ['factor'] }],
-        unbound: 'the face has a second input that multiplies by a signal; audio.gain takes a value, so a signal into it needs audio.envelope first',
+        unbound: 'the face has a second input that multiplies by a signal; audio.gain takes a value, so a signal times a signal is audio.multiply',
+    },
+    {
+        kind: 'audio.multiply', type: 'multiplier', bind: [],
+        unbound: 'a sound times a sound: both inputs are streams, so the factor on the face has no input and is shown as driven',
     },
     {
         kind: 'ctl.multiply', type: 'multiplier', bind: [{ port: 'b', path: ['factor'] }],
     },
-    {
-        kind: 'audio.mix', type: 'add', bind: [],
-        unbound: 'the operation switch: there is no audio subtract kind, so Subtract is refused on a sound mix',
-    },
+    // Add and Subtract flip between the first row of each whose ports match (`typeSwapLines`).
+    { kind: 'audio.mix', type: 'add', bind: [] },
     { kind: 'ctl.add', type: 'add', bind: [] , unbound: 'the constants of a and b are not shown on this face' },
+    { kind: 'audio.subtract', type: 'subtract', bind: [] },
     { kind: 'ctl.subtract', type: 'subtract', bind: [], unbound: 'the constants of a and b are not shown on this face' },
     {
-        kind: 'audio.out', type: 'speaker', bind: [],
-        unbound: 'volume, mute and the output device have no input on audio.out; they stay on this screen and are not written to the patch',
+        kind: 'audio.out', type: 'speaker',
+        bind: [{ port: 'volume', path: ['volume'] }, { port: 'mute', path: ['isMuted'], boolean: true }],
+        unbound: 'the output device is chosen when the engine is served (--device), not on this face',
     },
 ];
 
@@ -100,32 +109,39 @@ export const FACE_TABLE: readonly FaceEntry[] = [
  * with the core switch on makes the kind. `lacks` says plainly what the old
  * face had that the kind does not.
  */
-export const OLD_TYPES_AS_LIVE_KIND: Readonly<Partial<Record<NodeType, { kind: string; lacks: string }>>> = {
+export const OLD_TYPES_AS_LIVE_KIND: Readonly<Partial<Record<NodeType, LiveKind>>> = {
     keyboard: { kind: 'keys.in', lacks: 'the three rows and the pedal are one note output; per-row key maps are not built' },
     'keyboard-visual': { kind: 'keys.in', lacks: 'the three rows and the pedal are one note output; per-row key maps are not built' },
     midi: { kind: 'midi.in', lacks: 'the device is chosen by its number in oj devices, not from a list' },
     'midi-visual': { kind: 'midi.in', lacks: 'the device is chosen by its number in oj devices, not from a list' },
     'minilab-3': { kind: 'midi.in', lacks: 'the MiniLab layout of pads and knobs is not drawn; its notes and controllers arrive as from any controller' },
     'minilab3-visual': { kind: 'midi.in', lacks: 'the MiniLab layout of pads and knobs is not drawn; its notes and controllers arrive as from any controller' },
-    sampler: { kind: 'audio.sample', lacks: 'one sample played from the start on each trigger: no rows, no pitch per key, no root note' },
-    'sampler-visual': { kind: 'audio.sample', lacks: 'one sample played from the start on each trigger: no rows, no pitch per key, no root note' },
-    instrument: { kind: 'audio.poly', lacks: 'one eight-voice synth with no presets and no sampled instruments' },
-    'instrument-visual': { kind: 'audio.poly', lacks: 'one eight-voice synth with no presets; rows and key maps are not built' },
-    keys: { kind: 'audio.poly', lacks: 'one eight-voice synth with no presets and no sampled instruments' },
-    strings: { kind: 'audio.poly', lacks: 'one eight-voice synth with no presets and no sampled instruments' },
-    winds: { kind: 'audio.poly', lacks: 'one eight-voice synth with no presets and no sampled instruments' },
+    sampler: { kind: 'audio.sampler', lacks: 'eight zones spread across the keyboard by their root notes; no library browser and no per-row key ranges' },
+    'sampler-visual': { kind: 'audio.sampler', lacks: 'eight zones spread across the keyboard by their root notes; no library browser and no per-row key ranges' },
+    instrument: { kind: 'audio.voice', lacks: 'the drawn voices of sixteen families; the sampled General MIDI catalogue is a SoundFont, which audio.soundfont plays' },
+    'instrument-visual': { kind: 'audio.voice', lacks: 'the drawn voices of sixteen families; rows and per-key maps are not built' },
+    keys: { kind: 'audio.voice', sets: { family: 0, transpose: 0 }, lacks: 'the keys voice drawn, not the sampled piano catalogue' },
+    strings: { kind: 'audio.voice', sets: { family: 8, transpose: -12 }, lacks: 'the strings voice drawn, not the sampled strings catalogue' },
+    winds: { kind: 'audio.voice', sets: { family: 10, transpose: 0 }, lacks: 'the reed voice drawn, not the sampled winds catalogue' },
+    microphone: { kind: 'audio.in', lacks: 'the input device is chosen when the engine is served (--input), not on the node; channel picks the channel' },
+    looper: { kind: 'audio.looper', lacks: 'record, play, stop, clear and undo are trigger inputs: wire a pulse or a controller; the page cannot fire a trigger itself yet' },
+    recorder: { kind: 'audio.recorder', lacks: 'takes are kept beside the patch as blobs; start and stop are triggers, and the page records by holding gate open' },
 };
+
+/** What an old node type makes on the core. */
+export interface LiveKind {
+    kind: string;
+    /** Constants the new node starts with (the old `strings` is a voice an octave down). */
+    sets?: Readonly<Record<string, number>>;
+    lacks: string;
+}
 
 /**
  * Old node types that have no core kind yet, each with what stands in the way.
  * Adding one of these with the core switch on is refused with this reason.
  */
 export const OLD_TYPES_WITHOUT_KIND: Readonly<Partial<Record<NodeType, string>>> = {
-    microphone: 'live input needs an audio.in host kind',
     library: 'a browser of stored samples: blobs exist, but nothing lists the shared blob folder to a page yet',
-    looper: 'loops need audio in (an audio.in host kind) and a kind that records into a blob',
-    recorder: 'recording needs audio in (an audio.in host kind) and a kind that records into a blob',
-    width: 'no mid/side width kind (audio.widen only converts mono to stereo)',
     container: 'a container is a kind made of a patch; going inside is not built',
     'canvas-input': 'a container is a kind made of a patch; going inside is not built',
     'canvas-output': 'a container is a kind made of a patch; going inside is not built',
@@ -135,6 +151,16 @@ export const OLD_TYPES_WITHOUT_KIND: Readonly<Partial<Record<NodeType, string>>>
 };
 
 const BY_KIND = new Map(FACE_TABLE.map((entry) => [entry.kind, entry]));
+
+/**
+ * Whether a bespoke face's field is an input of the node's kind. A face that
+ * draws several kinds (the Multiplier: a gain, a value product, a sound
+ * product) shows a field with no input as driven, not as a control that
+ * would do nothing.
+ */
+export function faceFieldBound(kind: string, path: string): boolean {
+    return BY_KIND.get(kind)?.bind.some((binding) => binding.path.join('.') === path) ?? false;
+}
 
 /** The face row for a kind, or `undefined` when the generic face draws it. */
 export function faceForKind(kind: string): FaceEntry | undefined {
@@ -169,7 +195,7 @@ function writePath(data: Record<string, unknown>, path: readonly string[], value
 /** The face's `data` for a node, from the numbers its inputs hold. */
 export function faceData(entry: FaceEntry, number: (port: string) => number): Record<string, unknown> {
     const data: Record<string, unknown> = structuredClone({ ...(entry.fixed ?? {}) });
-    for (const binding of entry.bind) writePath(data, binding.path, number(binding.port));
+    for (const binding of entry.bind) writePath(data, binding.path, binding.boolean ? number(binding.port) >= 0.5 : number(binding.port));
     return data;
 }
 
@@ -178,7 +204,8 @@ export function faceValues(entry: FaceEntry, data: Readonly<Record<string, unkno
     const values = new Map<string, number>();
     for (const binding of entry.bind) {
         const value = readPath(data, binding.path);
-        if (typeof value === 'number' && Number.isFinite(value)) values.set(binding.port, value);
+        if (binding.boolean && typeof value === 'boolean') values.set(binding.port, value ? 1 : 0);
+        else if (typeof value === 'number' && Number.isFinite(value)) values.set(binding.port, value);
     }
     return values;
 }

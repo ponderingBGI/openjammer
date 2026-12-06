@@ -40,7 +40,8 @@ describe('kind actions', () => {
         const actions = kindActions(kinds, () => {});
         expect(actions).toHaveLength(kinds.length);
         const groups = [...new Set(actions.map((a) => a.group))];
-        expect(groups).toEqual(['Sound', 'Notes', 'Control', 'Text', 'Colour', 'Picture']);
+        expect(groups).toEqual(['Sound', 'Play', 'Notes', 'Control', 'Text', 'Colour', 'Picture']);
+        expect(actions.filter((a) => a.group === 'Play').map((a) => a.title)).toEqual(['Add Keys in', 'Add MIDI in']);
         const sound = actions.filter((a) => a.group === 'Sound').map((a) => a.title);
         expect(sound).toEqual([...sound].sort());
         expect(actions.find((a) => a.id === kindActionId('audio.filter'))).toMatchObject({ title: 'Add Filter', path: ['Sound'], surfaces: ['palette', 'menu'] });

@@ -79,10 +79,11 @@ export function MathNode({
         <PortRow
             key={port.id}
             side={side}
-            kind="universal"
+            // On the core a port is typed by its kind (a sound mix, a number sum).
+            kind={port.type === 'universal' ? 'universal' : port.type}
             label={port.name}
             connected={!!hasConnection?.(port.id)}
-            {...(resolvedType ? { resolvedKind: resolvedType } : {})}
+            {...(resolvedType && port.type === 'universal' ? { resolvedKind: resolvedType } : {})}
             data-node-id={node.id}
             data-port-id={port.id}
             data-port-type={port.type}
