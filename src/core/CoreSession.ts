@@ -230,6 +230,7 @@ export class CoreSession {
     private readonly reconnect: boolean;
     private readonly maxBackoffMs: number;
     private readonly autoLoad: boolean;
+    private snapshots = 0;
     private socket: SocketLike | null = null;
     private waiting: Waiting[] = [];
     private greeting: ((ok: boolean, line: string) => void) | null = null;
@@ -292,6 +293,15 @@ export class CoreSession {
     private setStatus(status: CoreStatus, detail?: string): void {
         this.status = status;
         this.emit('status', status, detail);
+    }
+
+    /**
+     * Have I read what the engine serves? True once a snapshot has been
+     * loaded. A session that does not load by itself (`autoLoad: false`)
+     * leaves that to its owner and says true: the owner knows.
+     */
+    get hasSnapshot(): boolean {
+        return this.snapshots > 0 || !this.autoLoad;
     }
 
     /**
@@ -690,6 +700,7 @@ export class CoreSession {
             if (kind) snapshot.kinds.set(kind.id, kind);
         }
         this.kinds = snapshot.kinds;
+        this.snapshots++;
         this.emit('loaded', snapshot);
         return snapshot;
     }

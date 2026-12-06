@@ -34,12 +34,38 @@ import { focusRig, installRigFor } from '../../rigs';
 import { logger } from '../../utils/log';
 import { isCoreMode } from '../../core/coreSwitch';
 import { reportLostNodes, useImportReport } from '../Dialogs/importReportStore';
+import { toast } from 'sonner';
 import { Onboarding } from './Onboarding';
 
 const log = logger('onboarding');
 
 /** How long to wait for the engine before starting a rig that must loop. */
 const ENGINE_WAIT_MS = 4000;
+
+/**
+ * The first run's rig on the core, said when it fails: a toast that stays,
+ * with Try again. The answers are kept either way; a retry adds the rig only
+ * to a patch that is still empty, so a rig never comes in twice.
+ */
+async function firstRigOnCore(chosen: OnboardingAnswers, retry: boolean): Promise<void> {
+    const { addFirstRig } = await import('../../core/coreOnboarding');
+    const outcome = await addFirstRig(chosen.goal, chosen.exp, retry);
+    const again = { label: 'Try again', onClick: () => { void firstRigOnCore(chosen, true); } };
+    if ('added' in outcome) {
+        if (reportLostNodes(outcome.added)) useImportReport.getState().show(outcome.added);
+        return;
+    }
+    if ('notEmpty' in outcome) {
+        toast.info('The rig was not added again', {
+            description: 'The patch has nodes in it now, perhaps part of the rig. Ctrl+Z takes back what came, then try again.',
+            action: again,
+            duration: Infinity,
+        });
+        return;
+    }
+    log.warn('the rig could not be added on the core', { why: outcome.failed });
+    toast.error('Your rig could not be added', { description: `${outcome.failed[0]?.toUpperCase() ?? ''}${outcome.failed.slice(1)}.`, action: again, duration: Infinity });
+}
 
 export function OnboardingHost({ onActivate }: { onActivate: () => void }) {
     const answers = useOnboardingStore((state) => state.answers);
@@ -60,13 +86,7 @@ export function OnboardingHost({ onActivate }: { onActivate: () => void }) {
             // the core cannot carry, such as the beat rig's song, is said).
             if (isCoreMode()) {
                 useOnboardingStore.getState().complete(chosen);
-                void import('../../core/coreOnboarding')
-                    .then(({ installRigOnCore }) => installRigOnCore(chosen.goal, chosen.exp))
-                    .then((report) => {
-                        if (!report) log.warn('the engine never came; no rig was added');
-                        else if (reportLostNodes(report)) useImportReport.getState().show(report);
-                    })
-                    .catch((err: unknown) => log.warn('the rig could not be added on the core', { err: String(err) }));
+                void firstRigOnCore(chosen, false);
                 return;
             }
 
