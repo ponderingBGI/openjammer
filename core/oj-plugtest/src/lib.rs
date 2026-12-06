@@ -35,7 +35,9 @@
 //! tests of the host's confinement read it.
 //!
 //! A library whose file name holds `crash-on-scan` aborts as soon as it is
-//! loaded, to test that a scan survives it.
+//! loaded, to test that a scan survives it; one whose name holds
+//! `helper-on-scan` starts a process that outlives it and holds its standard
+//! output open for 30 seconds.
 
 use std::ffi::CStr;
 use std::fmt::Write as _;
@@ -829,6 +831,11 @@ impl Entry for TestEntry {
     fn new(path: Option<&CStr>) -> Result<Self, EntryLoadError> {
         if path.is_some_and(|p| p.to_string_lossy().contains("crash-on-scan")) {
             std::process::abort();
+        }
+        // A helper that outlives whoever loaded the library, holding its
+        // standard output open, as some plugins' licence checkers do.
+        if path.is_some_and(|p| p.to_string_lossy().contains("helper-on-scan")) {
+            let _ = std::process::Command::new("sleep").arg("30").spawn();
         }
         Ok(Self {
             factory: PluginFactoryWrapper::new(TestFactory::new()),

@@ -694,6 +694,9 @@ fn plugins_scan(args: &Args) -> Outcome {
     for (file, why) in &scanned.quarantined {
         println!("left out {}: {why}", file.display());
     }
+    for why in &scanned.unread {
+        println!("could not read {why}: the kinds of plugins not found are kept");
+    }
     println!(
         "{} plugins in {} files probed now and {} known already; kinds kept in {}",
         scanned.kinds.len(),
@@ -725,10 +728,14 @@ fn list_plugins() -> Outcome {
 /// Keep beside a patch the manifests of the plugins it uses.
 fn plugins_keep(path: &Path, args: &Args) -> Outcome {
     let loaded = load(path, &args.kinds)?;
-    for id in oj::plugins::keep(path, &loaded.patch, &loaded.library) {
+    let (wrote, failed) = oj::plugins::keep(path, &loaded.patch, &loaded.library);
+    for id in wrote {
         println!("kept {id} in {}", oj::plugins::kept_dir(path).display());
     }
-    Ok(())
+    match failed.is_empty() {
+        true => Ok(()),
+        false => Err(failed),
+    }
 }
 
 /// Pin the kinds a patch uses to what they are now.

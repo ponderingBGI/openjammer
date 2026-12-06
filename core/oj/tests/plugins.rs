@@ -211,6 +211,167 @@ fn a_scan_makes_kinds_of_plugins_and_survives_a_file_that_crashes() {
     assert!(!changed.contains("left out"), "{changed}");
 }
 
+/// Whether the index holds the kind `id`.
+fn indexed(s: &Scratch, id: &str) -> bool {
+    s.0.join("index").join(id).join("plugin").is_file()
+}
+
+#[test]
+fn a_scan_that_cannot_read_a_folder_keeps_the_kinds_it_did_not_see() {
+    let s = Scratch::new("unread");
+    s.scan();
+    assert!(indexed(&s, GAIN));
+    // A folder named that is a file, not a folder: nothing can be read.
+    let not = s.write("not-a-folder", "");
+    let (ok, said) = s.oj(&["plugins", "scan", "--dir", &not]);
+    assert!(ok, "{said}");
+    assert!(said.contains("could not read"), "{said}");
+    assert!(indexed(&s, GAIN), "the kind is kept: {said}");
+    // A folder that can be read and holds nothing does forget them.
+    std::fs::create_dir_all(s.0.join("none")).unwrap();
+    let (ok, said) = s.oj(&["plugins", "scan", "--dir", &s.path("none")]);
+    assert!(ok, "{said}");
+    assert!(!indexed(&s, GAIN), "{said}");
+}
+
+#[test]
+fn a_scan_in_the_locked_mode_loads_no_plugin() {
+    let s = Scratch::new("scan-locked");
+    let (ok, said) = s.oj_with(
+        &["plugins", "scan", "--dir", &s.path("clap")],
+        &[("OJ_TRUST", "locked")],
+    );
+    assert!(!ok && said.contains("the trust mode is locked"), "{said}");
+    assert!(!indexed(&s, GAIN));
+}
+
+#[test]
+fn a_host_that_cannot_start_leaves_no_plugin_out() {
+    let s = Scratch::new("no-host");
+    let (ok, said) = s.oj_with(
+        &["plugins", "scan", "--dir", &s.path("clap")],
+        &[("OJ_PLUGHOST", &s.path("no-such-host"))],
+    );
+    assert!(!ok && said.contains("cannot start"), "{said}");
+    // With the host back, the file is probed and not left out.
+    let said = s.scan();
+    assert!(said.contains("in 1 files probed now"), "{said}");
+    assert!(!said.contains("left out"), "{said}");
+    assert!(indexed(&s, GAIN));
+}
+
+#[test]
+fn a_helper_a_plugin_leaves_behind_does_not_hold_up_a_scan() {
+    let s = Scratch::new("helper");
+    std::fs::rename(
+        s.0.join("clap/oj-test.clap"),
+        s.0.join("clap/helper-on-scan.clap"),
+    )
+    .unwrap();
+    let began = Instant::now();
+    let said = s.scan();
+    assert!(
+        began.elapsed() < Duration::from_secs(20),
+        "the scan waited for the helper: {said}"
+    );
+    assert!(indexed(&s, GAIN), "what the probe said is read: {said}");
+}
+
+#[test]
+fn a_plugin_in_two_files_is_found_in_the_other_when_one_goes() {
+    let s = Scratch::new("twice");
+    // The first file in order wins the plugins both hold.
+    std::fs::copy(&built().1, s.0.join("clap/a-first.clap")).unwrap();
+    s.scan();
+    let plugin = || std::fs::read_to_string(s.0.join("index").join(GAIN).join("plugin")).unwrap();
+    assert!(plugin().contains("a-first.clap"), "{}", plugin());
+    // The file that won goes: the other one holds the same plugins.
+    std::fs::remove_file(s.0.join("clap/a-first.clap")).unwrap();
+    let said = s.scan();
+    assert!(indexed(&s, GAIN), "{said}");
+    assert!(plugin().contains("oj-test.clap"), "{}", plugin());
+}
+
+#[test]
+fn keeping_manifests_says_when_it_cannot_and_looks_inside_kinds_made_of_a_patch() {
+    let s = Scratch::new("keep");
+    s.scan();
+    // A kind made of a patch with the gain plugin inside.
+    std::fs::create_dir_all(s.0.join("kinds/wrap")).unwrap();
+    s.write(
+        "kinds/wrap/kind.oj",
+        "kind wrap\nin audio stream -> g.audio\nout audio stream <- g.audio\n",
+    );
+    s.write("kinds/wrap/patch.oj", &format!("node g {GAIN}\n"));
+    s.write("kinds/wrap/README.md", "The gain plugin, wrapped.\n");
+    let patch = s.write(
+        "outer.oj",
+        "node osc audio.sine\nnode w wrap\nnode out audio.out\n\
+         wire osc.audio -> w.audio\nwire w.audio -> out.audio\n",
+    );
+    let (ok, said) = s.oj(&["plugins", "keep", &patch]);
+    assert!(ok, "{said}");
+    assert!(
+        s.0.join("outer.oj.plugins")
+            .join(GAIN)
+            .join("kind.oj")
+            .is_file(),
+        "{said}"
+    );
+    // Where the copies cannot be written, it says so and fails.
+    let other = s.write("other.oj", &format!("node g {GAIN}\n"));
+    s.write("other.oj.plugins", "a file where the folder would be");
+    let (ok, said) = s.oj(&["plugins", "keep", &other]);
+    assert!(!ok, "{said}");
+    assert!(said.contains("other.oj.plugins"), "{said}");
+}
+
+#[test]
+fn a_kind_of_source_may_keep_a_file_named_plugin() {
+    let s = Scratch::new("source-plugin-file");
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../kinds/audio.gain");
+    let to = s.0.join("kinds/my.gain");
+    std::fs::create_dir_all(&to).unwrap();
+    for entry in std::fs::read_dir(&src).unwrap() {
+        let entry = entry.unwrap();
+        if entry.path().is_file() {
+            std::fs::copy(entry.path(), to.join(entry.file_name())).unwrap();
+        }
+    }
+    let manifest = std::fs::read_to_string(to.join("kind.oj")).unwrap();
+    std::fs::write(
+        to.join("kind.oj"),
+        manifest.replacen("kind audio.gain", "kind my.gain", 1),
+    )
+    .unwrap();
+    std::fs::write(to.join("plugin"), "notes of this kind's own").unwrap();
+    let patch = s.write("p.oj", "node g my.gain\n");
+    let (ok, said) = s.oj(&["check", &patch]);
+    assert!(ok, "{said}");
+}
+
+#[test]
+fn a_plugin_whose_file_is_gone_plays_as_the_copy_the_patch_keeps() {
+    let s = Scratch::new("gone");
+    s.scan();
+    let patch = s.write(
+        "gone.oj",
+        &format!(
+            "node osc audio.sine freq=440\nnode g {GAIN} gain=0.5\nnode out audio.out\n\
+             wire osc.audio -> g.audio\nwire g.audio -> out.audio\n"
+        ),
+    );
+    let (ok, said) = s.oj(&["plugins", "keep", &patch]);
+    assert!(ok, "{said}");
+    // Uninstalled, and not scanned since.
+    std::fs::remove_file(s.0.join("clap/oj-test.clap")).unwrap();
+    let (ok, said, got, _) = s.render(&patch, "0.1");
+    assert!(ok, "the stub plays: {said}");
+    assert!(said.contains("Missing: Test Gain"), "{said}");
+    assert!(!said.contains("stopped"), "{said}");
+    assert!(got.iter().any(|x| x.abs() > 0.1), "the sound goes through");
+}
+
 #[test]
 fn an_effect_renders_to_the_sample() {
     let s = Scratch::new("effect");
@@ -1025,6 +1186,24 @@ fn a_served_plugin_plays_stops_when_its_host_is_killed_and_restarts() {
         heard.iter().any(|x| x.abs() > 0.45),
         "the sine went through while stopped"
     );
+}
+
+#[test]
+fn an_unconfined_host_says_so_whatever_its_engine_was_told() {
+    let s = Scratch::new("said-confined");
+    s.scan();
+    let patch = s.write(
+        "p.oj",
+        &format!("node osc audio.sine\nnode g {GAIN}\nnode out audio.out\nwire osc.audio -> g.audio\nwire g.audio -> out.audio\n"),
+    );
+    let served = Serving::start_with(
+        &s,
+        &patch,
+        &[],
+        &[("OJ_PLUGINS_UNCONFINED", "1"), ("OJ_CONFINED", "yes")],
+    );
+    let said = served.wait_for("plugins", "running", Duration::from_secs(20));
+    assert!(said.contains("confined=no"), "{said}");
 }
 
 #[test]

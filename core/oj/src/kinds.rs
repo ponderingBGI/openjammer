@@ -361,6 +361,8 @@ impl Library {
                 },
             );
         }
+        // Plugins whose file is gone, kept for after every root.
+        let mut gone: Vec<Found> = Vec::new();
         for root in roots {
             // A root that does not exist is normal: most are optional. One that
             // exists and cannot be read would silently hand its kinds' names to
@@ -393,8 +395,8 @@ impl Library {
                     Ok(entry) if entry.path().join(crate::plugins::PLUGIN_FILE).is_file() => {
                         let dir = entry.path();
                         match crate::plugins::read_kind(&dir) {
-                            Ok((spec, manifest, plugin)) => {
-                                lib.kinds.entry(spec.id.clone()).or_insert(Found {
+                            Ok((spec, manifest, mut plugin)) => {
+                                let found = |plugin| Found {
                                     spec,
                                     dir: None,
                                     manifest,
@@ -402,7 +404,23 @@ impl Library {
                                     module: None,
                                     frozen: false,
                                     plugin: Some(plugin),
-                                });
+                                };
+                                // A plugin whose file is gone is missing: a
+                                // copy a patch keeps stands in for it first.
+                                match plugin.file.as_deref().is_some_and(|f| !f.exists()) {
+                                    true => {
+                                        plugin.file = None;
+                                        gone.push(found(plugin));
+                                    }
+                                    false => {
+                                        let found = found(plugin);
+                                        lib.kinds.entry(found.spec.id.clone()).or_insert(found);
+                                    }
+                                }
+                            }
+                            // A kind of source may keep a file of that name.
+                            Err(_) if dir.join("kind.oj").is_file() && read(&dir).is_ok() => {
+                                dirs.push(dir)
                             }
                             Err(problem) => {
                                 lib.problems.push(format!("{}: {problem}", dir.display()))
@@ -423,6 +441,9 @@ impl Library {
                     Err(problem) => lib.problems.push(format!("{}: {problem}", dir.display())),
                 }
             }
+        }
+        for found in gone {
+            lib.kinds.entry(found.spec.id.clone()).or_insert(found);
         }
         // A patch may have chosen which parameters of a plugin are its
         // ports: the kind is made again with those.

@@ -698,11 +698,20 @@ pub fn standard_dirs() -> Vec<PathBuf> {
 }
 
 /// Plugin files under `dir`: a `.clap` file or, on macOS, bundle.
-fn candidates(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
+fn candidates(dir: &Path, depth: usize, out: &mut Vec<PathBuf>, unread: &mut Vec<String>) {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        // A standard folder that is not there is normal.
+        Err(e) if depth == 0 && e.kind() == std::io::ErrorKind::NotFound => return,
+        Err(e) => return unread.push(format!("{}: {e}", dir.display())),
     };
-    let mut paths: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+    let mut paths: Vec<PathBuf> = Vec::new();
+    for entry in entries {
+        match entry {
+            Ok(entry) => paths.push(entry.path()),
+            Err(e) => unread.push(format!("{}: {e}", dir.display())),
+        }
+    }
     paths.sort();
     for path in paths {
         let clap = path
@@ -711,7 +720,7 @@ fn candidates(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
         if clap {
             out.push(path.canonicalize().unwrap_or(path));
         } else if path.is_dir() && depth < 4 {
-            candidates(&path, depth + 1, out);
+            candidates(&path, depth + 1, out, unread);
         }
     }
 }
@@ -759,6 +768,10 @@ pub struct Scanned {
     pub probed: usize,
     /// See [`Scanned::probed`].
     pub known: usize,
+    /// Folders that could not be read, with why. When there are any, the
+    /// index keeps the kinds the scan did not find: it cannot tell a
+    /// plugin that is gone from one it could not see.
+    pub unread: Vec<String>,
 }
 
 /// One line of the index's list of files: its stamp, and its kinds or why
@@ -766,6 +779,8 @@ pub struct Scanned {
 struct Seen {
     stamp: String,
     kinds: Vec<String>,
+    /// The plugins the file holds that an earlier file won.
+    others: Vec<String>,
     failed: Option<String>,
 }
 
@@ -774,26 +789,28 @@ fn read_seen(index: &Path) -> BTreeMap<PathBuf, Seen> {
     let mut seen = BTreeMap::new();
     for line in text.lines() {
         let f: Vec<&str> = line.split('\t').collect();
+        let words = |list: &str| -> Vec<String> {
+            list.split(' ')
+                .filter(|k| !k.is_empty())
+                .map(String::from)
+                .collect()
+        };
         match f.as_slice() {
-            ["ok", stamp, file, kinds] => drop(
-                seen.insert(
-                    PathBuf::from(file),
-                    Seen {
-                        stamp: stamp.to_string(),
-                        kinds: kinds
-                            .split(' ')
-                            .filter(|k| !k.is_empty())
-                            .map(String::from)
-                            .collect(),
-                        failed: None,
-                    },
-                ),
-            ),
+            ["ok", stamp, file, kinds, others @ ..] => drop(seen.insert(
+                PathBuf::from(file),
+                Seen {
+                    stamp: stamp.to_string(),
+                    kinds: words(kinds),
+                    others: others.first().map(|o| words(o)).unwrap_or_default(),
+                    failed: None,
+                },
+            )),
             ["failed", stamp, file, why] => drop(seen.insert(
                 PathBuf::from(file),
                 Seen {
                     stamp: stamp.to_string(),
                     kinds: Vec::new(),
+                    others: Vec::new(),
                     failed: Some(why.to_string()),
                 },
             )),
@@ -820,7 +837,8 @@ fn host_command(program: &Path, file: &Path, dir: &Path, must: bool) -> Result<C
     }
     let Some(oj) = helper else {
         let mut run = Command::new(program);
-        run.env("TMPDIR", dir);
+        // Not confined, whatever this process was told.
+        run.env("TMPDIR", dir).env("OJ_CONFINED", "no");
         return Ok(run);
     };
     let mut run = Command::new(oj);
@@ -880,30 +898,51 @@ fn must_confine() -> Result<bool, String> {
         || std::env::var_os(crate::confine::REQUIRE).is_some())
 }
 
+/// Why a probe did not say what a file holds.
+enum Unprobed {
+    /// The plugin failed: the file is left out until it changes.
+    Plugin(String),
+    /// The host could not be started or confined: nothing is known of the
+    /// file, and the scan stops.
+    Host(String),
+}
+
+/// How long the output of a probe that has ended is waited for. A helper
+/// the plugin started may hold it open after the probe is gone.
+const PROBE_DRAIN: Duration = Duration::from_secs(2);
+
 /// Probe one file in a process of its own, for at most [`PROBE_PATIENCE`].
-fn probe(host: &Path, file: &Path) -> Result<Vec<Probed>, String> {
+fn probe(host: &Path, file: &Path) -> Result<Vec<Probed>, Unprobed> {
     // A probe loads the plugin, so it is confined as its host will be.
     let dir = std::env::temp_dir().join(format!("oj-probe-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    std::fs::create_dir_all(&dir).map_err(|e| Unprobed::Host(format!("{}: {e}", dir.display())))?;
     let probed = probe_in(host, file, &dir);
     let _ = std::fs::remove_dir_all(&dir);
     probed
 }
 
-fn probe_in(host: &Path, file: &Path, dir: &Path) -> Result<Vec<Probed>, String> {
-    let mut child = host_command(host, file, dir, must_confine()?)?
+fn probe_in(host: &Path, file: &Path, dir: &Path) -> Result<Vec<Probed>, Unprobed> {
+    let must = must_confine().map_err(Unprobed::Host)?;
+    let mut child = host_command(host, file, dir, must)
+        .map_err(Unprobed::Host)?
         .arg("probe")
         .arg(file)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
-        .map_err(|e| format!("cannot start {}: {e}", host.display()))?;
-    let mut out = child.stdout.take().expect("piped");
-    let reader = std::thread::spawn(move || {
-        let mut text = String::new();
-        let _ = out.read_to_string(&mut text);
-        text
+        .map_err(|e| Unprobed::Host(format!("cannot start {}: {e}", host.display())))?;
+    let out = child.stdout.take().expect("piped");
+    // Lines as they come, so that what the probe said is read even when
+    // something else keeps its output open.
+    let (lines, said) = std::sync::mpsc::channel::<String>();
+    std::thread::spawn(move || {
+        for line in BufReader::new(out).lines() {
+            let Ok(line) = line else { return };
+            if lines.send(line).is_err() {
+                return;
+            }
+        }
     });
     let began = Instant::now();
     let status = loop {
@@ -912,25 +951,41 @@ fn probe_in(host: &Path, file: &Path, dir: &Path) -> Result<Vec<Probed>, String>
             Ok(None) if began.elapsed() > PROBE_PATIENCE => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(format!(
+                return Err(Unprobed::Plugin(format!(
                     "it took longer than {} s to load",
                     PROBE_PATIENCE.as_secs()
-                ));
+                )));
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(10)),
-            Err(e) => return Err(e.to_string()),
+            Err(e) => return Err(Unprobed::Host(e.to_string())),
         }
     };
-    let text = reader.join().unwrap_or_default();
+    // Up to its last line, or until the output closes, for a moment at most.
+    let exited = Instant::now();
+    let mut text = String::new();
+    loop {
+        let left = PROBE_DRAIN.saturating_sub(exited.elapsed());
+        match said.recv_timeout(left) {
+            Ok(line) => {
+                let last = line == "end" || line.starts_with("failed\t");
+                text.push_str(&line);
+                text.push('\n');
+                if last {
+                    break;
+                }
+            }
+            Err(_) => break,
+        }
+    }
     if !status.success() {
         // A probe that failed says why; one that crashed says nothing.
         let said = text.lines().find_map(|l| l.strip_prefix("failed\t"));
-        return Err(match said {
+        return Err(Unprobed::Plugin(match said {
             Some(why) => why.to_string(),
             None => format!("it crashed while loading ({})", ended(&status)),
-        });
+        }));
     }
-    parse_probe(&text, file)
+    parse_probe(&text, file).map_err(Unprobed::Plugin)
 }
 
 /// Why a process ended, in words.
@@ -956,27 +1011,45 @@ fn ended(status: &std::process::ExitStatus) -> String {
 /// A file that did not change since it was last probed is not probed again,
 /// and one that failed is not tried again until it changes.
 pub fn scan(dirs: &[PathBuf], index: &Path, host: &Path) -> Result<Scanned, String> {
+    // A probe loads the plugin's code, which the locked mode never runs.
+    if crate::trust::mode()? == crate::trust::Mode::Locked {
+        return Err(
+            "the trust mode is locked: plugins do not run, and a scan would load each one"
+                .to_string(),
+        );
+    }
+    // A host that is not there would fail every probe, and leave out every
+    // file as if its plugin had failed.
+    if !host.is_file() {
+        return Err(format!(
+            "cannot start the plugin host {}: there is no such file",
+            host.display()
+        ));
+    }
     let cannot = |e: std::io::Error| format!("{}: {e}", index.display());
     std::fs::create_dir_all(index).map_err(cannot)?;
     let seen = read_seen(index);
     let mut files = Vec::new();
+    let mut scanned = Scanned::default();
     for dir in dirs {
-        candidates(dir, 0, &mut files);
+        candidates(dir, 0, &mut files, &mut scanned.unread);
     }
     files.dedup();
-    let mut scanned = Scanned::default();
     let mut list = String::new();
     let mut keep: Vec<String> = Vec::new();
     for file in files {
         let now = stamp(&file);
         let display = file.display().to_string().replace(['\t', '\n'], " ");
         match seen.get(&file) {
+            // Known, unchanged, its kinds still in the index, and every
+            // plugin an earlier file won still won by one.
             Some(known)
                 if known.stamp == now
                     && known
                         .kinds
                         .iter()
-                        .all(|k| index.join(k).join(PLUGIN_FILE).is_file()) =>
+                        .all(|k| index.join(k).join(PLUGIN_FILE).is_file())
+                    && known.others.iter().all(|k| keep.contains(k)) =>
             {
                 scanned.known += 1;
                 match &known.failed {
@@ -995,8 +1068,9 @@ pub fn scan(dirs: &[PathBuf], index: &Path, host: &Path) -> Result<Scanned, Stri
                             }
                         }
                         list.push_str(&format!(
-                            "ok\t{now}\t{display}\t{}\n",
-                            known.kinds.join(" ")
+                            "ok\t{now}\t{display}\t{}\t{}\n",
+                            known.kinds.join(" "),
+                            known.others.join(" ")
                         ));
                     }
                 }
@@ -1008,11 +1082,13 @@ pub fn scan(dirs: &[PathBuf], index: &Path, host: &Path) -> Result<Scanned, Stri
         match probe(host, &file) {
             Ok(found) => {
                 let mut kinds = Vec::new();
+                let mut others = Vec::new();
                 for probed in &found {
                     let (text, plugin) = manifest(probed, None);
                     let id = kind_id(&plugin.format, &plugin.id);
                     // The first file that holds a plugin id wins.
                     if keep.contains(&id) {
+                        others.push(id);
                         continue;
                     }
                     let dir = index.join(&id);
@@ -1024,17 +1100,28 @@ pub fn scan(dirs: &[PathBuf], index: &Path, host: &Path) -> Result<Scanned, Stri
                     kinds.push(id.clone());
                     scanned.kinds.push((id, plugin));
                 }
-                list.push_str(&format!("ok\t{now}\t{display}\t{}\n", kinds.join(" ")));
+                list.push_str(&format!(
+                    "ok\t{now}\t{display}\t{}\t{}\n",
+                    kinds.join(" "),
+                    others.join(" ")
+                ));
             }
-            Err(why) => {
+            // Nothing is known of this file or any after it.
+            Err(Unprobed::Host(why)) => return Err(format!("the plugin host: {why}")),
+            Err(Unprobed::Plugin(why)) => {
                 let why = why.replace(['\t', '\n'], " ");
                 list.push_str(&format!("failed\t{now}\t{display}\t{why}\n"));
                 scanned.quarantined.push((file.clone(), why));
             }
         }
     }
-    // Kinds whose plugin is no longer found go.
-    if let Ok(entries) = std::fs::read_dir(index) {
+    // Kinds whose plugin is no longer found go, when every folder could be
+    // read.
+    let entries = match scanned.unread.is_empty() {
+        true => std::fs::read_dir(index).ok(),
+        false => None,
+    };
+    if let Some(entries) = entries {
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
             let is_kind = entry.path().join(PLUGIN_FILE).is_file();
@@ -1048,19 +1135,33 @@ pub fn scan(dirs: &[PathBuf], index: &Path, host: &Path) -> Result<Scanned, Stri
     Ok(scanned)
 }
 
-/// Keep beside a patch the manifests of the plugins it uses, so that it
-/// opens as stubs where they are missing. A copy that is already the same
-/// is left alone. Returns the kinds it wrote.
+/// Keep beside a patch the manifests of the plugins it uses, inside the
+/// kinds made of a patch too, so that it opens as stubs where they are
+/// missing. A copy that is already the same is left alone. Returns the
+/// kinds it wrote, and why any it could not write was not written.
 pub fn keep(
     patch_path: &Path,
     patch: &oj_core::Patch,
     library: &crate::kinds::Library,
-) -> Vec<String> {
-    let mut wrote = Vec::new();
+) -> (Vec<String>, Vec<String>) {
+    let (mut wrote, mut failed) = (Vec::new(), Vec::new());
     let dir = kept_dir(patch_path);
-    let mut used: Vec<&str> = patch.nodes.iter().map(|n| n.kind.as_str()).collect();
+    // Every kind the patch runs, through the kinds made of a patch.
+    let mut used: Vec<&str> = Vec::new();
+    let mut next: Vec<&str> = patch.nodes.iter().map(|n| n.kind.as_str()).collect();
+    while let Some(id) = next.pop() {
+        if used.contains(&id) {
+            continue;
+        }
+        used.push(id);
+        let inside = library.kinds.get(id).and_then(|f| f.spec.patch.as_ref());
+        next.extend(
+            inside
+                .into_iter()
+                .flat_map(|p| p.nodes.iter().map(|n| n.kind.as_str())),
+        );
+    }
     used.sort();
-    used.dedup();
     for id in used {
         let Some(found) = library.kinds.get(id) else {
             continue;
@@ -1082,11 +1183,12 @@ pub fn keep(
         let written = std::fs::create_dir_all(&at)
             .and_then(|()| std::fs::write(at.join("kind.oj"), found.manifest()))
             .and_then(|()| std::fs::write(at.join(PLUGIN_FILE), &text));
-        if written.is_ok() {
-            wrote.push(id.to_string());
+        match written {
+            Ok(()) => wrote.push(id.to_string()),
+            Err(e) => failed.push(format!("{}: {e}", at.display())),
         }
     }
-    wrote
+    (wrote, failed)
 }
 
 // ---------------------------------------------------------------------------
