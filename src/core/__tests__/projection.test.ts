@@ -10,6 +10,7 @@ import {
     deleteLines,
     emptyOverlay,
     genericDefinition,
+    keepUnchanged,
     kindForNewNode,
     kindParams,
     moveLines,
@@ -226,5 +227,18 @@ describe('intents become ops', () => {
         expect(faceForKind('audio.lowpass')).toBeUndefined();
         expect(faceForKind('audio.filter')?.type).toBe('effect');
         expect(projectGraph({ kinds: KINDS, patch: emptyDoc(), layout: emptyDoc() }, emptyOverlay()).nodes.size).toBe(0);
+    });
+
+    it('keeps every node and wire that did not change, so only the changed card renders again', () => {
+        const before = projectGraph(model(WOBBLE), emptyOverlay());
+        const same = keepUnchanged(before, projectGraph(model(WOBBLE), emptyOverlay()));
+        expect(same.nodes).toBe(before.nodes);
+        expect(same.connections).toBe(before.connections);
+        expect(same.rootNodeIds).toBe(before.rootNodeIds);
+        const turned = keepUnchanged(before, projectGraph(model([...WOBBLE, 'set osc.level 0.9']), emptyOverlay()));
+        expect(turned.nodes).not.toBe(before.nodes);
+        expect(turned.nodes.get('osc')).not.toBe(before.nodes.get('osc'));
+        expect(turned.nodes.get('lp')).toBe(before.nodes.get('lp'));
+        expect(turned.connections).toBe(before.connections);
     });
 });

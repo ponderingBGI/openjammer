@@ -304,6 +304,53 @@ export function projectGraph(model: CoreModel, overlay: CoreOverlay): GraphSlice
     return { nodes, connections, rootNodeIds: [...nodes.keys()] };
 }
 
+/** Structural equality for the plain data a projection makes: primitives, arrays, plain objects. */
+export function sameValue(a: unknown, b: unknown): boolean {
+    if (Object.is(a, b)) return true;
+    if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false;
+    if (Array.isArray(a) !== Array.isArray(b)) return false;
+    const ka = Object.keys(a);
+    const kb = Object.keys(b);
+    if (ka.length !== kb.length) return false;
+    return ka.every((key) => sameValue((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]));
+}
+
+/**
+ * The new slice, with every node, wire and collection that did not change
+ * replaced by the object the store already holds. A projection makes every
+ * object anew; without this, one turned knob would hand every card on the
+ * canvas a new `node` and re-render a thousand faces (measured: 1.6 frames a
+ * second on a 1,000-node patch while editing).
+ */
+export function keepUnchanged(previous: GraphSlice, next: GraphSlice): GraphSlice {
+    let nodesSame = previous.nodes.size === next.nodes.size;
+    const nodes = new Map<string, GraphNode>();
+    for (const [id, node] of next.nodes) {
+        const before = previous.nodes.get(id);
+        if (before && sameValue(before, node)) nodes.set(id, before);
+        else {
+            nodes.set(id, node);
+            nodesSame = false;
+        }
+    }
+    let wiresSame = previous.connections.size === next.connections.size;
+    const connections = new Map<string, Connection>();
+    for (const [id, wire] of next.connections) {
+        const before = previous.connections.get(id);
+        if (before && sameValue(before, wire)) connections.set(id, before);
+        else {
+            connections.set(id, wire);
+            wiresSame = false;
+        }
+    }
+    const rootsSame = previous.rootNodeIds.length === next.rootNodeIds.length && previous.rootNodeIds.every((id, i) => id === next.rootNodeIds[i]);
+    return {
+        nodes: nodesSame ? previous.nodes : nodes,
+        connections: wiresSame ? previous.connections : connections,
+        rootNodeIds: rootsSame ? previous.rootNodeIds : next.rootNodeIds,
+    };
+}
+
 // ============================================================================
 // Intents -> op lines
 // ============================================================================

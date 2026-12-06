@@ -30,6 +30,7 @@ import { useUIFeedbackStore } from '../store/uiFeedbackStore';
 import { logger } from '../utils/log';
 import { CoreSession, type CoreStatus } from './CoreSession';
 import { useCoreRuntime } from './coreRuntime';
+import { CoreValueHub } from './coreValues';
 import type { CoreTarget } from './coreSwitch';
 import { OLD_TYPES_WITHOUT_KIND } from './faces';
 import { kindActions } from './kindActions';
@@ -41,6 +42,7 @@ import {
     deleteLines,
     emptyOverlay,
     genericDefinition,
+    keepUnchanged,
     kindForNewNode,
     moveLines,
     projectGraph,
@@ -112,6 +114,10 @@ export interface CoreGraphBinding {
     idle(): Promise<void>;
     /** Listen to notices: refusals, failures, problems, prints. */
     onNotice(listener: (notice: CoreNotice) => void): () => void;
+    /** Live output values for faces. */
+    readonly hub: CoreValueHub;
+    /** How often and how long the store was projected again, for the cost to be measured. */
+    readonly stats: { reprojects: number; reprojectMs: number; maxReprojectMs: number };
     /** Put the old store back. */
     detach(): void;
 }
@@ -144,17 +150,27 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
 
     // ---- the projection -------------------------------------------------------
 
+    const stats = { reprojects: 0, reprojectMs: 0, maxReprojectMs: 0 };
     const reproject = () => {
         scheduled = false;
-        const slice = projectGraph(model(), overlay);
+        const started = performance.now();
         const state = store.getState();
-        store.setState({
-            ...slice,
-            connectionsByNode: state._rebuildConnectionIndex(slice.connections),
-            selectedNodeIds: new Set([...state.selectedNodeIds].filter((id) => slice.nodes.has(id))),
-            selectedConnectionIds: new Set([...state.selectedConnectionIds].filter((id) => slice.connections.has(id))),
-            version: state.version + 1,
-        });
+        const slice = keepUnchanged(state, projectGraph(model(), overlay));
+        const changed = slice.nodes !== state.nodes || slice.connections !== state.connections || slice.rootNodeIds !== state.rootNodeIds;
+        if (changed) {
+            const keep = <T,>(set: Set<T>, has: (item: T) => boolean) => ([...set].every(has) ? set : new Set([...set].filter(has)));
+            store.setState({
+                ...slice,
+                connectionsByNode: slice.connections === state.connections ? state.connectionsByNode : state._rebuildConnectionIndex(slice.connections),
+                selectedNodeIds: keep(state.selectedNodeIds, (id) => slice.nodes.has(id)),
+                selectedConnectionIds: keep(state.selectedConnectionIds, (id) => slice.connections.has(id)),
+                version: state.version + 1,
+            });
+        }
+        const took = performance.now() - started;
+        stats.reprojects++;
+        stats.reprojectMs += took;
+        stats.maxReprojectMs = Math.max(stats.maxReprojectMs, took);
         if (!running && queue.length === 0) {
             const waiters = idleWaiters;
             idleWaiters = [];
@@ -409,9 +425,12 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         schedule();
     }
 
+    const hub = new CoreValueHub(session);
     const binding: CoreGraphBinding = {
         session,
         model,
+        hub,
+        stats,
         async addKind(kind, position, sets = new Map()) {
             if (!session.kinds.has(kind)) {
                 refuse(`the engine does not know the kind '${kind}'`);
@@ -447,10 +466,11 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 selectedNodeIds: new Set(),
                 selectedConnectionIds: new Set(),
             });
-            if (useCoreRuntime.getState().binding === binding) useCoreRuntime.setState({ binding: null, status: 'idle', detail: undefined });
+            hub.detach();
+            if (useCoreRuntime.getState().binding === binding) useCoreRuntime.setState({ binding: null, hub: null, status: 'idle', detail: undefined });
         },
     };
-    useCoreRuntime.setState({ binding, status: session.status, detail: undefined });
+    useCoreRuntime.setState({ binding, hub, status: session.status, detail: undefined });
     return binding;
 }
 

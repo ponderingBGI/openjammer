@@ -1,6 +1,7 @@
 /**
  * What the rest of the interface may know about the core while it runs: the
- * attached binding, and the connection's status. Set by `attachCoreGraph`; empty when the switch is off.
+ * attached binding, the connection's status and the hub that
+ * hands faces live output values. Set by `attachCoreGraph`; empty when the switch is off.
  *
  * Types only from the core modules, so components can import this without
  * pulling the session into a bundle that never runs on the core.
@@ -9,12 +10,15 @@
 import { create } from 'zustand';
 import type { CoreStatus } from './CoreSession';
 import type { CoreGraphBinding } from './coreGraph';
+import type { CoreValueHub } from './coreValues';
 
 export interface CoreRuntimeState {
     binding: CoreGraphBinding | null;
+    /** Live output values for faces, delivered once a frame. */
+    hub: CoreValueHub | null;
     status: CoreStatus;
     /** Why the status is what it is, when the session said (a refusal, a loss). */
     detail?: string;
 }
 
-export const useCoreRuntime = create<CoreRuntimeState>(() => ({ binding: null, status: 'idle' }));
+export const useCoreRuntime = create<CoreRuntimeState>(() => ({ binding: null, hub: null, status: 'idle' }));

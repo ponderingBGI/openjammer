@@ -1,0 +1,66 @@
+/*
+ * The live outputs of a core node: a quiet list under the face. Values move,
+ * labels do not, so the numbers are tabular and right-aligned and a changing
+ * digit never shifts its neighbours.
+ */
+.core-outputs {
+    list-style: none;
+    margin: var(--space-sm) 0 0;
+    padding: var(--space-xs) 0 0;
+    border-top: 1px solid var(--border-subtle);
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-xs);
+    min-width: 0;
+}
+
+.core-outputs__row {
+    display: flex;
+    align-items: center;
+    gap: var(--space-sm);
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    color: var(--text-secondary);
+    min-width: 0;
+}
+
+.core-outputs__name {
+    flex: 1 1 auto;
+    color: var(--text-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* A fixed width: a value that changes thirty times a second must never change
+   the card's size, or every cable on the canvas is measured again each frame
+   (the canvas re-anchors cables when a card resizes). */
+.core-outputs__value {
+    flex: none;
+    width: 9ch;
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+    color: var(--text-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.core-outputs__chip {
+    width: 12px;
+    height: 12px;
+    border-radius: 3px;
+    border: 1px solid var(--border-subtle);
+    flex: none;
+}
+
+/*
+ * No transition on a core meter's bars. The meter's 60ms transition is its
+ * ballistics; here the engine's `audio.envelope` already has them (its attack
+ * and release inputs), and a transition restarted thirty times a second on
+ * every bar of ninety meters held the main thread 4.4 s of every 5 (14 frames a
+ * second on a 1,000-node patch; 52 without, `e2e/perf/core-values.spec.ts`).
+ */
+.core-outputs .oj-meter__fill {
+    transition: none;
+}

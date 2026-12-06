@@ -62,6 +62,9 @@ import { resolveNodeDefinition } from '../../engine/registry';
 import { getDynamicPlugin, HOSTED_PLUGIN_DESCRIPTOR_KEY, type HostedPluginDescriptor } from '../../engine/dynamicRegistry';
 import { getInvoke, isTauri } from '../../ai/tauri';
 import { NodeFrame, NodeShell, PortRow } from '@openjammer/oj-ui';
+import { CORE_KIND_KEY } from '../../core/projection';
+import { useCoreRuntime } from '../../core/coreRuntime';
+import { CoreOutputs } from './CoreOutputs';
 
 interface NodeWrapperProps {
     node: GraphNode;
@@ -129,6 +132,10 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     const isSelected = selectedNodeIds.has(node.id);
     // Highlighted while the AI agent's live run has just added this node.
     const isAgentPending = useIsAgentPending(node.id);
+    // On the core (`?core=1`) a node is a kind: its live outputs show under the face.
+    const coreBinding = useCoreRuntime((s) => s.binding);
+    const coreKindId = (node.data as Record<string, unknown>)[CORE_KIND_KEY];
+    const coreKind = typeof coreKindId === 'string' ? coreBinding?.session.kinds.get(coreKindId) : undefined;
     const isSchematic = SCHEMATIC_TYPES.includes(node.type);
 
     // Check if this node is being hovered while connections are active
@@ -420,6 +427,11 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     );
 
     const renderNodeContent = () => {
+        const face = renderFace();
+        return coreKind ? <>{face}<CoreOutputs nodeId={node.id} outputs={coreKind.out} /></> : face;
+    };
+
+    const renderFace = () => {
         // M6: an AI-authored code node carries an OPEN `pluginId` resolving to a
         // dynamic plugin with `ui:'auto'` + the node's REAL compiled params. Render
         // those via the FREE AutoParamPanel (the wasm code-node identity), instead
