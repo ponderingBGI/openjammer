@@ -37,6 +37,9 @@ pub struct Beat {
     /// Frames run so far. A page counts in 32 bits, which would be full
     /// after a day of sound.
     done: u64,
+    /// The frame the rate last changed at, and the seconds from the start
+    /// to it: a time is counted at the rate that ran at it.
+    since: (f64, f64),
 }
 
 fn steps(program: &Program, k: usize) -> &[Step] {
@@ -108,7 +111,15 @@ impl Beat {
             rates,
             order,
             done: 0,
+            since: (0.0, 0.0),
         }
+    }
+
+    /// The time of frame `at`, in seconds from the start: the frames since
+    /// the rate last changed are counted at the rate now.
+    fn seconds(&self, at: f64) -> f64 {
+        let (frame, seconds) = self.since;
+        seconds + (at - frame) / self.sample_rate
     }
 
     /// Frames run so far.
@@ -128,6 +139,7 @@ impl Beat {
         for next in &mut self.next {
             *next = done + (*next - done).max(0.0) * new / old;
         }
+        self.since = (done, self.seconds(done));
         self.sample_rate = new;
     }
 
@@ -176,7 +188,7 @@ impl Beat {
         Some(Due {
             clock: k as u32 + MAIN,
             frames: (round(next) - round(at)) as usize,
-            seconds: at / self.sample_rate,
+            seconds: self.seconds(at),
         })
     }
 
@@ -262,6 +274,8 @@ mod tests {
         beat.pass(1);
         let due = beat.tick(&engine).unwrap();
         assert_eq!(due.frames, 9_600, "and every 9600 frames from then on");
+        // A tenth of a second from the start, as it was due at 48 kHz.
+        assert!((due.seconds - 0.1).abs() < 1e-9, "{}", due.seconds);
     }
 
     #[test]

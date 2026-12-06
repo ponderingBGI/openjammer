@@ -949,7 +949,6 @@ fn serve(patch: &Path, args: &Args) -> Outcome {
                 rate: args.rate_given.then_some(args.rate),
                 capture: args.capture.clone(),
                 muted: args.muted,
-                or_default: args.or_default,
             }
         }),
         // Naming an input or a file to hear is asking to hear it.
@@ -959,6 +958,7 @@ fn serve(patch: &Path, args: &Args) -> Outcome {
             latency_ms: args.latency,
         }),
         midi: None,
+        or_default: args.or_default,
     };
     oj::serve::serve(&options, &mut |at, playing| {
         println!("serving {} at {at}", patch.display());

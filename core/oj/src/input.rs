@@ -271,6 +271,9 @@ pub struct Input {
     /// The device asked for could not be opened again after it was lost:
     /// a stand-in gives silence in its place.
     pending: bool,
+    /// The device changed without a client asking: it was lost, opened
+    /// again or stood in for. Taken by [`Input::take_changed`].
+    changed: bool,
 }
 
 impl Input {
@@ -317,7 +320,31 @@ impl Input {
             looked_at: Instant::now(),
             last_loss: None,
             pending: false,
+            changed: false,
         }
+    }
+
+    /// Whether the device changed since this was last asked, without a
+    /// client asking for it: it was lost, opened again, or stood in for.
+    pub fn take_changed(&mut self) -> bool {
+        std::mem::take(&mut self.changed)
+    }
+
+    /// Go on reading as the engine plays on another output of the same
+    /// rate: `out` is its period, `steady` whether it is the null device,
+    /// and `latency_ms` the latency it was opened with, which the input is
+    /// opened with too when it is lost and comes back. The device and what
+    /// it has read are kept, a file's place in it too; the level the
+    /// engine keeps on the ring is learnt again for the new bursts.
+    pub fn follow_output(&mut self, out: usize, steady: bool, latency_ms: f32) {
+        let room = self.ring.buffer().capacity() / self.format.channels;
+        self.prime = (self.format.period + out.max(BLOCK) + BLOCK).min(room / 2);
+        self.steady_out = steady;
+        self.settings.latency_ms = latency_ms;
+        self.level = None;
+        self.learning = (0.0, 0);
+        self.ratio = 1.0;
+        self.landing = false;
     }
 
     /// Say whether the engine runs on the computer's own clock: with no
@@ -507,6 +534,7 @@ impl Input {
                 let line = match self.reopen() {
                     Ok(()) => {
                         self.pending = false;
+                        self.changed = true;
                         format!(
                             "problem the sound input {name} was lost: it is heard from {} now",
                             self.source.name()
@@ -516,6 +544,7 @@ impl Input {
                         if !self.pending {
                             self.stand_in();
                             self.pending = true;
+                            self.changed = true;
                         }
                         format!("problem the sound input {name} was lost: {e}")
                     }
@@ -715,7 +744,7 @@ impl Drop for Clocked {
 #[cfg(feature = "cpal")]
 mod card {
     use super::{Catch, Format, Settings, Source};
-    use crate::sound::card::{is_device_absent, name_of};
+    use crate::sound::card::{find, is_device_absent, name_of, named, usable};
     use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
     use cpal::{BufferSize, SampleFormat, StreamConfig, SupportedBufferSize};
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -757,28 +786,29 @@ mod card {
     ) -> Result<Box<dyn Source>, String> {
         let host = cpal::default_host();
         let follows_default = matches!(name, None | Some("default"));
-        let device = match name {
-            None | Some("default") => host
-                .default_input_device()
-                .ok_or("this computer has no sound input (oj devices lists them)")?,
+        let (name, device) = match name {
+            None | Some("default") => {
+                let device = host
+                    .default_input_device()
+                    .ok_or("this computer has no sound input (oj devices lists them)")?;
+                // Named as `devices` lists it, among others of its name.
+                let id = device.id().ok();
+                let all = host.input_devices().map(named).unwrap_or_default();
+                let name = all
+                    .into_iter()
+                    .find(|(_, d)| id.is_some() && d.id().ok() == id)
+                    .map_or_else(|| name_of(&device), |(name, _)| name);
+                (name, device)
+            }
             Some(wanted) => {
-                let all: Vec<cpal::Device> = host
+                let all = host
                     .input_devices()
-                    .map_err(|e| format!("the sound system: {e}"))?
-                    .collect();
-                let exact = all.iter().position(|d| name_of(d) == wanted);
-                let lower = wanted.to_lowercase();
-                let near = || {
-                    all.iter()
-                        .position(|d| name_of(d).to_lowercase().contains(&lower))
-                };
-                let at = exact.or_else(near).ok_or_else(|| {
+                    .map_err(|e| format!("the sound system: {e}"))?;
+                find(named(all), wanted).ok_or_else(|| {
                     format!("there is no sound input '{wanted}' (oj devices lists them)")
-                })?;
-                all.into_iter().nth(at).expect("found above")
+                })?
             }
         };
-        let name = name_of(&device);
         let default = device
             .default_input_config()
             .map_err(|e| format!("{name}: {e}"))?;
@@ -786,16 +816,10 @@ mod card {
             .supported_input_configs()
             .map_err(|e| format!("{name}: {e}"))?
             .collect();
-        let takeable = |f: SampleFormat| {
-            matches!(
-                f,
-                SampleFormat::F32 | SampleFormat::I16 | SampleFormat::U16 | SampleFormat::I32
-            )
-        };
         let best = ranges
             .iter()
             .filter(|r| r.min_sample_rate() <= rate && rate <= r.max_sample_rate())
-            .filter(|r| takeable(r.sample_format()))
+            .filter(|r| usable(r.sample_format()))
             .max_by_key(|r| {
                 (
                     r.channels() == default.channels(),

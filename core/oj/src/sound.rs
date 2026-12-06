@@ -34,18 +34,42 @@ use std::time::{Duration, Instant};
 
 /// The name of the device that plays nothing.
 pub const NULL: &str = "null";
-/// With this set in the environment, `oj serve` also knows the device
-/// [`UNSTARTABLE`], for tests of what happens when a device opens and then
-/// does not start.
+/// With this set in the environment, `oj serve` also knows the devices
+/// [`UNSTARTABLE`] and [`LOSING`], for tests of what happens when a device
+/// opens and then does not start, or is lost; set to `slow`, listing the
+/// devices also takes ten seconds.
 pub const TEST_DEVICES: &str = "OJ_TEST_DEVICES";
 /// A device that opens and never starts, known with [`TEST_DEVICES`] only.
 pub const UNSTARTABLE: &str = "null-unstartable";
+/// A null device that is lost a third of a second after it starts, and
+/// comes back when it is opened again, known with [`TEST_DEVICES`] only.
+pub const LOSING: &str = "null-losing";
+
+/// Whether the devices for tests are known ([`TEST_DEVICES`]).
+fn testing() -> bool {
+    std::env::var_os(TEST_DEVICES).is_some()
+}
+
+/// Wait as long as the sound system of a test is to take to list its
+/// devices: ten seconds when [`TEST_DEVICES`] says `slow`, else nothing.
+pub fn wait_as_tests_ask() {
+    if std::env::var(TEST_DEVICES).as_deref() == Ok("slow") {
+        std::thread::sleep(Duration::from_secs(10));
+    }
+}
 /// The latency when none is asked for, in milliseconds.
 pub const LATENCY_MS: f32 = 40.0;
 /// The shortest and longest latency that may be asked for, in milliseconds.
 pub const LATENCY_RANGE: (f32, f32) = (3.0, 2000.0);
 /// The lowest sample rate a device is opened at, and `--rate` takes.
 pub const MIN_RATE: u32 = 8000;
+/// The highest: no sound system plays faster, and the ring for a latency
+/// grows with the rate.
+pub const MAX_RATE: u32 = 384_000;
+/// How long the old card takes to fade out when a client moves the patch
+/// to another device, in seconds: short enough that it is played before
+/// [`PLAY_OUT`], long enough not to click.
+pub const FADE_SECONDS: f64 = 0.005;
 /// Below this level a sample reaches the card untouched. Above it the soft
 /// clip bends it towards full scale, which it never reaches.
 pub const KNEE: f32 = 0.9;
@@ -67,13 +91,6 @@ pub struct Settings {
     /// Start muted: the patch runs and the card is given silence until a
     /// client says `audio unmute`.
     pub muted: bool,
-    /// A device, rate or input that cannot be opened when the service
-    /// starts gives way to the default device at its own rate, or to no
-    /// input, and the service says so, rather than not starting
-    /// (`--or-default`). The desktop app starts the engine on the choices
-    /// it remembers this way, so that a card that was unplugged since does
-    /// not keep it from starting.
-    pub or_default: bool,
 }
 
 /// What the device plays.
@@ -157,6 +174,11 @@ pub struct Stats {
     pub silent: AtomicU64,
     /// The longest run of silence, in frames.
     pub longest: AtomicU64,
+    /// Set by the engine when it lets the card go: the callback fades what
+    /// it plays to silence over [`FADE_SECONDS`], then plays silence.
+    pub fade: AtomicBool,
+    /// Set by the callback once it has faded to silence.
+    pub faded: AtomicBool,
 }
 
 impl Default for Stats {
@@ -168,6 +190,8 @@ impl Default for Stats {
             underruns: AtomicU64::new(0),
             silent: AtomicU64::new(0),
             longest: AtomicU64::new(0),
+            fade: AtomicBool::new(false),
+            faded: AtomicBool::new(false),
         }
     }
 }
@@ -179,6 +203,9 @@ pub struct Feed {
     channels: usize,
     /// Frames of silence played in a row so far.
     gap: u64,
+    /// The level while the card fades out, and how much it falls a frame.
+    gain: f32,
+    step: f32,
 }
 
 impl Feed {
@@ -186,6 +213,10 @@ impl Feed {
     /// silence. This is the whole of the callback: it takes no lock, makes
     /// no memory and waits for nothing.
     pub fn fill<T: Copy>(&mut self, out: &mut [T], convert: impl Fn(f32) -> T, silence: T) {
+        if self.stats.fade.load(Ordering::Acquire) {
+            self.fade(out, convert, silence);
+            return;
+        }
         let channels = self.channels;
         let want = out.len() - out.len() % channels;
         let ready = self.ring.slots().min(want);
@@ -220,6 +251,41 @@ impl Feed {
         // Reading the clock makes no memory and takes no lock.
         let now = stats.epoch.elapsed().as_nanos() as u64;
         stats.called_at.store(now, Ordering::Release);
+    }
+
+    /// The card is being let go: play what is ready, falling to silence
+    /// frame by frame, and then silence. What runs short meanwhile is not
+    /// an underrun: the card stops.
+    fn fade<T: Copy>(&mut self, out: &mut [T], convert: impl Fn(f32) -> T, silence: T) {
+        let channels = self.channels;
+        let want = out.len() - out.len() % channels;
+        let ready = if self.gain > 0.0 {
+            let ready = self.ring.slots().min(want);
+            ready - ready % channels
+        } else {
+            0
+        };
+        if let Ok(chunk) = self.ring.read_chunk(ready) {
+            let (first, second) = chunk.as_slices();
+            for (n, (to, from)) in out.iter_mut().zip(first.iter().chain(second)).enumerate() {
+                *to = convert(*from * self.gain);
+                if (n + 1) % channels == 0 {
+                    self.gain = (self.gain - self.step).max(0.0);
+                }
+            }
+            chunk.commit_all();
+        }
+        for to in &mut out[ready..] {
+            *to = silence;
+        }
+        self.stats
+            .played
+            .fetch_add((ready / channels) as u64, Ordering::Relaxed);
+        // What the ring did not hold is silence already.
+        self.gain = if ready < want { 0.0 } else { self.gain };
+        if self.gain == 0.0 {
+            self.stats.faded.store(true, Ordering::Release);
+        }
     }
 }
 
@@ -257,9 +323,9 @@ pub fn open(settings: &Settings, rate: u32) -> Result<Box<dyn Sink>, String> {
         ));
     }
     let at = settings.rate.unwrap_or(rate);
-    if at < MIN_RATE {
+    if !(MIN_RATE..=MAX_RATE).contains(&at) {
         return Err(format!(
-            "a sound device plays at {MIN_RATE} Hz or more, not {at}"
+            "a sound device plays at {MIN_RATE} to {MAX_RATE} Hz, not {at}"
         ));
     }
     if settings.capture.is_some() && settings.device.as_deref() != Some(NULL) {
@@ -275,9 +341,15 @@ pub fn open(settings: &Settings, rate: u32) -> Result<Box<dyn Sink>, String> {
             Format::new(settings.rate.unwrap_or(rate), 2, latency),
             settings.capture.clone(),
         ))),
-        Some(UNSTARTABLE) if std::env::var_os(TEST_DEVICES).is_some() => Ok(Box::new(Unstartable(
-            Format::new(settings.rate.unwrap_or(rate), 2, latency),
-        ))),
+        Some(UNSTARTABLE) if testing() => Ok(Box::new(Unstartable(Format::new(
+            settings.rate.unwrap_or(rate),
+            2,
+            latency,
+        )))),
+        Some(LOSING) if testing() => Ok(Box::new(Losing {
+            null: Null::new(Format::new(settings.rate.unwrap_or(rate), 2, latency), None),
+            started: None,
+        })),
         name => card::open(name, settings),
     }
 }
@@ -318,7 +390,7 @@ impl Device {
             default: false,
             channels: 2,
             rate: 48_000,
-            ranges: vec![(MIN_RATE, 384_000)],
+            ranges: vec![(MIN_RATE, MAX_RATE)],
         }
     }
 
@@ -351,6 +423,29 @@ impl Device {
     }
 }
 
+/// Names that tell devices apart: the first device of a name keeps it, and
+/// the next ones of the same name are `<name> (2)`, `<name> (3)` and so on,
+/// in the order the sound system lists them. `devices` lists them so, and
+/// a device is opened by such a name.
+pub fn distinct(names: &[String]) -> Vec<String> {
+    let mut seen: Vec<(&str, usize)> = Vec::new();
+    names
+        .iter()
+        .map(
+            |name| match seen.iter_mut().find(|(n, _)| *n == name.as_str()) {
+                Some((_, count)) => {
+                    *count += 1;
+                    format!("{name} ({count})")
+                }
+                None => {
+                    seen.push((name, 1));
+                    name.clone()
+                }
+            },
+        )
+        .collect()
+}
+
 /// Every device a patch can play on, the null device first.
 pub fn outputs() -> Vec<Device> {
     let mut all = vec![Device::null()];
@@ -370,15 +465,34 @@ pub fn unquote(name: &str) -> String {
     let Some(inner) = name.strip_prefix('"').and_then(|n| n.strip_suffix('"')) else {
         return name.to_string();
     };
+    // The escapes `{:?}` writes: a name with a tab or another control
+    // character in it comes back as it was.
     let mut out = String::with_capacity(inner.len());
     let mut chars = inner.chars();
     while let Some(c) = chars.next() {
-        match (c, chars.clone().next()) {
-            ('\\', Some(next @ ('"' | '\\'))) => {
-                out.push(next);
-                chars.next();
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        let mut ahead = chars.clone();
+        let escaped = match ahead.next() {
+            Some(c @ ('"' | '\\' | '\'')) => Some(c),
+            Some('t') => Some('\t'),
+            Some('n') => Some('\n'),
+            Some('r') => Some('\r'),
+            Some('0') => Some('\0'),
+            Some('u') if ahead.next() == Some('{') => {
+                let hex: String = ahead.by_ref().take_while(|c| *c != '}').collect();
+                u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32)
             }
-            _ => out.push(c),
+            _ => None,
+        };
+        match escaped {
+            Some(c) => {
+                out.push(c);
+                chars = ahead;
+            }
+            None => out.push(c),
         }
     }
     out
@@ -467,9 +581,6 @@ pub struct Sound {
     /// The level the last block ended on: a mute or an unmute moves it
     /// over one block, so that it does not click.
     level: f32,
-    /// The card is being let go: the next block fades to silence and what
-    /// follows is silence, so that the card does not click as it stops.
-    fading: bool,
     /// When a block that is not silence was last put on the ring.
     loud_at: Option<Instant>,
     /// The device changed without a client asking: it was lost and opened
@@ -521,7 +632,6 @@ impl Sound {
             last_start: None,
             muted: false,
             level: 1.0,
-            fading: false,
             loud_at: None,
             changed: false,
         }
@@ -537,10 +647,14 @@ impl Sound {
         self.sink.name()
     }
 
-    /// Whether sound above [`SILENCE`] reached the ring within the last
-    /// [`QUIET_AFTER`]. A muted card is quiet.
+    /// Whether sound above [`SILENCE`] was played within the last
+    /// [`QUIET_AFTER`]. A block put on the ring plays up to the whole ring
+    /// later, so the card is quiet only that long after the last loud one
+    /// was put there. A muted card is quiet.
     pub fn sounding(&self) -> bool {
-        self.loud_at.is_some_and(|at| at.elapsed() < QUIET_AFTER)
+        let ring = Duration::from_secs_f64(self.format.ahead_ms() / 1000.0);
+        self.loud_at
+            .is_some_and(|at| at.elapsed() < QUIET_AFTER + ring)
     }
 
     /// Whether the device changed since this was last asked, without a
@@ -549,29 +663,33 @@ impl Sound {
         std::mem::take(&mut self.changed)
     }
 
-    /// Fade the card out and let it play what it holds, for at most
-    /// [`PLAY_OUT`], before it is let go. The next block the engine puts
-    /// on the ring fades to silence; call [`Sound::played_out`] once it is
-    /// there. Silence the card plays while it runs dry is not counted as
-    /// an underrun.
-    pub fn fade_out(&mut self) {
-        self.fading = true;
-    }
-
-    /// Wait for the card to play what the ring holds, at most
-    /// [`PLAY_OUT`], and stop it. A card that was not started yet, or a
-    /// stand-in, is stopped at once.
-    pub fn played_out(&mut self) {
+    /// Fade the card out and stop it: its callback fades what it plays
+    /// to silence over [`FADE_SECONDS`], whatever the ring still holds, and
+    /// the card is stopped once it has, or after [`PLAY_OUT`] at most. What
+    /// the ring held past the fade is not played: the next card starts
+    /// with the next frame the patch makes. A card that was not started
+    /// yet, or a stand-in, is stopped at once. It returns what stopping
+    /// said: a capture that could not be written.
+    pub fn let_go(&mut self) -> Result<(), String> {
         let before = self.counts();
         if !self.waiting() && !self.pending {
+            self.stats.fade.store(true, Ordering::Release);
             let until = Instant::now() + PLAY_OUT;
-            while self.buffered() > Duration::ZERO && Instant::now() < until {
+            while !self.stats.faded.load(Ordering::Acquire) && Instant::now() < until {
                 std::thread::sleep(Duration::from_millis(1));
             }
         }
-        let _ = self.sink.stop();
-        // The callback is gone: the silence it played while the ring ran
-        // dry is not the engine's lateness.
+        let stopped = self.sink.stop();
+        // The callback is gone: what it played as it stopped is not the
+        // engine's lateness.
+        self.restore_counts(before);
+        stopped
+    }
+
+    /// Put back the underruns and silences counted as `before` says: a
+    /// card started before the engine filled its ring plays silence that
+    /// is not the engine's lateness.
+    pub fn restore_counts(&mut self, before: [u64; 4]) {
         let s = &self.stats;
         s.underruns.store(before[1], Ordering::Relaxed);
         s.silent.store(before[2], Ordering::Relaxed);
@@ -579,7 +697,7 @@ impl Sound {
     }
 
     /// Play on `sink`, opened with `settings`, in place of the device that
-    /// played. The old one must have been stopped ([`Sound::played_out`]).
+    /// played. The old one must have been stopped ([`Sound::let_go`]).
     /// The new one has a new ring and starts once the engine has filled it;
     /// the sound fades in over its first block. Frames of the patch go on
     /// being counted from its start, whatever the new rate. Returns what
@@ -593,7 +711,6 @@ impl Sound {
         self.pending = false;
         self.last_loss = None;
         self.last_start = None;
-        self.fading = false;
         self.level = 0.0;
         self.looked_at = Instant::now();
         std::mem::replace(&mut self.settings, settings)
@@ -723,7 +840,7 @@ impl Sound {
         let frames = frames.min(crate::BLOCK);
         let block = &mut self.block[..frames * self.format.channels];
         block.fill(0.0);
-        let to = if self.muted || self.fading { 0.0 } else { 1.0 };
+        let to = if self.muted { 0.0 } else { 1.0 };
         if self.level > 0.0 || to > 0.0 {
             lay_out(from, channels, block, self.format.channels);
         }
@@ -853,7 +970,7 @@ impl Sound {
         let [played, underruns, silent, longest] = self.counts();
         format!(
             "audio device={:?} rate={} channels={} period={} ahead={} latency_ms={:.1} \
-             played={played} underruns={underruns} silent={silent} longest={longest} \
+             asked_ms={:.1} played={played} underruns={underruns} silent={silent} longest={longest} \
              held_ms={:.1} muted={}",
             self.sink.name(),
             f.rate,
@@ -861,6 +978,7 @@ impl Sound {
             f.period,
             f.ahead,
             f.ahead_ms(),
+            self.settings.latency_ms,
             self.held.as_secs_f64() * 1000.0,
             if self.muted { "yes" } else { "no" },
         )
@@ -875,11 +993,17 @@ impl Sound {
 /// A ring that holds what the device plays in `format`, and its reading end.
 fn ring(format: Format, stats: &Arc<Stats>) -> (rtrb::Producer<f32>, Feed) {
     let (ring, reader) = rtrb::RingBuffer::new(format.ahead * format.channels);
+    // A new ring plays from the start: the card it feeds is not let go.
+    stats.fade.store(false, Ordering::Release);
+    stats.faded.store(false, Ordering::Release);
+    let fade = (FADE_SECONDS * format.rate as f64).max(1.0);
     let feed = Feed {
         ring: reader,
         stats: stats.clone(),
         channels: format.channels,
         gap: 0,
+        gain: 1.0,
+        step: (1.0 / fade) as f32,
     };
     (ring, feed)
 }
@@ -928,6 +1052,37 @@ impl Sink for Unstartable {
 
     fn stop(&mut self) -> Result<(), String> {
         Ok(())
+    }
+}
+
+/// A null device for tests that is lost a third of a second after it
+/// starts.
+struct Losing {
+    null: Null,
+    started: Option<Instant>,
+}
+
+impl Sink for Losing {
+    fn name(&self) -> String {
+        LOSING.into()
+    }
+
+    fn format(&self) -> Format {
+        self.null.format()
+    }
+
+    fn start(&mut self, feed: Feed) -> Result<(), String> {
+        self.started = Some(Instant::now());
+        self.null.start(feed)
+    }
+
+    fn stop(&mut self) -> Result<(), String> {
+        self.null.stop()
+    }
+
+    fn lost(&mut self) -> bool {
+        self.started
+            .is_some_and(|at| at.elapsed() > Duration::from_millis(330))
     }
 }
 
@@ -1076,20 +1231,62 @@ pub(crate) mod card {
             .unwrap_or_else(|_| "(a device with no name)".into())
     }
 
+    /// Whether the engine plays or takes samples of this format.
+    pub(crate) fn usable(format: SampleFormat) -> bool {
+        matches!(
+            format,
+            SampleFormat::F32 | SampleFormat::I16 | SampleFormat::U16 | SampleFormat::I32
+        )
+    }
+
+    /// The devices of one side with the names that tell them apart
+    /// ([`super::distinct`]), in the order cpal lists them.
+    pub(crate) fn named(
+        devices: impl Iterator<Item = cpal::Device>,
+    ) -> Vec<(String, cpal::Device)> {
+        let devices: Vec<cpal::Device> = devices.collect();
+        let names: Vec<String> = devices.iter().map(name_of).collect();
+        super::distinct(&names).into_iter().zip(devices).collect()
+    }
+
+    /// The device `wanted` names: the one of that name exactly, else the
+    /// first whose name holds it, whatever the case.
+    pub(crate) fn find(
+        named: Vec<(String, cpal::Device)>,
+        wanted: &str,
+    ) -> Option<(String, cpal::Device)> {
+        let exact = named.iter().position(|(name, _)| name == wanted);
+        let lower = wanted.to_lowercase();
+        let at = exact.or_else(|| {
+            named
+                .iter()
+                .position(|(name, _)| name.to_lowercase().contains(&lower))
+        })?;
+        named.into_iter().nth(at)
+    }
+
+    /// Whether two devices are the same one: by the id the sound system
+    /// gives, which two devices of one name do not share.
+    fn same(a: &cpal::Device, b: &cpal::Device) -> bool {
+        match (a.id(), b.id()) {
+            (Ok(a), Ok(b)) => a == b,
+            _ => name_of(a) == name_of(b),
+        }
+    }
+
     /// The devices of one side, outputs or inputs, as cpal lists them.
+    /// Only the rates of the formats the engine can open are offered.
     pub(crate) fn listed(input: bool) -> Vec<super::Device> {
         let host = cpal::default_host();
         let (default, devices) = match input {
             false => (host.default_output_device(), host.output_devices()),
             true => (host.default_input_device(), host.input_devices()),
         };
-        let default = default.map(|d| name_of(&d));
         let Ok(devices) = devices else {
             return Vec::new();
         };
         let mut all = Vec::new();
-        for device in devices {
-            let name = name_of(&device);
+        for (name, device) in named(devices) {
             let own = match input {
                 false => device.default_output_config(),
                 true => device.default_input_config(),
@@ -1097,19 +1294,27 @@ pub(crate) mod card {
             let Ok(own) = own else {
                 continue; // a device that cannot say how it plays is not offered
             };
+            let usable_range = |format: SampleFormat, low: u32, high: u32| {
+                let (low, high) = (low.max(super::MIN_RATE), high.min(super::MAX_RATE));
+                (usable(format) && low <= high).then_some((low, high))
+            };
             let ranges: Vec<(u32, u32)> = match input {
                 false => device.supported_output_configs().map(|r| {
-                    r.map(|r| (r.min_sample_rate(), r.max_sample_rate()))
-                        .collect()
+                    r.filter_map(|r| {
+                        usable_range(r.sample_format(), r.min_sample_rate(), r.max_sample_rate())
+                    })
+                    .collect()
                 }),
                 true => device.supported_input_configs().map(|r| {
-                    r.map(|r| (r.min_sample_rate(), r.max_sample_rate()))
-                        .collect()
+                    r.filter_map(|r| {
+                        usable_range(r.sample_format(), r.min_sample_rate(), r.max_sample_rate())
+                    })
+                    .collect()
                 }),
             }
             .unwrap_or_default();
             all.push(super::Device {
-                default: default.as_deref() == Some(name.as_str()),
+                default: default.as_ref().is_some_and(|d| same(d, &device)),
                 name,
                 channels: own.channels(),
                 rate: own.sample_rate(),
@@ -1153,28 +1358,28 @@ pub(crate) mod card {
     pub fn open(name: Option<&str>, settings: &Settings) -> Result<Box<dyn Sink>, String> {
         let host = cpal::default_host();
         let follows_default = matches!(name, None | Some("default"));
-        let device = match name {
-            None | Some("default") => host
-                .default_output_device()
-                .ok_or("this computer has no sound card to play on (oj devices lists them)")?,
+        let (name, device) = match name {
+            None | Some("default") => {
+                let device = host
+                    .default_output_device()
+                    .ok_or("this computer has no sound card to play on (oj devices lists them)")?;
+                // Named as `devices` lists it, among others of its name.
+                let all = host.output_devices().map(named).unwrap_or_default();
+                let name = all
+                    .into_iter()
+                    .find(|(_, d)| same(d, &device))
+                    .map_or_else(|| name_of(&device), |(name, _)| name);
+                (name, device)
+            }
             Some(wanted) => {
-                let all: Vec<cpal::Device> = host
+                let all = host
                     .output_devices()
-                    .map_err(|e| format!("the sound system: {e}"))?
-                    .collect();
-                let exact = all.iter().position(|d| name_of(d) == wanted);
-                let lower = wanted.to_lowercase();
-                let near = || {
-                    all.iter()
-                        .position(|d| name_of(d).to_lowercase().contains(&lower))
-                };
-                let at = exact.or_else(near).ok_or_else(|| {
+                    .map_err(|e| format!("the sound system: {e}"))?;
+                find(named(all), wanted).ok_or_else(|| {
                     format!("there is no sound device '{wanted}' (oj devices lists them)")
-                })?;
-                all.into_iter().nth(at).expect("found above")
+                })?
             }
         };
-        let name = name_of(&device);
         let default = device
             .default_output_config()
             .map_err(|e| format!("{name}: {e}"))?;
@@ -1183,16 +1388,10 @@ pub(crate) mod card {
             .supported_output_configs()
             .map_err(|e| format!("{name}: {e}"))?
             .collect();
-        let playable = |f: SampleFormat| {
-            matches!(
-                f,
-                SampleFormat::F32 | SampleFormat::I16 | SampleFormat::U16 | SampleFormat::I32
-            )
-        };
         let best = ranges
             .iter()
             .filter(|r| r.min_sample_rate() <= rate && rate <= r.max_sample_rate())
-            .filter(|r| playable(r.sample_format()))
+            .filter(|r| usable(r.sample_format()))
             .max_by_key(|r| {
                 (
                     r.channels() == default.channels(),
@@ -1419,12 +1618,17 @@ mod tests {
             .unwrap()
             .trim_start_matches("output ");
         assert_eq!(unquote(quoted), "Card \"2\"");
+        // What `{:?}` escapes comes back too.
+        for name in ["USB\tAudio", "a\u{7}b", "it's \\ \"here\"\n"] {
+            assert_eq!(unquote(&format!("{name:?}")), name);
+        }
+        assert_eq!(unquote("\"a\\qb\""), "a\\qb");
         assert_eq!(unquote("  USB Audio "), "USB Audio");
         assert!(Device::null().rates().contains(&192_000));
     }
 
     #[test]
-    fn a_card_let_go_plays_out_and_the_next_one_counts_on_from_the_same_frame() {
+    fn a_card_let_go_fades_at_once_and_the_next_one_counts_on_from_the_same_frame() {
         let settings = Settings {
             device: Some(NULL.into()),
             latency_ms: 10.0,
@@ -1438,17 +1642,16 @@ mod tests {
         sound.start().unwrap();
         std::thread::sleep(Duration::from_millis(30));
         assert!(sound.sounding());
-        sound.fade_out();
-        while !sound.room() {
-            std::thread::sleep(Duration::from_millis(1));
+        while sound.room() {
+            sound.push(&tone, 2, crate::BLOCK);
         }
-        sound.push(&tone, 2, crate::BLOCK);
         let pushed = sound.pushed;
         let late = sound.counts()[1];
-        sound.played_out();
-        // It played all it held, the fade too, and the silence after it is
-        // not counted as the engine's lateness.
-        assert_eq!(sound.counts()[0], pushed);
+        sound.let_go().unwrap();
+        // It faded, and the silence after it is not counted as the
+        // engine's lateness.
+        assert!(sound.stats.faded.load(Ordering::Acquire));
+        assert!(sound.counts()[0] <= pushed);
         assert_eq!(sound.counts()[1], late);
         let faster = Settings {
             rate: Some(96_000),
@@ -1458,7 +1661,8 @@ mod tests {
         assert_eq!(old.rate, None);
         assert_eq!(sound.format().rate, 96_000);
         assert!(sound.waiting(), "it waits for a full ring");
-        // Frames go on from where the old card stopped.
+        // Frames go on from the next one the patch makes: what the old ring
+        // held past the fade is not played.
         let heard = sound.heard(Instant::now()) - pushed as f64;
         assert!(
             (0.0..=sound.format().period as f64).contains(&heard),
@@ -1473,6 +1677,92 @@ mod tests {
             out[0] < 0.05 && (out[out.len() - 1] - 0.5).abs() < 1e-6,
             "{out:?}"
         );
+    }
+
+    #[test]
+    fn the_callback_fades_what_it_plays_and_then_plays_silence_that_is_not_late() {
+        let format = Format::new(48_000, 2, 40.0);
+        let stats = Arc::new(Stats::default());
+        let (mut ring, mut feed) = ring(format, &stats);
+        let frames = format.ahead;
+        for _ in 0..frames * 2 {
+            ring.push(0.5).unwrap();
+        }
+        stats.fade.store(true, Ordering::Release);
+        let mut out = vec![1.0f32; 512 * 2];
+        feed.fill(&mut out, |s| s, 0.0);
+        let fade = (FADE_SECONDS * 48_000.0) as usize;
+        assert!((out[0] - 0.5).abs() < 0.01, "{}", out[0]);
+        assert!(out[2 * (fade / 2)] > 0.1 && out[2 * (fade / 2)] < 0.4);
+        assert!(out[2 * fade + 2..].iter().all(|s| *s == 0.0));
+        assert!(stats.faded.load(Ordering::Acquire));
+        feed.fill(&mut out, |s| s, 0.0);
+        assert!(out.iter().all(|s| *s == 0.0));
+        assert_eq!(stats.underruns.load(Ordering::Relaxed), 0);
+        // A new ring plays again.
+        let (_ring, _feed) = super::ring(format, &stats);
+        assert!(!stats.fade.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn a_card_at_the_longest_latency_fades_before_it_is_stopped() {
+        let settings = Settings {
+            device: Some(NULL.into()),
+            latency_ms: LATENCY_RANGE.1,
+            ..Settings::default()
+        };
+        let mut sound = Sound::open(&settings, 48_000).unwrap();
+        let tone = vec![0.5; crate::BLOCK * 2];
+        while sound.room() {
+            sound.push(&tone, 2, crate::BLOCK);
+        }
+        sound.start().unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+        let began = Instant::now();
+        sound.let_go().unwrap();
+        assert!(began.elapsed() < PLAY_OUT, "{:?}", began.elapsed());
+        assert!(sound.stats.faded.load(Ordering::Acquire), "it was cut off");
+    }
+
+    #[test]
+    fn a_card_counts_as_sounding_until_its_ring_has_played_out() {
+        let at = |latency_ms: f32| {
+            let settings = Settings {
+                device: Some(NULL.into()),
+                latency_ms,
+                ..Settings::default()
+            };
+            let mut sound = Sound::open(&settings, 48_000).unwrap();
+            sound.loud_at = Some(Instant::now() - QUIET_AFTER - Duration::from_millis(500));
+            sound.sounding()
+        };
+        assert!(!at(40.0));
+        assert!(at(1500.0), "the last loud block is still on the ring");
+    }
+
+    #[test]
+    fn devices_of_one_name_are_told_apart_in_the_order_listed() {
+        let names = ["USB Audio", "Speakers", "USB Audio", "USB Audio"].map(String::from);
+        assert_eq!(
+            distinct(&names),
+            ["USB Audio", "Speakers", "USB Audio (2)", "USB Audio (3)"]
+        );
+    }
+
+    #[test]
+    fn no_rate_past_the_highest_is_opened() {
+        let null = Settings {
+            device: Some(NULL.into()),
+            latency_ms: 40.0,
+            rate: Some(MAX_RATE + 1),
+            ..Settings::default()
+        };
+        assert!(open(&null, 48_000).err().unwrap().contains("384000"));
+        let highest = Settings {
+            rate: Some(MAX_RATE),
+            ..null
+        };
+        assert!(open(&highest, 48_000).is_ok());
     }
 
     #[test]

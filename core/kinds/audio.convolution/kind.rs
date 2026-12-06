@@ -300,7 +300,10 @@ pub fn process(state: &mut State, p: &Ports) {
     }
     let bytes = p.bytes(IN_IMPULSE);
     let wav = wav(bytes);
-    let print = fingerprint(bytes, wav.as_ref());
+    // The patch's rate is in it too: partitions made at another rate read
+    // the impulse at the wrong speed, so they are made again.
+    let mut print = fingerprint(bytes, wav.as_ref());
+    print[2] ^= p.sample_rate.to_bits();
     if print != state.print {
         state.print = print;
         // A new impulse starts again from its first partition: its tail
