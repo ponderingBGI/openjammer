@@ -56,18 +56,29 @@ fn process(plugin: &mut HostedPlugin, value: f32) -> Vec<f32> {
 
 #[test]
 fn output_guard_scrubs_nan_inf_denormal_and_clamps() {
-    for name in ["probe-nan", "probe-denormal"] {
+    // NaN/Inf is garbage: scrubbed AND reported. A denormal is housekeeping on
+    // healthy audio: scrubbed, never reported (`ojcore::SanitizeReport`).
+    for (name, reports_fault) in [("probe-nan", true), ("probe-denormal", false)] {
         let d = descriptor(name);
         let mut plugin = HostedPlugin::load(&d, 48_000.0, 64).unwrap();
         plugin.activate(48_000.0, 64);
         plugin.start_processing();
         let output = process(&mut plugin, 0.25);
         assert!(output.iter().all(|sample| *sample == 0.0));
-        assert!(plugin.take_output_fault(), "{name} raises its guard fault");
+        assert_eq!(
+            plugin.take_output_fault(),
+            reports_fault,
+            "{name}: guard fault raised iff the output was non-finite"
+        );
         assert!(!plugin.take_output_fault(), "fault latch is consumable");
     }
     let mut block = [3.5, 8.0, -9.0];
-    assert!(ojcore::sanitize(&mut block));
+    let report = ojcore::sanitize(&mut block);
+    assert!(report.clamped, "over-headroom output is clamped");
+    assert!(
+        !report.non_finite,
+        "a clamp is headroom housekeeping, not a reportable fault"
+    );
     assert_eq!(block, [3.5, 4.0, -4.0]);
 }
 
@@ -223,10 +234,12 @@ fn render_three_tracks(
 fn reliability_contract_three_track_unaffected_fingerprint_is_bit_identical() {
     let control = descriptor("probe-gain");
     let (expected, _) = render_three_tracks(&control, false);
+    // `None`: the node's output is scrubbed but it is not a fault, so no fault
+    // card may surface (a denormal tail is healthy audio).
     for (name, fault, watchdog) in [
-        ("probe-nan", FaultKind::NonFinite, false),
-        ("probe-denormal", FaultKind::NonFinite, false),
-        ("probe-block-hang", FaultKind::AutoBypassed, true),
+        ("probe-nan", Some(FaultKind::NonFinite), false),
+        ("probe-denormal", None, false),
+        ("probe-block-hang", Some(FaultKind::AutoBypassed), true),
     ] {
         let hostile = descriptor(name);
         let (actual, events) = render_three_tracks(&hostile, watchdog);
@@ -234,12 +247,24 @@ fn reliability_contract_three_track_unaffected_fingerprint_is_bit_identical() {
             actual, expected,
             "{name} changed unaffected track contribution"
         );
-        assert!(
-            events.iter().any(|event| matches!(event,
-                RtEvent::NodeFault { node: NodeIdx(6), fault: got } if *got == fault
-            )),
-            "{name} surfaced its calm fault: {events:?}"
-        );
+        match fault {
+            Some(fault) => assert!(
+                events.iter().any(|event| matches!(event,
+                    RtEvent::NodeFault { node: NodeIdx(6), fault: got } if *got == fault
+                )),
+                "{name} surfaced its calm fault: {events:?}"
+            ),
+            None => assert!(
+                !events.iter().any(|event| matches!(
+                    event,
+                    RtEvent::NodeFault {
+                        node: NodeIdx(6),
+                        ..
+                    }
+                )),
+                "{name} must not surface a fault: {events:?}"
+            ),
+        }
         let plugin = HostedPlugin::load(&hostile, 48_000.0, 64).unwrap();
         assert!(
             !plugin.save_state_blob().bytes.is_empty(),

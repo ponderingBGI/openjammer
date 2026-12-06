@@ -6,13 +6,13 @@ import {
     moveNotes,
     noteBodyResizeEdge,
     noteDragFloor,
-    noteResizeZone,
     quantizeNotes,
     resizeNotes,
     setVelocity,
     transposeNotes,
 } from '../ops';
 import type { Arrangement, ArrangementNote } from '../types';
+import { MIN_RESIZE_EDGE_WIDTH_PX, resizeEdge } from '../../components/PianoRoll/geometry';
 import { applyVerbs } from '../verbs';
 
 function arrangement(notes: ArrangementNote[] = [{ id: 'n0', tick: 0, durTick: 240, pitch: 60, vel: 40 }]): Arrangement {
@@ -81,10 +81,13 @@ describe('BC-31 note move and copy', () => {
 
 describe('BC-32 note resize', () => {
     it('implements the exact hit zones and generic quarter fallback', () => {
-        expect(noteResizeZone(10, 0)).toBeUndefined();
-        expect(noteResizeZone(20, 8)).toBe('start');
-        expect(noteResizeZone(20, 12)).toBe('end');
-        expect(noteResizeZone(40, 9)).toBeUndefined();
+        // BC-32 gates the shipped hit zone, `resizeEdge(pointerX, width)`: the
+        // `noteResizeZone` fork it used to pin was removed from ops.ts (HA-18).
+        expect(resizeEdge(0, MIN_RESIZE_EDGE_WIDTH_PX - 1)).toBeNull();
+        expect(resizeEdge(0, MIN_RESIZE_EDGE_WIDTH_PX)).toBe('start');
+        expect(resizeEdge(8, 20)).toBe('start');
+        expect(resizeEdge(12, 20)).toBe('end');
+        expect(resizeEdge(9, 40)).toBeNull();
         expect(noteBodyResizeEdge(0.25)).toBe('start');
         expect(noteBodyResizeEdge(0.251)).toBe('end');
     });
