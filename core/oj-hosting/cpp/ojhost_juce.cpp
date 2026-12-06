@@ -35,6 +35,9 @@
 #include <csetjmp>
 #include <csignal>
 #endif
+#if JUCE_MAC
+#include <CoreFoundation/CoreFoundation.h>
+#endif
 #if JUCE_LINUX || JUCE_BSD
 #include <dlfcn.h>
 #include <cstdio>
@@ -118,6 +121,57 @@ const char* formatName (OjPluginFormat fmt) {
         case OJ_FORMAT_CLAP: return "CLAP";
     }
     return "this";
+}
+
+#if JUCE_MAC
+// The Audio Units an AU bundle registers: one JUCE identifier
+// (`AudioUnit:type,subtype,maker`) for each entry of its Info.plist's
+// AudioComponents. JUCE 8.0.4, given a bundle's path, reads only the first.
+StringArray auComponentsIn (const String& path) {
+    StringArray ids;
+    const auto utf8 = path.toStdString();
+    CFURLRef url = CFURLCreateFromFileSystemRepresentation (nullptr, (const UInt8*) utf8.c_str(), (CFIndex) utf8.size(), true);
+    if (url == nullptr) return ids;
+    CFBundleRef bundle = CFBundleCreate (kCFAllocatorDefault, url);
+    CFRelease (url);
+    if (bundle == nullptr) return ids;
+    const auto text = [] (CFDictionaryRef entry, CFStringRef key) {
+        const auto value = CFDictionaryGetValue (entry, key);
+        return value != nullptr && CFGetTypeID (value) == CFStringGetTypeID()
+            ? String::fromCFString ((CFStringRef) value) : String();
+    };
+    const auto list = CFBundleGetValueForInfoDictionaryKey (bundle, CFSTR ("AudioComponents"));
+    if (list != nullptr && CFGetTypeID (list) == CFArrayGetTypeID()) {
+        for (CFIndex i = 0; i < CFArrayGetCount ((CFArrayRef) list); ++i) {
+            const auto entry = CFArrayGetValueAtIndex ((CFArrayRef) list, i);
+            if (entry == nullptr || CFGetTypeID (entry) != CFDictionaryGetTypeID()) continue;
+            const auto type = text ((CFDictionaryRef) entry, CFSTR ("type"));
+            const auto subtype = text ((CFDictionaryRef) entry, CFSTR ("subtype"));
+            const auto maker = text ((CFDictionaryRef) entry, CFSTR ("manufacturer"));
+            if (type.isNotEmpty() && subtype.isNotEmpty() && maker.isNotEmpty())
+                ids.add ("AudioUnit:" + type + "," + subtype + "," + maker);
+        }
+    }
+    CFRelease (bundle);
+    return ids;
+}
+#endif
+
+// Every plugin of `format` in the file or bundle `path`, as JUCE describes it.
+void typesIn (AudioPluginFormat& fmt, [[maybe_unused]] OjPluginFormat format, const String& path,
+              OwnedArray<PluginDescription>& types) {
+   #if JUCE_MAC
+    // A bundle with several Audio Units: each by its own identifier, which
+    // JUCE then finds in the system's registry.
+    if (format == OJ_FORMAT_AU) {
+        const auto ids = auComponentsIn (path);
+        if (ids.size() > 1) {
+            for (const auto& id : ids) fmt.findAllTypesForFile (types, id);
+            return;
+        }
+    }
+   #endif
+    fmt.findAllTypesForFile (types, path);
 }
 
 // A plugin runs with its main buses only: a side-chain or an extra output is
@@ -437,7 +491,7 @@ OjProbeResult ojhost_probe (const char* path, OjPluginFormat format, const char*
         return result;
     }
     OwnedArray<PluginDescription> types;
-    fmt->findAllTypesForFile (types, String::fromUTF8 (path));
+    typesIn (*fmt, format, String::fromUTF8 (path), types);
     if (types.isEmpty()) {
         if (err) *err = setError (String ("no ") + formatName (format) + " plugin in it");
         return result;
@@ -501,7 +555,7 @@ OjPlugin* ojhost_load (const char* path, OjPluginFormat format, const char* iden
         return nullptr;
     }
     OwnedArray<PluginDescription> types;
-    fmt->findAllTypesForFile (types, String::fromUTF8 (path));
+    typesIn (*fmt, format, String::fromUTF8 (path), types);
     const auto wantedIdentity = String::fromUTF8 (identity);
     const auto wantedName = String::fromUTF8 (name);
     const auto wantedVendor = String::fromUTF8 (vendor);
