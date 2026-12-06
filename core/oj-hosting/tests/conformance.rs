@@ -258,9 +258,19 @@ fn plays_notes_and_keeps_its_state(path: &Path) {
                 sum += channel.iter().map(|s| f64::from(*s).powi(2)).sum::<f64>();
                 n += channel.len();
             }
+            // `process` replaces what is not finite before it is seen here:
+            // the latch of this very instance tells.
+            assert!(!plugin.take_output_fault(), "every sample finite");
         }
         (sum / n as f64).sqrt()
     };
+    // A block shorter than the prepared one, then a whole one again.
+    for frames in [17, 64] {
+        let mut outputs = vec![vec![0.0f32; frames]; channels];
+        let mut refs: Vec<&mut [f32]> = outputs.iter_mut().map(Vec::as_mut_slice).collect();
+        plugin.process(&[], &mut refs, frames);
+        assert!(!plugin.take_output_fault(), "a block of {frames} is finite");
+    }
     let instrument = descriptor.features.first().map(String::as_str) == Some("instrument");
     if instrument && descriptor.note_ports.audio_in > 0 {
         assert!(rms(&mut plugin, 40) < 1e-4, "silent before a note");
