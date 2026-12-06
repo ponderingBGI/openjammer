@@ -519,6 +519,16 @@ describe('TransportPillHost', () => {
             expect(setInput).toHaveBeenLastCalledWith('clock', 'bpm', '132', 'Set tempo');
         });
 
+        it('says the engine has no sound card while a transport plays silently', async () => {
+            useCoreLive.setState({ audio: null, audioKnown: true });
+            await act(async () => {
+                render(<TransportPillHost onRequestAudio={vi.fn()} />);
+            });
+            const why = 'The engine plays nothing: it was started without a sound card. Start it again with oj serve --play.';
+            expect(screen.getByRole('button', { name: 'Pause' }).getAttribute('title')).toContain(why);
+            expect(screen.getByRole('status').textContent).toBe(why);
+        });
+
         it('holds the sound, as before, when the patch has no transport', async () => {
             useCoreTransport.setState({ node: null, status: null, asked: null });
             await act(async () => {

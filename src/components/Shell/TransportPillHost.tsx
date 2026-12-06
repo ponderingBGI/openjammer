@@ -259,7 +259,8 @@ export function TransportPillHost({ onRequestAudio }: { onRequestAudio: () => vo
      * is unconfirmed, so the tooltip that explains the dot also names it — a
      * hidden gesture with no visible twin is a secret.
      */
-    const coreFault = core && !coreClock && coreAudioKnown && !coreAudio
+    // A transport keeps time without a card, so it does not make this untrue.
+    const coreFault = core && coreAudioKnown && !coreAudio
         ? 'The engine plays nothing: it was started without a sound card. Start it again with oj serve --play.'
         : undefined;
     const faultReason = coreFault ?? (transportError
