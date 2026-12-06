@@ -175,3 +175,56 @@ fn an_input_a_kind_lets_the_patch_around_wire_is_chosen_there() {
         "{said:?}"
     );
 }
+
+/// A clock made of a patch, and a rack that holds one inside it.
+const BUNDLE: (&str, &str) = (
+    "kind clock.bundle\nout beat event trigger <- c.beat\nout tempo value <- c.tempo",
+    "node c clock.beats",
+);
+const RACK: (&str, &str) = (
+    "kind rack\nout beat event trigger <- cb.beat",
+    "node cb clock.bundle",
+);
+
+#[test]
+fn a_node_of_a_kind_made_of_a_patch_counts_however_deep_it_is() {
+    let kinds = with_patches(&[BUNDLE, RACK]);
+    // One bundle, inside the rack: the follower at the root reads it.
+    let patch = Patch::parse("node r rack\nnode f bundled").unwrap();
+    let program = compile(&patch, &kinds).unwrap();
+    assert_eq!(reads(&program, "f", 0), writes(&program, "r/cb/c", 0));
+    // One at the root and one inside the rack: the follower must choose.
+    let patch = Patch::parse("node b clock.bundle\nnode f bundled\nnode r rack").unwrap();
+    let errors = compile(&patch, &kinds).unwrap_err();
+    let said: Vec<String> = errors.iter().map(|e| e.to_string()).collect();
+    assert!(
+        said.iter().any(|s| s.contains("'b' and 'r/cb'")),
+        "{said:?}"
+    );
+    // Wired by hand, it compiles.
+    let chosen =
+        Patch::parse("node b clock.bundle\nnode f bundled\nnode r rack\nwire r.beat -> f.beat")
+            .unwrap();
+    let program = compile(&chosen, &kinds).unwrap();
+    assert_eq!(reads(&program, "f", 0), writes(&program, "r/cb/c", 0));
+}
+
+#[test]
+fn an_input_a_kind_lets_out_chooses_between_clocks_made_of_a_patch() {
+    // PAIR with two clocks that are made of a patch themselves.
+    let pair = (
+        "kind pair\nin beat event trigger -> f.beat\nout audio stream <- f.audio",
+        "node f bundled\nnode c1 clock.bundle\nnode c2 clock.bundle",
+    );
+    let kinds = with_patches(&[BUNDLE, pair]);
+    let errors = compile(&Patch::parse("node p pair").unwrap(), &kinds).unwrap_err();
+    let said: Vec<String> = errors.iter().map(|e| e.to_string()).collect();
+    assert!(
+        said.iter().any(|s| s.contains("'p/c1' and 'p/c2'")),
+        "{said:?}"
+    );
+    // Wired from outside, it does not have to choose.
+    let wired = Patch::parse("node p pair\nnode src pulse\nwire src.tick -> p.beat").unwrap();
+    let program = compile(&wired, &kinds).unwrap();
+    assert_eq!(reads(&program, "p/f", 0), writes(&program, "src", 0));
+}

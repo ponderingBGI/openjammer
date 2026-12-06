@@ -6,6 +6,7 @@
 //! a patch one transport this way, and every metronome and looper in the
 //! patch follows it without a wire each.
 
+use crate::inline::Made;
 use crate::kind::Kinds;
 use crate::patch::{Node, Patch, PortRef, Wire};
 use crate::text::Error;
@@ -17,8 +18,16 @@ use alloc::vec::Vec;
 /// of that kind. `None` when there are none, so the patch compiles as it
 /// is. An input whose kind the patch has two or more nodes of is a problem:
 /// which one it follows is for the patch to say, with a wire.
-pub(crate) fn implied(patch: &Patch, kinds: &Kinds) -> Result<Option<Patch>, Vec<Error>> {
-    implied_where(patch, kinds, &|_, _, _| true)
+///
+/// `made` are the nodes of kinds made of a patch that were replaced by the
+/// nodes inside them, at any depth: they count as nodes of their kind, and
+/// the wire goes to the output inside that their port leads from.
+pub(crate) fn implied(
+    patch: &Patch,
+    kinds: &Kinds,
+    made: &[Made],
+) -> Result<Option<Patch>, Vec<Error>> {
+    implied_where(patch, kinds, made, &|_, _, _| true)
 }
 
 /// [`implied`] for the inputs `follows` is true of, given the node, the
@@ -26,6 +35,7 @@ pub(crate) fn implied(patch: &Patch, kinds: &Kinds) -> Result<Option<Patch>, Vec
 pub(crate) fn implied_where(
     patch: &Patch,
     kinds: &Kinds,
+    made: &[Made],
     follows: &dyn Fn(&Node, &str, &str) -> bool,
 ) -> Result<Option<Patch>, Vec<Error>> {
     let mut wires = Vec::new();
@@ -46,29 +56,39 @@ pub(crate) fn implied_where(
             if set || patch.wires.iter().any(|w| to(&w)) {
                 continue;
             }
-            let mut sources = patch
+            // Each source as its name and the output to wire from.
+            let run = patch
                 .nodes
                 .iter()
-                .filter(|n| n.kind == *kind && n.id != node.id);
-            let Some(source) = sources.next() else {
+                .filter(|n| n.kind == *kind && n.id != node.id)
+                .map(|n| {
+                    let from = PortRef {
+                        node: n.id.clone(),
+                        port: port.clone(),
+                    };
+                    (n.id.as_str(), Some(from))
+                });
+            let replaced = made
+                .iter()
+                .filter(|m| m.kind == *kind)
+                .map(|m| (m.id.as_str(), m.outs.get(port).cloned()));
+            let mut sources = run.chain(replaced);
+            let Some((source, from)) = sources.next() else {
                 continue;
             };
-            if let Some(other) = sources.next() {
+            if let Some((other, _)) = sources.next() {
                 errors.push(Error::new(format!(
-                    "node '{}': input '{}' follows the patch's {kind}, and the patch has more than one ('{}' and '{}'): wire it from the one it follows",
-                    node.id, input.name, source.id, other.id
+                    "node '{}': input '{}' follows the patch's {kind}, and the patch has more than one ('{source}' and '{other}'): wire it from the one it follows",
+                    node.id, input.name
                 )));
                 continue;
             }
             let out = kinds
                 .get(kind)
                 .and_then(|k| k.outs.iter().find(|o| o.name == *port));
-            match out {
-                Some(out) if out.flow == input.flow && out.ty == input.ty => wires.push(Wire {
-                    from: PortRef {
-                        node: source.id.clone(),
-                        port: port.clone(),
-                    },
+            match (out, from) {
+                (Some(out), Some(from)) if out.flow == input.flow && out.ty == input.ty => wires.push(Wire {
+                    from,
                     to: PortRef {
                         node: node.id.clone(),
                         port: input.name.clone(),

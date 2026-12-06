@@ -21,8 +21,10 @@ pub(crate) fn needed(patch: &Patch, kinds: &Kinds) -> bool {
 /// becomes `echo/delay`, a name no patch can write, so it never meets
 /// another node.
 ///
-/// `patch` itself must already be known to fit `kinds`.
-pub(crate) fn flatten(patch: &Patch, kinds: &Kinds) -> Result<Patch, Vec<Error>> {
+/// `patch` itself must already be known to fit `kinds`. Beside the flat
+/// patch come the nodes that were replaced, at every depth, so that an
+/// input that follows a kind made of a patch can still find its node.
+pub(crate) fn flatten(patch: &Patch, kinds: &Kinds) -> Result<(Patch, Vec<Made>), Vec<Error>> {
     let mut errors = Vec::new();
     let flat = replace(
         patch,
@@ -32,7 +34,7 @@ pub(crate) fn flatten(patch: &Patch, kinds: &Kinds) -> Result<Patch, Vec<Error>>
         &mut errors,
     );
     match errors.is_empty() {
-        true => Ok(flat.patch),
+        true => Ok((flat.patch, flat.made)),
         false => Err(errors),
     }
 }
@@ -43,6 +45,14 @@ fn key(port: &PortRef) -> Port {
     (port.node.clone(), port.port.clone())
 }
 
+/// A node of a kind made of a patch that was replaced: its name in the flat
+/// patch, its kind, and the output inside each of its outputs leads from.
+pub(crate) struct Made {
+    pub(crate) id: String,
+    pub(crate) kind: String,
+    pub(crate) outs: BTreeMap<String, PortRef>,
+}
+
 /// A patch with its made-of-a-patch nodes replaced, and where each port of
 /// those nodes went.
 #[derive(Default)]
@@ -50,6 +60,7 @@ struct Flat {
     patch: Patch,
     ins: BTreeMap<Port, Vec<PortRef>>,
     outs: BTreeMap<Port, PortRef>,
+    made: Vec<Made>,
 }
 
 fn replace(
@@ -125,13 +136,25 @@ fn replace(
             flat.ins
                 .insert((node.id.clone(), port.name.clone()), targets);
         }
+        let mut outs = BTreeMap::new();
         for port in &spec.outs {
             if let Some(source) = port.inner.first() {
                 let source = sub.outs.get(&key(source)).unwrap_or(source);
                 flat.outs
                     .insert((node.id.clone(), port.name.clone()), inside(source));
+                outs.insert(port.name.clone(), inside(source));
             }
         }
+        flat.made.push(Made {
+            id: node.id.clone(),
+            kind: spec.id.clone(),
+            outs,
+        });
+        flat.made.extend(sub.made.into_iter().map(|m| Made {
+            id: format!("{}/{}", node.id, m.id),
+            kind: m.kind,
+            outs: m.outs.iter().map(|(k, v)| (k.clone(), inside(v))).collect(),
+        }));
     }
     for wire in &patch.wires {
         let from = flat.outs.get(&key(&wire.from)).unwrap_or(&wire.from);

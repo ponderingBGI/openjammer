@@ -169,18 +169,25 @@ pub fn compile(patch: &Patch, kinds: &Kinds) -> Result<Program, Vec<Error>> {
         // The patch as written is checked first, so that a mistake is
         // reported in the words its author used.
         build(patch, kinds, true)?;
-        // An input that follows a kind made of a patch gets its wire now,
-        // while a node of that kind is there to find: replacing the node
-        // leads the wire to the output inside. The rest are found in the
-        // patch that is left, which holds the nodes inside kinds too.
-        let made =
-            |_: &Node, _: &str, kind: &str| kinds.get(kind).is_some_and(|k| k.patch.is_some());
-        let implied = crate::shared::implied_where(patch, kinds, &made)?;
-        let flat = crate::inline::flatten(implied.as_ref().unwrap_or(patch), kinds)?;
-        return compile(&flat, kinds);
+        // Inputs that follow a node of a kind find it in the flat patch,
+        // which holds the nodes inside kinds too, at every depth. A node of
+        // a kind made of a patch was replaced, so it is counted from what
+        // was replaced, and the wire goes to the output inside.
+        let (flat, made) = crate::inline::flatten(patch, kinds)?;
+        return scheduled(&flat, kinds, &made);
     }
+    scheduled(patch, kinds, &[])
+}
+
+/// Schedule a patch that has no node of a kind made of a patch; `made` are
+/// the nodes replaced to make it so.
+fn scheduled(
+    patch: &Patch,
+    kinds: &Kinds,
+    made: &[crate::inline::Made],
+) -> Result<Program, Vec<Error>> {
     // Inputs that follow the patch's one node of a kind get their wire.
-    let implied = crate::shared::implied(patch, kinds)?;
+    let implied = crate::shared::implied(patch, kinds, made)?;
     let patch = implied.as_ref().unwrap_or(patch);
     match build(patch, kinds, false)? {
         Built::Program(program) => Ok(*program),
@@ -216,7 +223,7 @@ pub(crate) fn problems(patch: &Patch, kinds: &Kinds, open: &[PortRef]) -> Vec<Er
         !open.iter().any(|p| p.node == node.id && p.port == input)
     };
     errors.extend(
-        crate::shared::implied_where(patch, kinds, &shut)
+        crate::shared::implied_where(patch, kinds, &[], &shut)
             .err()
             .unwrap_or_default(),
     );
