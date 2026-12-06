@@ -766,7 +766,12 @@ pub fn grant(kind: &str, file: &Path) -> Result<String, String> {
 }
 
 /// The folders a scan looks in: those in `CLAP_PATH`, then the standard ones.
+/// `OJ_CLAP_DIRS`, when set, names the only folders a scan looks in, as
+/// `--dir` does for `oj plugins scan`: a served patch scans no others.
 pub fn standard_dirs() -> Vec<PathBuf> {
+    if let Some(only) = std::env::var_os("OJ_CLAP_DIRS") {
+        return std::env::split_paths(&only).collect();
+    }
     let mut dirs = Vec::new();
     if let Some(list) = std::env::var_os("CLAP_PATH") {
         dirs.extend(std::env::split_paths(&list));

@@ -77,6 +77,7 @@ impl Scratch {
             .env("OJ_PLUGHOST", &built().0)
             .env_remove("OJ_TRUST")
             .env_remove("CLAP_PATH")
+            .env_remove("OJ_CLAP_DIRS")
             // Editors are stubs without a display; a test that wants a
             // window names one.
             .env_remove("DISPLAY");
@@ -2020,8 +2021,22 @@ fn a_served_patch_scans_for_plugins_and_tries_a_left_out_file_again() {
         "p.oj",
         "node osc audio.sine freq=440\nnode out audio.out\nwire osc.audio -> out.audio\n",
     );
+    // Only the scratch folder: the plugins installed on this computer are
+    // not scanned, so the counts below are the test's own. A folder of
+    // `CLAP_PATH` is passed over too.
     let clap = s.path("clap");
-    let served = Serving::start_with(&s, &patch, &[], &[("CLAP_PATH", clap.as_str())]);
+    std::fs::create_dir_all(s.0.join("elsewhere")).unwrap();
+    std::fs::copy(&built().1, s.0.join("elsewhere/other.clap")).unwrap();
+    let elsewhere = s.path("elsewhere");
+    let served = Serving::start_with(
+        &s,
+        &patch,
+        &[],
+        &[
+            ("OJ_CLAP_DIRS", clap.as_str()),
+            ("CLAP_PATH", elsewhere.as_str()),
+        ],
+    );
     let listener = Listener::join(&patch);
     // Nothing is known yet: the kinds have no plugin.
     assert!(!served.tell(&["kinds"]).contains(GAIN));
@@ -2031,9 +2046,11 @@ fn a_served_patch_scans_for_plugins_and_tries_a_left_out_file_again() {
         "{said}"
     );
     let heard = listener.until("scanned ", Duration::from_secs(60));
+    // The file as the scan names it: found, made canonical, said as text.
+    let named = crashing.canonicalize().unwrap_or_else(|_| crashing.clone());
     let left_out = format!(
-        "left-out \"{}\" \"it crashed while loading",
-        crashing.display()
+        "left-out {} \"it crashed while loading",
+        oj_core::Const::Text(named.display().to_string())
     );
     assert!(heard.iter().any(|l| l.starts_with(&left_out)), "{heard:#?}");
     assert!(
@@ -2057,7 +2074,7 @@ fn a_served_patch_scans_for_plugins_and_tries_a_left_out_file_again() {
         heard.contains(&"scanned kinds=8 probed=0 known=2 left-out=1".to_string()),
         "{heard:#?}"
     );
-    let file = crashing.display().to_string();
+    let file = named.display().to_string();
     served.tell(&["scan", "retry", &file]);
     let heard = listener.until("scanned ", Duration::from_secs(60));
     assert!(

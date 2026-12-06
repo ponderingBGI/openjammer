@@ -56,7 +56,8 @@ describe.skipIf(!READY)('hosted plugins from the page, on a real engine', () => 
         copyFileSync(PLUGINS!, join(dir, 'clap/oj-test.clap'));
         const patch = join(dir, 'song.oj');
         writeFileSync(patch, 'node osc audio.sine freq=440\nnode out audio.out\nwire osc.audio -> out.audio\n');
-        const env: NodeJS.ProcessEnv = { ...process.env, HOME: join(dir, 'home'), OJ_PLUGINS: join(dir, 'index'), CLAP_PATH: join(dir, 'clap'), OJ_PLUGHOST: HOST!, OJ_STORE: '', OJ_BLOBS: '' };
+        // Only its own folder is scanned (`OJ_CLAP_DIRS`), never the plugins installed on this computer.
+        const env: NodeJS.ProcessEnv = { ...process.env, HOME: join(dir, 'home'), OJ_PLUGINS: join(dir, 'index'), OJ_CLAP_DIRS: join(dir, 'clap'), OJ_PLUGHOST: HOST!, OJ_STORE: '', OJ_BLOBS: '' };
         delete env.DISPLAY;
         delete env.OJ_TRUST;
         engine = spawn(OJ!, ['serve', patch, '--ws', '127.0.0.1:0', '--device', 'null', '--latency', '40', '--muted'], { cwd: dir, env, stdio: 'ignore' });
