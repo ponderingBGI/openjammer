@@ -380,11 +380,74 @@ const round = (value: number) => Math.round(value);
 
 /** A node id that is free in both the patch and the layout, from a kind's last word. */
 export function freeId(model: CoreModel, kind: string, reserved: ReadonlySet<string> = new Set()): string {
-    const base = (kind.split('.').pop() ?? 'node').replace(/[^A-Za-z0-9_-]/g, '') || 'node';
+    return freeName(model, (kind.split('.').pop() ?? 'node').replace(/[^A-Za-z0-9_-]/g, '') || 'node', reserved);
+}
+
+/**
+ * A name no node and no drawing has, and no edit on its way has claimed:
+ * `base`, then `base2`, `base3` and so on (`freeId` in `canvas.js`).
+ */
+export function freeName(model: CoreModel, base: string, reserved: ReadonlySet<string> = new Set()): string {
     const taken = (id: string) => model.patch.nodes.has(id) || model.layout.nodes.has(id) || reserved.has(id);
     let id = base;
     for (let n = 2; taken(id); n++) id = `${base}${n}`;
     return id;
+}
+
+/** What was copied: nodes with their constants and places, and the wires into them. */
+export interface CoreClip {
+    nodes: Array<{ id: string; kind: string; sets: Array<[string, string]>; at: Position }>;
+    /** Every wire INTO a copied node, wherever it comes from (an input holds one wire). */
+    wires: Array<{ from: string; to: string }>;
+    /** The top left of the copied places, for a paste to count from. */
+    corner: Position;
+}
+
+/** Copy nodes as they are now: what `taken()` in `canvas.js` takes. Null when none is a node. */
+export function takeCopy(model: CoreModel, overlay: CoreOverlay, ids: Iterable<string>): CoreClip | null {
+    const nodes: CoreClip['nodes'] = [];
+    for (const id of ids) {
+        const node = model.patch.nodes.get(id);
+        if (node) nodes.push({ id, kind: node.kind, sets: [...node.sets], at: { ...positionOf(model, overlay, id) } });
+    }
+    if (!nodes.length) return null;
+    const copied = new Set(nodes.map((node) => node.id));
+    const wires = [...model.patch.wires].filter(([to]) => copied.has(splitRef(to)[0])).map(([to, from]) => ({ from, to }));
+    const corner = { x: Math.min(...nodes.map((node) => node.at.x)), y: Math.min(...nodes.map((node) => node.at.y)) };
+    return { nodes, wires, corner };
+}
+
+/**
+ * Make a copy again, moved by (dx, dy), as ONE edit: each node under a fresh
+ * name (its own name without trailing digits, then the next free number), its
+ * place, and the wires into it. A wire between two copies joins the copies; a
+ * wire from outside comes from the same node as the original's, if that node is
+ * still there (`again()` in `canvas.js`).
+ */
+export function againLines(
+    model: CoreModel,
+    clip: CoreClip,
+    dx: number,
+    dy: number,
+    reserved: ReadonlySet<string> = new Set(),
+): { lines: string[]; names: Map<string, string> } {
+    const names = new Map<string, string>();
+    const claimed = new Set(reserved);
+    const lines: string[] = [];
+    for (const node of clip.nodes) {
+        const name = freeName(model, node.id.replace(/\d+$/, '') || node.id, claimed);
+        claimed.add(name);
+        names.set(node.id, name);
+        lines.push([`node ${name} ${node.kind}`, ...node.sets.map(([port, value]) => `${port}=${value}`)].join(' '));
+        lines.push(`layout node ${name} place x=${round(node.at.x + dx)} y=${round(node.at.y + dy)}`);
+    }
+    for (const wire of clip.wires) {
+        const [source, output] = splitRef(wire.from);
+        const [target, input] = splitRef(wire.to);
+        if (!names.has(source) && !model.patch.nodes.has(source)) continue;
+        lines.push(`wire ${names.get(source) ?? source}.${output} -> ${names.get(target)}.${input}`);
+    }
+    return { lines, names };
 }
 
 /** Clamp a number into an input's range, so a face's wider range is not refused. */

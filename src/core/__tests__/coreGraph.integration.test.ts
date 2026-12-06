@@ -220,6 +220,38 @@ describe.skipIf(!OJ)('the graph store on a served patch', () => {
         expect(patch().nodes.get('sweep')!.sets.get('high')).toBe('3000');
     });
 
+    it('duplicates and pastes as one edit each, one undo step each, with the copies chosen', async () => {
+        const entries = useHistoryStore.getState().entries.length;
+        useGraphStore.setState({ selectedNodeIds: new Set(['osc', 'lp']), selectedConnectionIds: new Set() });
+        store().duplicateSelected();
+        await settle();
+        expect(patch().nodes.get('osc2')).toMatchObject({ kind: 'audio.saw' });
+        expect(patch().wires.get('lp2.audio')).toBe('osc2.audio');
+        expect(patch().wires.get('lp2.cutoff')).toBe('sweep.value');
+        // A step from where the original is drawn, written down as a place.
+        const at = store().nodes.get('lp')!.position;
+        expect(layout().nodes.get('lp2')!.sets.get('x')).toBe(String(Math.round(at.x + 24)));
+        expect(store().nodes.get('lp2')!.position).toEqual({ x: Math.round(at.x + 24), y: Math.round(at.y + 24) });
+        expect([...store().selectedNodeIds].sort()).toEqual(['lp2', 'osc2']);
+        expect(useHistoryStore.getState().entries.length).toBe(entries + 1);
+
+        store().copySelected();
+        store().pasteClipboard({ x: 900, y: 900 });
+        await settle();
+        expect(patch().wires.get('lp3.audio')).toBe('osc3.audio');
+        expect([...store().selectedNodeIds].sort()).toEqual(['lp3', 'osc3']);
+        expect(useHistoryStore.getState().entries.length).toBe(entries + 2);
+
+        useHistoryStore.getState().undo();
+        useHistoryStore.getState().undo();
+        await settle();
+        for (const id of ['osc2', 'lp2', 'osc3', 'lp3']) {
+            expect(patch().nodes.has(id), id).toBe(false);
+            expect(layout().nodes.has(id), id).toBe(false);
+        }
+        expect(patch().wires.get('lp.audio')).toBe('osc.audio');
+    });
+
     it('offers every kind the engine has in the add-node menu, and a row adds and chooses it', async () => {
         const add = getCommand(kindActionId('ctl.lfo'))!;
         expect(add).toMatchObject({ title: 'Add Lfo', path: ['Control'] });

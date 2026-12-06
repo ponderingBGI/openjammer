@@ -36,6 +36,7 @@ import { OLD_TYPES_WITHOUT_KIND } from './faces';
 import { kindActions } from './kindActions';
 import {
     addNodeLines,
+    againLines,
     connectLines,
     CORE_PLUGIN_PREFIX,
     dataLines,
@@ -46,7 +47,9 @@ import {
     kindForNewNode,
     moveLines,
     projectGraph,
+    takeCopy,
     typeSwapLines,
+    type CoreClip,
     type CoreModel,
     type CoreOverlay,
 } from './projection';
@@ -58,8 +61,8 @@ const log = logger('core');
 const REPLACED = [
     'addNode', 'removeNode', 'updateNodePosition', 'moveNodes', 'updateNodeData', 'updateNodePorts', 'renamePort',
     'updateNodeType', 'setNodePluginId', 'updateInstrumentRow', 'updateKeyGain', 'updateSamplerRow', 'addConnection',
-    'reconnectConnection', 'removeConnection', 'deleteSelected', 'clearGraph', 'loadGraph', 'pasteClipboard',
-    'duplicateSelected', 'beginGesture', 'endGesture',
+    'reconnectConnection', 'removeConnection', 'deleteSelected', 'clearGraph', 'loadGraph', 'copySelected',
+    'pasteClipboard', 'duplicateSelected', 'beginGesture', 'endGesture',
 ] as const;
 
 type GraphState = ReturnType<typeof useGraphStore.getState>;
@@ -92,6 +95,8 @@ interface Item {
     sets?: string[];
     label: string;
     started?: boolean;
+    /** Called once the engine has answered the item. */
+    after?: (ok: boolean) => void;
 }
 
 /** Something the engine or this binding said a person should know. */
@@ -254,6 +259,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                     const node = nodeOf(lines);
                     notice({ level: 'refused', text: result.reasons.join('; ') || 'the engine refused the edit', ...(node ? { node } : {}) });
                 }
+                item.after?.(result.ok);
                 if (item.batch) {
                     item.batch.pending--;
                     finishBatch(item.batch);
@@ -311,6 +317,28 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         }
         return refs;
     };
+
+    // ---- copies -----------------------------------------------------------------
+
+    let clip: CoreClip | null = null;
+    let pastes = 0;
+    /** Make a copy again, moved, as one edit and one undo step; the copies are chosen. */
+    const again = (from: CoreClip, dx: number, dy: number, label: string) => {
+        let names = new Map<string, string>();
+        enqueue({
+            build: () => {
+                const made = againLines(model(), from, dx, dy, reserved);
+                names = made.names;
+                return made.lines;
+            },
+            record: true,
+            label,
+            after: (ok) => {
+                if (ok) store.setState({ selectedNodeIds: new Set(names.values()), selectedConnectionIds: new Set() });
+            },
+        });
+    };
+    const STEP = 24;
 
     const moveNodes = (positions: Map<string, Position>) => {
         const wanted = new Map([...positions].map(([id, at]) => [id, { ...at }]));
@@ -404,8 +432,24 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         },
         clearGraph: () => refuse('clearing the whole patch from here is not offered on the core: delete what is chosen'),
         loadGraph: () => refuse('the patch is the file the engine serves: an old project cannot be loaded into it'),
-        pasteClipboard: () => refuse('paste is not built on the core yet'),
-        duplicateSelected: () => refuse('duplicate is not built on the core yet'),
+        copySelected: () => {
+            const taken = takeCopy(model(), overlay, store.getState().selectedNodeIds);
+            if (!taken) return;
+            clip = taken;
+            pastes = 0;
+        },
+        pasteClipboard: (position, sourceClipboard) => {
+            if (sourceClipboard) return refuse('a copy made on the old engine cannot be pasted into a patch the core serves');
+            if (!clip) return;
+            // At the point asked for, by the copy's top left; else a step further each time.
+            pastes++;
+            const [dx, dy] = position ? [position.x - clip.corner.x, position.y - clip.corner.y] : [STEP * pastes, STEP * pastes];
+            again(clip, dx, dy, 'Paste');
+        },
+        duplicateSelected: () => {
+            const taken = takeCopy(model(), overlay, store.getState().selectedNodeIds);
+            if (taken) again(taken, STEP, STEP, 'Duplicate');
+        },
         beginGesture: () => {
             depth++;
             if (!batch) batch = { doLines: [], undoLines: [], pending: 0, open: true };

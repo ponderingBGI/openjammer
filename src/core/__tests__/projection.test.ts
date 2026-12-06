@@ -4,6 +4,7 @@ import { FACE_TABLE, OLD_TYPES_WITHOUT_KIND, faceForKind } from '../faces';
 import { lastPerInput } from '../coreGraph';
 import {
     addNodeLines,
+    againLines,
     connectLines,
     CORE_KIND_KEY,
     dataLines,
@@ -16,6 +17,7 @@ import {
     moveLines,
     projectGraph,
     swapLines,
+    takeCopy,
     typeSwapLines,
     type CoreModel,
 } from '../projection';
@@ -240,5 +242,25 @@ describe('intents become ops', () => {
         expect(turned.nodes.get('osc')).not.toBe(before.nodes.get('osc'));
         expect(turned.nodes.get('lp')).toBe(before.nodes.get('lp'));
         expect(turned.connections).toBe(before.connections);
+    });
+
+    it('copies nodes with their constants, places and the wires into them, and makes them again under fresh names', () => {
+        const m = model([...WOBBLE, 'node osc2 audio.saw'], ['node osc place x=10 y=20', 'node lp place x=300 y=40']);
+        const clip = takeCopy(m, emptyOverlay(), ['osc', 'lp', 'nobody'])!;
+        expect(clip.nodes.map((n) => n.id)).toEqual(['osc', 'lp']);
+        expect(clip.corner).toEqual({ x: 10, y: 20 });
+        expect(clip.wires).toEqual([{ from: 'sweep.value', to: 'lp.cutoff' }, { from: 'osc.audio', to: 'lp.audio' }]);
+        const { lines, names } = againLines(m, clip, 24, 24, new Set(['lp2']));
+        expect(Object.fromEntries(names)).toEqual({ osc: 'osc3', lp: 'lp3' });
+        expect(lines).toEqual([
+            'node osc3 audio.saw freq=110 level=0.4',
+            'layout node osc3 place x=34 y=44',
+            'node lp3 audio.lowpass',
+            'layout node lp3 place x=324 y=64',
+            // From outside: the same source. Between copies: the copies.
+            'wire sweep.value -> lp3.cutoff',
+            'wire osc3.audio -> lp3.audio',
+        ]);
+        expect(takeCopy(m, emptyOverlay(), ['nobody'])).toBeNull();
     });
 });
