@@ -842,6 +842,30 @@ fn host_command(program: &Path, file: &Path, dir: &Path, must: bool) -> Result<C
     Ok(run)
 }
 
+/// Remove the folders of plugin hosts whose engine is gone: an engine that
+/// was killed could not remove its own. Only where `/proc` says which
+/// processes there are.
+fn sweep(base: &Path) {
+    if !Path::new("/proc/self").exists() {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(base) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(pid) = name
+            .strip_prefix("oj-plughost-")
+            .and_then(|rest| rest.split('-').next())
+        else {
+            continue;
+        };
+        if pid.parse::<u32>().is_ok() && !Path::new("/proc").join(pid).exists() {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
 /// Whether the trust mode, or the person, asks that native code run only
 /// confined.
 fn must_confine() -> Result<bool, String> {
@@ -1094,6 +1118,7 @@ impl Process {
             true => shm.to_path_buf(),
             false => std::env::temp_dir(),
         };
+        sweep(&base);
         let dir = base.join(format!(
             "oj-plughost-{}-{}",
             std::process::id(),
