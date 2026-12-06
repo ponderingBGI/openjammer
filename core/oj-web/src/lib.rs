@@ -675,6 +675,27 @@ mod tests {
     }
 
     #[test]
+    fn blobs_that_no_running_patch_names_are_let_go_past_a_budget() {
+        let mut s = Session::new();
+        assert_eq!(s.say("kind\nkind t.read\nin data value bytes", 0), "ok");
+        let bytes = |fill: u8| oj_core::Blob::from(vec![fill; 400_000]);
+        let hashes: Vec<[u8; 32]> = (1..=4u8)
+            .map(|fill| oj_core::hash::of(&bytes(fill)))
+            .collect();
+        for (fill, hash) in (1..=4u8).zip(&hashes) {
+            s.stage().give(*hash, bytes(fill));
+        }
+        let hex = oj_core::hash::hex(&hashes[0]);
+        let patch = format!("node r t.read\nset r.data blob:{hex}");
+        assert_eq!(s.say(&format!("load\n{patch}"), 0), "ok");
+        assert_eq!(s.say("run 48000", 0), "ok");
+        // The one the patch names is kept; the others fit the budget again.
+        assert!(s.stage().has(&hashes[0]));
+        let kept = hashes[1..].iter().filter(|h| s.stage().has(h)).count();
+        assert!(kept < 3, "{kept} kept");
+    }
+
+    #[test]
     fn a_job_runs_again_when_its_module_is_loaded_anew() {
         let mut s = Session::new();
         let kind = "kind t.job\nclock job\nin seed value\nout value value";

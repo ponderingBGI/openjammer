@@ -26,6 +26,11 @@ const MEMORY: u32 = 256;
 /// How many lines are kept for a page that does not ask what happened.
 const TOLD: usize = 1000;
 
+/// Bytes of given blobs that the page keeps for no running patch: past this
+/// the ones the running patch does not name are let go, and the page is
+/// told they are missing if a patch names them again.
+const KEPT: usize = if cfg!(test) { 1 << 20 } else { 256 << 20 };
+
 /// Copy `len` bytes from this module's memory into the kind's.
 const WRITE: u32 = 1;
 /// Call the kind's `oj_process`.
@@ -914,6 +919,17 @@ impl Stage {
                 }
                 None => {}
             }
+        }
+        let mut held: usize = self.given.values().map(|blob| blob.len()).sum();
+        if held > KEPT {
+            let named = engine.stored();
+            self.given.retain(|hash, blob| {
+                let keep = named.contains_key(hash) || held <= KEPT;
+                if !keep {
+                    held -= blob.len();
+                }
+                keep
+            });
         }
     }
 
