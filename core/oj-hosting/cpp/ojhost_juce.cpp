@@ -8,8 +8,8 @@
  * main thread, and `ojhost_idle` runs what waits for it.
  *
  * Real time: the [audio] calls of the header only fill buffers `ojhost_prepare`
- * sized, set parameters through JUCE's lock-free path, and try (never wait
- * for) the lock of the gesture list.
+ * sized, set parameters through JUCE's lock-free path, and take the editor's
+ * changes from a ring that has no lock.
  */
 #include "ojhost_juce.h"
 
@@ -238,8 +238,8 @@ struct Gestures final : AudioProcessorParameter::Listener {
           known (new std::atomic<float>[(size_t) jmax (1, count)]),
           pending (new std::atomic<float>[(size_t) jmax (1, count)]),
           dirty (new std::atomic<bool>[(size_t) jmax (1, count)]),
-          told (new bool[(size_t) jmax (1, count)]) {
-        list.reserve (capacity);
+          told (new bool[(size_t) jmax (1, count)]),
+          ring (new Slot[capacity]) {
         auto& params = inst.getParameters();
         for (int i = 0; i < count; ++i) {
             known[(size_t) i].store (params[i]->getValue(), std::memory_order_relaxed);
@@ -282,24 +282,53 @@ struct Gestures final : AudioProcessorParameter::Listener {
         push ({ starting ? 0u : 2u, (uint32_t) index, 0.0 });
     }
 
+    // The editor's changes go from the message thread, the only one that
+    // pushes, to the thread that takes them through a ring of `capacity`
+    // slots, with no lock on either side. `head` and `tail` only grow. A full
+    // ring lets its oldest change go (an engine that does not take them for a
+    // long while loses the start of a long gesture, not its end): the pusher
+    // moves `tail` on before it writes over that slot, so a taker that read
+    // the slot meanwhile fails its own move of `tail` and reads again.
     void push (OjGesture g) {
-        std::lock_guard<std::mutex> hold (lock);
-        // Bounded, so nothing is made: an engine that does not take them for
-        // a long while loses the oldest of a long gesture, not its end.
-        if (list.size() >= capacity) list.erase (list.begin());
-        list.push_back (g);
+        const auto h = head.load (std::memory_order_relaxed);
+        auto t = tail.load (std::memory_order_acquire);
+        if (h - t >= capacity)
+            // Fails only when a taker moved `tail` on first: there is room.
+            tail.compare_exchange_strong (t, t + 1, std::memory_order_acq_rel, std::memory_order_acquire);
+        auto& slot = ring[(size_t) (h % capacity)];
+        uint64_t bits = 0;
+        std::memcpy (&bits, &g.value, sizeof bits);
+        slot.what.store (((uint64_t) g.kind << 32) | g.index, std::memory_order_relaxed);
+        slot.value.store (bits, std::memory_order_relaxed);
+        head.store (h + 1, std::memory_order_release);
     }
 
     size_t take (OjGesture* out, size_t cap) {
         size_t n = 0;
-        {
-            std::unique_lock<std::mutex> hold (lock, std::try_to_lock);
-            if (hold.owns_lock() && ! list.empty()) {
-                n = std::min (cap, list.size());
-                std::copy (list.begin(), list.begin() + (std::ptrdiff_t) n, out);
-                list.erase (list.begin(), list.begin() + (std::ptrdiff_t) n);
+        bool left = false;
+        for (int attempt = 0; attempt < 4; ++attempt) {
+            auto t = tail.load (std::memory_order_acquire);
+            const auto h = head.load (std::memory_order_acquire);
+            n = (size_t) std::min<uint64_t> (cap, h - t);
+            for (size_t k = 0; k < n; ++k) {
+                const auto& slot = ring[(size_t) ((t + k) % capacity)];
+                const auto what = slot.what.load (std::memory_order_relaxed);
+                const auto bits = slot.value.load (std::memory_order_relaxed);
+                out[k].kind = (uint32_t) (what >> 32);
+                out[k].index = (uint32_t) what;
+                std::memcpy (&out[k].value, &bits, sizeof bits);
             }
+            if (n == 0 || tail.compare_exchange_strong (t, t + n, std::memory_order_acq_rel, std::memory_order_acquire)) {
+                left = false;
+                break;
+            }
+            // The pusher let the oldest go while these were read: read again.
+            n = 0;
+            left = true;
         }
+        // The audio thread's values come after the editor's changes, never
+        // before one still waiting in the ring.
+        if (left) return 0;
         if (n < cap && anyDirty.exchange (false, std::memory_order_acquire)) {
             for (int i = 0; i < count; ++i) {
                 if (! dirty[(size_t) i].load (std::memory_order_acquire)) continue;
@@ -325,8 +354,14 @@ struct Gestures final : AudioProcessorParameter::Listener {
     std::unique_ptr<std::atomic<bool>[]> dirty;
     std::unique_ptr<bool[]> told;
     std::atomic<bool> anyDirty { false };
-    std::mutex lock;
-    std::vector<OjGesture> list;
+    struct Slot {
+        std::atomic<uint64_t> what { 0 }; // kind << 32 | index
+        std::atomic<uint64_t> value { 0 }; // the double's bits
+    };
+    static_assert (std::atomic<uint64_t>::is_always_lock_free);
+    std::unique_ptr<Slot[]> ring;
+    std::atomic<uint64_t> head { 0 };
+    std::atomic<uint64_t> tail { 0 };
     std::atomic<bool> muted { false };
 };
 
