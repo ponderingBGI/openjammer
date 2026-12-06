@@ -39,6 +39,8 @@ describe('what the screen says', () => {
         expect(noticeToast({ level: 'refused', text: 'lfo.value is a number', node: 'lp' })).toEqual({ kind: 'error', id: 'core-refused:lfo.value is a number', title: 'The engine refused that edit (lp)', description: 'Lfo.value is a number' });
         expect(noticeToast({ level: 'failed', text: 'ran out of time', node: 'osc' })?.id).toBe('core-failed:osc');
         expect(noticeToast({ level: 'print', text: 'hi' })).toBeNull();
+        // The Bench says it, with Restart: not a toast as well.
+        expect(noticeToast({ level: 'stopped', text: 'its plugin host ended', node: 'verb' })).toBeNull();
     });
 });
 

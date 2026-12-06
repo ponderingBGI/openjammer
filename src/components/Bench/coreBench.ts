@@ -24,8 +24,16 @@ export function coreBenchCopy(card: CoreBenchCard): { title: string; message: st
     const effect = card.instrument ? 'It is silent' : 'Its sound passes straight through';
     return {
         title: hung ? `${card.pluginName} stopped answering.` : `${card.pluginName} crashed.`,
-        message: `${effect}, and everything else is still playing. Restart gives it back its settings and values.${card.why ? ` (${card.why})` : ''}`,
+        message: `${effect}; the rest plays on. Restart gives it back its settings.${card.why ? ` ${sentence(card.why)}` : ''}`,
     };
+}
+
+/** What the engine said, as a sentence: `its host ended` -> `Its host ended.` */
+export function sentence(said: string): string {
+    const text = said.trim();
+    if (!text) return '';
+    const capital = text.charAt(0).toUpperCase() + text.slice(1);
+    return /[.!?]$/.test(capital) ? capital : `${capital}.`;
 }
 
 /** The stopped plugin nodes of the served patch, as cards. */

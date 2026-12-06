@@ -16,7 +16,7 @@ describe('the Bench on the core', () => {
     it('says a crash from a hang, and what the node does meanwhile', () => {
         expect(coreBenchCopy({ node: 'b', pluginName: 'Verb', instrument: false, why: 'its host ended' })).toEqual({
             title: 'Verb crashed.',
-            message: 'Its sound passes straight through, and everything else is still playing. Restart gives it back its settings and values. (its host ended)',
+            message: 'Its sound passes straight through; the rest plays on. Restart gives it back its settings. Its host ended.',
         });
         const hung = coreBenchCopy({ node: 'b', pluginName: 'Synth', instrument: true, why: 'its host stopped beating' });
         expect(hung.title).toBe('Synth stopped answering.');
