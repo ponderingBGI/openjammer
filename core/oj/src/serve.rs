@@ -698,7 +698,7 @@ impl Service {
         let sample_rate = self.rate;
         let mut reported = Instant::now();
         while !self.stop {
-            self.listen(rx);
+            self.listen(rx, true);
             self.take_midi();
             let printed = if self.sound.is_some() {
                 // The device keeps the time: the engine makes blocks while
@@ -756,10 +756,29 @@ impl Service {
         }
     }
 
-    /// Hear every request that has come, and keep the longest time one
-    /// held the engine.
-    fn listen(&mut self, rx: &Receiver<Said>) {
-        while let Ok(said) = rx.try_recv() {
+    /// Hear the requests that have come, and keep the longest time one
+    /// held the engine. With a card, they are heard while the ring holds
+    /// more than three quarters of what it can, and the rest wait for the
+    /// next pass:
+    /// the ring is filled in between, so a flood of requests never leaves
+    /// the card without sound. `first` hears one whatever the ring holds,
+    /// so that an engine slower than its card still answers.
+    fn listen(&mut self, rx: &Receiver<Said>, first: bool) {
+        let pass = Instant::now();
+        let mut heard = 0;
+        let budget = self.sound.as_ref().map(|s| {
+            // A request may take a while: one begun with three quarters of
+            // the ring still to play is let finish.
+            let most = Duration::from_secs_f64(s.format().ahead_ms() * 0.75 / 1000.0);
+            s.buffered().saturating_sub(most)
+        });
+        loop {
+            let over = budget.is_some_and(|budget| pass.elapsed() >= budget);
+            if over && !(first && heard == 0) {
+                break;
+            }
+            heard += 1;
+            let Ok(said) = rx.try_recv() else { break };
             let began = Instant::now();
             self.hear(said);
             for line in std::mem::take(&mut self.unsaid) {
@@ -801,7 +820,7 @@ impl Service {
                 break;
             }
             if let Some(rx) = rx {
-                self.listen(rx);
+                self.listen(rx, false);
                 if self.stop {
                     break;
                 }

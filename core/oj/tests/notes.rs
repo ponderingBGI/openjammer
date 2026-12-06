@@ -839,3 +839,27 @@ fn a_page_that_does_not_read_is_let_go_and_so_are_its_keys() {
     });
     assert!(silent, "the keys of a page that was let go sound on");
 }
+
+#[test]
+fn a_flood_of_requests_does_not_starve_the_sound() {
+    let _quiet = QUIET.write().unwrap_or_else(|e| e.into_inner());
+    let scratch = Scratch::new("flood");
+    let patch = scratch.write("p.oj", PLAYED);
+    let serving = Serving::start(&patch, &["--device", "null", "--latency", "40"]);
+    let mut client = Client::new(&patch);
+    std::thread::sleep(Duration::from_millis(200));
+    // Many requests at once, each a while to answer: the engine answers
+    // them between blocks, and the card is never left without sound.
+    let flood = "kinds\n".repeat(1000);
+    client.send(&flood);
+    let mut answered = 0;
+    while answered < 1000 {
+        if client.next() == "ok" {
+            answered += 1;
+        }
+    }
+    let (_, audio) = client.ask("audio");
+    assert!(audio[0].contains(" underruns=0 "), "{audio:?}");
+    drop(client);
+    serving.stop(&patch);
+}

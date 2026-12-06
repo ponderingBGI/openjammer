@@ -413,6 +413,14 @@ impl Sound {
         Ok(())
     }
 
+    /// How long the sound on the ring plays for: what the card has before
+    /// it runs out.
+    pub fn buffered(&self) -> Duration {
+        let held = (self.format.ahead * self.format.channels).saturating_sub(self.ring.slots());
+        let frames = held / self.format.channels;
+        Duration::from_secs_f64(frames as f64 / self.format.rate as f64)
+    }
+
     /// Whether the ring has room for one more block.
     pub fn room(&self) -> bool {
         self.ring.slots() >= self.block.len()
