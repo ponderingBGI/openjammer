@@ -84,6 +84,7 @@ Rules the compiler enforces:
 - You never choose a clock. `oj check <patch> --clocks` shows which clock runs each node: a node with a stream or event port is on the audio clock, a node that only feeds a `ctl.probe` or a `ctl.print` runs at that node's rate, and a node with a text, picture or bytes port and no stream or event port that would otherwise land on the audio clock runs on the main clock, 60 times a second.
 - A `set` must be inside the port's range.
 - Sound reaches the output only through a node of kind `audio.out`.
+- `audio.out` has `volume` (0 to 4) and `mute` inputs, and `peak_left`, `peak_right`, `rms_left`, `rms_right` meter outputs (plain amplitudes, 30 a second): wire them into a `ctl.probe` to check a level, or `watch` them on a served patch.
 
 ## Writing a kind
 

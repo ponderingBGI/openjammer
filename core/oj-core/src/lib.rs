@@ -41,6 +41,7 @@ pub mod hash;
 mod inline;
 mod kind;
 mod layout;
+pub mod level;
 mod patch;
 mod sync;
 mod text;

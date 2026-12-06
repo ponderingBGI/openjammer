@@ -558,3 +558,61 @@ fn the_limiter_is_the_old_master_curve() {
     );
     assert_eq!(out, dry, "below half the ceiling nothing changes");
 }
+
+#[test]
+fn an_output_turns_down_mutes_without_a_click_and_meters_what_it_gives() {
+    let scratch = Scratch::new("out");
+    let tone =
+        "node osc audio.sine freq=440 level=0.8\nnode out audio.out\nwire osc.audio -> out.audio\n";
+    let full = scratch.render(tone, "1");
+    let half = scratch.render(&tone.replace("audio.out", "audio.out volume=0.5"), "1");
+    assert_eq!(full.len(), half.len());
+    // The fader starts where it is set, and halves every sample exactly.
+    for (a, b) in full.iter().zip(&half) {
+        assert_eq!(*b, a * 0.5);
+    }
+    // Muted at about 0.5 s: silent 10 ms later, and no step larger than the tone
+    // itself makes on the way down.
+    let muting =
+        format!("{tone}node step test.step low=0 high=1 at=0.5\nwire step.value -> out.mute\n");
+    let heard = scratch.render(&muting, "1");
+    // The step's own clock adds up blocks in floats, and reaches 0.5 s on
+    // the block after the 375th.
+    let at = 24_064;
+    assert_eq!(&heard[..at], &full[..at]);
+    let ramp = &heard[at - 1..at + 480];
+    let steps = ramp
+        .windows(2)
+        .map(|w| (w[1] - w[0]).abs())
+        .fold(0.0, f32::max);
+    let tone_step = 0.8 * 2.0 * std::f32::consts::PI * 440.0 / 48_000.0;
+    assert!(steps <= tone_step * 1.01, "a click of {steps}");
+    let last = heard.iter().rposition(|s| *s != 0.0);
+    assert!(
+        heard[at + 480..].iter().all(|s| *s == 0.0),
+        "not silent after the fade: {last:?}"
+    );
+    // The meter: a sine of 0.8 peaks at 0.8 and has an rms of 0.8 / √2, on
+    // both sides of a mono output.
+    let metered = format!(
+        "{tone}node look ctl.probe\nwire out.peak_left -> look.a\nwire out.peak_right -> look.b\n\
+         wire out.rms_left -> look.c\nwire out.rms_right -> look.d\n"
+    );
+    let [peak_l, peak_r, rms_l, rms_r] = scratch.probe(&metered);
+    assert!(
+        (peak_l - 0.8).abs() < 1e-3 && peak_r == peak_l,
+        "{peak_l} {peak_r}"
+    );
+    let want = 0.8 / 2f32.sqrt();
+    assert!(
+        (rms_l - want).abs() < 5e-3 && rms_r == rms_l,
+        "{rms_l} {rms_r}"
+    );
+    // Turned down, the meter shows what is heard.
+    let quiet = metered.replace("node out audio.out", "node out audio.out volume=0.25");
+    let [peak, _, rms, _] = scratch.probe(&quiet);
+    assert!(
+        (peak - 0.2).abs() < 1e-3 && (rms - want / 4.0).abs() < 2e-3,
+        "{peak} {rms}"
+    );
+}

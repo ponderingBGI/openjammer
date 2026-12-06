@@ -20,7 +20,8 @@ pub const PRELUDE: &str = include_str!("kind_prelude.rs");
 
 /// Kinds the host provides itself, because they touch the outside world.
 const HOST_KINDS: &[&str] = &[
-    "kind audio.out\nin audio stream formats=1,2",
+    // Where a patch is heard. Its manifest and README lie in `oj/host`.
+    include_str!("../host/audio.out/kind.oj"),
     "kind ctl.probe\nclock own\nin rate value default=50 min=1 max=1000 unit=Hz\n\
      in a value\nin b value\nin c value\nin d value",
     "kind ctl.print\nclock own\nin rate value default=10 min=1 max=1000 unit=Hz\n\

@@ -187,6 +187,8 @@ pub struct Stage {
     stale: bool,
     /// Samples of the last audio block: for each frame one per channel.
     heard: Vec<f32>,
+    /// The fader and the meter of each `audio.out` node.
+    outlets: BTreeMap<String, oj_core::level::Outlet>,
     /// Lines for the page, in the words of a service: `print` and `failed`.
     told: Vec<String>,
     shown: BTreeMap<String, Blob>,
@@ -381,6 +383,7 @@ impl Stage {
         self.failed.retain(|node, _| program.nodes.contains(node));
         self.seen.retain(|node, _| program.nodes.contains(node));
         self.shown.retain(|node, _| program.nodes.contains(node));
+        self.outlets.retain(|node, _| program.nodes.contains(node));
         let mut absent = BTreeMap::new();
         let mut outs = BTreeMap::new();
         for step in program.all_steps() {
@@ -687,17 +690,11 @@ impl Stage {
                 // The frames of all channels lie side by side. A patch with
                 // several outputs hears their sum, and an output with fewer
                 // channels than the patch has fills the rest with its last.
-                let Some(input) = step.ins.first() else {
-                    return false;
-                };
+                // At its volume, muted or not, and metered.
                 let wide = (self.heard.len() / io.frames.max(1)).max(1);
-                for channel in 0..wide {
-                    let of = channel.min(input.channels.max(1) as usize - 1);
-                    let frames = self.heard.chunks_exact_mut(wide);
-                    for (frame, sample) in frames.zip(io.channel(input, of)) {
-                        frame[channel] += sample;
-                    }
-                }
+                let node = self.node(step);
+                let outlet = self.outlets.entry(node).or_default();
+                outlet.hear(step, io, &mut self.heard, wide);
                 return false;
             }
             Target::Print => {

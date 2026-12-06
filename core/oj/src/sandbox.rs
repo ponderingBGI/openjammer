@@ -288,6 +288,8 @@ pub struct Sandbox {
     /// How many channels [`Sandbox::output`] has: the most that any
     /// `audio.out` node of the prepared program is given.
     pub channels: usize,
+    /// The fader and the meter of each `audio.out` node, by node id.
+    outlets: HashMap<String, oj_core::level::Outlet>,
     /// The `audio.out` node that runs first in a block. It starts the block's
     /// samples and every other one adds to them.
     first_out: Option<u32>,
@@ -350,6 +352,7 @@ impl Sandbox {
             node_ids: Vec::new(),
             output: Vec::new(),
             first_out: None,
+            outlets: HashMap::new(),
             channels: 1,
             probed: Vec::new(),
             printed: Vec::new(),
@@ -527,6 +530,16 @@ impl Sandbox {
             .filter(|step| matches!(targets[step.kind as usize], Target::Out));
         let widest = outs.filter_map(|step| Some(step.ins.first()?.channels as usize));
         self.channels = widest.max().unwrap_or(1);
+        let outs: Vec<&str> = program
+            .steps
+            .iter()
+            .filter(|step| matches!(targets[step.kind as usize], Target::Out))
+            .map(|step| program.nodes[step.node as usize].as_str())
+            .collect();
+        self.outlets.retain(|node, _| outs.contains(&node.as_str()));
+        for node in outs {
+            self.outlets.entry(node.to_string()).or_default();
+        }
         self.first_out = program
             .steps
             .iter()
@@ -653,9 +666,6 @@ impl Runner for Sandbox {
         let k = match plan.target {
             Target::Wasm(k) => k,
             Target::Out => {
-                let Some(input) = step.ins.first() else {
-                    return;
-                };
                 // The frames of all channels lie side by side. A patch with
                 // several outputs hears their sum, and an output with fewer
                 // channels than the patch has fills the rest with its last.
@@ -665,12 +675,10 @@ impl Runner for Sandbox {
                     self.output.resize(more, 0.0);
                 }
                 let start = self.output.len().saturating_sub(io.frames * wide);
-                for channel in 0..wide {
-                    let of = channel.min(input.channels.max(1) as usize - 1);
-                    let frames = self.output[start..].chunks_exact_mut(wide);
-                    for (frame, sample) in frames.zip(io.channel(input, of)) {
-                        frame[channel] += sample;
-                    }
+                // At its volume, muted or not, and metered.
+                let node = self.node_ids[step.node as usize].as_str();
+                if let Some(outlet) = self.outlets.get_mut(node) {
+                    outlet.hear(step, io, &mut self.output[start..], wide);
                 }
                 return;
             }
