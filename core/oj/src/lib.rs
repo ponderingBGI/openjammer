@@ -302,7 +302,8 @@ pub fn render(loaded: &Loaded, seconds: f32, sample_rate: u32) -> Result<Rendere
     // The sound comes out as late as the latest path; the render runs that
     // much longer and leaves it out at the start.
     let late = player.latency() as usize;
-    let total = frames as usize + late;
+    let asked = frames as usize;
+    let total = asked + late;
     let mut probes = Vec::new();
     let mut prints: Vec<Print> = Vec::new();
     let mut shown: std::collections::HashMap<u32, oj_core::Blob> = Default::default();
@@ -312,6 +313,14 @@ pub fn render(loaded: &Loaded, seconds: f32, sample_rate: u32) -> Result<Rendere
     while player.done() < total {
         let frames = (total - player.done()).min(BLOCK);
         player.advance(frames, &mut |sandbox, seconds| {
+            // The frames run on for latency give sound only: what the other
+            // clocks did then is past the time asked for.
+            if (seconds * sample_rate as f64).round() >= asked as f64 {
+                sandbox.probed.clear();
+                sandbox.printed.clear();
+                sandbox.pictured.clear();
+                return;
+            }
             for (node, values) in sandbox.probed.drain(..) {
                 probes.push(Probe {
                     seconds,

@@ -1458,6 +1458,40 @@ fn beside_a_delay() -> String {
 }
 
 #[test]
+fn a_render_with_latency_gives_values_only_for_the_time_asked() {
+    let s = Scratch::new("late-values");
+    s.scan();
+    let probed = |name: &str, patch: String| {
+        let patch = s.write(
+            name,
+            &format!("{patch}node lfo ctl.lfo rate=1\nnode read ctl.probe rate=1000\nwire lfo.value -> read.a\n"),
+        );
+        let csv = s.path(&format!("{name}.csv"));
+        let out = s.path(&format!("{name}.wav"));
+        let (ok, said) = s.oj(&[
+            "render",
+            &patch,
+            "--seconds",
+            "0.1",
+            "--rate",
+            "48000",
+            "--out",
+            &out,
+            "--values",
+            &csv,
+        ]);
+        assert!(ok, "{said}");
+        std::fs::read_to_string(&csv).unwrap()
+    };
+    let plain = "node osc audio.sine\nnode out audio.out\nwire osc.audio -> out.audio\n";
+    // The delay makes the render run 100 frames longer, for the sound only.
+    assert_eq!(
+        probed("late.oj", beside_a_delay()),
+        probed("plain.oj", plain.to_string())
+    );
+}
+
+#[test]
 fn a_plugin_that_reports_latency_has_the_paths_beside_it_lined_up() {
     let s = Scratch::new("latency");
     s.scan();
