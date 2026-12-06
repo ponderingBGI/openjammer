@@ -16,6 +16,7 @@
 use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 /// The longest name of a device the app keeps: names longer than any sound
@@ -133,23 +134,30 @@ impl InUse {
 }
 
 /// Read whether the patch is in use from the engine's answer to `audio`.
-/// An engine that plays nothing (`audio off`) is not in use; a line without
-/// the fields (an older engine) cannot say, and that is an error.
+/// An engine that plays nothing says `audio off`, and whether it records or
+/// a transport rolls all the same; a bare `audio off` (an older engine) is
+/// not in use. A device line without the fields (an older engine) cannot
+/// say, and that is an error.
 pub fn in_use(lines: &[String]) -> Result<InUse, String> {
-    if lines.iter().any(|l| l == "audio off") {
-        return Ok(InUse {
-            sounding: false,
-            recording: 0,
-            rolling: 0,
-        });
-    }
-    let line = lines
-        .iter()
-        .find_map(|l| l.strip_prefix("audio device="))
-        .ok_or("the engine did not say how its sound is")?;
-    // The fields come after the device's quoted name, which may hold
-    // anything, `sounding=yes` too.
-    let rest = after_quoted(line).ok_or("the engine's audio line names no device")?;
+    let rest = match lines.iter().find_map(|l| l.strip_prefix("audio off")) {
+        Some("") => {
+            return Ok(InUse {
+                sounding: false,
+                recording: 0,
+                rolling: 0,
+            })
+        }
+        Some(rest) => rest,
+        None => {
+            let line = lines
+                .iter()
+                .find_map(|l| l.strip_prefix("audio device="))
+                .ok_or("the engine did not say how its sound is")?;
+            // The fields come after the device's quoted name, which may
+            // hold anything, `sounding=yes` too.
+            after_quoted(line).ok_or("the engine's audio line names no device")?
+        }
+    };
     let field = |key: &str| {
         rest.split_whitespace()
             .find_map(|word| word.strip_prefix(key)?.strip_prefix('='))
@@ -186,26 +194,61 @@ fn after_quoted(text: &str) -> Option<&str> {
 /// connecting and the answer.
 const DEADLINE: Duration = Duration::from_secs(3);
 
+/// The most questions to engines that may wait at once: one that never
+/// ends holds up a thread, and no more than this many are ever held.
+const MOST_ASKING: usize = 4;
+
+/// Questions to engines waiting for their answer now.
+static ASKING: AtomicUsize = AtomicUsize::new(0);
+
 /// Ask the engine serving `patch` one request through its meeting point, as
 /// `oj tell` does, and return the lines of its answer before `ok`. The
-/// whole of it is held to [`DEADLINE`]: a meeting point that blocks, as a
-/// FIFO with no writer does, is an error then, not a wait for ever.
+/// whole of it is held to [`DEADLINE`]: a meeting point that blocks is an
+/// error then, not a wait for ever. Only a file or a socket is read or
+/// connected to, never a FIFO, and every read and write has a timeout, so
+/// the thread that asks ends too; and no more than [`MOST_ASKING`] ever
+/// wait at once, so that threads cannot pile up behind an engine that
+/// hangs. Too many waiting is an error, as a late answer is.
 pub fn ask(patch: &Path, request: &str) -> Result<Vec<String>, String> {
+    if ASKING.fetch_add(1, Ordering::AcqRel) >= MOST_ASKING {
+        ASKING.fetch_sub(1, Ordering::AcqRel);
+        return Err("earlier questions to the engine are still waiting".into());
+    }
     let (tx, rx) = std::sync::mpsc::channel();
     let (patch, request) = (patch.to_path_buf(), request.to_string());
-    std::thread::Builder::new()
+    let spawned = std::thread::Builder::new()
         .name("oj-tauri ask engine".into())
         .spawn(move || {
-            let _ = tx.send(ask_now(&patch, &request));
-        })
-        .map_err(|e| e.to_string())?;
+            let said = ask_now(&patch, &request);
+            ASKING.fetch_sub(1, Ordering::AcqRel);
+            let _ = tx.send(said);
+        });
+    if let Err(e) = spawned {
+        ASKING.fetch_sub(1, Ordering::AcqRel);
+        return Err(e.to_string());
+    }
     rx.recv_timeout(DEADLINE)
         .map_err(|_| "the engine did not answer in time".to_string())?
 }
 
 fn ask_now(patch: &Path, request: &str) -> Result<Vec<String>, String> {
     let at = PathBuf::from(format!("{}.sock", patch.display()));
-    let (read, mut write): (Box<dyn Read>, Box<dyn Write>) = match std::fs::read_to_string(&at) {
+    // Opening anything else, a FIFO above all, could wait for ever.
+    let kind = std::fs::metadata(&at)
+        .map_err(|e| format!("the engine's meeting point: {e}"))?
+        .file_type();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::FileTypeExt;
+        if !kind.is_file() && !kind.is_socket() {
+            return Err("the engine's meeting point is neither a file nor a socket".into());
+        }
+    }
+    let text = match kind.is_file() {
+        true => std::fs::read_to_string(&at),
+        false => Ok(String::new()),
+    };
+    let (read, mut write): (Box<dyn Read>, Box<dyn Write>) = match text {
         // A file with text in it holds a TCP address of this computer and the
         // word to say (`--tcp`, and every engine on Windows).
         Ok(text) if !text.is_empty() => {
@@ -222,6 +265,7 @@ fn ask_now(patch: &Path, request: &str) -> Result<Vec<String>, String> {
                 .map_err(|e| e.to_string())?;
             stream
                 .set_read_timeout(Some(PATIENCE))
+                .and_then(|()| stream.set_write_timeout(Some(PATIENCE)))
                 .map_err(|e| e.to_string())?;
             let other = stream.try_clone().map_err(|e| e.to_string())?;
             let mut write: Box<dyn Write> = Box::new(stream);
@@ -235,6 +279,7 @@ fn ask_now(patch: &Path, request: &str) -> Result<Vec<String>, String> {
                     std::os::unix::net::UnixStream::connect(&at).map_err(|e| e.to_string())?;
                 stream
                     .set_read_timeout(Some(PATIENCE))
+                    .and_then(|()| stream.set_write_timeout(Some(PATIENCE)))
                     .map_err(|e| e.to_string())?;
                 let other = stream.try_clone().map_err(|e| e.to_string())?;
                 let mut write: Box<dyn Write> = Box::new(stream);
@@ -367,6 +412,17 @@ mod tests {
             .unwrap()
             .busy());
         assert!(!in_use(&["audio off".to_string()]).unwrap().busy());
+        // With no card, a take or a transport is still use.
+        let off = |rest: &str| vec![format!("audio off {rest}")];
+        assert!(!in_use(&off("sounding=no recording=0 rolling=0"))
+            .unwrap()
+            .busy());
+        assert!(in_use(&off("sounding=no recording=1 rolling=0"))
+            .unwrap()
+            .busy());
+        assert!(in_use(&off("sounding=no recording=0 rolling=1"))
+            .unwrap()
+            .busy());
         // An engine that does not say cannot be taken to be idle.
         assert!(in_use(&line("")).is_err());
         assert!(in_use(&[]).is_err());
@@ -396,12 +452,19 @@ mod tests {
             .status()
             .unwrap();
         assert!(made.success());
+        // A FIFO is not opened at all: nothing waits on it, now or later,
+        // however often it is asked.
         let began = std::time::Instant::now();
-        let said = ask(&patch, "audio");
-        assert!(said.is_err(), "{said:?}");
-        assert!(began.elapsed() < DEADLINE + Duration::from_secs(1));
-        // The thread that waits on it is let go: open the FIFO's other end.
-        let _ = std::fs::OpenOptions::new().write(true).open(&fifo);
+        for _ in 0..2 * MOST_ASKING {
+            let said = ask(&patch, "audio");
+            assert!(said.is_err(), "{said:?}");
+        }
+        assert!(
+            began.elapsed() < Duration::from_secs(1),
+            "{:?}",
+            began.elapsed()
+        );
+        assert_eq!(ASKING.load(Ordering::Acquire), 0, "a thread still waits");
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
