@@ -87,11 +87,10 @@ struct Recorder {
     /// Frames the node has run for since it was made.
     ran: usize,
     /// While the patch is served: the threads that make its memory and
-    /// its files.
+    /// its files. They stay the same when the rate changes, so that its
+    /// takes are made, handed on and given out of `take` in the order they
+    /// were recorded, whatever rate each was recorded at.
     worker: Option<Worker>,
-    /// Threads it made takes with at an earlier rate, while takes they
-    /// ended are still being made: their bytes come out of `take` first.
-    retired: Vec<Worker>,
     /// Its threads could not be started: it records nothing, and says so.
     broken: bool,
 }
@@ -107,7 +106,6 @@ impl Recorder {
             last: 0.0,
             ran: 0,
             worker,
-            retired: Vec::new(),
             broken: false,
         }
     }
@@ -115,18 +113,15 @@ impl Recorder {
 
 /// The threads of one served recorder.
 struct Worker {
-    /// Takes that ended, with their channels, to be made into files in the
-    /// order they ended.
-    ended: Sender<(Vec<f32>, usize)>,
+    /// Takes that ended, with their channels and rate, to be made into
+    /// files in the order they ended.
+    ended: Sender<(Vec<f32>, usize, u32)>,
     /// The takes made, in that order, for whoever serves the patch.
     made: Receiver<Take>,
     /// Their bytes, for the node's `take` output on the audio clock.
     bytes: Receiver<Blob>,
     /// Takes sent to be made and not back yet.
     pending: usize,
-    /// Every take it made was handed on, its bytes too: a retired worker
-    /// may then go.
-    spent: bool,
     /// Asks for memory for one more take, which comes on `memory`.
     want: SyncSender<()>,
     memory: Receiver<Vec<f32>>,
@@ -136,14 +131,14 @@ impl Worker {
     /// Start the threads of the recorder `node`, or say why they could not
     /// be started.
     fn start(node: &str, live: &Live) -> Result<Worker, String> {
-        let (ended, takes) = mpsc::channel::<(Vec<f32>, usize)>();
+        let (ended, takes) = mpsc::channel::<(Vec<f32>, usize, u32)>();
         let (back, made) = mpsc::channel();
         let (give_bytes, bytes) = mpsc::channel();
-        let (node, rate, keep_in) = (node.to_string(), live.rate, live.keep_in.clone());
+        let (node, keep_in) = (node.to_string(), live.keep_in.clone());
         std::thread::Builder::new()
             .name("oj take".into())
             .spawn(move || {
-                for (samples, channels) in takes {
+                for (samples, channels, rate) in takes {
                     let take = make_take(
                         node.clone(),
                         &samples,
@@ -160,31 +155,34 @@ impl Worker {
                 }
             })
             .map_err(|e| format!("cannot start a thread to make its takes: {e}"))?;
-        // Memory for one take is made at once, and one more each time a
-        // take is given what was made.
-        let (want, wanted) = mpsc::sync_channel::<()>(1);
-        let (give, memory) = mpsc::sync_channel(1);
-        let size = room(live.rate as f32);
         // When this fails, `ended` goes with it, and so does the thread
         // started above.
-        std::thread::Builder::new()
-            .name("oj take memory".into())
-            .spawn(
-                move || {
-                    while give.send(Vec::with_capacity(size)).is_ok() && wanted.recv().is_ok() {}
-                },
-            )
-            .map_err(|e| format!("cannot start a thread to make its memory: {e}"))?;
+        let (want, memory) = memory_thread(live.rate)?;
         Ok(Worker {
             ended,
             made,
             bytes,
             pending: 0,
-            spent: false,
             want,
             memory,
         })
     }
+}
+
+/// Start the thread that makes memory for takes at `rate`: for one take at
+/// once, and one more each time a take is given what was made. It ends when
+/// what it gives to is let go.
+fn memory_thread(rate: u32) -> Result<(SyncSender<()>, Receiver<Vec<f32>>), String> {
+    let (want, wanted) = mpsc::sync_channel::<()>(1);
+    let (give, memory) = mpsc::sync_channel(1);
+    let size = room(rate as f32);
+    std::thread::Builder::new()
+        .name("oj take memory".into())
+        .spawn(
+            move || while give.send(Vec::with_capacity(size)).is_ok() && wanted.recv().is_ok() {},
+        )
+        .map_err(|e| format!("cannot start a thread to make its memory: {e}"))?;
+    Ok((want, memory))
 }
 
 /// How a served patch's takes are made.
@@ -239,7 +237,8 @@ impl Recorders {
     /// Make takes at another rate from now on, as a served patch does when
     /// it moves to another sound device. Call it only while no take is
     /// being recorded: a take is at one rate. Takes still being made are
-    /// made at the rate they were recorded at, and the memory made for the
+    /// made at the rate they were recorded at, by the same thread, so they
+    /// come out in the order they were recorded; only the memory for the
     /// next take is made again for the new rate.
     pub fn set_rate(&mut self, rate: u32) {
         let Some(live) = &mut self.live else {
@@ -250,15 +249,20 @@ impl Recorders {
         }
         live.rate = rate;
         for (node, recorder) in &mut self.nodes {
-            // A take still being made comes out of the node's `take` when
-            // it is: its worker is kept until then.
-            if let Some(worker) = recorder.worker.take() {
-                if worker.pending > 0 {
-                    recorder.retired.push(worker);
+            recorder.buffer = Vec::new();
+            let Some(worker) = &mut recorder.worker else {
+                set_up(node, recorder, live, &mut self.problems);
+                continue;
+            };
+            match memory_thread(rate) {
+                Ok((want, memory)) => (worker.want, worker.memory) = (want, memory),
+                Err(e) => {
+                    // It records nothing more, but what it made still comes out.
+                    recorder.broken = true;
+                    self.problems
+                        .push(format!("the recorder {node} cannot record: {e}"));
                 }
             }
-            recorder.buffer = Vec::new();
-            set_up(node, recorder, live, &mut self.problems);
         }
     }
 
@@ -278,8 +282,7 @@ impl Recorders {
             let Some(recorder) = self.nodes.remove(&node) else {
                 continue;
             };
-            let workers = recorder.retired.into_iter().chain(recorder.worker);
-            self.gone.extend(workers.filter(|w| w.pending > 0));
+            self.gone.extend(recorder.worker.filter(|w| w.pending > 0));
         }
         for node in nodes {
             if !self.nodes.contains_key(node) {
@@ -298,12 +301,7 @@ impl Recorders {
     pub fn collect(&mut self) {
         let mut nodes: Vec<(&String, &mut Recorder)> = self.nodes.iter_mut().collect();
         nodes.sort_by(|a, b| a.0.cmp(b.0));
-        for (_, recorder) in &mut nodes {
-            recorder.retired.retain(|worker| !worker.spent);
-        }
-        let workers = nodes
-            .into_iter()
-            .flat_map(|(_, r)| r.retired.iter_mut().chain(r.worker.as_mut()));
+        let workers = nodes.into_iter().filter_map(|(_, r)| r.worker.as_mut());
         for worker in self.gone.iter_mut().chain(workers) {
             for take in worker.made.try_iter() {
                 worker.pending -= 1;
@@ -327,23 +325,21 @@ impl Recorders {
             return;
         };
         let [take, recording, length] = [0, 1, 2].map(|i| step.outs.get(i).copied());
-        if recorder.broken {
-            for slot in [recording, length].into_iter().flatten() {
-                io.set_value(slot, 0.0);
-            }
-            return;
-        }
         // The bytes of takes made since the last run are handed on first,
-        // oldest first, so `take` gives the newest: those of workers of an
-        // earlier rate before those of the one now.
-        for worker in recorder.retired.iter_mut().chain(&mut recorder.worker) {
+        // oldest first, so `take` gives the newest; also by a recorder that
+        // can record no more.
+        if let Some(worker) = &recorder.worker {
             for bytes in worker.bytes.try_iter() {
                 if let Some(slot) = take {
                     io.set_blob(slot, bytes);
                 }
             }
-            // Its takes are all made, so their bytes came before.
-            worker.spent = worker.pending == 0;
+        }
+        if recorder.broken {
+            for slot in [recording, length].into_iter().flatten() {
+                io.set_value(slot, 0.0);
+            }
+            return;
         }
         let rate = io.sample_rate;
         let channels = audio.channels.clamp(1, 2) as usize;
@@ -408,7 +404,7 @@ impl Recorders {
             match &mut recorder.worker {
                 Some(worker) => {
                     // A take that cannot be sent is let go: its thread is gone.
-                    if worker.ended.send((samples, channels)).is_ok() {
+                    if worker.ended.send((samples, channels, rate as u32)).is_ok() {
                         worker.pending += 1;
                     }
                 }
@@ -467,9 +463,7 @@ impl Recorders {
         let mut left = 0;
         let mut nodes: Vec<(&String, &mut Recorder)> = self.nodes.iter_mut().collect();
         nodes.sort_by(|a, b| a.0.cmp(b.0));
-        let workers = nodes
-            .into_iter()
-            .flat_map(|(_, r)| r.retired.iter_mut().chain(r.worker.as_mut()));
+        let workers = nodes.into_iter().filter_map(|(_, r)| r.worker.as_mut());
         for worker in self.gone.iter_mut().chain(workers) {
             while worker.pending > 0 {
                 let wait = deadline.saturating_duration_since(Instant::now());
@@ -750,22 +744,57 @@ mod tests {
 
     #[test]
     fn a_take_still_being_made_when_the_rate_changes_comes_out_of_take() {
+        for handed_on_first in [false, true] {
+            let mut bench = Bench::new(
+                "node rec audio.recorder seconds=60\nwire src.mono -> rec.audio\n",
+                true,
+            );
+            bench.gate = vec![(128, 512)];
+            std::thread::sleep(Duration::from_millis(200));
+            bench.run_to(640);
+            // The take ended and is being made, or was made and handed on
+            // to whoever serves the patch without the node running since,
+            // when the patch moves to another rate: its bytes still come
+            // out of the node.
+            if handed_on_first {
+                let started = Instant::now();
+                while bench.recorders.made.is_empty() {
+                    assert!(started.elapsed() < Duration::from_secs(30), "no take came");
+                    std::thread::sleep(Duration::from_millis(5));
+                    bench.recorders.collect();
+                }
+            }
+            bench.recorders.set_rate(16_000);
+            bench.wait_for(1);
+            bench.run_to(bench.at + BLOCK);
+            assert_eq!(bench.take(), bench.recorders.made[0].bytes);
+        }
+    }
+
+    #[test]
+    fn takes_on_either_side_of_a_rate_change_come_out_in_the_order_they_were_recorded() {
+        // A take of a minute, the rate changes, then a take of a block: the
+        // short one is made long before the long one is.
         let mut bench = Bench::new(
             "node rec audio.recorder seconds=60\nwire src.mono -> rec.audio\n",
             true,
         );
-        bench.gate = vec![(128, 512)];
+        let long = 60 * RATE as usize;
+        bench.gate = vec![(0, long)];
         std::thread::sleep(Duration::from_millis(200));
-        bench.run_to(640);
-        // The take ended and is being made when the patch moves to another
-        // rate: its bytes still come out of the node.
+        bench.run_to(BLOCK);
+        bench.run_to(long + BLOCK);
         bench.recorders.set_rate(16_000);
-        bench.wait_for(1);
-        bench.run_to(bench.at + BLOCK);
-        assert_eq!(bench.take(), bench.recorders.made[0].bytes);
-        // Its worker goes once it is spent.
-        bench.recorders.collect();
-        assert!(bench.recorders.nodes["rec"].retired.is_empty());
+        std::thread::sleep(Duration::from_millis(200));
+        bench.starts = vec![long + 2 * BLOCK];
+        bench.stops = vec![long + 3 * BLOCK];
+        bench.run_to(long + 4 * BLOCK);
+        bench.wait_for(2);
+        let seconds: Vec<f32> = bench.recorders.made.iter().map(|t| t.seconds).collect();
+        assert_eq!(seconds, [60.0, BLOCK as f32 / RATE]);
+        // The recorder gives the newest take, whatever was made last.
+        bench.run_to(bench.at + 4 * BLOCK);
+        assert_eq!(bench.take(), bench.recorders.made[1].bytes);
     }
 
     #[test]

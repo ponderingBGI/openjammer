@@ -343,8 +343,15 @@ impl Input {
         self.settings.latency_ms = latency_ms;
         self.level = None;
         self.learning = (0.0, 0);
-        self.ratio = 1.0;
-        self.landing = false;
+        // Read frame for frame from now on, once the reading falls on a
+        // frame: from one between two frames it lands first, as when it
+        // stops following a clock, else it would read between two frames
+        // of a file for ever.
+        if self.between == 0.0 {
+            (self.ratio, self.landing) = (1.0, false);
+        } else {
+            (self.ratio, self.landing) = (1.0 + LANDING, true);
+        }
     }
 
     /// Say whether the engine runs on the computer's own clock: with no
@@ -1101,6 +1108,32 @@ mod tests {
                 false => assert!(!whole, "a card's drift was not followed"),
             }
         }
+    }
+
+    #[test]
+    fn an_input_moved_to_the_engines_own_clock_lands_on_a_frame_and_reads_frame_for_frame() {
+        let (mut input, catch) = hand_on(1, 0, true);
+        let mut from = 0;
+        put(&catch, &mut from, 4_096);
+        let mut block = Block::default();
+        for _ in 0..8 {
+            input.take(BLOCK, &mut block);
+            put(&catch, &mut from, BLOCK);
+        }
+        // It was following a card's clock, halfway between two frames, when
+        // the output moved to one on the computer's clock.
+        (input.ratio, input.between) = (1.003, 0.5);
+        input.follow_output(256, true, 10.0);
+        for _ in 0..200 {
+            input.take(BLOCK, &mut block);
+            put(&catch, &mut from, BLOCK);
+        }
+        assert_eq!(input.ratio, 1.0);
+        assert!(
+            block.samples.iter().all(|s| s.fract() == 0.0),
+            "read between frames: {:?}",
+            &block.samples[..4]
+        );
     }
 
     #[test]

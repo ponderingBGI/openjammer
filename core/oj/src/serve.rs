@@ -19,7 +19,7 @@
 //!   beside the patch goes the same way, as `layout stamped <line>` and
 //!   `layout merge <line>`.
 //! - `audio`: the device the patch plays on and what it has played, or
-//!   `audio off` when it plays on none.
+//!   `audio off` when it plays on none (with whether it records or rolls).
 //! - `missing`: a `missing blob:<hash>...` line for each blob the patch
 //!   names whose bytes are not here. `fetch <hash>` answers with the bytes
 //!   of a blob the patch names, in `blob <hash> <size> <offset> <base64>`
@@ -283,11 +283,10 @@ enum Said {
     File(String),
     /// The kinds on disk changed.
     Kinds(Box<Library>, Vec<String>),
-    /// The sound devices were listed for a client that asked `devices`,
-    /// off the engine's thread: the client, which of its listings, and the
+    /// The sound devices were listed off the engine's thread, for the
+    /// clients that asked `devices` meanwhile: which listing it was, and the
     /// outputs and inputs, or why they could not be listed.
     Listed(
-        u64,
         u64,
         Result<(Vec<sound::Device>, Vec<sound::Device>), String>,
     ),
@@ -390,8 +389,13 @@ struct Service {
     /// What could not be opened as asked when the service started and gave
     /// way to the default (`--or-default`): said to each client that comes.
     gave_way: Vec<String>,
-    /// Listings of devices asked for so far.
+    /// Listings of devices started so far.
     listings: u64,
+    /// The listing under way, if any: one at a time, whoever asks, so that a
+    /// sound system that hangs holds up one thread, not one for each ask.
+    /// It is under way until the sound system answers, also after the
+    /// clients that waited for it were given up on.
+    discovering: Option<u64>,
 }
 
 /// How long a service that stops waits for the takes still being made.
@@ -410,21 +414,27 @@ fn open_sound(
     lenient: bool,
     default: &sound::Settings,
 ) -> Result<(Sound, Option<String>), String> {
-    let open = |settings: &sound::Settings| {
+    let open = |settings: &sound::Settings, rate: u32| {
         let mut sound = Sound::open(settings, rate)?;
         if lenient {
             sound.start()?;
         }
         Ok::<Sound, String>(sound)
     };
-    match open(settings) {
+    match open(settings, rate) {
         Ok(sound) => Ok((sound, None)),
         Err(e)
             if lenient
                 && settings.capture.is_none()
                 && (settings.device.is_some() || settings.rate.is_some()) =>
         {
-            let sound = open(default)?;
+            // A rate that was refused is not asked of the default either:
+            // it plays at its own, or the usual one.
+            let rate = match (sound::MIN_RATE..=sound::MAX_RATE).contains(&rate) {
+                true => rate,
+                false => sound::RATE,
+            };
+            let sound = open(default, rate)?;
             let line = format!(
                 "problem the sound device: {e}: it plays on {} at {} Hz instead",
                 sound.name(),
@@ -596,6 +606,7 @@ pub fn serve(
         back,
         gave_way,
         listings: 0,
+        discovering: None,
     };
     service.want_midi();
     // The ring is filled before the device starts, so that it starts with
@@ -618,6 +629,16 @@ pub fn serve(
     ready(&at.display().to_string(), playing.as_deref());
     service.started = Instant::now();
     service.run(&rx);
+    // A listing is not waited for: a client that asked one hears it
+    // refused, and then what was said to it meanwhile, the `ok` to a `stop`
+    // among it.
+    let listing: Vec<u64> = (service.clients.iter())
+        .filter(|(_, c)| c.listing.is_some())
+        .map(|(id, _)| *id)
+        .collect();
+    for client in listing {
+        service.end_listing(client, Err("the service stops".into()));
+    }
     // The device stops before anything else ends: its callback reads the
     // ring, which goes with the service.
     // What the device could not finish, a capture it could not write, is
@@ -2011,11 +2032,18 @@ impl Service {
             }
             Said::Left(client) => self.drop_client(client),
             Said::Line(client, line, at) => self.line(client, &line, at),
-            Said::Listed(client, id, listed) => {
-                let current = self.clients.get(&client).and_then(|c| c.listing.as_ref());
-                // A listing that was given up is not answered twice.
-                if current.is_some_and(|l| l.id == id) {
-                    self.end_listing(client, listed);
+            Said::Listed(id, listed) => {
+                if self.discovering == Some(id) {
+                    self.discovering = None;
+                }
+                // Each client that waits for it hears it; one that was given
+                // up on is not answered twice.
+                let waiting: Vec<u64> = (self.clients.iter())
+                    .filter(|(_, c)| c.listing.as_ref().is_some_and(|l| l.id == id))
+                    .map(|(client, _)| *client)
+                    .collect();
+                for client in waiting {
+                    self.end_listing(client, listed.clone());
                 }
             }
             Said::File(text) => match self.reload(&text) {
@@ -2215,22 +2243,18 @@ impl Service {
     /// The answer to `audio`: the device and what it played, with whether
     /// the patch is in use; then the input's line, when it hears one.
     fn audio_lines(&self) -> Vec<String> {
-        let mut lines = vec![match &self.sound {
-            Some(_) => self.audio_line(),
-            None => "audio off".to_string(),
-        }];
+        let mut lines = vec![self.audio_line()];
         lines.extend(self.input.as_ref().map(crate::input::Input::describe));
         lines
     }
 
-    /// The device's line: what [`Sound::describe`] says, then whether the
-    /// patch is in use now: `sounding=yes` when sound above -80 dB reached
-    /// the card in the last two seconds, `recording=<n>` takes being
-    /// recorded and `rolling=<n>` transports playing or counting in.
+    /// The device's line: what [`Sound::describe`] says, or `audio off`
+    /// when it plays on none, then whether the patch is in use now:
+    /// `sounding=yes` when sound above -80 dB reached the card in the last
+    /// two seconds (never without one), `recording=<n>` takes being
+    /// recorded and `rolling=<n>` transports playing or counting in, which
+    /// a patch does with no card as well.
     fn audio_line(&self) -> String {
-        let Some(sound) = &self.sound else {
-            return "audio off".to_string();
-        };
         let sandbox = &self.player.sandbox;
         let rolling = sandbox
             .transports
@@ -2242,10 +2266,13 @@ impl Service {
                 )
             })
             .count();
+        let (said, sounding) = match &self.sound {
+            Some(sound) => (sound.describe(), sound.sounding()),
+            None => ("audio off".to_string(), false),
+        };
         format!(
-            "{} sounding={} recording={} rolling={rolling}",
-            sound.describe(),
-            if sound.sounding() { "yes" } else { "no" },
+            "{said} sounding={} recording={} rolling={rolling}",
+            if sounding { "yes" } else { "no" },
             sandbox.recorders.recording(),
         )
     }
@@ -2265,23 +2292,32 @@ impl Service {
             self.tell(client, "refused");
             return;
         }
-        self.listings += 1;
-        let id = self.listings;
+        // A listing under way is shared: no second thread asks the sound
+        // system while the first has not been answered.
+        let id = match self.discovering {
+            Some(id) => id,
+            None => self.listings + 1,
+        };
         found.listing = Some(Listing {
             id,
             since: Instant::now(),
             held: Vec::new(),
         });
+        if self.discovering.is_some() {
+            return;
+        }
+        self.listings = id;
         let back = self.back.clone();
         let listed = std::thread::Builder::new()
             .name("oj devices".into())
             .spawn(move || {
                 crate::sound::wait_as_tests_ask();
                 let listed = (crate::sound::outputs(), crate::input::inputs());
-                let _ = back.send(Said::Listed(client, id, Ok(listed)));
+                let _ = back.send(Said::Listed(id, Ok(listed)));
             });
-        if let Err(e) = listed {
-            self.end_listing(client, Err(e.to_string()));
+        match listed {
+            Ok(_) => self.discovering = Some(id),
+            Err(e) => self.end_listing(client, Err(e.to_string())),
         }
     }
 
@@ -2402,18 +2438,18 @@ impl Service {
             .sound
             .as_mut()
             .expect("there is a card, as checked above");
-        // The old card fades out at once and is let go; the new one starts
-        // before the patch moves to it, so a card that does not start
-        // leaves the patch, its plugins and its input as they were.
-        let let_go = sound.let_go();
-        let old = sound.replace(sink, settings);
+        // The old card fades out at once and is halted, not let go: the new
+        // one starts before the patch moves to it, so a card that does not
+        // start leaves the patch, its plugins, its input and the old card
+        // as they were, a capture it keeps too. The old card plays on.
+        let halted = sound.halt();
+        let mut old = sound.replace(sink, settings);
         let before = sound.counts();
         if let Err(why) = sound.start() {
             if let Some(mut opened) = new_input {
                 let _ = opened.stop();
             }
-            let back = self.fall_back(old, rate);
-            self.say_capture(let_go);
+            let back = self.play_on(old, halted);
             self.tell_all("audio changed");
             return Err(vec![why, back]);
         }
@@ -2435,6 +2471,8 @@ impl Service {
             }
         }
         self.fill_started(before);
+        // Only now is the old card done with: its capture is written.
+        let let_go = halted.and_then(|()| old.sink.stop());
         self.say_capture(let_go);
         self.tell_all("audio changed");
         Ok(self.audio_lines())
@@ -2513,50 +2551,28 @@ impl Service {
     }
 
     /// Play on the card that played before, after a new card did not
-    /// start, at the rate the patch still runs at, and say what plays now.
-    /// The patch and its input were not moved and play on as they were.
-    fn fall_back(&mut self, settings: crate::sound::Settings, rate: u32) -> String {
-        let mut settings = settings;
-        settings.capture = None;
-        // At the rate the patch runs at, whatever the old settings asked.
-        let asked = crate::sound::Settings {
-            rate: Some(rate),
-            ..settings.clone()
-        };
-        let reopened = crate::sound::open(&asked, rate).and_then(|sink| {
-            if sink.format().rate == rate {
-                Ok(sink)
-            } else {
-                Err(format!(
-                    "{} came back at {} Hz",
-                    sink.name(),
-                    sink.format().rate
-                ))
-            }
-        });
+    /// start: the very device, halted and kept, at the rate the patch still
+    /// runs at, with what it captures going on. The patch and its input were
+    /// not moved and play on as they were. When it does not start again
+    /// either, a stand-in takes its place at that rate, and it is looked
+    /// for every second. Says what plays now.
+    fn play_on(&mut self, old: crate::sound::Replaced, halted: Result<(), String>) -> String {
         let Some(sound) = self.sound.as_mut() else {
             return "nothing plays".to_string();
         };
-        match reopened {
-            Ok(sink) => {
-                let name = sink.name();
-                let _ = sound.let_go();
-                sound.replace(sink, settings);
-                let before = sound.counts();
-                match sound.start() {
-                    Ok(()) => {
-                        self.fill_started(before);
-                        format!("it plays on {name} again")
-                    }
-                    Err(e) => {
-                        sound.lose();
-                        format!("{name} did not start again either ({e}): it is looked for every second")
-                    }
-                }
+        let name = old.sink.name();
+        // The card that did not start is let go; its settings are not kept.
+        let mut failed = sound.replace(old.sink, old.settings);
+        let _ = failed.sink.stop();
+        let before = sound.counts();
+        match halted.and_then(|()| sound.start()) {
+            Ok(()) => {
+                self.fill_started(before);
+                format!("it plays on {name} again")
             }
             Err(e) => {
                 sound.lose();
-                format!("the device it played on could not be opened again ({e}): the one asked for is looked for every second")
+                format!("{name} did not start again ({e}): it is looked for every second")
             }
         }
     }
@@ -3473,13 +3489,18 @@ mod tests {
             "{gave}"
         );
         sound.let_go().unwrap();
-        // A rate the device does not play gives way to its own.
+        // A rate the device does not play gives way to its own, also when
+        // it is the patch's rate too, as `--rate` makes it.
         let fast = sound::Settings {
             rate: Some(sound::MAX_RATE + 1),
             ..null(sound::NULL)
         };
         let (mut sound, gave) = open_sound(&fast, 48_000, true, &default).unwrap();
         assert!(gave.is_some());
+        sound.let_go().unwrap();
+        let (mut sound, gave) = open_sound(&fast, sound::MAX_RATE + 1, true, &default).unwrap();
+        assert!(gave.is_some());
+        assert_eq!(sound.format().rate, sound::RATE);
         sound.let_go().unwrap();
     }
 

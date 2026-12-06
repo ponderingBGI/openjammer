@@ -39,6 +39,8 @@ pub struct State {
     heard: u32,
     /// What the impulse's bytes were, to see when they change.
     print: [u32; 3],
+    /// The rate the sound in it came in at, to see when it changes.
+    rate: u32,
 }
 
 /// What the header of a WAV file says about its sound.
@@ -304,6 +306,17 @@ pub fn process(state: &mut State, p: &Ports) {
     // the impulse at the wrong speed, so they are made again.
     let mut print = fingerprint(bytes, wav.as_ref());
     print[2] ^= p.sample_rate.to_bits();
+    // Sound that came in at another rate is not convolved with partitions
+    // made for this one, nor is what it was convolved into played: the
+    // convolution starts again from silence, its tail too.
+    let rate = p.sample_rate.to_bits();
+    if rate != state.rate {
+        state.rate = rate;
+        state.blocks = [[[0.0; 2]; BINS * MOST_PARTS]; 2];
+        state.sound = [[0.0; M]; 2];
+        state.out = [[0.0; N]; 2];
+        (state.fill, state.head) = (0, 0);
+    }
     if print != state.print {
         state.print = print;
         // A new impulse starts again from its first partition: its tail
