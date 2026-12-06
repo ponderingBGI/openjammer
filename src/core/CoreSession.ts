@@ -27,11 +27,22 @@ import {
     parseOp,
     parseServerLine,
     parseValueLine,
+    unquoteText,
     type CoreDoc,
     type CoreOp,
     type Kind,
     type ServerLine,
 } from './protocol';
+import {
+    BLOB_PIECE,
+    blobLines,
+    parseAudioLine,
+    parseMissingLine,
+    parseTimeLine,
+    type CoreAudio,
+    type CoreTime,
+    type MissingBlob,
+} from './coreLive';
 
 /** The version of the conversation, as said in `hello oj 1`. */
 export const PROTOCOL_VERSION = 1;
@@ -83,6 +94,16 @@ export interface CoreSessionEvents {
     reloaded: () => void;
     stamped: (line: string) => void;
     layoutStamped: (line: string) => void;
+    /** Someone muted the sound card or gave it the patch again (`audio muted|unmuted`). */
+    muted: (muted: boolean) => void;
+    /** The card was given silence because the engine was late (at most once a second). */
+    underrun: (times: number, ms: number) => void;
+    /** Another client, or a MIDI input of the computer (`midi:<n>`), played a note. */
+    played: (node: string, words: string) => void;
+    /** A MIDI input of the computer came or went. */
+    midi: (opened: boolean, name: string, n?: number) => void;
+    /** The patch names a blob whose bytes are not here (`missing blob:<hash>...`). */
+    missing: (rest: string) => void;
 }
 
 type Listeners = { [K in keyof CoreSessionEvents]: Set<CoreSessionEvents[K]> };
@@ -118,7 +139,7 @@ export interface CoreSessionOptions {
 const OPEN = 1;
 
 /** Answer lines: what belongs to the request being answered, never an event. */
-const ANSWER_HEADS = new Set(['undo', 'is', 'kind', 'at', 'why', 'pixels']);
+const ANSWER_HEADS = new Set(['undo', 'is', 'kind', 'at', 'why', 'pixels', 'time', 'notes', 'blob']);
 
 interface Waiting {
     line: string;
@@ -143,7 +164,8 @@ export class CoreSession {
     private readonly listeners: Listeners = {
         status: new Set(), loaded: new Set(), op: new Set(), layout: new Set(), value: new Set(),
         failed: new Set(), print: new Set(), problem: new Set(), reloaded: new Set(),
-        stamped: new Set(), layoutStamped: new Set(),
+        stamped: new Set(), layoutStamped: new Set(), muted: new Set(), underrun: new Set(),
+        played: new Set(), midi: new Set(), missing: new Set(),
     };
 
     /** The current status. */
@@ -400,6 +422,38 @@ export class CoreSession {
                 this.emit('reloaded');
                 if (this.autoLoad) void this.load();
                 return;
+            case 'audio':
+                // `audio muted|unmuted` is said to everyone; `audio device=...`
+                // and `audio off` answer a request.
+                if (rest === 'muted' || rest === 'unmuted') this.emit('muted', rest === 'muted');
+                else this.waiting[0]?.lines.push(said);
+                return;
+            case 'underrun': {
+                const [times, ms] = rest.split(/\s+/).map(Number);
+                this.emit('underrun', times ?? 0, ms ?? 0);
+                return;
+            }
+            case 'played': {
+                const gap = rest.indexOf(' ');
+                if (gap > 0) this.emit('played', rest.slice(0, gap), rest.slice(gap + 1));
+                return;
+            }
+            case 'midi': {
+                // `midi opened <n> "<name>"` and `midi closed "<name>"` are news;
+                // `midi <n> "<name>"` answers `notes`.
+                const opened = /^opened (\d+) (.*)$/.exec(rest);
+                const closed = /^closed (.*)$/.exec(rest);
+                if (opened) this.emit('midi', true, unquoteText(opened[2]!), Number(opened[1]));
+                else if (closed) this.emit('midi', false, unquoteText(closed[1]!));
+                else this.waiting[0]?.lines.push(said);
+                return;
+            }
+            case 'missing': {
+                const first = this.waiting[0];
+                if (first && /^(missing|sync)$/.test(first.line)) first.lines.push(said);
+                this.emit('missing', rest);
+                return;
+            }
             default:
                 if (ANSWER_HEADS.has(head)) this.waiting[0]?.lines.push(said);
                 // Anything else is a line this client does not know yet: ignored,
@@ -496,10 +550,68 @@ export class CoreSession {
         return this.request(`unwatch ${ref}`);
     }
 
+    /** The device the patch plays on, or `null` when it is served without one. */
+    async audio(): Promise<CoreAudio | null> {
+        return audioOf(await this.request('audio'));
+    }
+
+    /** Give the card silence while the patch runs on, or the patch again. */
+    async mute(muted: boolean): Promise<{ audio: CoreAudio | null; answer: CoreAnswer }> {
+        const answer = await this.request(muted ? 'audio mute' : 'audio unmute');
+        return { audio: audioOf(answer), answer };
+    }
+
+    /**
+     * Play into a `keys.in` or `midi.in` node. Not an op: nothing is written,
+     * nothing goes into undo. Sent without waiting on earlier requests' answers
+     * being read, but the answer still comes in order.
+     */
+    note(line: string): Promise<CoreAnswer> {
+        return this.request(line);
+    }
+
+    /** `time`: the frame heard now, the frames made and the rate. */
+    async time(): Promise<CoreTime | null> {
+        const answer = await this.request('time');
+        const line = answer.lines.find((l) => l.head === 'time');
+        return answer.ok && line ? parseTimeLine(line.rest) : null;
+    }
+
+    /** The blobs the patch names whose bytes are not here. */
+    async missingBlobs(): Promise<MissingBlob[]> {
+        const answer = await this.request('missing');
+        return answer.lines
+            .filter((l) => l.head === 'missing')
+            .map((l) => parseMissingLine(l.rest))
+            .filter((m): m is MissingBlob => m !== null);
+    }
+
+    /**
+     * Hand the engine the bytes of a blob the patch lacks, in order. Only bytes
+     * the patch names and lacks are taken, so set the input first. Resolves
+     * with the first refusal, or ok once the last piece is taken.
+     */
+    async sendBlob(hash: string, bytes: Uint8Array, progress?: (sent: number) => void): Promise<CoreAnswer> {
+        let last: CoreAnswer = { ok: true, lines: [], reasons: [] };
+        let sent = 0;
+        for (const line of blobLines(hash, bytes)) {
+            last = await this.request(line);
+            if (!last.ok) return last;
+            sent = Math.min(bytes.length, sent + BLOB_PIECE);
+            progress?.(sent);
+        }
+        return last;
+    }
+
     /** Whether the files on disk are what runs (`check`). */
     check(): Promise<CoreAnswer> {
         return this.request('check');
     }
+}
+
+function audioOf(answer: CoreAnswer): CoreAudio | null {
+    const line = answer.lines.find((l) => l.head === 'audio');
+    return answer.ok && line ? parseAudioLine(line.rest) : null;
 }
 
 function safeOp(text: string): CoreOp | null {

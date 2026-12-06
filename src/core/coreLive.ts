@@ -1,0 +1,253 @@
+/**
+ * The live side of a served patch, as lines: its sound card (`audio`), notes
+ * played into it (`note`, `played`, `time`, `notes`) and the stored bytes it
+ * names (`blob:` constants, `missing`, `fetch`, `blob`).
+ *
+ * Plain functions over text, so the session, the stores and the tests share
+ * one reading of each line.
+ */
+
+/** What `audio` says of the device a patch plays on. */
+export interface CoreAudio {
+    device: string;
+    rate: number;
+    channels: number;
+    /** Frames the device asks for at a time. */
+    period: number;
+    /** Frames the engine runs ahead of the card. */
+    ahead: number;
+    latencyMs: number;
+    played: number;
+    underruns: number;
+    /** Frames of silence the card was given because the engine was late. */
+    silent: number;
+    longest: number;
+    /** The longest one request held the engine, in ms. */
+    heldMs: number;
+    /** Whether the card is given silence while the patch runs on. */
+    muted: boolean;
+}
+
+function settings(rest: string): Map<string, string> {
+    const found = new Map<string, string>();
+    // `device="USB Audio"` may hold spaces: take quoted values whole.
+    for (const match of rest.matchAll(/(\w+)=("(?:[^"\\]|\\.)*"|\S+)/g)) {
+        const raw = match[2]!;
+        found.set(match[1]!, raw.startsWith('"') ? raw.slice(1, -1).replace(/\\(.)/g, '$1') : raw);
+    }
+    return found;
+}
+
+/**
+ * Read the rest of an `audio ...` answer line. `null` for `audio off` (served
+ * without a device) and for anything that is not a device line.
+ */
+export function parseAudioLine(rest: string): CoreAudio | null {
+    if (!rest.includes('=')) return null;
+    const s = settings(rest);
+    const number = (key: string) => {
+        const value = Number(s.get(key));
+        return Number.isFinite(value) ? value : 0;
+    };
+    if (!s.has('device') || !s.has('rate')) return null;
+    return {
+        device: s.get('device')!,
+        rate: number('rate'),
+        channels: number('channels'),
+        period: number('period'),
+        ahead: number('ahead'),
+        latencyMs: number('latency_ms'),
+        played: number('played'),
+        underruns: number('underruns'),
+        silent: number('silent'),
+        longest: number('longest'),
+        heldMs: number('held_ms'),
+        // An engine from before muting has no such field, and always plays.
+        muted: s.get('muted') === 'yes',
+    };
+}
+
+/** The rate in kHz as people read it: `48 kHz`, `44.1 kHz`. */
+export function formatRate(rate: number): string {
+    const khz = rate / 1000;
+    return `${Number.isInteger(khz) ? khz : khz.toFixed(1)} kHz`;
+}
+
+/** One sentence of what the card is doing, for a tooltip or a screen reader. */
+export function describeAudio(audio: CoreAudio): string {
+    const parts = [
+        `Plays on ${audio.device === 'null' ? 'no sound card (the null device)' : audio.device}`,
+        `${formatRate(audio.rate)}, ${audio.channels === 1 ? 'mono' : `${audio.channels} channels`}`,
+        `${audio.latencyMs.toFixed(0)} ms ahead`,
+        audio.underruns === 0
+            ? 'no underruns'
+            : `${audio.underruns} underrun${audio.underruns === 1 ? '' : 's'} (${((audio.silent / audio.rate) * 1000).toFixed(0)} ms of silence)`,
+    ];
+    return `${parts.join(', ')}.${audio.muted ? ' Held: the patch runs, the card is given silence.' : ''}`;
+}
+
+/** A note as `played` says it: `on 60 0.8`, `off 60`, `off all`, with `channel=` when set. */
+export interface CoreNote {
+    what: 'on' | 'off' | 'all' | 'bend' | 'cc';
+    key?: number;
+    velocity?: number;
+    amount?: number;
+    controller?: number;
+    channel?: number;
+}
+
+/** Read the words after `played <node> `. `null` for what this client does not show. */
+export function parseNote(words: readonly string[]): CoreNote | null {
+    const plain = words.filter((w) => !w.includes('='));
+    const channelWord = words.find((w) => w.startsWith('channel='));
+    const channel = channelWord ? Number(channelWord.slice('channel='.length)) : undefined;
+    const [what, a, b] = plain;
+    const n = (text: string | undefined) => (text === undefined ? undefined : Number(text));
+    switch (what) {
+        case 'on':
+            return { what: 'on', key: n(a), velocity: n(b), channel };
+        case 'off':
+            return a === 'all' ? { what: 'all', channel } : { what: 'off', key: n(a), channel };
+        case 'bend':
+            return { what: 'bend', amount: n(a), channel };
+        case 'cc':
+            return { what: 'cc', controller: n(a), amount: n(b), channel };
+        default:
+            return null;
+    }
+}
+
+/** A `played` line: who played what. `node` is `midi:<n>` for a MIDI input of the computer. */
+export function parsePlayed(rest: string): { node: string; note: CoreNote } | null {
+    const words = rest.split(/\s+/).filter(Boolean);
+    const [node, ...more] = words;
+    if (!node) return null;
+    const note = parseNote(more);
+    return note ? { node, note } : null;
+}
+
+/** The note request for a key going down or up. Velocity is 0 to 1. */
+export function noteLine(node: string, note: CoreNote): string {
+    const channel = note.channel ? ` channel=${note.channel}` : '';
+    switch (note.what) {
+        case 'on':
+            return `note ${node} on ${note.key} ${round(note.velocity ?? 0.8)}${channel}`;
+        case 'off':
+            return `note ${node} off ${note.key}${channel}`;
+        case 'all':
+            return `note ${node} off all${channel}`;
+        case 'bend':
+            return `note ${node} bend ${round(note.amount ?? 0)}${channel}`;
+        case 'cc':
+            return `note ${node} cc ${note.controller} ${round(note.amount ?? 0)}${channel}`;
+    }
+}
+
+function round(value: number): string {
+    return String(Math.round(Math.min(1, Math.max(-1, value)) * 1000) / 1000);
+}
+
+/** The MIDI bytes of a Web MIDI message as the `midi` note request takes them (hex). */
+export function midiLine(node: string, bytes: ArrayLike<number>): string | null {
+    if (bytes.length === 0 || bytes.length > 3) return null;
+    const status = bytes[0]! & 0xf0;
+    // Notes, controllers and bends: what a keys.in or midi.in takes. Clock,
+    // sysex and aftertouch are left out rather than refused one by one.
+    if (status !== 0x80 && status !== 0x90 && status !== 0xb0 && status !== 0xe0) return null;
+    const hex = Array.from(bytes, (b) => (b & 0xff).toString(16).padStart(2, '0')).join(' ');
+    return `note ${node} midi ${hex}`;
+}
+
+/** `time <heard> <made> <rate>`. */
+export interface CoreTime {
+    heard: number;
+    made: number;
+    rate: number;
+}
+
+export function parseTimeLine(rest: string): CoreTime | null {
+    const [heard, made, rate] = rest.split(/\s+/).map(Number);
+    if (![heard, made, rate].every((n) => Number.isFinite(n))) return null;
+    return { heard: heard!, made: made!, rate: rate! };
+}
+
+/** A stored blob as a constant names it. */
+export interface BlobRef {
+    hash: string;
+    name: string;
+}
+
+const HASH = /^[0-9a-f]{64}$/;
+
+/** Read `blob:<hash>[:name]`; `null` when the text is not one. */
+export function parseBlobRef(text: string): BlobRef | null {
+    if (!text.startsWith('blob:')) return null;
+    const rest = text.slice('blob:'.length);
+    const colon = rest.indexOf(':');
+    const hash = colon < 0 ? rest : rest.slice(0, colon);
+    const name = colon < 0 ? '' : rest.slice(colon + 1);
+    if (!HASH.test(hash)) return null;
+    if (name && !/^[A-Za-z0-9._-]+$/.test(name)) return null;
+    return { hash, name };
+}
+
+export function printBlobRef(ref: BlobRef): string {
+    return ref.name ? `blob:${ref.hash}:${ref.name}` : `blob:${ref.hash}`;
+}
+
+/** A file name as a blob's name may hold it: letters, digits, `.`, `_` and `-`. */
+export function blobName(fileName: string): string {
+    const cleaned = fileName
+        .normalize('NFKD')
+        .replace(/[^\x20-\x7e]/g, '')
+        .replace(/[^A-Za-z0-9._-]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 80);
+    return cleaned || 'sample';
+}
+
+/** A `missing blob:<hash>[:name] (read by a.sample, b.sample)` line. */
+export interface MissingBlob extends BlobRef {
+    readers: string[];
+}
+
+export function parseMissingLine(rest: string): MissingBlob | null {
+    const match = /^(\S+)(?:\s+\(read by ([^)]*)\))?/.exec(rest.trim());
+    if (!match) return null;
+    const ref = parseBlobRef(match[1]!);
+    if (!ref) return null;
+    const readers = match[2] ? match[2].split(',').map((r) => r.trim()).filter(Boolean) : [];
+    return { ...ref, readers };
+}
+
+/** The most bytes one `blob` piece may carry. */
+export const BLOB_PIECE = 384 * 1024;
+/** The most bytes a blob may hold. */
+export const BLOB_MAX = 256 * 1024 * 1024;
+
+/** Lowercase hex SHA-256 of some bytes, the name the core gives them. */
+export async function sha256Hex(bytes: ArrayBuffer | Uint8Array): Promise<string> {
+    const view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    const digest = await crypto.subtle.digest('SHA-256', view as unknown as BufferSource);
+    return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/** Base64 of some bytes, in chunks so a large piece does not blow the stack. */
+export function toBase64(bytes: Uint8Array): string {
+    let binary = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) {
+        binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    }
+    return btoa(binary);
+}
+
+/** The `blob` lines that carry some bytes, in order. */
+export function blobLines(hash: string, bytes: Uint8Array): string[] {
+    if (bytes.length === 0) return [`blob ${hash} 0 0`];
+    const lines: string[] = [];
+    for (let offset = 0; offset < bytes.length; offset += BLOB_PIECE) {
+        const piece = bytes.subarray(offset, offset + BLOB_PIECE);
+        lines.push(`blob ${hash} ${bytes.length} ${offset} ${toBase64(piece)}`);
+    }
+    return lines;
+}

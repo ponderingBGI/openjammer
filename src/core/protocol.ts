@@ -11,13 +11,15 @@
  * Pure and dependency-free: no React, no store, no socket.
  */
 
-/** A constant as the core writes it: a number, a colour, or a text. */
+/** A constant as the core writes it: a number, a colour, a text, or stored bytes named by hash. */
 export type CoreConst =
     | { type: 'number'; value: number }
     | { type: 'colour'; value: [number, number, number, number] }
     | { type: 'text'; value: string }
     /** An input told to hold nothing (`Const::Nothing` in `oj-core/src/text.rs`). */
-    | { type: 'nothing' };
+    | { type: 'nothing' }
+    /** Bytes kept outside the patch, named by SHA-256: `blob:<hash>[:name]`. */
+    | { type: 'blob'; hash: string; name: string };
 
 /** One op, with constants kept as the exact text the engine wrote. */
 export type CoreOp =
@@ -163,6 +165,11 @@ export function formatNumber(value: number): string {
 export function parseConst(text: string): CoreConst {
     if (text.startsWith('"')) return { type: 'text', value: unquoteText(text) };
     if (text === 'nothing') return { type: 'nothing' };
+    if (text.startsWith('blob:')) {
+        const match = /^blob:([0-9a-f]{64})(?::([A-Za-z0-9._-]+))?$/.exec(text);
+        if (!match) throw new Error(`not a blob: ${text}`);
+        return { type: 'blob', hash: match[1]!, name: match[2] ?? '' };
+    }
     if (text.includes(',')) {
         const parts = text.split(',').map(Number);
         if ((parts.length === 3 || parts.length === 4) && parts.every(Number.isFinite)) {
@@ -187,6 +194,8 @@ export function printConst(value: CoreConst): string {
             return 'nothing';
         case 'text':
             return quoteText(value.value);
+        case 'blob':
+            return value.name ? `blob:${value.hash}:${value.name}` : `blob:${value.hash}`;
     }
 }
 

@@ -45,6 +45,9 @@ import { useUiViewStore } from '../../store/uiViewStore';
 import { useCollabStore } from '../../store/collabStore';
 import './NodeCanvas.css';
 import { runAction } from '../Shell/runAction';
+import { isCoreMode } from '../../core/coreSwitch';
+import { toggleCoreSound } from '../../core/coreLiveStore';
+import { useCoreRuntime } from '../../core/coreRuntime';
 
 /**
  * Editing commands that must reach the canvas in EVERY mode, not just config
@@ -957,7 +960,8 @@ export function NodeCanvas() {
                 // Spacebar in config mode - toggle global play/pause for continuous sources
                 if (actionId === 'canvas.transport' && !e.repeat) {
                     e.preventDefault();
-                    useTransportStore.getState().toggleGlobalPause();
+                    if (isCoreMode()) toggleCoreSound(useCoreRuntime.getState().binding?.session ?? null);
+                    else useTransportStore.getState().toggleGlobalPause();
                     return;
                 }
 

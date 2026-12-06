@@ -30,6 +30,7 @@ import { useUIFeedbackStore } from '../store/uiFeedbackStore';
 import { logger } from '../utils/log';
 import { CoreSession, type CoreStatus } from './CoreSession';
 import { useCoreRuntime } from './coreRuntime';
+import { attachCoreLive } from './coreLiveStore';
 import { CoreValueHub } from './coreValues';
 import type { CoreTarget } from './coreSwitch';
 import { OLD_TYPES_WITHOUT_KIND } from './faces';
@@ -201,6 +202,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     };
 
     const offs = [
+        attachCoreLive(session),
         session.on('loaded', (snapshot) => {
             registerKinds();
             if (snapshot.layoutProblem) notice({ level: 'problem', text: `the layout cannot be read: ${snapshot.layoutProblem}` });
