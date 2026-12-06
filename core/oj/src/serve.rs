@@ -1241,6 +1241,12 @@ impl Service {
             for fault in std::mem::take(&mut self.player.sandbox.faults) {
                 self.tell_all(&format!("failed {fault}"));
             }
+            let recorders = &mut self.player.sandbox.recorders;
+            recorders.collect();
+            let problems = std::mem::take(&mut recorders.problems);
+            for problem in problems {
+                self.tell_all(&format!("problem {problem}"));
+            }
             for take in std::mem::take(&mut self.player.sandbox.recorders.made) {
                 let lines = self.recorded(&take);
                 for line in lines {
