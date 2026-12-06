@@ -9,7 +9,9 @@
  * generic face: `AutoParamPanel` built from the kind's own manifest.
  *
  * The table is data, not code paths, so the honest gaps sit right next to it:
- * {@link OLD_TYPES_WITHOUT_KIND} lists every old node type with no core kind.
+ * {@link OLD_TYPES_AS_LIVE_KIND} lists the old types a live kind now stands for
+ * (drawn by the generic face and its live panel), and
+ * {@link OLD_TYPES_WITHOUT_KIND} every old node type with no core kind.
  */
 
 import type { NodeType } from '../engine/types';
@@ -92,34 +94,44 @@ export const FACE_TABLE: readonly FaceEntry[] = [
 ];
 
 /**
+ * Old node types that a core kind now stands for, drawn by the generic face
+ * with a live panel (`liveFaces.ts`) rather than by the old face, which is
+ * bound to the old engine's keyboard modes and buffers. Adding one of these
+ * with the core switch on makes the kind. `lacks` says plainly what the old
+ * face had that the kind does not.
+ */
+export const OLD_TYPES_AS_LIVE_KIND: Readonly<Partial<Record<NodeType, { kind: string; lacks: string }>>> = {
+    keyboard: { kind: 'keys.in', lacks: 'the three rows and the pedal are one note output; per-row key maps are not built' },
+    'keyboard-visual': { kind: 'keys.in', lacks: 'the three rows and the pedal are one note output; per-row key maps are not built' },
+    midi: { kind: 'midi.in', lacks: 'the device is chosen by its number in oj devices, not from a list' },
+    'midi-visual': { kind: 'midi.in', lacks: 'the device is chosen by its number in oj devices, not from a list' },
+    'minilab-3': { kind: 'midi.in', lacks: 'the MiniLab layout of pads and knobs is not drawn; its notes and controllers arrive as from any controller' },
+    'minilab3-visual': { kind: 'midi.in', lacks: 'the MiniLab layout of pads and knobs is not drawn; its notes and controllers arrive as from any controller' },
+    sampler: { kind: 'audio.sample', lacks: 'one sample played from the start on each trigger: no rows, no pitch per key, no root note' },
+    'sampler-visual': { kind: 'audio.sample', lacks: 'one sample played from the start on each trigger: no rows, no pitch per key, no root note' },
+    instrument: { kind: 'audio.poly', lacks: 'one eight-voice synth with no presets and no sampled instruments' },
+    'instrument-visual': { kind: 'audio.poly', lacks: 'one eight-voice synth with no presets; rows and key maps are not built' },
+    keys: { kind: 'audio.poly', lacks: 'one eight-voice synth with no presets and no sampled instruments' },
+    strings: { kind: 'audio.poly', lacks: 'one eight-voice synth with no presets and no sampled instruments' },
+    winds: { kind: 'audio.poly', lacks: 'one eight-voice synth with no presets and no sampled instruments' },
+};
+
+/**
  * Old node types that have no core kind yet, each with what stands in the way.
  * Adding one of these with the core switch on is refused with this reason.
  */
 export const OLD_TYPES_WITHOUT_KIND: Readonly<Partial<Record<NodeType, string>>> = {
-    keyboard: 'computer keys as notes need a keys.in host kind',
-    'keyboard-visual': 'computer keys as notes need a keys.in host kind',
-    midi: 'MIDI input needs a midi.in host kind',
-    'midi-visual': 'MIDI input needs a midi.in host kind',
-    'minilab-3': 'MIDI input needs a midi.in host kind',
-    'minilab3-visual': 'MIDI input needs a midi.in host kind',
     microphone: 'live input needs an audio.in host kind',
-    strings: 'instruments need a voice kind with presets (audio.pluck is the only one)',
-    keys: 'instruments need a voice kind with presets (audio.pluck is the only one)',
-    winds: 'instruments need a voice kind with presets (audio.pluck is the only one)',
-    instrument: 'instruments need a voice kind with presets; rows and key maps need blob constants',
-    'instrument-visual': 'instruments need a voice kind with presets; rows and key maps need blob constants',
-    sampler: 'samples need an asset store and a sampler kind',
-    'sampler-visual': 'samples need an asset store and a sampler kind',
-    library: 'samples need an asset store',
-    looper: 'loops need recorded audio held as assets',
-    recorder: 'recording needs live audio in oj serve and a recorder host kind',
+    library: 'a browser of stored samples: blobs exist, but nothing lists the shared blob folder to a page yet',
+    looper: 'loops need audio in (an audio.in host kind) and a kind that records into a blob',
+    recorder: 'recording needs audio in (an audio.in host kind) and a kind that records into a blob',
     width: 'no mid/side width kind (audio.widen only converts mono to stereo)',
     container: 'a container is a kind made of a patch; going inside is not built',
     'canvas-input': 'a container is a kind made of a patch; going inside is not built',
     'canvas-output': 'a container is a kind made of a patch; going inside is not built',
     'input-panel': 'a container is a kind made of a patch; going inside is not built',
     'output-panel': 'a container is a kind made of a patch; going inside is not built',
-    song: 'the core has no transport, tempo or timeline file yet',
+    song: 'the timeline is a plugin outside the core (owner decision); it is not built for the core yet',
 };
 
 const BY_KIND = new Map(FACE_TABLE.map((entry) => [entry.kind, entry]));

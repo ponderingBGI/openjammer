@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { KNOWN_PLUGIN_IDS } from '../../engine/types';
-import { FACE_TABLE, OLD_TYPES_WITHOUT_KIND, faceForKind } from '../faces';
+import { FACE_TABLE, OLD_TYPES_AS_LIVE_KIND, OLD_TYPES_WITHOUT_KIND, faceForKind } from '../faces';
 import { lastPerInput } from '../coreGraph';
 import {
     CORE_DRIVEN_KEY,
@@ -57,12 +57,16 @@ describe('the face table', () => {
         }
     });
 
-    it('accounts for every old node type: drawn for a kind, or listed with what is missing', () => {
+    it('accounts for every old node type: drawn for a kind, standing for a live kind, or listed with what is missing', () => {
         for (const type of KNOWN_PLUGIN_IDS) {
             const faced = FACE_TABLE.some((entry) => entry.type === type);
+            const live = type in OLD_TYPES_AS_LIVE_KIND;
             const listed = type in OLD_TYPES_WITHOUT_KIND;
-            expect(faced !== listed, `${type}: faced=${faced} listed=${listed}`).toBe(true);
+            expect([faced, live, listed].filter(Boolean), `${type}: faced=${faced} live=${live} listed=${listed}`).toHaveLength(1);
         }
+        for (const entry of Object.values(OLD_TYPES_AS_LIVE_KIND)) expect(['keys.in', 'midi.in', 'audio.poly', 'audio.sample']).toContain(entry!.kind);
+        expect(kindForNewNode('keyboard')).toMatchObject({ kind: 'keys.in' });
+        expect(kindForNewNode('sampler')).toMatchObject({ kind: 'audio.sample' });
     });
 });
 

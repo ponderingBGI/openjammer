@@ -208,7 +208,7 @@ describe.skipIf(!OJ)('the graph store on a served patch', () => {
         expect(docFromLines(readFileSync(patchFile, 'utf8').split('\n'))).toEqual(docFromLines(before.split('\n')));
 
         store().addNode('looper', { x: 0, y: 0 });
-        expect(notices.at(-1)!.text).toMatch(/Looper: loops need recorded audio/);
+        expect(notices.at(-1)!.text).toMatch(/Looper: loops need audio in/);
     });
 
     it('deletes what is chosen, place and all, and follows an edit made by someone else', async () => {

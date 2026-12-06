@@ -22,7 +22,7 @@ import type { Connection, ConnectionType, GraphNode, NodeCategory, NodeDefinitio
 import type { ParamDecl } from '../engine/manifest';
 import { AI_MANIFEST_PARAMS_KEY } from '../engine/dynamicRegistry';
 import { getNodeDefinition } from '../engine/registry';
-import { faceData, faceForKind, faceValues, facesForType, kindForFaceData, ownedKeys, type FaceEntry } from './faces';
+import { faceData, faceForKind, faceValues, facesForType, kindForFaceData, OLD_TYPES_AS_LIVE_KIND, ownedKeys, type FaceEntry } from './faces';
 import { formatNumber, parseConst, printConst, quoteText, splitRef, type CoreDoc, type Kind, type KindPort } from './protocol';
 
 /** The open id prefix a generic face is registered under in the dynamic registry. */
@@ -564,6 +564,8 @@ export function addNodeLines(
 /** The kind an old node type makes when it is added from the menu. */
 export function kindForNewNode(type: NodeType, initialData: Readonly<Record<string, unknown>> = {}): FaceEntry | Refusal {
     const rows = facesForType(type);
+    const live = OLD_TYPES_AS_LIVE_KIND[type];
+    if (!rows.length && live) return { kind: live.kind, type, bind: [], unbound: live.lacks };
     if (!rows.length) return { refused: `${getNodeDefinition(type).name} has no core kind yet` };
     const first = rows[0]!;
     if (!first.identity) return first;
