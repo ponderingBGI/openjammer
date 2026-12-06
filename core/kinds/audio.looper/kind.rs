@@ -53,8 +53,14 @@ impl State {
     }
 
     fn start_first(&mut self, channels: usize) {
-        (self.mode, self.channels, self.at, self.length, self.layers, self.pending) =
-            (RECORDING, channels as u32, 0, 0, 0, 0);
+        (
+            self.mode,
+            self.channels,
+            self.at,
+            self.length,
+            self.layers,
+            self.pending,
+        ) = (RECORDING, channels as u32, 0, 0, 0, 0);
     }
 
     /// End the first take: the loop is as long as what it recorded.
@@ -164,7 +170,11 @@ impl State {
 pub fn process(state: &mut State, p: &Ports) {
     let rate = p.sample_rate;
     let length = p.value(IN_LENGTH);
-    let fixed = if length > 0.0 { ((length * rate + 0.5) as u32).max(1) } else { 0 };
+    let fixed = if length > 0.0 {
+        ((length * rate + 0.5) as u32).max(1)
+    } else {
+        0
+    };
     let (wet, dry) = (p.value(IN_WET), p.value(IN_DRY));
     let ins = p.channels(IN_AUDIO).min(2);
     let outs = p.channels(OUT_AUDIO).min(2);
@@ -219,7 +229,11 @@ pub fn process(state: &mut State, p: &Ports) {
         let mut x = [0.0f32; 2];
         for (c, x) in x.iter_mut().enumerate().take(ins) {
             let s = p.input_channel(IN_AUDIO, c)[frame];
-            *x = if s.is_nan() { 0.0 } else { s.clamp(-LOUDEST, LOUDEST) };
+            *x = if s.is_nan() {
+                0.0
+            } else {
+                s.clamp(-LOUDEST, LOUDEST)
+            };
         }
         let channels = state.channels.max(1) as usize;
         let looping = state.mode == PLAYING || state.mode == OVERDUBBING;

@@ -125,7 +125,11 @@ impl Wav {
         let index = frame * self.channels + channel;
         if self.float {
             let v = f32::from_bits(word(bytes, self.start + index * 4));
-            if v.is_finite() { v } else { 0.0 }
+            if v.is_finite() {
+                v
+            } else {
+                0.0
+            }
         } else {
             half(bytes, self.start + index * 2) as u16 as i16 as f32 / 32768.0
         }
@@ -310,7 +314,11 @@ pub fn process(state: &mut State, p: &Ports) {
         let fill = state.fill as usize;
         for c in 0..ins {
             let x = p.input_channel(IN_AUDIO, c)[frame];
-            let x = if x.is_nan() { 0.0 } else { x.clamp(-LOUDEST, LOUDEST) };
+            let x = if x.is_nan() {
+                0.0
+            } else {
+                x.clamp(-LOUDEST, LOUDEST)
+            };
             state.sound[c][N + fill] = x;
             // What came in a partition ago, and what it was convolved into.
             let dry = state.sound[c][fill];
