@@ -448,6 +448,19 @@ fn events_on_their_way_are_given_when_a_latency_goes_to_nothing() {
 }
 
 #[test]
+fn events_on_their_way_are_given_when_an_edit_takes_the_latency_away() {
+    let (mut engine, mut runner) = start(&beside_late("ticks", "late"));
+    play(&mut engine, &mut runner, &[64, 64]);
+    assert!(runner.hits.is_empty());
+    // The late node becomes one that is on time: the new program reads the
+    // hits with no delay, and those at 50 and 100 are still due.
+    let mut next = edit(&engine, &mut runner, &beside_late("ticks", "later"));
+    play(&mut next, &mut runner, &[64, 64, 64]);
+    let at: Vec<u64> = runner.hits.iter().map(|(_, at)| *at).collect();
+    assert_eq!(at, vec![150, 150, 200, 200, 250, 300]);
+}
+
+#[test]
 fn a_delay_switched_to_another_node_does_not_keep_the_first_ones_sound() {
     // `u` and one of `b` and `c` are read by nobody: the compiler gives
     // their buffers to others, so a buffer is not who made it.

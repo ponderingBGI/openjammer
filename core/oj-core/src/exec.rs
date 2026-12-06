@@ -686,7 +686,7 @@ impl Engine {
     /// path or drop the notes it was holding back. A delay whose length
     /// changed starts from silence, as it does when a latency changes.
     fn carry_delays(&mut self, old: &Engine) {
-        if self.delays.is_empty() || old.delays.is_empty() {
+        if old.delays.is_empty() {
             return;
         }
         // Which node's output the step at `reader` reads in a slot of the
@@ -702,28 +702,31 @@ impl Engine {
         // What identifies a delay across programs.
         fn identity(
             program: &Program,
-            delay: &Delay,
+            at: usize,
+            input: usize,
+            source: Slot,
         ) -> Option<(String, String, usize, String, usize)> {
-            let step = &program.steps[delay.step];
-            let (from, out) = maker(program, delay.step, delay.source)?;
+            let step = &program.steps[at];
+            let (from, out) = maker(program, at, source)?;
             Some((
                 program.nodes[step.node as usize].clone(),
                 program.kinds[step.kind as usize].clone(),
-                delay.input,
+                input,
                 from.into(),
                 out,
             ))
         }
-        let before: BTreeMap<_, &Delay> = old
+        let mut before: BTreeMap<_, &Delay> = old
             .delays
             .iter()
-            .filter_map(|d| Some((identity(&old.program, d)?, d)))
+            .filter_map(|d| Some((identity(&old.program, d.step, d.input, d.source)?, d)))
             .collect();
         for index in 0..self.delays.len() {
-            let Some(key) = identity(&self.program, &self.delays[index]) else {
+            let delay = &self.delays[index];
+            let Some(key) = identity(&self.program, delay.step, delay.input, delay.source) else {
                 continue;
             };
-            let Some(was) = before.get(&key) else {
+            let Some(was) = before.remove(&key) else {
                 continue;
             };
             let delay = &mut self.delays[index];
@@ -745,6 +748,52 @@ impl Engine {
                 }
                 _ => {}
             }
+        }
+        // An event input that the new program reads on time still gives what
+        // was on its way in the old one, through a delay of none, as it does
+        // when a latency goes to nothing in one engine.
+        before.retain(|_, was| matches!(was.source, Slot::Event(_)) && !was.waiting.is_empty());
+        if before.is_empty() {
+            return;
+        }
+        let mut added = false;
+        for at in 0..self.program.steps.len() {
+            for input in 0..self.program.steps[at].ins.len() {
+                let source = self.program.steps[at].ins[input].slot;
+                if !matches!(source, Slot::Event(e) if e != NO_EVENTS)
+                    || self.delays.iter().any(|d| d.step == at && d.input == input)
+                {
+                    continue;
+                }
+                let Some(was) =
+                    identity(&self.program, at, input, source).and_then(|key| before.remove(&key))
+                else {
+                    continue;
+                };
+                let list = self.counts.len();
+                self.events
+                    .resize(self.events.len() + EVENTS_PER_BLOCK, Event::default());
+                self.counts.push(0);
+                let slot = Slot::Event(list as u32);
+                self.program.steps[at].ins[input].slot = slot;
+                let mut waiting = VecDeque::with_capacity(DELAYED_ROOM);
+                waiting.extend(was.waiting.iter().copied().take(DELAYED_ROOM));
+                self.delays.push(Delay {
+                    step: at,
+                    input,
+                    source,
+                    slot,
+                    channels: 1,
+                    frames: 0,
+                    line: Vec::new(),
+                    at: 0,
+                    waiting,
+                });
+                added = true;
+            }
+        }
+        if added {
+            self.delays.sort_by_key(|d| d.step);
         }
     }
 
