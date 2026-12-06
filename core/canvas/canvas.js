@@ -223,6 +223,7 @@ function hear(line) {
       const at = rest.indexOf(" ");
       state.values.set(rest.slice(0, at), rest.slice(at + 1));
       showValue(rest.slice(0, at));
+      showTransport();
       break;
     }
     case "failed":
@@ -819,6 +820,7 @@ function draw() {
   drawWires();
   drawNotes();
   watch();
+  showTransport();
   byId("empty").hidden = state.patch.nodes.size > 0 || !socket || socket.readyState !== WebSocket.OPEN;
 }
 
@@ -1960,6 +1962,54 @@ const played = {
   midi: null, // the browser's MIDI access, once it was asked for and given
   node: null, // the node the keys play
 };
+
+// ---- The transport -----------------------------------------------------------
+// The patch's ctl.transport, played from a bar beside the tools: play and
+// stop, its tempo, and the bar and beat, read from the outputs the canvas
+// watches like any other.
+
+const transportBar = byId("transport");
+const roll = byId("roll");
+const tempoField = byId("tempo");
+
+function theTransport() {
+  for (const [id, node] of state.patch.nodes) if (node.kind === "ctl.transport") return id;
+  return null;
+}
+
+function transportValue(id, name) {
+  return Number(state.values.get(`${id}.${name}`));
+}
+
+function showTransport() {
+  const id = theTransport();
+  transportBar.hidden = !id;
+  if (!id) return;
+  const rolling = transportValue(id, "playing") >= 0.5 || transportValue(id, "counting") >= 0.5;
+  roll.textContent = rolling ? "Stop" : "Play";
+  roll.setAttribute("aria-pressed", String(rolling));
+  const bpm = transportValue(id, "bpm");
+  if (document.activeElement !== tempoField && bpm > 0) tempoField.value = String(Math.round(bpm * 100) / 100);
+  const bar = transportValue(id, "bar_number") || 1;
+  const beat = transportValue(id, "beat_number") || 1;
+  byId("where").textContent = `${bar}.${beat}`;
+}
+
+async function transport(words) {
+  const id = theTransport();
+  if (!id) return;
+  const answer = await ask(`transport ${id} ${words}`);
+  if (!answer.ok) say(`Refused: ${reasons(answer)}`, "refused");
+}
+
+roll.addEventListener("click", () => {
+  const id = theTransport();
+  // Stop goes back to where play started, as the transport's stop does.
+  if (id) transport(transportValue(id, "playing") >= 0.5 || transportValue(id, "counting") >= 0.5 ? "stop" : "play");
+});
+tempoField.addEventListener("change", () => {
+  if (tempoField.value) transport(`tempo ${tempoField.value}`);
+});
 
 const sources = () => [...state.patch.nodes].filter(([, node]) => node.kind === "keys.in").map(([id]) => id).sort();
 

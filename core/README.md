@@ -116,6 +116,8 @@ A port line is `in|out <name> <flow> [<type>] [key=value ...]`.
 
 A wire joins two ports of the same flow and the same type. Anything else needs a converter kind between them, and `oj check` says so.
 
+An input may follow a node the patch has one of without a wire: `in click event trigger from=ctl.transport.click` reads the `click` output of the patch's one `ctl.transport` whenever the patch neither wires nor sets that input. The compiler puts the wire in; the patch file does not hold it. With no node of that kind the input is as an unwired one, and with two or more it must be wired to the one it follows, which `oj check` says. This is how every metronome and looper of a patch follows its transport (see [The transport](#the-transport)); the core knows nothing of what the node it follows is.
+
 ### Colour and text
 
 A `colour` is four numbers: red, green, blue and alpha in linear light, where 1 is full. A kind reads one with `p.colour(port)` and writes one with `p.set_colour(port, [r, g, b, a])`. `colour.hsv`, `colour.mix` and `colour.split` are the shipped kinds.
@@ -225,15 +227,37 @@ out audio  stream formats=as:audio   # gives what it was given
 | `audio.width`, `audio.multiply`, `audio.subtract`, `audio.limiter` | stereo width by mid and side, one sound times or minus another, a soft ceiling (the old app's Width, Multiplier, Subtract and master limiter) |
 | `audio.envelope`, `audio.sweep` | follow a level as a value; a filter swept by an LFO (a kind made of a patch) |
 | `ctl.lfo`, `ctl.pulse`, `note.steps` | a slow wave, a steady beat of triggers, a step sequence of notes |
+| `ctl.transport` | the patch's clock of beats: play, pause, stop, seek, tempo with glides, meter, loop, count-in and tempo maps; beats and bars as triggers on their exact frames (a host kind; see [The transport](#the-transport)) |
+| `audio.click` | a metronome: a click on each beat of the transport, louder and higher on the first of a bar, with no wire needed |
 | `ctl.scale`, `ctl.add`, `ctl.subtract`, `ctl.multiply` | maths on values: 0..1 onto a range, `a + b`, `a - b`, `a * b` |
 | `colour.hsv`, `colour.mix`, `colour.split` | colours, described above |
 | `text.join`, `text.number` | texts, described above |
 | `picture.fill`, `picture.plasma`, `picture.average`, `picture.blend` | pictures, described above |
 | `picture.comfyui`, `picture.openai` | make a picture from a text with a model (see [Making pictures with a model](#making-pictures-with-a-model)) |
-| `audio.out`, `audio.in`, `ctl.probe`, `ctl.print`, `picture.out`, `keys.in`, `midi.in` | host kinds, run by `oj` itself: hear, take a sound card's input, read numbers, print a text, show a picture, take notes played live |
+| `audio.out`, `audio.in`, `ctl.probe`, `ctl.print`, `picture.out`, `keys.in`, `midi.in`, `ctl.transport` | host kinds, run by `oj` itself: hear, take a sound card's input, read numbers, print a text, show a picture, take notes played live, keep time |
 | `clap.<plugin id>` | the CLAP plugins found on this computer by `oj plugins scan` (see [Plugins](#plugins)) |
 
 `oj kinds` lists them with their ports. `examples/space.oj` uses the effects and the maths together.
+
+### The transport
+
+`ctl.transport` is a patch's clock of beats, for a metronome and a looper on a bare canvas and for a timeline that drives it. It is a host kind whose code is the `oj-transport` crate, so a page runs it as `oj` does; `oj/host/ctl.transport/README.md` lists every port.
+
+```
+node clock ctl.transport bpm=96 per_bar=3
+node click audio.click
+node out   audio.out
+wire click.audio -> out.audio
+```
+
+- **Beats.** A beat is a quarter note, as BPM counts. `beat` fires on each beat of the meter (quarters in 4/4, eighths in 6/8) with its number in the bar, `bar` on each first beat with the bar's number, and `click` on each beat while it plays and while it counts in. `playing`, `counting`, `position` (beats), `bpm`, `bar_number` and `beat_number` are values, and `phase` is a stream of how far through its beat each frame is.
+- **On the exact frame.** A beat falls on the frame its tempo puts it, rounded to a whole frame and worked out from the tempo it is in, never added up block by block: at 133.33 BPM the 1,334 beats of ten minutes fall where exact arithmetic puts them, whatever the block size (`oj/tests/transport.rs`).
+- **Playing.** `play` plays from where it stands, after `count_in` bars of clicks; `pause` stands still; `stop` goes back to where play started, and a second `stop` to beat 0; `seek` goes to a beat on the trigger's frame. They are event inputs and `transport` requests to a served patch. `autoplay` (on by default) plays from the first block, so `oj render` plays from frame 0, the same on every run.
+- **Tempo and meter.** `bpm` changes the tempo from where the playhead is, with no jump, and `ramp` makes the change glide over that many beats. `per_bar` and `unit` change the meter from the bar the playhead is in. `loop` with `loop_from` and `loop_to` brings the playhead back on the very frame it reaches the end.
+- **A tempo map.** `map` takes a list of tempos (which may glide) and meters at beats, `tempo 0 120; tempo 32 140 ->; tempo 48 160; meter 0 4/4; meter 64 7/8`, with frames that can be pinned. While it is given it sets the time, and the playhead keeps its beat when it changes. This is how a timeline drives the transport: it sets or wires `map`, plays and seeks with the event inputs or `transport` requests, and reads `position` and `phase`.
+- `examples/metronome.oj` is a metronome in 3/4.
+- **One per patch.** `audio.click` follows the patch's transport with no wire (`from=` above). A kind such as a looper does the same with `in beat event trigger from=ctl.transport.beat`, and a `beat` wired by hand still works. A patch with two transports wires each follower to its own.
+- **Across an edit.** The transport's state is kept by node outside the engine, so an op that rebuilds the engine leaves the playhead where it was, on the same frame grid.
 
 ### Clocks
 
@@ -375,6 +399,7 @@ A client says `hello oj 1` and then one request a line. `oj tell` does the greet
 | `audio` | `audio off`, or the device the patch plays on and what it has played; then, when the patch hears a sound input, an `input ...` line for it (see [Live sound](#live-sound)) |
 | `note <node> on <key> [<velocity>]`, `note <node> off <key>`, `note <node> off all`, `note <node> bend <amount>`, `note <node> cc <controller> <value>`, `note <node> midi <bytes>`, each with `channel=<1 to 16>` and `at=<frame>` if wanted | `ok`: the note is played on a `keys.in` or `midi.in` node (see [Playing live](#playing-live)) |
 | `time` | `time <frame heard now> <frames made> <sample rate>`: the frames of the patch, counted from its start |
+| `transport [<node>] [<verb>]` | with no verb, a status line for each `ctl.transport` (or the one named): `transport <node> playing\|paused\|stopped\|counting position=<beats> bar=<n> beat=<n> bpm=<x> meter=<n>/<d> loop=<from>-<to>\|off count=<bars> map=given\|none frame=<frame>`, true at the start of that frame of the patch. `play` (or `continue`), `pause`, `stop` and `seek <beats>` act at the next block and are not edits. `tempo <bpm> [<ramp beats>]`, `meter <n>/<d>`, `loop <from> <to>`, `loop on\|off` and `count <bars>` are ops on its inputs, answered like an op. The node may be left out when the patch has one transport |
 | `notes` | `notes taken=<n> late=<n> most_late_ms=<ms> waiting=<n>`, then `midi <n> "<name>"` for each MIDI input that is open |
 | `missing` | `missing blob:<hash>[:name] (read by <node.port>, ...)` for each blob the patch names whose bytes are not here |
 | `plugins` | `plugin <node> <kind> starting\|running\|stopped\|missing latency=<frames> blocks=<n> late=<n> pid=<host> editor=open\|closed confined=yes\|no "<name or why>"` for each node of a plugin kind (see [Plugins](#plugins)), then `latency <frames>`: how late the patch's sound is |
@@ -388,7 +413,7 @@ A client says `hello oj 1` and then one request a line. `oj tell` does the greet
 | `blob <hash> <size> <offset> <base64>` | one piece of the bytes of a blob the patch lacks, in order from offset 0. Once all have come they are checked against the hash, kept in `song.oj.blobs` and given to the inputs that name them. Bytes the patch does not lack, a piece out of order, more than 256 MiB, or bytes that are not the ones the hash names are refused and let go |
 | `stop`, `bye` | end the service, or the conversation |
 
-To every client the engine also says `op <op>` for each op it took from anyone, `failed <reason>` when a node fails, `print <node> <text>` for a `ctl.print`, `layout <op>` for each op on the layout, `missing blob:<hash>...` once for each blob whose bytes are not here, `reloaded` when it took over a patch file that something else changed, `problem <reason>` when a file on disk, the sound device or a MIDI input could not be used, `underrun <times> <milliseconds>` when the sound card was given silence because the engine was late, `stopped <node> "<why>"` when a plugin node stopped, `editor <node> open|closed` when a plugin's editor opened or closed, `edited <node> <op>` with the op that undoes what a person just did in a plugin's editor, `exposed <node>.<port>`, `hidden <node>.<port>` and `learned <node>.<port>` when a plugin kind's ports change, `note <text>` for what a plugin node has to say once (a plugin that is missing, native code that runs), `played <node> <note>` when another client played a note (`played midi:<n> <note>` for a MIDI input), and `midi opened <n> "<name>"` and `midi closed "<name>"` when a MIDI input comes or goes.
+To every client the engine also says `op <op>` for each op it took from anyone, `failed <reason>` when a node fails, `print <node> <text>` for a `ctl.print`, `layout <op>` for each op on the layout, `missing blob:<hash>...` once for each blob whose bytes are not here, `reloaded` when it took over a patch file that something else changed, `problem <reason>` when a file on disk, the sound device or a MIDI input could not be used, `underrun <times> <milliseconds>` when the sound card was given silence because the engine was late, `stopped <node> "<why>"` when a plugin node stopped, `editor <node> open|closed` when a plugin's editor opened or closed, `edited <node> <op>` with the op that undoes what a person just did in a plugin's editor, `exposed <node>.<port>`, `hidden <node>.<port>` and `learned <node>.<port>` when a plugin kind's ports change, `note <text>` for what a plugin node has to say once (a plugin that is missing, native code that runs), `played <node> <note>` when another client played a note (`played midi:<n> <note>` for a MIDI input), `transport <node> ...` (the status line above) when a transport's motion, place, loop or map changed, and at most 30 times a second when only its tempo or meter did, and `midi opened <n> "<name>"` and `midi closed "<name>"` when a MIDI input comes or goes.
 
 - An op that would not compile is refused and changes nothing. The patch that last compiled keeps running whatever arrives.
 - The engine follows the files. Save the patch in an editor, or run `oj op` on it, and the engine takes the new file over; if it does not compile, the engine says why and keeps running the patch as it was. Edit a kind's `kind.rs` and the rebuilt kind takes the place of the old one between two blocks. Kinds are built on a thread of their own, so the patch does not wait for the compiler.
@@ -504,6 +529,7 @@ Open the link in a browser on the same computer. The engine hands out the page a
 - **Edit.** Drag a card by its head. Drag from one port to another to wire them, or press a port and then the port it goes to. Drag a number to turn it, or click it to type one; an empty field goes back to the default. Double-click the paper, or press `N`, to add a node. `Delete` removes what is chosen. `Shift`+click chooses one thing more, `Shift`+drag on the paper draws a frame that chooses what it touches (a box when all of it is inside), and `Ctrl+A` chooses everything; what is chosen together is moved by dragging one of it or with the arrow keys, and removed with `Delete`, each as one step for undo. `Ctrl+D` makes what is chosen again beside it, and `Ctrl+C` then `Ctrl+V` makes it again where the pointer is: copied nodes keep their values and the wires into them, an arrow between two copies joins the copies, and the copies are chosen. `Ctrl+Z` undoes and `Ctrl+Shift+Z` redoes, with the ops the engine answered.
 - **Playing.** While a `keys.in` node is chosen, or `Play` is pressed, the keys of the computer play it: `Z S X D C V ...` from C3 and `Q 2 W 3 E R ...` an octave up, as in a tracker; `-` and `=` move the octave. A bar shows the keys that are down, and the notes others play on the same node. The keys are found by where they lie, so the piano is the same on every keyboard layout. A key that is held repeats nothing, and every key is let go when the page loses the keyboard, is hidden or stops playing, so no note is left sounding. In this mode the piano keys and `-` and `=` play; everything else keeps its meaning (`Ctrl+Z`, `Delete`, the arrow keys, Tab), and `Esc` stops playing. Outside it the letters are the shortcuts below. Where the browser has Web MIDI, the `MIDI` button asks for its devices and passes what they play to the same node. The notes are not edits and are not in undo.
 - **Keyboard.** Everything is reachable with Tab: `Enter` on a port picks a wire up and `Enter` on another puts it down, the arrow keys move the chosen node or drawing, and the arrow keys in a number step it. `Keys` on the page lists them all.
+- **The transport.** When the patch has a `ctl.transport`, a bar beside the tools plays it and stops it (back to where play started), sets its tempo, and shows the bar and beat it is at.
 - **Several at once.** What `oj tell`, an agent, an editor or a second canvas changes shows on the page as it happens. A refusal is said in the line at the foot with the engine's reason, and `failed` and `print` lines are kept under `Told`.
 - **Places.** A patch with no layout is laid out by the page in columns along the wires, and nothing is written. The first time you move a node, every place is written to `song.oj.layout`.
 - **What it may do.** The link holds the word of the door after the `#`, where a browser keeps it to itself. The page may load its own files and talk to the door it came from, and nothing else. It is handed out to a browser on this computer only.
@@ -784,9 +810,10 @@ oj pin song.oj         # after a thaw, pin what is there now
 |---|---|
 | `oj-core/` | patch, ops, kind manifests, compiler, executor, clock timing, where a run lies in a kind's memory, merge rules, layout rules. `no_std`, no dependencies, no `unsafe` |
 | `oj/` | the `oj` command: kind discovery and build, the WebAssembly sandbox, the service, its socket and its WebSocket door, live sound, notes played live and MIDI devices, the merge log, the layout file, stored bytes, pins and the trust mode, WAV and PNG output |
-| `oj/host/` | the manifests and READMEs of host kinds that have them (`keys.in`, `midi.in`) |
+| `oj/host/` | the manifests and READMEs of host kinds that have them (`keys.in`, `midi.in`), and the README of `ctl.transport` |
 | `kinds/` | the shipped kinds |
 | `examples/` | patches that the tests render |
+| `oj-transport/` | the transport, `ctl.transport`: tempo maps and the playhead, run by `oj` and by `oj-web`. Its manifest is `oj-transport/kind.oj` |
 | `oj-wire/` | the shared memory between the engine and a plugin host, and the only unsafe code of the plugin path |
 | `oj-plughost/` | `oj-plughost`, the process plugins run in: it scans one plugin file, or hosts plugins for an engine, through `crates/ojhost` |
 | `oj-plugtest/` | the CLAP plugins the tests host: a gain, a tone, one that crashes and one that is slow |
@@ -806,6 +833,7 @@ oj pin song.oj         # after a thaw, pin what is there now
 - Signed kinds. Kinds built to native code: measured and left out, see "Freezing a patch".
 - In plugins: an editor embedded in the canvas rather than floating, and remembering a window's place per node, presets as a list, VST3 and AU (the app's JUCE host has them behind its own feature; they are not wired to the core yet), ramps of parameters a plugin has no port for (`more` values jump), sidechains and more than one audio port a side, a search over a plugin's parameters by more than name, the plugin picker of the canvas, a host per instance rather than per file, pinning a plugin with the patch (a grant is this computer's), and confining the host on macOS and Windows. A served patch that saves a plugin's state, or opens a plugin it did not use yet, holds the engine while it does (a few milliseconds for the test plugins). Plugins have been tested with the test plugins in `oj-plugtest` only, on Linux, not yet with plugins from other makers.
 - Hardware drivers.
+- In the transport: punch in and out, a declick on stop and on a jump (the old engine's), a transport that follows another (MIDI clock, Ableton Link), swing, and `transport` requests to a page that runs the module (a page runs the transport, but has no requests for it yet). A tempo map's glides are straight in beats per frame against beats, as in the old engine; other curves are not built.
 - Changing a kind's `State` layout resets that kind's nodes; there is no migration.
 - Stored bytes: a kind reads a whole blob from its own memory, so a large one counts in full against the kind's limit. A read-only view handed over in pieces, so that a 1 GB soundfont needs only the part that plays, would need an import and is not built. Kinds made of a patch hold no stored bytes of their own. A page fetches bytes for itself; the module does not ask for them.
 

@@ -303,6 +303,10 @@ button, summary { font: inherit; color: inherit; }
   transition: transform var(--fast), background-color var(--fast);
 }
 #tools summary::-webkit-details-marker, #told summary::-webkit-details-marker { display: none; }
+#transport { display: flex; align-items: center; gap: 6px; }
+#transport[hidden] { display: none; }
+#tempo { width: 5.5em; padding: 2px 6px; border: 2px solid var(--ink); border-radius: var(--radius-md); background: var(--node-white); font: 14px/1.4 var(--font-mono); }
+#where { min-width: 3.5em; color: var(--ink); font: 14px/1.6 var(--font-mono); font-variant-numeric: tabular-nums; }
 #tools button:hover:not(:disabled), #tools summary:hover, #told summary:hover { background: var(--surface-sand); transform: translateY(-1px); }
 #tools button:active:not(:disabled), #tools summary:active { transform: translateY(1px); }
 #tools button:disabled { color: var(--ink-soft); border-color: var(--ink-soft); box-shadow: none; opacity: 0.6; cursor: default; }

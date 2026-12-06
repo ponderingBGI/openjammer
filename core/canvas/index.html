@@ -28,6 +28,11 @@
   <button id="fit" type="button" title="Show the whole patch (F)">Fit</button>
   <button id="play" type="button" title="Play a keys.in node from the keyboard" aria-pressed="false">Play</button>
   <button id="midi" type="button" title="Play a keys.in node from a MIDI device in this browser" aria-pressed="false" hidden>MIDI</button>
+  <div id="transport" role="group" aria-label="Transport" hidden>
+    <button id="roll" type="button" title="Play or stop the transport" aria-pressed="false">Play</button>
+    <input id="tempo" type="number" min="10" max="999" step="any" inputmode="decimal" aria-label="Tempo in BPM" title="Tempo in BPM">
+    <output id="where" title="Bar and beat">1.1</output>
+  </div>
   <details id="keys">
     <summary>Keys</summary>
     <dl>
