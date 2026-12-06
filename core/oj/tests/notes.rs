@@ -863,3 +863,41 @@ fn a_flood_of_requests_does_not_starve_the_sound() {
     drop(client);
     serving.stop(&patch);
 }
+
+#[test]
+fn a_voice_is_one_key_on_one_channel_and_a_stolen_one_starts_quiet() {
+    // It keeps a core busy: the tests that time the sound wait for it.
+    let _alone = QUIET.write().unwrap_or_else(|e| e.into_inner());
+    let scratch = Scratch::new("voices");
+    let keys = To::Node("m".into());
+    // The same key on two channels: letting one go leaves the other.
+    let mut patch = Offline::new(&scratch, &from_midi(""));
+    patch.put(keys.clone(), Play::On(0, 60, 1.0));
+    patch.put(keys.clone(), Play::On(1, 60, 1.0));
+    patch.run(1);
+    patch.put(keys.clone(), Play::Off(0, 60));
+    assert!(!patch.falls_silent(), "channel 2 still holds its key");
+    patch.put(keys.clone(), Play::Off(1, 60));
+    assert!(patch.falls_silent());
+
+    // Eight voices at full loudness, then a ninth key with a slow attack
+    // takes the oldest voice: it rises from silence, as a new voice does.
+    let mut patch = Offline::new(&scratch, &from_midi(""));
+    for key in 60..68 {
+        patch.put(keys.clone(), Play::On(0, key, 1.0));
+    }
+    patch.run(10);
+    let slow = from_midi("").replace("attack=0.001", "attack=1");
+    patch.edit(&slow);
+    patch.put(keys.clone(), Play::On(0, 72, 1.0));
+    patch.run(1);
+    for key in 61..68 {
+        patch.put(keys.clone(), Play::Off(0, key));
+    }
+    // A twentieth of a second on, the others have faded and the new key
+    // has risen to a twentieth of its loudness.
+    patch.run(RATE as usize / 20 / oj::BLOCK);
+    let tail = &patch.heard[patch.heard.len() - 2 * oj::BLOCK..];
+    let peak = tail.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+    assert!(peak > 0.0 && peak < 0.05, "the stolen voice is at {peak}");
+}

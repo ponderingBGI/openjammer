@@ -3,11 +3,12 @@ const VOICES: usize = 8;
 /// Below this loudness a voice that is let go is silent and free.
 const QUIET: f32 = 0.0001;
 
-/// One voice: its key, where its wave is, how loud it is, whether its key
-/// is down, whether the pedal holds it, and when it started.
+/// One voice: its key and channel, where its wave is, how loud it is,
+/// whether its key is down, whether the pedal holds it, and when it started.
 #[derive(Clone, Copy)]
 pub struct Voice {
     key: u32,
+    channel: u32,
     phase: f32,
     loudness: f32,
     velocity: f32,
@@ -45,15 +46,21 @@ pub fn process(state: &mut State, p: &Ports) {
         // Notes take effect on their own frame, not at the block's start.
         while next < events.len() && events[next].frame as usize <= frame {
             if let Some(note) = events[next].note() {
-                let key = note.key as u32;
+                let (key, channel) = (note.key as u32, note.channel as u32);
                 if note.on {
-                    let at = choose(state, key);
+                    let at = choose(state, key, channel);
                     state.count += 1;
                     let voice = &mut state.voices[at];
-                    if voice.key != key || voice.loudness <= 0.0 {
+                    // A voice taken from another key starts its attack
+                    // from silence, as a free one does.
+                    if (voice.key, voice.channel) != (key, channel) {
+                        voice.loudness = 0.0;
+                    }
+                    if voice.loudness <= 0.0 {
                         voice.phase = 0.0;
                     }
                     voice.key = key;
+                    voice.channel = channel;
                     voice.velocity = note.velocity;
                     voice.down = 1;
                     voice.held = 0;
@@ -61,7 +68,7 @@ pub fn process(state: &mut State, p: &Ports) {
                     steps[at] = key_hz(key as f32 + bend) / rate;
                 } else {
                     for voice in state.voices.iter_mut() {
-                        if voice.key == key && voice.down == 1 {
+                        if (voice.key, voice.channel) == (key, channel) && voice.down == 1 {
                             voice.down = 0;
                             voice.held = pedal as u32;
                         }
@@ -95,12 +102,13 @@ pub fn process(state: &mut State, p: &Ports) {
     }
 }
 
-/// The voice for a new note of `key`: the one already playing that key, a
-/// silent one, or else the one that started first.
-fn choose(state: &State, key: u32) -> usize {
+/// The voice for a new note of `key` on `channel`: the one already playing
+/// that key there, a silent one, or else the one that started first.
+fn choose(state: &State, key: u32, channel: u32) -> usize {
     let voices = &state.voices;
     let sounding = |v: &Voice| v.loudness > 0.0 || v.down == 1;
-    if let Some(at) = voices.iter().position(|v| v.key == key && sounding(v)) {
+    let same = |v: &Voice| v.key == key && v.channel == channel;
+    if let Some(at) = voices.iter().position(|v| same(v) && sounding(v)) {
         return at;
     }
     if let Some(at) = voices.iter().position(|v| !sounding(v)) {

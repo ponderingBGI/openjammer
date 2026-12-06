@@ -1,6 +1,6 @@
 # A bass line to play along with. Serve it with --play and --ws 127.0.0.1:0,
-# open oj canvas examples/keys.oj and press the keys of the computer, or
-# say oj tell examples/keys.oj note keys on 64
+# open oj canvas examples/keys.oj, press Play (or choose the keys node) and
+# then the keys of the computer, or say oj tell examples/keys.oj note keys on 64
 node beat  ctl.pulse rate=4
 node steps note.steps s1=40 s2=40 s3=47 s4=40 s5=43 s6=40 s7=47 s8=45 velocity=0.6
 node bass  audio.pluck decay=0.3 level=0.4
