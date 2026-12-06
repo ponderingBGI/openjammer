@@ -147,7 +147,7 @@ export const OLD_TYPES_WITHOUT_KIND: Readonly<Partial<Record<NodeType, string>>>
     'canvas-output': 'a container is a kind made of a patch; going inside is not built',
     'input-panel': 'a container is a kind made of a patch; going inside is not built',
     'output-panel': 'a container is a kind made of a patch; going inside is not built',
-    song: 'the song timeline is not built for the core yet; its tracks and clips stay in the file you imported',
+    song: 'the song timeline is not built for the core yet; its tracks and clips stay in the old file',
 };
 
 const BY_KIND = new Map(FACE_TABLE.map((entry) => [entry.kind, entry]));

@@ -9,7 +9,7 @@
 
 .import-report-heading {
   margin: 0;
-  font-size: var(--text-xs);
+  font-size: var(--text-sm);
   font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -25,13 +25,13 @@
 
 /* The reason is a sentence to read, so it wraps rather than being cut. */
 .import-report-why {
-  font-size: var(--text-xs);
+  font-size: var(--text-sm);
   color: var(--text-secondary);
   line-height: 1.45;
 }
 
 .import-report-note {
   margin: 0;
-  font-size: var(--text-xs);
+  font-size: var(--text-sm);
   color: var(--text-muted);
 }
