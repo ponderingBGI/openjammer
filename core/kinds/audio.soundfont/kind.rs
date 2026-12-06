@@ -85,6 +85,8 @@ pub struct Voice {
     down: u32,
     held: u32,
     started: u32,
+    /// The note-on that started it, and its exclusive class.
+    note: u32,
     class: i32,
     /// Sample frames in the font's sample data: the end, and a loop.
     end: u32,
@@ -137,7 +139,9 @@ pub struct Voice {
 
 pub struct State {
     voices: [Voice; VOICES],
+    /// Voices and note-ons started so far.
     count: u32,
+    notes: u32,
 }
 
 /// Where the parts of a font lie: each is (start, count of records).
@@ -289,44 +293,41 @@ fn defaults() -> [i32; GENERATORS] {
     g[VELOCITY] = -1;
     g[SCALE_TUNING] = 100;
     g[ROOT_KEY] = -1;
+    g[KEY_RANGE] = 127 << 8;
+    g[VELOCITY_RANGE] = 127 << 8;
     g
 }
 
-/// Whether a zone's key and velocity ranges hold this note, and the
-/// generators of the zone written into `into` (set) or added to it.
+/// Write the generators of a zone into `into`, each replacing what was
+/// there. A preset zone (`preset`) may not move a sample's addresses or set
+/// what only an instrument says. The key and velocity ranges are kept as
+/// their two bytes.
 fn apply(
     font: &Font,
     bytes: &[u8],
     gens: (usize, usize),
     zone: (usize, usize),
-    key: u32,
-    velocity: u32,
     into: &mut [i32; GENERATORS],
-    add: bool,
-) -> bool {
+    preset: bool,
+) {
     for index in zone.0..zone.1 {
         let (number, amount, (low, high)) = font.generator(bytes, gens, index);
         match number {
-            KEY_RANGE if key < low || key > high => return false,
-            VELOCITY_RANGE if velocity < low || velocity > high => return false,
-            KEY_RANGE | VELOCITY_RANGE => {}
-            // Preset zones may not move a sample's addresses or replace
-            // what only an instrument says.
+            KEY_RANGE | VELOCITY_RANGE => into[number] = (low | high << 8) as i32,
             START_OFFSET | END_OFFSET | LOOP_START_OFFSET | LOOP_END_OFFSET | START_COARSE
             | END_COARSE | LOOP_START_COARSE | LOOP_END_COARSE | KEYNUM | VELOCITY
             | SAMPLE_MODES | EXCLUSIVE_CLASS | ROOT_KEY
-                if add => {}
-            n if n < GENERATORS => {
-                if add {
-                    into[n] += amount;
-                } else {
-                    into[n] = amount;
-                }
-            }
+                if preset => {}
+            n if n < GENERATORS => into[n] = amount,
             _ => {}
         }
     }
-    true
+}
+
+/// Whether the key and velocity ranges in `g` hold this note.
+fn holds(g: &[i32; GENERATORS], key: u32, velocity: u32) -> bool {
+    let inside = |range: i32, x: u32| (range as u32 & 0xff) <= x && x <= (range as u32 >> 8 & 0xff);
+    inside(g[KEY_RANGE], key) && inside(g[VELOCITY_RANGE], velocity)
 }
 
 /// The last generator of a zone, which names its instrument or sample when
@@ -453,35 +454,24 @@ fn start(state: &mut State, p: &Ports, font: &Font, bytes: &[u8], key: u32, velo
     let first_bag = half(bytes, font.phdr.0 + preset * 38 + 24) as usize;
     let last_bag =
         (half(bytes, font.phdr.0 + (preset + 1) * 38 + 24) as usize).min(font.pbag.1 - 1);
+    // A global zone's generators are where its local zones start from, its
+    // key and velocity ranges too; a local zone's own replace them. The
+    // preset's then add to the instrument's, past the ranges.
     let mut preset_global = [0i32; GENERATORS];
+    preset_global[KEY_RANGE] = 127 << 8;
+    preset_global[VELOCITY_RANGE] = 127 << 8;
+    state.notes += 1;
     for bag in first_bag..last_bag {
         let zone = font.zone(bytes, font.pbag, font.pgen, bag);
         let Some((INSTRUMENT, instrument)) = last(font, bytes, font.pgen, zone) else {
             if bag == first_bag {
-                apply(
-                    font,
-                    bytes,
-                    font.pgen,
-                    zone,
-                    key,
-                    midi_velocity,
-                    &mut preset_global,
-                    true,
-                );
+                apply(font, bytes, font.pgen, zone, &mut preset_global, true);
             }
             continue;
         };
         let mut preset_gens = preset_global;
-        if !apply(
-            font,
-            bytes,
-            font.pgen,
-            zone,
-            key,
-            midi_velocity,
-            &mut preset_gens,
-            true,
-        ) {
+        apply(font, bytes, font.pgen, zone, &mut preset_gens, true);
+        if !holds(&preset_gens, key, midi_velocity) {
             continue;
         }
         let instrument = instrument as u16 as usize;
@@ -496,34 +486,19 @@ fn start(state: &mut State, p: &Ports, font: &Font, bytes: &[u8], key: u32, velo
             let zone = font.zone(bytes, font.ibag, font.igen, bag);
             let Some((SAMPLE, sample)) = last(font, bytes, font.igen, zone) else {
                 if bag == first {
-                    apply(
-                        font,
-                        bytes,
-                        font.igen,
-                        zone,
-                        key,
-                        midi_velocity,
-                        &mut global,
-                        false,
-                    );
+                    apply(font, bytes, font.igen, zone, &mut global, false);
                 }
                 continue;
             };
             let mut gens = global;
-            if !apply(
-                font,
-                bytes,
-                font.igen,
-                zone,
-                key,
-                midi_velocity,
-                &mut gens,
-                false,
-            ) {
+            apply(font, bytes, font.igen, zone, &mut gens, false);
+            if !holds(&gens, key, midi_velocity) {
                 continue;
             }
-            for (g, add) in gens.iter_mut().zip(preset_gens.iter()) {
-                *g += add;
+            for (n, (g, add)) in gens.iter_mut().zip(preset_gens.iter()).enumerate() {
+                if !matches!(n, KEY_RANGE | VELOCITY_RANGE | INSTRUMENT | SAMPLE) {
+                    *g += add;
+                }
             }
             let sample = sample as u16 as usize;
             if sample + 1 < font.shdr.1 {
@@ -620,6 +595,7 @@ fn voice(
         down: 1,
         held: 0,
         started: state.count + 1,
+        note: state.notes,
         class: g[EXCLUSIVE_CLASS],
         end,
         loop_start,
@@ -678,14 +654,12 @@ fn voice(
         lowpass(&mut voice, rate);
     }
     state.count += 1;
-    // A new note of an exclusive class (a closed hi-hat) stops the others.
+    // A new note of an exclusive class (a closed hi-hat) stops the others
+    // of its class, an earlier note of the same key too, but not the other
+    // layers of its own note-on.
     if voice.class != 0 {
         for other in state.voices.iter_mut() {
-            if other.class == voice.class
-                && other.stage != IDLE
-                && other.started != voice.started
-                && other.key != key
-            {
+            if other.class == voice.class && other.stage != IDLE && other.note != voice.note {
                 other.stage = RELEASING;
                 other.release = exp(-9.226 / (0.005 * rate));
             }
@@ -758,7 +732,7 @@ fn modulate(v: &mut Voice, rate: f32) {
     let (lfo, vibrato) = (triangle(v.lfo[0], v.time), triangle(v.lfo[1], v.time));
     let cents = v.to_pitch[0] * lfo + v.to_pitch[1] * vibrato + v.to_pitch[2] * shape;
     v.pitch = exp2(cents as f64 / 1200.0);
-    v.swell = if v.to_volume > 0.05 {
+    v.swell = if abs(v.to_volume) > 0.05 {
         decibels(v.to_volume * lfo)
     } else {
         1.0
@@ -832,7 +806,6 @@ fn envelope(voice: &mut Voice) -> f32 {
     voice.level
 }
 
-/// e to the power `x`.
 /// A position past the end of the loop [start, end), wrapped back into it
 /// by whole lengths of the loop, however many a step went past.
 fn wrap(at: f64, start: f64, end: f64) -> f64 {
@@ -851,6 +824,7 @@ fn wrap(at: f64, start: f64, end: f64) -> f64 {
     at
 }
 
+/// e to the power `x`.
 fn exp(x: f32) -> f32 {
     exp2(x as f64 * core::f64::consts::LOG2_E) as f32
 }

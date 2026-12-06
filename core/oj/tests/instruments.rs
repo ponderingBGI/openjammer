@@ -779,8 +779,13 @@ struct FontSample {
 }
 
 /// A preset for [`soundfont`]: bank, number, its generators, and its
-/// instrument's zones, each a list of generators.
+/// instrument's zones, each a list of generators. Preset generators before
+/// a `(GLOBAL, 0)` make a global preset zone; an instrument zone without a
+/// sample (generator 53) first is the instrument's global zone.
 type FontPreset = (u16, u16, Vec<(u16, u16)>, Vec<Vec<(u16, u16)>>);
+
+/// Ends the generators of a global preset zone in a [`FontPreset`].
+const GLOBAL: u16 = 0xffff;
 
 /// A SoundFont 2 file: each preset `(bank, number, preset generators,
 /// instrument zones)` gets an instrument of its own whose zones are lists
@@ -840,9 +845,20 @@ fn soundfont(samples: &[FontSample], presets: &[FontPreset]) -> Vec<u8> {
             phdr.extend_from_slice(&v.to_le_bytes());
         }
         phdr.extend_from_slice(&[0; 12]);
+        let local = match preset_gens.iter().position(|g| g.0 == GLOBAL) {
+            Some(split) => {
+                pbag.extend_from_slice(&((pgen.len() / 4) as u16).to_le_bytes());
+                pbag.extend_from_slice(&[0, 0]);
+                for (n, a) in &preset_gens[..split] {
+                    gen(&mut pgen, *n, *a);
+                }
+                &preset_gens[split + 1..]
+            }
+            None => &preset_gens[..],
+        };
         pbag.extend_from_slice(&((pgen.len() / 4) as u16).to_le_bytes());
         pbag.extend_from_slice(&[0, 0]);
-        for (n, a) in preset_gens {
+        for (n, a) in local {
             gen(&mut pgen, *n, *a);
         }
         gen(&mut pgen, 41, i as u16);
@@ -1294,6 +1310,141 @@ fn a_soundfont_sounds_as_loud_as_the_old_node_tenth_by_tenth() {
             }
         }
     }
+}
+
+#[test]
+fn a_soundfont_starts_each_zone_from_its_global_zone() {
+    let scratch = Scratch::new("sf2global");
+    let range = |low: u16, high: u16| (43, low | high << 8);
+    let plain = vec![(54, 1), (53, 0)];
+    let font = scratch.0.join("global.sf2");
+    std::fs::write(
+        &font,
+        soundfont(
+            &[a220()],
+            &[
+                // 0: 10 dB on the global preset zone, 5 dB on its zone.
+                (
+                    0,
+                    0,
+                    vec![(48, 100), (GLOBAL, 0), (48, 50)],
+                    vec![plain.clone()],
+                ),
+                // 1: 5 dB on the zone alone.
+                (0, 1, vec![(48, 50)], vec![plain.clone()]),
+                // 2: an instrument whose global zone plays keys up to 60;
+                // its second zone has a range of its own, from 64.
+                (
+                    0,
+                    2,
+                    vec![],
+                    vec![
+                        vec![range(0, 60)],
+                        plain.clone(),
+                        vec![range(64, 127), (54, 1), (52, 100), (53, 0)],
+                    ],
+                ),
+                // 3: a preset whose global zone plays keys up to 60.
+                (0, 3, vec![range(0, 60), (GLOBAL, 0)], vec![plain.clone()]),
+            ],
+        ),
+    )
+    .unwrap();
+    let play = |preset: u32, key: u32| {
+        sides(&scratch.render(
+            &soundfont_patch(&format!("preset={preset}"), &format!("key={key}")),
+            &[(&font, "sf.font")],
+            "0.2",
+        ))
+        .0
+    };
+    // A zone's own attenuation replaces the global zone's, not adds to it.
+    assert_eq!(play(0, 57), play(1, 57));
+    // The global zone's range holds for a zone that has none of its own,
+    // and a zone's own range replaces it.
+    assert!(peak(&play(2, 57)) > 0.05);
+    assert_eq!(peak(&play(2, 62)), 0.0, "62 is outside the global range");
+    let (high, low) = (play(2, 69), play(2, 57));
+    assert!(peak(&high) > 0.05);
+    let want = 220.0 * 2f32.powf(13.0 / 12.0);
+    assert!(
+        (pitch(&high[4_000..], 48_000.0) - want).abs() < 0.3,
+        "69 plays the zone from 64, a semitone sharp"
+    );
+    assert!(peak(&low) > 0.05);
+    assert!(peak(&play(3, 57)) > 0.05);
+    assert_eq!(peak(&play(3, 69)), 0.0, "69 is outside the preset's range");
+}
+
+#[test]
+fn a_soundfont_note_stops_the_others_of_its_class_but_not_its_own_layers() {
+    let scratch = Scratch::new("sf2class");
+    let zone = vec![(54, 1), (57, 1), (53, 0)];
+    let font = scratch.0.join("class.sf2");
+    std::fs::write(
+        &font,
+        soundfont(
+            &[a220()],
+            &[
+                (0, 0, vec![], vec![zone.clone()]),
+                (0, 1, vec![], vec![zone.clone(), zone.clone()]),
+            ],
+        ),
+    )
+    .unwrap();
+    let play = |preset: u32, notes: &str| {
+        sides(&scratch.render(
+            &soundfont_patch(&format!("preset={preset}"), notes),
+            &[(&font, "sf.font")],
+            "0.5",
+        ))
+        .0
+    };
+    // The same key again at 0.2 s stops the first note in 5 ms: from then
+    // on only the second sounds.
+    let again = play(0, "key=57 key2=57 count2=1 on2=0.2");
+    let second = play(0, "key=57 on=0.2");
+    let from = 12_000;
+    let gap = apart(&again[from..], &second[from..]);
+    assert!(gap < 1e-6, "{gap} from the second note alone");
+    assert!(peak(&second[from..]) > 0.05);
+    // Two layers of one note in one class both sound.
+    let layered = play(1, "key=57");
+    let single = play(0, "key=57");
+    let twice: Vec<f32> = single.iter().map(|s| 2.0 * s).collect();
+    let gap = apart(&layered, &twice);
+    assert!(gap < 1e-6, "{gap} from two layers");
+}
+
+#[test]
+fn a_soundfont_lfo_can_make_a_note_quieter_as_it_rises() {
+    let scratch = Scratch::new("sf2lfo");
+    // The modulation LFO at 4 Hz, -10 dB on loudness: a quarter period in
+    // (62.5 ms) the note is 10 dB down, three quarters in 10 dB up.
+    let cents = (1200.0 * (4.0f64 / 8.176).log2()).round() as i16 as u16;
+    let font = scratch.0.join("lfo.sf2");
+    std::fs::write(
+        &font,
+        soundfont(
+            &[a220()],
+            &[(
+                0,
+                0,
+                vec![],
+                vec![vec![(54, 1), (22, cents), (13, (-100i16) as u16), (53, 0)]],
+            )],
+        ),
+    )
+    .unwrap();
+    let (l, _) =
+        sides(&scratch.render(&soundfont_patch("", "key=57"), &[(&font, "sf.font")], "0.3"));
+    // Windows of five cycles of 220 Hz around 62.5 ms and 187.5 ms.
+    let around = |ms: f32| rms(&l[(ms * 48.0) as usize - 545..(ms * 48.0) as usize + 546]);
+    let swing = 20.0 * (around(187.5) / around(62.5)).log10();
+    assert!(
+        swing > 15.0,
+        "{swing} dB between the quiet and the loud point"
+    );
 }
 
 // ---------------------------------------------------------------------------
