@@ -209,6 +209,8 @@ struct Held {
     carry: Vec<Waiting>,
     /// Whether it is a `midi.in`, which takes the devices' notes.
     midi: bool,
+    /// The device whose sustain pedal is down, if a device put it down.
+    pedal: Option<u16>,
 }
 
 impl Default for Held {
@@ -220,6 +222,7 @@ impl Default for Held {
             controls: [0.0; 128],
             carry: Vec::new(),
             midi: false,
+            pedal: None,
         }
     }
 }
@@ -250,9 +253,11 @@ impl Held {
             })
     }
 
-    /// Whether `device` put a key down that is down, or will be.
+    /// Whether `device` put a key or the pedal down that is down, or will
+    /// be.
     fn holds_any(&self, device: u16) -> bool {
-        self.from(device).iter().any(|k| *k != 0)
+        self.pedal == Some(device)
+            || self.from(device).iter().any(|k| *k != 0)
             || self
                 .carry
                 .iter()
@@ -330,19 +335,42 @@ impl Inbox {
                 "{MOST_WAITING} notes are waiting already: this one was not taken"
             ));
         }
+        self.let_go(frame, to, play);
+        Ok(())
+    }
+
+    /// Put in line a note that lets go: the release of a device that went
+    /// away, or a key-up for a client that left. It is never refused, as
+    /// nobody is left to ask again; there are no more of these than keys
+    /// that went down.
+    pub fn let_go(&mut self, frame: u64, to: To, play: Play) {
         // Mostly the last place; a note sent with a frame of its own may
         // belong further in.
         let at = self.waiting.partition_point(|w| w.frame <= frame);
         self.waiting.insert(at, Waiting { frame, to, play });
-        Ok(())
+    }
+
+    /// The frame of the last note-on waiting for `node` on channel `c` and
+    /// `key`, if one is.
+    pub fn last_on(&self, node: &str, c: u8, key: u8) -> Option<u64> {
+        let on = |w: &&Waiting| {
+            matches!(&w.to, To::Node(to) if to == node)
+                && matches!(w.play, Play::On(on, k, _) if on == c && k == key)
+        };
+        self.waiting.iter().rev().find(on).map(|w| w.frame)
     }
 
     /// The node ids of every note source the program runs. A node that is
     /// new starts with nothing held; one that is gone lets go of what it
-    /// held.
+    /// held, and the notes waiting for it are dropped, so that a node of
+    /// the same name put in later does not play them.
     pub fn prepare<'a>(&mut self, sources: impl Iterator<Item = &'a str>) {
         let sources: Vec<&str> = sources.collect();
         self.held.retain(|node, _| sources.contains(&node.as_str()));
+        self.waiting.retain(|w| match &w.to {
+            To::Node(node) => sources.contains(&node.as_str()),
+            To::Device(_) => true,
+        });
         for node in sources {
             self.held.entry(node.to_string()).or_default();
         }
@@ -542,6 +570,9 @@ impl Give<'_> {
             Play::Bend(_, amount) => held.bend = amount,
             Play::Control(c, number, v) => {
                 held.controls[number as usize] = v;
+                if number as usize == SUSTAIN {
+                    held.pedal = from.filter(|_| v >= 0.5);
+                }
                 if matches!(number as usize, SOUND_OFF | NOTES_OFF) {
                     released[c as usize] = held.keys[c as usize];
                 }
@@ -549,6 +580,11 @@ impl Give<'_> {
             // A device that went away lets go of the keys it put down; a
             // client's `off all` of every key.
             Play::Release => {
+                // The pedal of a device that went away comes up with it.
+                if from.is_some() && held.pedal == from {
+                    held.controls[SUSTAIN] = 0.0;
+                    held.pedal = None;
+                }
                 released = match from {
                     Some(d) => held.from(d),
                     None => held.keys,
@@ -675,6 +711,38 @@ mod tests {
             };
             assert_eq!(*play, want, "{i}");
         }
+    }
+
+    #[test]
+    fn a_release_is_taken_when_the_line_is_full_and_nothing_else_is() {
+        let mut inbox = Inbox::default();
+        for i in 0..MOST_WAITING {
+            let to = To::Node("keys".into());
+            inbox.put(i as u64, to, Play::On(0, 1, 1.0)).unwrap();
+        }
+        let to = To::Node("keys".into());
+        assert!(inbox.put(0, to.clone(), Play::On(0, 2, 1.0)).is_err());
+        // Letting go is never refused: a device that went away or a client
+        // that left cannot ask again.
+        inbox.let_go(0, To::Device(3), Play::Release);
+        inbox.let_go(0, to, Play::Off(0, 1));
+        assert_eq!(inbox.counts().waiting, MOST_WAITING + 2);
+    }
+
+    #[test]
+    fn notes_for_a_node_that_went_away_are_not_played_on_a_new_one() {
+        let mut inbox = Inbox::default();
+        inbox.prepare(["keys"].into_iter());
+        inbox
+            .put(1000, To::Node("keys".into()), Play::On(0, 1, 1.0))
+            .unwrap();
+        inbox.put(1000, To::Device(2), Play::On(0, 1, 1.0)).unwrap();
+        // An edit takes `keys` out, and another puts a new `keys` in.
+        inbox.prepare(["other"].into_iter());
+        inbox.prepare(["keys", "other"].into_iter());
+        inbox.begin(1000, 64);
+        let due: Vec<&To> = inbox.due.iter().map(|w| &w.to).collect();
+        assert_eq!(due, [&To::Device(2)]);
     }
 
     #[test]

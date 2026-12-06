@@ -629,3 +629,198 @@ fn a_release_of_more_keys_than_a_block_holds_lets_every_one_go() {
     }
     assert!(patch.falls_silent(), "every key-up is given");
 }
+
+#[test]
+fn a_device_pulled_out_with_its_pedal_down_lifts_it() {
+    let scratch = Scratch::new("pedal");
+    let mut patch = Offline::new(
+        &scratch,
+        &(from_midi("device=1") + "wire m.sustain -> synth.sustain\n"),
+    );
+    patch.player.sandbox.notes.listed = vec![5];
+    patch.put(To::Device(5), Play::On(0, 60, 1.0));
+    patch.put(To::Device(5), Play::Control(0, 64, 1.0));
+    patch.run(1);
+    patch.put(To::Device(5), Play::Off(0, 60));
+    assert!(!patch.falls_silent(), "the pedal holds the voice");
+    patch.player.sandbox.notes.listed = vec![];
+    patch.put(To::Device(5), Play::Release);
+    assert!(
+        patch.falls_silent(),
+        "the pedal of a device that went away is up"
+    );
+
+    // A client's pedal is the client's: a device going away leaves it.
+    let mut patch = Offline::new(
+        &scratch,
+        &(from_midi("") + "wire m.sustain -> synth.sustain\n"),
+    );
+    patch.player.sandbox.notes.listed = vec![5];
+    patch.put(To::Device(5), Play::On(0, 60, 1.0));
+    patch.put(To::Node("m".into()), Play::Control(0, 64, 1.0));
+    patch.run(1);
+    patch.put(To::Device(5), Play::Off(0, 60));
+    patch.player.sandbox.notes.listed = vec![];
+    patch.put(To::Device(5), Play::Release);
+    assert!(!patch.falls_silent(), "the client's pedal holds the voice");
+}
+
+/// A page at the WebSocket door, with only what a test needs.
+struct Page(std::net::TcpStream);
+
+impl Page {
+    /// Open the door of a patch served with `--ws`, and greet.
+    fn open(patch: &str) -> Page {
+        use std::io::Read;
+        let door = format!("{patch}.ws");
+        until("the door for pages is written down", || {
+            std::fs::read_to_string(&door).is_ok_and(|text| text.ends_with('\n'))
+        });
+        let found = std::fs::read_to_string(&door).unwrap();
+        let (address, word) = found.trim().split_once(' ').unwrap();
+        let address = address.strip_prefix("ws://").unwrap();
+        let mut stream = std::net::TcpStream::connect(address).unwrap();
+        let opening = format!(
+            "GET / HTTP/1.1\r\nHost: {address}\r\nUpgrade: websocket\r\n\
+             Connection: Upgrade\r\nOrigin: http://{address}\r\n\
+             Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
+        );
+        stream.write_all(opening.as_bytes()).unwrap();
+        let mut head = Vec::new();
+        let mut byte = [0u8; 1];
+        while !head.ends_with(b"\r\n\r\n") {
+            assert_eq!(stream.read(&mut byte).unwrap(), 1, "the door hung up");
+            head.push(byte[0]);
+        }
+        assert!(head.starts_with(b"HTTP/1.1 101"));
+        let mut page = Page(stream);
+        page.say(&format!("hello oj 1 {word}"));
+        assert_eq!(page.hear(), "ok oj 1");
+        page
+    }
+
+    fn say(&mut self, text: &str) {
+        self.0.write_all(&Page::frame(text)).unwrap();
+    }
+
+    /// A text as a page sends it: masked.
+    fn frame(text: &str) -> Vec<u8> {
+        let mask = [7u8, 99, 200, 31];
+        let mut frame = vec![0x81];
+        match text.len() {
+            n @ 0..=125 => frame.push(0x80 | n as u8),
+            n => {
+                frame.push(0x80 | 126);
+                frame.extend_from_slice(&(n as u16).to_be_bytes());
+            }
+        }
+        frame.extend_from_slice(&mask);
+        frame.extend(text.bytes().enumerate().map(|(i, b)| b ^ mask[i % 4]));
+        frame
+    }
+
+    fn hear(&mut self) -> String {
+        use std::io::Read;
+        let mut head = [0u8; 2];
+        self.0.read_exact(&mut head).unwrap();
+        let len = match head[1] {
+            126 => {
+                let mut more = [0u8; 2];
+                self.0.read_exact(&mut more).unwrap();
+                u16::from_be_bytes(more) as usize
+            }
+            127 => {
+                let mut more = [0u8; 8];
+                self.0.read_exact(&mut more).unwrap();
+                u64::from_be_bytes(more) as usize
+            }
+            n => n as usize,
+        };
+        let mut text = vec![0u8; len];
+        self.0.read_exact(&mut text).unwrap();
+        String::from_utf8(text).unwrap()
+    }
+
+    /// Say a request and read up to its `ok`.
+    fn ask(&mut self, line: &str) -> Vec<String> {
+        self.say(line);
+        let mut lines = Vec::new();
+        loop {
+            match self.hear() {
+                ok if ok == "ok" => return lines,
+                no if no == "refused" => panic!("{line}: {lines:?}"),
+                line => lines.push(line),
+            }
+        }
+    }
+}
+
+/// Serve `PLAYED` on the null device with a page door, and say whether
+/// what was heard at the end is silent: `play` gives the frame from which
+/// it must be, and the patch runs on half a second past it.
+fn heard_after(name: &str, play: impl FnOnce(&str, &mut Client) -> u64) -> bool {
+    let scratch = Scratch::new(name);
+    let patch = scratch.write("p.oj", PLAYED);
+    let capture = scratch.path("heard.wav");
+    let serving = Serving::start(
+        &patch,
+        &[
+            "--device",
+            "null",
+            "--latency",
+            "40",
+            "--capture",
+            &capture,
+            "--ws",
+            "127.0.0.1:0",
+        ],
+    );
+    let mut client = Client::new(&patch);
+    let quiet_from = play(&patch, &mut client);
+    while client.now() < quiet_from + RATE / 2 {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    drop(client);
+    serving.stop(&patch);
+    // The last fifth of a second: an engine held up by its clients plays
+    // gaps, so a frame of the patch is not a frame of the capture.
+    let heard = left(&capture);
+    heard[heard.len() - RATE as usize / 5..]
+        .iter()
+        .all(|s| *s == 0.0)
+}
+
+#[test]
+fn a_page_that_leaves_before_its_note_is_due_leaves_it_silent() {
+    let silent = heard_after("leaves", |patch, client| {
+        let mut page = Page::open(patch);
+        let on = client.now() + RATE / 2;
+        page.ask(&format!("note keys on 69 1 at={on}"));
+        drop(page);
+        // The note may start, but it is let go at once.
+        on + RATE / 10
+    });
+    assert!(silent, "the note of a page that left sounds on");
+}
+
+#[test]
+fn a_page_that_does_not_read_is_let_go_and_so_are_its_keys() {
+    let silent = heard_after("evicted", |patch, client| {
+        let mut page = Page::open(patch);
+        page.ask("note keys on 69 1");
+        // It asks and asks and never reads: the engine lets it go once
+        // more is waiting for it than it may hold.
+        for _ in 0..1500 {
+            // Once it is let go, its door is shut.
+            if page.0.write_all(&Page::frame("kinds")).is_err() {
+                break;
+            }
+        }
+        let (ok, lines) = client.ask("notes");
+        assert!(ok, "{lines:?}");
+        let then = client.now();
+        drop(page);
+        then + RATE / 10
+    });
+    assert!(silent, "the keys of a page that was let go sound on");
+}

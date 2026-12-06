@@ -860,11 +860,8 @@ impl Service {
                 Seen::Closed(device, name) => {
                     // A device pulled out with keys down lets them go.
                     let now = self.due(Instant::now());
-                    let _ = self
-                        .player
-                        .sandbox
-                        .notes
-                        .put(now, To::Device(device), Play::Release);
+                    let notes = &mut self.player.sandbox.notes;
+                    notes.let_go(now, To::Device(device), Play::Release);
                     lines.push(format!("midi closed {}", Const::Text(name)));
                 }
                 Seen::Problem(problem) => lines.push(format!("problem {problem}")),
@@ -962,12 +959,21 @@ impl Service {
     /// A client left: the keys it holds down are let go now.
     fn let_go(&mut self, down: Vec<(String, u8, u8)>) {
         let now = self.due(Instant::now());
+        let notes = &mut self.player.sandbox.notes;
         for (node, channel, key) in down {
-            let _ = self
-                .player
-                .sandbox
-                .notes
-                .put(now, To::Node(node), Play::Off(channel, key));
+            // A key that is to go down later, at a frame of its own, comes
+            // up after that: a page that left leaves nothing sounding.
+            let frame = notes
+                .last_on(&node, channel, key)
+                .map_or(now, |f| f.max(now));
+            notes.let_go(frame, To::Node(node), Play::Off(channel, key));
+        }
+    }
+
+    /// Let a client go, and the keys it holds down.
+    fn drop_client(&mut self, client: u64) {
+        if let Some(left) = self.clients.remove(&client) {
+            self.let_go(left.down);
         }
     }
 
@@ -978,7 +984,7 @@ impl Service {
         };
         // A client that does not read is let go, so it holds nothing up.
         if full {
-            self.clients.remove(&client);
+            self.drop_client(client);
         }
     }
 
@@ -1014,11 +1020,7 @@ impl Service {
             Said::Joined(_, out, _, _) => {
                 let _ = out.try_send("refused".to_string());
             }
-            Said::Left(client) => {
-                if let Some(left) = self.clients.remove(&client) {
-                    self.let_go(left.down);
-                }
-            }
+            Said::Left(client) => self.drop_client(client),
             Said::Line(client, line, at) => self.line(client, &line, at),
             Said::File(text) => match self.reload(&text) {
                 Ok(()) => {
@@ -1212,12 +1214,7 @@ impl Service {
         }
         let answer: Result<Vec<String>, Vec<String>> = match words.as_slice() {
             [] => return,
-            ["bye"] => {
-                if let Some(left) = self.clients.remove(&client) {
-                    self.let_go(left.down);
-                }
-                return;
-            }
+            ["bye"] => return self.drop_client(client),
             ["note", rest @ ..] => self.note(client, rest, at),
             ["time"] => Ok(vec![format!(
                 "time {} {} {}",
