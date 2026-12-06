@@ -379,6 +379,7 @@ fn clients_play_stop_and_move_a_served_transport_and_all_hear_it() {
         sound: None,
         input: None,
         midi: None,
+        or_default: false,
     };
     // A client connects once the service says it listens, which is after
     // its address is written down, however it listens.
@@ -504,6 +505,7 @@ fn a_client_fires_a_trigger_input_wired_or_not() {
         sound: None,
         input: None,
         midi: None,
+        or_default: false,
     };
     let (listening, heard) = mpsc::channel();
     let served = std::thread::spawn(move || {

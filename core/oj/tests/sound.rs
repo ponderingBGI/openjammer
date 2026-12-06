@@ -61,12 +61,18 @@ struct Serving(Child);
 
 impl Serving {
     fn start(patch: &str, more: &[&str]) -> Serving {
+        Serving::start_testing(patch, more, "1")
+    }
+
+    /// Serve with [`oj::sound::TEST_DEVICES`] set to `testing`: `slow` to
+    /// take ten seconds to list the devices.
+    fn start_testing(patch: &str, more: &[&str], testing: &str) -> Serving {
         let child = Command::new(env!("CARGO_BIN_EXE_oj"))
             .args(["serve", patch])
             .args(more)
             .env("OJ_STORE", "")
-            // A device that opens and does not start, for the fallback test.
-            .env(oj::sound::TEST_DEVICES, "1")
+            // Devices that do not start or are lost, for the fallback tests.
+            .env(oj::sound::TEST_DEVICES, testing)
             .stdout(std::process::Stdio::null())
             .spawn()
             .expect("oj serve starts");
@@ -1179,6 +1185,8 @@ fn a_running_engine_lists_its_devices_and_moves_to_another_latency_and_rate_keep
     );
     let ms: f64 = now["latency_ms"].parse().unwrap();
     assert!((10.0..12.0).contains(&ms), "{said}");
+    // What was asked is said apart from what the card ended up with.
+    assert_eq!(now["asked_ms"], "10.0", "{said}");
     // What the old card took ends in a fade, not a cut: it is written when
     // the old null device is let go.
     let (_, took) = wav(&capture);
@@ -1221,10 +1229,12 @@ fn a_running_engine_lists_its_devices_and_moves_to_another_latency_and_rate_keep
     let (ok, said) = oj(&["tell", &patch, "watch lfo.value"]);
     assert!(ok && said.contains("value lfo.value"), "{said}");
 
-    // A rate below what a card plays, and a latency out of range, are
-    // refused and change nothing.
+    // A rate below or above what a card plays, and a latency out of range,
+    // are refused and change nothing.
     let (ok, said) = oj(&["tell", &patch, "audio rate 1000"]);
-    assert!(!ok && said.contains("8000 or more"), "{said}");
+    assert!(!ok && said.contains("8000 to 384000"), "{said}");
+    let (ok, said) = oj(&["tell", &patch, "audio rate 100000000"]);
+    assert!(!ok && said.contains("8000 to 384000"), "{said}");
     let (ok, said) = oj(&["tell", &patch, "audio latency 0.5"]);
     assert!(!ok && said.contains("3 to 2000"), "{said}");
     assert_eq!(audio(&patch)["rate"], "44100");
@@ -1320,6 +1330,12 @@ fn the_rate_is_kept_while_a_take_records_or_a_transport_rolls() {
     assert!(!ok && said.contains("transport t is playing"), "{said}");
     let (ok, said) = oj(&["tell", &patch, "transport stop"]);
     assert!(ok, "{said}");
+    // The stop is heard at the next block.
+    let asked = Instant::now();
+    while audio(&patch)["rolling"] != "0" {
+        assert!(asked.elapsed() < Duration::from_secs(5), "it never stopped");
+        std::thread::sleep(Duration::from_millis(20));
+    }
     let (ok, said) = oj(&["tell", &patch, "audio rate 44100"]);
     assert!(ok, "{said}");
 
@@ -1401,5 +1417,264 @@ fn an_input_that_cannot_be_opened_at_the_start_gives_way_with_or_default() {
         "{said}"
     );
     assert!(!said.contains("input device="), "{said}");
+    serving.stop(&patch);
+}
+
+/// A served patch that hears `input` (mono, 48 kHz) as its input file and
+/// plays it on the null device, capturing what it played.
+fn hearing(scratch: &Scratch, input: &[f32], more: &[&str]) -> (String, String, Serving) {
+    let file = scratch.path("in.wav");
+    oj::wav::write(Path::new(&file), input, 1, 48_000).unwrap();
+    let patch = scratch.write(
+        "p.oj",
+        "node mic audio.in\nnode out audio.out\nwire mic.audio -> out.audio\n",
+    );
+    let capture = scratch.path("heard.wav");
+    let mut args = vec![
+        "--device",
+        "null",
+        "--capture",
+        &capture,
+        "--input-file",
+        &file,
+    ];
+    args.extend(more);
+    let serving = Serving::start(&patch, &args);
+    (patch, capture, serving)
+}
+
+#[test]
+fn an_input_turned_off_is_silence_not_its_last_block_again() {
+    let _quiet = QUIET.read().unwrap_or_else(|e| e.into_inner());
+    let scratch = Scratch::new("input-off");
+    let (patch, capture, serving) = hearing(&scratch, &vec![0.5; 4 * 48_000], &[]);
+    std::thread::sleep(Duration::from_millis(500));
+    let (ok, said) = oj(&["tell", &patch, "audio input off"]);
+    assert!(ok, "{said}");
+    std::thread::sleep(Duration::from_millis(500));
+    serving.stop(&patch);
+    let (_, heard) = wav(&capture);
+    let left: Vec<f32> = heard.iter().step_by(2).copied().collect();
+    assert!(left.iter().any(|s| *s > 0.4), "the input was heard");
+    let tail = &left[left.len() - 9_600..];
+    let loud = tail.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+    assert!(loud < 1e-4, "the last block is heard again: {loud}");
+}
+
+#[test]
+fn an_input_file_goes_on_from_where_it_was_when_the_output_changes_at_one_rate() {
+    let _quiet = QUIET.read().unwrap_or_else(|e| e.into_inner());
+    let scratch = Scratch::new("input-kept");
+    let (patch, _, serving) = hearing(&scratch, &noise(4 * 48_000, 1), &[]);
+    std::thread::sleep(Duration::from_millis(600));
+    let taken = input_taken(&patch);
+    assert!(taken > 9_600, "{taken}");
+    let (ok, said) = oj(&["tell", &patch, "audio latency 20"]);
+    assert!(ok, "{said}");
+    let now: u64 = fields(&said, "input device=")["taken"].parse().unwrap();
+    assert!(
+        now >= taken,
+        "the file was read again from its start: {now} < {taken}"
+    );
+    serving.stop(&patch);
+}
+
+#[test]
+fn a_capture_that_cannot_be_written_as_the_card_changes_is_said() {
+    let _quiet = QUIET.read().unwrap_or_else(|e| e.into_inner());
+    let scratch = Scratch::new("capture-lost");
+    let patch = scratch.write(
+        "p.oj",
+        "node osc audio.sine freq=220 level=0.5\nnode out audio.out\nwire osc.audio -> out.audio\n",
+    );
+    let capture = scratch.path("away/c.wav");
+    std::fs::create_dir_all(scratch.path("away")).unwrap();
+    let serving = Serving::start(&patch, &["--device", "null", "--capture", &capture]);
+    std::thread::sleep(Duration::from_millis(200));
+    std::fs::remove_dir_all(scratch.path("away")).unwrap();
+    let (ok, said) = oj(&["tell", &patch, "audio latency 20", "--listen", "0.3"]);
+    assert!(ok, "it plays on: {said}");
+    assert!(
+        said.contains("problem the sound device: ") && said.contains("c.wav"),
+        "{said}"
+    );
+    serving.stop(&patch);
+}
+
+#[test]
+fn a_capture_that_cannot_be_written_never_gives_way_to_the_default() {
+    let scratch = Scratch::new("capture-strict");
+    let patch = scratch.write("p.oj", "node out audio.out\n");
+    let capture = scratch.path("no/such/folder/c.wav");
+    let (ok, said) = oj(&[
+        "serve",
+        &patch,
+        "--device",
+        "null",
+        "--capture",
+        &capture,
+        "--or-default",
+    ]);
+    assert!(!ok && said.contains("--capture"), "{said}");
+}
+
+#[test]
+fn an_input_only_service_gives_way_to_no_input_with_or_default() {
+    let scratch = Scratch::new("input-only");
+    let patch = scratch.write(
+        "p.oj",
+        "node mic audio.in\nnode out audio.out\nwire mic.audio -> out.audio\n",
+    );
+    let serving = Serving::start(&patch, &["--input", "no such input", "--or-default"]);
+    let (ok, said) = oj(&["tell", &patch, "audio"]);
+    assert!(ok && said.contains("hears no input"), "{said}");
+    serving.stop(&patch);
+}
+
+#[test]
+fn a_device_lost_and_back_tells_every_client_the_audio_changed() {
+    let _quiet = QUIET.read().unwrap_or_else(|e| e.into_inner());
+    let scratch = Scratch::new("losing");
+    let patch = scratch.write(
+        "p.oj",
+        "node osc audio.sine freq=220 level=0.5\nnode out audio.out\nwire osc.audio -> out.audio\n",
+    );
+    let serving = Serving::start(&patch, &["--device", "null-losing"]);
+    let (ok, said) = oj(&["tell", &patch, "audio", "--listen", "3"]);
+    assert!(ok, "{said}");
+    assert!(said.contains("audio changed"), "{said}");
+    serving.stop(&patch);
+}
+
+/// A client of a served patch: its lines come on a channel, so that a test
+/// waits for them for a while only.
+fn client(
+    patch: &str,
+) -> (
+    std::sync::mpsc::Receiver<String>,
+    Box<dyn std::io::Write + Send>,
+) {
+    use std::io::BufRead;
+    let (read, write) = oj::serve::connect(Path::new(patch)).unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for line in read.lines() {
+            let Ok(line) = line else { break };
+            if tx.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    (rx, write)
+}
+
+#[test]
+fn a_slow_listing_holds_up_no_request_and_is_given_up_in_time() {
+    use std::io::Write;
+    let _quiet = QUIET.read().unwrap_or_else(|e| e.into_inner());
+    let scratch = Scratch::new("slow-listing");
+    let patch = scratch.write(
+        "p.oj",
+        "node osc audio.sine freq=220 level=0.5\nnode out audio.out\nwire osc.audio -> out.audio\n",
+    );
+    let serving = Serving::start_testing(&patch, &["--device", "null"], "slow");
+    let (heard, mut write) = client(&patch);
+    let asked = Instant::now();
+    writeln!(write, "devices").unwrap();
+    writeln!(write, "set osc.freq 330").unwrap();
+    write.flush().unwrap();
+    // What came after `devices` is done at once, though its answer waits.
+    loop {
+        let (ok, now) = oj(&["tell", &patch, "patch"]);
+        if ok && (now.contains("osc.freq 330") || now.contains("freq=330")) {
+            break;
+        }
+        assert!(
+            asked.elapsed() < Duration::from_secs(1),
+            "the set waited: {now}"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let next = || {
+        heard
+            .recv_timeout(Duration::from_secs(6))
+            .expect("an answer")
+    };
+    let why = next();
+    assert!(why.contains("within 3 seconds"), "{why}");
+    assert!(asked.elapsed() < Duration::from_secs(5));
+    assert_eq!(next(), "refused");
+    // The set's answer comes after, in order: what it did, then `ok`.
+    let mut after = vec![next()];
+    while after.last().map(String::as_str) != Some("ok") {
+        after.push(next());
+    }
+    assert!(
+        after.iter().any(|l| l.contains("osc.freq 330")),
+        "{after:?}"
+    );
+
+    // A client said too much while it waits: the listing is given up at
+    // once.
+    let (heard, mut write) = client(&patch);
+    let asked = Instant::now();
+    writeln!(write, "devices").unwrap();
+    for _ in 0..600 {
+        writeln!(write, "audio").unwrap();
+    }
+    write.flush().unwrap();
+    let next = || {
+        heard
+            .recv_timeout(Duration::from_secs(6))
+            .expect("an answer")
+    };
+    let why = next();
+    assert!(why.contains("too much"), "{why}");
+    assert!(asked.elapsed() < Duration::from_secs(2));
+    assert_eq!(next(), "refused");
+    assert!(next().starts_with("audio device="));
+    serving.stop(&patch);
+}
+
+#[test]
+fn moving_between_cards_loses_no_block_of_the_patch() {
+    let _quiet = QUIET.read().unwrap_or_else(|e| e.into_inner());
+    let scratch = Scratch::new("no-block-lost");
+    let patch = scratch.write(
+        "p.oj",
+        "node osc audio.sine freq=220 level=0.5\nnode out audio.out\nwire osc.audio -> out.audio\n",
+    );
+    let serving = Serving::start(&patch, &["--device", "null", "--latency", "40"]);
+    std::thread::sleep(Duration::from_millis(200));
+    let (heard, mut write) = client(&patch);
+    use std::io::Write;
+    for n in 0..30 {
+        writeln!(write, "audio latency {}", if n % 2 == 0 { 20 } else { 40 }).unwrap();
+    }
+    write.flush().unwrap();
+    let mut oks = 0;
+    while oks < 30 {
+        let line = heard
+            .recv_timeout(Duration::from_secs(10))
+            .expect("answers");
+        oks += usize::from(line == "ok");
+        assert_ne!(line, "refused");
+    }
+    std::thread::sleep(Duration::from_millis(300));
+    let (ok, said) = oj(&["tell", &patch, "time"]);
+    assert!(ok, "{said}");
+    let line = said.lines().find(|l| l.starts_with("time ")).expect(&said);
+    let words: Vec<f64> = line
+        .split_whitespace()
+        .skip(1)
+        .map(|w| w.parse().unwrap())
+        .collect();
+    let (heard, made) = (words[0], words[1]);
+    let ahead = count(&patch, "ahead") as f64;
+    // The patch is as far ahead of the card as its ring holds, no more.
+    assert!(
+        made - heard <= ahead + 1_024.0,
+        "made {made}, heard {heard}, ahead {ahead}"
+    );
     serving.stop(&patch);
 }
