@@ -14,9 +14,9 @@
  */
 
 import type { CoreGraphBinding } from './coreGraph';
-import { blobName, sha256Hex, type MissingBlob, BLOB_MAX } from './coreLive';
+import { blobName, parseBlobRef, sha256Hex, type MissingBlob, BLOB_MAX } from './coreLive';
 import { refreshMissing } from './coreLiveStore';
-import { asWav, loadBlob } from './coreSamples';
+import { asWav, loadBlob, WAV_KINDS } from './coreSamples';
 
 /** What became of one missing blob. */
 export type RelinkResult =
@@ -25,11 +25,19 @@ export type RelinkResult =
 
 const stem = (name: string) => name.replace(/\.[^.]*$/, '').toLowerCase();
 
-/** Whether a file is a likely stand-in for a missing blob, by its name. */
+/** The endings of the sound files a page can make a WAV of. */
+const SOUND_FILE = /\.(wav|mp3|ogg|flac|aiff?|m4a)$/i;
+
+/**
+ * Whether a file is a likely stand-in for a missing blob, by its name: the
+ * same name, or (a sound file only, since only sound is converted) the same
+ * stem with another ending. `kick.txt` is never `kick.wav`.
+ */
 export function namesMatch(missing: MissingBlob, fileName: string): boolean {
     if (!missing.name) return false;
     const name = blobName(fileName);
-    return name === missing.name || (stem(name) === stem(missing.name) && stem(name) !== '');
+    if (name === missing.name) return true;
+    return SOUND_FILE.test(name) && stem(name) === stem(missing.name) && stem(name) !== '';
 }
 
 /** The file of a list a missing blob is best found in: the same name first, then the same stem. */
@@ -51,7 +59,10 @@ async function sameBytes(file: File, hash: string, wav: boolean): Promise<Uint8A
 
 /** Supply a missing blob from a file: its own bytes if they are the same, else the file replaces it where it was read. */
 export async function relinkBlob(binding: CoreGraphBinding, missing: MissingBlob, file: File): Promise<RelinkResult> {
-    const wav = /\.wav$/i.test(missing.name) || missing.readers.some((reader) => /\.(sample|zone\d*)$/.test(reader));
+    // A WAV the kinds read, by what reads it (a sampler, a sample, a convolution's
+    // impulse), not only by the name; a SoundFont or a plugin's state stays raw.
+    const kindOf = (reader: string) => binding.session.patch.nodes.get(reader.slice(0, reader.lastIndexOf('.')))?.kind ?? '';
+    const wav = /\.wav$/i.test(missing.name) || missing.readers.some((reader) => WAV_KINDS.has(kindOf(reader)));
     const same = await sameBytes(file, missing.hash, wav);
     if (same) {
         const answer = await binding.session.sendBlob(missing.hash, same);
@@ -61,13 +72,19 @@ export async function relinkBlob(binding: CoreGraphBinding, missing: MissingBlob
             : { hash: missing.hash, how: 'refused', file: file.name, why: answer.reasons.join('; ') || 'the engine did not take the bytes' };
     }
     if (missing.readers.length === 0) return { hash: missing.hash, how: 'refused', file: file.name, why: 'no input reads it, and the file holds other bytes' };
+    let replaced = 0;
     for (const reader of missing.readers) {
         const dot = reader.lastIndexOf('.');
+        // Read again before each: an input may have been given another file meanwhile, which stays.
+        const now = parseBlobRef(binding.session.patch.nodes.get(reader.slice(0, dot))?.sets.get(reader.slice(dot + 1)) ?? '');
+        if (now?.hash !== missing.hash) continue;
+        replaced++;
         let why: string | null = null;
         await loadBlob(binding, reader.slice(0, dot), reader.slice(dot + 1), file, (load) => {
             if (load.stage === 'refused') why = load.reason;
         }, wav ? 'wav' : 'raw');
         if (why) return { hash: missing.hash, how: 'refused', file: file.name, why };
     }
+    if (replaced === 0) return { hash: missing.hash, how: 'refused', file: file.name, why: 'no input reads it any more' };
     return { hash: missing.hash, how: 'replaced', file: file.name };
 }

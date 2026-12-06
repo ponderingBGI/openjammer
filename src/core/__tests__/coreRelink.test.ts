@@ -15,5 +15,9 @@ describe('finding a missing sample by name', () => {
         expect(namesMatch(blob(''), 'kick.wav')).toBe(false);
         expect(fileFor(blob('kick.wav'), [file('kick.mp3'), file('kick.wav')])?.name).toBe('kick.wav');
         expect(fileFor(blob('kick.wav'), [file('snare.wav')])).toBeNull();
+        // Only a sound file stands in by its stem.
+        expect(namesMatch(blob('kick.wav'), 'kick.txt')).toBe(false);
+        expect(fileFor(blob('kick.wav'), [file('kick.txt'), file('Kick.mp3')])?.name).toBe('Kick.mp3');
+        expect(namesMatch(blob('piano.sf2'), 'piano.sf2')).toBe(true);
     });
 });

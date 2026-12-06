@@ -108,6 +108,8 @@ interface Item {
      * as one step of undo; the lines it refused are put here with its reason.
      */
     each?: Array<{ line: string; why: string }>;
+    /** With `each`: the lines the engine took, shared with whoever enqueued the item. */
+    taken?: string[];
 }
 
 /** Something the engine or this binding said a person should know. */
@@ -342,6 +344,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             }
         }
         item.lines = applied;
+        item.taken?.push(...applied);
         return { ok: true, undo, reasons: [] as string[] };
     };
 
@@ -646,7 +649,19 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 if (id) reserved.add(id);
             }
             return new Promise((resolve) => {
-                enqueue({ build: () => [...lines], record: true, batch: null, label, each: refused, after: () => resolve(refused) });
+                const taken: string[] = [];
+                enqueue({
+                    build: () => [...lines], record: true, batch: null, label, each: refused, taken,
+                    after: (ok) => {
+                        // Cancelled (the binding went away before or while it ran):
+                        // every line neither taken nor refused was never asked for.
+                        if (!ok || detached) {
+                            const answered = new Set([...taken, ...refused.map((r) => r.line)]);
+                            for (const line of lines) if (!answered.has(line)) refused.push({ line, why: 'not applied: the patch was let go before it was asked for' });
+                        }
+                        resolve(refused);
+                    },
+                });
             });
         },
         onNotice(listener) {
