@@ -12,6 +12,7 @@ import { useGraphStore } from '../../store/graphStore';
 import { useCoreRuntime } from '../coreRuntime';
 import { CoreValueHub } from '../coreValues';
 import { CORE_PLUGIN_PREFIX, emptyOverlay, genericDefinition, projectGraph, type CoreModel } from '../projection';
+import { writeWav } from '../coreSamples';
 import { docFromLines, type Kind } from '../protocol';
 import shipped from './fixtures/kinds.json';
 
@@ -25,6 +26,7 @@ const PATCH = [
     'node sf audio.soundfont',
     `node sp audio.sampler zone1=blob:${'b'.repeat(64)}:piano.wav`,
     'node v audio.voice family=8',
+    `node smp audio.sample sample=blob:${'c'.repeat(64)}:kick.wav`,
     'wire lfo.value -> sweep.value',
     'wire sweep.value -> lp.cutoff',
 ];
@@ -58,6 +60,8 @@ beforeEach(() => {
             return () => listeners.delete(listener);
         },
         watch: async () => ({ ok: true, lines: [], reasons: [] }),
+        // `fetch <hash>`: the bytes of a short WAV, so a loaded sample draws its shape.
+        request: async () => ({ ok: true, lines: [{ head: 'blob', rest: `${'c'.repeat(64)} 0 0 ${Buffer.from(writeWav([new Float32Array(480).fill(0.5)], 48_000)).toString('base64')}` }], reasons: [] }),
         unwatch: async () => ({ ok: true, lines: [], reasons: [] }),
     };
     const hub = new CoreValueHub(session as unknown as ConstructorParameters<typeof CoreValueHub>[0], (flush) => void frames.push(flush));
@@ -118,6 +122,17 @@ describe('CoreFace', () => {
         expect(zones).toHaveLength(8);
         expect(zones[0]!.textContent).toContain('piano.wav');
         expect(screen.getByRole('button', { name: 'sp zone1: replace' })).toBeTruthy();
+    });
+
+    it('keeps a control to replace a loaded sample from the keyboard', async () => {
+        render(<CoreLivePanel kind="audio.sample" node={nodes.get('smp')!} />);
+        const replace = await screen.findByRole('button', { name: 'Replace kick.wav…' });
+        const input = document.querySelector('[data-core-sample-input="smp"]') as HTMLInputElement;
+        const chosen = vi.spyOn(input, 'click');
+        replace.focus();
+        expect(document.activeElement).toBe(replace);
+        fireEvent.click(replace);
+        expect(chosen).toHaveBeenCalled();
     });
 
     it('picks a voice family by name', () => {
