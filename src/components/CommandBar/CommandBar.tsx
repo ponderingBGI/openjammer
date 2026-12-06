@@ -131,8 +131,9 @@ function searchableText(action: Action): string {
     return `${action.title} ${action.group} ${(action.keywords ?? []).join(' ')}`;
 }
 
-/** The node type a `node.add.<type>` row spawns — shown as a mono type chip. */
+/** The node type a `node.add.<type>` row spawns (on the core, the kind id) — shown as a mono type chip. */
 function nodeTypeOf(action: Action): string | null {
+    if (action.id.startsWith('node.add.core.')) return action.id.slice('node.add.core.'.length);
     return action.id.startsWith('node.add.') ? action.id.slice('node.add.'.length) : null;
 }
 

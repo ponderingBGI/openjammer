@@ -30,6 +30,9 @@ import { subscribeMasterSignal } from './masterSignal';
 import { parseBarBeat } from './barBeat';
 import { releaseChromeFocus } from './chromeFocus';
 import { isTauri } from '../../audio/executor';
+import { isCoreMode } from '../../core/coreSwitch';
+import { toggleCoreSound, useCoreLive } from '../../core/coreLiveStore';
+import { useCoreRuntime } from '../../core/coreRuntime';
 import './TransportPillHost.css';
 
 export function TransportPillHost({ onRequestAudio }: { onRequestAudio: () => void }) {
@@ -57,6 +60,16 @@ export function TransportPillHost({ onRequestAudio }: { onRequestAudio: () => vo
     const isGloballyPaused = useTransportStore((state) => state.isGloballyPaused);
     const isAudioContextReady = useAudioStore((state) => state.isAudioContextReady);
     const currentMode = useAudioStore((state) => state.currentMode);
+
+    /**
+     * On a served patch the sound is the engine's, not this page's: Start and
+     * Hold unmute and mute its card (`audio unmute|mute`), and the pill shows
+     * what the engine says, so two canvases on one engine agree.
+     */
+    const core = isCoreMode();
+    const coreAudio = useCoreLive((state) => state.audio);
+    const coreAudioKnown = useCoreLive((state) => state.audioKnown);
+    const coreSession = useCoreRuntime((state) => state.binding?.session ?? null);
 
     const positionRef = useRef<HTMLSpanElement>(null);
     const meterRef = useRef<MeterHandle>(null);
@@ -158,13 +171,17 @@ export function TransportPillHost({ onRequestAudio }: { onRequestAudio: () => vo
      * and leave the pill on Start once audio came up.
      */
     const onPlayToggle = useCallback(() => {
+        if (core) {
+            toggleCoreSound(coreSession);
+            return;
+        }
         if (!isAudioContextReady) {
             onRequestAudio();
             useTransportStore.getState().startTransport();
             return;
         }
         useTransportStore.getState().toggleGlobalPause();
-    }, [isAudioContextReady, onRequestAudio]);
+    }, [core, coreSession, isAudioContextReady, onRequestAudio]);
 
     /**
      * Is it ACTUALLY rolling? The pill is the one place a performer looks to ask
@@ -193,7 +210,9 @@ export function TransportPillHost({ onRequestAudio }: { onRequestAudio: () => vo
      * the moment the gesture lands, and so does the glyph.
      */
     const awaitingEngine = useArrangementStore((state) => transportAwaitingEngine(state));
-    const rolling = arrangement ? isPlaying && !awaitingEngine : isAudioContextReady && !isGloballyPaused;
+    const rolling = core
+        ? Boolean(coreAudio && !coreAudio.muted)
+        : arrangement ? isPlaying && !awaitingEngine : isAudioContextReady && !isGloballyPaused;
 
     /**
      * WHERE the transport is reported, and it is here.
@@ -222,9 +241,12 @@ export function TransportPillHost({ onRequestAudio }: { onRequestAudio: () => vo
      * is unconfirmed, so the tooltip that explains the dot also names it — a
      * hidden gesture with no visible twin is a secret.
      */
-    const faultReason = transportError
-        ? (awaitingEngine ? `${transportError} Press Esc to stop.` : transportError)
+    const coreFault = core && coreAudioKnown && !coreAudio
+        ? 'The engine plays nothing: it was started without a sound card. Start it again with oj serve --play.'
         : undefined;
+    const faultReason = coreFault ?? (transportError
+        ? (awaitingEngine ? `${transportError} Press Esc to stop.` : transportError)
+        : undefined);
 
     /**
      * The pulse is an explanation, not a decoration: it exists only because the
@@ -232,7 +254,7 @@ export function TransportPillHost({ onRequestAudio }: { onRequestAudio: () => vo
      * appears there — saying "press me to start audio" on a desktop app that is
      * already running would be a lie in an animation.
      */
-    const pulse = !isTauri() && !isAudioContextReady;
+    const pulse = !core && !isTauri() && !isAudioContextReady;
 
     /**
      * Space only carries the transport where it is actually bound: on the canvas
@@ -286,7 +308,7 @@ export function TransportPillHost({ onRequestAudio }: { onRequestAudio: () => vo
         <div
             className="oj-transport-host"
             ref={hostRef}
-            data-transport-fault={transportError ? 'true' : undefined}
+            data-transport-fault={faultReason ? 'true' : undefined}
             onClick={releaseChromeFocus}
         >
             <TransportPill
@@ -336,7 +358,7 @@ export function TransportPillHost({ onRequestAudio }: { onRequestAudio: () => vo
               * the region exists before it has anything to say.
               */}
             <span className="oj-transport-host__reason" role="status" aria-live="polite">
-                {announceHere && transportError ? transportError : ''}
+                {announceHere && (coreFault ?? transportError) ? (coreFault ?? transportError) : ''}
             </span>
         </div>
     );

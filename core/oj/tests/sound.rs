@@ -371,6 +371,150 @@ fn an_engine_that_is_too_slow_plays_silence_and_says_so_once_a_second() {
     serving.stop(&patch);
 }
 
+/// The word after `key=` in a `transport` status line.
+fn transport_field(said: &str, key: &str) -> f64 {
+    let line = said
+        .lines()
+        .find(|l| l.starts_with("transport "))
+        .expect(said);
+    let word = line
+        .split_whitespace()
+        .find_map(|w| w.strip_prefix(&format!("{key}=")[..]))
+        .expect(line);
+    word.parse().expect(line)
+}
+
+#[test]
+fn a_muted_transport_keeps_its_beat_and_takes_requests_and_unmuting_hears_its_clicks() {
+    let _quiet = QUIET.read().unwrap();
+    let scratch = Scratch::new("muted-transport");
+    let patch = scratch.write(
+        "p.oj",
+        "node clock ctl.transport bpm=120\nnode click audio.click level=0.8\n\
+         node out audio.out\nwire click.audio -> out.audio\n",
+    );
+    let capture = scratch.path("clicks.wav");
+    let serving = Serving::start(
+        &patch,
+        &[
+            "--device",
+            "null",
+            "--latency",
+            "40",
+            "--capture",
+            &capture,
+            "--muted",
+        ],
+    );
+    assert_eq!(audio(&patch)["muted"], "yes");
+    std::thread::sleep(Duration::from_millis(600));
+    // Muted, the transport plays on: its playhead moves with the clock.
+    let (ok, said) = oj(&["tell", &patch, "transport"]);
+    assert!(ok && said.contains("transport clock playing"), "{said}");
+    let moved = transport_field(&said, "position");
+    assert!(moved > 0.5, "{said}");
+    // And takes requests: a pause holds the playhead where it is.
+    let (ok, said) = oj(&["tell", &patch, "transport", "pause"]);
+    assert!(ok, "{said}");
+    std::thread::sleep(Duration::from_millis(100));
+    let (ok, said) = oj(&["tell", &patch, "transport"]);
+    assert!(ok && said.contains("transport clock paused"), "{said}");
+    let held = transport_field(&said, "position");
+    std::thread::sleep(Duration::from_millis(200));
+    let (_, said) = oj(&["tell", &patch, "transport"]);
+    assert_eq!(transport_field(&said, "position"), held, "{said}");
+
+    let unmuted_at = count(&patch, "played");
+    let (ok, said) = oj(&["tell", &patch, "audio", "unmute"]);
+    assert!(ok && said.contains("muted=no"), "{said}");
+    let (ok, said) = oj(&["tell", &patch, "transport", "play"]);
+    assert!(ok, "{said}");
+    std::thread::sleep(Duration::from_millis(1_200));
+    let (ok, said) = oj(&["tell", &patch, "transport"]);
+    assert!(ok && said.contains("transport clock playing"), "{said}");
+    assert!(transport_field(&said, "position") > held + 1.0, "{said}");
+    serving.stop(&patch);
+
+    // Nothing was heard while muted; after the unmute the clicks are heard,
+    // one a beat (a half second at 120 BPM), so at least two in 1.2 s.
+    let (_, heard) = wav(&capture);
+    let frames: Vec<f32> = heard.chunks(2).map(|f| f[0]).collect();
+    let loud: Vec<usize> = (0..frames.len())
+        .filter(|&i| frames[i].abs() > 1e-3)
+        .collect();
+    assert!(!loud.is_empty(), "no click was heard after the unmute");
+    assert!(
+        loud[0] >= unmuted_at as usize,
+        "sound at {}, before the unmute at {unmuted_at}",
+        loud[0]
+    );
+    let onsets = loud.windows(2).filter(|w| w[1] - w[0] > 4_800).count() + 1;
+    assert!(onsets >= 2, "{onsets} clicks heard");
+}
+
+#[test]
+fn a_muted_engine_runs_on_in_silence_until_it_is_unmuted() {
+    let scratch = Scratch::new("muted");
+    let patch = scratch.write(
+        "p.oj",
+        "node osc audio.sine freq=220 level=0.5\nnode out audio.out\nwire osc.audio -> out.audio\n",
+    );
+    let capture = scratch.path("muted.wav");
+    let serving = Serving::start(
+        &patch,
+        &[
+            "--device",
+            "null",
+            "--latency",
+            "40",
+            "--capture",
+            &capture,
+            "--muted",
+        ],
+    );
+    assert_eq!(audio(&patch)["muted"], "yes");
+    std::thread::sleep(Duration::from_millis(500));
+    // Time goes on while it is muted.
+    let before = count(&patch, "played");
+    assert!(before > 9_600, "{before} frames played while muted");
+    let (ok, said) = oj(&["tell", &patch, "audio", "unmute"]);
+    assert!(ok && said.contains("muted=no"), "{said}");
+    std::thread::sleep(Duration::from_millis(500));
+    let (ok, said) = oj(&["tell", &patch, "audio", "mute"]);
+    assert!(ok && said.contains("muted=yes"), "{said}");
+    std::thread::sleep(Duration::from_millis(300));
+    serving.stop(&patch);
+
+    let (_, heard) = wav(&capture);
+    let frames: Vec<f32> = heard.chunks(2).map(|f| f[0]).collect();
+    let loud: Vec<usize> = (0..frames.len())
+        .filter(|&i| frames[i].abs() > 1e-4)
+        .collect();
+    let (first, last) = (loud[0], *loud.last().unwrap());
+    // Silent before the unmute and after the mute, sound between.
+    assert!(
+        first >= before as usize,
+        "sound at {first}, before the unmute at {before}"
+    );
+    assert!(
+        last + 4_800 < frames.len(),
+        "sound until {last} of {}",
+        frames.len()
+    );
+    let held = &frames[first..last];
+    let peak = held.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+    assert!(peak > 0.4, "peak {peak}");
+    // The change is a ramp of one block, not a step.
+    assert!(frames[first].abs() < 0.05, "starts at {}", frames[first]);
+
+    // Without a device there is nothing to mute.
+    let quiet = scratch.write("q.oj", "node out audio.out\n");
+    let serving = Serving::start(&quiet, &[]);
+    let (ok, said) = oj(&["tell", &quiet, "audio", "mute"]);
+    assert!(!ok && said.contains("--play"), "{said}");
+    serving.stop(&quiet);
+}
+
 #[test]
 fn devices_are_listed_and_a_wrong_request_is_refused_clearly() {
     let (ok, said) = oj(&["devices"]);

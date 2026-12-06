@@ -1,0 +1,39 @@
+.oj-core-audio {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-xs);
+    padding: var(--space-xs) var(--space-sm);
+    font-family: var(--font-sans);
+    font-size: var(--text-sm);
+    color: var(--text-primary);
+    background: var(--bg-node);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-pill, 999px);
+    white-space: nowrap;
+}
+
+.oj-core-audio__label {
+    max-width: 14ch;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* Figures that change while the page is watched: tabular, so they do not jitter. */
+.oj-core-audio__figures {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    color: var(--text-secondary);
+}
+
+.oj-core-audio__underruns {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    color: var(--warning-ink);
+}
+
+@media (max-width: 768px) {
+    .oj-core-audio__label,
+    .oj-core-audio__figures {
+        display: none;
+    }
+}

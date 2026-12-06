@@ -1,0 +1,727 @@
+/**
+ * CoreSession — a typed client of the core's line protocol over WebSocket.
+ *
+ * It talks to `oj serve <patch> --ws 127.0.0.1:0` (the door whose address and
+ * word are in `<patch>.ws`), the same way `core/canvas/canvas.js` does:
+ *
+ * - greet with `hello oj 1 <word>`, expect `ok oj 1`;
+ * - one request a line, answered by zero or more lines and then `ok` or
+ *   `refused` (with `why <reason>` lines). Answers come back in the order the
+ *   requests were sent, so requests are matched first-in, first-out;
+ * - events the engine says to every client at any time: `op`, `layout`,
+ *   `value`, `failed`, `print`, `problem`, `reloaded`, `audio muted|unmuted`,
+ *   `underrun`, `played`, `midi opened|closed`, `missing`, `recorded` (a
+ *   recorder's take), and for plugins `stopped`, `note`, `editor`, `edited`,
+ *   `exposed`, `hidden`, `learned`; after `sync`, `stamped` / `layout stamped`.
+ *
+ * It keeps no truth of its own beyond what the engine said, and it has no UI
+ * dependency: the graph store's projection (`coreGraph.ts`) and the protocol
+ * tests both drive it. The socket constructor is injectable so tests can run it
+ * against a real engine from Node (which has a global `WebSocket`) or a fake.
+ */
+
+import {
+    applyOp,
+    docFromLines,
+    emptyDoc,
+    isOpLine,
+    parseKind,
+    parseOp,
+    parseServerLine,
+    parseValueLine,
+    unquoteText,
+    type CoreDoc,
+    type CoreOp,
+    type Kind,
+    type ServerLine,
+} from './protocol';
+import {
+    BLOB_PIECE,
+    blobLines,
+    parseAudioLine,
+    parseInputLine,
+    parseMissingLine,
+    parsePluginLine,
+    parseTimeLine,
+    type CoreAudio,
+    type CoreInput,
+    type CorePlugin,
+    type CoreTime,
+    type MissingBlob,
+} from './coreLive';
+
+/** The version of the conversation, as said in `hello oj 1`. */
+export const PROTOCOL_VERSION = 1;
+
+/** Where a session stands. */
+export type CoreStatus = 'idle' | 'connecting' | 'live' | 'retrying' | 'refused' | 'closed';
+
+/** What the engine answered to one request. */
+export interface CoreAnswer {
+    ok: boolean;
+    /** The answer's lines before `ok`/`refused` (`undo`, `is`, `kind`, `at`, `why`, `pixels`, ...). */
+    lines: ServerLine[];
+    /** The `why` lines of a refusal. */
+    reasons: string[];
+    /** True when the connection went away before the answer came. */
+    gone?: boolean;
+}
+
+/** What an edit did: the ops that undo it, last first, or why it was refused. */
+export interface CoreEditResult {
+    ok: boolean;
+    undo: string[];
+    reasons: string[];
+    gone?: boolean;
+}
+
+/** The patch, its layout and the kinds, as one consistent read. */
+export interface CoreSnapshot {
+    kinds: Map<string, Kind>;
+    patch: CoreDoc;
+    layout: CoreDoc;
+    /** Set when the layout file could not be read; the layout is then empty. */
+    layoutProblem?: string;
+}
+
+/** Events a session emits. */
+export interface CoreSessionEvents {
+    status: (status: CoreStatus, detail?: string) => void;
+    /** A fresh snapshot: after connecting, reconnecting, or a `reloaded`. */
+    loaded: (snapshot: CoreSnapshot) => void;
+    /** An op on the patch, from anyone (ourselves included). */
+    op: (op: CoreOp, line: string) => void;
+    /** An op on the layout, from anyone. */
+    layout: (op: CoreOp, line: string) => void;
+    value: (ref: string, value: string) => void;
+    failed: (reason: string) => void;
+    print: (node: string, text: string) => void;
+    problem: (reason: string) => void;
+    reloaded: () => void;
+    stamped: (line: string) => void;
+    layoutStamped: (line: string) => void;
+    /** Someone muted the sound card or gave it the patch again (`audio muted|unmuted`). */
+    muted: (muted: boolean) => void;
+    /** The card was given silence because the engine was late (at most once a second). */
+    underrun: (times: number, ms: number) => void;
+    /** Another client, or a MIDI input of the computer (`midi:<n>`), played a note. */
+    played: (node: string, words: string) => void;
+    /** A MIDI input of the computer came or went. */
+    midi: (opened: boolean, name: string, n?: number) => void;
+    /** The patch names a blob whose bytes are not here (`missing blob:<hash>...`). */
+    missing: (rest: string) => void;
+    /** A recorder kept a take beside the patch: `recorded <node> blob:<hash>:<name>.wav <seconds>`. */
+    recorded: (node: string, constant: string, seconds: number) => void;
+    /** A plugin node stopped (its host crashed or hung): `stopped <node> "<why>"`. */
+    stopped: (node: string, why: string) => void;
+    /** What a plugin node has to say once: a plugin that is missing, native code that runs. */
+    note: (text: string) => void;
+    /** A plugin's own editor opened or closed. */
+    editor: (node: string, open: boolean) => void;
+    /** A person changed a plugin in its editor: the op that undoes the whole gesture. */
+    edited: (node: string, undo: string) => void;
+    /**
+     * A plugin kind's ports changed (`exposed`, `hidden`, `learned`). The
+     * kinds are read again by the session itself, so faces get the new port.
+     */
+    ports: (what: 'exposed' | 'hidden' | 'learned', ref: string) => void;
+}
+
+type Listeners = { [K in keyof CoreSessionEvents]: Set<CoreSessionEvents[K]> };
+
+/** The parts of a WebSocket this client uses, so a test can hand in a fake. */
+export interface SocketLike {
+    readyState: number;
+    send(data: string): void;
+    close(): void;
+    onopen: ((event: unknown) => void) | null;
+    onmessage: ((event: { data: unknown }) => void) | null;
+    onclose: ((event: unknown) => void) | null;
+    onerror: ((event: unknown) => void) | null;
+}
+
+export type SocketFactory = (url: string) => SocketLike;
+
+export interface CoreSessionOptions {
+    /** The door, such as `ws://127.0.0.1:41234`. */
+    url: string;
+    /** The secret word written beside the address in `<patch>.ws`. */
+    word: string;
+    /** How to open a socket. Defaults to the global `WebSocket`. */
+    socket?: SocketFactory;
+    /** Reconnect after the engine goes away (default true). */
+    reconnect?: boolean;
+    /** Longest wait between reconnect attempts, in ms (default 5000). */
+    maxBackoffMs?: number;
+    /** Load the snapshot by itself after every (re)connect and `reloaded` (default true). */
+    autoLoad?: boolean;
+}
+
+const OPEN = 1;
+
+/** Answer lines: what belongs to the request being answered, never an event. */
+const ANSWER_HEADS = new Set([
+    'undo', 'is', 'kind', 'at', 'why', 'pixels', 'time', 'notes', 'blob',
+    // `audio` answers a second line for the sound input; `plugins`, `params` and `learn` their own.
+    'input', 'plugin', 'latency', 'param', 'learning',
+]);
+
+interface Waiting {
+    line: string;
+    lines: ServerLine[];
+    /** Runs the moment the answer is heard, before any later line is: for state that later lines change. */
+    heard?: (answer: CoreAnswer) => void;
+    done: (answer: CoreAnswer) => void;
+}
+
+export class CoreSession {
+    url: string;
+    private word: string;
+    private readonly makeSocket: SocketFactory;
+    private readonly reconnect: boolean;
+    private readonly maxBackoffMs: number;
+    private readonly autoLoad: boolean;
+    private socket: SocketLike | null = null;
+    private waiting: Waiting[] = [];
+    private greeting: ((ok: boolean, line: string) => void) | null = null;
+    private tries = 0;
+    private retryTimer: ReturnType<typeof setTimeout> | null = null;
+    private closedByUs = false;
+    private everLive = false;
+    private readonly listeners: Listeners = {
+        status: new Set(), loaded: new Set(), op: new Set(), layout: new Set(), value: new Set(),
+        failed: new Set(), print: new Set(), problem: new Set(), reloaded: new Set(),
+        stamped: new Set(), layoutStamped: new Set(), muted: new Set(), underrun: new Set(),
+        played: new Set(), midi: new Set(), missing: new Set(), recorded: new Set(), stopped: new Set(),
+        note: new Set(), editor: new Set(), edited: new Set(), ports: new Set(),
+    };
+
+    /** The current status. */
+    status: CoreStatus = 'idle';
+    /** The last value said for each watched output. */
+    readonly values = new Map<string, string>();
+    /** The outputs this session watches; watched again after a reconnect. */
+    readonly watched = new Set<string>();
+    /** The patch and layout as the engine last said them, kept current by `op`/`layout` events. */
+    patch: CoreDoc = emptyDoc();
+    layout: CoreDoc = emptyDoc();
+    kinds = new Map<string, Kind>();
+
+    constructor(options: CoreSessionOptions) {
+        this.url = options.url;
+        this.word = options.word;
+        this.reconnect = options.reconnect ?? true;
+        this.maxBackoffMs = options.maxBackoffMs ?? 5000;
+        this.autoLoad = options.autoLoad ?? true;
+        this.makeSocket = options.socket ?? ((url) => {
+            const Socket = (globalThis as { WebSocket?: new (url: string) => SocketLike }).WebSocket;
+            if (!Socket) throw new Error('no WebSocket in this environment');
+            return new Socket(url);
+        });
+    }
+
+    /** Listen to an event. Returns the function that stops listening. */
+    on<K extends keyof CoreSessionEvents>(event: K, listener: CoreSessionEvents[K]): () => void {
+        (this.listeners[event] as Set<CoreSessionEvents[K]>).add(listener);
+        return () => (this.listeners[event] as Set<CoreSessionEvents[K]>).delete(listener);
+    }
+
+    private emit<K extends keyof CoreSessionEvents>(event: K, ...args: Parameters<CoreSessionEvents[K]>): void {
+        for (const listener of this.listeners[event]) {
+            try {
+                (listener as (...a: Parameters<CoreSessionEvents[K]>) => void)(...args);
+            } catch (error) {
+                // A listener's fault must not stop the lines that follow.
+                console.error(`[CoreSession] ${event} listener failed`, error);
+            }
+        }
+    }
+
+    private setStatus(status: CoreStatus, detail?: string): void {
+        this.status = status;
+        this.emit('status', status, detail);
+    }
+
+    /**
+     * Open the conversation. Resolves once greeted (and, with `autoLoad`, once the
+     * first snapshot is in); rejects if the engine turns the word away or cannot
+     * be reached on the first attempt.
+     */
+    connect(): Promise<void> {
+        this.closedByUs = false;
+        return new Promise((resolve, reject) => {
+            let settled = false;
+            const offStatus = this.on('status', (status, detail) => {
+                if (settled) return;
+                if (status === 'refused' || (status === 'retrying' && !this.everLive)) {
+                    settled = true;
+                    offStatus();
+                    offLoaded();
+                    reject(new Error(detail ?? `the engine at ${this.url} did not take the conversation`));
+                } else if (status === 'live' && !this.autoLoad) {
+                    settled = true;
+                    offStatus();
+                    offLoaded();
+                    resolve();
+                }
+            });
+            const offLoaded = this.on('loaded', () => {
+                if (settled) return;
+                settled = true;
+                offStatus();
+                offLoaded();
+                resolve();
+            });
+            this.open();
+        });
+    }
+
+    private open(): void {
+        this.retryTimer = null;
+        // After a loss `lost` has said `retrying` already.
+        if (this.status !== 'retrying') this.setStatus('connecting');
+        let socket: SocketLike;
+        try {
+            socket = this.makeSocket(this.url);
+        } catch (error) {
+            this.lost(error instanceof Error ? error.message : String(error));
+            return;
+        }
+        this.socket = socket;
+        let greeted = false;
+        let turnedAway = false;
+        socket.onopen = () => {
+            this.greeting = (ok, line) => {
+                this.greeting = null;
+                if (!ok) {
+                    turnedAway = true;
+                    this.setStatus('refused', `the engine turned the word away: ${line}`);
+                    socket.close();
+                    return;
+                }
+                greeted = true;
+                this.tries = 0;
+                this.everLive = true;
+                this.setStatus('live');
+                void this.afterGreeting();
+            };
+            socket.send(`hello oj ${PROTOCOL_VERSION} ${this.word}`);
+        };
+        socket.onmessage = (message) => {
+            for (const line of String(message.data).split('\n')) this.hear(line.replace(/\r$/, ''));
+        };
+        socket.onerror = () => {
+            // `onclose` follows and decides what to do.
+        };
+        socket.onclose = () => {
+            if (this.socket === socket) this.socket = null;
+            for (const request of this.waiting) request.done({ ok: false, lines: request.lines, reasons: [], gone: true });
+            this.waiting = [];
+            this.greeting = null;
+            if (turnedAway || this.closedByUs) {
+                if (this.closedByUs) this.setStatus('closed');
+                return;
+            }
+            this.lost(greeted ? 'the engine went away' : 'the engine is not answering');
+        };
+    }
+
+    private lost(why: string): void {
+        if (!this.reconnect || this.closedByUs) {
+            this.setStatus('closed', why);
+            return;
+        }
+        this.setStatus('retrying', why);
+        const wait = Math.min(this.maxBackoffMs, 400 * 2 ** this.tries++);
+        this.retryTimer = setTimeout(() => this.open(), wait);
+    }
+
+    private async afterGreeting(): Promise<void> {
+        // Watches are per conversation: say them again after a reconnect.
+        for (const ref of this.watched) void this.request(`watch ${ref}`);
+        if (this.autoLoad) await this.load();
+    }
+
+    /**
+     * Talk to the engine at a new door, or with a new word: what a person does
+     * when the engine was started again (each start makes a new word, and it may
+     * listen on a new port). Whatever this session was doing is let go, and the
+     * conversation starts over: greeting, watches, snapshot.
+     */
+    retarget(target: { url?: string; word: string }): Promise<void> {
+        if (this.retryTimer) clearTimeout(this.retryTimer);
+        this.retryTimer = null;
+        const old = this.socket;
+        this.socket = null;
+        if (old) {
+            old.onopen = old.onmessage = old.onerror = old.onclose = null;
+            try {
+                old.close();
+            } catch {
+                // Already gone.
+            }
+        }
+        for (const request of this.waiting) request.done({ ok: false, lines: request.lines, reasons: [], gone: true });
+        this.waiting = [];
+        this.greeting = null;
+        this.url = target.url ?? this.url;
+        this.word = target.word;
+        this.tries = 0;
+        this.status = 'idle';
+        return this.connect();
+    }
+
+    /** End the conversation for good (no reconnect). */
+    close(): void {
+        this.closedByUs = true;
+        if (this.retryTimer) clearTimeout(this.retryTimer);
+        this.retryTimer = null;
+        const socket = this.socket;
+        if (socket && socket.readyState === OPEN) {
+            try {
+                socket.send('bye');
+            } catch {
+                // Already going.
+            }
+        }
+        socket?.close();
+        if (!socket) this.setStatus('closed');
+    }
+
+    private hear(line: string): void {
+        if (!line) return;
+        if (this.greeting) {
+            this.greeting(line.trim() === `ok oj ${PROTOCOL_VERSION}`, line);
+            return;
+        }
+        const said = parseServerLine(line);
+        const { head, rest } = said;
+        switch (head) {
+            case 'ok':
+            case 'refused': {
+                const request = this.waiting.shift();
+                if (!request) return;
+                const reasons = request.lines.filter((l) => l.head === 'why').map((l) => l.rest);
+                const answer = { ok: head === 'ok', lines: request.lines, reasons };
+                request.heard?.(answer);
+                request.done(answer);
+                return;
+            }
+            case 'op': {
+                const op = safeOp(rest);
+                if (!op) return;
+                applyOp(this.patch, op);
+                this.emit('op', op, rest);
+                return;
+            }
+            case 'layout': {
+                if (rest.startsWith('stamped ')) {
+                    this.attachToSync(said);
+                    this.emit('layoutStamped', rest.slice('stamped '.length));
+                    return;
+                }
+                const op = safeOp(rest);
+                if (!op) return;
+                applyOp(this.layout, op);
+                this.emit('layout', op, rest);
+                return;
+            }
+            case 'value': {
+                const { ref, value } = parseValueLine(rest);
+                this.values.set(ref, value);
+                if (this.waiting[0]?.line.startsWith('watch ')) this.waiting[0].lines.push(said);
+                this.emit('value', ref, value);
+                return;
+            }
+            case 'stamped':
+                this.attachToSync(said);
+                this.emit('stamped', rest);
+                return;
+            case 'failed':
+                this.emit('failed', rest);
+                return;
+            case 'print': {
+                const gap = rest.indexOf(' ');
+                this.emit('print', gap < 0 ? rest : rest.slice(0, gap), gap < 0 ? '' : rest.slice(gap + 1));
+                return;
+            }
+            case 'problem':
+                this.emit('problem', rest);
+                return;
+            case 'reloaded':
+                this.emit('reloaded');
+                if (this.autoLoad) void this.load();
+                return;
+            case 'audio':
+                // `audio muted|unmuted` is said to everyone; `audio device=...`
+                // and `audio off` answer a request.
+                if (rest === 'muted' || rest === 'unmuted') this.emit('muted', rest === 'muted');
+                else this.waiting[0]?.lines.push(said);
+                return;
+            case 'underrun': {
+                const [times, ms] = rest.split(/\s+/).map(Number);
+                this.emit('underrun', times ?? 0, ms ?? 0);
+                return;
+            }
+            case 'played': {
+                const gap = rest.indexOf(' ');
+                if (gap > 0) this.emit('played', rest.slice(0, gap), rest.slice(gap + 1));
+                return;
+            }
+            case 'midi': {
+                // `midi opened <n> "<name>"` and `midi closed "<name>"` are news;
+                // `midi <n> "<name>"` answers `notes`.
+                const opened = /^opened (\d+) (.*)$/.exec(rest);
+                const closed = /^closed (.*)$/.exec(rest);
+                if (opened) this.emit('midi', true, unquoteText(opened[2]!), Number(opened[1]));
+                else if (closed) this.emit('midi', false, unquoteText(closed[1]!));
+                else this.waiting[0]?.lines.push(said);
+                return;
+            }
+            case 'missing': {
+                const first = this.waiting[0];
+                if (first && /^(missing|sync)$/.test(first.line)) first.lines.push(said);
+                this.emit('missing', rest);
+                return;
+            }
+            case 'recorded': {
+                const [node, constant, seconds] = rest.split(' ');
+                if (node && constant) this.emit('recorded', node, constant, Number(seconds) || 0);
+                return;
+            }
+            case 'stopped': {
+                const gap = rest.indexOf(' ');
+                this.emit('stopped', gap < 0 ? rest : rest.slice(0, gap), gap < 0 ? '' : unquoteText(rest.slice(gap + 1)));
+                return;
+            }
+            case 'note':
+                this.emit('note', rest);
+                return;
+            case 'editor': {
+                const [node, state] = rest.split(' ');
+                if (node) this.emit('editor', node, state === 'open');
+                return;
+            }
+            case 'edited': {
+                const gap = rest.indexOf(' ');
+                if (gap > 0) this.emit('edited', rest.slice(0, gap), rest.slice(gap + 1));
+                return;
+            }
+            case 'transport':
+                // `transport <node> <status> frame=<n>` answers a `transport`
+                // request, and is said to every client when a transport moves,
+                // seeks or changes tempo. The page reads a transport from its
+                // watched outputs, so the news is not an answer to anything else.
+                if (this.waiting[0]?.line.startsWith('transport')) this.waiting[0].lines.push(said);
+                return;
+            case 'exposed':
+            case 'hidden':
+            case 'learned':
+                this.emit('ports', head, rest);
+                // The plugin kind has a port more or less: read the kinds again.
+                if (this.autoLoad) void this.load();
+                return;
+            default:
+                if (ANSWER_HEADS.has(head)) this.waiting[0]?.lines.push(said);
+                // Anything else is a line this client does not know yet: ignored,
+                // as the canvas does, so a newer engine does not break it.
+        }
+    }
+
+    private attachToSync(said: ServerLine): void {
+        const first = this.waiting[0];
+        if (first && /^(layout )?sync$/.test(first.line)) first.lines.push(said);
+    }
+
+    /** Say one request and wait for its answer. */
+    request(line: string): Promise<CoreAnswer> {
+        return this.ask(line);
+    }
+
+    /** {@link request}, with `heard` run as the answer arrives, before the lines that follow it. */
+    private ask(line: string, heard?: (answer: CoreAnswer) => void): Promise<CoreAnswer> {
+        return new Promise((done) => {
+            const socket = this.socket;
+            if (!socket || socket.readyState !== OPEN || this.status !== 'live') {
+                done({ ok: false, lines: [], reasons: ['not connected to the engine'], gone: true });
+                return;
+            }
+            if (line.includes('\n')) {
+                done({ ok: false, lines: [], reasons: ['one request is one line'] });
+                return;
+            }
+            this.waiting.push({ line, lines: [], heard, done });
+            socket.send(line);
+        });
+    }
+
+    /**
+     * Apply ops (lines of the patch, or of the layout with a `layout ` prefix) as
+     * ONE edit. They are asked for one after another; when the engine refuses one,
+     * those before it are taken back, so a refused edit leaves the patch as it
+     * was (`run` in `canvas.js`). The answer's undo lines are prefixed the same
+     * way and ordered last first, ready to be asked for as an edit of their own.
+     */
+    async edit(lines: readonly string[]): Promise<CoreEditResult> {
+        let back: string[] = [];
+        for (const line of lines) {
+            const layout = line.startsWith('layout ');
+            if (!isOpLine(layout ? line.slice('layout '.length) : line)) {
+                await this.takeBack(back);
+                return { ok: false, undo: [], reasons: [`not an op: ${line}`] };
+            }
+            const answer = await this.request(line);
+            if (!answer.ok) {
+                if (!answer.gone) await this.takeBack(back);
+                return { ok: false, undo: [], reasons: answer.reasons.length ? answer.reasons : [`the engine refused: ${line}`], gone: answer.gone };
+            }
+            const undo = answer.lines.filter((l) => l.head === 'undo').map((l) => (layout ? `layout ${l.rest}` : l.rest));
+            back = [...undo, ...back];
+        }
+        return { ok: true, undo: back, reasons: [] };
+    }
+
+    private async takeBack(back: readonly string[]): Promise<void> {
+        for (const line of back) await this.request(line);
+    }
+
+    /**
+     * Read the kinds, the patch and the layout, and emit `loaded`. Each document
+     * is installed the moment its answer is heard: an `op` or `layout` line the
+     * engine says after that answer (another canvas editing while the rest of
+     * the load is in flight) then lands on the new document, not on the old one
+     * the snapshot is about to replace.
+     */
+    async load(): Promise<CoreSnapshot | null> {
+        const [kinds, patch, layout] = await Promise.all([
+            this.request('kinds'),
+            this.ask('patch', (answer) => {
+                this.patch = docFromLines(answer.lines.filter((l) => l.head === 'is').map((l) => l.rest));
+            }),
+            this.ask('layout', (answer) => {
+                this.layout = answer.ok ? docFromLines(answer.lines.filter((l) => l.head === 'at').map((l) => l.rest)) : emptyDoc();
+            }),
+        ]);
+        if (kinds.gone || patch.gone || layout.gone) return null;
+        const snapshot: CoreSnapshot = { kinds: new Map(), patch: this.patch, layout: this.layout };
+        if (!layout.ok) snapshot.layoutProblem = layout.reasons.join('; ') || 'the layout cannot be read';
+        for (const line of kinds.lines) {
+            if (line.head !== 'kind') continue;
+            const kind = parseKind(line.rest);
+            if (kind) snapshot.kinds.set(kind.id, kind);
+        }
+        this.kinds = snapshot.kinds;
+        this.emit('loaded', snapshot);
+        return snapshot;
+    }
+
+    /** Watch an output (`node.port`): `value` events follow whenever it changes, at most 30 Hz. */
+    async watch(ref: string): Promise<CoreAnswer> {
+        this.watched.add(ref);
+        const answer = await this.request(`watch ${ref}`);
+        if (!answer.ok && !answer.gone) this.watched.delete(ref);
+        return answer;
+    }
+
+    /** Stop watching an output. */
+    async unwatch(ref: string): Promise<CoreAnswer> {
+        this.watched.delete(ref);
+        this.values.delete(ref);
+        return this.request(`unwatch ${ref}`);
+    }
+
+    /** The device the patch plays on, or `null` when it is served without one. */
+    async audio(): Promise<CoreAudio | null> {
+        return audioOf(await this.request('audio'));
+    }
+
+    /** Give the card silence while the patch runs on, or the patch again. */
+    async mute(muted: boolean): Promise<{ audio: CoreAudio | null; answer: CoreAnswer }> {
+        const answer = await this.request(muted ? 'audio mute' : 'audio unmute');
+        return { audio: audioOf(answer), answer };
+    }
+
+    /**
+     * Play into a `keys.in` or `midi.in` node. Not an op: nothing is written,
+     * nothing goes into undo. Sent without waiting on earlier requests' answers
+     * being read, but the answer still comes in order.
+     */
+    note(line: string): Promise<CoreAnswer> {
+        return this.request(line);
+    }
+
+    /** `time`: the frame heard now, the frames made and the rate. */
+    async time(): Promise<CoreTime | null> {
+        const answer = await this.request('time');
+        const line = answer.lines.find((l) => l.head === 'time');
+        return answer.ok && line ? parseTimeLine(line.rest) : null;
+    }
+
+    /**
+     * The blobs the patch names whose bytes are not here, or `null` when the
+     * engine did not answer (the connection went away, or it refused): an
+     * unanswered check says nothing about what is missing.
+     */
+    async missingBlobs(): Promise<MissingBlob[] | null> {
+        const answer = await this.request('missing');
+        if (!answer.ok) return null;
+        return answer.lines
+            .filter((l) => l.head === 'missing')
+            .map((l) => parseMissingLine(l.rest))
+            .filter((m): m is MissingBlob => m !== null);
+    }
+
+    /**
+     * Hand the engine the bytes of a blob the patch lacks, in order. Only bytes
+     * the patch names and lacks are taken, so set the input first. Resolves
+     * with the first refusal, or ok once the last piece is taken.
+     */
+    async sendBlob(hash: string, bytes: Uint8Array, progress?: (sent: number) => void): Promise<CoreAnswer> {
+        let last: CoreAnswer = { ok: true, lines: [], reasons: [] };
+        let sent = 0;
+        for (const line of blobLines(hash, bytes)) {
+            last = await this.request(line);
+            if (!last.ok) return last;
+            sent = Math.min(bytes.length, sent + BLOB_PIECE);
+            progress?.(sent);
+        }
+        return last;
+    }
+
+    /** Each node of a plugin kind and how it runs (`plugins`), and the patch's latency in frames. */
+    async plugins(): Promise<{ plugins: CorePlugin[]; latency: number } | null> {
+        const answer = await this.request('plugins');
+        if (!answer.ok) return null;
+        const plugins = answer.lines
+            .filter((l) => l.head === 'plugin')
+            .map((l) => parsePluginLine(l.rest))
+            .filter((p): p is CorePlugin => p !== null);
+        const latency = Number(answer.lines.find((l) => l.head === 'latency')?.rest) || 0;
+        return { plugins, latency };
+    }
+
+    /** The sound input the patch's `audio.in` nodes hear, or `null` when none was given to the engine. */
+    async input(): Promise<CoreInput | null> {
+        const answer = await this.request('audio');
+        const line = answer.lines.find((l) => l.head === 'input');
+        return answer.ok && line ? parseInputLine(line.rest) : null;
+    }
+
+    /** Whether the files on disk are what runs (`check`). */
+    check(): Promise<CoreAnswer> {
+        return this.request('check');
+    }
+}
+
+function audioOf(answer: CoreAnswer): CoreAudio | null {
+    const line = answer.lines.find((l) => l.head === 'audio');
+    return answer.ok && line ? parseAudioLine(line.rest) : null;
+}
+
+function safeOp(text: string): CoreOp | null {
+    try {
+        return parseOp(text);
+    } catch {
+        return null;
+    }
+}

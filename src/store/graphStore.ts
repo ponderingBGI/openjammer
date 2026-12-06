@@ -23,6 +23,7 @@ import { applyGraphVerbs, diffGraph, type GraphStateSlice } from './graphVerbs';
 import { allocateKeyboardMode, claimedKeyboardModes, isKeyboardKind, keyboardModeOf, normalizeKeyboardModes } from './keyboardModes';
 import { isApplyingHistory, registerHistoryDriver, useHistoryStore, type EditVerb } from './historyStore';
 import { currentPortName } from '../engine/portVocabulary';
+import { isCoreMode } from '../core/coreSwitch';
 
 // ============================================================================
 // Utility Functions
@@ -2004,6 +2005,9 @@ export const useGraphStore = create<GraphStore>()(
             // Custom serialization for Map and Set (flat normalized structure)
             storage: {
                 getItem: (name) => {
+                    // On the core the patch file is the document: the saved
+                    // graph of the old engine is neither shown nor touched.
+                    if (isCoreMode()) return null;
                     try {
                         const str = localStorage.getItem(name);
                         if (!str) return null;
@@ -2118,6 +2122,7 @@ export const useGraphStore = create<GraphStore>()(
                     }
                 },
                 setItem: (name, value) => {
+                    if (isCoreMode()) return;
                     // Serialize flat node structure (no nested Maps)
                     const nodesArray = Array.from(value.state.nodes.entries() as Iterable<[string, GraphNode]>);
 
@@ -2138,6 +2143,7 @@ export const useGraphStore = create<GraphStore>()(
                     }
                 },
                 removeItem: (name) => {
+                    if (isCoreMode()) return;
                     try {
                         localStorage.removeItem(name);
                     } catch (error) {

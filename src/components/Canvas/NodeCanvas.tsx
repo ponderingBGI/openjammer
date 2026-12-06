@@ -45,6 +45,9 @@ import { useUiViewStore } from '../../store/uiViewStore';
 import { useCollabStore } from '../../store/collabStore';
 import './NodeCanvas.css';
 import { runAction } from '../Shell/runAction';
+import { isCoreMode } from '../../core/coreSwitch';
+import { toggleCoreSound } from '../../core/coreLiveStore';
+import { useCoreRuntime } from '../../core/coreRuntime';
 
 /**
  * Editing commands that must reach the canvas in EVERY mode, not just config
@@ -314,7 +317,9 @@ export function NodeCanvas() {
             copySelected();
             if (count > 0) announce(`Copied ${count} ${count === 1 ? 'node' : 'nodes'}`);
         },
-        paste: () => pasteClipboard(),
+        // On the core a paste lands where the pointer is, as the core's own
+        // canvas does; off the canvas (a menu) it steps from the copy.
+        paste: () => pasteClipboard(isCoreMode() && pointerRef.current ? useCanvasStore.getState().screenToCanvas(pointerRef.current) : undefined),
         duplicate: () => duplicateSelected(),
         selectAll: () => {
             const ids = useGraphStore.getState().getNodesAtLevel(currentViewNodeId).map((node) => node.id);
@@ -430,8 +435,12 @@ export function NodeCanvas() {
         if (cursorPublishFrame.current !== null) cancelAnimationFrame(cursorPublishFrame.current);
     }, []);
 
+    /** Where the pointer last was over the canvas (screen), for a paste where the pointer is. */
+    const pointerRef = useRef<Position | null>(null);
+
     // Handle mouse move
     const handleMouseMove = useCallback((e: React.MouseEvent) => {
+        pointerRef.current = { x: e.clientX, y: e.clientY };
         // Broadcast cursor position (in canvas coords) to collaborators, throttled.
         if (collabActive && !cursorPublishScheduled.current) {
             cursorPublishScheduled.current = true;
@@ -957,7 +966,8 @@ export function NodeCanvas() {
                 // Spacebar in config mode - toggle global play/pause for continuous sources
                 if (actionId === 'canvas.transport' && !e.repeat) {
                     e.preventDefault();
-                    useTransportStore.getState().toggleGlobalPause();
+                    if (isCoreMode()) toggleCoreSound(useCoreRuntime.getState().binding?.session ?? null);
+                    else useTransportStore.getState().toggleGlobalPause();
                     return;
                 }
 
@@ -1263,6 +1273,24 @@ export function NodeCanvas() {
     // Cache for port positions - invalidated when pan/zoom/nodes change
     // This prevents expensive DOM queries on every render for every connection
     const portPositionCache = useRef<Map<string, Position>>(new Map());
+    // Every socket element by `node:port`, read in ONE pass over the canvas and
+    // dropped with the cache. A `querySelector` per cable end scanned the whole
+    // DOM twice per wire: on a 1,000-node patch an edit spent over half a second
+    // there (measured with a CPU profile, `e2e/perf/core-values.spec.ts`).
+    const portElementIndex = useRef<Map<string, HTMLElement> | null>(null);
+    const canvasRectForPorts = useRef<DOMRect | null>(null);
+    const findPortElement = useCallback((nodeId: string, portId: string): HTMLElement | null => {
+        if (!portElementIndex.current) {
+            const index = new Map<string, HTMLElement>();
+            canvasRef.current?.querySelectorAll<HTMLElement>('[data-node-id][data-port-id]').forEach((element) => {
+                const key = `${element.dataset.nodeId}:${element.dataset.portId}`;
+                // The first in document order, as `querySelector` would find.
+                if (!index.has(key)) index.set(key, element);
+            });
+            portElementIndex.current = index;
+        }
+        return portElementIndex.current.get(`${nodeId}:${portId}`) ?? null;
+    }, []);
     const [portLayoutVersion, setPortLayoutVersion] = useState(0);
     const lastPanZoom = useRef({ pan, zoom });
 
@@ -1272,6 +1300,8 @@ export function NodeCanvas() {
             lastPanZoom.current.pan.y !== pan.y ||
             lastPanZoom.current.zoom !== zoom) {
             portPositionCache.current.clear();
+            portElementIndex.current = null;
+            canvasRectForPorts.current = null;
             lastPanZoom.current = { pan, zoom };
         }
     }, [pan, zoom]);
@@ -1279,6 +1309,8 @@ export function NodeCanvas() {
     // Also invalidate cache when nodes change (positions may have changed)
     useEffect(() => {
         portPositionCache.current.clear();
+        portElementIndex.current = null;
+        canvasRectForPorts.current = null;
     }, [allNodes]);
 
     // Connections render before nodes, so the first render pass of a mount or a
@@ -1290,6 +1322,8 @@ export function NodeCanvas() {
     // instant: the player watches the change land, never a correction.)
     useLayoutEffect(() => {
         portPositionCache.current.clear();
+        portElementIndex.current = null;
+        canvasRectForPorts.current = null;
         setPortLayoutVersion(version => version + 1);
     }, [nodes, connections.size]);
 
@@ -1299,6 +1333,8 @@ export function NodeCanvas() {
     useEffect(() => {
         const invalidate = () => {
             portPositionCache.current.clear();
+            portElementIndex.current = null;
+            canvasRectForPorts.current = null;
             setPortLayoutVersion((version) => version + 1);
         };
         const observer = new ResizeObserver(invalidate);
@@ -1329,12 +1365,12 @@ export function NodeCanvas() {
         }
 
         // Try DOM query for actual port position (more accurate for schematic nodes)
-        const portElement = canvasRef.current?.querySelector(
-            `[data-node-id="${CSS.escape(nodeId)}"][data-port-id="${CSS.escape(portId)}"]`
-        ) as HTMLElement | null;
+        const portElement = findPortElement(nodeId, portId);
 
         if (portElement && canvasRef.current) {
-            const canvasRect = canvasRef.current.getBoundingClientRect();
+            // Read once per invalidation, with the socket index: the canvas does not move between cables.
+            canvasRectForPorts.current ??= canvasRef.current.getBoundingClientRect();
+            const canvasRect = canvasRectForPorts.current;
             const portRect = portElement.getBoundingClientRect();
 
             // Convert screen position to canvas coordinates (accounting for pan/zoom)
@@ -1354,7 +1390,7 @@ export function NodeCanvas() {
         const node = allNodes.get(nodeId);
         if (!node) return null;
         return calculatePortPosition(node, portId);
-    }, [allNodes, pan, zoom]);
+    }, [allNodes, pan, zoom, findPortElement]);
 
     // Render connection path using memoized component
     const renderConnection = useCallback((conn: Connection) => {
@@ -1717,7 +1753,10 @@ export function NodeCanvas() {
             onMouseDown={handleMouseDown}
             onMouseMove={handleMouseMove}
             onMouseUp={handleMouseUp}
-            onMouseLeave={handleMouseUp}
+            onMouseLeave={() => {
+                pointerRef.current = null;
+                handleMouseUp();
+            }}
             onDragOver={handleDragOver}
             onDrop={handleDrop}
             style={{ cursor: isPanning || (rightClickStart && rightClickMoved.current) ? 'grabbing' : selectionBox ? 'crosshair' : 'default' }}

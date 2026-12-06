@@ -1,0 +1,295 @@
+import { describe, expect, it, vi } from 'vitest';
+import { CoreSession, type SocketLike } from '../CoreSession';
+
+/**
+ * A stand-in for the engine's WebSocket door. It answers like `serve.rs`: the
+ * greeting first, then `op` broadcasts before a request's own answer lines.
+ * Every frame it sends is one line, as the engine's writer thread does.
+ */
+class FakeDoor implements SocketLike {
+    readyState = 0;
+    onopen: ((event: unknown) => void) | null = null;
+    onmessage: ((event: { data: unknown }) => void) | null = null;
+    onclose: ((event: unknown) => void) | null = null;
+    onerror: ((event: unknown) => void) | null = null;
+    readonly heard: string[] = [];
+    private readonly engine: FakeEngine;
+
+    constructor(engine: FakeEngine) {
+        this.engine = engine;
+        queueMicrotask(() => {
+            this.readyState = 1;
+            this.onopen?.({});
+        });
+    }
+
+    send(data: string): void {
+        this.heard.push(data);
+        const answer = this.engine.answer(data);
+        queueMicrotask(() => {
+            for (const line of answer) this.onmessage?.({ data: line });
+        });
+    }
+
+    say(line: string): void {
+        this.onmessage?.({ data: line });
+    }
+
+    close(): void {
+        if (this.readyState === 3) return;
+        this.readyState = 3;
+        queueMicrotask(() => this.onclose?.({}));
+    }
+}
+
+class FakeEngine {
+    word = 'secret';
+    patch = ['node lfo ctl.lfo rate=0.5', 'node out audio.out'];
+    layout: string[] = [];
+    refuse = new Set<string>();
+    doors: FakeDoor[] = [];
+
+    answer(line: string): string[] {
+        if (line.startsWith('hello ')) return [line === `hello oj 1 ${this.word}` ? 'ok oj 1' : 'refused: say hello oj 1 first'];
+        if (line === 'kinds') return ['kind {"id":"ctl.lfo","dir":null,"in":[{"name":"rate","flow":"value","type":"number","default":1,"min":0.001,"max":100}],"out":[{"name":"value","flow":"value","type":"number","default":0,"fail":"hold"}]}', 'ok'];
+        if (line === 'patch') return [...this.patch.map((op) => `is ${op}`), 'ok'];
+        if (line === 'layout') return [...this.layout.map((op) => `at ${op}`), 'ok'];
+        if (line.startsWith('watch ')) return [`value ${line.slice(6)} 0.25`, 'ok'];
+        if (line === 'transport' || line === 'transport clock') return ['transport clock playing position=4 frame=96000', 'ok'];
+        if (line === 'sync') return ['stamped 1.0@p ... node lfo ctl.lfo', 'layout stamped 1.0@p ... node lfo place', 'ok'];
+        if (this.refuse.has(line)) return [`why ${line} is not allowed`, 'refused'];
+        if (line.startsWith('set ')) {
+            const [, ref] = line.split(' ');
+            return [`op ${line}`, `undo unset ${ref}`, 'ok'];
+        }
+        if (line.startsWith('layout set ')) return [line, `undo unset ${line.split(' ')[2]}`, 'ok'];
+        if (line.startsWith('unset ')) return [`op ${line}`, 'ok'];
+        return ['ok'];
+    }
+
+    open = (): SocketLike => {
+        const door = new FakeDoor(this);
+        this.doors.push(door);
+        return door;
+    };
+}
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+describe('CoreSession', () => {
+    it('greets with the word, then loads kinds, patch and layout', async () => {
+        const engine = new FakeEngine();
+        const session = new CoreSession({ url: 'ws://127.0.0.1:1', word: 'secret', socket: engine.open });
+        const loaded = vi.fn();
+        session.on('loaded', loaded);
+        await session.connect();
+        expect(engine.doors[0]!.heard.slice(0, 4)).toEqual(['hello oj 1 secret', 'kinds', 'patch', 'layout']);
+        expect(session.status).toBe('live');
+        expect([...session.patch.nodes.keys()]).toEqual(['lfo', 'out']);
+        expect(session.kinds.get('ctl.lfo')!.in[0]!.name).toBe('rate');
+        expect(loaded).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps an op that lands between the patch and the layout answers of a load', async () => {
+        const engine = new FakeEngine();
+        // Another canvas edits after the engine answered `patch` and before it answers `layout`.
+        const answer = engine.answer.bind(engine);
+        engine.answer = (line) => (line === 'layout' ? ['op set lfo.rate 2', ...answer(line)] : answer(line));
+        const session = new CoreSession({ url: 'ws://127.0.0.1:1', word: 'secret', socket: engine.open });
+        const loaded = vi.fn();
+        session.on('loaded', loaded);
+        await session.connect();
+        expect(session.patch.nodes.get('lfo')!.sets.get('rate')).toBe('2');
+        expect(loaded.mock.calls[0]![0].patch.nodes.get('lfo').sets.get('rate')).toBe('2');
+    });
+
+    it('is turned away with a wrong word and does not knock again', async () => {
+        const engine = new FakeEngine();
+        const session = new CoreSession({ url: 'ws://127.0.0.1:1', word: 'wrong', socket: engine.open, maxBackoffMs: 1 });
+        await expect(session.connect()).rejects.toThrow(/turned the word away/);
+        await settle();
+        expect(session.status).toBe('refused');
+        expect(engine.doors).toHaveLength(1);
+    });
+
+    it('matches answers to requests in order, and keeps the patch current from op lines', async () => {
+        const engine = new FakeEngine();
+        const session = new CoreSession({ url: 'ws://x', word: 'secret', socket: engine.open });
+        await session.connect();
+        const ops: string[] = [];
+        session.on('op', (_op, line) => ops.push(line));
+        const [a, b] = await Promise.all([session.request('set lfo.rate 2'), session.request('set lfo.rate 3')]);
+        expect(a.lines).toEqual([{ head: 'undo', rest: 'unset lfo.rate' }]);
+        expect(b.ok).toBe(true);
+        expect(ops).toEqual(['set lfo.rate 2', 'set lfo.rate 3']);
+        expect(session.patch.nodes.get('lfo')!.sets.get('rate')).toBe('3');
+    });
+
+    it('makes an edit of several ops atomic: a refusal takes back what came before it', async () => {
+        const engine = new FakeEngine();
+        engine.refuse.add('set out.audio 1');
+        const session = new CoreSession({ url: 'ws://x', word: 'secret', socket: engine.open });
+        await session.connect();
+        const done = await session.edit(['set lfo.rate 2', 'layout set lfo.x 4', 'set lfo.rate 5']);
+        expect(done).toEqual({ ok: true, undo: ['unset lfo.rate', 'layout unset lfo.x', 'unset lfo.rate'], reasons: [] });
+
+        const door = engine.doors[0]!;
+        door.heard.length = 0;
+        const refused = await session.edit(['set lfo.rate 7', 'set out.audio 1']);
+        expect(refused.ok).toBe(false);
+        expect(refused.reasons).toEqual(['set out.audio 1 is not allowed']);
+        expect(door.heard).toEqual(['set lfo.rate 7', 'set out.audio 1', 'unset lfo.rate']);
+        expect((await session.edit(['watch lfo.value'])).reasons[0]).toMatch(/not an op/);
+    });
+
+    it('hands on what the engine says to everyone', async () => {
+        const engine = new FakeEngine();
+        const session = new CoreSession({ url: 'ws://x', word: 'secret', socket: engine.open });
+        await session.connect();
+        const seen: string[] = [];
+        session.on('value', (ref, value) => seen.push(`value ${ref}=${value}`));
+        session.on('failed', (text) => seen.push(`failed ${text}`));
+        session.on('print', (node, text) => seen.push(`print ${node}:${text}`));
+        session.on('problem', (text) => seen.push(`problem ${text}`));
+        session.on('layout', (_op, line) => seen.push(`layout ${line}`));
+        session.on('stamped', (line) => seen.push(`stamped ${line}`));
+        const door = engine.doors[0]!;
+
+        const watched = await session.watch('lfo.value');
+        expect(watched.lines).toEqual([{ head: 'value', rest: 'lfo.value 0.25' }]);
+        door.say('value lfo.value 0.5');
+        door.say('failed node \'lfo\' ran out of time');
+        door.say('print label "hello there"');
+        door.say('problem the patch file is being saved, try again');
+        door.say('layout node lfo place x=1 y=2');
+        door.say('something new');
+        const synced = await session.request('sync');
+        expect(synced.lines.map((l) => l.head)).toEqual(['stamped', 'layout']);
+        expect(seen).toEqual([
+            'value lfo.value=0.25',
+            'value lfo.value=0.5',
+            'failed node \'lfo\' ran out of time',
+            'print label:"hello there"',
+            'problem the patch file is being saved, try again',
+            'layout node lfo place x=1 y=2',
+            'stamped 1.0@p ... node lfo ctl.lfo',
+        ]);
+        expect(session.values.get('lfo.value')).toBe('0.5');
+        expect(session.layout.nodes.get('lfo')!.kind).toBe('place');
+    });
+
+    it('keeps the transport lines said to everyone out of other answers, and gives them to a transport request', async () => {
+        const engine = new FakeEngine();
+        const session = new CoreSession({ url: 'ws://x', word: 'secret', socket: engine.open });
+        await session.connect();
+        const errors = vi.spyOn(console, 'error');
+        const warnings = vi.spyOn(console, 'warn');
+        const door = engine.doors[0]!;
+
+        // News comes before the answer of the request that is waiting.
+        const patch = session.request('patch');
+        door.say('transport clock paused position=8 frame=48000');
+        expect((await patch).lines.map((l) => l.head)).toEqual(['is', 'is']);
+        door.say('transport clock playing position=8 frame=52800');
+
+        const asked = await session.request('transport');
+        expect(asked.lines).toEqual([{ head: 'transport', rest: 'clock playing position=4 frame=96000' }]);
+        const named = await session.request('transport clock');
+        expect(named.lines.map((l) => l.rest)).toEqual(['clock playing position=4 frame=96000']);
+
+        expect(errors).not.toHaveBeenCalled();
+        expect(warnings).not.toHaveBeenCalled();
+        errors.mockRestore();
+        warnings.mockRestore();
+    });
+
+    it('hands on takes, stopped plugins and their notes, and reads the kinds again when the ports of a plugin change', async () => {
+        const engine = new FakeEngine();
+        const session = new CoreSession({ url: 'ws://x', word: 'secret', socket: engine.open });
+        await session.connect();
+        const seen: string[] = [];
+        session.on('recorded', (node, constant, seconds) => seen.push(`recorded ${node} ${constant} ${seconds}`));
+        session.on('stopped', (node, why) => seen.push(`stopped ${node}: ${why}`));
+        session.on('note', (text) => seen.push(`note ${text}`));
+        session.on('editor', (node, open) => seen.push(`editor ${node} ${open}`));
+        session.on('edited', (node, undo) => seen.push(`edited ${node} ${undo}`));
+        session.on('ports', (what, ref) => seen.push(`${what} ${ref}`));
+        session.on('op', (op) => seen.push(`op ${op.op} ${session.patch.nodes.get('lfo')?.kind}`));
+        let loads = 0;
+        session.on('loaded', () => loads++);
+        const door = engine.doors[0]!;
+        door.say(`recorded rec blob:${'a'.repeat(64)}:rec.wav 1.250`);
+        door.say('stopped verb "the host ended"');
+        door.say('note Missing: Acme Verb (Acme)');
+        door.say('editor verb open');
+        door.say('edited verb set verb.mix 0.3');
+        // A kind op from another client: the node keeps its id and gets the new kind.
+        door.say('op kind lfo ctl.pulse');
+        door.say('exposed verb.level_150');
+        await session.request('time');
+        expect(seen).toEqual([
+            `recorded rec blob:${'a'.repeat(64)}:rec.wav 1.25`,
+            'stopped verb: the host ended',
+            'note Missing: Acme Verb (Acme)',
+            'editor verb true',
+            'edited verb set verb.mix 0.3',
+            'op kind ctl.pulse',
+            'exposed verb.level_150',
+        ]);
+        await vi.waitFor(() => expect(loads).toBe(1));
+    });
+
+    it('comes back after the engine goes away: greets again, watches again, loads again', async () => {
+        const engine = new FakeEngine();
+        const session = new CoreSession({ url: 'ws://x', word: 'secret', socket: engine.open, maxBackoffMs: 1 });
+        await session.connect();
+        await session.watch('lfo.value');
+        const statuses: string[] = [];
+        session.on('status', (status) => statuses.push(status));
+        const pending = session.request('set lfo.rate 2');
+        const loaded = new Promise((resolve) => session.on('loaded', resolve));
+        engine.patch.push('node more ctl.lfo');
+        // Drop the connection before the answer arrives.
+        engine.doors[0]!.onmessage = null;
+        engine.doors[0]!.close();
+        expect(await pending).toMatchObject({ ok: false, gone: true });
+        await loaded;
+        expect(statuses).toEqual(['retrying', 'live']);
+        expect(engine.doors).toHaveLength(2);
+        expect(engine.doors[1]!.heard).toEqual(['hello oj 1 secret', 'watch lfo.value', 'kinds', 'patch', 'layout']);
+        expect(session.patch.nodes.has('more')).toBe(true);
+        session.close();
+        await settle();
+        expect(session.status).toBe('closed');
+    });
+
+    it('starts over at a new door when told, after being turned away', async () => {
+        const engine = new FakeEngine();
+        const session = new CoreSession({ url: 'ws://127.0.0.1:1', word: 'old', socket: engine.open, maxBackoffMs: 1 });
+        await expect(session.connect()).rejects.toThrow(/turned the word away/);
+        await session.retarget({ url: 'ws://127.0.0.1:2', word: 'secret' });
+        expect(session.status).toBe('live');
+        expect(session.url).toBe('ws://127.0.0.1:2');
+        expect(engine.doors).toHaveLength(2);
+        expect(engine.doors[1]!.heard[0]).toBe('hello oj 1 secret');
+        expect(session.patch.nodes.has('lfo')).toBe(true);
+    });
+
+    it('says the blob check went unanswered, not that nothing is missing, when the connection drops', async () => {
+        const engine = new FakeEngine();
+        const session = new CoreSession({ url: 'ws://x', word: 'secret', socket: engine.open, reconnect: false });
+        await session.connect();
+        const answer = engine.answer.bind(engine);
+        engine.answer = (line) => (line === 'missing' ? [`missing blob:${'a'.repeat(64)}:kick.wav`, 'ok'] : answer(line));
+        expect(await session.missingBlobs()).toEqual([expect.objectContaining({ hash: 'a'.repeat(64) })]);
+        engine.answer = (line) => (line === 'missing' ? [] : answer(line));
+        const pending = session.missingBlobs();
+        engine.doors[0]!.close();
+        expect(await pending).toBeNull();
+    });
+
+    it('says a request cannot be made while it is not connected', async () => {
+        const session = new CoreSession({ url: 'ws://x', word: 'w', socket: new FakeEngine().open });
+        expect(await session.request('patch')).toMatchObject({ ok: false, gone: true });
+    });
+});

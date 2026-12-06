@@ -62,6 +62,10 @@ import { resolveNodeDefinition } from '../../engine/registry';
 import { getDynamicPlugin, HOSTED_PLUGIN_DESCRIPTOR_KEY, type HostedPluginDescriptor } from '../../engine/dynamicRegistry';
 import { getInvoke, isTauri } from '../../ai/tauri';
 import { NodeFrame, NodeShell, PortRow } from '@openjammer/oj-ui';
+import { CORE_KIND_KEY, CORE_PLUGIN_PREFIX } from '../../core/nodeKeys';
+import { useCoreRuntime } from '../../core/coreRuntime';
+import { coreParts } from '../../core/coreParts';
+import { drivenFacePaths } from '../../core/faces';
 
 interface NodeWrapperProps {
     node: GraphNode;
@@ -129,6 +133,10 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     const isSelected = selectedNodeIds.has(node.id);
     // Highlighted while the AI agent's live run has just added this node.
     const isAgentPending = useIsAgentPending(node.id);
+    // On the core (`?core=1`) a node is a kind: its live outputs show under the face.
+    const coreBinding = useCoreRuntime((s) => s.binding);
+    const coreKindId = (node.data as Record<string, unknown>)[CORE_KIND_KEY];
+    const coreKind = typeof coreKindId === 'string' ? coreBinding?.session.kinds.get(coreKindId) : undefined;
     const isSchematic = SCHEMATIC_TYPES.includes(node.type);
 
     // Check if this node is being hovered while connections are active
@@ -420,6 +428,19 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     );
 
     const renderNodeContent = () => {
+        // The core's parts come with its lazy chunk (`core/coreMode.ts`), loaded before a kind can resolve.
+        const core = coreKind ? coreParts() : null;
+        if (!coreKind || !core) return renderFace();
+        const { CoreDrivenList, CoreFace, CoreLivePanel, CoreOutputs } = core;
+        // A core kind with no face of its own: the generic core face.
+        const dynamic = node.pluginId?.startsWith(CORE_PLUGIN_PREFIX) ? getDynamicPlugin(node.pluginId) : undefined;
+        if (dynamic && node.pluginId) {
+            return <><CoreLivePanel kind={coreKind.id} node={node} plugin={Boolean(coreKind.plugin)} /><CoreFace node={node} manifest={manifestForDynamic(node.pluginId, dynamic)} kind={coreKind} /><CoreOutputs nodeId={node.id} outputs={coreKind.out} /></>;
+        }
+        return <>{renderFace()}<CoreDrivenList node={node} kind={coreKind} /><CoreOutputs nodeId={node.id} outputs={coreKind.out} /></>;
+    };
+
+    const renderFace = () => {
         // M6: an AI-authored code node carries an OPEN `pluginId` resolving to a
         // dynamic plugin with `ui:'auto'` + the node's REAL compiled params. Render
         // those via the FREE AutoParamPanel (the wasm code-node identity), instead
@@ -447,7 +468,12 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
                 // nodes render with zero hand-written components.
                 const manifest = manifestFor(node.type);
                 if (manifest.ui === 'auto') {
-                    return <AutoParamPanel node={node} manifest={manifest} />;
+                    // A core node on a manifest face: a param a wire drives has no dial.
+                    const driven = coreKind ? drivenFacePaths(node.data as Record<string, unknown>) : null;
+                    const shown = driven?.size
+                        ? { ...manifest, params: manifest.params.map((param) => (driven.has(param.name) ? { ...param, hidden: true } : param)) }
+                        : manifest;
+                    return <AutoParamPanel node={node} manifest={shown} />;
                 }
                 return <div>Unknown node type</div>;
             }

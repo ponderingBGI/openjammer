@@ -1,0 +1,161 @@
+/* Live panels of core kinds: a piano, the voices sounding, a sample well. */
+
+.core-play {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-sm);
+    width: 272px;
+}
+
+.core-play__bar {
+    display: flex;
+    align-items: center;
+    gap: var(--space-xs);
+}
+
+.core-play__state {
+    margin-left: auto;
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    color: var(--text-secondary);
+    white-space: nowrap;
+}
+
+.core-play__note {
+    margin: 0;
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    color: var(--text-secondary);
+}
+
+.core-play__note--problem {
+    color: var(--warning-ink);
+}
+
+/* Fifteen white keys across the panel; a black key sits over the gap after
+   the white key before it. */
+.core-piano {
+    --core-piano-white: calc(272px / 15);
+    position: relative;
+    height: 72px;
+    touch-action: none;
+}
+
+.core-piano .core-piano__key {
+    position: absolute;
+    top: 0;
+    left: calc(var(--core-piano-at) * var(--core-piano-white));
+    width: var(--core-piano-white);
+    height: 72px;
+    min-width: 0;
+    padding: 0;
+}
+
+.core-piano .core-piano__key.oj-key-tile--black {
+    z-index: 1;
+    width: calc(var(--core-piano-white) * 0.6);
+    height: 44px;
+}
+
+/* The tile's own socket is the old face's patch point; here the piano only plays. */
+.core-piano .oj-key-tile__port {
+    display: none;
+}
+
+.core-voices {
+    display: flex;
+    align-items: baseline;
+    gap: var(--space-sm);
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    color: var(--text-secondary);
+}
+
+.core-voices__count {
+    font-variant-numeric: tabular-nums;
+    color: var(--text-primary);
+}
+
+.core-sample {
+    width: 208px;
+}
+
+.core-sample__replace.oj-btn {
+    width: 100%;
+    margin-top: var(--space-xs);
+}
+
+.core-sample__progress,
+.core-sample__problem {
+    margin: 0;
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+}
+
+.core-sample__problem {
+    color: var(--warning-ink);
+}
+
+/* audio.voice: the family by name over the voices sounding. */
+.core-voice {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-xs);
+}
+
+/* audio.in: the device the engine hears and its level. */
+.core-input {
+    display: flex;
+    align-items: center;
+    gap: var(--space-sm);
+    min-width: 0;
+}
+
+.core-input__meter {
+    flex: 1 1 auto;
+    height: 6px;
+    border-radius: var(--radius-pill);
+    background: linear-gradient(to right, var(--text-secondary) calc(var(--core-input-level) * 100%), var(--border-subtle) 0);
+}
+
+/* audio.recorder: the button that holds the gate, and the newest takes. */
+.core-recorder,
+.core-looper,
+.core-plugin {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-xs);
+    min-width: 0;
+}
+
+.core-recorder__takes {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    color: var(--text-secondary);
+}
+
+.core-recorder__takes li {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--space-sm);
+}
+
+.core-recorder__takes li span:first-child {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* audio.looper: how far round the loop is. */
+.core-looper__ring {
+    flex: 1 1 auto;
+    height: 6px;
+    border-radius: var(--radius-pill);
+    background: linear-gradient(to right, var(--text-secondary) calc(var(--core-looper-at) * 100%), var(--border-subtle) 0);
+}

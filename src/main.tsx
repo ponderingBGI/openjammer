@@ -12,6 +12,9 @@ import { recoverFromStaleBundle } from './utils/staleBundleGuard'
 import './components/AppErrorBoundary.css'
 import { installE2EBridge } from './test/e2eBridge'
 import { PluginWindowShell } from './components/Plugins/PluginWindowShell'
+import { isCoreMode, readCoreTarget, type CoreTarget } from './core/coreSwitch'
+import { provideCoreParts } from './core/coreParts'
+import { useCoreRuntime } from './core/coreRuntime'
 
 // Route every console.* line into the DevLog ring (and thereby the AI agent's
 // get_logs tool) before anything else logs. Idempotent + StrictMode-safe.
@@ -37,11 +40,40 @@ if (initialTheme) applyTheme(initialTheme)
 void recoverFromStaleBundle()
 installE2EBridge()
 
+// The switch onto the new core (`?core=1&engine=127.0.0.1:<port>#<word>`), off
+// by default. Attached before the first render, so the graph store is already a
+// projection of the served patch when the canvas mounts. The core's code is one
+// chunk loaded only here, so a page without the switch never downloads it.
 const pluginWindowLabel = new URLSearchParams(window.location.search).get('plugin-window')
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <AppErrorBoundary>
-      {pluginWindowLabel ? <PluginWindowShell label={pluginWindowLabel} /> : <App />}
-    </AppErrorBoundary>
-  </StrictMode>,
-)
+function mount() {
+  createRoot(document.getElementById('root')!).render(
+    <StrictMode>
+      <AppErrorBoundary>
+        {pluginWindowLabel ? <PluginWindowShell label={pluginWindowLabel} /> : <App />}
+      </AppErrorBoundary>
+    </StrictMode>,
+  )
+}
+
+/** Say why in the console and on screen too (CoreStatusHost). */
+function coreUnreachable(error: unknown) {
+  console.error('[core] the switch is on but the engine cannot be reached:', error)
+  useCoreRuntime.setState({ status: 'closed', detail: error instanceof Error ? error.message : String(error) })
+}
+
+if (isCoreMode()) {
+  let target: CoreTarget | null = null
+  try {
+    target = readCoreTarget(window.location)
+  } catch (error) {
+    coreUnreachable(error)
+  }
+  void import('./core/coreMode')
+    .then((core) => {
+      provideCoreParts(core.CORE_PARTS)
+      if (target) void core.startCoreMode(target)
+    }, coreUnreachable)
+    .then(mount)
+} else {
+  mount()
+}

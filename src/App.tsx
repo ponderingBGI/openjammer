@@ -6,7 +6,7 @@ import { useState, useCallback, useEffect, useLayoutEffect, useRef, useMemo, laz
 import { Toaster, toast } from 'sonner';
 import { NodeCanvas } from './components/Canvas/NodeCanvas';
 import { Topbar } from './components/Shell/Topbar';
-import { requestNewProject } from './components/Shell/newProjectDialog';
+import { saveProjectNow } from './components/Shell/saveProjectNow';
 import { TransportPillHost } from './components/Shell/TransportPillHost';
 import { HintBubble } from './components/Shell/HintBubble';
 import { StepGrid } from './components/Shell/StepGrid';
@@ -63,6 +63,8 @@ import { ArrangementSurface } from './components/Arrangement/ArrangementSurface'
 import { ExportHost } from './components/Export';
 import { PianoRollSurfaceHost } from './components/PianoRoll';
 import { logger } from './utils/log';
+import { isCoreMode } from './core/coreSwitch';
+import { coreParts } from './core/coreParts';
 import { getInvoke } from './ai/tauri';
 import './styles/global.css';
 
@@ -130,7 +132,11 @@ function App() {
   // only when no answers have ever been stored. On the browser tier its final
   // tap is also the autoplay gesture (see OnboardingHost).
   const onboardingAnswers = useOnboardingStore((s) => s.answers);
-  const showOnboarding = onboardingAnswers === null;
+  // On the core (`?core=1`) the page opens a patch the engine serves: the first
+  // run would install a rig into that patch, so it does not open there.
+  const showOnboarding = onboardingAnswers === null && !isCoreMode();
+  // The core's banner comes with its lazy chunk (`core/coreMode.ts`); `null` off the core.
+  const CoreStatusHost = coreParts()?.CoreStatusHost;
   const [toastTheme, setToastTheme] = useState<'light' | 'dark'>(() =>
     getSavedThemeId() === 'dark' ? 'dark' : 'light',
   );
@@ -200,7 +206,9 @@ function App() {
   // Initialize AudioGraphManager when audio context is ready
   const isAudioContextReady = useAudioStore((s) => s.isAudioContextReady);
   useEffect(() => {
-    if (!isAudioContextReady) return;
+    // On the core the graph store is a projection of the served patch: the old
+    // engine must not lower it. Sound on the core comes from `oj serve` / `oj-web`.
+    if (!isAudioContextReady || isCoreMode()) return;
 
     // Create subscription wrappers for graph store.
     // Zustand's subscribe returns an unsubscribe function. CRITICAL: the executor
@@ -288,8 +296,9 @@ function App() {
 
   // Autosave when graph changes (debounced) - using version counter for efficient change detection
   useEffect(() => {
-    // Only autosave if a project is open
-    if (!projectName || !projectHandleKey) return;
+    // Only autosave if a project is open. On the core the engine writes the
+    // patch and layout files itself, edit by edit.
+    if (!projectName || !projectHandleKey || isCoreMode()) return;
 
     // Initialize version ref with current state (after hydration is complete)
     if (lastVersionRef.current === null) {
@@ -338,7 +347,7 @@ function App() {
 
   // Periodic backup save every 30 seconds (checks if version changed)
   useEffect(() => {
-    if (!projectName || !projectHandleKey) return;
+    if (!projectName || !projectHandleKey || isCoreMode()) return;
 
     const interval = setInterval(async () => {
       if (isSavingRef.current) return;
@@ -364,7 +373,7 @@ function App() {
 
   // Save on tab close/switch
   useEffect(() => {
-    if (!projectName || !projectHandleKey) return;
+    if (!projectName || !projectHandleKey || isCoreMode()) return;
 
     const handleVisibilityChange = async () => {
       if (document.hidden && !isSavingRef.current) {
@@ -403,6 +412,9 @@ function App() {
   // native fsync tiers are Track B P1. The previous code wrote this blob only
   // when a folder was connected AND never read it back on boot.
   useEffect(() => {
+    // The core's patch is on disk already; a backup of its projection would
+    // be restored into the old engine's document on the next plain boot.
+    if (isCoreMode()) return;
     let timer: ReturnType<typeof setTimeout> | null = null;
     let lastBackupVersion = getDocumentVersion();
 
@@ -461,22 +473,7 @@ function App() {
       {
         actionId: 'file.save',
         run: () => {
-          if (!projectName || !projectHandleKey) {
-            // Settings advertises Ctrl+S as "Save Project", so it must DO
-            // something. There is nowhere to save yet, so the honest answer is
-            // to offer one — and to say, in the dialog, where the work is being
-            // kept in the meantime. This used to dispatch an event no listener
-            // anywhere subscribed to (UX-INV Q4).
-            requestNewProject('save-current');
-            return true;
-          }
-          if (useProjectStore.getState().isSaving) return true;
-          void saveProject(collectSaveData())
-            .then(() => toast.success('Project saved'))
-            .catch((err: Error) => {
-              console.error('[Save] Failed:', err);
-              toast.error(`Failed to save project: ${err.message}`);
-            });
+          saveProjectNow();
           return true;
         },
       },
@@ -505,7 +502,7 @@ function App() {
         },
       })),
     ],
-  }), [projectName, projectHandleKey, saveProject]));
+  }), []));
 
   /**
    * Unlock audio. Called from the FINAL onboarding tap and from the transport
@@ -600,7 +597,7 @@ function App() {
       {/* The first run: three taps over the REAL studio, blurred behind it.
           Suppressed in Safe Mode — two aria-modal dialogs must never co-render
           (a held note beats a glitch: one calm surface at a time). */}
-      {!recovery.safeMode && <OnboardingHost onActivate={handleActivate} />}
+      {!recovery.safeMode && !isCoreMode() && <OnboardingHost onActivate={handleActivate} />}
 
       <div
         className={`surface-layer ${surface === 'canvas' ? 'surface-transition-in' : exitingSurface === 'canvas' ? 'surface-transition-out' : ''}`}
@@ -673,6 +670,9 @@ function App() {
       {surface === 'canvas' && !showOnboarding && <HintBubble />}
       {surface === 'canvas' && <StepGrid />}
       {surface === 'canvas' && <HelpPanel />}
+
+      {/* On the core (`?core=1`): the engine connection and its refusals, on screen. */}
+      {CoreStatusHost && <CoreStatusHost />}
 
       {/* MIDI Integration - device detection, browser, and node creation */}
       <MIDIIntegration />

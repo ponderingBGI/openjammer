@@ -58,6 +58,9 @@ pub struct Settings {
     pub rate: Option<u32>,
     /// For the null device: write what it took to this WAV file at the end.
     pub capture: Option<PathBuf>,
+    /// Start muted: the patch runs and the card is given silence until a
+    /// client says `audio unmute`.
+    pub muted: bool,
 }
 
 /// What the device plays.
@@ -350,6 +353,11 @@ pub struct Sound {
     /// What was said the last time the device did not start, so that a
     /// device that keeps failing is said once.
     last_start: Option<String>,
+    /// Whether the card is given silence while the patch runs on.
+    muted: bool,
+    /// The level the last block ended on: a mute or an unmute moves it
+    /// over one block, so that it does not click.
+    level: f32,
 }
 
 impl Sound {
@@ -358,6 +366,8 @@ impl Sound {
     pub fn open(settings: &Settings, rate: u32) -> Result<Sound, String> {
         let mut sound = Sound::new(open(settings, rate)?);
         sound.settings = settings.clone();
+        sound.muted = settings.muted;
+        sound.level = if settings.muted { 0.0 } else { 1.0 };
         Ok(sound)
     }
 
@@ -383,7 +393,23 @@ impl Sound {
             skipped: 0,
             pending: false,
             last_start: None,
+            muted: false,
+            level: 1.0,
         }
+    }
+
+    /// Whether the card is given silence while the patch runs on.
+    pub fn muted(&self) -> bool {
+        self.muted
+    }
+
+    /// Give the card silence, or the patch again. The patch runs either
+    /// way, so values, notes and time go on; the change is a ramp over the
+    /// next block. It returns whether anything changed.
+    pub fn mute(&mut self, muted: bool) -> bool {
+        let changed = self.muted != muted;
+        self.muted = muted;
+        changed
     }
 
     /// What the device plays.
@@ -486,7 +512,18 @@ impl Sound {
         let frames = frames.min(crate::BLOCK);
         let block = &mut self.block[..frames * self.format.channels];
         block.fill(0.0);
-        lay_out(from, channels, block, self.format.channels);
+        let to = if self.muted { 0.0 } else { 1.0 };
+        if self.level > 0.0 || to > 0.0 {
+            lay_out(from, channels, block, self.format.channels);
+        }
+        if self.level != 1.0 || to != 1.0 {
+            let step = (to - self.level) / frames as f32;
+            for (n, frame) in block.chunks_mut(self.format.channels).enumerate() {
+                let level = self.level + step * (n + 1) as f32;
+                frame.iter_mut().for_each(|sample| *sample *= level);
+            }
+            self.level = to;
+        }
         if let Ok(chunk) = self.ring.write_chunk_uninit(block.len()) {
             chunk.fill_from_iter(block.iter().copied());
             self.pushed += frames as u64;
@@ -603,7 +640,7 @@ impl Sound {
         format!(
             "audio device={:?} rate={} channels={} period={} ahead={} latency_ms={:.1} \
              played={played} underruns={underruns} silent={silent} longest={longest} \
-             held_ms={:.1}",
+             held_ms={:.1} muted={}",
             self.sink.name(),
             f.rate,
             f.channels,
@@ -611,6 +648,7 @@ impl Sound {
             f.ahead,
             f.ahead_ms(),
             self.held.as_secs_f64() * 1000.0,
+            if self.muted { "yes" } else { "no" },
         )
     }
 

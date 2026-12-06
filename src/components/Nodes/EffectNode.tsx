@@ -22,6 +22,7 @@ import type { GraphNode, EffectNodeData, EffectType } from '../../engine/types';
 import { useGraphStore } from '../../store/graphStore';
 import { Button, IconChevronDown, Knob, Menu, MenuItem } from '@openjammer/oj-ui';
 import { useGestureBracket } from './nodeControls';
+import { drivenFacePaths } from '../../core/faces';
 import './EffectNode.css';
 
 interface EffectNodeProps {
@@ -109,6 +110,8 @@ export function EffectNode({ node }: EffectNodeProps) {
         endGesture();
     }, [beginGesture, closePicker, effectType, endGesture, node.id, updateNodeData]);
 
+    const driven = useMemo(() => drivenFacePaths(node.data as Record<string, unknown>), [node.data]);
+
     const handleParamChange = useCallback((param: string, value: number) => {
         gesture.begin();
         updateNodeData<EffectNodeData>(node.id, { params: { ...params, [param]: value } });
@@ -153,10 +156,17 @@ export function EffectNode({ node }: EffectNodeProps) {
                 {currentEffect?.params.map((param) => {
                     const config = PARAM_CONFIG[param];
                     const value = params[param] ?? config?.default ?? 0.5;
+                    // On the core, a wired input holds what the wire brings: its
+                    // knob is shown, marked and still, and the driven list says from where.
+                    const from = driven.get(`params.${param}`);
                     return (
                         <Knob
                             key={param}
-                            label={param.toUpperCase()}
+                            label={from ? `${param.toUpperCase()} ←` : param.toUpperCase()}
+                            disabled={Boolean(from)}
+                            className={from ? 'is-driven' : undefined}
+                            title={from ? `${param} is driven by ${from}` : undefined}
+                            data-driven-by={from}
                             value={value}
                             min={config?.min ?? 0}
                             max={config?.max ?? 1}

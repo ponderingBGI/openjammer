@@ -1,0 +1,114 @@
+/*
+ * The generic core face's own rows, under the AutoParamPanel dials: text and
+ * colour inputs, and the inputs a wire drives. Quiet, like the outputs list.
+ */
+.core-face {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-sm);
+    min-width: 0;
+}
+
+.core-face__rows,
+.core-face__drivens {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-xs);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    min-width: 0;
+}
+
+.core-face__row,
+.core-face__driven {
+    display: flex;
+    align-items: center;
+    gap: var(--space-sm);
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    color: var(--text-secondary);
+    min-width: 0;
+}
+
+.core-face__row .oj-input {
+    flex: 1 1 auto;
+    min-width: 0;
+    height: 28px;
+    font-size: var(--text-sm);
+}
+
+.core-face__name {
+    flex: none;
+    min-width: 5ch;
+    color: var(--text-muted);
+}
+
+.core-face__from {
+    flex: 1 1 auto;
+    color: var(--text-secondary);
+    font-family: var(--font-mono);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* Fixed width for the same reason as the outputs: a changing value never resizes the card. */
+.core-face__value {
+    flex: none;
+    width: 7ch;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    color: var(--text-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.core-face__colour {
+    flex: none;
+    width: 40px;
+    height: 24px;
+    padding: 0;
+    border: 1px solid var(--border-control);
+    border-radius: 6px;
+    background: transparent;
+    cursor: pointer;
+}
+
+/* A bytes input: what it names, and the button that loads another. */
+.core-face__blob {
+    flex-wrap: wrap;
+    border-radius: var(--radius-sm);
+}
+
+.core-face__blob.is-drop-target {
+    outline: 1px dashed var(--accent-two-ink);
+}
+
+.core-face__file {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text-secondary);
+}
+
+.core-face__file--missing,
+.core-face__problem {
+    color: var(--warning-ink);
+}
+
+.core-face__problem {
+    flex-basis: 100%;
+    white-space: normal;
+}
+
+.core-face__blob .core-face__load {
+    flex: none;
+    height: 24px;
+    padding-inline: var(--space-sm);
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+}

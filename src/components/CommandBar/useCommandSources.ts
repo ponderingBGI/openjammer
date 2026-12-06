@@ -39,6 +39,7 @@ import { applyPianoRollQuantize } from "../PianoRoll";
 import { useUiViewStore } from "../../store/uiViewStore";
 import { freeSpawnPoint, measureRenderedCards, spawnCardSize, type SpawnBounds, type SpawnBox } from "../../utils/spawnPlacement";
 import { requestNewProject } from "../Shell/newProjectDialog";
+import { isCoreMode } from "../../core/coreSwitch";
 
 // Human-readable group label per category (matches the menu's casing).
 const CATEGORY_LABEL: Record<NodeCategory, string> = {
@@ -199,6 +200,8 @@ function addNodeFromCtx(type: NodeType, ctx?: ActionCtx): void {
  * unchanged across M2's learning).
  */
 function buildNodeActions(): Action[] {
+  // On the core the menu lists the engine's kinds instead (`core/kindActions.ts`).
+  if (isCoreMode()) return [];
   const userFacingTypes = new Set<NodeType>(
     menuCategories.flatMap((category) => category.items)
   );

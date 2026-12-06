@@ -20,6 +20,8 @@ import { Breadcrumbs } from '../Toolbar/Breadcrumbs';
 import { SurfaceSwitcher } from './SurfaceSwitcher';
 import { ThemeToggle } from './ThemeToggle';
 import { LatencyChip } from './LatencyChip';
+import { CoreAudioChip } from '../CoreStatus/CoreAudioChip';
+import { isCoreMode } from '../../core/coreSwitch';
 import { releaseChromeFocus } from './chromeFocus';
 import { EngineHealthDot } from '../EngineHealthDot/EngineHealthDot';
 import { CollabControl } from '../Collab/CollabControl';
@@ -146,8 +148,14 @@ export function Topbar({ onOpenSettings }: { onOpenSettings: () => void }) {
 
                 <span className="oj-topbar__rule" aria-hidden="true" />
 
-                <EngineHealthDot />
-                <LatencyChip onOpenSettings={onOpenSettings} />
+                {isCoreMode() ? (
+                    <CoreAudioChip />
+                ) : (
+                    <>
+                        <EngineHealthDot />
+                        <LatencyChip onOpenSettings={onOpenSettings} />
+                    </>
+                )}
                 {projectName && (
                     <Chip title={`Project: ${projectName}`} className="oj-topbar__project">
                         {projectName}
