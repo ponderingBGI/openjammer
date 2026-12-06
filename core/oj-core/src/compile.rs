@@ -172,6 +172,9 @@ pub fn compile(patch: &Patch, kinds: &Kinds) -> Result<Program, Vec<Error>> {
         let flat = crate::inline::flatten(patch, kinds)?;
         return compile(&flat, kinds);
     }
+    // Inputs that follow the patch's one node of a kind get their wire.
+    let implied = crate::shared::implied(patch, kinds)?;
+    let patch = implied.as_ref().unwrap_or(patch);
     match build(patch, kinds, false)? {
         Built::Program(program) => Ok(*program),
         // Wires whose ends share no format got a converter each. With
@@ -199,7 +202,13 @@ enum Built {
 /// sets and its wires. A kind made of a patch counts as a kind like any
 /// other here.
 pub(crate) fn problems(patch: &Patch, kinds: &Kinds) -> Vec<Error> {
-    build(patch, kinds, true).err().unwrap_or_default()
+    let mut errors = build(patch, kinds, true).err().unwrap_or_default();
+    errors.extend(
+        crate::shared::implied(patch, kinds)
+            .err()
+            .unwrap_or_default(),
+    );
+    errors
 }
 
 /// Check `patch` and, unless only the check is wanted, schedule it.

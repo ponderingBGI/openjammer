@@ -1,0 +1,111 @@
+//! Inputs that follow the patch's one node of a kind without a wire.
+
+use oj_core::{compile, parse_kind, Kinds, Patch, Slot};
+
+fn kinds() -> Kinds {
+    [
+        "kind clock.beats\nout beat event trigger\nout tempo value",
+        "kind follower\nin beat event trigger from=clock.beats.beat\nin tempo value from=clock.beats.tempo\nout audio stream",
+        "kind pulse\nout tick event trigger",
+        "kind out\nin audio stream",
+    ]
+    .into_iter()
+    .map(|text| {
+        let kind = parse_kind(text).unwrap();
+        (kind.id.clone(), kind)
+    })
+    .collect()
+}
+
+/// The slot an input of a node reads.
+fn reads(program: &oj_core::Program, node: &str, input: usize) -> Slot {
+    let at = program.nodes.iter().position(|n| n == node).unwrap();
+    let step = program.all_steps().find(|s| s.node as usize == at).unwrap();
+    step.ins[input].slot
+}
+
+/// The slot an output of a node writes.
+fn writes(program: &oj_core::Program, node: &str, output: usize) -> Slot {
+    let at = program.nodes.iter().position(|n| n == node).unwrap();
+    let step = program.all_steps().find(|s| s.node as usize == at).unwrap();
+    step.outs[output]
+}
+
+#[test]
+fn an_input_follows_the_one_node_of_its_kind() {
+    let patch = Patch::parse(
+        "node a follower\nnode b follower\nnode clock clock.beats\nnode out out\nwire a.audio -> out.audio",
+    )
+    .unwrap();
+    let program = compile(&patch, &kinds()).unwrap();
+    let beat = writes(&program, "clock", 0);
+    let tempo = writes(&program, "clock", 1);
+    for node in ["a", "b"] {
+        assert_eq!(reads(&program, node, 0), beat, "{node}");
+        assert_eq!(reads(&program, node, 1), tempo, "{node}");
+    }
+    // The clock runs before what follows it.
+    let order: Vec<&str> = program
+        .steps
+        .iter()
+        .map(|s| program.nodes[s.node as usize].as_str())
+        .collect();
+    assert!(order.iter().position(|n| *n == "clock") < order.iter().position(|n| *n == "a"));
+    // The patch itself is untouched: the wires are the compiler's.
+    assert_eq!(patch.wires.len(), 1);
+}
+
+#[test]
+fn a_wire_or_a_set_wins_and_without_the_kind_nothing_follows() {
+    let kinds = kinds();
+    let patch = Patch::parse(
+        "node a follower tempo=3\nnode p pulse\nnode clock clock.beats\nwire p.tick -> a.beat",
+    )
+    .unwrap();
+    let program = compile(&patch, &kinds).unwrap();
+    assert_eq!(reads(&program, "a", 0), writes(&program, "p", 0));
+    assert_ne!(reads(&program, "a", 1), writes(&program, "clock", 1));
+    // No clock: the input is as an unwired one.
+    let alone = compile(&Patch::parse("node a follower").unwrap(), &kinds).unwrap();
+    assert_eq!(reads(&alone, "a", 0), Slot::Event(oj_core::NO_EVENTS));
+}
+
+#[test]
+fn two_nodes_of_the_kind_must_be_chosen_between() {
+    let kinds = kinds();
+    let two = "node a follower\nnode c1 clock.beats\nnode c2 clock.beats";
+    let errors = compile(&Patch::parse(two).unwrap(), &kinds).unwrap_err();
+    let said = errors[0].to_string();
+    assert!(
+        said.contains("'c1' and 'c2'") && said.contains("wire it"),
+        "{said}"
+    );
+    // Wired by hand, it compiles.
+    let chosen = format!("{two}\nwire c2.beat -> a.beat\nwire c1.tempo -> a.tempo");
+    let program = compile(&Patch::parse(&chosen).unwrap(), &kinds).unwrap();
+    assert_eq!(reads(&program, "a", 0), writes(&program, "c2", 0));
+}
+
+#[test]
+fn a_manifest_says_from_on_an_input_only() {
+    for (text, says) in [
+        ("kind k\nout x value from=a.b.c", "from=<kind>.<output>"),
+        ("kind k\nin x value from=nodot", "from=<kind>.<output>"),
+        ("kind k\nin x value from=a.b.c from=a.b.d", "said once"),
+    ] {
+        let errors = parse_kind(text).unwrap_err();
+        assert!(errors[0].to_string().contains(says), "{text}: {:?}", errors);
+    }
+    let kind = parse_kind("kind k\nin x event trigger from=ctl.transport.beat").unwrap();
+    let shared = kind.ins[0].shared.clone();
+    assert_eq!(shared, Some(("ctl.transport".into(), "beat".into())));
+    // An output that does not fit is the manifest's mistake, said plainly.
+    let mut kinds = kinds();
+    let odd = parse_kind("kind odd\nin beat value from=clock.beats.beat").unwrap();
+    kinds.insert(odd.id.clone(), odd);
+    let patch = Patch::parse("node o odd\nnode c clock.beats").unwrap();
+    let errors = compile(&patch, &kinds).unwrap_err();
+    assert!(errors[0]
+        .to_string()
+        .contains("not an output that carries value number"));
+}
