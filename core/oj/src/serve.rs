@@ -385,6 +385,15 @@ pub fn serve(
         ),
         None => None,
     };
+    // With no card to play on, or the null one, the engine keeps the
+    // computer's time, as a file or the null input does.
+    let steady = options
+        .sound
+        .as_ref()
+        .is_none_or(|s| s.device.as_deref() == Some(crate::sound::NULL));
+    if let Some(input) = &mut input {
+        input.one_clock(steady);
+    }
     let mut player = Player::new(program, &loaded.library, sample_rate).map_err(|e| vec![e])?;
     player.sandbox.results.dir = crate::results_dir();
     // A served patch is heard as it is made: a plugin that is late is let

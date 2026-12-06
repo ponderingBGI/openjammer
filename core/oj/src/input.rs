@@ -129,6 +129,11 @@ pub trait Source {
     fn lost(&mut self) -> bool {
         false
     }
+    /// Whether it takes sound on the computer's own clock, as a file or
+    /// the null input does, rather than a card's.
+    fn steady(&self) -> bool {
+        false
+    }
 }
 
 /// Open the input `settings` names, at the patch's rate: the engine does
@@ -217,6 +222,9 @@ pub struct Input {
     catch: Option<Catch>,
     /// Whether the device was started and not stopped since.
     running: bool,
+    /// Whether the engine runs on the computer's clock too, and the device
+    /// does: then there is no drift to follow, only hold-ups.
+    steady_out: bool,
     stats: Arc<Stats>,
     source: Box<dyn Source>,
     format: Format,
@@ -279,6 +287,7 @@ impl Input {
             ring,
             catch: Some(catch),
             running: false,
+            steady_out: false,
             stats,
             here: vec![0.0; format.channels],
             next: vec![0.0; format.channels],
@@ -302,6 +311,14 @@ impl Input {
             last_loss: None,
             pending: false,
         }
+    }
+
+    /// Say whether the engine runs on the computer's own clock: with no
+    /// device to play on, or the null one. A device on that clock too, a
+    /// file or the null input, is then read frame for frame, never faster
+    /// or slower: what moves its level is a thread held up, not drift.
+    pub fn one_clock(&mut self, engine_steady: bool) {
+        self.steady_out = engine_steady;
     }
 
     /// What the device takes.
@@ -426,6 +443,9 @@ impl Input {
             }
             return;
         };
+        if self.steady_out && self.source.steady() {
+            return;
+        }
         let alpha = BLOCK as f64 / (SMOOTHING_SECONDS * rate);
         self.smooth += (held - self.smooth) * alpha;
         let off = self.smooth - level;
@@ -612,6 +632,10 @@ impl Clocked {
 impl Source for Clocked {
     fn name(&self) -> String {
         self.name.clone()
+    }
+
+    fn steady(&self) -> bool {
+        true
     }
 
     fn format(&self) -> Format {
@@ -931,6 +955,7 @@ mod tests {
         format: Format,
         catch: Arc<Mutex<Option<Catch>>>,
         losses: usize,
+        steady: bool,
     }
 
     impl Source for Hand {
@@ -952,18 +977,29 @@ mod tests {
             self.losses = self.losses.saturating_sub(1);
             lost
         }
+        fn steady(&self) -> bool {
+            self.steady
+        }
     }
 
     const RATE: u32 = 48_000;
 
     fn hand(channels: usize, losses: usize) -> (Input, Arc<Mutex<Option<Catch>>>) {
+        hand_on(channels, losses, false)
+    }
+
+    /// A device for the tests, on the computer's clock when `steady`, with
+    /// an engine on that clock too.
+    fn hand_on(channels: usize, losses: usize, steady: bool) -> (Input, Arc<Mutex<Option<Catch>>>) {
         let catch = Arc::new(Mutex::new(None));
         let source = Hand {
             format: Format::new(RATE, channels, 10.0),
             catch: catch.clone(),
             losses,
+            steady,
         };
         let mut input = Input::new(Box::new(source), RATE, 256);
+        input.one_clock(steady);
         input.start().unwrap();
         (input, catch)
     }
@@ -1017,6 +1053,42 @@ mod tests {
             t += 64.0 * step;
         }
         (input, heard)
+    }
+
+    #[test]
+    fn a_device_on_the_engines_own_clock_is_heard_frame_for_frame_through_a_hold_up() {
+        for steady in [true, false] {
+            let (mut input, catch) = hand_on(1, 0, steady);
+            let period = input.format().period;
+            let (mut made, mut taken) = (0u64, 0u64);
+            let mut heard = Vec::new();
+            let mut block = Block::default();
+            // Every frame is a frame of time; the device is held up for 40
+            // ms once a second, and then takes what it missed at once, as
+            // a thread on the computer's clock does.
+            for frame in (0..20 * RATE as u64).step_by(64) {
+                let held = frame % RATE as u64 >= 6_000 && frame % RATE as u64 <= 7_920;
+                while !held && made + period as u64 <= frame {
+                    let mut from = made;
+                    put(&catch, &mut from, period);
+                    made = from;
+                }
+                while taken + 256 <= frame {
+                    for _ in 0..4 {
+                        input.take(BLOCK, &mut block);
+                        heard.extend_from_slice(&block.samples);
+                    }
+                    taken += 256;
+                }
+            }
+            let whole = heard.iter().all(|s| s.fract() == 0.0);
+            match steady {
+                // Nothing between two frames is ever made.
+                true => assert!(whole && input.ratio == 1.0, "ratio {}", input.ratio),
+                // A card on its own clock is followed, which is the point.
+                false => assert!(!whole, "a card's drift was not followed"),
+            }
+        }
     }
 
     #[test]
