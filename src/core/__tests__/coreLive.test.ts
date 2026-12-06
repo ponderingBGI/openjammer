@@ -71,6 +71,8 @@ describe('the live lines', () => {
         expect(parseDeviceLine('"USB\\tAudio\\n\\u{1b}\\\'s" default=no')?.name).toBe("USB\tAudio\n\u001b's");
         expect(parseAudioLine('device="USB\\tAudio" rate=48000 latency_ms=12.0 asked_ms=10.0')).toMatchObject({ device: 'USB\tAudio', askedMs: 10 });
         expect(parseAudioLine('device="null" rate=48000 latency_ms=12.0')?.askedMs).toBeNull();
+        // No card: whether it records or rolls is said, but it plays on nothing.
+        expect(parseAudioLine('off sounding=no recording=1 rolling=0')).toBeNull();
         const odd = 'USB\tAudio\r\n\u0007 "2"';
         expect(quoteDevice(odd)).toBe('"USB\\tAudio\\r\\n\\u{7} \\"2\\""');
         expect(parseDeviceLine(`${quoteDevice(odd)} default=yes`)?.name).toBe(odd);

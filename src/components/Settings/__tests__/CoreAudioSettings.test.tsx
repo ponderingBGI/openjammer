@@ -97,4 +97,19 @@ describe('the Audio tab on the core', () => {
         expect(screen.getByText('Playing on another output')).toBeInTheDocument();
         expect(screen.queryByText(/could not be opened/)).toBeNull();
     });
+
+    it('lets a staged rate go when another output plays, and keeps it for the same one', () => {
+        const audio = { ...AUDIO, device: 'Built-in Output', askedMs: 40 };
+        live([], audio);
+        render(<CoreAudioSettings />);
+        fireEvent.click(screen.getByRole('tab', { name: '96 kHz' }));
+        expect(screen.getByRole('button', { name: /Apply/ })).toBeInTheDocument();
+        // The latency changes on the same output: the rate stays staged.
+        act(() => useCoreLive.setState({ audio: { ...audio, askedMs: 20, latencyMs: 20 } }));
+        expect(screen.getByRole('tab', { name: '96 kHz' })).toHaveAttribute('aria-selected', 'true');
+        // Another output plays: what plays is shown, and nothing is staged.
+        act(() => useCoreLive.setState({ audio: { ...audio, device: 'USB Speakers', rate: 44100, askedMs: 20, latencyMs: 20 } }));
+        expect(screen.getByRole('tab', { name: '44.1 kHz' })).toHaveAttribute('aria-selected', 'true');
+        expect(screen.queryByRole('button', { name: /Apply/ })).toBeNull();
+    });
 });

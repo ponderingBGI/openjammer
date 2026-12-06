@@ -129,8 +129,9 @@ export function CoreAudioSettings() {
         ? { ...playing, lowLatency: true }
         : playing;
     const [staged, setStaged] = useState<Staged | null>(proposed);
-    const playingKey = playing ? `${playing.rate}:${playing.lowLatency}:${playing.buffer}:${isUsb}` : '';
+    const playingKey = playing ? `${playing.rate}:${playing.lowLatency}:${playing.buffer}:${isUsb}:${audio?.device}` : '';
     const playedBefore = useRef(playing);
+    const deviceBefore = useRef(audio?.device);
     useEffect(() => {
         // `proposed` follows from what plays: take it whenever that changes,
         // and not when the toggle marks the choice as the player's own, which
@@ -139,10 +140,14 @@ export function CoreAudioSettings() {
         // rolls, after the latency was taken) stays, so Apply can try again.
         const before = playedBefore.current;
         playedBefore.current = playing;
+        // Another output may not play a rate staged for the one before:
+        // a rate is kept for a retry on the same output only.
+        const sameOutput = deviceBefore.current === audio?.device;
+        deviceBefore.current = audio?.device;
         setStaged((was) => {
             if (!was || !before || !proposed) return proposed;
             return {
-                rate: was.rate === before.rate ? proposed.rate : was.rate,
+                rate: was.rate === before.rate || !sameOutput ? proposed.rate : was.rate,
                 lowLatency: was.lowLatency === before.lowLatency ? proposed.lowLatency : was.lowLatency,
                 buffer: was.buffer === before.buffer ? proposed.buffer : was.buffer,
             };
