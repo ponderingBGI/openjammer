@@ -1,0 +1,15 @@
+# A SoundFont played by a step line. The font beside it is a tiny one made
+# for the tests (two looped sine tones); put a General MIDI font in its place
+# with  oj blob add examples/soundfont.oj FluidR3_GM.sf2 sf.font
+# and choose an instrument with sf.preset (and sf.bank, 128 for drums).
+# Render it:  oj render examples/soundfont.oj --seconds 4 --out soundfont.wav
+
+node beat  ctl.pulse       rate=4
+node steps note.steps      s1=57 s2=60 s3=64 s4=69 s5=72 s6=76 s7=69 s8=64 velocity=0.9
+node sf    audio.soundfont preset=0 level=2
+node out   audio.out
+
+wire beat.tick   -> steps.step
+wire steps.notes -> sf.notes
+wire sf.audio    -> out.audio
+set sf.font blob:88490099a9b38a55dc81f94f28021de26c91c5c33769178294541c3bac1ff945:tones.sf2

@@ -1,0 +1,694 @@
+//! One `oj serve` process: started, waited for until it is ready, asked to stop.
+//!
+//! The engine publishes its WebSocket door the way it does for any page: once
+//! it prints `serving <patch> at ...`, the file `<patch>.ws` holds
+//! `ws://127.0.0.1:<port> <word>`, readable by its owner alone. The app reads
+//! that file and hands the address and word to its own webview over IPC; the
+//! word never goes into a URL.
+//!
+//! The engine must not outlive the app. It is stopped politely on exit (a
+//! `stop` through its meeting point, so it tidies its files up), killed when it
+//! does not go, and on Linux it is also killed by the kernel when the thread
+//! that started it dies, so a killed app leaves no engine behind
+//! (`PR_SET_PDEATHSIG`). On Windows the process is put in a kill-on-close job.
+
+use std::collections::VecDeque;
+use std::ffi::OsString;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use serde::Serialize;
+
+/// How many of the engine's last error lines are kept to explain a failure.
+const KEPT_LINES: usize = 40;
+
+/// What it takes to start an engine.
+#[derive(Debug, Clone)]
+pub struct EngineSpec {
+    /// The `oj` program.
+    pub oj: PathBuf,
+    /// The patch it serves.
+    pub patch: PathBuf,
+    /// The address of the WebSocket door: always one of this computer's.
+    pub ws: String,
+    /// More arguments after `serve <patch> --ws <address>`: `--play`, or
+    /// `--device <name>`.
+    pub args: Vec<OsString>,
+    /// Variables added to the engine's environment (`OJ_HOME`, `OJ_PLUGHOST`).
+    pub env: Vec<(OsString, OsString)>,
+    /// How long the engine may take to say it is serving. The first start
+    /// compiles the patch's kinds, which takes a while.
+    pub ready_within: Duration,
+    /// The file of the sound choice the app remembers, read at every start
+    /// so that an engine started again plays where the person chose last
+    /// ([`super::audio`]).
+    pub audio: Option<PathBuf>,
+}
+
+/// Where a page reaches the engine and the word it says in its greeting.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Door {
+    /// `ws://127.0.0.1:<port>`.
+    pub url: String,
+    /// The secret word of this start of the engine.
+    pub word: String,
+}
+
+/// Read a door from the text of a `<patch>.ws` file. Only an address of this
+/// computer is taken.
+pub fn parse_door(text: &str) -> Result<Door, String> {
+    let mut parts = text.split_whitespace();
+    let (Some(url), Some(word), None) = (parts.next(), parts.next(), parts.next()) else {
+        return Err(format!(
+            "the engine's door file is not `<address> <word>`: {text:?}"
+        ));
+    };
+    let host = url
+        .strip_prefix("ws://")
+        .ok_or_else(|| format!("the engine's door is not a ws:// address: {url}"))?;
+    let address: std::net::SocketAddr = host
+        .parse()
+        .map_err(|_| format!("the engine's door is not an address and port: {url}"))?;
+    if !address.ip().is_loopback() {
+        return Err(format!("the engine's door is not on this computer: {url}"));
+    }
+    if !word.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return Err("the engine's word is not plain letters and digits".into());
+    }
+    Ok(Door {
+        url: url.to_string(),
+        word: word.to_string(),
+    })
+}
+
+/// The file beside a patch with a suffix added (`song.oj.ws`, `song.oj.sock`).
+pub fn beside(patch: &Path, suffix: &str) -> PathBuf {
+    let mut name = patch.as_os_str().to_owned();
+    name.push(suffix);
+    PathBuf::from(name)
+}
+
+/// A running engine. Dropping it kills the process.
+pub struct Engine {
+    child: Child,
+    /// Where pages reach it.
+    pub door: Door,
+    /// The patch it serves.
+    pub patch: PathBuf,
+    lines: Arc<Mutex<VecDeque<String>>>,
+    #[cfg(windows)]
+    _job: Option<crate::ai::JobObject>,
+}
+
+impl Engine {
+    /// Start `oj serve` and wait until it serves, or until `cancel` says to
+    /// stop waiting (the app is closing, or another patch or a restart was
+    /// asked for). A start that fails says why, with the engine's own last lines.
+    pub fn start(spec: &EngineSpec, cancel: &dyn Fn() -> bool) -> Result<Engine, String> {
+        // The engine works in the patch's folder; the app reads the files
+        // beside the patch from its own. Absolute paths name the same files
+        // for both, and the same program whatever the working folder.
+        let absolute = |path: &Path| {
+            std::path::absolute(path).map_err(|e| format!("cannot resolve {}: {e}", path.display()))
+        };
+        let spec = &EngineSpec {
+            oj: absolute(&spec.oj)?,
+            patch: absolute(&spec.patch)?,
+            ..spec.clone()
+        };
+        let mut command = Command::new(&spec.oj);
+        command
+            .arg("serve")
+            .arg(&spec.patch)
+            .arg("--ws")
+            .arg(&spec.ws)
+            .args(&spec.args)
+            .args(
+                spec.audio
+                    .as_deref()
+                    .map(|file| super::audio::remembered(file).args())
+                    .unwrap_or_default(),
+            )
+            .envs(spec.env.iter().map(|(k, v)| (k, v)))
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        if let Some(dir) = spec.patch.parent().filter(|d| d.is_dir()) {
+            command.current_dir(dir);
+        }
+        die_with_parent(&mut command);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        }
+        let mut child = command
+            .spawn()
+            .map_err(|e| format!("cannot start {}: {e}", spec.oj.display()))?;
+        #[cfg(windows)]
+        let job = crate::ai::JobObject::create_kill_on_close().filter(|job| job.assign(&child));
+
+        let lines = Arc::new(Mutex::new(VecDeque::new()));
+        let (ready_tx, ready_rx) = mpsc::channel();
+        if let Some(out) = child.stdout.take() {
+            follow(out, lines.clone(), Some(ready_tx), false);
+        }
+        if let Some(err) = child.stderr.take() {
+            follow(err, lines.clone(), None, true);
+        }
+        let mut engine = Engine {
+            child,
+            door: Door {
+                url: String::new(),
+                word: String::new(),
+            },
+            patch: spec.patch.clone(),
+            lines,
+            #[cfg(windows)]
+            _job: job,
+        };
+
+        let deadline = Instant::now() + spec.ready_within;
+        loop {
+            if cancel() {
+                engine.kill();
+                return Err("the start was called off".into());
+            }
+            match ready_rx.recv_timeout(Duration::from_millis(50)) {
+                Ok(()) => break,
+                Err(mpsc::RecvTimeoutError::Timeout | mpsc::RecvTimeoutError::Disconnected) => {}
+            }
+            if let Some(how) = engine.exited() {
+                return Err(format!(
+                    "the engine stopped before it served ({how}){}",
+                    engine.last_words()
+                ));
+            }
+            if Instant::now() >= deadline {
+                engine.kill();
+                return Err(format!(
+                    "the engine did not serve within {} s{}",
+                    spec.ready_within.as_secs(),
+                    engine.last_words()
+                ));
+            }
+        }
+        let door_file = beside(&spec.patch, ".ws");
+        let text = std::fs::read_to_string(&door_file)
+            .map_err(|e| format!("cannot read {}: {e}", door_file.display()));
+        match text.and_then(|t| parse_door(&t)) {
+            Ok(door) => {
+                engine.door = door;
+                Ok(engine)
+            }
+            Err(e) => {
+                engine.kill();
+                Err(e)
+            }
+        }
+    }
+
+    /// The engine's process id.
+    pub fn pid(&self) -> u32 {
+        self.child.id()
+    }
+
+    /// How the process ended, once it has.
+    pub fn exited(&mut self) -> Option<String> {
+        match self.child.try_wait() {
+            Ok(Some(status)) => Some(describe(status)),
+            Ok(None) => None,
+            Err(e) => Some(format!("cannot watch it: {e}")),
+        }
+    }
+
+    /// The engine's last lines, for a reason a person reads: empty, or
+    /// `: <line> / <line>`.
+    pub fn last_words(&self) -> String {
+        // Lines still on their way through the pipe come in a moment later.
+        std::thread::sleep(Duration::from_millis(100));
+        let lines = self.lines.lock().unwrap_or_else(|p| p.into_inner());
+        let said: Vec<&str> = lines.iter().rev().take(3).map(String::as_str).collect();
+        if said.is_empty() {
+            String::new()
+        } else {
+            format!(
+                ": {}",
+                said.into_iter().rev().collect::<Vec<_>>().join(" / ")
+            )
+        }
+    }
+
+    /// Ask the engine to stop through its meeting point, as `oj tell <patch>
+    /// stop` does, so it removes its files; kill it when it has not gone
+    /// within `patience`. Says how it ended.
+    pub fn stop(mut self, patience: Duration) -> String {
+        let deadline = Instant::now() + patience;
+        if let Some(how) = self.exited() {
+            return how;
+        }
+        // Said on a thread of its own: reading the meeting point or
+        // connecting to it can block (a FIFO, a hung network folder, a full
+        // backlog), and the engine is killed at the deadline whatever happens
+        // to the asking.
+        let patch = self.patch.clone();
+        let _ = std::thread::Builder::new()
+            .name("oj-stop".into())
+            .spawn(move || {
+                if let Err(e) = say_stop(&patch) {
+                    tracing::warn!(target: "core", "could not ask the engine to stop: {e}");
+                }
+            });
+        while Instant::now() < deadline {
+            if let Some(how) = self.exited() {
+                return how;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        self.kill();
+        "killed: it did not stop when asked".into()
+    }
+
+    fn kill(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl Drop for Engine {
+    fn drop(&mut self) {
+        if matches!(self.child.try_wait(), Ok(None)) {
+            self.kill();
+        }
+    }
+}
+
+fn describe(status: std::process::ExitStatus) -> String {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        if let Some(signal) = status.signal() {
+            return format!("ended by signal {signal}");
+        }
+    }
+    match status.code() {
+        Some(0) => "exited".into(),
+        Some(code) => format!("exit code {code}"),
+        None => "ended".into(),
+    }
+}
+
+/// Read an engine's output a line at a time on a thread of its own: logged,
+/// the last error lines kept, and the first `serving ` line of standard output signalled.
+fn follow(
+    stream: impl Read + Send + 'static,
+    lines: Arc<Mutex<VecDeque<String>>>,
+    ready: Option<mpsc::Sender<()>>,
+    errors: bool,
+) {
+    std::thread::spawn(move || {
+        let mut ready = ready;
+        for line in BufReader::new(stream).lines() {
+            let Ok(line) = line else { break };
+            if errors {
+                tracing::warn!(target: "core", "oj: {line}");
+            } else {
+                tracing::info!(target: "core", "oj: {line}");
+            }
+            if line.starts_with("serving ") {
+                if let Some(tx) = ready.take() {
+                    let _ = tx.send(());
+                }
+            }
+            // Only what it says on standard error explains a failure.
+            if !errors {
+                continue;
+            }
+            let mut kept = lines.lock().unwrap_or_else(|p| p.into_inner());
+            if kept.len() == KEPT_LINES {
+                kept.pop_front();
+            }
+            kept.push_back(line);
+        }
+    });
+}
+
+/// Say `stop` to the engine serving `patch`, through its meeting point
+/// `<patch>.sock`: a socket file, or (`--tcp`, and on Windows) a file with a
+/// TCP address and the word to greet with.
+fn say_stop(patch: &Path) -> Result<(), String> {
+    let at = beside(patch, ".sock");
+    let patience = Some(Duration::from_secs(1));
+    let (mut read, mut write): (Box<dyn Read>, Box<dyn Write>);
+    let mut word = String::new();
+    match std::fs::read_to_string(&at) {
+        Ok(text) if !text.trim().is_empty() => {
+            let mut parts = text.split_whitespace();
+            let address = parts.next().unwrap_or_default();
+            word = parts.next().unwrap_or_default().to_string();
+            let address: std::net::SocketAddr = address
+                .parse()
+                .map_err(|_| format!("{} holds no address", at.display()))?;
+            if !address.ip().is_loopback() {
+                return Err(format!("{} names another computer", at.display()));
+            }
+            let stream = std::net::TcpStream::connect_timeout(&address, Duration::from_secs(1))
+                .map_err(|e| e.to_string())?;
+            stream
+                .set_read_timeout(patience)
+                .map_err(|e| e.to_string())?;
+            read = Box::new(stream.try_clone().map_err(|e| e.to_string())?);
+            write = Box::new(stream);
+        }
+        _ => {
+            #[cfg(unix)]
+            {
+                let stream =
+                    std::os::unix::net::UnixStream::connect(&at).map_err(|e| e.to_string())?;
+                stream
+                    .set_read_timeout(patience)
+                    .map_err(|e| e.to_string())?;
+                read = Box::new(stream.try_clone().map_err(|e| e.to_string())?);
+                write = Box::new(stream);
+            }
+            #[cfg(not(unix))]
+            return Err(format!("{} is not there", at.display()));
+        }
+    }
+    writeln!(write, "hello oj 1 {word}").map_err(|e| e.to_string())?;
+    let mut greeting = [0u8; 16];
+    let _ = read.read(&mut greeting);
+    writeln!(write, "stop").map_err(|e| e.to_string())?;
+    write.flush().map_err(|e| e.to_string())
+}
+
+/// On Linux, have the kernel kill the engine when the thread that started it
+/// ends, and refuse to start one whose parent is already gone. The supervisor's
+/// thread lives as long as the app does, so this is the app dying.
+#[cfg(target_os = "linux")]
+fn die_with_parent(command: &mut Command) {
+    use std::os::unix::process::CommandExt;
+    // SAFETY: getpid is async-signal-safe and called before the fork.
+    let parent = unsafe { libc::getpid() };
+    // SAFETY: the closure runs in the child between fork and exec and calls
+    // only prctl and getppid, which are async-signal-safe; it allocates
+    // nothing except on the error path, which returns at once.
+    unsafe {
+        command.pre_exec(move || {
+            if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL, 0, 0, 0) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            if libc::getppid() != parent {
+                return Err(std::io::Error::from_raw_os_error(libc::ESRCH));
+            }
+            Ok(())
+        });
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn die_with_parent(_command: &mut Command) {}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    /// The `oj` the tests run: built in the repo's `core/` (`cd core && cargo
+    /// build -p oj`). Tests that need it say so and pass without it, so the
+    /// shell's test job does not have to build the core.
+    pub(crate) fn real_oj() -> Option<PathBuf> {
+        let found = super::super::locate::find_core(&super::super::locate::Places {
+            env_oj: std::env::var_os("OPENJAMMER_OJ").map(PathBuf::from),
+            dev_core: super::super::locate::dev_core(),
+            ..Default::default()
+        });
+        match found {
+            Ok(files) => Some(files.oj),
+            Err(e) => {
+                eprintln!("skipped: {e}");
+                None
+            }
+        }
+    }
+
+    pub(crate) fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("oj-tauri-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    pub(crate) fn spec(oj: PathBuf, patch: PathBuf) -> EngineSpec {
+        EngineSpec {
+            oj,
+            patch,
+            ws: "127.0.0.1:0".into(),
+            // No sound card here: the null device takes sound at a card's
+            // pace and plays nothing, which is what `--play` does elsewhere.
+            args: vec!["--device".into(), "null".into()],
+            env: Vec::new(),
+            ready_within: Duration::from_secs(120),
+            audio: None,
+        }
+    }
+
+    /// Whether a process is still there. Unix only: the tests that look are
+    /// gated to it (CI runs this crate's tests on Linux; Windows only builds).
+    #[cfg(target_os = "linux")]
+    pub(crate) fn alive(pid: u32) -> bool {
+        // A zombie still has a /proc entry; its state says it is dead.
+        match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+            Ok(stat) => !stat
+                .rsplit(')')
+                .next()
+                .is_some_and(|rest| rest.trim_start().starts_with('Z')),
+            Err(_) => false,
+        }
+    }
+
+    #[cfg(all(unix, not(target_os = "linux")))]
+    pub(crate) fn alive(pid: u32) -> bool {
+        std::process::Command::new("kill")
+            .args(["-0", &pid.to_string()])
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    }
+
+    #[test]
+    fn a_door_is_an_address_of_this_computer_and_a_word() {
+        assert_eq!(
+            parse_door("ws://127.0.0.1:41234 abc123\n").unwrap(),
+            Door {
+                url: "ws://127.0.0.1:41234".into(),
+                word: "abc123".into()
+            }
+        );
+        assert!(parse_door("ws://[::1]:41234 abc").is_ok());
+        assert!(parse_door("ws://10.0.0.2:41234 abc")
+            .unwrap_err()
+            .contains("not on this computer"));
+        assert!(parse_door("http://127.0.0.1:1 abc").is_err());
+        assert!(parse_door("ws://127.0.0.1:1").is_err());
+        assert!(parse_door("ws://127.0.0.1:1 a b").is_err());
+        assert!(parse_door("ws://127.0.0.1:1 a\"b").is_err());
+        assert!(parse_door("ws://localhost:1 a").is_err());
+    }
+
+    #[test]
+    fn files_beside_a_patch_keep_its_whole_name() {
+        assert_eq!(
+            beside(Path::new("/x/song.oj"), ".ws"),
+            PathBuf::from("/x/song.oj.ws")
+        );
+    }
+
+    #[test]
+    fn a_real_engine_starts_publishes_its_door_and_stops_when_asked() {
+        let Some(oj) = real_oj() else { return };
+        let dir = scratch("start");
+        let patch = dir.join("song.oj");
+        std::fs::write(&patch, "").unwrap();
+        // A door file left by an engine that was killed is not taken for the new one.
+        std::fs::write(beside(&patch, ".ws"), "ws://127.0.0.1:9 stale\n").unwrap();
+        let engine = Engine::start(&spec(oj, patch.clone()), &|| false).unwrap();
+        assert_ne!(engine.door.word, "stale");
+        assert!(engine.door.url.starts_with("ws://127.0.0.1:"));
+        let written = std::fs::read_to_string(beside(&patch, ".ws")).unwrap();
+        assert_eq!(parse_door(&written).unwrap(), engine.door);
+        // The page's door answers the word.
+        let port = engine
+            .door
+            .url
+            .rsplit(':')
+            .next()
+            .unwrap()
+            .parse::<u16>()
+            .unwrap();
+        assert!(std::net::TcpStream::connect(("127.0.0.1", port)).is_ok());
+
+        let pid = engine.pid();
+        let how = engine.stop(Duration::from_secs(5));
+        assert_eq!(how, "exited", "asked politely, it stops by itself");
+        #[cfg(unix)]
+        assert!(!alive(pid));
+        // A polite stop tidies up the engine's files.
+        assert!(!beside(&patch, ".ws").exists());
+        assert!(!beside(&patch, ".sock").exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_start_that_fails_says_why_in_the_engines_words() {
+        let Some(oj) = real_oj() else { return };
+        let dir = scratch("fail");
+        let patch = dir.join("broken.oj");
+        std::fs::write(&patch, "node a no.such.kind\n").unwrap();
+        let error = match Engine::start(&spec(oj, patch), &|| false) {
+            Ok(_) => panic!("a patch that does not compile is not served"),
+            Err(e) => e,
+        };
+        assert!(error.contains("stopped before it served"), "{error}");
+        assert!(error.contains("no.such.kind"), "{error}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_missing_program_is_a_reason_not_a_panic() {
+        let dir = scratch("missing");
+        let error = match Engine::start(&spec(dir.join("no-oj"), dir.join("song.oj")), &|| false) {
+            Ok(_) => panic!("there is no program"),
+            Err(e) => e,
+        };
+        assert!(error.contains("cannot start"), "{error}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_start_can_be_called_off() {
+        // A program that never says it serves stands in for a slow first start.
+        let dir = scratch("cancel");
+        let slow = dir.join("slow.sh");
+        std::fs::write(&slow, "#!/bin/sh\nexec sleep 30\n").unwrap();
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&slow, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let cancel = Arc::new(AtomicBool::new(false));
+        let flag = cancel.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            flag.store(true, Ordering::SeqCst);
+        });
+        let started = Instant::now();
+        let error = match Engine::start(&spec(slow, dir.join("song.oj")), &|| {
+            cancel.load(Ordering::SeqCst)
+        }) {
+            Ok(_) => panic!("the script never serves"),
+            Err(e) => e,
+        };
+        assert!(error.contains("called off"), "{error}");
+        assert!(started.elapsed() < Duration::from_secs(5));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A patch named relative to the app's folder is the same file for the
+    /// engine, whose working folder is the patch's own.
+    #[test]
+    fn a_relative_patch_is_served_from_where_the_app_names_it() {
+        let Some(oj) = real_oj() else { return };
+        let here = std::env::current_dir().unwrap();
+        let name = format!(".oj-tauri-relative-{}", std::process::id());
+        let dir = here.join(&name);
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("song.oj"), "").unwrap();
+        let relative = PathBuf::from(&name).join("song.oj");
+        let started = Engine::start(&spec(oj, relative), &|| false);
+        let result = started.map(|engine| {
+            let patch = engine.patch.clone();
+            engine.stop(Duration::from_secs(5));
+            patch
+        });
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(result.unwrap(), dir.join("song.oj"));
+    }
+
+    /// A meeting point that blocks whoever reads it (a FIFO; a hung network
+    /// folder) does not keep the engine alive past the patience.
+    #[cfg(unix)]
+    #[test]
+    fn a_stop_that_cannot_be_said_still_ends_within_the_patience() {
+        let dir = scratch("stuck");
+        // A stand-in engine: it says it serves, writes its door and never stops.
+        let fake = dir.join("fake-oj.sh");
+        std::fs::write(
+            &fake,
+            "#!/bin/sh\nprintf 'ws://127.0.0.1:9 w0rd\\n' > \"$2.ws\"\necho serving it\nexec sleep 60\n",
+        )
+        .unwrap();
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let patch = dir.join("song.oj");
+        std::fs::write(&patch, "").unwrap();
+        let engine = Engine::start(&spec(fake, patch.clone()), &|| false).unwrap();
+        let fifo = beside(&patch, ".sock");
+        let made = std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let pid = engine.pid();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(engine.stop(Duration::from_millis(500)));
+        });
+        let how = rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("stop returned within its patience");
+        assert!(how.starts_with("killed"), "{how}");
+        assert!(!alive(pid));
+        // Let the reader blocked on the FIFO go.
+        let _ = std::fs::OpenOptions::new().write(true).open(&fifo);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The kernel kills the engine when the thread that started it ends: what
+    /// happens to it when the app is killed.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn on_linux_the_engine_dies_with_the_thread_that_started_it() {
+        let Some(oj) = real_oj() else { return };
+        let dir = scratch("orphan");
+        let patch = dir.join("song.oj");
+        std::fs::write(&patch, "").unwrap();
+        let spec = spec(oj, patch);
+        let (tx, rx) = mpsc::channel();
+        let starter = std::thread::spawn(move || {
+            let engine = Engine::start(&spec, &|| false).unwrap();
+            tx.send(engine.pid()).unwrap();
+            // Leak it, as a killed app would: no stop, no drop.
+            std::mem::forget(engine);
+        });
+        let pid = rx.recv().unwrap();
+        starter.join().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while alive(pid) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        // The leaked Child is never reaped by us; a zombie counts as dead.
+        assert!(
+            !alive(pid),
+            "the engine {pid} outlived the thread that started it"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

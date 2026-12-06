@@ -23,6 +23,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useBindingSet, useModalKeymap } from '../../keymap/useKeymap';
 import { useDebounce } from 'use-debounce';
 import type { Severity } from '@openjammer/oj-protocol';
 import {
@@ -31,6 +32,8 @@ import {
     Button,
     Input,
     Chip,
+    List,
+    ListRow,
     StatusDot,
     type ChipTone,
     type StatusDotStatus,
@@ -48,7 +51,11 @@ import './DevLogPanel.css';
 /** Severities in display order, for the level facet chips. */
 const LEVELS: readonly Severity[] = ['Trace', 'Debug', 'Info', 'Warn', 'Error'];
 
-/** The level → StatusDot status mapping for the facet chips' leading dots. */
+/**
+ * The level → StatusDot status mapping. The dot lives on the ROW, beside the
+ * level word — never inside the filter chip (a chip is a quiet token; a dot in
+ * it reads as a second, competing signal).
+ */
 const LEVEL_DOT: Readonly<Record<Severity, StatusDotStatus>> = {
     Trace: 'idle',
     Debug: 'idle',
@@ -112,6 +119,15 @@ export function DevLogPanel() {
 
 function DevLogPanelInner() {
     const [open, setOpen] = useState(false);
+    const modalEntries = useMemo(() => [{
+        actionId: 'panel.devLog', run: () => { setOpen(false); return true; },
+    }], []);
+    useModalKeymap('dev-log', open, modalEntries);
+    useBindingSet(useMemo(() => ({
+        id: 'dev-log-toggle',
+        scope: 'global' as const,
+        entries: [{ actionId: 'panel.devLog', run: () => { setOpen((value) => !value); return true; } }],
+    }), []));
 
     // Filter state.
     const [activeLevels, setActiveLevels] = useState<ReadonlySet<Severity> | null>(null);
@@ -128,17 +144,13 @@ function DevLogPanelInner() {
     // Global Ctrl/Cmd+Shift+L toggle + the command bridge. (Escape-to-close is
     // owned by the Modal once the panel is open.)
     useEffect(() => {
-        const onKeyDown = (e: KeyboardEvent) => {
-            const isToggle = (e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'l';
-            if (!isToggle) return;
-            e.preventDefault();
-            setOpen((v) => !v);
+        const onCommand = (event: Event) => {
+            const correlation = (event as CustomEvent<{ correlation?: number }>).detail?.correlation;
+            if (correlation !== undefined) { setActiveCorr(correlation); setOpen(true); }
+            else setOpen((v) => !v);
         };
-        const onCommand = () => setOpen((v) => !v);
-        window.addEventListener('keydown', onKeyDown);
         window.addEventListener('openjammer:toggle-devlog', onCommand);
         return () => {
-            window.removeEventListener('keydown', onKeyDown);
             window.removeEventListener('openjammer:toggle-devlog', onCommand);
         };
     }, []);
@@ -191,8 +203,36 @@ function DevLogPanelInner() {
         );
     }, []);
 
+    // Copy exactly what is on screen — the filtered view, one tab-separated line
+    // per row, so it pastes into an issue or a chat as a readable table.
+    const [copied, setCopied] = useState(false);
+    const copyVisible = useCallback(() => {
+        const text = filtered
+            .map((entry) =>
+                [
+                    formatTime(entry.ts),
+                    entry.level,
+                    entry.scope,
+                    entry.message,
+                    entry.fields !== undefined ? JSON.stringify(entry.fields) : '',
+                ]
+                    .filter(Boolean)
+                    .join('\t'),
+            )
+            .join('\n');
+        navigator.clipboard?.writeText(text).then(
+            () => {
+                setCopied(true);
+                window.setTimeout(() => setCopied(false), 1500);
+            },
+            () => {
+                // Clipboard denied — the rows are selectable text either way.
+            },
+        );
+    }, [filtered]);
+
     return (
-        <Modal open={open} onClose={close} ariaLabel="Developer Log" align="bottom" size="lg">
+        <Modal open={open} onClose={close} ariaLabel="Developer Log" align="bottom" size="auto">
             <div className="devlog-panel">
                 {/* ── Header ─────────────────────────────────────────────── */}
                 <PanelHeader
@@ -216,14 +256,21 @@ function DevLogPanelInner() {
                     actions={
                         <>
                             <Button
+                                variant="ghost"
+                                onClick={copyVisible}
+                                title="Copy the rows currently shown, tab-separated"
+                            >
+                                {copied ? 'Copied' : 'Copy'}
+                            </Button>
+                            <Button variant="ghost" onClick={clear} title="Clear all log entries">
+                                Clear
+                            </Button>
+                            <Button
                                 variant="primary"
                                 onClick={askAi}
                                 title="Open the AI assistant seeded to diagnose + fix this from the logs"
                             >
                                 Ask AI to fix this
-                            </Button>
-                            <Button onClick={clear} title="Clear all log entries">
-                                Clear
                             </Button>
                         </>
                     }
@@ -242,7 +289,6 @@ function DevLogPanelInner() {
                                     tabIndex={0}
                                     tone={LEVEL_TONE[level]}
                                     pressed={active}
-                                    glyph={<StatusDot status={LEVEL_DOT[level]} />}
                                     count={levelTally[level]}
                                     aria-pressed={active}
                                     aria-label={`Filter by ${level} (${levelTally[level]})`}
@@ -297,10 +343,11 @@ function DevLogPanelInner() {
                     />
                 </div>
 
-                {/* Active correlation banner (click-to-correlate). */}
+                {/* Active correlation strip (click-to-correlate). */}
                 {activeCorr !== null && (
-                    <div className="devlog-corr-banner">
-                        Showing correlation #{activeCorr}
+                    <div className="devlog-corr-banner" role="status">
+                        <StatusDot status="info" />
+                        <span>Showing correlation #{activeCorr}</span>
                         <Button variant="link" onClick={() => setActiveCorr(null)}>
                             clear
                         </Button>
@@ -369,24 +416,31 @@ function LogList({
 
     return (
         <div
-            className="devlog-list"
+            className="devlog-list oj-scroll"
             ref={scrollRef}
             onScroll={(e) => setScrollTop((e.target as HTMLDivElement).scrollTop)}
         >
             {/* Spacer establishes the full scroll height; rows are absolutely placed. */}
-            <div className="devlog-rows" style={{ height: total * ROW_HEIGHT }}>
+            <List role="log" aria-label="Log entries" className="devlog-rows" style={{ height: total * ROW_HEIGHT }}>
                 {slice.map((entry, i) => {
                     const index = firstVisible + i;
+                    const clickable = entry.corr !== undefined;
                     return (
-                        <div
+                        <ListRow
                             key={entry.id}
                             className="devlog-row"
                             data-level={entry.level}
-                            data-clickable={entry.corr !== undefined}
+                            data-clickable={clickable}
                             style={{ top: index * ROW_HEIGHT }}
                             onClick={() => onRowClick(entry)}
-                            title={entry.corr !== undefined ? `Click to correlate (#${entry.corr})` : undefined}
+                            title={clickable ? `Click to correlate (#${entry.corr})` : undefined}
+                            actions={
+                                clickable ? <span className="devlog-cell-corr">#{entry.corr}</span> : undefined
+                            }
                         >
+                            {/* The level indicator is a dot BESIDE the word, so the
+                                state never rides on colour alone. */}
+                            <StatusDot status={LEVEL_DOT[entry.level]} />
                             <span className="devlog-cell-ts">{formatTime(entry.ts)}</span>
                             <span className="devlog-cell-level" data-level={entry.level}>
                                 {entry.level}
@@ -398,11 +452,10 @@ function LogList({
                                     <span className="devlog-cell-fields">{JSON.stringify(entry.fields)}</span>
                                 )}
                             </span>
-                            {entry.corr !== undefined && <span className="devlog-cell-corr">#{entry.corr}</span>}
-                        </div>
+                        </ListRow>
                     );
                 })}
-            </div>
+            </List>
         </div>
     );
 }

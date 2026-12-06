@@ -1,0 +1,6 @@
+kind audio.delay
+in  audio    stream formats=1,2
+in  time     value default=0.25 min=0.001 max=2 unit=s
+in  feedback value default=0.4 min=0 max=0.9
+in  mix      value default=0.3 min=0 max=1
+out audio    stream formats=as:audio fail=bypass

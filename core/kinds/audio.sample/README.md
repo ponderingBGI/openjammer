@@ -1,0 +1,18 @@
+# audio.sample
+
+Plays a sound kept as stored bytes: a WAV file named in the patch by its hash. Each trigger on `play` starts it from the beginning, on the trigger's own frame, and it plays once to its end.
+
+- `sample` takes a WAV file of 16-bit whole numbers or of 32-bit floats, mono or stereo, at any sample rate. Put one in with `oj blob add song.oj kick.wav kick.sample`. Anything else, or no bytes yet, is silence.
+- `speed` plays it faster or slower, and higher or lower with it. 1 plays it at its own rate, whatever the patch's rate is.
+- `level` scales it. The number a trigger carries is not used.
+- The output is stereo when what reads it takes stereo. A mono file is heard on both sides, and a stereo file is mixed to one channel for a mono reader.
+- One voice: a trigger while it plays starts it again.
+- The kind reads the file where it lies in its memory and copies nothing. A sample counts against the kind's memory limit once, however many nodes play it: 256 MiB holds about 20 minutes of 16-bit stereo at 48 kHz. A larger set of samples needs `limit memory` in this kind.oj.
+
+```
+node beat ctl.pulse rate=2
+node kick audio.sample sample=blob:e64574dc2c2eb8c2c4ef6d42daae2751d37c9d46055a51ebb98cdf836b316d0c:kick.wav
+node out  audio.out
+wire beat.tick  -> kick.play
+wire kick.audio -> out.audio
+```

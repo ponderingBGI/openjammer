@@ -1,0 +1,120 @@
+import { afterAll, describe, expect, test } from 'bun:test';
+import { copyFileSync, existsSync, readFileSync } from 'node:fs';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { TauriWebDriver, waitForDriver } from './webdriver';
+
+/**
+ * The desktop app on the new core (`--core PATCH`): it serves the patch with
+ * `oj serve`, the page shows it, a crashed engine is started again and the page
+ * follows it to the new door by itself, and a killed app leaves no engine behind.
+ *
+ *   (cd core && cargo build -p oj -p oj-plughost)
+ *   bun run build && cargo build -p oj-tauri --features custom-protocol
+ *   OJ_NATIVE_E2E_RUN=1 xvfb-run -a bun test e2e-native/core-mode.test.ts
+ *
+ * The engine plays on the null device (`OPENJAMMER_CORE_DEVICE=null`), so no
+ * sound card is needed.
+ */
+
+const enabled = process.env.OJ_NATIVE_E2E_RUN === '1';
+const root = resolve(import.meta.dir, '..');
+const binary = process.env.OJ_NATIVE_APP ?? resolve(root, 'target', 'debug', process.platform === 'win32' ? 'openjammer.exe' : 'openjammer');
+const ojBuilt = ['release', 'debug'].some((profile) => existsSync(resolve(root, 'core', 'target', profile, 'oj')));
+
+type Status = { state: string; pid?: number; patch: string; door?: { url: string; word: string } };
+
+/** Whether a process is alive (a zombie is not). Linux only. */
+function alive(pid: number): boolean {
+    try {
+        const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
+        return !stat.slice(stat.lastIndexOf(')') + 1).trim().startsWith('Z');
+    } catch {
+        return false;
+    }
+}
+
+function parentOf(pid: number): number {
+    const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
+    return Number(stat.slice(stat.lastIndexOf(')') + 1).trim().split(/\s+/)[1]);
+}
+
+async function until<T>(what: string, read: () => Promise<T | undefined> | T | undefined, ms = 60_000): Promise<T> {
+    const end = Date.now() + ms;
+    for (;;) {
+        const value = await read();
+        if (value !== undefined) return value;
+        if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+        await Bun.sleep(100);
+    }
+}
+
+let dir = '';
+let driver: ReturnType<typeof Bun.spawn> | null = null;
+const browser = new TauriWebDriver();
+
+afterAll(async () => {
+    await browser.quit();
+    driver?.kill();
+    if (dir) await rm(dir, { recursive: true, force: true });
+});
+
+describe.skipIf(!enabled || !ojBuilt || process.platform !== 'linux')('the desktop app on the new core', () => {
+    test('serves the patch, survives an engine crash, and takes the engine with it when killed', async () => {
+        expect(existsSync(binary)).toBe(true);
+        dir = await mkdtemp(join(tmpdir(), 'openjammer-core-mode-'));
+        const patch = join(dir, 'wobble.oj');
+        copyFileSync(resolve(root, 'core/examples/wobble.oj'), patch);
+        driver = Bun.spawn(['tauri-driver'], {
+            cwd: root,
+            env: {
+                ...process.env,
+                OJ_DEV_SKIP_PI: '1',
+                OPENJAMMER_CORE_DEVICE: 'null',
+                XDG_DATA_HOME: join(dir, 'data'),
+                XDG_CONFIG_HOME: join(dir, 'config'),
+            },
+            stdout: 'inherit', stderr: 'inherit',
+        });
+        await waitForDriver();
+        await browser.start(binary, undefined, ['--core', patch]);
+
+        // The patch is on the canvas, served by the app's engine.
+        await browser.waitFor('css selector', '[data-canvas-node-root="osc"]', 120_000);
+        const first = await browser.invoke<Status>('core_engine_status');
+        expect(first.state).toBe('running');
+        expect(first.patch).toBe(patch);
+        const pid = first.pid!;
+        expect(alive(pid)).toBe(true);
+        // The word never reaches the page's address.
+        const href = await browser.execute<string>('return location.href');
+        expect(href).toContain('core=1&desktop=1');
+        expect(href).not.toContain(first.door!.word);
+
+        // The engine crashes: the app starts it again and the page follows.
+        process.kill(pid, 'SIGKILL');
+        const second = await until('a new engine', async () => {
+            const now = await browser.invoke<Status>('core_engine_status');
+            return now.state === 'running' && now.pid !== pid ? now : undefined;
+        });
+        expect(second.door!.word).not.toBe(first.door!.word);
+        await until('the page on the new door', async () => {
+            const at = await browser.execute<{ url: string; status: string } | null>(
+                'const c = window.__ojCore; return c ? { url: c.session.url, status: c.session.status } : null',
+            );
+            return at && at.url === second.door!.url && at.status === 'live' ? true : undefined;
+        });
+        await until('no banner', async () => {
+            const banners = await browser.execute<number>('return document.querySelectorAll(\'[aria-label="Engine connection"]\').length');
+            return banners === 0 ? true : undefined;
+        });
+        await browser.waitFor('css selector', '[data-canvas-node-root="lp"]');
+
+        // The app is killed outright: the kernel takes the engine with it.
+        const app = parentOf(second.pid!);
+        process.kill(app, 'SIGKILL');
+        await until('the engine to go', () => (alive(second.pid!) ? undefined : true), 10_000);
+        await browser.quit();
+    }, 240_000);
+});

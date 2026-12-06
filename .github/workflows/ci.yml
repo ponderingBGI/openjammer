@@ -5,7 +5,9 @@ name: CI
 # TypeScript control plane (typecheck + tests + production build).
 #
 # Lane A (per-PR): an affected-selection `changes` job reads `oj plan --json` and
-# runs only the legs a PR actually touches. Non-PR events (push to main/canari,
+# runs only the old app's legs a PR actually touches. The new core (`core/`) is
+# outside that selection: its job runs on every event, needs neither Bun nor
+# `scripts/oj`, and the gate requires it by name. Non-PR events (push to main/canari,
 # manual dispatch) run EVERYTHING. The aggregate `gate` job is the single
 # required check: it starts immediately, watches the run live, and passes only
 # when every selected job is green — so skipping an unaffected leg never weakens
@@ -128,6 +130,41 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  core:
+    name: Core (new foundation)
+    # Runs on every event, with no selection step: a full run costs minutes on
+    # one Linux runner, and a check that always runs cannot be skipped by a
+    # selection that went wrong. It uses neither Bun nor scripts/oj, so it outlives the
+    # old app. The Merge gate requires it by name (GATE_WATCH_REQUIRED_JOBS).
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: core
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # core/ is its own Cargo workspace with no system dependencies, so it takes
+      # the toolchain straight from rust-toolchain.toml (stable, rustfmt, clippy
+      # and the wasm32 target its tests compile kinds for) instead of setup-rust.
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: |
+          rustup toolchain install || rustup show
+          rustup target list --installed
+      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+        with:
+          workspaces: core
+      - name: Format
+        run: cargo fmt --all -- --check
+      - name: Clippy (-D warnings)
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Test
+        run: cargo test --workspace
+      # Prints the block time for 1,000 sandboxed nodes. It reports only: shared
+      # runners are too noisy to fail a merge on a timing.
+      - name: Report the block time for 1,000 nodes
+        run: cargo run --release -p oj -- bench 1000
+
   engine:
     name: Engine (Rust workspace)
     needs: changes
@@ -165,7 +202,7 @@ jobs:
       # global-allocator swap `assert_no_alloc` installs. A REQUIRED per-PR check
       # via the aggregate `gate` — an RT-path heap regression fails the merge.
       - name: Install cargo-nextest (no-alloc gate)
-        uses: taiki-e/install-action@6c6fd71fe4fb72c3697d269963d0e15df8adedad # v2
+        uses: taiki-e/install-action@5b4d68e2e660441203ab128a23676f1e4faf1532 # v2
         with:
           tool: cargo-nextest
       - name: RT no-alloc gate (assert_no_alloc)
@@ -190,6 +227,7 @@ jobs:
         # CMake + a C++ toolchain + the VST3 SDK and is exercised by installer/release jobs.
         run: |
           cargo clippy -p ojhost --features clap-host --all-targets -- -D warnings
+          cargo build -p ojhost-probes
           cargo test -p ojhost --features clap-host
           # The desktop shell (oj-tauri) is excluded from the workspace gate above.
           # Lint + test it here with the pure-Rust CLAP backend so the IPC surface +
@@ -244,8 +282,10 @@ jobs:
           echo "Build emitted zero warnings — gate GREEN."
       - name: Install Playwright browser
         run: bunx playwright install --with-deps chromium
-      - name: Production PWA smoke test
-        run: bun run test:e2e
+      - name: Fast PR browser lane (legacy 3-spec suite)
+        # Measured locally on 2026-08-17: 29.0s including the production build. The
+        # six realistic journeys stay in the sharded canari/nightly matrix.
+        run: bun run test:e2e -- e2e/arrangement-editing.spec.ts e2e/pwa-smoke.spec.ts e2e/timeline-preview.spec.ts --project=chromium
 
   windows-native:
     name: Windows native build + audio gate
@@ -353,4 +393,10 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          # Jobs that run on every event; the gate requires each one by name.
+          GATE_WATCH_REQUIRED_JOBS: |
+            Core (new foundation)
+          # The old app's conditional jobs, as chosen by "Affected selection".
+          # Remove this line together with that job.
+          GATE_WATCH_SELECTION_ARTIFACT: ci-gate-selection
         run: bash scripts/ci/gate-watch.sh

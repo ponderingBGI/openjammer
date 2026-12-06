@@ -1,67 +1,268 @@
-/* PluginsPanel (§3) — inner-content layout only. The overlay chrome
-   (scrim/panel/header/close), the action button, the notes/errors and the
-   plugin tags are all oj-ui primitives (Modal/PanelHeader/Button/Callout/
-   Chip/Spinner/List/ListRow), which own their tokens. This file is just the
-   body padding, the scanning-note row, and each row's name/vendor + tag layout. */
+/*
+ * Plugins / Browser.
+ *
+ * Rows are oj-ui ListRows, badges are Chips, the state is a StatusDot beside
+ * its own words, the empty states are Callouts and the scan progress is a
+ * ProgressBar. This file lays the panel out and draws the one thing there is no
+ * part for: the hatch that marks a benched plugin.
+ *
+ * In the tokenLiteralGate's scope — no literal colours, and every custom
+ * property read here must be declared (in the token sheet or in this file).
+ */
 
-.plugins-body {
-    padding: var(--space-sm) var(--space-md);
-    overflow-y: auto;
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-sm);
+.plugin-browser,
+.plugin-window-shell {
+    /* A benched plugin is hatched, not tinted: the row still has to read as a
+       row, and the hatch says "set aside" without spending a state colour. */
+    --hatch-benched: repeating-linear-gradient(
+        45deg,
+        color-mix(in oklab, var(--text-primary) 10%, transparent) 0 1px,
+        transparent 1px 7px
+    );
+    --plugin-strip-h: 32px;
 }
 
-.plugins-note {
+.plugin-browser {
+    display: grid;
+    grid-template-rows: auto auto auto minmax(0, 1fr) auto;
+    width: min(760px, calc(100vw - 2 * var(--space-lg)));
+    height: min(600px, calc(100vh - 2 * var(--space-lg)));
+    overflow: hidden;
+    font-family: var(--font-sans);
+    color: var(--text-primary);
+}
+
+/* The pick/insert contexts are a narrow column beside a node, not a browser. */
+.plugin-browser--pick,
+.plugin-browser--insert {
+    width: 340px;
+    height: min(460px, calc(100vh - 2 * var(--space-lg)));
+}
+
+.plugin-browser--pick .plugin-browser__search,
+.plugin-browser--insert .plugin-browser__search {
+    flex-direction: column;
+    align-items: stretch;
+}
+
+/* ── Search + source ───────────────────────────────────────────────────── */
+
+.plugin-browser__search {
     display: flex;
     align-items: center;
     gap: var(--space-sm);
-    font-size: var(--text-sm);
-    color: var(--text-secondary, var(--text-muted));
-    line-height: 1.5;
+    padding: var(--space-sm) var(--space-md);
 }
 
-.plugins-item-main {
+.plugin-browser__search .oj-input {
+    flex: 1;
+    min-width: 0;
+}
+
+.plugin-browser__source {
+    flex: 0 0 auto;
+}
+
+/* ── Family filter chips ───────────────────────────────────────────────── */
+
+.plugin-browser__families {
     display: flex;
-    align-items: baseline;
+    gap: var(--space-xs);
+    padding: 0 var(--space-md) var(--space-sm);
+    overflow-x: auto;
+    white-space: nowrap;
+}
+
+.plugin-browser__family {
+    cursor: pointer;
+    user-select: none;
+    transition: background var(--motion-fast), border-color var(--motion-fast),
+        box-shadow var(--motion-fast), color var(--motion-fast);
+}
+
+.plugin-browser__family:hover {
+    border-color: var(--border-strong);
+}
+
+.plugin-browser__family:focus-visible {
+    outline: none;
+    box-shadow: var(--focus-ring);
+}
+
+/* ── Results ───────────────────────────────────────────────────────────── */
+
+.plugin-browser__results {
+    display: flex;
+    flex-direction: column;
     gap: var(--space-sm);
+    min-height: 0;
+    padding: 0 var(--space-md) var(--space-sm);
+    overflow-y: auto;
 }
 
-.plugins-name {
-    font-family: var(--font-sketch);
-    font-size: var(--text-md, 14px);
+.plugin-browser__results > * {
+    flex: none;
 }
 
-.plugins-vendor {
+.plugin-browser__list {
+    overflow: visible;
+    outline: none;
+    gap: 2px;
+}
+
+.plugin-browser__list:focus-visible {
+    border-radius: var(--radius-md);
+    box-shadow: var(--focus-ring);
+}
+
+.plugin-browser__row {
+    align-items: center;
+    min-height: 52px;
+    padding: var(--space-xs) var(--space-sm);
+    border-radius: var(--radius-md);
+}
+
+.plugin-browser__row.is-benched {
+    background-image: var(--hatch-benched);
+}
+
+.plugin-browser__identity {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+}
+
+.plugin-browser__identity strong {
+    overflow: hidden;
+    font-family: var(--font-sans);
+    font-size: var(--text-md);
+    font-weight: 600;
+    line-height: 1.25;
+    color: var(--text-primary);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.plugin-browser__meta {
+    display: flex;
+    align-items: center;
+    gap: var(--space-xs);
+    flex-wrap: wrap;
+    min-width: 0;
+}
+
+.plugin-browser__vendor {
+    max-width: 22ch;
+    overflow: hidden;
+    font-size: var(--text-sm);
+    color: var(--text-secondary);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* The dot never rides alone — the word next to it carries the same meaning. */
+.plugin-browser__status-text {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-xs);
     font-size: var(--text-xs);
     color: var(--text-muted);
 }
 
-.plugins-meta {
+.plugin-browser__detail {
     display: flex;
-    flex-wrap: wrap;
+    flex-direction: column;
     gap: var(--space-xs);
+    padding: var(--space-xs) var(--space-sm) var(--space-sm);
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    line-height: 1.5;
+    color: var(--text-secondary);
 }
 
-/* Empty state: the intro callout stacked over the real CLAP folder list. */
-.plugins-empty {
+/* ── Quarantine drawer ─────────────────────────────────────────────────── */
+
+.plugin-browser__quarantine {
     display: flex;
     flex-direction: column;
     gap: var(--space-sm);
+    max-height: 240px;
+    padding: var(--space-md);
+    border-top: 1px solid var(--border-subtle);
+    background: var(--bg-secondary);
+    overflow-y: auto;
 }
 
-/* One folder row: the path next to its scope tag (your account / all users). */
-.plugins-dir {
+.plugin-browser__quarantine-actions {
+    display: flex;
+    gap: var(--space-sm);
+}
+
+.plugin-browser__quarantine-row {
+    cursor: default;
+    gap: var(--space-md);
+}
+
+.plugin-browser__quarantine-row .oj-list-row__body {
+    display: flex;
+    align-items: center;
+    gap: var(--space-md);
+    min-width: 0;
+}
+
+.plugin-browser__quarantine-name {
+    flex: 0 0 160px;
+    overflow: hidden;
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    color: var(--text-primary);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.plugin-browser__quarantine-reason {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-xs);
+    min-width: 0;
+    overflow: hidden;
+    font-size: var(--text-sm);
+    color: var(--text-secondary);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* ── Status footer ─────────────────────────────────────────────────────── */
+
+.plugin-browser__status {
+    position: relative;
     display: flex;
     align-items: center;
     gap: var(--space-sm);
-    flex-wrap: wrap;
+    min-height: 44px;
+    padding: 0 var(--space-md);
+    border-top: 1px solid var(--border-subtle);
+    background: var(--bg-node-header);
+    color: var(--text-secondary);
+    font-family: var(--font-sans);
+    font-size: var(--text-sm);
 }
 
-/* An actual on-disk plugin folder path — monospace, wraps on long Windows paths. */
-.plugins-path {
-    font-family: var(--font-mono, ui-monospace, monospace);
-    font-size: var(--text-xs);
-    color: var(--text-secondary, var(--text-muted));
-    word-break: break-all;
+/* The scan indicator is a hairline at the very bottom of the footer, so it
+   reads as the panel filling rather than a control. */
+.plugin-browser__ruler {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    height: 2px;
+    border-radius: 0;
+}
+
+@media (max-width: 800px), (max-height: 660px) {
+    .plugin-browser {
+        width: calc(100vw - 2 * var(--space-md));
+        height: min(600px, calc(100vh - 2 * var(--space-md)));
+    }
 }

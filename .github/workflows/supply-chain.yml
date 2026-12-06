@@ -11,6 +11,10 @@ name: Supply chain
 # confirmed green (bans · licenses · sources all pass). cargo-audit (nightly) stays
 # `continue-on-error` so a freshly disclosed CVE REPORTS but never red-walls an
 # unrelated PR. Add "cargo-deny (bans · licenses · sources)" to branch protection.
+#
+# The new core (core/) is its own Cargo workspace with its own lockfile and its
+# own policy (core/deny.toml), so it gets its own pair of jobs below. They read
+# only core/, so they keep working once the old app's workspace is gone.
 
 on:
   pull_request:
@@ -18,6 +22,10 @@ on:
       - "Cargo.toml"
       - "Cargo.lock"
       - "deny.toml"
+      - "core/Cargo.toml"
+      - "core/Cargo.lock"
+      - "core/deny.toml"
+      - "core/**/Cargo.toml"
       - ".github/workflows/supply-chain.yml"
   schedule:
     - cron: "30 6 * * *" # 06:30 UTC daily (after Lane B)
@@ -42,7 +50,7 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
       - name: Install cargo-deny (prebuilt binary)
-        uses: taiki-e/install-action@6c6fd71fe4fb72c3697d269963d0e15df8adedad # v2
+        uses: taiki-e/install-action@5b4d68e2e660441203ab128a23676f1e4faf1532 # v2
         with:
           tool: cargo-deny
       - name: cargo deny check
@@ -59,8 +67,48 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
       - name: Install cargo-audit (prebuilt binary)
-        uses: taiki-e/install-action@6c6fd71fe4fb72c3697d269963d0e15df8adedad # v2
+        uses: taiki-e/install-action@5b4d68e2e660441203ab128a23676f1e4faf1532 # v2
         with:
           tool: cargo-audit
       - name: cargo audit
         run: cargo audit
+
+  cargo-deny-core:
+    name: cargo-deny core (bans · licenses · sources)
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: core
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+      - name: Install cargo-deny (prebuilt binary)
+        uses: taiki-e/install-action@5b4d68e2e660441203ab128a23676f1e4faf1532 # v2
+        with:
+          tool: cargo-deny
+      # Run from core/ so cargo-deny reads core/Cargo.lock and core/deny.toml.
+      - name: cargo deny check (core/)
+        run: cargo deny --all-features check bans licenses sources
+
+  cargo-audit-core:
+    name: cargo-audit core (RustSec advisories)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    continue-on-error: true # a fresh CVE reports, never blocks
+    defaults:
+      run:
+        working-directory: core
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+      - name: Install cargo-audit (prebuilt binary)
+        uses: taiki-e/install-action@5b4d68e2e660441203ab128a23676f1e4faf1532 # v2
+        with:
+          tool: cargo-audit
+      - name: cargo audit (core/Cargo.lock)
+        run: cargo audit --file Cargo.lock

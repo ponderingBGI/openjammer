@@ -1,0 +1,20 @@
+# A ComfyUI server paints a picture, and a lamp colour follows it. The
+# picture is made once and kept: render again and it is answered from the
+# kept results without asking the server.
+# Allow the worker once:  oj grant picture.comfyui examples/paint.oj
+# Render it:              oj render examples/paint.oj --seconds 1 --pictures .
+# Another server:         oj op examples/paint.oj 'set gen.server "gpu-box:8188"'
+
+node gen    picture.comfyui prompt="a lighthouse at dusk, oil painting" negative="blurry, text" checkpoint="v1-5-pruned-emaonly.safetensors" seed=7
+node show   picture.out
+node read   picture.average
+node parts  colour.split
+node look   ctl.probe       rate=4
+
+wire gen.picture   -> show.picture
+wire gen.picture   -> read.picture
+wire read.colour   -> parts.colour
+wire parts.red     -> look.a
+wire parts.green   -> look.b
+wire parts.blue    -> look.c
+wire gen.progress  -> look.d

@@ -7,7 +7,32 @@ import type { GraphNode, Position } from '../../engine/types';
 import { useGraphStore } from '../../store/graphStore';
 import { useCanvasStore } from '../../store/canvasStore';
 import { useIsAgentPending } from '../../store/agentSessionStore';
-import { generateUniqueId } from '../../utils/idGenerator';
+import { beginConnectionFrom, completeConnectionAt } from './connectionVerbs';
+import { announce } from '../../a11y/announce';
+// The schematic faceplate stylesheets, in ONE explicit order.
+//
+// Each family file is also imported by its own component (so a node styles
+// itself in isolation — Ladle, unit tests, future extraction); the bundler
+// emits one copy either way. But *order* decides who wins between two
+// same-specificity rules, and leaving it to the order in which node components
+// happen to be imported below would mean a harmless reorder of that list
+// silently restyles the canvas. So the cascade is pinned here instead, above
+// every component import, in the exact order these blocks had inside the former
+// single SchematicNodes.css. `SchematicBase.css` is first (it also pulls
+// `_sockets.css`) because every family may override its single-class rules.
+import './SchematicBase.css';
+import './SpeakerNode.css';
+import './KeyboardNode.css';
+import './InstrumentNode.css';
+import './LooperNode.css';
+import './MicrophoneNode.css';
+import './CanvasIONode.css';
+import './PortPanelNode.css';
+import './KeyboardVisualNode.css';
+import './ContainerNode.css';
+import './MathNode.css';
+import './LibraryNode.css';
+import './SamplerNode.css';
 import { InstrumentNode } from './InstrumentNode';
 import { MicrophoneNode } from './MicrophoneNode';
 import { KeyboardNode } from './KeyboardNode';
@@ -34,9 +59,13 @@ import { SongNode } from './SongNode';
 import { AutoParamPanel } from '../params/AutoParamPanel';
 import { manifestFor, manifestForDynamic } from '../../engine/manifest';
 import { resolveNodeDefinition } from '../../engine/registry';
-import { getDynamicPlugin } from '../../engine/dynamicRegistry';
+import { getDynamicPlugin, HOSTED_PLUGIN_DESCRIPTOR_KEY, type HostedPluginDescriptor } from '../../engine/dynamicRegistry';
+import { getInvoke, isTauri } from '../../ai/tauri';
 import { NodeFrame, NodeShell, PortRow } from '@openjammer/oj-ui';
-import './BaseNode.css';
+import { CORE_KIND_KEY, CORE_PLUGIN_PREFIX } from '../../core/nodeKeys';
+import { useCoreRuntime } from '../../core/coreRuntime';
+import { coreParts } from '../../core/coreParts';
+import { drivenFacePaths } from '../../core/faces';
 
 interface NodeWrapperProps {
     node: GraphNode;
@@ -51,7 +80,7 @@ const SCHEMATIC_TYPES = [
     'midi-visual',
     'minilab-3',
     'minilab3-visual',
-    'piano', 'cello', 'electricCello', 'violin', 'saxophone', 'strings', 'keys', 'winds',
+    'instrument', 'strings', 'keys', 'winds',
     'speaker',
     'looper',
     'microphone',
@@ -70,8 +99,9 @@ const SCHEMATIC_TYPES = [
 
 export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps) {
     const [isDragging, setIsDragging] = useState(false);
+    const [pluginWindowOpen, setPluginWindowOpen] = useState(false);
     const dragStart = useRef<Position>({ x: 0, y: 0 });
-    const nodeStart = useRef<Position>({ x: 0, y: 0 });
+    const nodeStarts = useRef<Map<string, Position>>(new Map());
 
     // Store cleanup function for drag handlers to prevent memory leaks on unmount
     const dragCleanupRef = useRef<(() => void) | null>(null);
@@ -88,21 +118,25 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
 
     const selectedNodeIds = useGraphStore((s) => s.selectedNodeIds);
     const selectNode = useGraphStore((s) => s.selectNode);
-    const updateNodePosition = useGraphStore((s) => s.updateNodePosition);
+    const moveNodes = useGraphStore((s) => s.moveNodes);
+    const beginGesture = useGraphStore((s) => s.beginGesture);
+    const endGesture = useGraphStore((s) => s.endGesture);
     const connections = useGraphStore((s) => s.connections);
-    const addConnection = useGraphStore((s) => s.addConnection);
 
     const zoom = useCanvasStore((s) => s.zoom);
-    const startConnecting = useCanvasStore((s) => s.startConnecting);
-    const stopConnecting = useCanvasStore((s) => s.stopConnecting);
     const isConnecting = useCanvasStore((s) => s.isConnecting);
     const connectingFrom = useCanvasStore((s) => s.connectingFrom);
     const hoverTarget = useCanvasStore((s) => s.hoverTarget);
     const setHoverTarget = useCanvasStore((s) => s.setHoverTarget);
+    const setCanvasDragging = useCanvasStore((s) => s.setDragging);
 
     const isSelected = selectedNodeIds.has(node.id);
     // Highlighted while the AI agent's live run has just added this node.
     const isAgentPending = useIsAgentPending(node.id);
+    // On the core (`?core=1`) a node is a kind: its live outputs show under the face.
+    const coreBinding = useCoreRuntime((s) => s.binding);
+    const coreKindId = (node.data as Record<string, unknown>)[CORE_KIND_KEY];
+    const coreKind = typeof coreKindId === 'string' ? coreBinding?.session.kinds.get(coreKindId) : undefined;
     const isSchematic = SCHEMATIC_TYPES.includes(node.type);
 
     // Check if this node is being hovered while connections are active
@@ -147,29 +181,58 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
         if (e.button !== 0) return;
         e.stopPropagation();
 
-        selectNode(node.id, e.shiftKey);
-        setIsDragging(true);
+        if (e.shiftKey) {
+            selectNode(node.id, true);
+            return;
+        }
+        const graph = useGraphStore.getState();
+        if (!graph.selectedNodeIds.has(node.id)) selectNode(node.id);
         dragStart.current = { x: e.clientX, y: e.clientY };
-        nodeStart.current = { ...node.position };
+        const dragIds = graph.selectedNodeIds.has(node.id)
+            ? graph.selectedNodeIds
+            : new Set([node.id]);
+        nodeStarts.current = new Map(
+            Array.from(dragIds).flatMap((id) => {
+                const selectedNode = graph.nodes.get(id);
+                return selectedNode ? [[id, { ...selectedNode.position }] as const] : [];
+            }),
+        );
+        let gestureStarted = false;
 
         const handleMouseMove = (e: MouseEvent) => {
-            const dx = (e.clientX - dragStart.current.x) / zoom;
-            const dy = (e.clientY - dragStart.current.y) / zoom;
-
-            updateNodePosition(node.id, {
-                x: nodeStart.current.x + dx,
-                y: nodeStart.current.y + dy
-            });
+            const screenDx = e.clientX - dragStart.current.x;
+            const screenDy = e.clientY - dragStart.current.y;
+            if (!gestureStarted && Math.hypot(screenDx, screenDy) < 4) return;
+            if (!gestureStarted) {
+                gestureStarted = true;
+                setIsDragging(true);
+                setCanvasDragging(true);
+                beginGesture();
+            }
+            const positions = new Map<string, Position>();
+            for (const [id, start] of nodeStarts.current) {
+                positions.set(id, {
+                    x: start.x + screenDx / zoom,
+                    y: start.y + screenDy / zoom,
+                });
+            }
+            moveNodes(positions);
         };
 
         const cleanup = () => {
             setIsDragging(false);
+            setCanvasDragging(false);
             window.removeEventListener('mousemove', handleMouseMove);
             window.removeEventListener('mouseup', handleMouseUp);
             dragCleanupRef.current = null;
+            window.removeEventListener('blur', cleanup);
+            if (gestureStarted) endGesture();
         };
 
         const handleMouseUp = () => {
+            if (!gestureStarted && useGraphStore.getState().selectedNodeIds.size > 1) {
+                selectNode(node.id);
+            }
             cleanup();
         };
 
@@ -178,163 +241,47 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
 
         window.addEventListener('mousemove', handleMouseMove);
         window.addEventListener('mouseup', handleMouseUp);
-    }, [node.id, node.position, zoom, selectNode, updateNodePosition]);
+        window.addEventListener('blur', cleanup);
+    }, [beginGesture, endGesture, moveNodes, node.id, zoom, selectNode, setCanvasDragging]);
 
-    // Handle port mouse down - start connection dragging (with pending disconnect)
+    /*
+     * The port handlers are now two lines of EVENT PLUMBING over the shared
+     * connection verbs (`./connectionVerbs`). The bodies moved out because the
+     * keyboard route needed them and the only way to reach a closure is to
+     * impersonate a mouse — which is what U8 shipped and what the gate review
+     * correctly asked to be replaced by the verb itself.
+     *
+     * POINTER-AGNOSTIC (UI-017): a panel port activated with Enter/Space hands us
+     * a KeyboardEvent cast to this signature, which carries no `button`. The old
+     * `e.button !== 0` guard rejected exactly that, so every advertised keyboard
+     * port activation in the app silently did nothing. Guard against a
+     * non-primary MOUSE button, not against the absence of one.
+     */
     const handlePortMouseDown = useCallback((portId: string, e: React.MouseEvent) => {
-        if (e.button !== 0) return; // Only left click
+        if (e.button != null && e.button !== 0) return;
         e.stopPropagation();
+        beginConnectionFrom(node, portId);
+    }, [node]);
 
-        // If not already connecting, start a new connection
-        const currentIsConnecting = useCanvasStore.getState().isConnecting;
-        if (!currentIsConnecting) {
-            // Check if this port has an existing connection - if so, store it for pending disconnect
-            const currentConnections = useGraphStore.getState().connections;
-            const port = node.ports.find(p => p.id === portId);
-            let pendingDisconnectId: string | undefined;
-
-            if (port) {
-                // Find existing connection on this port
-                const existingConnection = Array.from(currentConnections.values()).find(conn => {
-                    if (port.direction === 'output') {
-                        return conn.sourceNodeId === node.id && conn.sourcePortId === portId;
-                    } else {
-                        return conn.targetNodeId === node.id && conn.targetPortId === portId;
-                    }
-                });
-
-                if (existingConnection) {
-                    // Store for pending disconnect (will be removed when new connection confirmed)
-                    pendingDisconnectId = existingConnection.id;
-                }
-            }
-
-            // Start new connection from this port (with optional pending disconnect)
-            startConnecting(node.id, portId, pendingDisconnectId);
-        }
-    }, [node.id, node.ports, startConnecting]);
-
-    // Handle port mouse up - complete connection if dragging to a different port
+    // Handle port mouse up - complete the connection through the shared verb.
+    // The pointer route announces the outcome for the same reason the keyboard
+    // one does: a drop that silently does nothing is indistinguishable from a
+    // broken mouse (HA-07), and a cable that MOVES without a word breaks the
+    // model the cables teach (UX-INV Q5's other half).
     const handlePortMouseUp = useCallback((portId: string, e: React.MouseEvent) => {
         e.stopPropagation();
-
-        // Read current connecting state directly from store to avoid stale closure
-        const currentIsConnecting = useCanvasStore.getState().isConnecting;
-        const currentConnectingFrom = useCanvasStore.getState().connectingFrom;
-
-        if (currentIsConnecting && currentConnectingFrom) {
-            const sources = Array.isArray(currentConnectingFrom) ? currentConnectingFrom : [currentConnectingFrom];
-
-            // If releasing on the same port we started from, do nothing (allow click-to-connect)
-            if (sources.length === 1 && sources[0].nodeId === node.id && sources[0].portId === portId) {
-                // Don't stop connecting - user clicked a port to start, they'll click another to finish
-                return;
-            }
-
-            const updateNodePorts = useGraphStore.getState().updateNodePorts;
-            const isInstrument = ['piano', 'cello', 'electricCello', 'violin', 'saxophone', 'strings', 'keys', 'winds', 'sampler'].includes(node.type);
-
-            // Check if clicking on a ghost port (not yet persisted)
-            const isGhostPort = portId.startsWith('ghost-input-');
-            let actualFirstPortId = portId;
-
-            if (isGhostPort && isInstrument) {
-                // Extract the ghost port index
-                const ghostIndex = parseInt(portId.replace('ghost-input-', ''), 10);
-                const currentInputs = node.ports.filter(p => p.direction === 'input' && p.type === 'control');
-
-                // Create all needed ports up to and including the ghost port index
-                const newPorts = [...node.ports];
-                const portsToAdd = (ghostIndex + 1) - currentInputs.length;
-
-                const newPortIds: string[] = [];
-                for (let i = 0; i < portsToAdd; i++) {
-                    const nextIndex = currentInputs.length + i + 1;
-                    const newPortId = generateUniqueId('input-');
-                    newPortIds.push(newPortId);
-                    newPorts.push({
-                        id: newPortId,
-                        name: `In ${nextIndex}`,
-                        type: 'control',
-                        direction: 'input'
-                    });
-                }
-
-                // Persist the new ports
-                updateNodePorts(node.id, newPorts);
-
-                // The clicked ghost port is now the last one we added
-                actualFirstPortId = newPortIds[newPortIds.length - 1];
-            }
-
-            // Get target port (now that ghost ports are persisted if needed)
-            const updatedNode = useGraphStore.getState().nodes.get(node.id) || node;
-            const targetPort = isGhostPort
-                ? updatedNode.ports.find(p => p.id === actualFirstPortId)
-                : updatedNode.ports.find(p => p.id === portId);
-
-            if (!targetPort) return;
-
-            // Check if we need to auto-expand for multiple connections
-            if (isInstrument && targetPort.direction === 'input' && sources.length > 1) {
-                const currentInputs = updatedNode.ports.filter(p => p.direction === 'input' && p.type === 'control');
-                const clickedIndex = currentInputs.findIndex(p => p.id === actualFirstPortId);
-
-                if (clickedIndex === -1) return;
-
-                const neededCount = clickedIndex + sources.length;
-                const availableCount = currentInputs.length;
-
-                if (neededCount > availableCount) {
-                    const newPorts = [...updatedNode.ports];
-                    const portsToAdd = neededCount - availableCount;
-
-                    for (let i = 0; i < portsToAdd; i++) {
-                        const nextIndex = availableCount + i + 1;
-                        newPorts.push({
-                            id: generateUniqueId('input-'),
-                            name: `In ${nextIndex}`,
-                            type: 'control',
-                            direction: 'input'
-                        });
-                    }
-
-                    updateNodePorts(node.id, newPorts);
-                }
-            }
-
-            // Get final updated node and inputs after all port additions
-            const finalNode = useGraphStore.getState().nodes.get(node.id) || updatedNode;
-            const finalInputs = finalNode.ports.filter(p => p.direction === 'input' && p.type === 'control');
-
-            sources.forEach((source, index) => {
-                let actualTargetPortId = actualFirstPortId;
-
-                if (index > 0 && targetPort.direction === 'input' && isInstrument) {
-                    const clickedIndex = finalInputs.findIndex(p => p.id === actualFirstPortId);
-                    if (clickedIndex !== -1 && (clickedIndex + index) < finalInputs.length) {
-                        actualTargetPortId = finalInputs[clickedIndex + index].id;
-                    } else {
-                        return;
-                    }
-                }
-
-                if (targetPort.direction === 'input') {
-                    addConnection(source.nodeId, source.portId, node.id, actualTargetPortId);
-                } else {
-                    addConnection(node.id, actualTargetPortId, source.nodeId, source.portId);
-                }
-            });
-
-            // Remove pending disconnect connection now that new connection is confirmed
-            const pendingDisconnect = useCanvasStore.getState().pendingDisconnect;
-            if (pendingDisconnect) {
-                useGraphStore.getState().removeConnection(pendingDisconnect);
-            }
-
-            stopConnecting();
+        if (!useCanvasStore.getState().isConnecting) return;
+        const result = completeConnectionAt(node, portId);
+        if (result.ok) {
+            announce(result.announcement ?? '');
+            return;
         }
-    }, [node, addConnection, stopConnecting]);
+        // The button is already up, so this gesture is over either way — drop the
+        // cable rather than leaving one following a cursor nobody is pressing.
+        // (The keyboard route deliberately keeps it: nothing was released.)
+        useCanvasStore.getState().stopConnecting();
+        announce(result.reason);
+    }, [node]);
 
     // Handle port hover for connection targeting and 'A' key selection
     const handlePortMouseEnter = useCallback((portId: string) => {
@@ -387,56 +334,59 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
 
     // For schematic nodes, render the component directly without wrapper
     if (isSchematic) {
+        const nodeRoot = (child: ReactNode) => (
+            <div data-canvas-node-root={node.id} style={{ display: 'contents' }}>{child}</div>
+        );
         switch (node.type) {
             case 'keyboard':
-                return <KeyboardNode {...schematicProps} />;
+                return nodeRoot(<KeyboardNode {...schematicProps} />);
             case 'keyboard-visual':
-                return <KeyboardVisualNode {...schematicProps} />;
+                return nodeRoot(<KeyboardVisualNode {...schematicProps} />);
             case 'instrument-visual':
-                return <InstrumentVisualNode {...schematicProps} />;
+                return nodeRoot(<InstrumentVisualNode {...schematicProps} />);
             case 'midi':
-                return <MIDINode {...schematicProps} />;
+                return nodeRoot(<MIDINode {...schematicProps} />);
             case 'midi-visual':
-                return <MIDIVisualNode {...schematicProps} />;
+                return nodeRoot(<MIDIVisualNode {...schematicProps} />);
             case 'minilab-3':
-                return <MiniLab3Node {...schematicProps} />;
+                return nodeRoot(<MiniLab3Node {...schematicProps} />);
             case 'minilab3-visual':
-                return <MiniLab3VisualNode {...schematicProps} />;
-            case 'piano':
-            case 'cello':
-            case 'electricCello':
-            case 'violin':
-            case 'saxophone':
+                return nodeRoot(<MiniLab3VisualNode {...schematicProps} />);
+            // `instrument` is the GENERIC voice every preset rig installs, and it
+            // has always been in InstrumentNode's own category table — it was
+            // simply never dispatched here, so a rig's instrument rendered as an
+            // anonymous fallback card with no voice picker.
+            case 'instrument':
             case 'strings':
             case 'keys':
             case 'winds':
-                return <InstrumentNode {...schematicProps} />;
+                return nodeRoot(<InstrumentNode {...schematicProps} />);
             case 'speaker':
-                return <SpeakerNode {...schematicProps} />;
+                return nodeRoot(<SpeakerNode {...schematicProps} />);
             case 'looper':
-                return <LooperNode {...schematicProps} />;
+                return nodeRoot(<LooperNode {...schematicProps} />);
             case 'microphone':
-                return <MicrophoneNode {...schematicProps} />;
+                return nodeRoot(<MicrophoneNode {...schematicProps} />);
             case 'canvas-input':
             case 'canvas-output':
-                return <CanvasIONode {...schematicProps} />;
+                return nodeRoot(<CanvasIONode {...schematicProps} />);
             case 'output-panel':
-                return <OutputPanelNode {...schematicProps} />;
+                return nodeRoot(<OutputPanelNode {...schematicProps} />);
             case 'input-panel':
-                return <InputPanelNode {...schematicProps} />;
+                return nodeRoot(<InputPanelNode {...schematicProps} />);
             case 'container':
-                return <ContainerNode {...schematicProps} />;
+                return nodeRoot(<ContainerNode {...schematicProps} />);
             case 'add':
             case 'subtract':
-                return <MathNode {...schematicProps} />;
+                return nodeRoot(<MathNode {...schematicProps} />);
             case 'library':
-                return <LibraryNode {...schematicProps} />;
+                return nodeRoot(<LibraryNode {...schematicProps} />);
             case 'sampler':
-                return <SamplerNode {...schematicProps} />;
+                return nodeRoot(<SamplerNode {...schematicProps} />);
             case 'sampler-visual':
-                return <SamplerVisualNode {...schematicProps} />;
+                return nodeRoot(<SamplerVisualNode {...schematicProps} />);
             case 'song':
-                return <SongNode {...schematicProps} />;
+                return nodeRoot(<SongNode {...schematicProps} />);
         }
     }
 
@@ -460,6 +410,8 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     // for ANY node type via the shared NodeShell header (a held note beats a glitch:
     // the project stays open and the player sees what's missing).
     const pluginDegraded = (node.data as { pluginLoadError?: boolean }).pluginLoadError === true;
+    const hostedDescriptor = (node.data as Record<string, unknown>)[HOSTED_PLUGIN_DESCRIPTOR_KEY] as HostedPluginDescriptor | undefined;
+    const bypassed = (node.data as Record<string, unknown>).pluginBypassed === true || (node.data as Record<string, unknown>).pluginFaultKind === 'AutoBypassed';
     const headerTitleNode: ReactNode = pluginDegraded ? (
         <>
             {headerTitle}
@@ -476,6 +428,19 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     );
 
     const renderNodeContent = () => {
+        // The core's parts come with its lazy chunk (`core/coreMode.ts`), loaded before a kind can resolve.
+        const core = coreKind ? coreParts() : null;
+        if (!coreKind || !core) return renderFace();
+        const { CoreDrivenList, CoreFace, CoreLivePanel, CoreOutputs } = core;
+        // A core kind with no face of its own: the generic core face.
+        const dynamic = node.pluginId?.startsWith(CORE_PLUGIN_PREFIX) ? getDynamicPlugin(node.pluginId) : undefined;
+        if (dynamic && node.pluginId) {
+            return <><CoreLivePanel kind={coreKind.id} node={node} plugin={Boolean(coreKind.plugin)} /><CoreFace node={node} manifest={manifestForDynamic(node.pluginId, dynamic)} kind={coreKind} /><CoreOutputs nodeId={node.id} outputs={coreKind.out} /></>;
+        }
+        return <>{renderFace()}<CoreDrivenList node={node} kind={coreKind} /><CoreOutputs nodeId={node.id} outputs={coreKind.out} /></>;
+    };
+
+    const renderFace = () => {
         // M6: an AI-authored code node carries an OPEN `pluginId` resolving to a
         // dynamic plugin with `ui:'auto'` + the node's REAL compiled params. Render
         // those via the FREE AutoParamPanel (the wasm code-node identity), instead
@@ -503,7 +468,12 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
                 // nodes render with zero hand-written components.
                 const manifest = manifestFor(node.type);
                 if (manifest.ui === 'auto') {
-                    return <AutoParamPanel node={node} manifest={manifest} />;
+                    // A core node on a manifest face: a param a wire drives has no dial.
+                    const driven = coreKind ? drivenFacePaths(node.data as Record<string, unknown>) : null;
+                    const shown = driven?.size
+                        ? { ...manifest, params: manifest.params.map((param) => (driven.has(param.name) ? { ...param, hidden: true } : param)) }
+                        : manifest;
+                    return <AutoParamPanel node={node} manifest={shown} />;
                 }
                 return <div>Unknown node type</div>;
             }
@@ -527,6 +497,12 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
                     label={port.name}
                     className="is-disabled"
                     title={port.disabledReason}
+                    // The REASON is the socket's whole accessible name here.
+                    // Overriding only `title` left assistive tech reading an
+                    // inert port as "…drag to connect, or press Enter" — an
+                    // instruction it will not obey. Latent (no built-in ships a
+                    // gated port today) but the affordance is kept on purpose.
+                    aria-label={port.disabledReason ?? `${port.name} — not wired yet`}
                     aria-disabled={true}
                     data-node-id={node.id}
                     data-port-id={port.id}
@@ -542,13 +518,26 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
             (node.data as { resolvedType?: 'audio' | 'control' | null }).resolvedType ??
             port.resolvedType ??
             undefined;
+        /*
+         * An input that FOLLOWS another node's output with no wire (a core
+         * metronome's click, a looper's beat, both from the patch's transport)
+         * is carrying something, so its socket reads as live, and says from
+         * where on hover. No cable is drawn: there is none, and a drawn one
+         * would offer to be cut. A wire of the player's own still lands here
+         * and wins, and then it is an ordinary connected port.
+         */
+        const follows = side === 'input' && !hasConnection(port.id) ? port.follows : undefined;
+        const followsText = follows
+            ? `${port.name} follows ${follows} with no wire. Drag a cable here to drive it from somewhere else.`
+            : undefined;
         return (
             <PortRow
                 key={port.id}
                 side={side}
                 kind={portKind}
                 {...(port.type === 'universal' && resolved ? { resolvedKind: resolved } : {})}
-                connected={hasConnection(port.id)}
+                {...(followsText ? { title: followsText, 'aria-label': followsText, 'data-port-follows': follows } : {})}
+                connected={hasConnection(port.id) || Boolean(follows)}
                 hideLabel={!!port.hideExternalLabel}
                 label={port.name}
                 data-node-id={node.id}
@@ -564,16 +553,18 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
 
     return (
         <NodeFrame
+            data-canvas-node-root={node.id}
             position={node.position}
             dragging={isDragging}
-            className={`node ${node.type}`}
+            className={`node ${node.type}${bypassed ? ' is-bypassed' : ''}${(node.data as Record<string, unknown>).pluginFaultKind === 'AutoBypassed' ? ' is-watchdog-bypassed' : ''}${pluginWindowOpen ? ' is-window-open' : ''}`}
             onClick={(e) => e.stopPropagation()}
             onMouseEnter={handleNodeMouseEnter}
             onMouseLeave={handleNodeMouseLeave}
         >
             <NodeShell
                 title={headerTitleNode}
-                nodeType={node.category}
+                nodeType={hostedDescriptor?.vendor || node.category}
+                headerAction={hostedDescriptor?.has_gui ? <button type="button" className="oj-node__window" aria-label={`${pluginWindowOpen ? 'Close' : 'Open'} ${hostedDescriptor.name} window`} aria-pressed={pluginWindowOpen} onMouseDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); if (!isTauri()) return; if (pluginWindowOpen) void getInvoke()?.('plugin_window_shell_close', { label: `plugin-${node.id.replace(/[^a-zA-Z0-9]/g, '-')}` }); else void getInvoke()?.('plugin_window_shell_open', { nodeId: node.id, projectId: 'current', pluginName: hostedDescriptor.name, owner: headerTitle, hasGui: hostedDescriptor.has_gui }); setPluginWindowOpen(!pluginWindowOpen); }}><span aria-hidden="true">↗</span></button> : undefined}
                 selected={isSelected}
                 dragging={isDragging}
                 agentPending={isAgentPending}

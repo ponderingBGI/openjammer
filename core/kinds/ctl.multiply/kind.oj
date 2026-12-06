@@ -1,0 +1,4 @@
+kind ctl.multiply
+in  a      value default=0
+in  b      value default=1
+out value  value

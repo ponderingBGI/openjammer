@@ -1,0 +1,41 @@
+[package]
+name = "oj"
+description = "The Openjammer host: finds kinds, builds them to WebAssembly, runs patches in a sandbox."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+oj-core = { path = "../oj-core" }
+# The transport, `ctl.transport`, which a page runs too.
+oj-transport = { path = "../oj-transport" }
+# The shared-memory wire to the plugin host, which holds the unsafe code of
+# the plugin path so that this crate keeps none.
+oj-wire = { path = "../oj-wire" }
+# The sandbox engine: the core's one heavy dependency, kept behind `sandbox.rs`.
+wasmtime = { version = "51", default-features = false, features = ["cranelift", "runtime"] }
+# The ring between the engine thread and the sound card's callback: one
+# writer, one reader, no locks and no allocation once made.
+rtrb = "0.3.4"
+# Sound cards, behind the `cpal` feature. On Linux it needs the ALSA headers
+# (libasound2-dev) to build, so it is off by default.
+cpal = { version = "0.18.1", optional = true }
+# MIDI controllers, behind the `midir` feature. On Linux it needs the ALSA
+# headers (libasound2-dev) to build, so it is off by default. MIT.
+midir = { version = "0.11.2", optional = true }
+
+[features]
+default = []
+# Play a served patch on the computer's sound card (`oj serve --play`).
+cpal = ["dep:cpal"]
+# Take notes from MIDI controllers (`midi.in`).
+midir = ["dep:midir"]
+
+# Confines the compiler that builds kinds. Linux only; elsewhere builds are not confined.
+[target.'cfg(target_os = "linux")'.dependencies]
+landlock = "0.4"
+# Closes every kind of network socket to a confined process, UDP included,
+# which Landlock cannot.
+seccompiler = "0.5"
+libc = "0.2"

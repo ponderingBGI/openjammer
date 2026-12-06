@@ -1,0 +1,2588 @@
+//! Plugins as kinds: CLAP plugins found on this computer, run by a host
+//! process beside the engine.
+//!
+//! A scan (`oj plugins scan`) looks for plugin files in the standard folders,
+//! starts `oj-plughost probe <file>` for each one, so that a file that crashes
+//! on loading takes only its probe down, and writes a kind for every plugin it
+//! finds into the index: a folder per kind with the `kind.oj` that the rest of
+//! `oj` reads like any other manifest, and a file `plugin` that says where the
+//! plugin is. A plugin's audio is a stream port, its notes an event port, its
+//! saved state the `bytes` input `state`, and each parameter a value input
+//! with the plugin's own name, range and default.
+//!
+//! A patch that uses a plugin keeps a copy of its manifest beside it, in
+//! `song.oj.plugins`, without the place of the file. On a computer that lacks
+//! the plugin the node is a stub made from that copy: it compiles, keeps its
+//! wires, values and state, lets the sound through (an effect) or is silent
+//! (an instrument), and says what is missing.
+//!
+//! While a patch runs, [`Hosts`] keeps one `oj-plughost serve` process per
+//! plugin file, and gives every node a region of shared memory
+//! ([`oj_wire::Region`]) for its audio and events. A block is posted and
+//! waited for: offline (a render) until it is done, live (a served patch)
+//! until a deadline, after which that block is let through or left silent and
+//! counted as late. A host that ends or hangs stops its nodes, never the
+//! engine: they say "stopped" and do what their outputs do on failure until
+//! they are restarted.
+
+use oj_core::{abi::silence, Blob, Step};
+use oj_wire::{kind as wire, Event as WireEvent, Region, Shape};
+use std::collections::{BTreeMap, HashMap};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::time::{Duration, Instant};
+
+/// The most parameters of one plugin that become ports.
+pub const MAX_PARAMS: usize = 128;
+
+/// The name of the file beside a kind's manifest that makes it a plugin.
+pub const PLUGIN_FILE: &str = "plugin";
+
+/// The file beside a plugin kind's manifest that lists every parameter the
+/// plugin has, as its probe said, so that a patch can choose its ports.
+pub const PARAMS_FILE: &str = "params";
+
+/// The file in a patch's copy of a plugin kind that lists the parameters it
+/// chose as ports, by index, one a line, in the order of the ports.
+pub const PORTS_FILE: &str = "ports";
+
+/// Set to run plugin hosts unconfined in the open trust mode, for a plugin
+/// that needs files outside its folder (its presets, its licence). The
+/// cautious mode does not hear it.
+pub const UNCONFINED: &str = "OJ_PLUGINS_UNCONFINED";
+
+/// How long a probe of one file may take.
+const PROBE_PATIENCE: Duration = Duration::from_secs(20);
+
+// A state the host sends is kept as a blob.
+const _: () = assert!(oj_wire::MAX_STATE == oj_core::abi::MAX_BLOB);
+
+/// How long opening a plugin, or giving or taking its state, may take.
+const OPEN_PATIENCE: Duration = Duration::from_secs(30);
+
+/// How long one block may be in a plugin's host before the plugin is taken
+/// to hang, unless `OJ_PLUGIN_STALL_MS` says otherwise. The host beats from
+/// a thread of its own, so a plugin stuck in a block does not stop the beat:
+/// this is what sees it. Generous, as a plugin may load what it needs on
+/// its first block, or wait on its editor.
+const STALL: Duration = Duration::from_secs(10);
+
+/// A number of milliseconds an environment variable gives, when it is one
+/// a duration can be: positive and finite. `inf` or `1e300` is not.
+fn millis_from_env(name: &str) -> Option<Duration> {
+    let ms = std::env::var(name).ok()?.parse::<f64>().ok()?;
+    match ms > 0.0 {
+        true => Duration::try_from_secs_f64(ms / 1000.0).ok(),
+        false => None,
+    }
+}
+
+/// A plugin a kind stands for.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Plugin {
+    /// The plugin's format: `clap`.
+    pub format: String,
+    /// Its own id, such as `org.openjammer.test.gain`.
+    pub id: String,
+    /// Its name, for people.
+    pub name: String,
+    /// Who made it.
+    pub vendor: String,
+    /// The file it is in on this computer: `None` when the kind is only the
+    /// copy a patch keeps, and the plugin is missing here.
+    pub file: Option<PathBuf>,
+    /// Channels of audio it takes and gives on all its ports, and on its
+    /// main ones, which are the kind's `audio` ports.
+    pub ins: u32,
+    /// See [`Plugin::ins`].
+    pub outs: u32,
+    /// See [`Plugin::ins`].
+    pub main_in: u32,
+    /// See [`Plugin::ins`].
+    pub main_out: u32,
+    /// Whether it takes notes, on the kind's `notes` port.
+    pub notes: bool,
+    /// Whether it is an instrument: silent, not let through, when stopped.
+    pub instrument: bool,
+    /// For each parameter port, in the manifest's order, its name and the
+    /// parameter's index in the plugin's list.
+    pub params: Vec<(String, u32)>,
+    /// The parameters that could be ports and are not, with the name they
+    /// are reached by in the `more` input and their index.
+    pub others: Vec<(String, u32)>,
+}
+
+impl Plugin {
+    /// "Name (Vendor)", as a person knows it.
+    pub fn title(&self) -> String {
+        match self.vendor.is_empty() {
+            true => self.name.clone(),
+            false => format!("{} ({})", self.name, self.vendor),
+        }
+    }
+
+    /// The text of the file `plugin`. A kept copy leaves out the file.
+    fn text(&self, with_file: bool) -> String {
+        let mut text = format!(
+            "format {}\nid {}\nname {}\nvendor {}\nchannels {} {} {} {}\nnotes {}\ninstrument {}\n",
+            self.format,
+            self.id,
+            self.name,
+            self.vendor,
+            self.ins,
+            self.outs,
+            self.main_in,
+            self.main_out,
+            u8::from(self.notes),
+            u8::from(self.instrument)
+        );
+        if let (true, Some(file)) = (with_file, &self.file) {
+            text.push_str(&format!("file {}\n", file.display()));
+        }
+        for (port, index) in &self.params {
+            text.push_str(&format!("param {port} {index}\n"));
+        }
+        for (name, index) in &self.others {
+            text.push_str(&format!("other {name} {index}\n"));
+        }
+        text
+    }
+
+    fn parse(text: &str) -> Result<Plugin, String> {
+        let mut plugin = Plugin {
+            format: String::new(),
+            id: String::new(),
+            name: String::new(),
+            vendor: String::new(),
+            file: None,
+            ins: 0,
+            outs: 0,
+            main_in: 0,
+            main_out: 0,
+            notes: false,
+            instrument: false,
+            params: Vec::new(),
+            others: Vec::new(),
+        };
+        for line in text.lines() {
+            let (key, rest) = line.split_once(' ').unwrap_or((line, ""));
+            let number = |word: Option<&str>| -> Result<u32, String> {
+                word.and_then(|w| w.parse().ok())
+                    .ok_or_else(|| format!("{PLUGIN_FILE}: a bad line '{line}'"))
+            };
+            match key {
+                "format" => plugin.format = rest.to_string(),
+                "id" => plugin.id = rest.to_string(),
+                "name" => plugin.name = rest.to_string(),
+                "vendor" => plugin.vendor = rest.to_string(),
+                "file" => plugin.file = Some(PathBuf::from(rest)),
+                "notes" => plugin.notes = rest == "1",
+                "instrument" => plugin.instrument = rest == "1",
+                "channels" => {
+                    let mut w = rest.split(' ');
+                    plugin.ins = number(w.next())?;
+                    plugin.outs = number(w.next())?;
+                    plugin.main_in = number(w.next())?.min(plugin.ins);
+                    plugin.main_out = number(w.next())?.min(plugin.outs);
+                }
+                "param" | "other" => {
+                    let (port, index) = rest.split_once(' ').unwrap_or((rest, ""));
+                    let entry = (port.to_string(), number(Some(index))?);
+                    match key {
+                        "param" => plugin.params.push(entry),
+                        _ => plugin.others.push(entry),
+                    }
+                }
+                "" => {}
+                _ => {}
+            }
+        }
+        if plugin.format != "clap" || plugin.id.is_empty() {
+            return Err(format!("{PLUGIN_FILE}: not a CLAP plugin this oj knows"));
+        }
+        let most = oj_wire::MAX_CHANNELS;
+        if plugin.ins > most || plugin.outs > most {
+            return Err(format!("{PLUGIN_FILE}: more than {most} channels"));
+        }
+        Ok(plugin)
+    }
+}
+
+/// Where the kinds of the plugins found on this computer are kept: the
+/// folder in `OJ_PLUGINS`, or `~/.cache/openjammer/plugins`.
+pub fn index_dir() -> Option<PathBuf> {
+    match std::env::var_os("OJ_PLUGINS") {
+        Some(dir) if dir.is_empty() => None,
+        Some(dir) => Some(PathBuf::from(dir)),
+        None => {
+            let home = std::env::var_os("HOME")?;
+            Some(Path::new(&home).join(".cache/openjammer/plugins"))
+        }
+    }
+}
+
+/// Where a patch keeps the manifests of the plugins it uses: beside it, with
+/// `.plugins` added.
+pub fn kept_dir(patch: &Path) -> PathBuf {
+    let mut name = patch.as_os_str().to_owned();
+    name.push(".plugins");
+    PathBuf::from(name)
+}
+
+/// Read a plugin kind's folder: its manifest and its `plugin` file.
+pub fn read_kind(dir: &Path) -> Result<(oj_core::KindSpec, String, Plugin), String> {
+    let manifest =
+        std::fs::read_to_string(dir.join("kind.oj")).map_err(|e| format!("kind.oj: {e}"))?;
+    let spec = oj_core::parse_kind(&manifest).map_err(|errors| {
+        let lines: Vec<String> = errors.iter().map(|e| format!("kind.oj: {e}")).collect();
+        lines.join("; ")
+    })?;
+    let text = std::fs::read_to_string(dir.join(PLUGIN_FILE))
+        .map_err(|e| format!("{PLUGIN_FILE}: {e}"))?;
+    let plugin = Plugin::parse(&text)?;
+    let folder = dir.file_name().map(|n| n.to_string_lossy().into_owned());
+    if folder.as_deref() != Some(spec.id.as_str()) {
+        return Err(format!(
+            "the folder must be named after its kind, '{}'",
+            spec.id
+        ));
+    }
+    // As for any kind in a folder: only the kinds oj runs itself say it.
+    if spec.host {
+        return Err("kind.oj: only the kinds oj runs itself say 'host'; a plugin does not".into());
+    }
+    // The ports the engine fills must be the ones the manifest says.
+    let named = |name: &str| spec.ins.iter().any(|p| p.name == name);
+    if !named("state") || plugin.params.iter().any(|(port, _)| !named(port)) {
+        return Err("kind.oj does not match the plugin file beside it".to_string());
+    }
+    Ok((spec, manifest, plugin))
+}
+
+/// The kind id of a plugin: its format, a dot, and its own id with anything
+/// a kind id cannot hold made a dash. It does not depend on where the file is.
+pub fn kind_id(format: &str, id: &str) -> String {
+    let clean: String = id
+        .chars()
+        .map(
+            |c| match c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.') {
+                true => c,
+                false => '-',
+            },
+        )
+        .collect();
+    format!("{format}.{}", clean.trim_matches('.'))
+}
+
+/// A parameter's name made into a port name: small letters, digits and
+/// underscores.
+fn port_name(name: &str) -> String {
+    let mut out = String::new();
+    for c in name.chars() {
+        match c.is_ascii_alphanumeric() {
+            true => out.push(c.to_ascii_lowercase()),
+            false if !out.ends_with('_') => out.push('_'),
+            false => {}
+        }
+    }
+    out.trim_matches('_').to_string()
+}
+
+/// One plugin as a probe described it.
+struct Probed {
+    plugin: Plugin,
+    /// The probe's lines about it, as they came: kept beside its kind as
+    /// [`PARAMS_FILE`].
+    source: String,
+    features: String,
+    /// Index, CLAP id, flags, min, max, default, unit and name.
+    params: Vec<(u32, u32, f64, f64, f64, String, String)>,
+}
+
+/// CLAP flags of parameters that are not ports: hidden and read only.
+const HIDDEN: u32 = 1 << 2;
+const READ_ONLY: u32 = 1 << 3;
+
+fn parse_probe(text: &str, file: &Path) -> Result<Vec<Probed>, String> {
+    let mut found: Vec<Probed> = Vec::new();
+    let mut ended = false;
+    for line in text.lines() {
+        let f: Vec<&str> = line.split('\t').collect();
+        let bad = || format!("the probe said something it should not: '{line}'");
+        let num = |s: &str| s.parse::<u32>().map_err(|_| bad());
+        match f.as_slice() {
+            ["plugin", id, name, vendor, instrument, main_in, main_out, ins, outs, notes, features] =>
+            {
+                found.push(Probed {
+                    plugin: Plugin {
+                        format: "clap".to_string(),
+                        id: id.to_string(),
+                        name: name.to_string(),
+                        vendor: vendor.to_string(),
+                        file: Some(file.to_path_buf()),
+                        ins: num(ins)?.min(oj_wire::MAX_CHANNELS),
+                        outs: num(outs)?.min(oj_wire::MAX_CHANNELS),
+                        main_in: num(main_in)?
+                            .min(num(ins)?)
+                            .min(oj_core::MAX_CHANNELS as u32),
+                        main_out: num(main_out)?
+                            .min(num(outs)?)
+                            .min(oj_core::MAX_CHANNELS as u32),
+                        notes: num(notes)? > 0,
+                        instrument: *instrument == "1",
+                        params: Vec::new(),
+                        others: Vec::new(),
+                    },
+                    source: format!("{line}\n"),
+                    features: features.to_string(),
+                    params: Vec::new(),
+                });
+            }
+            ["param", index, id, flags, min, max, default, unit, name] => {
+                let last = found.last_mut().ok_or_else(bad)?;
+                last.source.push_str(line);
+                last.source.push('\n');
+                let float = |s: &str| s.parse::<f64>().map_err(|_| bad());
+                // A parameter that is hidden or read only is no port: it is
+                // marked by an id no plugin uses.
+                let id = match num(flags)? & (HIDDEN | READ_ONLY) {
+                    0 => num(id)?,
+                    _ => u32::MAX,
+                };
+                last.params.push((
+                    num(index)?,
+                    id,
+                    float(min)?,
+                    float(max)?,
+                    float(default)?,
+                    unit.to_string(),
+                    name.to_string(),
+                ));
+            }
+            ["end"] => ended = true,
+            ["failed", why] => return Err(why.to_string()),
+            _ => return Err(bad()),
+        }
+    }
+    match ended {
+        true => Ok(found),
+        false => Err("the probe ended before it said everything".to_string()),
+    }
+}
+
+/// The manifest of a probed plugin, and the plugin with its parameter ports:
+/// the parameters `chosen`, by index and in that order, or the first
+/// [`MAX_PARAMS`] when none are. A parameter that is hidden, read only or
+/// without a range is never a port. One that could be a port and is not is
+/// reached by its name in the `more` input, which a kind has only when
+/// there is such a parameter.
+fn manifest(probed: &Probed, chosen: Option<&[u32]>) -> (String, Plugin) {
+    let mut plugin = probed.plugin.clone();
+    let id = kind_id(&plugin.format, &plugin.id);
+    let mut text = format!(
+        "# {} by {}: a {} plugin ({}).\nkind {id}\n",
+        plugin.name,
+        if plugin.vendor.is_empty() {
+            "an unknown maker"
+        } else {
+            &plugin.vendor
+        },
+        plugin.format.to_uppercase(),
+        probed.features
+    );
+    let portable: Vec<_> = probed
+        .params
+        .iter()
+        .filter(|(_, id, min, max, ..)| {
+            let (min, max) = (*min as f32, *max as f32);
+            *id != u32::MAX && min.is_finite() && max.is_finite() && min < max
+        })
+        .collect();
+    let ports: Vec<_> = match chosen {
+        Some(chosen) => chosen
+            .iter()
+            .filter_map(|i| portable.iter().find(|p| p.0 == *i))
+            .take(MAX_PARAMS)
+            .collect(),
+        None => portable.iter().take(MAX_PARAMS).collect(),
+    };
+    let more = portable.len() > ports.len();
+    let mut taken: Vec<String> = ["audio", "notes", "state", "ramp", "more"]
+        .map(String::from)
+        .to_vec();
+    if plugin.main_in > 0 {
+        text.push_str(&format!("in  audio stream formats={}\n", plugin.main_in));
+    }
+    if plugin.notes {
+        text.push_str("in  notes event note\n");
+    }
+    text.push_str("in  state value bytes\n");
+    text.push_str("in  ramp value default=0 min=0 max=1\n");
+    if more {
+        text.push_str("in  more value text\n");
+    }
+    let name_of = |index: u32, name: &str, taken: &mut Vec<String>| {
+        let mut port = port_name(name);
+        if port.is_empty() {
+            port = format!("p{index}");
+        }
+        // Ports are named by constants that ignore case, so two must differ
+        // beyond it; the names above are already small letters.
+        let base = port.clone();
+        let mut n = 2;
+        while taken.contains(&port) {
+            port = format!("{base}_{n}");
+            n += 1;
+        }
+        taken.push(port.clone());
+        port
+    };
+    // Every parameter that could be a port is named first, in the plugin's
+    // order, so that which are ports changes no name.
+    let names: HashMap<u32, String> = portable
+        .iter()
+        .map(|(index, .., name)| (*index, name_of(*index, name, &mut taken)))
+        .collect();
+    let mut params = Vec::new();
+    for (index, _, min, max, default, unit, _) in &ports {
+        let (min, max) = (*min as f32, *max as f32);
+        let port = names[index].clone();
+        let default = (*default as f32).clamp(min, max);
+        let unit: String = unit.chars().filter(|c| c.is_ascii_graphic()).collect();
+        let unit = match unit.is_empty() {
+            true => String::new(),
+            false => format!(" unit={unit}"),
+        };
+        text.push_str(&format!(
+            "in  {port} value default={default} min={min} max={max}{unit}\n"
+        ));
+        params.push((port, *index));
+    }
+    let mut others = Vec::new();
+    for (index, ..) in &portable {
+        if !params.iter().any(|(_, i)| i == index) {
+            others.push((names[index].clone(), *index));
+        }
+    }
+    if plugin.main_out > 0 {
+        let fail = match plugin.instrument || plugin.main_in == 0 {
+            true => "zero",
+            false => "bypass",
+        };
+        text.push_str(&format!(
+            "out audio stream formats={} fail={fail}\n",
+            plugin.main_out
+        ));
+    }
+    plugin.params = params;
+    plugin.others = others;
+    (text, plugin)
+}
+
+/// A plugin kind with the ports a patch chose: from the parameters in
+/// `params` (a [`PARAMS_FILE`]) and the indices in `ports` (a
+/// [`PORTS_FILE`]), for the plugin in `file`.
+pub fn choose(
+    params: &str,
+    ports: &str,
+    file: Option<PathBuf>,
+) -> Result<(String, Plugin), String> {
+    let chosen: Vec<u32> = ports
+        .lines()
+        .filter_map(|l| l.split('#').next()?.trim().parse().ok())
+        .collect();
+    let probed = parse_probe(&format!("{params}end\n"), Path::new(""))?;
+    let probed = probed
+        .first()
+        .ok_or("the parameters of the plugin are not known")?;
+    let (manifest, mut plugin) = manifest(probed, Some(&chosen));
+    plugin.file = file;
+    Ok((manifest, plugin))
+}
+
+/// Make a parameter of a plugin kind a port in a patch, after those it has:
+/// the patch's copy of the kind remembers the choice. Returns the port's
+/// name. A parameter that is a port already is left where it is. When the
+/// kind has [`MAX_PARAMS`] ports, the port `spare` (one the patch does not
+/// use) makes room.
+pub fn expose(
+    patch: &Path,
+    kind: &str,
+    plugin: &Plugin,
+    index: u32,
+    spare: Option<&str>,
+) -> Result<String, String> {
+    if let Some((port, _)) = plugin.params.iter().find(|(_, i)| *i == index) {
+        return Ok(port.clone());
+    }
+    if !plugin.others.iter().any(|(_, i)| *i == index) {
+        return Err(format!(
+            "{} has no parameter {index} that can be a port",
+            plugin.title()
+        ));
+    }
+    let mut chosen: Vec<u32> = plugin
+        .params
+        .iter()
+        .filter(|(port, _)| plugin.params.len() < MAX_PARAMS || Some(port.as_str()) != spare)
+        .map(|(_, i)| *i)
+        .collect();
+    if chosen.len() >= MAX_PARAMS {
+        return Err(format!(
+            "{} has {MAX_PARAMS} ports already, the most a kind has, and the patch uses them all",
+            plugin.title()
+        ));
+    }
+    chosen.push(index);
+    write_ports(patch, kind, &chosen)?;
+    let params = read_params(patch, kind)?;
+    let ports: String = chosen.iter().map(|i| format!("{i}\n")).collect();
+    let (_, plugin) = choose(&params, &ports, None)?;
+    plugin
+        .params
+        .iter()
+        .find(|(_, i)| *i == index)
+        .map(|(port, _)| port.clone())
+        .ok_or_else(|| "the port was not made".to_string())
+}
+
+/// Make a parameter port of a plugin kind in a patch a parameter reached
+/// by name again.
+pub fn hide(patch: &Path, kind: &str, plugin: &Plugin, port: &str) -> Result<(), String> {
+    if !plugin.params.iter().any(|(p, _)| p == port) {
+        return Err(format!("{} has no parameter port '{port}'", plugin.title()));
+    }
+    let chosen: Vec<u32> = plugin
+        .params
+        .iter()
+        .filter(|(p, _)| p != port)
+        .map(|(_, i)| *i)
+        .collect();
+    write_ports(patch, kind, &chosen)
+}
+
+/// The parameters of a plugin kind, from the patch's copy or the index.
+fn read_params(patch: &Path, kind: &str) -> Result<String, String> {
+    let kept = kept_dir(patch).join(kind).join(PARAMS_FILE);
+    let indexed = index_dir().map(|d| d.join(kind).join(PARAMS_FILE));
+    std::fs::read_to_string(&kept)
+        .or_else(|e| indexed.map_or(Err(e), std::fs::read_to_string))
+        .map_err(|_| format!("the parameters of {kind} are not known: run `oj plugins scan`"))
+}
+
+fn write_ports(patch: &Path, kind: &str, chosen: &[u32]) -> Result<(), String> {
+    let dir = kept_dir(patch).join(kind);
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    // The parameters go with the choice, so that it holds where the plugin
+    // is missing: those the indices are of, the installed plugin's when it
+    // is in the index, as `chosen_kind` reads them.
+    let indexed =
+        index_dir().and_then(|d| std::fs::read_to_string(d.join(kind).join(PARAMS_FILE)).ok());
+    let params = match indexed {
+        Some(params) => params,
+        None => read_params(patch, kind)?,
+    };
+    std::fs::write(dir.join(PARAMS_FILE), params).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let text: String =
+        std::iter::once("# The parameters this patch has as ports, by index.\n".to_string())
+            .chain(chosen.iter().map(|i| format!("{i}\n")))
+            .collect();
+    std::fs::write(dir.join(PORTS_FILE), text).map_err(|e| format!("{}: {e}", dir.display()))
+}
+
+/// The kind a patch makes of a plugin kind by choosing its ports: looks
+/// for a [`PORTS_FILE`] for `kind` in `roots`, and the parameters beside
+/// it or beside the kind in another root. `None` when nothing was chosen.
+pub fn chosen_kind(
+    roots: &[PathBuf],
+    kind: &str,
+    file: Option<PathBuf>,
+) -> Option<Result<(oj_core::KindSpec, String, Plugin), String>> {
+    let (ports, saved) = roots.iter().find_map(|root| {
+        let dir = root.join(kind);
+        let ports = std::fs::read_to_string(dir.join(PORTS_FILE)).ok()?;
+        Some((ports, std::fs::read_to_string(dir.join(PARAMS_FILE)).ok()))
+    })?;
+    let params = roots
+        .iter()
+        .find_map(|root| std::fs::read_to_string(root.join(kind).join(PARAMS_FILE)).ok());
+    let Some(params) = params else {
+        return Some(Err(format!(
+            "{kind}: the patch chose its ports, and the plugin's parameters are not known: run `oj plugins scan`"
+        )));
+    };
+    // The choice is by index into the parameters saved beside it; the
+    // plugin installed may have them in another order. Each is found again
+    // by its CLAP id, and one that is gone is said, not taken for another.
+    let ports = match saved.filter(|saved| *saved != params) {
+        None => ports,
+        Some(saved) => match by_id(kind, &ports, &saved, &params) {
+            Ok(ports) => ports,
+            Err(why) => return Some(Err(why)),
+        },
+    };
+    Some(
+        choose(&params, &ports, file).and_then(|(manifest, plugin)| {
+            let spec = oj_core::parse_kind(&manifest).map_err(|errors| {
+                let lines: Vec<String> = errors.iter().map(|e| format!("kind.oj: {e}")).collect();
+                lines.join("; ")
+            })?;
+            Ok((spec, manifest, plugin))
+        }),
+    )
+}
+
+/// A [`PORTS_FILE`] that names parameters by their index in `saved`, made
+/// to name the same parameters, by their CLAP id, in `installed`.
+fn by_id(kind: &str, ports: &str, saved: &str, installed: &str) -> Result<String, String> {
+    // Index and CLAP id of each parameter a probe listed.
+    let ids = |text: &str| -> Vec<(u32, u32)> {
+        text.lines()
+            .filter_map(|line| {
+                let mut words = line.split('\t');
+                if words.next() != Some("param") {
+                    return None;
+                }
+                Some((words.next()?.parse().ok()?, words.next()?.parse().ok()?))
+            })
+            .collect()
+    };
+    let (saved, installed) = (ids(saved), ids(installed));
+    let mut text = String::from("# The parameters this patch has as ports, by index.\n");
+    for line in ports.lines().map(str::trim) {
+        let Ok(index) = line.parse::<u32>() else {
+            continue;
+        };
+        let id = saved.iter().find(|(i, _)| *i == index).map(|(_, id)| *id);
+        let now = id.and_then(|id| installed.iter().find(|(_, i)| *i == id));
+        let Some((now, _)) = now else {
+            return Err(format!(
+                "{kind}: the patch has parameter {index} of the plugin as a port, and the plugin installed here has no such parameter: `hide` it, or install the plugin the patch was made with"
+            ));
+        };
+        text.push_str(&format!("{now}\n"));
+    }
+    Ok(text)
+}
+
+/// The SHA-256 of a plugin's file, as `sha256sum` gives it, or of a
+/// bundle's files and their names. Kept for as long as the file's size and
+/// time do not change, so that a patch that is edited does not read a large
+/// plugin again.
+pub fn file_hash(file: &Path) -> Result<[u8; 32], String> {
+    type Seen = HashMap<PathBuf, (String, [u8; 32])>;
+    static SEEN: std::sync::OnceLock<std::sync::Mutex<Seen>> = std::sync::OnceLock::new();
+    let seen = SEEN.get_or_init(Default::default);
+    let now = stamp(file);
+    if let Some((was, hash)) = seen.lock().unwrap_or_else(|e| e.into_inner()).get(file) {
+        if *was == now {
+            return Ok(*hash);
+        }
+    }
+    let cannot = |e: std::io::Error| format!("{}: {e}", file.display());
+    let mut hash = crate::hash::Sha256::default();
+    if file.is_dir() {
+        crate::kinds::hash_folder(file, &mut hash)?;
+    } else {
+        let mut read = std::fs::File::open(file).map_err(cannot)?;
+        let mut buffer = vec![0u8; 1 << 16];
+        loop {
+            match read.read(&mut buffer).map_err(cannot)? {
+                0 => break,
+                n => {
+                    hash.update(&buffer[..n]);
+                }
+            }
+        }
+    }
+    let hash = hash.finish();
+    seen.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(file.to_path_buf(), (now, hash));
+    Ok(hash)
+}
+
+/// The line of the grants file that allows a plugin file to run in the
+/// cautious trust mode: `allow-plugin <SHA-256 of the file> <kind>`.
+fn grant_line(kind: &str, hash: &[u8; 32]) -> String {
+    format!("allow-plugin {} {kind}", crate::hash::hex(hash))
+}
+
+/// Whether the person allowed this exact plugin file to run in the
+/// cautious trust mode. A changed file is another one and is not allowed.
+pub fn granted(file: &Path) -> Result<bool, String> {
+    let hash = crate::hash::hex(&file_hash(file)?);
+    let text = std::fs::read_to_string(crate::kinds::grants_file()).unwrap_or_default();
+    Ok(text.lines().any(|line| {
+        let mut words = line.split_whitespace();
+        words.next() == Some("allow-plugin") && words.next() == Some(hash.as_str())
+    }))
+}
+
+/// Allow this exact plugin file to run in the cautious trust mode, writing
+/// the line into the grants file. Returns the file's hash.
+pub fn grant(kind: &str, file: &Path) -> Result<String, String> {
+    let hash = file_hash(file)?;
+    if !granted(file)? {
+        let grants = crate::kinds::grants_file();
+        let mut text = std::fs::read_to_string(&grants).unwrap_or_default();
+        if !text.is_empty() && !text.ends_with('\n') {
+            text.push('\n');
+        }
+        text.push_str(&grant_line(kind, &hash));
+        text.push('\n');
+        grants
+            .parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| std::fs::write(&grants, text))
+            .map_err(|e| format!("{}: {e}", grants.display()))?;
+    }
+    Ok(crate::hash::hex(&hash))
+}
+
+/// The folders a scan looks in: those in `CLAP_PATH`, then the standard ones.
+pub fn standard_dirs() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    if let Some(list) = std::env::var_os("CLAP_PATH") {
+        dirs.extend(std::env::split_paths(&list));
+    }
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    if cfg!(target_os = "macos") {
+        if let Some(home) = &home {
+            dirs.push(home.join("Library/Audio/Plug-Ins/CLAP"));
+        }
+        dirs.push("/Library/Audio/Plug-Ins/CLAP".into());
+    } else if cfg!(windows) {
+        if let Some(common) = std::env::var_os("COMMONPROGRAMFILES") {
+            dirs.push(Path::new(&common).join("CLAP"));
+        }
+        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+            dirs.push(Path::new(&local).join("Programs/Common/CLAP"));
+        }
+    } else {
+        if let Some(home) = &home {
+            dirs.push(home.join(".clap"));
+        }
+        dirs.push("/usr/lib/clap".into());
+        dirs.push("/usr/local/lib/clap".into());
+    }
+    dirs
+}
+
+/// Plugin files under `dir`: a `.clap` file or, on macOS, bundle.
+fn candidates(dir: &Path, depth: usize, out: &mut Vec<PathBuf>, unread: &mut Vec<String>) {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        // A standard folder that is not there is normal.
+        Err(e) if depth == 0 && e.kind() == std::io::ErrorKind::NotFound => return,
+        Err(e) => return unread.push(format!("{}: {e}", dir.display())),
+    };
+    let mut paths: Vec<PathBuf> = Vec::new();
+    for entry in entries {
+        match entry {
+            Ok(entry) => paths.push(entry.path()),
+            Err(e) => unread.push(format!("{}: {e}", dir.display())),
+        }
+    }
+    paths.sort();
+    for path in paths {
+        let clap = path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("clap"));
+        if clap {
+            out.push(path.canonicalize().unwrap_or(path));
+        } else if path.is_dir() && depth < 4 {
+            candidates(&path, depth + 1, out, unread);
+        }
+    }
+}
+
+/// What a file is now, to see without loading it that it has not changed.
+fn stamp(file: &Path) -> String {
+    let Ok(meta) = std::fs::metadata(file) else {
+        return "gone".to_string();
+    };
+    let modified = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_nanos());
+    format!("{}-{modified}", meta.len())
+}
+
+/// The program that hosts plugins: `OJ_PLUGHOST`, or `oj-plughost` beside
+/// this program.
+pub fn host_program() -> Result<PathBuf, String> {
+    if let Some(path) = std::env::var_os("OJ_PLUGHOST") {
+        return Ok(PathBuf::from(path));
+    }
+    let me = std::env::current_exe().map_err(|e| format!("cannot find oj itself: {e}"))?;
+    let name = format!("oj-plughost{}", std::env::consts::EXE_SUFFIX);
+    let beside = me.with_file_name(&name);
+    match beside.is_file() {
+        true => Ok(beside),
+        false => Err(format!(
+            "the plugin host {} is not there: build it with `cargo build -p oj-plughost`, or name it in OJ_PLUGHOST",
+            beside.display()
+        )),
+    }
+}
+
+/// What a scan did.
+#[derive(Debug, Default)]
+pub struct Scanned {
+    /// Every kind found, with its plugin.
+    pub kinds: Vec<(String, Plugin)>,
+    /// Files whose probe failed, with why. They are not probed again until
+    /// they change.
+    pub quarantined: Vec<(PathBuf, String)>,
+    /// How many files were probed now, and how many were known already.
+    pub probed: usize,
+    /// See [`Scanned::probed`].
+    pub known: usize,
+    /// Folders that could not be read, with why. When there are any, the
+    /// index keeps the kinds the scan did not find: it cannot tell a
+    /// plugin that is gone from one it could not see.
+    pub unread: Vec<String>,
+}
+
+/// One line of the index's list of files: its stamp, and its kinds or why
+/// it failed.
+struct Seen {
+    stamp: String,
+    kinds: Vec<String>,
+    /// The plugins the file holds that an earlier file won.
+    others: Vec<String>,
+    failed: Option<String>,
+}
+
+fn read_seen(index: &Path) -> BTreeMap<PathBuf, Seen> {
+    let text = std::fs::read_to_string(index.join("files")).unwrap_or_default();
+    let mut seen = BTreeMap::new();
+    for line in text.lines() {
+        let f: Vec<&str> = line.split('\t').collect();
+        let words = |list: &str| -> Vec<String> {
+            list.split(' ')
+                .filter(|k| !k.is_empty())
+                .map(String::from)
+                .collect()
+        };
+        match f.as_slice() {
+            ["ok", stamp, file, kinds, others @ ..] => drop(seen.insert(
+                PathBuf::from(file),
+                Seen {
+                    stamp: stamp.to_string(),
+                    kinds: words(kinds),
+                    others: others.first().map(|o| words(o)).unwrap_or_default(),
+                    failed: None,
+                },
+            )),
+            ["failed", stamp, file, why] => drop(seen.insert(
+                PathBuf::from(file),
+                Seen {
+                    stamp: stamp.to_string(),
+                    kinds: Vec::new(),
+                    others: Vec::new(),
+                    failed: Some(why.to_string()),
+                },
+            )),
+            _ => {}
+        }
+    }
+    seen
+}
+
+/// The command that runs the plugin host `program` for the plugin `file`.
+/// Where the system allows it, the host is confined as a worker is: it
+/// reads the system, the plugin's folder and its own, writes only `dir`,
+/// and opens no socket but a local one. With `must`, a host that cannot be
+/// confined is not started. Arguments for the host follow.
+fn host_command(program: &Path, file: &Path, dir: &Path, must: bool) -> Result<Command, String> {
+    let unconfined = std::env::var_os(UNCONFINED).is_some() && !must;
+    let helper =
+        crate::kinds::Library::helper().filter(|_| cfg!(target_os = "linux") && !unconfined);
+    if helper.is_none() && must {
+        return Err(format!(
+            "the plugin host cannot be confined on this system, and the trust mode or {} asks that it be",
+            crate::confine::REQUIRE
+        ));
+    }
+    let Some(oj) = helper else {
+        let mut run = Command::new(program);
+        // Not confined, whatever this process was told.
+        run.env("TMPDIR", dir).env("OJ_CONFINED", "no");
+        return Ok(run);
+    };
+    let mut run = Command::new(oj);
+    // The plugin's folder: a bundle, or the folder of its file.
+    let folder = match file.is_dir() {
+        true => file.to_path_buf(),
+        false => file.parent().unwrap_or(file).to_path_buf(),
+    };
+    run.arg(crate::worker::WORKER_WORD)
+        .arg(dir)
+        .arg(&folder)
+        .arg("no-net")
+        .arg(if must { "must" } else { "may" });
+    if let Some(own) = program.parent() {
+        run.arg("--read").arg(own);
+    }
+    // An editor reaches the display through its socket, which needs no
+    // file right, and with its cookie, which does.
+    let cookie = std::env::var_os("XAUTHORITY")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| Path::new(&h).join(".Xauthority")));
+    if let Some(cookie) = cookie.filter(|c| c.is_file()) {
+        run.arg("--read").arg(cookie);
+    }
+    run.arg("--").arg(program).env("TMPDIR", dir);
+    Ok(run)
+}
+
+/// Remove the folders of plugin hosts whose engine is gone: an engine that
+/// was killed could not remove its own. Only where `/proc` says which
+/// processes there are.
+fn sweep(base: &Path) {
+    if !Path::new("/proc/self").exists() {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(base) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(pid) = name
+            .strip_prefix("oj-plughost-")
+            .and_then(|rest| rest.split('-').next())
+        else {
+            continue;
+        };
+        if pid.parse::<u32>().is_ok() && !Path::new("/proc").join(pid).exists() {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+/// Whether the trust mode, or the person, asks that native code run only
+/// confined.
+fn must_confine() -> Result<bool, String> {
+    Ok(crate::trust::mode()? != crate::trust::Mode::Open
+        || std::env::var_os(crate::confine::REQUIRE).is_some())
+}
+
+/// Why a probe did not say what a file holds.
+enum Unprobed {
+    /// The plugin failed: the file is left out until it changes.
+    Plugin(String),
+    /// The host could not be started or confined: nothing is known of the
+    /// file, and the scan stops.
+    Host(String),
+}
+
+/// How long the output of a probe that has ended is waited for. A helper
+/// the plugin started may hold it open after the probe is gone.
+const PROBE_DRAIN: Duration = Duration::from_secs(2);
+
+/// Probe one file in a process of its own, for at most [`PROBE_PATIENCE`].
+fn probe(host: &Path, file: &Path) -> Result<Vec<Probed>, Unprobed> {
+    // A probe loads the plugin, so it is confined as its host will be.
+    let dir = std::env::temp_dir().join(format!("oj-probe-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).map_err(|e| Unprobed::Host(format!("{}: {e}", dir.display())))?;
+    let probed = probe_in(host, file, &dir);
+    let _ = std::fs::remove_dir_all(&dir);
+    probed
+}
+
+fn probe_in(host: &Path, file: &Path, dir: &Path) -> Result<Vec<Probed>, Unprobed> {
+    let must = must_confine().map_err(Unprobed::Host)?;
+    let mut child = host_command(host, file, dir, must)
+        .map_err(Unprobed::Host)?
+        .arg("probe")
+        .arg(file)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| Unprobed::Host(format!("cannot start {}: {e}", host.display())))?;
+    let out = child.stdout.take().expect("piped");
+    // Lines as they come, so that what the probe said is read even when
+    // something else keeps its output open.
+    let (lines, said) = std::sync::mpsc::channel::<String>();
+    std::thread::spawn(move || {
+        for line in BufReader::new(out).lines() {
+            let Ok(line) = line else { return };
+            if lines.send(line).is_err() {
+                return;
+            }
+        }
+    });
+    let began = Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if began.elapsed() > PROBE_PATIENCE => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(Unprobed::Plugin(format!(
+                    "it took longer than {} s to load",
+                    PROBE_PATIENCE.as_secs()
+                )));
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(10)),
+            Err(e) => return Err(Unprobed::Host(e.to_string())),
+        }
+    };
+    // Up to its last line, or until the output closes, for a moment at most.
+    let exited = Instant::now();
+    let mut text = String::new();
+    loop {
+        let left = PROBE_DRAIN.saturating_sub(exited.elapsed());
+        match said.recv_timeout(left) {
+            Ok(line) => {
+                let last = line == "end" || line.starts_with("failed\t");
+                text.push_str(&line);
+                text.push('\n');
+                if last {
+                    break;
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    // The helper that confines the host did not start it: nothing is
+    // known of the plugin.
+    let refused = format!("{}\t", crate::confine::WORKER_REFUSED);
+    if let Some(why) = text.lines().find_map(|l| l.strip_prefix(refused.as_str())) {
+        return Err(Unprobed::Host(why.to_string()));
+    }
+    if !status.success() {
+        // A probe that failed says why; one that crashed says nothing.
+        let said = text.lines().find_map(|l| l.strip_prefix("failed\t"));
+        return Err(Unprobed::Plugin(match said {
+            Some(why) => why.to_string(),
+            None => format!("it crashed while loading ({})", ended(&status)),
+        }));
+    }
+    parse_probe(&text, file).map_err(Unprobed::Plugin)
+}
+
+/// Why a process ended, in words.
+fn ended(status: &std::process::ExitStatus) -> String {
+    #[cfg(unix)]
+    if let Some(signal) = std::os::unix::process::ExitStatusExt::signal(status) {
+        let name = match signal {
+            6 => " (abort)",
+            9 => " (killed)",
+            11 => " (segmentation fault)",
+            15 => " (terminated)",
+            _ => "",
+        };
+        return format!("signal {signal}{name}");
+    }
+    match status.code() {
+        Some(code) => format!("exit code {code}"),
+        None => "no exit code".to_string(),
+    }
+}
+
+/// Scan `dirs` for plugins and write what is found into the index `index`.
+/// A file that did not change since it was last probed is not probed again,
+/// and one that failed is not tried again until it changes.
+pub fn scan(dirs: &[PathBuf], index: &Path, host: &Path) -> Result<Scanned, String> {
+    // A probe loads the plugin's code, which the locked mode never runs.
+    if crate::trust::mode()? == crate::trust::Mode::Locked {
+        return Err(
+            "the trust mode is locked: plugins do not run, and a scan would load each one"
+                .to_string(),
+        );
+    }
+    // A host that is not there would fail every probe, and leave out every
+    // file as if its plugin had failed.
+    if !host.is_file() {
+        return Err(format!(
+            "cannot start the plugin host {}: there is no such file",
+            host.display()
+        ));
+    }
+    let cannot = |e: std::io::Error| format!("{}: {e}", index.display());
+    std::fs::create_dir_all(index).map_err(cannot)?;
+    let seen = read_seen(index);
+    let mut files = Vec::new();
+    let mut scanned = Scanned::default();
+    for dir in dirs {
+        candidates(dir, 0, &mut files, &mut scanned.unread);
+    }
+    files.dedup();
+    let mut list = String::new();
+    let mut keep: Vec<String> = Vec::new();
+    for file in files {
+        let now = stamp(&file);
+        let display = file.display().to_string().replace(['\t', '\n'], " ");
+        match seen.get(&file) {
+            // Known, unchanged, its kinds still in the index, and every
+            // plugin an earlier file won still won by one.
+            Some(known)
+                if known.stamp == now
+                    && known
+                        .kinds
+                        .iter()
+                        .all(|k| index.join(k).join(PLUGIN_FILE).is_file())
+                    && known.others.iter().all(|k| keep.contains(k))
+                    // and every plugin it won still its own: a file before
+                    // it may have taken one over since.
+                    && known.kinds.iter().all(|k| {
+                        !keep.contains(k)
+                            && read_kind(&index.join(k))
+                                .is_ok_and(|(_, _, p)| p.file.as_deref() == Some(file.as_path()))
+                    }) =>
+            {
+                scanned.known += 1;
+                match &known.failed {
+                    Some(why) => {
+                        list.push_str(&format!("failed\t{now}\t{display}\t{why}\n"));
+                        scanned.quarantined.push((file.clone(), why.clone()));
+                    }
+                    None => {
+                        for kind in &known.kinds {
+                            let dir = index.join(kind);
+                            if let Ok((_, _, plugin)) = read_kind(&dir) {
+                                if !keep.contains(kind) {
+                                    keep.push(kind.clone());
+                                    scanned.kinds.push((kind.clone(), plugin));
+                                }
+                            }
+                        }
+                        list.push_str(&format!(
+                            "ok\t{now}\t{display}\t{}\t{}\n",
+                            known.kinds.join(" "),
+                            known.others.join(" ")
+                        ));
+                    }
+                }
+                continue;
+            }
+            _ => {}
+        }
+        scanned.probed += 1;
+        match probe(host, &file) {
+            Ok(found) => {
+                let mut kinds = Vec::new();
+                let mut others = Vec::new();
+                for probed in &found {
+                    let (text, plugin) = manifest(probed, None);
+                    let id = kind_id(&plugin.format, &plugin.id);
+                    // The first file that holds a plugin id wins.
+                    if keep.contains(&id) {
+                        others.push(id);
+                        continue;
+                    }
+                    let dir = index.join(&id);
+                    std::fs::create_dir_all(&dir).map_err(cannot)?;
+                    std::fs::write(dir.join("kind.oj"), &text).map_err(cannot)?;
+                    std::fs::write(dir.join(PLUGIN_FILE), plugin.text(true)).map_err(cannot)?;
+                    std::fs::write(dir.join(PARAMS_FILE), &probed.source).map_err(cannot)?;
+                    keep.push(id.clone());
+                    kinds.push(id.clone());
+                    scanned.kinds.push((id, plugin));
+                }
+                list.push_str(&format!(
+                    "ok\t{now}\t{display}\t{}\t{}\n",
+                    kinds.join(" "),
+                    others.join(" ")
+                ));
+            }
+            // Nothing is known of this file or any after it.
+            Err(Unprobed::Host(why)) => return Err(format!("the plugin host: {why}")),
+            Err(Unprobed::Plugin(why)) => {
+                let why = why.replace(['\t', '\n'], " ");
+                list.push_str(&format!("failed\t{now}\t{display}\t{why}\n"));
+                scanned.quarantined.push((file.clone(), why));
+            }
+        }
+    }
+    // Kinds whose plugin is no longer found go, when every folder could be
+    // read.
+    let entries = match scanned.unread.is_empty() {
+        true => std::fs::read_dir(index).ok(),
+        false => None,
+    };
+    if let Some(entries) = entries {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let is_kind = entry.path().join(PLUGIN_FILE).is_file();
+            if is_kind && !keep.contains(&name) {
+                let _ = std::fs::remove_dir_all(entry.path());
+            }
+        }
+    }
+    std::fs::write(index.join("files"), list).map_err(cannot)?;
+    scanned.kinds.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(scanned)
+}
+
+/// Keep beside a patch the manifests of the plugins it uses, inside the
+/// kinds made of a patch too, so that it opens as stubs where they are
+/// missing. A copy that is already the same is left alone. Returns the
+/// kinds it wrote, and why any it could not write was not written.
+pub fn keep(
+    patch_path: &Path,
+    patch: &oj_core::Patch,
+    library: &crate::kinds::Library,
+) -> (Vec<String>, Vec<String>) {
+    let (mut wrote, mut failed) = (Vec::new(), Vec::new());
+    let dir = kept_dir(patch_path);
+    // Every kind the patch runs, through the kinds made of a patch.
+    let mut used: Vec<&str> = Vec::new();
+    let mut next: Vec<&str> = patch.nodes.iter().map(|n| n.kind.as_str()).collect();
+    while let Some(id) = next.pop() {
+        if used.contains(&id) {
+            continue;
+        }
+        used.push(id);
+        let inside = library.kinds.get(id).and_then(|f| f.spec.patch.as_ref());
+        next.extend(
+            inside
+                .into_iter()
+                .flat_map(|p| p.nodes.iter().map(|n| n.kind.as_str())),
+        );
+    }
+    used.sort();
+    for id in used {
+        let Some(found) = library.kinds.get(id) else {
+            continue;
+        };
+        let Some(plugin) = &found.plugin else {
+            continue;
+        };
+        if plugin.file.is_none() {
+            continue;
+        }
+        let at = dir.join(id);
+        let text = plugin.text(false);
+        let same = std::fs::read_to_string(at.join("kind.oj")).ok().as_deref()
+            == Some(found.manifest())
+            && std::fs::read_to_string(at.join(PLUGIN_FILE)).ok() == Some(text.clone());
+        if same {
+            continue;
+        }
+        let written = std::fs::create_dir_all(&at)
+            .and_then(|()| std::fs::write(at.join("kind.oj"), found.manifest()))
+            .and_then(|()| std::fs::write(at.join(PLUGIN_FILE), &text));
+        match written {
+            Ok(()) => wrote.push(id.to_string()),
+            Err(e) => failed.push(format!("{}: {e}", at.display())),
+        }
+    }
+    (wrote, failed)
+}
+
+// ---------------------------------------------------------------------------
+// Running plugins.
+// ---------------------------------------------------------------------------
+
+/// What came back from a host.
+enum Answer {
+    Line(Vec<String>),
+    Bytes(Vec<u8>),
+}
+
+/// One `oj-plughost serve` process, for the plugins of one file.
+struct Process {
+    child: Child,
+    /// The folder of its regions, the one folder it may write when it is
+    /// confined. It goes when the process does.
+    dir: PathBuf,
+    stdin: Option<ChildStdin>,
+    answers: Receiver<Answer>,
+    /// What the host says of its own accord, between answers: what a
+    /// plugin's editor did.
+    told: Receiver<Vec<String>>,
+}
+
+impl Process {
+    /// Start a host for the plugin `file`. Where the system allows it, the
+    /// host is confined as a worker is: it reads the system, the plugin's
+    /// folder and its own, writes only its folder of regions, and opens no
+    /// socket but a local one. With `must`, a host that cannot be confined
+    /// is not started.
+    fn start(program: &Path, file: &Path, must: bool) -> Result<Process, String> {
+        static STARTED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let shm = Path::new("/dev/shm");
+        let base = match shm.is_dir() {
+            true => shm.to_path_buf(),
+            false => std::env::temp_dir(),
+        };
+        sweep(&base);
+        let dir = base.join(format!(
+            "oj-plughost-{}-{}",
+            std::process::id(),
+            STARTED.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let mut run = match host_command(program, file, &dir, must) {
+            Ok(run) => run,
+            Err(e) => {
+                let _ = std::fs::remove_dir_all(&dir);
+                return Err(e);
+            }
+        };
+        let spawned = run
+            .arg("serve")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .spawn();
+        let mut child = match spawned {
+            Ok(child) => child,
+            Err(e) => {
+                let _ = std::fs::remove_dir_all(&dir);
+                return Err(format!(
+                    "cannot start the plugin host {}: {e}",
+                    program.display()
+                ));
+            }
+        };
+        let stdin = child.stdin.take();
+        let stdout = child.stdout.take().expect("piped");
+        let (tx, answers) = std::sync::mpsc::channel();
+        let (tell, told) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut reader = BufReader::new(stdout);
+            let mut line = String::new();
+            loop {
+                line.clear();
+                match reader.read_line(&mut line) {
+                    Ok(0) | Err(_) => return,
+                    Ok(_) => {}
+                }
+                let fields: Vec<String> = line
+                    .trim_end_matches(['\n', '\r'])
+                    .split('\t')
+                    .map(String::from)
+                    .collect();
+                let answer = match fields.first().map(String::as_str) {
+                    Some("state") => {
+                        let len: usize = fields.get(2).and_then(|l| l.parse().ok()).unwrap_or(0);
+                        if len > oj_wire::MAX_STATE {
+                            return;
+                        }
+                        let mut bytes = vec![0u8; len + 1];
+                        if reader.read_exact(&mut bytes).is_err() {
+                            return;
+                        }
+                        bytes.pop();
+                        Answer::Bytes(bytes)
+                    }
+                    Some("param" | "gesture" | "editor") => {
+                        if tell.send(fields).is_err() {
+                            return;
+                        }
+                        continue;
+                    }
+                    _ => Answer::Line(fields),
+                };
+                if tx.send(answer).is_err() {
+                    return;
+                }
+            }
+        });
+        Ok(Process {
+            child,
+            dir,
+            stdin,
+            answers,
+            told,
+        })
+    }
+
+    /// Say something and wait for the answer to it.
+    fn ask(&mut self, said: &[u8], patience: Duration) -> Result<Answer, String> {
+        let stdin = self.stdin.as_mut().ok_or("the plugin host has ended")?;
+        stdin
+            .write_all(said)
+            .and_then(|()| stdin.flush())
+            .map_err(|_| self.why_gone())?;
+        match self.answers.recv_timeout(patience) {
+            Ok(answer) => Ok(answer),
+            Err(RecvTimeoutError::Timeout) => {
+                // Its answer may still come, and would be taken for the
+                // answer to the next question: a host that is late is
+                // ended, and the next open starts another.
+                self.end();
+                Err(format!(
+                    "the plugin host did not answer in {} s",
+                    patience.as_secs()
+                ))
+            }
+            Err(RecvTimeoutError::Disconnected) => Err(self.why_gone()),
+        }
+    }
+
+    /// Why the process is no longer there, waiting a moment for it to end.
+    fn why_gone(&mut self) -> String {
+        for _ in 0..50 {
+            if let Ok(Some(status)) = self.child.try_wait() {
+                return format!("its plugin host ended ({})", ended(&status));
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        "its plugin host stopped answering".to_string()
+    }
+
+    /// Whether it has ended, and why.
+    fn gone(&mut self) -> Option<String> {
+        match self.child.try_wait() {
+            Ok(Some(status)) => Some(format!("its plugin host ended ({})", ended(&status))),
+            Ok(None) => None,
+            Err(e) => Some(format!("its plugin host cannot be looked at: {e}")),
+        }
+    }
+
+    fn end(&mut self) {
+        self.stdin = None;
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+impl Drop for Process {
+    fn drop(&mut self) {
+        self.end();
+    }
+}
+
+/// How a plugin node stands.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Status {
+    /// Not opened yet: it opens on its next block.
+    Fresh,
+    /// Opened and playing.
+    Running,
+    /// Its host ended, hung or refused it: it does what its outputs do on
+    /// failure until it is restarted.
+    Stopped(String),
+    /// Its plugin is not on this computer: a stub.
+    Missing,
+}
+
+/// What a plugin's editor did, for the engine to make into ops.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Edit {
+    /// The node whose plugin it is.
+    pub node: String,
+    /// What happened.
+    pub what: Edited,
+}
+
+/// One thing a plugin's editor did.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Edited {
+    /// A person took hold of a control, by the parameter's port (or its
+    /// index, when it has no port).
+    Begin(Param),
+    /// A parameter has a new value.
+    Value(Param, f64),
+    /// The person let go.
+    End(Param),
+    /// The person closed the editor's window.
+    Closed,
+}
+
+/// A parameter of a plugin, by the port it has, or by its index among the
+/// plugin's parameters when it has none.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Param {
+    /// The parameter's port, by its name.
+    Port(String),
+    /// The parameter's index among the plugin's, for one with no port.
+    Index(u32),
+}
+
+/// How long a value the editor gave holds against the patch's: long enough
+/// for the op that makes it the patch's to land, and no longer, so that a
+/// wired parameter, which the editor cannot change, goes back to its wire.
+const HELD: Duration = Duration::from_secs(1);
+
+/// Where a plugin kind's ports are among a step's inputs.
+#[derive(Debug, Clone, Copy, Default)]
+struct Ports {
+    audio: Option<usize>,
+    notes: Option<usize>,
+    state: usize,
+    /// Whether a changed value moves over its block rather than jumping.
+    ramp: Option<usize>,
+    /// The parameters with no port, reached by name: `name=value` lines.
+    more: Option<usize>,
+    /// The first parameter; they follow in the plugin's order.
+    params: usize,
+}
+
+/// One node of a plugin kind.
+struct Node {
+    kind: String,
+    plugin: Plugin,
+    ports: Ports,
+    status: Status,
+    instance: u32,
+    region: Option<Region>,
+    seq: u32,
+    /// A block was posted and not done by its deadline.
+    waiting: bool,
+    /// The value each parameter was last given, so that only a change is sent.
+    sent: Vec<f32>,
+    /// The state it was last given.
+    state: Option<Blob>,
+    events: Vec<WireEvent>,
+    scratch: Vec<f32>,
+    /// Blocks run, and blocks that were late.
+    blocks: u64,
+    late: u64,
+    latency: u32,
+    /// The host's beat when it was last seen to move.
+    beat: (u32, Instant),
+    /// When the last block was posted.
+    posted: Instant,
+    /// A value the editor gave a parameter that the patch does not have
+    /// yet, by port, with when it was given: the patch's value is not sent
+    /// over it until the two agree or [`HELD`] has passed.
+    held: Vec<Option<(f32, Instant)>>,
+    /// The plugin's editor is open.
+    editor: bool,
+    /// Its host said it is confined.
+    confined: bool,
+    /// The text of the `more` input it was last given, what it asks for,
+    /// and the value each parameter with no port was last sent.
+    more: Option<Blob>,
+    wanted: Vec<(u32, f32)>,
+    more_sent: HashMap<u32, f32>,
+    /// The parameters that change in this block: index, from, to.
+    changes: Vec<(u32, f32, f32)>,
+}
+
+/// The plugin nodes of a running patch and the processes that host them.
+pub struct Hosts {
+    /// Live: a block is waited for until a deadline, and let go when late.
+    /// Offline (a render): until it is done.
+    pub live: bool,
+    /// How long a live block may take in the host.
+    pub deadline: Duration,
+    /// How long a block may be in the host, live or not, before its plugin
+    /// is taken to hang and its host is ended.
+    pub stall: Duration,
+    processes: HashMap<PathBuf, Process>,
+    nodes: HashMap<String, Node>,
+    next: u32,
+    max_block: usize,
+    /// Notes to say once: a missing plugin, native code that runs.
+    pub notes: Vec<String>,
+    /// Nodes that stopped since this was last emptied, with why.
+    pub stopped: Vec<(String, String)>,
+    /// Nodes whose latency the engine has not been told yet, with how many
+    /// frames late their sound comes out: a plugin says once it is open,
+    /// and a node that stops passes its sound on with none.
+    pub latencies: Vec<(String, u32)>,
+    zeros: Vec<f32>,
+    seen: Vec<PathBuf>,
+}
+
+impl Hosts {
+    /// No plugins yet, for blocks of up to `max_block` frames.
+    pub fn new(max_block: usize) -> Hosts {
+        let deadline = millis_from_env("OJ_PLUGIN_DEADLINE_MS").unwrap_or(Duration::from_millis(2));
+        let stall = millis_from_env("OJ_PLUGIN_STALL_MS").unwrap_or(STALL);
+        Hosts {
+            live: false,
+            deadline,
+            stall,
+            processes: HashMap::new(),
+            nodes: HashMap::new(),
+            next: 1,
+            max_block,
+            notes: Vec::new(),
+            stopped: Vec::new(),
+            latencies: Vec::new(),
+            zeros: vec![0.0; max_block],
+            seen: Vec::new(),
+        }
+    }
+
+    /// Know the plugin nodes of a program: keep those that stay, as they are,
+    /// and let go of those that are gone.
+    pub fn prepare(&mut self, nodes: &[(String, String, Plugin, &oj_core::KindSpec)]) {
+        let mut keep = std::collections::HashSet::new();
+        for (node, kind, plugin, spec) in nodes {
+            keep.insert(node.clone());
+            let at = |name: &str| spec.ins.iter().position(|p| p.name == name);
+            let ports = Ports {
+                audio: at("audio").filter(|_| plugin.main_in > 0),
+                notes: at("notes").filter(|_| plugin.notes),
+                state: at("state").unwrap_or(0),
+                ramp: at("ramp"),
+                more: at("more"),
+                params: plugin
+                    .params
+                    .first()
+                    .and_then(|(name, _)| at(name))
+                    .unwrap_or(spec.ins.len()),
+            };
+            if let Some(old) = self.nodes.get_mut(node) {
+                if old.kind == *kind && old.plugin == *plugin {
+                    continue;
+                }
+                // The same plugin with other parameters as ports: the
+                // instance plays on, its editor open; a parameter keeps what
+                // it was last sent, and one that is new to its port is sent
+                // the patch's value.
+                let same = old.kind == *kind
+                    && old.plugin.file == plugin.file
+                    && old.plugin.id == plugin.id;
+                if same {
+                    // What a port sent is newer than what was sent by name
+                    // before it was a port: it comes last and wins.
+                    let mut was: HashMap<u32, f32> = old
+                        .more_sent
+                        .iter()
+                        .map(|(i, v)| (*i, *v))
+                        .chain(
+                            old.plugin
+                                .params
+                                .iter()
+                                .zip(&old.sent)
+                                .map(|((_, i), v)| (*i, *v)),
+                        )
+                        .collect();
+                    old.sent = plugin
+                        .params
+                        .iter()
+                        .map(|(_, i)| was.get(i).copied().unwrap_or(f32::NAN))
+                        .collect();
+                    // A port is sent as a port from now on.
+                    was.retain(|i, _| !plugin.params.iter().any(|(_, p)| p == i));
+                    old.more_sent = was;
+                    old.held = vec![None; plugin.params.len()];
+                    old.more = None;
+                    old.plugin = plugin.clone();
+                    old.ports = ports;
+                    continue;
+                }
+                self.close(node);
+            }
+            let status = match plugin.file {
+                Some(_) => Status::Fresh,
+                None => {
+                    self.notes.push(format!(
+                        "node '{node}' plays without its plugin, which is not on this computer. Missing: {}. Its wires, values and state are kept; install it and run `oj plugins scan`.",
+                        plugin.title()
+                    ));
+                    // It plays as a stopped node does: with no latency,
+                    // whatever the plugin it was before had.
+                    self.latencies.push((node.clone(), 0));
+                    Status::Missing
+                }
+            };
+            self.nodes.insert(
+                node.clone(),
+                Node {
+                    kind: kind.clone(),
+                    plugin: plugin.clone(),
+                    ports,
+                    status,
+                    instance: 0,
+                    region: None,
+                    seq: 0,
+                    waiting: false,
+                    sent: vec![f32::NAN; plugin.params.len()],
+                    state: None,
+                    events: Vec::with_capacity(oj_wire::MAX_EVENTS),
+                    scratch: vec![0.0; self.max_block],
+                    blocks: 0,
+                    late: 0,
+                    latency: 0,
+                    beat: (0, Instant::now()),
+                    posted: Instant::now(),
+                    held: vec![None; plugin.params.len()],
+                    editor: false,
+                    confined: false,
+                    more: None,
+                    wanted: Vec::new(),
+                    more_sent: HashMap::new(),
+                    changes: Vec::with_capacity(MAX_PARAMS + 16),
+                },
+            );
+        }
+        let gone: Vec<String> = self
+            .nodes
+            .keys()
+            .filter(|n| !keep.contains(*n))
+            .cloned()
+            .collect();
+        for node in gone {
+            self.close(&node);
+            self.nodes.remove(&node);
+        }
+        // A host no node plays in any more ends.
+        let nodes = &self.nodes;
+        self.processes
+            .retain(|file, _| nodes.values().any(|n| n.plugin.file.as_ref() == Some(file)));
+    }
+
+    /// Close a node's instance in its host, if it has one.
+    fn close(&mut self, node: &str) {
+        let Some(n) = self.nodes.get_mut(node) else {
+            return;
+        };
+        n.region = None;
+        let (Some(file), true) = (n.plugin.file.clone(), n.status == Status::Running) else {
+            return;
+        };
+        n.status = Status::Fresh;
+        let instance = n.instance;
+        if let Some(process) = self.processes.get_mut(&file) {
+            let _ = process.ask(
+                format!("close\t{instance}\n").as_bytes(),
+                Duration::from_secs(2),
+            );
+        }
+    }
+
+    /// Open a node's plugin in the host of its file, starting the host if
+    /// there is none.
+    fn open(&mut self, node: &str, sample_rate: f32) -> Result<(), String> {
+        let program = host_program()?;
+        let n = self.nodes.get_mut(node).ok_or("no such node")?;
+        let file = n.plugin.file.clone().ok_or("missing")?;
+        let shape = Shape {
+            ins: n.plugin.ins,
+            outs: n.plugin.outs,
+            max_block: self.max_block as u32,
+        };
+        let instance = self.next;
+        self.next += 1;
+        let alive = self
+            .processes
+            .get_mut(&file)
+            .is_some_and(|process| process.gone().is_none());
+        if !alive {
+            // Only the open trust mode runs a plugin host that is not
+            // confined, and only when the system cannot confine it or the
+            // person said so.
+            let must = must_confine()?;
+            self.processes
+                .insert(file.clone(), Process::start(&program, &file, must)?);
+        }
+        let process = self.processes.get_mut(&file).expect("just put there");
+        let path = process.dir.join(format!("region-{instance}"));
+        let region =
+            Region::create(&path, shape).map_err(|e| format!("{}: {e}", path.display()))?;
+        if !self.seen.contains(&file) {
+            self.seen.push(file.clone());
+            self.notes.push(format!(
+                "the plugin file {} runs as native code in a host process of its own, not in the sandbox",
+                file.display()
+            ));
+        }
+        let field = |s: String| s.replace(['\t', '\n'], " ");
+        let said = format!(
+            "open\t{instance}\t{sample_rate}\t{}\t{}\t{}\t{}\n",
+            self.max_block,
+            field(path.display().to_string()),
+            field(n.plugin.id.clone()),
+            field(file.display().to_string())
+        );
+        let answer = process.ask(said.as_bytes(), OPEN_PATIENCE);
+        // The host has mapped the region, or never will: its file can go.
+        let _ = std::fs::remove_file(&path);
+        match answer? {
+            Answer::Line(f) if f.first().map(String::as_str) == Some("opened") => {
+                n.latency = f.get(2).and_then(|l| l.parse().ok()).unwrap_or(0);
+                n.confined = f.get(3).map(String::as_str) == Some("confined");
+                self.latencies.push((node.to_string(), n.latency));
+            }
+            Answer::Line(f) if f.first().map(String::as_str) == Some("failed") => {
+                return Err(format!(
+                    "the plugin {} did not open: {}",
+                    n.plugin.title(),
+                    f.get(2).cloned().unwrap_or_default()
+                ));
+            }
+            _ => return Err("the plugin host said something it should not".to_string()),
+        }
+        n.instance = instance;
+        n.region = Some(region);
+        n.seq = 0;
+        n.waiting = false;
+        n.sent.fill(f32::NAN);
+        n.state = None;
+        n.status = Status::Running;
+        n.beat = (0, Instant::now());
+        n.held.fill(None);
+        n.editor = false;
+        n.more = None;
+        n.more_sent.clear();
+        Ok(())
+    }
+
+    /// Open a running node's plugin editor, in a window of its own.
+    pub fn editor_open(&mut self, node: &str) -> Result<(), String> {
+        let (process, instance) = self.running(node)?;
+        let title = format!("{node} - {}", self.nodes[node].plugin.title());
+        let said = format!(
+            "editor-open\t{instance}\t{}\n",
+            title.replace(['\t', '\n'], " ")
+        );
+        let process = self.processes.get_mut(&process).ok_or("no host")?;
+        match process.ask(said.as_bytes(), OPEN_PATIENCE)? {
+            Answer::Line(f) if f.first().map(String::as_str) == Some("ok") => {
+                if let Some(n) = self.nodes.get_mut(node) {
+                    n.editor = true;
+                }
+                Ok(())
+            }
+            Answer::Line(f) => Err(format!(
+                "node '{node}': {}",
+                f.get(2).cloned().unwrap_or_default()
+            )),
+            Answer::Bytes(..) => Err("the plugin host said something it should not".to_string()),
+        }
+    }
+
+    /// Close a node's plugin editor.
+    pub fn editor_close(&mut self, node: &str) -> Result<(), String> {
+        let (process, instance) = self.running(node)?;
+        let process = self.processes.get_mut(&process).ok_or("no host")?;
+        process.ask(
+            format!("editor-close\t{instance}\n").as_bytes(),
+            OPEN_PATIENCE,
+        )?;
+        if let Some(n) = self.nodes.get_mut(node) {
+            n.editor = false;
+        }
+        Ok(())
+    }
+
+    /// The plugin file and instance of a node that is running.
+    fn running(&self, node: &str) -> Result<(PathBuf, u32), String> {
+        let n = self
+            .nodes
+            .get(node)
+            .ok_or_else(|| format!("node '{node}' is not a plugin"))?;
+        if n.status != Status::Running {
+            return Err(format!(
+                "node '{node}' is not running: {}",
+                describe(&n.status)
+            ));
+        }
+        Ok((n.plugin.file.clone().ok_or("missing")?, n.instance))
+    }
+
+    /// What the plugins' editors did since this was last asked. A value
+    /// the editor gives a parameter with a port holds against the patch's
+    /// for a moment, so that the patch does not send its old value back
+    /// before the op that changes it lands.
+    pub fn take_edits(&mut self) -> Vec<Edit> {
+        let mut edits = Vec::new();
+        let by_instance: HashMap<(PathBuf, u32), String> = self
+            .nodes
+            .iter()
+            .filter_map(|(node, n)| Some(((n.plugin.file.clone()?, n.instance), node.clone())))
+            .collect();
+        for (file, process) in &self.processes {
+            while let Ok(fields) = process.told.try_recv() {
+                let words: Vec<&str> = fields.iter().map(String::as_str).collect();
+                let instance = words.get(1).and_then(|n| n.parse::<u32>().ok());
+                let Some(node) = instance.and_then(|i| by_instance.get(&(file.clone(), i))) else {
+                    continue;
+                };
+                let n = self.nodes.get_mut(node).expect("known");
+                let param = |index: &str| -> Option<(Param, Option<usize>)> {
+                    let index: u32 = index.parse().ok()?;
+                    let port = n.plugin.params.iter().position(|(_, i)| *i == index);
+                    Some(match port {
+                        Some(k) => (Param::Port(n.plugin.params[k].0.clone()), Some(k)),
+                        None => (Param::Index(index), None),
+                    })
+                };
+                let what = match words.as_slice() {
+                    ["param", _, index, value] => {
+                        let (Some((param, port)), Ok(value)) = (param(index), value.parse::<f64>())
+                        else {
+                            continue;
+                        };
+                        match (port, &param) {
+                            (Some(k), _) => {
+                                n.held[k] = Some((value as f32, Instant::now()));
+                                n.sent[k] = value as f32;
+                            }
+                            (None, Param::Index(i)) => {
+                                n.more_sent.insert(*i, value as f32);
+                            }
+                            _ => {}
+                        }
+                        Edited::Value(param, value)
+                    }
+                    ["gesture", _, "begin", index] => match param(index) {
+                        Some((param, _)) => Edited::Begin(param),
+                        None => continue,
+                    },
+                    ["gesture", _, "end", index] => match param(index) {
+                        Some((param, _)) => Edited::End(param),
+                        None => continue,
+                    },
+                    ["editor", _, "closed"] => {
+                        n.editor = false;
+                        Edited::Closed
+                    }
+                    _ => continue,
+                };
+                edits.push(Edit {
+                    node: node.clone(),
+                    what,
+                });
+            }
+        }
+        edits
+    }
+
+    /// The plugin of a plugin node.
+    pub fn plugin_of(&self, node: &str) -> Option<&Plugin> {
+        self.nodes.get(node).map(|n| &n.plugin)
+    }
+
+    /// Give a node's plugin a saved state.
+    fn give_state(&mut self, node: &str, bytes: &[u8]) -> Result<(), String> {
+        let n = self.nodes.get_mut(node).ok_or("no such node")?;
+        let file = n.plugin.file.clone().ok_or("missing")?;
+        let process = self.processes.get_mut(&file).ok_or("no host")?;
+        let mut said = format!("state-set\t{}\t{}\n", n.instance, bytes.len()).into_bytes();
+        said.extend_from_slice(bytes);
+        said.push(b'\n');
+        match process.ask(&said, OPEN_PATIENCE)? {
+            Answer::Line(f) if f.first().map(String::as_str) == Some("ok") => {
+                // The state set the parameters too: the patch's values go
+                // again over it, as when the node opened.
+                n.sent.fill(f32::NAN);
+                n.more_sent.clear();
+                Ok(())
+            }
+            Answer::Line(f) => Err(f.get(2).cloned().unwrap_or_default()),
+            Answer::Bytes(..) => Err("the plugin host said something it should not".to_string()),
+        }
+    }
+
+    /// The state a running node's plugin has now, as its own bytes.
+    pub fn save(&mut self, node: &str) -> Result<Vec<u8>, String> {
+        let n = self
+            .nodes
+            .get_mut(node)
+            .ok_or_else(|| format!("node '{node}' is not a plugin"))?;
+        if n.status != Status::Running {
+            return Err(format!(
+                "node '{node}' is not running: {}",
+                describe(&n.status)
+            ));
+        }
+        let file = n.plugin.file.clone().ok_or("missing")?;
+        let instance = n.instance;
+        let process = self.processes.get_mut(&file).ok_or("no host")?;
+        match process.ask(format!("state-get\t{instance}\n").as_bytes(), OPEN_PATIENCE)? {
+            Answer::Bytes(bytes) => Ok(bytes),
+            Answer::Line(f) => Err(f.get(2).cloned().unwrap_or_default()),
+        }
+    }
+
+    /// Start a stopped node again, with the state and values the patch gives
+    /// it. Its host is started anew, so the other nodes of the same plugin
+    /// file start anew too.
+    pub fn restart(&mut self, node: &str) -> Result<(), String> {
+        let n = self
+            .nodes
+            .get(node)
+            .ok_or_else(|| format!("node '{node}' is not a plugin"))?;
+        let Some(file) = n.plugin.file.clone() else {
+            return Err(format!(
+                "node '{node}' cannot start: its plugin is missing here ({})",
+                n.plugin.title()
+            ));
+        };
+        if let Some(mut process) = self.processes.remove(&file) {
+            process.end();
+        }
+        for n in self.nodes.values_mut() {
+            if n.plugin.file.as_ref() == Some(&file) {
+                n.status = Status::Fresh;
+                n.region = None;
+            }
+        }
+        Ok(())
+    }
+
+    /// Start every plugin host anew, as [`Hosts::restart`] does for one:
+    /// the nodes open again on [`Hosts::start`], at the rate given there.
+    pub fn restart_all(&mut self) {
+        for (_, mut process) in self.processes.drain() {
+            process.end();
+        }
+        for n in self.nodes.values_mut() {
+            if n.plugin.file.is_some() {
+                n.status = Status::Fresh;
+                n.region = None;
+            }
+        }
+    }
+
+    /// One line for each plugin node: how it stands.
+    pub fn report(&self) -> Vec<String> {
+        let mut lines: Vec<String> = self
+            .nodes
+            .iter()
+            .map(|(node, n)| {
+                let pid = n
+                    .plugin
+                    .file
+                    .as_ref()
+                    .and_then(|file| self.processes.get(file))
+                    .map_or(0, |process| process.child.id());
+                format!(
+                    "plugin {node} {} {} latency={} blocks={} late={} pid={pid} editor={} confined={} {}",
+                    n.kind,
+                    match n.status {
+                        Status::Fresh => "starting",
+                        Status::Running => "running",
+                        Status::Stopped(_) => "stopped",
+                        Status::Missing => "missing",
+                    },
+                    n.latency,
+                    n.blocks,
+                    n.late,
+                    if n.editor { "open" } else { "closed" },
+                    if n.confined { "yes" } else { "no" },
+                    oj_core::Const::Text(match &n.status {
+                        Status::Stopped(why) => why.clone(),
+                        Status::Missing => format!("Missing: {}", n.plugin.title()),
+                        _ => n.plugin.title(),
+                    })
+                )
+            })
+            .collect();
+        lines.sort();
+        lines
+    }
+
+    /// How a node stands, if it is a plugin node.
+    pub fn status(&self, node: &str) -> Option<&Status> {
+        self.nodes.get(node).map(|n| &n.status)
+    }
+
+    /// Stop every node of a file's host, saying why once for each.
+    fn stop_file(&mut self, file: &Path, why: &str) {
+        if let Some(mut process) = self.processes.remove(file) {
+            process.end();
+        }
+        let mut stopped: Vec<(String, String)> = Vec::new();
+        for (node, n) in self.nodes.iter_mut() {
+            if n.plugin.file.as_deref() == Some(file)
+                && matches!(n.status, Status::Running | Status::Fresh)
+            {
+                n.status = Status::Stopped(why.to_string());
+                n.region = None;
+                stopped.push((node.clone(), why.to_string()));
+                self.latencies.push((node.clone(), 0));
+            }
+        }
+        stopped.sort();
+        self.stopped.extend(stopped);
+    }
+
+    fn stop_node(&mut self, node: &str, why: String) {
+        if let Some(n) = self.nodes.get_mut(node) {
+            n.status = Status::Stopped(why.clone());
+            n.region = None;
+            self.latencies.push((node.to_string(), 0));
+        }
+        self.stopped.push((node.to_string(), why));
+    }
+
+    /// Whether the host of a node is still there, still beating, and still
+    /// getting through its blocks. A host whose beat has not moved for two
+    /// seconds is taken to hang, and so is one that has held a block of
+    /// this node for longer than [`Hosts::stall`]: its plugin is stuck in
+    /// it, though the host's other threads go on.
+    fn alive(&mut self, node: &str) -> Result<(), String> {
+        let stall = self.stall;
+        let Some(n) = self.nodes.get_mut(node) else {
+            return Ok(());
+        };
+        let Some(file) = n.plugin.file.clone() else {
+            return Ok(());
+        };
+        let Some(process) = self.processes.get_mut(&file) else {
+            return Err("its plugin host is gone".to_string());
+        };
+        if let Some(why) = process.gone() {
+            return Err(why);
+        }
+        if let Some(region) = &n.region {
+            let beat = region.heartbeat();
+            if beat != n.beat.0 {
+                n.beat = (beat, Instant::now());
+            } else if n.beat.1.elapsed() > Duration::from_secs(2) {
+                return Err("its plugin host hung: it stopped beating for 2 s".to_string());
+            }
+            // The time first: a block that came back in time is then seen
+            // as done, however late this thread looks.
+            if n.posted.elapsed() > stall && region.done() != n.seq {
+                return Err(format!(
+                    "its plugin hung: a block did not come back in {} s",
+                    stall.as_secs_f64()
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Open every node that has not opened yet, before time starts, so
+    /// that the engine knows each plugin's latency before the first block.
+    /// A node that does not open is stopped, as it would be in its block.
+    pub fn start(&mut self, sample_rate: f32) {
+        let mut fresh: Vec<String> = self
+            .nodes
+            .iter()
+            .filter(|(_, n)| n.status == Status::Fresh)
+            .map(|(node, _)| node.clone())
+            .collect();
+        fresh.sort();
+        for node in fresh {
+            if self.nodes[&node].status != Status::Fresh {
+                continue; // its host went down with another node's
+            }
+            if let Err(why) = self.open(&node, sample_rate) {
+                self.fail_open(&node, why);
+            }
+        }
+    }
+
+    /// A node did not open: stop its file's host when that is what went,
+    /// else the node alone.
+    fn fail_open(&mut self, node: &str, why: String) {
+        let file = self.nodes[node].plugin.file.clone();
+        let gone = file
+            .as_ref()
+            .and_then(|f| self.processes.get_mut(f))
+            .and_then(Process::gone);
+        match (gone, file) {
+            (Some(why), Some(file)) => self.stop_file(&file, &why),
+            _ => self.stop_node(node, why),
+        }
+    }
+
+    /// Run one block of a plugin node.
+    pub fn run(&mut self, node: &str, step: &Step, io: &mut oj_core::Io<'_>) {
+        let Some(n) = self.nodes.get(node) else {
+            return silence(step, io);
+        };
+        match n.status {
+            Status::Running => {}
+            Status::Fresh => {
+                if let Err(why) = self.open(node, io.sample_rate) {
+                    self.fail_open(node, why);
+                    return silence(step, io);
+                }
+            }
+            Status::Stopped(_) | Status::Missing => return silence(step, io),
+        }
+        // The state the patch gives the plugin, when it changed.
+        let n = &self.nodes[node];
+        let given = io.blob(&step.ins[n.ports.state]);
+        let same = n
+            .state
+            .as_ref()
+            .is_some_and(|had| Blob::ptr_eq(had, given) || had[..] == given[..]);
+        if !same {
+            let given = given.clone();
+            if !given.is_empty() {
+                if let Err(why) = self.give_state(node, &given) {
+                    match self.alive(node) {
+                        Err(gone) => {
+                            let file = self.nodes[node].plugin.file.clone().expect("running");
+                            self.stop_file(&file, &gone);
+                            return silence(step, io);
+                        }
+                        Ok(()) => self.notes.push(format!(
+                            "node '{node}': its plugin did not take the state it was given ({why}); it plays from its own"
+                        )),
+                    }
+                }
+            }
+            if let Some(n) = self.nodes.get_mut(node) {
+                n.state = Some(given);
+            }
+        }
+        let live = self.live;
+        let deadline = self.deadline;
+        let n = self.nodes.get_mut(node).expect("known");
+        let Some(region) = &n.region else {
+            return silence(step, io);
+        };
+        let frames = io.frames.min(self.max_block);
+        if n.waiting {
+            if region.done() == n.seq {
+                n.waiting = false;
+            } else {
+                n.late += 1;
+                silence(step, io);
+                if let Err(why) = self.alive(node) {
+                    let file = self.nodes[node].plugin.file.clone().expect("running");
+                    self.stop_file(&file, &why);
+                }
+                return;
+            }
+        }
+        // Parameters that changed take their value on the first frame, or,
+        // with `ramp` on, move to it over the block; notes come on their own
+        // frames. The list is put in frame order before it is posted.
+        n.events.clear();
+        n.changes.clear();
+        let ramp = n
+            .ports
+            .ramp
+            .and_then(|at| step.ins.get(at))
+            .is_some_and(|input| io.value(input) >= 0.5);
+        for (k, (_, index)) in n.plugin.params.iter().enumerate() {
+            let Some(input) = step.ins.get(n.ports.params + k) else {
+                break;
+            };
+            let value = io.value(input);
+            if let Some((given, when)) = n.held[k] {
+                // The editor gave this value: the patch's is not sent over
+                // it until it is the same, or for a moment at most.
+                if value.to_bits() == given.to_bits() || when.elapsed() > HELD {
+                    n.held[k] = None;
+                } else {
+                    continue;
+                }
+            }
+            if value.to_bits() != n.sent[k].to_bits() {
+                n.changes.push((*index, n.sent[k], value));
+                n.sent[k] = value;
+            }
+        }
+        if let Some(input) = n.ports.more.and_then(|at| step.ins.get(at)) {
+            let given = io.blob(input);
+            let same = n
+                .more
+                .as_ref()
+                .is_some_and(|had| Blob::ptr_eq(had, given) || had[..] == given[..]);
+            if !same {
+                // Read only when it changes, which an edit does.
+                let (wanted, unknown) = read_more(&n.plugin, given);
+                n.wanted = wanted;
+                n.more = Some(given.clone());
+                if !unknown.is_empty() {
+                    self.notes.push(format!(
+                        "node '{node}': its plugin has no parameter {} to reach by name",
+                        unknown.join(", ")
+                    ));
+                }
+            }
+            for (index, value) in &n.wanted {
+                let was = n.more_sent.get(index).copied().unwrap_or(f32::NAN);
+                if value.to_bits() != was.to_bits() {
+                    n.changes.push((*index, was, *value));
+                    n.more_sent.insert(*index, *value);
+                }
+            }
+        }
+        let notes = n.ports.notes.map_or(0, |at| io.events(&step.ins[at]).len());
+        let room = oj_wire::MAX_EVENTS.saturating_sub(notes);
+        let ramps = |from: f32, to: f32| ramp && from.is_finite() && from != to;
+        let ramped = n.changes.iter().filter(|c| ramps(c.1, c.2)).count();
+        let each = match ramped {
+            0 => 0,
+            _ => (room.saturating_sub(n.changes.len() - ramped) / ramped).clamp(1, frames.max(1)),
+        };
+        for &(index, from, to) in &n.changes {
+            if !ramps(from, to) {
+                if n.events.len() < room {
+                    n.events.push(param_event(0, index, to as f64));
+                }
+                continue;
+            }
+            // A straight line from the value before to the new one, which
+            // it reaches on the last frame: on every frame when there is
+            // room, else in as many even steps as there is.
+            for k in 0..each {
+                let frame = ((k + 1) * frames) / each - 1;
+                let value = match frame + 1 == frames {
+                    true => to as f64,
+                    false => {
+                        from as f64 + (to as f64 - from as f64) * (frame + 1) as f64 / frames as f64
+                    }
+                };
+                if n.events.len() < room {
+                    n.events.push(param_event(frame as u32, index, value));
+                }
+            }
+        }
+        if let Some(at) = n.ports.notes {
+            for event in io.events(&step.ins[at]) {
+                let first = event.data[0];
+                let status = first >> 20 & 0xf;
+                if first >> 28 != 0x4 || !(status == 0x8 || status == 0x9) {
+                    continue;
+                }
+                if n.events.len() == oj_wire::MAX_EVENTS {
+                    break;
+                }
+                n.events.push(WireEvent {
+                    frame: event.frame,
+                    kind: if status == 0x9 {
+                        wire::NOTE_ON
+                    } else {
+                        wire::NOTE_OFF
+                    },
+                    a: first >> 8 & 0x7f,
+                    b: first >> 16 & 0xf,
+                    value: (event.data[1] >> 16) as f64 / 65535.0,
+                });
+            }
+        }
+        // In frame order, keeping the order of those on the same frame: a
+        // sort that takes no memory.
+        for i in 1..n.events.len() {
+            let mut j = i;
+            while j > 0 && n.events[j - 1].frame > n.events[j].frame {
+                n.events.swap(j - 1, j);
+                j -= 1;
+            }
+        }
+        region.set_block(frames as u32, &n.events);
+        for channel in 0..n.plugin.ins as usize {
+            match n.ports.audio {
+                Some(at) if channel < n.plugin.main_in as usize => {
+                    region.write_in(channel, io.channel(&step.ins[at], channel));
+                }
+                _ => region.write_in(channel, &self.zeros[..frames]),
+            }
+        }
+        n.seq = n.seq.wrapping_add(1);
+        n.blocks += 1;
+        let seq = n.seq;
+        n.posted = Instant::now();
+        region.post(seq);
+        let done = match live {
+            true => region.wait_done(seq, Instant::now() + deadline),
+            false => loop {
+                let slice = Instant::now() + Duration::from_millis(50);
+                let region = self.nodes[node].region.as_ref();
+                if region.is_some_and(|r| r.wait_done(seq, slice)) {
+                    break true;
+                }
+                if let Err(why) = self.alive(node) {
+                    let file = self.nodes[node].plugin.file.clone().expect("running");
+                    self.stop_file(&file, &why);
+                    return silence(step, io);
+                }
+            },
+        };
+        let n = self.nodes.get_mut(node).expect("known");
+        if !done {
+            n.waiting = true;
+            n.late += 1;
+            silence(step, io);
+            if let Err(why) = self.alive(node) {
+                let file = self.nodes[node].plugin.file.clone().expect("running");
+                self.stop_file(&file, &why);
+            }
+            return;
+        }
+        let region = n.region.as_ref().expect("running");
+        for channel in 0..n.plugin.main_out as usize {
+            let scratch = &mut n.scratch[..frames];
+            region.read_out(channel, scratch);
+            let out = io.channel_out(step, 0, channel);
+            for (to, from) in out.iter_mut().zip(scratch.iter()) {
+                *to = if from.is_finite() { *from } else { 0.0 };
+            }
+        }
+    }
+}
+
+/// A parameter's change, as the host takes it.
+fn param_event(frame: u32, index: u32, value: f64) -> WireEvent {
+    WireEvent {
+        frame,
+        kind: wire::PARAM,
+        a: index,
+        b: 0,
+        value,
+    }
+}
+
+/// What a `more` text asks of a plugin: `name=value` pairs, one a line or
+/// split by `;`, where the name is a parameter's (as a port would be
+/// named, or as the plugin says it) or its index. A parameter that has a
+/// port is set by its port, not here. Returns the values by index and the
+/// names that are no parameter of the plugin's.
+pub fn read_more(plugin: &Plugin, text: &[u8]) -> (Vec<(u32, f32)>, Vec<String>) {
+    let text = String::from_utf8_lossy(text);
+    let (mut wanted, mut unknown) = (Vec::new(), Vec::new());
+    for pair in text.split([';', '\n']) {
+        let pair = pair.trim();
+        let Some((name, value)) = pair.split_once('=') else {
+            if !pair.is_empty() {
+                unknown.push(format!("'{pair}'"));
+            }
+            continue;
+        };
+        let (name, value) = (name.trim(), value.trim().parse::<f32>());
+        let index = plugin
+            .others
+            .iter()
+            .find(|(other, i)| {
+                *other == name || *other == port_name(name) || name.parse() == Ok(*i)
+            })
+            .map(|(_, i)| *i);
+        match (index, value) {
+            (Some(index), Ok(value)) if value.is_finite() => {
+                wanted.retain(|(i, _)| *i != index);
+                wanted.push((index, value));
+            }
+            _ => unknown.push(format!("'{pair}'")),
+        }
+    }
+    (wanted, unknown)
+}
+
+/// How a status reads.
+fn describe(status: &Status) -> String {
+    match status {
+        Status::Fresh => "it has not started yet".to_string(),
+        Status::Running => "running".to_string(),
+        Status::Stopped(why) => format!("stopped: {why}"),
+        Status::Missing => "its plugin is missing here".to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parameter_names_become_port_names() {
+        assert_eq!(port_name("Cutoff Freq (Hz)"), "cutoff_freq_hz");
+        assert_eq!(port_name("  "), "");
+        assert_eq!(kind_id("clap", "com.u-he.Diva"), "clap.com.u-he.Diva");
+        assert_eq!(kind_id("clap", "a b/c"), "clap.a-b-c");
+    }
+
+    #[test]
+    fn a_probe_becomes_a_manifest_the_core_reads() {
+        let text = "plugin\tcom.acme.verb\tVerb\tAcme\t0\t2\t2\t4\t2\t0\taudio-effect\n\
+                    param\t0\t7\t32\t0\t1\t0.5\t\tMix\n\
+                    param\t1\t8\t36\t0\t1\t0.5\t\tHidden\n\
+                    param\t2\t9\t32\t20\t20000\t1000\tHz\tAudio\n\
+                    param\t3\t10\t32\t1\t1\t1\t\tFlat\n\
+                    end\n";
+        let found = parse_probe(text, Path::new("/x/verb.clap")).unwrap();
+        let (manifest, plugin) = manifest(&found[0], None);
+        let spec = oj_core::parse_kind(&manifest).unwrap();
+        assert_eq!(spec.id, "clap.com.acme.verb");
+        let names: Vec<&str> = spec.ins.iter().map(|p| p.name.as_str()).collect();
+        // The hidden parameter and the one with no range are not ports, and
+        // a parameter called "Audio" does not take the audio port's name.
+        assert_eq!(names, ["audio", "state", "ramp", "mix", "audio_2"]);
+        assert_eq!(
+            plugin.params,
+            [("mix".to_string(), 0), ("audio_2".to_string(), 2)]
+        );
+        assert_eq!(spec.outs[0].fail, oj_core::Fail::Bypass);
+        assert_eq!(spec.ins[4].unit, "Hz");
+        assert_eq!(Plugin::parse(&plugin.text(true)).unwrap(), plugin);
+        let kept = Plugin::parse(&plugin.text(false)).unwrap();
+        assert_eq!(kept.file, None);
+        assert!(parse_probe("plugin\tx", Path::new("/x")).is_err());
+        assert!(parse_probe("", Path::new("/x")).is_err(), "no end line");
+    }
+
+    #[test]
+    fn a_plugin_manifest_that_says_host_is_refused() {
+        let text = "plugin\tcom.acme.verb\tVerb\tAcme\t0\t2\t2\t4\t2\t0\taudio-effect\nend\n";
+        let found = parse_probe(text, Path::new("/x/verb.clap")).unwrap();
+        let (manifest, plugin) = manifest(&found[0], None);
+        let base = std::env::temp_dir().join(format!("oj-host-{}", std::process::id()));
+        let dir = base.join("clap.com.acme.verb");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(PLUGIN_FILE), plugin.text(true)).unwrap();
+        std::fs::write(dir.join("kind.oj"), &manifest).unwrap();
+        assert!(read_kind(&dir).is_ok());
+        std::fs::write(dir.join("kind.oj"), format!("{manifest}host\n")).unwrap();
+        let said = read_kind(&dir).unwrap_err();
+        assert!(said.contains("'host'"), "{said}");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_choice_of_ports_follows_the_parameter_and_not_its_place() {
+        let probe = |first: (u32, &str), second: (u32, &str)| {
+            format!(
+                "plugin\tcom.acme.verb\tVerb\tAcme\t0\t2\t2\t4\t2\t0\taudio-effect\n\
+                 param\t0\t{}\t32\t0\t1\t0.5\t\t{}\n\
+                 param\t1\t{}\t32\t0\t1\t0.5\t\t{}\n\
+                 end\n",
+                first.0, first.1, second.0, second.1
+            )
+        };
+        let base = std::env::temp_dir().join(format!("oj-chosen-{}", std::process::id()));
+        let (index, kept) = (base.join("index"), base.join("kept"));
+        let kind = "clap.com.acme.verb";
+        for dir in [&index, &kept] {
+            std::fs::create_dir_all(dir.join(kind)).unwrap();
+        }
+        // Saved with Drive second; installed now with Drive first.
+        std::fs::write(
+            kept.join(kind).join(PARAMS_FILE),
+            probe((7, "Mix"), (8, "Drive")),
+        )
+        .unwrap();
+        std::fs::write(kept.join(kind).join(PORTS_FILE), "# by index\n1\n").unwrap();
+        std::fs::write(
+            index.join(kind).join(PARAMS_FILE),
+            probe((8, "Drive"), (7, "Mix")),
+        )
+        .unwrap();
+        let roots = [index.clone(), kept.clone()];
+        let (_, _, plugin) = chosen_kind(&roots, kind, None).unwrap().unwrap();
+        assert_eq!(plugin.params, [("drive".to_string(), 0)]);
+        // An update that took Drive away: said, not another taken for it.
+        std::fs::write(
+            index.join(kind).join(PARAMS_FILE),
+            probe((7, "Mix"), (9, "Tone")),
+        )
+        .unwrap();
+        let said = chosen_kind(&roots, kind, None).unwrap().unwrap_err();
+        assert!(said.contains("no such parameter"), "{said}");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn hiding_a_control_renames_no_other() {
+        let text = "plugin\tcom.acme.verb\tVerb\tAcme\t0\t2\t2\t4\t2\t0\taudio-effect\n\
+                    param\t0\t7\t32\t0\t1\t0.5\t\tMix\n\
+                    param\t1\t8\t32\t0\t1\t0.5\t\tMix\n\
+                    end\n";
+        let found = parse_probe(text, Path::new("/x/verb.clap")).unwrap();
+        let (_, both) = manifest(&found[0], None);
+        assert_eq!(
+            both.params,
+            [("mix".to_string(), 0), ("mix_2".to_string(), 1)]
+        );
+        // Only the second a port: it keeps its name, and the first keeps
+        // its own in `more`.
+        let (_, second) = manifest(&found[0], Some(&[1]));
+        assert_eq!(second.params, [("mix_2".to_string(), 1)]);
+        assert_eq!(second.others, [("mix".to_string(), 0)]);
+    }
+}

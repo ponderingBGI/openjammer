@@ -47,6 +47,18 @@ const ciIrrelevant = (p: string): boolean =>
   p === 'CODEOWNERS' ||
   p.startsWith('.github/ISSUE_TEMPLATE/');
 
+/**
+ * Every file under core/ that git tracks or would track. Build output
+ * (core/target, core/kinds/.cache) is ignored by git and so stays out.
+ */
+function coreFiles(): string[] {
+  const out = Bun.spawnSync(['git', 'ls-files', '-co', '--exclude-standard', 'core']);
+  const files = out.exitCode === 0 ? out.stdout.toString().split('\n').filter(Boolean) : [];
+  // No listing means no trustworthy hash: fall back to the manifests, which
+  // still bust the cache on a dependency change.
+  return files.length > 0 ? files : ['core/Cargo.toml', 'core/Cargo.lock'];
+}
+
 // The mapping from changed files -> just recipes. Conservative: when in doubt,
 // select the recipe (a false-positive is a wasted-but-correct run; a false
 // negative would skip a needed gate).
@@ -92,6 +104,14 @@ const RECIPES: RecipeSpec[] = [
     recipe: 'clap-host',
     inputs: ['crates/ojhost/Cargo.toml'],
     selects: (c) => anyMatch(c, (p) => p.startsWith('crates/ojhost/')),
+  },
+  {
+    // The new core is its own Cargo workspace under core/, so only its own
+    // files select it and it selects no other leg.
+    recipe: 'core',
+    // Every file under core/ feeds the hash, so a source-only change reruns it.
+    inputs: coreFiles(),
+    selects: (c) => anyMatch(c, (p) => p.startsWith('core/')),
   },
   {
     recipe: 'web',

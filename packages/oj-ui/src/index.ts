@@ -58,6 +58,10 @@ export type { SliderProps } from './components/Slider/Slider';
 export { Toggle } from './components/Toggle/Toggle';
 export type { ToggleProps } from './components/Toggle/Toggle';
 
+export { Knob } from './components/Knob/Knob';
+export type { KnobProps } from './components/Knob/Knob';
+export { knobNorm, knobValue, knobRotation } from './components/Knob/knobMath';
+
 export { SegmentedControl, Tabs } from './components/SegmentedControl/SegmentedControl';
 export type {
     SegmentedControlProps,
@@ -140,11 +144,35 @@ export type { WaveformProps } from './components/Waveform/Waveform';
 export { WaveformView } from './components/WaveformView/WaveformView';
 export type { WaveformViewProps } from './components/WaveformView/WaveformView';
 
+export { WaveformCanvas } from './components/WaveformCanvas/WaveformCanvas';
+export type { WaveformCanvasProps } from './components/WaveformCanvas/WaveformCanvas';
+
+export { LaneButton } from './components/LaneButton/LaneButton';
+export type { LaneButtonProps, LaneButtonTone } from './components/LaneButton/LaneButton';
+
+export { TimeRuler } from './components/TimeRuler/TimeRuler';
+export type { TimeRulerMark, TimeRulerProps } from './components/TimeRuler/TimeRuler';
+
 export { DeviceSelect } from './components/DeviceSelect/DeviceSelect';
 export type { DeviceSelectProps, DeviceSelectItem } from './components/DeviceSelect/DeviceSelect';
 
 export { KeyTile } from './components/KeyTile/KeyTile';
 export type { KeyTileProps, KeyTileVariant } from './components/KeyTile/KeyTile';
 
+export { Meter } from './components/Meter/Meter';
+export type { MeterProps, MeterHandle } from './components/Meter/Meter';
+
+export { TransportPill } from './components/TransportPill/TransportPill';
+export type {
+    TransportPillProps,
+    TransportRecord,
+    TransportPosition,
+    TransportTempo,
+    TransportLoop,
+    TransportMetronome,
+} from './components/TransportPill/TransportPill';
+
 export { Banner } from './components/Banner/Banner';
 export type { BannerProps, BannerTone } from './components/Banner/Banner';
+export { ParamRow } from './components/ParamRow/ParamRow';
+export type { ParamRowProps } from './components/ParamRow/ParamRow';

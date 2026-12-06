@@ -1,0 +1,11 @@
+# A beat steps through eight notes and a plucked voice plays them.
+# Render it:  oj render examples/melody.oj --seconds 4 --out melody.wav
+
+node beat   ctl.pulse   rate=4
+node steps  note.steps  s1=57 s2=60 s3=64 s4=69 s5=67 s6=64 s7=60 s8=-1
+node voice  audio.pluck decay=0.35
+node out    audio.out
+
+wire beat.tick   -> steps.step
+wire steps.notes -> voice.notes
+wire voice.audio -> out.audio

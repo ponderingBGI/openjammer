@@ -13,6 +13,16 @@ The two talk over Tauri's `invoke` IPC, which is strictly **control-rate**:
 `OjGraph` and `RtCommand` cross the boundary as JSON; **no audio sample buffer
 ever does**.
 
+## Core mode (the new core)
+
+With `--core [PATCH]` or `OPENJAMMER_CORE=1` the shell does not build the old
+engine: `src/core_engine/` starts the new core's `oj serve` under a supervisor
+(restart with backoff, give up after five failed restarts, stop on exit, killed with
+the app on Linux) and opens the webview on `index.html?core=1&desktop=1`, which
+learns the engine's address and word through `core_engine_status` and the
+`core-engine` event. How to run it and where `oj` is found:
+`core/README.md`, "In the desktop app". The old engine stays the default.
+
 ## Crate layout
 
 | Path | What |
@@ -20,6 +30,7 @@ ever does**.
 | `Cargo.toml` | The `oj-tauri` crate (binary `openjammer`, lib `oj_tauri_lib`). A workspace member. |
 | `src/main.rs` | Desktop entry point; calls `oj_tauri_lib::run()`. |
 | `src/lib.rs` | Tauri builder + the `#[tauri::command]` IPC seam. |
+| `src/core_engine/` | Core mode: finding `oj`, the patch to serve, the engine process and its supervisor. |
 | `src/engine.rs` | `EngineBackend`: the native RT engine wiring (registry, compile, `AudioHost`, command ring, program swap). |
 | `tauri.conf.json` | Tauri v2 config. Frontend = the root Vite app. |
 | `capabilities/` | Tauri v2 capability/permission set for the webview. |
@@ -185,4 +196,7 @@ installer build.
 
 Canari builds are published by `.github/workflows/canary.yml` as numbered
 prereleases like `v0.0.1-canari.1`. The `0.0.1` part is the stable version the
-current `canari -> main` promotion will publish.
+current `canari -> main` promotion will publish. Platform jobs build and sign in
+parallel, then hand immutable workflow artifacts to one publisher. That publisher
+assembles and checks the complete updater manifest, retries each release upload,
+and keeps the GitHub Release as a draft until every expected asset is present.

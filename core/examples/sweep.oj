@@ -1,0 +1,16 @@
+# Two saws, each through its own sweeping filter. `audio.sweep` is a kind
+# made of a patch: three nodes that are used here as one.
+# Render it:  oj render examples/sweep.oj --seconds 4 --out sweep.wav
+
+node low    audio.saw    freq=55 level=0.3
+node high   audio.saw    freq=220.5 level=0.2
+node slow   audio.sweep  rate=0.25 low=120 high=900
+node fast   audio.sweep  rate=3 low=600 high=4000
+node both   audio.mix
+node out    audio.out
+
+wire low.audio  -> slow.audio
+wire high.audio -> fast.audio
+wire slow.audio -> both.a
+wire fast.audio -> both.b
+wire both.audio -> out.audio

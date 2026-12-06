@@ -15,24 +15,24 @@
  * the header, status dots, and actions are oj-ui primitives.
  */
 
-import { useEffect, useState } from 'react';
-import { Modal, PanelHeader, Button, StatusDot } from '@openjammer/oj-ui';
-import type { StatusDotStatus } from '@openjammer/oj-ui';
+import { useEffect, useMemo, useState } from 'react';
+import { Modal, PanelHeader, Button, Callout, List, ListRow, StatusDot } from '@openjammer/oj-ui';
+import type { CalloutVariant, StatusDotStatus } from '@openjammer/oj-ui';
 import { useAudioStore } from '../../store/audioStore';
 import { isTauri } from '../../audio/executor';
 import { gatherDiagnostics } from '../../utils/diagnostics';
 import './AudioHealthPanel.css';
+import { useBindingSet, useModalKeymap } from '../../keymap/useKeymap';
 
 type Status = StatusDotStatus;
 
-/** One readout row. */
+/** One readout row: a dot, the thing, and its exact value in mono. */
 function Row({ label, value, status, hint }: { label: string; value: string; status: Status; hint?: string }) {
     return (
-        <div className="ah-row" title={hint}>
+        <ListRow className="ah-row" title={hint} actions={<span className="ah-value">{value}</span>}>
             <StatusDot status={status} />
             <span className="ah-label">{label}</span>
-            <span className="ah-value">{value}</span>
-        </div>
+        </ListRow>
     );
 }
 
@@ -55,6 +55,15 @@ const ASK_AI_SEED =
 
 export function AudioHealthPanel() {
     const [open, setOpen] = useState(false);
+    const modalEntries = useMemo(() => [{
+        actionId: 'panel.audioHealth', run: () => { setOpen(false); return true; },
+    }], []);
+    useModalKeymap('audio-health', open, modalEntries);
+    useBindingSet(useMemo(() => ({
+        id: 'audio-health-toggle',
+        scope: 'global' as const,
+        entries: [{ actionId: 'panel.audioHealth', run: () => { setOpen((value) => !value); return true; } }],
+    }), []));
 
     const ready = useAudioStore((s) => s.isAudioContextReady);
     const metrics = useAudioStore((s) => s.audioMetrics);
@@ -64,17 +73,9 @@ export function AudioHealthPanel() {
     // Global toggle (Ctrl/Cmd+Shift+H) + the palette-command bridge. Escape-to-
     // close is now owned by the Modal's focus-trapped handler.
     useEffect(() => {
-        const onKey = (e: KeyboardEvent) => {
-            const hit = (e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'h';
-            if (!hit) return;
-            e.preventDefault();
-            setOpen((v) => !v);
-        };
         const onCmd = () => setOpen((v) => !v);
-        window.addEventListener('keydown', onKey);
         window.addEventListener('openjammer:toggle-audio-health', onCmd);
         return () => {
-            window.removeEventListener('keydown', onKey);
             window.removeEventListener('openjammer:toggle-audio-health', onCmd);
         };
     }, []);
@@ -94,11 +95,58 @@ export function AudioHealthPanel() {
         window.dispatchEvent(new CustomEvent('openjammer:toggle-settings'));
     };
 
-    return (
-        <Modal open={open} onClose={close} ariaLabel="Audio health" size="sm">
-            <PanelHeader title="Audio health" onClose={close} />
+    // One honest sentence before the table. It never says "all good" while the
+    // engine is stopped, and it never hides a bad latency behind a green tick.
+    const verdict: { variant: CalloutVariant; title: string; subtitle: string; detail: string } = (() => {
+        if (!ready) {
+            return {
+                variant: 'info',
+                title: 'Audio has not started yet',
+                subtitle: 'Nothing is wrong — the engine is simply idle.',
+                detail: isTauri()
+                    ? 'The desktop engine unlocks on launch; if this stays idle, check the output device below.'
+                    : 'Browsers only start audio after a gesture. Press play once and this fills in.',
+            };
+        }
+        const latency = latencyStatus(metrics.classification);
+        if (latency === 'bad') {
+            return {
+                variant: 'danger',
+                title: `${Math.round(rtMs)} ms round-trip is too much to play against`,
+                subtitle: 'Running, but the delay is audible.',
+                detail: 'Turn on Low latency in Settings → Audio, use wired headphones, and prefer a USB interface.',
+            };
+        }
+        if (latency === 'warn' || !coi) {
+            return {
+                variant: 'warning',
+                title: 'Playable, with room to improve',
+                subtitle: 'Everything works; one thing is slower than it could be.',
+                detail: coi
+                    ? 'The round-trip is usable but not tight. Settings → Audio has the fastest path.'
+                    : 'Cross-origin isolation is off, so the low-latency control ring falls back to a slower path.',
+            };
+        }
+        return {
+            variant: 'success',
+            title: `${Math.round(rtMs)} ms round-trip — tight enough to play`,
+            subtitle: 'Everything the agent reads says this is healthy.',
+            detail: 'Nothing needs fixing. The rows below are the same numbers the AI assistant sees.',
+        };
+    })();
 
-            <div className="ah-rows">
+    return (
+        <Modal open={open} onClose={close} ariaLabel="Audio health" size="md">
+            <PanelHeader title="Audio health" subtitle={verdict.subtitle} onClose={close} />
+
+            {/* The one-sentence verdict first — the rows below are the evidence. */}
+            <div className="ah-verdict">
+                <Callout variant={verdict.variant} title={verdict.title}>
+                    {verdict.detail}
+                </Callout>
+            </div>
+
+            <List aria-label="Audio diagnostics" className="ah-rows">
                 <Row
                     label="Audio engine"
                     value={ready ? 'running' : 'not started'}
@@ -129,7 +177,7 @@ export function AudioHealthPanel() {
                     hint="Required for the SharedArrayBuffer zero-latency control ring."
                 />
                 <Row label="OpenJammer" value={`${env.version} (${env.channel})`} status="ok" />
-            </div>
+            </List>
 
             <footer className="ah-footer">
                 <Button variant="secondary" className="ah-footer__btn" onClick={openSettings}>

@@ -1,0 +1,374 @@
+/**
+ * The core's lines, as text: the codec every client of `oj serve` shares.
+ *
+ * A patch and a layout are both lists of the same ops (`node`, `del`,
+ * `wire`, `unwire`, `set`, `unset`, and on a patch `kind`, which gives a node
+ * another kind in its place), and the engine speaks one line per answer
+ * or event. Nothing here is guessed: the grammar follows `core/README.md`
+ * ("A patch", "The engine as a service", "Where things are: the layout") and
+ * the reference client `core/canvas/canvas.js`, whose `words`, `apply` and
+ * `hear` this module mirrors so the two editors read a line the same way.
+ *
+ * Pure and dependency-free: no React, no store, no socket.
+ */
+
+/** A constant as the core writes it: a number, a colour, a text, or stored bytes named by hash. */
+export type CoreConst =
+    | { type: 'number'; value: number }
+    | { type: 'colour'; value: [number, number, number, number] }
+    | { type: 'text'; value: string }
+    /** An input told to hold nothing (`Const::Nothing` in `oj-core/src/text.rs`). */
+    | { type: 'nothing' }
+    /** Bytes kept outside the patch, named by SHA-256: `blob:<hash>[:name]`. */
+    | { type: 'blob'; hash: string; name: string };
+
+/** One op, with constants kept as the exact text the engine wrote. */
+export type CoreOp =
+    | { op: 'node'; id: string; kind: string; sets: Array<[port: string, value: string]> }
+    | { op: 'del'; id: string }
+    | { op: 'wire'; from: string; to: string }
+    | { op: 'unwire'; to: string }
+    | { op: 'set'; ref: string; value: string }
+    | { op: 'unset'; ref: string }
+    /**
+     * `kind <id> <kind>`: the node keeps its id, place, and the values and
+     * wires the new kind has room for. The engine says what it dropped as
+     * `unset` and `unwire` ops right after, so a client needs no kinds to
+     * follow it (`apply` in `canvas.js`).
+     */
+    | { op: 'kind'; id: string; kind: string };
+
+/** A node of a patch or a layout: its kind and the constants set on it. */
+export interface CoreNode {
+    kind: string;
+    sets: Map<string, string>;
+}
+
+/**
+ * A patch or a layout as a client holds it. `wires` is keyed by the INPUT a
+ * wire leads to, because the core allows one wire per input: the key is the
+ * wire's identity.
+ */
+export interface CoreDoc {
+    nodes: Map<string, CoreNode>;
+    wires: Map<string, string>;
+}
+
+/** One port of a kind, as `kinds` describes it (`oj kinds --json`). */
+export interface KindPort {
+    name: string;
+    flow: 'stream' | 'value' | 'event';
+    type: string;
+    default?: number | [number, number, number, number] | string | null;
+    min?: number;
+    max?: number;
+    unit?: string;
+    formats?: string[];
+    as?: string;
+    /**
+     * An input that follows an output of the patch's one node of another kind
+     * when nothing is wired or set into it, as `<kind>.<output>`: `audio.click`'s
+     * `click` follows `ctl.transport.click`.
+     */
+    from?: string;
+    fail?: 'zero' | 'hold' | 'bypass';
+}
+
+/** A kind, as one `kind <json>` line describes it. */
+export interface Kind {
+    id: string;
+    dir: string | null;
+    in: KindPort[];
+    out: KindPort[];
+    clock?: 'own' | 'job';
+    patch?: boolean;
+    converts?: [string, string, string];
+    worker?: string;
+    needs?: string[];
+    allowed?: boolean;
+    /** A `limit time` in seconds, when the manifest says one. */
+    time?: number;
+    /** A `limit memory` in MiB, when the manifest says one. */
+    memory?: number;
+    /** A plugin found on this computer (`clap.<id>`), or one the patch keeps a copy of. */
+    plugin?: KindPlugin;
+}
+
+/** What `kinds` says of a plugin kind. */
+export interface KindPlugin {
+    format: string;
+    id: string;
+    name: string;
+    vendor: string;
+    instrument: boolean;
+    /** False when the plugin is not on this computer: the node is a stub made from the patch's copy. */
+    installed: boolean;
+}
+
+/** A line the engine said, split at its first space. */
+export interface ServerLine {
+    head: string;
+    rest: string;
+}
+
+const OPS = new Set(['node', 'del', 'wire', 'unwire', 'set', 'unset', 'kind']);
+
+/** Whether a line (after an optional `layout ` prefix) is an op. */
+export function isOpLine(line: string): boolean {
+    const first = line.trimStart().split(/\s/, 1)[0] ?? '';
+    return OPS.has(first);
+}
+
+/** An empty patch or layout. */
+export function emptyDoc(): CoreDoc {
+    return { nodes: new Map(), wires: new Map() };
+}
+
+/** A deep copy, so a projection can be built from a snapshot. */
+export function cloneDoc(doc: CoreDoc): CoreDoc {
+    const nodes = new Map<string, CoreNode>();
+    for (const [id, node] of doc.nodes) nodes.set(id, { kind: node.kind, sets: new Map(node.sets) });
+    return { nodes, wires: new Map(doc.wires) };
+}
+
+/**
+ * The words of a line. A text in double quotes is one word, quotes and
+ * escapes kept, spaces and all — exactly `words` in `canvas.js`.
+ */
+export function words(line: string): string[] {
+    const out: string[] = [];
+    let word = '';
+    let quoted = false;
+    for (let i = 0; i < line.length; i++) {
+        const c = line[i]!;
+        if (quoted) {
+            word += c;
+            if (c === '\\') word += line[++i] ?? '';
+            else if (c === '"') quoted = false;
+        } else if (c === '"') {
+            quoted = true;
+            word += c;
+        } else if (c === ' ' || c === '\t') {
+            if (word) out.push(word);
+            word = '';
+        } else {
+            word += c;
+        }
+    }
+    if (word) out.push(word);
+    return out;
+}
+
+/** `node.port` in two: a node's id may hold dots, a port's name does not. */
+export function splitRef(ref: string): [node: string, port: string] {
+    const dot = ref.lastIndexOf('.');
+    if (dot <= 0 || dot === ref.length - 1) throw new Error(`expected <node>.<port>, found '${ref}'`);
+    return [ref.slice(0, dot), ref.slice(dot + 1)];
+}
+
+/** Write a text the way a patch quotes it (`\"`, `\\`, `\n`). */
+export function quoteText(text: string): string {
+    return `"${text.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n')}"`;
+}
+
+/** Read a quoted text back. A word without quotes is returned as it is. */
+export function unquoteText(word: string): string {
+    if (!word.startsWith('"')) return word;
+    return word.slice(1, -1).replace(/\\(.)/g, (_, c: string) => (c === 'n' ? '\n' : c));
+}
+
+/**
+ * A number as a patch writes it: plain decimal, never `1e-7` or `NaN`. Seven
+ * significant digits is what an `f32` constant holds, so a turned knob does not
+ * write noise into the file.
+ */
+export function formatNumber(value: number): string {
+    if (!Number.isFinite(value)) throw new Error(`not a finite number: ${value}`);
+    if (Object.is(value, -0) || value === 0) return '0';
+    const rounded = Number(value.toPrecision(7));
+    const plain = String(rounded);
+    if (!/e/i.test(plain)) return plain;
+    // Very small or very large: write it out without an exponent.
+    return rounded.toFixed(Math.min(20, Math.max(0, 7 - Math.floor(Math.log10(Math.abs(rounded)))))).replace(/\.?0+$/, '');
+}
+
+/** Read a constant from the text a patch holds for it. */
+export function parseConst(text: string): CoreConst {
+    if (text.startsWith('"')) return { type: 'text', value: unquoteText(text) };
+    if (text === 'nothing') return { type: 'nothing' };
+    if (text.startsWith('blob:')) {
+        const match = /^blob:([0-9a-f]{64})(?::([A-Za-z0-9._-]+))?$/.exec(text);
+        if (!match) throw new Error(`not a blob: ${text}`);
+        return { type: 'blob', hash: match[1]!, name: match[2] ?? '' };
+    }
+    if (text.includes(',')) {
+        const parts = text.split(',').map(Number);
+        if ((parts.length === 3 || parts.length === 4) && parts.every(Number.isFinite)) {
+            return { type: 'colour', value: [parts[0]!, parts[1]!, parts[2]!, parts[3] ?? 1] };
+        }
+        throw new Error(`not a colour: ${text}`);
+    }
+    const value = Number(text);
+    if (text.trim() === '' || !Number.isFinite(value)) throw new Error(`not a constant: ${text}`);
+    return { type: 'number', value };
+}
+
+/** Write a constant as a patch holds it. */
+export function printConst(value: CoreConst): string {
+    switch (value.type) {
+        case 'number':
+            return formatNumber(value.value);
+        case 'colour':
+            // Written as the engine writes it: an opaque colour has three parts.
+            return (value.value[3] === 1 ? value.value.slice(0, 3) : value.value).map(formatNumber).join(',');
+        case 'nothing':
+            return 'nothing';
+        case 'text':
+            return quoteText(value.value);
+        case 'blob':
+            return value.name ? `blob:${value.hash}:${value.name}` : `blob:${value.hash}`;
+    }
+}
+
+/** Parse one op. Empty lines and comments give `null`; anything else that is not an op throws. */
+export function parseOp(line: string): CoreOp | null {
+    const hash = line.trimStart().startsWith('#');
+    if (hash) return null;
+    const w = words(line);
+    if (w.length === 0) return null;
+    const bad = () => new Error(`not an op: ${line}`);
+    switch (w[0]) {
+        case 'node': {
+            if (w.length < 3) throw bad();
+            const sets: Array<[string, string]> = [];
+            for (const word of w.slice(3)) {
+                const at = word.indexOf('=');
+                if (at <= 0) throw bad();
+                sets.push([word.slice(0, at), word.slice(at + 1)]);
+            }
+            return { op: 'node', id: w[1]!, kind: w[2]!, sets };
+        }
+        case 'del':
+            if (w.length !== 2) throw bad();
+            return { op: 'del', id: w[1]! };
+        case 'wire':
+            if (w.length !== 4 || w[2] !== '->') throw bad();
+            return { op: 'wire', from: w[1]!, to: w[3]! };
+        case 'unwire':
+            if (w.length !== 2) throw bad();
+            return { op: 'unwire', to: w[1]! };
+        case 'set':
+            if (w.length < 3) throw bad();
+            return { op: 'set', ref: w[1]!, value: w.slice(2).join(' ') };
+        case 'unset':
+            if (w.length !== 2) throw bad();
+            return { op: 'unset', ref: w[1]! };
+        case 'kind':
+            if (w.length !== 3) throw bad();
+            return { op: 'kind', id: w[1]!, kind: w[2]! };
+        default:
+            throw bad();
+    }
+}
+
+/** Print one op as the engine takes it. */
+export function printOp(op: CoreOp): string {
+    switch (op.op) {
+        case 'node':
+            return [`node ${op.id} ${op.kind}`, ...op.sets.map(([port, value]) => `${port}=${value}`)].join(' ');
+        case 'del':
+            return `del ${op.id}`;
+        case 'wire':
+            return `wire ${op.from} -> ${op.to}`;
+        case 'unwire':
+            return `unwire ${op.to}`;
+        case 'set':
+            return `set ${op.ref} ${op.value}`;
+        case 'unset':
+            return `unset ${op.ref}`;
+        case 'kind':
+            return `kind ${op.id} ${op.kind}`;
+    }
+}
+
+/** Take one op into a patch or a layout, as the engine did (`apply` in `canvas.js`). */
+export function applyOp(doc: CoreDoc, op: CoreOp): void {
+    switch (op.op) {
+        case 'node':
+            doc.nodes.set(op.id, { kind: op.kind, sets: new Map(op.sets) });
+            break;
+        case 'del':
+            doc.nodes.delete(op.id);
+            for (const [to, from] of [...doc.wires]) {
+                if (splitRef(to)[0] === op.id || splitRef(from)[0] === op.id) doc.wires.delete(to);
+            }
+            break;
+        case 'wire':
+            doc.wires.set(op.to, op.from);
+            break;
+        case 'unwire':
+            doc.wires.delete(op.to);
+            break;
+        case 'set': {
+            const [node, port] = splitRef(op.ref);
+            doc.nodes.get(node)?.sets.set(port, op.value);
+            break;
+        }
+        case 'unset': {
+            const [node, port] = splitRef(op.ref);
+            doc.nodes.get(node)?.sets.delete(port);
+            break;
+        }
+        case 'kind': {
+            // What the new kind has no room for comes as unset and unwire ops after.
+            const node = doc.nodes.get(op.id);
+            if (node) node.kind = op.kind;
+            break;
+        }
+    }
+}
+
+/** Build a document from op lines (a patch file, or the `is`/`at` lines of an answer). */
+export function docFromLines(lines: Iterable<string>): CoreDoc {
+    const doc = emptyDoc();
+    for (const line of lines) {
+        const op = parseOp(line);
+        if (op) applyOp(doc, op);
+    }
+    return doc;
+}
+
+/** Split a line the engine said into its head and the rest. */
+export function parseServerLine(line: string): ServerLine {
+    const gap = line.indexOf(' ');
+    return gap < 0 ? { head: line, rest: '' } : { head: line.slice(0, gap), rest: line.slice(gap + 1) };
+}
+
+/** Read a `kind <json>` answer line. A line that is not a kind gives `null`. */
+export function parseKind(json: string): Kind | null {
+    try {
+        const kind = JSON.parse(json) as Kind;
+        if (typeof kind?.id !== 'string' || !Array.isArray(kind.in) || !Array.isArray(kind.out)) return null;
+        return kind;
+    } catch {
+        return null;
+    }
+}
+
+/** A `value <node.port> <value>` event, split. */
+export function parseValueLine(rest: string): { ref: string; value: string } {
+    const at = rest.indexOf(' ');
+    return at < 0 ? { ref: rest, value: '' } : { ref: rest.slice(0, at), value: rest.slice(at + 1) };
+}
+
+/**
+ * The kinds a patch uses that the engine does not know. The engine has no
+ * `missing` request: a patch whose kind is gone does not compile, so a served
+ * patch only meets one when a kind folder disappears while it runs or when a
+ * merge brings one in. The client works it out from `patch` and `kinds`.
+ */
+export function missingKinds(doc: CoreDoc, kinds: ReadonlyMap<string, Kind>): string[] {
+    const missing = new Set<string>();
+    for (const node of doc.nodes.values()) if (!kinds.has(node.kind)) missing.add(node.kind);
+    return [...missing].sort();
+}

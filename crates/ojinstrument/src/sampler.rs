@@ -24,6 +24,7 @@ use alloc::vec::Vec;
 use ojcore::{
     DspInstance, DspKind, ParamDecl, PluginLoader, PluginManifest, PortDecl, ProcessCtx, UiKind,
 };
+use ojcore_dsp::guards::flush_denormal;
 use ojproto::PrimitiveKind;
 
 use crate::adsr::{Adsr, AdsrParams};
@@ -160,6 +161,9 @@ pub struct SamplerInstrument {
     root_override: Option<u8>,
     sample: Option<Arc<SamplerSample>>,
     voices: [SamplerVoice; MAX_VOICES],
+    /// Source-frame offset consumed by the next `note_on`. Timeline audio clips
+    /// set this through the protocol's two reserved internal parameters.
+    next_source_offset: u64,
     alloc: VoiceAlloc,
 }
 
@@ -182,6 +186,7 @@ impl SamplerInstrument {
                 lp_r: 0.0,
                 lp_coef: 1.0,
             }; MAX_VOICES],
+            next_source_offset: 0,
             alloc: VoiceAlloc::new(),
         }
     }
@@ -256,12 +261,20 @@ impl DspInstance for SamplerInstrument {
                 let frac = v.pos - i as f32;
                 // Velocity brightness: a one-pole low-pass per channel (coef 1 =
                 // fully open). L runs the identical recurrence the mono Sampler did.
+                //
+                // The one-pole state is RECIRCULATING, and the voice keeps
+                // rendering past the end of the PCM (`sample_at` returns 0.0
+                // there) while the envelope releases — so with the input pinned
+                // at zero `lp_l`/`lp_r` decay multiplicatively straight into the
+                // subnormal band. `flush_denormal` floors that; it deliberately
+                // passes NaN/Inf through so genuine garbage still faults at the
+                // node boundary.
                 let l = sample_at(pcm_l, i, frac, n);
-                v.lp_l += v.lp_coef * (l - v.lp_l);
+                v.lp_l = flush_denormal(v.lp_l + v.lp_coef * (l - v.lp_l));
                 out_l[f] += v.lp_l * g * v.amp * self.gain;
                 if let Some(r_out) = out_r.as_deref_mut() {
                     let r = sample_at(pcm_r, i, frac, n);
-                    v.lp_r += v.lp_coef * (r - v.lp_r);
+                    v.lp_r = flush_denormal(v.lp_r + v.lp_coef * (r - v.lp_r));
                     r_out[f] += v.lp_r * g * v.amp * self.gain;
                 }
                 v.pos += v.inc;
@@ -283,14 +296,20 @@ impl DspInstance for SamplerInstrument {
         // Pitch ratio: 2^((note-root)/12), corrected for any sample/engine SR
         // mismatch so the recorded pitch lands at unity at the root note.
         let root = self.effective_root(sample);
-        let semis = note as f32 - root;
+        // 255 is the engine-internal timeline-window trigger: play at the
+        // configured root (unity pitch) while keying the voice as note 127 so
+        // the engine's u128 held-note mask can release it on stop/locate.
+        let voice_note = if note == u8::MAX { 127 } else { note };
+        let pitch_note = if note == u8::MAX { root } else { note as f32 };
+        let semis = pitch_note - root;
         let pitch = libm::powf(2.0, semis / 12.0);
         let sr_correction = sample.sample_rate / self.sample_rate;
         let inc = pitch * sr_correction;
 
-        let (slot, _stolen) = self.alloc.allocate(note);
+        let (slot, _stolen) = self.alloc.allocate(voice_note);
         let v = &mut self.voices[slot];
-        v.pos = 0.0;
+        v.pos = self.next_source_offset as f32;
+        self.next_source_offset = 0;
         v.inc = inc;
         v.amp = velocity_to_amp(vel).max(0.0);
         // Velocity → brightness: soft notes get a lower low-pass cutoff.
@@ -323,6 +342,14 @@ impl DspInstance for SamplerInstrument {
                 } else {
                     Some(value.clamp(0.0, 127.0) as u8)
                 };
+            }
+            ojproto::sched_param::SAMPLER_OFFSET_LOW => {
+                let low = value.max(0.0) as u64 & 0x00ff_ffff;
+                self.next_source_offset = (self.next_source_offset & 0x0000_ffff_ff00_0000) | low;
+            }
+            ojproto::sched_param::SAMPLER_OFFSET_HIGH => {
+                let high = value.max(0.0) as u64 & 0x00ff_ffff;
+                self.next_source_offset = (high << 24) | (self.next_source_offset & 0x00ff_ffff);
             }
             _ => {}
         }
@@ -390,6 +417,9 @@ fn sampler_manifest() -> PluginManifest {
         ui: UiKind::Auto,
         params: vec![
             ParamDecl {
+                module: String::new(),
+                unit: String::new(),
+                flags: 0,
                 id: param::GAIN,
                 name: String::from("gain"),
                 min: 0.0,
@@ -397,6 +427,9 @@ fn sampler_manifest() -> PluginManifest {
                 default: 0.8,
             },
             ParamDecl {
+                module: String::new(),
+                unit: String::new(),
+                flags: 0,
                 id: param::ATTACK,
                 name: String::from("attack"),
                 min: 0.0,
@@ -404,6 +437,9 @@ fn sampler_manifest() -> PluginManifest {
                 default: 0.005,
             },
             ParamDecl {
+                module: String::new(),
+                unit: String::new(),
+                flags: 0,
                 id: param::DECAY,
                 name: String::from("decay"),
                 min: 0.0,
@@ -411,6 +447,9 @@ fn sampler_manifest() -> PluginManifest {
                 default: 0.080,
             },
             ParamDecl {
+                module: String::new(),
+                unit: String::new(),
+                flags: 0,
                 id: param::SUSTAIN,
                 name: String::from("sustain"),
                 min: 0.0,
@@ -418,6 +457,9 @@ fn sampler_manifest() -> PluginManifest {
                 default: 0.7,
             },
             ParamDecl {
+                module: String::new(),
+                unit: String::new(),
+                flags: 0,
                 id: param::RELEASE,
                 name: String::from("release"),
                 min: 0.0,
@@ -425,6 +467,9 @@ fn sampler_manifest() -> PluginManifest {
                 default: 0.120,
             },
             ParamDecl {
+                module: String::new(),
+                unit: String::new(),
+                flags: 0,
                 id: SAMPLER_PCM_PARAM,
                 name: String::from("root_note"),
                 min: -1.0,

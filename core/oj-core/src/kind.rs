@@ -1,0 +1,809 @@
+//! Kind manifests: what a type of node looks like from outside.
+
+use crate::patch::{Patch, PortRef};
+use crate::text::{is_name, key_value, number, words, Const, Error};
+use alloc::collections::BTreeMap;
+use alloc::format;
+use alloc::string::{String, ToString};
+use alloc::vec;
+use alloc::vec::Vec;
+
+/// How data moves through a port.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Flow {
+    /// Dense samples on every tick of the clock, such as audio.
+    Stream,
+    /// One thing where the latest wins: a number such as a slider or a
+    /// level, a colour, or a text.
+    Value,
+    /// Things that happen at an exact frame inside a block, such as a note.
+    Event,
+}
+
+impl Flow {
+    /// The word used for this flow in manifests and messages.
+    pub fn name(self) -> &'static str {
+        match self {
+            Flow::Stream => "stream",
+            Flow::Value => "value",
+            Flow::Event => "event",
+        }
+    }
+
+    /// The type a port of this flow has when its manifest line names none.
+    /// An event port must always name its type.
+    pub fn default_type(self) -> Option<&'static str> {
+        match self {
+            Flow::Stream => Some("audio"),
+            Flow::Value => Some("number"),
+            Flow::Event => None,
+        }
+    }
+
+    /// The built-in types a port of this flow may carry.
+    pub fn types(self) -> &'static [&'static str] {
+        match self {
+            Flow::Stream => &["audio"],
+            Flow::Value => &["number", "colour", "text", "picture", "bytes"],
+            Flow::Event => &["note", "trigger"],
+        }
+    }
+
+    /// Whether a port of this flow may carry `ty`. A value may also carry a
+    /// type of the kind author's own, named with a dot (`model.weights`):
+    /// the core hands it on untouched and joins it only to the same name.
+    pub fn carries(self, ty: &str) -> bool {
+        self.types().contains(&ty) || (self == Flow::Value && is_name(ty) && ty.contains('.'))
+    }
+}
+
+/// What an output does once its kind has failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fail {
+    /// It goes to nothing: silence, 0, black, the empty text. The default
+    /// for a stream.
+    Zero,
+    /// It keeps what it last held. The default for a value, so that a lamp
+    /// stays lit and a fader stays where it was.
+    Hold,
+    /// It passes on the stream input of the same name, or the kind's first
+    /// stream input: a failed effect lets the sound through untouched.
+    Bypass,
+}
+
+/// One input or output of a kind.
+///
+/// A value input is also the kind's parameter: unwired, it holds `default` or
+/// whatever a `set` op gave it, and `min`, `max` and `unit` are what an
+/// interface needs to draw its control.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PortSpec {
+    /// Port name, unique among the kind's inputs or among its outputs.
+    pub name: String,
+    /// How data moves through the port.
+    pub flow: Flow,
+    /// What the data is: `audio`, `number`, `colour`, `text`, `picture`,
+    /// `bytes`, `note`, `trigger` or a dotted name of the author's own. A
+    /// wire joins two ports of the same flow and the same type.
+    pub ty: String,
+    /// What an unwired value input starts with: 0, black, the empty text or
+    /// nothing, unless the manifest says otherwise.
+    pub default: Const,
+    /// Lowest number the kind accepts. The engine clamps to it.
+    pub min: f32,
+    /// Highest number the kind accepts. The engine clamps to it.
+    pub max: f32,
+    /// Unit shown beside the control, such as `Hz` or `s`. May be empty.
+    pub unit: String,
+    /// For an output: what it does once the kind has failed. Written
+    /// `fail=zero`, `fail=hold` or `fail=bypass`.
+    pub fail: Fail,
+    /// In a kind made of a patch: the ports inside that this one stands for.
+    /// An input leads to one or more inputs (`-> delay.time`) and an output
+    /// comes from one output (`<- mix.audio`). Empty for every other kind.
+    pub inner: Vec<PortRef>,
+    /// The formats the port takes or gives, most wanted first: channel
+    /// counts for audio (`1`, `2`), pixel formats for a picture (`rgba8`).
+    /// Empty for a type that has no formats.
+    pub formats: Vec<String>,
+    /// For an output: the input whose format it always has, written
+    /// `formats=as:<input>`. Its `formats` are then that input's.
+    pub follows: Option<String>,
+    /// For an input: the output it reads when the patch neither wires nor
+    /// sets it, on the patch's one node of a kind, written
+    /// `from=<kind>.<output>` (`from=ctl.transport.beat`). The compiler puts
+    /// that wire in. With no node of the kind the input stays unwired; with
+    /// two or more it must be wired by hand.
+    pub shared: Option<(String, String)>,
+}
+
+/// A kind as the core sees it: an id and its ports, in manifest order.
+#[derive(Debug, Clone, PartialEq)]
+pub struct KindSpec {
+    /// Dotted id such as `audio.lowpass`.
+    pub id: String,
+    /// Inputs in declaration order.
+    pub ins: Vec<PortSpec>,
+    /// Outputs in declaration order.
+    pub outs: Vec<PortSpec>,
+    /// `true` when every node of this kind is a clock of its own, ticked by
+    /// the host (a lighting universe, a display). Written `clock own`.
+    pub own_clock: bool,
+    /// `true` when the kind is a job: it runs only when its inputs change,
+    /// may take as long as it needs, and its results are kept. Written
+    /// `clock job`. A job has two more outputs than its manifest lists,
+    /// `busy` and `progress`.
+    pub job: bool,
+    /// What the kind asks to reach outside itself, one entry per `needs`
+    /// line: the capability and its detail, such as `("net",
+    /// "api.example.com")`. The host decides what is granted.
+    pub needs: Vec<(String, String)>,
+    /// The program that runs the kind when it is not source, with its
+    /// arguments, from a `worker` line. Empty for every other kind.
+    pub worker: Vec<String>,
+    /// The longest one run of a node may take, in seconds, from a
+    /// `limit time` line. `None` leaves it to the host.
+    pub time_limit: Option<f32>,
+    /// The most memory the kind may use for all its nodes, in mebibytes,
+    /// from a `limit memory` line. `None` leaves it to the host.
+    pub memory_limit: Option<u32>,
+    /// The patch a kind is made of, when its ports lead to nodes inside it.
+    /// The manifest does not hold it: whoever reads the kind's `patch.oj`
+    /// puts it here.
+    pub patch: Option<Patch>,
+    /// From a `converts <type> <from> -> <to>` line: the kind turns one
+    /// format of a type into another, and the compiler may put it on a wire
+    /// whose two ends share no format.
+    pub converts: Option<(String, String, String)>,
+    /// How many frames late the kind's sound comes out, from a `latency
+    /// <frames>` line: a look-ahead limiter or a linear-phase filter says so.
+    /// The engine delays the paths beside it to match. A kind whose latency
+    /// is only known once it runs, such as a plugin, has 0 here and its host
+    /// tells the engine with [`crate::Engine::set_latency`].
+    pub latency: u32,
+    /// `true` when the program that runs patches runs the kind itself, from
+    /// a `host` line: a sound card's input, a recorder. Such a kind may give
+    /// a text, picture or bytes from a node on the audio clock, because its
+    /// host makes them off that clock and only hands them on there. A kind
+    /// found in a folder may not say it.
+    pub host: bool,
+}
+
+impl PortSpec {
+    /// `true` when the port carries a blob: bytes of any length, such as a
+    /// text or a picture, that the engine hands on without copying.
+    pub fn is_blob(&self) -> bool {
+        self.flow == Flow::Value && !matches!(self.ty.as_str(), "number" | "colour")
+    }
+}
+
+impl KindSpec {
+    /// Whether the kind is made of a patch: its ports lead to nodes inside.
+    pub fn is_patch(&self) -> bool {
+        self.ins
+            .iter()
+            .chain(&self.outs)
+            .any(|p| !p.inner.is_empty())
+    }
+
+    /// `true` when a port of this kind carries a blob. Such a kind with
+    /// value ports only never runs on the audio clock, where new memory is
+    /// not made; one with a stream or an event port may only take blobs in.
+    pub fn has_blobs(&self) -> bool {
+        self.ins.iter().chain(&self.outs).any(PortSpec::is_blob)
+    }
+}
+
+/// The kinds a patch may use, by id.
+pub type Kinds = BTreeMap<String, KindSpec>;
+
+/// Parse a manifest.
+///
+/// ```text
+/// kind audio.lowpass
+/// in  audio  stream
+/// in  cutoff value default=1000 min=20 max=20000 unit=Hz
+/// out audio  stream
+/// ```
+///
+/// `clock own` makes every node a clock of its own, `clock job` makes the
+/// kind a job, `needs <capability> [detail]` asks for something outside the
+/// kind, `worker <program> [argument ...]` names the program that runs it,
+/// `limit time <seconds>` and `limit memory <mebibytes>` bound it, and
+/// `latency <frames>` says how late its sound comes out, and `host` says
+/// that the program running the patch runs the kind itself.
+///
+/// A port line is `in|out <name> <flow> [<type>] [key=value ...]`. The type
+/// may be left out for a stream (`audio`) and a value (`number`); a value
+/// may also be a `colour`, a `text`, a `picture`, `bytes` or a dotted name
+/// of the author's own, and an event port names its type, `note` or
+/// `trigger`.
+///
+/// Every problem in the text is returned, not only the first.
+pub fn parse_kind(text: &str) -> Result<KindSpec, Vec<Error>> {
+    let mut id = None;
+    let mut ins: Vec<PortSpec> = Vec::new();
+    let mut outs: Vec<PortSpec> = Vec::new();
+    let mut errors = Vec::new();
+    let mut own_clock = false;
+    let mut job = false;
+    let mut needs: Vec<(String, String)> = Vec::new();
+    let mut worker: Vec<String> = Vec::new();
+    let (mut time_limit, mut memory_limit) = (None, None);
+    let mut converts = None;
+    let mut latency = 0;
+    let mut latency_line = false;
+    let mut host = false;
+    for (i, line) in text.lines().enumerate() {
+        let w = words(line);
+        let Some(&head) = w.first() else { continue };
+        let result = match head {
+            "clock" => match w.as_slice() {
+                [_, "own"] => {
+                    own_clock = true;
+                    Ok(())
+                }
+                [_, "job"] => {
+                    job = true;
+                    Ok(())
+                }
+                _ => Err(Error::new("expected: clock own, or clock job")),
+            },
+            "needs" => match w.as_slice() {
+                [_, what, detail @ ..] if is_name(what) => {
+                    needs.push((what.to_string(), detail.join(" ")));
+                    Ok(())
+                }
+                _ => Err(Error::new("expected: needs <capability> [detail]")),
+            },
+            "limit" => match w.as_slice() {
+                [_, "time", seconds] => match number(seconds).filter(|s| *s > 0.0) {
+                    Some(seconds) => {
+                        time_limit = Some(seconds);
+                        Ok(())
+                    }
+                    None => Err(Error::new("'limit time' needs seconds above 0")),
+                },
+                [_, "memory", size] => match size.parse::<u32>().ok().filter(|m| *m > 0) {
+                    Some(size) => {
+                        memory_limit = Some(size);
+                        Ok(())
+                    }
+                    None => Err(Error::new("'limit memory' needs whole mebibytes above 0")),
+                },
+                _ => Err(Error::new(
+                    "expected: limit time <seconds>, or limit memory <mebibytes>",
+                )),
+            },
+            "host" => match w.as_slice() {
+                [_] => {
+                    host = true;
+                    Ok(())
+                }
+                _ => Err(Error::new("expected: host")),
+            },
+            "latency" => match w.as_slice() {
+                [_, frames] => match frames.parse::<u32>() {
+                    Ok(frames) if frames <= MAX_LATENCY => {
+                        latency = frames;
+                        latency_line = true;
+                        Ok(())
+                    }
+                    _ => Err(Error::new(format!(
+                        "'latency' needs whole frames from 0 to {MAX_LATENCY}"
+                    ))),
+                },
+                _ => Err(Error::new("expected: latency <frames>")),
+            },
+            "converts" => match w.as_slice() {
+                [_, ty, from, "->", to] if converts.is_none() => {
+                    converts = Some((ty.to_string(), from.to_string(), to.to_string()));
+                    Ok(())
+                }
+                _ => Err(Error::new(
+                    "expected once: converts <type> <from> -> <to>, such as converts audio 1 -> 2",
+                )),
+            },
+            "worker" => match w.as_slice() {
+                [_, program, ..] if worker.is_empty() => {
+                    worker = w[1..].iter().map(|word| word.to_string()).collect();
+                    let _ = program;
+                    Ok(())
+                }
+                [_, _, ..] => Err(Error::new("a manifest names one worker")),
+                _ => Err(Error::new("expected: worker <program> [argument ...]")),
+            },
+            "kind" => match w.as_slice() {
+                [_, name] if is_name(name) && id.is_none() => {
+                    id = Some(name.to_string());
+                    Ok(())
+                }
+                [_, _] if id.is_some() => Err(Error::new("a manifest declares one kind")),
+                _ => Err(Error::new("expected: kind <id>")),
+            },
+            "in" | "out" => port(&w).and_then(|p| {
+                if head == "in" && w.iter().any(|word| word.starts_with("fail=")) {
+                    return Err(Error::new(format!(
+                        "port '{}': only an output says what it does on failure",
+                        p.name
+                    )));
+                }
+                let list = if head == "in" { &mut ins } else { &mut outs };
+                // Kind source names a port by a constant, which ignores case
+                // and punctuation, so two ports must differ beyond those.
+                let same = |q: &&PortSpec| {
+                    let folded = |name: &str| -> Vec<char> {
+                        name.chars()
+                            .map(|c| {
+                                if c.is_ascii_alphanumeric() {
+                                    c.to_ascii_uppercase()
+                                } else {
+                                    '_'
+                                }
+                            })
+                            .collect()
+                    };
+                    folded(&q.name) == folded(&p.name)
+                };
+                if let Some(q) = list.iter().find(same) {
+                    return Err(Error::new(if q.name == p.name {
+                        format!("{head} port '{}' is declared twice", p.name)
+                    } else {
+                        format!(
+                            "{head} ports '{}' and '{}' differ only in case or punctuation",
+                            q.name, p.name
+                        )
+                    }));
+                }
+                list.push(p);
+                Ok(())
+            }),
+            other => Err(Error::new(format!(
+                "unknown statement '{other}' (expected kind, clock, converts, host, latency, limit, needs, worker, in or out)"
+            ))),
+        };
+        if let Err(e) = result {
+            errors.push(e.at(i + 1));
+        }
+    }
+    if id.is_none() {
+        errors.push(Error::new("missing 'kind <id>' line"));
+    }
+    if own_clock && ins.iter().chain(&outs).any(|p| p.flow != Flow::Value) {
+        errors.push(Error::new(
+            "a kind with its own clock has value ports only (streams and events run on the audio clock)",
+        ));
+    }
+    if own_clock && job {
+        errors.push(Error::new(
+            "a kind is a clock of its own or a job, not both",
+        ));
+    }
+    if job && ins.iter().chain(&outs).any(|p| p.flow != Flow::Value) {
+        errors.push(Error::new(
+            "a job has value ports only (streams and events run on the audio clock, which never waits)",
+        ));
+    }
+    if !worker.is_empty() && !job {
+        errors.push(Error::new(
+            "a kind run by a worker is a job: add the line 'clock job'",
+        ));
+    }
+    if job {
+        // Every job reports whether it is running and how far it is.
+        for name in ["busy", "progress"] {
+            if outs.iter().any(|p| p.name == name) {
+                errors.push(Error::new(format!(
+                    "a job already has an output '{name}': do not declare it"
+                )));
+            }
+            outs.push(PortSpec {
+                name: name.to_string(),
+                flow: Flow::Value,
+                ty: "number".to_string(),
+                default: Const::Number(0.0),
+                min: 0.0,
+                max: 1.0,
+                unit: String::new(),
+                fail: Fail::Zero,
+                inner: Vec::new(),
+                formats: Vec::new(),
+                follows: None,
+                shared: None,
+            });
+        }
+    }
+    for out in outs.iter().filter(|p| p.fail == Fail::Bypass) {
+        if !ins.iter().any(|p| p.flow == Flow::Stream) {
+            errors.push(Error::new(format!(
+                "port '{}': fail=bypass passes a stream input on, and the kind has none",
+                out.name
+            )));
+        }
+    }
+    // An output that follows an input has that input's formats.
+    for out in &mut outs {
+        let Some(followed) = out.follows.clone() else {
+            continue;
+        };
+        match ins.iter().find(|p| p.name == followed) {
+            Some(input) if (input.flow, &input.ty) == (out.flow, &out.ty) => {
+                out.formats = input.formats.clone();
+            }
+            _ => errors.push(Error::new(format!(
+                "port '{}': formats=as:{followed} names no input that carries {}",
+                out.name, out.ty
+            ))),
+        }
+    }
+    if let Some((ty, from, to)) = &mut converts {
+        // Channel counts may be written by name here too.
+        for word in [&mut *from, &mut *to] {
+            *word = match (ty.as_str(), word.as_str()) {
+                ("audio", "mono") => "1".to_string(),
+                ("audio", "stereo") => "2".to_string(),
+                _ => word.clone(),
+            };
+        }
+        let one = |ports: &[PortSpec], format: &String| {
+            let mut of_type = ports.iter().filter(|p| p.ty == *ty);
+            let fits = of_type
+                .next()
+                .is_some_and(|p| p.formats == [format.clone()] && p.follows.is_none());
+            fits && of_type.next().is_none()
+        };
+        if from == to || !one(&ins, from) || !one(&outs, to) {
+            errors.push(Error::new(format!(
+                "converts {ty} {from} -> {to}: the kind needs one {ty} input with formats={from}, one {ty} output with formats={to}, and two different formats"
+            )));
+        }
+        let wired = |p: &PortSpec| p.flow != Flow::Value || p.default == Const::Nothing;
+        if ins.iter().filter(|p| wired(p)).count() != 1 {
+            errors.push(Error::new(
+                "a kind that converts is put on a wire by the compiler, so its other inputs are values with a default",
+            ));
+        }
+    }
+    let ports = || ins.iter().chain(&outs);
+    if ports().any(|p| !p.inner.is_empty()) {
+        for p in ports().filter(|p| p.inner.is_empty()) {
+            errors.push(Error::new(format!(
+                "port '{}': in a kind made of a patch every port leads inside (-> node.port, or <- node.port for an output)",
+                p.name
+            )));
+        }
+        if own_clock
+            || job
+            || !needs.is_empty()
+            || !worker.is_empty()
+            || converts.is_some()
+            || latency_line
+            || time_limit.or(memory_limit.map(|m| m as f32)).is_some()
+        {
+            errors.push(Error::new(
+                "a kind made of a patch takes no clock, converts, latency, limit, needs or worker line: the nodes inside have their own",
+            ));
+        }
+    }
+    // A blob is read where it lies, so a kind on the audio clock may take
+    // one in. Making one makes new memory, which the audio clock never does.
+    // A host makes them off the audio clock and only hands them on there.
+    if !host && outs.iter().any(PortSpec::is_blob) && ports().any(|p| p.flow != Flow::Value) {
+        errors.push(Error::new(
+            "a kind that gives a text, picture or bytes has value ports only (streams and events run on the audio clock, where these cannot be made)",
+        ));
+    }
+    if !worker.is_empty() && memory_limit.is_some() {
+        errors.push(Error::new(
+            "a kind run by a worker cannot have 'limit memory': the engine does not hold a program's memory to a limit yet",
+        ));
+    }
+    match (id, errors.is_empty()) {
+        (Some(id), true) => Ok(KindSpec {
+            id,
+            ins,
+            outs,
+            own_clock,
+            job,
+            needs,
+            worker,
+            time_limit,
+            memory_limit,
+            patch: None,
+            converts,
+            latency,
+            host,
+        }),
+        _ => Err(errors),
+    }
+}
+
+/// The most frames late a kind may say it is: four seconds at 48 kHz. The
+/// engine delays other paths by up to this much to match.
+pub const MAX_LATENCY: u32 = 192_000;
+
+/// The most channels a stream may have.
+pub const MAX_CHANNELS: u8 = 64;
+
+/// What a port of this type takes when its manifest does not say.
+fn default_formats(ty: &str) -> Vec<String> {
+    match ty {
+        "audio" => vec!["1".to_string()],
+        "picture" => vec!["rgba8".to_string()],
+        _ => Vec::new(),
+    }
+}
+
+fn port(w: &[&str]) -> Result<PortSpec, Error> {
+    // A port of a kind made of a patch ends in where it leads inside.
+    let arrow = w.iter().position(|word| matches!(*word, "->" | "<-"));
+    let (w, leads) = match arrow {
+        Some(at) => (&w[..at], Some((w[at], &w[at + 1..]))),
+        None => (w, None),
+    };
+    let mut inner = Vec::new();
+    match (w.first().copied(), leads) {
+        (_, None) => {}
+        (Some("in"), Some(("->", to))) if !to.is_empty() => {
+            for word in to {
+                inner.push(PortRef::parse(word)?);
+            }
+        }
+        (Some("out"), Some(("<-", [from]))) => inner.push(PortRef::parse(from)?),
+        _ => {
+            return Err(Error::new(
+                "an input leads to inputs inside (-> node.port [node.port ...]) and an output \
+                 comes from one output inside (<- node.port)",
+            ))
+        }
+    }
+    let (name, flow) = match w {
+        // No dots in port names: `node.port` splits at the last dot.
+        [_, name, flow, ..] if is_name(name) && !name.contains('.') => (*name, *flow),
+        _ => {
+            return Err(Error::new(
+                "expected: in|out <name> <stream|value|event> [type] [key=value ...]",
+            ))
+        }
+    };
+    let flow = match flow {
+        "stream" => Flow::Stream,
+        "value" => Flow::Value,
+        "event" => Flow::Event,
+        other => {
+            return Err(Error::new(format!(
+                "unknown flow '{other}' (expected stream, value or event)"
+            )))
+        }
+    };
+    // The word after the flow is the type unless it is a key=value.
+    let (ty, keys) = match w.get(3) {
+        Some(word) if !word.contains('=') => (Some(*word), &w[4..]),
+        _ => (None, &w[3..]),
+    };
+    let ty = match ty.or(flow.default_type()) {
+        Some(ty) if flow.carries(ty) => ty,
+        Some(ty) => {
+            return Err(Error::new(format!(
+                "port '{name}': {} {} port cannot have type '{ty}' (expected {}{})",
+                if flow == Flow::Event { "an" } else { "a" },
+                flow.name(),
+                flow.types().join(" or "),
+                if flow == Flow::Value {
+                    ", or a name of your own with a dot in it"
+                } else {
+                    ""
+                }
+            )))
+        }
+        None => {
+            return Err(Error::new(format!(
+                "port '{name}': an event port names its type ({})",
+                flow.types().join(" or ")
+            )))
+        }
+    };
+    let mut p = PortSpec {
+        name: name.to_string(),
+        flow,
+        ty: ty.to_string(),
+        default: match ty {
+            "colour" => Const::Colour([0.0, 0.0, 0.0, 1.0]),
+            "text" => Const::Text(String::new()),
+            "number" | "audio" | "note" | "trigger" => Const::Number(0.0),
+            _ => Const::Nothing,
+        },
+        min: f32::NEG_INFINITY,
+        max: f32::INFINITY,
+        unit: String::new(),
+        fail: match flow {
+            Flow::Value => Fail::Hold,
+            Flow::Stream | Flow::Event => Fail::Zero,
+        },
+        inner,
+        formats: default_formats(ty),
+        follows: None,
+        shared: None,
+    };
+    if !p.inner.is_empty() {
+        if keys.iter().any(|word| word.starts_with("fail=")) {
+            return Err(Error::new(format!(
+                "port '{name}': the nodes inside say what they do on failure"
+            )));
+        }
+        let stated = keys.iter().any(|word| word.starts_with("default="));
+        if w[0] == "in" && matches!(ty, "number" | "colour" | "text") && !stated {
+            return Err(Error::new(format!(
+                "port '{name}': an input that leads inside states its default (default=...), \
+                 which the inputs it leads to are set to"
+            )));
+        }
+    }
+    // The formats a port takes or gives.
+    let (said, keys): (Vec<&str>, Vec<&str>) = keys
+        .iter()
+        .copied()
+        .partition(|word| word.starts_with("formats="));
+    let keys = keys.as_slice();
+    for word in said {
+        let list = &word[8..];
+        if !p.inner.is_empty() {
+            return Err(Error::new(format!(
+                "port '{name}': the ports inside say which formats they take"
+            )));
+        }
+        if p.formats.is_empty() {
+            return Err(Error::new(format!(
+                "port '{name}': only audio (channel counts such as 1,2) and a picture (rgba8) have formats"
+            )));
+        }
+        if let Some(input) = list.strip_prefix("as:") {
+            if w[0] != "out" || !is_name(input) {
+                return Err(Error::new(format!(
+                    "port '{name}': formats=as:<input> is for an output that has the format of one of the kind's inputs"
+                )));
+            }
+            p.follows = Some(input.to_string());
+            continue;
+        }
+        p.formats.clear();
+        for format in list.split(',') {
+            let count = format.parse::<u8>().ok();
+            let format = match (ty, format) {
+                ("audio", "mono") => "1".to_string(),
+                ("audio", "stereo") => "2".to_string(),
+                ("audio", other) => match count.filter(|c| (1..=MAX_CHANNELS).contains(c)) {
+                    Some(count) => count.to_string(),
+                    None => {
+                        return Err(Error::new(format!(
+                            "port '{name}': '{other}' is not a channel count (1 to {MAX_CHANNELS}, mono or stereo)"
+                        )))
+                    }
+                },
+                (_, "rgba8") => format.to_string(),
+                (_, other) => {
+                    return Err(Error::new(format!(
+                        "port '{name}': unknown picture format '{other}' (there is rgba8)"
+                    )))
+                }
+            };
+            if p.formats.contains(&format) {
+                return Err(Error::new(format!(
+                    "port '{name}': format '{format}' is listed twice"
+                )));
+            }
+            p.formats.push(format);
+        }
+    }
+    // An input that follows a shared node may be of any flow.
+    let (said, keys): (Vec<&str>, Vec<&str>) = keys
+        .iter()
+        .copied()
+        .partition(|word| word.starts_with("from="));
+    let keys = keys.as_slice();
+    for word in said {
+        let source = &word[5..];
+        let split = source.rsplit_once('.');
+        match split {
+            Some((kind, out))
+                if w[0] == "in"
+                    && p.inner.is_empty()
+                    && p.shared.is_none()
+                    && is_name(kind)
+                    && kind.contains('.')
+                    && is_name(out) =>
+            {
+                p.shared = Some((kind.to_string(), out.to_string()));
+            }
+            _ => {
+                return Err(Error::new(format!(
+                    "port '{name}': from=<kind>.<output> is said once, on an input of a kind that is not made of a patch, such as from=ctl.transport.beat"
+                )))
+            }
+        }
+    }
+    // What an output does on failure may be said for any flow but events,
+    // whose lists start every block empty.
+    let (fails, keys): (Vec<&str>, Vec<&str>) = keys
+        .iter()
+        .copied()
+        .partition(|word| word.starts_with("fail="));
+    let keys = keys.as_slice();
+    for word in fails {
+        p.fail = match (flow, &word[5..]) {
+            (Flow::Stream | Flow::Value, "zero") => Fail::Zero,
+            (Flow::Value, "hold") => Fail::Hold,
+            (Flow::Stream, "bypass") => Fail::Bypass,
+            (_, other) => {
+                return Err(Error::new(format!(
+                    "port '{name}': {} {} port cannot have fail={other} (a stream takes zero or bypass, a value zero or hold)",
+                    if flow == Flow::Event { "an" } else { "a" },
+                    flow.name()
+                )))
+            }
+        };
+    }
+    for word in keys {
+        let (k, v) = key_value(word)
+            .ok_or_else(|| Error::new(format!("expected key=value, found '{word}'")))?;
+        let num =
+            || number(v).ok_or_else(|| Error::new(format!("'{k}' needs a number, found '{v}'")));
+        let numeric = |k: &str| match ty {
+            "number" => Ok(()),
+            _ => Err(Error::new(format!(
+                "port '{name}': only a number has a {k}"
+            ))),
+        };
+        match k {
+            "default" => {
+                let value =
+                    Const::parse(v).map_err(|e| Error::new(format!("'default': {}", e.msg)))?;
+                if let Const::Blob { .. } = value {
+                    return Err(Error::new(format!(
+                        "port '{name}': a kind's default cannot name stored bytes: a patch sets them"
+                    )));
+                }
+                if value.type_name() != ty {
+                    return Err(Error::new(format!(
+                        "port '{name}': the default {value} is a {} and the port carries {ty}",
+                        value.type_name()
+                    )));
+                }
+                p.default = value;
+            }
+            "min" => {
+                numeric("min")?;
+                p.min = num()?
+            }
+            "max" => {
+                numeric("max")?;
+                p.max = num()?
+            }
+            "unit" => {
+                numeric("unit")?;
+                p.unit = v.to_string()
+            }
+            other => {
+                return Err(Error::new(format!(
+                "unknown key '{other}' (expected default, min, max, unit, formats, fail or from)"
+            )))
+            }
+        }
+    }
+    if flow != Flow::Value && !keys.is_empty() {
+        return Err(Error::new(format!(
+            "{} {} port takes no default, range or unit",
+            if flow == Flow::Event { "an" } else { "a" },
+            flow.name()
+        )));
+    }
+    if p.min > p.max {
+        return Err(Error::new(format!("port '{name}': min is above max")));
+    }
+    if p.default.number().is_some_and(|d| d < p.min || d > p.max) {
+        return Err(Error::new(format!(
+            "port '{name}': default is outside min..max"
+        )));
+    }
+    Ok(p)
+}

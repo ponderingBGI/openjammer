@@ -1,0 +1,196 @@
+/**
+ * The generic core face: a driven input has no dial and says where it is driven
+ * from and what it brings now; text and colour inputs are edited in place.
+ */
+
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { CoreFace } from '../../components/Nodes/CoreFace';
+import { CoreLivePanel } from '../../components/Nodes/CoreLiveFaces';
+import { manifestForDynamic } from '../../engine/manifest';
+import { useGraphStore } from '../../store/graphStore';
+import { useCoreRuntime } from '../coreRuntime';
+import { CoreValueHub } from '../coreValues';
+import { CORE_PLUGIN_PREFIX, emptyOverlay, genericDefinition, projectGraph, type CoreModel } from '../projection';
+import { writeWav } from '../coreSamples';
+import { docFromLines, type Kind } from '../protocol';
+import shipped from './fixtures/kinds.json';
+
+const KINDS = new Map((shipped as Kind[]).map((kind) => [kind.id, kind]));
+const PATCH = [
+    'node lfo ctl.lfo rate=0.5',
+    'node sweep ctl.scale low=200 high=2400',
+    'node lp audio.lowpass',
+    'node join text.join a="hi"',
+    'node plasma picture.plasma',
+    'node sf audio.soundfont',
+    `node sp audio.sampler zone1=blob:${'b'.repeat(64)}:piano.wav`,
+    'node v audio.voice family=8',
+    'node clock ctl.transport',
+    'node loop audio.looper',
+    'node p ctl.pulse',
+    'wire p.tick -> loop.stop',
+    `node smp audio.sample sample=blob:${'c'.repeat(64)}:kick.wav`,
+    'wire lfo.value -> sweep.value',
+    'wire sweep.value -> lp.cutoff',
+];
+const model: CoreModel = { kinds: KINDS, patch: docFromLines(PATCH), layout: docFromLines([]) };
+const nodes = projectGraph(model, emptyOverlay()).nodes;
+
+function face(id: string) {
+    const node = nodes.get(id)!;
+    const kind = KINDS.get(model.patch.nodes.get(id)!.kind)!;
+    const manifest = manifestForDynamic(`${CORE_PLUGIN_PREFIX}${kind.id}`, genericDefinition(kind));
+    return render(<CoreFace node={node} manifest={manifest} kind={kind} />);
+}
+
+const frames: Array<() => void> = [];
+let say: (ref: string, value: string) => void = () => {};
+const updateNodeData = vi.fn();
+const fire = vi.fn(async (ref: string, _value?: number) => ({ ok: !ref.endsWith('.undo'), lines: [], reasons: ref.endsWith('.undo') ? ['the looper is busy'] : [] }));
+
+beforeEach(() => {
+    const values = new Map<string, string>();
+    const listeners = new Set<(ref: string, value: string) => void>();
+    say = (ref, value) => {
+        values.set(ref, value);
+        for (const listener of listeners) listener(ref, value);
+    };
+    const session = {
+        values,
+        patch: model.patch,
+        kinds: KINDS,
+        on: (_event: string, listener: (ref: string, value: string) => void) => {
+            listeners.add(listener);
+            return () => listeners.delete(listener);
+        },
+        watch: async () => ({ ok: true, lines: [], reasons: [] }),
+        // `fetch <hash>`: the bytes of a short WAV, so a loaded sample draws its shape.
+        request: async () => ({ ok: true, lines: [{ head: 'blob', rest: `${'c'.repeat(64)} 0 0 ${Buffer.from(writeWav([new Float32Array(480).fill(0.5)], 48_000)).toString('base64')}` }], reasons: [] }),
+        unwatch: async () => ({ ok: true, lines: [], reasons: [] }),
+        fire,
+    };
+    const hub = new CoreValueHub(session as unknown as ConstructorParameters<typeof CoreValueHub>[0], (flush) => void frames.push(flush));
+    useCoreRuntime.setState({ hub, binding: { session } as never, status: 'live' });
+    useGraphStore.setState({ updateNodeData });
+});
+
+afterEach(() => {
+    cleanup();
+    updateNodeData.mockReset();
+    fire.mockClear();
+    useCoreRuntime.setState({ hub: null, binding: null, status: 'idle' });
+});
+
+describe('CoreFace', () => {
+    it('gives each trigger input a button that fires it, beside a wire, and none to an input that follows the transport', async () => {
+        face('loop');
+        const triggers = screen.getByRole('group', { name: 'loop triggers' });
+        expect(within(triggers).getAllByRole('button').map((b) => b.textContent)).toEqual(['record', 'play', 'stop', 'clear', 'undo']);
+        expect(screen.queryByRole('button', { name: 'loop: fire beat' })).toBeNull();
+        fireEvent.click(screen.getByRole('button', { name: 'loop: fire record' }));
+        expect(fire).toHaveBeenCalledWith('loop.record', undefined);
+        // A wired trigger still fires, and says what else drives it.
+        const stop = screen.getByRole('button', { name: 'loop: fire stop' });
+        expect(stop.getAttribute('title')).toBe('Fire stop now, beside what p.tick sends');
+        // A refusal is said on the face.
+        await act(async () => {
+            fireEvent.click(screen.getByRole('button', { name: 'loop: fire undo' }));
+        });
+        expect(screen.getByRole('alert').textContent).toBe('the looper is busy');
+    });
+
+    it('keeps Space and Enter on a focused trigger button, away from the canvas keymap', () => {
+        const { container } = face('loop');
+        const heard = vi.fn();
+        window.addEventListener('keydown', heard);
+        try {
+            const record = screen.getByRole('button', { name: 'loop: fire record' });
+            for (const [key, code] of [[' ', 'Space'], ['Enter', 'Enter']] as const) {
+                // Not prevented: the button's own activation still fires it.
+                expect(fireEvent.keyDown(record, { key, code })).toBe(true);
+            }
+            expect(heard).not.toHaveBeenCalled();
+            // Space elsewhere on the face still reaches the canvas.
+            fireEvent.keyDown(container.firstElementChild!, { key: ' ', code: 'Space' });
+            expect(heard).toHaveBeenCalledTimes(1);
+        } finally {
+            window.removeEventListener('keydown', heard);
+        }
+    });
+
+    it('sends a transport\'s seek button to the start', () => {
+        face('clock');
+        fireEvent.click(screen.getByRole('button', { name: 'clock: fire seek' }));
+        fireEvent.click(screen.getByRole('button', { name: 'clock: fire pause' }));
+        expect(fire.mock.calls).toEqual([['clock.seek', 0], ['clock.pause', undefined]]);
+    });
+
+    it('offers no dial for a driven input, and says where it is driven from and what it brings', () => {
+        face('lp');
+        expect(screen.queryByRole('slider', { name: /cutoff/i })).toBeNull();
+        const driven = screen.getByRole('list', { name: 'Driven inputs' });
+        expect(within(driven).getByText('← sweep.value')).toBeTruthy();
+        act(() => {
+            say('sweep.value', '1234.5');
+            for (const flush of frames.splice(0)) flush();
+        });
+        expect(screen.getByLabelText('lp cutoff now').textContent).toBe('1230');
+    });
+
+    it('keeps the dial of an input no wire drives', () => {
+        face('sweep');
+        expect(screen.getAllByRole('slider').length).toBeGreaterThanOrEqual(2);
+        expect(screen.getByText('← lfo.value')).toBeTruthy();
+    });
+
+    it('edits a text input in place, written when the person is done', () => {
+        face('join');
+        const a = screen.getByLabelText('join a') as HTMLInputElement;
+        expect(a.value).toBe('hi');
+        fireEvent.change(a, { target: { value: 'hello' } });
+        expect(updateNodeData).not.toHaveBeenCalled();
+        fireEvent.keyDown(a, { key: 'Enter' });
+        expect(updateNodeData).toHaveBeenCalledWith('join', { a: 'hello' });
+    });
+
+    it('edits a colour input with a colour well, keeping its alpha', () => {
+        face('plasma');
+        const low = screen.getByLabelText('plasma low') as HTMLInputElement;
+        expect(low.value).toBe('#000033');
+        fireEvent.change(low, { target: { value: '#ff0000' } });
+        expect(updateNodeData).toHaveBeenCalledWith('plasma', { low: [1, 0, 0, 1] });
+    });
+
+    it('gives every bytes input a well to load a file, and says what it names', () => {
+        face('sf');
+        expect(screen.getByRole('button', { name: 'sf font: load' })).toBeTruthy();
+        expect((document.querySelector('[data-core-blob-input="sf.font"]') as HTMLInputElement).accept).toBe('.sf2');
+        cleanup();
+        face('sp');
+        const zones = document.querySelectorAll('[data-core-blob]');
+        expect(zones).toHaveLength(8);
+        expect(zones[0]!.textContent).toContain('piano.wav');
+        expect(screen.getByRole('button', { name: 'sp zone1: replace' })).toBeTruthy();
+    });
+
+    it('keeps a control to replace a loaded sample from the keyboard', async () => {
+        render(<CoreLivePanel kind="audio.sample" node={nodes.get('smp')!} />);
+        const replace = await screen.findByRole('button', { name: 'Replace kick.wav…' });
+        const input = document.querySelector('[data-core-sample-input="smp"]') as HTMLInputElement;
+        const chosen = vi.spyOn(input, 'click');
+        replace.focus();
+        expect(document.activeElement).toBe(replace);
+        fireEvent.click(replace);
+        expect(chosen).toHaveBeenCalled();
+    });
+
+    it('picks a voice family by name', () => {
+        render(<CoreLivePanel kind="audio.voice" node={nodes.get('v')!} />);
+        const family = screen.getByLabelText('v family') as HTMLSelectElement;
+        expect(family.value).toBe('8');
+        expect(family.selectedOptions[0]!.textContent).toBe('Strings');
+        fireEvent.change(family, { target: { value: '10' } });
+        expect(updateNodeData).toHaveBeenCalledWith('v', { family: 10 });
+    });
+});

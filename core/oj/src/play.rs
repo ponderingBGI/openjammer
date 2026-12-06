@@ -1,0 +1,201 @@
+//! Running a compiled patch through time: the audio clock in blocks, and
+//! the main clock and every clock of its own at their rates.
+
+use crate::blobs::{Lack, Store};
+use crate::kinds::Library;
+use crate::sandbox::Sandbox;
+use crate::{BLOCK, MAIN_RATE};
+use oj_core::{Beat, Engine, Program, MAIN};
+
+/// A program that is being run, and how far it has come.
+///
+/// Time is counted in audio frames, and [`Beat`] says when the main clock
+/// and every clock of its own tick.
+pub struct Player {
+    engine: Engine,
+    /// The sandbox the nodes run in, with what they recorded.
+    pub sandbox: Sandbox,
+    sample_rate: u32,
+    beat: Beat,
+}
+
+impl Player {
+    /// Load the kinds of `program` and stand at its start.
+    pub fn new(program: Program, library: &Library, sample_rate: u32) -> Result<Player, String> {
+        let mut sandbox = Sandbox::new(BLOCK)?;
+        sandbox.prepare(&program, library)?;
+        let mut player = Player {
+            beat: Beat::new(&program, sample_rate, MAIN_RATE),
+            engine: Engine::new(program, sample_rate as f32, BLOCK),
+            sandbox,
+            sample_rate,
+        };
+        player.start_plugins();
+        Ok(player)
+    }
+
+    /// Open the plugins that are not open yet and line the paths up with
+    /// their latencies, before their first block.
+    fn start_plugins(&mut self) {
+        self.sandbox.plugins.start(self.sample_rate as f32);
+        self.line_up();
+    }
+
+    /// Tell the engine the latencies the plugin hosts reported.
+    fn line_up(&mut self) {
+        for (node, frames) in std::mem::take(&mut self.sandbox.plugins.latencies) {
+            let at = self.engine.program().nodes.iter().position(|n| *n == node);
+            if let Some(at) = at {
+                self.engine.set_latency(at as u32, frames);
+            }
+        }
+    }
+
+    /// How late the patch's sound is, in frames, for what it lines up with
+    /// the plugins in it.
+    pub fn latency(&self) -> u32 {
+        self.engine.latency()
+    }
+
+    /// The engine, to read what a port holds.
+    pub fn engine(&self) -> &Engine {
+        &self.engine
+    }
+
+    /// Give a trigger to an event input of the node with this id, on the
+    /// first frame of the next block. See [`Engine::fire`].
+    pub fn fire(&mut self, node: &str, input: usize, value: f32) -> bool {
+        let at = self.engine.program().nodes.iter().position(|n| n == node);
+        at.is_some_and(|at| self.engine.fire(at as u32, input, value))
+    }
+
+    /// Give the engine the bytes of every `blob:` constant it has not been
+    /// given yet, from `store`. Returns the hashes whose bytes the store
+    /// could not give, with why: the inputs that name them stay empty.
+    pub fn stock(&mut self, store: &mut Store) -> Vec<([u8; 32], Lack)> {
+        let mut lacking = Vec::new();
+        let stored = self.engine.stored();
+        for (hash, given) in &stored {
+            if *given {
+                continue;
+            }
+            match store.get(hash) {
+                Ok(blob) => drop(self.engine.give(hash, &blob)),
+                Err(lack) => lacking.push((*hash, lack)),
+            }
+        }
+        store.forget_all_but(&stored.into_keys().collect());
+        lacking
+    }
+
+    /// Give every input that names `hash` these bytes, which the caller
+    /// checked. Returns whether one does.
+    pub fn give(&mut self, hash: &[u8; 32], blob: &oj_core::Blob) -> bool {
+        self.engine.give(hash, blob)
+    }
+
+    /// Frames run so far.
+    pub fn done(&self) -> usize {
+        self.beat.done() as usize
+    }
+
+    fn run(&mut self, clock: u32, frames: usize) {
+        match clock {
+            MAIN => self.engine.main(&mut self.sandbox, frames),
+            own => self
+                .engine
+                .tick(&mut self.sandbox, own as usize - 2, frames),
+        }
+    }
+
+    /// Before time starts, run every node on the main clock or on a clock of
+    /// its own once for no frames, so its values exist: the first audio block
+    /// reads them, and a rate that something drives is known before the
+    /// first tick is timed.
+    pub fn prime(&mut self) {
+        for clock in self.beat.clocks() {
+            self.run(clock, 0);
+        }
+    }
+
+    /// Run `program` from now on in place of the one that was running. Nodes
+    /// that are in both keep their state, what they last gave and the beat
+    /// of their clocks. When the new program cannot be made ready, the old
+    /// one keeps running and the reason comes back.
+    pub fn swap(&mut self, program: Program, library: &Library) -> Result<(), String> {
+        self.swap_stocked(program, library, None)
+    }
+
+    /// [`Player::swap`], giving the new program the bytes it names from
+    /// `store` before a clock that is new runs: a node of it may read
+    /// them on that first run, as it does when the patch starts.
+    pub fn swap_stocked(
+        &mut self,
+        program: Program,
+        library: &Library,
+        store: Option<&mut Store>,
+    ) -> Result<(), String> {
+        if let Err(reason) = self.sandbox.prepare(&program, library) {
+            // Getting ready may have stopped half way: put the old plan back.
+            let _ = self.sandbox.prepare(self.engine.program(), library);
+            return Err(reason);
+        }
+        let fresh = self.beat.swap(self.engine.program(), &program);
+        let mut engine = Engine::new(program, self.sample_rate as f32, BLOCK);
+        engine.carry(&self.engine);
+        self.engine = engine;
+        if let Some(store) = store {
+            // What it lacks is said by whoever stocks it again.
+            let _ = self.stock(store);
+        }
+        self.start_plugins();
+        // A clock that is new has not run yet: like at the start, it runs
+        // once for no frames so that its rate is known.
+        for clock in fresh {
+            self.run(clock, 0);
+        }
+        Ok(())
+    }
+
+    /// The sample rate the patch runs at.
+    pub fn sample_rate(&self) -> u32 {
+        self.sample_rate
+    }
+
+    /// Run on at another sample rate, between blocks: the nodes keep their
+    /// state and are told the new rate from their next block on, each
+    /// clock's next tick stays as far away in seconds, and the plugins are
+    /// started again at the new rate with the state and values the patch
+    /// gives them. Frames go on being counted from the start.
+    pub fn set_sample_rate(&mut self, sample_rate: u32) {
+        if sample_rate == self.sample_rate {
+            return;
+        }
+        self.sample_rate = sample_rate;
+        self.engine.set_sample_rate(sample_rate as f32);
+        self.beat.set_sample_rate(sample_rate);
+        self.sandbox.plugins.restart_all();
+        self.start_plugins();
+    }
+
+    /// Run one audio block of `frames` frames, at most [`BLOCK`], and then
+    /// every tick of another clock that fell inside it, the earliest first,
+    /// so a clock that reads another sees what it had at that moment.
+    /// `after_tick` is called after each of those with the sandbox and the
+    /// tick's time in seconds.
+    pub fn advance(&mut self, frames: usize, after_tick: &mut dyn FnMut(&mut Sandbox, f64)) {
+        // Notes played live are given in the block that holds their frame.
+        self.sandbox.notes.begin(self.beat.done(), frames);
+        self.sandbox.transports.begin(self.beat.done(), frames);
+        self.engine.block(&mut self.sandbox, frames);
+        self.sandbox.notes.end();
+        if !self.sandbox.plugins.latencies.is_empty() {
+            self.line_up();
+        }
+        self.beat.pass(frames);
+        while let Some(due) = self.beat.tick(&self.engine) {
+            self.run(due.clock, due.frames);
+            after_tick(&mut self.sandbox, due.seconds);
+        }
+    }
+}

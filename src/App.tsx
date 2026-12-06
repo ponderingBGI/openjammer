@@ -2,11 +2,15 @@
  * OpenJammer - Node-based music generation tool
  */
 
-import { useState, useCallback, useEffect, useRef, lazy, Suspense } from 'react';
+import { useState, useCallback, useEffect, useLayoutEffect, useRef, useMemo, lazy, Suspense } from 'react';
 import { Toaster, toast } from 'sonner';
 import { NodeCanvas } from './components/Canvas/NodeCanvas';
-import { Toolbar } from './components/Toolbar/Toolbar';
-import { Breadcrumbs } from './components/Toolbar/Breadcrumbs';
+import { Topbar } from './components/Shell/Topbar';
+import { saveProjectNow } from './components/Shell/saveProjectNow';
+import { TransportPillHost } from './components/Shell/TransportPillHost';
+import { HintBubble } from './components/Shell/HintBubble';
+import { StepGrid } from './components/Shell/StepGrid';
+import { OnboardingHost } from './components/Onboarding/OnboardingHost';
 import { HelpPanel } from './components/Toolbar/HelpPanel';
 // The full settings surface (panels, guides, the low-latency walkthrough) is a
 // modal opened on demand — never part of first paint. Code-split it behind a
@@ -30,14 +34,13 @@ import { AudioHealthPanel } from './components/AudioHealth/AudioHealthPanel';
 import { useEngineHealthToast } from './components/EngineHealthDot/useEngineHealthToast';
 import { PwaUpdatePrompt } from './components/PwaUpdatePrompt';
 import { NativeUpdaterRunner } from './components/NativeUpdaterRunner';
+import { Bench } from './components/Bench/Bench';
 const PluginsPanel = lazy(() =>
     import('./components/Plugins/PluginsPanel').then((module) => ({
       default: module.PluginsPanel,
     })),
 );
-import { CollabControl } from './components/Collab/CollabControl';
 import { MIDIIntegration } from './components/MIDI';
-import { LatencyWarningBanner } from './components/LatencyWarningBanner';
 import { initAudioContext, isAudioReady } from './audio/audioContext';
 import { getExecutor, isTauri } from './audio/executor';
 import type { GraphNode, Connection } from './engine/types';
@@ -45,17 +48,29 @@ import { initMidiVoiceRouting, disposeMidiVoiceRouting } from './midi';
 import { useAudioStore } from './store/audioStore';
 import { useGraphStore } from './store/graphStore';
 import { useProjectStore } from './store/projectStore';
-import { useCanvasStore } from './store/canvasStore';
-import { useKeybindingsStore } from './store/keybindingsStore';
 import { useEngineHealthStore, setEngineLive } from './store/engineHealthStore';
 import { useCrashRecovery } from './persistence/recovery/useCrashRecovery';
 import { useUsbLowLatencyDefault } from './hooks/useUsbLowLatencyDefault';
 import { useAutoDetectedSampleRate } from './hooks/useAutoDetectedSampleRate';
-import { writeEmergencyBackup } from './persistence/recovery';
-import { applyTheme, getSavedThemeId, getThemeById } from '@openjammer/oj-tokens';
-import { isEditableTarget } from './utils/editableTarget';
+import { clearEmergencyBackup, registerEmergencyFlush, writeEmergencyBackup } from './persistence/recovery';
+import { collectSaveData } from './persistence/collectSaveData';
+import { useArrangementStore } from './store/arrangementStore';
+import { getSavedThemeId } from '@openjammer/oj-tokens';
+import { useUiViewStore, type SurfaceId } from './store/uiViewStore';
+import { useOnboardingStore } from './store/onboardingStore';
+import { useBindingSet, useKeymapArbiter, useModalKeymap } from './keymap/useKeymap';
+import { ArrangementSurface } from './components/Arrangement/ArrangementSurface';
+import { ExportHost } from './components/Export';
+import { PianoRollSurfaceHost } from './components/PianoRoll';
 import { logger } from './utils/log';
+import { isCoreMode } from './core/coreSwitch';
+import { coreParts } from './core/coreParts';
+import { getInvoke } from './ai/tauri';
 import './styles/global.css';
+
+function getDocumentVersion(): string {
+  return `${useGraphStore.getState().version}:${useArrangementStore.getState().docVersion}`;
+}
 
 /**
  * Keep native plugin discovery out of the browser's first-paint bundle. The host
@@ -65,44 +80,86 @@ import './styles/global.css';
  */
 function PluginsPanelHost() {
   const [requested, setRequested] = useState(false);
+  const [context, setContext] = useState<'browse' | 'pick' | 'insert'>('browse');
+  /*
+   * The FIRST open happens before the panel exists, so this host is the only
+   * thing that hears that event — which is why the track that asked has to be
+   * carried through here too, not just in the panel's own listener.
+   */
+  const [trackId, setTrackId] = useState<string | null>(null);
+
+  useBindingSet(useMemo(() => ({
+    id: 'plugins-panel-toggle',
+    scope: 'global' as const,
+    entries: [{
+      actionId: 'panel.plugins',
+      run: () => {
+        if (requested) window.dispatchEvent(new CustomEvent('openjammer:toggle-plugins'));
+        else setRequested(true);
+        return true;
+      },
+    }],
+  }), [requested]));
 
   useEffect(() => {
     if (requested) return;
-    const request = () => setRequested(true);
-    const onKey = (event: KeyboardEvent) => {
-      const hit =
-        (event.ctrlKey || event.metaKey) &&
-        event.shiftKey &&
-        event.key.toLowerCase() === 'p';
-      if (!hit) return;
-      event.preventDefault();
-      request();
+    const request = (event: Event) => {
+      const detail = (event as CustomEvent<{ context?: 'browse' | 'pick' | 'insert'; trackId?: string }>).detail;
+      if (detail?.context) setContext(detail.context);
+      setTrackId(detail?.trackId ?? null);
+      setRequested(true);
     };
-    window.addEventListener('keydown', onKey);
     window.addEventListener('openjammer:toggle-plugins', request);
+    window.addEventListener('openjammer:open-browser', request);
     return () => {
-      window.removeEventListener('keydown', onKey);
       window.removeEventListener('openjammer:toggle-plugins', request);
+      window.removeEventListener('openjammer:open-browser', request);
     };
   }, [requested]);
 
   if (!requested) return null;
   return (
     <Suspense fallback={null}>
-      <PluginsPanel initiallyOpen />
+      <PluginsPanel initiallyOpen context={context} trackId={trackId} />
     </Suspense>
   );
 }
 
 function App() {
-  // Native (Tauri) boots straight into a live canvas — no autoplay gate exists
-  // there because sound comes from the Rust/cpal engine over IPC, not Web Audio.
-  // The browser tier still shows the welcome screen (its gesture resumes Web Audio).
-  const [showActivation, setShowActivation] = useState(() => !isTauri());
+  useKeymapArbiter();
   const [showSettings, setShowSettings] = useState(false);
+  // The three-step first run is the ONLY thing that opens over the studio, and
+  // only when no answers have ever been stored. On the browser tier its final
+  // tap is also the autoplay gesture (see OnboardingHost).
+  const onboardingAnswers = useOnboardingStore((s) => s.answers);
+  // On the core (`?core=1`) the page opens a patch the engine serves: the first
+  // run would install a rig into that patch, so it does not open there.
+  const showOnboarding = onboardingAnswers === null && !isCoreMode();
+  // The core's banner comes with its lazy chunk (`core/coreMode.ts`); `null` off the core.
+  const CoreStatusHost = coreParts()?.CoreStatusHost;
+  const [toastTheme, setToastTheme] = useState<'light' | 'dark'>(() =>
+    getSavedThemeId() === 'dark' ? 'dark' : 'light',
+  );
   const setAudioContextReady = useAudioStore((s) => s.setAudioContextReady);
   const audioConfig = useAudioStore((s) => s.audioConfig);
   const updateAudioMetrics = useAudioStore((s) => s.updateAudioMetrics);
+  const surface = useUiViewStore((s) => s.surface);
+  const songNodeId = useUiViewStore((s) => s.songNodeId);
+  const previousSurface = useRef<SurfaceId>(surface);
+  const [exitingSurface, setExitingSurface] = useState<SurfaceId | null>(null);
+
+  useLayoutEffect(() => {
+    if (previousSurface.current === surface) return;
+    const outgoing = previousSurface.current;
+    previousSurface.current = surface;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      setExitingSurface(null);
+      return;
+    }
+    setExitingSurface(outgoing);
+    const timer = window.setTimeout(() => setExitingSurface(null), 120);
+    return () => window.clearTimeout(timer);
+  }, [surface]);
 
   // Calm, deduped engine-dead toast (Phase 2). The ONLY toast the health store
   // raises — DEGRADED stays ambient; a fault storm yields one signal, not many.
@@ -120,20 +177,23 @@ function App() {
   // shutdown — or, after repeated crashes, drop to Safe Mode rather than reopening
   // into a deadly crash cycle. Runs once, before the autosave effects engage.
   const recovery = useCrashRecovery();
+  useModalKeymap('welcome', Boolean(showOnboarding || recovery.safeMode));
 
-  // Initialize theme
   useEffect(() => {
-    const savedId = getSavedThemeId();
-    const theme = getThemeById(savedId);
-    if (theme) applyTheme(theme);
+    const syncToastTheme = () => {
+      setToastTheme(getSavedThemeId() === 'dark' ? 'dark' : 'light');
+    };
+    window.addEventListener('openjammer:theme-change', syncToastTheme);
+    window.addEventListener('storage', syncToastTheme);
+    return () => {
+      window.removeEventListener('openjammer:theme-change', syncToastTheme);
+      window.removeEventListener('storage', syncToastTheme);
+    };
   }, []);
 
-  // Check if audio is already ready
+  // Check if audio is already ready (a hot reload, or a second mount).
   useEffect(() => {
-    if (isAudioReady()) {
-      setShowActivation(false);
-      setAudioContextReady(true);
-    }
+    if (isAudioReady()) setAudioContextReady(true);
   }, [setAudioContextReady]);
 
   // Listen for settings toggle event (custom event)
@@ -146,7 +206,9 @@ function App() {
   // Initialize AudioGraphManager when audio context is ready
   const isAudioContextReady = useAudioStore((s) => s.isAudioContextReady);
   useEffect(() => {
-    if (!isAudioContextReady) return;
+    // On the core the graph store is a projection of the served patch: the old
+    // engine must not lower it. Sound on the core comes from `oj serve` / `oj-web`.
+    if (!isAudioContextReady || isCoreMode()) return;
 
     // Create subscription wrappers for graph store.
     // Zustand's subscribe returns an unsubscribe function. CRITICAL: the executor
@@ -229,23 +291,24 @@ function App() {
 
   const saveTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Initialize to null to defer initialization until after hydration (inside useEffect)
-  const lastVersionRef = useRef<number | null>(null);
+  const lastVersionRef = useRef<string | null>(null);
   const isSavingRef = useRef(false);
 
   // Autosave when graph changes (debounced) - using version counter for efficient change detection
   useEffect(() => {
-    // Only autosave if a project is open
-    if (!projectName || !projectHandleKey) return;
+    // Only autosave if a project is open. On the core the engine writes the
+    // patch and layout files itself, edit by edit.
+    if (!projectName || !projectHandleKey || isCoreMode()) return;
 
     // Initialize version ref with current state (after hydration is complete)
     if (lastVersionRef.current === null) {
-      lastVersionRef.current = useGraphStore.getState().version;
+      lastVersionRef.current = getDocumentVersion();
     }
 
     // Subscribe to graph changes
-    const unsubscribe = useGraphStore.subscribe((state) => {
+    const scheduleSave = () => {
       // Skip if version hasn't changed (efficient O(1) check vs O(n) JSON.stringify)
-      if (state.version === lastVersionRef.current) return;
+      if (getDocumentVersion() === lastVersionRef.current) return;
 
       // Clear existing timeout
       if (saveTimeoutRef.current) {
@@ -256,21 +319,12 @@ function App() {
       saveTimeoutRef.current = setTimeout(async () => {
         if (isSavingRef.current) return;
 
-        const currentVersion = useGraphStore.getState().version;
+        const currentVersion = getDocumentVersion();
         if (currentVersion === lastVersionRef.current) return;
 
         isSavingRef.current = true;
         try {
-          const graphData = {
-            nodes: Array.from(useGraphStore.getState().nodes.values()),
-            edges: Array.from(useGraphStore.getState().connections.values()),
-            viewport: {
-              x: useCanvasStore.getState().pan.x,
-              y: useCanvasStore.getState().pan.y,
-              zoom: useCanvasStore.getState().zoom,
-            },
-          };
-          await saveProject(graphData);
+          await saveProject(collectSaveData());
           lastVersionRef.current = currentVersion;
         } catch (err) {
           console.error('[Autosave] Failed:', err);
@@ -278,10 +332,13 @@ function App() {
           isSavingRef.current = false;
         }
       }, 3000);
-    });
+    };
+    const unsubscribeGraph = useGraphStore.subscribe(scheduleSave);
+    const unsubscribeArrangement = useArrangementStore.subscribe(scheduleSave);
 
     return () => {
-      unsubscribe();
+      unsubscribeGraph();
+      unsubscribeArrangement();
       if (saveTimeoutRef.current) {
         clearTimeout(saveTimeoutRef.current);
       }
@@ -290,28 +347,19 @@ function App() {
 
   // Periodic backup save every 30 seconds (checks if version changed)
   useEffect(() => {
-    if (!projectName || !projectHandleKey) return;
+    if (!projectName || !projectHandleKey || isCoreMode()) return;
 
     const interval = setInterval(async () => {
       if (isSavingRef.current) return;
 
-      const currentVersion = useGraphStore.getState().version;
+      const currentVersion = getDocumentVersion();
 
       // Skip if nothing changed since last save
       if (currentVersion === lastVersionRef.current) return;
 
       isSavingRef.current = true;
       try {
-        const graphData = {
-          nodes: Array.from(useGraphStore.getState().nodes.values()),
-          edges: Array.from(useGraphStore.getState().connections.values()),
-          viewport: {
-            x: useCanvasStore.getState().pan.x,
-            y: useCanvasStore.getState().pan.y,
-            zoom: useCanvasStore.getState().zoom,
-          },
-        };
-        await saveProject(graphData);
+        await saveProject(collectSaveData());
         lastVersionRef.current = currentVersion;
       } catch (err) {
         console.error('[Autosave] Periodic backup failed:', err);
@@ -325,14 +373,14 @@ function App() {
 
   // Save on tab close/switch
   useEffect(() => {
-    if (!projectName || !projectHandleKey) return;
+    if (!projectName || !projectHandleKey || isCoreMode()) return;
 
     const handleVisibilityChange = async () => {
       if (document.hidden && !isSavingRef.current) {
         // Set flag immediately to prevent race conditions
         isSavingRef.current = true;
 
-        const currentVersion = useGraphStore.getState().version;
+        const currentVersion = getDocumentVersion();
 
         // Skip if nothing changed since last save
         if (currentVersion === lastVersionRef.current) {
@@ -342,16 +390,7 @@ function App() {
 
         // Save immediately when tab is hidden
         try {
-          const graphData = {
-            nodes: Array.from(useGraphStore.getState().nodes.values()),
-            edges: Array.from(useGraphStore.getState().connections.values()),
-            viewport: {
-              x: useCanvasStore.getState().pan.x,
-              y: useCanvasStore.getState().pan.y,
-              zoom: useCanvasStore.getState().zoom,
-            },
-          };
-          await saveProject(graphData);
+          await saveProject(collectSaveData());
           lastVersionRef.current = currentVersion;
         } catch (err) {
           console.error('[Autosave] Failed on tab switch:', err);
@@ -373,129 +412,131 @@ function App() {
   // native fsync tiers are Track B P1. The previous code wrote this blob only
   // when a folder was connected AND never read it back on boot.
   useEffect(() => {
+    // The core's patch is on disk already; a backup of its projection would
+    // be restored into the old engine's document on the next plain boot.
+    if (isCoreMode()) return;
     let timer: ReturnType<typeof setTimeout> | null = null;
-    let lastBackupVersion = useGraphStore.getState().version;
+    let lastBackupVersion = getDocumentVersion();
 
     const flush = () => {
-      const s = useGraphStore.getState();
-      // Nothing meaningful to back up — don't clobber a good backup with empty.
-      if (s.nodes.size === 0 && s.connections.size === 0) return;
+      const saveData = collectSaveData();
+      if (saveData.nodes.length === 0 && saveData.edges.length === 0 && !saveData.arrangement) {
+        /*
+         * An empty document IS the document. This used to return early — "don't
+         * clobber a good backup with empty" — which only ever affected the
+         * canvas, and `zustand/persist` owned that anyway. Now that a clean boot
+         * RESTORES from this blob, keeping the old one means a player who
+         * deliberately cleared everything is handed the deleted song back on
+         * their next reopen. So an emptied document clears the backup instead of
+         * leaving a ghost of itself on disk.
+         */
+        clearEmergencyBackup();
+        return;
+      }
       writeEmergencyBackup({
-        nodes: Array.from(s.nodes.values()),
-        edges: Array.from(s.connections.values()),
+        ...saveData,
         projectName: useProjectStore.getState().name,
       });
     };
 
-    const unsubscribe = useGraphStore.subscribe((state) => {
-      if (state.version === lastBackupVersion) return;
-      lastBackupVersion = state.version;
+    const scheduleBackup = () => {
+      const currentVersion = getDocumentVersion();
+      if (currentVersion === lastBackupVersion) return;
+      lastBackupVersion = currentVersion;
       if (timer) clearTimeout(timer);
       timer = setTimeout(flush, 2000);
-    });
+    };
+    const unsubscribeGraph = useGraphStore.subscribe(scheduleBackup);
+    const unsubscribeArrangement = useArrangementStore.subscribe(scheduleBackup);
 
-    // Final flush on page hide (the hook marks the clean exit separately). No
-    // "leave site?" prompt: with durable autosave the work is recoverable, so we
-    // never nag the performer on the way out.
-    const onPageHide = () => flush();
-    window.addEventListener('pagehide', onPageHide);
+    // The final flush on the way out is NOT a second `pagehide` listener: it is
+    // registered here and CALLED by the recovery hook's one handler, immediately
+    // before it writes the clean-exit marker. A marker that says "closed
+    // cleanly" over a backup up to 2s stale is how the song used to be lost
+    // (UX-INV Q3, risk 1), and listener registration order is not an ordering.
+    // No "leave site?" prompt either: with durable autosave the work is
+    // recoverable, so we never nag the performer on the way out.
+    const unregisterFlush = registerEmergencyFlush(flush);
 
     return () => {
-      unsubscribe();
-      window.removeEventListener('pagehide', onPageHide);
+      unsubscribeGraph();
+      unsubscribeArrangement();
+      unregisterFlush();
       if (timer) clearTimeout(timer);
     };
   }, []);
 
-  // Global keyboard shortcut for save (Ctrl+S / Cmd+S)
-  useEffect(() => {
-    const { matchesAction } = useKeybindingsStore.getState();
+  useBindingSet(useMemo(() => ({
+    id: 'app-global',
+    scope: 'global' as const,
+    entries: [
+      {
+        actionId: 'file.save',
+        run: () => {
+          saveProjectNow();
+          return true;
+        },
+      },
+      {
+        actionId: 'window.focusHost',
+        run: () => { void getInvoke()?.('plugin_window_focus_host'); return true; },
+      },
+      {
+        actionId: 'view.toggleArrangement',
+        run: () => {
+          const current = useUiViewStore.getState().surface;
+          const next = current === 'canvas' ? 'arrangement' : current === 'pianoroll' ? 'arrangement' : 'canvas';
+          if (current === 'pianoroll') useUiViewStore.getState().closePianoRoll();
+          else useUiViewStore.getState().toggle();
+          requestAnimationFrame(() => {
+            document.querySelector<HTMLElement>(`[data-surface-root="${next}"]`)?.focus({ preventScroll: true });
+          });
+          return true;
+        },
+      },
+      ...Array.from({ length: 9 }, (_, index) => ({
+        actionId: `mode.${index + 1}`,
+        run: () => {
+          useAudioStore.getState().setCurrentMode(index + 1);
+          return true;
+        },
+      })),
+    ],
+  }), []));
 
-    const handleKeyDown = async (e: KeyboardEvent) => {
-      // Skip if typing in an editable control.
-      if (isEditableTarget(e.target)) return;
-
-      // Handle Ctrl+S / Cmd+S - Save project
-      if (matchesAction(e, 'file.save')) {
-        e.preventDefault();
-
-        // Only save if a project is open
-        if (!projectName || !projectHandleKey) {
-          // Dispatch event to trigger new project creation in Toolbar
-          window.dispatchEvent(new CustomEvent('openjammer:new-project'));
+  /**
+   * Unlock audio. Called from the FINAL onboarding tap and from the transport
+   * pill's play button — both are real user gestures, and both call this
+   * synchronously so the AudioContext is constructed on the gesture's own stack.
+   * The browser's autoplay policy inspects exactly that.
+   */
+  const handleActivate = useCallback(() => {
+    void (async () => {
+      try {
+        await initAudioContext({
+          sampleRate: audioConfig.sampleRate,
+          latencyHint: audioConfig.latencyHint,
+          lowLatencyMode: audioConfig.lowLatencyMode
+        });
+        setAudioContextReady(true);
+        // Latency is no longer read here. It is polled centrally from the ACTIVE
+        // executor's backend (the effect below), so the native cpal stream and the
+        // browser AudioContext never get confused for one another.
+      } catch (err) {
+        console.error('Failed to initialize audio:', err);
+        // On native, sound is the Rust/cpal engine over IPC — it does NOT need the
+        // Web AudioContext. If construction failed here, still boot the engine and
+        // unlock the tools; never let a Web-Audio failure block the native canvas.
+        if (isTauri()) {
+          setAudioContextReady(true);
           return;
         }
-
-        // Check if already saving
-        if (useProjectStore.getState().isSaving) return;
-
-        try {
-          const graphData = {
-            nodes: Array.from(useGraphStore.getState().nodes.values()),
-            edges: Array.from(useGraphStore.getState().connections.values()),
-            viewport: {
-              x: useCanvasStore.getState().pan.x,
-              y: useCanvasStore.getState().pan.y,
-              zoom: useCanvasStore.getState().zoom,
-            },
-          };
-          await saveProject(graphData);
-          toast.success('Project saved');
-        } catch (err) {
-          console.error('[Save] Failed:', err);
-          toast.error(`Failed to save project: ${(err as Error).message}`);
-        }
+        toast.error('Could not start audio', {
+          description:
+            'Check your browser/OS audio permissions and device, then try again. Open “Audio health” (Ctrl/Cmd+Shift+H) or ask the AI for help.',
+        });
       }
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [projectName, projectHandleKey, saveProject]);
-
-  // Initialize audio context on user gesture
-  const handleActivate = useCallback(async () => {
-    try {
-      await initAudioContext({
-        sampleRate: audioConfig.sampleRate,
-        latencyHint: audioConfig.latencyHint,
-        lowLatencyMode: audioConfig.lowLatencyMode
-      });
-      setAudioContextReady(true);
-      setShowActivation(false);
-
-      // One-time first-run hint: the fastest path to a first sound. Shown once
-      // (localStorage-gated), dismissible, never blocking.
-      try {
-        if (!localStorage.getItem('oj-first-run-done')) {
-          localStorage.setItem('oj-first-run-done', '1');
-          toast('🎹 Make your first sound', {
-            description:
-              'Right-click the canvas → add a Keyboard and an Instrument, connect them to a Speaker, then press the Q–P keys. Press ? for help, or Ctrl/Cmd+K to ask the AI to build it for you.',
-            duration: 12000,
-          });
-        }
-      } catch {
-        // localStorage may be unavailable (private mode) — the hint is optional.
-      }
-
-      // Latency is no longer read here. It is polled centrally from the ACTIVE
-      // executor's backend (the effect below), so the native cpal stream and the
-      // browser AudioContext never get confused for one another.
-    } catch (err) {
-      console.error('Failed to initialize audio:', err);
-      // On native, sound is the Rust/cpal engine over IPC — it does NOT need the
-      // Web AudioContext. If construction failed here, still boot the engine and
-      // unlock the tools; never let a Web-Audio failure block the native canvas.
-      if (isTauri()) {
-        setAudioContextReady(true);
-        setShowActivation(false);
-        return;
-      }
-      toast.error('Could not start audio', {
-        description:
-          'Check your browser/OS audio permissions and device, then try again. Open “Audio health” (Ctrl/Cmd+Shift+H) or ask the AI for help.',
-      });
-    }
+    })();
   }, [setAudioContextReady, audioConfig]);
 
   // Native (Tauri) auto-start: no autoplay gate. Run the same activation sequence
@@ -553,89 +594,42 @@ function App() {
         </Suspense>
       )}
 
-      {/* Welcome screen (browser tier only — native auto-starts, see useState above).
-          Suppressed in Safe Mode: SafeModeScreen is its own aria-modal dialog, and
-          two modal dialogs must never co-render (a held note beats a glitch — one
-          calm surface at a time). */}
-      {showActivation && !recovery.safeMode && (
-        <div
-          className="oj-welcome"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="oj-welcome-title"
-          onKeyDown={(e) => {
-            // 2-element focus loop — aria-modal is asserted, so keep Tab inside.
-            if (e.key !== 'Tab') return;
-            const focusables = e.currentTarget.querySelectorAll<HTMLElement>(
-              '.oj-welcome-option'
-            );
-            if (focusables.length === 0) return;
-            const first = focusables[0];
-            const last = focusables[focusables.length - 1];
-            if (e.shiftKey && document.activeElement === first) {
-              e.preventDefault();
-              last.focus();
-            } else if (!e.shiftKey && document.activeElement === last) {
-              e.preventDefault();
-              first.focus();
-            }
-          }}
-        >
-          <div className="oj-welcome-card">
-            <h1 id="oj-welcome-title" className="oj-welcome-title">
-              OpenJammer
-            </h1>
-            <p className="oj-welcome-intro">
-              A sketchbook you can play. Pick how you want to start.
-            </p>
+      {/* The first run: three taps over the REAL studio, blurred behind it.
+          Suppressed in Safe Mode — two aria-modal dialogs must never co-render
+          (a held note beats a glitch: one calm surface at a time). */}
+      {!recovery.safeMode && !isCoreMode() && <OnboardingHost onActivate={handleActivate} />}
 
-            <button
-              type="button"
-              className="oj-welcome-option oj-welcome-option--primary"
-              onClick={handleActivate}
-              autoFocus
-            >
-              <span className="oj-welcome-option-main">
-                <span className="oj-welcome-option-label">
-                  Play here in your browser
-                </span>
-                <span className="oj-welcome-option-sub">
-                  Start instantly — honest ~15–25&nbsp;ms latency in the browser.
-                </span>
-              </span>
-              <span className="oj-welcome-option-glyph" aria-hidden="true">
-                &rarr;
-              </span>
-            </button>
-
-            <a
-              className="oj-welcome-option oj-welcome-option--secondary"
-              href="/download"
-            >
-              <span className="oj-welcome-option-main">
-                <span className="oj-welcome-option-label">
-                  Download the desktop app
-                </span>
-                <span className="oj-welcome-option-sub">
-                  Under-5&nbsp;ms MIDI→audio, plus hosted VST3 / AU / CLAP.
-                </span>
-              </span>
-              <span className="oj-welcome-option-glyph" aria-hidden="true">
-                &darr;
-              </span>
-            </a>
-          </div>
-        </div>
-      )}
-
-      {/* Main Canvas */}
-      <NodeCanvas />
-
-      {/* Toolbar + Breadcrumbs */}
-      <div className="toolbar-wrapper">
-        <Toolbar />
-        <Breadcrumbs />
+      <div
+        className={`surface-layer ${surface === 'canvas' ? 'surface-transition-in' : exitingSurface === 'canvas' ? 'surface-transition-out' : ''}`}
+        data-surface-root="canvas"
+        tabIndex={-1}
+        hidden={surface !== 'canvas' && exitingSurface !== 'canvas'}
+        inert={surface !== 'canvas' ? true : undefined}
+        aria-hidden={surface !== 'canvas'}
+      >
+        <NodeCanvas />
       </div>
+
+      <ArrangementSurface
+        active={surface === 'arrangement'}
+        visible={surface === 'arrangement' || exitingSurface === 'arrangement'}
+        transition={surface === 'arrangement' ? 'in' : exitingSurface === 'arrangement' ? 'out' : undefined}
+        songNodeId={songNodeId}
+        onOpenSettings={() => setShowSettings(true)}
+      />
+      <PianoRollSurfaceHost
+        active={surface === 'pianoroll'}
+        visible={surface === 'pianoroll' || exitingSurface === 'pianoroll'}
+        transition={surface === 'pianoroll' ? 'in' : exitingSurface === 'pianoroll' ? 'out' : undefined}
+      />
+
+      <div className="sr-only" aria-live="polite">
+        {surface === 'canvas' ? 'Canvas surface active' : surface === 'pianoroll' ? 'Piano roll surface active' : 'Arrangement surface active'}
+      </div>
+
+      {/* The app shell: one rule at the top, one transport floating under it. */}
+      <Topbar onOpenSettings={() => setShowSettings(true)} />
+      <TransportPillHost onRequestAudio={handleActivate} />
 
       {/* Settings Panel */}
       {showSettings && (
@@ -647,9 +641,13 @@ function App() {
       {/* Command Bar (Ctrl/Cmd+K) - host stays eager; heavy palette UI loads on demand. */}
       <CommandBarHost />
 
+      {/* One export surface shared by transport, Ctrl/Cmd+Shift+E, palette, and agent. */}
+      <ExportHost />
+
       {/* DevLog panel (L4) — the on-device structured-log surface; the AI agent
           reads the same store. Toggled via the command palette / openjammer:toggle-devlog. */}
       <DevLogPanel />
+      <Bench />
 
       {/* L5 one-click "report a problem" reporter — captures a redacted log bundle. */}
       <IssueReporter />
@@ -667,22 +665,22 @@ function App() {
       {/* Plugins (§3) — discover your installed CLAP/VST3 plugins (desktop host). */}
       <PluginsPanelHost />
 
-      {/* Collaboration Share/Join control + peer list (U23 — collab state plane) */}
-      <CollabControl />
+      {/* Canvas companions: the beginner's one sentence, the beat rig's groove,
+          and the shortcut card whose default follows the persona. */}
+      {surface === 'canvas' && !showOnboarding && <HintBubble />}
+      {surface === 'canvas' && <StepGrid />}
+      {surface === 'canvas' && <HelpPanel />}
 
-      {/* Help Panel */}
-      <HelpPanel />
+      {/* On the core (`?core=1`): the engine connection and its refusals, on screen. */}
+      {CoreStatusHost && <CoreStatusHost />}
 
       {/* MIDI Integration - device detection, browser, and node creation */}
       <MIDIIntegration />
 
-      {/* Latency Warning Banner - shows when latency is too high */}
-      <LatencyWarningBanner onOpenSettings={() => setShowSettings(true)} />
-
       {/* Toast Notifications */}
       <Toaster
+        theme={toastTheme}
         position="top-left"
-        richColors
         expand={true}
         visibleToasts={5}
         gap={12}

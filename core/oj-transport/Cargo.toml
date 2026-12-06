@@ -1,0 +1,13 @@
+[package]
+name = "oj-transport"
+description = "The transport of a patch, the host kind ctl.transport: tempo, meter, loop and tempo maps, beats on their exact frames. Run by the oj host and by the core in a page."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+oj-core = { path = "../oj-core" }
+# Tempo glides worked out the same on every computer and in a page (std's
+# logarithm and exponential are the platform's). MIT; already in the tree.
+libm = "0.2.16"

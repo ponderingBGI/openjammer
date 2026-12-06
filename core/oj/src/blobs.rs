@@ -1,0 +1,331 @@
+//! Stored bytes: what the `blob:` constants of a patch stand for.
+//!
+//! A patch names bytes it does not hold, such as a sample, by their SHA-256:
+//! `set kick.sample blob:<hash>:kick.wav`. The bytes lie in a folder beside
+//! the patch, `<patch>.blobs`, one file a blob, named by its hash. A folder
+//! that many patches share is looked in after it: `OJ_BLOBS`, or
+//! `~/.local/share/openjammer/blobs`. Every file is checked against its name
+//! when it is read, so a damaged or swapped file is never given to a kind.
+//!
+//! A patch whose bytes are not here still loads and runs: the input that
+//! names them is empty until they come, and the engine says once what is
+//! missing. That is how a patch arrives before its samples.
+
+use crate::hash;
+use oj_core::abi::MAX_BLOB;
+use oj_core::{Blob, Const, Patch};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
+
+/// The most bytes of a blob one line of the engine's conversation carries,
+/// before base64. A line of base64 of this many bytes fits well inside the
+/// longest line a client may send.
+pub const PIECE: usize = 384 * 1024;
+
+/// The folder of stored bytes beside a patch: `<patch>.blobs`.
+pub fn own_dir(patch: &Path) -> PathBuf {
+    let mut name = patch.as_os_str().to_owned();
+    name.push(".blobs");
+    PathBuf::from(name)
+}
+
+/// The folder of stored bytes that patches share: `OJ_BLOBS`, or
+/// `~/.local/share/openjammer/blobs`. An empty `OJ_BLOBS` means none.
+pub fn shared_dir() -> Option<PathBuf> {
+    match std::env::var_os("OJ_BLOBS") {
+        Some(dir) if dir.is_empty() => None,
+        Some(dir) => Some(PathBuf::from(dir)),
+        None => {
+            let home = std::env::var_os("HOME").filter(|h| !h.is_empty())?;
+            Some(Path::new(&home).join(".local/share/openjammer/blobs"))
+        }
+    }
+}
+
+/// Why the bytes of a hash could not be had.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Lack {
+    /// No folder holds a file of that name.
+    Missing,
+    /// The file is there and is not the bytes its name says, or is larger
+    /// than a blob may be.
+    Damaged(PathBuf),
+}
+
+/// What a patch says about one hash it names.
+#[derive(Debug, Clone, Default)]
+pub struct Named {
+    /// The names written after the hash, such as `kick.wav`.
+    pub names: BTreeSet<String>,
+    /// The inputs that name it, as `node.port`.
+    pub ports: Vec<String>,
+}
+
+/// Every hash the `blob:` constants of a patch name.
+pub fn named(patch: &Patch) -> BTreeMap<[u8; 32], Named> {
+    let mut all: BTreeMap<[u8; 32], Named> = BTreeMap::new();
+    for node in &patch.nodes {
+        for (port, value) in &node.sets {
+            if let Const::Blob { hash, name } = value {
+                let named = all.entry(*hash).or_default();
+                if !name.is_empty() {
+                    named.names.insert(name.clone());
+                }
+                named.ports.push(format!("{}.{port}", node.id));
+            }
+        }
+    }
+    all
+}
+
+/// `blob:<hash>` with its first name, and the inputs that read it, for
+/// messages.
+pub fn describe(hash: &[u8; 32], named: Option<&Named>) -> String {
+    let name = named
+        .and_then(|n| n.names.iter().next())
+        .map_or_else(String::new, |n| format!(":{n}"));
+    let ports = named.map_or_else(String::new, |n| {
+        format!(" (read by {})", n.ports.join(", "))
+    });
+    format!("blob:{}{name}{ports}", hash::hex(hash))
+}
+
+/// A name for people made from a file's name: the characters a name may
+/// hold, others as `-`.
+pub fn readable(file: &Path) -> String {
+    let name = file.file_name().unwrap_or_default().to_string_lossy();
+    let kept: String = name
+        .chars()
+        .map(
+            |c| match c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.') {
+                true => c,
+                false => '-',
+            },
+        )
+        .collect();
+    kept.trim_matches('-').to_string()
+}
+
+/// The bytes of one patch: its own folder, the shared one, and what was
+/// already read.
+pub struct Store {
+    /// `<patch>.blobs`.
+    pub own: PathBuf,
+    /// The shared folder, when there is one.
+    pub shared: Option<PathBuf>,
+    read: HashMap<[u8; 32], Blob>,
+}
+
+impl Store {
+    /// The store of the patch at `patch`.
+    pub fn beside(patch: &Path) -> Store {
+        Store {
+            own: own_dir(patch),
+            shared: shared_dir(),
+            read: HashMap::new(),
+        }
+    }
+
+    /// The file that holds a hash, and whether it is in the shared folder.
+    /// The file is not read.
+    pub fn locate(&self, hash: &[u8; 32]) -> Option<(PathBuf, bool)> {
+        let name = hash::hex(hash);
+        let own = Some((self.own.join(&name), false));
+        let shared = self.shared.as_ref().map(|dir| (dir.join(&name), true));
+        [own, shared]
+            .into_iter()
+            .flatten()
+            .find(|(file, _)| file.is_file())
+    }
+
+    /// The bytes a hash names, checked. Bytes read once are kept in memory
+    /// and handed out as the same blob, so every input that names them
+    /// shares one.
+    pub fn get(&mut self, hash: &[u8; 32]) -> Result<Blob, Lack> {
+        if let Some(blob) = self.read.get(hash) {
+            return Ok(blob.clone());
+        }
+        let (file, _) = self.locate(hash).ok_or(Lack::Missing)?;
+        let damaged = || Lack::Damaged(file.clone());
+        let size = std::fs::metadata(&file).map_err(|_| damaged())?.len();
+        if size > MAX_BLOB as u64 {
+            return Err(damaged());
+        }
+        let bytes = std::fs::read(&file).map_err(|_| damaged())?;
+        if hash::of(&bytes) != *hash {
+            return Err(damaged());
+        }
+        let blob = Blob::from(bytes);
+        self.read.insert(*hash, blob.clone());
+        Ok(blob)
+    }
+
+    /// Let go of the bytes read for hashes not in `keep`.
+    pub fn forget_all_but(&mut self, keep: &BTreeSet<[u8; 32]>) {
+        self.read.retain(|hash, _| keep.contains(hash));
+    }
+
+    /// Keep `bytes` in the patch's own folder. Returns their hash.
+    pub fn put(&mut self, bytes: &[u8]) -> Result<[u8; 32], String> {
+        let hash = put_in(&self.own, bytes)?;
+        self.read.insert(hash, Blob::from(bytes));
+        Ok(hash)
+    }
+}
+
+/// Keep `bytes` in `dir` under their hash. Bytes that are there already are
+/// not written again. Returns their hash.
+pub fn put_in(dir: &Path, bytes: &[u8]) -> Result<[u8; 32], String> {
+    if bytes.len() > MAX_BLOB {
+        return Err(format!(
+            "{} bytes is more than a blob may hold ({MAX_BLOB} bytes)",
+            bytes.len()
+        ));
+    }
+    let hash = hash::of(bytes);
+    let file = dir.join(hash::hex(&hash));
+    let there = std::fs::read(&file).is_ok_and(|was| hash::of(&was) == hash);
+    if !there {
+        // Written beside its name and moved into place, so that a reader
+        // never finds half a blob.
+        let beside = dir.join(format!("{}.{}.tmp", hash::hex(&hash), std::process::id()));
+        let written = std::fs::create_dir_all(dir)
+            .and_then(|()| std::fs::write(&beside, bytes))
+            .and_then(|()| std::fs::rename(&beside, &file));
+        if let Err(e) = written {
+            let _ = std::fs::remove_file(&beside);
+            return Err(format!("{}: {e}", file.display()));
+        }
+    }
+    Ok(hash)
+}
+
+/// The hashes whose files lie in `dir`, whatever they hold.
+pub fn listed(dir: &Path) -> Vec<[u8; 32]> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut found: Vec<[u8; 32]> = entries
+        .flatten()
+        .filter_map(|entry| hash::parse_hex(entry.file_name().to_str()?))
+        .collect();
+    found.sort();
+    found
+}
+
+/// Every hash a patch and its merge log name. Content that only the log
+/// names may still come back with a merge, so it counts as used. A log
+/// that is there but cannot be read is an error: what it names is not
+/// known, so nothing may be taken for unused.
+pub fn used(path: &Path, patch: &Patch) -> Result<BTreeSet<[u8; 32]>, String> {
+    let mut all: BTreeSet<[u8; 32]> = named(patch).into_keys().collect();
+    let file = crate::sync::log_file(path);
+    let log = match std::fs::read_to_string(&file) {
+        Ok(log) => log,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(format!("{}: {e}", file.display())),
+    };
+    let doc = oj_core::Doc::parse(&log).map_err(|errors| {
+        let first = errors.first().map(ToString::to_string).unwrap_or_default();
+        format!("{}: cannot be read: {first}", file.display())
+    })?;
+    for stamped in doc.ops() {
+        let value = match &stamped.op {
+            oj_core::Op::Set { value, .. } => Some(value),
+            _ => None,
+        };
+        let sets = match &stamped.op {
+            oj_core::Op::Node { sets, .. } => sets.iter().map(|(_, v)| v).collect(),
+            _ => Vec::new(),
+        };
+        for value in value.into_iter().chain(sets) {
+            if let Const::Blob { hash, .. } = value {
+                all.insert(*hash);
+            }
+        }
+    }
+    Ok(all)
+}
+
+/// What [`bring`] did: a line for each blob it copied, and one for each
+/// it could not.
+#[derive(Debug, Default)]
+pub struct Brought {
+    /// The blobs copied.
+    pub said: Vec<String>,
+    /// The blobs that were to be copied and could not be.
+    pub failed: Vec<String>,
+}
+
+/// Copy into the patch's own folder the bytes it names that lie only in
+/// `from`, a folder of stored bytes such as the shared one or another
+/// copy's, or that lie damaged in its own. Each is checked.
+pub fn bring(path: &Path, patch: &Patch, from: &Path) -> Brought {
+    let own = own_dir(path);
+    let mut brought = Brought::default();
+    for (hash, named) in named(patch) {
+        let name = hash::hex(&hash);
+        let whole = std::fs::read(own.join(&name)).is_ok_and(|b| hash::of(&b) == hash);
+        if whole {
+            continue;
+        }
+        let Ok(bytes) = std::fs::read(from.join(&name)) else {
+            continue;
+        };
+        if hash::of(&bytes) != hash {
+            continue;
+        }
+        let what = describe(&hash, Some(&named));
+        match put_in(&own, &bytes) {
+            Ok(_) => brought
+                .said
+                .push(format!("took {what} from {}", from.display())),
+            Err(e) => brought.failed.push(format!(
+                "{what} was not copied beside {}: {e}",
+                path.display()
+            )),
+        }
+    }
+    brought
+}
+
+/// A line for each hash of `patch` whose bytes could not be had.
+pub fn lacking(path: &Path, patch: &Patch, store: &mut Store) -> Vec<String> {
+    let named = named(patch);
+    let mut lines = Vec::new();
+    for hash in named.keys() {
+        if let Err(lack) = store.get(hash) {
+            lines.push(say_lack(path, store, hash, named.get(hash), &lack));
+        }
+    }
+    lines
+}
+
+/// What is wrong with the bytes of one hash, in words.
+pub fn say_lack(
+    path: &Path,
+    store: &Store,
+    hash: &[u8; 32],
+    named: Option<&Named>,
+    lack: &Lack,
+) -> String {
+    let what = describe(hash, named);
+    match lack {
+        Lack::Missing => {
+            let shared = store
+                .shared
+                .as_ref()
+                .map_or_else(String::new, |dir| format!(" or {}", dir.display()));
+            format!(
+                "{}: {what} is not in {}{shared}: the input is empty until it comes",
+                path.display(),
+                store.own.display()
+            )
+        }
+        Lack::Damaged(file) => format!(
+            "{}: {what}: {} is not the bytes its name says, so the input is empty",
+            path.display(),
+            file.display()
+        ),
+    }
+}
