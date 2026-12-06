@@ -6,6 +6,15 @@ A beat here is a quarter note, which is what a tempo in BPM counts. A position, 
 
 **One per patch, followed without wires.** An input of another kind that says `from=ctl.transport.<output>` in its manifest reads that output of the patch's one transport when nothing is wired or set into it: `audio.click` follows `click` this way. With two transports such an input must be wired to one, and `oj check` says so.
 
+A metronome in 3/4 at 96 BPM, which needs no wire into the click:
+
+```
+node clock ctl.transport bpm=96 per_bar=3
+node click audio.click
+node out   audio.out
+wire click.audio -> out.audio
+```
+
 ## Inputs
 
 | Input | What it does |
@@ -58,10 +67,3 @@ oj tell song.oj transport loop 0 16
 ```
 
 Play, pause, stop and seek are not edits: nothing is written. Tempo, meter, loop and count-in are ops on the inputs above, kept in the patch and told as `op` lines. Every client hears a `transport` line when the transport's motion, place, loop or map changes, and when its tempo or meter changes (at most 30 times a second).
-
-```
-node clock ctl.transport bpm=96 per_bar=3
-node click audio.click
-node out   audio.out
-wire click.audio -> out.audio
-```
