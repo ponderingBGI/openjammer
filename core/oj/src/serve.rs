@@ -387,9 +387,6 @@ pub fn serve(
     };
     let mut player = Player::new(program, &loaded.library, sample_rate).map_err(|e| vec![e])?;
     player.sandbox.results.dir = crate::results_dir();
-    if let Some(input) = &mut input {
-        input.start().map_err(|e| vec![e])?;
-    }
     // A served patch is heard as it is made: a plugin that is late is let
     // go for that block rather than waited for.
     player.sandbox.plugins.live = true;
@@ -408,6 +405,11 @@ pub fn serve(
         lacking.insert(hash, line);
     }
     player.prime();
+    // The input starts once the slow work of starting is done, so that it
+    // is not heard from a backlog, and before anything listens.
+    if let Some(input) = &mut input {
+        input.start().map_err(|e| vec![e])?;
+    }
 
     let at = meeting_point(path);
     let secret = if options.tcp.is_some() || cfg!(not(unix)) {

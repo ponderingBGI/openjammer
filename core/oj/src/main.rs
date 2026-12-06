@@ -460,7 +460,7 @@ fn run_render(path: &Path, args: &Args) -> Outcome {
         return Err(lines);
     }
     let heard = match &args.input_file {
-        Some(file) => Some(wav::read(file).map_err(|e| vec![e])?),
+        Some(file) => Some(oj::input::read_file(file).map_err(|e| vec![e])?),
         None => None,
     };
     let done = oj::render_hearing(&loaded, args.seconds, args.rate, heard.as_ref())?;

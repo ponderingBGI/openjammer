@@ -147,7 +147,7 @@ pub fn open(settings: &Settings, rate: u32) -> Result<Box<dyn Source>, String> {
         ));
     }
     if let Some(file) = &settings.file {
-        let sound = crate::wav::read(file)?;
+        let sound = read_file(file)?;
         if sound.rate != rate {
             return Err(format!(
                 "{} is at {} Hz and the patch runs at {rate} Hz: oj does not resample",
@@ -167,6 +167,24 @@ pub fn open(settings: &Settings, rate: u32) -> Result<Box<dyn Source>, String> {
         ))),
         name => card::open(name, settings, rate),
     }
+}
+
+/// The most channels a sound file played as the input may have: as many
+/// as `audio.in` can choose from.
+pub const MOST_CHANNELS: usize = 64;
+
+/// Read a WAV file to play as the input. One with more channels than a
+/// patch can choose from is refused: the engine would take every one.
+pub fn read_file(file: &std::path::Path) -> Result<crate::wav::Sound, String> {
+    let sound = crate::wav::read(file)?;
+    if sound.channels > MOST_CHANNELS {
+        return Err(format!(
+            "{} has {} channels: an input has at most {MOST_CHANNELS}",
+            file.display(),
+            sound.channels
+        ));
+    }
+    Ok(sound)
 }
 
 /// Every input a patch can hear, one line each, the default marked.
@@ -197,6 +215,8 @@ pub struct Input {
     ring: rtrb::Consumer<f32>,
     /// The writing end, until the device starts with it.
     catch: Option<Catch>,
+    /// Whether the device was started and not stopped since.
+    running: bool,
     stats: Arc<Stats>,
     source: Box<dyn Source>,
     format: Format,
@@ -258,6 +278,7 @@ impl Input {
         Input {
             ring,
             catch: Some(catch),
+            running: false,
             stats,
             here: vec![0.0; format.channels],
             next: vec![0.0; format.channels],
@@ -288,16 +309,26 @@ impl Input {
         self.format
     }
 
-    /// Start the device.
+    /// Start the device. Starting it again while it runs changes nothing;
+    /// once it was stopped, or did not start, it cannot start again.
     pub fn start(&mut self) -> Result<(), String> {
-        let Some(catch) = self.catch.take() else {
+        if self.running {
             return Ok(());
+        }
+        let Some(catch) = self.catch.take() else {
+            return Err(format!(
+                "the sound input {} cannot start again once it stopped",
+                self.source.name()
+            ));
         };
-        self.source.start(catch)
+        self.source.start(catch)?;
+        self.running = true;
+        Ok(())
     }
 
     /// Stop the device.
     pub fn stop(&mut self) -> Result<(), String> {
+        self.running = false;
         self.source.stop()
     }
 
@@ -491,7 +522,9 @@ impl Input {
         (self.primed, self.between, self.ratio) = (false, 0.0, 1.0);
         self.landing = false;
         (self.level, self.learning) = (None, (0.0, 0));
-        self.source.start(catch)
+        let started = self.source.start(catch);
+        self.running = started.is_ok();
+        started
     }
 
     /// Open the device again after it was lost. One that comes back at
@@ -1115,5 +1148,38 @@ mod tests {
         assert!(said[0].contains("dropped"), "{said:?}");
         put(&catch, &mut from, 10);
         assert!(input.news().is_empty(), "said again at once");
+    }
+
+    #[test]
+    fn a_device_starts_once_and_not_again_once_stopped() {
+        let (mut input, _catch) = hand(1, 0);
+        // Started by `hand`: again changes nothing.
+        assert!(input.start().is_ok());
+        input.stop().unwrap();
+        let again = input.start().unwrap_err();
+        assert!(again.contains("cannot start again"), "{again}");
+    }
+
+    #[test]
+    fn a_file_with_more_channels_than_a_patch_can_choose_from_is_refused() {
+        let dir = std::env::temp_dir().join(format!("oj-input-wide-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let settings = |channels: usize| {
+            let file = dir.join(format!("{channels}.wav"));
+            let samples = vec![0.0; channels * 4];
+            crate::wav::write(&file, &samples, channels as u16, RATE).unwrap();
+            Settings {
+                file: Some(file),
+                latency_ms: 10.0,
+                ..Settings::default()
+            }
+        };
+        let wide = open(&settings(MOST_CHANNELS + 1), RATE).err().unwrap();
+        assert!(wide.contains("at most 64"), "{wide}");
+        for channels in [1, 2, MOST_CHANNELS] {
+            let format = open(&settings(channels), RATE).unwrap().format();
+            assert_eq!(format.channels, channels);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
