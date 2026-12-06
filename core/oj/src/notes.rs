@@ -629,9 +629,13 @@ impl Give<'_> {
                 };
             }
         }
-        for (c, keys) in released.into_iter().enumerate() {
+        // Only the keys let go are looked at: a note that lets none go costs
+        // nothing here, so a burst of them does not slow the block.
+        for (c, mut keys) in released.into_iter().enumerate() {
             let c = c as u8;
-            for key in (0..128u8).filter(|key| keys >> key & 1 == 1) {
+            while keys != 0 {
+                let key = keys.trailing_zeros() as u8;
+                keys &= keys - 1;
                 if self.room == 0 {
                     let play = Play::Off(c, key);
                     let to = waiting.to.clone();
