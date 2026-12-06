@@ -7,7 +7,8 @@
  *    makes sound.
  * 2. An import through the app's own path: a served patch, the graph store
  *    attached, `importIntoCore`. The patch and layout FILES hold the import, a
- *    sample's bytes reach the blob folder, and one `Ctrl+Z` takes it all back.
+ *    sample's bytes reach the blob folder, an export of the served patch is a
+ *    project `oj check` takes, and one `Ctrl+Z` takes it all back.
  *
  * Needs the `oj` binary: `cd core && cargo build -p oj`. Without it this file
  * skips, and says so.
@@ -22,6 +23,7 @@ import kindsJson from './fixtures/kinds.json';
 import { useHistoryStore } from '../../store/historyStore';
 import { attachCoreGraph, type CoreGraphBinding } from '../coreGraph';
 import { CoreSession } from '../CoreSession';
+import { collectProject } from '../coreExport';
 import { applyImport, planImport } from '../coreImport';
 import { readWav, writeWav } from '../coreSamples';
 import { _resetCoreModeForTests } from '../coreSwitch';
@@ -170,6 +172,18 @@ describe.skipIf(!OJ)('importing into a served patch', () => {
         await until('the sample in the blob folder', () => (existsSync(join(`${patchFile}.blobs`, hash!)) ? true : undefined));
         expect(readdirSync(`${patchFile}.blobs`)).toContain(hash);
         expect(await session.missingBlobs()).toEqual([]);
+
+        // Export Patch Folder: what the engine gives back is a project `oj check` takes, with the sample.
+        const exported = await collectProject(session, 'exported');
+        expect(exported.missing).toEqual([]);
+        expect(exported.files.map((f) => f.path)).toEqual(['exported.oj', 'exported.oj.layout', `exported.oj.blobs/${hash}`]);
+        const out = join(dir, 'exported');
+        for (const file of exported.files) {
+            mkdirSync(join(out, file.path, '..'), { recursive: true });
+            writeFileSync(join(out, file.path), file.bytes);
+        }
+        expect(oj(['check', join(out, 'exported.oj')], out)).not.toMatch(/problem|error/i);
+        expect(docFromLines(readFileSync(join(out, 'exported.oj'), 'utf8').split('\n')).nodes.get('sampler')?.sets.get('zone1')).toBe(zone);
 
         // One undo takes the import back; the patch is as it was.
         expect(useHistoryStore.getState().entries).toHaveLength(1);

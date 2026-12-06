@@ -45,3 +45,42 @@ export function askDesktopProject(choice: DesktopProjectChoice, bridge: DesktopB
     if (!bridge) return Promise.reject(new Error('projects are opened this way in the desktop app only'));
     return bridge.invoke<string | null>('core_project', { choice });
 }
+
+/** A project the app served before, as File ▸ Recent Projects lists it. */
+export interface DesktopRecentProject {
+    /** The patch's name, without `.oj`. */
+    name: string;
+    /** The patch file, as the app named it. */
+    patch: string;
+}
+
+/** The projects the app served lately (the last first) and the default project's patch. */
+export interface DesktopProjects {
+    recent: DesktopRecentProject[];
+    default: string;
+}
+
+/** What the app remembers of the projects it served. */
+export function desktopProjects(bridge: DesktopBridge | null = tauriBridge()): Promise<DesktopProjects> {
+    if (!bridge) return Promise.reject(new Error('the desktop app keeps its recent projects'));
+    return bridge.invoke<DesktopProjects>('core_projects');
+}
+
+/**
+ * Serve a project from the app's recent list again. The app takes only a patch
+ * it listed, so the page still never names a path of its own.
+ */
+export function openRecentDesktopProject(patch: string, bridge: DesktopBridge | null = tauriBridge()): Promise<string> {
+    if (!bridge) return Promise.reject(new Error('projects are opened this way in the desktop app only'));
+    return bridge.invoke<string>('core_open_recent', { patch });
+}
+
+/**
+ * Copy the served project (its patch, layout, stored bytes, plugin copies and
+ * kinds) into a new folder inside one the person picks. Resolves to that
+ * folder, or null when the person cancelled.
+ */
+export function exportDesktopProject(bridge: DesktopBridge | null = tauriBridge()): Promise<string | null> {
+    if (!bridge) return Promise.reject(new Error('the desktop app exports the project it serves'));
+    return bridge.invoke<string | null>('core_export_project');
+}

@@ -1,0 +1,92 @@
+/**
+ * The served patch, written out as a core project a person keeps: the patch
+ * file, its layout and the stored bytes it names, in the folder layout `oj`
+ * reads (`patch.oj`, `patch.oj.layout`, `patch.oj.blobs/<hash>`).
+ *
+ * In the desktop app the app copies the project folder itself
+ * (`exportDesktopProject`). In a browser the page asks the engine for each
+ * part and writes them into a folder the person picks; a browser that cannot
+ * pick a folder downloads the patch and its layout, and says that the stored
+ * bytes stayed behind.
+ */
+
+import type { CoreSession } from './CoreSession';
+import { fetchBlob } from './coreSamples';
+
+/** One file of an exported project, at its path inside the project folder. */
+export interface ProjectFile {
+    path: string;
+    bytes: Uint8Array;
+}
+
+/** A project ready to write: its files, and the stored bytes the engine did not have. */
+export interface CollectedProject {
+    files: ProjectFile[];
+    /** Hashes the patch names whose bytes the engine does not hold. */
+    missing: string[];
+}
+
+const BLOB_REF = /blob:([0-9a-f]{64})/g;
+
+/** The hashes a patch's lines name, each once. */
+export function blobHashes(lines: readonly string[]): string[] {
+    const found = new Set<string>();
+    for (const line of lines) for (const match of line.matchAll(BLOB_REF)) found.add(match[1]!);
+    return [...found];
+}
+
+const text = (lines: readonly string[]) => new TextEncoder().encode(lines.length ? `${lines.join('\n')}\n` : '');
+
+/** Ask the engine for the patch, its layout and every stored byte the patch names. */
+export async function collectProject(session: CoreSession, name = 'patch'): Promise<CollectedProject> {
+    const [patch, layout] = await Promise.all([session.request('patch'), session.request('layout')]);
+    if (!patch.ok) throw new Error(patch.reasons.join('; ') || 'the engine did not give the patch');
+    const patchLines = patch.lines.filter((l) => l.head === 'is').map((l) => l.rest);
+    const layoutLines = layout.ok ? layout.lines.filter((l) => l.head === 'at').map((l) => l.rest) : [];
+    const files: ProjectFile[] = [{ path: `${name}.oj`, bytes: text(patchLines) }];
+    if (layoutLines.length) files.push({ path: `${name}.oj.layout`, bytes: text(layoutLines) });
+    const missing: string[] = [];
+    for (const hash of blobHashes([...patchLines, ...layoutLines])) {
+        const bytes = await fetchBlob(session, hash);
+        if (bytes) files.push({ path: `${name}.oj.blobs/${hash}`, bytes });
+        else missing.push(hash);
+    }
+    return { files, missing };
+}
+
+interface WritableDir {
+    getDirectoryHandle(name: string, options?: { create?: boolean }): Promise<WritableDir>;
+    getFileHandle(name: string, options?: { create?: boolean }): Promise<{ createWritable(): Promise<{ write(data: Uint8Array): Promise<void>; close(): Promise<void> }> }>;
+}
+
+type DirectoryPicker = (options?: { mode?: 'readwrite'; id?: string }) => Promise<WritableDir>;
+
+/** The browser's folder chooser, when it has one (Chrome, Edge). */
+export function folderPicker(): DirectoryPicker | null {
+    const picker = (globalThis as { showDirectoryPicker?: DirectoryPicker }).showDirectoryPicker;
+    return typeof picker === 'function' ? picker.bind(globalThis) : null;
+}
+
+/** Write a project's files into a new folder `name` inside `parent`. */
+export async function writeProjectFolder(parent: WritableDir, name: string, project: CollectedProject): Promise<void> {
+    const root = await parent.getDirectoryHandle(name, { create: true });
+    for (const file of project.files) {
+        const parts = file.path.split('/');
+        let dir = root;
+        for (const part of parts.slice(0, -1)) dir = await dir.getDirectoryHandle(part, { create: true });
+        const handle = await dir.getFileHandle(parts[parts.length - 1]!, { create: true });
+        const out = await handle.createWritable();
+        await out.write(file.bytes);
+        await out.close();
+    }
+}
+
+/** Download one file of a project, the way the old app downloaded a workflow. */
+export function downloadProjectFile(file: ProjectFile): void {
+    const url = URL.createObjectURL(new Blob([file.bytes as BlobPart], { type: 'text/plain' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = file.path;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+}

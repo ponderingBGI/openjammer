@@ -25,7 +25,11 @@ import { keyComboToString, useKeybindingsStore } from '../../store/keybindingsSt
 import { Button, Callout, Input } from '@openjammer/oj-ui';
 import { useConfirmFocus } from './confirmFocus';
 import { engineKeepsThePatch } from './saveProjectNow';
-import { inDesktopCore } from '../../core/coreSwitch';
+import { inDesktopCore, isCoreMode } from '../../core/coreSwitch';
+import { useCoreRuntime } from '../../core/coreRuntime';
+import { desktopProjects, exportDesktopProject, openRecentDesktopProject, type DesktopProjects } from '../../core/desktopBridge';
+import { useImportReport } from '../Dialogs/importReportStore';
+import { ImportReportDialog } from '../Dialogs/ImportReportDialog';
 import { askDesktopProjectOrSay, newProjectInvoker, requestNewProject, useNewProjectDialog, type NewProjectIntent } from './newProjectDialog';
 import { isTauri } from '../../audio/executor';
 
@@ -213,11 +217,68 @@ export function AppMenuBar() {
     // the app serves with `oj serve`, chosen in the system's folder chooser.
     const desktopCore = inDesktopCore();
     const askProject = askDesktopProjectOrSay;
+    // On the core (browser or desktop) the File menu imports old projects into
+    // the served patch and exports the patch as a core project folder.
+    const coreMode = isCoreMode();
+    const servedPatch = useCoreRuntime((s) => s.engine?.patch);
+    // What the desktop app remembers of the projects it served (Recent, Close).
+    const [desktopList, setDesktopList] = useState<DesktopProjects | null>(null);
+    useEffect(() => {
+        if (!desktopCore) return;
+        let live = true;
+        desktopProjects()
+            .then((list) => { if (live) setDesktopList(list); })
+            .catch(() => { if (live) setDesktopList(null); });
+        return () => { live = false; };
+    }, [desktopCore, servedPatch]);
 
     // Continuous sources (loopers). The transport GESTURE plays the song when one
     // exists, so this stays reachable here — consolidating the gesture must never
     // cost the capability.
     const isGloballyPaused = useTransportStore((s) => s.isGloballyPaused);
+
+    // Export the served patch as a core project folder (core mode).
+    const handleExportCore = useCallback(async () => {
+        try {
+            if (desktopCore) {
+                const folder = await exportDesktopProject();
+                if (folder) toast.success('Project exported', { description: folder });
+                return;
+            }
+            const session = useCoreRuntime.getState().binding?.session;
+            if (!session || session.status !== 'live') {
+                toast.error('The engine is not connected, so there is nothing to export yet.');
+                return;
+            }
+            const { collectProject, downloadProjectFile, folderPicker, writeProjectFolder } = await import('../../core/coreExport');
+            const name = 'OpenJammer patch';
+            const picker = folderPicker();
+            // The picker opens first, while the click still counts as the person's gesture.
+            const parent = picker ? await picker({ mode: 'readwrite', id: 'oj-export' }) : null;
+            const project = await collectProject(session, name);
+            const lacking = project.missing.length
+                ? ` ${project.missing.length} sample${project.missing.length === 1 ? ' was' : 's were'} not on the engine and ${project.missing.length === 1 ? 'is' : 'are'} not included.`
+                : '';
+            if (parent) {
+                await writeProjectFolder(parent, name, project);
+                toast.success('Patch folder exported', { description: `“${name}” holds the patch, its layout and its samples.${lacking}` });
+                return;
+            }
+            // No folder chooser in this browser: the patch and its layout as files.
+            const texts = project.files.filter((file) => !file.path.includes('/'));
+            for (const file of texts) downloadProjectFile(file);
+            const blobs = project.files.length - texts.length;
+            toast.success('Patch exported', {
+                description: blobs
+                    ? `This browser cannot write a folder, so the ${blobs} sample${blobs === 1 ? '' : 's'} it plays stayed behind. Chrome or Edge exports them too.${lacking}`
+                    : `Downloaded the patch and its layout.${lacking}`,
+            });
+        } catch (err) {
+            if ((err as DOMException).name === 'AbortError') return;
+            console.error('Failed to export the patch:', err);
+            toast.error(`Failed to export the patch: ${(err as Error).message}`);
+        }
+    }, [desktopCore]);
 
     // Export workflow
     const handleExport = useCallback(async () => {
@@ -252,6 +313,26 @@ export function AppMenuBar() {
         const file = e.target.files?.[0];
         if (!file) return;
 
+        if (coreMode) {
+            // An old workflow or project file, read into the served patch as one
+            // step of undo; the report says what came and what could not.
+            e.target.value = '';
+            const binding = useCoreRuntime.getState().binding;
+            if (!binding || binding.session.status !== 'live') {
+                toast.error('The engine is not connected yet. Import again once it plays.');
+                return;
+            }
+            try {
+                const [{ importIntoCore }, text] = await Promise.all([import('../../core/coreImport'), file.text()]);
+                const report = await importIntoCore(binding, text);
+                useImportReport.getState().show(report);
+            } catch (err) {
+                console.error('Failed to import the project:', err);
+                toast.error(`${file.name} could not be imported`, { description: (err as Error).message });
+            }
+            return;
+        }
+
         try {
             const workflow = await loadWorkflowFromFile(file);
             const { nodes: importedNodes, connections: importedConnections, arrangement } =
@@ -265,7 +346,7 @@ export function AppMenuBar() {
         }
 
         e.target.value = '';
-    }, [loadGraph]);
+    }, [coreMode, loadGraph]);
 
     // New Canvas — the project-less workflow: just clears the canvas.
     const handleNew = useCallback(() => {
@@ -428,8 +509,14 @@ export function AppMenuBar() {
     }, [projectName, saveProject]);
 
     const handleCloseProject = useCallback(() => {
+        // The desktop app on the core always serves a project: closing one goes
+        // back to the default project.
+        if (desktopCore) {
+            askProject('default');
+            return;
+        }
         closeProject();
-    }, [closeProject]);
+    }, [desktopCore, askProject, closeProject]);
 
     const handleOpenRecentProject = useCallback(async (project: typeof recentProjects[0]) => {
         try {
@@ -468,6 +555,23 @@ export function AppMenuBar() {
         }))
         : [{ id: 'no-recent', label: '(No recent projects)', disabled: true, onClick: () => {} }];
 
+    // The desktop app's recent projects on the core: those it served, not the one it serves now.
+    const desktopRecentItems: MenuItemOrSeparator[] = (() => {
+        const others = (desktopList?.recent ?? []).filter((project) => project.patch !== servedPatch);
+        if (others.length === 0) return [{ id: 'no-recent', label: '(No recent projects)', disabled: true, onClick: () => {} }];
+        return others.map((project) => ({
+            id: `recent-${project.patch}`,
+            label: project.name,
+            onClick: () => {
+                openRecentDesktopProject(project.patch).catch((err: unknown) => {
+                    toast.error('The project could not be opened', { description: err instanceof Error ? err.message : String(err) });
+                });
+            },
+        }));
+    })();
+    // Close is offered while the app serves anything but the default project.
+    const desktopCanClose = desktopCore && !!servedPatch && !!desktopList && servedPatch !== desktopList.default;
+
     // Menu definitions
     const fileMenuItems: MenuItemOrSeparator[] = [
         // Desktop on the core: the app serves a project folder.
@@ -488,6 +592,17 @@ export function AppMenuBar() {
                 id: 'open-default-project',
                 label: 'Open Default Project',
                 onClick: () => askProject('default'),
+            },
+            ...(desktopCanClose ? [{
+                id: 'close-project',
+                label: 'Close Project',
+                onClick: handleCloseProject,
+            }] : []),
+            { type: 'separator' as const },
+            {
+                id: 'recent-projects',
+                label: 'Recent Projects',
+                submenu: desktopRecentItems,
             },
         ] as MenuItemOrSeparator[] : []),
         // Project section (Chrome/Edge only)
@@ -520,14 +635,14 @@ export function AppMenuBar() {
             disabled: isSaving,
             onClick: handleSaveProject,
         },
-        ...(projectName ? [
+        ...(projectName && !desktopCore ? [
             {
                 id: 'close-project',
                 label: 'Close Project',
                 onClick: handleCloseProject,
             },
         ] as MenuItemOrSeparator[] : []),
-        ...(projectIsSupported ? [
+        ...(projectIsSupported && !desktopCore ? [
             { type: 'separator' as const },
             {
                 id: 'recent-projects',
@@ -552,8 +667,8 @@ export function AppMenuBar() {
             // browser, which was already false — `file.save` never reached the
             // exporter — and is now doubly so: Ctrl+S has its own honest answer.
             id: 'export',
-            label: 'Export Workflow...',
-            onClick: handleExport,
+            label: coreMode ? 'Export Patch Folder...' : 'Export Workflow...',
+            onClick: coreMode ? handleExportCore : handleExport,
         },
     ];
 
@@ -691,11 +806,14 @@ export function AppMenuBar() {
                 </Callout>
             )}
 
+            {/* What an import of an old project brought, and what it could not. */}
+            <ImportReportDialog />
+
             {/* Hidden File Input */}
             <input
                 ref={fileInputRef}
                 type="file"
-                accept=".json"
+                accept={coreMode ? '.json,.openjammer' : '.json'}
                 onChange={handleFileChange}
                 className="file-input-hidden"
             />

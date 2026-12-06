@@ -117,24 +117,31 @@ export function shapeOf(wav: Wav, bars = 64): Shape {
     return { peaks, seconds: wav.rate > 0 ? wav.frames / wav.rate : 0 };
 }
 
+/** The bytes of a blob the engine holds (`fetch`), or null when it does not have them. */
+export async function fetchBlob(session: CoreSession, hash: string): Promise<Uint8Array | null> {
+    const answer = await session.request(`fetch ${hash}`);
+    if (!answer.ok) return null;
+    const pieces = answer.lines.filter((l) => l.head === 'blob').map((l) => l.rest.split(' ')[3] ?? '');
+    const parts = pieces.map((piece) => Uint8Array.from(atob(piece), (c) => c.charCodeAt(0)));
+    const bytes = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+    let at = 0;
+    for (const part of parts) {
+        bytes.set(part, at);
+        at += part.length;
+    }
+    return bytes;
+}
+
 const shapes = new Map<string, Promise<Shape | null>>();
 
 /** The shape of the sample a hash names, from the bytes the engine holds (`fetch`), once per hash. */
 export function peaksOf(session: CoreSession, hash: string): Promise<Shape | null> {
     let found = shapes.get(hash);
     if (!found) {
-        found = session.request(`fetch ${hash}`).then((answer) => {
-            if (!answer.ok) {
+        found = fetchBlob(session, hash).then((bytes) => {
+            if (!bytes) {
                 shapes.delete(hash);
                 return null;
-            }
-            const pieces = answer.lines.filter((l) => l.head === 'blob').map((l) => l.rest.split(' ')[3] ?? '');
-            const parts = pieces.map((piece) => Uint8Array.from(atob(piece), (c) => c.charCodeAt(0)));
-            const bytes = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
-            let at = 0;
-            for (const part of parts) {
-                bytes.set(part, at);
-                at += part.length;
             }
             const wav = readWav(bytes);
             return typeof wav === 'string' ? null : shapeOf(wav);
