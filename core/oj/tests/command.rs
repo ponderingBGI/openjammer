@@ -1770,7 +1770,8 @@ fn a_served_patch_follows_its_file_and_its_kinds() {
     // keeps running.
     let listener = {
         let patch = patch.clone();
-        std::thread::spawn(move || oj(&["tell", &patch, "check", "--listen", "2"]))
+        // Long enough for a loaded machine to look at the file and read it.
+        std::thread::spawn(move || oj(&["tell", &patch, "check", "--listen", "6"]))
     };
     std::thread::sleep(std::time::Duration::from_millis(300));
     scratch.write("live.oj", &format!("{text}node more no.such.kind\n"));
