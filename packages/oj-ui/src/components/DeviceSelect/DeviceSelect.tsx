@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { HTMLAttributes, KeyboardEvent } from 'react';
 import { Surface } from '../Surface/Surface';
 import { IconBolt, IconChevronDown } from '../Icons/Icons';
@@ -53,6 +53,22 @@ export function DeviceSelect({
     useEffect(() => () => {
         if (typeaheadTimer.current) clearTimeout(typeaheadTimer.current);
     }, []);
+
+    // The list opens upward when the box that scrolls or clips it has no room
+    // for it below the trigger and more room above (a picker low in a
+    // scrolling settings pane).
+    const rootRef = useRef<HTMLDivElement>(null);
+    useLayoutEffect(() => {
+        const root = rootRef.current;
+        const list = root?.querySelector<HTMLElement>('.oj-device-select__list');
+        if (!open || !root || !list) return;
+        const clip = clippingBox(root);
+        const trigger = root.getBoundingClientRect();
+        const height = list.getBoundingClientRect().height;
+        const below = clip.bottom - trigger.bottom;
+        const above = trigger.top - clip.top;
+        root.classList.toggle('is-upward', height > below && above > below);
+    }, [open, items.length]);
 
     const optionId = (index: number) => `${listId}-option-${index}`;
     const activateIndex = (index: number) => {
@@ -117,7 +133,7 @@ export function DeviceSelect({
         .join(' ');
 
     return (
-        <div className={classes} {...rest}>
+        <div ref={rootRef} className={classes} {...rest}>
             <button
                 type="button"
                 role="combobox"
@@ -181,6 +197,18 @@ export function DeviceSelect({
             )}
         </div>
     );
+}
+
+/** The box of the nearest ancestor that scrolls or clips, or the window's. */
+function clippingBox(from: HTMLElement): { top: number; bottom: number } {
+    for (let at = from.parentElement; at; at = at.parentElement) {
+        const { overflowY } = getComputedStyle(at);
+        if (overflowY !== 'visible' && overflowY !== '') {
+            const box = at.getBoundingClientRect();
+            return { top: box.top, bottom: box.bottom };
+        }
+    }
+    return { top: 0, bottom: window.innerHeight };
 }
 
 function LowLatencyMark({ className }: { className: string }) {

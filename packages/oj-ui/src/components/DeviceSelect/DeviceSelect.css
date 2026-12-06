@@ -86,6 +86,11 @@
     box-shadow: var(--shadow-overlay);
 }
 
+.oj-device-select.is-upward .oj-device-select__list {
+    top: auto;
+    bottom: calc(100% + var(--space-xs));
+}
+
 .oj-device-select__option {
     display: flex;
     align-items: center;

@@ -243,4 +243,29 @@ describe('DeviceSelect', () => {
         expect(root.className).toContain('extra');
         expect(root.getAttribute('data-testid')).toBe('picker');
     });
+
+    it('opens upward when the pane that scrolls it has no room below', () => {
+        const boxes = new Map<string, Partial<DOMRect>>([
+            ['pane', { top: 0, bottom: 400, height: 400 }],
+            ['oj-device-select', { top: 340, bottom: 372, height: 32 }],
+            ['oj-device-select__list', { top: 376, bottom: 516, height: 140 }],
+        ]);
+        const measure = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+            const key = this.getAttribute('data-box') ?? [...this.classList].find((name) => boxes.has(name)) ?? '';
+            return { top: 0, bottom: 0, height: 0, left: 0, right: 0, width: 0, x: 0, y: 0, ...boxes.get(key) } as DOMRect;
+        });
+        const picker = (open: boolean) => (
+            <div data-box="pane" style={{ overflowY: 'auto' }}>
+                <DeviceSelect ariaLabel="Input" items={ITEMS} value="a" open={open} onToggle={() => {}} onSelect={() => {}} />
+            </div>
+        );
+        const { container, rerender } = render(picker(false));
+        rerender(picker(true));
+        expect(container.querySelector('.oj-device-select')!.className).toContain('is-upward');
+        boxes.set('oj-device-select', { top: 20, bottom: 52, height: 32 });
+        rerender(picker(false));
+        rerender(picker(true));
+        expect(container.querySelector('.oj-device-select')!.className).not.toContain('is-upward');
+        measure.mockRestore();
+    });
 });
