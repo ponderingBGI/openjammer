@@ -12,7 +12,7 @@
  *   `value`, `failed`, `print`, `problem`, `reloaded`, `audio muted|unmuted`,
  *   `underrun`, `played`, `midi opened|closed`, `missing`, `recorded` (a
  *   recorder's take), and for plugins `stopped`, `note`, `editor`, `edited`,
- *   `exposed`, `hidden`, `learned`; `transport <node> ...` when a transport
+ *   `exposed`, `hidden`, `learned`, `unlearned`; `transport <node> ...` when a transport
  *   moves; after `sync`, `stamped` / `layout stamped`.
  *
  * It keeps no truth of its own beyond what the engine said, and it has no UI
@@ -135,6 +135,8 @@ export interface CoreSessionEvents {
      * kinds are read again by the session itself, so faces get the new port.
      */
     ports: (what: 'exposed' | 'hidden' | 'learned', ref: string) => void;
+    /** A client took a node's `learn` back (`unlearn`): the node waits for no control any more. */
+    unlearned: (node: string) => void;
     /**
      * A transport's status line, `transport <node> playing|paused|stopped|counting
      * position=... bar=... beat=... bpm=... meter=... frame=...`: said to every
@@ -241,7 +243,7 @@ export class CoreSession {
         stamped: new Set(), layoutStamped: new Set(), muted: new Set(), audioChanged: new Set(), underrun: new Set(),
         played: new Set(), midi: new Set(), missing: new Set(), recorded: new Set(), stopped: new Set(),
         note: new Set(), editor: new Set(), edited: new Set(), ports: new Set(), transport: new Set(),
-        scanned: new Set(),
+        scanned: new Set(), unlearned: new Set(),
     };
     /** `left-out` lines heard since the last `scanned`. */
     private leftOut: Array<{ file: string; why: string }> = [];
@@ -594,6 +596,9 @@ export class CoreSession {
                 this.emit('ports', head, rest);
                 // The plugin kind has a port more or less: read the kinds again.
                 if (this.autoLoad) void this.load();
+                return;
+            case 'unlearned':
+                if (rest) this.emit('unlearned', rest);
                 return;
             default:
                 if (ANSWER_HEADS.has(head)) this.waiting[0]?.lines.push(said);

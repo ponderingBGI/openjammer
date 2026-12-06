@@ -5,8 +5,8 @@
  *
  * The engine is the truth (`core/README.md`, "Plugins"): every action here is
  * one request of the served patch, and what the page shows follows what the
- * engine then says to every client (`editor`, `learned`, `exposed`,
- * `hidden`, `stopped`, `scanned`). The store keeps only what the
+ * engine then says to every client (`editor`, `learned`, `unlearned`,
+ * `exposed`, `hidden`, `stopped`, `scanned`). The store keeps only what the
  * engine does not say back on its own: which nodes this page is learning for,
  * which may hold settings that were not saved, the parameters last listed,
  * the last scan, and the ports put on or taken off a face by hand.
@@ -105,6 +105,8 @@ export function attachCorePlugins(session: CoreSession): () => void {
             if (what === 'hidden') unpinParam(node, port);
             else pinParam(node, port);
         }),
+        // A learn taken back here or by another client.
+        session.on('unlearned', (node) => set({ learning: without(useCorePlugins.getState().learning, node) })),
         // Every node of a kind shares its ports: a port exposed on one is on all.
         session.on('loaded', relist),
         session.on('scanned', (result) => set({ scan: { running: false, result } })),
@@ -155,11 +157,22 @@ export async function learnControl(node: string): Promise<boolean> {
 }
 
 /**
- * Stop showing a node as learning. The engine has no request to take a
- * `learn` back: the next control touched with no port still gets one.
+ * Take a `learn` back (`unlearn`): the next control touched with no port goes
+ * into `more` again. The node stops showing as learning once the engine has
+ * answered, or when the node or the engine is gone; a refusal for a node that
+ * is still there is said, and it still shows as learning.
  */
-export function forgetLearning(node: string): void {
-    useCorePlugins.setState({ learning: without(useCorePlugins.getState().learning, node) });
+export async function stopLearning(node: string): Promise<boolean> {
+    const session = sessionNow();
+    const forget = () => useCorePlugins.setState({ learning: without(useCorePlugins.getState().learning, node) });
+    if (!session) {
+        forget();
+        return false;
+    }
+    const answer = await session.request(`unlearn ${node}`);
+    if (answer.ok || answer.gone || !session.patch.nodes.has(node)) forget();
+    else toast.error(answer.reasons.join('; ') || `The engine refused: unlearn ${node}`, { id: `core-plugin:unlearn ${node}` });
+    return answer.ok;
 }
 
 /** Start a stopped plugin's host anew (`restart`); it is given its state and values again. */

@@ -5,7 +5,8 @@
  * - its exposed parameters are the face's own dials and ports (the generic
  *   face draws them; nothing here);
  * - "Learn" opens the plugin's editor and gives the next control touched
- *   there a port and a dial on this node;
+ *   there a port and a dial on this node; pressed again, the engine stops
+ *   waiting (`unlearn`);
  * - the face shows a few parameters (`pluginFaceParams`): the first ones
  *   unless taken off by hand, those the patch sets or wires, and those put
  *   there by hand. "More" lists
@@ -23,7 +24,7 @@ import type { GraphNode, NodeData } from '../../engine/types';
 import type { Kind } from '../../core/protocol';
 import { useCoreLive } from '../../core/coreLiveStore';
 import { useCoreRuntime } from '../../core/coreRuntime';
-import { dropParam, exposeParam, forgetLearning, hideParam, learnControl, isPluginParam, paramLabel, pinParam, pluginFaceParams, readParams, restartPlugin, useCorePlugins } from '../../core/corePlugins';
+import { dropParam, exposeParam, hideParam, learnControl, isPluginParam, paramLabel, pinParam, pluginFaceParams, readParams, restartPlugin, stopLearning, useCorePlugins } from '../../core/corePlugins';
 import type { CoreParam } from '../../core/CoreSession';
 import { useGraphStore } from '../../store/graphStore';
 import { sentence } from '../Bench/coreBench';
@@ -122,6 +123,20 @@ export function CorePluginFace({ node, kind, driven }: { node: GraphNode; kind: 
     const others = listed ? listed.filter((param) => !face.has(param.name)).length : kind.in.filter((port) => isPluginParam(port) && !face.has(port.name)).length;
     const updateNodeData = useGraphStore((state) => state.updateNodeData);
     const [open, setOpen] = useState(false);
+    // Learn pressed again: waiting for the engine to take it back.
+    const [stopping, setStopping] = useState(false);
+    const learn = async () => {
+        if (!learning) {
+            await learnControl(node.id);
+            return;
+        }
+        setStopping(true);
+        try {
+            await stopLearning(node.id);
+        } finally {
+            setStopping(false);
+        }
+    };
     const state = plugin?.state ?? 'starting';
     // The count on More is every parameter not on the face: read them once the plugin runs.
     const running = state === 'running';
@@ -145,9 +160,10 @@ export function CorePluginFace({ node, kind, driven }: { node: GraphNode; kind: 
             <Button
                 variant={learning ? 'primary' : 'secondary'}
                 aria-pressed={learning}
-                disabled={!running}
+                disabled={!running || stopping}
+                loading={stopping}
                 title={learning ? 'Touch a control in the plugin’s window: it becomes a dial here. Press again to stop waiting.' : 'Give the next control you touch in the plugin’s window a dial and a port on this node'}
-                onClick={() => void (learning ? forgetLearning(node.id) : learnControl(node.id))}
+                onClick={() => void learn()}
             >
                 {learning ? 'Touch a control…' : 'Learn'}
             </Button>

@@ -1,11 +1,13 @@
 /**
  * A plugin node's own parts of its face, against a session that answers as
  * the engine would: More takes any parameter off the face that the patch does
- * not set or wire, the first ones it shows on its own too, and puts it back.
+ * not set or wire, the first ones it shows on its own too, and puts it back;
+ * Learn pressed again asks the engine to stop waiting (`unlearn`) and stops
+ * showing it only once the engine has answered.
  */
 
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CorePluginFace } from '../CorePluginFace';
 import type { CoreAnswer, CoreParam } from '../../../core/CoreSession';
 import { useCoreLive } from '../../../core/coreLiveStore';
@@ -39,6 +41,9 @@ let asked: string[];
 let answer: (line: string) => Promise<CoreAnswer>;
 let off: () => void;
 
+const said = (event: string, ...args: unknown[]) => {
+    for (const listener of listeners.get(event) ?? []) listener(...args);
+};
 const ok: CoreAnswer = { ok: true, lines: [], reasons: [] };
 
 beforeEach(() => {
@@ -113,5 +118,50 @@ describe('CorePluginFace', () => {
         // Taken off before it was set, it is on the face all the same once it is.
         act(() => useCorePlugins.setState({ dropped: { m: ['level_2', 'level_3'] } }));
         expect(lists().on).toEqual(expect.arrayContaining(['level_2', 'level_3']));
+    });
+
+    it('asks the engine to stop learning, and stops showing it once the engine answered', async () => {
+        render(<CorePluginFace node={node} kind={kind} driven={{}} />);
+        await act(async () => {
+            fireEvent.click(screen.getByRole('button', { name: 'Learn' }));
+        });
+        expect(asked).toContain('learn m');
+        const learn = screen.getByRole('button', { name: /Touch a control/ });
+        expect(learn).toHaveAttribute('aria-pressed', 'true');
+
+        let answered: (answer: CoreAnswer) => void = () => {};
+        answer = () => new Promise((resolve) => (answered = resolve));
+        await act(async () => {
+            fireEvent.click(learn);
+        });
+        expect(asked.at(-1)).toBe('unlearn m');
+        // Not answered yet: still learning, and not pressed twice.
+        expect(useCorePlugins.getState().learning.m).toBe(true);
+        expect(screen.getByRole('button', { name: /Touch a control/ })).toBeDisabled();
+        await act(async () => {
+            answered({ ok: true, lines: [{ head: 'learning', rest: 'm off' }], reasons: [] });
+        });
+        expect(useCorePlugins.getState().learning.m).toBeUndefined();
+        expect(screen.getByRole('button', { name: 'Learn' })).toHaveAttribute('aria-pressed', 'false');
+    });
+
+    it('keeps showing it learning when the engine refuses, and stops when another client took it back', async () => {
+        const refused = vi.fn();
+        render(<CorePluginFace node={node} kind={kind} driven={{}} />);
+        await act(async () => {
+            fireEvent.click(screen.getByRole('button', { name: 'Learn' }));
+        });
+        answer = async (line) => {
+            refused(line);
+            return { ok: false, lines: [], reasons: ['busy'] };
+        };
+        await act(async () => {
+            fireEvent.click(screen.getByRole('button', { name: /Touch a control/ }));
+        });
+        expect(refused).toHaveBeenCalledWith('unlearn m');
+        expect(useCorePlugins.getState().learning.m).toBe(true);
+        act(() => said('unlearned', 'm'));
+        expect(useCorePlugins.getState().learning.m).toBeUndefined();
+        expect(screen.getByRole('button', { name: 'Learn' })).toBeInTheDocument();
     });
 });
