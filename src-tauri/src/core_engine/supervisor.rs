@@ -7,7 +7,7 @@
 //! restart (each start of `oj serve` makes a new word, and may take a new port).
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
@@ -38,7 +38,8 @@ pub enum EngineStatus {
         /// How many times it was started again since it last ran well.
         restarts: u32,
     },
-    /// It stopped or could not start; it is started again in `in_ms`.
+    /// It stopped or could not start; it is started again in `in_ms`. That
+    /// start is restart number `attempt` of at most `max_attempts`.
     Restarting {
         patch: String,
         attempt: u32,
@@ -46,8 +47,9 @@ pub enum EngineStatus {
         in_ms: u64,
         reason: String,
     },
-    /// It failed `attempts` times in a row and is left stopped until someone
-    /// asks again.
+    /// It was started again `attempts` times in a row (counted like
+    /// `Restarting::attempt`, so the first start is not among them), failed
+    /// each time, and is left stopped until someone asks again.
     GaveUp {
         patch: String,
         attempts: u32,
@@ -71,6 +73,12 @@ impl EngineStatus {
     }
 }
 
+/// How long a stop waits for the engine before killing it. `oj` gives takes
+/// that have ended up to 5 s to be written when asked to stop, then up to
+/// 1 s more for the page to hear about them (`TAKES_PATIENCE` in
+/// `core/src/serve.rs`); this leaves room for both.
+pub const STOP_PATIENCE: Duration = Duration::from_secs(8);
+
 /// When to start again and when to give up.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Policy {
@@ -78,7 +86,8 @@ pub struct Policy {
     pub first_delay: Duration,
     /// The longest wait.
     pub max_delay: Duration,
-    /// Restarts in a row before giving up.
+    /// Restarts in a row before giving up: the engine is started at most
+    /// `1 + max_attempts` times before it is left stopped.
     pub max_attempts: u32,
     /// A run at least this long counts as good: the count starts over.
     pub healthy_after: Duration,
@@ -93,7 +102,7 @@ impl Default for Policy {
             max_delay: Duration::from_secs(8),
             max_attempts: 5,
             healthy_after: Duration::from_secs(30),
-            stop_patience: Duration::from_secs(3),
+            stop_patience: STOP_PATIENCE,
         }
     }
 }
@@ -147,22 +156,32 @@ enum Ctl {
     Switch(PathBuf),
 }
 
-type Notify = Box<dyn Fn(&EngineStatus) + Send + Sync>;
+/// A status with its place in the order of changes: the page keeps the
+/// newest it has seen, whether it came as an event or as an answer to asking.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Stamped {
+    /// Counts up by one with each change.
+    pub seq: u64,
+    #[serde(flatten)]
+    pub status: EngineStatus,
+}
+
+type Notify = Box<dyn Fn(&Stamped) + Send + Sync>;
 
 struct Shared {
-    status: Mutex<EngineStatus>,
+    status: Mutex<Stamped>,
     changed: Condvar,
     notify: Notify,
 }
 
 impl Shared {
     fn set(&self, status: EngineStatus) {
-        {
-            let mut held = self.status.lock().unwrap_or_else(|p| p.into_inner());
-            *held = status.clone();
-        }
+        let mut held = self.status.lock().unwrap_or_else(|p| p.into_inner());
+        held.seq += 1;
+        held.status = status;
         self.changed.notify_all();
-        (self.notify)(&status);
+        // Told while still held, so changes are told in the order they happen.
+        (self.notify)(&held);
     }
 }
 
@@ -171,6 +190,9 @@ pub struct Supervisor {
     shared: Arc<Shared>,
     tx: Mutex<mpsc::Sender<Ctl>>,
     cancel: Arc<AtomicBool>,
+    /// Counts restarts and switches asked for: a start in flight when it
+    /// changes is called off, so the newer ask does not wait for it.
+    asked: Arc<AtomicU64>,
     thread: Mutex<Option<JoinHandle<()>>>,
 }
 
@@ -180,21 +202,26 @@ impl Supervisor {
     /// `process::die_with_parent`).
     pub fn start(spec: EngineSpec, policy: Policy, notify: Notify) -> Supervisor {
         let shared = Arc::new(Shared {
-            status: Mutex::new(EngineStatus::Starting {
-                patch: spec.patch.display().to_string(),
-                attempt: 1,
+            status: Mutex::new(Stamped {
+                seq: 0,
+                status: EngineStatus::Starting {
+                    patch: spec.patch.display().to_string(),
+                    attempt: 1,
+                },
             }),
             changed: Condvar::new(),
             notify,
         });
         let (tx, rx) = mpsc::channel();
         let cancel = Arc::new(AtomicBool::new(false));
+        let asked = Arc::new(AtomicU64::new(0));
         let thread = {
             let shared = shared.clone();
             let cancel = cancel.clone();
+            let asked = asked.clone();
             std::thread::Builder::new()
                 .name("oj-supervisor".into())
-                .spawn(move || run(spec, policy, &shared, &rx, &cancel))
+                .spawn(move || run(spec, policy, &shared, &rx, &cancel, &asked))
                 .ok()
         };
         if thread.is_none() {
@@ -208,12 +235,13 @@ impl Supervisor {
             shared,
             tx: Mutex::new(tx),
             cancel,
+            asked,
             thread: Mutex::new(thread),
         }
     }
 
     /// What the engine is doing now.
-    pub fn status(&self) -> EngineStatus {
+    pub fn status(&self) -> Stamped {
         self.shared
             .status
             .lock()
@@ -233,9 +261,9 @@ impl Supervisor {
         let (held, _) = self
             .shared
             .changed
-            .wait_timeout_while(held, timeout, |s| !test(s))
+            .wait_timeout_while(held, timeout, |s| !test(&s.status))
             .unwrap_or_else(|p| p.into_inner());
-        held.clone()
+        held.status.clone()
     }
 
     fn send(&self, ctl: Ctl) {
@@ -246,11 +274,13 @@ impl Supervisor {
     /// Start the engine again now, counting from zero: after giving up, or
     /// when a person asks.
     pub fn restart(&self) {
+        self.asked.fetch_add(1, Ordering::SeqCst);
         self.send(Ctl::Restart);
     }
 
     /// Serve another patch: the engine is stopped and started on it.
     pub fn switch(&self, patch: PathBuf) {
+        self.asked.fetch_add(1, Ordering::SeqCst);
         self.send(Ctl::Switch(patch));
     }
 
@@ -277,6 +307,7 @@ fn run(
     shared: &Shared,
     rx: &mpsc::Receiver<Ctl>,
     cancel: &AtomicBool,
+    asked: &AtomicU64,
 ) {
     let mut engine: Option<Engine> = None;
     let mut backoff = Backoff::new(policy);
@@ -284,13 +315,24 @@ fn run(
     let mut next_start = Some(Instant::now());
     let patch_of = |spec: &EngineSpec| spec.patch.display().to_string();
     loop {
-        if engine.is_none() && next_start.is_some_and(|at| Instant::now() >= at) {
+        if engine.is_none()
+            && next_start.is_some_and(|at| Instant::now() >= at)
+            && !cancel.load(Ordering::SeqCst)
+        {
             next_start = None;
+            // A stop, or a newer restart or switch (read from `rx` below),
+            // calls this start off.
+            let ask = asked.load(Ordering::SeqCst);
+            let called_off =
+                || cancel.load(Ordering::SeqCst) || asked.load(Ordering::SeqCst) != ask;
             shared.set(EngineStatus::Starting {
                 patch: patch_of(&spec),
                 attempt: backoff.failures() + 1,
             });
-            match Engine::start(&spec, &|| cancel.load(Ordering::SeqCst)) {
+            match Engine::start(&spec, &called_off) {
+                Ok(started) if called_off() => {
+                    started.stop(policy.stop_patience);
+                }
                 Ok(started) => {
                     started_at = Instant::now();
                     shared.set(EngineStatus::Running {
@@ -301,7 +343,7 @@ fn run(
                     });
                     engine = Some(started);
                 }
-                Err(reason) if !cancel.load(Ordering::SeqCst) => {
+                Err(reason) if !called_off() => {
                     tracing::warn!(target: "core", "the engine could not start: {reason}");
                     next_start =
                         failed(&mut backoff, &policy, shared, &spec, reason, Duration::ZERO);
@@ -339,17 +381,12 @@ fn run(
         }
         if let Some(running) = engine.as_mut() {
             if let Some(how) = running.exited() {
+                // Measured before `last_words`, which waits a little.
+                let ran_for = started_at.elapsed();
                 let reason = format!("the engine stopped ({how}){}", running.last_words());
                 tracing::warn!(target: "core", "{reason}");
                 engine = None;
-                next_start = failed(
-                    &mut backoff,
-                    &policy,
-                    shared,
-                    &spec,
-                    reason,
-                    started_at.elapsed(),
-                );
+                next_start = failed(&mut backoff, &policy, shared, &spec, reason, ran_for);
             }
         }
     }
@@ -473,6 +510,14 @@ mod tests {
             .unwrap()["state"],
             "gave-up"
         );
+        assert_eq!(
+            serde_json::to_value(Stamped {
+                seq: 3,
+                status: EngineStatus::Stopped { patch: "p".into() }
+            })
+            .unwrap(),
+            serde_json::json!({ "seq": 3, "state": "stopped", "patch": "p" })
+        );
     }
 
     fn running(status: &EngineStatus) -> Option<(Door, u32)> {
@@ -487,7 +532,7 @@ mod tests {
         let into = seen.clone();
         (
             seen,
-            Box::new(move |s: &EngineStatus| into.lock().unwrap().push(s.clone())),
+            Box::new(move |s: &Stamped| into.lock().unwrap().push(s.status.clone())),
         )
     }
 
@@ -531,7 +576,10 @@ mod tests {
         }
 
         supervisor.stop();
-        assert!(matches!(supervisor.status(), EngineStatus::Stopped { .. }));
+        assert!(matches!(
+            supervisor.status().status,
+            EngineStatus::Stopped { .. }
+        ));
         assert!(!alive(new_pid), "stopping the supervisor stops the engine");
         assert!(!crate::core_engine::process::beside(&patch, ".ws").exists());
         supervisor.stop();
@@ -567,7 +615,10 @@ mod tests {
         assert_eq!(starts, 4, "one start and three restarts");
         // It stays given up: nothing more is tried.
         std::thread::sleep(Duration::from_millis(400));
-        assert!(matches!(supervisor.status(), EngineStatus::GaveUp { .. }));
+        assert!(matches!(
+            supervisor.status().status,
+            EngineStatus::GaveUp { .. }
+        ));
 
         // The patch is mended and someone asks again.
         std::fs::write(&patch, "").unwrap();
@@ -598,6 +649,57 @@ mod tests {
         assert!(!alive(pid));
         assert!(!crate::core_engine::process::beside(&first, ".ws").exists());
         drop(supervisor);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A program that never says it serves: a first start that takes long.
+    #[cfg(unix)]
+    fn never_serves(dir: &std::path::Path) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let slow = dir.join("slow.sh");
+        std::fs::write(&slow, "#!/bin/sh\nexec sleep 30\n").unwrap();
+        std::fs::set_permissions(&slow, std::fs::Permissions::from_mode(0o755)).unwrap();
+        slow
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_switch_does_not_wait_for_a_start_in_flight() {
+        let dir = scratch("inflight");
+        let mut slow = spec(never_serves(&dir), dir.join("a.oj"));
+        slow.ready_within = Duration::from_secs(30);
+        let (seen, notify) = recorder();
+        let supervisor = Supervisor::start(slow, quick(), notify);
+        supervisor.wait_for(Duration::from_secs(5), |s| {
+            matches!(s, EngineStatus::Starting { .. })
+        });
+        std::thread::sleep(Duration::from_millis(200));
+        let b = dir.join("b.oj").display().to_string();
+        let asked = Instant::now();
+        supervisor.switch(dir.join("b.oj"));
+        let now = supervisor.wait_for(
+            Duration::from_secs(10),
+            |s| matches!(s, EngineStatus::Starting { patch, .. } if *patch == b),
+        );
+        assert_eq!(now.patch(), b, "{now:?}");
+        assert!(
+            asked.elapsed() < Duration::from_secs(3),
+            "the switch waited {:?}",
+            asked.elapsed()
+        );
+        // The start that was called off is not a failure and does not restart.
+        assert!(
+            !seen
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|s| matches!(s, EngineStatus::Restarting { .. })),
+            "{:?}",
+            seen.lock().unwrap()
+        );
+        let stopping = Instant::now();
+        supervisor.stop();
+        assert!(stopping.elapsed() < Duration::from_secs(3));
         std::fs::remove_dir_all(dir).unwrap();
     }
 

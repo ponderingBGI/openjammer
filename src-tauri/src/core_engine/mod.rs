@@ -22,7 +22,7 @@ use tauri::{Emitter, Manager};
 
 pub use locate::{launch_from, Launch};
 use process::EngineSpec;
-use supervisor::{EngineStatus, Policy, Supervisor};
+use supervisor::{EngineStatus, Policy, Stamped, Supervisor};
 
 /// The event that carries every change of [`EngineStatus`] to the page.
 pub const EVENT: &str = "core-engine";
@@ -57,18 +57,21 @@ impl CoreState {
     /// Whether an engine process is up or being brought back.
     pub fn engine_alive(&self) -> bool {
         !matches!(
-            self.status(),
+            self.status().status,
             EngineStatus::GaveUp { .. } | EngineStatus::Stopped { .. }
         )
     }
 
-    fn status(&self) -> EngineStatus {
+    fn status(&self) -> Stamped {
         match (&self.supervisor, &self.unavailable) {
             (Some(supervisor), _) => supervisor.status(),
-            (None, reason) => EngineStatus::GaveUp {
-                patch: String::new(),
-                attempts: 0,
-                reason: reason.clone().unwrap_or_default(),
+            (None, reason) => Stamped {
+                seq: 0,
+                status: EngineStatus::GaveUp {
+                    patch: String::new(),
+                    attempts: 0,
+                    reason: reason.clone().unwrap_or_default(),
+                },
             },
         }
     }
@@ -224,7 +227,7 @@ fn spec(files: &locate::CoreFiles, patch: PathBuf, device: Option<OsString>) -> 
 /// What the engine is doing now; the page asks once and then follows the
 /// `core-engine` event.
 #[tauri::command]
-pub fn core_engine_status(state: tauri::State<'_, CoreState>) -> EngineStatus {
+pub fn core_engine_status(state: tauri::State<'_, CoreState>) -> Stamped {
     state.status()
 }
 
