@@ -87,6 +87,31 @@ impl Format {
         }
     }
 
+    /// The format for a card whose periods are `range` frames, from the
+    /// least to the most, when it says: the period is brought into the
+    /// range, and the ring is sized again for that period.
+    pub fn for_card(
+        rate: u32,
+        channels: usize,
+        latency_ms: f32,
+        range: Option<(u32, u32)>,
+    ) -> Format {
+        let asked = Format::new(rate, channels, latency_ms);
+        let Some((least, most)) = range else {
+            return asked;
+        };
+        let period = (asked.period as u32).clamp(least, most.max(least)) as usize;
+        // The ring holds a whole period of the card and as much to spare
+        // past it as was asked for, so that a callback never empties it.
+        let spare = asked.ahead - asked.period;
+        let ahead = asked.ahead.max(period + spare).div_ceil(crate::BLOCK) * crate::BLOCK;
+        Format {
+            period,
+            ahead,
+            ..asked
+        }
+    }
+
     /// The latency the ring adds, in milliseconds.
     pub fn ahead_ms(&self) -> f64 {
         self.ahead as f64 * 1000.0 / self.rate as f64
@@ -773,13 +798,14 @@ mod card {
                 )
             })?
             .with_sample_rate(rate);
-        let mut format = Format::new(rate, best.channels() as usize, settings.latency_ms);
-        let buffer_size = match best.buffer_size() {
-            SupportedBufferSize::Range { min, max } => {
-                format.period = (format.period as u32).clamp(*min, *max) as usize;
-                BufferSize::Fixed(format.period as u32)
-            }
-            SupportedBufferSize::Unknown => BufferSize::Default,
+        let range = match best.buffer_size() {
+            SupportedBufferSize::Range { min, max } => Some((*min, *max)),
+            SupportedBufferSize::Unknown => None,
+        };
+        let format = Format::for_card(rate, best.channels() as usize, settings.latency_ms, range);
+        let buffer_size = match range {
+            Some(_) => BufferSize::Fixed(format.period as u32),
+            None => BufferSize::Default,
         };
         Ok(Box::new(Card {
             name,
@@ -962,5 +988,29 @@ mod tests {
         let short = Format::new(48_000, 2, 3.0);
         assert!(short.ahead >= short.period + crate::BLOCK);
         assert_eq!(short.ahead % crate::BLOCK, 0);
+    }
+
+    #[test]
+    fn a_card_that_takes_longer_periods_gets_a_ring_that_holds_them() {
+        // 3 ms at 48 kHz asks for 32-frame periods and a ring of 192, with
+        // 160 frames to spare past a period.
+        let asked = Format::new(48_000, 2, 3.0);
+        assert_eq!((asked.period, asked.ahead), (32, 192));
+        let card = Format::for_card(48_000, 2, 3.0, Some((512, 8192)));
+        assert_eq!(card.period, 512);
+        assert!(
+            card.ahead >= card.period + (asked.ahead - asked.period),
+            "a ring of {} for periods of {}",
+            card.ahead,
+            card.period
+        );
+        assert_eq!(card.ahead % crate::BLOCK, 0);
+        // A card that takes what was asked keeps the ring asked for, and
+        // one that takes only shorter periods never shrinks it.
+        assert_eq!(Format::for_card(48_000, 2, 3.0, Some((16, 4096))), asked);
+        assert_eq!(Format::for_card(48_000, 2, 3.0, None), asked);
+        let long = Format::new(48_000, 2, 200.0);
+        let short = Format::for_card(48_000, 2, 200.0, Some((64, 256)));
+        assert_eq!((short.period, short.ahead), (256, long.ahead));
     }
 }
