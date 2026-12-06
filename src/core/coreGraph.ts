@@ -153,6 +153,8 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     let depth = 0;
     let scheduled = false;
     let idleWaiters: Array<() => void> = [];
+    /** Set by `detach`: work scheduled before it, or answered after it, stops before it touches the store or the history. */
+    let detached = false;
 
     const notice = (n: CoreNotice) => {
         if (n.level === 'print') log.info(`print ${n.node ?? ''}: ${n.text}`);
@@ -166,6 +168,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     const stats = { reprojects: 0, reprojectMs: 0, maxReprojectMs: 0 };
     const reproject = () => {
         scheduled = false;
+        if (detached) return;
         const started = performance.now();
         const state = store.getState();
         const slice = keepUnchanged(state, projectGraph(model(), overlay));
@@ -191,7 +194,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         }
     };
     const schedule = () => {
-        if (scheduled) return;
+        if (scheduled || detached) return;
         scheduled = true;
         queueMicrotask(reproject);
     };
@@ -261,6 +264,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 const lines = item.build();
                 item.lines = lines;
                 const result = lines.length ? await session.edit(lines) : { ok: true, undo: [], reasons: [] };
+                if (detached) return;
                 queue.shift();
                 for (const line of lines) {
                     const id = line.match(/^node (\S+)/)?.[1];
@@ -294,6 +298,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     };
 
     const enqueue = (item: Omit<Item, 'batch'> & { batch?: Batch | null }) => {
+        if (detached) return;
         const owner = item.record ? (item.batch !== undefined ? item.batch : batch) : null;
         const last = queue[queue.length - 1];
         if (item.key && last && !last.started && last.key === item.key && last.batch === owner && last.record === item.record) {
@@ -530,6 +535,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             return () => noticeListeners.delete(listener);
         },
         detach() {
+            detached = true;
             for (const off of offs) off();
             unregisterDriver();
             for (const unregister of registered.splice(0)) unregister();
@@ -544,6 +550,9 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 selectedConnectionIds: new Set(),
             });
             hub.detach();
+            const waiters = idleWaiters;
+            idleWaiters = [];
+            for (const done of waiters) done();
             if (useCoreRuntime.getState().binding === binding) useCoreRuntime.setState({ binding: null, hub: null, status: 'idle', detail: undefined });
         },
     };

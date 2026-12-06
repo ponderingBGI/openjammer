@@ -1,0 +1,116 @@
+/**
+ * The graph binding against a fake engine whose answers can be held back, for
+ * the orders a real engine makes hard to catch: work still in flight when the
+ * binding detaches.
+ */
+
+import { afterEach, describe, expect, it } from 'vitest';
+import { useGraphStore } from '../../store/graphStore';
+import { useHistoryStore } from '../../store/historyStore';
+import { attachCoreGraph, type CoreGraphBinding } from '../coreGraph';
+import { CoreSession, type SocketLike } from '../CoreSession';
+import { _resetCoreModeForTests } from '../coreSwitch';
+
+const LFO = '{"id":"ctl.lfo","dir":null,"in":[{"name":"rate","flow":"value","type":"number","default":1,"min":0.001,"max":100}],"out":[{"name":"value","flow":"value","type":"number","default":0,"fail":"hold"}]}';
+
+/** An engine of one door: `set`s are kept and answered with their undo; answers can be held. */
+class HeldEngine implements SocketLike {
+    readyState = 0;
+    onopen: ((event: unknown) => void) | null = null;
+    onmessage: ((event: { data: unknown }) => void) | null = null;
+    onclose: ((event: unknown) => void) | null = null;
+    onerror: ((event: unknown) => void) | null = null;
+    readonly sets = new Map<string, string>([['lfo.rate', '0.5']]);
+    held = false;
+    private waiting: string[] = [];
+
+    constructor() {
+        queueMicrotask(() => {
+            this.readyState = 1;
+            this.onopen?.({});
+        });
+    }
+
+    send(line: string): void {
+        if (this.held && !line.startsWith('hello')) {
+            this.waiting.push(line);
+            return;
+        }
+        const answer = this.answer(line);
+        queueMicrotask(() => this.say(answer));
+    }
+
+    /** Answer everything held back, in order. */
+    release(): void {
+        this.held = false;
+        for (const line of this.waiting.splice(0)) this.say(this.answer(line));
+    }
+
+    say(lines: string[]): void {
+        for (const line of lines) this.onmessage?.({ data: line });
+    }
+
+    close(): void {
+        this.readyState = 3;
+    }
+
+    private answer(line: string): string[] {
+        if (line.startsWith('hello ')) return ['ok oj 1'];
+        if (line === 'kinds') return [`kind ${LFO}`, 'ok'];
+        if (line === 'patch') return ['is node lfo ctl.lfo', ...[...this.sets].map(([ref, v]) => `is set ${ref} ${v}`), 'ok'];
+        if (line === 'missing' || line === 'layout' || line === 'audio') return ['ok'];
+        const set = line.match(/^set (\S+) (\S+)$/);
+        if (set) {
+            const before = this.sets.get(set[1]!);
+            this.sets.set(set[1]!, set[2]!);
+            return [`op ${line}`, before === undefined ? `undo unset ${set[1]}` : `undo set ${set[1]} ${before}`, 'ok'];
+        }
+        return ['ok'];
+    }
+}
+
+const turn = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+let binding: CoreGraphBinding | null = null;
+
+async function attach() {
+    _resetCoreModeForTests(true);
+    const engine = new HeldEngine();
+    const session = new CoreSession({ url: 'ws://127.0.0.1:1', word: 'w', socket: () => engine, reconnect: false });
+    binding = attachCoreGraph(session);
+    useHistoryStore.getState().clear();
+    await session.connect();
+    await binding.idle();
+    return { engine, session, binding };
+}
+
+afterEach(() => {
+    binding?.detach();
+    binding = null;
+    useHistoryStore.getState().clear();
+    _resetCoreModeForTests();
+});
+
+describe('the graph binding', () => {
+    it('lets nothing scheduled before a detach, or answered after it, reach the store or the history', async () => {
+        const { engine, binding: b } = await attach();
+        expect(useGraphStore.getState().nodes.has('lfo')).toBe(true);
+
+        // Another canvas edits: a projection is scheduled, then the binding detaches.
+        engine.say(['op set lfo.rate 9']);
+        b.detach();
+        await turn();
+        expect(useGraphStore.getState().nodes.size).toBe(0);
+
+        const again = await attach();
+        again.engine.held = true;
+        void again.binding.setInput('lfo', 'rate', '4', 'late');
+        await turn();
+        again.binding.detach();
+        again.engine.release();
+        await turn();
+        await turn();
+        expect(useGraphStore.getState().nodes.size).toBe(0);
+        expect(useHistoryStore.getState().entries).toEqual([]);
+    });
+});
