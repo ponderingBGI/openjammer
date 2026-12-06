@@ -9,10 +9,17 @@ use std::process::Command;
 /// A scratch folder that is removed when the test ends.
 struct Scratch(PathBuf);
 
+/// Scratch folders made so far in this run, so two tests never share one,
+/// even when they give the same name.
+static SCRATCHES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 impl Scratch {
     fn new(name: &str) -> Scratch {
-        let dir =
-            std::env::temp_dir().join(format!("oj-instruments-{name}-{}", std::process::id()));
+        let made = SCRATCHES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "oj-instruments-{name}-{}-{made}",
+            std::process::id()
+        ));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         for (id, manifest, source) in SOURCES {
@@ -94,7 +101,8 @@ fn oj(args: &[&str]) -> (bool, String) {
 
 const SOURCES: [(&str, &str, &str); 2] = [
     // `count` notes at once from `key` up, played at `on` seconds with
-    // `velocity` and let go at `off`. A second chord the same way with `key2`.
+    // `velocity` and let go at `off`. A second chord the same way with `key2`,
+    // played with `velocity2` when that is set.
     (
         "test.notes",
         "kind test.notes\n\
@@ -103,17 +111,19 @@ const SOURCES: [(&str, &str, &str); 2] = [
          in off value default=100 min=0 max=100\n\
          in key2 value default=60 min=0 max=127\nin count2 value default=0 min=0 max=40\n\
          in on2 value default=0 min=0 max=100\nin off2 value default=100 min=0 max=100\n\
+         in velocity2 value default=-1 min=-1 max=1\n\
          out notes event note\n",
         "pub struct State { n: u32 }\n\
          pub fn process(s: &mut State, p: &Ports) {\n\
          \x20   let rate = p.sample_rate;\n\
          \x20   for frame in 0..p.frames {\n\
          \x20       let n = s.n + frame as u32;\n\
-         \x20       for (key, count, on, off) in [(IN_KEY, IN_COUNT, IN_ON, IN_OFF), (IN_KEY2, IN_COUNT2, IN_ON2, IN_OFF2)] {\n\
+         \x20       let second = if p.value(IN_VELOCITY2) < 0.0 { p.value(IN_VELOCITY) } else { p.value(IN_VELOCITY2) };\n\
+         \x20       for (key, count, on, off, velocity) in [(IN_KEY, IN_COUNT, IN_ON, IN_OFF, p.value(IN_VELOCITY)), (IN_KEY2, IN_COUNT2, IN_ON2, IN_OFF2, second)] {\n\
          \x20           let (on, off) = ((p.value(on) * rate) as u32, (p.value(off) * rate) as u32);\n\
          \x20           for k in 0..p.value(count) as u32 {\n\
          \x20               let key = (p.value(key) as u32 + k) as u8;\n\
-         \x20               if n == on { p.emit(OUT_NOTES, Event::note_on(frame, key, p.value(IN_VELOCITY))); }\n\
+         \x20               if n == on { p.emit(OUT_NOTES, Event::note_on(frame, key, velocity)); }\n\
          \x20               if n == off { p.emit(OUT_NOTES, Event::note_off(frame, key)); }\n\
          \x20           }\n\
          \x20       }\n\
@@ -210,9 +220,13 @@ impl Wav {
     }
 }
 
-/// The largest absolute sample.
+/// The largest absolute sample. A sample that is not a finite number fails
+/// the test, so it cannot pass for silence.
 fn peak(samples: &[f32]) -> f32 {
-    samples.iter().fold(0.0, |most, s| most.max(s.abs()))
+    samples.iter().fold(0.0, |most, s| {
+        assert!(s.is_finite(), "a sample is {s}");
+        most.max(s.abs())
+    })
 }
 
 /// Left and right of a stereo render.
@@ -695,23 +709,24 @@ fn a_sampler_holds_sixteen_voices_and_takes_the_oldest_for_a_seventeenth() {
     let scratch = Scratch::new("voices");
     // A constant sample: every voice adds the same, whatever its pitch.
     let file = scratch.wav("dc.wav", &Wav::mono(48_000, vec![0.25; 96_000]));
-    let level = |count: u32| {
+    let level = |notes: &str| {
         let out = scratch.render(
-            &sampler_patch(
-                "attack=0 decay=0 sustain=1 level=1",
-                &format!("key=40 count={count}"),
-            ),
+            &sampler_patch("attack=0 decay=0 sustain=1 level=1", notes),
             &[(&file, "smp.zone1")],
             "0.2",
         );
         sides(&out).0[5_000]
     };
-    assert!((level(1) - 0.25).abs() < 1e-5, "{}", level(1));
-    assert!((level(16) - 4.0).abs() < 1e-4, "{}", level(16));
+    assert!((level("key=40") - 0.25).abs() < 1e-5);
+    assert!((level("key=40 count=16") - 4.0).abs() < 1e-4);
+    // The first note soft (0.25 * 0.2), then sixteen loud ones (0.25 each)
+    // 0.05 s later: the seventeenth note takes the soft first voice, giving
+    // 16 * 0.25. Dropping the seventeenth, or taking the newest voice, would
+    // leave the soft one sounding: 0.05 + 15 * 0.25 = 3.8.
+    let stolen = level("key=40 velocity=0.2 key2=41 count2=16 on2=0.05 velocity2=1");
     assert!(
-        (level(17) - 4.0).abs() < 1e-4,
-        "a seventeenth takes a voice: {}",
-        level(17)
+        (stolen - 4.0).abs() < 1e-4,
+        "the seventeenth takes the oldest voice: {stolen}"
     );
 }
 
@@ -1258,12 +1273,22 @@ fn a_soundfont_sounds_as_loud_as_the_old_node_tenth_by_tenth() {
         for (tenth, (want_l, want_r)) in old.iter().enumerate() {
             let range = tenth * 4_800..(tenth + 1) * 4_800;
             for (got, want) in [(rms(&l[range.clone()]), want_l), (rms(&r[range]), want_r)] {
-                // Within 1% (0.09 dB), or 0.0005 of silence where the old
-                // voice had ended: the new one ends its release at the same
-                // 60 dB but works its envelope frame by frame where the old
-                // one stepped every 64 frames.
+                // Within 1% (0.09 dB), and 0.0005 of silence where the old
+                // voice had ended. The tenth after the note-off, in which
+                // each release ends, is allowed 15%: the new kind ends its
+                // release at the same 60 dB but works its envelope frame by
+                // frame where the old synth stepped every 64 frames. Bank
+                // 128 falls from its -20 dB sustain to -60 dB in 5 ms, and
+                // there that is 13% of the RMS (0.000189 for 0.000217).
+                let allowed = if *want == 0.0 {
+                    0.0005
+                } else if tenth == 10 {
+                    0.15 * want
+                } else {
+                    0.01 * want
+                };
                 assert!(
-                    (got - want).abs() <= 0.01 * want.max(0.05),
+                    (got - want).abs() <= allowed,
                     "bank {bank} preset {preset} key {key}: {got} where the old node gave {want} in tenth {tenth}"
                 );
             }
