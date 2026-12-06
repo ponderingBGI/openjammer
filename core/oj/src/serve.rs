@@ -1980,7 +1980,7 @@ impl Service {
         let file = crate::layout::file(&self.path);
         if self.layout_sync.is_none() {
             let peer = self.replica()?;
-            let kept = crate::sync::open(&file, text, &peer)?;
+            let kept = crate::sync::open(&file, text, &peer, &self.extra)?;
             if !kept.caught_up.is_empty() {
                 crate::sync::save(&file, &kept.doc).map_err(|e| vec![e.to_string()])?;
             }
@@ -2313,7 +2313,7 @@ impl Service {
         if self.sync.is_none() {
             let peer = self.replica()?;
             let text = self.text.lock().unwrap_or_else(|e| e.into_inner()).clone();
-            let kept = crate::sync::open(&self.path, &text, &peer)?;
+            let kept = crate::sync::open(&self.path, &text, &peer, &self.extra)?;
             crate::sync::save(&self.path, &kept.doc).map_err(|e| vec![e.to_string()])?;
             self.sync = Some((kept.doc, kept.clock));
         }

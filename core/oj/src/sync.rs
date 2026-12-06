@@ -69,9 +69,10 @@ fn millis(time: SystemTime) -> u64 {
 }
 
 /// Read the log of the patch at `path`, whose text is `text`, and stamp as
-/// `peer` whatever the file holds that the log does not.
-pub fn open(path: &Path, text: &str, peer: &str) -> Result<Kept, Vec<String>> {
-    open_beside(path, text, peer, None)
+/// `peer` whatever the file holds that the log does not. `extra` are the
+/// folders of kinds given besides the patch's own (`--kinds`).
+pub fn open(path: &Path, text: &str, peer: &str, extra: &[PathBuf]) -> Result<Kept, Vec<String>> {
+    open_beside(path, text, peer, None, extra)
 }
 
 /// Like [`open`], for a copy that is about to be merged into `beside`: what
@@ -84,8 +85,9 @@ pub fn open_beside(
     text: &str,
     peer: &str,
     beside: Option<&Doc>,
+    extra: &[PathBuf],
 ) -> Result<Kept, Vec<String>> {
-    let kinds = crate::kinds_of(path, &[]);
+    let kinds = crate::kinds_of(path, extra);
     let patch = crate::read_patch(path, text, &kinds)?;
     let log = log_file(path);
     let (mut doc, had_log) = match std::fs::read_to_string(&log) {

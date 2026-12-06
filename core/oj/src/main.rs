@@ -236,7 +236,7 @@ fn main() -> ExitCode {
         ["op", patch, op @ ..] if !op.is_empty() => {
             apply_op(Path::new(patch), &op.join(" "), &args)
         }
-        ["fmt", patch] => fmt(Path::new(patch)),
+        ["fmt", patch] => fmt(Path::new(patch), &args),
         ["kinds"] => list_kinds(None, &args),
         ["kinds", patch] => list_kinds(Some(Path::new(patch)), &args),
         ["pin", patch] => pin(Path::new(patch), &args),
@@ -273,7 +273,7 @@ fn main() -> ExitCode {
             blob_add(Path::new(patch), Path::new(file), Some(port), &args)
         }
         ["blob", "list", patch] => blob_list(Path::new(patch)),
-        ["blob", "check", patch] => blob_check(Path::new(patch)),
+        ["blob", "check", patch] => blob_check(Path::new(patch), &args),
         ["blob", "gc", patch] => blob_gc(Path::new(patch)),
         ["plugins", "scan"] => plugins_scan(&args),
         ["plugins"] => list_plugins(),
@@ -585,11 +585,11 @@ fn apply_op_in_turn(path: &Path, line: &str, args: &Args) -> Outcome {
     Ok(())
 }
 
-fn fmt(path: &Path) -> Outcome {
+fn fmt(path: &Path, args: &Args) -> Outcome {
     let name = path.display();
     let _turn = oj::turn(path).map_err(|e| vec![format!("{name}: {e}")])?;
     let text = std::fs::read_to_string(path).map_err(|e| vec![format!("{name}: {e}")])?;
-    let patch = oj::read_patch(path, &text, &oj::kinds_of(path, &[]))?;
+    let patch = oj::read_patch(path, &text, &oj::kinds_of(path, &args.kinds))?;
     // Keep the comment block at the top of the file: it is the patch's title.
     let mut out: String = text
         .lines()
@@ -1012,9 +1012,10 @@ fn merge_file(path: &Path, other: Option<&Path>, args: &Args) -> Outcome {
     let peer = oj::sync::peer().map_err(|e| vec![e])?;
     let _turn = oj::turn(path).map_err(|e| vec![format!("{name}: {e}")])?;
     let mut text = read(path)?;
-    let mut mine = oj::sync::open(path, &text, &peer)?;
+    let mut mine = oj::sync::open(path, &text, &peer, &args.kinds)?;
     if let Some(other) = other {
-        let theirs = oj::sync::open_beside(other, &read(other)?, &peer, Some(&mine.doc))?;
+        let theirs =
+            oj::sync::open_beside(other, &read(other)?, &peer, Some(&mine.doc), &args.kinds)?;
         if theirs.had_log && !theirs.caught_up.is_empty() {
             return Err(vec![
                 format!("{} holds edits its log does not know yet", other.display()),
@@ -1328,11 +1329,17 @@ fn blob_list(path: &Path) -> Outcome {
 }
 
 /// Say what is missing, damaged, shared only or unused.
-fn blob_check(path: &Path) -> Outcome {
+fn blob_check(path: &Path, args: &Args) -> Outcome {
     let patch = read_patch(path)?;
+    // What the patch plays needs its bytes: a constant a later `kind` op
+    // dropped does not. What the file names is still kept.
+    let text =
+        std::fs::read_to_string(path).map_err(|e| vec![format!("{}: {e}", path.display())])?;
+    let playing = oj::read_patch(path, &text, &oj::kinds_of(path, &args.kinds))
+        .unwrap_or_else(|_| patch.clone());
     let mut store = oj::blobs::Store::beside(path);
-    let named = oj::blobs::named(&patch);
-    let problems = oj::blobs::lacking(path, &patch, &mut store);
+    let named = oj::blobs::named(&playing);
+    let problems = oj::blobs::lacking(path, &playing, &mut store);
     for (hash, about) in &named {
         if let Some((file, true)) = store.locate(hash) {
             println!(

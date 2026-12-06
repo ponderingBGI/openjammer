@@ -500,10 +500,22 @@ impl Doc {
 /// out, so that the ops read back as the same patch.
 pub fn diff_with(from: &Patch, to: &Patch, kinds: &crate::Kinds) -> Vec<Op> {
     let mut patch = from.clone();
-    diff(from, to)
+    let mut ops: Vec<Op> = diff(from, to)
         .into_iter()
         .filter(|op| patch.apply_with(op, kinds).is_ok())
-        .collect()
+        .collect();
+    // A wire both ends keep can be dropped on the way, by a swap that
+    // changes one end before the other's swap makes it fit again: it is
+    // made again after them.
+    for wire in &to.wires {
+        if !patch.wires.contains(wire) {
+            let op = Op::Wire(wire.clone());
+            if patch.apply_with(&op, kinds).is_ok() {
+                ops.push(op);
+            }
+        }
+    }
+    ops
 }
 
 /// The ops that turn one patch into another, in an order in which each one
@@ -910,5 +922,29 @@ mod tests {
         text.extend(written.iter().map(ToString::to_string));
         assert_eq!(Patch::parse_with(&text.join("\n"), &kinds).unwrap(), to);
         assert_eq!(to.nodes[0].id, "osc");
+    }
+
+    #[test]
+    fn a_wire_both_swaps_keep_is_written_again_when_a_swap_drops_it() {
+        let mut kinds = kinds();
+        for text in ["kind ctl\nout audio value", "kind meter\nin audio value"] {
+            let kind = crate::parse_kind(text).unwrap();
+            kinds.insert(kind.id.clone(), kind);
+        }
+        let from = Patch::parse("node a saw\nnode b out\nwire a.audio -> b.audio").unwrap();
+        // The same wire, between value ports now: the first swap alone
+        // drops it, the second makes it fit again.
+        let to = Patch::parse("node a ctl\nnode b meter\nwire a.audio -> b.audio").unwrap();
+        let written = diff_with(&from, &to, &kinds);
+        let mut text: Vec<String> = from.ops().iter().map(ToString::to_string).collect();
+        text.extend(written.iter().map(ToString::to_string));
+        assert_eq!(
+            Patch::parse_with(&text.join("\n"), &kinds).unwrap(),
+            to,
+            "{written:?}"
+        );
+        // Swaps that keep the wire's ports as they are write no wire again.
+        let to = Patch::parse("node a sine\nnode b out\nwire a.audio -> b.audio").unwrap();
+        assert_eq!(diff_with(&from, &to, &kinds), [op("kind a sine")]);
     }
 }

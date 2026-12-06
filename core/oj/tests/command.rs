@@ -3502,6 +3502,19 @@ fn a_file_is_added_as_a_blob_and_played_sample_for_sample() {
 }
 
 #[test]
+fn a_blob_a_swap_dropped_is_not_needed() {
+    let scratch = Scratch::new("blob-swapped");
+    let hex = "ab".repeat(32);
+    let patch = scratch.write(
+        "song.oj",
+        &format!("{SAMPLER}set s.sample blob:{hex}:kick.wav\nkind s audio.sine\n"),
+    );
+    // A sine has no sample: the bytes are not missing.
+    let ran = oj_blobs(&["blob", "check", &patch]);
+    assert!(ran.ok, "{} {}", ran.out, ran.err);
+}
+
+#[test]
 fn a_blob_that_is_missing_or_damaged_leaves_its_input_empty_and_is_said() {
     let scratch = Scratch::new("blob-lack");
     let bytes = wav_file(1, 48_000, false, &[0.5; 100]);

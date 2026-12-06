@@ -255,7 +255,13 @@ impl Session {
                 Ok(lines)
             }
             ["load"] => {
-                let patch = Patch::parse(body).map_err(|errors| texts(&errors))?;
+                // Read knowing the kinds, as the file is: a `kind` op drops
+                // what does not fit the new kind, as one made here does.
+                let patch = match layout {
+                    true => Patch::parse(body),
+                    false => Patch::parse_with(body, &self.kinds),
+                }
+                .map_err(|errors| texts(&errors))?;
                 let problems = self.problems(layout, &patch);
                 if !problems.is_empty() {
                     return Err(problems);
@@ -548,6 +554,18 @@ mod tests {
             calls += (todo[0] == 2) as usize;
         }
         calls
+    }
+
+    #[test]
+    fn a_loaded_patch_drops_what_a_swap_in_it_does_not_fit() {
+        let mut s = session();
+        assert_eq!(s.say("kind\nkind ctl.one\nout value value", 0), "ok");
+        // The saw's frequency is wired, then the saw becomes a gain, which
+        // has no frequency: the wire goes with the swap, as in the file.
+        let patch = "node c ctl.one\nnode x audio.saw\nnode out audio.out\n\
+                     wire c.value -> x.freq\nwire x.audio -> out.audio\nkind x audio.gain";
+        assert_eq!(s.say(&format!("load\n{patch}"), 0), "ok");
+        assert_eq!(s.say("check", 0), "ok");
     }
 
     #[test]
