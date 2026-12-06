@@ -5,19 +5,33 @@
  * On the core (`?core=1`) the engine writes the patch as each edit lands, and
  * what the graph store holds is only its projection: written through the
  * project store it would land in an old project's folder (the folder handle is
- * kept per origin). So a save on the core says where the work already is.
+ * kept per origin). So a save on the core asks each plugin node to keep its
+ * state (`save <node>`) and says where the work already is.
  */
 
 import { toast } from 'sonner';
 import { isCoreMode } from '../../core/coreSwitch';
+import { savePluginStates } from '../../core/corePlugins';
 import { collectSaveData } from '../../persistence/collectSaveData';
 import { useProjectStore } from '../../store/projectStore';
 import { requestNewProject } from './newProjectDialog';
 
-/** On the core, say that the engine keeps the patch, and answer true: there is nothing to save here. */
+/**
+ * On the core, save what only the plugins hold (their own settings, beyond
+ * their parameters) as each plugin node's state, and say that the engine keeps
+ * the rest; answer true. Each edit is on disk already, so the plugins are the
+ * one thing a save still has to ask for (`save <node>`).
+ */
 export function engineKeepsThePatch(): boolean {
     if (!isCoreMode()) return false;
-    toast.info('The engine keeps the patch', { id: 'core-save', description: 'Each edit is written to the patch file as it lands; there is nothing to save from here.' });
+    void savePluginStates().then(({ saved, failed }) => {
+        const kept = saved.length ? `${saved.length} plugin${saved.length === 1 ? '’s settings' : 's’ settings'} kept with it.` : '';
+        if (failed.length) {
+            toast.warning('Saved, except some plugins', { id: 'core-save', description: failed.map((f) => `${f.node}: ${f.why}`).join('\n') });
+            return;
+        }
+        toast.success('Saved', { id: 'core-save', description: `The engine writes each edit to the patch as it lands. ${kept}`.trim() });
+    });
     return true;
 }
 

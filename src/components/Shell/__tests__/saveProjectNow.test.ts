@@ -5,7 +5,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const toasts = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), info: vi.fn() }));
+const toasts = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() }));
 vi.mock('sonner', () => ({ toast: toasts }));
 
 import { _resetCoreModeForTests } from '../../../core/coreSwitch';
@@ -28,11 +28,11 @@ afterEach(() => {
 });
 
 describe('saving the song', () => {
-    it('writes nothing into a remembered project on the core, and says where the work is', () => {
+    it('writes nothing into a remembered project on the core, and says where the work is', async () => {
         _resetCoreModeForTests(true);
         saveProjectNow();
         expect(saveProject).not.toHaveBeenCalled();
-        expect(toasts.info).toHaveBeenCalledWith('The engine keeps the patch', expect.anything());
+        await vi.waitFor(() => expect(toasts.success).toHaveBeenCalledWith('Saved', expect.objectContaining({ description: expect.stringContaining('writes each edit') })));
 
         useProjectStore.setState({ name: null, handleKey: null });
         saveProjectNow();

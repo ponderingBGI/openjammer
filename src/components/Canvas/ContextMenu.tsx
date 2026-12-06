@@ -45,7 +45,15 @@ import { useCanvasStore } from '../../store/canvasStore';
 import { buildMenuCtx } from '../../store/actionContext';
 import { queryActions, type Action } from '../../store/commandRegistry';
 import { keyComboToString, useKeybindingsStore } from '../../store/keybindingsStore';
+import { isCoreMode } from '../../core/coreSwitch';
+import { useCoreLive } from '../../core/coreLiveStore';
+import { useCoreRuntime } from '../../core/coreRuntime';
+import { isPluginNode, learnControl, restartPlugin, savePluginState, toggleEditor } from '../../core/corePlugins';
+import type { CorePlugin } from '../../core/coreLive';
 import './ContextMenu.css';
+
+/** A plugin node the engine has not said anything about yet. */
+const STARTING: CorePlugin = { node: '', kind: '', state: 'starting', latency: 0, late: 0, editor: false, confined: true, said: '' };
 
 /**
  * The canvas edit verbs, as the CANVAS implements them.
@@ -396,6 +404,13 @@ export function ContextMenu({ position, onClose, onOpenMIDIBrowser, target, verb
     );
 
     /** Run one edit verb and close, the way selecting an action does. */
+    // On the core, a hosted plugin's card adds what only a plugin has.
+    const hostedPlugin = useCoreLive((state) => {
+        if (!target || !isCoreMode()) return undefined;
+        const session = useCoreRuntime.getState().binding?.session ?? null;
+        if (!isPluginNode(session, target.id)) return undefined;
+        return state.plugins[target.id] ?? STARTING;
+    });
     const runVerb = useCallback(
         (verb: () => void) => {
             verb();
@@ -525,6 +540,30 @@ export function ContextMenu({ position, onClose, onOpenMIDIBrowser, target, verb
                             onSelect={() => runVerb(() => verbs.disconnectNode(target.id))}
                             onMouseEnter={() => setOpenCategory(null)}
                         />
+                        {hostedPlugin && (
+                            <>
+                                {hostedPlugin.state === 'stopped'
+                                    ? <MenuItem label="Restart plugin" onSelect={() => runVerb(() => void restartPlugin(target.id))} onMouseEnter={() => setOpenCategory(null)} />
+                                    : <MenuItem
+                                        label={hostedPlugin.editor ? 'Close plugin window' : 'Open plugin window'}
+                                        disabled={hostedPlugin.state !== 'running'}
+                                        onSelect={() => runVerb(() => void toggleEditor(target.id))}
+                                        onMouseEnter={() => setOpenCategory(null)}
+                                    />}
+                                <MenuItem
+                                    label="Learn a control"
+                                    disabled={hostedPlugin.state !== 'running'}
+                                    onSelect={() => runVerb(() => void learnControl(target.id))}
+                                    onMouseEnter={() => setOpenCategory(null)}
+                                />
+                                <MenuItem
+                                    label="Keep plugin settings"
+                                    disabled={hostedPlugin.state !== 'running'}
+                                    onSelect={() => runVerb(() => void savePluginState(target.id))}
+                                    onMouseEnter={() => setOpenCategory(null)}
+                                />
+                            </>
+                        )}
                         <MenuItem
                             label="Delete"
                             danger
