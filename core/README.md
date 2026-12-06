@@ -33,7 +33,7 @@ wire osc.audio   -> lp.audio
 wire lp.audio    -> out.audio
 ```
 
-Every line is an op. The same six ops edit a patch and are the file format:
+Every line is an op. The same seven ops edit a patch and are the file format:
 
 | Op | Meaning |
 |---|---|
@@ -43,6 +43,9 @@ Every line is an op. The same six ops edit a patch and are the file format:
 | `unwire <b.in>` | disconnect an input |
 | `set <a.in> <value>` | give a value input a constant |
 | `unset <a.in>` | return it to the kind's default |
+| `kind <id> <kind>` | give a node another kind, in its place: it keeps its id, and the constants and wires of the ports the new kind has with the same flow and type; the rest is dropped |
+
+A `kind` op is one line in the file. What it drops follows from the kinds, so it is not written; it is said, though: a served patch tells everyone `op kind f audio.gain` and then an `op unset` or `op unwire` for each thing dropped, so that a client that does not know the kinds stays right, and `oj op` prints `dropped: <op>` lines. Its undo is `kind <id> <old kind>` first, then a `set` or `wire` for each thing dropped. A patch read without its kinds (by a program that has none) keeps everything a `kind` op would drop.
 
 A parameter is a value input. Wire something into it and it is modulated; leave it unwired and it holds its constant. There is no separate parameter system.
 
@@ -512,6 +515,7 @@ The rules of a merge depend on the ops alone, never on the order they arrive in,
 - **A node that is added wins over a deletion that had not seen it.** A `del` removes the additions of that node its author knew. A node of the same id added elsewhere at the same time survives.
 - **On one input the later op wins.** An input has a slot for its wire and a slot for its constant, and in each the op with the latest stamp counts: of two `set` on `osc.freq`, the later one is the value on both sides.
 - **An op on a deleted node is kept and does nothing.** It does not come back to life on a new node that takes the same id.
+- **A swapped node keeps what fits its new kind.** A `kind` op is about the node it was made on, and the latest one counts. Whatever the order, a constant or wire made on that node at the same time elsewhere stays when the new kind has its port alike, and is dropped when it does not: a `set lp.cutoff 800` made while someone else made `lp` a gain is not in the merged patch. A text editor's change of a node's kind becomes a `kind` op, not a deletion and a new node.
 
 A merge always gives a patch, but it may not compile: two wires that are each fine can close a loop. `oj merge` then writes the patch, prints the problems and exits non-zero, and one op or a hand edit mends it. The changes a merge makes are put on the end of the patch file as ops, so comments stay where they are.
 
@@ -520,7 +524,7 @@ A merge always gives a patch, but it may not compile: two wires that are each fi
 - A `blob:` constant merges like any value: of two `set` on one input, the later wins. The bytes the merged patch names come along: `oj merge` copies those this copy lacks from `theirs/song.oj.blobs`, each checked, and says `took` for each.
 - The name a computer signs with is made up on first use and kept in `~/.config/openjammer/peer`; `OJ_PEER` overrides it. A served patch signs with that name and a short hash of where its file lies, so that two engines of one user never give two edits the same stamp. It says nothing about the person or the computer.
 - A write that a later write to the same input replaces is dropped from the log, so the log stays about as long as the patch plus what was deleted. Delete the log when no copy is left to merge.
-- A library that embeds `oj-core` uses `Doc`, `Clock` and `Stamped` directly: `Doc::stamp` an op made here, `Doc::merge` an op from anywhere, `Doc::patch` for the result.
+- A library that embeds `oj-core` uses `Doc`, `Clock` and `Stamped` directly: `Doc::stamp` an op made here, `Doc::merge` an op from anywhere, `Doc::patch` for the result (`Doc::patch_with` with the kinds, so that a swap keeps only what fits).
 
 ### Merging while both run
 

@@ -118,6 +118,12 @@ function apply(doc, line) {
       doc.nodes.get(node)?.sets.delete(port);
       break;
     }
+    case "kind": {
+      // What the new kind does not have comes as unset and unwire ops after.
+      const node = doc.nodes.get(w[1]);
+      if (node) node.kind = w[2];
+      break;
+    }
   }
 }
 

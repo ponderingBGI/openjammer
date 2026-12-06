@@ -559,10 +559,18 @@ fn apply_op_in_turn(path: &Path, line: &str, args: &Args) -> Outcome {
         undo
     } else {
         let mut loaded = oj::parse(path, &text, &args.kinds)?;
-        let undo = loaded.patch.apply(&op).map_err(|e| vec![e.to_string()])?;
-        compile(&loaded.patch, &loaded.library.specs())
+        let specs = loaded.library.specs();
+        let (dropped, undo) = loaded
+            .patch
+            .apply_with(&op, &specs)
+            .map_err(|e| vec![e.to_string()])?;
+        compile(&loaded.patch, &specs)
             .map_err(|errors| refused(errors.iter().map(ToString::to_string).collect()))?;
         oj::plugins::keep(path, &loaded.patch, &loaded.library);
+        // What a `kind` op dropped is not written: the line says it.
+        for op in dropped {
+            println!("dropped: {op}");
+        }
         undo
     };
     if !text.is_empty() && !text.ends_with('\n') {
@@ -581,12 +589,7 @@ fn fmt(path: &Path) -> Outcome {
     let name = path.display();
     let _turn = oj::turn(path).map_err(|e| vec![format!("{name}: {e}")])?;
     let text = std::fs::read_to_string(path).map_err(|e| vec![format!("{name}: {e}")])?;
-    let patch = Patch::parse(&text).map_err(|errors| {
-        errors
-            .iter()
-            .map(|e| format!("{name}: {e}"))
-            .collect::<Vec<_>>()
-    })?;
+    let patch = oj::read_patch(path, &text, &oj::kinds_of(path, &[]))?;
     // Keep the comment block at the top of the file: it is the patch's title.
     let mut out: String = text
         .lines()
@@ -754,12 +757,7 @@ fn pin(path: &Path, args: &Args) -> Outcome {
 fn freeze(path: &Path, args: &Args) -> Outcome {
     let name = path.display();
     let text = std::fs::read_to_string(path).map_err(|e| vec![format!("{name}: {e}")])?;
-    let patch = Patch::parse(&text).map_err(|errors| {
-        errors
-            .iter()
-            .map(|e| format!("{name}: {e}"))
-            .collect::<Vec<_>>()
-    })?;
+    let patch = oj::read_patch(path, &text, &oj::kinds_of(path, &args.kinds))?;
     let said = oj::freeze::freeze(path, &patch, &args.kinds)?;
     println!(
         "{}: the kinds of {name}, built and pinned",
@@ -1009,8 +1007,9 @@ fn merge_file(path: &Path, other: Option<&Path>, args: &Args) -> Outcome {
             mine.doc.merge(stamped.clone());
         }
     }
-    let merged = mine.doc.patch();
-    let changes = oj_core::diff(&mine.patch, &merged);
+    let kinds = oj::kinds_of(path, &args.kinds);
+    let merged = mine.doc.patch_with(&kinds);
+    let changes = oj_core::diff_with(&mine.patch, &merged, &kinds);
     let log = oj::sync::log_file(path);
     let save =
         || oj::sync::save(path, &mine.doc).map_err(|e| vec![format!("{}: {e}", log.display())]);

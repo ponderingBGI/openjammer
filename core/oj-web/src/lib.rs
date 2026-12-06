@@ -301,7 +301,12 @@ impl Session {
                 }
                 Ok(lines)
             }
-            [word, ..] if matches!(*word, "node" | "del" | "wire" | "unwire" | "set" | "unset") => {
+            [word, ..]
+                if matches!(
+                    *word,
+                    "node" | "del" | "wire" | "unwire" | "set" | "unset" | "kind"
+                ) =>
+            {
                 self.op(layout, rest, now)
             }
             _ => Err(vec![format!(
@@ -335,10 +340,16 @@ impl Session {
         let sound = self
             .problems(layout, &self.side_ref(layout).patch)
             .is_empty();
-        let undo = self
+        // A swap drops what does not fit the new kind: the kinds are
+        // looked at for that op alone.
+        let kinds = match op {
+            Op::Kind { .. } => self.kinds.clone(),
+            _ => Kinds::new(),
+        };
+        let (dropped, undo) = self
             .side(layout)
             .patch
-            .apply(&op)
+            .apply_with(&op, &kinds)
             .map_err(|e| vec![e.to_string()])?;
         let problems = self.problems(layout, &self.side_ref(layout).patch);
         if sound && !problems.is_empty() {
@@ -349,6 +360,11 @@ impl Session {
         }
         let mut lines: Vec<String> = undo.iter().map(|op| format!("undo {op}")).collect();
         lines.extend(self.stamp(layout, &op, now));
+        // What the swap dropped is said and stamped as ops of their own.
+        for drop in &dropped {
+            lines.push(format!("op {drop}"));
+            lines.extend(self.stamp(layout, drop, now));
+        }
         Ok(lines)
     }
 
@@ -380,7 +396,9 @@ impl Session {
             clock.see(&stamped.stamp);
             side.doc.merge(stamped);
         }
-        let merged = side.doc.patch();
+        // A value set at the same time as a swap stays only where the new
+        // kind has its port.
+        let merged = side.doc.patch_with(&self.kinds);
         let said = if layout { "layout" } else { "op" };
         let mut lines: Vec<String> = diff(&side.patch, &merged)
             .iter()

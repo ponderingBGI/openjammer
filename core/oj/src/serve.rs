@@ -1640,12 +1640,7 @@ impl Service {
     /// Take over the patch file as something else wrote it.
     fn reload(&mut self, text: &str) -> Result<(), Vec<String>> {
         let name = self.path.display().to_string();
-        let patch = Patch::parse(text).map_err(|errors| {
-            errors
-                .iter()
-                .map(|e| format!("{name}: {e}"))
-                .collect::<Vec<_>>()
-        })?;
+        let patch = crate::read_patch(&self.path, text, &self.specs)?;
         let before = std::mem::replace(&mut self.patch, patch);
         self.rebuild().map_err(|mut problems| {
             self.patch = before;
@@ -1813,7 +1808,12 @@ impl Service {
                 let op = line.trim_start().trim_start_matches("layout");
                 self.layout_op(op)
             }
-            [word, ..] if matches!(*word, "node" | "del" | "wire" | "unwire" | "set" | "unset") => {
+            [word, ..]
+                if matches!(
+                    *word,
+                    "node" | "del" | "wire" | "unwire" | "set" | "unset" | "kind"
+                ) =>
+            {
                 self.op(line)
             }
             [word, ..] => Err(vec![format!(
@@ -2100,7 +2100,7 @@ impl Service {
                     .to_string(),
             );
         }
-        match Patch::parse(&text) {
+        match Patch::parse_with(&text, &self.specs) {
             Ok(patch) if patch == self.patch => {}
             Ok(patch) => {
                 if let Err(errors) = compile(&patch, &self.specs) {
@@ -2170,12 +2170,16 @@ impl Service {
             crate::turn(&self.path).map_err(|e| vec![format!("{}: {e}", self.path.display())])?;
         self.catch_up("the op was not made")?;
         let mut undo: Vec<Op> = Vec::new();
+        // What a `kind` op dropped, after the op: told, and not written.
+        let mut told: Vec<Op> = Vec::new();
         for op in &parsed {
-            match self.patch.apply(op) {
-                Ok(back) => {
+            match self.patch.apply_with(op, &self.specs) {
+                Ok((dropped, back)) => {
                     // Undone last first: each op's undo goes before those
                     // of the ops made before it.
                     undo.splice(0..0, back);
+                    told.push(op.clone());
+                    told.extend(dropped);
                 }
                 Err(e) => {
                     for op in &undo {
@@ -2214,7 +2218,7 @@ impl Service {
         }
         *known = text;
         drop(known);
-        for op in &parsed {
+        for op in &told {
             self.tell_all(&format!("op {op}"));
         }
         for problem in still {
@@ -2259,7 +2263,7 @@ impl Service {
             .duration_since(SystemTime::UNIX_EPOCH)
             .map_or(0, |d| d.as_millis() as u64);
         let mut lines = Vec::new();
-        for op in diff(&doc.patch(), &self.patch) {
+        for op in diff(&doc.patch_with(&self.specs), &self.patch) {
             let stamped = doc.stamp(&op, clock.tick(now));
             lines.push(format!("stamped {stamped}"));
             doc.merge(stamped);
@@ -2298,8 +2302,8 @@ impl Service {
         if !doc.merge(stamped) {
             return Ok(Vec::new());
         }
-        let merged = doc.patch();
-        let ops = diff(&self.patch, &merged);
+        let merged = doc.patch_with(&self.specs);
+        let ops = oj_core::diff_with(&self.patch, &merged, &self.specs);
         // The patch file is written before the log. A log that is ahead of
         // its patch would have the next edit undo what was merged; a patch
         // that is ahead of its log only has the edit stamped once more.

@@ -69,7 +69,7 @@ Quote `->` so the shell does not treat it as a redirect.
 
 Writing the file directly is fine for a new patch or a large change. Run `oj check` after.
 
-Ops: `node <id> <kind> [port=value ...]`, `del <id>`, `wire <a.out> -> <b.in>`, `unwire <b.in>`, `set <a.in> <value>`, `unset <a.in>`. `#` starts a comment.
+Ops: `node <id> <kind> [port=value ...]`, `del <id>`, `wire <a.out> -> <b.in>`, `unwire <b.in>`, `set <a.in> <value>`, `unset <a.in>`, `kind <id> <kind>` (swap a node's kind in place; constants and wires the new kind has alike stay, the rest is dropped and said). `#` starts a comment.
 
 Write a value by the type of its port: a number as `0.5`, a colour as `1,0.5,0` or `1,0.5,0,0.8` (red, green, blue, alpha in linear light, no spaces), a text in double quotes as `prompt="a red fox"` (`\"`, `\\` and `\n` inside). In a shell, wrap the whole op in single quotes: `oj op p.oj 'set label.a "good evening"'`.
 

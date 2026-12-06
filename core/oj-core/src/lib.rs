@@ -55,6 +55,6 @@ pub use layout::{
     check_layout, drawn as drawn_layout, layout_kinds, stale_places, taken_ids, tidy_layout,
     LAYOUT_KINDS,
 };
-pub use patch::{Node, Op, Patch, PortRef, Wire};
-pub use sync::{diff, Clock, Doc, Stamp, Stamped};
+pub use patch::{fit, Node, Op, Patch, PortRef, Wire};
+pub use sync::{diff, diff_with, Clock, Doc, Stamp, Stamped};
 pub use text::{Const, Error};

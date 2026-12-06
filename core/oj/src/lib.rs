@@ -55,17 +55,29 @@ pub fn load(path: &Path, extra_kinds: &[PathBuf]) -> Result<Loaded, Vec<String>>
     parse(path, &text, extra_kinds)
 }
 
-/// [`load`] for text already read from `path`, so a caller that rewrites the
-/// file checks exactly the text it builds on.
-pub fn parse(path: &Path, text: &str, extra_kinds: &[PathBuf]) -> Result<Loaded, Vec<String>> {
+/// Read a patch's text knowing its kinds, so that a `kind` line drops what
+/// does not fit the new kind as it did when it was made. Problems come
+/// back as lines starting with the file name.
+pub fn read_patch(path: &Path, text: &str, kinds: &oj_core::Kinds) -> Result<Patch, Vec<String>> {
     let name = path.display();
-    let patch = Patch::parse(text).map_err(|errors| {
+    Patch::parse_with(text, kinds).map_err(|errors| {
         errors
             .iter()
             .map(|e| format!("{name}: {e}"))
             .collect::<Vec<_>>()
-    })?;
+    })
+}
+
+/// The kinds a patch at `path` sees, as the core wants them.
+pub fn kinds_of(path: &Path, extra_kinds: &[PathBuf]) -> oj_core::Kinds {
+    Library::discover(&kinds::roots(Some(path), extra_kinds)).specs()
+}
+
+/// [`load`] for text already read from `path`, so a caller that rewrites the
+/// file checks exactly the text it builds on.
+pub fn parse(path: &Path, text: &str, extra_kinds: &[PathBuf]) -> Result<Loaded, Vec<String>> {
     let mut library = Library::discover(&kinds::roots(Some(path), extra_kinds));
+    let patch = read_patch(path, text, &library.specs())?;
     // A patch whose kinds are not trusted as they are does not load, and
     // what loads is built from the versions that were looked at.
     let untrusted = trust::hold(path, &patch, &mut library);
