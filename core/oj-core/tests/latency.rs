@@ -279,3 +279,48 @@ fn a_latency_line_is_checked() {
         assert!(parse_kind(bad).is_err(), "{bad}");
     }
 }
+
+/// Compile `text` and carry what `engine` holds over to it, as an edit of
+/// a served patch does, and point the runner at the new program.
+fn edit(engine: &Engine, runner: &mut Native, text: &str) -> Engine {
+    let program = compile(&Patch::parse(text).unwrap(), &kinds()).unwrap();
+    let mut next = Engine::new(program, 48_000.0, 64);
+    next.carry(engine);
+    assert_eq!(
+        next.program().nodes,
+        runner.nodes,
+        "the edit adds a node at the end, so the runner's lines stay keyed right"
+    );
+    runner.kinds = next.program().kinds.clone();
+    next
+}
+
+#[test]
+fn an_unrelated_edit_keeps_the_sound_a_delay_holds() {
+    let (mut engine, mut runner) = start(SPLIT);
+    play(&mut engine, &mut runner, &[64, 64, 13]);
+    // A node more, after the others: the dry path's delay is the same one.
+    runner.nodes.push("zz".into());
+    let mut next = edit(&engine, &mut runner, &format!("{SPLIT}\nnode zz out"));
+    assert_eq!(next.delays(), engine.delays());
+    play(&mut next, &mut runner, &[64, 64, 37, 64]);
+    // The dry path goes on from the samples it held: the two still cancel
+    // to the sample across the edit.
+    let heard = &runner.heard["o"];
+    assert!(heard.iter().all(|s| *s == 0.0), "{heard:?}");
+}
+
+#[test]
+fn an_unrelated_edit_keeps_the_events_a_delay_holds() {
+    let text = "node src count\nnode fx late\nnode t ticks\nnode r rec\n\
+         wire src.audio -> fx.audio\nwire fx.audio -> r.audio\nwire t.hits -> r.hits";
+    let (mut engine, mut runner) = start(text);
+    // The hits made at 50 and 100 are still on their way at frame 128.
+    play(&mut engine, &mut runner, &[64, 64]);
+    runner.nodes.push("zz".into());
+    let mut next = edit(&engine, &mut runner, &format!("{text}\nnode zz out"));
+    play(&mut next, &mut runner, &[64, 64, 64]);
+    let at: Vec<u64> = runner.hits.iter().map(|(_, at)| *at).collect();
+    assert_eq!(at, vec![150, 200, 250, 300]);
+    assert_eq!(runner.heard["r"], behind(100, 320));
+}

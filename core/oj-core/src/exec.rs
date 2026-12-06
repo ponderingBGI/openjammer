@@ -2,6 +2,7 @@
 
 use crate::compile::{Input, Program, Slot, Step, AUDIO, MAIN, NO_BLOB, NO_EVENTS, SILENCE};
 use alloc::collections::{BTreeMap, VecDeque};
+use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -549,7 +550,8 @@ impl Engine {
     /// text and other blob output of a node that is in both programs under
     /// the same id and kind. A patch that is edited while it runs keeps its
     /// held values and the results of its jobs this way. Streams and events
-    /// are made anew on every block and are not carried.
+    /// are made anew on every block and are not carried, but what the delays
+    /// that line paths up hold is, for every delay that did not change.
     pub fn carry(&mut self, old: &Engine) {
         // What a host said of a node's latency holds in the new program too,
         // while the node is of the same kind.
@@ -584,6 +586,7 @@ impl Engine {
         if changed {
             self.line_up();
         }
+        self.carry_delays(old);
         self.now = old.now + old.last as u64;
         let before: BTreeMap<&str, &Step> = old
             .program
@@ -612,6 +615,71 @@ impl Engine {
                     _ => {}
                 }
             }
+        }
+    }
+
+    /// Take over what the delays of `old` hold: the samples and the events
+    /// still on their way of every delayed input that is the same in both
+    /// programs. That is the same input of a node with the same id and
+    /// kind, read from the same output of a node with the same id, as late
+    /// and with as many channels. An edit elsewhere in the patch then does
+    /// not put silence into a lined-up path or drop the notes it was
+    /// holding back. A delay that changed starts from silence, as it does
+    /// when a latency changes.
+    fn carry_delays(&mut self, old: &Engine) {
+        if self.delays.is_empty() || old.delays.is_empty() {
+            return;
+        }
+        // Which node's output a slot of the audio clock is.
+        fn maker(program: &Program, slot: Slot) -> Option<(&str, usize)> {
+            program.steps.iter().find_map(|step| {
+                let out = step.outs.iter().position(|o| *o == slot)?;
+                Some((program.nodes[step.node as usize].as_str(), out))
+            })
+        }
+        // What identifies a delay across programs.
+        fn identity(
+            program: &Program,
+            delay: &Delay,
+        ) -> Option<(String, String, usize, String, usize)> {
+            let step = &program.steps[delay.step];
+            let (from, out) = maker(program, delay.source)?;
+            Some((
+                program.nodes[step.node as usize].clone(),
+                program.kinds[step.kind as usize].clone(),
+                delay.input,
+                from.into(),
+                out,
+            ))
+        }
+        let before: BTreeMap<_, &Delay> = old
+            .delays
+            .iter()
+            .filter_map(|d| Some((identity(&old.program, d)?, d)))
+            .collect();
+        for index in 0..self.delays.len() {
+            let Some(key) = identity(&self.program, &self.delays[index]) else {
+                continue;
+            };
+            let Some(was) = before.get(&key) else {
+                continue;
+            };
+            let delay = &mut self.delays[index];
+            let same_shape = was.frames == delay.frames
+                && was.channels == delay.channels
+                && matches!(
+                    (was.source, delay.source),
+                    (Slot::Stream(_), Slot::Stream(_)) | (Slot::Event(_), Slot::Event(_))
+                );
+            if !same_shape {
+                continue;
+            }
+            if delay.line.len() == was.line.len() {
+                delay.line.copy_from_slice(&was.line);
+                delay.at = was.at;
+            }
+            delay.waiting.clear();
+            delay.waiting.extend(was.waiting.iter().copied());
         }
     }
 
