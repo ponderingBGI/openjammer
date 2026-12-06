@@ -153,9 +153,16 @@ pub struct Places {
     pub env_oj: Option<PathBuf>,
     /// `OJ_HOME` as the person set it: kept as it is.
     pub env_oj_home: Option<PathBuf>,
-    /// The app's resource folder. An installed app carries `core/bin/oj`,
-    /// `core/bin/oj-plughost` and `core/kinds` there.
+    /// The folder of the app's own program. An installed app carries the
+    /// core's programs beside it, as Tauri sidecars: [`OJ_SIDECAR`] and
+    /// [`PLUGHOST_SIDECAR`].
+    pub exe_dir: Option<PathBuf>,
+    /// The app's resource folder. An installed app carries the shipped kinds
+    /// there, in `core/kinds`, and their modules built ahead of time in
+    /// `core/prebuilt`.
     pub resources: Option<PathBuf>,
+    /// `OJ_PREBUILT` as the person set it: kept as it is.
+    pub env_prebuilt: Option<PathBuf>,
     /// The repository's `core/` folder, in a development build only: `oj` is
     /// then found in `core/target/{release,debug}`.
     pub dev_core: Option<PathBuf>,
@@ -171,17 +178,32 @@ pub struct CoreFiles {
     /// The folder whose `kinds/` are the shipped kinds, handed over as
     /// `OJ_HOME`. `None` leaves `oj` to its own default.
     pub oj_home: Option<PathBuf>,
+    /// The modules of the shipped kinds built ahead of time, handed over as
+    /// `OJ_PREBUILT`, so an installed app needs no compiler. `None` leaves
+    /// `oj` to its own default (`prebuilt` beside the shipped kinds).
+    pub prebuilt: Option<PathBuf>,
 }
+
+/// The name an installed app gives the `oj` program it carries. It is not
+/// `oj`: a Linux package puts sidecars in `/usr/bin`, and the core's command
+/// does not go on a shell path under that name yet (see `core/README.md`,
+/// "The name").
+pub const OJ_SIDECAR: &str = "openjammer-oj";
+
+/// The name an installed app gives the plugin host it carries.
+pub const PLUGHOST_SIDECAR: &str = "openjammer-oj-plughost";
 
 /// The file name of a program on this system (`oj`, `oj.exe`).
 pub fn program(name: &str) -> String {
     format!("{name}{}", std::env::consts::EXE_SUFFIX)
 }
 
-/// Find `oj`: the one named in `OPENJAMMER_OJ`, then the installed one in the
-/// resources, then (development builds) the newest of `core/target/release`
-/// and `core/target/debug`. The plugin host is looked for beside the `oj`
-/// found, and the shipped kinds beside it in the resources (or in `core/`).
+/// Find `oj`: the one named in `OPENJAMMER_OJ`, then the installed one beside
+/// the app's program ([`OJ_SIDECAR`]), then (development builds) the newest of
+/// `core/target/release` and `core/target/debug`. The plugin host is looked
+/// for beside the `oj` found, under its installed name or as `oj-plughost`;
+/// the shipped kinds and their prebuilt modules in the resources (or in
+/// `core/`).
 pub fn find_core(places: &Places) -> Result<CoreFiles, String> {
     let oj_name = program("oj");
     let mut looked = Vec::new();
@@ -199,9 +221,9 @@ pub fn find_core(places: &Places) -> Result<CoreFiles, String> {
         named.clone()
     } else {
         let installed = places
-            .resources
+            .exe_dir
             .as_ref()
-            .map(|r| r.join("core/bin").join(&oj_name));
+            .map(|dir| dir.join(program(OJ_SIDECAR)));
         let built = places.dev_core.as_ref().map(|core| {
             ["release", "debug"].map(|profile| core.join("target").join(profile).join(&oj_name))
         });
@@ -229,21 +251,33 @@ pub fn find_core(places: &Places) -> Result<CoreFiles, String> {
                 )
             })?
     };
-    let plughost = oj
-        .parent()
-        .map(|dir| dir.join(program("oj-plughost")))
-        .filter(|p| p.is_file());
+    let plughost = oj.parent().and_then(|dir| {
+        [PLUGHOST_SIDECAR, "oj-plughost"]
+            .into_iter()
+            .map(|name| dir.join(program(name)))
+            .find(|p| p.is_file())
+    });
+    let installed = places.resources.as_ref().map(|r| r.join("core"));
     let oj_home = env_oj_home.or_else(|| {
-        let installed = places.resources.as_ref().map(|r| r.join("core"));
         installed
+            .clone()
             .into_iter()
             .chain(places.dev_core.clone())
             .find(|home| home.join("kinds").is_dir())
+    });
+    // The installed kinds are copied to where `oj` can write (see
+    // [`mirror_kinds`]); their prebuilt modules are read where they are
+    // installed. Without an installed folder, `oj` looks beside the kinds.
+    let prebuilt = places.env_prebuilt.as_ref().map(absolute).or_else(|| {
+        installed
+            .map(|home| home.join("prebuilt"))
+            .filter(|dir| dir.join("index").is_file())
     });
     Ok(CoreFiles {
         oj,
         plughost,
         oj_home,
+        prebuilt,
     })
 }
 
@@ -462,27 +496,52 @@ mod tests {
     }
 
     #[test]
-    fn an_installed_core_is_found_in_the_resources() {
+    fn an_installed_core_is_found_beside_the_app_and_in_its_resources() {
         let dir = scratch("installed");
-        let resources = dir.join("resources");
-        touch(&resources.join("core/bin").join(program("oj")));
-        touch(&resources.join("core/bin").join(program("oj-plughost")));
+        // Tauri puts sidecars beside the app's program, resources elsewhere
+        // (`Contents/MacOS` and `Contents/Resources` in a macOS bundle).
+        let exe_dir = dir.join("MacOS");
+        let resources = dir.join("Resources");
+        touch(&exe_dir.join(program(OJ_SIDECAR)));
+        touch(&exe_dir.join(program(PLUGHOST_SIDECAR)));
         touch(&resources.join("core/kinds/audio.sine/kind.oj"));
+        touch(&resources.join("core/prebuilt/index"));
         // A development build beside it is not used when the app is installed.
         let dev = dir.join("repo/core");
         touch(&dev.join("target/debug").join(program("oj")));
-        let found = find_core(&Places {
+        let places = Places {
+            exe_dir: Some(exe_dir.clone()),
             resources: Some(resources.clone()),
             dev_core: Some(dev),
             ..Places::default()
-        })
-        .unwrap();
-        assert_eq!(found.oj, resources.join("core/bin").join(program("oj")));
+        };
+        let found = find_core(&places).unwrap();
+        assert_eq!(found.oj, exe_dir.join(program(OJ_SIDECAR)));
         assert_eq!(
             found.plughost,
-            Some(resources.join("core/bin").join(program("oj-plughost")))
+            Some(exe_dir.join(program(PLUGHOST_SIDECAR)))
         );
         assert_eq!(found.oj_home, Some(resources.join("core")));
+        assert_eq!(found.prebuilt, Some(resources.join("core/prebuilt")));
+        // A folder with no index is not handed over; OJ_PREBUILT as the
+        // person set it wins.
+        std::fs::remove_file(resources.join("core/prebuilt/index")).unwrap();
+        assert_eq!(find_core(&places).unwrap().prebuilt, None);
+        let mine = find_core(&Places {
+            env_prebuilt: Some(dir.join("mine")),
+            ..places.clone()
+        })
+        .unwrap();
+        assert_eq!(mine.prebuilt, Some(dir.join("mine")));
+        // A program named `oj` beside the app is not the core: an installed
+        // app names its sidecar so that it stays off the shell's path.
+        let other = dir.join("other");
+        touch(&other.join(program("oj")));
+        let none = find_core(&Places {
+            exe_dir: Some(other),
+            ..Places::default()
+        });
+        assert!(none.is_err());
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -544,6 +603,7 @@ mod tests {
     fn nothing_found_says_where_it_looked_and_how_to_build() {
         let dir = scratch("none");
         let error = find_core(&Places {
+            exe_dir: Some(dir.join("bin")),
             resources: Some(dir.join("res")),
             dev_core: Some(dir.join("core")),
             ..Places::default()
@@ -551,7 +611,12 @@ mod tests {
         .unwrap_err();
         assert!(error.contains("cargo build -p oj"), "{error}");
         assert!(
-            error.contains(&dir.join("res/core/bin").display().to_string()),
+            error.contains(
+                &dir.join("bin")
+                    .join(program(OJ_SIDECAR))
+                    .display()
+                    .to_string()
+            ),
             "{error}"
         );
         std::fs::remove_dir_all(dir).unwrap();

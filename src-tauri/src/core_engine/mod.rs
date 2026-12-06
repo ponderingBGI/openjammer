@@ -160,6 +160,11 @@ pub fn setup(app: &tauri::App, launch: &Launch) -> CoreState {
     let places = locate::Places {
         env_oj: std::env::var_os("OPENJAMMER_OJ").map(PathBuf::from),
         env_oj_home: std::env::var_os("OJ_HOME").map(PathBuf::from),
+        env_prebuilt: std::env::var_os("OJ_PREBUILT").map(PathBuf::from),
+        // Tauri puts sidecars beside the app's own program on every system.
+        exe_dir: std::env::current_exe()
+            .ok()
+            .and_then(|exe| exe.parent().map(Path::to_path_buf)),
         resources,
         dev_core: locate::dev_core(),
     };
@@ -270,6 +275,9 @@ fn spec(files: &locate::CoreFiles, patch: PathBuf, device: Option<OsString>) -> 
     if let Some(host) = &files.plughost {
         env.push(("OJ_PLUGHOST".into(), host.clone().into_os_string()));
     }
+    if let Some(prebuilt) = &files.prebuilt {
+        env.push(("OJ_PREBUILT".into(), prebuilt.clone().into_os_string()));
+    }
     EngineSpec {
         oj: files.oj.clone(),
         patch,
@@ -365,9 +373,10 @@ mod tests {
     #[test]
     fn the_engine_plays_on_the_default_card_unless_a_device_is_named() {
         let files = locate::CoreFiles {
-            oj: PathBuf::from("/app/core/bin/oj"),
-            plughost: Some(PathBuf::from("/app/core/bin/oj-plughost")),
+            oj: PathBuf::from("/app/bin/openjammer-oj"),
+            plughost: Some(PathBuf::from("/app/bin/openjammer-oj-plughost")),
             oj_home: Some(PathBuf::from("/app/core")),
+            prebuilt: Some(PathBuf::from("/app/core/prebuilt")),
         };
         let played = spec(&files, PathBuf::from("/p/song.oj"), None);
         assert_eq!(played.args, vec![OsString::from("--play")]);
@@ -378,7 +387,11 @@ mod tests {
                 (OsString::from("OJ_HOME"), OsString::from("/app/core")),
                 (
                     OsString::from("OJ_PLUGHOST"),
-                    OsString::from("/app/core/bin/oj-plughost")
+                    OsString::from("/app/bin/openjammer-oj-plughost")
+                ),
+                (
+                    OsString::from("OJ_PREBUILT"),
+                    OsString::from("/app/core/prebuilt")
                 ),
             ]
         );
@@ -390,6 +403,7 @@ mod tests {
         let bare = locate::CoreFiles {
             plughost: None,
             oj_home: None,
+            prebuilt: None,
             ..files
         };
         assert!(spec(&bare, PathBuf::from("/p/song.oj"), Some("".into()))
