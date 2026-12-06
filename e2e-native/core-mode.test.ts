@@ -10,7 +10,7 @@ import { TauriWebDriver, waitForDriver } from './webdriver';
  * `oj serve`, the page shows it, a crashed engine is started again and the page
  * follows it to the new door by itself, and a killed app leaves no engine behind.
  *
- *   cd core && cargo build -p oj -p oj-plughost
+ *   (cd core && cargo build -p oj -p oj-plughost)
  *   bun run build && cargo build -p oj-tauri --features custom-protocol
  *   OJ_NATIVE_E2E_RUN=1 xvfb-run -a bun test e2e-native/core-mode.test.ts
  *
