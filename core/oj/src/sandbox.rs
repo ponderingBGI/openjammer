@@ -683,12 +683,27 @@ impl Sandbox {
                 .iter()
                 .filter(|i| matches!(i.slot, Slot::Blob(_)))
                 .map(|i| io.blob(i));
-            let have = loaded.memory.data_size(&self.store);
-            let fits = loaded
-                .shelf
-                .place(arena, blobs, loaded.room, &mut loaded.placed);
-            let pages = loaded.placed.end.saturating_sub(have).div_ceil(PAGE) as u64;
-            let grown = fits && (pages == 0 || loaded.memory.grow(&mut self.store, pages).is_ok());
+            if loaded.layout.publishes_blobs {
+                loaded.shelf.clear();
+            }
+            let mut grown = false;
+            // Blobs kept for other nodes may leave no room to grow into:
+            // then this run's blobs are placed again, alone.
+            for compact in [false, true] {
+                if compact {
+                    loaded.shelf.clear();
+                }
+                let have = loaded.memory.data_size(&self.store);
+                let fits =
+                    loaded
+                        .shelf
+                        .place(arena, blobs.clone(), loaded.room, &mut loaded.placed);
+                let pages = loaded.placed.end.saturating_sub(have).div_ceil(PAGE) as u64;
+                grown = fits && (pages == 0 || loaded.memory.grow(&mut self.store, pages).is_ok());
+                if grown || !fits {
+                    break;
+                }
+            }
             if !grown {
                 loaded.shelf.clear();
                 let reason = format!(
@@ -735,6 +750,8 @@ impl Sandbox {
                     format!("its kind failed ({reason})")
                 }
             };
+            // A kind that failed may have written over the blobs it holds.
+            self.loaded[k].shelf.clear();
             return self.fault(step, io, &reason);
         }
         // Every number a kind produces is checked before anything else sees it.

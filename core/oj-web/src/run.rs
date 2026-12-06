@@ -753,6 +753,9 @@ impl Stage {
                 .iter()
                 .filter(|i| matches!(i.slot, Slot::Blob(_)))
                 .map(|i| io.blob(i));
+            if module.layout.publishes_blobs {
+                module.shelf.clear();
+            }
             if !module
                 .shelf
                 .place(arena, blobs, module.room, &mut module.placed)

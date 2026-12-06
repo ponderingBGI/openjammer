@@ -3975,3 +3975,51 @@ fn collecting_and_adding_blobs_wait_for_the_patch_s_turn() {
     let text = std::fs::read_to_string(&patch).unwrap();
     assert!(text.contains(&added), "{text}");
 }
+
+#[test]
+fn blobs_kept_for_one_node_leave_room_for_what_the_next_one_makes() {
+    let scratch = Scratch::new("shelf-room");
+    // Each node reads 6 MiB and makes 6 MiB: two nodes' inputs and one
+    // output do not fit in 16 MiB, one node's input and output do.
+    scratch.kind(
+        "test.copy",
+        "kind test.copy\nlimit memory 16\nin data value bytes\nout data value bytes\nout size value\n",
+        "pub struct State;\n\
+         pub fn process(_: &mut State, p: &Ports) {\n\
+             let n = p.bytes(IN_DATA).len();\n\
+             if n == 0 { return; }\n\
+             let last = p.bytes(IN_DATA)[n - 1];\n\
+             p.new_bytes(OUT_DATA, n)[n - 1] = last;\n\
+             p.set(OUT_SIZE, n as f32);\n\
+         }\n",
+    );
+    let patch = scratch.write(
+        "p.oj",
+        "node a test.copy\nnode b test.copy\nnode look ctl.probe rate=10\n\
+         wire a.size -> look.a\nwire b.size -> look.b\n",
+    );
+    let size = 6 << 20;
+    for (node, fill) in [("a", 1u8), ("b", 2u8)] {
+        let file = scratch.0.join(format!("{node}.bin"));
+        std::fs::write(&file, vec![fill; size]).unwrap();
+        let file = file.display().to_string();
+        let ran = oj_blobs(&["blob", "add", &patch, &file, &format!("{node}.data")]);
+        assert!(ran.ok, "{} {}", ran.out, ran.err);
+    }
+    let csv = scratch.0.join("out.csv");
+    let ran = oj_blobs(&[
+        "render",
+        &patch,
+        "--seconds",
+        "0.5",
+        "--values",
+        &csv.display().to_string(),
+    ]);
+    assert!(ran.ok && !ran.err.contains("silenced"), "{}", ran.err);
+    let rows = std::fs::read_to_string(&csv).unwrap();
+    let last = rows.lines().last().unwrap();
+    assert!(
+        last.contains(&format!(",{size},{size},")),
+        "both nodes made their bytes: {last}"
+    );
+}
