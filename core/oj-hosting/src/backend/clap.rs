@@ -379,6 +379,7 @@ pub(super) fn probe(path: &Path, format: PluginFormat) -> Result<Vec<PluginDescr
             param_count: params.len() as u32,
             params,
             latency_samples: 0,
+            identity: String::new(),
         });
     }
     Ok(out)
@@ -1759,6 +1760,7 @@ mod state_roundtrip {
             param_count: 0,
             params: Vec::new(),
             latency_samples: 0,
+            identity: String::new(),
         };
         let mut backend =
             super::open_from_entry(&entry, &desc, 48_000.0, 128).expect("backend opens");

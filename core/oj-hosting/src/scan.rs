@@ -776,6 +776,7 @@ mod tests {
                 param_count: 3,
                 params: Vec::new(),
                 latency_samples: 0,
+                identity: String::new(),
             }],
         };
         cache.save(&file).unwrap();

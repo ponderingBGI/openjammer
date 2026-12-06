@@ -94,10 +94,12 @@ typedef struct OjGesture {
 OjProbeResult ojhost_probe(const char* path, OjPluginFormat format, const char** err);
 void ojhost_free_probe(OjProbeResult result);
 
-/* [main] Load the plugin named `name` by `vendor` in `path` (the only one
- * there when no name matches), with only its main buses enabled. */
-OjPlugin* ojhost_load(const char* path, OjPluginFormat format, const char* name,
-                      const char* vendor, const char** err);
+/* [main] Load the plugin of `identity` (a probe's `OjPluginDesc.identity`)
+ * in `path`; when `identity` is empty or names none there, the one named
+ * `name` by `vendor` (the only one there when no name matches). Only its main
+ * buses are enabled. */
+OjPlugin* ojhost_load(const char* path, OjPluginFormat format, const char* identity,
+                      const char* name, const char* vendor, const char** err);
 
 /* [main] Bind to a rate and a largest block, and start. Sizes all the
  * scratch the audio calls use. Returns 1 when the plugin is running. */

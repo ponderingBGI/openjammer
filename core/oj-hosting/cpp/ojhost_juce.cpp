@@ -493,8 +493,8 @@ void ojhost_free_probe (OjProbeResult result) {
     std::free (result.items);
 }
 
-OjPlugin* ojhost_load (const char* path, OjPluginFormat format, const char* name,
-                       const char* vendor, const char** err) {
+OjPlugin* ojhost_load (const char* path, OjPluginFormat format, const char* identity,
+                       const char* name, const char* vendor, const char** err) {
     auto* fmt = formatFor (format);
     if (fmt == nullptr) {
         if (err) *err = setError (String ("this host was built without ") + formatName (format));
@@ -502,11 +502,17 @@ OjPlugin* ojhost_load (const char* path, OjPluginFormat format, const char* name
     }
     OwnedArray<PluginDescription> types;
     fmt->findAllTypesForFile (types, String::fromUTF8 (path));
+    const auto wantedIdentity = String::fromUTF8 (identity);
     const auto wantedName = String::fromUTF8 (name);
     const auto wantedVendor = String::fromUTF8 (vendor);
     PluginDescription* chosen = nullptr;
-    for (auto* t : types)
-        if (t->name == wantedName && t->manufacturerName == wantedVendor) { chosen = t; break; }
+    // The class itself: two classes of one file can share a maker and a name.
+    if (wantedIdentity.isNotEmpty())
+        for (auto* t : types)
+            if (identityOf (*t) == wantedIdentity) { chosen = t; break; }
+    if (chosen == nullptr)
+        for (auto* t : types)
+            if (t->name == wantedName && t->manufacturerName == wantedVendor) { chosen = t; break; }
     if (chosen == nullptr && types.size() == 1) chosen = types[0];
     if (chosen == nullptr) {
         if (err) *err = setError ("the file holds no plugin " + wantedName + " by " + wantedVendor);

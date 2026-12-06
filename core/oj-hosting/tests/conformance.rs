@@ -242,6 +242,10 @@ fn plays_notes_and_keeps_its_state(path: &Path) {
         descriptor.uid
     );
     assert!(descriptor.param_count > 0);
+    assert!(
+        !descriptor.identity.is_empty(),
+        "a VST3 keeps its class id, which opens it"
+    );
     let mut plugin = HostedPlugin::load(descriptor, 48_000.0, 64).expect("JUCE instantiates VST3");
     plugin.activate(48_000.0, 64);
     plugin.start_processing();
