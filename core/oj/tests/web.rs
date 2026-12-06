@@ -242,8 +242,9 @@ fn a_page_runs_every_example_to_the_samples_the_host_renders() {
             wrong[0] ^= 1;
             assert!(page.give(&hex, &wrong).ends_with("refused"), "{name}");
             assert_eq!(page.give(&hex, &bytes), "ok", "{name}");
-            assert_eq!(page.say("missing"), "ok", "{name}");
+            assert!(!page.say("missing").contains(&hex), "{name}");
         }
+        assert_eq!(page.say("missing"), "ok", "{name}");
         assert_eq!(page.say(&format!("run {rate}")), "ok", "{name}");
         let mut samples = Vec::new();
         let mut prints = Vec::new();
