@@ -2697,4 +2697,57 @@ mod tests {
         assert_eq!(second.params, [("mix_2".to_string(), 1)]);
         assert_eq!(second.others, [("mix".to_string(), 0)]);
     }
+
+    #[test]
+    fn a_probe_names_the_format_of_each_plugin() {
+        let text = "plugin\tdigital-suburban.dexed\tDexed\tDigital Suburban\t1\t0\t2\t0\t2\t1\tinstrument synthesizer\tvst3\n\
+                    param\t0\t2029770765\t0\t0\t1\t1\t\tCutoff\n\
+                    end\n";
+        let found = parse_probe(text, Path::new("/x/Dexed.vst3")).unwrap();
+        let (manifest, plugin) = manifest(&found[0], None);
+        let spec = oj_core::parse_kind(&manifest).unwrap();
+        assert_eq!(spec.id, "vst3.digital-suburban.dexed");
+        assert_eq!(plugin.format, "vst3");
+        assert!(plugin.instrument && plugin.notes);
+        assert_eq!(Plugin::parse(&plugin.text(true)).unwrap(), plugin);
+        // A host from before the field said CLAP; a format no build knows
+        // is refused rather than taken for another.
+        let old = "plugin\tcom.acme.verb\tVerb\tAcme\t0\t2\t2\t2\t2\t0\taudio-effect\nend\n";
+        let found = parse_probe(old, Path::new("/x/verb.clap")).unwrap();
+        assert_eq!(found[0].plugin.format, "clap");
+        let odd = old.replace("effect\n", "effect\tvst9\n");
+        assert!(parse_probe(&odd, Path::new("/x/verb.clap")).is_err());
+    }
+
+    #[test]
+    fn a_scan_looks_for_the_formats_the_host_hosts() {
+        let base = std::env::temp_dir().join(format!("oj-formats-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        // A VST3 is a bundle: the scan takes the folder and does not look in.
+        let bundle = base.join("Synth.vst3/Contents/x86_64-linux");
+        std::fs::create_dir_all(&bundle).unwrap();
+        std::fs::write(bundle.join("Synth.so"), b"one").unwrap();
+        std::fs::create_dir_all(base.join("deeper")).unwrap();
+        std::fs::write(base.join("deeper/Verb.clap"), b"").unwrap();
+        std::fs::write(base.join("notes.txt"), b"").unwrap();
+        let found = |formats: &[&str]| {
+            let formats: Vec<String> = formats.iter().map(|f| f.to_string()).collect();
+            let (mut out, mut unread) = (Vec::new(), Vec::new());
+            candidates(&base, &formats, 0, &mut out, &mut unread);
+            assert!(unread.is_empty(), "{unread:?}");
+            let names: Vec<String> = out
+                .iter()
+                .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+                .collect();
+            names
+        };
+        assert_eq!(found(&["clap"]), ["Verb.clap"]);
+        assert_eq!(found(&["clap", "vst3"]), ["Synth.vst3", "Verb.clap"]);
+        assert_eq!(ending("au").is_some(), cfg!(target_os = "macos"));
+        // A file replaced inside the bundle changes its stamp.
+        let before = stamp(&base.join("Synth.vst3"));
+        std::fs::write(bundle.join("Synth.so"), b"two and more").unwrap();
+        assert_ne!(stamp(&base.join("Synth.vst3")), before);
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }
