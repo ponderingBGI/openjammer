@@ -35,6 +35,10 @@
 #include <csetjmp>
 #include <csignal>
 #endif
+#if JUCE_LINUX || JUCE_BSD
+#include <dlfcn.h>
+#include <cstdio>
+#endif
 
 using namespace juce;
 
@@ -795,6 +799,31 @@ void ojhost_set_state (OjPlugin* plugin, const uint8_t* data, size_t len) {
     plugin->instance->setStateInformation (data, (int) len);
 }
 
+#if JUCE_LINUX || JUCE_BSD
+// JUCE sets X error handlers only in a JUCEApplication, which this host is
+// not; Xlib's own handler ends the process on any error. A window manager
+// that lacks an atom JUCE asks for (or none at all) gives BadAtom on the
+// first window, so the host keeps its own handler: say it, go on.
+static int ojXError (void*, void* event) {
+    struct XErrorHead { int type; void* display; unsigned long resource, serial; unsigned char code, request, minor; };
+    const auto* e = static_cast<const XErrorHead*> (event);
+    std::fprintf (stderr, "oj-plughost: X error %u on request %u, ignored\n", (unsigned) e->code, (unsigned) e->request);
+    return 0;
+}
+
+static void ojKeepXErrors() {
+    static std::once_flag once;
+    std::call_once (once, [] {
+        void* x11 = dlopen ("libX11.so.6", RTLD_LAZY | RTLD_GLOBAL);
+        if (x11 == nullptr) return;
+        using Handler = int (*) (void*, void*);
+        using SetHandler = Handler (*) (Handler);
+        if (auto set = reinterpret_cast<SetHandler> (dlsym (x11, "XSetErrorHandler")))
+            set (ojXError);
+    });
+}
+#endif
+
 int32_t ojhost_editor_open (OjPlugin* plugin, const char* title, const char** err) {
     if (plugin == nullptr || plugin->instance == nullptr) {
         if (err) *err = setError ("the plugin is closed");
@@ -811,6 +840,7 @@ int32_t ojhost_editor_open (OjPlugin* plugin, const char* title, const char** er
         if (err) *err = setError ("there is no display to show the editor on (DISPLAY is not set)");
         return 0;
     }
+    ojKeepXErrors();
    #endif
     if (Desktop::getInstance().getDisplays().getPrimaryDisplay() == nullptr) {
         if (err) *err = setError ("there is no display to show the editor on");
