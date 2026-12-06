@@ -10,7 +10,7 @@ node mic   audio.in     channel=1
 node echo  audio.delay  time=0.25 feedback=0.35 mix=0.3
 node room  audio.reverb size=0.6 mix=0.25
 node beat  ctl.pulse    rate=4
-node steps note.steps   s1=84
+node steps note.steps   s1=84 length=1
 node click audio.pluck  decay=0.05 level=0.3
 node both  audio.mix
 node out   audio.out    volume=0.8
