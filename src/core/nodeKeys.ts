@@ -1,0 +1,19 @@
+/**
+ * The marks a projected core node carries, in a leaf module with no imports:
+ * the always-loaded node wrapper reads them on every page, and importing them
+ * from `projection.ts` would pull the whole projection into the entry chunk
+ * of a page that never runs on the core.
+ */
+
+/** The open id prefix a generic face is registered under in the dynamic registry. */
+export const CORE_PLUGIN_PREFIX = 'core:';
+
+/** The `data` key every projected node carries: the kind it runs. */
+export const CORE_KIND_KEY = 'coreKind';
+
+/**
+ * The `data` key that says which inputs a wire feeds: `{ input: 'node.output' }`.
+ * A driven input holds what the wire brings, not its constant, so a face shows
+ * it as driven and offers no control for it.
+ */
+export const CORE_DRIVEN_KEY = 'coreDriven';
