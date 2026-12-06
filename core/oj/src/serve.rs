@@ -2808,6 +2808,19 @@ impl Service {
                 }
                 None => Err(vec![format!("node '{node}' is not a plugin")]),
             },
+            // A node that is gone is let go of too, so it is not learning
+            // when a node of the same name comes back.
+            ["unlearn", node] => {
+                if self.learning.remove(*node) {
+                    // Every client stops showing it waiting, as `learned` does.
+                    self.tell_all(&format!("unlearned {node}"));
+                    Ok(vec![format!("learning {node} off")])
+                } else if self.player.sandbox.plugins.plugin_of(node).is_some() {
+                    Ok(vec![format!("learning {node} already off")])
+                } else {
+                    Err(vec![format!("node '{node}' is not a plugin")])
+                }
+            }
             ["expose", node, param] => self.expose(node, param).map(|_| Vec::new()),
             ["hide", node, port] => self.hide(node, port),
             ["params", node] => self.params(node),
@@ -2864,7 +2877,7 @@ impl Service {
                 self.op(line)
             }
             [word, ..] => Err(vec![format!(
-                "unknown request '{word}' (an op, note, transport, watch, unwatch, pixels, patch, kinds, check, audio, devices, time, notes, layout, sync, merge, missing, fetch, blob, plugins, restart, save, editor-open, editor-close, learn, expose, hide, params, scan, stop or bye)"
+                "unknown request '{word}' (an op, note, transport, watch, unwatch, pixels, patch, kinds, check, audio, devices, time, notes, layout, sync, merge, missing, fetch, blob, plugins, restart, save, editor-open, editor-close, learn, unlearn, expose, hide, params, scan, stop or bye)"
             )]),
         };
         match answer {

@@ -831,6 +831,54 @@ fn touching_a_control_while_learning_makes_it_a_port_the_patch_keeps() {
     assert!(ok, "{said}");
 }
 
+#[test]
+fn a_learn_taken_back_leaves_the_next_control_touched_in_more() {
+    let s = Scratch::new("unlearn");
+    s.scan();
+    let patch = s.write(
+        "unlearn.oj",
+        &format!(
+            "node osc audio.sine freq=440\nnode m {MANY}\nnode out audio.out\n\
+             wire osc.audio -> m.audio\nwire m.audio -> out.audio\n"
+        ),
+    );
+    let served = Serving::start(&s, &patch, &[]);
+    served.wait_for("plugins", "running", Duration::from_secs(20));
+    let listener = Listener::join(&patch);
+    // Not waiting yet: said so, and nobody else is told anything.
+    let said = served.tell(&["unlearn", "m"]);
+    assert!(said.contains("learning m already off"), "{said}");
+    let said = served.tell(&["learn", "m"]);
+    assert!(said.contains("learning m"), "{said}");
+    let said = served.tell(&["unlearn", "m"]);
+    assert!(said.contains("learning m off"), "{said}");
+    let heard = listener.until("unlearned m", Duration::from_secs(10));
+    assert_eq!(heard, ["unlearned m"], "only the take-back is heard");
+    // The editor's hand turns Level 150, which has no port: it goes into
+    // `more`, and no port is made for it.
+    served.tell(&["editor-open", "m"]);
+    let heard = listener.until("edited m ", Duration::from_secs(10));
+    assert!(
+        !heard
+            .iter()
+            .any(|l| l.starts_with("learned ") || l.starts_with("exposed ")),
+        "{heard:#?}"
+    );
+    assert!(
+        heard
+            .iter()
+            .any(|l| l == "op set m.more \"level_150=0.75\""),
+        "{heard:#?}"
+    );
+    let said = served.tell(&["params", "m"]);
+    assert!(said.contains("param m 149 level_150 more"), "{said}");
+    // Taken back twice, it is already off; a node that is no plugin is refused.
+    let said = served.tell(&["unlearn", "m"]);
+    assert!(said.contains("learning m already off"), "{said}");
+    let said = served.tell(&["unlearn", "osc"]);
+    assert!(said.contains("node 'osc' is not a plugin"), "{said}");
+}
+
 /// The state a served node's plugin saves now, as text.
 fn saved_state(s: &Scratch, served: &Serving, patch: &str, node: &str) -> String {
     let saved = served.tell(&["save", node]);
