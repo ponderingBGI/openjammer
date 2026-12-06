@@ -331,6 +331,10 @@ struct Service {
     store: crate::blobs::Store,
     /// Blobs whose bytes are not here, with what was said about them.
     lacking: std::collections::BTreeMap<[u8; 32], String>,
+    /// `missing` lines to say once the request that found them is done: an
+    /// edit that names a blob is passed on before its bytes are asked for,
+    /// so that a linked copy names it when it is asked.
+    unsaid: Vec<String>,
     /// The bytes of blobs that are arriving in pieces, by the client that
     /// sends them: two linked peers may send the same at once.
     arriving: HashMap<(u64, [u8; 32]), Vec<u8>>,
@@ -423,6 +427,7 @@ pub fn serve(
         store,
         lacking,
         arriving: HashMap::new(),
+        unsaid: Vec::new(),
     };
     service.want_midi();
     // The ring is filled before the device starts, so that it starts with
@@ -753,6 +758,9 @@ impl Service {
         while let Ok(said) = rx.try_recv() {
             let began = Instant::now();
             self.hear(said);
+            for line in std::mem::take(&mut self.unsaid) {
+                self.tell_all(&line);
+            }
             // How long one request held the engine: longer than the
             // latency, and the card hears a gap.
             if let Some(sound) = &mut self.sound {
@@ -1083,7 +1091,8 @@ impl Service {
     }
 
     /// Give the running patch the bytes it names, and say once for each
-    /// blob whose bytes are not here.
+    /// blob whose bytes are not here, after the request that is being
+    /// answered.
     fn restock(&mut self) {
         let named = crate::blobs::named(&self.patch);
         let mut lacking = std::collections::BTreeMap::new();
@@ -1100,9 +1109,7 @@ impl Service {
         self.arriving
             .retain(|(_, hash), _| lacking.contains_key(hash));
         self.lacking = lacking;
-        for line in new {
-            self.tell_all(&line);
-        }
+        self.unsaid.extend(new);
     }
 
     /// `missing` lines for every blob whose bytes are not here.

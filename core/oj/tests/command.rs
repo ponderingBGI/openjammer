@@ -3818,3 +3818,41 @@ fn two_clients_that_send_the_same_bytes_at_once_do_not_spoil_each_other() {
         bytes
     );
 }
+
+#[test]
+fn a_blob_set_on_one_side_is_fetched_from_the_other_that_has_its_bytes() {
+    let scratch = Scratch::new("blob-order");
+    let bytes = wav_file(1, 48_000, false, &[0.5; 100]);
+    let hex = oj::hash::hex(&oj::hash::of(&bytes));
+    let here = scratch.write("here/song.oj", SAMPLER);
+    let there = scratch.write("there/song.oj", SAMPLER);
+    // Only the other side has the bytes, and neither patch names them yet.
+    std::fs::create_dir_all(format!("{there}.blobs")).unwrap();
+    std::fs::write(format!("{there}.blobs/{hex}"), &bytes).unwrap();
+    let anna = [("OJ_PEER", "anna"), ("OJ_BLOBS", "")];
+    assert!(oj_with(&anna, &["merge", &here]).ok);
+    std::fs::copy(format!("{here}.log"), format!("{there}.log")).unwrap();
+    let _anna = Serving::start_with(&anna, &here, &[]);
+    let _ben = Serving::start_with(&[("OJ_PEER", "ben"), ("OJ_BLOBS", "")], &there, &[]);
+    let mut link = Command::new(env!("CARGO_BIN_EXE_oj"))
+        .args(["link", &here, &there])
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    // The edit reaches the other side before the ask for its bytes does,
+    // so the other side names the blob when it is asked.
+    assert!(oj(&["tell", &here, &format!("set s.sample blob:{hex}")]).ok);
+    let started = std::time::Instant::now();
+    while oj(&["tell", &here, "missing"]).out != "ok\n" {
+        assert!(
+            started.elapsed().as_secs() < 10,
+            "the bytes never came: {}",
+            oj(&["tell", &here, "missing"]).out
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert_eq!(std::fs::read(format!("{here}.blobs/{hex}")).unwrap(), bytes);
+    assert!(oj(&["tell", &there, "stop"]).ok);
+    until("the link ends", || link.try_wait().unwrap().is_some());
+}
