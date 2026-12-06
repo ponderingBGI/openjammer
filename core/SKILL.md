@@ -47,6 +47,8 @@ A note is not an op: it changes no file, has no undo and is not merged. A note s
 
 A sound card's input comes in through an `audio.in` node (`audio` mono from the card channel `channel`, `stereo` that channel and the next, `peak` and `rms`). Serve with `--input default` (or a name from `oj devices`) to hear it; to test, use `--input-file FILE.wav` with `--device null --capture FILE.wav`, or `oj render <patch> --input-file FILE.wav`. Without those it is silent. A person's microphone is theirs: open it only when asked.
 
+`audio.looper` loops what it hears: triggers on `record` (first take, then a layer each time), `stop`, `play`, `undo` (the last layer) and `clear`; `length` ends the first take by itself, and a `ctl.pulse` wired to `beat` makes it start and end on the beat. Its `state` output says what it is doing (0 empty, 1 waiting for the beat, 2 recording, 3 playing, 4 recording a layer, 5 stopped). The loop is node state and survives edits; to start over, send `clear` rather than deleting the node.
+
 ## Layout
 
 Where nodes are drawn is not part of a patch. After adding nodes, run `oj layout <patch>`: it gives each new node a place in `<patch>.layout` and leaves existing places alone. Notes, boxes and arrows for people are nodes of `draw.text`, `draw.rect`, `draw.arrow` and `draw.ink` in that file, edited with `oj op <patch>.layout ...`. Never put positions in the patch itself.

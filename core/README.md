@@ -204,7 +204,7 @@ out audio  stream formats=as:audio   # gives what it was given
 - `audio.out` takes one or two channels. A render is stereo as soon as one `audio.out` gets a stereo stream, and a mono output is then heard on both sides.
 - `audio.out` also has a fader and a meter: `volume` (0 to 4) and `mute` move its level at a steady pace, silence to full in 10 ms, so they never click, and `peak_left`, `peak_right`, `rms_left` and `rms_right` say how loud it is after them, 30 times a second (`oj/host/audio.out/README.md`).
 
-`audio.pan` places a mono sound in stereo, `audio.gain` works on either, and `examples/wide.oj` is a stereo patch. The effects `audio.filter`, `audio.distortion` and `audio.delay` take mono or stereo and give what they got, and `audio.reverb` takes either and gives stereo. The other shipped audio kinds are mono; a stereo stream wired into one is mixed down by `audio.mono`.
+`audio.pan` places a mono sound in stereo, `audio.gain` works on either, and `examples/wide.oj` is a stereo patch. The effects `audio.filter`, `audio.distortion`, `audio.delay` and `audio.looper` take mono or stereo and give what they got, and `audio.reverb` takes either and gives stereo. The other shipped audio kinds are mono; a stereo stream wired into one is mixed down by `audio.mono`.
 
 ### The shipped kinds
 
@@ -216,6 +216,7 @@ out audio  stream formats=as:audio   # gives what it was given
 | `audio.soundfont` | plays notes on a SoundFont 2 blob, a preset of a bank: zones, loops, envelopes, LFOs, filter (the old app's SoundFont node) |
 | `audio.voice` | the old app's drawn instrument voices (keys, piano, strings, reed, ...) in sixteen families, played across the keyboard with no sample file (the old keys, strings and winds nodes) |
 | `audio.string` | a plucked string (Karplus-Strong) with sixteen voices, damping and a gate (the old app's Karplus String, its pluck and bass voices) |
+| `audio.looper` | records a phrase and loops it, with layers laid over it, `undo` of the last one, `stop`, `play` and `clear`; a wired `beat` keeps the loop a whole number of beats long (`kinds/audio.looper/README.md`, `examples/layers.oj`) |
 | `audio.recorder` | records a stream into a WAV kept as a blob, between a `start` and a `stop` trigger or while `gate` is open, at most `seconds` long; a host kind (`oj/host/audio.recorder/README.md`) |
 | `audio.lowpass`, `audio.filter` | filter: a gentle low-pass, and a resonant low-pass, high-pass, band-pass or notch |
 | `audio.distortion`, `audio.delay`, `audio.reverb` | a soft clip, an echo with feedback, a room (Freeverb) |
