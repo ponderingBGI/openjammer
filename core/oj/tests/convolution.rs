@@ -96,12 +96,18 @@ fn direct(x: &[f64], h: &[f64], frames: usize) -> Vec<f64> {
         .collect()
 }
 
-/// The largest difference between `got` and `want`.
+/// The largest difference between `got` and `want`. A sample that is not
+/// a number, or is infinite, fails.
 fn worst(got: &[f64], want: &[f64]) -> f64 {
     assert_eq!(got.len(), want.len());
     got.iter()
         .zip(want)
-        .fold(0.0, |most, (g, w)| most.max((g - w).abs()))
+        .enumerate()
+        .fold(0.0, |most, (i, (g, w))| {
+            let off = (g - w).abs();
+            assert!(off.is_finite(), "frame {i}: {g} for {w}");
+            most.max(off)
+        })
 }
 
 fn patch(input: &str, conv: &str) -> String {
