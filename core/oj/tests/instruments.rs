@@ -629,7 +629,10 @@ fn a_sampler_loops_between_the_points_of_the_file_or_of_its_inputs() {
     );
     let held = |sampler: &str, file: &PathBuf| {
         let out = scratch.render(
-            &sampler_patch(&format!("root1=60 sustain=1 release=0.01 {sampler}"), "key=60 off=0.8"),
+            &sampler_patch(
+                &format!("root1=60 sustain=1 release=0.01 {sampler}"),
+                "key=60 off=0.8",
+            ),
             &[(file, "smp.zone1")],
             "1",
         );
@@ -716,4 +719,485 @@ fn a_sampler_without_a_sample_or_with_a_bad_one_is_silent() {
         "0.1",
     );
     assert!(out.iter().all(|s| s.is_finite()));
+}
+
+// ---------------------------------------------------------------------------
+// audio.soundfont
+// ---------------------------------------------------------------------------
+
+/// A sample for a test font: 16-bit frames, its rate, root key and loop.
+struct FontSample {
+    frames: Vec<i16>,
+    rate: u32,
+    root: u8,
+    looped: (u32, u32),
+}
+
+/// A SoundFont 2 file: each preset `(bank, number, preset generators,
+/// instrument zones)` gets an instrument of its own whose zones are lists
+/// of generators `(number, amount)`; a zone's sample is its generator 53.
+fn soundfont(
+    samples: &[FontSample],
+    presets: &[(u16, u16, Vec<(u16, u16)>, Vec<Vec<(u16, u16)>>)],
+) -> Vec<u8> {
+    let chunk = |id: &[u8], body: &[u8]| {
+        let mut out = id.to_vec();
+        out.extend_from_slice(&(body.len() as u32).to_le_bytes());
+        out.extend_from_slice(body);
+        if body.len() % 2 == 1 {
+            out.push(0);
+        }
+        out
+    };
+    let list = |kind: &[u8], parts: &[Vec<u8>]| {
+        let mut body = kind.to_vec();
+        for part in parts {
+            body.extend_from_slice(part);
+        }
+        chunk(b"LIST", &body)
+    };
+    let name = |text: &str| {
+        let mut n = [0u8; 20];
+        n[..text.len()].copy_from_slice(text.as_bytes());
+        n
+    };
+    let (mut smpl, mut shdr) = (Vec::new(), Vec::new());
+    for (i, s) in samples.iter().enumerate() {
+        let start = (smpl.len() / 2) as u32;
+        for f in &s.frames {
+            smpl.extend_from_slice(&f.to_le_bytes());
+        }
+        let end = (smpl.len() / 2) as u32;
+        smpl.extend_from_slice(&[0; 92]);
+        shdr.extend_from_slice(&name(&format!("s{i}")));
+        for v in [start, end, start + s.looped.0, start + s.looped.1, s.rate] {
+            shdr.extend_from_slice(&v.to_le_bytes());
+        }
+        shdr.extend_from_slice(&[s.root, 0, 0, 0, 1, 0]);
+    }
+    shdr.extend_from_slice(&[0; 46]);
+    let (mut phdr, mut pbag, mut pgen, mut inst, mut ibag, mut igen) = (
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+    );
+    let gen = |list: &mut Vec<u8>, n: u16, a: u16| {
+        list.extend_from_slice(&n.to_le_bytes());
+        list.extend_from_slice(&a.to_le_bytes());
+    };
+    for (i, (bank, number, preset_gens, zones)) in presets.iter().enumerate() {
+        phdr.extend_from_slice(&name(&format!("p{i}")));
+        for v in [*number, *bank, (pbag.len() / 4) as u16] {
+            phdr.extend_from_slice(&v.to_le_bytes());
+        }
+        phdr.extend_from_slice(&[0; 12]);
+        pbag.extend_from_slice(&((pgen.len() / 4) as u16).to_le_bytes());
+        pbag.extend_from_slice(&[0, 0]);
+        for (n, a) in preset_gens {
+            gen(&mut pgen, *n, *a);
+        }
+        gen(&mut pgen, 41, i as u16);
+        inst.extend_from_slice(&name(&format!("i{i}")));
+        inst.extend_from_slice(&((ibag.len() / 4) as u16).to_le_bytes());
+        for zone in zones {
+            ibag.extend_from_slice(&((igen.len() / 4) as u16).to_le_bytes());
+            ibag.extend_from_slice(&[0, 0]);
+            for (n, a) in zone {
+                gen(&mut igen, *n, *a);
+            }
+        }
+    }
+    phdr.extend_from_slice(&name("EOP"));
+    phdr.extend_from_slice(&[0, 0, 0, 0]);
+    phdr.extend_from_slice(&((pbag.len() / 4) as u16).to_le_bytes());
+    phdr.extend_from_slice(&[0; 12]);
+    pbag.extend_from_slice(&((pgen.len() / 4) as u16).to_le_bytes());
+    pbag.extend_from_slice(&[0, 0]);
+    pgen.extend_from_slice(&[0; 4]);
+    inst.extend_from_slice(&name("EOI"));
+    inst.extend_from_slice(&((ibag.len() / 4) as u16).to_le_bytes());
+    ibag.extend_from_slice(&((igen.len() / 4) as u16).to_le_bytes());
+    ibag.extend_from_slice(&[0, 0]);
+    igen.extend_from_slice(&[0; 4]);
+    let body = [
+        b"sfbk".to_vec(),
+        list(
+            b"INFO",
+            &[chunk(b"ifil", &[2, 0, 1, 0]), chunk(b"INAM", b"test\0\0")],
+        ),
+        list(b"sdta", &[chunk(b"smpl", &smpl)]),
+        list(
+            b"pdta",
+            &[
+                chunk(b"phdr", &phdr),
+                chunk(b"pbag", &pbag),
+                chunk(b"pmod", &[0; 10]),
+                chunk(b"pgen", &pgen),
+                chunk(b"inst", &inst),
+                chunk(b"ibag", &ibag),
+                chunk(b"imod", &[0; 10]),
+                chunk(b"igen", &igen),
+                chunk(b"shdr", &shdr),
+            ],
+        ),
+    ]
+    .concat();
+    chunk(b"RIFF", &body)
+}
+
+/// 440 Hz at 44 kHz (100 frames a cycle) with an octave above it, 0.1 s,
+/// its loop the last 0.07 s.
+fn a440() -> FontSample {
+    FontSample {
+        frames: (0..4_400)
+            .map(|i| {
+                let t = std::f64::consts::TAU * i as f64 / 100.0;
+                ((0.5 * t.sin() + 0.2 * (2.0 * t).sin()) * 32_767.0) as i16
+            })
+            .collect(),
+        rate: 44_000,
+        root: 69,
+        looped: (1_400, 4_400),
+    }
+}
+
+/// 220 Hz at 44 kHz, a plain sine at half level, looped whole.
+fn a220() -> FontSample {
+    FontSample {
+        frames: (0..4_400)
+            .map(|i| ((std::f64::consts::TAU * i as f64 / 200.0).sin() * 0.5 * 32_767.0) as i16)
+            .collect(),
+        rate: 44_000,
+        root: 57,
+        looped: (0, 4_400),
+    }
+}
+
+/// The font the soundfont tests play:
+/// - bank 0 preset 0: a440 looped (sampleModes 1) with a 0.1 s release,
+///   and from key 72 up a220 a semitone sharp (fine tune 100);
+/// - bank 0 preset 1: a220 not looped, panned hard left, attenuated 10 dB;
+/// - bank 128 preset 0: a220 looped, an envelope of 0.2 s attack, 0.3 s
+///   decay to -20 dB, filter at 1 kHz.
+fn test_font() -> Vec<u8> {
+    let tc = |seconds: f64| ((1200.0 * seconds.log2()).round() as i16) as u16;
+    soundfont(
+        &[a440(), a220()],
+        &[
+            (
+                0,
+                0,
+                vec![],
+                vec![
+                    vec![(43, 71 << 8), (54, 1), (38, tc(0.1)), (53, 0)],
+                    vec![
+                        (43, 72 | 127 << 8),
+                        (54, 1),
+                        (52, 100),
+                        (38, tc(0.1)),
+                        (53, 1),
+                    ],
+                ],
+            ),
+            (
+                0,
+                1,
+                vec![],
+                vec![vec![(17, (-500i16) as u16), (48, 100), (53, 1)]],
+            ),
+            (
+                128,
+                0,
+                vec![(34, tc(2.0))],
+                vec![vec![
+                    (54, 1),
+                    (34, tc(0.1)),
+                    (36, tc(0.3)),
+                    (37, 200),
+                    (8, (1200.0 * (1000.0f64 / 8.176).log2()) as u16),
+                    (53, 1),
+                ]],
+            ),
+        ],
+    )
+}
+
+/// The old SoundFont node's level at full velocity and nothing attenuated:
+/// its synth's master volume and a MIDI channel's default volume and
+/// expression, squared.
+const OLD_GAIN: f32 =
+    0.5 * (12_800.0 / 16_383.0 * 16_256.0 / 16_383.0) * (12_800.0 / 16_383.0 * 16_256.0 / 16_383.0);
+
+fn soundfont_patch(font: &str, notes: &str) -> String {
+    format!(
+        "node keys test.notes {notes}\nnode sf audio.soundfont {font}\nnode out audio.out\n\
+         wire keys.notes -> sf.notes\nwire sf.audio -> out.audio\n"
+    )
+}
+
+/// Root mean square.
+fn rms(samples: &[f32]) -> f32 {
+    (samples.iter().map(|s| s * s).sum::<f32>() / samples.len() as f32).sqrt()
+}
+
+#[test]
+fn a_soundfont_plays_its_zones_at_their_pitch_and_level() {
+    let scratch = Scratch::new("sf2");
+    let font = scratch.0.join("test.sf2");
+    std::fs::write(&font, test_font()).unwrap();
+    if let Ok(to) = std::env::var("OJ_FONT_OUT") {
+        std::fs::write(to, test_font()).unwrap();
+    }
+    let blobs = [(&font, "sf.font")];
+    let play = |sf: &str, notes: &str, seconds: &str| {
+        sides(&scratch.render(&soundfont_patch(sf, notes), &blobs, seconds))
+    };
+    // Key 71 plays the a440 zone two semitones up, looped past its 0.1 s.
+    let (l, r) = play("", "key=71", "0.5");
+    let want = 440.0 * 2f32.powf(2.0 / 12.0);
+    assert!(
+        (pitch(&l[4_000..], 48_000.0) - want).abs() < 0.3,
+        "{}",
+        pitch(&l[4_000..], 48_000.0)
+    );
+    assert_eq!(l, r, "a centred zone is the same on both sides");
+    // Its level: the sample's RMS times the old node's gain, in the middle.
+    let sample = (0.5f32 * 0.5 + 0.2 * 0.2).sqrt() / std::f32::consts::SQRT_2;
+    let want = sample * OLD_GAIN * std::f32::consts::FRAC_1_SQRT_2;
+    let got = rms(&l[12_000..]);
+    assert!((got / want - 1.0).abs() < 0.01, "{got} for {want}");
+    // Half velocity is a quarter of the level: velocity squared. The note
+    // carries 64 of 127.
+    let (soft, _) = play("", "key=71 velocity=0.5", "0.5");
+    let ratio = rms(&soft[12_000..]) / got;
+    let want = (64.0f32 / 127.0).powi(2);
+    assert!((ratio / want - 1.0).abs() < 0.01, "{ratio} for {want}");
+    // Key 74 is in the second zone: a220, a semitone sharp, 17 up from 57.
+    let (l, _) = play("", "key=74", "0.5");
+    let want = 220.0 * 2f32.powf(18.0 / 12.0);
+    assert!(
+        (pitch(&l[4_000..], 48_000.0) - want).abs() < 0.3,
+        "{}",
+        pitch(&l[4_000..], 48_000.0)
+    );
+
+    // Preset 1: hard left, 10 dB of attenuation taken at 40% (4 dB) as the
+    // old synth did, and not looped, so over when the sample ends.
+    let (l, r) = play("preset=1", "key=57", "0.3");
+    assert_eq!(peak(&r), 0.0, "hard left");
+    let want = 0.5 / std::f32::consts::SQRT_2 * OLD_GAIN * 10f32.powf(-4.0 / 20.0);
+    let got = rms(&l[1_000..4_000]);
+    assert!((got / want - 1.0).abs() < 0.01, "{got} for {want}");
+    assert!(peak(&l[4_900..]) == 0.0, "a sample that does not loop ends");
+    // A preset that is not there falls back to the same number in bank 0.
+    let (l2, _) = play("bank=5 preset=1", "key=57", "0.3");
+    assert_eq!(l, l2);
+}
+
+#[test]
+fn a_soundfont_voice_follows_its_envelope_and_lets_go_on_the_note_off() {
+    let scratch = Scratch::new("sf2env");
+    let font = scratch.0.join("test.sf2");
+    std::fs::write(&font, test_font()).unwrap();
+    let blobs = [(&font, "sf.font")];
+    // RMS of 1,091 frames from `at` ms: five cycles of 220 Hz and ten of
+    // 440 Hz, so the phase of the wave drops out.
+    let ms = |s: &[f32], at: f32| rms(&s[(at * 48.0) as usize..(at * 48.0) as usize + 1_091]);
+    // Bank 128: 0.1 s of attack set on the instrument and 0.1 s more added
+    // by the preset (timecents add), so full at 0.2 s; then 0.3 s of decay
+    // towards -20 dB, falling 80 dB in that time as the old synth did.
+    let (l, _) = sides(&scratch.render(
+        &soundfont_patch("bank=128", "key=57 off=1.5"),
+        &blobs,
+        "1.2",
+    ));
+    // A straight rise: the window from 150 ms (its middle at 161.4 ms) is
+    // 161.4/61.4 as loud as the one from 50 ms.
+    let rise = ms(&l, 150.0) / ms(&l, 50.0);
+    assert!((rise / (161.4 / 61.4) - 1.0).abs() < 0.02, "{rise}");
+    let db = |x: f32| 20.0 * x.log10();
+    // Falling 80 dB in 0.3 s is 8 dB every 30 ms, until -20 dB.
+    let slope = db(ms(&l, 235.0) / ms(&l, 205.0));
+    assert!((slope + 8.0).abs() < 0.3, "{slope} dB in 30 ms of decay");
+    // Held at -20 dB: a tenth of the sample's RMS, at the old node's gain,
+    // in the middle; the 1 kHz low-pass all but passes 220 Hz.
+    let held = ms(&l, 1_000.0);
+    let want = 0.5 / std::f32::consts::SQRT_2 * OLD_GAIN * std::f32::consts::FRAC_1_SQRT_2 * 0.1;
+    assert!(
+        (held / want - 1.0).abs() < 0.02,
+        "held at {held}, not {want}"
+    );
+
+    // Preset 0 lets go at 0.3 s and falls 80 dB in 0.1 s: 20 dB in each
+    // 25 ms, and at 60 dB (0.075 s) the voice ends.
+    let (l, _) = sides(&scratch.render(&soundfont_patch("", "key=69 off=0.3"), &blobs, "0.5"));
+    let fall = db(ms(&l, 330.0) / ms(&l, 305.0));
+    assert!((fall + 20.0).abs() < 0.3, "{fall} dB in 25 ms of release");
+    assert!(peak(&l[(0.37 * 48_000.0) as usize..]) > 0.0);
+    assert_eq!(peak(&l[(0.385 * 48_000.0) as usize..]), 0.0);
+}
+
+#[test]
+fn a_soundfont_that_is_missing_cut_or_wrong_is_silence() {
+    let scratch = Scratch::new("sf2bad");
+    let good = test_font();
+    let out = scratch.render(&soundfont_patch("", "key=69"), &[], "0.1");
+    assert_eq!(peak(&out), 0.0, "no font");
+    for (name, bytes) in [
+        ("half", good[..good.len() / 2].to_vec()),
+        ("tail", good[..good.len() - 30].to_vec()),
+        (
+            "noise",
+            (0..5_000u32)
+                .map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8)
+                .collect(),
+        ),
+    ] {
+        let file = scratch.0.join(name);
+        std::fs::write(&file, bytes).unwrap();
+        let out = scratch.render(&soundfont_patch("", "key=69"), &[(&file, "sf.font")], "0.1");
+        assert_eq!(peak(&out), 0.0, "{name}");
+    }
+    // Zones that point past the samples are kept inside them.
+    let mut wild = a440();
+    wild.looped = (4_000, 90_000);
+    let bytes = soundfont(
+        &[wild],
+        &[(
+            0,
+            0,
+            vec![],
+            vec![vec![(54, 1), (12, 300), (0, 60_000), (53, 0)]],
+        )],
+    );
+    let file = scratch.0.join("wild.sf2");
+    std::fs::write(&file, bytes).unwrap();
+    let out = scratch.render(
+        &soundfont_patch("", "key=69 count=40"),
+        &[(&file, "sf.font")],
+        "0.2",
+    );
+    assert!(out.iter().all(|s| s.is_finite()));
+}
+
+/// The old SoundFont node (rustysynth 1.3.6 as `crates/ojinstrument` built
+/// it, with its reverb and chorus turned off) playing `test_font()`: for
+/// `(bank, preset, key, MIDI velocity)` held for 1 s, the RMS of the left
+/// and the right in each tenth of a second for 1.5 s.
+#[allow(clippy::type_complexity)]
+const OLD_RENDERS: [((u32, u32, u32, u32), [(f32, f32); 15]); 4] = [
+    (
+        (0, 0, 69, 127),
+        [
+            (0.080158, 0.080166),
+            (0.080865, 0.080873),
+            (0.080865, 0.080873),
+            (0.080865, 0.080873),
+            (0.080865, 0.080873),
+            (0.080865, 0.080873),
+            (0.080865, 0.080873),
+            (0.080865, 0.080873),
+            (0.080865, 0.080873),
+            (0.080865, 0.080873),
+            (0.018858, 0.01886),
+            (0.0, 0.0),
+            (0.0, 0.0),
+            (0.0, 0.0),
+            (0.0, 0.0),
+        ],
+    ),
+    (
+        (0, 0, 74, 100),
+        [
+            (0.046128, 0.046132),
+            (0.0466, 0.046604),
+            (0.046522, 0.046527),
+            (0.046623, 0.046627),
+            (0.046509, 0.046513),
+            (0.046625, 0.046629),
+            (0.046518, 0.046522),
+            (0.046606, 0.046611),
+            (0.046545, 0.046549),
+            (0.046573, 0.046578),
+            (0.010874, 0.010875),
+            (0.0, 0.0),
+            (0.0, 0.0),
+            (0.0, 0.0),
+            (0.0, 0.0),
+        ],
+    ),
+    (
+        (0, 1, 57, 127),
+        [
+            (0.066388, 0.0),
+            (0.0, 0.0),
+            (0.0, 0.0),
+            (0.0, 0.0),
+            (0.0, 0.0),
+            (0.0, 0.0),
+            (0.0, 0.0),
+            (0.0, 0.0),
+            (0.0, 0.0),
+            (0.0, 0.0),
+            (0.0, 0.0),
+            (0.0, 0.0),
+            (0.0, 0.0),
+            (0.0, 0.0),
+            (0.0, 0.0),
+        ],
+    ),
+    (
+        (128, 0, 57, 90),
+        [
+            (0.01086, 0.010861),
+            (0.028754, 0.028757),
+            (0.016017, 0.016018),
+            (0.003768, 0.003768),
+            (0.003768, 0.003768),
+            (0.003768, 0.003768),
+            (0.003768, 0.003768),
+            (0.003768, 0.003768),
+            (0.003768, 0.003768),
+            (0.003768, 0.003768),
+            (0.000217, 0.000218),
+            (0.0, 0.0),
+            (0.0, 0.0),
+            (0.0, 0.0),
+            (0.0, 0.0),
+        ],
+    ),
+];
+
+#[test]
+fn a_soundfont_sounds_as_loud_as_the_old_node_tenth_by_tenth() {
+    let scratch = Scratch::new("sf2old");
+    let font = scratch.0.join("test.sf2");
+    std::fs::write(&font, test_font()).unwrap();
+    for ((bank, preset, key, velocity), old) in OLD_RENDERS {
+        let out = scratch.render(
+            &soundfont_patch(
+                &format!("bank={bank} preset={preset}"),
+                &format!("key={key} velocity={} off=1", velocity as f32 / 127.0),
+            ),
+            &[(&font, "sf.font")],
+            "1.5",
+        );
+        let (l, r) = sides(&out);
+        for (tenth, (want_l, want_r)) in old.iter().enumerate() {
+            let range = tenth * 4_800..(tenth + 1) * 4_800;
+            for (got, want) in [(rms(&l[range.clone()]), want_l), (rms(&r[range]), want_r)] {
+                // Within 1% (0.09 dB), or 0.0005 of silence where the old
+                // voice had ended: the new one ends its release at the same
+                // 60 dB but works its envelope frame by frame where the old
+                // one stepped every 64 frames.
+                assert!(
+                    (got - want).abs() <= 0.01 * want.max(0.05),
+                    "bank {bank} preset {preset} key {key}: {got} where the old node gave {want} in tenth {tenth}"
+                );
+            }
+        }
+    }
 }
