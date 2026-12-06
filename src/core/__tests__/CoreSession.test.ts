@@ -268,6 +268,33 @@ describe('CoreSession', () => {
         await vi.waitFor(() => expect(loads).toBe(1));
     });
 
+    it('lists a plugin node\'s parameters, and hands on a scan once the kinds are read again', async () => {
+        const engine = new FakeEngine();
+        const answer = engine.answer.bind(engine);
+        engine.answer = (line) => {
+            if (line === 'params m') return ['param m 0 gain port', 'param m 1 level_2 more', 'ok'];
+            if (line === 'scan retry /x/a b.clap') return ['scanning', 'ok'];
+            return answer(line);
+        };
+        const session = new CoreSession({ url: 'ws://x', word: 'secret', socket: engine.open });
+        await session.connect();
+        expect(await session.params('m')).toEqual([{ index: 0, name: 'gain', port: true }, { index: 1, name: 'level_2', port: false }]);
+        expect((await session.scan('/x/a b.clap')).ok).toBe(true);
+        expect(engine.doors[0]!.heard).toContain('scan retry /x/a b.clap');
+        const scans: unknown[] = [];
+        let loads = 0;
+        session.on('loaded', () => loads++);
+        session.on('scanned', (result) => scans.push({ ...result, loadsBefore: loads }));
+        const door = engine.doors[0]!;
+        door.say('left-out "/x/a b.clap" "it crashed while it was looked at"');
+        door.say('scanned kinds=2 probed=1 known=3 left-out=1');
+        await vi.waitFor(() => expect(scans).toHaveLength(1));
+        expect(scans[0]).toEqual({ ok: true, kinds: 2, probed: 1, known: 3, leftOut: [{ file: '/x/a b.clap', why: 'it crashed while it was looked at' }], loadsBefore: 1 });
+        door.say('scanned failed "the trust mode is locked"');
+        await vi.waitFor(() => expect(scans).toHaveLength(2));
+        expect(scans[1]).toMatchObject({ ok: false, failed: 'the trust mode is locked', leftOut: [] });
+    });
+
     it('comes back after the engine goes away: greets again, watches again, loads again', async () => {
         const engine = new FakeEngine();
         const session = new CoreSession({ url: 'ws://x', word: 'secret', socket: engine.open, maxBackoffMs: 1 });
