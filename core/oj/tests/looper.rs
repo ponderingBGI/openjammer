@@ -82,6 +82,9 @@ impl Playing {
         let loaded = oj::load(&path, &[]).unwrap();
         let program = oj_core::compile(&loaded.patch, &loaded.library.specs()).unwrap();
         let mut player = oj::play::Player::new(program, &loaded.library, RATE as u32).unwrap();
+        // The stored bytes the patch names, as `oj serve` gives them.
+        let lacking = player.stock(&mut oj::blobs::Store::beside(&path));
+        assert!(lacking.is_empty(), "stored bytes are missing");
         player.prime();
         Playing {
             player,
@@ -366,6 +369,56 @@ fn a_first_take_closed_before_it_recorded_anything_is_let_go() {
     assert_eq!(p.value("state"), 0.0, "empty again");
     assert_eq!(p.value("layers"), 0.0);
     assert!(p.heard(0.4, 0.6).iter().all(|s| *s == 0.0));
+}
+
+#[test]
+fn a_loop_keeps_to_the_patch_transport_with_no_wire() {
+    let scratch = Scratch::new("transport");
+    let x = noise(2 * RATE);
+    // A transport at 240 BPM beats every quarter second, as the pulse
+    // above does, and the looper follows it with no wire into `beat`.
+    let mut text = patch("wet=1 dry=0", &[("record", "t1=0.1"), ("stop", "t1=0.6")]);
+    text.push_str("node t ctl.transport bpm=240\n");
+    let mut p = Playing::new(&scratch, &text, x.clone());
+    p.until(0.2);
+    assert_eq!(p.value("state"), 1.0, "waiting for the beat");
+    p.until(2.0);
+    assert!(p.heard(0.0, 0.75).iter().all(|s| *s == 0.0));
+    let take = &x[at(0.25)..at(0.75)];
+    same(p.heard(0.75, 1.25), take, "two whole beats");
+    same(p.heard(1.25, 1.75), take, "and again");
+}
+
+#[test]
+fn a_loop_behind_a_late_path_keeps_to_the_beat_as_heard() {
+    let scratch = Scratch::new("late");
+    let x = noise(2 * RATE);
+    // The input reaches the looper through a convolution whose impulse is
+    // one sample of 1: the same sound, 256 frames late.
+    let path = scratch.0.join("loop.oj");
+    let bytes = oj::wav::bytes(&[1.0], 1, RATE as u32).unwrap();
+    let hash = oj::blobs::put_in(&oj::blobs::own_dir(&path), &bytes).unwrap();
+    let mut text = format!(
+        "node conv audio.convolution\nset conv.impulse blob:{}:one.wav\nnode t ctl.transport bpm=240\n",
+        oj::hash::hex(&hash)
+    );
+    let looper = patch("wet=1 dry=0", &[("record", "t1=0.1"), ("stop", "t1=0.6")]);
+    text.push_str(&looper.replace(
+        "wire mic.audio -> loop.audio",
+        "wire mic.audio -> conv.audio\nwire conv.audio -> loop.audio",
+    ));
+    let mut p = Playing::new(&scratch, &text, x.clone());
+    p.until(2.5);
+    // The beats are read as late as the sound, so the take is the two beats
+    // played from 0.25 s, as they are heard, and it plays from the beat at
+    // 0.75 s as heard: 256 frames into the patch's own clock.
+    let late = 256;
+    assert!(p.heard[..at(0.75) + late].iter().all(|s| s.abs() < 1e-4));
+    let take = &x[at(0.25)..at(0.75)];
+    let heard = &p.heard[at(0.75) + late..at(1.25) + late];
+    for (i, (h, w)) in heard.iter().zip(take).enumerate() {
+        assert!((h - w).abs() < 1e-4, "frame {i}: {h} != {w}");
+    }
 }
 
 #[test]
