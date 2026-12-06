@@ -8,7 +8,7 @@
  * from the LIVE keymap, so a rebound key is never advertised wrong.
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { useGraphStore } from '../../store/graphStore';
 import { useCanvasStore } from '../../store/canvasStore';
@@ -26,6 +26,7 @@ import { Button, Callout, Input } from '@openjammer/oj-ui';
 import { useConfirmFocus } from './confirmFocus';
 import { engineKeepsThePatch } from './saveProjectNow';
 import { inDesktopCore, isCoreMode } from '../../core/coreSwitch';
+import { oneAtATime } from '../../core/oneAtATime';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { desktopProjects, exportDesktopProject, openRecentDesktopProject, type DesktopProjects } from '../../core/desktopBridge';
 import { useImportReport } from '../Dialogs/importReportStore';
@@ -249,7 +250,7 @@ export function AppMenuBar() {
     const isGloballyPaused = useTransportStore((s) => s.isGloballyPaused);
 
     // Export the served patch as a core project folder (core mode).
-    const handleExportCore = useCallback(async () => {
+    const exportCore = useCallback(async () => {
         try {
             // What a plugin holds beyond its parameters is in the patch only once
             // it is asked for (as Save does): ask before anything is copied, and
@@ -309,6 +310,11 @@ export function AppMenuBar() {
             toast.error(`Failed to export the patch: ${(err as Error).message}`);
         }
     }, [desktopCore]);
+    // Two exports at once would pick the same free folder name.
+    const handleExportCore = useMemo(() => {
+        const once = oneAtATime(exportCore);
+        return () => void once();
+    }, [exportCore]);
 
     // Export workflow
     const handleExport = useCallback(async () => {

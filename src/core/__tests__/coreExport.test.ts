@@ -5,6 +5,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { blobHashes, freeFolderName, writeProjectFolder } from '../coreExport';
+import { oneAtATime } from '../oneAtATime';
 
 const A = 'a'.repeat(64);
 const B = 'b'.repeat(64);
@@ -47,5 +48,23 @@ describe('exporting a patch folder', () => {
         } as Parameters<typeof freeFolderName>[0];
         expect(await freeFolderName(parent, 'p')).toBe('p 4');
         expect(await freeFolderName(parent, 'q')).toBe('q');
+    });
+
+    it('does not start a second export while one is going', async () => {
+        let runs = 0;
+        let finish: () => void = () => undefined;
+        const once = oneAtATime(async () => {
+            runs += 1;
+            await new Promise<void>((resolve) => { finish = resolve; });
+        });
+        const first = once();
+        expect(await once()).toBe(false);
+        finish();
+        expect(await first).toBe(true);
+        expect(runs).toBe(1);
+        // And a failed one does not block the next.
+        const failing = oneAtATime(async () => { throw new Error('no'); });
+        await expect(failing()).rejects.toThrow('no');
+        await expect(failing()).rejects.toThrow('no');
     });
 });
