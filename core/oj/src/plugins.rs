@@ -40,6 +40,14 @@ pub const MAX_PARAMS: usize = 128;
 /// The name of the file beside a kind's manifest that makes it a plugin.
 pub const PLUGIN_FILE: &str = "plugin";
 
+/// The file beside a plugin kind's manifest that lists every parameter the
+/// plugin has, as its probe said, so that a patch can choose its ports.
+pub const PARAMS_FILE: &str = "params";
+
+/// The file in a patch's copy of a plugin kind that lists the parameters it
+/// chose as ports, by index, one a line, in the order of the ports.
+pub const PORTS_FILE: &str = "ports";
+
 /// How long a probe of one file may take.
 const PROBE_PATIENCE: Duration = Duration::from_secs(20);
 
@@ -76,6 +84,9 @@ pub struct Plugin {
     /// For each parameter port, in the manifest's order, its name and the
     /// parameter's index in the plugin's list.
     pub params: Vec<(String, u32)>,
+    /// The parameters that could be ports and are not, with the name they
+    /// are reached by in the `more` input and their index.
+    pub others: Vec<(String, u32)>,
 }
 
 impl Plugin {
@@ -108,6 +119,9 @@ impl Plugin {
         for (port, index) in &self.params {
             text.push_str(&format!("param {port} {index}\n"));
         }
+        for (name, index) in &self.others {
+            text.push_str(&format!("other {name} {index}\n"));
+        }
         text
     }
 
@@ -125,6 +139,7 @@ impl Plugin {
             notes: false,
             instrument: false,
             params: Vec::new(),
+            others: Vec::new(),
         };
         for line in text.lines() {
             let (key, rest) = line.split_once(' ').unwrap_or((line, ""));
@@ -147,9 +162,13 @@ impl Plugin {
                     plugin.main_in = number(w.next())?.min(plugin.ins);
                     plugin.main_out = number(w.next())?.min(plugin.outs);
                 }
-                "param" => {
+                "param" | "other" => {
                     let (port, index) = rest.split_once(' ').unwrap_or((rest, ""));
-                    plugin.params.push((port.to_string(), number(Some(index))?));
+                    let entry = (port.to_string(), number(Some(index))?);
+                    match key {
+                        "param" => plugin.params.push(entry),
+                        _ => plugin.others.push(entry),
+                    }
                 }
                 "" => {}
                 _ => {}
@@ -245,6 +264,9 @@ fn port_name(name: &str) -> String {
 /// One plugin as a probe described it.
 struct Probed {
     plugin: Plugin,
+    /// The probe's lines about it, as they came: kept beside its kind as
+    /// [`PARAMS_FILE`].
+    source: String,
     features: String,
     /// Index, CLAP id, flags, min, max, default, unit and name.
     params: Vec<(u32, u32, f64, f64, f64, String, String)>,
@@ -282,13 +304,17 @@ fn parse_probe(text: &str, file: &Path) -> Result<Vec<Probed>, String> {
                         notes: num(notes)? > 0,
                         instrument: *instrument == "1",
                         params: Vec::new(),
+                        others: Vec::new(),
                     },
+                    source: format!("{line}\n"),
                     features: features.to_string(),
                     params: Vec::new(),
                 });
             }
             ["param", index, id, flags, min, max, default, unit, name] => {
                 let last = found.last_mut().ok_or_else(bad)?;
+                last.source.push_str(line);
+                last.source.push('\n');
                 let float = |s: &str| s.parse::<f64>().map_err(|_| bad());
                 // A parameter that is hidden or read only is no port: it is
                 // marked by an id no plugin uses.
@@ -317,8 +343,13 @@ fn parse_probe(text: &str, file: &Path) -> Result<Vec<Probed>, String> {
     }
 }
 
-/// The manifest of a probed plugin, and the plugin with its parameter ports.
-fn manifest(probed: &Probed) -> (String, Plugin) {
+/// The manifest of a probed plugin, and the plugin with its parameter ports:
+/// the parameters `chosen`, by index and in that order, or the first
+/// [`MAX_PARAMS`] when none are. A parameter that is hidden, read only or
+/// without a range is never a port. One that could be a port and is not is
+/// reached by its name in the `more` input, which a kind has only when
+/// there is such a parameter.
+fn manifest(probed: &Probed, chosen: Option<&[u32]>) -> (String, Plugin) {
     let mut plugin = probed.plugin.clone();
     let id = kind_id(&plugin.format, &plugin.id);
     let mut text = format!(
@@ -332,7 +363,26 @@ fn manifest(probed: &Probed) -> (String, Plugin) {
         plugin.format.to_uppercase(),
         probed.features
     );
-    let mut taken: Vec<String> = vec!["audio".into(), "notes".into(), "state".into()];
+    let portable: Vec<_> = probed
+        .params
+        .iter()
+        .filter(|(_, id, min, max, ..)| {
+            let (min, max) = (*min as f32, *max as f32);
+            *id != u32::MAX && min.is_finite() && max.is_finite() && min < max
+        })
+        .collect();
+    let ports: Vec<_> = match chosen {
+        Some(chosen) => chosen
+            .iter()
+            .filter_map(|i| portable.iter().find(|p| p.0 == *i))
+            .take(MAX_PARAMS)
+            .collect(),
+        None => portable.iter().take(MAX_PARAMS).collect(),
+    };
+    let more = portable.len() > ports.len();
+    let mut taken: Vec<String> = ["audio", "notes", "state", "ramp", "more"]
+        .map(String::from)
+        .to_vec();
     if plugin.main_in > 0 {
         text.push_str(&format!("in  audio stream formats={}\n", plugin.main_in));
     }
@@ -340,15 +390,11 @@ fn manifest(probed: &Probed) -> (String, Plugin) {
         text.push_str("in  notes event note\n");
     }
     text.push_str("in  state value bytes\n");
-    let mut params = Vec::new();
-    for (index, id, min, max, default, unit, name) in &probed.params {
-        if params.len() == MAX_PARAMS {
-            break;
-        }
-        let (min, max) = (*min as f32, *max as f32);
-        if *id == u32::MAX || !(min.is_finite() && max.is_finite() && min < max) {
-            continue;
-        }
+    text.push_str("in  ramp value default=0 min=0 max=1\n");
+    if more {
+        text.push_str("in  more value text\n");
+    }
+    let name_of = |index: u32, name: &str, taken: &mut Vec<String>| {
         let mut port = port_name(name);
         if port.is_empty() {
             port = format!("p{index}");
@@ -362,6 +408,12 @@ fn manifest(probed: &Probed) -> (String, Plugin) {
             n += 1;
         }
         taken.push(port.clone());
+        port
+    };
+    let mut params = Vec::new();
+    for (index, _, min, max, default, unit, name) in &ports {
+        let (min, max) = (*min as f32, *max as f32);
+        let port = name_of(*index, name, &mut taken);
         let default = (*default as f32).clamp(min, max);
         let unit: String = unit.chars().filter(|c| c.is_ascii_graphic()).collect();
         let unit = match unit.is_empty() {
@@ -372,6 +424,12 @@ fn manifest(probed: &Probed) -> (String, Plugin) {
             "in  {port} value default={default} min={min} max={max}{unit}\n"
         ));
         params.push((port, *index));
+    }
+    let mut others = Vec::new();
+    for (index, _, _, _, _, _, name) in &portable {
+        if !params.iter().any(|(_, i)| i == index) {
+            others.push((name_of(*index, name, &mut taken), *index));
+        }
     }
     if plugin.main_out > 0 {
         let fail = match plugin.instrument || plugin.main_in == 0 {
@@ -384,7 +442,143 @@ fn manifest(probed: &Probed) -> (String, Plugin) {
         ));
     }
     plugin.params = params;
+    plugin.others = others;
     (text, plugin)
+}
+
+/// A plugin kind with the ports a patch chose: from the parameters in
+/// `params` (a [`PARAMS_FILE`]) and the indices in `ports` (a
+/// [`PORTS_FILE`]), for the plugin in `file`.
+pub fn choose(
+    params: &str,
+    ports: &str,
+    file: Option<PathBuf>,
+) -> Result<(String, Plugin), String> {
+    let chosen: Vec<u32> = ports
+        .lines()
+        .filter_map(|l| l.split('#').next()?.trim().parse().ok())
+        .collect();
+    let probed = parse_probe(&format!("{params}end\n"), Path::new(""))?;
+    let probed = probed
+        .first()
+        .ok_or("the parameters of the plugin are not known")?;
+    let (manifest, mut plugin) = manifest(probed, Some(&chosen));
+    plugin.file = file;
+    Ok((manifest, plugin))
+}
+
+/// Make a parameter of a plugin kind a port in a patch, after those it has:
+/// the patch's copy of the kind remembers the choice. Returns the port's
+/// name. A parameter that is a port already is left where it is. When the
+/// kind has [`MAX_PARAMS`] ports, the port `spare` (one the patch does not
+/// use) makes room.
+pub fn expose(
+    patch: &Path,
+    kind: &str,
+    plugin: &Plugin,
+    index: u32,
+    spare: Option<&str>,
+) -> Result<String, String> {
+    if let Some((port, _)) = plugin.params.iter().find(|(_, i)| *i == index) {
+        return Ok(port.clone());
+    }
+    if !plugin.others.iter().any(|(_, i)| *i == index) {
+        return Err(format!(
+            "{} has no parameter {index} that can be a port",
+            plugin.title()
+        ));
+    }
+    let mut chosen: Vec<u32> = plugin
+        .params
+        .iter()
+        .filter(|(port, _)| plugin.params.len() < MAX_PARAMS || Some(port.as_str()) != spare)
+        .map(|(_, i)| *i)
+        .collect();
+    if chosen.len() >= MAX_PARAMS {
+        return Err(format!(
+            "{} has {MAX_PARAMS} ports already, the most a kind has, and the patch uses them all",
+            plugin.title()
+        ));
+    }
+    chosen.push(index);
+    write_ports(patch, kind, &chosen)?;
+    let params = read_params(patch, kind)?;
+    let ports: String = chosen.iter().map(|i| format!("{i}\n")).collect();
+    let (_, plugin) = choose(&params, &ports, None)?;
+    plugin
+        .params
+        .iter()
+        .find(|(_, i)| *i == index)
+        .map(|(port, _)| port.clone())
+        .ok_or_else(|| "the port was not made".to_string())
+}
+
+/// Make a parameter port of a plugin kind in a patch a parameter reached
+/// by name again.
+pub fn hide(patch: &Path, kind: &str, plugin: &Plugin, port: &str) -> Result<(), String> {
+    if !plugin.params.iter().any(|(p, _)| p == port) {
+        return Err(format!("{} has no parameter port '{port}'", plugin.title()));
+    }
+    let chosen: Vec<u32> = plugin
+        .params
+        .iter()
+        .filter(|(p, _)| p != port)
+        .map(|(_, i)| *i)
+        .collect();
+    write_ports(patch, kind, &chosen)
+}
+
+/// The parameters of a plugin kind, from the patch's copy or the index.
+fn read_params(patch: &Path, kind: &str) -> Result<String, String> {
+    let kept = kept_dir(patch).join(kind).join(PARAMS_FILE);
+    let indexed = index_dir().map(|d| d.join(kind).join(PARAMS_FILE));
+    std::fs::read_to_string(&kept)
+        .or_else(|e| indexed.map_or(Err(e), std::fs::read_to_string))
+        .map_err(|_| format!("the parameters of {kind} are not known: run `oj plugins scan`"))
+}
+
+fn write_ports(patch: &Path, kind: &str, chosen: &[u32]) -> Result<(), String> {
+    let dir = kept_dir(patch).join(kind);
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    // The parameters go with the choice, so that it holds where the plugin
+    // is missing.
+    let params = read_params(patch, kind)?;
+    std::fs::write(dir.join(PARAMS_FILE), params).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let text: String =
+        std::iter::once("# The parameters this patch has as ports, by index.\n".to_string())
+            .chain(chosen.iter().map(|i| format!("{i}\n")))
+            .collect();
+    std::fs::write(dir.join(PORTS_FILE), text).map_err(|e| format!("{}: {e}", dir.display()))
+}
+
+/// The kind a patch makes of a plugin kind by choosing its ports: looks
+/// for a [`PORTS_FILE`] for `kind` in `roots`, and the parameters beside
+/// it or beside the kind in another root. `None` when nothing was chosen.
+pub fn chosen_kind(
+    roots: &[PathBuf],
+    kind: &str,
+    file: Option<PathBuf>,
+) -> Option<Result<(oj_core::KindSpec, String, Plugin), String>> {
+    let ports = roots
+        .iter()
+        .find_map(|root| std::fs::read_to_string(root.join(kind).join(PORTS_FILE)).ok())?;
+    let params = roots
+        .iter()
+        .find_map(|root| std::fs::read_to_string(root.join(kind).join(PARAMS_FILE)).ok());
+    let Some(params) = params else {
+        return Some(Err(format!(
+            "{kind}: the patch chose its ports, and the plugin's parameters are not known: run `oj plugins scan`"
+        )));
+    };
+    Some(
+        choose(&params, &ports, file).and_then(|(manifest, plugin)| {
+            let spec = oj_core::parse_kind(&manifest).map_err(|errors| {
+                let lines: Vec<String> = errors.iter().map(|e| format!("kind.oj: {e}")).collect();
+                lines.join("; ")
+            })?;
+            Ok((spec, manifest, plugin))
+        }),
+    )
 }
 
 /// The folders a scan looks in: those in `CLAP_PATH`, then the standard ones.
@@ -642,7 +836,7 @@ pub fn scan(dirs: &[PathBuf], index: &Path, host: &Path) -> Result<Scanned, Stri
             Ok(found) => {
                 let mut kinds = Vec::new();
                 for probed in &found {
-                    let (text, plugin) = manifest(probed);
+                    let (text, plugin) = manifest(probed, None);
                     let id = kind_id(&plugin.format, &plugin.id);
                     // The first file that holds a plugin id wins.
                     if keep.contains(&id) {
@@ -652,6 +846,7 @@ pub fn scan(dirs: &[PathBuf], index: &Path, host: &Path) -> Result<Scanned, Stri
                     std::fs::create_dir_all(&dir).map_err(cannot)?;
                     std::fs::write(dir.join("kind.oj"), &text).map_err(cannot)?;
                     std::fs::write(dir.join(PLUGIN_FILE), plugin.text(true)).map_err(cannot)?;
+                    std::fs::write(dir.join(PARAMS_FILE), &probed.source).map_err(cannot)?;
                     keep.push(id.clone());
                     kinds.push(id.clone());
                     scanned.kinds.push((id, plugin));
@@ -910,6 +1105,10 @@ struct Ports {
     audio: Option<usize>,
     notes: Option<usize>,
     state: usize,
+    /// Whether a changed value moves over its block rather than jumping.
+    ramp: Option<usize>,
+    /// The parameters with no port, reached by name: `name=value` lines.
+    more: Option<usize>,
     /// The first parameter; they follow in the plugin's order.
     params: usize,
 }
@@ -943,6 +1142,13 @@ struct Node {
     held: Vec<Option<(f32, Instant)>>,
     /// The plugin's editor is open.
     editor: bool,
+    /// The text of the `more` input it was last given, what it asks for,
+    /// and the value each parameter with no port was last sent.
+    more: Option<Blob>,
+    wanted: Vec<(u32, f32)>,
+    more_sent: HashMap<u32, f32>,
+    /// The parameters that change in this block: index, from, to.
+    changes: Vec<(u32, f32, f32)>,
 }
 
 /// The plugin nodes of a running patch and the processes that host them.
@@ -999,23 +1205,53 @@ impl Hosts {
         let mut keep = std::collections::HashSet::new();
         for (node, kind, plugin, spec) in nodes {
             keep.insert(node.clone());
-            if let Some(old) = self.nodes.get(node) {
-                if old.kind == *kind && old.plugin == *plugin {
-                    continue;
-                }
-                self.close(node);
-            }
             let at = |name: &str| spec.ins.iter().position(|p| p.name == name);
             let ports = Ports {
                 audio: at("audio").filter(|_| plugin.main_in > 0),
                 notes: at("notes").filter(|_| plugin.notes),
                 state: at("state").unwrap_or(0),
+                ramp: at("ramp"),
+                more: at("more"),
                 params: plugin
                     .params
                     .first()
                     .and_then(|(name, _)| at(name))
                     .unwrap_or(spec.ins.len()),
             };
+            if let Some(old) = self.nodes.get_mut(node) {
+                if old.kind == *kind && old.plugin == *plugin {
+                    continue;
+                }
+                // The same plugin with other parameters as ports: the
+                // instance plays on, its editor open; a parameter keeps what
+                // it was last sent, and one that is new to its port is sent
+                // the patch's value.
+                let same = old.kind == *kind
+                    && old.plugin.file == plugin.file
+                    && old.plugin.id == plugin.id;
+                if same {
+                    let was: HashMap<u32, f32> = old
+                        .plugin
+                        .params
+                        .iter()
+                        .zip(&old.sent)
+                        .map(|((_, i), v)| (*i, *v))
+                        .chain(old.more_sent.iter().map(|(i, v)| (*i, *v)))
+                        .collect();
+                    old.sent = plugin
+                        .params
+                        .iter()
+                        .map(|(_, i)| was.get(i).copied().unwrap_or(f32::NAN))
+                        .collect();
+                    old.more_sent = was;
+                    old.held = vec![None; plugin.params.len()];
+                    old.more = None;
+                    old.plugin = plugin.clone();
+                    old.ports = ports;
+                    continue;
+                }
+                self.close(node);
+            }
             let status = match plugin.file {
                 Some(_) => Status::Fresh,
                 None => {
@@ -1047,6 +1283,10 @@ impl Hosts {
                     beat: (0, Instant::now()),
                     held: vec![None; plugin.params.len()],
                     editor: false,
+                    more: None,
+                    wanted: Vec::new(),
+                    more_sent: HashMap::new(),
+                    changes: Vec::with_capacity(MAX_PARAMS + 16),
                 },
             );
         }
@@ -1159,6 +1399,8 @@ impl Hosts {
         n.beat = (0, Instant::now());
         n.held.fill(None);
         n.editor = false;
+        n.more = None;
+        n.more_sent.clear();
         Ok(())
     }
 
@@ -1248,9 +1490,15 @@ impl Hosts {
                         else {
                             continue;
                         };
-                        if let Some(k) = port {
-                            n.held[k] = Some((value as f32, Instant::now()));
-                            n.sent[k] = value as f32;
+                        match (port, &param) {
+                            (Some(k), _) => {
+                                n.held[k] = Some((value as f32, Instant::now()));
+                                n.sent[k] = value as f32;
+                            }
+                            (None, Param::Index(i)) => {
+                                n.more_sent.insert(*i, value as f32);
+                            }
+                            _ => {}
                         }
                         Edited::Value(param, value)
                     }
@@ -1538,9 +1786,16 @@ impl Hosts {
                 return;
             }
         }
-        // Parameters that changed take their value on the first frame, and
-        // notes on their own frames: the list is in frame order.
+        // Parameters that changed take their value on the first frame, or,
+        // with `ramp` on, move to it over the block; notes come on their own
+        // frames. The list is put in frame order before it is posted.
         n.events.clear();
+        n.changes.clear();
+        let ramp = n
+            .ports
+            .ramp
+            .and_then(|at| step.ins.get(at))
+            .is_some_and(|input| io.value(input) >= 0.5);
         for (k, (_, index)) in n.plugin.params.iter().enumerate() {
             let Some(input) = step.ins.get(n.ports.params + k) else {
                 break;
@@ -1555,15 +1810,66 @@ impl Hosts {
                     continue;
                 }
             }
-            if value.to_bits() != n.sent[k].to_bits() && n.events.len() < oj_wire::MAX_EVENTS {
+            if value.to_bits() != n.sent[k].to_bits() {
+                n.changes.push((*index, n.sent[k], value));
                 n.sent[k] = value;
-                n.events.push(WireEvent {
-                    frame: 0,
-                    kind: wire::PARAM,
-                    a: *index,
-                    b: 0,
-                    value: value as f64,
-                });
+            }
+        }
+        if let Some(input) = n.ports.more.and_then(|at| step.ins.get(at)) {
+            let given = io.blob(input);
+            let same = n
+                .more
+                .as_ref()
+                .is_some_and(|had| Blob::ptr_eq(had, given) || had[..] == given[..]);
+            if !same {
+                // Read only when it changes, which an edit does.
+                let (wanted, unknown) = read_more(&n.plugin, given);
+                n.wanted = wanted;
+                n.more = Some(given.clone());
+                if !unknown.is_empty() {
+                    self.notes.push(format!(
+                        "node '{node}': its plugin has no parameter {} to reach by name",
+                        unknown.join(", ")
+                    ));
+                }
+            }
+            for (index, value) in &n.wanted {
+                let was = n.more_sent.get(index).copied().unwrap_or(f32::NAN);
+                if value.to_bits() != was.to_bits() {
+                    n.changes.push((*index, was, *value));
+                    n.more_sent.insert(*index, *value);
+                }
+            }
+        }
+        let notes = n.ports.notes.map_or(0, |at| io.events(&step.ins[at]).len());
+        let room = oj_wire::MAX_EVENTS.saturating_sub(notes);
+        let ramps = |from: f32, to: f32| ramp && from.is_finite() && from != to;
+        let ramped = n.changes.iter().filter(|c| ramps(c.1, c.2)).count();
+        let each = match ramped {
+            0 => 0,
+            _ => (room.saturating_sub(n.changes.len() - ramped) / ramped).clamp(1, frames.max(1)),
+        };
+        for &(index, from, to) in &n.changes {
+            if !ramps(from, to) {
+                if n.events.len() < room {
+                    n.events.push(param_event(0, index, to as f64));
+                }
+                continue;
+            }
+            // A straight line from the value before to the new one, which
+            // it reaches on the last frame: on every frame when there is
+            // room, else in as many even steps as there is.
+            for k in 0..each {
+                let frame = ((k + 1) * frames) / each - 1;
+                let value = match frame + 1 == frames {
+                    true => to as f64,
+                    false => {
+                        from as f64 + (to as f64 - from as f64) * (frame + 1) as f64 / frames as f64
+                    }
+                };
+                if n.events.len() < room {
+                    n.events.push(param_event(frame as u32, index, value));
+                }
             }
         }
         if let Some(at) = n.ports.notes {
@@ -1587,6 +1893,15 @@ impl Hosts {
                     b: first >> 16 & 0xf,
                     value: (event.data[1] >> 16) as f64 / 65535.0,
                 });
+            }
+        }
+        // In frame order, keeping the order of those on the same frame: a
+        // sort that takes no memory.
+        for i in 1..n.events.len() {
+            let mut j = i;
+            while j > 0 && n.events[j - 1].frame > n.events[j].frame {
+                n.events.swap(j - 1, j);
+                j -= 1;
             }
         }
         region.set_block(frames as u32, &n.events);
@@ -1640,6 +1955,52 @@ impl Hosts {
     }
 }
 
+/// A parameter's change, as the host takes it.
+fn param_event(frame: u32, index: u32, value: f64) -> WireEvent {
+    WireEvent {
+        frame,
+        kind: wire::PARAM,
+        a: index,
+        b: 0,
+        value,
+    }
+}
+
+/// What a `more` text asks of a plugin: `name=value` pairs, one a line or
+/// split by `;`, where the name is a parameter's (as a port would be
+/// named, or as the plugin says it) or its index. A parameter that has a
+/// port is set by its port, not here. Returns the values by index and the
+/// names that are no parameter of the plugin's.
+pub fn read_more(plugin: &Plugin, text: &[u8]) -> (Vec<(u32, f32)>, Vec<String>) {
+    let text = String::from_utf8_lossy(text);
+    let (mut wanted, mut unknown) = (Vec::new(), Vec::new());
+    for pair in text.split([';', '\n']) {
+        let pair = pair.trim();
+        let Some((name, value)) = pair.split_once('=') else {
+            if !pair.is_empty() {
+                unknown.push(format!("'{pair}'"));
+            }
+            continue;
+        };
+        let (name, value) = (name.trim(), value.trim().parse::<f32>());
+        let index = plugin
+            .others
+            .iter()
+            .find(|(other, i)| {
+                *other == name || *other == port_name(name) || name.parse() == Ok(*i)
+            })
+            .map(|(_, i)| *i);
+        match (index, value) {
+            (Some(index), Ok(value)) if value.is_finite() => {
+                wanted.retain(|(i, _)| *i != index);
+                wanted.push((index, value));
+            }
+            _ => unknown.push(format!("'{pair}'")),
+        }
+    }
+    (wanted, unknown)
+}
+
 /// How a status reads.
 fn describe(status: &Status) -> String {
     match status {
@@ -1671,19 +2032,19 @@ mod tests {
                     param\t3\t10\t32\t1\t1\t1\t\tFlat\n\
                     end\n";
         let found = parse_probe(text, Path::new("/x/verb.clap")).unwrap();
-        let (manifest, plugin) = manifest(&found[0]);
+        let (manifest, plugin) = manifest(&found[0], None);
         let spec = oj_core::parse_kind(&manifest).unwrap();
         assert_eq!(spec.id, "clap.com.acme.verb");
         let names: Vec<&str> = spec.ins.iter().map(|p| p.name.as_str()).collect();
         // The hidden parameter and the one with no range are not ports, and
         // a parameter called "Audio" does not take the audio port's name.
-        assert_eq!(names, ["audio", "state", "mix", "audio_2"]);
+        assert_eq!(names, ["audio", "state", "ramp", "mix", "audio_2"]);
         assert_eq!(
             plugin.params,
             [("mix".to_string(), 0), ("audio_2".to_string(), 2)]
         );
         assert_eq!(spec.outs[0].fail, oj_core::Fail::Bypass);
-        assert_eq!(spec.ins[3].unit, "Hz");
+        assert_eq!(spec.ins[4].unit, "Hz");
         assert_eq!(Plugin::parse(&plugin.text(true)).unwrap(), plugin);
         let kept = Plugin::parse(&plugin.text(false)).unwrap();
         assert_eq!(kept.file, None);

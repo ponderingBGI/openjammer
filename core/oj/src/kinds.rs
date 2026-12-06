@@ -424,6 +424,22 @@ impl Library {
                 }
             }
         }
+        // A patch may have chosen which parameters of a plugin are its
+        // ports: the kind is made again with those.
+        for (id, found) in lib.kinds.iter_mut() {
+            let Some(plugin) = &found.plugin else {
+                continue;
+            };
+            match crate::plugins::chosen_kind(roots, id, plugin.file.clone()) {
+                None => {}
+                Some(Ok((spec, manifest, plugin))) => {
+                    found.spec = spec;
+                    found.manifest = manifest;
+                    found.plugin = Some(plugin);
+                }
+                Some(Err(problem)) => lib.problems.push(problem),
+            }
+        }
         lib
     }
 

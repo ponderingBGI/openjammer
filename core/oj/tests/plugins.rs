@@ -170,6 +170,7 @@ fn a_scan_makes_kinds_of_plugins_and_survives_a_file_that_crashes() {
             "kind clap.org.openjammer.test.gain",
             "in  audio stream formats=2",
             "in  state value bytes",
+            "in  ramp value default=0 min=0 max=1",
             "in  gain value default=1 min=0 max=2",
             "out audio stream formats=2 fail=bypass",
         ]
@@ -299,6 +300,220 @@ fn a_wired_parameter_reaches_the_plugin_on_the_frame_of_its_block() {
         );
     }
     assert!((gain_of(10)[0] - gain_of(100)[0]).abs() > 0.05);
+}
+
+#[test]
+fn a_ramp_moves_a_parameter_over_its_block_to_the_sample() {
+    let s = Scratch::new("ramp");
+    s.scan();
+    let body = |ramp: &str| {
+        format!(
+            "node osc audio.sine freq=440\nnode lfo ctl.lfo rate=3\nnode to ctl.scale low=0 high=2\n\
+             node g {GAIN} ramp={ramp}\nnode out audio.out\nwire lfo.value -> to.value\n\
+             wire to.value -> g.gain\nwire osc.audio -> g.audio\nwire g.audio -> out.audio\n"
+        )
+    };
+    let dry = s.write(
+        "dry.oj",
+        "node osc audio.sine freq=440\nnode out audio.out\nwire osc.audio -> out.audio\n",
+    );
+    let (ok, said, dry, _) = s.render(&dry, "1");
+    assert!(ok, "{said}");
+    let stepped = s.write("stepped.oj", &body("0"));
+    let (ok, said, stepped, _) = s.render(&stepped, "1");
+    assert!(ok, "{said}");
+    let ramped = s.write("ramped.oj", &body("1"));
+    let (ok, said, ramped, _) = s.render(&ramped, "1");
+    assert!(ok, "{said}");
+    let left = |all: &[f32]| -> Vec<f32> { all.iter().step_by(2).copied().collect() };
+    let (stepped, ramped) = (left(&stepped), left(&ramped));
+    assert_eq!(ramped.len(), dry.len());
+    // Each block's value, from the plugin without a ramp, where it is one
+    // number for the whole block: read where the sine is loudest.
+    let blocks = dry.len() / 64;
+    let value: Vec<f64> = (0..blocks)
+        .map(|b| {
+            let i = (b * 64..b * 64 + 64)
+                .max_by(|x, y| dry[*x].abs().total_cmp(&dry[*y].abs()))
+                .unwrap();
+            stepped[i] as f64 / dry[i] as f64
+        })
+        .collect();
+    // With the ramp, frame f of a block is a straight line from the value
+    // before to the block's own, which it reaches on the block's last frame.
+    let mut worst = 0.0f64;
+    for b in 1..blocks {
+        for f in 0..64 {
+            let i = b * 64 + f;
+            let want = value[b - 1] + (value[b] - value[b - 1]) * (f + 1) as f64 / 64.0;
+            worst = worst.max((ramped[i] as f64 - dry[i] as f64 * want).abs());
+        }
+        assert_eq!(
+            ramped[b * 64 + 63],
+            stepped[b * 64 + 63],
+            "block {b} ends on its value"
+        );
+    }
+    assert!(worst < 1e-5, "{worst}");
+    // And it does move within a block: not one number, as without it.
+    let within: Vec<f32> = (100 * 64..101 * 64)
+        .filter(|&i| dry[i].abs() > 0.05)
+        .map(|i| ramped[i] / dry[i])
+        .collect();
+    assert!(
+        within.windows(2).any(|w| (w[0] - w[1]).abs() > 1e-5),
+        "{within:?}"
+    );
+}
+
+const MANY: &str = "clap.org.openjammer.test.many";
+
+#[test]
+fn a_plugin_with_more_parameters_than_ports_reaches_the_rest_by_name() {
+    let s = Scratch::new("many");
+    s.scan();
+    // 200 parameters: the first 128 are ports, the rest are reached by name
+    // in `more`.
+    let manifest = std::fs::read_to_string(s.0.join("index").join(MANY).join("kind.oj")).unwrap();
+    let ports = manifest
+        .lines()
+        .filter(|l| l.starts_with("in  level_"))
+        .count();
+    assert_eq!(ports, 128, "{manifest}");
+    assert!(manifest.contains("in  more value text\n"), "{manifest}");
+    assert!(!manifest.contains("level_150"), "{manifest}");
+    let dry = s.write(
+        "dry.oj",
+        "node osc audio.sine freq=440\nnode out audio.out\nwire osc.audio -> out.audio\n",
+    );
+    let (ok, said, dry, _) = s.render(&dry, "0.1");
+    assert!(ok, "{said}");
+    // The plugin's gain is Level 1 times Level 150: by its port name, or
+    // the name the plugin gives it, or its index.
+    for more in ["level_150=0.5", "Level 150 = 0.5", "149=0.5; level_151=1"] {
+        let patch = s.write(
+            "many.oj",
+            &format!(
+                "node osc audio.sine freq=440\nnode m {MANY} more=\"{more}\"\nnode out audio.out\n\
+                 wire osc.audio -> m.audio\nwire m.audio -> out.audio\n"
+            ),
+        );
+        let (ok, said, got, _) = s.render(&patch, "0.1");
+        assert!(ok, "{said}");
+        let left: Vec<f32> = got.iter().step_by(2).copied().collect();
+        let differs = left.iter().zip(&dry).position(|(g, d)| *g != d * 0.5);
+        assert_eq!(differs, None, "{more}");
+    }
+    // A name that is no parameter is said, and the rest still plays.
+    let patch = s.write(
+        "typo.oj",
+        &format!(
+            "node osc audio.sine freq=440\nnode m {MANY} more=\"levle_150=0.5\"\nnode out audio.out\n\
+             wire osc.audio -> m.audio\nwire m.audio -> out.audio\n"
+        ),
+    );
+    let (ok, said, _, _) = s.render(&patch, "0.1");
+    assert!(ok, "{said}");
+    assert!(said.contains("has no parameter 'levle_150=0.5'"), "{said}");
+}
+
+#[test]
+fn touching_a_control_while_learning_makes_it_a_port_the_patch_keeps() {
+    let s = Scratch::new("learn");
+    s.scan();
+    let patch = s.write(
+        "learn.oj",
+        &format!(
+            "node osc audio.sine freq=440\nnode m {MANY}\nnode out audio.out\n\
+             wire osc.audio -> m.audio\nwire m.audio -> out.audio\n"
+        ),
+    );
+    let served = Serving::start(&s, &patch, &[]);
+    served.wait_for("plugins", "running", Duration::from_secs(20));
+    let listener = Listener::join(&patch);
+    let said = served.tell(&["params", "m"]);
+    assert!(said.contains("param m 0 level_1 port"), "{said}");
+    assert!(said.contains("param m 149 level_150 more"), "{said}");
+    let said = served.tell(&["learn", "m"]);
+    assert!(said.contains("learning m"), "{said}");
+    // The editor's hand turns Level 150, which has no port, to 0.75.
+    served.tell(&["editor-open", "m"]);
+    let heard = listener.until("edited m ", Duration::from_secs(10));
+    assert!(
+        heard.contains(&"learned m.level_150".to_string()),
+        "{heard:#?}"
+    );
+    assert!(
+        heard.contains(&"exposed m.level_150".to_string()),
+        "{heard:#?}"
+    );
+    assert_eq!(heard.last().unwrap(), "edited m unset m.level_150");
+    assert!(
+        heard.iter().any(|l| l == "op set m.level_150 0.75"),
+        "{heard:#?}"
+    );
+    // The plugin played on through it: its editor is still open.
+    let said = served.tell(&["plugins"]);
+    assert!(
+        said.contains("running") && said.contains("editor=open"),
+        "{said}"
+    );
+    let said = served.tell(&["params", "m"]);
+    assert!(said.contains("param m 149 level_150 port"), "{said}");
+    // A port with a value cannot be hidden.
+    let said = served.tell(&["hide", "m", "level_150"]);
+    assert!(said.contains("unset or unwire it first"), "{said}");
+    drop(served);
+    // The patch keeps the choice beside it, and it holds where the plugin
+    // is missing: the value on the new port is kept.
+    let kept = s.0.join("learn.oj.plugins").join(MANY);
+    let ports = std::fs::read_to_string(kept.join("ports")).unwrap();
+    assert!(ports.lines().any(|l| l == "149"), "{ports}");
+    assert!(std::fs::read_to_string(kept.join("kind.oj"))
+        .unwrap()
+        .contains("in  level_150 value"),);
+    let (ok, said) = s.oj(&["check", &patch]);
+    assert!(ok, "{said}");
+    let elsewhere = [("OJ_PLUGINS", s.path("empty"))];
+    let elsewhere: Vec<(&str, &str)> = elsewhere.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    let (ok, said) = s.oj_with(&["check", &patch], &elsewhere);
+    assert!(ok, "the stub has the chosen port: {said}");
+    let (ok, said) = s.oj_with(&["op", &patch, "set", "m.level_150", "0.5"], &elsewhere);
+    assert!(ok, "{said}");
+}
+
+#[test]
+fn a_control_with_no_port_turned_in_the_editor_goes_into_more() {
+    let s = Scratch::new("more-edit");
+    s.scan();
+    let patch = s.write(
+        "more.oj",
+        &format!(
+            "node osc audio.sine freq=440\nnode m {MANY} more=\"level_151=1\"\nnode out audio.out\n\
+             wire osc.audio -> m.audio\nwire m.audio -> out.audio\n"
+        ),
+    );
+    let served = Serving::start(&s, &patch, &[]);
+    served.wait_for("plugins", "running", Duration::from_secs(20));
+    let listener = Listener::join(&patch);
+    served.tell(&["editor-open", "m"]);
+    let heard = listener.until("edited m ", Duration::from_secs(10));
+    assert!(
+        heard
+            .iter()
+            .any(|l| l == "op set m.more \"level_151=1; level_150=0.75\""),
+        "{heard:#?}"
+    );
+    assert_eq!(heard.last().unwrap(), "edited m set m.more \"level_151=1\"");
+    // Exposed by a client, by name, it is a port from then on.
+    let said = served.tell(&["expose", "m", "level_160"]);
+    assert!(!said.contains("problem"), "{said}");
+    let said = served.tell(&["params", "m"]);
+    assert!(said.contains("param m 159 level_160 port"), "{said}");
+    let said = served.tell(&["hide", "m", "level_160"]);
+    assert!(!said.contains("problem"), "{said}");
+    let said = served.tell(&["params", "m"]);
+    assert!(said.contains("param m 159 level_160 more"), "{said}");
 }
 
 /// What `org.openjammer.test.tone` plays for key 69 from frame 0: the same
