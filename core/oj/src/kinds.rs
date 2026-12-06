@@ -192,6 +192,52 @@ pub fn folder_now(dir: &Path) -> Result<[u8; 32], String> {
     Ok(hash.finish())
 }
 
+/// Whether a Rust compiler can be run here, asked once. Without one, only
+/// kinds that are already built can run.
+pub fn compiler_present() -> bool {
+    static PRESENT: OnceLock<bool> = OnceLock::new();
+    *PRESENT.get_or_init(|| {
+        toolchain().is_some()
+            || Command::new("rustc")
+                .env_clear()
+                .envs(toolchain_env())
+                .arg("-V")
+                .output()
+                .is_ok_and(|out| out.status.success())
+    })
+}
+
+/// The key of a module built ahead of time: everything that goes into it,
+/// with the interface between host and kind it is built for. A kind whose
+/// key changed has to be built again.
+pub(crate) fn build_key(manifest: &str, source: &str, wrapper: &str) -> [u8; 32] {
+    let mut hash = crate::hash::Sha256::default();
+    hash.piece(b"prebuilt")
+        .piece(oj_core::abi::VERSION.to_string().as_bytes())
+        .piece(PRELUDE.as_bytes())
+        .piece(manifest.as_bytes())
+        .piece(source.as_bytes())
+        .piece(wrapper.as_bytes());
+    hash.finish()
+}
+
+/// The key of a kind as it is now, for one built from source.
+pub(crate) fn key_now(found: &Found) -> Result<Option<[u8; 32]>, String> {
+    let Some(dir) = &found.dir else {
+        return Ok(None);
+    };
+    if found.spec.patch.is_some() || !found.spec.worker.is_empty() || found.module.is_some() {
+        return Ok(None);
+    }
+    let path = dir.join("kind.rs");
+    let source = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(Some(build_key(
+        &found.manifest,
+        &source,
+        &wrapper(&found.spec),
+    )))
+}
+
 /// Whether any kind was built by a compiler that was not confined.
 pub fn built_unconfined() -> bool {
     UNCONFINED_BUILD.load(Ordering::Relaxed)
@@ -285,6 +331,90 @@ pub struct Library {
     /// The kinds that are held to a version, with its hash: set when the
     /// pins were checked. Such a kind is built only from that version.
     pub(crate) held: BTreeMap<String, [u8; 32]>,
+    /// The modules built ahead of time for the shipped kinds, and the folder
+    /// of kinds they are for. `None` builds every kind here.
+    pub(crate) prebuilt: Option<Prebuilt>,
+}
+
+/// Where the modules built ahead of time lie, and which kinds they serve.
+#[derive(Debug, Clone)]
+pub(crate) struct Prebuilt {
+    /// The folder with `index` and a `<kind>.wasm` for each kind.
+    pub(crate) dir: PathBuf,
+    /// The folder of shipped kinds: only a kind found in it may run from a
+    /// module of `dir`.
+    pub(crate) serves: PathBuf,
+}
+
+/// The file in a folder of prebuilt modules that lists them.
+pub const PREBUILT_INDEX: &str = "index";
+
+/// The first line of a prebuilt index.
+pub(crate) const PREBUILT_HEADER: &str = "oj prebuilt 1";
+
+/// Where the modules built ahead of time for the shipped kinds lie:
+/// `OJ_PREBUILT`, or `prebuilt` beside the shipped `kinds` folder.
+pub fn prebuilt_root() -> PathBuf {
+    match std::env::var_os("OJ_PREBUILT") {
+        Some(dir) => PathBuf::from(dir),
+        None => shipped_root()
+            .parent()
+            .map_or_else(|| PathBuf::from("prebuilt"), |home| home.join("prebuilt")),
+    }
+}
+
+/// What the folder of prebuilt modules has for one kind.
+pub(crate) enum Ahead {
+    /// A module built from exactly this source, checked against the index.
+    Module(Vec<u8>),
+    /// None that may run, and why not.
+    Not(String),
+}
+
+/// One line of a prebuilt index: the kind, the key of what it was built
+/// from, and the SHA-256 of its module.
+pub(crate) struct Entry {
+    pub(crate) key: String,
+    pub(crate) module: String,
+}
+
+/// Read a prebuilt index. A folder without one, or with one for another
+/// interface, has nothing to give.
+pub(crate) fn read_index(dir: &Path) -> Result<BTreeMap<String, Entry>, String> {
+    let file = dir.join(PREBUILT_INDEX);
+    let text = std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+    let mut lines = text.lines();
+    if lines.next() != Some(PREBUILT_HEADER) {
+        return Err(format!(
+            "{} is not an index of prebuilt kinds",
+            file.display()
+        ));
+    }
+    let interface = format!("interface {}", oj_core::abi::VERSION);
+    if lines.next() != Some(interface.as_str()) {
+        return Err(format!(
+            "{} was built for another version of oj",
+            file.display()
+        ));
+    }
+    let mut entries = BTreeMap::new();
+    for (n, line) in lines.enumerate() {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        match words.as_slice() {
+            [] => {}
+            ["kind", id, key, module] => {
+                entries.insert(
+                    id.to_string(),
+                    Entry {
+                        key: key.to_string(),
+                        module: module.to_string(),
+                    },
+                );
+            }
+            _ => return Err(format!("{}: line {} is not a kind", file.display(), n + 3)),
+        }
+    }
+    Ok(entries)
 }
 
 /// Where the shipped kinds are: beside an installed `oj`, or in the source
@@ -352,6 +482,10 @@ impl Library {
             kinds: BTreeMap::new(),
             problems: Vec::new(),
             held: BTreeMap::new(),
+            prebuilt: Some(Prebuilt {
+                dir: prebuilt_root(),
+                serves: shipped_root(),
+            }),
         };
         for text in HOST_KINDS {
             let spec = parse_kind(text).expect("host kind manifests are valid");
@@ -545,7 +679,73 @@ impl Library {
 
     /// The WebAssembly module for a kind, built now if its source changed.
     /// Returns the bytes and how long the compiler ran (zero on a cache hit).
+    ///
+    /// A shipped kind that is not held to a version runs from the module
+    /// built ahead of time for its source when there is one, so an installed
+    /// app needs no compiler. An edited one is built here, and where there
+    /// is no compiler it is refused with the reason.
     pub fn wasm(&self, id: &str) -> Result<(Vec<u8>, Duration), String> {
+        self.wasm_with(id, compiler_present)
+    }
+
+    /// The module built ahead of time for a kind, if one may run for it.
+    /// `key` is the key of the source it would be built from now.
+    pub(crate) fn ahead(&self, id: &str, found: &Found, key: &[u8; 32]) -> Ahead {
+        let Some(prebuilt) = &self.prebuilt else {
+            return Ahead::Not("no modules built ahead of time are looked for".into());
+        };
+        // Only the shipped kinds are built ahead, and a kind of the same
+        // name in any other folder is not theirs to run.
+        if !found
+            .dir
+            .as_ref()
+            .is_some_and(|dir| dir.starts_with(&prebuilt.serves))
+        {
+            return Ahead::Not(
+                "it is not one of the shipped kinds, the only ones built ahead of time".into(),
+            );
+        }
+        // A pinned kind runs only from what this computer built from the
+        // version that was looked at, or from a frozen patch.
+        if self.held.contains_key(id) {
+            return Ahead::Not(
+                "it is pinned, and a pinned kind does not run from a module built ahead of time \
+                 (freeze the patch on a computer with a compiler to play it here)"
+                    .into(),
+            );
+        }
+        let entries = match read_index(&prebuilt.dir) {
+            Ok(entries) => entries,
+            Err(e) => return Ahead::Not(format!("no module was built ahead of time for it ({e})")),
+        };
+        let Some(entry) = entries.get(id) else {
+            return Ahead::Not("no module was built ahead of time for it".into());
+        };
+        if entry.key != crate::hash::hex(key) {
+            return Ahead::Not(
+                "its source is not the one its module was built ahead of time from (it was edited)"
+                    .into(),
+            );
+        }
+        let file = prebuilt.dir.join(format!("{id}.wasm"));
+        match std::fs::read(&file) {
+            Ok(bytes) if crate::hash::hex(&crate::hash::of(&bytes)) == entry.module => {
+                Ahead::Module(bytes)
+            }
+            Ok(_) => Ahead::Not(format!(
+                "{} is not the module its index lists",
+                file.display()
+            )),
+            Err(e) => Ahead::Not(format!("{}: {e}", file.display())),
+        }
+    }
+
+    /// [`Library::wasm`], asking `compiler` whether a kind can be built here.
+    pub(crate) fn wasm_with(
+        &self,
+        id: &str,
+        compiler: impl Fn() -> bool,
+    ) -> Result<(Vec<u8>, Duration), String> {
         let found = self
             .kinds
             .get(id)
@@ -580,6 +780,10 @@ impl Library {
             return Ok((module.clone(), Duration::ZERO));
         }
         let wrapper = wrapper(&found.spec);
+        let ahead = match self.ahead(id, found, &build_key(&found.manifest, &source, &wrapper)) {
+            Ahead::Module(bytes) => return Ok((bytes, Duration::ZERO)),
+            Ahead::Not(why) => why,
+        };
         let hash = fnv1a(&[PRELUDE, &found.manifest, &source, &wrapper]);
         let cache = dir.parent().unwrap_or(dir).join(".cache");
         let module = cache.join(format!("{id}.{hash:016x}.wasm"));
@@ -590,6 +794,13 @@ impl Library {
             if held.is_none() || built_here(&version, &bytes) {
                 return Ok((bytes, Duration::ZERO));
             }
+        }
+        if !compiler() {
+            return Err(format!(
+                "kind '{id}' cannot run here: {ahead}, and there is no Rust compiler to build it \
+                 (rustc was not found). Install Rust with the wasm32-unknown-unknown target \
+                 (rustup target add wasm32-unknown-unknown) to build kinds on this computer."
+            ));
         }
         // Build in a folder only this call uses, made new and outside the
         // kinds folder, so no one who can write the cache can reach the module

@@ -43,6 +43,13 @@ oj: run Openjammer patches
                                          needs to run them: kinds.txt, <kind>.oj
                                          for every kind, <kind>.wasm for a built
                                          one, <kind>.patch.oj for one made of a patch
+  oj prebuilt build <dir>              build every shipped kind ahead of time into
+                                         <dir> (a <kind>.wasm each and an index),
+                                         so an installed oj runs them with no
+                                         compiler; $OJ_PREBUILT, or prebuilt/
+                                         beside the shipped kinds, is read
+  oj prebuilt check <dir>              say which shipped kinds <dir> lacks or
+                                         holds stale modules of, with no compiler
   oj serve <patch> [--tcp ADDRESS] [--ws ADDRESS] [--play] [--device NAME] [--latency MS]
            [--input NAME] [--input-file FILE.wav] [--muted]
                                        keep a patch running and take ops for it on
@@ -271,6 +278,8 @@ fn main() -> ExitCode {
         ["grant", kind, patch] => grant(kind, Some(Path::new(patch)), &args),
         ["build"] => build(None, &args),
         ["build", patch] => build(Some(Path::new(patch)), &args),
+        ["prebuilt", "build", dir] => prebuilt_build(Path::new(dir)),
+        ["prebuilt", "check", dir] => prebuilt_check(Path::new(dir)),
         ["serve", patch] => serve(Path::new(patch), &args),
         ["devices"] => {
             for line in oj::sound::devices() {
@@ -1341,6 +1350,38 @@ fn build(patch: Option<&Path>, args: &Args) -> Outcome {
     } else {
         Err(errors)
     }
+}
+
+/// Build the shipped kinds ahead of time into `dir`.
+fn prebuilt_build(dir: &Path) -> Outcome {
+    let started = Instant::now();
+    let built = oj::prebuilt::build(oj::prebuilt::shipped(), &kinds::shipped_root(), dir)?;
+    let bytes: usize = built.iter().map(|(_, size)| size).sum();
+    println!(
+        "built {} kinds ahead of time into {} ({bytes} bytes, {:.1} s)",
+        built.len(),
+        dir.display(),
+        started.elapsed().as_secs_f64()
+    );
+    Ok(())
+}
+
+/// Say whether `dir` holds an up-to-date module for every shipped kind.
+fn prebuilt_check(dir: &Path) -> Outcome {
+    let problems = oj::prebuilt::check(&oj::prebuilt::shipped(), &kinds::shipped_root(), dir);
+    if !problems.is_empty() {
+        let mut said: Vec<String> = problems
+            .into_iter()
+            .map(|p| format!("{}: {p}", dir.display()))
+            .collect();
+        said.push("build them again with: oj prebuilt build <dir>".to_string());
+        return Err(said);
+    }
+    println!(
+        "{}: every shipped kind is built ahead of time and up to date",
+        dir.display()
+    );
+    Ok(())
 }
 
 /// Read a patch file without its kinds: the blob commands look at its

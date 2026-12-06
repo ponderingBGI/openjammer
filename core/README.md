@@ -16,7 +16,7 @@ cargo build --release
 ./target/release/oj bench 1000
 ```
 
-The first run compiles each kind once (about 0.1 s each) and caches the result. Edit a `kind.rs` and only that kind is rebuilt on the next run.
+The first run compiles each kind once (about 0.1 s each) and caches the result. Edit a `kind.rs` and only that kind is rebuilt on the next run. An installed app runs the shipped kinds from modules built ahead of time instead and needs no compiler (see [Kinds built ahead of time](#kinds-built-ahead-of-time)).
 
 ## A patch
 
@@ -809,6 +809,22 @@ oj pin song.oj         # after a thaw, pin what is there now
 `oj freeze` takes each kind from where it is edited, not from the freeze before. A kind that is nowhere else any more is kept from the freeze before, and the output says `kept`. A kind run by a worker is a program of the computer it runs on and is not frozen. A locked computer neither freezes nor thaws. The file `interface` in the folder says which interface between host and kind the modules were built for; a later `oj` that changed it does not use them and asks you to freeze again.
 
 **Why frozen kinds are not native code.** Measured on one x86-64 computer, optimised builds, the same source in the sandbox and as native code: `audio.lowpass` takes 188 ns for a block of 64 frames in the sandbox and 240 ns native, so nothing is gained for audio. `picture.plasma` takes 119 ms for a picture of 1024 by 1024 in the sandbox and 55 ms native, so heavy picture arithmetic gains about two times. Native code inside the engine would need unsafe code there, and a kind could then crash or take over the engine. That is not worth two times on picture kinds, which run as jobs whose results are kept.
+
+## Kinds built ahead of time
+
+An installed app carries the shipped kinds built, so that it plays with no compiler on the computer:
+
+```sh
+oj prebuilt build prebuilt    # a <kind>.wasm for every shipped kind built from source, and an index
+oj prebuilt check prebuilt    # which shipped kinds the folder lacks or holds stale modules of
+```
+
+- **Where.** `oj` reads the folder in `OJ_PREBUILT`, else `prebuilt` beside the shipped `kinds` (in `OJ_HOME`, or `core/prebuilt` in a checkout, which git ignores). The desktop installers build it (`bun run build:core-bundle`); it is not kept in git.
+- **What is in it.** `index` starts `oj prebuilt 1` and `interface <n>`, then a line `kind <id> <key> <sha-256 of the module>` for each kind. The key is the hash of everything the module is made from: the interface, the prelude, the manifest, the source and the wrapper `oj` puts around it.
+- **When it is used.** For a shipped kind (one found in the shipped `kinds` folder, not a kind of the same name anywhere else), `oj` takes the module when the key of the source it would build now is the one in the index and the module's hash is the one listed, before its cache and before the compiler. Otherwise it builds the kind as before: a developer's edit is built and heard. With neither a matching module nor a compiler, the kind is refused at once and the message says why (no module, edited, not a shipped kind, pinned, or a module that is not the one listed).
+- **Pinned kinds.** A kind a patch pins (or that the trust mode holds) never runs from this folder: as with the cache, it runs only from a module this computer built from the version that was looked at, or from a frozen patch. On a computer with no compiler, freeze such a patch where there is one.
+- **The check.** `oj prebuilt check` compares keys and hashes, not the bytes the compiler would make, so it needs no compiler and does not depend on two builds being identical. It fails when a kind has no module, when its source changed since it was built ahead, when a module is not the one listed, or when the folder lists a kind that is not shipped.
+- **Trust.** A prebuilt module is as trusted as the `oj` beside it: both come from the installer. It is checked against its index, but the index is not signed. It runs in the same sandbox as any other kind.
 
 ## What the engine guarantees
 

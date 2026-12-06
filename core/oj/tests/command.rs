@@ -4237,3 +4237,175 @@ fn a_kind_in_a_folder_cannot_say_it_is_run_by_the_host() {
         ran.err
     );
 }
+
+/// Copy shipped kinds into `home/kinds`, as an installed app carries them.
+fn ship(home: &Path, ids: &[&str]) {
+    for id in ids {
+        let to = home.join("kinds").join(id);
+        std::fs::create_dir_all(&to).unwrap();
+        for entry in std::fs::read_dir(core_dir().join("kinds").join(id)).unwrap() {
+            let entry = entry.unwrap();
+            std::fs::copy(entry.path(), to.join(entry.file_name())).unwrap();
+        }
+    }
+}
+
+#[test]
+fn shipped_kinds_run_from_their_prebuilt_modules_with_no_compiler() {
+    let scratch = Scratch::new("prebuilt");
+    let home = scratch.0.join("home");
+    ship(&home, &["audio.sine", "audio.gain"]);
+    let patch = scratch.write("tone.oj", TONE);
+    let wav = scratch.0.join("tone.wav");
+    let wav_arg = wav.display().to_string();
+    let home_arg = home.display().to_string();
+    let built = scratch.0.join("built").display().to_string();
+    let bundle = home.join("prebuilt");
+    let bundle_arg = bundle.display().to_string();
+    let cache = home.join("kinds/.cache");
+    let with_compiler = [("OJ_HOME", home_arg.as_str()), ("OJ_BUILT", &built)];
+    let no_compiler = [
+        ("OJ_HOME", home_arg.as_str()),
+        ("OJ_BUILT", &built),
+        ("PATH", "/nowhere"),
+    ];
+    let render = |env: &[(&str, &str)]| {
+        oj_with(
+            env,
+            &["render", &patch, "--seconds", "0.1", "--out", &wav_arg],
+        )
+    };
+    let peak = || wav_samples(&wav).iter().fold(0.0f32, |a, b| a.max(b.abs()));
+
+    // Without modules built ahead of time, a computer with no compiler
+    // refuses the kind and says why, at once.
+    let ran = render(&no_compiler);
+    assert!(
+        !ran.ok && ran.err.contains("no Rust compiler") && ran.err.contains("built ahead of time"),
+        "{}",
+        ran.err
+    );
+
+    // Built ahead (into prebuilt/ beside the shipped kinds, where oj looks
+    // by default), they run with no compiler and nothing is built.
+    let ran = oj_with(&with_compiler, &["prebuilt", "build", &bundle_arg]);
+    assert!(
+        ran.ok && ran.out.contains("built 2 kinds"),
+        "{}{}",
+        ran.out,
+        ran.err
+    );
+    assert!(oj_with(&with_compiler, &["prebuilt", "check", &bundle_arg]).ok);
+    let _ = std::fs::remove_dir_all(&cache);
+    let ran = render(&no_compiler);
+    assert!(ran.ok, "{}", ran.err);
+    let whole = peak();
+    assert!(whole > 0.4, "{whole}");
+    // With a compiler as well, the prebuilt module is preferred: still
+    // nothing is built.
+    assert!(render(&with_compiler).ok);
+    assert!(
+        !cache.exists(),
+        "a kind was built though its module was prebuilt"
+    );
+
+    // A kind of the same name beside the patch is not a shipped one and
+    // never runs from a shipped module, even with the same source.
+    ship(&scratch.0, &["audio.gain"]);
+    let ran = render(&no_compiler);
+    assert!(
+        !ran.ok && ran.err.contains("audio.gain") && ran.err.contains("not one of the shipped"),
+        "{}",
+        ran.err
+    );
+    std::fs::remove_dir_all(scratch.0.join("kinds")).unwrap();
+
+    // A pinned kind runs only from a module this computer built (the
+    // conservative choice), so a pinned patch needs a compiler or a freeze.
+    assert!(oj_with(&with_compiler, &["pin", &patch]).ok);
+    let ran = render(&no_compiler);
+    assert!(!ran.ok && ran.err.contains("pinned"), "{}", ran.err);
+    std::fs::remove_file(scratch.0.join("tone.oj.pins")).unwrap();
+    let _ = std::fs::remove_dir_all(&cache);
+
+    // A module swapped after it was built is not the one the index names:
+    // it does not run, and the check says so.
+    let module = bundle.join("audio.gain.wasm");
+    let good = std::fs::read(&module).unwrap();
+    let mut bad = good.clone();
+    *bad.last_mut().unwrap() ^= 1;
+    std::fs::write(&module, &bad).unwrap();
+    let ran = render(&no_compiler);
+    assert!(
+        !ran.ok && ran.err.contains("is not the module its index lists"),
+        "{}",
+        ran.err
+    );
+    let ran = oj_with(&with_compiler, &["prebuilt", "check", &bundle_arg]);
+    assert!(!ran.ok && ran.err.contains("audio.gain"), "{}", ran.err);
+    std::fs::write(&module, &good).unwrap();
+
+    // A developer edits a shipped kind. The check names it as stale, and
+    // with a compiler the edit is built and heard, not the old module.
+    let source = home.join("kinds/audio.gain/kind.rs");
+    let text = std::fs::read_to_string(&source).unwrap();
+    std::fs::write(&source, text.replace("x * gain", "x * gain * 0.5")).unwrap();
+    let ran = oj_with(&with_compiler, &["prebuilt", "check", &bundle_arg]);
+    assert!(
+        !ran.ok && ran.err.contains("audio.gain: stale") && !ran.err.contains("audio.sine"),
+        "{}",
+        ran.err
+    );
+    let ran = render(&with_compiler);
+    assert!(ran.ok, "{}", ran.err);
+    assert!((peak() - whole / 2.0).abs() < 0.01, "{} {whole}", peak());
+    assert!(cache.is_dir(), "the edited kind was not built");
+
+    // With neither a matching module nor a compiler, the edited kind is
+    // refused with the reason; the unedited one still comes from the bundle.
+    let _ = std::fs::remove_dir_all(&cache);
+    let ran = render(&no_compiler);
+    assert!(
+        !ran.ok
+            && ran.err.contains("kind 'audio.gain' cannot run here")
+            && ran.err.contains("it was edited")
+            && ran.err.contains("no Rust compiler")
+            && !ran.err.contains("audio.sine"),
+        "{}",
+        ran.err
+    );
+
+    // Building again takes the edit in, and replaces only a folder that is
+    // one of prebuilt modules.
+    assert!(oj_with(&with_compiler, &["prebuilt", "build", &bundle_arg]).ok);
+    assert!(oj_with(&with_compiler, &["prebuilt", "check", &bundle_arg]).ok);
+    let _ = std::fs::remove_dir_all(&cache);
+    assert!(render(&no_compiler).ok);
+    assert!((peak() - whole / 2.0).abs() < 0.01);
+    let other = scratch.write("mine/notes.txt", "keep");
+    let mine = scratch.0.join("mine").display().to_string();
+    let ran = oj_with(&with_compiler, &["prebuilt", "build", &mine]);
+    assert!(!ran.ok && ran.err.contains("move it away"), "{}", ran.err);
+    assert_eq!(std::fs::read_to_string(other).unwrap(), "keep");
+
+    // A bundle for another interface is not used, and OJ_PREBUILT names
+    // another folder.
+    let index = bundle.join("index");
+    let listed = std::fs::read_to_string(&index).unwrap();
+    std::fs::write(&index, listed.replace("interface ", "interface 9")).unwrap();
+    let ran = render(&no_compiler);
+    assert!(
+        !ran.ok && ran.err.contains("another version of oj"),
+        "{}",
+        ran.err
+    );
+    let moved = scratch.0.join("elsewhere");
+    std::fs::write(&index, listed).unwrap();
+    std::fs::rename(&bundle, &moved).unwrap();
+    assert!(!render(&no_compiler).ok);
+    let moved_arg = moved.display().to_string();
+    let mut named = no_compiler.to_vec();
+    named.push(("OJ_PREBUILT", &moved_arg));
+    let ran = render(&named);
+    assert!(ran.ok, "{}", ran.err);
+}
