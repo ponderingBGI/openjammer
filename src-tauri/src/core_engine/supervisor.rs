@@ -426,7 +426,9 @@ fn failed(
 
 #[cfg(test)]
 mod tests {
-    use super::super::process::tests::{alive, real_oj, scratch, spec};
+    #[cfg(unix)]
+    use super::super::process::tests::alive;
+    use super::super::process::tests::{real_oj, scratch, spec};
     use super::*;
 
     fn quick() -> Policy {
@@ -536,6 +538,8 @@ mod tests {
         )
     }
 
+    // `kill` and `alive` are Unix fixtures; Windows CI only builds this crate.
+    #[cfg(unix)]
     #[test]
     fn a_crashed_engine_is_started_again_with_a_new_door() {
         let Some(oj) = real_oj() else { return };
@@ -646,6 +650,7 @@ mod tests {
             running(s).is_some() && s.patch() == second.display().to_string()
         });
         assert_eq!(now.patch(), second.display().to_string());
+        #[cfg(unix)]
         assert!(!alive(pid));
         assert!(!crate::core_engine::process::beside(&first, ".ws").exists());
         drop(supervisor);
@@ -703,6 +708,7 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    #[cfg(unix)]
     fn unsafe_kill(pid: u32) {
         let status = std::process::Command::new("kill")
             .args(["-9", &pid.to_string()])

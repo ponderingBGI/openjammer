@@ -446,6 +446,9 @@ pub(crate) mod tests {
         }
     }
 
+    /// Whether a process is still there. Unix only: the tests that look are
+    /// gated to it (CI runs this crate's tests on Linux; Windows only builds).
+    #[cfg(target_os = "linux")]
     pub(crate) fn alive(pid: u32) -> bool {
         // A zombie still has a /proc entry; its state says it is dead.
         match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
@@ -455,6 +458,15 @@ pub(crate) mod tests {
                 .is_some_and(|rest| rest.trim_start().starts_with('Z')),
             Err(_) => false,
         }
+    }
+
+    #[cfg(all(unix, not(target_os = "linux")))]
+    pub(crate) fn alive(pid: u32) -> bool {
+        std::process::Command::new("kill")
+            .args(["-0", &pid.to_string()])
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
     }
 
     #[test]
@@ -512,6 +524,7 @@ pub(crate) mod tests {
         let pid = engine.pid();
         let how = engine.stop(Duration::from_secs(5));
         assert_eq!(how, "exited", "asked politely, it stops by itself");
+        #[cfg(unix)]
         assert!(!alive(pid));
         // A polite stop tidies up the engine's files.
         assert!(!beside(&patch, ".ws").exists());
@@ -545,13 +558,13 @@ pub(crate) mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_start_can_be_called_off() {
         // A program that never says it serves stands in for a slow first start.
         let dir = scratch("cancel");
         let slow = dir.join("slow.sh");
         std::fs::write(&slow, "#!/bin/sh\nexec sleep 30\n").unwrap();
-        #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&slow, std::fs::Permissions::from_mode(0o755)).unwrap();
