@@ -4296,6 +4296,34 @@ fn shipped_kinds_run_from_their_prebuilt_modules_with_no_compiler() {
         ran.err
     );
     assert!(oj_with(&with_compiler, &["prebuilt", "check", &bundle_arg]).ok);
+    // Built again with the folder named as `prebuilt/`: the new modules are
+    // made beside it, so replacing the folder does not take them with it.
+    let slashed = format!("{bundle_arg}/");
+    let ran = oj_with(&with_compiler, &["prebuilt", "build", &slashed]);
+    assert!(
+        ran.ok && ran.out.contains("built 2 kinds"),
+        "{}{}",
+        ran.out,
+        ran.err
+    );
+    assert!(oj_with(&with_compiler, &["prebuilt", "check", &bundle_arg]).ok);
+    // A folder that merely holds a file named `index` is someone else's and
+    // is never replaced.
+    let theirs = scratch.0.join("theirs");
+    std::fs::create_dir_all(&theirs).unwrap();
+    std::fs::write(theirs.join("index"), "DIRC not ours\n").unwrap();
+    std::fs::write(theirs.join("kept"), "kept").unwrap();
+    let ran = oj_with(
+        &with_compiler,
+        &["prebuilt", "build", &theirs.display().to_string()],
+    );
+    assert!(
+        !ran.ok && ran.err.contains("not a folder of prebuilt kinds"),
+        "{}{}",
+        ran.out,
+        ran.err
+    );
+    assert!(theirs.join("kept").is_file());
     let _ = std::fs::remove_dir_all(&cache);
     let ran = render(&no_compiler);
     assert!(ran.ok, "{}", ran.err);

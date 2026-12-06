@@ -65,8 +65,10 @@ pub fn build(
     if !library.problems.is_empty() {
         return Err(library.problems);
     }
-    // Only a folder of prebuilt modules is ever replaced.
-    if out.exists() && !out.join(PREBUILT_INDEX).is_file() {
+    // Only a folder of prebuilt modules is ever replaced: one whose index
+    // says so in its first line (of any version, so an old one can be built
+    // again). A file that is merely named `index` is not enough.
+    if out.exists() && !is_prebuilt_folder(out) {
         return Err(vec![format!(
             "{} is not a folder of prebuilt kinds: move it away first",
             out.display()
@@ -78,9 +80,16 @@ pub fn build(
         let version = library.identity(id).map_err(|e| vec![e])?;
         library.held.insert(id.clone(), version);
     }
-    let mut new = out.as_os_str().to_owned();
-    new.push(format!(".{}.new", std::process::id()));
-    let new = PathBuf::from(new);
+    // Beside the folder, never in it: `prebuilt/` and `prebuilt` are one place.
+    let Some(name) = out.file_name() else {
+        return Err(vec![format!(
+            "{} has no name of its own: name the folder to build into",
+            out.display()
+        )]);
+    };
+    let mut staged = name.to_owned();
+    staged.push(format!(".{}.new", std::process::id()));
+    let new: PathBuf = out.with_file_name(staged);
     let _ = std::fs::remove_dir_all(&new);
     std::fs::create_dir_all(&new).map_err(|e| vec![format!("{}: {e}", new.display())])?;
     let filled = fill(&library, &kinds, &new);
@@ -95,6 +104,20 @@ pub fn build(
         let _ = std::fs::remove_dir_all(&new);
     }
     done
+}
+
+/// Whether a folder is one `oj prebuilt build` made: its index opens with
+/// `oj prebuilt <version>`.
+fn is_prebuilt_folder(dir: &Path) -> bool {
+    let marker = PREBUILT_HEADER
+        .rsplit_once(' ')
+        .map_or(PREBUILT_HEADER, |(words, _)| words);
+    std::fs::read_to_string(dir.join(PREBUILT_INDEX)).is_ok_and(|text| {
+        text.lines()
+            .next()
+            .and_then(|line| line.trim().strip_prefix(marker))
+            .is_some_and(|rest| rest.starts_with(' '))
+    })
 }
 
 fn fill(
