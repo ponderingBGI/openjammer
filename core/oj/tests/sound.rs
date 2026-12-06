@@ -11,6 +11,10 @@ use std::time::{Duration, Instant};
 /// compiles its module on the engine thread, which in a test build (wasmtime
 /// not optimised) holds the engine for up to about 80 ms; this covers it.
 const EDIT_LATENCY_MS: &str = "250";
+/// Held to read by the tests that time the sound, and to write by those
+/// that load the computer or count underruns, so that no test makes another
+/// miss a deadline (as in `notes.rs`).
+static QUIET: std::sync::RwLock<()> = std::sync::RwLock::new(());
 
 fn oj(args: &[&str]) -> (bool, String) {
     let output = Command::new(env!("CARGO_BIN_EXE_oj"))
@@ -157,6 +161,9 @@ fn wav(path: &str) -> (u16, Vec<f32>) {
 
 #[test]
 fn a_played_patch_is_heard_as_it_renders_in_time_and_stops_when_told() {
+    // It counts underruns: it waits for the other served patches, and they
+    // for it.
+    let _alone = QUIET.write().unwrap_or_else(|e| e.into_inner());
     let scratch = Scratch::new("heard");
     let example =
         std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/wide.oj"))
@@ -222,6 +229,9 @@ fn a_played_patch_is_heard_as_it_renders_in_time_and_stops_when_told() {
 
 #[test]
 fn an_edit_while_playing_leaves_no_gap_in_the_sound() {
+    // It counts the silence an edit leaves: it waits for the other served
+    // patches, and they for it.
+    let _alone = QUIET.write().unwrap_or_else(|e| e.into_inner());
     let scratch = Scratch::new("edit");
     let patch = scratch.write(
         "tone.oj",
@@ -304,6 +314,9 @@ fn tone(samples: &[f32], hz: f64) -> f64 {
 
 #[test]
 fn an_engine_that_is_too_slow_plays_silence_and_says_so_once_a_second() {
+    // It loads a core on purpose: no test that times the sound runs
+    // meanwhile.
+    let _alone = QUIET.write().unwrap_or_else(|e| e.into_inner());
     let scratch = Scratch::new("slow");
     // A few milliseconds of work in every block of 1.3 ms: the engine makes
     // sound at well under the rate the card takes it.
@@ -543,6 +556,9 @@ fn a_render_hears_a_file_as_the_input_and_picks_its_channels() {
 
 #[test]
 fn a_served_patch_hears_its_input_in_time_and_passes_every_sample() {
+    // It counts what the input lost: it waits for the other served
+    // patches, and they for it.
+    let _alone = QUIET.write().unwrap_or_else(|e| e.into_inner());
     let scratch = Scratch::new("hear-serve");
     let input = noise(48_000, 1);
     let file = scratch.path("in.wav");
@@ -782,6 +798,7 @@ fn a_take_in_a_render_lines_up_with_the_patch_when_a_path_is_late() {
 
 #[test]
 fn a_served_recorder_keeps_each_take_beside_the_patch_and_says_its_name() {
+    let _quiet = QUIET.read().unwrap_or_else(|e| e.into_inner());
     let scratch = Scratch::new("record-serve");
     let input = noise(96_000, 1);
     let file = scratch.path("in.wav");
