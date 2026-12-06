@@ -27,6 +27,8 @@ export const KIND_GROUPS: Readonly<Record<string, string>> = {
     colour: 'Colour',
     picture: 'Picture',
     clap: 'Plugins',
+    vst3: 'Plugins',
+    au: 'Plugins',
 };
 
 /** The id prefix of a kind: `audio.filter` -> `audio`. */
@@ -44,9 +46,11 @@ export function kindGroup(kind: string): string {
 /** The action id that adds a kind. */
 export const kindActionId = (kind: string) => `node.add.core.${kind}`;
 
-const order = Object.keys(KIND_GROUPS);
+// Ranked by group, so the plugin formats share one place in the menu and
+// their plugins sort by name together, whatever the format.
+const order = [...new Set(Object.values(KIND_GROUPS))];
 const rank = (kind: string) => {
-    const at = order.indexOf(kindPrefix(kind));
+    const at = order.indexOf(kindGroup(kind));
     return at < 0 ? order.length : at;
 };
 

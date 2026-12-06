@@ -3,8 +3,11 @@
  * the Browser's items. Pure, so the list, its families and the insert filter
  * are tested without a page.
  *
- * A plugin kind (`clap.<id>`) is "installed": its family comes from the CLAP
- * features the engine says it has, as the old Browser did. Every other kind is
+ * A plugin kind (`clap.<id>`, `vst3.<maker>.<name>`, `au.<maker>.<name>`) is
+ * "installed": its family comes from the CLAP words the engine says it has
+ * (a VST3's categories and an AU's type are put in them), as the old Browser
+ * did, and its format is a chip. A plugin in two formats is two items, one
+ * per format, so a person picks which one runs. Every other kind is
  * "built-in" and gets the family its name and what it does with sound say. A
  * plugin the patch keeps a copy of but that is not on this computer is not
  * offered: adding one would add a stub that makes no sound.

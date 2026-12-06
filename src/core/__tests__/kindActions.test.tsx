@@ -48,6 +48,19 @@ describe('kind actions', () => {
         expect(kindGroup('synth.fm')).toBe('Synth');
     });
 
+    it('lists the plugins of every format in one group, sorted by name', () => {
+        const plugin = (id: string, format: string, name: string): Kind => ({
+            id, dir: null, in: [], out: [],
+            plugin: { format, id: id.slice(format.length + 1), name, vendor: 'Acme', instrument: false, installed: true },
+        });
+        const actions = kindActions([plugin('vst3.acme.zed', 'vst3', 'Zed'), plugin('clap.com.acme.mid', 'clap', 'Mid'), plugin('au.acme.alpha', 'au', 'Alpha'), ...kinds], () => {});
+        const plugins = actions.filter((a) => a.group === 'Plugins');
+        expect(plugins.map((a) => a.title)).toEqual(['Add Alpha', 'Add Mid', 'Add Zed']);
+        expect(actions.at(-1)!.group).toBe('Plugins');
+        expect(kindGroup('vst3.acme.zed')).toBe('Plugins');
+        expect(kindGroup('au.acme.alpha')).toBe('Plugins');
+    });
+
     it('is found by the kind id and its ports, like the palette searches', () => {
         registerAll(kindActions(kinds, () => {}));
         expect(searchCommands('audio.reverb').map((a) => a.id)).toEqual([kindActionId('audio.reverb')]);

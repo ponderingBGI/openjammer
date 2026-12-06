@@ -53,4 +53,22 @@ describe('the Browser on the core', () => {
         expect(describeKind(verb)).toBe('2 ch → 2 ch · 1 param on the node, more inside · clap.com.acme.verb');
         expect(describeKind(synth)).toBe('no sound → 1 ch · takes notes · 1 param · clap.com.acme.synth');
     });
+
+    it('lists a VST3 and an AU as plugins with their format, and a plugin in two formats twice', () => {
+        const vst3: Kind = {
+            ...synth, id: 'vst3.acme.tiny-synth',
+            plugin: { format: 'vst3', id: 'acme.tiny-synth', name: 'Tiny Synth', vendor: 'Acme', instrument: true, installed: true, features: ['instrument', 'synthesizer'] },
+        };
+        const eq: Kind = {
+            ...verb, id: 'au.acme.eq',
+            plugin: { format: 'au', id: 'acme.eq', name: 'Eq', vendor: 'Acme', instrument: false, installed: true, features: ['audio-effect', 'equalizer'] },
+        };
+        const items = coreBrowserItems([synth, vst3, eq], 'browse');
+        expect(items.map((item) => [item.name, item.format, item.family])).toEqual([
+            ['Tiny Synth', 'CLAP', 'Synth'],
+            ['Tiny Synth', 'VST3', 'Synth'],
+            ['Eq', 'AU', 'Filter'],
+        ]);
+        expect(filterBrowserItems(items, 'vst3', 'all', []).map((item) => item.coreKind)).toEqual(['vst3.acme.tiny-synth']);
+    });
 });

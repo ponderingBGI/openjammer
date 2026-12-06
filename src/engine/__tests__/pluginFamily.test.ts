@@ -6,4 +6,8 @@ describe('CLAP plugin family mapping', () => {
         expect(familiesFromClapFeatures(['audio-effect', 'reverb', 'filter'])).toEqual(['Filter', 'Space']);
     });
     it('does not invent Other', () => expect(familiesFromClapFeatures(['unknown-vendor-feature'])).toEqual([]));
+    it('maps the words the engine gives a VST3 category or an AU type', () => {
+        expect(familiesFromClapFeatures(['audio-effect', 'equalizer'])).toEqual(['Filter']);
+        expect(familiesFromClapFeatures(['audio-effect', 'dynamics'])).toEqual(['Dynamics']);
+    });
 });

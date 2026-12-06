@@ -15,6 +15,9 @@ export default defineConfig([
     'dist/**',
     'target/**',
     'src-tauri/target/**',
+    // The core's own build tree: a JUCE build fetches JUCE's sources, scripts
+    // and all, into it.
+    'core/target/**',
     'src-tauri/binaries/**',
     'apps/docs/.astro/**',
     'apps/docs/dist/**',

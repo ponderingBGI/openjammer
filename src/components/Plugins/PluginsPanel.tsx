@@ -302,7 +302,7 @@ export function PluginsPanel({ initiallyOpen = false, context = 'browse', trackI
         if (core) {
             return (
                 <Callout variant="info" title={browserContext === 'insert' ? 'Nothing here goes on a sound wire' : 'No plugins found'}>
-                    {browserContext === 'insert' ? 'Choose a node instead of the wire to add something else.' : 'Install a CLAP plugin, then Re-scan.'}
+                    {browserContext === 'insert' ? 'Choose a node instead of the wire to add something else.' : 'Install a CLAP or VST3 plugin, then Re-scan.'}
                 </Callout>
             );
         }

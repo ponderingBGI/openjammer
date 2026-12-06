@@ -30,7 +30,7 @@ export const LIVE_FACES: Readonly<Record<string, LiveFace>> = {
     'audio.looper': { extraHeight: 80, width: 240 },
 };
 
-/** What every plugin kind (`clap.<id>`) adds to the generic card: its bar and footer (`CorePluginFace`). */
+/** What every plugin kind (`clap.<id>`, `vst3.…`, `au.…`) adds to the generic card: its bar and footer (`CorePluginFace`). */
 export const PLUGIN_FACE: LiveFace = { extraHeight: 64, width: 240 };
 
 /** The live panel a kind's face carries, if any. */

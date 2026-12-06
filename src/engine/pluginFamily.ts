@@ -10,14 +10,18 @@ const CLAP_FEATURE_FAMILY: ReadonlyArray<readonly [string, PluginFamily]> = [
     ['synthesizer', 'Synth'], ['synth', 'Synth'],
     ['drum', 'Drums'],
     ['sampler', 'Sampler'],
-    ['filter', 'Filter'],
+    ['filter', 'Filter'], ['equalizer', 'Filter'],
     ['reverb', 'Space'], ['delay', 'Space'],
     ['distortion', 'Drive'],
-    ['compressor', 'Dynamics'], ['limiter', 'Dynamics'],
+    ['compressor', 'Dynamics'], ['limiter', 'Dynamics'], ['dynamics', 'Dynamics'],
     ['utility', 'Utility'], ['analyzer', 'Utility'],
 ];
 
-/** OPEN-3: family tags are derived only from CLAP features. */
+/**
+ * OPEN-3: family tags are derived only from CLAP features. The engine gives a
+ * VST3's sub-categories and an AU's type in the same words (`Fx|EQ` ->
+ * `equalizer`, `Fx|Dynamics` -> `dynamics`), so they map here too.
+ */
 export function familiesFromClapFeatures(features: readonly string[] = []): PluginFamily[] {
     const lowered = features.map((feature) => feature.toLowerCase());
     return PLUGIN_FAMILIES.filter((family) =>
