@@ -1533,10 +1533,25 @@ fn bench(nodes: usize, args: &Args) -> Outcome {
     }
 }
 
-/// Where `path` leads, as far as it can be known before it is written: its
-/// folder as the system resolves it, when it exists, and its file's name.
+/// Where `path` leads, as far as it can be known before it is written: the
+/// file itself when it exists, through any links; where a link that leads
+/// nowhere yet would write; otherwise its folder as the system resolves it,
+/// when that exists, and its file's name.
 fn resolved(path: &std::path::Path) -> PathBuf {
+    resolved_within(path, 40)
+}
+
+/// [`resolved`], following at most `links` links that lead nowhere yet.
+fn resolved_within(path: &std::path::Path, links: usize) -> PathBuf {
+    if let Ok(file) = path.canonicalize() {
+        return file;
+    }
     let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    if let (Ok(target), Some(dir), true) =
+        (std::fs::read_link(&absolute), absolute.parent(), links > 0)
+    {
+        return resolved_within(&dir.join(target), links - 1);
+    }
     match (
         absolute.parent().map(Path::canonicalize),
         absolute.file_name(),

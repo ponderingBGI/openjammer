@@ -834,6 +834,24 @@ fn a_render_never_writes_a_take_over_its_sound() {
     assert!(!ok, "{said}");
     assert!(said.contains("give them different places"), "{said}");
     assert!(!Path::new(&takes).join("rec-1.wav").exists(), "{said}");
+    // A take whose file is a link to the sound, there already or not yet,
+    // would write through it.
+    #[cfg(unix)]
+    for there in [true, false] {
+        let mix = scratch.path("linked.wav");
+        let link = Path::new(&takes).join("rec-1.wav");
+        let _ = std::fs::remove_file(&mix);
+        let _ = std::fs::remove_file(&link);
+        if there {
+            std::fs::write(&mix, b"the mix").unwrap();
+        }
+        std::os::unix::fs::symlink(&mix, &link).unwrap();
+        let (ok, said) = render(&mix);
+        assert!(!ok, "there: {there}: {said}");
+        assert!(said.contains("give them different places"), "{said}");
+        assert_eq!(std::fs::read(&mix).ok(), there.then(|| b"the mix".to_vec()));
+        std::fs::remove_file(&link).unwrap();
+    }
     // Elsewhere, both are written.
     let (ok, said) = render(&scratch.path("mix.wav"));
     assert!(ok, "{said}");
