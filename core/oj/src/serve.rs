@@ -1582,10 +1582,16 @@ impl Service {
         let (node, name) = port
             .rsplit_once('.')
             .ok_or_else(|| refuse(format!("expected <node>.<port>, found '{port}'")))?;
-        let kind = self
-            .patch
-            .node(node)
-            .map(|n| n.kind.clone())
+        // The kind a node runs as: after a merge that does not compile, the
+        // patch may say another, and the input is the running node's.
+        let program = self.player.engine().program();
+        let running = |id: &str| {
+            let at = program.nodes.iter().position(|n| n == id)?;
+            let step = program.all_steps().find(|s| s.node as usize == at)?;
+            Some(program.kinds[step.kind as usize].clone())
+        };
+        let kind = running(node)
+            .or_else(|| self.patch.node(node).map(|n| n.kind.clone()))
             .ok_or_else(|| refuse(format!("there is no node '{node}'")))?;
         // Each (node id, its kind, input name) the trigger reaches, followed
         // into kinds made of a patch however deep.
@@ -1622,6 +1628,13 @@ impl Service {
                         let id = format!("{node}/{}", inner.node);
                         open.push((id, made.kind.clone(), inner.port.clone()));
                     }
+                }
+                // Inside a kind made of a patch, a node that runs as
+                // another kind than the patch says is not fired blind.
+                None if running(&node).is_some_and(|k| k != kind) => {
+                    return Err(refuse(format!(
+                        "{node} runs as another kind than the patch says: the patch does not compile since a merge"
+                    )));
                 }
                 None => reached.push((node, input)),
             }
