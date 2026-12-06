@@ -364,6 +364,10 @@ pub fn serve(
         .map_or(options.sample_rate, |s| s.format().rate);
     let mut player = Player::new(program, &loaded.library, sample_rate).map_err(|e| vec![e])?;
     player.sandbox.results.dir = crate::results_dir();
+    // A served patch is heard as it is made: a plugin that is late is let
+    // go for that block rather than waited for.
+    player.sandbox.plugins.live = true;
+    crate::plugins::keep(path, &loaded.patch, &loaded.library);
     // The bytes the patch names are in place before anything runs.
     let mut store = crate::blobs::Store::beside(path);
     let named = crate::blobs::named(&loaded.patch);
@@ -751,6 +755,14 @@ impl Service {
             for fault in std::mem::take(&mut self.player.sandbox.faults) {
                 self.tell_all(&format!("failed {fault}"));
             }
+            let plugins = &mut self.player.sandbox.plugins;
+            let stopped: Vec<String> = (plugins.stopped.drain(..))
+                .map(|(node, why)| format!("stopped {node} {}", Const::Text(why)))
+                .chain(plugins.notes.drain(..).map(|note| format!("note {note}")))
+                .collect();
+            for line in stopped {
+                self.tell_all(&line);
+            }
             let news = self.sound.as_mut().map(Sound::news).unwrap_or_default();
             for line in news {
                 self.tell_all(&line);
@@ -1126,6 +1138,7 @@ impl Service {
             .map_err(|e| vec![e])?;
         self.running.clone_from(&self.specs);
         self.broken = false;
+        crate::plugins::keep(&self.path, &self.patch, &self.library);
         self.want_midi();
         self.restock();
         Ok(())
@@ -1151,6 +1164,24 @@ impl Service {
             .retain(|(_, hash), _| lacking.contains_key(hash));
         self.lacking = lacking;
         self.unsaid.extend(new);
+    }
+
+    /// Keep the state a plugin node has now as a blob beside the patch, and
+    /// set the node's `state` to it with an op, which can be undone and is
+    /// merged like any other.
+    fn save_plugin(&mut self, node: &str) -> Result<Vec<String>, Vec<String>> {
+        let bytes = self
+            .player
+            .sandbox
+            .plugins
+            .save(node)
+            .map_err(|e| vec![e])?;
+        let hash = self.store.put(&bytes).map_err(|e| vec![e])?;
+        let constant = Const::Blob {
+            hash,
+            name: format!("{node}.state"),
+        };
+        self.op(&format!("set {node}.state {constant}"))
     }
 
     /// `missing` lines for every blob whose bytes are not here.
@@ -1346,6 +1377,15 @@ impl Service {
                 .as_ref()
                 .map_or_else(|| "audio off".to_string(), Sound::describe)]),
             ["missing"] => Ok(self.missing()),
+            ["plugins"] => Ok(self.player.sandbox.plugins.report()),
+            ["restart", node] => self
+                .player
+                .sandbox
+                .plugins
+                .restart(node)
+                .map(|()| Vec::new())
+                .map_err(|e| vec![e]),
+            ["save", node] => self.save_plugin(node),
             ["fetch", hash] => self.fetch(hash),
             ["blob", rest @ ..] => self.take_piece(client, rest),
             ["sync"] => self.start_sync_in_turn().map(|()| {
@@ -1387,7 +1427,7 @@ impl Service {
                 self.op(line)
             }
             [word, ..] => Err(vec![format!(
-                "unknown request '{word}' (an op, note, watch, unwatch, pixels, patch, kinds, check, audio, time, notes, layout, sync, merge, missing, fetch, blob, stop or bye)"
+                "unknown request '{word}' (an op, note, watch, unwatch, pixels, patch, kinds, check, audio, time, notes, layout, sync, merge, missing, fetch, blob, plugins, restart, save, stop or bye)"
             )]),
         };
         match answer {

@@ -16,6 +16,7 @@ pub mod layout;
 pub mod midi;
 pub mod notes;
 pub mod play;
+pub mod plugins;
 pub mod png;
 pub mod sandbox;
 pub mod serve;
@@ -206,6 +207,9 @@ pub struct Rendered {
     /// Stored bytes the patch names that were missing or damaged: the
     /// inputs that name them were empty.
     pub lacking: Vec<String>,
+    /// What the plugin nodes had to say: a plugin that is missing here, or
+    /// native code that ran.
+    pub plugins: Vec<String>,
     /// How many jobs ran, and how many were answered from kept results.
     pub jobs: (usize, usize),
     /// Time spent running blocks, excluding kind builds.
@@ -268,6 +272,7 @@ pub fn render(loaded: &Loaded, seconds: f32, sample_rate: u32) -> Result<Rendere
     let mut player =
         play::Player::new(program, &loaded.library, sample_rate).map_err(|e| vec![e])?;
     player.sandbox.results.dir = results_dir();
+    plugins::keep(&loaded.path, &loaded.patch, &loaded.library);
     let mut store = blobs::Store::beside(&loaded.path);
     let lacking = player
         .stock(&mut store)
@@ -315,6 +320,11 @@ pub fn render(loaded: &Loaded, seconds: f32, sample_rate: u32) -> Result<Rendere
     }
     let sandbox = &mut player.sandbox;
     let took = started.elapsed();
+    let stopped = sandbox.plugins.stopped.drain(..);
+    let stopped: Vec<String> = stopped
+        .map(|(node, why)| format!("node '{node}' stopped: {why}"))
+        .collect();
+    sandbox.faults.extend(stopped);
     let pictures = seen
         .into_iter()
         .filter_map(|(node, (blob, changes))| {
@@ -335,6 +345,7 @@ pub fn render(loaded: &Loaded, seconds: f32, sample_rate: u32) -> Result<Rendere
         samples: std::mem::take(&mut sandbox.output),
         channels: sandbox.channels,
         faults: std::mem::take(&mut sandbox.faults),
+        plugins: std::mem::take(&mut sandbox.plugins.notes),
         lacking,
         jobs: (sandbox.results.ran, sandbox.results.reused),
         took,

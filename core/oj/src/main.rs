@@ -81,6 +81,14 @@ oj: run Openjammer patches
                                          files beside the patch nothing names
   oj blob gc <patch>                   remove the files of <patch>.blobs that
                                          neither the patch nor its log names
+  oj plugins scan [--dir DIR ...]      find CLAP plugins in $CLAP_PATH and the
+                                         standard folders (or only in --dir), each
+                                         probed in a process of its own, and make
+                                         a kind of each: clap.<plugin id>
+  oj plugins                           list the plugins found, as kinds
+  oj plugins keep <patch>              keep the manifests of the plugins a patch
+                                         uses in <patch>.plugins, so that it opens
+                                         as stubs where they are missing
   oj bench [NODES] [--out FILE]        time a large patch against the audio deadline;
                                          --out writes the patch it times
 
@@ -115,6 +123,7 @@ struct Args {
     device: Option<String>,
     latency: f32,
     capture: Option<PathBuf>,
+    dirs: Vec<PathBuf>,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -138,12 +147,14 @@ fn parse_args() -> Result<Args, String> {
         device: None,
         latency: oj::sound::LATENCY_MS,
         capture: None,
+        dirs: Vec::new(),
     };
     let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
         let mut value = |name: &str| it.next().ok_or_else(|| format!("{name} needs a value"));
         match arg.as_str() {
             "--kinds" => args.kinds.push(value("--kinds")?.into()),
+            "--dir" => args.dirs.push(value("--dir")?.into()),
             "--out" => args.out = Some(value("--out")?.into()),
             "--values" => args.values = Some(value("--values")?.into()),
             "--pictures" => args.pictures = Some(value("--pictures")?.into()),
@@ -264,6 +275,9 @@ fn main() -> ExitCode {
         ["blob", "list", patch] => blob_list(Path::new(patch)),
         ["blob", "check", patch] => blob_check(Path::new(patch)),
         ["blob", "gc", patch] => blob_gc(Path::new(patch)),
+        ["plugins", "scan"] => plugins_scan(&args),
+        ["plugins"] => list_plugins(),
+        ["plugins", "keep", patch] => plugins_keep(Path::new(patch), &args),
         ["bench"] => bench(1000, &args),
         ["bench", n] => match n.parse() {
             Ok(n) => bench(n, &args),
@@ -425,7 +439,7 @@ fn run_render(path: &Path, args: &Args) -> Outcome {
         return Err(lines);
     }
     let done = render(&loaded, args.seconds, args.rate)?;
-    for line in &done.lacking {
+    for line in done.lacking.iter().chain(&done.plugins) {
         eprintln!("note: {line}");
     }
     let n = done.samples.len().max(1) as f64;
@@ -542,6 +556,7 @@ fn apply_op_in_turn(path: &Path, line: &str, args: &Args) -> Outcome {
         let undo = loaded.patch.apply(&op).map_err(|e| vec![e.to_string()])?;
         compile(&loaded.patch, &loaded.library.specs())
             .map_err(|errors| refused(errors.iter().map(ToString::to_string).collect()))?;
+        oj::plugins::keep(path, &loaded.patch, &loaded.library);
         undo
     };
     if !text.is_empty() && !text.ends_with('\n') {
@@ -616,6 +631,12 @@ fn list_kinds(patch: Option<&Path>, args: &Args) -> Outcome {
             if found.spec.patch.is_some() {
                 place.push_str(" (a patch)");
             }
+            if let Some(plugin) = &found.plugin {
+                place = match &plugin.file {
+                    Some(file) => format!("(plugin: {}, {})", plugin.title(), file.display()),
+                    None => format!("(plugin missing here: {})", plugin.title()),
+                };
+            }
             if !found.spec.worker.is_empty() {
                 place.push_str(match library.allowed(id) {
                     Ok(true) => " (worker, allowed)",
@@ -634,6 +655,71 @@ fn list_kinds(patch: Option<&Path>, args: &Args) -> Outcome {
     } else {
         Err(library.problems)
     }
+}
+
+/// Find the plugins on this computer and make kinds of them.
+fn plugins_scan(args: &Args) -> Outcome {
+    let index = oj::plugins::index_dir().ok_or_else(|| {
+        vec![
+            "OJ_PLUGINS is empty and there is no HOME: there is nowhere to keep what a scan finds"
+                .to_string(),
+        ]
+    })?;
+    let host = oj::plugins::host_program().map_err(|e| vec![e])?;
+    let dirs = match args.dirs.is_empty() {
+        true => oj::plugins::standard_dirs(),
+        false => args.dirs.clone(),
+    };
+    let scanned = oj::plugins::scan(&dirs, &index, &host).map_err(|e| vec![e])?;
+    for (id, plugin) in &scanned.kinds {
+        println!(
+            "{id:<40} {}{}",
+            plugin.title(),
+            if plugin.instrument {
+                ", an instrument"
+            } else {
+                ""
+            }
+        );
+    }
+    for (file, why) in &scanned.quarantined {
+        println!("left out {}: {why}", file.display());
+    }
+    println!(
+        "{} plugins in {} files probed now and {} known already; kinds kept in {}",
+        scanned.kinds.len(),
+        scanned.probed,
+        scanned.known,
+        index.display()
+    );
+    Ok(())
+}
+
+/// List the plugins found, as kinds with their ports.
+fn list_plugins() -> Outcome {
+    let library = Library::discover(&kinds::roots(None, &[]));
+    let mut none = true;
+    for (id, found) in &library.kinds {
+        let Some(plugin) = &found.plugin else {
+            continue;
+        };
+        none = false;
+        let ins: Vec<&str> = found.spec.ins.iter().map(|p| p.name.as_str()).collect();
+        println!("{id}  {}  in: {}", plugin.title(), ins.join(" "));
+    }
+    if none {
+        println!("no plugins found yet: run `oj plugins scan`");
+    }
+    Ok(())
+}
+
+/// Keep beside a patch the manifests of the plugins it uses.
+fn plugins_keep(path: &Path, args: &Args) -> Outcome {
+    let loaded = load(path, &args.kinds)?;
+    for id in oj::plugins::keep(path, &loaded.patch, &loaded.library) {
+        println!("kept {id} in {}", oj::plugins::kept_dir(path).display());
+    }
+    Ok(())
 }
 
 /// Pin the kinds a patch uses to what they are now.

@@ -246,6 +246,9 @@ pub struct Found {
     module: Option<Vec<u8>>,
     /// Whether it was found among the frozen kinds of a patch.
     frozen: bool,
+    /// For a plugin kind, the plugin it stands for. Such a kind has no
+    /// folder of source: the host runs it.
+    pub plugin: Option<crate::plugins::Plugin>,
 }
 
 impl Found {
@@ -321,6 +324,12 @@ pub fn roots(patch: Option<&Path>, extra: &[PathBuf]) -> Vec<PathBuf> {
     if let Some(home) = std::env::var_os("HOME") {
         roots.push(Path::new(&home).join(".config/openjammer/kinds"));
     }
+    // The plugins found on this computer, and then the copies of their
+    // manifests a patch keeps, which stand in for a plugin that is missing.
+    roots.extend(crate::plugins::index_dir());
+    if let Some(patch) = patch {
+        roots.push(crate::plugins::kept_dir(patch));
+    }
     roots.push(shipped_root());
     // Clean paths read better in listings and errors.
     roots
@@ -348,6 +357,7 @@ impl Library {
                     inner: None,
                     module: None,
                     frozen: false,
+                    plugin: None,
                 },
             );
         }
@@ -379,6 +389,26 @@ impl Library {
             let mut dirs: Vec<PathBuf> = Vec::new();
             for entry in entries {
                 match entry {
+                    // A plugin's kind is read by itself, beside the others.
+                    Ok(entry) if entry.path().join(crate::plugins::PLUGIN_FILE).is_file() => {
+                        let dir = entry.path();
+                        match crate::plugins::read_kind(&dir) {
+                            Ok((spec, manifest, plugin)) => {
+                                lib.kinds.entry(spec.id.clone()).or_insert(Found {
+                                    spec,
+                                    dir: None,
+                                    manifest,
+                                    inner: None,
+                                    module: None,
+                                    frozen: false,
+                                    plugin: Some(plugin),
+                                });
+                            }
+                            Err(problem) => {
+                                lib.problems.push(format!("{}: {problem}", dir.display()))
+                            }
+                        }
+                    }
                     Ok(entry) if entry.path().join("kind.oj").is_file() => dirs.push(entry.path()),
                     Ok(_) => {}
                     Err(e) => lib.problems.push(format!("{}: {e}", root.display())),
@@ -736,6 +766,18 @@ impl Library {
                     self.allowed(id).unwrap_or(false)
                 );
             }
+            if let Some(plugin) = &found.plugin {
+                let _ = write!(
+                    more,
+                    ",\"plugin\":{{\"format\":{},\"id\":{},\"name\":{},\"vendor\":{},\"instrument\":{},\"installed\":{}}}",
+                    quote(&plugin.format),
+                    quote(&plugin.id),
+                    quote(&plugin.name),
+                    quote(&plugin.vendor),
+                    plugin.instrument,
+                    plugin.file.is_some()
+                );
+            }
             let _ = write!(
                 out,
                 "{}\n  {{\"id\":{},\"dir\":{dir},\"in\":[{}],\"out\":[{}]{more}}}",
@@ -820,6 +862,7 @@ fn read(dir: &Path) -> Result<Found, String> {
         inner,
         module: None,
         frozen: false,
+        plugin: None,
     })
 }
 
