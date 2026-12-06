@@ -581,6 +581,14 @@ size_t ojhost_take_gestures (OjPlugin* plugin, OjGesture* out, size_t cap) {
 }
 
 namespace {
+// The buffer back at the size `ojhost_prepare` made, with no memory made:
+// JUCE makes new memory to grow a buffer that keeps its content, but not to
+// grow one that need not, within what it has. Nothing in it is kept: the
+// next block's `fillInputs` writes every frame it lets the plugin see.
+void fullSize (OjPlugin* plugin) {
+    plugin->buffer.setSize (plugin->preparedChannels, plugin->maxBlock, false, false, true);
+}
+
 // Inputs into the plugin's buffer: the channels it has, the rest silent.
 int fillInputs (OjPlugin* plugin, const float* const* inputs, int32_t in_channels, int32_t nframes) {
     const int n = jlimit (0, plugin->maxBlock, (int) nframes);
@@ -607,7 +615,7 @@ void copyOutputs (OjPlugin* plugin, float* const* outputs, int32_t out_channels,
         else
             std::memset (outputs[ch], 0, sizeof (float) * (size_t) n);
     }
-    plugin->buffer.setSize (chans, plugin->maxBlock, true, false, true);
+    fullSize (plugin);
 }
 } // namespace
 
@@ -786,7 +794,7 @@ int32_t ojhost_process_guarded (OjPlugin* plugin, const float* const* inputs, in
     if (ojGuardedProcessBlock (plugin) != 0) {
         for (int ch = 0; ch < out_channels; ++ch)
             if (outputs[ch] != nullptr) std::memset (outputs[ch], 0, sizeof (float) * (size_t) n);
-        plugin->buffer.setSize (plugin->preparedChannels, plugin->maxBlock, true, false, true);
+        fullSize (plugin);
         return OJ_PROCESS_FAULT;
     }
     plugin->midi.clear();
