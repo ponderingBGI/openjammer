@@ -1,11 +1,17 @@
 //! `oj-plughost`: the process a plugin runs in, beside the `oj` engine.
 //!
+//! It hosts CLAP plugins, and, built with the `juce` feature, VST3 (and AU on
+//! macOS) beside them: the engine sees no difference between them.
+//!
 //! A plugin is native code from someone else. It runs here and not in the
 //! engine, so that when it crashes or hangs only this process goes, and the
 //! engine plays on with the node stopped.
 //!
-//! Two ways to start it:
+//! Three ways to start it:
 //!
+//! - `oj-plughost formats` prints the formats this build hosts, by their
+//!   slugs and split by spaces (`clap vst3`), so that a scan looks only for
+//!   the files it can open.
 //! - `oj-plughost probe <file>` loads one plugin file and prints what is in
 //!   it, one line per plugin and one per parameter, then `end`. A scan starts
 //!   one of these per file, so a file that crashes on loading takes only its
@@ -37,7 +43,10 @@
 //! plugin's editor asks for, and on what the plugins did; each instance's
 //! own thread runs its blocks. CLAP's main-thread calls (state, editor,
 //! timers, descriptors) are made on the main thread, which holds the
-//! instance's plugin for their length.
+//! instance's plugin for their length. The main thread is also JUCE's message
+//! thread: between requests it runs what JUCE has waiting (an editor's
+//! drawing and mouse, a plugin's own timers), holding no plugin, at least
+//! every few milliseconds.
 //!
 //! When standard input closes, the engine has gone, and so does this.
 
@@ -59,14 +68,78 @@ fn main() {
         .collect::<Vec<_>>()
         .as_slice()
     {
-        ["probe", file] => probe(Path::new(file)),
+        ["formats"] => {
+            println!("{}", formats().join(" "));
+            0
+        }
+        ["probe", file] => probe(Path::new(file), &mut answers()),
         ["serve"] => serve(),
         _ => {
-            eprintln!("usage: oj-plughost probe <file> | oj-plughost serve");
+            eprintln!("usage: oj-plughost formats | oj-plughost probe <file> | oj-plughost serve");
             2
         }
     };
     std::process::exit(code);
+}
+
+/// Where this process's answers go: the standard output it was started
+/// with. A plugin's own prints (Surge XT says its errors there) would break
+/// the lines the engine reads, so the answers keep a copy of the standard
+/// output for themselves and the plugin's go to standard error.
+fn answers() -> Box<dyn Write> {
+    #[cfg(unix)]
+    {
+        use std::os::fd::FromRawFd;
+        // SAFETY: plain descriptor calls on this process's own standard
+        // output and error; the copy is owned by the file made from it, and
+        // closed on exec so that what a plugin starts does not hold it.
+        unsafe {
+            let own = libc::dup(1);
+            if own >= 0 {
+                if libc::dup2(2, 1) >= 0 {
+                    libc::fcntl(own, libc::F_SETFD, libc::FD_CLOEXEC);
+                    return Box::new(std::fs::File::from_raw_fd(own));
+                }
+                libc::close(own);
+            }
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::{AsHandle, AsRawHandle};
+        extern "system" {
+            fn SetStdHandle(which: u32, handle: *mut std::ffi::c_void) -> i32;
+        }
+        extern "C" {
+            fn _dup2(from: std::ffi::c_int, to: std::ffi::c_int) -> std::ffi::c_int;
+        }
+        const STD_OUTPUT_HANDLE: u32 = -11i32 as u32;
+        // A copy of the standard output, not inherited by what a plugin
+        // starts, for the answers.
+        if let Ok(own) = std::io::stdout().as_handle().try_clone_to_owned() {
+            let error = std::io::stderr().as_raw_handle();
+            // SAFETY: plain calls on this process's own standard handles and
+            // the C runtime's descriptors 1 and 2. The process's handle is
+            // what a plugin's own C runtime starts from when it loads (after
+            // this); the shared runtime's descriptor 1 is moved as on Unix.
+            unsafe {
+                if SetStdHandle(STD_OUTPUT_HANDLE, error) != 0 {
+                    _dup2(2, 1);
+                    return Box::new(std::fs::File::from(own));
+                }
+            }
+        }
+    }
+    Box::new(std::io::stdout())
+}
+
+/// The slugs of the formats this build hosts.
+fn formats() -> Vec<&'static str> {
+    oj_hosting::HostingBackend::current()
+        .formats()
+        .iter()
+        .map(|f| f.slug())
+        .collect()
 }
 
 /// A field of a line: tabs and new lines would split it, so they become
@@ -76,11 +149,12 @@ fn field(text: &str) -> String {
 }
 
 /// Print every plugin in a file, with its ports and parameters.
-fn probe(file: &Path) -> i32 {
+fn probe(file: &Path, answers: &mut dyn Write) -> i32 {
     let found = match oj_hosting::probe_candidate(file) {
         Ok(found) => found,
         Err(e) => {
-            println!("failed\t{}", field(&e.to_string()));
+            let _ = writeln!(answers, "failed\t{}", field(&e.to_string()));
+            let _ = answers.flush();
             return 1;
         }
     };
@@ -100,7 +174,7 @@ fn probe(file: &Path) -> i32 {
             main.channel_count
         };
         out.push_str(&format!(
-            "plugin\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
+            "plugin\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
             field(&desc.uid),
             field(&desc.name),
             field(&desc.vendor),
@@ -111,6 +185,7 @@ fn probe(file: &Path) -> i32 {
             desc.ports.audio_out,
             desc.note_ports.audio_in,
             field(&desc.features.join(" ")),
+            desc.format.slug(),
         ));
         for (index, param) in desc.params.iter().enumerate() {
             out.push_str(&format!(
@@ -126,8 +201,13 @@ fn probe(file: &Path) -> i32 {
         }
     }
     out.push_str("end\n");
-    print!("{out}");
-    0
+    match answers
+        .write_all(out.as_bytes())
+        .and_then(|()| answers.flush())
+    {
+        Ok(()) => 0,
+        Err(_) => 1,
+    }
 }
 
 /// One plugin instance and the thread that runs its blocks.
@@ -321,9 +401,15 @@ fn serve() -> i32 {
     let (did, done) = std::sync::mpsc::channel::<Did>();
     let mut known: HashMap<(String, String), PluginDescriptor> = HashMap::new();
     let mut instances: HashMap<u32, Instance> = HashMap::new();
-    let stdout = std::io::stdout();
+    let mut answers = answers();
     loop {
-        let wait = next_wait(&instances);
+        // JUCE's waiting work first, holding no plugin; while JUCE runs, its
+        // editors are looked at every few milliseconds.
+        let looping = oj_hosting::main_loop_idle();
+        let mut wait = next_wait(&instances);
+        if looping {
+            wait = wait.min(LOOP_EVERY);
+        }
         let request = match asked.recv_timeout(wait) {
             Ok(request) => Some(request),
             Err(RecvTimeoutError::Timeout) => None,
@@ -337,8 +423,11 @@ fn serve() -> i32 {
         if said.is_empty() {
             continue;
         }
-        let mut out = stdout.lock();
-        if out.write_all(&said).and_then(|()| out.flush()).is_err() {
+        if answers
+            .write_all(&said)
+            .and_then(|()| answers.flush())
+            .is_err()
+        {
             break;
         }
     }
@@ -347,6 +436,10 @@ fn serve() -> i32 {
     }
     0
 }
+
+/// The longest the main thread waits between two runs of JUCE's messages,
+/// once JUCE runs: an editor drawn and moved at 250 frames a second.
+const LOOP_EVERY: Duration = Duration::from_millis(4);
 
 /// How long the main thread may wait for a request: until the next timer
 /// of a plugin, and never more than 10 ms, so that descriptors and what the

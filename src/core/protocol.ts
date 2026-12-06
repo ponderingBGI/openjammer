@@ -90,12 +90,13 @@ export interface Kind {
     time?: number;
     /** A `limit memory` in MiB, when the manifest says one. */
     memory?: number;
-    /** A plugin found on this computer (`clap.<id>`), or one the patch keeps a copy of. */
+    /** A plugin found on this computer (`clap.<id>`, `vst3.<maker>.<name>`, `au.<maker>.<name>`), or one the patch keeps a copy of. */
     plugin?: KindPlugin;
 }
 
 /** What `kinds` says of a plugin kind. */
 export interface KindPlugin {
+    /** `clap`, `vst3` or `au`: the Browser shows it as a chip. */
     format: string;
     id: string;
     name: string;
@@ -103,7 +104,7 @@ export interface KindPlugin {
     instrument: boolean;
     /** False when the plugin is not on this computer: the node is a stub made from the patch's copy. */
     installed: boolean;
-    /** What the plugin says it is, in CLAP's words (`audio-effect`, `reverb`, `synthesizer`). An older engine says none. */
+    /** What the plugin says it is, in CLAP's words (`audio-effect`, `reverb`, `synthesizer`), a VST3's categories and an AU's type put in them too. An older engine says none. */
     features?: string[];
 }
 

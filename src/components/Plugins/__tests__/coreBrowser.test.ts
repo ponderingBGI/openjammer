@@ -37,6 +37,15 @@ describe('the Browser on the core', () => {
         expect(coreBrowserItems([filter], 'browse')[0]!.family).toBe('Filter');
     });
 
+    it('finds an EQ that is also a reverb under Filter and under Space', () => {
+        const eqVerb = { ...verb, plugin: { ...verb.plugin!, features: ['audio-effect', 'equalizer', 'reverb'] } };
+        const items = coreBrowserItems([eqVerb], 'browse');
+        expect(items[0]).toMatchObject({ family: 'Filter', families: ['Filter', 'Space'] });
+        expect(filterBrowserItems(items, '', 'all', ['Space']).map((item) => item.coreKind)).toEqual(['clap.com.acme.verb']);
+        expect(filterBrowserItems(items, '', 'all', ['Filter']).map((item) => item.coreKind)).toEqual(['clap.com.acme.verb']);
+        expect(filterBrowserItems(items, '', 'all', ['Drive'])).toEqual([]);
+    });
+
     it('offers only what goes on a sound wire when it inserts on one', () => {
         expect(goesOnAWire(verb)).toBe(true);
         expect(goesOnAWire(synth)).toBe(false);
@@ -54,5 +63,23 @@ describe('the Browser on the core', () => {
         expect(describeKind(synth)).toBe('no sound → 1 ch · takes notes · 1 param · clap.com.acme.synth');
         // Every plugin kind has `ramp`; it is the node's, not the plugin's. A built-in counts each number it takes.
         expect(describeKind(filter)).toBe('sound → sound · 1 param · audio.filter');
+    });
+
+    it('lists a VST3 and an AU as plugins with their format, and a plugin in two formats twice', () => {
+        const vst3: Kind = {
+            ...synth, id: 'vst3.acme.tiny-synth',
+            plugin: { format: 'vst3', id: 'acme.tiny-synth', name: 'Tiny Synth', vendor: 'Acme', instrument: true, installed: true, features: ['instrument', 'synthesizer'] },
+        };
+        const eq: Kind = {
+            ...verb, id: 'au.acme.eq',
+            plugin: { format: 'au', id: 'acme.eq', name: 'Eq', vendor: 'Acme', instrument: false, installed: true, features: ['audio-effect', 'equalizer'] },
+        };
+        const items = coreBrowserItems([synth, vst3, eq], 'browse');
+        expect(items.map((item) => [item.name, item.format, item.family])).toEqual([
+            ['Tiny Synth', 'CLAP', 'Synth'],
+            ['Tiny Synth', 'VST3', 'Synth'],
+            ['Eq', 'AU', 'Filter'],
+        ]);
+        expect(filterBrowserItems(items, 'vst3', 'all', []).map((item) => item.coreKind)).toEqual(['vst3.acme.tiny-synth']);
     });
 });

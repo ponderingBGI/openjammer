@@ -96,11 +96,13 @@ oj: run Openjammer patches
                                          files beside the patch nothing names
   oj blob gc <patch>                   remove the files of <patch>.blobs that
                                          neither the patch nor its log names
-  oj plugins scan [--dir DIR ...]      find CLAP plugins in $CLAP_PATH and the
-                                         standard folders (or only in --dir, or
-                                         only in $OJ_CLAP_DIRS), each
-                                         probed in a process of its own, and make
-                                         a kind of each: clap.<plugin id>
+  oj plugins scan [--dir DIR ...]      find plugins in $CLAP_PATH, $VST3_PATH and
+                                         the standard folders (or only in --dir, or
+                                         only in $OJ_CLAP_DIRS),
+                                         of the formats the host hosts, each probed
+                                         in a process of its own, and make a kind
+                                         of each: clap.<plugin id>, and with a JUCE
+                                         host vst3.<maker>.<name> (au. on macOS)
   oj plugins                           list the plugins found, as kinds
   oj plugins keep <patch>              keep the manifests of the plugins a patch
                                          uses in <patch>.plugins, so that it opens

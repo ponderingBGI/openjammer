@@ -20,7 +20,7 @@ confined to this crate** (the JUCE backend); the rest stays Rust.
 |-------|---------|-------------|-------|
 | **default (scaffold)** | none | none | `scan` returns empty; `load` is `Unavailable`. Always builds + tests with no toolchain and no network. |
 | `--features clap-host` | CLAP | none (pure Rust) | Real CLAP hosting via [`clack`] (MIT). **Recommended path** in a CMake-less environment. |
-| `--features juce` | VST2 + VST3 (+ AU on macOS) | CMake + C++ + VST3 SDK + owner-provisioned VST2 SDK headers | Bundled C++ JUCE 8, built by `build.rs` via CMake FetchContent. CLAP uses the separate clack backend. |
+| `--features juce` | VST2 + VST3 (+ AU on macOS) | CMake + C++ + VST3 SDK + owner-provisioned VST2 SDK headers | Bundled C++ JUCE 8, built by `build.rs` via CMake FetchContent. With `clap-host` too, one build hosts both: CLAP through clack, the rest through JUCE (`oj-plughost --features juce` does this for the core). |
 
 The scaffold default is deliberate: the descriptor marshalling, scan cache,
 crash-blacklist, and the `HostedPlugin` handle are all fully present and
@@ -90,8 +90,9 @@ OOP without changing the cache/blacklist file formats.
    Linux also needs JUCE's hosting deps:
    `sudo apt-get install -y libasound2-dev libfreetype6-dev libx11-dev`.
 2. Build with the JUCE backend:
-   `cargo build -p oj-hosting --features juce` (in `core/`)
-   (or for the old app: `cargo build -p oj-tauri --features ojhost/juce`).
+   `cargo build -p oj-hosting --features juce` (in `core/`), or for the core's
+   plugin host `cargo build -p oj-plughost --features juce`, which hosts CLAP
+   beside VST3/AU (or for the old app: `cargo build -p oj-tauri --features ojhost/juce`).
    The first build clones JUCE 8 via CMake FetchContent (a few hundred MB) and
    compiles it — expect several minutes.
 3. **VST3**: accept the Steinberg VST3 SDK license. JUCE 8 can fetch it; if your

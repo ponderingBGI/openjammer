@@ -1,10 +1,21 @@
 [package]
 name = "oj-plughost"
-description = "The plugin host: a process beside the oj engine that loads CLAP plugins and runs them over the shared-memory wire, so a plugin that crashes takes only itself down."
+description = "The plugin host: a process beside the oj engine that loads CLAP plugins (and, built with `juce`, VST3 and AU) and runs them over the shared-memory wire, so a plugin that crashes takes only itself down."
 edition.workspace = true
 version.workspace = true
 license.workspace = true
 publish.workspace = true
+
+[features]
+default = []
+# VST3 (and AU on macOS) through the JUCE backend of oj-hosting, beside CLAP.
+# Off by default: it needs CMake and a C++ toolchain, downloads JUCE on its
+# first build, and links JUCE (AGPLv3) and Steinberg's VST3 SDK into this
+# program, which the owner has to decide on for a release (see README.md).
+#
+#   cargo build -p oj-plughost                  -> CLAP
+#   cargo build -p oj-plughost --features juce  -> CLAP, VST3 (and AU on macOS)
+juce = ["oj-hosting/juce"]
 
 [dependencies]
 oj-wire = { path = "../oj-wire" }

@@ -78,6 +78,7 @@ mod tests {
             param_count: 5,
             params: Vec::new(),
             latency_samples: 0,
+            identity: String::new(),
         }];
         let id = hosted_plugin_id(&descs[0]);
         let n = register_scanned(&mut reg, &descs);

@@ -13,7 +13,7 @@ import { register as registerCommand } from '../../store/commandRegistry';
 import { useGraphStore } from '../../store/graphStore';
 import { useBindingSet, useModalKeymap } from '../../keymap/useKeymap';
 import './PluginsPanel.css';
-import { browserActionWord, defaultBrowserFamilies, filterBrowserItems, isBindableTrackVoice, type BrowserContext, type BrowserItem, type BrowserSource } from './browserModel';
+import { browserActionWord, defaultBrowserFamilies, familiesOf, filterBrowserItems, isBindableTrackVoice, type BrowserContext, type BrowserItem, type BrowserSource } from './browserModel';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { bindTrackVerbs } from '../../song/bindTrack';
 import { isCoreMode } from '../../core/coreSwitch';
@@ -94,6 +94,7 @@ function installedItem(plugin: PluginDescriptor, declarationOrder: number): Brow
     return {
         id: hostedPluginIdFor(plugin), name: plugin.name, vendor: plugin.vendor || 'Unknown maker',
         family: format === 'CLAP' ? familiesFromClapFeatures(plugin.features)[0] : undefined,
+        families: format === 'CLAP' ? familiesFromClapFeatures(plugin.features) : undefined,
         format, path: plugin.path, source: 'installed', reliability: plugin.reliability_note,
         descriptor: plugin, declarationOrder, benched: plugin.benched,
     };
@@ -281,7 +282,7 @@ export function PluginsPanel({ initiallyOpen = false, context = 'browse', trackI
         else void getInvoke()?.('plugin_quarantine_reset').then(scan);
     };
     const visible = useMemo(() => filterBrowserItems(items, query, source, families), [families, items, query, source]);
-    const availableFamilies = useMemo(() => PLUGIN_FAMILIES.filter((family) => items.some((item) => item.family === family)), [items]);
+    const availableFamilies = useMemo(() => PLUGIN_FAMILIES.filter((family) => items.some((item) => familiesOf(item).includes(family))), [items]);
     const action = browserActionWord(browserContext);
     const folderCount = dirs.length;
 
@@ -309,7 +310,7 @@ export function PluginsPanel({ initiallyOpen = false, context = 'browse', trackI
         if (core) {
             return (
                 <Callout variant="info" title={browserContext === 'insert' ? 'Nothing here goes on a sound wire' : 'No plugins found'}>
-                    {browserContext === 'insert' ? 'Choose a node instead of the wire to add something else.' : 'Install a CLAP plugin, then Re-scan.'}
+                    {browserContext === 'insert' ? 'Choose a node instead of the wire to add something else.' : 'Install a CLAP or VST3 plugin, then Re-scan.'}
                 </Callout>
             );
         }

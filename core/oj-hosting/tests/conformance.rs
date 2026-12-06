@@ -1,18 +1,18 @@
 #![cfg(any(feature = "clap-host", feature = "juce"))]
 
 use std::path::{Path, PathBuf};
-#[cfg(not(feature = "juce"))]
+#[cfg(feature = "clap-host")]
 use std::process::Command;
-#[cfg(not(feature = "juce"))]
+#[cfg(feature = "clap-host")]
 use std::sync::OnceLock;
 
-#[cfg(not(feature = "juce"))]
+#[cfg(feature = "clap-host")]
 use oj_hosting::HostedEvent;
 use oj_hosting::HostedPlugin;
 
-// The probes are CLAP plugins, which the JUCE backend does not host: only the
-// CLAP build runs them.
-#[cfg(not(feature = "juce"))]
+// The probes are CLAP plugins: only a build with clack runs them, whether or
+// not JUCE is beside it.
+#[cfg(feature = "clap-host")]
 fn probe_binary() -> &'static Path {
     static PATH: OnceLock<PathBuf> = OnceLock::new();
     PATH.get_or_init(|| {
@@ -50,7 +50,7 @@ fn process(plugin: &mut HostedPlugin, channels: usize, input_value: f32) -> Vec<
 }
 
 #[test]
-#[cfg(not(feature = "juce"))]
+#[cfg(feature = "clap-host")]
 fn all_real_clap_probes_obey_the_host_contract() {
     let clap = probe_binary();
     // SAFETY: the path is the just-built probe library and the exported symbol
@@ -216,6 +216,102 @@ fn juce_vst3_oss_scan_and_lifecycle_smoke() {
     assert!(output.iter().flatten().all(|sample| sample.is_finite()));
     assert!(!plugin.take_output_fault());
     plugin.stop_processing();
+    plugin.deactivate();
+    drop(plugin);
+    // JUCE's message thread is the first that called in, and a test is a
+    // thread of its own: every JUCE check runs here, on this one.
+    plays_notes_and_keeps_its_state(&path);
+}
+
+/// The VST3 in `OJHOST_JUCE_TEST_PLUGIN` as a node uses it: an instrument is
+/// silent until a note comes and sounds with one, its parameters say their
+/// own text, and its state survives a round trip.
+#[cfg(feature = "juce")]
+fn plays_notes_and_keeps_its_state(path: &Path) {
+    use oj_hosting::{HostedEvent, PluginFormat};
+    let descriptors =
+        oj_hosting::scan(&[path.parent().unwrap().to_owned()]).expect("JUCE scans VST3");
+    let descriptor = descriptors
+        .iter()
+        .find(|descriptor| Path::new(&descriptor.path) == path)
+        .expect("JUCE reports requested VST3");
+    assert_eq!(descriptor.format, PluginFormat::Vst3);
+    assert!(
+        descriptor.uid.contains('.'),
+        "maker.name: {}",
+        descriptor.uid
+    );
+    assert!(descriptor.param_count > 0);
+    assert!(
+        !descriptor.identity.is_empty(),
+        "a VST3 keeps its class id, which opens it"
+    );
+    let mut plugin = HostedPlugin::load(descriptor, 48_000.0, 64).expect("JUCE instantiates VST3");
+    plugin.activate(48_000.0, 64);
+    plugin.start_processing();
+    let channels = usize::from(descriptor.ports.audio_out.max(1));
+    let rms = |plugin: &mut HostedPlugin, blocks: usize| {
+        let (mut sum, mut n) = (0.0f64, 0usize);
+        for _ in 0..blocks {
+            for channel in process(plugin, channels, 0.0) {
+                assert!(channel.iter().all(|s| s.is_finite()));
+                sum += channel.iter().map(|s| f64::from(*s).powi(2)).sum::<f64>();
+                n += channel.len();
+            }
+            // `process` replaces what is not finite before it is seen here:
+            // the latch of this very instance tells.
+            assert!(!plugin.take_output_fault(), "every sample finite");
+        }
+        (sum / n as f64).sqrt()
+    };
+    // A block shorter than the prepared one, then a whole one again.
+    for frames in [17, 64] {
+        let mut outputs = vec![vec![0.0f32; frames]; channels];
+        let mut refs: Vec<&mut [f32]> = outputs.iter_mut().map(Vec::as_mut_slice).collect();
+        plugin.process(&[], &mut refs, frames);
+        assert!(!plugin.take_output_fault(), "a block of {frames} is finite");
+    }
+    let instrument = descriptor.features.first().map(String::as_str) == Some("instrument");
+    if instrument && descriptor.note_ports.audio_in > 0 {
+        assert!(rms(&mut plugin, 40) < 1e-4, "silent before a note");
+        plugin.queue_event(HostedEvent::NoteOn {
+            at_frame: 10,
+            port: 0,
+            channel: 0,
+            key: 57,
+            note_id: -1,
+            velocity: 0.8,
+        });
+        let sounding = rms(&mut plugin, 200);
+        assert!(sounding > 1e-3, "a note sounds: rms {sounding}");
+    }
+    assert!(
+        plugin.param_value_to_text(0, 0.5).is_some(),
+        "the plugin's own text"
+    );
+    plugin.stop_processing();
+    let saved = plugin.save_state_blob();
+    assert!(!saved.bytes.is_empty());
+    // Another state first, so that a restore that does nothing shows.
+    let (index, param) = descriptor
+        .params
+        .iter()
+        .enumerate()
+        .find(|(_, p)| p.flags & (1 << 2) == 0)
+        .expect("a parameter a person reaches");
+    let other = if param.default < 0.5 { 1.0 } else { 0.0 };
+    plugin.start_processing();
+    plugin.set_param(index as u16, other);
+    let _ = rms(&mut plugin, 4);
+    plugin.stop_processing();
+    assert_ne!(
+        plugin.save_state_blob(),
+        saved,
+        "{} at {other} is another state",
+        param.name
+    );
+    plugin.restore_state(&saved.bytes);
+    assert_eq!(plugin.save_state_blob(), saved, "state round trip");
     plugin.deactivate();
     drop(plugin);
 }

@@ -1,22 +1,23 @@
 /*
- * ojhost_juce.h — the SMALL `extern "C"` ABI between the Rust crate and the
- * bundled JUCE 8 C++ plugin host. This is the ONLY boundary C++ crosses in
- * OpenJammer; everything above it is Rust.
+ * ojhost_juce.h — the small `extern "C"` ABI between the Rust crate and the
+ * bundled JUCE 8 plugin host (VST3, AU on macOS, VST2 when owner-provisioned).
+ * This is the only boundary C++ crosses in Openjammer; everything above it is
+ * Rust (`src/backend/juce.rs` declares these by hand).
  *
- * Design rules:
- *   - Plain C types only (no C++ in the signatures), so `bindgen` is optional
- *     and the Rust side can declare these by hand.
- *   - Opaque handles for the host context and a loaded plugin instance.
- *   - Scanning fills a caller-owned array of `OjPluginDesc`; strings are owned
- *     by the C++ side and freed via `ojhost_free_scan` (no cross-allocator
- *     free on the Rust side).
- *   - `ojhost_process` is the ONLY function meant to run on the audio thread.
- *     It must be real-time-safe in the C++ implementation: no allocation, no
- *     locks. All buffers it needs are sized by `ojhost_prepare`.
+ * Rules:
+ *   - Plain C types only, opaque handles.
+ *   - Strings the C++ side returns are owned by it: a probe's until
+ *     `ojhost_free_probe`, an error until the next call on the same thread.
+ *   - JUCE runs one process-wide host, made on first use and never torn down.
+ *     The thread that first calls in becomes JUCE's message thread; every call
+ *     marked [main] must come from it. `oj-plughost` calls them all from its
+ *     main thread, which also runs `ojhost_idle`.
+ *   - [audio] calls (`ojhost_process*`, `ojhost_queue_*`, `ojhost_take_gestures`)
+ *     make no memory and take no lock that the main thread can hold for long:
+ *     `ojhost_prepare` sizes everything they use.
  *
- * Licensing note: JUCE 8 is used under AGPL-3.0 (OpenJammer is AGPL-3.0). The
- * VST2 is owner-provisioned only; VST3 additionally requires the Steinberg VST3
- * SDK/license. CLAP is MIT. See crates/ojhost/README.md.
+ * Licensing: JUCE 8 is used under the AGPLv3; JUCE's VST3 hosting compiles the
+ * Steinberg VST3 SDK it bundles. See core/oj-hosting/README.md.
  */
 #ifndef OJHOST_JUCE_H
 #define OJHOST_JUCE_H
@@ -28,165 +29,154 @@
 extern "C" {
 #endif
 
-/* Binary format tags — kept numerically in sync with Rust `PluginFormat`. */
+/* Binary format tags, kept numerically in sync with `juce.rs`. */
 typedef enum OjPluginFormat {
     OJ_FORMAT_VST2 = 0,
     OJ_FORMAT_VST3 = 1,
-    OJ_FORMAT_CLAP = 2,
-    OJ_FORMAT_AU = 3, /* macOS only; never emitted off-macOS */
+    OJ_FORMAT_CLAP = 2, /* never hosted by JUCE: CLAP goes through clack */
+    OJ_FORMAT_AU = 3,   /* macOS only */
 } OjPluginFormat;
 
+/* Parameter flags, with CLAP's bit values so that both backends describe a
+ * parameter the same way. */
+enum {
+    OJ_PARAM_STEPPED = 1 << 0,
+    OJ_PARAM_HIDDEN = 1 << 2,
+    OJ_PARAM_BYPASS = 1 << 4,
+};
+
 typedef struct OjHostedParam {
-    uint32_t id;
+    uint32_t id;           /* the format's stable id (VST3 ParamID, AU parameter id), else the index */
     const char* name;
-    double min;
-    double max;
-    double default_value;
+    const char* unit;      /* the plugin's label; meaningful only for its own text, not for 0..1 */
+    uint32_t flags;        /* OJ_PARAM_* */
+    double default_value;  /* the value it has when loaded, normalised (0..1, as every value here) */
 } OjHostedParam;
 
-/* One scanned plugin. All `const char*` are NUL-terminated and owned by the
- * C++ side until `ojhost_free_scan` is called on the owning array. */
+/* One plugin in a file. */
 typedef struct OjPluginDesc {
-    const char* uid;            /* stable per-plugin id (CLAP id / VST UID)   */
-    const char* name;           /* display name                               */
-    const char* vendor;         /* manufacturer                               */
-    const char* path;           /* binary/bundle path that was scanned        */
-    OjPluginFormat format;      /* which format this came from                */
-    int32_t is_instrument;      /* 1 if a note consumer, else 0               */
-    uint16_t audio_in;          /* main input channel count                   */
-    uint16_t audio_out;         /* main output channel count                  */
-    uint32_t param_count;       /* number of automatable parameters           */
-    const OjHostedParam* params; /* parameter descriptors, length param_count  */
-    uint32_t latency_samples;   /* reported processing latency in samples     */
+    const char* identity;   /* the format's own id: VST3 class hash in hex, AU type/subtype/maker */
+    const char* name;
+    const char* vendor;
+    const char* category;   /* VST3 sub-categories split by '|', or JUCE's AU type name */
+    const char* version;
+    OjPluginFormat format;
+    int32_t is_instrument;
+    int32_t accepts_midi;
+    int32_t has_editor;
+    uint16_t main_in;       /* channels of the main input and output bus */
+    uint16_t main_out;
+    uint16_t total_in;      /* channels on every enabled bus (the host enables only the main ones) */
+    uint16_t total_out;
+    uint32_t param_count;
+    const OjHostedParam* params;
+    uint32_t latency_samples;
 } OjPluginDesc;
 
-/* Result of a scan: a heap array of descriptors owned by the C++ side. */
-typedef struct OjScanResult {
+typedef struct OjProbeResult {
     OjPluginDesc* items;
     size_t count;
-} OjScanResult;
+} OjProbeResult;
 
-/* Opaque handles. */
-typedef struct OjHost OjHost;       /* a scanning/format-manager context     */
-typedef struct OjPlugin OjPlugin;   /* one loaded, processable plugin        */
-typedef struct OjPluginEditor OjPluginEditor; /* one native plugin editor window */
+typedef struct OjPlugin OjPlugin; /* one loaded plugin */
 
-/* ----------------------------------------------------------------------------
- * Lifecycle / scanning (all OFF the audio thread).
- * ------------------------------------------------------------------------- */
+/* A change the plugin made to a parameter itself (its editor, its own
+ * automation), in the order it made them: 0 begin, 1 adjust, 2 end. */
+typedef struct OjGesture {
+    uint32_t kind;
+    uint32_t index;
+    double value; /* normalised, for an adjust */
+} OjGesture;
 
-/* Create a host context (initializes JUCE's AudioPluginFormatManager with the
- * formats compiled in: VST3, CLAP, and AU on macOS). Returns NULL on failure. */
-OjHost* ojhost_create(void);
+/* [main] Every plugin in the file or bundle `path` of `format`, with its
+ * parameters, as an instance of it reports them. `err` gets why when the
+ * file holds none this host can open. Free with `ojhost_free_probe`. */
+OjProbeResult ojhost_probe(const char* path, OjPluginFormat format, const char** err);
+void ojhost_free_probe(OjProbeResult result);
 
-/* Destroy a host context. */
-void ojhost_destroy(OjHost* host);
+/* [main] Load the plugin of `identity` (a probe's `OjPluginDesc.identity`)
+ * in `path`; when `identity` is empty or names none there, the one named
+ * `name` by `vendor` (the only one there when no name matches). Only its main
+ * buses are enabled. */
+OjPlugin* ojhost_load(const char* path, OjPluginFormat format, const char* identity,
+                      const char* name, const char* vendor, const char** err);
 
-/* Scan `dir_count` directories (UTF-8 paths) for plugins. The returned
- * `OjScanResult` and all its strings are owned by the C++ side; free with
- * `ojhost_free_scan`. On error returns a zeroed result (count == 0).
- *
- * The C++ implementation SHOULD scan out-of-process or with a crash blacklist
- * so a misbehaving plugin cannot kill the host; at minimum it must not throw
- * across this boundary. */
-OjScanResult ojhost_scan(OjHost* host, const char* const* dirs, size_t dir_count);
+/* [main] Bind to a rate and a largest block, and start. Sizes all the
+ * scratch the audio calls use. Returns 1 when the plugin is running. */
+int32_t ojhost_prepare(OjPlugin* plugin, double sample_rate, int32_t max_block);
 
-/* Free a scan result returned by `ojhost_scan`. */
-void ojhost_free_scan(OjScanResult result);
+/* [main] Stop; `ojhost_prepare` starts it again. */
+void ojhost_release(OjPlugin* plugin);
 
-/* ----------------------------------------------------------------------------
- * Instance lifecycle.
- * ------------------------------------------------------------------------- */
+/* [audio] A parameter's next value (normalised), taken at the start of the
+ * next block. */
+void ojhost_queue_param(OjPlugin* plugin, uint32_t index, float value);
 
-/* Instantiate the plugin identified by (`path`, `uid`) of `format`. Returns
- * NULL on failure. `err`, if non-NULL, receives a borrowed, NUL-terminated
- * diagnostic valid until the next ojhost call on `host`. */
-OjPlugin* ojhost_load(OjHost* host,
-                      const char* path,
-                      const char* uid,
-                      OjPluginFormat format,
-                      const char** err);
+/* [audio] A MIDI 1.0 message on `frame` of the next block. */
+void ojhost_queue_midi(OjPlugin* plugin, int32_t frame, uint8_t status, uint8_t data1, uint8_t data2);
 
-/* Off-RT: bind the instance to a sample rate + max block size. Allocates all
- * processing scratch so `ojhost_process` can be allocation-free. */
-void ojhost_prepare(OjPlugin* plugin, double sample_rate, int32_t max_block);
+/* [audio] Render `nframes` (at most the prepared block) from the inputs into
+ * the outputs, with what was queued. Channels beyond the plugin's are silent. */
+void ojhost_process(OjPlugin* plugin, const float* const* inputs, int32_t in_channels,
+                    float* const* outputs, int32_t out_channels, int32_t nframes);
 
-/* RT-thread: render `nframes` frames. `inputs`/`outputs` are arrays of channel
- * pointers (`in_channels`/`out_channels` long), each at least `nframes` f32.
- * MUST be real-time-safe in the implementation. */
-void ojhost_process(OjPlugin* plugin,
-                    const float* const* inputs, int32_t in_channels,
-                    float* const* outputs, int32_t out_channels,
-                    int32_t nframes);
-
-/* Status of a guarded process call. */
 typedef enum OjProcessStatus {
     OJ_PROCESS_OK = 0,
     OJ_PROCESS_FAULT = 1, /* the plugin crashed; outputs were silenced */
 } OjProcessStatus;
 
-/* RT-thread: render `nframes` like `ojhost_process`, but with a per-node fault
- * boundary (Windows SEH / POSIX signal guard) wrapped ONLY around the foreign
- * `processBlock` call. Returns `OJ_PROCESS_OK` normally, or `OJ_PROCESS_FAULT` if
- * the plugin faulted (segfault / illegal op) this block — in which case every
- * output is silenced for the transition block and the caller (the Rust
- * `PluginHostNode`) latches the node to a dry passthrough and NEVER calls the
- * plugin again this session (latch-and-quarantine — we do not resume out of
- * foreign C++ that may hold the heap lock). Still RT-safe: no allocation. */
-int32_t ojhost_process_guarded(OjPlugin* plugin,
-                               const float* const* inputs, int32_t in_channels,
-                               float* const* outputs, int32_t out_channels,
-                               int32_t nframes);
+/* [audio] `ojhost_process` behind a fault boundary (SEH on Windows, a signal
+ * guard elsewhere) around the plugin's own call. On OJ_PROCESS_FAULT the
+ * caller must never call the plugin again. The old app's engine uses this;
+ * `oj-plughost` does not, as its process is the boundary. */
+int32_t ojhost_process_guarded(OjPlugin* plugin, const float* const* inputs, int32_t in_channels,
+                               float* const* outputs, int32_t out_channels, int32_t nframes);
 
-/* RT-thread: set parameter `index` to a normalized [0,1] `value`. */
-void ojhost_set_param(OjPlugin* plugin, uint32_t index, float value);
+/* [audio or main] Move up to `cap` of the plugin's own parameter changes
+ * into `out`; returns how many. Never waits: what it cannot take now waits
+ * for the next call. */
+size_t ojhost_take_gestures(OjPlugin* plugin, OjGesture* out, size_t cap);
 
-/* RT-thread: note on / off (MIDI note + velocity, channel 0). */
-void ojhost_note_on(OjPlugin* plugin, uint8_t note, uint8_t velocity);
-void ojhost_note_off(OjPlugin* plugin, uint8_t note);
-
-/* Current reported latency in samples (valid after `ojhost_prepare`). */
 uint32_t ojhost_latency_samples(const OjPlugin* plugin);
-
-/* Number of parameters the instance exposes. */
+/* The tail in samples at the prepared rate; UINT32_MAX for an endless one. */
+uint32_t ojhost_tail_samples(const OjPlugin* plugin);
 uint32_t ojhost_param_count(const OjPlugin* plugin);
 
-/* OFF-RT: serialize the plugin's full opaque state (VST3 getStateInformation).
- * Returns a malloc'd buffer of `*out_len` bytes the caller frees via
- * `ojhost_free_state`, or NULL (with `*out_len == 0`) if the plugin has no state.
- * The `oj.state` capability's save half — never on the audio thread. */
+/* [main] The plugin's text for a normalised value of a parameter, into `buf`
+ * (`cap` bytes, NUL-terminated). Returns 1 when it gave one. */
+int32_t ojhost_param_text(OjPlugin* plugin, uint32_t index, float value, char* buf, size_t cap);
+
+/* [main] The plugin's whole state: a buffer of `*out_len` bytes to free with
+ * `ojhost_free_state`, or NULL when it has none. */
 uint8_t* ojhost_get_state(OjPlugin* plugin, size_t* out_len);
-
-/* Free a buffer returned by `ojhost_get_state` (kept on the C++ allocator). */
 void ojhost_free_state(uint8_t* data, size_t len);
-
-/* OFF-RT: restore the plugin from a `len`-byte blob produced by `ojhost_get_state`
- * (VST3 setStateInformation). The `oj.state` restore half — applied at load. */
+/* [main] Give the plugin a state `ojhost_get_state` made. */
 void ojhost_set_state(OjPlugin* plugin, const uint8_t* data, size_t len);
 
-/* Destroy a loaded plugin instance. */
+/* [main] Open the plugin's own editor, for this very instance, in a window of
+ * its own titled `title`, and show it; an editor that is open is brought
+ * forward. Returns 1, or 0 with `err`. */
+int32_t ojhost_editor_open(OjPlugin* plugin, const char* title, const char** err);
+/* [main] Close the editor, if it is open. */
+void ojhost_editor_close(OjPlugin* plugin);
+/* [main] 1 once when the person closed the editor's window; the window is
+ * gone when this returns. */
+int32_t ojhost_editor_was_closed(OjPlugin* plugin);
+
+/* [main] Run what JUCE has waiting: window events, timers, the plugins' own
+ * main-thread work. Returns at once when there is nothing (on macOS within
+ * about two milliseconds); returns 0 when JUCE was never started in this
+ * process (nothing to run), else 1. */
+int32_t ojhost_idle(void);
+
+/* [main] Unload. */
 void ojhost_unload(OjPlugin* plugin);
 
 #if defined(OJHOST_FAULT_INJECT)
-/* DEV/TEST ONLY (compiled only with `--features juce,fault-inject`; absent from
- * every shipped build): arm a deliberate one-shot fault INSIDE the next guarded
- * processBlock, so the crash boundary (SEH on Windows / chained signals on POSIX)
- * can be PROVEN to catch a real access violation on a live machine — one hosted
- * node faults, the Rust latch quarantines it, and the rest of the set plays on.
- * Sets a process-global counter the audio thread reads inside the guard; the next
- * guarded block faults exactly once. Safe to call from the control thread. */
+/* DEV/TEST ONLY (env OJHOST_FAULT_INJECT=1 at build time): the next guarded
+ * block faults once, to prove the boundary on a live machine. */
 void ojhost_arm_fault(void);
 #endif
-
-/* ----------------------------------------------------------------------------
- * Native editor windows (OFF the audio thread).
- * ------------------------------------------------------------------------- */
-OjPluginEditor* ojhost_editor_open(const char* path,
-                                   const char* uid,
-                                   OjPluginFormat format,
-                                   const char** err);
-void ojhost_editor_focus(OjPluginEditor* editor);
-void ojhost_editor_close(OjPluginEditor* editor);
 
 #ifdef __cplusplus
 } /* extern "C" */

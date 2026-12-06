@@ -25,6 +25,9 @@ fn main() {
     // cfg-checking doesn't warn even in non-juce builds (the cfg appears in lib.rs).
     println!("cargo:rerun-if-env-changed=OJHOST_FAULT_INJECT");
     println!("cargo:rustc-check-cfg=cfg(oj_fault_inject)");
+    // Set when an owner-provisioned VST2 SDK is compiled in, so that the
+    // crate lists VST2 among its formats only then.
+    println!("cargo:rustc-check-cfg=cfg(oj_vst2)");
 
     #[cfg(feature = "juce")]
     build_juce();
@@ -59,15 +62,18 @@ fn build_juce() {
     // prefix. CMakeLists.txt pulls JUCE via FetchContent and emits the static
     // lib `ojhost_juce`.
     let mut cfg = cmake::Config::new("cpp");
-    // MSVC CRT match: rustc links the NON-debug CRT (`/MD`, msvcrt) even in a debug
-    // build, so JUCE must use the same. Left at the cargo profile, a debug build
-    // compiles JUCE in Debug config (`_DEBUG` + `/MDd`) and fails to link into the
-    // Rust binary with `__imp__calloc_dbg` / `_CrtDbgReport` unresolved. Pin the C++
-    // to Release so its runtime + `_DEBUG`-gating match rustc's. (We don't step
-    // through JUCE internals; this also builds it faster.) No effect off-Windows.
-    #[cfg(target_os = "windows")]
+    // JUCE is always built in its Release configuration, whatever the cargo
+    // profile. On Windows rustc links the non-debug CRT (`/MD`) even in a debug
+    // build, and JUCE's Debug config (`_DEBUG` + `/MDd`) then fails to link
+    // (`__imp__calloc_dbg`, `_CrtDbgReport`). Everywhere, JUCE's debug build
+    // asserts and reports leaks on standard error, which a host that keeps
+    // one JUCE alive for its whole life (on purpose) would print on every
+    // exit, and runs the plugin host slower. Nobody steps through JUCE here.
     cfg.profile("Release");
     cfg.define("OJHOST_WITH_VST2", if with_vst2 { "ON" } else { "OFF" });
+    if with_vst2 {
+        println!("cargo:rustc-cfg=oj_vst2");
+    }
     // Dev/test: when `OJHOST_FAULT_INJECT` is set, compile the in-guard fault
     // injector so the crash boundary can be PROVEN on a live machine (see
     // `cpp/ojhost_juce.cpp`), and emit `--cfg oj_fault_inject` so the Rust FFI +

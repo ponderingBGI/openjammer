@@ -377,6 +377,7 @@ mod tests {
             param_count: params,
             params: Vec::new(),
             latency_samples: 128,
+            identity: String::new(),
         }
     }
 

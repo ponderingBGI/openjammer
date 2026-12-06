@@ -1,25 +1,26 @@
-//! Backend dispatch: the seam where scan-probe and plugin-open route to whatever
-//! hosting backend is compiled in.
+//! Backend dispatch: where scan-probe and plugin-open go to whichever hosting
+//! backend handles the plugin's format.
 //!
-//! Exactly one backend module is active, selected by feature (the `juce` feature
-//! wins if both are on):
+//! The two backends are independent and may both be on:
 //!
-//! * neither feature: [`scaffold`] — `probe` finds nothing, `open` is
-//!   [`HostError::Unavailable`]. The default, dependency-free build.
-//! * `clap-host` (and not `juce`): [`clap`] — pure-Rust CLAP hosting via
-//!   `clack`. No C++, no CMake. CLAP only.
-//! * `juce`: [`juce`] — the bundled C++ JUCE 8 host (VST3, + AU on
-//!   macOS) over the `extern "C"` ABI in `cpp/ojhost_juce.h`.
+//! * `clap-host`: [`clap`], pure-Rust CLAP hosting via `clack`. No C++.
+//! * `juce`: [`juce`], the bundled C++ JUCE 8 host for VST3, AU on macOS
+//!   and VST2 when owner-provisioned, over the `extern "C"` ABI in
+//!   `cpp/ojhost_juce.h`.
 //!
-//! Each backend exposes the same two functions so the rest of the crate is
-//! backend-agnostic:
+//! A CLAP goes to `clack` and every other format to JUCE (JUCE does not host
+//! CLAP), when JUCE was built with it: AU only on macOS, VST2 only with an
+//! owner's SDK (`HostingBackend::formats`). A format whose backend is not built is [`HostError::Unavailable`]
+//! to open and finds nothing to probe. With neither feature this is the
+//! scaffold: nothing is found and nothing opens.
 //!
-//! * `probe(path, format) -> Result<Vec<PluginDescriptor>, HostError>` —
-//!   open the binary just far enough to enumerate its plugins + report ports /
-//!   params / latency, then close it. Used by [`crate::scan`].
-//! * `open(desc, sample_rate, max_block) -> Result<Box<dyn HostedBackend>, _>`
-//!   — instantiate a live, processable plugin. Wrapped by
-//!   [`crate::HostedPlugin`].
+//! Each backend has the same three functions, so the rest of the crate never
+//! branches on one:
+//!
+//! * `probe(path, format) -> Result<Vec<PluginDescriptor>, HostError>`
+//! * `open(desc, sample_rate, max_block) -> Result<Box<dyn HostedBackend>, _>`,
+//!   a loaded plugin, not yet activated, so that a state can be given first
+//! * `open_editor(desc) -> Result<Box<dyn EditorBackend>, _>`
 
 use std::path::Path;
 
@@ -271,7 +272,18 @@ pub enum ParamGesture {
 
 /// Scan-probe `path` (a binary of `format`) for its plugin(s). See module docs.
 pub(crate) fn probe(path: &Path, format: PluginFormat) -> Result<Vec<PluginDescriptor>, HostError> {
-    active::probe(path, format)
+    match format {
+        #[cfg(feature = "clap-host")]
+        PluginFormat::Clap => clap::probe(path, format),
+        #[cfg(feature = "juce")]
+        PluginFormat::Vst3 => juce::probe(path, format),
+        #[cfg(all(feature = "juce", target_os = "macos"))]
+        PluginFormat::Au => juce::probe(path, format),
+        #[cfg(all(feature = "juce", oj_vst2))]
+        PluginFormat::Vst2 => juce::probe(path, format),
+        #[allow(unreachable_patterns)]
+        _ => scaffold::probe(path, format),
+    }
 }
 
 /// Open the plugin described by `desc` into a live [`HostedBackend`].
@@ -280,11 +292,46 @@ pub(crate) fn open(
     sample_rate: f32,
     max_block: usize,
 ) -> Result<Box<dyn HostedBackend>, HostError> {
-    active::open(desc, sample_rate, max_block)
+    match desc.format {
+        #[cfg(feature = "clap-host")]
+        PluginFormat::Clap => clap::open(desc, sample_rate, max_block),
+        #[cfg(feature = "juce")]
+        PluginFormat::Vst3 => juce::open(desc, sample_rate, max_block),
+        #[cfg(all(feature = "juce", target_os = "macos"))]
+        PluginFormat::Au => juce::open(desc, sample_rate, max_block),
+        #[cfg(all(feature = "juce", oj_vst2))]
+        PluginFormat::Vst2 => juce::open(desc, sample_rate, max_block),
+        #[allow(unreachable_patterns)]
+        _ => scaffold::open(desc, sample_rate, max_block),
+    }
 }
 
 pub(crate) fn open_editor(desc: &PluginDescriptor) -> Result<Box<dyn EditorBackend>, HostError> {
-    active::open_editor(desc)
+    match desc.format {
+        #[cfg(feature = "clap-host")]
+        PluginFormat::Clap => clap::open_editor(desc),
+        #[cfg(feature = "juce")]
+        PluginFormat::Vst3 => juce::open_editor(desc),
+        #[cfg(all(feature = "juce", target_os = "macos"))]
+        PluginFormat::Au => juce::open_editor(desc),
+        #[cfg(all(feature = "juce", oj_vst2))]
+        PluginFormat::Vst2 => juce::open_editor(desc),
+        #[allow(unreachable_patterns)]
+        _ => scaffold::open_editor(desc),
+    }
+}
+
+/// Run what a backend's own message loop has waiting, on the thread that
+/// runs it. `false` when no backend has one running in this process.
+pub(crate) fn main_loop_idle() -> bool {
+    #[cfg(feature = "juce")]
+    {
+        juce::idle()
+    }
+    #[cfg(not(feature = "juce"))]
+    {
+        false
+    }
 }
 
 /// DEV/TEST ONLY: forward to the JUCE backend's in-guard fault arm (see
@@ -294,24 +341,15 @@ pub(crate) fn arm_fault() {
     juce::arm_fault();
 }
 
-// Select the single active backend. `juce` is the superset, so it wins when both
-// features are requested.
-#[cfg(all(feature = "clap-host", not(feature = "juce")))]
-use clap as active;
-#[cfg(feature = "juce")]
-use juce as active;
-#[cfg(not(any(feature = "clap-host", feature = "juce")))]
-use scaffold as active;
-
 // ---------------------------------------------------------------------------
-// Scaffold backend (default — no native deps, no network).
+// Scaffold: the formats no backend of this build hosts.
 // ---------------------------------------------------------------------------
-#[cfg(not(any(feature = "clap-host", feature = "juce")))]
+#[allow(dead_code)]
 mod scaffold {
     use super::*;
 
-    /// No backend: scanning a real plugin is impossible, so report none. This is
-    /// the documented no-plugin-safe behaviour — the UI shows an empty list.
+    /// No backend for this format: nothing to find. This is the documented
+    /// no-plugin-safe behaviour — the UI shows an empty list.
     pub(super) fn probe(
         _path: &Path,
         _format: PluginFormat,
@@ -338,7 +376,7 @@ mod scaffold {
 // ---------------------------------------------------------------------------
 // Pure-Rust CLAP backend (feature = "clap-host"). MIT, no C++. CLAP only.
 // ---------------------------------------------------------------------------
-#[cfg(all(feature = "clap-host", not(feature = "juce")))]
+#[cfg(feature = "clap-host")]
 mod clap;
 
 // ---------------------------------------------------------------------------
