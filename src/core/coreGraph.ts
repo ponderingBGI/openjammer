@@ -299,7 +299,10 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     };
 
     const enqueue = (item: Omit<Item, 'batch'> & { batch?: Batch | null }) => {
-        if (detached) return;
+        if (detached) {
+            item.after?.(false);
+            return;
+        }
         const owner = item.record ? (item.batch !== undefined ? item.batch : batch) : null;
         const last = queue[queue.length - 1];
         if (item.key && last && !last.started && last.key === item.key && last.batch === owner && last.record === item.record) {
@@ -563,7 +566,8 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             for (const off of offs) off();
             unregisterDriver();
             for (const unregister of registered.splice(0)) unregister();
-            queue.length = 0;
+            // Whoever waits on an edit that will now never be answered hears that it did not happen.
+            for (const item of queue.splice(0)) item.after?.(false);
             store.setState({
                 ...(original as Partial<GraphState>),
                 nodes: new Map(),

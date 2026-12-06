@@ -154,4 +154,19 @@ describe('the graph binding', () => {
         expect(useGraphStore.getState().selectedNodeIds.size).toBe(0);
         expect(useGraphStore.getState().nodes.size).toBe(0);
     });
+
+    it('tells whoever waits on an edit that a detach cut it off', async () => {
+        const { engine, binding: b } = await attach();
+        engine.held = true;
+        const asked = b.setInput('lfo', 'rate', '4', 'asked');
+        const queued = b.setInput('lfo', 'rate', '5', 'queued');
+        await turn();
+        b.detach();
+        expect(await asked).toBe(false);
+        expect(await queued).toBe(false);
+        expect(await b.setInput('lfo', 'rate', '6', 'late')).toBe(false);
+        engine.release();
+        await turn();
+        expect(useHistoryStore.getState().entries).toEqual([]);
+    });
 });
