@@ -62,9 +62,10 @@ import { resolveNodeDefinition } from '../../engine/registry';
 import { getDynamicPlugin, HOSTED_PLUGIN_DESCRIPTOR_KEY, type HostedPluginDescriptor } from '../../engine/dynamicRegistry';
 import { getInvoke, isTauri } from '../../ai/tauri';
 import { NodeFrame, NodeShell, PortRow } from '@openjammer/oj-ui';
-import { CORE_KIND_KEY } from '../../core/projection';
+import { CORE_KIND_KEY, CORE_PLUGIN_PREFIX } from '../../core/projection';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { CoreOutputs } from './CoreOutputs';
+import { CoreDrivenList, CoreFace } from './CoreFace';
 
 interface NodeWrapperProps {
     node: GraphNode;
@@ -427,8 +428,13 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     );
 
     const renderNodeContent = () => {
-        const face = renderFace();
-        return coreKind ? <>{face}<CoreOutputs nodeId={node.id} outputs={coreKind.out} /></> : face;
+        if (!coreKind) return renderFace();
+        // A core kind with no face of its own: the generic core face.
+        const dynamic = node.pluginId?.startsWith(CORE_PLUGIN_PREFIX) ? getDynamicPlugin(node.pluginId) : undefined;
+        if (dynamic && node.pluginId) {
+            return <><CoreFace node={node} manifest={manifestForDynamic(node.pluginId, dynamic)} kind={coreKind} /><CoreOutputs nodeId={node.id} outputs={coreKind.out} /></>;
+        }
+        return <>{renderFace()}<CoreDrivenList node={node} kind={coreKind} /><CoreOutputs nodeId={node.id} outputs={coreKind.out} /></>;
     };
 
     const renderFace = () => {

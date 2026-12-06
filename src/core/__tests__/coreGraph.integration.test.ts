@@ -252,6 +252,19 @@ describe.skipIf(!OJ)('the graph store on a served patch', () => {
         expect(patch().wires.get('lp.audio')).toBe('osc.audio');
     });
 
+    it('writes text and colour inputs, and marks inputs a wire drives', async () => {
+        const join = (await binding.addKind('text.join', { x: 0, y: 900 }))!;
+        const plasma = (await binding.addKind('picture.plasma', { x: 300, y: 900 }))!;
+        store().updateNodeData(join, { a: 'say "hi"' });
+        store().updateNodeData(plasma, { low: [1, 0.5, 0, 1] });
+        await settle();
+        expect(patch().nodes.get(join)!.sets.get('a')).toBe('"say \\"hi\\""');
+        // Written as the engine writes it: an opaque colour has three parts.
+        expect(patch().nodes.get(plasma)!.sets.get('low')).toBe('1,0.5,0');
+        expect(store().nodes.get(join)!.data).toMatchObject({ a: 'say "hi"' });
+        expect(store().nodes.get('lp')!.data.coreDriven).toMatchObject({ cutoff: 'sweep.value' });
+    });
+
     it('offers every kind the engine has in the add-node menu, and a row adds and chooses it', async () => {
         const add = getCommand(kindActionId('ctl.lfo'))!;
         expect(add).toMatchObject({ title: 'Add Lfo', path: ['Control'] });

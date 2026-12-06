@@ -110,7 +110,11 @@ describe('constants', () => {
         expect(parseConst('1,0.5,0,0.8')).toEqual({ type: 'colour', value: [1, 0.5, 0, 0.8] });
         expect(parseConst('"a red fox"')).toEqual({ type: 'text', value: 'a red fox' });
         expect(() => parseConst('red')).toThrow();
-        expect(printConst({ type: 'colour', value: [1, 0.5, 0, 1] })).toBe('1,0.5,0,1');
+        // As `oj-core/src/text.rs` writes it: an opaque colour has three parts.
+        expect(printConst({ type: 'colour', value: [1, 0.5, 0, 1] })).toBe('1,0.5,0');
+        expect(printConst({ type: 'colour', value: [1, 0.5, 0, 0.8] })).toBe('1,0.5,0,0.8');
+        expect(parseConst('nothing')).toEqual({ type: 'nothing' });
+        expect(printConst({ type: 'nothing' })).toBe('nothing');
         expect(printConst({ type: 'text', value: 'x "y"' })).toBe('"x \\"y\\""');
     });
 

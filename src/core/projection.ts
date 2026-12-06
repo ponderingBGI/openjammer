@@ -22,13 +22,69 @@ import type { ParamDecl } from '../engine/manifest';
 import { AI_MANIFEST_PARAMS_KEY } from '../engine/dynamicRegistry';
 import { getNodeDefinition } from '../engine/registry';
 import { faceData, faceForKind, faceValues, facesForType, kindForFaceData, ownedKeys, type FaceEntry } from './faces';
-import { formatNumber, parseConst, quoteText, splitRef, type CoreDoc, type Kind, type KindPort } from './protocol';
+import { formatNumber, parseConst, printConst, quoteText, splitRef, type CoreDoc, type Kind, type KindPort } from './protocol';
 
 /** The open id prefix a generic face is registered under in the dynamic registry. */
 export const CORE_PLUGIN_PREFIX = 'core:';
 
 /** The `data` key every projected node carries: the kind it runs. */
 export const CORE_KIND_KEY = 'coreKind';
+
+/**
+ * The `data` key that says which inputs a wire feeds: `{ input: 'node.output' }`.
+ * A driven input holds what the wire brings, not its constant, so a face shows
+ * it as driven and offers no control for it.
+ */
+export const CORE_DRIVEN_KEY = 'coreDriven';
+
+/** Which inputs a wire feeds, and from where, for every node at once: one pass over the wires. */
+export function drivenByNode(model: CoreModel): Map<string, Record<string, string>> {
+    const all = new Map<string, Record<string, string>>();
+    for (const [to, from] of model.patch.wires) {
+        const [node, port] = splitRef(to);
+        let driven = all.get(node);
+        if (!driven) all.set(node, (driven = {}));
+        driven[port] = from;
+    }
+    return all;
+}
+
+/** Which of a node's inputs a wire feeds, and from where. */
+export function drivenInputs(model: CoreModel, id: string): Record<string, string> {
+    return drivenByNode(model).get(id) ?? {};
+}
+
+/** Whether a face edits an input as text or as a colour (the generic face's rows). */
+export const isTextInput = (port: KindPort) => port.flow === 'value' && port.type === 'text';
+export const isColourInput = (port: KindPort) => port.flow === 'value' && port.type === 'colour';
+
+/** The colour an input holds: its constant, or the kind's default. */
+export function colourOf(model: CoreModel, overlay: CoreOverlay | undefined, id: string, port: KindPort): [number, number, number, number] {
+    const written = constantOf(model, overlay, id, port.name);
+    if (written !== undefined) {
+        try {
+            const value = parseConst(written);
+            if (value.type === 'colour') return value.value;
+        } catch {
+            // Fall through to the default.
+        }
+    }
+    return Array.isArray(port.default) && port.default.length === 4 ? [...port.default] as [number, number, number, number] : [0, 0, 0, 1];
+}
+
+/** The text an input holds: its constant, or the kind's default. */
+export function textOf(model: CoreModel, overlay: CoreOverlay | undefined, id: string, port: KindPort): string {
+    const written = constantOf(model, overlay, id, port.name);
+    if (written !== undefined) {
+        try {
+            const value = parseConst(written);
+            if (value.type === 'text') return value.value;
+        } catch {
+            // Fall through to the default.
+        }
+    }
+    return typeof port.default === 'string' ? port.default : '';
+}
 
 /** What the engine said: the kinds, the patch and the layout. */
 export interface CoreModel {
@@ -177,7 +233,8 @@ function outputsHeight(kind: Kind | undefined): number {
  */
 function genericHeight(kind: Kind): number {
     const dials = kind.in.filter(isNumberInput).length;
-    return 40 + 32 * Math.max(1, kind.in.length, kind.out.length) + 95 * Math.ceil(dials / 3) + outputsHeight(kind) + 24;
+    const rows = kind.in.filter((port) => isTextInput(port) || isColourInput(port)).length;
+    return 40 + 32 * Math.max(1, kind.in.length, kind.out.length) + 95 * Math.ceil(dials / 3) + 36 * rows + outputsHeight(kind) + 24;
 }
 
 function sizeOf(model: CoreModel, id: string): { width: number; height: number } {
@@ -258,13 +315,18 @@ export function positionOf(model: CoreModel, overlay: CoreOverlay, id: string): 
 }
 
 /** One projected node. */
-export function projectNode(model: CoreModel, overlay: CoreOverlay, id: string): GraphNode | undefined {
+export function projectNode(
+    model: CoreModel,
+    overlay: CoreOverlay,
+    id: string,
+    driven: ReadonlyMap<string, Record<string, string>> = drivenByNode(model),
+): GraphNode | undefined {
     const node = model.patch.nodes.get(id);
     if (!node) return undefined;
     const kind = model.kinds.get(node.kind);
     const face = faceForKind(node.kind);
     const number = (port: string) => numberOf(model, overlay, id, port);
-    const data: Record<string, unknown> = { [CORE_KIND_KEY]: node.kind };
+    const data: Record<string, unknown> = { [CORE_KIND_KEY]: node.kind, [CORE_DRIVEN_KEY]: driven.get(id) ?? {} };
     let type: NodeType = 'effect';
     let pluginId: string | undefined;
     let category: NodeCategory = categoryOf(kind);
@@ -275,7 +337,11 @@ export function projectNode(model: CoreModel, overlay: CoreOverlay, id: string):
     } else {
         // The generic face: AutoParamPanel over the kind's number inputs, read from `data[port]`.
         pluginId = `${CORE_PLUGIN_PREFIX}${node.kind}`;
-        for (const port of kind?.in ?? []) if (isNumberInput(port)) data[port.name] = number(port.name);
+        for (const port of kind?.in ?? []) {
+            if (isNumberInput(port)) data[port.name] = number(port.name);
+            else if (isTextInput(port)) data[port.name] = textOf(model, overlay, id, port);
+            else if (isColourInput(port)) data[port.name] = colourOf(model, overlay, id, port);
+        }
         // A kind the engine does not know shows the "missing plugin" badge.
         if (!kind) data.pluginLoadError = true;
     }
@@ -299,8 +365,9 @@ export function projectNode(model: CoreModel, overlay: CoreOverlay, id: string):
 export function projectGraph(model: CoreModel, overlay: CoreOverlay): GraphSlice {
     settle(model, overlay.auto);
     const nodes = new Map<string, GraphNode>();
+    const driven = drivenByNode(model);
     for (const id of model.patch.nodes.keys()) {
-        const node = projectNode(model, overlay, id);
+        const node = projectNode(model, overlay, id, driven);
         if (node) nodes.set(id, node);
     }
     const connections = new Map<string, Connection>();
@@ -606,13 +673,19 @@ export function dataLines(
     for (const [key, value] of Object.entries(patch)) {
         const port = kind?.in.find((p) => p.name === key);
         if (port && isNumberInput(port) && typeof value === 'number' && Number.isFinite(value)) setLine(key, value);
-        else if (port && port.flow === 'value' && port.type === 'text' && typeof value === 'string') {
+        else if (port && isTextInput(port) && typeof value === 'string') {
             const text = quoteText(value);
+            if (constantOf(model, overlay, id, key) !== text) lines.push(`set ${id}.${key} ${text}`);
+        } else if (port && isColourInput(port) && isColour(value)) {
+            const text = printConst({ type: 'colour', value: value.map((n) => Math.min(1, Math.max(0, n))) as [number, number, number, number] });
             if (constantOf(model, overlay, id, key) !== text) lines.push(`set ${id}.${key} ${text}`);
         } else ui[key] = value;
     }
     return { lines, ui };
 }
+
+const isColour = (value: unknown): value is [number, number, number, number] =>
+    Array.isArray(value) && value.length === 4 && value.every((n) => typeof n === 'number' && Number.isFinite(n));
 
 /**
  * The face a node changes to when the old store's `updateNodeType` flips it

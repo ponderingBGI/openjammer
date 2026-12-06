@@ -1,0 +1,106 @@
+/**
+ * The generic core face: a driven input has no dial and says where it is driven
+ * from and what it brings now; text and colour inputs are edited in place.
+ */
+
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { CoreFace } from '../../components/Nodes/CoreFace';
+import { manifestForDynamic } from '../../engine/manifest';
+import { useGraphStore } from '../../store/graphStore';
+import { useCoreRuntime } from '../coreRuntime';
+import { CoreValueHub } from '../coreValues';
+import { CORE_PLUGIN_PREFIX, emptyOverlay, genericDefinition, projectGraph, type CoreModel } from '../projection';
+import { docFromLines, type Kind } from '../protocol';
+import shipped from './fixtures/kinds.json';
+
+const KINDS = new Map((shipped as Kind[]).map((kind) => [kind.id, kind]));
+const PATCH = [
+    'node lfo ctl.lfo rate=0.5',
+    'node sweep ctl.scale low=200 high=2400',
+    'node lp audio.lowpass',
+    'node join text.join a="hi"',
+    'node plasma picture.plasma',
+    'wire lfo.value -> sweep.value',
+    'wire sweep.value -> lp.cutoff',
+];
+const model: CoreModel = { kinds: KINDS, patch: docFromLines(PATCH), layout: docFromLines([]) };
+const nodes = projectGraph(model, emptyOverlay()).nodes;
+
+function face(id: string) {
+    const node = nodes.get(id)!;
+    const kind = KINDS.get(model.patch.nodes.get(id)!.kind)!;
+    const manifest = manifestForDynamic(`${CORE_PLUGIN_PREFIX}${kind.id}`, genericDefinition(kind));
+    return render(<CoreFace node={node} manifest={manifest} kind={kind} />);
+}
+
+const frames: Array<() => void> = [];
+let say: (ref: string, value: string) => void = () => {};
+const updateNodeData = vi.fn();
+
+beforeEach(() => {
+    const values = new Map<string, string>();
+    const listeners = new Set<(ref: string, value: string) => void>();
+    say = (ref, value) => {
+        values.set(ref, value);
+        for (const listener of listeners) listener(ref, value);
+    };
+    const session = {
+        values,
+        patch: model.patch,
+        kinds: KINDS,
+        on: (_event: string, listener: (ref: string, value: string) => void) => {
+            listeners.add(listener);
+            return () => listeners.delete(listener);
+        },
+        watch: async () => ({ ok: true, lines: [], reasons: [] }),
+        unwatch: async () => ({ ok: true, lines: [], reasons: [] }),
+    };
+    const hub = new CoreValueHub(session as unknown as ConstructorParameters<typeof CoreValueHub>[0], (flush) => void frames.push(flush));
+    useCoreRuntime.setState({ hub, binding: { session } as never, status: 'live' });
+    useGraphStore.setState({ updateNodeData });
+});
+
+afterEach(() => {
+    cleanup();
+    updateNodeData.mockReset();
+    useCoreRuntime.setState({ hub: null, binding: null, status: 'idle' });
+});
+
+describe('CoreFace', () => {
+    it('offers no dial for a driven input, and says where it is driven from and what it brings', () => {
+        face('lp');
+        expect(screen.queryByRole('slider', { name: /cutoff/i })).toBeNull();
+        const driven = screen.getByRole('list', { name: 'Driven inputs' });
+        expect(within(driven).getByText('← sweep.value')).toBeTruthy();
+        act(() => {
+            say('sweep.value', '1234.5');
+            for (const flush of frames.splice(0)) flush();
+        });
+        expect(screen.getByLabelText('lp cutoff now').textContent).toBe('1230');
+    });
+
+    it('keeps the dial of an input no wire drives', () => {
+        face('sweep');
+        expect(screen.getAllByRole('slider').length).toBeGreaterThanOrEqual(2);
+        expect(screen.getByText('← lfo.value')).toBeTruthy();
+    });
+
+    it('edits a text input in place, written when the person is done', () => {
+        face('join');
+        const a = screen.getByLabelText('join a') as HTMLInputElement;
+        expect(a.value).toBe('hi');
+        fireEvent.change(a, { target: { value: 'hello' } });
+        expect(updateNodeData).not.toHaveBeenCalled();
+        fireEvent.keyDown(a, { key: 'Enter' });
+        expect(updateNodeData).toHaveBeenCalledWith('join', { a: 'hello' });
+    });
+
+    it('edits a colour input with a colour well, keeping its alpha', () => {
+        face('plasma');
+        const low = screen.getByLabelText('plasma low') as HTMLInputElement;
+        expect(low.value).toBe('#000033');
+        fireEvent.change(low, { target: { value: '#ff0000' } });
+        expect(updateNodeData).toHaveBeenCalledWith('plasma', { low: [1, 0, 0, 1] });
+    });
+});

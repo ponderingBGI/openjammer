@@ -15,7 +15,9 @@
 export type CoreConst =
     | { type: 'number'; value: number }
     | { type: 'colour'; value: [number, number, number, number] }
-    | { type: 'text'; value: string };
+    | { type: 'text'; value: string }
+    /** An input told to hold nothing (`Const::Nothing` in `oj-core/src/text.rs`). */
+    | { type: 'nothing' };
 
 /** One op, with constants kept as the exact text the engine wrote. */
 export type CoreOp =
@@ -160,6 +162,7 @@ export function formatNumber(value: number): string {
 /** Read a constant from the text a patch holds for it. */
 export function parseConst(text: string): CoreConst {
     if (text.startsWith('"')) return { type: 'text', value: unquoteText(text) };
+    if (text === 'nothing') return { type: 'nothing' };
     if (text.includes(',')) {
         const parts = text.split(',').map(Number);
         if ((parts.length === 3 || parts.length === 4) && parts.every(Number.isFinite)) {
@@ -178,7 +181,10 @@ export function printConst(value: CoreConst): string {
         case 'number':
             return formatNumber(value.value);
         case 'colour':
-            return value.value.map(formatNumber).join(',');
+            // Written as the engine writes it: an opaque colour has three parts.
+            return (value.value[3] === 1 ? value.value.slice(0, 3) : value.value).map(formatNumber).join(',');
+        case 'nothing':
+            return 'nothing';
         case 'text':
             return quoteText(value.value);
     }

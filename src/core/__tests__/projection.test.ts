@@ -3,6 +3,7 @@ import { KNOWN_PLUGIN_IDS } from '../../engine/types';
 import { FACE_TABLE, OLD_TYPES_WITHOUT_KIND, faceForKind } from '../faces';
 import { lastPerInput } from '../coreGraph';
 import {
+    CORE_DRIVEN_KEY,
     addNodeLines,
     againLines,
     connectLines,
@@ -262,5 +263,18 @@ describe('intents become ops', () => {
             'wire osc3.audio -> lp3.audio',
         ]);
         expect(takeCopy(m, emptyOverlay(), ['nobody'])).toBeNull();
+    });
+
+    it('says which inputs a wire drives, and gives text and colour inputs to the generic face', () => {
+        const m = model([...WOBBLE, 'node join text.join a="hi there"', 'node plasma picture.plasma low=1,0,0']);
+        const slice = projectGraph(m, emptyOverlay());
+        expect(slice.nodes.get('lp')!.data[CORE_DRIVEN_KEY]).toEqual({ audio: 'osc.audio', cutoff: 'sweep.value' });
+        expect(slice.nodes.get('osc')!.data[CORE_DRIVEN_KEY]).toEqual({});
+        expect(slice.nodes.get('join')!.data).toMatchObject({ a: 'hi there', b: '', between: ' ' });
+        expect(slice.nodes.get('plasma')!.data).toMatchObject({ low: [1, 0, 0, 1], high: [1, 0.6, 0.1, 1] });
+        expect(dataLines(m, emptyOverlay(), 'join', { b: 'you "two"' })).toEqual({ lines: ['set join.b "you \\"two\\""'], ui: {} });
+        expect(dataLines(m, emptyOverlay(), 'plasma', { high: [0, 0.5, 2, 1] })).toEqual({ lines: ['set plasma.high 0,0.5,1'], ui: {} });
+        expect(dataLines(m, emptyOverlay(), 'plasma', { high: [0, 0.5, 1, 0.5] })).toEqual({ lines: ['set plasma.high 0,0.5,1,0.5'], ui: {} });
+        expect(dataLines(m, emptyOverlay(), 'plasma', { low: [1, 0, 0, 1] })).toEqual({ lines: [], ui: {} });
     });
 });
