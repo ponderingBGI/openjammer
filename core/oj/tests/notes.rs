@@ -561,6 +561,8 @@ fn from_midi(with: &str) -> String {
 
 #[test]
 fn a_device_pulled_out_with_a_key_down_lets_it_go() {
+    // It keeps a core busy: the tests that time the sound wait for it.
+    let _alone = QUIET.write().unwrap_or_else(|e| e.into_inner());
     let scratch = Scratch::new("pulled");
     let mut patch = Offline::new(&scratch, &from_midi("device=1"));
     patch.player.sandbox.notes.listed = vec![5];
@@ -574,6 +576,8 @@ fn a_device_pulled_out_with_a_key_down_lets_it_go() {
 
 #[test]
 fn a_key_up_reaches_the_node_its_key_down_did_when_what_it_hears_changed() {
+    // It keeps a core busy: the tests that time the sound wait for it.
+    let _alone = QUIET.write().unwrap_or_else(|e| e.into_inner());
     let scratch = Scratch::new("moved");
     // Another device is plugged in and listed before the one played.
     let mut patch = Offline::new(&scratch, &from_midi("device=1"));
@@ -603,6 +607,8 @@ fn a_key_up_reaches_the_node_its_key_down_did_when_what_it_hears_changed() {
 
 #[test]
 fn a_release_of_more_keys_than_a_block_holds_lets_every_one_go() {
+    // It keeps a core busy: the tests that time the sound wait for it.
+    let _alone = QUIET.write().unwrap_or_else(|e| e.into_inner());
     let scratch = Scratch::new("release");
     let keys = To::Node("m".into());
     // 63 keys go down and `off all` comes in the same block: 63 note-offs
@@ -638,6 +644,8 @@ fn a_release_of_more_keys_than_a_block_holds_lets_every_one_go() {
 
 #[test]
 fn a_device_pulled_out_with_its_pedal_down_lifts_it() {
+    // It keeps a core busy: the tests that time the sound wait for it.
+    let _alone = QUIET.write().unwrap_or_else(|e| e.into_inner());
     let scratch = Scratch::new("pedal");
     let mut patch = Offline::new(
         &scratch,
