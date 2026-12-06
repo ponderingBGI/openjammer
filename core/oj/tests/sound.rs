@@ -935,12 +935,8 @@ fn a_served_recorder_keeps_each_take_beside_the_patch_and_says_its_name() {
         (take.len() as f32 / 48_000.0 - seconds).abs() < 0.001,
         "{line}"
     );
-    // Found by a stretch of it, which a sample that comes again does not
-    // match by chance.
-    let prefix = &take[..take.len().min(64)];
-    let at = input
-        .windows(prefix.len())
-        .position(|w| w == prefix)
-        .expect("a piece of the input");
-    assert_eq!(&input[at..at + take.len()], &take[..]);
+    // A sample of the noise may come again earlier in it, so the piece is
+    // found by all of it.
+    let found = input.windows(take.len()).any(|piece| piece == &take[..]);
+    assert!(found, "the take is a piece of the input, sample for sample");
 }
