@@ -192,19 +192,26 @@ pub fn folder_now(dir: &Path) -> Result<[u8; 32], String> {
     Ok(hash.finish())
 }
 
-/// Whether a Rust compiler can be run here, asked once. Without one, only
+/// Whether a Rust compiler can be run here. One that was found is not asked
+/// for again; one that was not is looked for each time, so a compiler
+/// installed while `oj serve` runs is found at the next try. Without one, only
 /// kinds that are already built can run.
 pub fn compiler_present() -> bool {
-    static PRESENT: OnceLock<bool> = OnceLock::new();
-    *PRESENT.get_or_init(|| {
-        toolchain().is_some()
-            || Command::new("rustc")
-                .env_clear()
-                .envs(toolchain_env())
-                .arg("-V")
-                .output()
-                .is_ok_and(|out| out.status.success())
-    })
+    static PRESENT: AtomicBool = AtomicBool::new(false);
+    if PRESENT.load(Ordering::Relaxed) {
+        return true;
+    }
+    let found = toolchain().is_some()
+        || Command::new("rustc")
+            .env_clear()
+            .envs(toolchain_env())
+            .arg("-V")
+            .output()
+            .is_ok_and(|out| out.status.success());
+    if found {
+        PRESENT.store(true, Ordering::Relaxed);
+    }
+    found
 }
 
 /// The key of a module built ahead of time: everything that goes into it,

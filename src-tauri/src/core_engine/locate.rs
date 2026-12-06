@@ -258,6 +258,7 @@ pub fn find_core(places: &Places) -> Result<CoreFiles, String> {
             .find(|p| p.is_file())
     });
     let installed = places.resources.as_ref().map(|r| r.join("core"));
+    let named_home = env_oj_home.is_some();
     let oj_home = env_oj_home.or_else(|| {
         installed
             .clone()
@@ -267,9 +268,11 @@ pub fn find_core(places: &Places) -> Result<CoreFiles, String> {
     });
     // The installed kinds are copied to where `oj` can write (see
     // [`mirror_kinds`]); their prebuilt modules are read where they are
-    // installed. Without an installed folder, `oj` looks beside the kinds.
+    // installed. Without an installed folder, or with an `OJ_HOME` the person
+    // named, `oj` looks beside the kinds it runs.
     let prebuilt = places.env_prebuilt.as_ref().map(absolute).or_else(|| {
         installed
+            .filter(|_| !named_home)
             .map(|home| home.join("prebuilt"))
             .filter(|dir| dir.join("index").is_file())
     });
@@ -523,6 +526,14 @@ mod tests {
         );
         assert_eq!(found.oj_home, Some(resources.join("core")));
         assert_eq!(found.prebuilt, Some(resources.join("core/prebuilt")));
+        // With an OJ_HOME the person named, the installed modules are not
+        // handed over: `oj` looks beside the kinds it was told to run.
+        let named = find_core(&Places {
+            env_oj_home: Some(dir.join("home")),
+            ..places.clone()
+        })
+        .unwrap();
+        assert_eq!(named.prebuilt, None);
         // A folder with no index is not handed over; OJ_PREBUILT as the
         // person set it wins.
         std::fs::remove_file(resources.join("core/prebuilt/index")).unwrap();
