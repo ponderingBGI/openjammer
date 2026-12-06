@@ -542,6 +542,21 @@ Turning a value or dragging a node asks for many `set` ops in a row. The engine 
 
 The page is three plain files in `canvas/` with no build step. Not built yet in it: the `z`, size and colour of a place, going inside a kind made of a patch, and a canvas for a patch held by the page's own module without an engine.
 
+### In the desktop app
+
+The desktop app serves a patch itself in core mode, which is opt-in for now: `--core [PATCH]` or `OPENJAMMER_CORE=1`.
+
+```bash
+cargo build -p oj -p oj-plughost --features oj/cpal,oj/midir   # in core/
+OPENJAMMER_CORE=1 bun native                                    # or: openjammer --core ~/music/set
+```
+
+- **What it serves.** The patch or folder named after `--core`; else the project it served last; else `Documents/OpenJammer/Untitled`, made when missing. A folder serves `<folder name>.oj`, or the one patch in it. In the File menu, Open Project Folder and New Project ask for a folder in the system's chooser, and Open Default Project goes back to the first.
+- **How it runs.** The app starts `oj serve <patch> --ws 127.0.0.1:0 --play` (`--device <name>` instead of `--play` with `OPENJAMMER_CORE_DEVICE`, `null` for none), waits for `serving`, reads `<patch>.ws` and opens its window on `?core=1&desktop=1`. The page asks the app for the address and word over IPC, so the word is never in an address. The old engine is not started.
+- **When it crashes.** The app starts it again after 0.5, 1, 2, 4 and 8 seconds, and gives up when the fifth of those restarts fails too (a run of 30 seconds forgives the earlier failures). Each start makes a new word, so the app hands the page the new door and the page reconnects by itself. Once it gave up, the banner says why and offers to start it again.
+- **When the app ends.** The engine is told `stop` and killed if it has not gone in three seconds. On Linux the kernel also kills it when the app dies (`PR_SET_PDEATHSIG`); on Windows it runs in a job that closes with the app; on macOS a killed app leaves it running until it is stopped.
+- **Where it finds the core.** `OPENJAMMER_OJ` names an `oj`; else the app's resources (`core/bin/oj`, `core/bin/oj-plughost`, `core/kinds`, staged by `bun run build:core-bundle` and added with `tauri build --config src-tauri/tauri.core.conf.json`); else, in a development build, the newer of `core/target/release/oj` and `core/target/debug/oj`. The shipped kinds are handed over as `OJ_HOME`; installed ones are first copied to the app's data folder, since `oj` keeps its builds in `kinds/.cache` beside them and the resources are read-only. Kinds are still built with the computer's `rustc` on first use, so an installed app needs Rust with the `wasm32-unknown-unknown` target until kinds ship built.
+
 ## Merging two copies
 
 Two people, or a person and an agent, can edit copies of one patch apart and merge them afterwards. Nobody's copy is the main one.

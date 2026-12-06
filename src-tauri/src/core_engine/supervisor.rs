@@ -1,0 +1,784 @@
+//! Keeps one engine running: starts it, starts it again after a crash with a
+//! growing wait, gives up after a few failures in a row (and says so, so the
+//! interface can offer to try again), and stops it on exit.
+//!
+//! Every change of state is handed to a callback; the app turns it into the
+//! `core-engine` event, which is how the page learns a new door after a
+//! restart (each start of `oj serve` makes a new word, and may take a new port).
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use serde::Serialize;
+
+use super::process::{Door, Engine, EngineSpec};
+
+/// How often the supervisor looks at its engine.
+const TICK: Duration = Duration::from_millis(100);
+
+/// What the engine process is doing, as the page is told it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(
+    tag = "state",
+    rename_all = "kebab-case",
+    rename_all_fields = "camelCase"
+)]
+pub enum EngineStatus {
+    /// `oj serve` was started and has not said it serves yet.
+    Starting { patch: String, attempt: u32 },
+    /// Serving: pages reach it at `door`.
+    Running {
+        patch: String,
+        door: Door,
+        pid: u32,
+        /// How many times it was started again since it last ran well.
+        restarts: u32,
+    },
+    /// It stopped or could not start; it is started again in `in_ms`. That
+    /// start is restart number `attempt` of at most `max_attempts`.
+    Restarting {
+        patch: String,
+        attempt: u32,
+        max_attempts: u32,
+        in_ms: u64,
+        reason: String,
+    },
+    /// It was started again `attempts` times in a row (counted like
+    /// `Restarting::attempt`, so the first start is not among them), failed
+    /// each time, and is left stopped until someone asks again.
+    GaveUp {
+        patch: String,
+        attempts: u32,
+        reason: String,
+    },
+    /// Stopped on purpose (the app is closing).
+    Stopped { patch: String },
+}
+
+impl EngineStatus {
+    /// The patch this is about.
+    #[cfg(test)]
+    pub fn patch(&self) -> &str {
+        match self {
+            Self::Starting { patch, .. }
+            | Self::Running { patch, .. }
+            | Self::Restarting { patch, .. }
+            | Self::GaveUp { patch, .. }
+            | Self::Stopped { patch } => patch,
+        }
+    }
+}
+
+/// How long a stop waits for the engine before killing it. `oj` gives takes
+/// that have ended up to 5 s to be written when asked to stop, then up to
+/// 1 s more for the page to hear about them (`TAKES_PATIENCE` in
+/// `core/src/serve.rs`); this leaves room for both.
+pub const STOP_PATIENCE: Duration = Duration::from_secs(8);
+
+/// When to start again and when to give up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Policy {
+    /// The wait before the first restart; it doubles each time.
+    pub first_delay: Duration,
+    /// The longest wait.
+    pub max_delay: Duration,
+    /// Restarts in a row before giving up: the engine is started at most
+    /// `1 + max_attempts` times before it is left stopped.
+    pub max_attempts: u32,
+    /// A run at least this long counts as good: the count starts over.
+    pub healthy_after: Duration,
+    /// How long a polite stop is waited for before the engine is killed.
+    pub stop_patience: Duration,
+}
+
+impl Default for Policy {
+    fn default() -> Self {
+        Policy {
+            first_delay: Duration::from_millis(500),
+            max_delay: Duration::from_secs(8),
+            max_attempts: 5,
+            healthy_after: Duration::from_secs(30),
+            stop_patience: STOP_PATIENCE,
+        }
+    }
+}
+
+/// The count of failures in a row, and the wait each one earns.
+#[derive(Debug, Clone)]
+pub struct Backoff {
+    policy: Policy,
+    failures: u32,
+}
+
+impl Backoff {
+    pub fn new(policy: Policy) -> Self {
+        Backoff {
+            policy,
+            failures: 0,
+        }
+    }
+
+    /// The engine failed after running for `ran_for`: the wait before the
+    /// next start, or `None` to give up.
+    pub fn failed(&mut self, ran_for: Duration) -> Option<Duration> {
+        if ran_for >= self.policy.healthy_after {
+            self.failures = 0;
+        }
+        self.failures += 1;
+        if self.failures > self.policy.max_attempts {
+            return None;
+        }
+        let doubled = self
+            .policy
+            .first_delay
+            .saturating_mul(1u32 << (self.failures - 1).min(16));
+        Some(doubled.min(self.policy.max_delay))
+    }
+
+    /// Failures in a row so far.
+    pub fn failures(&self) -> u32 {
+        self.failures
+    }
+
+    /// Start counting again (someone asked for a restart).
+    pub fn reset(&mut self) {
+        self.failures = 0;
+    }
+}
+
+enum Ctl {
+    Stop,
+    /// With the ask's number (see `Supervisor::asked`).
+    Restart(u64),
+    /// With the ask's number.
+    Switch(PathBuf, u64),
+}
+
+/// A status with its place in the order of changes: the page keeps the
+/// newest it has seen, whether it came as an event or as an answer to asking.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Stamped {
+    /// Counts up by one with each change.
+    pub seq: u64,
+    #[serde(flatten)]
+    pub status: EngineStatus,
+}
+
+type Notify = Box<dyn Fn(&Stamped) + Send + Sync>;
+
+struct Shared {
+    status: Mutex<Stamped>,
+    changed: Condvar,
+    notify: Notify,
+}
+
+impl Shared {
+    fn set(&self, status: EngineStatus) {
+        let mut held = self.status.lock().unwrap_or_else(|p| p.into_inner());
+        held.seq += 1;
+        held.status = status;
+        self.changed.notify_all();
+        // Told while still held, so changes are told in the order they happen.
+        (self.notify)(&held);
+    }
+
+    /// Set `status` unless `stale()` holds, decided under the status lock.
+    /// Asks are numbered under the same lock (`Supervisor::ask`), so a status
+    /// for a start that a newer ask has called off is never published.
+    fn set_unless(&self, stale: &dyn Fn() -> bool, status: EngineStatus) -> bool {
+        let mut held = self.status.lock().unwrap_or_else(|p| p.into_inner());
+        if stale() {
+            return false;
+        }
+        held.seq += 1;
+        held.status = status;
+        self.changed.notify_all();
+        (self.notify)(&held);
+        true
+    }
+}
+
+/// The supervisor of one engine. Stopping it (or dropping it) stops the engine.
+pub struct Supervisor {
+    shared: Arc<Shared>,
+    tx: Mutex<mpsc::Sender<Ctl>>,
+    cancel: Arc<AtomicBool>,
+    /// Counts restarts and switches asked for: a start in flight when it
+    /// changes is called off, so the newer ask does not wait for it.
+    asked: Arc<AtomicU64>,
+    thread: Mutex<Option<JoinHandle<()>>>,
+}
+
+impl Supervisor {
+    /// Start supervising: the engine is started at once, on the supervisor's
+    /// own thread (which also makes it the engine's parent thread, see
+    /// `process::die_with_parent`).
+    pub fn start(spec: EngineSpec, policy: Policy, notify: Notify) -> Supervisor {
+        let shared = Arc::new(Shared {
+            status: Mutex::new(Stamped {
+                seq: 0,
+                status: EngineStatus::Starting {
+                    patch: spec.patch.display().to_string(),
+                    attempt: 1,
+                },
+            }),
+            changed: Condvar::new(),
+            notify,
+        });
+        let (tx, rx) = mpsc::channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let asked = Arc::new(AtomicU64::new(0));
+        let thread = {
+            let shared = shared.clone();
+            let cancel = cancel.clone();
+            let asked = asked.clone();
+            std::thread::Builder::new()
+                .name("oj-supervisor".into())
+                .spawn(move || run(spec, policy, &shared, &rx, &cancel, &asked))
+                .ok()
+        };
+        if thread.is_none() {
+            shared.set(EngineStatus::GaveUp {
+                patch: String::new(),
+                attempts: 0,
+                reason: "could not start the supervisor's thread".into(),
+            });
+        }
+        Supervisor {
+            shared,
+            tx: Mutex::new(tx),
+            cancel,
+            asked,
+            thread: Mutex::new(thread),
+        }
+    }
+
+    /// What the engine is doing now.
+    pub fn status(&self) -> Stamped {
+        self.shared
+            .status
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone()
+    }
+
+    /// Wait until the status passes `test`, or `timeout` runs out; the status
+    /// then.
+    #[cfg(test)]
+    pub fn wait_for(
+        &self,
+        timeout: Duration,
+        test: impl Fn(&EngineStatus) -> bool,
+    ) -> EngineStatus {
+        let held = self.shared.status.lock().unwrap_or_else(|p| p.into_inner());
+        let (held, _) = self
+            .shared
+            .changed
+            .wait_timeout_while(held, timeout, |s| !test(&s.status))
+            .unwrap_or_else(|p| p.into_inner());
+        held.status.clone()
+    }
+
+    fn send(&self, ctl: Ctl) {
+        let tx = self.tx.lock().unwrap_or_else(|p| p.into_inner());
+        let _ = tx.send(ctl);
+    }
+
+    /// Number a restart or switch and send it. Numbered under the status
+    /// lock, so no status of a start it calls off is published after it.
+    fn ask(&self, ctl: impl FnOnce(u64) -> Ctl) {
+        let _held = self.shared.status.lock().unwrap_or_else(|p| p.into_inner());
+        let number = self.asked.fetch_add(1, Ordering::SeqCst) + 1;
+        self.send(ctl(number));
+    }
+
+    /// Start the engine again now, counting from zero: after giving up, or
+    /// when a person asks.
+    pub fn restart(&self) {
+        self.ask(Ctl::Restart);
+    }
+
+    /// Serve another patch: the engine is stopped and started on it.
+    pub fn switch(&self, patch: PathBuf) {
+        self.ask(|number| Ctl::Switch(patch, number));
+    }
+
+    /// Stop the engine and the supervisor; waits for both. Safe to call twice.
+    pub fn stop(&self) {
+        self.cancel.store(true, Ordering::SeqCst);
+        self.send(Ctl::Stop);
+        let thread = self.thread.lock().unwrap_or_else(|p| p.into_inner()).take();
+        if let Some(thread) = thread {
+            let _ = thread.join();
+        }
+    }
+}
+
+impl Drop for Supervisor {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+fn run(
+    mut spec: EngineSpec,
+    policy: Policy,
+    shared: &Shared,
+    rx: &mpsc::Receiver<Ctl>,
+    cancel: &AtomicBool,
+    asked: &AtomicU64,
+) {
+    let mut engine: Option<Engine> = None;
+    let mut backoff = Backoff::new(policy);
+    let mut started_at = Instant::now();
+    let mut next_start = Some(Instant::now());
+    // The number of the last restart or switch read from `rx`. While a newer
+    // one waits there, nothing is started for the older.
+    let mut heard: u64 = 0;
+    let patch_of = |spec: &EngineSpec| spec.patch.display().to_string();
+    loop {
+        if engine.is_none()
+            && next_start.is_some_and(|at| Instant::now() >= at)
+            && !cancel.load(Ordering::SeqCst)
+            && asked.load(Ordering::SeqCst) == heard
+        {
+            next_start = None;
+            // A stop, or a restart or switch newer than the one this start is
+            // for (read from `rx` below), calls this start off.
+            let ask = heard;
+            let called_off =
+                || cancel.load(Ordering::SeqCst) || asked.load(Ordering::SeqCst) != ask;
+            shared.set(EngineStatus::Starting {
+                patch: patch_of(&spec),
+                attempt: backoff.failures() + 1,
+            });
+            match Engine::start(&spec, &called_off) {
+                Ok(started) if called_off() => {
+                    started.stop(policy.stop_patience);
+                }
+                Ok(started) => {
+                    started_at = Instant::now();
+                    let running = EngineStatus::Running {
+                        patch: patch_of(&spec),
+                        door: started.door.clone(),
+                        pid: started.pid(),
+                        restarts: backoff.failures(),
+                    };
+                    if shared.set_unless(&called_off, running) {
+                        engine = Some(started);
+                    } else {
+                        started.stop(policy.stop_patience);
+                    }
+                }
+                Err(reason) if !called_off() => {
+                    tracing::warn!(target: "core", "the engine could not start: {reason}");
+                    next_start =
+                        failed(&mut backoff, &policy, shared, &spec, reason, Duration::ZERO);
+                }
+                Err(_) => {}
+            }
+        }
+        match rx.recv_timeout(TICK) {
+            Ok(Ctl::Stop) | Err(RecvTimeoutError::Disconnected) => {
+                if let Some(running) = engine.take() {
+                    let how = running.stop(policy.stop_patience);
+                    tracing::info!(target: "core", "the engine stopped: {how}");
+                }
+                shared.set(EngineStatus::Stopped {
+                    patch: patch_of(&spec),
+                });
+                return;
+            }
+            Ok(Ctl::Restart(number)) => {
+                heard = number;
+                if let Some(running) = engine.take() {
+                    running.stop(policy.stop_patience);
+                }
+                backoff.reset();
+                next_start = Some(Instant::now());
+            }
+            Ok(Ctl::Switch(patch, number)) => {
+                heard = number;
+                if let Some(running) = engine.take() {
+                    running.stop(policy.stop_patience);
+                }
+                spec.patch = patch;
+                backoff.reset();
+                next_start = Some(Instant::now());
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+        }
+        if let Some(running) = engine.as_mut() {
+            if let Some(how) = running.exited() {
+                // Measured before `last_words`, which waits a little.
+                let ran_for = started_at.elapsed();
+                let reason = format!("the engine stopped ({how}){}", running.last_words());
+                tracing::warn!(target: "core", "{reason}");
+                engine = None;
+                next_start = failed(&mut backoff, &policy, shared, &spec, reason, ran_for);
+            }
+        }
+    }
+}
+
+/// Count a failure, say what comes next, and return when to start again.
+fn failed(
+    backoff: &mut Backoff,
+    policy: &Policy,
+    shared: &Shared,
+    spec: &EngineSpec,
+    reason: String,
+    ran_for: Duration,
+) -> Option<Instant> {
+    let patch = spec.patch.display().to_string();
+    match backoff.failed(ran_for) {
+        Some(wait) => {
+            shared.set(EngineStatus::Restarting {
+                patch,
+                attempt: backoff.failures(),
+                max_attempts: policy.max_attempts,
+                in_ms: u64::try_from(wait.as_millis()).unwrap_or(u64::MAX),
+                reason,
+            });
+            Some(Instant::now() + wait)
+        }
+        None => {
+            shared.set(EngineStatus::GaveUp {
+                patch,
+                attempts: backoff.failures() - 1,
+                reason,
+            });
+            None
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[cfg(unix)]
+    use super::super::process::tests::alive;
+    use super::super::process::tests::{real_oj, scratch, spec};
+    use super::*;
+
+    fn quick() -> Policy {
+        Policy {
+            first_delay: Duration::from_millis(50),
+            max_delay: Duration::from_millis(200),
+            max_attempts: 3,
+            healthy_after: Duration::from_secs(10),
+            stop_patience: Duration::from_secs(3),
+        }
+    }
+
+    #[test]
+    fn waits_double_up_to_a_cap_then_it_gives_up() {
+        let mut backoff = Backoff::new(Policy {
+            first_delay: Duration::from_millis(500),
+            max_delay: Duration::from_secs(2),
+            max_attempts: 4,
+            healthy_after: Duration::from_secs(30),
+            stop_patience: Duration::from_secs(1),
+        });
+        let quickly = Duration::from_secs(1);
+        assert_eq!(backoff.failed(quickly), Some(Duration::from_millis(500)));
+        assert_eq!(backoff.failed(quickly), Some(Duration::from_secs(1)));
+        assert_eq!(backoff.failed(quickly), Some(Duration::from_secs(2)));
+        assert_eq!(backoff.failed(quickly), Some(Duration::from_secs(2)));
+        assert_eq!(backoff.failed(quickly), None);
+        backoff.reset();
+        assert_eq!(backoff.failed(quickly), Some(Duration::from_millis(500)));
+    }
+
+    #[test]
+    fn a_long_good_run_forgives_earlier_failures() {
+        let mut backoff = Backoff::new(Policy::default());
+        for _ in 0..4 {
+            backoff.failed(Duration::ZERO);
+        }
+        assert_eq!(backoff.failures(), 4);
+        assert_eq!(
+            backoff.failed(Duration::from_secs(60)),
+            Some(Duration::from_millis(500))
+        );
+        assert_eq!(backoff.failures(), 1);
+    }
+
+    #[test]
+    fn the_status_the_page_reads_is_tagged_and_camel_cased() {
+        let status = EngineStatus::Restarting {
+            patch: "/x/song.oj".into(),
+            attempt: 2,
+            max_attempts: 5,
+            in_ms: 1000,
+            reason: "the engine stopped".into(),
+        };
+        assert_eq!(
+            serde_json::to_value(&status).unwrap(),
+            serde_json::json!({
+                "state": "restarting", "patch": "/x/song.oj", "attempt": 2,
+                "maxAttempts": 5, "inMs": 1000, "reason": "the engine stopped"
+            })
+        );
+        let running = EngineStatus::Running {
+            patch: "/x/song.oj".into(),
+            door: Door {
+                url: "ws://127.0.0.1:1".into(),
+                word: "w".into(),
+            },
+            pid: 7,
+            restarts: 0,
+        };
+        assert_eq!(
+            serde_json::to_value(&running).unwrap()["door"],
+            serde_json::json!({ "url": "ws://127.0.0.1:1", "word": "w" })
+        );
+        assert_eq!(
+            serde_json::to_value(EngineStatus::GaveUp {
+                patch: "p".into(),
+                attempts: 5,
+                reason: "r".into()
+            })
+            .unwrap()["state"],
+            "gave-up"
+        );
+        assert_eq!(
+            serde_json::to_value(Stamped {
+                seq: 3,
+                status: EngineStatus::Stopped { patch: "p".into() }
+            })
+            .unwrap(),
+            serde_json::json!({ "seq": 3, "state": "stopped", "patch": "p" })
+        );
+    }
+
+    fn running(status: &EngineStatus) -> Option<(Door, u32)> {
+        match status {
+            EngineStatus::Running { door, pid, .. } => Some((door.clone(), *pid)),
+            _ => None,
+        }
+    }
+
+    fn recorder() -> (Arc<Mutex<Vec<EngineStatus>>>, Notify) {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let into = seen.clone();
+        (
+            seen,
+            Box::new(move |s: &Stamped| into.lock().unwrap().push(s.status.clone())),
+        )
+    }
+
+    // `kill` and `alive` are Unix fixtures; Windows CI only builds this crate.
+    #[cfg(unix)]
+    #[test]
+    fn a_crashed_engine_is_started_again_with_a_new_door() {
+        let Some(oj) = real_oj() else { return };
+        let dir = scratch("supervise");
+        let patch = dir.join("song.oj");
+        std::fs::write(&patch, "").unwrap();
+        let (seen, notify) = recorder();
+        let supervisor = Supervisor::start(spec(oj, patch.clone()), quick(), notify);
+        let first = supervisor.wait_for(Duration::from_secs(120), |s| running(s).is_some());
+        let (door, pid) = running(&first).expect("the engine serves");
+
+        // The engine crashes.
+        unsafe_kill(pid);
+        let again = supervisor.wait_for(Duration::from_secs(120), |s| {
+            running(s).is_some_and(|(_, p)| p != pid)
+        });
+        let (new_door, new_pid) = running(&again).expect("it serves again");
+        assert_ne!(new_pid, pid);
+        assert_ne!(new_door.word, door.word, "each start makes a new word");
+        assert!(
+            matches!(again, EngineStatus::Running { restarts: 1, .. }),
+            "{again:?}"
+        );
+        {
+            let seen = seen.lock().unwrap();
+            assert!(
+                seen.iter().any(|s| matches!(
+                    s,
+                    EngineStatus::Restarting {
+                        attempt: 1,
+                        max_attempts: 3,
+                        in_ms: 50,
+                        ..
+                    }
+                )),
+                "{seen:?}"
+            );
+        }
+
+        supervisor.stop();
+        assert!(matches!(
+            supervisor.status().status,
+            EngineStatus::Stopped { .. }
+        ));
+        assert!(!alive(new_pid), "stopping the supervisor stops the engine");
+        assert!(!crate::core_engine::process::beside(&patch, ".ws").exists());
+        supervisor.stop();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn an_engine_that_never_starts_is_given_up_and_can_be_tried_again() {
+        let Some(oj) = real_oj() else { return };
+        let dir = scratch("giveup");
+        let patch = dir.join("song.oj");
+        std::fs::write(&patch, "node a no.such.kind\n").unwrap();
+        let (seen, notify) = recorder();
+        let supervisor = Supervisor::start(spec(oj, patch.clone()), quick(), notify);
+        let gave_up = supervisor.wait_for(Duration::from_secs(60), |s| {
+            matches!(s, EngineStatus::GaveUp { .. })
+        });
+        match &gave_up {
+            EngineStatus::GaveUp {
+                attempts, reason, ..
+            } => {
+                assert_eq!(*attempts, 3);
+                assert!(reason.contains("no.such.kind"), "{reason}");
+            }
+            other => panic!("expected to give up, got {other:?}"),
+        }
+        let starts = seen
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|s| matches!(s, EngineStatus::Starting { .. }))
+            .count();
+        assert_eq!(starts, 4, "one start and three restarts");
+        // It stays given up: nothing more is tried.
+        std::thread::sleep(Duration::from_millis(400));
+        assert!(matches!(
+            supervisor.status().status,
+            EngineStatus::GaveUp { .. }
+        ));
+
+        // The patch is mended and someone asks again.
+        std::fs::write(&patch, "").unwrap();
+        supervisor.restart();
+        let back = supervisor.wait_for(Duration::from_secs(120), |s| running(s).is_some());
+        assert!(running(&back).is_some(), "{back:?}");
+        supervisor.stop();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn switching_serves_another_patch_and_lets_the_first_go() {
+        let Some(oj) = real_oj() else { return };
+        let dir = scratch("switch");
+        let first = dir.join("a.oj");
+        let second = dir.join("b.oj");
+        std::fs::write(&first, "").unwrap();
+        std::fs::write(&second, "").unwrap();
+        let supervisor = Supervisor::start(spec(oj, first.clone()), quick(), Box::new(|_| {}));
+        let (_, pid) =
+            running(&supervisor.wait_for(Duration::from_secs(120), |s| running(s).is_some()))
+                .unwrap();
+        supervisor.switch(second.clone());
+        let now = supervisor.wait_for(Duration::from_secs(120), |s| {
+            running(s).is_some() && s.patch() == second.display().to_string()
+        });
+        assert_eq!(now.patch(), second.display().to_string());
+        #[cfg(unix)]
+        assert!(!alive(pid));
+        assert!(!crate::core_engine::process::beside(&first, ".ws").exists());
+        drop(supervisor);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A program that never says it serves: a first start that takes long.
+    #[cfg(unix)]
+    fn never_serves(dir: &std::path::Path) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let slow = dir.join("slow.sh");
+        std::fs::write(&slow, "#!/bin/sh\nexec sleep 30\n").unwrap();
+        std::fs::set_permissions(&slow, std::fs::Permissions::from_mode(0o755)).unwrap();
+        slow
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_switch_does_not_wait_for_a_start_in_flight() {
+        let dir = scratch("inflight");
+        let mut slow = spec(never_serves(&dir), dir.join("a.oj"));
+        slow.ready_within = Duration::from_secs(30);
+        let (seen, notify) = recorder();
+        let supervisor = Supervisor::start(slow, quick(), notify);
+        supervisor.wait_for(Duration::from_secs(5), |s| {
+            matches!(s, EngineStatus::Starting { .. })
+        });
+        std::thread::sleep(Duration::from_millis(200));
+        let b = dir.join("b.oj").display().to_string();
+        let asked = Instant::now();
+        supervisor.switch(dir.join("b.oj"));
+        let now = supervisor.wait_for(
+            Duration::from_secs(10),
+            |s| matches!(s, EngineStatus::Starting { patch, .. } if *patch == b),
+        );
+        assert_eq!(now.patch(), b, "{now:?}");
+        assert!(
+            asked.elapsed() < Duration::from_secs(3),
+            "the switch waited {:?}",
+            asked.elapsed()
+        );
+        // The start that was called off is not a failure and does not restart.
+        assert!(
+            !seen
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|s| matches!(s, EngineStatus::Restarting { .. })),
+            "{:?}",
+            seen.lock().unwrap()
+        );
+        let stopping = Instant::now();
+        supervisor.stop();
+        assert!(stopping.elapsed() < Duration::from_secs(3));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Two switches asked for one after the other: the start for the first
+    /// does not hold the second up.
+    #[cfg(unix)]
+    #[test]
+    fn a_second_switch_does_not_wait_for_the_first() {
+        let dir = scratch("twoswitches");
+        let mut slow = spec(never_serves(&dir), dir.join("a.oj"));
+        slow.ready_within = Duration::from_secs(30);
+        let (_seen, notify) = recorder();
+        let supervisor = Supervisor::start(slow, quick(), notify);
+        supervisor.wait_for(Duration::from_secs(5), |s| {
+            matches!(s, EngineStatus::Starting { .. })
+        });
+        std::thread::sleep(Duration::from_millis(200));
+        let c = dir.join("c.oj").display().to_string();
+        let asked = Instant::now();
+        supervisor.switch(dir.join("b.oj"));
+        supervisor.switch(dir.join("c.oj"));
+        let now = supervisor.wait_for(
+            Duration::from_secs(10),
+            |s| matches!(s, EngineStatus::Starting { patch, .. } if *patch == c),
+        );
+        assert_eq!(now.patch(), c, "{now:?}");
+        assert!(
+            asked.elapsed() < Duration::from_secs(3),
+            "the second switch waited {:?}",
+            asked.elapsed()
+        );
+        supervisor.stop();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    fn unsafe_kill(pid: u32) {
+        let status = std::process::Command::new("kill")
+            .args(["-9", &pid.to_string()])
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+}

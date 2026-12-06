@@ -225,3 +225,28 @@ describe('the project store asks nothing natively', () => {
         vi.unstubAllGlobals();
     });
 });
+
+const { _resetCoreModeForTests } = await import('../../../core/coreSwitch');
+
+describe('New Project in the desktop app on the core', () => {
+    afterEach(() => {
+        _resetCoreModeForTests(undefined);
+        window.history.replaceState(null, '', '/');
+        delete (window as unknown as { __TAURI__?: unknown }).__TAURI__;
+    });
+
+    it('asks the app for a folder, from the palette as from the File menu', async () => {
+        _resetCoreModeForTests(true);
+        window.history.replaceState(null, '', '/?core=1&desktop=1');
+        const invoke = vi.fn(async () => '/music/new/new.oj');
+        (window as unknown as { __TAURI__: unknown }).__TAURI__ = { core: { invoke }, event: { listen: vi.fn() } };
+        ask('new');
+        expect(invoke).toHaveBeenCalledWith('core_project', { choice: 'new' });
+        expect(useNewProjectDialog.getState().intent).toBeNull();
+    });
+
+    it('keeps the browser dialog everywhere else', () => {
+        ask('new');
+        expect(useNewProjectDialog.getState().intent).toBe('new');
+    });
+});

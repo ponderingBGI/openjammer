@@ -25,13 +25,14 @@ export class TauriWebDriver {
         return payload.value;
     }
 
-    async start(application: string, webviewUserDataFolder?: string): Promise<void> {
+    async start(application: string, webviewUserDataFolder?: string, args?: string[]): Promise<void> {
         const reply = await this.request<{ sessionId?: string } & Record<string, unknown>>('POST', '/session', {
             capabilities: {
                 alwaysMatch: {
                     browserName: 'wry',
                     'tauri:options': {
                         application,
+                        ...(args ? { args } : {}),
                         ...(webviewUserDataFolder
                             ? { webviewOptions: { userDataFolder: webviewUserDataFolder } }
                             : {}),

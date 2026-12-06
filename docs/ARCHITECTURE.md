@@ -67,6 +67,7 @@ bun run build
 bun native                    # run the desktop app: Vite HMR + ojcore-native, fast scaffold plugin host
 bun native --all              # same app with full JUCE VST3/CLAP/AU host (heavy first build)
 bun native --engine           # windowless Rust/DSP inner-loop via bacon
+OPENJAMMER_CORE=1 bun native  # the app on the new core: serves a patch with core/'s `oj serve` (core/README.md, "In the desktop app")
 bun run tauri build --features plugin-host-juce  # local installer matching release plugin hosting
 ```
 

@@ -75,6 +75,12 @@ serde_json = "1.0.150"
 tracing = { workspace = true }
 tracing-appender = { workspace = true }
 
+# --- the new core's desktop half (D1/F1) --------------------------------------
+# Core mode (`--core`, `OPENJAMMER_CORE=1`) asks the person for a project folder
+# with the system's folder chooser. Called from Rust only (no JS permission is
+# granted), so the page can ask to open a project but never names a path itself.
+tauri-plugin-dialog = "2.7.3"
+
 [features]
 # Fast local default: the native app opens with the real ojcore engine but the
 # third-party plugin host in scaffold mode (scan returns empty, no CMake/JUCE
@@ -122,6 +128,9 @@ expect_used = "deny"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 landlock = "0.4"
+# `PR_SET_PDEATHSIG` for the core engine (`oj serve`): the kernel kills it when
+# the app dies, so a killed app leaves no engine playing behind it.
+libc = "0.2.186"
 
 # --- Windows process hygiene (Phase 4) ---------------------------------------
 # Job Object APIs so the Pi agent child is reaped WHOLE-TREE on kill/drop (a bare

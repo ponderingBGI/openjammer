@@ -818,7 +818,7 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// the job — the Pi child AND any descendants it spawned — closing the orphan gap
 /// `Child::kill()` leaves on Windows.
 #[cfg(windows)]
-struct JobObject(windows_sys::Win32::Foundation::HANDLE);
+pub(crate) struct JobObject(windows_sys::Win32::Foundation::HANDLE);
 
 // The job handle is only ever created, assigned to once, and closed on drop, all
 // from the control thread that owns the `WarmChild`. The raw `HANDLE` (a pointer)
@@ -833,7 +833,7 @@ unsafe impl Send for JobObject {}
 impl JobObject {
     /// Create a kill-on-close job. Returns `None` if the OS refuses (best-effort:
     /// a missing job degrades to today's single-process kill, never a failed spawn).
-    fn create_kill_on_close() -> Option<Self> {
+    pub(crate) fn create_kill_on_close() -> Option<Self> {
         use windows_sys::Win32::System::JobObjects::{
             CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject,
             JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
@@ -866,7 +866,7 @@ impl JobObject {
     }
 
     /// Adopt `child` (and thus its future descendants) into the job. Best-effort.
-    fn assign(&self, child: &Child) -> bool {
+    pub(crate) fn assign(&self, child: &Child) -> bool {
         use std::os::windows::io::AsRawHandle;
         use windows_sys::Win32::System::JobObjects::AssignProcessToJobObject;
 

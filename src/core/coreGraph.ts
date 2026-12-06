@@ -590,18 +590,27 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     return binding;
 }
 
-/** Start the switch's path: connect to the engine named in the address and attach the store. */
-export async function startCoreMode(target: CoreTarget): Promise<CoreGraphBinding> {
+/**
+ * Attach the store to a session on `target` and start connecting. The binding
+ * is there at once, so a newer door can retarget it before the first
+ * conversation got anywhere; `connected` settles when that one does.
+ */
+export function openCoreMode(target: CoreTarget): { binding: CoreGraphBinding; connected: Promise<void> } {
     const session = new CoreSession({ url: target.url, word: target.word });
     const binding = attachCoreGraph(session);
     if (typeof navigator !== 'undefined' && navigator.webdriver) {
         (window as unknown as { __ojCore?: CoreGraphBinding }).__ojCore = binding;
     }
-    try {
-        await session.connect();
-    } catch (error) {
+    const connected = session.connect().catch((error: unknown) => {
         log.error('the core engine could not be reached', { error: error instanceof Error ? error.message : String(error) });
-    }
+    });
+    return { binding, connected };
+}
+
+/** Start the switch's path: connect to the engine named in the address and attach the store. */
+export async function startCoreMode(target: CoreTarget): Promise<CoreGraphBinding> {
+    const { binding, connected } = openCoreMode(target);
+    await connected;
     return binding;
 }
 

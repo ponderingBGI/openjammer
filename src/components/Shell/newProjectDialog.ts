@@ -16,7 +16,10 @@
  *     THIS song into it. Nothing is cleared.
  */
 
+import { toast } from 'sonner';
 import { create } from 'zustand';
+import { inDesktopCore } from '../../core/coreSwitch';
+import { askDesktopProject, type DesktopProjectChoice } from '../../core/desktopBridge';
 
 export type NewProjectIntent = 'new' | 'save-current';
 
@@ -50,8 +53,23 @@ export function newProjectInvoker(): HTMLElement | null {
     return invoker && invoker.isConnected ? invoker : null;
 }
 
-/** Ask the menu bar to raise the New Project dialog. A CALL, never an event. */
+/** Ask the desktop app for a project in the system's chooser; say it when that fails. */
+export function askDesktopProjectOrSay(choice: DesktopProjectChoice): void {
+    askDesktopProject(choice).catch((err: unknown) => {
+        toast.error('The project could not be opened', { description: err instanceof Error ? err.message : String(err) });
+    });
+}
+
+/**
+ * Ask the menu bar to raise the New Project dialog. A CALL, never an event.
+ * In the desktop app on the core a new project is a folder the app serves, so
+ * `'new'` asks the app for one (File menu and palette alike).
+ */
 export function requestNewProject(intent: NewProjectIntent = 'new'): void {
+    if (intent === 'new' && inDesktopCore()) {
+        askDesktopProjectOrSay('new');
+        return;
+    }
     const active = typeof document === 'undefined' ? null : document.activeElement;
     invoker = active instanceof HTMLElement && active !== document.body ? active : null;
     useNewProjectDialog.getState().open(intent);

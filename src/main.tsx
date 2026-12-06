@@ -12,7 +12,7 @@ import { recoverFromStaleBundle } from './utils/staleBundleGuard'
 import './components/AppErrorBoundary.css'
 import { installE2EBridge } from './test/e2eBridge'
 import { PluginWindowShell } from './components/Plugins/PluginWindowShell'
-import { isCoreMode, readCoreTarget, type CoreTarget } from './core/coreSwitch'
+import { isCoreMode, isDesktopCore, readCoreTarget, type CoreTarget } from './core/coreSwitch'
 import { provideCoreParts } from './core/coreParts'
 import { useCoreRuntime } from './core/coreRuntime'
 
@@ -61,7 +61,20 @@ function coreUnreachable(error: unknown) {
   useCoreRuntime.setState({ status: 'closed', detail: error instanceof Error ? error.message : String(error) })
 }
 
-if (isCoreMode()) {
+if (isCoreMode() && isDesktopCore(window.location)) {
+  // The desktop app serves the patch and hands the door over IPC, again after
+  // each restart of its engine (`desktopEngine.ts`).
+  void import('./core/coreMode')
+    .then((core) => {
+      provideCoreParts(core.CORE_PARTS)
+      const bridge = core.tauriBridge()
+      if (!bridge) throw new Error('desktop=1 is the desktop app’s page: this is not the desktop app')
+      // Mounting does not wait for the engine; a failure to follow it is said.
+      core.followDesktopEngine(bridge, { open: (target) => core.openCoreMode(target).binding }).catch(coreUnreachable)
+    })
+    .catch(coreUnreachable)
+    .then(mount)
+} else if (isCoreMode()) {
   let target: CoreTarget | null = null
   try {
     target = readCoreTarget(window.location)

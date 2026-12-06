@@ -32,6 +32,7 @@
     "oj": "bun scripts/oj/index.ts",
     "build": "tsc -b && vite build",
     "build:pi-runtime": "bun scripts/build-pi-runtime.ts",
+    "build:core-bundle": "bun scripts/build-core-bundle.ts",
     "tokens": "bun ./packages/oj-tokens/build.mjs",
     "ladle": "ladle serve",
     "ladle:build": "ladle build",

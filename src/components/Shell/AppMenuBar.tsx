@@ -25,7 +25,8 @@ import { keyComboToString, useKeybindingsStore } from '../../store/keybindingsSt
 import { Button, Callout, Input } from '@openjammer/oj-ui';
 import { useConfirmFocus } from './confirmFocus';
 import { engineKeepsThePatch } from './saveProjectNow';
-import { newProjectInvoker, requestNewProject, useNewProjectDialog, type NewProjectIntent } from './newProjectDialog';
+import { inDesktopCore } from '../../core/coreSwitch';
+import { askDesktopProjectOrSay, newProjectInvoker, requestNewProject, useNewProjectDialog, type NewProjectIntent } from './newProjectDialog';
 import { isTauri } from '../../audio/executor';
 
 /**
@@ -208,6 +209,10 @@ export function AppMenuBar() {
     const openRecentProject = useProjectStore((s) => s.openRecentProject);
     const saveProject = useProjectStore((s) => s.saveProject);
     const closeProject = useProjectStore((s) => s.closeProject);
+    // The desktop app on the core (`?core=1&desktop=1`): a project is a folder
+    // the app serves with `oj serve`, chosen in the system's folder chooser.
+    const desktopCore = inDesktopCore();
+    const askProject = askDesktopProjectOrSay;
 
     // Continuous sources (loopers). The transport GESTURE plays the song when one
     // exists, so this stays reachable here — consolidating the gesture must never
@@ -351,9 +356,14 @@ export function AppMenuBar() {
         }
     }, [createProject, saveProject, clearGraph, resetView]);
 
+    // In the desktop app on the core this asks the app (`requestNewProject`).
     const handleNewProject = useCallback(() => requestNewProject('new'), []);
 
     const handleOpenProject = useCallback(async () => {
+        if (desktopCore) {
+            askProject('open');
+            return;
+        }
         if (!projectIsSupported) {
             toast.error('File System Access API is not supported in this browser. Use Chrome or Edge for local project folders.');
             return;
@@ -397,7 +407,7 @@ export function AppMenuBar() {
                 }
             }
         }
-    }, [projectIsSupported, openProject, loadGraph, clearGraph, resetView, runNewProject]);
+    }, [desktopCore, askProject, projectIsSupported, openProject, loadGraph, clearGraph, resetView, runNewProject]);
 
     const handleSaveProject = useCallback(async () => {
         // On the core the engine writes the patch; Save must not write its projection into a project.
@@ -460,8 +470,28 @@ export function AppMenuBar() {
 
     // Menu definitions
     const fileMenuItems: MenuItemOrSeparator[] = [
+        // Desktop on the core: the app serves a project folder.
+        ...(desktopCore ? [
+            {
+                id: 'new-project',
+                label: 'New Project...',
+                shortcut: `${cmdKey}+Shift+N`,
+                onClick: handleNewProject,
+            },
+            {
+                id: 'open-project',
+                label: 'Open Project Folder...',
+                shortcut: `${cmdKey}+Shift+O`,
+                onClick: handleOpenProject,
+            },
+            {
+                id: 'open-default-project',
+                label: 'Open Default Project',
+                onClick: () => askProject('default'),
+            },
+        ] as MenuItemOrSeparator[] : []),
         // Project section (Chrome/Edge only)
-        ...(projectIsSupported ? [
+        ...(projectIsSupported && !desktopCore ? [
             {
                 id: 'new-project',
                 label: 'New Project...',
