@@ -1,0 +1,56 @@
+import { describe, expect, it } from 'vitest';
+import type { Kind } from '../../../core/protocol';
+import { filterBrowserItems } from '../browserModel';
+import { coreBrowserItems, describeKind, goesOnAWire, pluginFamily } from '../coreBrowser';
+
+const stream = (name: string, formats?: string[]) => ({ name, flow: 'stream' as const, type: 'audio', ...(formats ? { formats } : {}) });
+const value = (name: string) => ({ name, flow: 'value' as const, type: 'number', default: 0, min: 0, max: 1 });
+
+const filter: Kind = { id: 'audio.filter', dir: null, in: [stream('audio'), value('cutoff')], out: [stream('audio')] };
+const lfo: Kind = { id: 'ctl.lfo', dir: null, in: [value('rate')], out: [{ name: 'value', flow: 'value', type: 'number' }] };
+const verb: Kind = {
+    id: 'clap.com.acme.verb', dir: null, in: [stream('audio', ['2']), { name: 'state', flow: 'value', type: 'bytes' }, value('mix'), { name: 'more', flow: 'value', type: 'text' }], out: [stream('audio', ['2'])],
+    plugin: { format: 'clap', id: 'com.acme.verb', name: 'Big Verb', vendor: 'Acme', instrument: false, installed: true, features: ['audio-effect', 'reverb', 'stereo'] },
+};
+const synth: Kind = {
+    id: 'clap.com.acme.synth', dir: null, in: [{ name: 'notes', flow: 'event', type: 'note' }, value('level')], out: [stream('audio', ['1'])],
+    plugin: { format: 'clap', id: 'com.acme.synth', name: 'Tiny Synth', vendor: 'Acme', instrument: true, installed: true },
+};
+const gone: Kind = { ...verb, id: 'clap.com.acme.gone', plugin: { ...verb.plugin!, name: 'Gone', installed: false } };
+
+describe('the Browser on the core', () => {
+    it('lists built-in kinds and installed plugins, never a plugin that is missing here', () => {
+        const items = coreBrowserItems([filter, lfo, verb, synth, gone], 'browse');
+        expect(items.map((item) => [item.name, item.source, item.coreKind])).toEqual([
+            ['Filter', 'built-in', 'audio.filter'],
+            ['Lfo', 'built-in', 'ctl.lfo'],
+            ['Big Verb', 'installed', 'clap.com.acme.verb'],
+            ['Tiny Synth', 'installed', 'clap.com.acme.synth'],
+        ]);
+        expect(items.find((item) => item.coreKind === 'clap.com.acme.verb')).toMatchObject({ vendor: 'Acme', format: 'CLAP', family: 'Space' });
+    });
+
+    it('takes a plugin family from its CLAP features, and an instrument without one is a synth', () => {
+        expect(pluginFamily(verb)).toBe('Space');
+        expect(pluginFamily(synth)).toBe('Synth');
+        expect(pluginFamily({ ...verb, plugin: { ...verb.plugin!, features: ['audio-effect', 'stereo'] } })).toBeUndefined();
+        expect(coreBrowserItems([filter], 'browse')[0]!.family).toBe('Filter');
+    });
+
+    it('offers only what goes on a sound wire when it inserts on one', () => {
+        expect(goesOnAWire(verb)).toBe(true);
+        expect(goesOnAWire(synth)).toBe(false);
+        expect(coreBrowserItems([filter, lfo, verb, synth], 'insert').map((item) => item.coreKind)).toEqual(['audio.filter', 'clap.com.acme.verb']);
+    });
+
+    it('is searched and filtered like the old list', () => {
+        const items = coreBrowserItems([filter, lfo, verb, synth], 'browse');
+        expect(filterBrowserItems(items, 'acme', 'all', []).map((item) => item.name)).toEqual(['Big Verb', 'Tiny Synth']);
+        expect(filterBrowserItems(items, '', 'installed', ['Synth']).map((item) => item.name)).toEqual(['Tiny Synth']);
+    });
+
+    it('says what a kind takes and gives', () => {
+        expect(describeKind(verb)).toBe('2 ch → 2 ch · 1 param on the node, more inside · clap.com.acme.verb');
+        expect(describeKind(synth)).toBe('no sound → 1 ch · takes notes · 1 param · clap.com.acme.synth');
+    });
+});

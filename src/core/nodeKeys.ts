@@ -17,3 +17,6 @@ export const CORE_KIND_KEY = 'coreKind';
  * it as driven and offers no control for it.
  */
 export const CORE_DRIVEN_KEY = 'coreDriven';
+
+/** What a Browser row carries when it is dragged onto the canvas on the core: the kind it adds. */
+export const KIND_DRAG_TYPE = 'application/x-openjammer-kind';

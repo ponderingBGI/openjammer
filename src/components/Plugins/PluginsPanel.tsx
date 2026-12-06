@@ -16,6 +16,29 @@ import './PluginsPanel.css';
 import { browserActionWord, defaultBrowserFamilies, filterBrowserItems, isBindableTrackVoice, type BrowserContext, type BrowserItem, type BrowserSource } from './browserModel';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { bindTrackVerbs } from '../../song/bindTrack';
+import { isCoreMode } from '../../core/coreSwitch';
+import { useCoreRuntime } from '../../core/coreRuntime';
+import { scanPlugins, useCorePlugins } from '../../core/corePlugins';
+import { useCanvasStore } from '../../store/canvasStore';
+import { coreBrowserItems } from './coreBrowser';
+import { KIND_DRAG_TYPE } from '../../core/nodeKeys';
+
+/** The input a single chosen sound wire leads to, on the core: where Insert puts a plugin. */
+function chosenSoundWire(): string | null {
+    const { selectedConnectionIds, connections } = useGraphStore.getState();
+    if (selectedConnectionIds.size !== 1) return null;
+    const [id] = selectedConnectionIds;
+    return connections.get(id!)?.type === 'audio' ? id! : null;
+}
+
+/** Where the middle of the canvas is, in canvas units: where Add puts a node. */
+function canvasMiddle(): { x: number; y: number } {
+    const { canvasRect, screenToCanvas } = useCanvasStore.getState();
+    const width = canvasRect.width || window.innerWidth;
+    const height = canvasRect.height || window.innerHeight;
+    const at = screenToCanvas({ x: canvasRect.left + width / 2, y: canvasRect.top + height / 2 });
+    return { x: Math.round(at.x - 100), y: Math.round(at.y - 60) };
+}
 
 interface PluginDescriptor extends HostedPluginDescriptor {
     features?: string[];
@@ -87,6 +110,28 @@ export function PluginsPanel({ initiallyOpen = false, context = 'browse', trackI
     const addNode = useGraphStore((state) => state.addNode);
     const setNodePluginId = useGraphStore((state) => state.setNodePluginId);
     const updateNodePorts = useGraphStore((state) => state.updateNodePorts);
+    // On the core the list is the engine's kinds, and a scan is the engine's.
+    const core = isCoreMode();
+    const coreSession = useCoreRuntime((state) => state.binding?.session ?? null);
+    const coreScan = useCorePlugins((state) => state.scan);
+    const [coreKinds, setCoreKinds] = useState(() => (coreSession ? [...coreSession.kinds.values()] : []));
+    const [insertWire, setInsertWire] = useState<string | null>(null);
+    const [dragging, setDragging] = useState(false);
+    useEffect(() => {
+        if (!coreSession) return;
+        setCoreKinds([...coreSession.kinds.values()]);
+        return coreSession.on('loaded', (snapshot) => setCoreKinds([...snapshot.kinds.values()]));
+    }, [coreSession]);
+    /*
+     * On the core there are no tracks to give a voice ("Use"), and a sound wire
+     * that is chosen when the Browser opens is where Insert puts what is picked.
+     */
+    const contextOnCore = useCallback((asked: BrowserContext): BrowserContext => {
+        if (!core) return asked;
+        const wire = chosenSoundWire();
+        setInsertWire(wire);
+        return wire ? 'insert' : asked === 'pick' ? 'browse' : asked;
+    }, [core]);
 
     const close = useCallback(() => setOpen(false), []);
     useModalKeymap('plugins', open, useMemo(() => [{ actionId: 'panel.plugins', run: () => { close(); return true; } }], [close]));
@@ -95,7 +140,7 @@ export function PluginsPanel({ initiallyOpen = false, context = 'browse', trackI
     useEffect(() => {
         const onOpen = (event: Event) => {
             const detail = (event as CustomEvent<{ context?: BrowserContext; trackId?: string }>).detail;
-            const next = detail?.context ?? 'browse';
+            const next = contextOnCore(detail?.context ?? 'browse');
             setBrowserContext(next);
             setPickTrackId(detail?.trackId ?? null);
             setFamilies(defaultBrowserFamilies(next));
@@ -104,9 +149,34 @@ export function PluginsPanel({ initiallyOpen = false, context = 'browse', trackI
         window.addEventListener('openjammer:toggle-plugins', onOpen);
         window.addEventListener('openjammer:open-browser', onOpen);
         return () => { window.removeEventListener('openjammer:toggle-plugins', onOpen); window.removeEventListener('openjammer:open-browser', onOpen); };
-    }, []);
+    }, [contextOnCore]);
+    // The first open comes before this panel listened: its context is read once here.
+    useEffect(() => {
+        if (!core) return;
+        const next = contextOnCore(context);
+        setBrowserContext(next);
+        setFamilies(defaultBrowserFamilies(next));
+    }, [core, context, contextOnCore]);
+
+    const chooseOnCore = useCallback((item: BrowserItem) => {
+        const binding = useCoreRuntime.getState().binding;
+        if (!binding || !item.coreKind) return;
+        const kind = item.coreKind;
+        const wire = browserContext === 'insert' ? insertWire : null;
+        close();
+        void (wire ? binding.insertKind(kind, wire) : binding.addKind(kind, canvasMiddle())).then((id) => {
+            if (!id) return;
+            useGraphStore.setState({ selectedNodeIds: new Set([id]), selectedConnectionIds: new Set() });
+            window.dispatchEvent(new CustomEvent('openjammer:browser-chosen', { detail: { context: browserContext, item } }));
+            toast.success(`${wire ? 'Inserted' : 'Added'} ${item.name}`);
+        });
+    }, [browserContext, close, insertWire]);
 
     const choose = useCallback((item: BrowserItem) => {
+        if (item.coreKind) {
+            chooseOnCore(item);
+            return;
+        }
         /*
          * "Use it on THIS track" is a different verb from "add it to the canvas".
          * It writes the voice into the SONG's graph and points the track at it —
@@ -137,9 +207,13 @@ export function PluginsPanel({ initiallyOpen = false, context = 'browse', trackI
         window.dispatchEvent(new CustomEvent('openjammer:browser-chosen', { detail: { context: browserContext, item } }));
         toast.success(`${browserActionWord(browserContext) === 'Add' ? 'Added' : browserActionWord(browserContext)} ${item.name}`);
         close();
-    }, [addNode, browserContext, close, pickTrackId, setNodePluginId, updateNodePorts]);
+    }, [addNode, browserContext, chooseOnCore, close, pickTrackId, setNodePluginId, updateNodePorts]);
 
     const scan = useCallback(async () => {
+        if (core) {
+            void scanPlugins();
+            return;
+        }
         const invoke = getInvoke();
         if (!invoke || !isTauri()) { setBackend({ backend: 'none', formats: [] }); return; }
         setScanning(true); setScanError(null);
@@ -160,17 +234,29 @@ export function PluginsPanel({ initiallyOpen = false, context = 'browse', trackI
             try { getExecutor().resync(); } catch { /* the first graph push will bind */ }
         } catch (error) { setScanError(error instanceof Error ? error.message : String(error)); }
         finally { setScanning(false); }
-    }, [choose]);
+    }, [choose, core]);
 
     useEffect(() => { if (open) void scan(); }, [open, scan]);
     useEffect(() => { if (open) queueMicrotask(() => searchRef.current?.focus()); }, [open]);
 
     const items = useMemo(() => {
+        if (core) return coreBrowserItems(coreKinds, browserContext);
         // Picking a track's voice is not browsing: only what can actually BE a
         // voice belongs in the list (see `isBindableTrackVoice`).
         if (browserContext === 'pick') return builtInItems(isBindableTrackVoice);
         return [...builtInItems(), ...plugins.map(installedItem)];
-    }, [browserContext, plugins]);
+    }, [browserContext, core, coreKinds, plugins]);
+    const isScanning = core ? coreScan.running : scanning;
+    const shownQuarantine: QuarantineEntry[] = core
+        ? (coreScan.result?.leftOut ?? []).map((entry) => ({ path: entry.file, reason: entry.why, crash_count: 1, benched: true }))
+        : quarantine;
+    const pluginCount = core ? items.filter((item) => item.source === 'installed').length : plugins.length;
+    const coreScanError = core && coreScan.result && !coreScan.result.ok ? coreScan.result.failed ?? 'the engine did not scan' : null;
+    const retry = (path?: string) => {
+        if (core) void scanPlugins(path ?? 'all');
+        else if (path) void getInvoke()?.('plugin_quarantine_pardon', { path }).then(scan);
+        else void getInvoke()?.('plugin_quarantine_reset').then(scan);
+    };
     const visible = useMemo(() => filterBrowserItems(items, query, source, families), [families, items, query, source]);
     const availableFamilies = useMemo(() => PLUGIN_FAMILIES.filter((family) => items.some((item) => item.family === family)), [items]);
     const action = browserActionWord(browserContext);
@@ -189,11 +275,18 @@ export function PluginsPanel({ initiallyOpen = false, context = 'browse', trackI
     // that genuinely found none. Never one vague shrug for all three.
     const emptyState = (() => {
         if (visible.length > 0) return null;
-        if (scanning) return null;
+        if (isScanning) return null;
         if (query.trim() || families.length > 0 || source !== 'all') {
             return (
                 <Callout variant="info" title="Nothing matches that">
                     Try fewer letters, or clear the family and source filters.
+                </Callout>
+            );
+        }
+        if (core) {
+            return (
+                <Callout variant="info" title={browserContext === 'insert' ? 'Nothing here goes on a sound wire' : 'No plugins found'}>
+                    {browserContext === 'insert' ? 'Choose a node instead of the wire to add something else.' : 'Install a CLAP plugin, then Re-scan.'}
                 </Callout>
             );
         }
@@ -216,13 +309,13 @@ export function PluginsPanel({ initiallyOpen = false, context = 'browse', trackI
 
     return (
         <Modal open={open} onClose={close} ariaLabel="Browser" align="top" size="auto">
-            <div className={`plugin-browser plugin-browser--${browserContext}`}>
+            <div className={`plugin-browser plugin-browser--${browserContext}${dragging ? ' is-dragging-out' : ''}`}>
                 <PanelHeader
                     title="Browser"
                     onClose={close}
                     actions={
-                        <Button variant="ghost" disabled={scanning} onClick={() => void scan()}>
-                            {scanning ? <><Spinner size={14} /> Scanning…</> : 'Re-scan'}
+                        <Button variant="ghost" disabled={isScanning} onClick={() => void scan()}>
+                            {isScanning ? <><Spinner size={14} /> Scanning…</> : 'Re-scan'}
                         </Button>
                     }
                 />
@@ -252,12 +345,25 @@ export function PluginsPanel({ initiallyOpen = false, context = 'browse', trackI
                     ))}
                 </div>
                 <div className="plugin-browser__results oj-scroll">
-                    {scanError && <Callout variant="danger" title="Scan failed">{scanError}</Callout>}
+                    {(scanError || coreScanError) && <Callout variant="danger" title="Scan failed">{scanError ?? coreScanError}</Callout>}
+                    {core && browserContext === 'insert' && <p className="plugin-browser__context">Goes on the chosen wire, between its two nodes.</p>}
                     {emptyState}
                     <List role="listbox" aria-label="Sounds and effects" className="plugin-browser__list" tabIndex={0} onKeyDown={onListKeyDown}>
                         {visible.map((item, index) => (
                             <div key={item.id} className="plugin-browser__entry">
                                 <ListRow
+                                    draggable={Boolean(item.coreKind)}
+                                    onDragStart={item.coreKind ? (event: React.DragEvent) => {
+                                        event.dataTransfer.setData(KIND_DRAG_TYPE, item.coreKind!);
+                                        event.dataTransfer.effectAllowed = 'copy';
+                                        setDragging(true);
+                                    } : undefined}
+                                    onDragEnd={item.coreKind ? (event: React.DragEvent) => {
+                                        setDragging(false);
+                                        // Dropped on the canvas: the node is there, and the Browser has done its job.
+                                        if (event.dataTransfer.dropEffect !== 'none') close();
+                                    } : undefined}
+                                    title={item.coreKind ? `${action} ${item.name}, or drag it onto the canvas` : undefined}
                                     className={`plugin-browser__row${item.benched ? ' is-benched' : ''}`}
                                     role="option"
                                     aria-selected={index === focused}
@@ -298,7 +404,7 @@ export function PluginsPanel({ initiallyOpen = false, context = 'browse', trackI
                                 </ListRow>
                                 {expandedId === item.id && (
                                     <div className="plugin-browser__detail">
-                                        <span>{item.descriptor ? `${item.descriptor.ports.audio_in}→${item.descriptor.ports.audio_out} ch · ${item.descriptor.param_count} params` : 'OpenJammer built-in'}</span>
+                                        <span>{item.detail ?? (item.descriptor ? `${item.descriptor.ports.audio_in}→${item.descriptor.ports.audio_out} ch · ${item.descriptor.param_count} params` : 'OpenJammer built-in')}</span>
                                         {item.path && <CodeBlock text={item.path} />}
                                     </div>
                                 )}
@@ -308,19 +414,19 @@ export function PluginsPanel({ initiallyOpen = false, context = 'browse', trackI
                 </div>
                 {quarantineOpen && (
                     <section className="plugin-browser__quarantine" aria-label="Plugins that sat out">
-                        <Callout variant="warning" title={`${quarantine.length} plugins sat out this scan`}>
+                        <Callout variant="warning" title={`${shownQuarantine.length} plugin${shownQuarantine.length === 1 ? '' : 's'} sat out this scan`}>
                             They crashed while being read, so we stopped asking and finished without
                             them. Nothing else was affected.
                         </Callout>
                         <div className="plugin-browser__quarantine-actions">
-                            <Button variant="secondary" onClick={() => void getInvoke()?.('plugin_quarantine_reset').then(scan)}>Try them again</Button>
+                            <Button variant="secondary" disabled={isScanning} onClick={() => retry()}>Try them again</Button>
                         </div>
                         <List role="list" aria-label="Quarantined plugins">
-                            {quarantine.map((entry) => (
+                            {shownQuarantine.map((entry) => (
                                 <ListRow
                                     key={entry.path}
                                     className="plugin-browser__quarantine-row"
-                                    actions={<Button variant="ghost" onClick={() => void getInvoke()?.('plugin_quarantine_pardon', { path: entry.path }).then(scan)}>Try again</Button>}
+                                    actions={<Button variant="ghost" disabled={isScanning} onClick={() => retry(entry.path)}>Try again</Button>}
                                 >
                                     <span className="plugin-browser__quarantine-name">{entry.path.split(/[\\/]/).pop()}</span>
                                     <span className="plugin-browser__quarantine-reason">
@@ -333,13 +439,15 @@ export function PluginsPanel({ initiallyOpen = false, context = 'browse', trackI
                     </section>
                 )}
                 <footer className="plugin-browser__status">
-                    <span>{scanning ? `Reading ${folderCount} folder${folderCount === 1 ? '' : 's'} — ${plugins.length} plugins so far.` : backend?.backend === 'none' ? "This build doesn't host plugins — built-ins only." : `Read ${folderCount} folder${folderCount === 1 ? '' : 's'} — ${plugins.length} plugins.`}</span>
-                    {quarantine.length > 0 && (
+                    <span>{core
+                        ? isScanning ? `Looking for plugins — ${pluginCount} so far.` : `${pluginCount} plugin${pluginCount === 1 ? '' : 's'} and ${items.length - pluginCount} built-in kinds. Drag one onto the canvas, or ${action}.`
+                        : scanning ? `Reading ${folderCount} folder${folderCount === 1 ? '' : 's'} — ${plugins.length} plugins so far.` : backend?.backend === 'none' ? "This build doesn't host plugins — built-ins only." : `Read ${folderCount} folder${folderCount === 1 ? '' : 's'} — ${plugins.length} plugins.`}</span>
+                    {shownQuarantine.length > 0 && (
                         <Button variant="link" onClick={() => setQuarantineOpen((value) => !value)}>
-                            {quarantine.length} sat out
+                            {shownQuarantine.length} sat out
                         </Button>
                     )}
-                    {scanning && <ProgressBar indeterminate className="plugin-browser__ruler" aria-label="Scanning plugin folders" />}
+                    {isScanning && <ProgressBar indeterminate className="plugin-browser__ruler" aria-label="Scanning plugin folders" />}
                 </footer>
             </div>
         </Modal>

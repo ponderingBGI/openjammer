@@ -266,3 +266,24 @@
         height: min(600px, calc(100vh - 2 * var(--space-md)));
     }
 }
+
+/*
+ * On the core a row can be dragged out onto the canvas: while it is, the
+ * Browser lets the pointer through to the canvas under it and steps back, so
+ * the place the node lands is in view.
+ */
+.oj-modal__scrim:has(.plugin-browser.is-dragging-out) {
+    pointer-events: none;
+    opacity: 0.25;
+    transition: opacity var(--motion-fast);
+}
+
+.plugin-browser__row[draggable='true'] {
+    cursor: grab;
+}
+
+.plugin-browser__context {
+    margin: 0 0 var(--space-xs);
+    color: var(--text-muted);
+    font-size: var(--text-sm);
+}

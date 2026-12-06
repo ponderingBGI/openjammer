@@ -7,6 +7,10 @@ export interface BrowserItem {
     id: string; name: string; vendor: string; family?: PluginFamily; format?: string; path?: string;
     source: 'built-in' | 'installed'; reliability?: string; descriptor?: HostedPluginDescriptor;
     declarationOrder: number; benched?: boolean;
+    /** On the core: the kind this item adds (`audio.filter`, `clap.<id>`). */
+    coreKind?: string;
+    /** On the core: what the kind takes and gives, for the row's detail. */
+    detail?: string;
 }
 export function browserActionWord(context: BrowserContext): 'Add' | 'Use' | 'Insert' { return context === 'pick' ? 'Use' : context === 'insert' ? 'Insert' : 'Add'; }
 /**
