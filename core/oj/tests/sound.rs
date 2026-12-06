@@ -143,6 +143,17 @@ fn audio(patch: &str) -> std::collections::HashMap<String, String> {
         .collect()
 }
 
+/// Frames the input device of a served patch has taken so far.
+fn input_taken(patch: &str) -> u64 {
+    let (ok, said) = oj(&["tell", patch, "audio"]);
+    assert!(ok, "{said}");
+    let line = said.lines().find(|l| l.starts_with("input ")).expect(&said);
+    let taken = line
+        .split_whitespace()
+        .find_map(|w| w.strip_prefix("taken="));
+    taken.expect(line).parse().unwrap()
+}
+
 fn count(patch: &str, name: &str) -> u64 {
     audio(patch)[name].parse().unwrap()
 }
@@ -808,6 +819,15 @@ fn a_served_recorder_keeps_each_take_beside_the_patch_and_says_its_name() {
         "node mic audio.in\nnode rec audio.recorder\nnode out audio.out\nwire mic.audio -> rec.audio\nwire mic.audio -> out.audio\n",
     );
     let serving = Serving::start(&patch, &["--device", "null", "--input-file", &file]);
+    // The input is silent until the engine holds enough of it to start:
+    // the gate opens once a tenth of a second of it has come, so that the
+    // take is all input. A loaded computer starts the service later than
+    // `tell` reaches it.
+    let started = Instant::now();
+    while input_taken(&patch) < 4_800 {
+        assert!(started.elapsed().as_secs() < 10, "the input never came");
+        std::thread::sleep(Duration::from_millis(20));
+    }
     let (ok, said) = oj(&["tell", &patch, "set rec.gate 1"]);
     assert!(ok, "{said}");
     std::thread::sleep(Duration::from_millis(500));
