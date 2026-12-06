@@ -2135,6 +2135,20 @@ fn opening_an_open_editor_shows_it_again() {
     listener.until("editor g closed", Duration::from_secs(10));
 }
 
+/// `from`, a file or a folder with all in it, copied to `to`.
+#[cfg(not(unix))]
+fn copy_all(from: &Path, to: &Path) {
+    if from.is_dir() {
+        std::fs::create_dir_all(to).unwrap();
+        for entry in std::fs::read_dir(from).unwrap() {
+            let entry = entry.unwrap();
+            copy_all(&entry.path(), &to.join(entry.file_name()));
+        }
+    } else {
+        std::fs::copy(from, to).unwrap();
+    }
+}
+
 /// A real VST3 instrument as a node, through a plugin host built with JUCE:
 /// `OJ_TEST_VST3` names the bundle and `OJ_TEST_JUCE_HOST` the host
 /// (`cargo build -p oj-plughost --features juce`). Without them it says so
@@ -2155,6 +2169,10 @@ fn a_real_vst3_instrument_is_a_node_like_any_other() {
     std::fs::create_dir_all(&dir).unwrap();
     #[cfg(unix)]
     std::os::unix::fs::symlink(&bundle, dir.join(bundle.file_name().unwrap())).unwrap();
+    // A symbolic link needs a privilege on Windows: a copy of the bundle (a
+    // folder, or one file in the old layout) instead.
+    #[cfg(not(unix))]
+    copy_all(&bundle, &dir.join(bundle.file_name().unwrap()));
     let env = [("OJ_PLUGHOST", host.as_str())];
     let (ok, said) = s.oj_with(&["plugins", "scan", "--dir", &s.path("vst3")], &env);
     assert!(ok, "{said}");
