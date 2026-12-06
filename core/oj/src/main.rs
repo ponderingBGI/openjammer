@@ -40,7 +40,7 @@ oj: run Openjammer patches
                                          needs to run them: kinds.txt, <kind>.oj
                                          for every kind, <kind>.wasm for a built
                                          one, <kind>.patch.oj for one made of a patch
-  oj serve <patch> [--tcp ADDRESS] [--ws ADDRESS] [--play] [--device NAME] [--latency MS]
+  oj serve <patch> [--tcp ADDRESS] [--ws ADDRESS] [--play] [--device NAME] [--latency MS] [--muted]
                                        keep a patch running and take ops for it on
                                          the socket <patch>.sock; it follows the
                                          patch file and the kinds as they change;
@@ -48,7 +48,9 @@ oj: run Openjammer patches
                                          browser in, over WebSocket; --play plays
                                          it on the default sound card, --device
                                          on another (oj devices lists them), and
-                                         --latency is how far ahead the engine runs
+                                         --latency is how far ahead the engine runs;
+                                         --muted starts it silent until a client
+                                         says audio unmute
   oj devices                           list the devices a patch can play on, and
                                          the MIDI inputs a midi.in node can take
   oj canvas <patch>                    print the link that opens the canvas of a
@@ -112,6 +114,7 @@ struct Args {
     /// Whether `--rate` was said, rather than left at its default.
     rate_given: bool,
     play: bool,
+    muted: bool,
     device: Option<String>,
     latency: f32,
     capture: Option<PathBuf>,
@@ -135,6 +138,7 @@ fn parse_args() -> Result<Args, String> {
         listen: 0.0,
         rate_given: false,
         play: false,
+        muted: false,
         device: None,
         latency: oj::sound::LATENCY_MS,
         capture: None,
@@ -157,6 +161,7 @@ fn parse_args() -> Result<Args, String> {
                     .ok_or("--listen needs a number of seconds")?
             }
             "--play" => args.play = true,
+            "--muted" => args.muted = true,
             "--device" => args.device = Some(value("--device")?),
             "--capture" => args.capture = Some(value("--capture")?.into()),
             "--latency" => {
@@ -748,6 +753,7 @@ fn serve(patch: &Path, args: &Args) -> Outcome {
                 latency_ms: args.latency,
                 rate: args.rate_given.then_some(args.rate),
                 capture: args.capture.clone(),
+                muted: args.muted,
             }
         }),
         midi: None,

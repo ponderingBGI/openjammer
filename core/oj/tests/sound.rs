@@ -302,6 +302,69 @@ fn an_engine_that_is_too_slow_plays_silence_and_says_so_once_a_second() {
 }
 
 #[test]
+fn a_muted_engine_runs_on_in_silence_until_it_is_unmuted() {
+    let scratch = Scratch::new("muted");
+    let patch = scratch.write(
+        "p.oj",
+        "node osc audio.sine freq=220 level=0.5\nnode out audio.out\nwire osc.audio -> out.audio\n",
+    );
+    let capture = scratch.path("muted.wav");
+    let serving = Serving::start(
+        &patch,
+        &[
+            "--device",
+            "null",
+            "--latency",
+            "40",
+            "--capture",
+            &capture,
+            "--muted",
+        ],
+    );
+    assert_eq!(audio(&patch)["muted"], "yes");
+    std::thread::sleep(Duration::from_millis(500));
+    // Time goes on while it is muted.
+    let before = count(&patch, "played");
+    assert!(before > 9_600, "{before} frames played while muted");
+    let (ok, said) = oj(&["tell", &patch, "audio", "unmute"]);
+    assert!(ok && said.contains("muted=no"), "{said}");
+    std::thread::sleep(Duration::from_millis(500));
+    let (ok, said) = oj(&["tell", &patch, "audio", "mute"]);
+    assert!(ok && said.contains("muted=yes"), "{said}");
+    std::thread::sleep(Duration::from_millis(300));
+    serving.stop(&patch);
+
+    let (_, heard) = wav(&capture);
+    let frames: Vec<f32> = heard.chunks(2).map(|f| f[0]).collect();
+    let loud: Vec<usize> = (0..frames.len())
+        .filter(|&i| frames[i].abs() > 1e-4)
+        .collect();
+    let (first, last) = (loud[0], *loud.last().unwrap());
+    // Silent before the unmute and after the mute, sound between.
+    assert!(
+        first >= before as usize,
+        "sound at {first}, before the unmute at {before}"
+    );
+    assert!(
+        last + 4_800 < frames.len(),
+        "sound until {last} of {}",
+        frames.len()
+    );
+    let held = &frames[first..last];
+    let peak = held.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+    assert!(peak > 0.4, "peak {peak}");
+    // The change is a ramp of one block, not a step.
+    assert!(frames[first].abs() < 0.05, "starts at {}", frames[first]);
+
+    // Without a device there is nothing to mute.
+    let quiet = scratch.write("q.oj", "node out audio.out\n");
+    let serving = Serving::start(&quiet, &[]);
+    let (ok, said) = oj(&["tell", &quiet, "audio", "mute"]);
+    assert!(!ok && said.contains("--play"), "{said}");
+    serving.stop(&quiet);
+}
+
+#[test]
 fn devices_are_listed_and_a_wrong_request_is_refused_clearly() {
     let (ok, said) = oj(&["devices"]);
     assert!(ok && said.starts_with("null\t"), "{said}");
