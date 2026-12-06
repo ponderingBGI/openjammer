@@ -129,6 +129,34 @@ describe('the transport store', () => {
         expect(useCoreTransport.getState()).toEqual({ node: null, status: null, asked: null });
     });
 
+    it('keeps newer news over the answer of a read that was asked before it', async () => {
+        const { session, answers, say } = fakeSession(['node clock ctl.transport']);
+        answers.set('transport clock', { ok: true, lines: [{ head: 'transport', rest: 'clock paused position=0 bar=1 beat=1 bpm=120 meter=4/4 map=none frame=1' }], reasons: [] });
+        const detach = attachCoreTransport(session);
+        // The read's answer is on its way; newer news comes first to the page's code.
+        say('transport', 'clock', 'clock playing position=1 bar=1 beat=2 bpm=120 meter=4/4 map=none frame=2');
+        await settle();
+        expect(useCoreTransport.getState().status?.state).toBe('playing');
+        detach();
+    });
+
+    it('keeps a play asked for over a status said before the engine took it', async () => {
+        const { session, answers, say } = fakeSession(['node clock ctl.transport']);
+        answers.set('transport clock', { ok: true, lines: [{ head: 'transport', rest: 'clock paused position=0 bar=1 beat=1 bpm=120 meter=4/4 map=none frame=1' }], reasons: [] });
+        const detach = attachCoreTransport(session);
+        await settle();
+        toggleCoreTransport(session);
+        // A paused line the engine said before it answered the play is older than it.
+        say('transport', 'clock', 'clock paused position=0 bar=1 beat=1 bpm=120 meter=4/4 map=none frame=1');
+        expect(useCoreTransport.getState().asked).toBe(true);
+        expect(transportRolling(useCoreTransport.getState())).toBe(true);
+        // Once the play is answered, what the engine says is the truth, whatever it is.
+        await settle();
+        say('transport', 'clock', 'clock paused position=0 bar=1 beat=1 bpm=120 meter=4/4 map=none frame=3');
+        expect(useCoreTransport.getState().asked).toBeNull();
+        detach();
+    });
+
     it('chooses again when the transport is removed or one is added', async () => {
         const { session, edit } = fakeSession(['node out audio.out']);
         const detach = attachCoreTransport(session);

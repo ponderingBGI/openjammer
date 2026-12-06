@@ -11,8 +11,9 @@
  * The truth is the engine's: a `transport <node> ...` line is said to every
  * client whenever a transport plays, pauses, stops, seeks or changes tempo or
  * meter, so a second canvas or `oj tell` moving it shows here at once. What
- * this page asked for shows ahead of that line (`asked`), and is dropped as
- * soon as the engine says anything, or refuses.
+ * this page asked for shows ahead of that line (`asked`), and is dropped when
+ * the engine refuses it, or says anything once it has taken it. A line said
+ * before then is older than the request, and drops it only if it agrees.
  */
 
 import { useEffect, useMemo, type RefObject } from 'react';
@@ -112,6 +113,10 @@ export interface CoreTransportView {
 
 const EMPTY: CoreTransportView = { node: null, status: null, asked: null };
 
+/** The last play or pause this page asked for, and the last of them the engine answered. */
+let askedFor = 0;
+let answeredFor = 0;
+
 export const useCoreTransport = create<CoreTransportView>(() => EMPTY);
 
 /** Whether the pill shows the transport rolling: what was asked, else what the engine said. */
@@ -125,10 +130,15 @@ export function transportRolling(view: CoreTransportView): boolean {
  */
 export function attachCoreTransport(session: CoreSession): () => void {
     let alive = true;
+    /** Status lines heard for the pill's transport: a read answered after one is older than it. */
+    let heard = 0;
     const read = async (node: string) => {
         if (session.status !== 'live') return;
+        const before = heard;
         const answer = await session.transport('', node);
-        if (!alive || !answer.ok || useCoreTransport.getState().node !== node) return;
+        // The session tells its own answer's line as news too, and that
+        // or any newer line has set the status already.
+        if (!alive || !answer.ok || heard !== before || useCoreTransport.getState().node !== node) return;
         const line = answer.lines.find((l) => l.head === 'transport');
         const status = line ? parseTransportLine(line.rest) : null;
         if (status?.node === node) useCoreTransport.setState({ status });
@@ -150,9 +160,15 @@ export function attachCoreTransport(session: CoreSession): () => void {
             if (op.op === 'node' || op.op === 'del' || op.op === 'kind') choose();
         }),
         session.on('transport', (node, rest) => {
-            if (node !== useCoreTransport.getState().node) return;
+            const view = useCoreTransport.getState();
+            if (node !== view.node) return;
             const status = parseTransportLine(rest);
-            if (status) useCoreTransport.setState({ status, asked: null });
+            if (!status) return;
+            heard += 1;
+            // Said before the engine took the last request, it is older than
+            // that request: it keeps what was asked unless it agrees.
+            const older = answeredFor !== askedFor && view.asked !== null && isRolling(status.state) !== view.asked;
+            useCoreTransport.setState(older ? { status } : { status, asked: null });
         }),
     ];
     if (session.status === 'live') choose();
@@ -178,8 +194,11 @@ export function toggleCoreTransport(session: CoreSession | null): void {
     const node = view.node;
     const play = !transportRolling(view);
     if (play && useCoreLive.getState().audio?.muted) toggleCoreSound(session);
+    const request = ++askedFor;
     useCoreTransport.setState({ asked: play });
     void session.transport(play ? 'play' : 'pause', node).then((answer) => {
+        if (request !== askedFor) return;
+        answeredFor = request;
         if (!answer.ok && useCoreTransport.getState().node === node) useCoreTransport.setState({ asked: null });
     });
 }
