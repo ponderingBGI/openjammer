@@ -557,6 +557,22 @@ mod tests {
     }
 
     #[test]
+    fn a_run_starts_every_output_again_and_an_edit_keeps_it() {
+        let mut s = session();
+        assert_eq!(s.say("load\nnode out audio.out", 0), "ok");
+        assert_eq!(s.say("run 48000", 0), "ok");
+        block(&mut s);
+        assert_eq!(s.stage().outlets_held(), 1);
+        // An edit keeps where the fader is, so it moves on from there.
+        assert!(s.say("node x audio.saw", 0).ends_with("ok"));
+        block(&mut s);
+        assert_eq!(s.stage().outlets_held(), 1);
+        // A run starts again: the output starts at its volume.
+        assert_eq!(s.say("run 48000", 0), "ok");
+        assert_eq!(s.stage().outlets_held(), 0);
+    }
+
+    #[test]
     fn a_loaded_patch_drops_what_a_swap_in_it_does_not_fit() {
         let mut s = session();
         assert_eq!(s.say("kind\nkind ctl.one\nout value value", 0), "ok");

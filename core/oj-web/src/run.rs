@@ -301,6 +301,12 @@ impl Stage {
         self.modules.held.len()
     }
 
+    /// How many outputs keep a volume and a meter.
+    #[cfg(test)]
+    pub fn outlets_held(&self) -> usize {
+        self.outlets.len()
+    }
+
     /// The kinds changed: one was said anew, or the patch inside one. What
     /// runs is compiled again before the next block.
     pub fn kinds_changed(&mut self) {
@@ -323,6 +329,8 @@ impl Stage {
         self.shown.clear();
         self.absent.clear();
         self.failed.clear();
+        // An output starts again at its volume, with its meter at rest.
+        self.outlets.clear();
         self.pending = None;
         for module in self.modules.held.values_mut() {
             module.next_state = module.layout.end;
