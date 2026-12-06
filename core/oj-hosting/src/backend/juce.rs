@@ -1,37 +1,36 @@
-//! JUCE C++ backend (feature = "juce"): the Rust binding for the `extern "C"`
-//! ABI declared in `cpp/ojhost_juce.h` and implemented in `cpp/ojhost_juce.cpp`.
-//! Supports VST3 (+ AU on macOS). `build.rs` drives CMake to build and
-//! link the C++ static library.
+//! JUCE C++ backend (feature `juce`): VST3, AU on macOS, and VST2 when an
+//! owner provisions its SDK. The Rust side of the `extern "C"` ABI in
+//! `cpp/ojhost_juce.h`, implemented in `cpp/ojhost_juce.cpp`; `build.rs`
+//! builds it with CMake. This module is the only place the C++ symbols are
+//! named.
 //!
-//! This module is the ONLY place the C++ symbols are named on the Rust side. It
-//! presents the same `probe` / `open` pair as the other backends, plus a
-//! `JuceBackend: HostedBackend` whose `process` forwards to the RT-safe
-//! `ojhost_process` (the C++ side pre-allocates in `ojhost_prepare`).
+//! What a plugin of these formats looks like from above is the same as a
+//! CLAP's: a [`PluginDescriptor`] with a stable id, CLAP-worded features and
+//! parameters, and a [`HostedBackend`] that takes notes on their frames,
+//! parameter changes, gives its state, opens its editor on the very instance
+//! that plays, and tells what a person did in that editor.
 //!
-//! NOTE: this file is only compiled with `--features juce`, which requires the
-//! native toolchain + JUCE checkout (not present in the scaffold sandbox), so it
-//! is unverified here. Its shape matches `ojhost_juce.h` 1:1.
+//! Two things differ, both from what JUCE hands a host. A parameter is its
+//! normalised value, `0..=1`, which is what VST3 and AU automate (their own
+//! units are text the plugin makes from it). And a parameter change reaches
+//! the plugin at the start of the block it came in, not on its frame: JUCE's
+//! hosting gives a host no frame for one.
 
 use std::ffi::{c_char, c_float, c_int, CStr, CString};
 use std::path::Path;
 use std::ptr;
 
-use super::{EditorBackend, HostedBackend};
-use crate::descriptor::{HostedParam, PluginDescriptor, PluginFormat, PortCounts};
+use super::{EditorBackend, HostedBackend, HostedEvent, ParamGesture};
+use crate::descriptor::{
+    juce_features, juce_uid, HostedAudioPort, HostedParam, PluginDescriptor, PluginFormat,
+    PortCounts,
+};
 use crate::error::HostError;
 
 // --- raw ABI (mirrors cpp/ojhost_juce.h) -----------------------------------
 
 #[repr(C)]
-struct OjHost {
-    _opaque: [u8; 0],
-}
-#[repr(C)]
 struct OjPlugin {
-    _opaque: [u8; 0],
-}
-#[repr(C)]
-struct OjPluginEditor {
     _opaque: [u8; 0],
 }
 
@@ -39,30 +38,43 @@ struct OjPluginEditor {
 struct OjHostedParam {
     id: u32,
     name: *const c_char,
-    min: f64,
-    max: f64,
+    unit: *const c_char,
+    flags: u32,
     default_value: f64,
 }
 
 #[repr(C)]
 struct OjPluginDesc {
-    uid: *const c_char,
+    identity: *const c_char,
     name: *const c_char,
     vendor: *const c_char,
-    path: *const c_char,
+    category: *const c_char,
+    version: *const c_char,
     format: c_int,
     is_instrument: i32,
-    audio_in: u16,
-    audio_out: u16,
+    accepts_midi: i32,
+    has_editor: i32,
+    main_in: u16,
+    main_out: u16,
+    total_in: u16,
+    total_out: u16,
     param_count: u32,
     params: *const OjHostedParam,
     latency_samples: u32,
 }
 
 #[repr(C)]
-struct OjScanResult {
+struct OjProbeResult {
     items: *mut OjPluginDesc,
     count: usize,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct OjGesture {
+    kind: u32,
+    index: u32,
+    value: f64,
 }
 
 const OJ_FORMAT_VST2: c_int = 0;
@@ -71,19 +83,19 @@ const OJ_FORMAT_CLAP: c_int = 2;
 const OJ_FORMAT_AU: c_int = 3;
 
 extern "C" {
-    fn ojhost_create() -> *mut OjHost;
-    fn ojhost_destroy(host: *mut OjHost);
-    fn ojhost_scan(host: *mut OjHost, dirs: *const *const c_char, dir_count: usize)
-        -> OjScanResult;
-    fn ojhost_free_scan(result: OjScanResult);
+    fn ojhost_probe(path: *const c_char, format: c_int, err: *mut *const c_char) -> OjProbeResult;
+    fn ojhost_free_probe(result: OjProbeResult);
     fn ojhost_load(
-        host: *mut OjHost,
         path: *const c_char,
-        uid: *const c_char,
         format: c_int,
+        name: *const c_char,
+        vendor: *const c_char,
         err: *mut *const c_char,
     ) -> *mut OjPlugin;
-    fn ojhost_prepare(plugin: *mut OjPlugin, sample_rate: f64, max_block: c_int);
+    fn ojhost_prepare(plugin: *mut OjPlugin, sample_rate: f64, max_block: c_int) -> i32;
+    fn ojhost_release(plugin: *mut OjPlugin);
+    fn ojhost_queue_param(plugin: *mut OjPlugin, index: u32, value: c_float);
+    fn ojhost_queue_midi(plugin: *mut OjPlugin, frame: i32, status: u8, data1: u8, data2: u8);
     fn ojhost_process(
         plugin: *mut OjPlugin,
         inputs: *const *const c_float,
@@ -100,40 +112,39 @@ extern "C" {
         out_channels: c_int,
         nframes: c_int,
     ) -> c_int;
-    fn ojhost_set_param(plugin: *mut OjPlugin, index: u32, value: c_float);
-    fn ojhost_note_on(plugin: *mut OjPlugin, note: u8, velocity: u8);
-    fn ojhost_note_off(plugin: *mut OjPlugin, note: u8);
+    fn ojhost_take_gestures(plugin: *mut OjPlugin, out: *mut OjGesture, cap: usize) -> usize;
     fn ojhost_latency_samples(plugin: *const OjPlugin) -> u32;
-    fn ojhost_param_count(plugin: *const OjPlugin) -> u32;
+    fn ojhost_tail_samples(plugin: *const OjPlugin) -> u32;
+    fn ojhost_param_text(
+        plugin: *mut OjPlugin,
+        index: u32,
+        value: c_float,
+        buf: *mut c_char,
+        cap: usize,
+    ) -> i32;
     fn ojhost_get_state(plugin: *mut OjPlugin, out_len: *mut usize) -> *mut u8;
     fn ojhost_free_state(data: *mut u8, len: usize);
     fn ojhost_set_state(plugin: *mut OjPlugin, data: *const u8, len: usize);
-    fn ojhost_unload(plugin: *mut OjPlugin);
     fn ojhost_editor_open(
-        path: *const c_char,
-        uid: *const c_char,
-        format: c_int,
+        plugin: *mut OjPlugin,
+        title: *const c_char,
         err: *mut *const c_char,
-    ) -> *mut OjPluginEditor;
-    fn ojhost_editor_focus(editor: *mut OjPluginEditor);
-    fn ojhost_editor_close(editor: *mut OjPluginEditor);
+    ) -> i32;
+    fn ojhost_editor_close(plugin: *mut OjPlugin);
+    fn ojhost_editor_was_closed(plugin: *mut OjPlugin) -> i32;
+    fn ojhost_idle() -> i32;
+    fn ojhost_unload(plugin: *mut OjPlugin);
 
-    // DEV/TEST ONLY: present only when the C++ is compiled with `OJHOST_FAULT_INJECT`
-    // (env `OJHOST_FAULT_INJECT=1` → build.rs emits `--cfg oj_fault_inject`). Arms a
-    // one-shot in-guard fault.
+    // DEV/TEST ONLY: present only when the C++ is compiled with
+    // `OJHOST_FAULT_INJECT` (build.rs then emits `--cfg oj_fault_inject`).
     #[cfg(oj_fault_inject)]
     fn ojhost_arm_fault();
 }
 
-/// DEV/TEST ONLY: arm a deliberate one-shot fault inside the next guarded
-/// `processBlock`, so the C++ SEH/signal crash boundary can be PROVEN to catch a
-/// real access violation on a live machine (the sandbox has no JUCE build to run
-/// it). Sets a process-global atomic the audio thread reads inside the guard.
+/// DEV/TEST ONLY: the next guarded block faults once.
 #[cfg(oj_fault_inject)]
 pub(super) fn arm_fault() {
-    // SAFETY: `ojhost_arm_fault` only does a relaxed atomic fetch_add on a
-    // process-global counter in the linked C++ host — no arguments, no shared Rust
-    // state, lock-free, safe to call from the control thread.
+    // SAFETY: a relaxed atomic add on a counter in the linked C++ host.
     unsafe { ojhost_arm_fault() };
 }
 
@@ -149,182 +160,249 @@ fn fmt_to_c(f: PluginFormat) -> c_int {
 fn fmt_from_c(f: c_int) -> PluginFormat {
     match f {
         OJ_FORMAT_VST2 => PluginFormat::Vst2,
-        OJ_FORMAT_VST3 => PluginFormat::Vst3,
         OJ_FORMAT_AU => PluginFormat::Au,
-        _ => PluginFormat::Clap,
+        _ => PluginFormat::Vst3,
     }
 }
 
 /// # Safety
-/// `p` must be NULL or a valid NUL-terminated C string valid for the duration of
-/// the call (borrowed from the C++ side).
-unsafe fn cstr_owned(p: *const c_char) -> String {
+/// `p` is NULL or a NUL-terminated string valid for the call.
+unsafe fn text(p: *const c_char) -> String {
     if p.is_null() {
         String::new()
     } else {
-        // SAFETY: caller guarantees `p` is a valid NUL-terminated C string.
+        // SAFETY: as the caller promises.
         unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned()
     }
 }
 
-// --- the `probe` / `open` seam ---------------------------------------------
+fn c_string(what: &str, value: &str) -> Result<CString, HostError> {
+    CString::new(value).map_err(|_| HostError::Load {
+        message: format!("the plugin's {what} holds a NUL"),
+    })
+}
 
-/// Probe one binary by spinning up a host, scanning just its directory, and
-/// returning matching descriptors. (JUCE's scanner works per-directory; we
-/// filter to the requested path.)
-pub(super) fn probe(
-    path: &Path,
-    _format: PluginFormat,
-) -> Result<Vec<PluginDescriptor>, HostError> {
-    let host = unsafe { ojhost_create() };
-    if host.is_null() {
+/// Run what JUCE has waiting on this thread, its message thread: window
+/// events, timers, a plugin's own main-thread work. `false` when JUCE was
+/// never started here and there is nothing to run.
+pub(crate) fn idle() -> bool {
+    // SAFETY: no arguments; the C++ side checks that JUCE runs.
+    unsafe { ojhost_idle() != 0 }
+}
+
+// --- probe / open -----------------------------------------------------------
+
+/// Every plugin in one file or bundle, as an instance of each reports it.
+pub(super) fn probe(path: &Path, format: PluginFormat) -> Result<Vec<PluginDescriptor>, HostError> {
+    let shown = path.to_string_lossy().into_owned();
+    let c_path = c_string("path", &shown)?;
+    let mut err: *const c_char = ptr::null();
+    // SAFETY: a valid path string and an error slot; the result is freed below.
+    let result = unsafe { ojhost_probe(c_path.as_ptr(), fmt_to_c(format), &mut err) };
+    if result.count == 0 || result.items.is_null() {
+        // SAFETY: `err` is NULL or the C++ side's string for this thread.
+        let why = unsafe { text(err) };
+        // SAFETY: an empty result is freed like any other.
+        unsafe { ojhost_free_probe(result) };
         return Err(HostError::Load {
-            message: "ojhost_create returned null".into(),
+            message: if why.is_empty() {
+                "the file holds no plugin this host can open".into()
+            } else {
+                why
+            },
         });
     }
-    let dir = path.parent().unwrap_or(path);
-    let dir_c = CString::new(dir.to_string_lossy().as_bytes()).map_err(|_| HostError::Load {
-        message: "scan dir contains an interior NUL".into(),
-    })?;
-    let dirs = [dir_c.as_ptr()];
-
-    let result = unsafe { ojhost_scan(host, dirs.as_ptr(), 1) };
-    let target = path.to_string_lossy();
-    let mut out = Vec::new();
-    unsafe {
-        // C++ represents an empty scan as `{ nullptr, 0 }`. Rust requires even
-        // zero-length slices to carry a non-null, aligned pointer, so avoid
-        // constructing a slice for that valid empty result.
-        let slice: &[OjPluginDesc] = if result.count == 0 {
-            &[]
-        } else if result.items.is_null() {
-            ojhost_free_scan(result);
-            ojhost_destroy(host);
-            return Err(HostError::Load {
-                message: "ojhost_scan returned a null item array with a non-zero count".into(),
-            });
-        } else {
-            std::slice::from_raw_parts(result.items, result.count)
-        };
-        for d in slice {
-            let dpath = cstr_owned(d.path);
-            // Only descriptors from the requested binary (the scanner may also
-            // have found neighbours in the same directory). Compare NORMALIZED:
-            // JUCE reports its own `File` string (unified separators, Windows
-            // drive-letter/path casing), so a raw `!=` dropped every real match.
-            if !crate::scan::same_plugin_path(&dpath, &target) {
-                continue;
-            }
-            out.push(PluginDescriptor {
-                uid: cstr_owned(d.uid),
-                name: cstr_owned(d.name),
-                vendor: cstr_owned(d.vendor),
-                path: dpath,
-                format: fmt_from_c(d.format),
-                is_instrument: d.is_instrument != 0,
-                ports: PortCounts {
-                    audio_in: d.audio_in,
-                    audio_out: d.audio_out,
-                },
-                audio_ports: Vec::new(),
-                port_configs: Vec::new(),
-                note_ports: PortCounts::default(),
-                param_count: d.param_count,
-                params: params_from_c(d.params, d.param_count),
-                latency_samples: d.latency_samples,
-                // The JUCE C bridge does not surface CLAP-style feature tags or
-                // hasEditor yet. Empty features is the signed [OPEN-3] contract
-                // decision (non-CLAP plugins carry no family tags); has_gui stays
-                // false until the bridge exposes JUCE's hasEditor — the same
-                // honest no-embeddable-GUI posture the clack path takes.
-                features: Vec::new(),
-                has_gui: false,
-            });
+    // SAFETY: `items` points at `count` descriptors until `ojhost_free_probe`.
+    let items = unsafe { std::slice::from_raw_parts(result.items, result.count) };
+    let mut out: Vec<PluginDescriptor> = Vec::with_capacity(items.len());
+    for d in items {
+        // SAFETY: every string and the parameter array belong to `result`.
+        let (identity, name, vendor, category) =
+            unsafe { (text(d.identity), text(d.name), text(d.vendor), text(d.category)) };
+        let format = fmt_from_c(d.format);
+        let instrument = d.is_instrument != 0;
+        let mut uid = juce_uid(&vendor, &name, &identity);
+        // Two plugins of one file never share an id.
+        let base = uid.clone();
+        let mut n = 2;
+        while out.iter().any(|known| known.uid == uid) {
+            uid = format!("{base}-{n}");
+            n += 1;
         }
-        ojhost_free_scan(result);
-        ojhost_destroy(host);
+        // SAFETY: as above.
+        let params = unsafe { params_from_c(d.params, d.param_count) };
+        let mut audio_ports = Vec::new();
+        for (is_input, channels) in [(true, d.main_in), (false, d.main_out)] {
+            if channels > 0 {
+                audio_ports.push(HostedAudioPort {
+                    id: 0,
+                    name: "main".into(),
+                    channel_count: channels as u32,
+                    is_input,
+                    is_main: true,
+                    in_place_pair: None,
+                    port_type: None,
+                });
+            }
+        }
+        out.push(PluginDescriptor {
+            uid,
+            features: juce_features(format, &category, instrument),
+            name,
+            vendor,
+            path: shown.clone(),
+            format,
+            is_instrument: instrument,
+            has_gui: d.has_editor != 0,
+            ports: PortCounts {
+                audio_in: d.total_in,
+                audio_out: d.total_out,
+            },
+            audio_ports,
+            port_configs: Vec::new(),
+            note_ports: PortCounts {
+                audio_in: u16::from(d.accepts_midi != 0),
+                audio_out: 0,
+            },
+            param_count: params.len() as u32,
+            params,
+            latency_samples: d.latency_samples,
+        });
     }
+    // SAFETY: freed once, after everything was copied out.
+    unsafe { ojhost_free_probe(result) };
     Ok(out)
 }
 
+/// # Safety
+/// `ptr`/`count` come from one descriptor of a live probe result.
 unsafe fn params_from_c(ptr: *const OjHostedParam, count: u32) -> Vec<HostedParam> {
     if ptr.is_null() || count == 0 {
         return Vec::new();
     }
-    // SAFETY: caller passes `ptr`/`count` from one `OjPluginDesc`; C++ owns the
-    // array until `ojhost_free_scan`, and this function clones every field.
+    // SAFETY: as the caller promises.
     let slice = unsafe { std::slice::from_raw_parts(ptr, count as usize) };
     slice
         .iter()
         .map(|p| HostedParam {
             id: p.id,
-            // SAFETY: C++ stores each param name as a valid NUL-terminated string.
-            name: unsafe { cstr_owned(p.name) },
+            // SAFETY: each name is a NUL-terminated string of the result.
+            name: unsafe { text(p.name) },
             module: String::new(),
-            flags: 0,
+            flags: p.flags,
+            // The plugin's unit belongs to its own text of a value, not to
+            // the normalised value a port holds: `0.5 dB` would be a lie.
             unit: String::new(),
-            min: p.min,
-            max: p.max,
-            default: p.default_value,
+            min: 0.0,
+            max: 1.0,
+            default: p.default_value.clamp(0.0, 1.0),
         })
         .collect()
 }
 
-/// Open a plugin into a live [`HostedBackend`].
-pub(super) fn open(
-    desc: &PluginDescriptor,
-    sample_rate: f32,
-    max_block: usize,
-) -> Result<Box<dyn HostedBackend>, HostError> {
-    let mut backend = JuceBackend::load(desc)?;
-    backend.activate(sample_rate, max_block);
-    Ok(Box::new(backend))
-}
-
-pub(super) fn open_editor(desc: &PluginDescriptor) -> Result<Box<dyn EditorBackend>, HostError> {
-    let path = CString::new(desc.path.as_bytes()).map_err(|_| HostError::Load {
-        message: "plugin path contains an interior NUL".into(),
-    })?;
-    let uid = CString::new(desc.uid.as_bytes()).map_err(|_| HostError::Load {
-        message: "plugin uid contains an interior NUL".into(),
-    })?;
+fn load(desc: &PluginDescriptor) -> Result<*mut OjPlugin, HostError> {
+    let path = c_string("path", &desc.path)?;
+    let name = c_string("name", &desc.name)?;
+    let vendor = c_string("vendor", &desc.vendor)?;
     let mut err: *const c_char = ptr::null();
-    let handle = unsafe {
-        ojhost_editor_open(
+    // SAFETY: valid strings and an error slot.
+    let plugin = unsafe {
+        ojhost_load(
             path.as_ptr(),
-            uid.as_ptr(),
             fmt_to_c(desc.format),
-            &mut err as *mut *const c_char,
+            name.as_ptr(),
+            vendor.as_ptr(),
+            &mut err,
         )
     };
-    if handle.is_null() {
-        let message = unsafe { cstr_owned(err) };
+    if plugin.is_null() {
+        // SAFETY: `err` is NULL or the C++ side's string for this thread.
+        let why = unsafe { text(err) };
         return Err(HostError::Load {
-            message: if message.is_empty() {
-                "plugin editor failed to open".into()
+            message: if why.is_empty() {
+                "the plugin would not load".into()
             } else {
-                message
+                why
             },
         });
     }
-    Ok(Box::new(JuceEditor { handle }))
+    Ok(plugin)
 }
+
+/// Load a plugin, not yet started: its state can be given first.
+pub(super) fn open(
+    desc: &PluginDescriptor,
+    _sample_rate: f32,
+    _max_block: usize,
+) -> Result<Box<dyn HostedBackend>, HostError> {
+    let plugin = load(desc)?;
+    Ok(Box::new(JuceBackend {
+        plugin,
+        in_ptrs: Vec::new(),
+        out_ptrs: Vec::new(),
+        in_channels: desc.ports.audio_in as usize,
+        out_channels: desc.ports.audio_out as usize,
+        latency: desc.latency_samples,
+        active: false,
+        ids: desc.params.iter().map(|p| p.id).collect(),
+        gestures: vec![OjGesture::default(); GESTURES],
+    }))
+}
+
+/// An editor of its own, on an instance of its own: the old app's floating
+/// editor. The core opens the editor of the instance that plays instead
+/// ([`HostedBackend::editor_open`]).
+pub(super) fn open_editor(desc: &PluginDescriptor) -> Result<Box<dyn EditorBackend>, HostError> {
+    let plugin = load(desc)?;
+    let mut editor = JuceEditor { plugin };
+    editor.show(&desc.name).map_err(|message| HostError::Load { message })?;
+    Ok(Box::new(editor))
+}
+
+/// How many of a plugin's own changes are taken after one block.
+const GESTURES: usize = 256;
 
 struct JuceEditor {
-    handle: *mut OjPluginEditor,
+    plugin: *mut OjPlugin,
 }
 
+// SAFETY: made, used and dropped on the thread that runs JUCE's messages.
 unsafe impl Send for JuceEditor {}
+
+impl JuceEditor {
+    fn show(&mut self, title: &str) -> Result<(), String> {
+        editor_open(self.plugin, title)
+    }
+}
+
+fn editor_open(plugin: *mut OjPlugin, title: &str) -> Result<(), String> {
+    let title = CString::new(title.replace('\0', " ")).unwrap_or_default();
+    let mut err: *const c_char = ptr::null();
+    // SAFETY: a live plugin, a valid title and an error slot.
+    match unsafe { ojhost_editor_open(plugin, title.as_ptr(), &mut err) } {
+        0 => Err({
+            // SAFETY: `err` is NULL or the C++ side's string for this thread.
+            let why = unsafe { text(err) };
+            if why.is_empty() {
+                "the plugin's editor would not open".into()
+            } else {
+                why
+            }
+        }),
+        _ => Ok(()),
+    }
+}
 
 impl EditorBackend for JuceEditor {
     fn focus(&mut self) {
-        unsafe { ojhost_editor_focus(self.handle) };
+        let _ = editor_open(self.plugin, "");
     }
 
     fn close(&mut self) {
-        if !self.handle.is_null() {
-            unsafe { ojhost_editor_close(self.handle) };
-            self.handle = ptr::null_mut();
+        if !self.plugin.is_null() {
+            // SAFETY: a live plugin, unloaded once.
+            unsafe { ojhost_unload(self.plugin) };
+            self.plugin = ptr::null_mut();
         }
     }
 }
@@ -335,101 +413,95 @@ impl Drop for JuceEditor {
     }
 }
 
-/// One live JUCE-hosted plugin. Owns the C++ host + instance and the pre-sized
-/// channel-pointer scratch used to call `ojhost_process` allocation-free.
+/// One live plugin and the scratch its audio calls use.
 struct JuceBackend {
-    host: *mut OjHost,
     plugin: *mut OjPlugin,
     in_ptrs: Vec<*const c_float>,
     out_ptrs: Vec<*mut c_float>,
     in_channels: usize,
     out_channels: usize,
     latency: u32,
-    /// Parameter count reported by the loaded instance (refined on `activate`).
-    param_count: u32,
+    active: bool,
+    /// Each parameter's stable id, by index, as the descriptor has it.
+    ids: Vec<u32>,
+    /// Room for the plugin's own changes, so that taking them makes nothing.
+    gestures: Vec<OjGesture>,
 }
 
-// SAFETY: the C++ side owns no thread-affine state we expose; the engine moves a
-// freshly-loaded plugin onto the audio thread once and drives it there only.
+// SAFETY: JUCE is made to have a plugin's processor called on one thread and
+// its editor and state on the message thread; the owner moves this to the
+// thread that runs its blocks and calls the main-thread methods from the
+// message thread, as `HostedBackend` says.
 unsafe impl Send for JuceBackend {}
 
 impl JuceBackend {
-    fn load(desc: &PluginDescriptor) -> Result<Self, HostError> {
-        let host = unsafe { ojhost_create() };
-        if host.is_null() {
-            return Err(HostError::Load {
-                message: "ojhost_create returned null".into(),
-            });
-        }
-        let path = CString::new(desc.path.as_bytes()).map_err(|_| HostError::Load {
-            message: "plugin path contains an interior NUL".into(),
-        })?;
-        let uid = CString::new(desc.uid.as_bytes()).map_err(|_| HostError::Load {
-            message: "plugin uid contains an interior NUL".into(),
-        })?;
-        let mut err: *const c_char = ptr::null();
-        let plugin = unsafe {
-            ojhost_load(
-                host,
-                path.as_ptr(),
-                uid.as_ptr(),
-                fmt_to_c(desc.format),
-                &mut err as *mut *const c_char,
-            )
-        };
-        if plugin.is_null() {
-            let message = unsafe { cstr_owned(err) };
-            unsafe { ojhost_destroy(host) };
-            return Err(HostError::Load {
-                message: if message.is_empty() {
-                    "ojhost_load returned null".into()
-                } else {
-                    message
-                },
-            });
-        }
-        Ok(Self {
-            host,
-            plugin,
-            in_ptrs: Vec::new(),
-            out_ptrs: Vec::new(),
-            in_channels: desc.ports.audio_in as usize,
-            out_channels: desc.ports.audio_out as usize,
-            latency: desc.latency_samples,
-            param_count: desc.param_count,
-        })
-    }
-
-    /// Point the pre-sized channel-pointer arrays at the caller's buffers and
-    /// return the clamped (in, out) channel counts. Shared by `process` and
-    /// `process_guarded` (RT-safe: no allocation — `activate` sized the arrays).
     fn fill_ptrs(&mut self, inputs: &[&[f32]], outputs: &mut [&mut [f32]]) -> (usize, usize) {
         let in_n = inputs.len().min(self.in_ptrs.len());
-        for (i, slot) in self.in_ptrs.iter_mut().enumerate().take(in_n) {
-            *slot = inputs[i].as_ptr();
+        for (slot, input) in self.in_ptrs.iter_mut().zip(inputs) {
+            *slot = input.as_ptr();
         }
         let out_n = outputs.len().min(self.out_ptrs.len());
-        for (i, slot) in self.out_ptrs.iter_mut().enumerate().take(out_n) {
-            *slot = outputs[i].as_mut_ptr();
+        for (slot, output) in self.out_ptrs.iter_mut().zip(outputs.iter_mut()) {
+            *slot = output.as_mut_ptr();
         }
         (in_n, out_n)
+    }
+
+    fn midi(&mut self, frame: u32, status: u8, data1: u8, data2: u8) {
+        // SAFETY: a live plugin; the C++ side bounds the frame.
+        unsafe { ojhost_queue_midi(self.plugin, frame as i32, status, data1, data2) };
+    }
+
+    fn take(&mut self, into: &mut Vec<ParamGesture>, room: usize) {
+        let cap = room.min(self.gestures.len());
+        if cap == 0 {
+            return;
+        }
+        // SAFETY: `gestures` has room for `cap`.
+        let n = unsafe { ojhost_take_gestures(self.plugin, self.gestures.as_mut_ptr(), cap) };
+        for g in &self.gestures[..n] {
+            let Some(&id) = self.ids.get(g.index as usize) else {
+                continue;
+            };
+            into.push(match g.kind {
+                0 => ParamGesture::Begin { id },
+                2 => ParamGesture::End { id },
+                _ => ParamGesture::Adjust { id, value: g.value },
+            });
+        }
+    }
+}
+
+/// A velocity from `0..=1` as MIDI 1.0's seven bits; a note-on is never 0,
+/// which MIDI reads as a note-off.
+fn velocity7(velocity: f64, on: bool) -> u8 {
+    let v = (velocity.clamp(0.0, 1.0) * 127.0).round() as u8;
+    if on {
+        v.max(1)
+    } else {
+        v
     }
 }
 
 impl HostedBackend for JuceBackend {
     fn activate(&mut self, sample_rate: f32, max_block: usize) {
-        unsafe { ojhost_prepare(self.plugin, sample_rate as f64, max_block as c_int) };
-        // Refine latency + param count now the instance is prepared (these are
-        // authoritative post-prepare, vs the scan-time defaults).
+        // SAFETY: a live plugin.
+        self.active =
+            unsafe { ojhost_prepare(self.plugin, sample_rate as f64, max_block as c_int) } != 0;
+        // SAFETY: as above; authoritative once prepared.
         self.latency = unsafe { ojhost_latency_samples(self.plugin) };
-        self.param_count = unsafe { ojhost_param_count(self.plugin) };
-        // Pre-size the channel-pointer arrays so `process` never grows them.
         self.in_ptrs = vec![ptr::null(); self.in_channels];
         self.out_ptrs = vec![ptr::null_mut(); self.out_channels];
     }
 
+    fn is_active(&self) -> bool {
+        self.active
+    }
+
     fn process(&mut self, inputs: &[&[f32]], outputs: &mut [&mut [f32]], nframes: usize) {
         let (in_n, out_n) = self.fill_ptrs(inputs, outputs);
+        // SAFETY: the pointer arrays point at the caller's buffers, at least
+        // `nframes` long, for this call.
         unsafe {
             ojhost_process(
                 self.plugin,
@@ -448,10 +520,8 @@ impl HostedBackend for JuceBackend {
         outputs: &mut [&mut [f32]],
         nframes: usize,
     ) -> bool {
-        // Identical to `process`, but through the C++ SEH/signal fault boundary.
-        // A non-zero return is `OJ_PROCESS_FAULT`: the plugin crashed this block
-        // (the C++ side already silenced the outputs); the node latches.
         let (in_n, out_n) = self.fill_ptrs(inputs, outputs);
+        // SAFETY: as in `process`.
         let status = unsafe {
             ojhost_process_guarded(
                 self.plugin,
@@ -466,61 +536,153 @@ impl HostedBackend for JuceBackend {
     }
 
     fn set_param(&mut self, id: u16, value: f32) {
-        // Ignore out-of-range indices (the C++ side also bounds-checks).
-        if (id as u32) < self.param_count {
-            unsafe { ojhost_set_param(self.plugin, id as u32, value) };
-        }
+        // SAFETY: a live plugin; the C++ side bounds the index.
+        unsafe { ojhost_queue_param(self.plugin, id as u32, value) };
     }
 
     fn note_on(&mut self, note: u8, vel: u8) {
-        unsafe { ojhost_note_on(self.plugin, note, vel) };
+        self.midi(0, 0x90, note.min(127), vel.clamp(1, 127));
     }
 
     fn note_off(&mut self, note: u8) {
-        unsafe { ojhost_note_off(self.plugin, note) };
+        self.midi(0, 0x80, note.min(127), 0);
+    }
+
+    fn queue_event(&mut self, event: HostedEvent) {
+        let key = |k: i16| k.clamp(0, 127) as u8;
+        let channel = |c: i16| c.clamp(0, 15) as u8;
+        match event {
+            HostedEvent::Param { id, value, .. } => self.set_param(id, value as f32),
+            HostedEvent::NoteOn {
+                at_frame,
+                channel: c,
+                key: k,
+                velocity,
+                ..
+            } => self.midi(at_frame, 0x90 | channel(c), key(k), velocity7(velocity, true)),
+            HostedEvent::NoteOff {
+                at_frame,
+                channel: c,
+                key: k,
+                velocity,
+                ..
+            } => self.midi(at_frame, 0x80 | channel(c), key(k), velocity7(velocity, false)),
+            HostedEvent::NoteChoke {
+                at_frame,
+                channel: c,
+                key: k,
+                ..
+            } => self.midi(at_frame, 0x80 | channel(c), key(k), 0),
+            HostedEvent::Midi { at_frame, data, .. } => {
+                self.midi(at_frame, data[0], data[1], data[2])
+            }
+            HostedEvent::NoteEnd { .. } => {}
+        }
     }
 
     fn latency_samples(&self) -> u32 {
         self.latency
     }
 
+    fn tail_samples(&self) -> Option<u32> {
+        // SAFETY: a live plugin.
+        match unsafe { ojhost_tail_samples(self.plugin) } {
+            u32::MAX => None,
+            n => Some(n),
+        }
+    }
+
+    fn param_value_to_text(&mut self, id: u16, value: f64) -> Option<String> {
+        let mut buf = [0 as c_char; 256];
+        // SAFETY: a live plugin and a buffer of the size given.
+        let given = unsafe {
+            ojhost_param_text(
+                self.plugin,
+                id as u32,
+                value as f32,
+                buf.as_mut_ptr(),
+                buf.len(),
+            )
+        };
+        // SAFETY: the C++ side wrote a NUL-terminated string into `buf`.
+        (given != 0).then(|| unsafe { text(buf.as_ptr()) })
+    }
+
+    fn take_param_gestures(&mut self) -> Vec<ParamGesture> {
+        let mut out = Vec::with_capacity(GESTURES);
+        self.take(&mut out, GESTURES);
+        out
+    }
+
+    fn drain_param_gestures(&mut self, into: &mut Vec<ParamGesture>) {
+        let room = into.capacity() - into.len();
+        self.take(into, room);
+    }
+
+    fn editor_open(&mut self, title: &str) -> Result<(), String> {
+        editor_open(self.plugin, title)
+    }
+
+    fn editor_close(&mut self) {
+        // SAFETY: a live plugin.
+        unsafe { ojhost_editor_close(self.plugin) };
+    }
+
+    fn editor_was_closed(&mut self) -> bool {
+        // SAFETY: a live plugin.
+        unsafe { ojhost_editor_was_closed(self.plugin) != 0 }
+    }
+
     fn save_state(&self) -> Vec<u8> {
-        // OFF-RT: pull the plugin's opaque state across the C ABI (malloc'd by C++),
-        // copy it into a Rust Vec, then free the C++ buffer (no cross-allocator free).
         let mut len: usize = 0;
-        let ptr = unsafe { ojhost_get_state(self.plugin, &mut len as *mut usize) };
-        if ptr.is_null() || len == 0 {
+        // SAFETY: a live plugin and a length slot; the buffer is freed below.
+        let data = unsafe { ojhost_get_state(self.plugin, &mut len) };
+        if data.is_null() || len == 0 {
             return Vec::new();
         }
-        let bytes = unsafe { std::slice::from_raw_parts(ptr, len) }.to_vec();
-        unsafe { ojhost_free_state(ptr, len) };
+        // SAFETY: `data` holds `len` bytes until it is freed.
+        let bytes = unsafe { std::slice::from_raw_parts(data, len) }.to_vec();
+        // SAFETY: freed once, by the allocator that made it.
+        unsafe { ojhost_free_state(data, len) };
         bytes
     }
 
     fn restore_state(&mut self, blob: &[u8]) {
-        if blob.is_empty() {
-            return;
+        if !blob.is_empty() {
+            // SAFETY: a live plugin; the C++ side copies the bytes.
+            unsafe { ojhost_set_state(self.plugin, blob.as_ptr(), blob.len()) };
         }
-        // OFF-RT: hand the blob to setStateInformation. The C++ side copies it.
-        unsafe { ojhost_set_state(self.plugin, blob.as_ptr(), blob.len()) };
     }
 
     fn deactivate(&mut self) {
-        // resources are released on Drop (unload + destroy).
+        if self.active {
+            // SAFETY: a live plugin.
+            unsafe { ojhost_release(self.plugin) };
+            self.active = false;
+        }
     }
 }
 
 impl Drop for JuceBackend {
     fn drop(&mut self) {
-        unsafe {
-            if !self.plugin.is_null() {
-                ojhost_unload(self.plugin);
-                self.plugin = ptr::null_mut();
-            }
-            if !self.host.is_null() {
-                ojhost_destroy(self.host);
-                self.host = ptr::null_mut();
-            }
+        if !self.plugin.is_null() {
+            // SAFETY: a live plugin, unloaded once; its editor goes first.
+            unsafe { ojhost_unload(self.plugin) };
+            self.plugin = ptr::null_mut();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::velocity7;
+
+    #[test]
+    fn a_note_on_is_never_velocity_zero() {
+        assert_eq!(velocity7(0.0, true), 1);
+        assert_eq!(velocity7(0.0, false), 0);
+        assert_eq!(velocity7(1.0, true), 127);
+        assert_eq!(velocity7(0.5, true), 64);
+        assert_eq!(velocity7(9.0, false), 127);
     }
 }

@@ -142,9 +142,10 @@ pub struct HostedPortConfig {
 /// IPC boundary to the UI.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PluginDescriptor {
-    /// Stable per-binary id. For CLAP this is the plugin's reverse-DNS id; for
-    /// VST3/AU it is the component UID rendered as a string. Combined with
-    /// [`PluginDescriptor::path`] it uniquely re-opens the plugin.
+    /// The plugin's id, the same on every computer. For CLAP the plugin's own
+    /// reverse-DNS id; for VST3, AU and VST2 its maker and name
+    /// (`surge-synth-team.surge-xt`, see `juce_uid`). With
+    /// [`PluginDescriptor::path`] it re-opens the plugin.
     pub uid: String,
     /// Human-readable plugin name (for the UI list).
     pub name: String,
@@ -157,8 +158,9 @@ pub struct PluginDescriptor {
     /// Whether the plugin reports itself as an instrument (note consumer) vs a
     /// pure audio effect. Drives default wiring + whether note events route.
     pub is_instrument: bool,
-    /// CLAP descriptor feature strings, in declaration order. Empty for other
-    /// formats (OPEN-3: non-CLAP formats do not acquire guessed family tags).
+    /// What the plugin says it is, in CLAP's feature words, in its order: a
+    /// CLAP's own; for the JUCE formats, their categories in CLAP's words
+    /// (`juce_features`), never a guess from the name.
     #[serde(default)]
     pub features: Vec<String>,
     /// Whether the selected backend confirmed an embeddable native editor.
@@ -189,9 +191,100 @@ pub struct PluginDescriptor {
     pub latency_samples: u32,
 }
 
+/// A name made into a piece of an id: small ASCII letters and digits, with
+/// a dash for anything else, never two dashes together or one at an end.
+fn slug(text: &str) -> String {
+    let mut out = String::new();
+    for c in text.chars() {
+        match c.is_ascii_alphanumeric() {
+            true => out.push(c.to_ascii_lowercase()),
+            false if !out.is_empty() && !out.ends_with('-') => out.push('-'),
+            false => {}
+        }
+    }
+    out.trim_end_matches('-').to_string()
+}
+
+/// The id of a VST3, AU or VST2 plugin: its maker and its name, as a CLAP id
+/// is its maker's domain and its name (`surge-synth-team.surge-xt`). The same
+/// on every computer and in every version that keeps the plugin's name,
+/// where the formats' own ids are a 128-bit class id or four-letter codes
+/// that tell a person nothing. A name with no ASCII letter in it falls back
+/// to the format's own `identity`.
+#[cfg_attr(not(feature = "juce"), allow(dead_code))]
+pub(crate) fn juce_uid(vendor: &str, name: &str, identity: &str) -> String {
+    let name = match slug(name) {
+        name if name.is_empty() => format!("id-{}", slug(identity)),
+        name => name,
+    };
+    match slug(vendor) {
+        vendor if vendor.is_empty() => name,
+        vendor => format!("{vendor}.{name}"),
+    }
+}
+
+/// What a VST3, AU or VST2 plugin says it is, in CLAP's words, so that every
+/// format is sorted by the same words. `category` is what JUCE reports: a
+/// VST3's sub-categories split by `|` (`Fx|Reverb`, `Instrument|Synth`), an
+/// AU's type (`Effect`, `Synth`). The first word is always what the plugin
+/// is, `instrument` or `audio-effect`, as a CLAP's is.
+#[cfg_attr(not(feature = "juce"), allow(dead_code))]
+pub(crate) fn juce_features(format: PluginFormat, category: &str, instrument: bool) -> Vec<String> {
+    let mut words: Vec<String> = Vec::new();
+    let mut add = |word: &str| {
+        if !word.is_empty() && !words.iter().any(|w| w == word) {
+            words.push(word.to_string());
+        }
+    };
+    add(if instrument { "instrument" } else { "audio-effect" });
+    for part in category.split('|').map(str::trim).filter(|p| !p.is_empty()) {
+        let lower = part.to_ascii_lowercase();
+        match (format, lower.as_str()) {
+            (_, "fx" | "effect") => {}
+            (_, "instrument") => {}
+            (_, "synth") => add("synthesizer"),
+            (_, "eq") => add("equalizer"),
+            (_, "tools") => add("utility"),
+            (_, "pitch shift") => add("pitch-shifter"),
+            (_, "up-downmix") => add("mixing"),
+            (PluginFormat::Au, "panner" | "mixer") => add("utility"),
+            (PluginFormat::Au, "midieffects") => add("note-effect"),
+            _ => add(&slug(part)),
+        }
+    }
+    words
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_juce_plugin_id_is_its_maker_and_name() {
+        assert_eq!(juce_uid("Surge Synth Team", "Surge XT", "1a2b"), "surge-synth-team.surge-xt");
+        assert_eq!(juce_uid("", "Dexed", "1a2b"), "dexed");
+        assert_eq!(juce_uid("Acme", "  Big   Verb!! ", "x"), "acme.big-verb");
+        assert_eq!(juce_uid("Acme", "\u{97f3}", "aumu/Dexd,DGSB"), "acme.id-aumu-dexd-dgsb");
+    }
+
+    #[test]
+    fn juce_categories_become_clap_words() {
+        assert_eq!(
+            juce_features(PluginFormat::Vst3, "Instrument|Synth", true),
+            ["instrument", "synthesizer"]
+        );
+        assert_eq!(
+            juce_features(PluginFormat::Vst3, "Fx|Reverb|Stereo", false),
+            ["audio-effect", "reverb", "stereo"]
+        );
+        assert_eq!(
+            juce_features(PluginFormat::Vst3, "Fx|EQ|Tools|Pitch Shift|Dynamics", false),
+            ["audio-effect", "equalizer", "utility", "pitch-shifter", "dynamics"]
+        );
+        assert_eq!(juce_features(PluginFormat::Au, "Synth", true), ["instrument", "synthesizer"]);
+        assert_eq!(juce_features(PluginFormat::Au, "Effect", false), ["audio-effect"]);
+        assert_eq!(juce_features(PluginFormat::Vst3, "", false), ["audio-effect"]);
+    }
 
     #[test]
     fn format_extension_roundtrip() {

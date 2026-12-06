@@ -53,15 +53,29 @@ pub use scan::{
     ScanCache,
 };
 
+/// Run what a hosting backend's own message loop has waiting, on the thread
+/// that runs it, and return at once: window events of an editor, timers,
+/// a plugin's own main-thread work. JUCE has such a loop, whose thread is the
+/// one that first loaded or probed a plugin; a host calls this from that
+/// thread often (every few milliseconds while an editor is open), and
+/// without holding any plugin, as a plugin's editor draws and takes the
+/// mouse here. `false` when no backend runs a loop in this process: there is
+/// nothing to call.
+pub fn main_loop_idle() -> bool {
+    backend::main_loop_idle()
+}
+
 /// Which hosting backend this build was compiled with, so a user interface
-/// can tell "CLAP only" from "VST3/AU" from "no hosting".
+/// can tell "CLAP only" from "VST3/AU" from "no hosting". With both features,
+/// `Juce`, whose [`HostingBackend::formats`] then include CLAP.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HostingBackend {
     /// No backend (default scaffold): scanning is empty, loading is unavailable.
     None,
     /// Pure-Rust CLAP host via `clack`. CLAP only.
     ClapOnly,
-    /// JUCE C++ host: VST2 (when owner-provisioned) + VST3 (+ AU on macOS).
+    /// JUCE C++ host: VST3, AU on macOS, VST2 when owner-provisioned; and
+    /// CLAP through `clack` when `clap-host` is on too.
     Juce,
 }
 
@@ -96,13 +110,20 @@ impl HostingBackend {
 
     /// The plugin formats this build can host.
     pub fn formats(self) -> &'static [PluginFormat] {
+        const JUCE: &[PluginFormat] = &[
+            #[cfg(feature = "clap-host")]
+            PluginFormat::Clap,
+            PluginFormat::Vst3,
+            #[cfg(target_os = "macos")]
+            PluginFormat::Au,
+            // Only when an owner provisioned the VST2 SDK (build.rs).
+            #[cfg(oj_vst2)]
+            PluginFormat::Vst2,
+        ];
         match self {
             HostingBackend::None => &[],
             HostingBackend::ClapOnly => &[PluginFormat::Clap],
-            #[cfg(target_os = "macos")]
-            HostingBackend::Juce => &[PluginFormat::Vst2, PluginFormat::Vst3, PluginFormat::Au],
-            #[cfg(not(target_os = "macos"))]
-            HostingBackend::Juce => &[PluginFormat::Vst2, PluginFormat::Vst3],
+            HostingBackend::Juce => JUCE,
         }
     }
 }
@@ -145,6 +166,26 @@ mod tests {
     fn clap_backend_hosts_clap() {
         #[cfg(all(feature = "clap-host", not(feature = "juce")))]
         assert_eq!(HostingBackend::current().formats(), &[PluginFormat::Clap]);
+    }
+
+    #[test]
+    fn juce_hosts_vst3_and_clap_beside_it() {
+        #[cfg(feature = "juce")]
+        {
+            let formats = HostingBackend::current().formats();
+            assert!(formats.contains(&PluginFormat::Vst3));
+            assert_eq!(
+                formats.contains(&PluginFormat::Clap),
+                cfg!(feature = "clap-host")
+            );
+            assert_eq!(formats.contains(&PluginFormat::Au), cfg!(target_os = "macos"));
+        }
+    }
+
+    #[test]
+    fn no_loop_runs_before_a_plugin_is_loaded() {
+        #[cfg(not(feature = "juce"))]
+        assert!(!main_loop_idle());
     }
 
     #[test]
