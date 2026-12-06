@@ -317,7 +317,9 @@ export function NodeCanvas() {
             copySelected();
             if (count > 0) announce(`Copied ${count} ${count === 1 ? 'node' : 'nodes'}`);
         },
-        paste: () => pasteClipboard(),
+        // On the core a paste lands where the pointer is, as the core's own
+        // canvas does; off the canvas (a menu) it steps from the copy.
+        paste: () => pasteClipboard(isCoreMode() && pointerRef.current ? useCanvasStore.getState().screenToCanvas(pointerRef.current) : undefined),
         duplicate: () => duplicateSelected(),
         selectAll: () => {
             const ids = useGraphStore.getState().getNodesAtLevel(currentViewNodeId).map((node) => node.id);
@@ -433,8 +435,12 @@ export function NodeCanvas() {
         if (cursorPublishFrame.current !== null) cancelAnimationFrame(cursorPublishFrame.current);
     }, []);
 
+    /** Where the pointer last was over the canvas (screen), for a paste where the pointer is. */
+    const pointerRef = useRef<Position | null>(null);
+
     // Handle mouse move
     const handleMouseMove = useCallback((e: React.MouseEvent) => {
+        pointerRef.current = { x: e.clientX, y: e.clientY };
         // Broadcast cursor position (in canvas coords) to collaborators, throttled.
         if (collabActive && !cursorPublishScheduled.current) {
             cursorPublishScheduled.current = true;
@@ -1747,7 +1753,10 @@ export function NodeCanvas() {
             onMouseDown={handleMouseDown}
             onMouseMove={handleMouseMove}
             onMouseUp={handleMouseUp}
-            onMouseLeave={handleMouseUp}
+            onMouseLeave={() => {
+                pointerRef.current = null;
+                handleMouseUp();
+            }}
             onDragOver={handleDragOver}
             onDrop={handleDrop}
             style={{ cursor: isPanning || (rightClickStart && rightClickMoved.current) ? 'grabbing' : selectionBox ? 'crosshair' : 'default' }}

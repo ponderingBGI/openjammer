@@ -104,6 +104,9 @@ describe.skipIf(!OJ)('the graph store on a served patch', () => {
         await settle();
         expect(patch().nodes.get('filter')!.kind).toBe('audio.filter');
         expect(layout().nodes.get('filter')).toEqual({ kind: 'place', sets: new Map([['x', '600'], ['y', '80']]) });
+        // The first place written keeps the paper as it is seen: every node the
+        // page laid out gets its place in the same edit.
+        for (const id of ['lfo', 'sweep', 'osc', 'lp', 'out']) expect(layout().nodes.get(id)?.kind, id).toBe('place');
         expect(store().nodes.get('filter')!.type).toBe('effect');
 
         expect(store().addConnection('osc', 'audio', 'filter', 'audio')).toBe('filter.audio');
@@ -134,14 +137,15 @@ describe.skipIf(!OJ)('the graph store on a served patch', () => {
         expect(patch().nodes.get('osc')!.sets.get('level')).toBe('0.75');
     });
 
-    it('moves a node: the place goes to the layout file, and the rest of the paper is written down once', async () => {
+    it('moves a node: the place goes to the layout file', async () => {
+        const was = layout().nodes.get('lp')!.sets.get('x');
         store().beginGesture();
         for (const x of [100, 150, 200]) store().moveNodes(new Map([['lp', { x, y: 333 }]]));
         store().endGesture();
         // Under the hand at once (the next microtask), before the engine has answered.
         await Promise.resolve();
         expect(store().nodes.get('lp')!.position).toEqual({ x: 200, y: 333 });
-        expect(layout().nodes.has('lp')).toBe(false);
+        expect(layout().nodes.get('lp')!.sets.get('x')).toBe(was);
         await settle();
         const places = layout();
         expect(places.nodes.get('lp')!.sets.get('x')).toBe('200');
@@ -152,9 +156,11 @@ describe.skipIf(!OJ)('the graph store on a served patch', () => {
 
     it('undoes with the engine\'s own undo lines, last edit first', async () => {
         const history = useHistoryStore.getState();
+        const moved = layout().nodes.get('lp')!.sets.get('x');
         history.undo(); // the move
         await settle();
-        expect(layout().nodes.has('lp')).toBe(false);
+        expect(moved).toBe('200');
+        expect(layout().nodes.get('lp')!.sets.get('x')).not.toBe('200');
         history.undo(); // the knob turn
         history.undo(); // the set
         await settle();

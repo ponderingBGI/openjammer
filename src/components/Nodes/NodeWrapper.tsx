@@ -67,6 +67,7 @@ import { useCoreRuntime } from '../../core/coreRuntime';
 import { CoreOutputs } from './CoreOutputs';
 import { CoreDrivenList, CoreFace } from './CoreFace';
 import { CoreLivePanel } from './CoreLiveFaces';
+import { drivenFacePaths } from '../../core/faces';
 
 interface NodeWrapperProps {
     node: GraphNode;
@@ -466,7 +467,12 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
                 // nodes render with zero hand-written components.
                 const manifest = manifestFor(node.type);
                 if (manifest.ui === 'auto') {
-                    return <AutoParamPanel node={node} manifest={manifest} />;
+                    // A core node on a manifest face: a param a wire drives has no dial.
+                    const driven = coreKind ? drivenFacePaths(node.data as Record<string, unknown>) : null;
+                    const shown = driven?.size
+                        ? { ...manifest, params: manifest.params.map((param) => (driven.has(param.name) ? { ...param, hidden: true } : param)) }
+                        : manifest;
+                    return <AutoParamPanel node={node} manifest={shown} />;
                 }
                 return <div>Unknown node type</div>;
             }

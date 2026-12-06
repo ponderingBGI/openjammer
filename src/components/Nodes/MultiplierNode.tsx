@@ -22,6 +22,7 @@ import type { GraphNode, MultiplierNodeData } from '../../engine/types';
 import { useGraphStore } from '../../store/graphStore';
 import { useScrollCapture, type ScrollData } from '../../hooks/useScrollCapture';
 import { Chip, ValueScrubber } from '@openjammer/oj-ui';
+import { drivenFacePaths } from '../../core/faces';
 import { useGestureBracket } from './nodeControls';
 import './MultiplierNode.css';
 
@@ -49,6 +50,9 @@ export function MultiplierNode({ node }: MultiplierNodeProps) {
         }
         return false;
     }, [connections, node.id]);
+    // On the core, a wire into the factor's input drives it the same way.
+    const drivenBy = drivenFacePaths(node.data as Record<string, unknown>).get('factor');
+    const driven = secondConnected || Boolean(drivenBy);
 
     const setFactor = useCallback(
         (v: number) => {
@@ -82,22 +86,24 @@ export function MultiplierNode({ node }: MultiplierNodeProps) {
                 className="multiplier-value"
                 onPointerLeave={gesture.end}
                 title={
-                    secondConnected
-                        ? 'The multiplier comes from the In 2 signal'
-                        : 'Scroll or click to set the multiplier'
+                    drivenBy
+                        ? `The multiplier is driven by ${drivenBy}`
+                        : secondConnected
+                            ? 'The multiplier comes from the In 2 signal'
+                            : 'Scroll or click to set the multiplier'
                 }
             >
                 <ValueScrubber
                     value={factor}
                     display={`× ${factor.toFixed(2)}`}
-                    editable={!secondConnected}
-                    disabled={secondConnected}
+                    editable={!driven}
+                    disabled={driven}
                     onCommit={(next) => { setFactor(next); gesture.end(); }}
                 />
             </div>
-            {secondConnected && (
+            {driven && (
                 <div className="oj-node__meta multiplier-driven">
-                    <Chip>driven by In 2</Chip>
+                    <Chip>driven by {drivenBy ?? 'In 2'}</Chip>
                 </div>
             )}
         </div>

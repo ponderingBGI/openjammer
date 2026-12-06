@@ -187,3 +187,21 @@ export function kindForFaceData(current: FaceEntry, data: Readonly<Record<string
 export function ownedKeys(entry: FaceEntry): Set<string> {
     return new Set([...Object.keys(entry.fixed ?? {}), ...entry.bind.map((binding) => binding.path[0]!)]);
 }
+
+/**
+ * The fields of a bespoke face that a wire drives, as `params.frequency` →
+ * `lfo.value`. A face hides or marks its own control for these: the input
+ * holds what the wire brings, and the constant its control would set is not
+ * heard. Empty for a node that is not a core node with a face.
+ */
+export function drivenFacePaths(data: Readonly<Record<string, unknown>>): Map<string, string> {
+    const found = new Map<string, string>();
+    const kind = data.coreKind;
+    const driven = data.coreDriven as Readonly<Record<string, string>> | undefined;
+    if (typeof kind !== 'string' || !driven) return found;
+    for (const binding of BY_KIND.get(kind)?.bind ?? []) {
+        const from = driven[binding.port];
+        if (from) found.set(binding.path.join('.'), from);
+    }
+    return found;
+}

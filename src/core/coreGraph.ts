@@ -338,13 +338,21 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     let clip: CoreClip | null = null;
     let pastes = 0;
     /** Make a copy again, moved, as one edit and one undo step; the copies are chosen. */
+    /**
+     * Lines that place a node, preceded, when the layout holds no place yet for
+     * some nodes, by a place for each of those where it is seen: the first place
+     * written must not let the page lay the rest out again (`moveTo` in canvas.js).
+     */
+    const keepPlaces = (lines: string[]): string[] =>
+        lines.some((line) => line.startsWith('layout node ')) ? [...moveLines(model(), overlay, new Map()), ...lines] : lines;
+
     const again = (from: CoreClip, dx: number, dy: number, label: string) => {
         let names = new Map<string, string>();
         enqueue({
             build: () => {
                 const made = againLines(model(), from, dx, dy, reserved);
                 names = made.names;
-                return made.lines;
+                return keepPlaces(made.lines);
             },
             record: true,
             label,
@@ -374,7 +382,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             }
             const { id, lines } = addNodeLines(model(), picked.kind, position, new Map(), reserved);
             reserved.add(id);
-            enqueue({ build: () => lines, record: true, label: `Add ${getNodeDefinition(type).name}` });
+            enqueue({ build: () => keepPlaces(lines), record: true, label: `Add ${getNodeDefinition(type).name}` });
             return id;
         },
         removeNode: (nodeId: string) => {
@@ -498,7 +506,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             }
             const { id, lines } = addNodeLines(model(), kind, position, sets, reserved);
             reserved.add(id);
-            enqueue({ build: () => lines, record: true, label: `Add ${kind}` });
+            enqueue({ build: () => keepPlaces(lines), record: true, label: `Add ${kind}` });
             await this.idle();
             return session.patch.nodes.has(id) ? id : null;
         },
