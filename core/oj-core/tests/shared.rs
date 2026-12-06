@@ -109,3 +109,69 @@ fn a_manifest_says_from_on_an_input_only() {
         .to_string()
         .contains("not an output that carries value number"));
 }
+
+/// The test kinds and these kinds made of a patch, each given as its
+/// manifest and its patch.
+fn with_patches(made: &[(&str, &str)]) -> Kinds {
+    let mut kinds = kinds();
+    for text in [
+        "kind tap\nin beat event trigger from=clock.beats.beat\nout audio stream",
+        "kind bundled\nin beat event trigger from=clock.bundle.beat\nout audio stream",
+    ] {
+        let kind = parse_kind(text).unwrap();
+        kinds.insert(kind.id.clone(), kind);
+    }
+    for (manifest, patch) in made {
+        let mut kind = parse_kind(manifest).unwrap();
+        kind.patch = Some(Patch::parse(patch).unwrap());
+        kinds.insert(kind.id.clone(), kind);
+    }
+    kinds
+}
+
+#[test]
+fn an_input_follows_a_node_of_a_kind_made_of_a_patch() {
+    let kinds = with_patches(&[(
+        "kind clock.bundle\nout beat event trigger <- c.beat\nout tempo value <- c.tempo",
+        "node c clock.beats",
+    )]);
+    let patch = Patch::parse("node b clock.bundle\nnode f bundled").unwrap();
+    let program = compile(&patch, &kinds).unwrap();
+    // The bundle is gone, and what follows it reads the clock inside.
+    assert_eq!(reads(&program, "f", 0), writes(&program, "b/c", 0));
+}
+
+/// A kind with a follower inside, whose input it lets the patch around it
+/// wire, beside two clocks.
+const PAIR: (&str, &str) = (
+    "kind pair\nin beat event trigger -> f.beat\nout audio stream <- f.audio",
+    "node f tap\nnode c1 clock.beats\nnode c2 clock.beats",
+);
+
+#[test]
+fn an_input_a_kind_lets_the_patch_around_wire_is_chosen_there() {
+    let kinds = with_patches(&[PAIR]);
+    // Wired from outside, the follower inside does not have to choose.
+    let wired = Patch::parse("node p pair\nnode src pulse\nwire src.tick -> p.beat").unwrap();
+    let program = compile(&wired, &kinds).unwrap();
+    assert_eq!(reads(&program, "p/f", 0), writes(&program, "src", 0));
+    // Left unwired, it has two clocks to follow, and that is said.
+    let errors = compile(&Patch::parse("node p pair").unwrap(), &kinds).unwrap_err();
+    let said: Vec<String> = errors.iter().map(|e| e.to_string()).collect();
+    assert!(
+        said.iter().any(|s| s.contains("'p/c1' and 'p/c2'")),
+        "{said:?}"
+    );
+    // An input inside that the kind does not let out must still choose.
+    let shut = with_patches(&[(
+        "kind shut\nout audio stream <- f.audio",
+        "node f tap\nnode c1 clock.beats\nnode c2 clock.beats",
+    )]);
+    let errors = compile(&Patch::parse("node s shut").unwrap(), &shut).unwrap_err();
+    let said: Vec<String> = errors.iter().map(|e| e.to_string()).collect();
+    assert!(
+        said.iter()
+            .any(|s| s.contains("kind 'shut'") && s.contains("more than one")),
+        "{said:?}"
+    );
+}

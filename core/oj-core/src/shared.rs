@@ -7,7 +7,7 @@
 //! patch follows it without a wire each.
 
 use crate::kind::Kinds;
-use crate::patch::{Patch, PortRef, Wire};
+use crate::patch::{Node, Patch, PortRef, Wire};
 use crate::text::Error;
 use alloc::format;
 use alloc::vec::Vec;
@@ -18,6 +18,16 @@ use alloc::vec::Vec;
 /// is. An input whose kind the patch has two or more nodes of is a problem:
 /// which one it follows is for the patch to say, with a wire.
 pub(crate) fn implied(patch: &Patch, kinds: &Kinds) -> Result<Option<Patch>, Vec<Error>> {
+    implied_where(patch, kinds, &|_, _, _| true)
+}
+
+/// [`implied`] for the inputs `follows` is true of, given the node, the
+/// input and the kind it follows; the others are left as they are.
+pub(crate) fn implied_where(
+    patch: &Patch,
+    kinds: &Kinds,
+    follows: &dyn Fn(&Node, &str, &str) -> bool,
+) -> Result<Option<Patch>, Vec<Error>> {
     let mut wires = Vec::new();
     let mut errors = Vec::new();
     for node in &patch.nodes {
@@ -28,6 +38,9 @@ pub(crate) fn implied(patch: &Patch, kinds: &Kinds) -> Result<Option<Patch>, Vec
             let Some((kind, port)) = &input.shared else {
                 continue;
             };
+            if !follows(node, &input.name, kind) {
+                continue;
+            }
             let to = |w: &&Wire| w.to.node == node.id && w.to.port == input.name;
             let set = node.sets.iter().any(|(p, _)| *p == input.name);
             if set || patch.wires.iter().any(|w| to(&w)) {

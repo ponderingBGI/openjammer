@@ -2,7 +2,7 @@
 //! flat schedule the executor can run without thinking.
 
 use crate::kind::{Fail, Flow, Kinds, PortSpec};
-use crate::patch::Patch;
+use crate::patch::{Node, Patch, PortRef};
 use crate::text::{Const, Error};
 use alloc::collections::{BTreeMap, BinaryHeap};
 use alloc::format;
@@ -169,7 +169,14 @@ pub fn compile(patch: &Patch, kinds: &Kinds) -> Result<Program, Vec<Error>> {
         // The patch as written is checked first, so that a mistake is
         // reported in the words its author used.
         build(patch, kinds, true)?;
-        let flat = crate::inline::flatten(patch, kinds)?;
+        // An input that follows a kind made of a patch gets its wire now,
+        // while a node of that kind is there to find: replacing the node
+        // leads the wire to the output inside. The rest are found in the
+        // patch that is left, which holds the nodes inside kinds too.
+        let made =
+            |_: &Node, _: &str, kind: &str| kinds.get(kind).is_some_and(|k| k.patch.is_some());
+        let implied = crate::shared::implied_where(patch, kinds, &made)?;
+        let flat = crate::inline::flatten(implied.as_ref().unwrap_or(patch), kinds)?;
         return compile(&flat, kinds);
     }
     // Inputs that follow the patch's one node of a kind get their wire.
@@ -200,11 +207,16 @@ enum Built {
 
 /// What is wrong with `patch` as it is written: its kinds, the values it
 /// sets and its wires. A kind made of a patch counts as a kind like any
-/// other here.
-pub(crate) fn problems(patch: &Patch, kinds: &Kinds) -> Vec<Error> {
+/// other here. `open` are inputs that a patch around this one may wire or
+/// set (the patch is inside a kind, which lets them out): which node they
+/// follow is not asked of them here, but once that patch is known.
+pub(crate) fn problems(patch: &Patch, kinds: &Kinds, open: &[PortRef]) -> Vec<Error> {
     let mut errors = build(patch, kinds, true).err().unwrap_or_default();
+    let shut = |node: &Node, input: &str, _: &str| {
+        !open.iter().any(|p| p.node == node.id && p.port == input)
+    };
     errors.extend(
-        crate::shared::implied(patch, kinds)
+        crate::shared::implied_where(patch, kinds, &shut)
             .err()
             .unwrap_or_default(),
     );

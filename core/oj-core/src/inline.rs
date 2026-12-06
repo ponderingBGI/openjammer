@@ -154,7 +154,10 @@ fn check(spec: &KindSpec, body: &Patch, kinds: &Kinds, errors: &mut Vec<Error>) 
     // The nodes inside are held to their kinds' manifests before they are
     // replaced: afterwards a value on a port that does not exist, or a wire
     // to one, would be dropped without a word.
-    for problem in crate::compile::problems(body, kinds) {
+    // An input the kind lets out may be wired or set by the patch around
+    // it, so which node it follows is asked once that patch is flat.
+    let open: Vec<PortRef> = spec.ins.iter().flat_map(|p| p.inner.clone()).collect();
+    for problem in crate::compile::problems(body, kinds, &open) {
         errors.push(Error::new(format!(
             "kind '{}': inside its patch: {problem}",
             spec.id
