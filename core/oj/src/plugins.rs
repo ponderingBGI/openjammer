@@ -249,6 +249,10 @@ pub fn read_kind(dir: &Path) -> Result<(oj_core::KindSpec, String, Plugin), Stri
             spec.id
         ));
     }
+    // As for any kind in a folder: only the kinds oj runs itself say it.
+    if spec.host {
+        return Err("kind.oj: only the kinds oj runs itself say 'host'; a plugin does not".into());
+    }
     // The ports the engine fills must be the ones the manifest says.
     let named = |name: &str| spec.ins.iter().any(|p| p.name == name);
     if !named("state") || plugin.params.iter().any(|(port, _)| !named(port)) {
@@ -2487,6 +2491,23 @@ mod tests {
         assert_eq!(kept.file, None);
         assert!(parse_probe("plugin\tx", Path::new("/x")).is_err());
         assert!(parse_probe("", Path::new("/x")).is_err(), "no end line");
+    }
+
+    #[test]
+    fn a_plugin_manifest_that_says_host_is_refused() {
+        let text = "plugin\tcom.acme.verb\tVerb\tAcme\t0\t2\t2\t4\t2\t0\taudio-effect\nend\n";
+        let found = parse_probe(text, Path::new("/x/verb.clap")).unwrap();
+        let (manifest, plugin) = manifest(&found[0], None);
+        let base = std::env::temp_dir().join(format!("oj-host-{}", std::process::id()));
+        let dir = base.join("clap.com.acme.verb");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(PLUGIN_FILE), plugin.text(true)).unwrap();
+        std::fs::write(dir.join("kind.oj"), &manifest).unwrap();
+        assert!(read_kind(&dir).is_ok());
+        std::fs::write(dir.join("kind.oj"), format!("{manifest}host\n")).unwrap();
+        let said = read_kind(&dir).unwrap_err();
+        assert!(said.contains("'host'"), "{said}");
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
