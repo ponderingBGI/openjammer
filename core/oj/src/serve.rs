@@ -268,8 +268,9 @@ enum Said {
     Left(u64),
     /// The patch file holds this text now, and nobody here wrote it.
     File(String),
-    /// The kinds on disk changed.
-    Kinds(Box<Library>, Vec<String>),
+    /// The kinds on disk changed: the library read, the problems found,
+    /// and when the reading began.
+    Kinds(Box<Library>, Vec<String>, Instant),
     /// A scan for plugins that a client asked for is done.
     Scanned(Result<crate::plugins::Scanned, String>),
 }
@@ -320,6 +321,10 @@ struct Service {
     said: Sender<Said>,
     /// Whether a scan for plugins is running.
     scanning: bool,
+    /// When the kinds were last read here rather than by the thread that
+    /// looks at the files: a library that thread began to read before then
+    /// is older, and is not taken.
+    kinds_read: Option<Instant>,
     /// The folders of kinds named when the service started.
     extra: Vec<PathBuf>,
     /// The merge log and this computer's clock, once a client said `sync`.
@@ -472,6 +477,7 @@ pub fn serve(
         learning: Default::default(),
         said: tx,
         scanning: false,
+        kinds_read: None,
         extra: options.kinds.clone(),
         sync: None,
         layout_sync: None,
@@ -718,6 +724,7 @@ fn look_at_files(
         if kinds_are != kinds_were || pins_are != pins_were {
             kinds_were = kinds_are;
             pins_were = pins_are;
+            let began = Instant::now();
             let library = Library::discover(&roots);
             let mut problems = library.problems.clone();
             for (id, found) in &library.kinds {
@@ -728,7 +735,10 @@ fn look_at_files(
                     problems.push(problem);
                 }
             }
-            if tx.send(Said::Kinds(Box::new(library), problems)).is_err() {
+            if tx
+                .send(Said::Kinds(Box::new(library), problems, began))
+                .is_err()
+            {
                 return;
             }
         }
@@ -1155,6 +1165,7 @@ impl Service {
     /// Read the kinds again now, without waiting for the files to be seen
     /// to change, and run the patch on them.
     fn read_kinds(&mut self) -> Result<(), Vec<String>> {
+        self.kinds_read = Some(Instant::now());
         self.library = Library::discover(&kinds::roots(Some(&self.path), &self.extra));
         self.specs = self.library.specs();
         self.rebuild()
@@ -1883,7 +1894,10 @@ impl Service {
                 }
             },
             Said::Scanned(scanned) => self.scanned(scanned),
-            Said::Kinds(library, mut problems) => {
+            // Read before the kinds were last read here (an `expose` right
+            // after another, say), it would put back the ports from before.
+            Said::Kinds(_, _, began) if self.kinds_read.is_some_and(|read| began < read) => {}
+            Said::Kinds(library, mut problems, _) => {
                 self.specs = library.specs();
                 self.library = *library;
                 // The patch as it runs is built again on the new kinds: a

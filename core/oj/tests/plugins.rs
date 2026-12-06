@@ -882,6 +882,39 @@ fn a_value_set_by_name_comes_back_when_its_port_is_hidden_again() {
 }
 
 #[test]
+fn the_kinds_after_an_expose_or_a_hide_are_never_those_from_before() {
+    // The thread that looks at the files reads the kinds again after each
+    // change it sees; one it began before a `hide` must not put the port
+    // back after it, in the engine or in what `kinds` says.
+    let s = Scratch::new("ports-race");
+    s.scan();
+    let patch = s.write(
+        "race.oj",
+        &format!("node osc audio.sine freq=440\nnode m {MANY}\nnode out audio.out\nwire osc.audio -> m.audio\nwire m.audio -> out.audio\n"),
+    );
+    let served = Serving::start(&s, &patch, &[]);
+    served.wait_for("plugins", "running", Duration::from_secs(20));
+    let port = "\"name\":\"level_140\"";
+    for round in 0..16u64 {
+        let said = served.tell(&["expose", "m", "level_140"]);
+        assert!(said.trim_end().ends_with("ok"), "{said}");
+        // Each round waits a little longer, to meet the thread at another point of its look.
+        std::thread::sleep(Duration::from_millis(round * 23 % 170));
+        assert!(
+            served.tell(&["kinds"]).contains(port),
+            "round {round}: exposed, and not a port"
+        );
+        let said = served.tell(&["hide", "m", "level_140"]);
+        assert!(said.trim_end().ends_with("ok"), "{said}");
+        std::thread::sleep(Duration::from_millis(round * 31 % 170));
+        assert!(
+            !served.tell(&["kinds"]).contains(port),
+            "round {round}: hidden, and a port again"
+        );
+    }
+}
+
+#[test]
 fn the_patch_values_go_again_over_a_state_given_while_playing() {
     let s = Scratch::new("state-again");
     s.scan();
