@@ -125,6 +125,26 @@ function PluginsPanelHost() {
   );
 }
 
+/**
+ * Whether the first run may open on the core: the engine is live and the patch
+ * it serves is empty. False until that is known, and off the core.
+ */
+function useCoreFirstRun(unanswered: boolean): boolean {
+  const [empty, setEmpty] = useState(false);
+  useEffect(() => {
+    if (!unanswered || !isCoreMode()) return;
+    let live = true;
+    void import('./core/coreOnboarding')
+      .then(async ({ liveBinding, patchIsEmpty }) => {
+        const binding = await liveBinding();
+        if (live && binding) setEmpty(patchIsEmpty(binding));
+      })
+      .catch(() => {});
+    return () => { live = false; };
+  }, [unanswered]);
+  return unanswered && empty;
+}
+
 function App() {
   useKeymapArbiter();
   const [showSettings, setShowSettings] = useState(false);
@@ -133,8 +153,10 @@ function App() {
   // tap is also the autoplay gesture (see OnboardingHost).
   const onboardingAnswers = useOnboardingStore((s) => s.answers);
   // On the core (`?core=1`) the page opens a patch the engine serves: the first
-  // run would install a rig into that patch, so it does not open there.
-  const showOnboarding = onboardingAnswers === null && !isCoreMode();
+  // run adds its rig to that patch, so it opens there only while the patch is
+  // empty, once the engine has said what the patch holds.
+  const coreFirstRun = useCoreFirstRun(onboardingAnswers === null);
+  const showOnboarding = onboardingAnswers === null && (!isCoreMode() || coreFirstRun);
   // The core's banner comes with its lazy chunk (`core/coreMode.ts`); `null` off the core.
   const CoreStatusHost = coreParts()?.CoreStatusHost;
   const [toastTheme, setToastTheme] = useState<'light' | 'dark'>(() =>
@@ -597,7 +619,7 @@ function App() {
       {/* The first run: three taps over the REAL studio, blurred behind it.
           Suppressed in Safe Mode — two aria-modal dialogs must never co-render
           (a held note beats a glitch: one calm surface at a time). */}
-      {!recovery.safeMode && !isCoreMode() && <OnboardingHost onActivate={handleActivate} />}
+      {!recovery.safeMode && (!isCoreMode() || coreFirstRun) && <OnboardingHost onActivate={handleActivate} />}
 
       <div
         className={`surface-layer ${surface === 'canvas' ? 'surface-transition-in' : exitingSurface === 'canvas' ? 'surface-transition-out' : ''}`}

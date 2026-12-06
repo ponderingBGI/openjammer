@@ -25,6 +25,7 @@ import { attachCoreGraph, type CoreGraphBinding } from '../coreGraph';
 import { CoreSession } from '../CoreSession';
 import { collectProject } from '../coreExport';
 import { applyImport, planImport } from '../coreImport';
+import { installRigOnCore, liveBinding, patchIsEmpty } from '../coreOnboarding';
 import { readWav, writeWav } from '../coreSamples';
 import { _resetCoreModeForTests } from '../coreSwitch';
 import { importOldProject, type CoreImport } from '../importOld';
@@ -191,5 +192,21 @@ describe.skipIf(!OJ)('importing into a served patch', () => {
         await binding.idle();
         expect([...patch().nodes.keys()].sort()).toEqual(['osc', 'out']);
         expect([...layout().nodes.keys()]).toEqual([]);
+    }, 300_000);
+
+    it('the first run adds its rig the same way, and says the song did not come', async () => {
+        const binding = await liveBinding(5_000);
+        expect(binding).not.toBeNull();
+        expect(patchIsEmpty(binding!)).toBe(false);
+        const report = await installRigOnCore('beat', 'some');
+        await binding!.idle();
+        expect(report?.refused).toEqual([]);
+        expect(report?.dropped.map((d) => d.type)).toEqual(['song']);
+        expect(patch().nodes.get('percussion')?.kind).toBe('audio.voice');
+        expect(patch().nodes.get('osc')?.kind).toBe('audio.sine');
+        // One undo takes the whole rig back.
+        useHistoryStore.getState().undo();
+        await binding!.idle();
+        expect([...patch().nodes.keys()].sort()).toEqual(['osc', 'out']);
     }, 300_000);
 });

@@ -13,6 +13,11 @@
  *   4. RIG last, through the same reversible verbs the player and the agent use
  *      — one history entry, `Ctrl+Z` removes it.
  *
+ * On the core (`?core=1`) there is no AudioContext to unlock: the engine plays.
+ * The rig is added to the served patch through the old-project importer
+ * (`core/coreOnboarding.ts`), still one history entry. A rig's song has no
+ * place on the core yet, so the beat rig's report says so instead of looping.
+ *
  * A rig with a Song (the beat rig) also has to START. It waits for the engine to
  * report LIVE rather than guessing at a delay: the transport can only roll once
  * the executor has accepted a graph, and asking earlier just produces a
@@ -27,6 +32,8 @@ import { useArrangementStore } from '../../store/arrangementStore';
 import { useEngineHealthStore } from '../../store/engineHealthStore';
 import { focusRig, installRigFor } from '../../rigs';
 import { logger } from '../../utils/log';
+import { isCoreMode } from '../../core/coreSwitch';
+import { reportHasGaps, useImportReport } from '../Dialogs/importReportStore';
 import { Onboarding } from './Onboarding';
 
 const log = logger('onboarding');
@@ -46,6 +53,21 @@ export function OnboardingHost({ onActivate }: { onActivate: () => void }) {
             if (theme) {
                 applyTheme(theme);
                 saveThemeId(chosen.theme);
+            }
+
+            // On the core the engine plays: no AudioContext to unlock, and the
+            // rig is added to the served patch as an import (one undo step; what
+            // the core cannot carry, such as the beat rig's song, is said).
+            if (isCoreMode()) {
+                useOnboardingStore.getState().complete(chosen);
+                void import('../../core/coreOnboarding')
+                    .then(({ installRigOnCore }) => installRigOnCore(chosen.goal, chosen.exp))
+                    .then((report) => {
+                        if (!report) log.warn('the engine never came; no rig was added');
+                        else if (reportHasGaps(report)) useImportReport.getState().show(report);
+                    })
+                    .catch((err: unknown) => log.warn('the rig could not be added on the core', { err: String(err) }));
+                return;
             }
 
             // 2 — audio, on this stack. Do NOT await: the AudioContext is
