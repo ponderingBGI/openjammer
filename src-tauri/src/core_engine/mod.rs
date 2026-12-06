@@ -198,22 +198,24 @@ fn remember_recent(file: &Path, patch: &Path) {
 
 /// The files of a served project an export copies: every file and folder
 /// beside the patch whose name starts with the patch's own (its layout, logs,
-/// pins, stored bytes, plugin copies, frozen kinds) but its door file, and the
-/// `kinds/` folder beside it.
+/// pins, stored bytes, plugin copies, frozen kinds) but its two doors (`.ws`
+/// and `.sock`: where a running engine listens, with the word that lets a
+/// client in), and the `kinds/` folder beside it.
 fn project_parts(patch: &Path) -> Result<Vec<PathBuf>, String> {
     let dir = patch.parent().ok_or("the patch has no folder")?;
     let name = patch
         .file_name()
         .and_then(|n| n.to_str())
         .ok_or("the patch has no name")?;
-    let door = format!("{name}.ws");
+    let doors = [format!("{name}.ws"), format!("{name}.sock")];
     let mut parts: Vec<PathBuf> = std::fs::read_dir(dir)
         .map_err(|e| format!("cannot read {}: {e}", dir.display()))?
         .filter_map(Result::ok)
         .filter(|entry| {
             let file = entry.file_name();
             let file = file.to_string_lossy();
-            (file == name || file.starts_with(&format!("{name}."))) && file != door
+            (file == name || file.starts_with(&format!("{name}.")))
+                && !doors.iter().any(|door| file == *door)
         })
         .map(|entry| entry.path())
         .collect();
@@ -235,10 +237,13 @@ fn copy_all(from: &Path, to: &Path) -> Result<(), String> {
             copy_all(&entry.path(), &to.join(entry.file_name()))?;
         }
         Ok(())
-    } else {
+    } else if from.is_file() {
         std::fs::copy(from, to)
             .map(|_| ())
             .map_err(|e| format!("cannot copy {}: {e}", from.display()))
+    } else {
+        // A socket or a pipe is nothing an export can carry.
+        Ok(())
     }
 }
 
@@ -931,6 +936,7 @@ mod tests {
         let home = patch.parent().unwrap();
         std::fs::write(home.join("set.oj.layout"), "node out place x=1 y=2\n").unwrap();
         std::fs::write(home.join("set.oj.ws"), "ws://127.0.0.1:1 secret\n").unwrap();
+        std::fs::write(home.join("set.oj.sock"), "127.0.0.1:1 secret\n").unwrap();
         std::fs::create_dir_all(home.join("set.oj.blobs")).unwrap();
         std::fs::write(home.join("set.oj.blobs/abc"), [1u8, 2, 3]).unwrap();
         std::fs::create_dir_all(home.join("kinds/my.kind")).unwrap();
@@ -955,6 +961,7 @@ mod tests {
             !made.join("set.oj.ws").exists(),
             "the door's word stays home"
         );
+        assert!(!made.join("set.oj.sock").exists());
         assert!(!made.join("other.txt").exists());
         assert_eq!(locate::patch_in(&made, false).unwrap(), made.join("set.oj"));
 

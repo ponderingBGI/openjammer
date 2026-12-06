@@ -244,9 +244,24 @@ export function AppMenuBar() {
     // Export the served patch as a core project folder (core mode).
     const handleExportCore = useCallback(async () => {
         try {
+            // What a plugin holds beyond its parameters is in the patch only once
+            // it is asked for (as Save does): ask before anything is copied, and
+            // say which plugins did not answer, so an export never reads as
+            // whole when it is not.
+            const keepPlugins = async (): Promise<string> => {
+                const { savePluginStates } = await import('../../core/corePlugins');
+                const { failed, unreachable } = await savePluginStates();
+                if (unreachable) return ' The engine is not connected, so plugin settings changed since the last save are not in it.';
+                return failed.length
+                    ? ` The settings of ${failed.map((f) => f.node).join(', ')} could not be saved first, so the export holds their last saved ones.`
+                    : '';
+            };
             if (desktopCore) {
+                const unkept = await keepPlugins();
                 const folder = await exportDesktopProject();
-                if (folder) toast.success('Project exported', { description: folder });
+                if (!folder) return;
+                if (unkept) toast.warning('Project exported, except some plugin settings', { description: `${folder}.${unkept}` });
+                else toast.success('Project exported', { description: folder });
                 return;
             }
             const session = useCoreRuntime.getState().binding?.session;
@@ -259,10 +274,11 @@ export function AppMenuBar() {
             const picker = folderPicker();
             // The picker opens first, while the click still counts as the person's gesture.
             const parent = picker ? await picker({ mode: 'readwrite', id: 'oj-export' }) : null;
+            const unkept = await keepPlugins();
             const project = await collectProject(session, name);
-            const lacking = project.missing.length
+            const lacking = (project.missing.length
                 ? ` ${project.missing.length} sample${project.missing.length === 1 ? ' was' : 's were'} not on the engine and ${project.missing.length === 1 ? 'is' : 'are'} not included.`
-                : '';
+                : '') + unkept;
             if (parent) {
                 await writeProjectFolder(parent, name, project);
                 toast.success('Patch folder exported', { description: `“${name}” holds the patch, its layout and its samples.${lacking}` });
