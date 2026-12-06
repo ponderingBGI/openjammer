@@ -471,31 +471,36 @@ impl Map {
         }
     }
 
-    /// The first beat of the meter that falls on `frame` or after it.
-    pub fn tick_from(&self, frame: i64) -> Tick {
-        let beat = self.beat_at(frame as f64);
+    /// The first beat of the meter at `beat` or after it. One a hair
+    /// before it, which a meter worked out anew puts there, is that beat.
+    pub fn tick_at(&self, beat: f64) -> Tick {
         let at = self.meter_index(beat);
         let m = self.meters[at];
-        let index = ((beat - m.beat) / m.beat_len()).floor() as i64;
-        let tick = self.tick(at, index);
-        if self.frame_at(tick.at) >= frame {
-            // Rounding may put a beat a hair before the frame it falls on;
-            // one that a pin puts on this frame is behind the playhead.
-            let before = self.after(tick, -1);
-            let hair = self.bpm_at(beat) / (self.rate * 60.0);
-            if self.frame_at(before.at) >= frame && beat - before.at <= hair {
-                return before;
-            }
-            return tick;
-        }
-        self.after(tick, 1)
+        let index = ((beat - m.beat) / m.beat_len() - 1e-9).ceil() as i64;
+        // Past the next meter's start, the beat is that meter's first.
+        self.after(self.tick(at, index), 0)
     }
 
-    /// The beat of the meter `by` beats after `tick` (before it, when `by`
-    /// is below 0), across meter changes.
-    pub fn after(&self, tick: Tick, by: i64) -> Tick {
+    /// The first beat of the meter that the playhead has not passed on
+    /// `frame`: one that falls on that frame or after it, and is not behind
+    /// the beat the playhead reads there by more than a frame. A pin puts
+    /// every beat before its own on its frame; those are behind it.
+    pub fn tick_from(&self, frame: i64) -> Tick {
+        let beat = self.beat_at(frame as f64);
+        let hair = self.bpm_at(beat) / (self.rate * 60.0);
+        let mut tick = self.tick_at(beat - hair);
+        // Rounding may still put that beat on the frame before; the one
+        // after it is past the playhead, so this takes one step at most.
+        if self.frame_at(tick.at) < frame {
+            tick = self.after(tick, 1);
+        }
+        tick
+    }
+
+    /// The beat of the meter `by` beats after `tick`, across meter changes.
+    pub fn after(&self, tick: Tick, by: u32) -> Tick {
         let mut at = tick.meter;
-        let mut index = tick.index + by;
+        let mut index = tick.index + by as i64;
         loop {
             let m = self.meters[at];
             let beat = m.beat + index as f64 * m.beat_len();
@@ -503,11 +508,6 @@ impl Map {
                 Some(next) if beat >= next.beat - 1e-9 => {
                     index = ((beat - next.beat) / next.beat_len()).round() as i64;
                     at += 1;
-                }
-                _ if index < 0 && at > 0 => {
-                    let before = self.meters[at - 1];
-                    index = ((beat - before.beat) / before.beat_len()).round() as i64;
-                    at -= 1;
                 }
                 _ => return self.tick(at, index),
             }
