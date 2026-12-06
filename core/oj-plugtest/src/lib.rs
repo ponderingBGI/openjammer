@@ -44,7 +44,54 @@ use std::fmt::Write as _;
 use std::io::{Read, Write as _};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
+#[cfg(unix)]
 pub mod x11;
+
+/// No X11 where there is no Unix: no display is ever reached, and the
+/// editor is a stub.
+#[cfg(not(unix))]
+pub mod x11 {
+    use std::ffi::c_ulong;
+
+    /// The library, never found here.
+    pub struct Xlib;
+
+    /// A connection, never made here.
+    pub struct Connection;
+
+    impl Xlib {
+        /// Always `None`: there is no X11 here.
+        pub fn load() -> Option<Xlib> {
+            None
+        }
+
+        /// Never reached.
+        pub fn connect(self) -> Option<Connection> {
+            None
+        }
+    }
+
+    impl Connection {
+        /// Never reached.
+        pub fn window(&self, _width: u32, _height: u32) -> c_ulong {
+            0
+        }
+
+        /// Never reached.
+        pub fn title(&self, _window: c_ulong, _title: &str) {}
+
+        /// Never reached.
+        pub fn show(&self, _window: c_ulong, _shown: bool) {}
+
+        /// Never reached.
+        pub fn destroy(&self, _window: c_ulong) {}
+
+        /// Never reached.
+        pub fn names(&self) -> Option<Vec<String>> {
+            None
+        }
+    }
+}
 
 use clack_extensions::audio_ports::{
     AudioPortFlags, AudioPortInfo, AudioPortInfoWriter, AudioPortType, PluginAudioPorts,
@@ -306,28 +353,7 @@ impl<'a> PluginAudioProcessor<'a, Shared, Main<'a>> for Voice<'a> {
             std::thread::sleep(std::time::Duration::from_secs_f64(ms / 1000.0));
         }
         // What the editor did goes to the host first, on the first frame.
-        if let Ok(mut hand) = self.shared.hand.try_lock() {
-            for done in hand.drain(..) {
-                let _ = match done {
-                    Hand::Begin(id) => events
-                        .output
-                        .try_push(ParamGestureBeginEvent::new(0, ClapId::new(id))),
-                    Hand::Value(id, value) => {
-                        self.shared.set(id, value);
-                        events.output.try_push(ParamValueEvent::new(
-                            0,
-                            ClapId::new(id),
-                            Pckn::match_all(),
-                            value,
-                            clack_plugin::utils::Cookie::empty(),
-                        ))
-                    }
-                    Hand::End(id) => events
-                        .output
-                        .try_push(ParamGestureEndEvent::new(0, ClapId::new(id))),
-                };
-            }
-        }
+        give_hand(self.shared, events.output);
         let frames = audio.frames_count() as usize;
         let mut next = 0u32;
         let count = events.input.len();
@@ -457,6 +483,31 @@ impl Voice<'_> {
     }
 }
 
+/// Tell the host what the editor did since it was last told, each once: on
+/// the first frame of a block, or from a flush the host makes between
+/// blocks.
+fn give_hand(shared: &Shared, output: &mut OutputEvents) {
+    let Ok(mut hand) = shared.hand.try_lock() else {
+        return;
+    };
+    for done in hand.drain(..) {
+        let _ = match done {
+            Hand::Begin(id) => output.try_push(ParamGestureBeginEvent::new(0, ClapId::new(id))),
+            Hand::Value(id, value) => {
+                shared.set(id, value);
+                output.try_push(ParamValueEvent::new(
+                    0,
+                    ClapId::new(id),
+                    Pckn::match_all(),
+                    value,
+                    clack_plugin::utils::Cookie::empty(),
+                ))
+            }
+            Hand::End(id) => output.try_push(ParamGestureEndEvent::new(0, ClapId::new(id))),
+        };
+    }
+}
+
 /// The frequency of a MIDI key, from 440 Hz at key 69, by whole semitones
 /// so that it needs no library of maths.
 fn key_hz(key: i16) -> f64 {
@@ -480,8 +531,9 @@ fn take_params(shared: &Shared, input: &InputEvents) {
 }
 
 impl PluginAudioProcessorParams for Voice<'_> {
-    fn flush(&mut self, input: &InputEvents, _output: &mut OutputEvents) {
+    fn flush(&mut self, input: &InputEvents, output: &mut OutputEvents) {
         take_params(self.shared, input);
+        give_hand(self.shared, output);
     }
 }
 
@@ -530,12 +582,14 @@ impl PluginMainThreadParams for Main<'_> {
         text.to_str().ok()?.trim().parse().ok()
     }
 
-    fn flush(&mut self, input: &InputEvents, _output: &mut OutputEvents) {
+    fn flush(&mut self, input: &InputEvents, output: &mut OutputEvents) {
         take_params(self.shared, input);
+        give_hand(self.shared, output);
     }
 }
 
-/// The state is a line of text: `ojtest1 value=<v> shape=<0|1> played=<n>`.
+/// The state is a line of text: `ojtest1 value=<v> shape=<0|1> played=<n>`,
+/// and for the many `other=<v>`, its `Level 150`.
 impl PluginStateImpl for Main<'_> {
     fn save(&mut self, output: &mut OutputStream) -> Result<(), PluginError> {
         let shared = self.shared;
@@ -545,6 +599,9 @@ impl PluginStateImpl for Main<'_> {
             shared.shape.load(Ordering::Relaxed),
             shared.played.load(Ordering::Relaxed)
         );
+        if shared.which == Which::Many {
+            let _ = write!(line, " other={}", shared.get(149));
+        }
         // For the tests of confinement: what this plugin could reach, when
         // a test names a file in `OJ_TEST_SNOOP`.
         if let Some(file) = std::env::var_os("OJ_TEST_SNOOP") {
@@ -580,6 +637,10 @@ impl PluginStateImpl for Main<'_> {
                 "value" => {
                     let v: f64 = value.parse().map_err(|_| PluginError::Message("value"))?;
                     shared.set(1, v);
+                }
+                "other" if shared.which == Which::Many => {
+                    let v: f64 = value.parse().map_err(|_| PluginError::Message("other"))?;
+                    shared.set(150, v);
                 }
                 "shape" => shared
                     .shape

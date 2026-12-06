@@ -74,7 +74,8 @@ impl Xlib {
         std::env::var_os("DISPLAY")?;
         // SAFETY: a null name asks Xlib to read DISPLAY.
         let display = unsafe { (self.open_display)(std::ptr::null()) };
-        (!display.is_null()).then_some(Connection { x: self, display })
+        // Made only for a display that opened: dropping one closes it.
+        (!display.is_null()).then(|| Connection { x: self, display })
     }
 }
 
@@ -141,8 +142,9 @@ impl Connection {
         }
     }
 
-    /// The names of the windows on the root window.
-    pub fn names(&self) -> Vec<String> {
+    /// The names of the windows on the root window, or `None` when the
+    /// display could not be asked.
+    pub fn names(&self) -> Option<Vec<String>> {
         let mut names = Vec::new();
         // SAFETY: XQueryTree gives a list that XFree releases; each name
         // XFetchName gives is released the same way.
@@ -158,7 +160,7 @@ impl Connection {
                 &mut count,
             ) == 0
             {
-                return names;
+                return None;
             }
             for i in 0..count as usize {
                 let mut name: *mut c_char = std::ptr::null_mut();
@@ -173,7 +175,7 @@ impl Connection {
                 (self.x.free)(children.cast());
             }
         }
-        names
+        Some(names)
     }
 }
 

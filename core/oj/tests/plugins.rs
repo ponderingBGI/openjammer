@@ -562,6 +562,7 @@ fn a_plugin_with_more_parameters_than_ports_reaches_the_rest_by_name() {
         let (ok, said, got, _) = s.render(&patch, "0.1");
         assert!(ok, "{said}");
         let left: Vec<f32> = got.iter().step_by(2).copied().collect();
+        assert_eq!(left.len(), dry.len(), "{more}: the whole render");
         let differs = left.iter().zip(&dry).position(|(g, d)| *g != d * 0.5);
         assert_eq!(differs, None, "{more}");
     }
@@ -576,6 +577,27 @@ fn a_plugin_with_more_parameters_than_ports_reaches_the_rest_by_name() {
     let (ok, said, _, _) = s.render(&patch, "0.1");
     assert!(ok, "{said}");
     assert!(said.contains("has no parameter 'levle_150=0.5'"), "{said}");
+    // What no port reaches is in the plugin's state too: one saved with
+    // Level 150 at a quarter plays at a quarter.
+    let state = s.write(
+        "quarter.state",
+        "ojtest1 value=1 other=0.25 shape=0 played=0",
+    );
+    let patch = s.write(
+        "kept.oj",
+        &format!(
+            "node osc audio.sine freq=440\nnode m {MANY}\nnode out audio.out\n\
+             wire osc.audio -> m.audio\nwire m.audio -> out.audio\n"
+        ),
+    );
+    let (ok, said) = s.oj(&["blob", "add", &patch, &state, "m.state"]);
+    assert!(ok, "{said}");
+    let (ok, said, got, _) = s.render(&patch, "0.1");
+    assert!(ok, "{said}");
+    let left: Vec<f32> = got.iter().step_by(2).copied().collect();
+    assert_eq!(left.len(), dry.len());
+    let differs = left.iter().zip(&dry).position(|(g, d)| *g != d * 0.25);
+    assert_eq!(differs, None, "the state's Level 150");
 }
 
 #[test]
@@ -1455,6 +1477,24 @@ fn a_change_made_in_a_plugin_editor_comes_back_as_one_undoable_edit() {
 }
 
 #[test]
+fn an_editor_opens_as_a_stub_when_the_display_cannot_be_reached() {
+    let s = Scratch::new("no-display");
+    s.scan();
+    let patch = gain_patch(&s, "g.oj", false);
+    // A display is named, and nothing answers there.
+    let served = Serving::start_with(&s, &patch, &[], &[("DISPLAY", ":97")]);
+    served.wait_for("plugins", "running", Duration::from_secs(20));
+    let said = served.tell(&["editor-open", "g"]);
+    assert!(said.trim_end().ends_with("ok"), "{said}");
+    std::thread::sleep(Duration::from_millis(300));
+    let said = served.tell(&["plugins"]);
+    assert!(
+        said.contains("running") && said.contains("editor=open"),
+        "{said}"
+    );
+}
+
+#[test]
 fn an_editor_window_the_person_closes_is_told_closed() {
     let s = Scratch::new("editor-closes");
     s.scan();
@@ -1491,8 +1531,11 @@ fn a_wired_parameter_keeps_its_wire_when_the_editor_turns_it() {
     let served = Serving::start(&s, &patch, &[]);
     served.wait_for("plugins", "running", Duration::from_secs(20));
     let listener = Listener::join(&patch);
-    served.tell(&["editor-open", "g"]);
+    // The editor opens, so that it does turn its control.
+    let said = served.tell(&["editor-open", "g"]);
+    assert!(said.trim_end().ends_with("ok"), "{said}");
     let heard = listener.during(Duration::from_millis(2500));
+    assert!(heard.contains(&"editor g open".to_string()), "{heard:#?}");
     assert!(
         heard
             .iter()
@@ -1544,6 +1587,8 @@ fn an_editor_floats_in_a_window_of_its_own_on_a_display() {
             .env("DISPLAY", &display)
             .output()
             .unwrap();
+        // A list it could not get is not an empty one.
+        assert!(out.status.success(), "{out:?}");
         String::from_utf8_lossy(&out.stdout).into_owned()
     };
     let began = Instant::now();
