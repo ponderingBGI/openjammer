@@ -317,8 +317,13 @@ impl Input {
     /// device to play on, or the null one. A device on that clock too, a
     /// file or the null input, is then read frame for frame, never faster
     /// or slower: what moves its level is a thread held up, not drift.
-    pub fn one_clock(&mut self, engine_steady: bool) {
+    /// It is said before the device starts, while nothing was followed.
+    pub fn one_clock(&mut self, engine_steady: bool) -> Result<(), String> {
+        if self.running || self.catch.is_none() {
+            return Err("an input's clock is said before it starts".into());
+        }
         self.steady_out = engine_steady;
+        Ok(())
     }
 
     /// What the device takes.
@@ -999,7 +1004,7 @@ mod tests {
             steady,
         };
         let mut input = Input::new(Box::new(source), RATE, 256);
-        input.one_clock(steady);
+        input.one_clock(steady).unwrap();
         input.start().unwrap();
         (input, catch)
     }
@@ -1220,6 +1225,14 @@ mod tests {
         assert!(said[0].contains("dropped"), "{said:?}");
         put(&catch, &mut from, 10);
         assert!(input.news().is_empty(), "said again at once");
+    }
+
+    #[test]
+    fn an_inputs_clock_is_said_before_it_starts() {
+        let (mut input, _catch) = hand_on(1, 0, true);
+        let late = input.one_clock(false).unwrap_err();
+        assert!(late.contains("before it starts"), "{late}");
+        assert!(input.steady_out, "the clock said first stays");
     }
 
     #[test]

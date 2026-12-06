@@ -392,7 +392,7 @@ pub fn serve(
         .as_ref()
         .is_none_or(|s| s.device.as_deref() == Some(crate::sound::NULL));
     if let Some(input) = &mut input {
-        input.one_clock(steady);
+        input.one_clock(steady).map_err(|e| vec![e])?;
     }
     let mut player = Player::new(program, &loaded.library, sample_rate).map_err(|e| vec![e])?;
     player.sandbox.results.dir = crate::results_dir();
