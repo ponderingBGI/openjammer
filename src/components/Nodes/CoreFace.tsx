@@ -31,6 +31,7 @@ import { triggerInputs, triggerValue } from '../../core/projection';
 import { useCoreValue } from '../../core/useCoreValue';
 import { useGraphStore } from '../../store/graphStore';
 import { AutoParamPanel } from '../params/AutoParamPanel';
+import { PLUGIN_OWN, pluginFaceParams, useCorePlugins } from '../../core/corePlugins';
 import { CorePluginFace } from './CorePluginFace';
 import './CoreFace.css';
 
@@ -102,12 +103,6 @@ const WAV_KINDS = new Set(['audio.sample', 'audio.sampler', 'audio.convolution']
 
 /** Number inputs a live panel above the face sets itself: a voice's family by name, a recorder's gate by its button. */
 const PANEL_NUMBERS: Readonly<Record<string, readonly string[]>> = { 'audio.voice': ['family'], 'audio.recorder': ['gate'] };
-
-/**
- * Inputs every plugin kind has that its own part of the face shows: `ramp` as
- * a switch and `more` as the list of parameters, not as a dial and a text.
- */
-const PLUGIN_OWN = new Set(['ramp', 'more']);
 
 /** Bytes inputs a live panel above the face draws itself. */
 const PANEL_BYTES: Readonly<Record<string, string>> = { 'audio.sample': 'sample' };
@@ -220,11 +215,20 @@ export function CoreFace({ node, manifest, kind }: { node: GraphNode; manifest: 
     const data = node.data as Record<string, unknown>;
     const driven = (data[CORE_DRIVEN_KEY] ?? {}) as Record<string, string>;
     const drivenKey = Object.entries(driven).map(([port, from]) => `${port}<${from}`).join(',');
+    // A plugin shows some of its parameters (`pluginFaceParams`); the rest are in More.
+    const session = useCoreRuntime((state) => state.binding?.session);
+    const pinned = useCorePlugins((state) => state.pinned[node.id]);
+    const sets = session?.patch.nodes.get(node.id)?.sets;
+    const faceKey = kind.plugin ? [...pluginFaceParams(kind, sets?.keys() ?? [], driven, pinned)].join(',') : '';
     // Driven inputs have no dial: the panel is given them hidden.
     const shown = useMemo<PluginManifest>(
-        () => ({ ...manifest, params: manifest.params.map((param) => (param.name in driven || PANEL_NUMBERS[kind.id]?.includes(param.name) || (kind.plugin && PLUGIN_OWN.has(param.name)) ? { ...param, hidden: true } : param)) }),
+        () => {
+            const face = new Set(faceKey.split(','));
+            const hide = (name: string) => name in driven || PANEL_NUMBERS[kind.id]?.includes(name) || (kind.plugin && (PLUGIN_OWN.has(name) || !face.has(name)));
+            return { ...manifest, params: manifest.params.map((param) => (hide(param.name) ? { ...param, hidden: true } : param)) };
+        },
         // eslint-disable-next-line react-hooks/exhaustive-deps -- drivenKey is the content of `driven`
-        [manifest, drivenKey, kind.id],
+        [manifest, drivenKey, kind.id, faceKey],
     );
     const rows = kind.in.filter((port) => (isTextInput(port) || isColourInput(port)) && !(port.name in driven) && !(kind.plugin && PLUGIN_OWN.has(port.name)));
     // A plugin's state is saved from its panel, not loaded from a file.

@@ -65,6 +65,8 @@ export function AutoParamPanel({ node, manifest }: { node: GraphNode; manifest: 
     const params = useMemo(() => manifest.params.filter((param) => !param.hidden && `${param.name} ${param.module ?? ''}`.toLowerCase().includes(query.toLowerCase())), [manifest.params, query]);
     const shownPinned = seededParamIds(pinned, touched).map((id) => manifest.params.find((param) => param.id === id)).filter((param): param is ParamDecl => Boolean(param));
     const asKnobs = manifest.params.filter((param) => !param.hidden && !param.readOnly).length <= KNOB_LIMIT;
+    // A filter and pins are for a long list: the ones shown, not the ones hidden.
+    const long = manifest.params.filter((param) => !param.hidden).length > 24;
 
     const dial = (param: ParamDecl) => {
         const stored = data[param.name];
@@ -101,9 +103,9 @@ export function AutoParamPanel({ node, manifest }: { node: GraphNode; manifest: 
     // bleeds out to the card edges instead.
     return <div className={asKnobs ? 'auto-param-panel auto-param-panel--dials' : 'auto-param-panel auto-param-panel--table'}>
         {descriptor && <div className="auto-param-panel__window"><span>{descriptor.vendor}</span><WindowGlyph node={node} descriptor={descriptor} /></div>}
-        {manifest.params.length > 24 && <Input aria-label="Filter parameters" placeholder="filter parameters" value={query} onChange={(event) => setQuery(event.target.value)} />}
+        {long && <Input aria-label="Filter parameters" placeholder="filter parameters" value={query} onChange={(event) => setQuery(event.target.value)} />}
         <div className="auto-param-panel__scroll">
-            {manifest.params.length > 24 && <section className="auto-param-panel__pinned"><h3>Pinned</h3>{shownPinned.length ? shownPinned.map((param) => row(param, true)) : <p>⌐ pin the ones you play — click a name</p>}</section>}
+            {long && <section className="auto-param-panel__pinned"><h3>Pinned</h3>{shownPinned.length ? shownPinned.map((param) => row(param, true)) : <p>⌐ pin the ones you play — click a name</p>}</section>}
             {asKnobs
                 ? <div className="auto-param-panel__dials">{params.map((param) => dial(param))}</div>
                 : groupParams(params).map((group) => <section key={group.name || 'ungrouped'}>

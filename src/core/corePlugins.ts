@@ -19,7 +19,7 @@ import { create } from 'zustand';
 import type { CoreParam, CoreScan, CoreSession } from './CoreSession';
 import { useCoreLive } from './coreLiveStore';
 import { useCoreRuntime } from './coreRuntime';
-import { splitRef } from './protocol';
+import { splitRef, type Kind, type KindPort } from './protocol';
 
 export interface CorePluginsState {
     /** Nodes whose next touched control in the editor gets a port (`learn`). */
@@ -35,9 +35,15 @@ export interface CorePluginsState {
     params: Readonly<Record<string, readonly CoreParam[]>>;
     /** A scan running, and what the last one found. */
     scan: { running: boolean; result: CoreScan | null };
+    /**
+     * Ports put on a node's face by hand on this page: exposed, learned, or
+     * chosen from More. Not kept: once its dial is moved the patch sets it,
+     * and a port the patch sets stays on the face.
+     */
+    pinned: Readonly<Record<string, readonly string[]>>;
 }
 
-const EMPTY: CorePluginsState = { learning: {}, unsaved: {}, params: {}, scan: { running: false, result: null } };
+const EMPTY: CorePluginsState = { learning: {}, unsaved: {}, params: {}, scan: { running: false, result: null }, pinned: {} };
 
 export const useCorePlugins = create<CorePluginsState>(() => EMPTY);
 
@@ -82,12 +88,15 @@ export function attachCorePlugins(session: CoreSession): () => void {
                 const [node, port] = splitRef(op.ref);
                 if (port === 'state') set({ unsaved: without(state.unsaved, node) });
             } else if (op.op === 'del') {
-                set({ unsaved: without(state.unsaved, op.id), learning: without(state.learning, op.id), params: without(state.params, op.id) });
+                set({ unsaved: without(state.unsaved, op.id), learning: without(state.learning, op.id), params: without(state.params, op.id), pinned: without(state.pinned, op.id) });
             }
         }),
         session.on('ports', (what, ref) => {
             const node = ref.slice(0, ref.lastIndexOf('.'));
+            const port = ref.slice(ref.lastIndexOf('.') + 1);
             if (what === 'learned') set({ learning: without(useCorePlugins.getState().learning, node) });
+            if (what === 'hidden') unpinParam(node, port);
+            else pinParam(node, port);
         }),
         // Every node of a kind shares its ports: a port exposed on one is on all.
         session.on('loaded', relist),
@@ -191,18 +200,66 @@ export async function readParams(node: string, session = sessionNow()): Promise<
     return params;
 }
 
-/** Make a parameter a port of the node's kind (`expose`), then list them again. */
+/** Make a parameter a port of the node's kind (`expose`) and put it on the face, then list them again. */
 export async function exposeParam(node: string, param: string | number): Promise<boolean> {
     const ok = await ask(`expose ${node} ${param}`);
-    await readParams(node);
+    const params = await readParams(node);
+    const name = typeof param === 'number' ? params?.find((p) => p.index === param)?.name : param;
+    if (ok && name) pinParam(node, name);
     return ok;
 }
 
 /** Give a port back to `more` (`hide`), then list them again. */
 export async function hideParam(node: string, port: string): Promise<boolean> {
     const ok = await ask(`hide ${node} ${port}`);
+    if (ok) unpinParam(node, port);
     await readParams(node);
     return ok;
+}
+
+/** Put a port of a plugin node on its face: a dial and a socket. Asks the engine nothing. */
+export function pinParam(node: string, port: string): void {
+    const pinned = useCorePlugins.getState().pinned;
+    if (pinned[node]?.includes(port)) return;
+    useCorePlugins.setState({ pinned: { ...pinned, [node]: [...(pinned[node] ?? []), port] } });
+}
+
+/** Take a port off a plugin node's face; it stays a port, listed in More. */
+export function unpinParam(node: string, port: string): void {
+    const pinned = useCorePlugins.getState().pinned;
+    if (!pinned[node]?.includes(port)) return;
+    const rest = pinned[node]!.filter((name) => name !== port);
+    useCorePlugins.setState({ pinned: rest.length ? { ...pinned, [node]: rest } : without(pinned, node) });
+}
+
+/** The inputs every plugin kind has that are the node's plumbing, not the plugin's parameters. */
+export const PLUGIN_OWN: ReadonlySet<string> = new Set(['ramp', 'more', 'state']);
+
+/**
+ * How many of a plugin's parameters its face shows before any is chosen: as
+ * many as the parameter panel draws as dials (`KNOB_LIMIT` in AutoParamPanel),
+ * so a plugin first shows as something played, not a table.
+ */
+export const FACE_FIRST = 6;
+
+/** Whether an input of a plugin kind is one of the plugin's parameters. */
+export function isPluginParam(port: KindPort): boolean {
+    return port.flow === 'value' && port.type === 'number' && !PLUGIN_OWN.has(port.name);
+}
+
+/**
+ * The parameters a plugin node shows on its face, each as a dial and a
+ * socket. A plugin can have hundreds of ports, and a node with a dial for each
+ * is a wall no one plays. So the face shows the first few, every one the
+ * patch sets or a wire drives (that is where its sound comes from), and every
+ * one put there by hand. The rest are in More, one press from the face.
+ */
+export function pluginFaceParams(kind: Kind, sets: Iterable<string>, driven: Readonly<Record<string, string>>, pinned: readonly string[] = []): Set<string> {
+    const params = kind.in.filter(isPluginParam).map((port) => port.name);
+    const known = new Set(params);
+    const face = new Set(params.slice(0, FACE_FIRST));
+    for (const name of [...sets, ...Object.keys(driven), ...pinned]) if (known.has(name)) face.add(name);
+    return face;
 }
 
 /**

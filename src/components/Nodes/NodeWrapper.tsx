@@ -62,12 +62,12 @@ import { resolveNodeDefinition } from '../../engine/registry';
 import { getDynamicPlugin, HOSTED_PLUGIN_DESCRIPTOR_KEY, type HostedPluginDescriptor } from '../../engine/dynamicRegistry';
 import { getInvoke, isTauri } from '../../ai/tauri';
 import { NodeFrame, NodeShell, PortRow } from '@openjammer/oj-ui';
-import { CORE_KIND_KEY, CORE_PLUGIN_PREFIX } from '../../core/nodeKeys';
+import { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX } from '../../core/nodeKeys';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { coreParts } from '../../core/coreParts';
 import { drivenFacePaths } from '../../core/faces';
 import { useCoreLive } from '../../core/coreLiveStore';
-import { focusEditor, toggleEditor } from '../../core/corePlugins';
+import { focusEditor, isPluginParam, PLUGIN_OWN, pluginFaceParams, toggleEditor, useCorePlugins } from '../../core/corePlugins';
 
 interface NodeWrapperProps {
     node: GraphNode;
@@ -143,6 +143,7 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     // A hosted plugin on the core: how its host runs, as the engine last said.
     const hosted = coreKind?.plugin;
     const corePlugin = useCoreLive((s) => (hosted ? s.plugins[node.id] : undefined));
+    const pinnedOnFace = useCorePlugins((s) => (hosted ? s.pinned[node.id] : undefined));
 
     // Check if this node is being hovered while connections are active
     const isHoveredWithConnections = isConnecting && hoverTarget?.nodeId === node.id;
@@ -396,7 +397,19 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     }
 
     // Standard nodes with wrapper
-    const inputPorts = node.ports.filter(p => p.direction === 'input');
+    // A plugin's sockets are those of the parameters on its face, and its sound
+    // and notes; the plumbing (`state`, `ramp`, `more`) only once it is wired.
+    const faceParams = hosted && coreKind
+        ? pluginFaceParams(coreKind, coreBinding?.session.patch.nodes.get(node.id)?.sets.keys() ?? [], ((node.data as Record<string, unknown>)[CORE_DRIVEN_KEY] ?? {}) as Record<string, string>, pinnedOnFace)
+        : null;
+    const onFace = (portId: string) => {
+        if (!faceParams || !coreKind || hasConnection(portId)) return true;
+        const port = coreKind.in.find((p) => p.name === portId);
+        if (!port) return true;
+        if (PLUGIN_OWN.has(port.name)) return false;
+        return !isPluginParam(port) || faceParams.has(port.name);
+    };
+    const inputPorts = node.ports.filter(p => p.direction === 'input' && onFace(p.id));
     const outputPorts = node.ports.filter(p => p.direction === 'output');
 
     // M5: resolve the DISPLAY definition — prefers the OPEN dynamic plugin (set via

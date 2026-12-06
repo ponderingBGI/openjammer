@@ -7,7 +7,9 @@
     display: flex;
     flex-direction: column;
     gap: var(--space-xs);
-    min-width: 0;
+    /* As wide as the card its dials and ports make, never wider: a long line here wraps. */
+    width: 0;
+    min-width: 100%;
 }
 
 .core-plugin-face__bar {
@@ -34,6 +36,12 @@
 .core-plugin-face__ramp {
     padding: var(--space-xs) 0 0;
     border-top: 1px solid var(--border-subtle);
+}
+
+/* The parameter table bleeds to the card's edges; above the plugin's own bar it stops at its bottom. */
+.core-face:has(.core-plugin-face) > .auto-param-panel--table {
+    margin-bottom: 0;
+    border-bottom: 1px solid var(--border-subtle);
 }
 
 /* The footer sits on the card's bottom edge, as on the old hosted node. */
