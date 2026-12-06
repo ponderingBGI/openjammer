@@ -100,6 +100,25 @@ describe('CoreFace', () => {
         expect(screen.getByRole('alert').textContent).toBe('the looper is busy');
     });
 
+    it('keeps Space and Enter on a focused trigger button, away from the canvas keymap', () => {
+        const { container } = face('loop');
+        const heard = vi.fn();
+        window.addEventListener('keydown', heard);
+        try {
+            const record = screen.getByRole('button', { name: 'loop: fire record' });
+            for (const [key, code] of [[' ', 'Space'], ['Enter', 'Enter']] as const) {
+                // Not prevented: the button's own activation still fires it.
+                expect(fireEvent.keyDown(record, { key, code })).toBe(true);
+            }
+            expect(heard).not.toHaveBeenCalled();
+            // Space elsewhere on the face still reaches the canvas.
+            fireEvent.keyDown(container.firstElementChild!, { key: ' ', code: 'Space' });
+            expect(heard).toHaveBeenCalledTimes(1);
+        } finally {
+            window.removeEventListener('keydown', heard);
+        }
+    });
+
     it('sends a transport\'s seek button to the start', () => {
         face('clock');
         fireEvent.click(screen.getByRole('button', { name: 'clock: fire seek' }));

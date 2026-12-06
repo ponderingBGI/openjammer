@@ -16,7 +16,7 @@
  *   output (`from`, a looper's beat) is a clock, not a press, and has none.
  */
 
-import { memo, useMemo, useRef, useState, type DragEvent } from 'react';
+import { memo, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from 'react';
 import { Button, Input } from '@openjammer/oj-ui';
 import type { GraphNode, NodeData } from '../../engine/types';
 import type { PluginManifest } from '../../engine/manifest';
@@ -187,7 +187,12 @@ function TriggerRow({ node, kind, driven }: { node: GraphNode; kind: Kind; drive
             if (!answer.ok && !answer.gone) setSaid(answer.reasons.join('; ') || `the engine refused to fire ${port.name}`);
         });
     };
-    return <div className="core-face__triggers" role="group" aria-label={`${node.id} triggers`} onMouseDown={(event) => event.stopPropagation()}>
+    // Space and Enter on a focused button press it: they stay here, not
+    // prevented, so the canvas does not take them for its transport or a node.
+    const keepActivation = (event: KeyboardEvent<HTMLDivElement>) => {
+        if (event.target instanceof HTMLButtonElement && (event.key === ' ' || event.key === 'Enter')) event.stopPropagation();
+    };
+    return <div className="core-face__triggers" role="group" aria-label={`${node.id} triggers`} onMouseDown={(event) => event.stopPropagation()} onKeyDown={keepActivation}>
         {ports.map((port) => <Button
             key={port.name}
             variant="secondary"
