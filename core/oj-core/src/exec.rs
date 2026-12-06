@@ -741,7 +741,8 @@ impl Engine {
     /// Take over what the delays of `old` hold: the samples and the events
     /// still on their way of every delayed input that is the same in both
     /// programs. That is the same input of a node with the same id and
-    /// kind, read from the same output of a node with the same id. Sound
+    /// kind, read from the same output of a node with the same id, or
+    /// wired to nothing in both (it holds only what `fire` gave it). Sound
     /// goes on through a delay as late and with as many channels; events go
     /// on whatever the delay, each on the frame it was due. An edit
     /// elsewhere in the patch then does not put silence into a lined-up
@@ -761,7 +762,8 @@ impl Engine {
                 Some((program.nodes[step.node as usize].as_str(), out))
             })
         }
-        // What identifies a delay across programs.
+        // What identifies a delay across programs. An input nothing is
+        // wired into reads from nobody, and holds only what `fire` gave it.
         fn identity(
             program: &Program,
             at: usize,
@@ -769,7 +771,10 @@ impl Engine {
             source: Slot,
         ) -> Option<(String, String, usize, String, usize)> {
             let step = &program.steps[at];
-            let (from, out) = maker(program, at, source)?;
+            let (from, out) = match source {
+                Slot::Event(NO_EVENTS) => ("", usize::MAX),
+                _ => maker(program, at, source)?,
+            };
             Some((
                 program.nodes[step.node as usize].clone(),
                 program.kinds[step.kind as usize].clone(),
@@ -822,7 +827,7 @@ impl Engine {
         for at in 0..self.program.steps.len() {
             for input in 0..self.program.steps[at].ins.len() {
                 let source = self.program.steps[at].ins[input].slot;
-                if !matches!(source, Slot::Event(e) if e != NO_EVENTS)
+                if !matches!(source, Slot::Event(_))
                     || self.delays.iter().any(|d| d.step == at && d.input == input)
                 {
                     continue;

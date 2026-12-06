@@ -1163,3 +1163,44 @@ fn a_fired_trigger_comes_on_the_next_block_beside_what_is_wired() {
         assert_eq!(runner.heard.len(), usize::from(wired), "{text}");
     }
 }
+
+#[test]
+fn a_fired_trigger_outlives_an_edit_before_the_next_block() {
+    let kinds: Kinds = [
+        "kind ticker\nout tick event trigger",
+        "kind counter\nin tick event trigger\nin level value default=0 min=0 max=1",
+    ]
+    .into_iter()
+    .map(|text| {
+        let kind = parse_kind(text).unwrap();
+        (kind.id.clone(), kind)
+    })
+    .collect();
+    for (text, wired) in [
+        ("node c counter", false),
+        ("node t ticker\nnode c counter\nwire t.tick -> c.tick", true),
+    ] {
+        let program = compile(&Patch::parse(text).unwrap(), &kinds).unwrap();
+        let c = program.nodes.iter().position(|n| n == "c").unwrap() as u32;
+        let mut runner = Triggers {
+            kinds: program.kinds.clone(),
+            heard: Vec::new(),
+        };
+        let mut engine = Engine::new(program, 48_000.0, 64);
+        engine.block(&mut runner, 64);
+        assert!(engine.fire(c, 0, 0.5));
+        // An unrelated edit rebuilds the program before the block that gives it.
+        let edited = format!("{text}\nnode other counter");
+        let program = compile(&Patch::parse(&edited).unwrap(), &kinds).unwrap();
+        runner.kinds = program.kinds.clone();
+        let mut next = Engine::new(program, 48_000.0, 64);
+        next.carry(&engine);
+        runner.heard.clear();
+        next.block(&mut runner, 64);
+        let mut want = vec![(0, 0.5)];
+        if wired {
+            want.push((5, 2.0));
+        }
+        assert_eq!(runner.heard, want, "{text}");
+    }
+}
