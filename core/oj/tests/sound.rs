@@ -550,6 +550,11 @@ fn devices_are_listed_and_a_wrong_request_is_refused_clearly() {
     let serving = Serving::start(&patch, &[]);
     let (ok, said) = oj(&["tell", &patch, "audio"]);
     assert!(ok && said.contains("audio off"), "{said}");
+    // Whether it is in use is said all the same: it may record or roll.
+    assert!(
+        said.contains("audio off sounding=no recording=0 rolling=0"),
+        "{said}"
+    );
     serving.stop(&patch);
 }
 
@@ -1443,15 +1448,33 @@ fn hearing(scratch: &Scratch, input: &[f32], more: &[&str]) -> (String, String, 
     (patch, capture, serving)
 }
 
+/// Wait until `done` says so, for ten seconds at most: progress of the
+/// engine's threads, which a busy computer may make late.
+fn until(what: &str, mut done: impl FnMut() -> bool) {
+    let started = Instant::now();
+    while !done() {
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "timed out waiting until {what}"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 #[test]
 fn an_input_turned_off_is_silence_not_its_last_block_again() {
     let _quiet = QUIET.read().unwrap_or_else(|e| e.into_inner());
     let scratch = Scratch::new("input-off");
     let (patch, capture, serving) = hearing(&scratch, &vec![0.5; 4 * 48_000], &[]);
-    std::thread::sleep(Duration::from_millis(500));
+    until("the input is heard", || input_taken(&patch) > 9_600);
     let (ok, said) = oj(&["tell", &patch, "audio input off"]);
     assert!(ok, "{said}");
-    std::thread::sleep(Duration::from_millis(500));
+    // What was queued before it went off plays out, then the tail.
+    let now = audio(&patch);
+    let past: u64 = now["played"].parse::<u64>().unwrap() + now["ahead"].parse::<u64>().unwrap();
+    until("the tail is played", || {
+        count(&patch, "played") > past + 2 * 9_600
+    });
     serving.stop(&patch);
     let (_, heard) = wav(&capture);
     let left: Vec<f32> = heard.iter().step_by(2).copied().collect();
@@ -1466,7 +1489,7 @@ fn an_input_file_goes_on_from_where_it_was_when_the_output_changes_at_one_rate()
     let _quiet = QUIET.read().unwrap_or_else(|e| e.into_inner());
     let scratch = Scratch::new("input-kept");
     let (patch, _, serving) = hearing(&scratch, &noise(4 * 48_000, 1), &[]);
-    std::thread::sleep(Duration::from_millis(600));
+    until("the input is heard", || input_taken(&patch) > 9_600);
     let taken = input_taken(&patch);
     assert!(taken > 9_600, "{taken}");
     let (ok, said) = oj(&["tell", &patch, "audio latency 20"]);
@@ -1477,6 +1500,89 @@ fn an_input_file_goes_on_from_where_it_was_when_the_output_changes_at_one_rate()
         "the file was read again from its start: {now} < {taken}"
     );
     serving.stop(&patch);
+}
+
+#[test]
+fn a_take_started_just_before_the_rate_changes_is_whole_at_one_rate() {
+    use std::io::Write;
+    let _quiet = QUIET.read().unwrap_or_else(|e| e.into_inner());
+    let scratch = Scratch::new("start-then-rate");
+    let patch = scratch.write(
+        "p.oj",
+        "node osc audio.sine freq=440 level=0.5\nnode rec audio.recorder\nnode out audio.out\n\
+         wire osc.audio -> rec.audio\nwire osc.audio -> out.audio\n",
+    );
+    let serving = Serving::start(&patch, &["--device", "null"]);
+    until("it plays", || count(&patch, "played") > 4_800);
+    // The start is queued for the next block, and the rate asked for at
+    // once after it, before that block runs.
+    let (heard, mut write) = client(&patch);
+    writeln!(write, "fire rec.start").unwrap();
+    writeln!(write, "audio rate 44100").unwrap();
+    write.flush().unwrap();
+    let mut said = vec![answer(&heard)];
+    while said
+        .iter()
+        .filter(|l| *l == "ok" || *l == "refused")
+        .count()
+        < 2
+    {
+        said.push(answer(&heard));
+    }
+    let changed = said.last().map(String::as_str) == Some("ok");
+    let started = Instant::now();
+    std::thread::sleep(Duration::from_millis(400));
+    writeln!(write, "fire rec.stop").unwrap();
+    write.flush().unwrap();
+    let held = started.elapsed().as_secs_f32();
+    let line = loop {
+        let line = answer(&heard);
+        if line.starts_with("recorded rec blob:") {
+            break line;
+        }
+    };
+    serving.stop(&patch);
+    let words: Vec<&str> = line.split_whitespace().collect();
+    let hash = &words[2]["blob:".len().."blob:".len() + 64];
+    let kept = std::fs::read(Path::new(&format!("{patch}.blobs")).join(hash)).unwrap();
+    let take = oj::wav::parse(&kept).unwrap();
+    // Either the rate changed before the take began, and it is all at the
+    // new rate from its first block, or the change was refused and it is
+    // all at the old one. It is never cut short at its start.
+    assert_eq!(take.rate, if changed { 44_100 } else { 48_000 }, "{said:?}");
+    let seconds = take.samples.len() as f32 / take.channels as f32 / take.rate as f32;
+    assert!(seconds >= held - 0.05, "{seconds} s of {held} s: {said:?}");
+    assert!(
+        take.samples[..64].iter().any(|s| s.abs() > 0.1),
+        "its first block is silent"
+    );
+}
+
+#[test]
+fn a_capture_goes_on_when_a_card_that_does_not_start_is_refused() {
+    let _quiet = QUIET.read().unwrap_or_else(|e| e.into_inner());
+    let scratch = Scratch::new("capture-kept");
+    let patch = scratch.write(
+        "p.oj",
+        "node osc audio.sine freq=220 level=0.5\nnode out audio.out\nwire osc.audio -> out.audio\n",
+    );
+    let capture = scratch.path("c.wav");
+    let serving = Serving::start(&patch, &["--device", "null", "--capture", &capture]);
+    until("it plays", || count(&patch, "played") > 9_600);
+    let (ok, said) = oj(&["tell", &patch, "audio device null-unstartable"]);
+    assert!(!ok && said.contains("plays on null again"), "{said}");
+    let refused = count(&patch, "played");
+    until("it plays on", || count(&patch, "played") > refused + 9_600);
+    serving.stop(&patch);
+    // What it played after the refusal was captured too, not only before.
+    let (channels, heard) = wav(&capture);
+    let frames = heard.len() / channels as usize;
+    assert!(
+        frames as u64 > refused + 9_600,
+        "{frames} <= {refused} + 9600"
+    );
+    let tail = &heard[heard.len() - 4_800 * channels as usize..];
+    assert!(tail.iter().any(|s| s.abs() > 0.4), "the end is silent");
 }
 
 #[test]
@@ -1568,6 +1674,20 @@ fn client(
     (rx, write)
 }
 
+/// The next line said to a client in answer to what it asked: what the
+/// engine says to everyone unasked (an underrun, a change of audio) is
+/// passed over, as it may come between any two answers.
+fn answer(heard: &std::sync::mpsc::Receiver<String>) -> String {
+    loop {
+        let line = heard
+            .recv_timeout(Duration::from_secs(6))
+            .expect("an answer");
+        if !(line.starts_with("underrun ") || line == "audio changed") {
+            return line;
+        }
+    }
+}
+
 #[test]
 fn a_slow_listing_holds_up_no_request_and_is_given_up_in_time() {
     use std::io::Write;
@@ -1595,11 +1715,7 @@ fn a_slow_listing_holds_up_no_request_and_is_given_up_in_time() {
         );
         std::thread::sleep(Duration::from_millis(20));
     }
-    let next = || {
-        heard
-            .recv_timeout(Duration::from_secs(6))
-            .expect("an answer")
-    };
+    let next = || answer(&heard);
     let why = next();
     assert!(why.contains("within 3 seconds"), "{why}");
     assert!(asked.elapsed() < Duration::from_secs(5));
@@ -1623,17 +1739,55 @@ fn a_slow_listing_holds_up_no_request_and_is_given_up_in_time() {
         writeln!(write, "audio").unwrap();
     }
     write.flush().unwrap();
-    let next = || {
-        heard
-            .recv_timeout(Duration::from_secs(6))
-            .expect("an answer")
-    };
+    let next = || answer(&heard);
     let why = next();
     assert!(why.contains("too much"), "{why}");
     assert!(asked.elapsed() < Duration::from_secs(2));
     assert_eq!(next(), "refused");
     assert!(next().starts_with("audio device="));
+    // The first listing is still under way, the sound system hanging: the
+    // second shared it, and no second thread asks the sound system.
+    #[cfg(target_os = "linux")]
+    {
+        let tasks = std::fs::read_dir(format!("/proc/{}/task", serving.0.id())).unwrap();
+        let listing = tasks
+            .filter_map(|task| std::fs::read_to_string(task.ok()?.path().join("comm")).ok())
+            .filter(|name| name.trim() == "oj devices")
+            .count();
+        assert_eq!(listing, 1, "threads listing the devices");
+    }
     serving.stop(&patch);
+}
+
+#[test]
+fn a_stop_while_a_listing_waits_is_answered_before_the_service_ends() {
+    use std::io::Write;
+    let _quiet = QUIET.read().unwrap_or_else(|e| e.into_inner());
+    let scratch = Scratch::new("stop-listing");
+    let patch = scratch.write(
+        "p.oj",
+        "node osc audio.sine freq=220 level=0.5\nnode out audio.out\nwire osc.audio -> out.audio\n",
+    );
+    let serving = Serving::start_testing(&patch, &["--device", "null"], "slow");
+    let (heard, mut write) = client(&patch);
+    writeln!(write, "devices").unwrap();
+    writeln!(write, "stop").unwrap();
+    write.flush().unwrap();
+    let mut said = Vec::new();
+    while let Ok(line) = heard.recv_timeout(Duration::from_secs(6)) {
+        if !line.starts_with("underrun ") {
+            said.push(line);
+        }
+    }
+    // The listing is refused at once, then the stop is answered.
+    assert!(
+        said.first()
+            .is_some_and(|l| l.contains("the service stops")),
+        "{said:?}"
+    );
+    assert_eq!(said.get(1).map(String::as_str), Some("refused"), "{said:?}");
+    assert!(said.iter().skip(2).any(|l| l == "ok"), "{said:?}");
+    drop(serving);
 }
 
 #[test]

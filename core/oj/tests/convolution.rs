@@ -300,3 +300,51 @@ fn an_impulse_is_read_at_the_rate_the_patch_runs_at_after_it_changes() {
         "the impulse is read at 48 kHz still"
     );
 }
+
+#[test]
+fn a_tail_heard_at_one_rate_is_not_played_on_at_another() {
+    let scratch = Scratch::new("tail-rate");
+    // A click 10 ms in, at 48 kHz: what comes in rings for that long.
+    let mut h = vec![0.0f32; 960];
+    h[480] = 1.0;
+    let path = scratch.0.join("conv.oj");
+    let bytes = oj::wav::bytes(&h, 1, RATE).unwrap();
+    let hash = oj::blobs::put_in(&oj::blobs::own_dir(&path), &bytes).unwrap();
+    let text = format!(
+        "{}set conv.impulse blob:{}:ir.wav\n",
+        patch("audio", "mix=1"),
+        oj::hash::hex(&hash)
+    );
+    std::fs::write(&path, text).unwrap();
+    let loaded = oj::load(&path, &[]).unwrap();
+    let program = oj_core::compile(&loaded.patch, &loaded.library.specs()).unwrap();
+    let mut player = oj::play::Player::new(program, &loaded.library, RATE).unwrap();
+    let mut store = oj::blobs::Store::beside(&path);
+    assert!(player.stock(&mut store).is_empty());
+    player.prime();
+    let run = |player: &mut oj::play::Player, click_in: Option<usize>, frames: usize| {
+        for n in 0..frames / oj::BLOCK {
+            let block = &mut player.sandbox.input;
+            block.channels = 1;
+            block.samples.clear();
+            block.samples.resize(oj::BLOCK, 0.0);
+            if click_in == Some(n) {
+                block.samples[0] = 1.0;
+            }
+            player.advance(oj::BLOCK, &mut |_, _| {});
+        }
+    };
+    run(&mut player, None, 9_600);
+    // A click comes in just before the rate changes: its echo is still to
+    // come, at 48 kHz, when the patch moves to 96 kHz.
+    run(&mut player, Some(0), oj::BLOCK);
+    player.set_sample_rate(96_000);
+    player.sandbox.output.clear();
+    run(&mut player, None, 9_600);
+    let loudest = player
+        .sandbox
+        .output
+        .iter()
+        .fold(0.0f32, |m, s| m.max(s.abs()));
+    assert!(loudest < 1e-6, "sound of the old rate played on: {loudest}");
+}
