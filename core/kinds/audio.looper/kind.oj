@@ -1,0 +1,16 @@
+kind audio.looper
+in  audio    stream formats=1,2
+in  record   event trigger
+in  play     event trigger
+in  stop     event trigger
+in  clear    event trigger
+in  undo     event trigger
+in  beat     event trigger
+in  length   value default=0 min=0 max=60 unit=s
+in  wet      value default=0.9 min=0 max=1
+in  dry      value default=1 min=0 max=1
+out audio    stream formats=as:audio fail=bypass
+out state    value
+out layers   value
+out position value
+out loop     value unit=s

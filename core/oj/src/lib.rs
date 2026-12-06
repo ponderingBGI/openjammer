@@ -11,12 +11,15 @@ pub mod canvas;
 pub mod confine;
 pub mod freeze;
 pub mod hash;
+pub mod input;
 pub mod kinds;
 pub mod layout;
 pub mod midi;
 pub mod notes;
 pub mod play;
+pub mod plugins;
 pub mod png;
+pub mod recorder;
 pub mod sandbox;
 pub mod serve;
 pub mod sound;
@@ -54,17 +57,29 @@ pub fn load(path: &Path, extra_kinds: &[PathBuf]) -> Result<Loaded, Vec<String>>
     parse(path, &text, extra_kinds)
 }
 
-/// [`load`] for text already read from `path`, so a caller that rewrites the
-/// file checks exactly the text it builds on.
-pub fn parse(path: &Path, text: &str, extra_kinds: &[PathBuf]) -> Result<Loaded, Vec<String>> {
+/// Read a patch's text knowing its kinds, so that a `kind` line drops what
+/// does not fit the new kind as it did when it was made. Problems come
+/// back as lines starting with the file name.
+pub fn read_patch(path: &Path, text: &str, kinds: &oj_core::Kinds) -> Result<Patch, Vec<String>> {
     let name = path.display();
-    let patch = Patch::parse(text).map_err(|errors| {
+    Patch::parse_with(text, kinds).map_err(|errors| {
         errors
             .iter()
             .map(|e| format!("{name}: {e}"))
             .collect::<Vec<_>>()
-    })?;
+    })
+}
+
+/// The kinds a patch at `path` sees, as the core wants them.
+pub fn kinds_of(path: &Path, extra_kinds: &[PathBuf]) -> oj_core::Kinds {
+    Library::discover(&kinds::roots(Some(path), extra_kinds)).specs()
+}
+
+/// [`load`] for text already read from `path`, so a caller that rewrites the
+/// file checks exactly the text it builds on.
+pub fn parse(path: &Path, text: &str, extra_kinds: &[PathBuf]) -> Result<Loaded, Vec<String>> {
     let mut library = Library::discover(&kinds::roots(Some(path), extra_kinds));
+    let patch = read_patch(path, text, &library.specs())?;
     // A patch whose kinds are not trusted as they are does not load, and
     // what loads is built from the versions that were looked at.
     let untrusted = trust::hold(path, &patch, &mut library);
@@ -206,10 +221,24 @@ pub struct Rendered {
     /// Stored bytes the patch names that were missing or damaged: the
     /// inputs that name them were empty.
     pub lacking: Vec<String>,
+    /// What the plugin nodes had to say: a plugin that is missing here, or
+    /// native code that ran.
+    pub plugins: Vec<String>,
     /// How many jobs ran, and how many were answered from kept results.
     pub jobs: (usize, usize),
+    /// How many frames late the patch's sound came out, for the plugins
+    /// and other kinds in it that are late: the render ran that much longer
+    /// and left that much out at its start, so the file lines up with the
+    /// patch's own time.
+    pub latency: u32,
     /// Time spent running blocks, excluding kind builds.
     pub took: std::time::Duration,
+    /// Anything else the render has to say, such as an `audio.in` that
+    /// heard nothing.
+    pub notes: Vec<String>,
+    /// What the `audio.recorder` nodes recorded, in the order the takes
+    /// ended.
+    pub takes: Vec<recorder::Take>,
 }
 
 /// One reading of a `ctl.probe` node.
@@ -256,6 +285,24 @@ pub struct Picture {
 /// second in the same way. Clocks tick in time order, and before the first
 /// tick every node on these clocks runs once for no frames.
 pub fn render(loaded: &Loaded, seconds: f32, sample_rate: u32) -> Result<Rendered, Vec<String>> {
+    render_hearing(loaded, seconds, sample_rate, None)
+}
+
+/// [`render`], with what the `audio.in` nodes hear: a sound at the render's
+/// rate, from its first frame on, and silence after it. Without one they
+/// hear silence, and the render says so.
+pub fn render_hearing(
+    loaded: &Loaded,
+    seconds: f32,
+    sample_rate: u32,
+    heard: Option<&wav::Sound>,
+) -> Result<Rendered, Vec<String>> {
+    if let Some(sound) = heard.filter(|sound| sound.rate != sample_rate) {
+        return Err(vec![format!(
+            "the input is at {} Hz and the render at {sample_rate} Hz: oj does not resample",
+            sound.rate
+        )]);
+    }
     let frames = seconds as f64 * sample_rate as f64;
     if !(frames >= 0.0 && frames <= MAX_FRAMES as f64) {
         return Err(vec![format!(
@@ -265,9 +312,17 @@ pub fn render(loaded: &Loaded, seconds: f32, sample_rate: u32) -> Result<Rendere
     let program = compile(&loaded.patch, &loaded.library.specs())
         .map_err(|errors| errors.iter().map(ToString::to_string).collect::<Vec<_>>())?;
     let nodes = program.nodes.clone();
+    let hears = program.kinds.iter().any(|kind| kind == "audio.in");
+    let mut notes = Vec::new();
+    if hears && heard.is_none() {
+        notes.push(
+            "audio.in hears silence in a render: give it a sound with --input-file FILE.wav".into(),
+        );
+    }
     let mut player =
         play::Player::new(program, &loaded.library, sample_rate).map_err(|e| vec![e])?;
     player.sandbox.results.dir = results_dir();
+    plugins::keep(&loaded.path, &loaded.patch, &loaded.library);
     let mut store = blobs::Store::beside(&loaded.path);
     let lacking = player
         .stock(&mut store)
@@ -277,7 +332,12 @@ pub fn render(loaded: &Loaded, seconds: f32, sample_rate: u32) -> Result<Rendere
             blobs::say_lack(&loaded.path, &store, hash, named.get(hash), lack)
         })
         .collect();
-    let total = frames as usize;
+    // The sound comes out as late as the latest path; the render runs that
+    // much longer and leaves it out at the start.
+    let late = player.latency() as usize;
+    let asked = frames as usize;
+    let total = asked + late;
+    player.sandbox.recorders.pre_roll = late;
     let mut probes = Vec::new();
     let mut prints: Vec<Print> = Vec::new();
     let mut shown: std::collections::HashMap<u32, oj_core::Blob> = Default::default();
@@ -286,7 +346,25 @@ pub fn render(loaded: &Loaded, seconds: f32, sample_rate: u32) -> Result<Rendere
     player.prime();
     while player.done() < total {
         let frames = (total - player.done()).min(BLOCK);
+        if let Some(sound) = heard {
+            let channels = sound.channels;
+            let start = (player.done() * channels).min(sound.samples.len());
+            let end = ((player.done() + frames) * channels).min(sound.samples.len());
+            let block = &mut player.sandbox.input;
+            block.channels = channels;
+            block.samples.clear();
+            block.samples.extend_from_slice(&sound.samples[start..end]);
+            block.samples.resize(frames * channels, 0.0);
+        }
         player.advance(frames, &mut |sandbox, seconds| {
+            // The frames run on for latency give sound only: what the other
+            // clocks did then is past the time asked for.
+            if (seconds * sample_rate as f64).round() >= asked as f64 {
+                sandbox.probed.clear();
+                sandbox.printed.clear();
+                sandbox.pictured.clear();
+                return;
+            }
             for (node, values) in sandbox.probed.drain(..) {
                 probes.push(Probe {
                     seconds,
@@ -315,6 +393,13 @@ pub fn render(loaded: &Loaded, seconds: f32, sample_rate: u32) -> Result<Rendere
     }
     let sandbox = &mut player.sandbox;
     let took = started.elapsed();
+    // A take still recording when the render ends is ended there.
+    sandbox.recorders.finish(sample_rate);
+    let stopped = sandbox.plugins.stopped.drain(..);
+    let stopped: Vec<String> = stopped
+        .map(|(node, why)| format!("node '{node}' stopped: {why}"))
+        .collect();
+    sandbox.faults.extend(stopped);
     let pictures = seen
         .into_iter()
         .filter_map(|(node, (blob, changes))| {
@@ -328,16 +413,22 @@ pub fn render(loaded: &Loaded, seconds: f32, sample_rate: u32) -> Result<Rendere
             })
         })
         .collect();
+    let mut samples = std::mem::take(&mut sandbox.output);
+    samples.drain(..(late * sandbox.channels).min(samples.len()));
     Ok(Rendered {
         probes,
         prints,
         pictures,
-        samples: std::mem::take(&mut sandbox.output),
+        samples,
+        latency: late as u32,
         channels: sandbox.channels,
         faults: std::mem::take(&mut sandbox.faults),
+        plugins: std::mem::take(&mut sandbox.plugins.notes),
         lacking,
         jobs: (sandbox.results.ran, sandbox.results.reused),
         took,
+        notes,
+        takes: std::mem::take(&mut sandbox.recorders.made),
     })
 }
 

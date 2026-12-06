@@ -84,6 +84,10 @@ pub struct Layout {
     pub types: Vec<String>,
     /// Whether a port carries a blob, so each run lays blobs out in memory.
     pub has_blobs: bool,
+    /// Whether an output carries a blob. Such a kind makes its blobs after
+    /// the shelf, so its shelf holds the blobs of one run only: blobs kept
+    /// for other nodes would take the room its outputs need.
+    pub publishes_blobs: bool,
     /// The first address after the port buffers, where node states start.
     pub end: usize,
 }
@@ -123,6 +127,7 @@ impl Layout {
                 .collect(),
             types: ports_of().map(|p| p.ty.to_string()).collect(),
             has_blobs: spec.has_blobs(),
+            publishes_blobs: spec.outs.iter().any(|p| p.is_blob()),
             end: next,
         }
     }
@@ -389,6 +394,11 @@ impl Layout {
 /// kind that read different blobs (two samples, two pictures) do not copy
 /// them on every run. A blob that nothing outside the shelf holds any more
 /// gives its place to the next one that needs it.
+///
+/// A kind reads its input blobs and does not write them: they are held for
+/// the next node of its kind that reads the same bytes. A host empties the
+/// shelf when a run fails, since a kind that failed may have written over
+/// them.
 #[derive(Debug, Clone, Default)]
 pub struct Shelf {
     /// Where the shelf starts: the first address after the node states.

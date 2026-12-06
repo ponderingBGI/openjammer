@@ -1,0 +1,6 @@
+kind audio.in
+in  channel value default=1 min=1 max=64
+out audio   stream
+out stereo  stream formats=2
+out peak    value
+out rms     value

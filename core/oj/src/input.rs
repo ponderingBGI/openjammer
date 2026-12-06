@@ -1,0 +1,1270 @@
+//! Live sound in: a sound card's input (a microphone, a line) brought into
+//! a served patch, where `audio.in` nodes hear it.
+//!
+//! It is the output side turned round. The device's callback puts what it
+//! took on a ring with one writer and one reader ([`rtrb`]): it never locks,
+//! never allocates and never waits for the engine, and when the ring is
+//! full it drops what does not fit and counts it. The engine takes one
+//! block of frames off the ring before it makes each block of the patch.
+//!
+//! **Two clocks.** The input runs on its device's clock and the engine on
+//! the output device's (or, with no output, on the computer's). Two cards
+//! never run at exactly the same rate: a hundred parts in a million apart
+//! is common, which is five frames a second at 48 kHz. Left alone the ring
+//! would fill up or run dry within minutes. The engine therefore keeps the
+//! ring at the level it held during the first quarter second after it started
+//! reading, and reads a little faster or slower when the level drifts away
+//! from it, taking the difference back in about half a second: by at most
+//! half a percent, by linear interpolation between
+//! frames, until the level is back. Within a dead band around the level it
+//! reads frame for frame and nothing is interpolated, so an input and an
+//! output that share a clock (one card used both ways, or the null devices
+//! of a test) pass every sample through untouched. A level that jumps far
+//! above what it should be, because the engine was held up (a job, a
+//! compile), is brought back at once by leaving the extra frames out:
+//! better a gap than a delay that stays.
+//!
+//! A [`Source`] is where the sound comes from: a sound card through `cpal`
+//! (behind the `cpal` feature), the null input, which takes silence at the
+//! rate a card would, or a WAV file played in time as a card would (for
+//! tests). A device that goes away is opened again once a second; until it
+//! is back, a stand-in gives silence on the same clock, so the patch and its
+//! time go on, as on the output side.
+
+use crate::sound::{Format, MIN_RATE, NULL};
+use crate::BLOCK;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+/// The most the engine reads faster or slower than the input's clock to
+/// follow it: half a percent, which no listener hears as a change of pitch
+/// while it lasts and which covers clocks that differ fifty times more
+/// than sound cards do.
+pub const MOST_DRIFT: f64 = 0.005;
+/// How long the engine measures the ring after it starts reading, to know
+/// the level it keeps, in seconds.
+const LEARN_SECONDS: f64 = 0.25;
+/// How quickly the measured level follows the ring, in seconds.
+const SMOOTHING_SECONDS: f64 = 0.25;
+/// How quickly the engine takes back a difference of level, in seconds.
+const FOLLOW_SECONDS: f64 = 0.5;
+/// How much faster or slower the engine reads at least while it comes back
+/// to reading frame for frame.
+const LANDING: f64 = 0.001;
+
+/// What was asked for on the command line.
+#[derive(Clone, Debug, Default)]
+pub struct Settings {
+    /// The input by name: `null`, `default`, or a name `oj devices` lists.
+    /// `None` is the computer's default input.
+    pub device: Option<String>,
+    /// A WAV file to play in time as if a card took it, in place of a device.
+    pub file: Option<PathBuf>,
+    /// The latency asked for, in milliseconds: it sizes the device's periods
+    /// as on the output side.
+    pub latency_ms: f32,
+}
+
+/// What the device's callback counts. Written by the callback, read by the
+/// engine.
+#[derive(Debug, Default)]
+pub struct Stats {
+    /// Frames the device put on the ring.
+    pub taken: AtomicU64,
+    /// Frames that did not fit on the ring, because the engine did not take
+    /// them in time.
+    pub dropped: AtomicU64,
+}
+
+/// The writing end of the ring, which the device's callback owns.
+pub struct Catch {
+    ring: rtrb::Producer<f32>,
+    stats: Arc<Stats>,
+    channels: usize,
+}
+
+impl Catch {
+    /// Put what the device took on the ring, as much as fits: whole frames,
+    /// each sample converted. This is the whole of the callback: it takes
+    /// no lock, makes no memory and waits for nothing.
+    pub fn put<T: Copy>(&mut self, data: &[T], convert: impl Fn(T) -> f32) {
+        let channels = self.channels;
+        let whole = data.len() - data.len() % channels;
+        let fits = self.ring.slots().min(whole);
+        let fits = fits - fits % channels;
+        if let Ok(chunk) = self.ring.write_chunk_uninit(fits) {
+            chunk.fill_from_iter(data[..fits].iter().map(|s| convert(*s)));
+        }
+        let stats = &self.stats;
+        stats
+            .taken
+            .fetch_add((fits / channels) as u64, Ordering::Relaxed);
+        if fits < whole {
+            stats
+                .dropped
+                .fetch_add(((whole - fits) / channels) as u64, Ordering::Relaxed);
+        }
+    }
+}
+
+/// Where the sound comes from.
+pub trait Source {
+    /// The device's name, as `oj devices` lists it.
+    fn name(&self) -> String;
+    /// What it takes: its rate, channels and period.
+    fn format(&self) -> Format;
+    /// Start putting what it takes on `catch`.
+    fn start(&mut self, catch: Catch) -> Result<(), String>;
+    /// Stop. Afterwards the callback is not called again.
+    fn stop(&mut self) -> Result<(), String>;
+    /// What went wrong with the device since this was last asked.
+    fn problems(&mut self) -> Vec<String> {
+        Vec::new()
+    }
+    /// Whether the device is gone, or is no longer the one asked for (the
+    /// default input changed), so that it must be opened again. Asked about
+    /// once a second, off the device's clock.
+    fn lost(&mut self) -> bool {
+        false
+    }
+    /// Whether it takes sound on the computer's own clock, as a file or
+    /// the null input does, rather than a card's.
+    fn steady(&self) -> bool {
+        false
+    }
+}
+
+/// Open the input `settings` names, at the patch's rate: the engine does
+/// not resample, so an input that cannot take sound at that rate is refused.
+pub fn open(settings: &Settings, rate: u32) -> Result<Box<dyn Source>, String> {
+    let latency = settings.latency_ms;
+    let (least, most) = crate::sound::LATENCY_RANGE;
+    if !(least..=most).contains(&latency) {
+        return Err(format!(
+            "--latency is {least} to {most} milliseconds, not {latency}"
+        ));
+    }
+    if rate < MIN_RATE {
+        return Err(format!(
+            "a sound input takes {MIN_RATE} Hz or more, not {rate}"
+        ));
+    }
+    if let Some(file) = &settings.file {
+        let sound = read_file(file)?;
+        if sound.rate != rate {
+            return Err(format!(
+                "{} is at {} Hz and the patch runs at {rate} Hz: oj does not resample",
+                file.display(),
+                sound.rate
+            ));
+        }
+        let format = Format::new(rate, sound.channels, latency);
+        let name = format!("file {}", file.display());
+        return Ok(Box::new(Clocked::new(name, format, Some(sound.samples))));
+    }
+    match settings.device.as_deref() {
+        Some(NULL) => Ok(Box::new(Clocked::new(
+            NULL.into(),
+            Format::new(rate, 2, latency),
+            None,
+        ))),
+        name => card::open(name, settings, rate),
+    }
+}
+
+/// The most channels a sound file played as the input may have: as many
+/// as `audio.in` can choose from.
+pub const MOST_CHANNELS: usize = 64;
+
+/// Read a WAV file to play as the input. One with more channels than a
+/// patch can choose from is refused: the engine would take every one.
+pub fn read_file(file: &std::path::Path) -> Result<crate::wav::Sound, String> {
+    let sound = crate::wav::read(file)?;
+    if sound.channels > MOST_CHANNELS {
+        return Err(format!(
+            "{} has {} channels: an input has at most {MOST_CHANNELS}",
+            file.display(),
+            sound.channels
+        ));
+    }
+    Ok(sound)
+}
+
+/// Every input a patch can hear, one line each, the default marked.
+pub fn devices() -> Vec<String> {
+    let mut lines = vec![format!(
+        "input {NULL}\thears silence at the rate a card would (for tests); --input-file FILE.wav plays a file in its place"
+    )];
+    lines.extend(
+        card::devices()
+            .into_iter()
+            .map(|line| format!("input {line}")),
+    );
+    lines
+}
+
+/// One block of what the input took, as the patch hears it.
+#[derive(Debug, Default)]
+pub struct Block {
+    /// For each frame one sample per channel of the device.
+    pub samples: Vec<f32>,
+    /// The device's channels: 0 when nothing is heard.
+    pub channels: usize,
+}
+
+/// The engine's end of live sound in: the reading end of the ring, the
+/// device, and how the engine follows the device's clock.
+pub struct Input {
+    ring: rtrb::Consumer<f32>,
+    /// The writing end, until the device starts with it.
+    catch: Option<Catch>,
+    /// Whether the device was started and not stopped since.
+    running: bool,
+    /// Whether the engine runs on the computer's clock too, and the device
+    /// does: then there is no drift to follow, only hold-ups.
+    steady_out: bool,
+    stats: Arc<Stats>,
+    source: Box<dyn Source>,
+    format: Format,
+    settings: Settings,
+    rate: u32,
+    /// Frames the ring must hold before the engine starts reading: the
+    /// device's period, the output's and a block to spare.
+    prime: usize,
+    /// Whether the engine reads: it waits for the ring to hold `prime`.
+    primed: bool,
+    /// The frame read last and the one after it, which the engine reads
+    /// between when it follows the clock. `between` is how far, from 0 to 1.
+    here: Vec<f32>,
+    next: Vec<f32>,
+    between: f64,
+    /// How many frames of the device the engine reads for each frame of
+    /// the patch: 1, or a little more or less while it follows the clock.
+    ratio: f64,
+    /// Whether the engine is about to read frame for frame again: it does
+    /// once the reading falls on a frame.
+    landing: bool,
+    /// The level of the ring the engine keeps, in frames, once known, and
+    /// what it has measured towards it so far.
+    level: Option<f64>,
+    learning: (f64, u64),
+    /// The measured level of the ring, smoothed.
+    smooth: f64,
+    /// Times the engine found too little on the ring, and frames it left
+    /// out because it had been held up.
+    short: u64,
+    skipped: u64,
+    /// What was last said about frames the device dropped.
+    said_dropped: u64,
+    said_at: Option<Instant>,
+    looked_at: Instant,
+    last_loss: Option<String>,
+    /// The device asked for could not be opened again after it was lost:
+    /// a stand-in gives silence in its place.
+    pending: bool,
+}
+
+impl Input {
+    /// Open the input `settings` names at `rate`, as [`open`] does. `out`
+    /// is the period of the device the engine plays on, in frames (0 when
+    /// it plays on none): the engine takes blocks in bursts of that size.
+    /// Nothing is taken until [`Input::start`].
+    pub fn open(settings: &Settings, rate: u32, out: usize) -> Result<Input, String> {
+        let mut input = Input::new(open(settings, rate)?, rate, out);
+        input.settings = settings.clone();
+        Ok(input)
+    }
+
+    /// A ring for what `source` takes.
+    pub fn new(source: Box<dyn Source>, rate: u32, out: usize) -> Input {
+        let format = source.format();
+        let stats = Arc::new(Stats::default());
+        let prime = format.period + out.max(BLOCK) + BLOCK;
+        let (ring, catch) = ring(format, prime, &stats);
+        Input {
+            ring,
+            catch: Some(catch),
+            running: false,
+            steady_out: false,
+            stats,
+            here: vec![0.0; format.channels],
+            next: vec![0.0; format.channels],
+            source,
+            format,
+            settings: Settings::default(),
+            rate,
+            prime,
+            primed: false,
+            between: 0.0,
+            ratio: 1.0,
+            landing: false,
+            level: None,
+            learning: (0.0, 0),
+            smooth: 0.0,
+            short: 0,
+            skipped: 0,
+            said_dropped: 0,
+            said_at: None,
+            looked_at: Instant::now(),
+            last_loss: None,
+            pending: false,
+        }
+    }
+
+    /// Say whether the engine runs on the computer's own clock: with no
+    /// device to play on, or the null one. A device on that clock too, a
+    /// file or the null input, is then read frame for frame, never faster
+    /// or slower: what moves its level is a thread held up, not drift.
+    /// It is said before the device starts, while nothing was followed.
+    pub fn one_clock(&mut self, engine_steady: bool) -> Result<(), String> {
+        if self.running || self.catch.is_none() {
+            return Err("an input's clock is said before it starts".into());
+        }
+        self.steady_out = engine_steady;
+        Ok(())
+    }
+
+    /// What the device takes.
+    pub fn format(&self) -> Format {
+        self.format
+    }
+
+    /// Start the device. Starting it again while it runs changes nothing;
+    /// once it was stopped, or did not start, it cannot start again.
+    pub fn start(&mut self) -> Result<(), String> {
+        if self.running {
+            return Ok(());
+        }
+        let Some(catch) = self.catch.take() else {
+            return Err(format!(
+                "the sound input {} cannot start again once it stopped",
+                self.source.name()
+            ));
+        };
+        self.source.start(catch)?;
+        self.running = true;
+        Ok(())
+    }
+
+    /// Stop the device.
+    pub fn stop(&mut self) -> Result<(), String> {
+        self.running = false;
+        self.source.stop()
+    }
+
+    /// Frames on the ring now.
+    fn held(&self) -> usize {
+        self.ring.slots() / self.format.channels
+    }
+
+    fn pop(&mut self) {
+        std::mem::swap(&mut self.here, &mut self.next);
+        if let Ok(chunk) = self.ring.read_chunk(self.format.channels) {
+            let (first, second) = chunk.as_slices();
+            for (to, from) in self.next.iter_mut().zip(first.iter().chain(second)) {
+                *to = *from;
+            }
+            chunk.commit_all();
+        }
+    }
+
+    /// Take one block of `frames` frames off the ring into `block`, as the
+    /// patch hears it. Before the ring holds enough to start, and when the
+    /// engine finds too little on it, the block is silent.
+    pub fn take(&mut self, frames: usize, block: &mut Block) {
+        let channels = self.format.channels;
+        block.channels = channels;
+        block.samples.clear();
+        block.samples.resize(frames * channels, 0.0);
+        let held = self.held();
+        if !self.primed {
+            if held < self.prime {
+                return;
+            }
+            self.primed = true;
+            self.between = 0.0;
+            self.pop();
+            self.pop();
+        }
+        let held = self.held();
+        // Held up: what came meanwhile is left out, down to the level kept.
+        if let Some(level) = self.level {
+            let far = (self.rate as f64 / 10.0).max(2.0 * self.prime as f64);
+            if held as f64 > level + far {
+                let extra = held - level as usize;
+                if let Ok(chunk) = self.ring.read_chunk(extra * channels) {
+                    chunk.commit_all();
+                }
+                self.skipped += extra as u64;
+                self.smooth = level;
+            }
+        }
+        let held = self.held();
+        let needed = (frames as f64 * self.ratio + self.between).ceil() as usize;
+        if held < needed {
+            // Too little: silence, and wait until the ring holds enough.
+            self.short += 1;
+            self.primed = false;
+            return;
+        }
+        self.follow(held);
+        for frame in block.samples.chunks_exact_mut(channels) {
+            if self.between == 0.0 {
+                frame.copy_from_slice(&self.here);
+            } else {
+                let t = self.between as f32;
+                for ((to, a), b) in frame.iter_mut().zip(&self.here).zip(&self.next) {
+                    *to = a + (b - a) * t;
+                }
+            }
+            self.between += self.ratio;
+            while self.between >= 1.0 {
+                self.between -= 1.0;
+                self.pop();
+            }
+            // On a frame again, as near as a step goes: from here on frame
+            // for frame. What it moves by is less than a hundredth of one.
+            if self.landing && self.between <= (self.ratio - 1.0).abs() {
+                (self.ratio, self.between, self.landing) = (1.0, 0.0, false);
+            }
+        }
+    }
+
+    /// Measure the ring and decide how fast to read it: frame for frame
+    /// while its level is near the one kept, a little faster or slower
+    /// while it is not.
+    fn follow(&mut self, held: usize) {
+        let held = held as f64;
+        let rate = self.rate as f64;
+        let Some(level) = self.level else {
+            let (sum, n) = self.learning;
+            self.learning = (sum + held, n + 1);
+            if (n + 1) as f64 * BLOCK as f64 >= LEARN_SECONDS * rate {
+                let level = (sum + held) / (n + 1) as f64;
+                self.level = Some(level);
+                self.smooth = level;
+            }
+            return;
+        };
+        if self.steady_out && self.source.steady() {
+            return;
+        }
+        let alpha = BLOCK as f64 / (SMOOTHING_SECONDS * rate);
+        self.smooth += (held - self.smooth) * alpha;
+        let off = self.smooth - level;
+        // The level wanders by a period as the two clocks' periods meet:
+        // that is no drift.
+        let band = (self.format.period.max(BLOCK) as f64) / 2.0;
+        let following = self.ratio != 1.0;
+        if !following && off.abs() <= band {
+            return;
+        }
+        if self.landing {
+            return;
+        }
+        if following && off.abs() <= band / 8.0 {
+            // Back where it should be: frame for frame again, from the
+            // moment the reading next falls on a frame. To get there soon
+            // it moves at least a thousandth faster or slower meanwhile.
+            let by = (self.ratio - 1.0).abs().max(LANDING);
+            self.ratio = 1.0 + by.copysign(self.ratio - 1.0);
+            self.landing = true;
+            return;
+        }
+        // Take the difference back in about half a second.
+        self.ratio = 1.0 + (off / (FOLLOW_SECONDS * rate)).clamp(-MOST_DRIFT, MOST_DRIFT);
+    }
+
+    /// How far behind the device the patch hears it, in frames: the level
+    /// the ring is kept at, or what it must hold to start while that is not
+    /// known yet.
+    pub fn behind(&self) -> f64 {
+        self.level.unwrap_or(self.prime as f64)
+    }
+
+    /// The lines to say to every client: problems of the device, frames it
+    /// dropped (at most once a second), and a device that was lost.
+    pub fn news(&mut self) -> Vec<String> {
+        let mut lines: Vec<String> = self
+            .source
+            .problems()
+            .into_iter()
+            .map(|p| format!("problem the sound input: {p}"))
+            .collect();
+        if self.looked_at.elapsed() >= Duration::from_secs(1) {
+            self.looked_at = Instant::now();
+            if self.pending || self.source.lost() {
+                let name = self.source.name();
+                let line = match self.reopen() {
+                    Ok(()) => {
+                        self.pending = false;
+                        format!(
+                            "problem the sound input {name} was lost: it is heard from {} now",
+                            self.source.name()
+                        )
+                    }
+                    Err(e) => {
+                        if !self.pending {
+                            self.stand_in();
+                            self.pending = true;
+                        }
+                        format!("problem the sound input {name} was lost: {e}")
+                    }
+                };
+                if self.last_loss.as_deref() != Some(line.as_str()) {
+                    lines.push(line.clone());
+                }
+                self.last_loss = Some(line);
+            }
+        }
+        let dropped = self.stats.dropped.load(Ordering::Relaxed);
+        let quiet = self
+            .said_at
+            .is_none_or(|at| at.elapsed() >= Duration::from_secs(1));
+        if dropped > self.said_dropped && quiet {
+            let ms = (dropped - self.said_dropped) as f64 * 1000.0 / self.rate as f64;
+            lines.push(format!(
+                "problem the sound input dropped {ms:.1} ms that the engine did not take in time"
+            ));
+            self.said_dropped = dropped;
+            self.said_at = Some(Instant::now());
+        }
+        lines
+    }
+
+    /// A new ring for a new source, which the engine primes and measures
+    /// again from the start.
+    fn renew(&mut self, source: Box<dyn Source>) -> Result<(), String> {
+        let _ = self.source.stop();
+        self.source = source;
+        self.format = self.source.format();
+        let (ring, catch) = ring(self.format, self.prime, &self.stats);
+        self.ring = ring;
+        self.here = vec![0.0; self.format.channels];
+        self.next = vec![0.0; self.format.channels];
+        (self.primed, self.between, self.ratio) = (false, 0.0, 1.0);
+        self.landing = false;
+        (self.level, self.learning) = (None, (0.0, 0));
+        let started = self.source.start(catch);
+        self.running = started.is_ok();
+        started
+    }
+
+    /// Open the device again after it was lost. One that comes back at
+    /// another rate is refused, since the patch runs at the rate it
+    /// started with.
+    fn reopen(&mut self) -> Result<(), String> {
+        let source = open(&self.settings, self.rate)?;
+        if source.format().rate != self.rate {
+            return Err(format!(
+                "{} came back at {} Hz and the patch runs at {} Hz: serve it again to hear it",
+                source.name(),
+                source.format().rate,
+                self.rate
+            ));
+        }
+        self.renew(source)
+    }
+
+    /// Hear silence on a stand-in for a device that could not be opened
+    /// again, on the device's clock, until it is back.
+    fn stand_in(&mut self) {
+        let name = format!("{} (away)", self.source.name());
+        let stand_in = Clocked::new(name, self.format, None);
+        let _ = self.renew(Box::new(stand_in));
+    }
+
+    /// The line `audio` says of the input: the device, its format, how far
+    /// behind it the patch hears it and what was lost on the way.
+    pub fn describe(&self) -> String {
+        let f = &self.format;
+        let behind = self.behind();
+        format!(
+            "input device={:?} rate={} channels={} period={} behind={:.0} latency_ms={:.1} \
+             taken={} dropped={} short={} skipped={} drift_ppm={:.0}",
+            self.source.name(),
+            f.rate,
+            f.channels,
+            f.period,
+            behind,
+            behind * 1000.0 / f.rate as f64,
+            self.stats.taken.load(Ordering::Relaxed),
+            self.stats.dropped.load(Ordering::Relaxed),
+            self.short,
+            self.skipped,
+            (self.ratio - 1.0) * 1e6,
+        )
+    }
+}
+
+/// A ring for what a device of `format` takes, with room for half a second
+/// past what the engine keeps on it, and its writing end.
+fn ring(format: Format, prime: usize, stats: &Arc<Stats>) -> (rtrb::Consumer<f32>, Catch) {
+    let frames = (format.rate as usize / 2).max(4 * prime);
+    let (writer, reader) = rtrb::RingBuffer::new(frames * format.channels);
+    let catch = Catch {
+        ring: writer,
+        stats: stats.clone(),
+        channels: format.channels,
+    };
+    (reader, catch)
+}
+
+/// An input that is not a card: a thread takes a period each time a card
+/// would, on a steady clock, from a file or of silence.
+struct Clocked {
+    name: String,
+    format: Format,
+    /// What it plays, for each frame one sample per channel, and then
+    /// silence. Nothing is silence from the start.
+    samples: Option<Vec<f32>>,
+    running: Option<(Arc<AtomicBool>, std::thread::JoinHandle<()>)>,
+}
+
+impl Clocked {
+    fn new(name: String, format: Format, samples: Option<Vec<f32>>) -> Clocked {
+        Clocked {
+            name,
+            format,
+            samples,
+            running: None,
+        }
+    }
+}
+
+impl Source for Clocked {
+    fn name(&self) -> String {
+        self.name.clone()
+    }
+
+    fn steady(&self) -> bool {
+        true
+    }
+
+    fn format(&self) -> Format {
+        self.format
+    }
+
+    fn start(&mut self, mut catch: Catch) -> Result<(), String> {
+        let format = self.format;
+        let samples = self.samples.take().unwrap_or_default();
+        let done = Arc::new(AtomicBool::new(false));
+        let stop = done.clone();
+        let thread = std::thread::Builder::new()
+            .name("oj input".into())
+            .spawn(move || {
+                let width = format.period * format.channels;
+                let silence = vec![0.0f32; width];
+                let each = Duration::from_secs_f64(format.period as f64 / format.rate as f64);
+                let mut at = 0;
+                let mut next = Instant::now();
+                while !stop.load(Ordering::Relaxed) {
+                    // A card's clock is steady: a late period is taken at
+                    // once, so that the rate holds on average.
+                    next += each;
+                    if let Some(wait) = next.checked_duration_since(Instant::now()) {
+                        std::thread::sleep(wait);
+                    }
+                    let end = (at + width).min(samples.len());
+                    let played = &samples[at..end];
+                    catch.put(played, |s| s);
+                    catch.put(&silence[played.len()..], |s| s);
+                    at = end;
+                }
+            })
+            .map_err(|e| format!("the input did not start: {e}"))?;
+        self.running = Some((done, thread));
+        Ok(())
+    }
+
+    fn stop(&mut self) -> Result<(), String> {
+        if let Some((done, thread)) = self.running.take() {
+            done.store(true, Ordering::Relaxed);
+            thread.join().map_err(|_| "the input failed".to_string())?;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Clocked {
+    fn drop(&mut self) {
+        let _ = self.stop();
+    }
+}
+
+/// Sound card inputs through `cpal`, chosen and watched as the outputs are.
+#[cfg(feature = "cpal")]
+mod card {
+    use super::{Catch, Format, Settings, Source};
+    use crate::sound::card::{is_device_absent, name_of};
+    use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+    use cpal::{BufferSize, SampleFormat, StreamConfig, SupportedBufferSize};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::mpsc::{self, Receiver, Sender};
+    use std::sync::Arc;
+
+    struct Card {
+        name: String,
+        device: cpal::Device,
+        config: StreamConfig,
+        sample_format: SampleFormat,
+        format: Format,
+        stream: Option<cpal::Stream>,
+        errors: (Sender<String>, Receiver<String>),
+        /// Set by cpal's error thread when the device went away.
+        gone: Arc<AtomicBool>,
+        /// When the patch hears the default input: which device that was,
+        /// to notice that the default changed.
+        default: Option<Identity>,
+    }
+
+    #[derive(PartialEq, Eq)]
+    struct Identity(String, u32, u16);
+
+    fn identity(device: &cpal::Device) -> Option<Identity> {
+        let config = device.default_input_config().ok()?;
+        let id = device.id().ok()?.to_string();
+        Some(Identity(id, config.sample_rate(), config.channels()))
+    }
+
+    pub fn devices() -> Vec<String> {
+        let host = cpal::default_host();
+        let default = host.default_input_device().map(|d| name_of(&d));
+        let Ok(devices) = host.input_devices() else {
+            return vec!["(the sound system lists no inputs)".into()];
+        };
+        let mut lines = Vec::new();
+        for device in devices {
+            let name = name_of(&device);
+            let mut line = name.clone();
+            if let Ok(config) = device.default_input_config() {
+                line.push_str(&format!(
+                    "\t{} channels at {} Hz",
+                    config.channels(),
+                    config.sample_rate()
+                ));
+            }
+            if let Ok(ranges) = device.supported_input_configs() {
+                let (mut low, mut high) = (u32::MAX, 0);
+                for range in ranges {
+                    low = low.min(range.min_sample_rate());
+                    high = high.max(range.max_sample_rate());
+                }
+                if low <= high {
+                    line.push_str(&format!(", takes {low} to {high} Hz"));
+                }
+            }
+            if default.as_deref() == Some(name.as_str()) {
+                line.push_str(" (default)");
+            }
+            lines.push(line);
+        }
+        if lines.is_empty() {
+            lines.push("(no sound input was found)".into());
+        }
+        lines
+    }
+
+    pub fn open(
+        name: Option<&str>,
+        settings: &Settings,
+        rate: u32,
+    ) -> Result<Box<dyn Source>, String> {
+        let host = cpal::default_host();
+        let follows_default = matches!(name, None | Some("default"));
+        let device = match name {
+            None | Some("default") => host
+                .default_input_device()
+                .ok_or("this computer has no sound input (oj devices lists them)")?,
+            Some(wanted) => {
+                let all: Vec<cpal::Device> = host
+                    .input_devices()
+                    .map_err(|e| format!("the sound system: {e}"))?
+                    .collect();
+                let exact = all.iter().position(|d| name_of(d) == wanted);
+                let lower = wanted.to_lowercase();
+                let near = || {
+                    all.iter()
+                        .position(|d| name_of(d).to_lowercase().contains(&lower))
+                };
+                let at = exact.or_else(near).ok_or_else(|| {
+                    format!("there is no sound input '{wanted}' (oj devices lists them)")
+                })?;
+                all.into_iter().nth(at).expect("found above")
+            }
+        };
+        let name = name_of(&device);
+        let default = device
+            .default_input_config()
+            .map_err(|e| format!("{name}: {e}"))?;
+        let ranges: Vec<_> = device
+            .supported_input_configs()
+            .map_err(|e| format!("{name}: {e}"))?
+            .collect();
+        let takeable = |f: SampleFormat| {
+            matches!(
+                f,
+                SampleFormat::F32 | SampleFormat::I16 | SampleFormat::U16 | SampleFormat::I32
+            )
+        };
+        let best = ranges
+            .iter()
+            .filter(|r| r.min_sample_rate() <= rate && rate <= r.max_sample_rate())
+            .filter(|r| takeable(r.sample_format()))
+            .max_by_key(|r| {
+                (
+                    r.channels() == default.channels(),
+                    r.sample_format() == SampleFormat::F32,
+                )
+            })
+            .ok_or_else(|| {
+                let rates: Vec<String> = ranges
+                    .iter()
+                    .map(|r| format!("{} to {} Hz", r.min_sample_rate(), r.max_sample_rate()))
+                    .collect();
+                format!(
+                    "{name} does not take sound at {rate} Hz, the rate the patch runs at (it takes {}): oj does not resample",
+                    rates.join(", ")
+                )
+            })?
+            .with_sample_rate(rate);
+        let range = match best.buffer_size() {
+            SupportedBufferSize::Range { min, max } => Some((*min, *max)),
+            SupportedBufferSize::Unknown => None,
+        };
+        let format = Format::for_card(rate, best.channels() as usize, settings.latency_ms, range);
+        let buffer_size = match range {
+            Some(_) => BufferSize::Fixed(format.period as u32),
+            None => BufferSize::Default,
+        };
+        let default = follows_default.then(|| identity(&device)).flatten();
+        Ok(Box::new(Card {
+            name,
+            device,
+            config: StreamConfig {
+                channels: best.channels(),
+                sample_rate: rate,
+                buffer_size,
+            },
+            sample_format: best.sample_format(),
+            format,
+            stream: None,
+            errors: mpsc::channel(),
+            gone: Arc::new(AtomicBool::new(false)),
+            default,
+        }))
+    }
+
+    fn build<T>(card: &Card, config: StreamConfig, mut catch: Catch) -> Result<cpal::Stream, String>
+    where
+        T: cpal::SizedSample,
+        f32: cpal::FromSample<T>,
+    {
+        let errors = card.errors.0.clone();
+        let gone = card.gone.clone();
+        card.device
+            .build_input_stream::<T, _, _>(
+                config,
+                move |data: &[T], _: &cpal::InputCallbackInfo| {
+                    catch.put(data, <T as cpal::Sample>::to_sample::<f32>)
+                },
+                // On cpal's error thread, not the device's clock.
+                move |e| {
+                    if is_device_absent(&e) {
+                        gone.store(true, Ordering::Relaxed);
+                    }
+                    let _ = errors.send(e.to_string());
+                },
+                None,
+            )
+            .map_err(|e| format!("{}: {e}", card.name))
+    }
+
+    impl Source for Card {
+        fn name(&self) -> String {
+            self.name.clone()
+        }
+
+        fn format(&self) -> Format {
+            self.format
+        }
+
+        fn start(&mut self, catch: Catch) -> Result<(), String> {
+            let config = self.config;
+            let stream = match self.sample_format {
+                SampleFormat::F32 => build::<f32>(self, config, catch),
+                SampleFormat::I16 => build::<i16>(self, config, catch),
+                SampleFormat::U16 => build::<u16>(self, config, catch),
+                SampleFormat::I32 => build::<i32>(self, config, catch),
+                other => Err(format!("{}: samples of {other:?} are not taken", self.name)),
+            }?;
+            stream
+                .play()
+                .map_err(|e| format!("{}: did not start: {e}", self.name))?;
+            self.stream = Some(stream);
+            Ok(())
+        }
+
+        fn stop(&mut self) -> Result<(), String> {
+            drop(self.stream.take());
+            Ok(())
+        }
+
+        fn problems(&mut self) -> Vec<String> {
+            self.errors.1.try_iter().collect()
+        }
+
+        fn lost(&mut self) -> bool {
+            if self.gone.load(Ordering::Relaxed) {
+                return true;
+            }
+            let Some(was) = &self.default else {
+                return false;
+            };
+            let now = cpal::default_host().default_input_device();
+            now.and_then(|d| identity(&d))
+                .is_some_and(|now| now != *was)
+        }
+    }
+}
+
+/// Without the `cpal` feature there are no sound cards, only the null input
+/// and files.
+#[cfg(not(feature = "cpal"))]
+mod card {
+    use super::{Settings, Source};
+
+    pub fn devices() -> Vec<String> {
+        vec!["(this oj was built without sound cards: build it with --features cpal)".into()]
+    }
+
+    pub fn open(_: Option<&str>, _: &Settings, _: u32) -> Result<Box<dyn Source>, String> {
+        Err(
+            "this oj was built without sound cards: build it with `cargo build --release \
+             --features cpal` (on Linux that needs the ALSA headers, libasound2-dev), or hear \
+             --input null or --input-file FILE.wav"
+                .into(),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    /// A device for the tests: the test itself puts what it takes.
+    struct Hand {
+        format: Format,
+        catch: Arc<Mutex<Option<Catch>>>,
+        losses: usize,
+        steady: bool,
+    }
+
+    impl Source for Hand {
+        fn name(&self) -> String {
+            "hand".into()
+        }
+        fn format(&self) -> Format {
+            self.format
+        }
+        fn start(&mut self, catch: Catch) -> Result<(), String> {
+            *self.catch.lock().unwrap() = Some(catch);
+            Ok(())
+        }
+        fn stop(&mut self) -> Result<(), String> {
+            Ok(())
+        }
+        fn lost(&mut self) -> bool {
+            let lost = self.losses > 0;
+            self.losses = self.losses.saturating_sub(1);
+            lost
+        }
+        fn steady(&self) -> bool {
+            self.steady
+        }
+    }
+
+    const RATE: u32 = 48_000;
+
+    fn hand(channels: usize, losses: usize) -> (Input, Arc<Mutex<Option<Catch>>>) {
+        hand_on(channels, losses, false)
+    }
+
+    /// A device for the tests, on the computer's clock when `steady`, with
+    /// an engine on that clock too.
+    fn hand_on(channels: usize, losses: usize, steady: bool) -> (Input, Arc<Mutex<Option<Catch>>>) {
+        let catch = Arc::new(Mutex::new(None));
+        let source = Hand {
+            format: Format::new(RATE, channels, 10.0),
+            catch: catch.clone(),
+            losses,
+            steady,
+        };
+        let mut input = Input::new(Box::new(source), RATE, 256);
+        input.one_clock(steady).unwrap();
+        input.start().unwrap();
+        (input, catch)
+    }
+
+    /// Put `frames` frames of a mono ramp that counts on from `from`.
+    fn put(catch: &Arc<Mutex<Option<Catch>>>, from: &mut u64, frames: usize) {
+        put_wave(catch, from, frames, |n| n as f32);
+    }
+
+    /// Put `frames` frames of a mono wave, frame `n` of it being `wave(n)`.
+    fn put_wave(
+        catch: &Arc<Mutex<Option<Catch>>>,
+        from: &mut u64,
+        frames: usize,
+        wave: fn(u64) -> f32,
+    ) {
+        let samples: Vec<f32> = (0..frames).map(|i| wave(*from + i as u64)).collect();
+        *from += frames as u64;
+        catch.lock().unwrap().as_mut().unwrap().put(&samples, |s| s);
+    }
+
+    /// Run the device and the engine for `seconds`: the device puts a
+    /// period whenever its clock says, the engine takes blocks in bursts of
+    /// an output period whenever its own says. `faster` is how much faster
+    /// the device's clock runs, as a fraction.
+    fn run(seconds: f64, faster: f64, wave: fn(u64) -> f32) -> (Input, Vec<f32>) {
+        let (mut input, catch) = hand(1, 0);
+        let period = input.format().period;
+        let (mut made, mut taken_frames) = (0u64, 0u64);
+        let mut heard = Vec::new();
+        let mut block = Block::default();
+        let step = 1.0 / RATE as f64;
+        let mut t = 0.0;
+        while t < seconds {
+            // The device's clock: a period at a time.
+            let due = (t * RATE as f64 * (1.0 + faster)) as u64;
+            while made + period as u64 <= due {
+                let mut from = made;
+                put_wave(&catch, &mut from, period, wave);
+                made = from;
+            }
+            // The engine's clock: 256 frames (four blocks) at a time.
+            let due = (t * RATE as f64) as u64;
+            while taken_frames + 256 <= due {
+                for _ in 0..4 {
+                    input.take(BLOCK, &mut block);
+                    heard.extend_from_slice(&block.samples);
+                }
+                taken_frames += 256;
+            }
+            t += 64.0 * step;
+        }
+        (input, heard)
+    }
+
+    #[test]
+    fn a_device_on_the_engines_own_clock_is_heard_frame_for_frame_through_a_hold_up() {
+        for steady in [true, false] {
+            let (mut input, catch) = hand_on(1, 0, steady);
+            let period = input.format().period;
+            let (mut made, mut taken) = (0u64, 0u64);
+            let mut heard = Vec::new();
+            let mut block = Block::default();
+            // Every frame is a frame of time; the device is held up for 40
+            // ms once a second, and then takes what it missed at once, as
+            // a thread on the computer's clock does.
+            for frame in (0..20 * RATE as u64).step_by(64) {
+                let held = frame % RATE as u64 >= 6_000 && frame % RATE as u64 <= 7_920;
+                while !held && made + period as u64 <= frame {
+                    let mut from = made;
+                    put(&catch, &mut from, period);
+                    made = from;
+                }
+                while taken + 256 <= frame {
+                    for _ in 0..4 {
+                        input.take(BLOCK, &mut block);
+                        heard.extend_from_slice(&block.samples);
+                    }
+                    taken += 256;
+                }
+            }
+            let whole = heard.iter().all(|s| s.fract() == 0.0);
+            match steady {
+                // Nothing between two frames is ever made.
+                true => assert!(whole && input.ratio == 1.0, "ratio {}", input.ratio),
+                // A card on its own clock is followed, which is the point.
+                false => assert!(!whole, "a card's drift was not followed"),
+            }
+        }
+    }
+
+    #[test]
+    fn on_one_clock_every_frame_is_heard_as_it_was_taken() {
+        let (input, heard) = run(20.0, 0.0, |n| n as f32);
+        // Silence until the ring held enough to start, then the ramp, frame
+        // for frame and untouched.
+        let first = heard.iter().position(|s| *s != 0.0).unwrap();
+        let start = heard[first] as u64 - 1;
+        for (n, s) in heard[first - 1..].iter().enumerate() {
+            assert_eq!(*s as u64, start + n as u64, "frame {n}");
+        }
+        assert_eq!((input.short, input.skipped, input.ratio), (0, 0, 1.0));
+        assert!(input.behind() < 1000.0, "{}", input.behind());
+    }
+
+    #[test]
+    // The tone is made with the standard sine: a test, not sound a patch makes.
+    #[allow(clippy::disallowed_methods)]
+    fn a_device_on_a_faster_or_slower_clock_is_followed_without_a_gap() {
+        for faster in [0.001, -0.001, 0.004, -0.004] {
+            // A tone of 50 Hz, which a frame left out or heard twice would
+            // bend by a hundred times more than its own curve does.
+            let tone =
+                |n: u64| (n as f64 * 50.0 / RATE as f64 * std::f64::consts::TAU).sin() as f32;
+            let (input, heard) = run(60.0, faster, tone);
+            assert_eq!((input.short, input.skipped), (0, 0), "{faster}");
+            let first = heard.iter().position(|s| *s != 0.0).unwrap();
+            let bend = heard[first..]
+                .windows(3)
+                .map(|w| (w[2] - 2.0 * w[1] + w[0]).abs())
+                .fold(0.0, f32::max);
+            assert!(bend < 2e-4, "{faster}: bent by {bend}");
+            // The level of the ring stays where it was found.
+            let level = input.level.unwrap();
+            assert!(
+                (input.held() as f64 - level).abs() < 2.0 * input.prime as f64,
+                "{faster}: {} held, {level} kept",
+                input.held()
+            );
+        }
+    }
+
+    #[test]
+    fn an_engine_held_up_leaves_out_what_came_meanwhile() {
+        let (mut input, catch) = hand(1, 0);
+        let mut from = 0;
+        let mut block = Block::default();
+        // Started and measured for a second, a period in for a block out.
+        for _ in 0..(RATE as usize / BLOCK + 10) {
+            put(&catch, &mut from, BLOCK);
+            input.take(BLOCK, &mut block);
+        }
+        assert!(input.level.is_some());
+        let before = input.held();
+        // Held up for a fifth of a second.
+        put(&catch, &mut from, RATE as usize / 5);
+        input.take(BLOCK, &mut block);
+        let fifth = RATE as usize / 5;
+        assert!(
+            (fifth - BLOCK..=fifth + BLOCK).contains(&(input.skipped as usize)),
+            "{} left out",
+            input.skipped
+        );
+        assert!(input.held() <= before, "{} > {before}", input.held());
+        // And the ring had room for it all: nothing was dropped.
+        assert_eq!(input.stats.dropped.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn an_engine_that_finds_too_little_hears_silence_and_starts_again() {
+        let (mut input, catch) = hand(2, 0);
+        let mut block = Block::default();
+        input.take(BLOCK, &mut block);
+        assert_eq!(block.samples, vec![0.0; 2 * BLOCK], "nothing yet");
+        let frame = [0.25f32, -0.5];
+        let frames: Vec<f32> = frame
+            .iter()
+            .cycle()
+            .take(2 * input.prime)
+            .copied()
+            .collect();
+        catch.lock().unwrap().as_mut().unwrap().put(&frames, |s| s);
+        input.take(BLOCK, &mut block);
+        assert_eq!(&block.samples[..2], &frame, "both channels, in order");
+        // The rest is read until it runs out.
+        while input.held() >= BLOCK {
+            input.take(BLOCK, &mut block);
+        }
+        input.take(BLOCK, &mut block);
+        assert_eq!(input.short, 1);
+        assert!(block.samples.iter().all(|s| *s == 0.0));
+    }
+
+    #[test]
+    fn a_device_lost_and_not_found_again_is_stood_in_for_until_it_is() {
+        let (mut input, _catch) = hand(1, 1);
+        input.looked_at = Instant::now() - Duration::from_secs(2);
+        // The test's settings name nothing that opens: a latency of 0.
+        let said = input.news();
+        assert!(said.iter().any(|l| l.contains("was lost")), "{said:?}");
+        assert_eq!(input.source.name(), "hand (away)");
+        // The stand-in takes silence on the device's clock meanwhile.
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(input.held() > 0, "the stand-in takes nothing");
+        input.settings = Settings {
+            device: Some(NULL.into()),
+            latency_ms: 10.0,
+            ..Settings::default()
+        };
+        input.looked_at = Instant::now() - Duration::from_secs(2);
+        let said = input.news();
+        assert_eq!(input.source.name(), NULL, "{said:?}");
+        assert!(
+            said.iter().any(|l| l.contains("heard from null")),
+            "{said:?}"
+        );
+    }
+
+    #[test]
+    fn a_full_ring_drops_what_does_not_fit_and_says_so_once() {
+        let (mut input, catch) = hand(1, 0);
+        let mut from = 0;
+        put(&catch, &mut from, RATE as usize * 2);
+        let dropped = input.stats.dropped.load(Ordering::Relaxed);
+        assert!(dropped > 0);
+        let said = input.news();
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(said[0].contains("dropped"), "{said:?}");
+        put(&catch, &mut from, 10);
+        assert!(input.news().is_empty(), "said again at once");
+    }
+
+    #[test]
+    fn an_inputs_clock_is_said_before_it_starts() {
+        let (mut input, _catch) = hand_on(1, 0, true);
+        let late = input.one_clock(false).unwrap_err();
+        assert!(late.contains("before it starts"), "{late}");
+        assert!(input.steady_out, "the clock said first stays");
+    }
+
+    #[test]
+    fn a_device_starts_once_and_not_again_once_stopped() {
+        let (mut input, _catch) = hand(1, 0);
+        // Started by `hand`: again changes nothing.
+        assert!(input.start().is_ok());
+        input.stop().unwrap();
+        let again = input.start().unwrap_err();
+        assert!(again.contains("cannot start again"), "{again}");
+    }
+
+    #[test]
+    fn a_file_with_more_channels_than_a_patch_can_choose_from_is_refused() {
+        let dir = std::env::temp_dir().join(format!("oj-input-wide-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let settings = |channels: usize| {
+            let file = dir.join(format!("{channels}.wav"));
+            let samples = vec![0.0; channels * 4];
+            crate::wav::write(&file, &samples, channels as u16, RATE).unwrap();
+            Settings {
+                file: Some(file),
+                latency_ms: 10.0,
+                ..Settings::default()
+            }
+        };
+        let wide = open(&settings(MOST_CHANNELS + 1), RATE).err().unwrap();
+        assert!(wide.contains("at most 64"), "{wide}");
+        for channels in [1, 2, MOST_CHANNELS] {
+            let format = open(&settings(channels), RATE).unwrap().format();
+            assert_eq!(format.channels, channels);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

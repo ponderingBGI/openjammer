@@ -242,8 +242,9 @@ fn a_page_runs_every_example_to_the_samples_the_host_renders() {
             wrong[0] ^= 1;
             assert!(page.give(&hex, &wrong).ends_with("refused"), "{name}");
             assert_eq!(page.give(&hex, &bytes), "ok", "{name}");
-            assert_eq!(page.say("missing"), "ok", "{name}");
+            assert!(!page.say("missing").contains(&hex), "{name}");
         }
+        assert_eq!(page.say("missing"), "ok", "{name}");
         assert_eq!(page.say(&format!("run {rate}")), "ok", "{name}");
         let mut samples = Vec::new();
         let mut prints = Vec::new();
@@ -259,7 +260,14 @@ fn a_page_runs_every_example_to_the_samples_the_host_renders() {
         let same = |a: &[f32], b: &[f32]| {
             a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.to_bits() == b.to_bits())
         };
-        assert!(same(&samples, &host.samples), "{name}: the samples differ");
+        // A render leaves out the frames a late path adds at its start; a
+        // page plays live and keeps them.
+        let late = host.latency as usize * host.channels;
+        assert_eq!(samples.len(), host.samples.len(), "{name}");
+        assert!(
+            same(&samples[late..], &host.samples[..samples.len() - late]),
+            "{name}: the samples differ"
+        );
         let said: Vec<String> = host
             .prints
             .iter()

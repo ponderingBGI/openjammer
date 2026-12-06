@@ -49,7 +49,7 @@ use std::sync::Arc;
 
 use clack_host::prelude::*;
 
-use super::{EditorBackend, HostedBackend, HostedEvent, ParamGesture};
+use super::{EditorBackend, HostedBackend, HostedEvent, MainThreadWaits, ParamGesture};
 use crate::descriptor::{
     HostedAudioPort, HostedParam, HostedPortConfig, PluginDescriptor, PluginFormat, PortCounts,
 };
@@ -67,6 +67,25 @@ struct HostSignals {
     param_rescan: AtomicU32,
     descriptor_rescan: AtomicBool,
     tail_changed: AtomicBool,
+    /// The plugin said its floating editor window was closed.
+    gui_closed: AtomicBool,
+    /// The descriptors and timers the plugin asked its host's main loop to
+    /// wait on. Only the main thread touches them; the lock is never
+    /// contended.
+    waits: std::sync::Mutex<Waits>,
+}
+
+#[derive(Default)]
+struct Waits {
+    fds: Vec<(i32, u32)>,
+    timers: Vec<(u32, u32)>,
+    next_timer: u32,
+}
+
+impl HostSignals {
+    fn waits(&self) -> std::sync::MutexGuard<'_, Waits> {
+        self.waits.lock().unwrap_or_else(|e| e.into_inner())
+    }
 }
 
 struct OjShared(Arc<HostSignals>);
@@ -108,6 +127,96 @@ impl clack_extensions::params::HostParamsImplMainThread for OjMainThread {
         _param_id: clack_host::utils::ClapId,
         _flags: clack_extensions::params::ParamClearFlags,
     ) {
+    }
+}
+
+impl clack_extensions::timer::HostTimerImpl for OjMainThread {
+    fn register_timer(
+        &mut self,
+        period_ms: u32,
+    ) -> Result<clack_extensions::timer::TimerId, clack_host::host::HostError> {
+        let mut waits = self.0.waits();
+        waits.next_timer += 1;
+        let id = waits.next_timer;
+        // A period under 10 ms is taken as 10 ms, which CLAP allows a host.
+        waits.timers.push((id, period_ms.max(10)));
+        Ok(clack_extensions::timer::TimerId(id))
+    }
+
+    fn unregister_timer(
+        &mut self,
+        timer_id: clack_extensions::timer::TimerId,
+    ) -> Result<(), clack_host::host::HostError> {
+        self.0.waits().timers.retain(|(id, _)| *id != timer_id.0);
+        Ok(())
+    }
+}
+
+impl clack_extensions::posix_fd::HostPosixFdImpl for OjMainThread {
+    fn register_fd(
+        &mut self,
+        fd: std::os::raw::c_int,
+        flags: clack_extensions::posix_fd::FdFlags,
+    ) -> Result<(), clack_host::host::HostError> {
+        let mut waits = self.0.waits();
+        waits.fds.retain(|(known, _)| *known != fd);
+        waits.fds.push((fd, flags.bits()));
+        Ok(())
+    }
+
+    fn modify_fd(
+        &mut self,
+        fd: std::os::raw::c_int,
+        flags: clack_extensions::posix_fd::FdFlags,
+    ) -> Result<(), clack_host::host::HostError> {
+        let mut waits = self.0.waits();
+        match waits.fds.iter_mut().find(|(known, _)| *known == fd) {
+            Some(entry) => {
+                entry.1 = flags.bits();
+                Ok(())
+            }
+            None => Err(clack_host::host::HostError::Message("unknown descriptor")),
+        }
+    }
+
+    fn unregister_fd(
+        &mut self,
+        fd: std::os::raw::c_int,
+    ) -> Result<(), clack_host::host::HostError> {
+        self.0.waits().fds.retain(|(known, _)| *known != fd);
+        Ok(())
+    }
+}
+
+impl clack_extensions::gui::HostGuiImpl for OjShared {
+    fn resize_hints_changed(&self) {}
+
+    fn request_resize(
+        &self,
+        _new_size: clack_extensions::gui::GuiSize,
+    ) -> Result<(), clack_host::host::HostError> {
+        // A floating window is the plugin's own to size.
+        Ok(())
+    }
+
+    // The host shows and hides a floating editor only when the person asks
+    // (`editor-open`, `editor-close`): a plugin's own request is refused
+    // rather than said to be done.
+    fn request_show(&self) -> Result<(), clack_host::host::HostError> {
+        Err(clack_host::host::HostError::Message(
+            "the host shows an editor only when asked to",
+        ))
+    }
+
+    fn request_hide(&self) -> Result<(), clack_host::host::HostError> {
+        Err(clack_host::host::HostError::Message(
+            "the host hides an editor only when asked to",
+        ))
+    }
+
+    fn closed(&self, _was_destroyed: bool) {
+        // CLAP [thread-safe]: noted here, acted on by the main loop.
+        self.0.gui_closed.store(true, Ordering::Release);
     }
 }
 
@@ -163,6 +272,9 @@ impl HostHandlers for OjClapHost {
         builder.register::<clack_extensions::audio_ports_config::HostAudioPortsConfig>();
         builder.register::<clack_extensions::note_ports::HostNotePorts>();
         builder.register::<clack_extensions::tail::HostTail>();
+        builder.register::<clack_extensions::gui::HostGui>();
+        builder.register::<clack_extensions::timer::HostTimer>();
+        builder.register::<clack_extensions::posix_fd::HostPosixFd>();
     }
 }
 
@@ -541,6 +653,7 @@ fn open_from_entry(
         sends_clap_notes,
         in_layout,
         out_layout,
+        editor: false,
     }))
 }
 
@@ -583,6 +696,8 @@ struct ClapBackend {
     sends_clap_notes: bool,
     in_layout: Vec<usize>,
     out_layout: Vec<usize>,
+    /// The plugin's editor is open in a floating window.
+    editor: bool,
 }
 
 fn port_layout(desc: &PluginDescriptor, input: bool) -> Vec<usize> {
@@ -674,6 +789,10 @@ impl HostedBackend for ClapBackend {
             .unwrap_or_default();
         self.sample_rate = sample_rate;
         self.stopped = Some(stopped);
+    }
+
+    fn is_active(&self) -> bool {
+        self.processor.is_some() || self.stopped.is_some()
     }
 
     fn start_processing(&mut self) {
@@ -897,6 +1016,14 @@ impl HostedBackend for ClapBackend {
         use clack_host::events::event_types::{
             MidiEvent, NoteChokeEvent, NoteEndEvent, NoteOffEvent, NoteOnEvent, ParamValueEvent,
         };
+        // A plugin that takes no CLAP note events gets its notes as MIDI 1.0,
+        // on the same frames, as `note_on`/`note_off` do.
+        if !self.sends_clap_notes {
+            if let Some((at_frame, port, data)) = note_as_midi(&event) {
+                self.in_events.push(&MidiEvent::new(at_frame, port, data));
+                return;
+            }
+        }
         match event {
             HostedEvent::Param {
                 at_frame,
@@ -1006,11 +1133,129 @@ impl HostedBackend for ClapBackend {
     }
 
     fn take_param_gestures(&mut self) -> Vec<ParamGesture> {
-        std::mem::take(&mut self.pending_gestures)
+        // The list keeps its room: `capture_output_events` only pushes into
+        // room made beforehand, so an empty `Vec` here would drop every
+        // gesture after the first take.
+        std::mem::replace(&mut self.pending_gestures, Vec::with_capacity(256))
     }
 
     fn take_output_events(&mut self) -> Vec<HostedEvent> {
-        std::mem::take(&mut self.pending_output_events)
+        std::mem::replace(&mut self.pending_output_events, Vec::with_capacity(256))
+    }
+
+    fn drain_param_gestures(&mut self, into: &mut Vec<ParamGesture>) {
+        // Only as many as `into` has room for, so that nothing is
+        // allocated here: the rest wait for the next call.
+        let room = into.capacity() - into.len();
+        let n = room.min(self.pending_gestures.len());
+        into.extend(self.pending_gestures.drain(..n));
+    }
+
+    fn editor_open(&mut self, title: &str) -> Result<(), String> {
+        use clack_extensions::gui::{GuiApiType, GuiConfiguration, PluginGui};
+        if self.editor {
+            return Ok(());
+        }
+        self.service_main_thread_callback();
+        let mut guard = self.instance.borrow_mut();
+        let instance = guard.as_mut().ok_or("the plugin is closed")?;
+        let gui = instance
+            .plugin_shared_handle()
+            .get_extension::<PluginGui>()
+            .ok_or("the plugin has no editor")?;
+        let api = GuiApiType::default_for_current_platform()
+            .ok_or("this platform has no window system a plugin editor can use")?;
+        let floating = GuiConfiguration {
+            api_type: api,
+            is_floating: true,
+        };
+        let mut handle = instance.plugin_handle();
+        // CLAP [main-thread]: floating first; embedding comes later.
+        if !gui.is_api_supported(&mut handle, floating) {
+            return Err(format!(
+                "the plugin's editor does not float on {}",
+                api.0.to_string_lossy()
+            ));
+        }
+        // A close the plugin says from here on is for this editor.
+        self.signals.gui_closed.store(false, Ordering::Release);
+        gui.create(&mut handle, floating)
+            .map_err(|e| format!("the plugin could not make its editor: {e:?}"))?;
+        if let Ok(title) = std::ffi::CString::new(title) {
+            gui.suggest_title(&mut handle, &title);
+        }
+        if let Err(e) = gui.show(&mut handle) {
+            gui.destroy(&mut handle);
+            return Err(format!("the plugin could not show its editor: {e:?}"));
+        }
+        self.editor = true;
+        Ok(())
+    }
+
+    fn editor_close(&mut self) {
+        use clack_extensions::gui::PluginGui;
+        if !std::mem::take(&mut self.editor) {
+            return;
+        }
+        let mut guard = self.instance.borrow_mut();
+        let Some(instance) = guard.as_mut() else {
+            return;
+        };
+        if let Some(gui) = instance.plugin_shared_handle().get_extension::<PluginGui>() {
+            // CLAP [main-thread]
+            gui.destroy(&mut instance.plugin_handle());
+        }
+    }
+
+    fn editor_was_closed(&mut self) -> bool {
+        if self.signals.gui_closed.swap(false, Ordering::AcqRel) && self.editor {
+            self.editor_close();
+            return true;
+        }
+        false
+    }
+
+    fn main_thread_waits(&self) -> MainThreadWaits {
+        let waits = self.signals.waits();
+        (waits.fds.clone(), waits.timers.clone())
+    }
+
+    fn on_fd(&mut self, fd: i32, flags: u32) {
+        use clack_extensions::posix_fd::{FdFlags, PluginPosixFd};
+        let mut guard = self.instance.borrow_mut();
+        let Some(instance) = guard.as_mut() else {
+            return;
+        };
+        if let Some(ext) = instance
+            .plugin_shared_handle()
+            .get_extension::<PluginPosixFd>()
+        {
+            // CLAP [main-thread]
+            ext.on_fd(
+                &mut instance.plugin_handle(),
+                fd,
+                FdFlags::from_bits_truncate(flags),
+            );
+        }
+    }
+
+    fn on_timer(&mut self, id: u32) {
+        use clack_extensions::timer::{PluginTimer, TimerId};
+        let mut guard = self.instance.borrow_mut();
+        let Some(instance) = guard.as_mut() else {
+            return;
+        };
+        if let Some(ext) = instance
+            .plugin_shared_handle()
+            .get_extension::<PluginTimer>()
+        {
+            // CLAP [main-thread]
+            ext.on_timer(&mut instance.plugin_handle(), TimerId(id));
+        }
+    }
+
+    fn main_thread_idle(&mut self) {
+        self.service_main_thread_callback();
     }
 
     fn take_descriptor_rescan_request(&self) -> bool {
@@ -1081,6 +1326,8 @@ impl HostedBackend for ClapBackend {
 
 impl Drop for ClapBackend {
     fn drop(&mut self) {
+        // CLAP: the editor goes before the plugin is deactivated.
+        self.editor_close();
         self.deactivate();
         // CLAP [main-thread]: final instance destruction happens on the control
         // thread after deactivation; the audio processor Arc is already gone.
@@ -1143,6 +1390,50 @@ impl ClapBackend {
         );
         self.out_events.clear();
     }
+}
+
+/// A note on or off as the MIDI 1.0 message that says the same, for a plugin
+/// that takes only the MIDI dialect: its frame, its port and its three bytes.
+/// A wildcard channel is channel 1; a velocity goes from 0..=1 to 0..=127,
+/// and a note on keeps at least 1, since a note on of velocity 0 is a note
+/// off in MIDI. A note with no key, or any other event, is not a note here.
+fn note_as_midi(event: &HostedEvent) -> Option<(u32, u16, [u8; 3])> {
+    let (at_frame, port, channel, key, velocity, status) = match *event {
+        HostedEvent::NoteOn {
+            at_frame,
+            port,
+            channel,
+            key,
+            velocity,
+            ..
+        } => (at_frame, port, channel, key, velocity, 0x90u8),
+        HostedEvent::NoteOff {
+            at_frame,
+            port,
+            channel,
+            key,
+            velocity,
+            ..
+        } => (at_frame, port, channel, key, velocity, 0x80u8),
+        _ => return None,
+    };
+    if !(0..=127).contains(&key) {
+        return None;
+    }
+    let channel = channel.clamp(0, 15) as u8;
+    let velocity = match velocity.is_finite() {
+        true => (velocity.clamp(0.0, 1.0) * 127.0).round() as u8,
+        false => 0,
+    };
+    let velocity = match status {
+        0x90 => velocity.max(1),
+        _ => velocity,
+    };
+    Some((
+        at_frame,
+        port.max(0) as u16,
+        [status | channel, key as u8, velocity],
+    ))
 }
 
 fn capture_output_events(
@@ -1247,8 +1538,49 @@ fn push_note_output(
 
 #[cfg(test)]
 mod tests {
-    use super::{probe, PluginFormat};
+    use super::{note_as_midi, probe, PluginFormat};
+    use crate::HostedEvent;
     use std::path::Path;
+
+    /// Notes for a plugin that takes only MIDI keep their frame, port,
+    /// channel and key, with the velocity in seven bits.
+    #[test]
+    fn notes_become_midi_on_their_frames() {
+        let on = HostedEvent::NoteOn {
+            at_frame: 37,
+            port: 0,
+            channel: 2,
+            key: 69,
+            note_id: -1,
+            velocity: 0.8,
+        };
+        assert_eq!(note_as_midi(&on), Some((37, 0, [0x92, 69, 102])));
+        let off = HostedEvent::NoteOff {
+            at_frame: 63,
+            port: 0,
+            channel: -1,
+            key: 69,
+            note_id: -1,
+            velocity: 0.0,
+        };
+        assert_eq!(note_as_midi(&off), Some((63, 0, [0x80, 69, 0])));
+        // A note on so soft it would round to 0 would be a note off.
+        let soft = HostedEvent::NoteOn {
+            at_frame: 0,
+            port: 0,
+            channel: 0,
+            key: 60,
+            note_id: -1,
+            velocity: 0.001,
+        };
+        assert_eq!(note_as_midi(&soft), Some((0, 0, [0x90, 60, 1])));
+        let param = HostedEvent::Param {
+            at_frame: 0,
+            id: 0,
+            value: 1.0,
+        };
+        assert_eq!(note_as_midi(&param), None);
+    }
 
     /// A non-CLAP candidate (a `.vst3`/`.component` the scan turns up next to
     /// real CLAPs) must be SKIPPED, never asserted on. Regression guard for the

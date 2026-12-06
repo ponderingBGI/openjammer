@@ -1,0 +1,8 @@
+kind audio.convolution
+latency 256
+in  audio   stream formats=1,2
+in  impulse value bytes
+in  level   value default=1 min=0 max=4 unit=x
+in  mix     value default=1 min=0 max=1
+out audio   stream formats=as:audio fail=bypass
+out length  value unit=s

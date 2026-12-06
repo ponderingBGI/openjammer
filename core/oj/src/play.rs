@@ -24,12 +24,37 @@ impl Player {
     pub fn new(program: Program, library: &Library, sample_rate: u32) -> Result<Player, String> {
         let mut sandbox = Sandbox::new(BLOCK)?;
         sandbox.prepare(&program, library)?;
-        Ok(Player {
+        let mut player = Player {
             beat: Beat::new(&program, sample_rate, MAIN_RATE),
             engine: Engine::new(program, sample_rate as f32, BLOCK),
             sandbox,
             sample_rate,
-        })
+        };
+        player.start_plugins();
+        Ok(player)
+    }
+
+    /// Open the plugins that are not open yet and line the paths up with
+    /// their latencies, before their first block.
+    fn start_plugins(&mut self) {
+        self.sandbox.plugins.start(self.sample_rate as f32);
+        self.line_up();
+    }
+
+    /// Tell the engine the latencies the plugin hosts reported.
+    fn line_up(&mut self) {
+        for (node, frames) in std::mem::take(&mut self.sandbox.plugins.latencies) {
+            let at = self.engine.program().nodes.iter().position(|n| *n == node);
+            if let Some(at) = at {
+                self.engine.set_latency(at as u32, frames);
+            }
+        }
+    }
+
+    /// How late the patch's sound is, in frames, for what it lines up with
+    /// the plugins in it.
+    pub fn latency(&self) -> u32 {
+        self.engine.latency()
     }
 
     /// The engine, to read what a port holds.
@@ -91,6 +116,18 @@ impl Player {
     /// of their clocks. When the new program cannot be made ready, the old
     /// one keeps running and the reason comes back.
     pub fn swap(&mut self, program: Program, library: &Library) -> Result<(), String> {
+        self.swap_stocked(program, library, None)
+    }
+
+    /// [`Player::swap`], giving the new program the bytes it names from
+    /// `store` before a clock that is new runs: a node of it may read
+    /// them on that first run, as it does when the patch starts.
+    pub fn swap_stocked(
+        &mut self,
+        program: Program,
+        library: &Library,
+        store: Option<&mut Store>,
+    ) -> Result<(), String> {
         if let Err(reason) = self.sandbox.prepare(&program, library) {
             // Getting ready may have stopped half way: put the old plan back.
             let _ = self.sandbox.prepare(self.engine.program(), library);
@@ -100,6 +137,11 @@ impl Player {
         let mut engine = Engine::new(program, self.sample_rate as f32, BLOCK);
         engine.carry(&self.engine);
         self.engine = engine;
+        if let Some(store) = store {
+            // What it lacks is said by whoever stocks it again.
+            let _ = self.stock(store);
+        }
+        self.start_plugins();
         // A clock that is new has not run yet: like at the start, it runs
         // once for no frames so that its rate is known.
         for clock in fresh {
@@ -118,6 +160,9 @@ impl Player {
         self.sandbox.notes.begin(self.beat.done(), frames);
         self.engine.block(&mut self.sandbox, frames);
         self.sandbox.notes.end();
+        if !self.sandbox.plugins.latencies.is_empty() {
+            self.line_up();
+        }
         self.beat.pass(frames);
         while let Some(due) = self.beat.tick(&self.engine) {
             self.run(due.clock, due.frames);

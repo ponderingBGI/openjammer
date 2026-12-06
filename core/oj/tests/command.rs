@@ -158,7 +158,9 @@ fn every_example_checks_and_renders_the_same_audio_twice() {
 fn the_example_in_every_kind_readme_is_a_valid_patch() {
     let scratch = Scratch::new("readmes");
     let mut checked = 0;
-    for entry in std::fs::read_dir(core_dir().join("kinds")).unwrap() {
+    // The shipped kinds, and the host kinds that have a README.
+    let folders = ["kinds", "oj/host"].map(|dir| std::fs::read_dir(core_dir().join(dir)).unwrap());
+    for entry in folders.into_iter().flatten() {
         let readme = entry.unwrap().path().join("README.md");
         let Ok(text) = std::fs::read_to_string(&readme) else {
             continue;
@@ -1770,7 +1772,8 @@ fn a_served_patch_follows_its_file_and_its_kinds() {
     // keeps running.
     let listener = {
         let patch = patch.clone();
-        std::thread::spawn(move || oj(&["tell", &patch, "check", "--listen", "2"]))
+        // Long enough for a loaded machine to look at the file and read it.
+        std::thread::spawn(move || oj(&["tell", &patch, "check", "--listen", "6"]))
     };
     std::thread::sleep(std::time::Duration::from_millis(300));
     scratch.write("live.oj", &format!("{text}node more no.such.kind\n"));
@@ -2157,6 +2160,150 @@ fn two_copies_edited_apart_merge_into_the_same_patch() {
     assert!(!patch(&a).iter().any(|l| l.contains(" g ")));
     assert!(anna(&["merge", &a, &b]).out.contains("nothing new"));
     assert!(oj(&["check", &a]).ok);
+}
+
+#[test]
+fn a_refused_swap_leaves_the_patch_as_it_was() {
+    let scratch = Scratch::new("swap-refused");
+    let patch = scratch.write(
+        "swap.oj",
+        "node osc audio.saw\nnode d audio.distortion level=1.5\nnode out audio.out\n\
+         wire osc.audio -> d.audio\nwire d.audio -> out.audio\n",
+    );
+    let _serving = Serving::start(&patch, &[]);
+    // A sine has no audio input, so the first wire goes; and its level
+    // goes no higher than 1, so the swap is refused.
+    let ran = oj(&["tell", &patch, "kind d audio.sine"]);
+    assert!(!ran.out.contains("op kind"), "{}", ran.out);
+    let ran = oj(&["tell", &patch, "check"]);
+    assert!(
+        ran.ok && !ran.out.contains("differs"),
+        "{} {}",
+        ran.out,
+        ran.err
+    );
+}
+
+#[test]
+fn a_kind_op_swaps_a_node_in_place_and_says_what_it_dropped() {
+    let scratch = Scratch::new("swap");
+    let patch = scratch.write(
+        "swap.oj",
+        "node osc audio.saw freq=110 level=0.3\nnode lfo ctl.lfo rate=2\nnode sc ctl.scale low=200 high=2000\n\
+         node f audio.lowpass\nnode out audio.out\nwire osc.audio -> f.audio\nwire lfo.value -> sc.value\n\
+         wire sc.value -> f.cutoff\nwire f.audio -> out.audio\n",
+    );
+    let _serving = Serving::start(&patch, &[]);
+    // A gain has an audio input and output like the lowpass, and no cutoff:
+    // the wire into the cutoff is dropped, and said as its own op.
+    let ran = oj(&["tell", &patch, "kind f audio.gain"]);
+    assert_eq!(
+        ran.out,
+        "op kind f audio.gain\nop unwire f.cutoff\nundo kind f audio.lowpass\nundo wire sc.value -> f.cutoff\nok\n"
+    );
+    // The file has the one line, and reads back as the patch that runs.
+    let text = std::fs::read_to_string(&patch).unwrap();
+    assert!(
+        text.ends_with("wire f.audio -> out.audio\nkind f audio.gain\n"),
+        "{text}"
+    );
+    let ran = oj(&["check", &patch]);
+    assert!(ran.ok, "{} {}", ran.out, ran.err);
+    let ran = oj(&["tell", &patch, "check"]);
+    assert!(
+        ran.ok && !ran.out.contains("differs"),
+        "{} {}",
+        ran.out,
+        ran.err
+    );
+    // The values a sine has alike are kept: nothing is dropped.
+    let ran = oj(&["tell", &patch, "kind osc audio.sine"]);
+    assert_eq!(
+        ran.out,
+        "op kind osc audio.sine\nundo kind osc audio.saw\nok\n"
+    );
+    // Undone in the order given, it is the patch it was.
+    for line in [
+        "kind f audio.lowpass",
+        "wire sc.value -> f.cutoff",
+        "kind osc audio.saw",
+    ] {
+        let ran = oj(&["tell", &patch, line]);
+        assert!(ran.ok, "{line}: {}", ran.out);
+    }
+    drop(_serving);
+    assert!(oj(&["fmt", &patch]).ok);
+    let mut lines: Vec<String> = std::fs::read_to_string(&patch)
+        .unwrap()
+        .lines()
+        .map(str::to_string)
+        .collect();
+    lines.sort();
+    assert_eq!(
+        lines,
+        [
+            "node f audio.lowpass",
+            "node lfo ctl.lfo rate=2",
+            "node osc audio.saw freq=110 level=0.3",
+            "node out audio.out",
+            "node sc ctl.scale low=200 high=2000",
+            "wire f.audio -> out.audio",
+            "wire lfo.value -> sc.value",
+            "wire osc.audio -> f.audio",
+            "wire sc.value -> f.cutoff",
+        ]
+    );
+    // `oj op` says what it dropped, and writes the one line too.
+    let ran = oj(&["op", &patch, "kind", "f", "audio.gain"]);
+    assert!(ran.ok, "{}", ran.err);
+    assert!(ran.out.contains("dropped: unwire f.cutoff"), "{}", ran.out);
+    assert!(std::fs::read_to_string(&patch)
+        .unwrap()
+        .ends_with("wire sc.value -> f.cutoff\nkind f audio.gain\n"));
+    assert!(oj(&["check", &patch]).ok);
+}
+
+#[test]
+fn a_kind_swap_and_a_set_made_apart_merge_by_what_the_new_kind_has() {
+    let scratch = Scratch::new("merge-swap");
+    let base = "node osc audio.saw freq=110\nnode lp audio.lowpass\nnode out audio.out\nwire osc.audio -> lp.audio\nwire lp.audio -> out.audio\n";
+    let a = scratch.write("a/song.oj", base);
+    let anna = |args: &[&str]| oj_with(&[("OJ_PEER", "anna")], args);
+    let ben = |args: &[&str]| oj_with(&[("OJ_PEER", "ben")], args);
+    let pause = || std::thread::sleep(std::time::Duration::from_millis(20));
+    assert!(anna(&["merge", &a]).ok);
+    let log = |patch: &str| std::fs::read_to_string(format!("{patch}.log")).unwrap();
+    let b = scratch.write("b/song.oj", base);
+    scratch.write("b/song.oj.log", &log(&a));
+    pause();
+    // Anna makes the lowpass a gain; Ben, apart and later, sets its cutoff
+    // and the saw's frequency.
+    assert!(anna(&["op", &a, "kind", "lp", "audio.gain"]).ok);
+    assert!(anna(&["merge", &a]).ok);
+    pause();
+    for op in [["set", "lp.cutoff", "800"], ["set", "osc.freq", "220"]] {
+        let ran = ben(&[&["op", &b], &op[..]].concat());
+        assert!(ran.ok, "{}", ran.err);
+    }
+    assert!(ben(&["merge", &b]).ok);
+    let ran = anna(&["merge", &a, &b]);
+    assert!(ran.ok, "{} {}", ran.out, ran.err);
+    let ran = ben(&["merge", &b, &a]);
+    assert!(ran.ok, "{} {}", ran.out, ran.err);
+    assert_eq!(log(&a), log(&b));
+    // Both have the gain in the lowpass's place with its wires, Ben's
+    // frequency, and not his cutoff, which a gain does not have.
+    for path in [&a, &b] {
+        let ran = oj(&["check", path]);
+        assert!(ran.ok, "{path}: {} {}", ran.out, ran.err);
+        assert!(oj(&["fmt", path]).ok);
+        let text = std::fs::read_to_string(path).unwrap();
+        assert_eq!(
+            text,
+            "node osc audio.saw freq=220\nnode lp audio.gain\nnode out audio.out\nwire osc.audio -> lp.audio\nwire lp.audio -> out.audio\n",
+            "{path}"
+        );
+    }
 }
 
 #[test]
@@ -3368,6 +3515,19 @@ fn a_file_is_added_as_a_blob_and_played_sample_for_sample() {
 }
 
 #[test]
+fn a_blob_a_swap_dropped_is_not_needed() {
+    let scratch = Scratch::new("blob-swapped");
+    let hex = "ab".repeat(32);
+    let patch = scratch.write(
+        "song.oj",
+        &format!("{SAMPLER}set s.sample blob:{hex}:kick.wav\nkind s audio.sine\n"),
+    );
+    // A sine has no sample: the bytes are not missing.
+    let ran = oj_blobs(&["blob", "check", &patch]);
+    assert!(ran.ok, "{} {}", ran.out, ran.err);
+}
+
+#[test]
 fn a_blob_that_is_missing_or_damaged_leaves_its_input_empty_and_is_said() {
     let scratch = Scratch::new("blob-lack");
     let bytes = wav_file(1, 48_000, false, &[0.5; 100]);
@@ -3701,8 +3861,11 @@ fn served_patches_say_what_they_lack_and_fetch_it_from_each_other_when_linked() 
         bytes
     );
 
-    // A blob set on one side reaches the other with its bytes.
-    let more = wav_file(1, 48_000, false, &[0.25; 2000]);
+    // A blob set on one side reaches the other with its bytes, in more than
+    // one piece.
+    let samples: Vec<f32> = (0..200_000).map(|i| (i % 200) as f32 / 400.0).collect();
+    let more = wav_file(1, 48_000, false, &samples);
+    assert!(more.len() > oj::blobs::PIECE);
     let source = scratch.0.join("more.wav");
     std::fs::write(&source, &more).unwrap();
     let ran = oj_with(
@@ -3719,4 +3882,326 @@ fn served_patches_say_what_they_lack_and_fetch_it_from_each_other_when_linked() 
     assert_eq!(oj(&["tell", &there, "missing"]).out, "ok\n");
     assert!(oj(&["tell", &there, "stop"]).ok);
     until("the link ends", || link.try_wait().unwrap().is_some());
+}
+
+#[test]
+fn a_served_patch_hands_out_the_bytes_a_kind_made_of_a_patch_names() {
+    let scratch = Scratch::new("blob-inside");
+    let bytes = wav_file(1, 48_000, false, &[0.5; 100]);
+    let hex = oj::hash::hex(&oj::hash::of(&bytes));
+    let text = "node k my.kick\nnode out audio.out\nwire k.audio -> out.audio\n";
+    let inside = format!("node s audio.sample sample=blob:{hex}:kick.wav\n");
+    for side in ["here", "there"] {
+        let kind = "kind my.kick\nout audio stream <- s.audio\n";
+        scratch.write(&format!("{side}/kinds/my.kick/kind.oj"), kind);
+        scratch.write(&format!("{side}/kinds/my.kick/patch.oj"), &inside);
+        scratch.write(&format!("{side}/kinds/my.kick/README.md"), "A kick.\n");
+    }
+    let here = scratch.write("here/song.oj", text);
+    let there = scratch.write("there/song.oj", text);
+    std::fs::create_dir_all(format!("{here}.blobs")).unwrap();
+    std::fs::write(format!("{here}.blobs/{hex}"), &bytes).unwrap();
+    let env = [("OJ_BLOBS", "")];
+    let _here = Serving::start_with(&env, &here, &[]);
+    let _there = Serving::start_with(&env, &there, &[]);
+    // The one without the bytes asks for them, though no node of its own
+    // patch names them: a node inside its kind does.
+    let ran = oj(&["tell", &there, "missing"]);
+    assert!(
+        ran.out.contains(&format!("missing blob:{hex}")),
+        "{}",
+        ran.out
+    );
+    // And the one with them hands them out.
+    let ran = oj(&["tell", &here, &format!("fetch {hex}")]);
+    assert!(
+        ran.ok
+            && ran
+                .out
+                .starts_with(&format!("blob {hex} {} 0 ", bytes.len())),
+        "{}",
+        ran.out
+    );
+    // Still nothing that the running patch does not name.
+    let other = oj::hash::hex(&oj::hash::of(b"other"));
+    std::fs::write(format!("{here}.blobs/{other}"), b"other").unwrap();
+    assert!(!oj(&["tell", &here, &format!("fetch {other}")]).ok);
+}
+
+#[test]
+fn two_clients_that_send_the_same_bytes_at_once_do_not_spoil_each_other() {
+    use std::io::{BufRead, Write};
+    let scratch = Scratch::new("blob-twice");
+    let bytes = wav_file(1, 48_000, false, &[0.25; 250_000]);
+    assert!(bytes.len() > oj::blobs::PIECE, "two pieces");
+    let hex = oj::hash::hex(&oj::hash::of(&bytes));
+    let there = scratch.write("song.oj", &format!("{SAMPLER}set s.sample blob:{hex}\n"));
+    let _there = Serving::start_with(&[("OJ_BLOBS", "")], &there, &[]);
+    let pieces: Vec<String> = bytes
+        .chunks(oj::blobs::PIECE)
+        .enumerate()
+        .map(|(i, piece)| {
+            let text = oj::ws::base64(piece);
+            format!(
+                "blob {hex} {} {} {text}\n",
+                bytes.len(),
+                i * oj::blobs::PIECE
+            )
+        })
+        .collect();
+    let mut clients: Vec<_> = (0..2)
+        .map(|_| {
+            let (read, write) = oj::serve::connect(Path::new(&there)).unwrap();
+            (std::io::BufReader::new(read), write)
+        })
+        .collect();
+    // Two linked peers answer the same `missing` notice, a piece each in
+    // turn: neither spoils what the other sent.
+    for piece in &pieces {
+        for (read, write) in &mut clients {
+            write.write_all(piece.as_bytes()).unwrap();
+            write.flush().unwrap();
+            let mut answer = String::new();
+            loop {
+                answer.clear();
+                read.read_line(&mut answer).unwrap();
+                if answer.starts_with("ok") || answer.starts_with("refused") {
+                    break;
+                }
+                // Once one has given them all, the other's are not wanted.
+                if answer.starts_with("why") && !answer.contains("does not lack") {
+                    panic!("{answer}");
+                }
+            }
+        }
+    }
+    assert_eq!(oj(&["tell", &there, "missing"]).out, "ok\n");
+    assert_eq!(
+        std::fs::read(format!("{there}.blobs/{hex}")).unwrap(),
+        bytes
+    );
+}
+
+#[test]
+fn a_blob_set_on_one_side_is_fetched_from_the_other_that_has_its_bytes() {
+    let scratch = Scratch::new("blob-order");
+    let bytes = wav_file(1, 48_000, false, &[0.5; 100]);
+    let hex = oj::hash::hex(&oj::hash::of(&bytes));
+    let here = scratch.write("here/song.oj", SAMPLER);
+    let there = scratch.write("there/song.oj", SAMPLER);
+    // Only the other side has the bytes, and neither patch names them yet.
+    std::fs::create_dir_all(format!("{there}.blobs")).unwrap();
+    std::fs::write(format!("{there}.blobs/{hex}"), &bytes).unwrap();
+    let anna = [("OJ_PEER", "anna"), ("OJ_BLOBS", "")];
+    assert!(oj_with(&anna, &["merge", &here]).ok);
+    std::fs::copy(format!("{here}.log"), format!("{there}.log")).unwrap();
+    let _anna = Serving::start_with(&anna, &here, &[]);
+    let _ben = Serving::start_with(&[("OJ_PEER", "ben"), ("OJ_BLOBS", "")], &there, &[]);
+    let mut link = Command::new(env!("CARGO_BIN_EXE_oj"))
+        .args(["link", &here, &there])
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    // The edit reaches the other side before the ask for its bytes does,
+    // so the other side names the blob when it is asked.
+    assert!(oj(&["tell", &here, &format!("set s.sample blob:{hex}")]).ok);
+    let started = std::time::Instant::now();
+    while oj(&["tell", &here, "missing"]).out != "ok\n" {
+        assert!(
+            started.elapsed().as_secs() < 10,
+            "the bytes never came: {}",
+            oj(&["tell", &here, "missing"]).out
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert_eq!(std::fs::read(format!("{here}.blobs/{hex}")).unwrap(), bytes);
+    assert!(oj(&["tell", &there, "stop"]).ok);
+    until("the link ends", || link.try_wait().unwrap().is_some());
+}
+
+#[test]
+fn a_node_put_in_while_served_has_its_blob_from_its_first_run() {
+    let scratch = Scratch::new("blob-first");
+    // Keeps the length of the bytes it was given on its first run.
+    scratch.kind(
+        "test.first",
+        "kind test.first\nclock own\nin rate value default=4\nin sample value bytes\nout seen value\n",
+        "pub struct State { seen: f32, ran: u32 }\npub fn process(s: &mut State, p: &Ports) {\n    \
+         if s.ran == 0 { s.seen = p.bytes(IN_SAMPLE).len() as f32; s.ran = 1; }\n    \
+         p.set(OUT_SEEN, s.seen);\n}\n",
+    );
+    let bytes: Vec<u8> = (0..1000u32).map(|i| (i % 251) as u8).collect();
+    let hex = oj::hash::hex(&oj::hash::of(&bytes));
+    let patch = scratch.write("song.oj", "node lfo ctl.lfo\n");
+    std::fs::create_dir_all(format!("{patch}.blobs")).unwrap();
+    std::fs::write(format!("{patch}.blobs/{hex}"), &bytes).unwrap();
+    let _serving = Serving::start_with(&[("OJ_BLOBS", "")], &patch, &[]);
+    let ran = oj(&[
+        "tell",
+        &patch,
+        &format!("node f test.first sample=blob:{hex}"),
+    ]);
+    assert!(ran.ok, "{}", ran.out);
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    let ran = oj(&["tell", &patch, "watch f.seen"]);
+    assert!(ran.out.starts_with("value f.seen 1000\n"), "{}", ran.out);
+}
+
+#[test]
+fn freezing_says_when_the_bytes_could_not_be_put_beside_the_patch() {
+    let scratch = Scratch::new("blob-freeze-fails");
+    let bytes = wav_file(1, 48_000, false, &[0.5; 100]);
+    let hex = oj::hash::hex(&oj::hash::of(&bytes));
+    let shared = scratch.0.join("shared");
+    std::fs::create_dir_all(&shared).unwrap();
+    std::fs::write(shared.join(&hex), &bytes).unwrap();
+    let patch = scratch.write("song.oj", &format!("{SAMPLER}set s.sample blob:{hex}\n"));
+    // Where the bytes beside the patch go, a file lies: nothing can be put.
+    std::fs::write(format!("{patch}.blobs"), "in the way").unwrap();
+    let shared = shared.display().to_string();
+    let ran = oj_with(&[("OJ_BLOBS", shared.as_str())], &["freeze", &patch]);
+    assert!(!ran.ok, "{}{}", ran.out, ran.err);
+    assert!(ran.err.contains(&hex), "{}", ran.err);
+}
+
+#[test]
+fn collecting_keeps_every_blob_when_the_merge_log_cannot_be_read() {
+    let scratch = Scratch::new("blob-gc-log");
+    let patch = scratch.write("song.oj", SAMPLER);
+    let bytes = b"only the log names these";
+    let hex = oj::hash::hex(&oj::hash::of(bytes));
+    std::fs::create_dir_all(format!("{patch}.blobs")).unwrap();
+    std::fs::write(format!("{patch}.blobs/{hex}"), bytes).unwrap();
+    std::fs::write(format!("{patch}.log"), "this is not a merge log\n").unwrap();
+    let ran = oj_blobs(&["blob", "gc", &patch]);
+    assert!(!ran.ok, "{}", ran.out);
+    assert!(ran.err.contains(".log"), "{}", ran.err);
+    assert!(Path::new(&format!("{patch}.blobs/{hex}")).exists());
+}
+
+#[test]
+fn merging_mends_damaged_bytes_from_the_other_copy() {
+    let scratch = Scratch::new("blob-mend");
+    let bytes = wav_file(1, 48_000, false, &[0.5; 100]);
+    let hex = oj::hash::hex(&oj::hash::of(&bytes));
+    let text = format!("{SAMPLER}set s.sample blob:{hex}\n");
+    let here = scratch.write("here/song.oj", &text);
+    let there = scratch.write("there/song.oj", &text);
+    std::fs::create_dir_all(format!("{here}.blobs")).unwrap();
+    std::fs::write(format!("{here}.blobs/{hex}"), b"damaged").unwrap();
+    std::fs::create_dir_all(format!("{there}.blobs")).unwrap();
+    std::fs::write(format!("{there}.blobs/{hex}"), &bytes).unwrap();
+    let ran = oj_blobs(&["merge", &here, &there]);
+    assert!(ran.ok, "{}", ran.err);
+    assert_eq!(std::fs::read(format!("{here}.blobs/{hex}")).unwrap(), bytes);
+}
+
+#[test]
+fn collecting_and_adding_blobs_wait_for_the_patch_s_turn() {
+    let scratch = Scratch::new("blob-turn");
+    let patch = scratch.write("song.oj", SAMPLER);
+    let unused = b"nothing names these";
+    let hex = oj::hash::hex(&oj::hash::of(unused));
+    std::fs::create_dir_all(format!("{patch}.blobs")).unwrap();
+    std::fs::write(format!("{patch}.blobs/{hex}"), unused).unwrap();
+    let sample = wav_file(1, 48_000, false, &[0.5; 100]);
+    let added = oj::hash::hex(&oj::hash::of(&sample));
+    let file = scratch.0.join("kick.wav");
+    std::fs::write(&file, &sample).unwrap();
+    let start = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_oj"))
+            .args(args)
+            .env("OJ_STORE", "")
+            .env("OJ_BLOBS", "")
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap()
+    };
+    // Someone edits the patch: whatever names a blob now is not seen by a
+    // collection that has read the patch already, so it waits.
+    let turn = oj::turn(Path::new(&patch)).unwrap();
+    let mut gc = start(&["blob", "gc", &patch]);
+    let file = file.display().to_string();
+    let mut add = start(&["blob", "add", &patch, &file, "s.sample"]);
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert!(gc.try_wait().unwrap().is_none(), "gc did not wait");
+    assert!(Path::new(&format!("{patch}.blobs/{hex}")).exists());
+    // The bytes of an added blob are kept only in the turn that names
+    // them, so a collection never finds them named by nothing.
+    assert!(!Path::new(&format!("{patch}.blobs/{added}")).exists());
+    drop(turn);
+    assert!(gc.wait().unwrap().success());
+    assert!(add.wait().unwrap().success());
+    assert!(!Path::new(&format!("{patch}.blobs/{hex}")).exists());
+    assert!(Path::new(&format!("{patch}.blobs/{added}")).exists());
+    let text = std::fs::read_to_string(&patch).unwrap();
+    assert!(text.contains(&added), "{text}");
+}
+
+#[test]
+fn blobs_kept_for_one_node_leave_room_for_what_the_next_one_makes() {
+    let scratch = Scratch::new("shelf-room");
+    // Each node reads 6 MiB and makes 6 MiB: two nodes' inputs and one
+    // output do not fit in 16 MiB, one node's input and output do.
+    scratch.kind(
+        "test.copy",
+        "kind test.copy\nlimit memory 16\nin data value bytes\nout data value bytes\nout size value\n",
+        "pub struct State;\n\
+         pub fn process(_: &mut State, p: &Ports) {\n\
+             let n = p.bytes(IN_DATA).len();\n\
+             if n == 0 { return; }\n\
+             let last = p.bytes(IN_DATA)[n - 1];\n\
+             p.new_bytes(OUT_DATA, n)[n - 1] = last;\n\
+             p.set(OUT_SIZE, n as f32);\n\
+         }\n",
+    );
+    let patch = scratch.write(
+        "p.oj",
+        "node a test.copy\nnode b test.copy\nnode look ctl.probe rate=10\n\
+         wire a.size -> look.a\nwire b.size -> look.b\n",
+    );
+    let size = 6 << 20;
+    for (node, fill) in [("a", 1u8), ("b", 2u8)] {
+        let file = scratch.0.join(format!("{node}.bin"));
+        std::fs::write(&file, vec![fill; size]).unwrap();
+        let file = file.display().to_string();
+        let ran = oj_blobs(&["blob", "add", &patch, &file, &format!("{node}.data")]);
+        assert!(ran.ok, "{} {}", ran.out, ran.err);
+    }
+    let csv = scratch.0.join("out.csv");
+    let ran = oj_blobs(&[
+        "render",
+        &patch,
+        "--seconds",
+        "0.5",
+        "--values",
+        &csv.display().to_string(),
+    ]);
+    assert!(ran.ok && !ran.err.contains("silenced"), "{}", ran.err);
+    let rows = std::fs::read_to_string(&csv).unwrap();
+    let last = rows.lines().last().unwrap();
+    assert!(
+        last.contains(&format!(",{size},{size},")),
+        "both nodes made their bytes: {last}"
+    );
+}
+
+#[test]
+fn a_kind_in_a_folder_cannot_say_it_is_run_by_the_host() {
+    let scratch = Scratch::new("host-line");
+    // A built kind that gives bytes on the audio clock would make memory
+    // there: only the host's own kinds may, and they make it elsewhere.
+    scratch.kind(
+        "my.rec",
+        "kind my.rec\nhost\nin audio stream\nout take value bytes\n",
+        "pub struct State;\npub fn process(_: &mut State, _: &Ports) {}\n",
+    );
+    let patch = scratch.write("p.oj", "node r my.rec\n");
+    let ran = oj(&["check", &patch]);
+    assert!(
+        !ran.ok && ran.err.contains("only the kinds oj runs itself say 'host'"),
+        "{}",
+        ran.err
+    );
 }

@@ -118,6 +118,12 @@ function apply(doc, line) {
       doc.nodes.get(node)?.sets.delete(port);
       break;
     }
+    case "kind": {
+      // What the new kind does not have comes as unset and unwire ops after.
+      const node = doc.nodes.get(w[1]);
+      if (node) node.kind = w[2];
+      break;
+    }
   }
 }
 
@@ -206,6 +212,8 @@ function hear(line) {
     case "op":
       apply(state.patch, rest);
       drawSoon();
+      // The node played may be the one taken out: the keys move on.
+      showPlay();
       break;
     case "layout":
       apply(state.layout, rest);
@@ -228,7 +236,11 @@ function hear(line) {
     case "played": {
       // Another client played a node this page plays: its keys light up.
       const [node, what, key] = rest.split(" ");
-      if (node === played.node && (what === "on" || what === "off")) light(Number(key), what === "on" ? 1 : -1);
+      if (node !== played.node || (what !== "on" && what !== "off")) break;
+      // Another client let all its keys go: which those were is not said,
+      // so every light goes out but those of keys this page holds.
+      if (key === "all") showOwnLights();
+      else light(Number(key), what === "on" ? 1 : -1);
       break;
     }
   }
@@ -262,6 +274,7 @@ async function load() {
   state.made.clear();
   state.watched.clear();
   draw();
+  showPlay();
   if (!shown) fit();
   shown = true;
 }
@@ -1942,6 +1955,7 @@ const played = {
   on: false, // Play was pressed
   octave: 3, // the lower row starts at C of this octave: C3 is key 48
   down: new Map(), // event.code -> { node, key } for each piano key held
+  notes: new Map(), // "input channel key" -> { input, node, channel, key } for each MIDI key held
   lit: new Map(), // key -> how many hold it, for the keys drawn on the bar
   midi: null, // the browser's MIDI access, once it was asked for and given
   node: null, // the node the keys play
@@ -1987,9 +2001,35 @@ function releaseAll() {
   played.down.clear();
 }
 
+// Let go of the MIDI keys held, of one input or of all, each on the node it
+// went down on: when the node played changes, MIDI is turned off or a
+// device goes away. Its own note-off would reach the wrong node, or never come.
+function releaseMidi(input) {
+  for (const [id, held] of played.notes) {
+    if (input !== undefined && held.input !== input) continue;
+    played.notes.delete(id);
+    note(held.node, `off ${held.key} channel=${held.channel + 1}`);
+    light(held.key, -1);
+  }
+}
+
+// Light only the keys this page holds on the node it plays: what other
+// clients held on another node, or let go of together, is not shown.
+function showOwnLights() {
+  played.lit.clear();
+  for (const { node, key } of played.down.values()) if (node === played.node) light(key, 1);
+  for (const { node, key } of played.notes.values()) if (node === played.node) light(key, 1);
+  for (const el of playBar.querySelectorAll("[data-key]")) el.classList.toggle("down", played.lit.has(Number(el.dataset.key)));
+}
+
 function showPlay() {
   const node = target();
-  if (played.node && played.node !== node) releaseAll();
+  if (played.node && played.node !== node) {
+    releaseAll();
+    releaseMidi();
+    played.node = node;
+    showOwnLights();
+  }
   played.node = node;
   playButton.setAttribute("aria-pressed", String(played.on));
   playBar.hidden = !(keyboardPlays() || played.midi);
@@ -2021,8 +2061,9 @@ addEventListener(
   "keydown",
   (event) => {
     if (event.target.matches?.("input, textarea") || event.ctrlKey || event.metaKey || event.altKey) return;
-    if (event.key === "Escape" && (played.on || played.down.size)) {
+    if (event.key === "Escape" && (played.on || played.down.size || played.notes.size)) {
       releaseAll();
+      releaseMidi();
       played.on = false;
       showPlay();
       return;
@@ -2060,7 +2101,10 @@ addEventListener(
     event.stopImmediatePropagation();
     played.down.delete(event.code);
     light(held.key, -1);
-    note(held.node, `off ${held.key}`);
+    // Two keys of the computer can play one pitch: it stops when neither
+    // is down.
+    const still = [...played.down.values()].some((h) => h.node === held.node && h.key === held.key);
+    if (!still) note(held.node, `off ${held.key}`);
   },
   true,
 );
@@ -2076,20 +2120,53 @@ playButton.addEventListener("click", () => {
 });
 
 // A MIDI device in the browser plays the same node: each message is sent as
-// it came, and the engine reads it as a device's.
-function hearMidi(event) {
-  const node = played.node;
+// it came, and the engine reads it as a device's. A key that is down is kept
+// with the node it went down on, and comes up there.
+function hearMidi(input, event) {
   const bytes = [...event.data];
-  if (!node || !bytes.length || bytes.length > 3 || bytes[0] >= 0xf0) return;
+  if (!bytes.length || bytes.length > 3 || bytes[0] >= 0xf0) return;
   const kind = bytes[0] & 0xf0;
   if (![0x80, 0x90, 0xb0, 0xe0].includes(kind)) return;
-  note(node, `midi ${bytes.map((b) => b.toString(16).padStart(2, "0")).join(" ")}`);
-  if (kind === 0x90 && bytes[2] > 0) light(bytes[1], 1);
-  else if (kind === 0x80 || kind === 0x90) light(bytes[1], -1);
+  const channel = bytes[0] & 0x0f;
+  const id = `${input} ${channel} ${bytes[1]}`;
+  const held = played.notes.get(id);
+  const words = `midi ${bytes.map((b) => b.toString(16).padStart(2, "0")).join(" ")}`;
+  if (kind === 0x80 || (kind === 0x90 && bytes[2] === 0)) {
+    // A key that went down before MIDI was on, or was let go already.
+    if (!held) return;
+    played.notes.delete(id);
+    light(held.key, -1);
+    return note(held.node, words);
+  }
+  const node = played.node;
+  if (!node) return;
+  if (kind === 0x90) {
+    // Down again without coming up: it comes up first where it was.
+    if (held) {
+      played.notes.delete(id);
+      note(held.node, `off ${held.key} channel=${channel + 1}`);
+      light(held.key, -1);
+    }
+    played.notes.set(id, { input, node, channel, key: bytes[1] });
+    light(bytes[1], 1);
+  } else if (kind === 0xb0 && (bytes[1] === 120 || bytes[1] === 123)) {
+    // Sound off and all notes off let go of the channel's keys: those on
+    // another node are let go there.
+    for (const [at, held] of played.notes) {
+      if (held.input !== input || held.channel !== channel) continue;
+      played.notes.delete(at);
+      if (held.node !== node) note(held.node, `off ${held.key} channel=${channel + 1}`);
+      light(held.key, -1);
+    }
+  }
+  note(node, words);
 }
 
-function listenToMidi() {
-  for (const input of played.midi.inputs.values()) input.onmidimessage = hearMidi;
+function listenToMidi(change) {
+  // A device that went away lets go of what it held.
+  const port = change?.port;
+  if (port?.type !== "output" && port?.state === "disconnected") releaseMidi(port.id);
+  for (const input of played.midi.inputs.values()) input.onmidimessage = (event) => hearMidi(input.id, event);
   showPlay();
 }
 
@@ -2098,7 +2175,9 @@ if (midiButton && navigator.requestMIDIAccess) {
   midiButton.addEventListener("click", async () => {
     if (played.midi) {
       for (const input of played.midi.inputs.values()) input.onmidimessage = null;
+      played.midi.onstatechange = null;
       played.midi = null;
+      releaseMidi();
       return showPlay();
     }
     try {

@@ -133,6 +133,9 @@ pub struct Program {
     /// Every wire whose type has formats, with the one it carries: the
     /// output, the input, and the format in words.
     pub formats: Vec<(String, String, String)>,
+    /// How many frames late each node's sound comes out, as its kind's
+    /// manifest says, indexed like [`Program::nodes`].
+    pub latencies: Vec<u32>,
 }
 
 impl Program {
@@ -600,6 +603,7 @@ fn build(patch: &Patch, kinds: &Kinds, check: bool) -> Result<Built, Vec<Error>>
         nodes: patch.nodes.iter().map(|n| n.id.clone()).collect(),
         kinds: kind_ids,
         formats: carried,
+        latencies: specs.iter().map(|spec| spec.latency).collect(),
     })))
 }
 

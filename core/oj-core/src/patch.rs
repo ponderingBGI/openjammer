@@ -3,6 +3,7 @@
 //! A patch file is a list of ops, one per line. Reading a patch is applying
 //! its ops in order, so the file format and the edit language are one thing.
 
+use crate::kind::{KindSpec, Kinds, PortSpec};
 use crate::text::{is_name, key_value, words, Const, Error};
 use alloc::format;
 use alloc::string::{String, ToString};
@@ -60,7 +61,7 @@ pub struct Wire {
     pub to: PortRef,
 }
 
-/// One change to a patch. These six are the only way a patch changes.
+/// One change to a patch. These seven are the only way a patch changes.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Op {
     /// `node <id> <kind> [port=value ...]`: add a node.
@@ -95,6 +96,16 @@ pub enum Op {
     Unset {
         /// The input.
         port: PortRef,
+    },
+    /// `kind <id> <kind>`: give a node another kind, keeping its id, its
+    /// place, and the values and wires of the ports the new kind has alike.
+    /// What it drops is decided with the kinds known ([`Patch::apply_with`]);
+    /// a patch alone keeps everything.
+    Kind {
+        /// The node.
+        id: String,
+        /// Its new kind.
+        kind: String,
     },
 }
 
@@ -140,9 +151,14 @@ impl Op {
                 port: PortRef::parse(port)?,
             },
             ["unset", ..] => return Err(Error::new("expected: unset <node.port>")),
+            ["kind", id, kind] if is_name(id) && is_name(kind) => Op::Kind {
+                id: id.to_string(),
+                kind: kind.to_string(),
+            },
+            ["kind", ..] => return Err(Error::new("expected: kind <id> <kind>")),
             [other, ..] => {
                 return Err(Error::new(format!(
-                    "unknown op '{other}' (expected node, del, wire, unwire, set or unset)"
+                    "unknown op '{other}' (expected node, del, wire, unwire, set, unset or kind)"
                 )))
             }
         };
@@ -162,6 +178,7 @@ impl fmt::Display for Op {
             Op::Unwire { to } => write!(f, "unwire {to}"),
             Op::Set { port, value } => write!(f, "set {port} {value}"),
             Op::Unset { port } => write!(f, "unset {port}"),
+            Op::Kind { id, kind } => write!(f, "kind {id} {kind}"),
         }
     }
 }
@@ -198,10 +215,61 @@ impl Patch {
         }
     }
 
+    /// Read a patch from its text, knowing the kinds: a `kind` line drops
+    /// what does not fit the new kind, as [`Patch::apply_with`] does.
+    pub fn parse_with(text: &str, kinds: &Kinds) -> Result<Patch, Vec<Error>> {
+        let mut patch = Patch::default();
+        let mut errors = Vec::new();
+        for (i, line) in text.lines().enumerate() {
+            let applied = Op::parse(line)
+                .and_then(|op| op.map_or(Ok(()), |op| patch.apply_with(&op, kinds).map(|_| ())));
+            if let Err(e) = applied {
+                errors.push(e.at(i + 1));
+            }
+        }
+        if errors.is_empty() {
+            Ok(patch)
+        } else {
+            Err(errors)
+        }
+    }
+
+    /// Apply one op, knowing the kinds. A `kind` op also drops the values
+    /// and wires of the node that do not fit its new kind (see [`fit`]).
+    /// Returns the ops it dropped, as `unset` and `unwire` ops, and the ops
+    /// that undo the whole: the old kind, then the dropped values and wires
+    /// put back. On failure the patch is unchanged.
+    pub fn apply_with(&mut self, op: &Op, kinds: &Kinds) -> Result<(Vec<Op>, Vec<Op>), Error> {
+        let Op::Kind { id, kind } = op else {
+            return self.apply(op).map(|undo| (Vec::new(), undo));
+        };
+        let old = self.node(id).map(|n| n.kind.clone());
+        let undo_kind = self.apply(op)?;
+        let (Some(old), Some(new)) = (old, kinds.get(kind)) else {
+            return Ok((Vec::new(), undo_kind));
+        };
+        let dropped = fit(self, id, kinds.get(&old), new);
+        // The old kind first, so that each value and wire put back has its
+        // port again.
+        let mut undo = undo_kind;
+        for drop in &dropped {
+            undo.extend(self.apply(drop).expect("fit names what the node has"));
+        }
+        Ok((dropped, undo))
+    }
+
     /// Apply one op. On success returns the ops that undo it, in the order to
     /// apply them. On failure the patch is unchanged.
     pub fn apply(&mut self, op: &Op) -> Result<Vec<Op>, Error> {
         match op {
+            Op::Kind { id, kind } => {
+                let at = self.index(id)?;
+                let old = core::mem::replace(&mut self.nodes[at].kind, kind.clone());
+                Ok(vec![Op::Kind {
+                    id: id.clone(),
+                    kind: old,
+                }])
+            }
             Op::Node { id, kind, sets } => {
                 if self.node(id).is_some() {
                     return Err(Error::new(format!("node '{id}' already exists")));
@@ -308,8 +376,61 @@ impl Patch {
     }
 }
 
-/// A patch holds only numbers its text form can carry.
+/// What a node given the kind `new` cannot keep, as the ops that drop it:
+/// `unset` for a value on an input that the new kind does not have, and
+/// `unwire` for a wire into or out of a port it does not have. A port is
+/// kept where the new kind has one of its name, unless the old kind (`old`,
+/// when it is known) had one of that name of another flow or type.
+pub fn fit(patch: &Patch, id: &str, old: Option<&KindSpec>, new: &KindSpec) -> Vec<Op> {
+    let same = |was: Option<&[PortSpec]>, now: &[PortSpec], name: &str| {
+        let Some(now) = now.iter().find(|p| p.name == name) else {
+            return false;
+        };
+        // A port the old kind did not have was set or wired for the new
+        // one, whenever that was: it fits. One the old kind had in another
+        // form was meant for that and does not.
+        match was.and_then(|was| was.iter().find(|p| p.name == name)) {
+            None => true,
+            Some(p) => p.flow == now.flow && p.ty == now.ty,
+        }
+    };
+    let ins = old.map(|k| k.ins.as_slice());
+    let outs = old.map(|k| k.outs.as_slice());
+    let mut drop = Vec::new();
+    if let Some(node) = patch.node(id) {
+        for (port, _) in &node.sets {
+            if !same(ins, &new.ins, port) {
+                drop.push(Op::Unset {
+                    port: PortRef {
+                        node: id.to_string(),
+                        port: port.clone(),
+                    },
+                });
+            }
+        }
+    }
+    for wire in &patch.wires {
+        let into = wire.to.node == id && !same(ins, &new.ins, &wire.to.port);
+        let out_of = wire.from.node == id && !same(outs, &new.outs, &wire.from.port);
+        if into || out_of {
+            drop.push(Op::Unwire {
+                to: wire.to.clone(),
+            });
+        }
+    }
+    drop
+}
+
+/// A patch holds only numbers and blob names its text form can carry.
 pub(crate) fn finite(port: &str, value: &Const) -> Result<(), Error> {
+    if let Const::Blob { name, .. } = value {
+        if !name.is_empty() && !crate::text::is_name(name) {
+            return Err(Error::new(format!(
+                "{port}: the name after a blob's hash is letters, digits, '.', '_' and '-' \
+                 (found '{name}')"
+            )));
+        }
+    }
     let ok = match value {
         Const::Number(v) => v.is_finite(),
         Const::Colour(parts) => parts.iter().all(|v| v.is_finite()),
@@ -517,6 +638,26 @@ set lp.cutoff 800
         assert_eq!(crate::hash::hex(hash), hex);
         assert_eq!(name, "kick.wav");
         assert_eq!(patch.nodes[0].sets[0].1.type_name(), "bytes");
+        // A name its text form cannot carry is refused when it is set too.
+        let mut held = patch.clone();
+        for name in ["a name", "a/b"] {
+            let set = Op::Set {
+                port: PortRef::parse("kick.sample").unwrap(),
+                value: Const::Blob {
+                    hash: *hash,
+                    name: name.into(),
+                },
+            };
+            assert!(held.apply(&set).is_err(), "{name}");
+        }
+        let set = Op::Set {
+            port: PortRef::parse("kick.sample").unwrap(),
+            value: Const::Blob {
+                hash: *hash,
+                name: "snare.wav".into(),
+            },
+        };
+        assert!(held.apply(&set).is_ok());
         for wrong in [
             "blob:12ab",
             &alloc::format!("blob:{}", hex.to_uppercase()),
@@ -540,5 +681,121 @@ set lp.cutoff 800
         let manifest = alloc::format!("kind t.c\nin sample value bytes default=blob:{hex}");
         let said = parse_kind(&manifest).unwrap_err();
         assert!(said[0].msg.contains("cannot name stored bytes"), "{said:?}");
+    }
+
+    fn kinds() -> Kinds {
+        [
+            "kind audio.saw\nin freq value\nin level value\nout audio stream",
+            "kind audio.noise\nin level value\nin seed value\nout audio stream",
+            "kind ctl.lfo\nin rate value\nout value value",
+            "kind audio.lowpass\nin audio stream\nin cutoff value\nout audio stream",
+            "kind ctl.step\nin cutoff value text\nout audio value",
+            "kind audio.out\nin audio stream",
+        ]
+        .into_iter()
+        .map(|text| {
+            let kind = crate::parse_kind(text).unwrap();
+            (kind.id.clone(), kind)
+        })
+        .collect()
+    }
+
+    const SWAP: &str = "\
+node osc audio.saw freq=110 level=0.4
+node mod ctl.lfo
+node lp audio.lowpass cutoff=800
+node out audio.out
+wire osc.audio -> lp.audio
+wire mod.value -> osc.freq
+wire lp.audio -> out.audio
+";
+
+    #[test]
+    fn a_kind_swap_keeps_the_id_place_and_what_fits() {
+        let kinds = kinds();
+        let mut p = Patch::parse(SWAP).unwrap();
+        let before = p.clone();
+        let swap = Op::parse("kind osc audio.noise").unwrap().unwrap();
+        assert_eq!(swap.to_string(), "kind osc audio.noise");
+        let (dropped, undo) = p.apply_with(&swap, &kinds).unwrap();
+        // The level is kept, the freq value and the wire into it dropped, and
+        // the audio wire out kept: noise has a level and an audio output.
+        assert_eq!(
+            dropped.iter().map(ToString::to_string).collect::<Vec<_>>(),
+            ["unset osc.freq", "unwire osc.freq"]
+        );
+        let osc = &p.nodes[0];
+        assert_eq!((osc.id.as_str(), osc.kind.as_str()), ("osc", "audio.noise"));
+        assert_eq!(osc.sets, [("level".to_string(), Const::Number(0.4))]);
+        assert_eq!(p.wires.len(), 2);
+        // Undone: the old kind first, then what was dropped.
+        assert_eq!(
+            undo.iter().map(ToString::to_string).collect::<Vec<_>>(),
+            [
+                "kind osc audio.saw",
+                "set osc.freq 110",
+                "wire mod.value -> osc.freq"
+            ]
+        );
+        for op in &undo {
+            p.apply_with(op, &kinds).unwrap();
+        }
+        // The same patch, a value put back last among its node's.
+        let sorted = |p: &Patch| {
+            let mut nodes = p.nodes.clone();
+            for n in &mut nodes {
+                n.sets.sort_by(|a, b| a.0.cmp(&b.0));
+            }
+            nodes
+        };
+        assert_eq!(sorted(&p), sorted(&before));
+        let mut wires = p.wires.clone();
+        wires.sort_by_key(|w| w.to.to_string());
+        let mut was = before.wires.clone();
+        was.sort_by_key(|w| w.to.to_string());
+        assert_eq!(wires, was);
+    }
+
+    #[test]
+    fn a_port_of_the_same_name_and_another_type_is_dropped() {
+        let kinds = kinds();
+        let mut p = Patch::parse(SWAP).unwrap();
+        // ctl.step has a `cutoff` that takes text and an `audio` output that
+        // is a value: neither fits what the lowpass had.
+        let (dropped, _) = p
+            .apply_with(&Op::parse("kind lp ctl.step").unwrap().unwrap(), &kinds)
+            .unwrap();
+        assert_eq!(
+            dropped.iter().map(ToString::to_string).collect::<Vec<_>>(),
+            ["unset lp.cutoff", "unwire lp.audio", "unwire out.audio"]
+        );
+    }
+
+    #[test]
+    fn a_kind_line_is_one_line_and_reads_back_the_same() {
+        let kinds = kinds();
+        let text = alloc::format!("{SWAP}kind osc audio.noise\n");
+        let read = Patch::parse_with(&text, &kinds).unwrap();
+        let mut made = Patch::parse(SWAP).unwrap();
+        made.apply_with(&Op::parse("kind osc audio.noise").unwrap().unwrap(), &kinds)
+            .unwrap();
+        assert_eq!(read, made);
+        // Without the kinds a patch keeps everything: only the kind changes.
+        let blind = Patch::parse(&text).unwrap();
+        assert_eq!(blind.nodes[0].kind, "audio.noise");
+        assert_eq!(blind.nodes[0].sets.len(), 2);
+        // A kind no one knows drops nothing, and does not compile.
+        let mut p = Patch::parse(SWAP).unwrap();
+        let (dropped, _) = p
+            .apply_with(&Op::parse("kind osc no.such").unwrap().unwrap(), &kinds)
+            .unwrap();
+        assert!(dropped.is_empty());
+        assert!(crate::compile(&p, &kinds).is_err());
+        assert!(p
+            .apply(&Op::parse("kind nobody audio.saw").unwrap().unwrap())
+            .is_err());
+        for bad in ["kind osc", "kind osc a b", "kind a.b! x"] {
+            assert!(Op::parse(bad).is_err(), "{bad}");
+        }
     }
 }

@@ -10,6 +10,9 @@ use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
 const RATE: u64 = 48_000;
+/// Held to read by the tests that time the sound, and to write by one that
+/// loads the computer, so that it never makes them miss a deadline.
+static QUIET: std::sync::RwLock<()> = std::sync::RwLock::new(());
 /// A patch played from `keys`, with a voice that ends soon after its key
 /// comes up.
 const PLAYED: &str = "node keys keys.in\nnode synth audio.poly release=0.01 attack=0.001\n\
@@ -149,6 +152,9 @@ impl Client {
                 said if said.starts_with("played ") || said.starts_with("midi opened ") => {}
                 said if said.starts_with("midi closed ") => {}
                 said if said.starts_with("problem ") => {}
+                // Said to everyone at most once a second when the card was
+                // given silence: the test that cares asks `audio`.
+                said if said.starts_with("underrun ") => {}
                 // A watched port says what it holds whenever it changes.
                 said if said.starts_with("value ") && !line.starts_with("watch ") => {}
                 line => answer.push(line),
@@ -217,6 +223,7 @@ fn expected(patch: &str, notes: &[(u64, Play)], frames: usize) -> Vec<f32> {
 
 #[test]
 fn a_note_is_heard_on_its_frame_its_off_ends_it_and_nothing_is_written() {
+    let _quiet = QUIET.read().unwrap_or_else(|e| e.into_inner());
     let scratch = Scratch::new("frame");
     let patch = scratch.write("p.oj", PLAYED);
     let capture = scratch.path("heard.wav");
@@ -239,7 +246,16 @@ fn a_note_is_heard_on_its_frame_its_off_ends_it_and_nothing_is_written() {
     assert!(ok && said.is_empty(), "{said:?}");
     let (ok, said) = client.ask(&format!("note keys off 69 at={off}"));
     assert!(ok, "{said:?}");
-    while client.now() < off + RATE / 2 {
+    let waited = Instant::now();
+    loop {
+        let now = client.now();
+        if now >= off + RATE / 2 {
+            break;
+        }
+        assert!(
+            waited.elapsed() < Duration::from_secs(30),
+            "the engine stopped at frame {now}"
+        );
         std::thread::sleep(Duration::from_millis(50));
     }
     assert_eq!(client.count("notes", "late"), "0");
@@ -278,6 +294,10 @@ fn a_note_is_heard_on_its_frame_its_off_ends_it_and_nothing_is_written() {
 
 #[test]
 fn a_burst_of_a_thousand_notes_is_all_taken_without_an_underrun() {
+    // It counts underruns, and the servers of the other tests that time the
+    // sound take the cores its engine needs: it waits for them, and they
+    // for it.
+    let _alone = QUIET.write().unwrap_or_else(|e| e.into_inner());
     let scratch = Scratch::new("burst");
     let patch = scratch.write("p.oj", PLAYED);
     let serving = Serving::start(&patch, &["--device", "null", "--latency", "40"]);
@@ -356,6 +376,7 @@ fn serve_here(patch: &str, devices: &oj::midi::Virtual) -> std::thread::JoinHand
         tcp: None,
         ws: None,
         sound: None,
+        input: None,
         midi: Some(devices.maker()),
     };
     let served = std::thread::spawn(move || {
@@ -432,6 +453,7 @@ fn a_device_plugged_in_later_is_played_and_one_pulled_out_is_survived() {
 /// it was sent is turned into a frame with `time`.
 #[test]
 fn a_note_sent_now_is_heard_one_latency_later_and_steadily() {
+    let _quiet = QUIET.read().unwrap_or_else(|e| e.into_inner());
     let scratch = Scratch::new("latency");
     let patch = scratch.write("p.oj", PLAYED);
     let capture = scratch.path("heard.wav");
@@ -489,4 +511,409 @@ fn a_note_sent_now_is_heard_one_latency_later_and_steadily() {
         "{mean} ms for a latency of {latency}"
     );
     assert!(spread < 5.0, "{late:?}");
+}
+
+/// A patch played offline, block by block, with notes put in by hand: the
+/// engine `oj serve` runs, without a sound card, a socket or a thread.
+struct Offline {
+    player: oj::play::Player,
+    library: oj::kinds::Library,
+    path: PathBuf,
+    heard: Vec<f32>,
+}
+
+impl Offline {
+    fn new(scratch: &Scratch, text: &str) -> Offline {
+        let path = PathBuf::from(scratch.write("offline.oj", text));
+        let loaded = oj::load(&path, &[]).unwrap();
+        let program = oj_core::compile(&loaded.patch, &loaded.library.specs()).unwrap();
+        let mut player = oj::play::Player::new(program, &loaded.library, RATE as u32).unwrap();
+        player.prime();
+        Offline {
+            player,
+            library: loaded.library,
+            path,
+            heard: Vec::new(),
+        }
+    }
+
+    /// Put a note in for the next block.
+    fn put(&mut self, to: To, play: Play) {
+        let frame = self.player.done() as u64;
+        self.player.sandbox.notes.put(frame, to, play).unwrap();
+    }
+
+    /// Run `blocks` blocks and keep what they gave.
+    fn run(&mut self, blocks: usize) {
+        for _ in 0..blocks {
+            self.player.advance(oj::BLOCK, &mut |_, _| {});
+            self.heard.append(&mut self.player.sandbox.output);
+        }
+    }
+
+    /// Run on for a tenth of a second, and say whether its end is silent:
+    /// every voice of the patch has a release far shorter than that.
+    fn falls_silent(&mut self) -> bool {
+        self.run(RATE as usize / 10 / oj::BLOCK);
+        let tail = &self.heard[self.heard.len() - 2 * oj::BLOCK..];
+        tail.iter().all(|s| *s == 0.0)
+    }
+
+    /// Run the patch with this text from now on, as an edit does.
+    fn edit(&mut self, text: &str) {
+        let loaded = oj::parse(&self.path, text, &[]).unwrap();
+        let program = oj_core::compile(&loaded.patch, &self.library.specs()).unwrap();
+        self.player.swap(program, &self.library).unwrap();
+    }
+}
+
+/// A `midi.in` node, chosen by `with`, playing a voice.
+fn from_midi(with: &str) -> String {
+    format!(
+        "node m midi.in {with}\nnode synth audio.poly release=0.01 attack=0.001\n\
+         node out audio.out\nwire m.notes -> synth.notes\nwire synth.audio -> out.audio\n"
+    )
+}
+
+#[test]
+fn a_device_pulled_out_with_a_key_down_lets_it_go() {
+    // It keeps a core busy: the tests that time the sound wait for it.
+    let _alone = QUIET.write().unwrap_or_else(|e| e.into_inner());
+    let scratch = Scratch::new("pulled");
+    let mut patch = Offline::new(&scratch, &from_midi("device=1"));
+    patch.player.sandbox.notes.listed = vec![5];
+    patch.put(To::Device(5), Play::On(0, 60, 1.0));
+    assert!(!patch.falls_silent(), "the key is down");
+    // Pulled out: the list no longer has it, and then its release comes.
+    patch.player.sandbox.notes.listed = vec![];
+    patch.put(To::Device(5), Play::Release);
+    assert!(patch.falls_silent(), "its key is let go");
+}
+
+#[test]
+fn a_key_up_reaches_the_node_its_key_down_did_when_what_it_hears_changed() {
+    // It keeps a core busy: the tests that time the sound wait for it.
+    let _alone = QUIET.write().unwrap_or_else(|e| e.into_inner());
+    let scratch = Scratch::new("moved");
+    // Another device is plugged in and listed before the one played.
+    let mut patch = Offline::new(&scratch, &from_midi("device=1"));
+    patch.player.sandbox.notes.listed = vec![5];
+    patch.put(To::Device(5), Play::On(0, 60, 1.0));
+    assert!(!patch.falls_silent());
+    patch.player.sandbox.notes.listed = vec![2, 5];
+    patch.put(To::Device(5), Play::Off(0, 60));
+    assert!(patch.falls_silent(), "the device's key-up is heard");
+
+    // The node's channel is edited while a key is down.
+    let mut patch = Offline::new(&scratch, &from_midi("channel=1"));
+    patch.put(To::Node("m".into()), Play::On(0, 60, 1.0));
+    assert!(!patch.falls_silent());
+    patch.edit(&from_midi("channel=2"));
+    patch.put(To::Node("m".into()), Play::Off(0, 60));
+    assert!(patch.falls_silent(), "a client's key-up is heard");
+
+    // A device that goes away lets go of its own keys only.
+    let mut patch = Offline::new(&scratch, &from_midi(""));
+    patch.player.sandbox.notes.listed = vec![5, 6];
+    patch.put(To::Device(6), Play::On(0, 64, 1.0));
+    patch.player.sandbox.notes.listed = vec![6];
+    patch.put(To::Device(5), Play::Release);
+    assert!(!patch.falls_silent(), "the other device's key stays down");
+}
+
+#[test]
+fn a_release_of_more_keys_than_a_block_holds_lets_every_one_go() {
+    // It keeps a core busy: the tests that time the sound wait for it.
+    let _alone = QUIET.write().unwrap_or_else(|e| e.into_inner());
+    let scratch = Scratch::new("release");
+    let keys = To::Node("m".into());
+    // 63 keys go down and `off all` comes in the same block: 63 note-offs
+    // follow 63 note-ons, more than one block's events.
+    for all_off in [Play::Release, Play::Control(0, 123, 1.0)] {
+        let mut patch = Offline::new(&scratch, &from_midi(""));
+        for key in 0..63 {
+            patch.put(keys.clone(), Play::On(0, key, 1.0));
+        }
+        patch.put(keys.clone(), all_off);
+        assert!(patch.falls_silent(), "{all_off:?} lets every key go");
+    }
+    // A node takes notes sent to it and those of every device: in one
+    // block, more than one block's events.
+    let mut patch = Offline::new(&scratch, &from_midi(""));
+    patch.player.sandbox.notes.listed = vec![5];
+    for key in 0..40 {
+        patch.put(keys.clone(), Play::On(0, key, 1.0));
+    }
+    patch.run(1);
+    for key in 0..40 {
+        patch.put(To::Device(5), Play::On(1, 60 + key, 1.0));
+    }
+    assert!(!patch.falls_silent());
+    for key in 0..40 {
+        patch.put(keys.clone(), Play::Off(0, key));
+    }
+    for key in 0..40 {
+        patch.put(To::Device(5), Play::Off(1, 60 + key));
+    }
+    assert!(patch.falls_silent(), "every key-up is given");
+}
+
+#[test]
+fn a_device_pulled_out_with_its_pedal_down_lifts_it() {
+    // It keeps a core busy: the tests that time the sound wait for it.
+    let _alone = QUIET.write().unwrap_or_else(|e| e.into_inner());
+    let scratch = Scratch::new("pedal");
+    let mut patch = Offline::new(
+        &scratch,
+        &(from_midi("device=1") + "wire m.sustain -> synth.sustain\n"),
+    );
+    patch.player.sandbox.notes.listed = vec![5];
+    patch.put(To::Device(5), Play::On(0, 60, 1.0));
+    patch.put(To::Device(5), Play::Control(0, 64, 1.0));
+    patch.run(1);
+    patch.put(To::Device(5), Play::Off(0, 60));
+    assert!(!patch.falls_silent(), "the pedal holds the voice");
+    patch.player.sandbox.notes.listed = vec![];
+    patch.put(To::Device(5), Play::Release);
+    assert!(
+        patch.falls_silent(),
+        "the pedal of a device that went away is up"
+    );
+
+    // A client's pedal is the client's: a device going away leaves it.
+    let mut patch = Offline::new(
+        &scratch,
+        &(from_midi("") + "wire m.sustain -> synth.sustain\n"),
+    );
+    patch.player.sandbox.notes.listed = vec![5];
+    patch.put(To::Device(5), Play::On(0, 60, 1.0));
+    patch.put(To::Node("m".into()), Play::Control(0, 64, 1.0));
+    patch.run(1);
+    patch.put(To::Device(5), Play::Off(0, 60));
+    patch.player.sandbox.notes.listed = vec![];
+    patch.put(To::Device(5), Play::Release);
+    assert!(!patch.falls_silent(), "the client's pedal holds the voice");
+}
+
+/// A page at the WebSocket door, with only what a test needs.
+struct Page(std::net::TcpStream);
+
+impl Page {
+    /// Open the door of a patch served with `--ws`, and greet.
+    fn open(patch: &str) -> Page {
+        use std::io::Read;
+        let door = format!("{patch}.ws");
+        until("the door for pages is written down", || {
+            std::fs::read_to_string(&door).is_ok_and(|text| text.ends_with('\n'))
+        });
+        let found = std::fs::read_to_string(&door).unwrap();
+        let (address, word) = found.trim().split_once(' ').unwrap();
+        let address = address.strip_prefix("ws://").unwrap();
+        let mut stream = std::net::TcpStream::connect(address).unwrap();
+        let opening = format!(
+            "GET / HTTP/1.1\r\nHost: {address}\r\nUpgrade: websocket\r\n\
+             Connection: Upgrade\r\nOrigin: http://{address}\r\n\
+             Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
+        );
+        stream.write_all(opening.as_bytes()).unwrap();
+        let mut head = Vec::new();
+        let mut byte = [0u8; 1];
+        while !head.ends_with(b"\r\n\r\n") {
+            assert_eq!(stream.read(&mut byte).unwrap(), 1, "the door hung up");
+            head.push(byte[0]);
+        }
+        assert!(head.starts_with(b"HTTP/1.1 101"));
+        let mut page = Page(stream);
+        page.say(&format!("hello oj 1 {word}"));
+        assert_eq!(page.hear(), "ok oj 1");
+        page
+    }
+
+    fn say(&mut self, text: &str) {
+        self.0.write_all(&Page::frame(text)).unwrap();
+    }
+
+    /// A text as a page sends it: masked.
+    fn frame(text: &str) -> Vec<u8> {
+        let mask = [7u8, 99, 200, 31];
+        let mut frame = vec![0x81];
+        match text.len() {
+            n @ 0..=125 => frame.push(0x80 | n as u8),
+            n => {
+                frame.push(0x80 | 126);
+                frame.extend_from_slice(&(n as u16).to_be_bytes());
+            }
+        }
+        frame.extend_from_slice(&mask);
+        frame.extend(text.bytes().enumerate().map(|(i, b)| b ^ mask[i % 4]));
+        frame
+    }
+
+    fn hear(&mut self) -> String {
+        use std::io::Read;
+        let mut head = [0u8; 2];
+        self.0.read_exact(&mut head).unwrap();
+        let len = match head[1] {
+            126 => {
+                let mut more = [0u8; 2];
+                self.0.read_exact(&mut more).unwrap();
+                u16::from_be_bytes(more) as usize
+            }
+            127 => {
+                let mut more = [0u8; 8];
+                self.0.read_exact(&mut more).unwrap();
+                u64::from_be_bytes(more) as usize
+            }
+            n => n as usize,
+        };
+        let mut text = vec![0u8; len];
+        self.0.read_exact(&mut text).unwrap();
+        String::from_utf8(text).unwrap()
+    }
+
+    /// Say a request and read up to its `ok`.
+    fn ask(&mut self, line: &str) -> Vec<String> {
+        self.say(line);
+        let mut lines = Vec::new();
+        loop {
+            match self.hear() {
+                ok if ok == "ok" => return lines,
+                no if no == "refused" => panic!("{line}: {lines:?}"),
+                line => lines.push(line),
+            }
+        }
+    }
+}
+
+/// Serve `PLAYED` on the null device with a page door, and say whether
+/// what was heard at the end is silent: `play` gives the frame from which
+/// it must be, and the patch runs on half a second past it.
+fn heard_after(name: &str, play: impl FnOnce(&str, &mut Client) -> u64) -> bool {
+    let scratch = Scratch::new(name);
+    let patch = scratch.write("p.oj", PLAYED);
+    let capture = scratch.path("heard.wav");
+    let serving = Serving::start(
+        &patch,
+        &[
+            "--device",
+            "null",
+            "--latency",
+            "40",
+            "--capture",
+            &capture,
+            "--ws",
+            "127.0.0.1:0",
+        ],
+    );
+    let mut client = Client::new(&patch);
+    let quiet_from = play(&patch, &mut client);
+    while client.now() < quiet_from + RATE / 2 {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    drop(client);
+    serving.stop(&patch);
+    // The last fifth of a second: an engine held up by its clients plays
+    // gaps, so a frame of the patch is not a frame of the capture.
+    let heard = left(&capture);
+    heard[heard.len() - RATE as usize / 5..]
+        .iter()
+        .all(|s| *s == 0.0)
+}
+
+#[test]
+fn a_page_that_leaves_before_its_note_is_due_leaves_it_silent() {
+    let silent = heard_after("leaves", |patch, client| {
+        let mut page = Page::open(patch);
+        let on = client.now() + RATE / 2;
+        page.ask(&format!("note keys on 69 1 at={on}"));
+        drop(page);
+        // The note may start, but it is let go at once.
+        on + RATE / 10
+    });
+    assert!(silent, "the note of a page that left sounds on");
+}
+
+#[test]
+fn a_page_that_does_not_read_is_let_go_and_so_are_its_keys() {
+    let _alone = QUIET.write().unwrap_or_else(|e| e.into_inner());
+    let silent = heard_after("evicted", |patch, client| {
+        let mut page = Page::open(patch);
+        page.ask("note keys on 69 1");
+        // It asks and asks and never reads: the engine lets it go once
+        // more is waiting for it than it may hold.
+        for _ in 0..1500 {
+            // Once it is let go, its door is shut.
+            if page.0.write_all(&Page::frame("kinds")).is_err() {
+                break;
+            }
+        }
+        let (ok, lines) = client.ask("notes");
+        assert!(ok, "{lines:?}");
+        let then = client.now();
+        drop(page);
+        then + RATE / 10
+    });
+    assert!(silent, "the keys of a page that was let go sound on");
+}
+
+#[test]
+fn a_flood_of_requests_does_not_starve_the_sound() {
+    let _quiet = QUIET.write().unwrap_or_else(|e| e.into_inner());
+    let scratch = Scratch::new("flood");
+    let patch = scratch.write("p.oj", PLAYED);
+    let serving = Serving::start(&patch, &["--device", "null", "--latency", "40"]);
+    let mut client = Client::new(&patch);
+    std::thread::sleep(Duration::from_millis(200));
+    // Many requests at once, each a while to answer: the engine answers
+    // them between blocks, and the card is never left without sound.
+    let flood = "kinds\n".repeat(1000);
+    client.send(&flood);
+    let mut answered = 0;
+    while answered < 1000 {
+        if client.next() == "ok" {
+            answered += 1;
+        }
+    }
+    let (_, audio) = client.ask("audio");
+    assert!(audio[0].contains(" underruns=0 "), "{audio:?}");
+    drop(client);
+    serving.stop(&patch);
+}
+
+#[test]
+fn a_voice_is_one_key_on_one_channel_and_a_stolen_one_starts_quiet() {
+    // It keeps a core busy: the tests that time the sound wait for it.
+    let _alone = QUIET.write().unwrap_or_else(|e| e.into_inner());
+    let scratch = Scratch::new("voices");
+    let keys = To::Node("m".into());
+    // The same key on two channels: letting one go leaves the other.
+    let mut patch = Offline::new(&scratch, &from_midi(""));
+    patch.put(keys.clone(), Play::On(0, 60, 1.0));
+    patch.put(keys.clone(), Play::On(1, 60, 1.0));
+    patch.run(1);
+    patch.put(keys.clone(), Play::Off(0, 60));
+    assert!(!patch.falls_silent(), "channel 2 still holds its key");
+    patch.put(keys.clone(), Play::Off(1, 60));
+    assert!(patch.falls_silent());
+
+    // Eight voices at full loudness, then a ninth key with a slow attack
+    // takes the oldest voice: it rises from silence, as a new voice does.
+    let mut patch = Offline::new(&scratch, &from_midi(""));
+    for key in 60..68 {
+        patch.put(keys.clone(), Play::On(0, key, 1.0));
+    }
+    patch.run(10);
+    let slow = from_midi("").replace("attack=0.001", "attack=1");
+    patch.edit(&slow);
+    patch.put(keys.clone(), Play::On(0, 72, 1.0));
+    patch.run(1);
+    for key in 61..68 {
+        patch.put(keys.clone(), Play::Off(0, key));
+    }
+    // A twentieth of a second on, the others have faded and the new key
+    // has risen to a twentieth of its loudness.
+    patch.run(RATE as usize / 20 / oj::BLOCK);
+    let tail = &patch.heard[patch.heard.len() - 2 * oj::BLOCK..];
+    let peak = tail.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+    assert!(peak > 0.0 && peak < 0.05, "the stolen voice is at {peak}");
 }

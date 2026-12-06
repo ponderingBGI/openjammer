@@ -8,7 +8,9 @@
 //!
 //! An event list holds at most [`EVENTS_PER_BLOCK`] events a block. When
 //! more notes are due for one source in one block, the rest wait for the
-//! next block: a burst is spread out, never dropped.
+//! next block: a burst is spread out, never dropped. So are the note-offs
+//! of a release, which may be more than the release itself: what a node
+//! cannot give in one block it gives first in the next.
 
 use oj_core::{Event, Io, Step, EVENTS_PER_BLOCK};
 use std::collections::{HashMap, VecDeque};
@@ -34,8 +36,9 @@ pub enum Play {
     Bend(u8, f32),
     /// A controller of a channel: its number and a value from 0 to 1.
     Control(u8, u8, f32),
-    /// Every key that is down on the node stops, on every channel: a
-    /// device went away or a client left.
+    /// Keys stop on every channel: for a node, every key that is down on
+    /// it (`off all`); for a device that went away, the keys it put down,
+    /// on whichever nodes took them.
     Release,
 }
 
@@ -179,7 +182,8 @@ pub enum To {
     /// One `keys.in` or `midi.in` node, by its id.
     Node(String),
     /// Every `midi.in` node that listens to this device, by the number the
-    /// engine gave it when it was plugged in.
+    /// engine gave it when it was plugged in. A key-up, or the release of a
+    /// device that went away, also reaches the nodes its keys went down on.
     Device(u16),
 }
 
@@ -188,24 +192,102 @@ struct Waiting {
     frame: u64,
     to: To,
     play: Play,
+    /// Whether its frame was worked out from when it arrived, and not
+    /// asked for with `at=`: such a frame moves when the clock does.
+    arrived: bool,
 }
 
-/// What a note source holds between blocks: the keys that are down and
-/// the controllers' values.
+/// What a note source holds between blocks: the keys that are down, which
+/// device put each one down, and the controllers' values.
 #[derive(Clone)]
 struct Held {
     keys: [u128; 16],
+    /// The keys that a device put down, by its number. A key that comes up
+    /// is let go here too, whoever played it.
+    from: Vec<(u16, [u128; 16])>,
     bend: f32,
     controls: [f32; 128],
+    /// What it took but could not give in the block it was due: its
+    /// `notes` output was full. It goes first in the next block.
+    carry: Vec<Waiting>,
+    /// Whether it is a `midi.in`, which takes the devices' notes.
+    midi: bool,
+    /// The device whose sustain pedal is down, if a device put it down.
+    pedal: Option<u16>,
 }
 
 impl Default for Held {
     fn default() -> Held {
         Held {
             keys: [0; 16],
+            from: Vec::new(),
             bend: 0.0,
             controls: [0.0; 128],
+            carry: Vec::new(),
+            midi: false,
+            pedal: None,
         }
+    }
+}
+
+impl Held {
+    /// The keys `device` put down that are down still.
+    fn from(&self, device: u16) -> [u128; 16] {
+        let mut keys = [0; 16];
+        if let Some((_, from)) = self.from.iter().find(|(d, _)| *d == device) {
+            for (c, keys) in keys.iter_mut().enumerate() {
+                *keys = from[c] & self.keys[c];
+            }
+        }
+        keys
+    }
+
+    /// Whether `key` is down on channel `c`, put down by `device`, or by
+    /// anyone for `None`, or will be once what is carried is given.
+    fn holds(&self, device: Option<u16>, c: u8, key: u8) -> bool {
+        let keys = match device {
+            Some(d) => self.from(d)[c as usize],
+            None => self.keys[c as usize],
+        };
+        keys >> key & 1 == 1
+            || self.carry.iter().any(|w| {
+                matches!(w.play, Play::On(on, k, _) if on == c && k == key)
+                    && device.is_none_or(|d| w.to == To::Device(d))
+            })
+    }
+
+    /// Whether `device` put a key or the pedal down that is down, or will
+    /// be.
+    fn holds_any(&self, device: u16) -> bool {
+        self.pedal == Some(device)
+            || self.from(device).iter().any(|k| *k != 0)
+            || self
+                .carry
+                .iter()
+                .any(|w| w.to == To::Device(device) && matches!(w.play, Play::On(..)))
+    }
+
+    fn down(&mut self, device: Option<u16>, c: u8, key: u8) {
+        self.keys[c as usize] |= 1 << key;
+        if let Some(d) = device {
+            match self.from.iter_mut().find(|(at, _)| *at == d) {
+                Some((_, keys)) => keys[c as usize] |= 1 << key,
+                None => {
+                    let mut keys = [0; 16];
+                    keys[c as usize] = 1 << key;
+                    self.from.push((d, keys));
+                }
+            }
+        }
+    }
+
+    /// Let go of the keys in `keys` on channel `c`, whoever put them down.
+    fn up(&mut self, c: u8, keys: u128) {
+        self.keys[c as usize] &= !keys;
+        for (_, from) in &mut self.from {
+            from[c as usize] &= !keys;
+        }
+        self.from.retain(|(_, from)| from.iter().any(|k| *k != 0));
     }
 }
 
@@ -248,27 +330,85 @@ pub struct Inbox {
 }
 
 impl Inbox {
-    /// Put a note in line for the frame it is due at. Refused when too many
-    /// are waiting already.
+    /// Put a note in line for the frame it is due at, which was asked for.
+    /// Refused when too many are waiting already.
     pub fn put(&mut self, frame: u64, to: To, play: Play) -> Result<(), String> {
+        self.put_as(frame, to, play, false)
+    }
+
+    /// Put a note in line for the frame it is due at, which was worked out
+    /// from when it arrived: [`Inbox::rebase`] moves it.
+    pub fn put_arrived(&mut self, frame: u64, to: To, play: Play) -> Result<(), String> {
+        self.put_as(frame, to, play, true)
+    }
+
+    fn put_as(&mut self, frame: u64, to: To, play: Play, arrived: bool) -> Result<(), String> {
         if self.waiting.len() >= MOST_WAITING {
             return Err(format!(
                 "{MOST_WAITING} notes are waiting already: this one was not taken"
             ));
         }
+        self.insert(Waiting {
+            frame,
+            to,
+            play,
+            arrived,
+        });
+        Ok(())
+    }
+
+    /// Put in line a note that lets go: the release of a device that went
+    /// away, or a key-up for a client that left. It is never refused, as
+    /// nobody is left to ask again; there are no more of these than keys
+    /// that went down. `arrived` as for [`Inbox::put_arrived`].
+    pub fn let_go(&mut self, frame: u64, to: To, play: Play, arrived: bool) {
+        self.insert(Waiting {
+            frame,
+            to,
+            play,
+            arrived,
+        });
+    }
+
+    fn insert(&mut self, waiting: Waiting) {
         // Mostly the last place; a note sent with a frame of its own may
         // belong further in.
-        let at = self.waiting.partition_point(|w| w.frame <= frame);
-        self.waiting.insert(at, Waiting { frame, to, play });
-        Ok(())
+        let at = self.waiting.partition_point(|w| w.frame <= waiting.frame);
+        self.waiting.insert(at, waiting);
+    }
+
+    /// The clock skipped `by` frames that were never made, after the engine
+    /// was held up: a note whose frame was worked out from when it arrived
+    /// is moved back by as much, so that it is not that much later than it
+    /// would have been. A note asked for at a frame keeps it.
+    pub fn rebase(&mut self, by: u64) {
+        for waiting in self.waiting.iter_mut().filter(|w| w.arrived) {
+            waiting.frame = waiting.frame.saturating_sub(by);
+        }
+        self.waiting.make_contiguous().sort_by_key(|w| w.frame);
+    }
+
+    /// The frame of the last note-on waiting for `node` on channel `c` and
+    /// `key`, if one is.
+    pub fn last_on(&self, node: &str, c: u8, key: u8) -> Option<u64> {
+        let on = |w: &&Waiting| {
+            matches!(&w.to, To::Node(to) if to == node)
+                && matches!(w.play, Play::On(on, k, _) if on == c && k == key)
+        };
+        self.waiting.iter().rev().find(on).map(|w| w.frame)
     }
 
     /// The node ids of every note source the program runs. A node that is
     /// new starts with nothing held; one that is gone lets go of what it
-    /// held.
+    /// held, and the notes waiting for it are dropped, so that a node of
+    /// the same name put in later does not play them.
     pub fn prepare<'a>(&mut self, sources: impl Iterator<Item = &'a str>) {
         let sources: Vec<&str> = sources.collect();
         self.held.retain(|node, _| sources.contains(&node.as_str()));
+        self.waiting.retain(|w| match &w.to {
+            To::Node(node) => sources.contains(&node.as_str()),
+            To::Device(_) => true,
+        });
         for node in sources {
             self.held.entry(node.to_string()).or_default();
         }
@@ -277,7 +417,9 @@ impl Inbox {
     /// Start the block of `frames` frames from frame `start`: take out what
     /// is due in it, at most [`EVENTS_PER_BLOCK`] notes for each node and
     /// for the devices together. The rest waits for the next block, in the
-    /// order it came, so that a note-off never overtakes its note-on.
+    /// order it came, so that a note-off never overtakes its note-on. A
+    /// node that still has notes to give from the block before takes none
+    /// that are new, and while a `midi.in` has, no device's are taken.
     pub fn begin(&mut self, start: u64, frames: usize) {
         self.start = start;
         let end = start + frames as u64;
@@ -286,6 +428,11 @@ impl Inbox {
         if due == 0 {
             return;
         }
+        let held = &self.held;
+        let carrying = |to: &To| match to {
+            To::Node(node) => held.get(node).is_some_and(|h| !h.carry.is_empty()),
+            To::Device(_) => held.values().any(|h| h.midi && !h.carry.is_empty()),
+        };
         let mut counts: Vec<(To, usize)> = Vec::new();
         let mut later: Vec<Waiting> = Vec::new();
         for waiting in self.waiting.drain(..due) {
@@ -296,7 +443,12 @@ impl Inbox {
             let at = match counts.iter().position(|(to, _)| *to == source) {
                 Some(at) => at,
                 None => {
-                    counts.push((source, 0));
+                    let full = if carrying(&source) {
+                        EVENTS_PER_BLOCK
+                    } else {
+                        0
+                    };
+                    counts.push((source, full));
                     counts.len() - 1
                 }
             };
@@ -346,9 +498,30 @@ impl Inbox {
         let Some(held) = self.held.get_mut(node) else {
             return;
         };
+        held.midi = source == Source::Midi;
         let notes = step.outs.first().copied();
+        let mut give = Give {
+            held,
+            room: EVENTS_PER_BLOCK,
+            start: self.start,
+            counts: &mut self.counts,
+        };
+        let mut emit = |event: Event| {
+            if let Some(slot) = notes {
+                io.emit(slot, event);
+            }
+        };
+        // What could not be given in the block before goes first.
+        for waiting in std::mem::take(&mut give.held.carry) {
+            give.give(waiting, &mut emit);
+        }
         for waiting in &self.due {
-            let mine = match &waiting.to {
+            let held = &*give.held;
+            let from = match waiting.to {
+                To::Device(d) => Some(d),
+                To::Node(_) => None,
+            };
+            let chosen = match &waiting.to {
                 To::Node(to) => to == node,
                 To::Device(d) => source == Source::Midi && device.is_none_or(|n| n == Some(*d)),
             };
@@ -356,46 +529,20 @@ impl Inbox {
                 .play
                 .channel()
                 .is_none_or(|c| channel == 0 || c + 1 == channel);
-            if !mine || !heard {
-                continue;
-            }
-            let late = self.start.saturating_sub(waiting.frame);
-            self.counts.taken += 1;
-            if late > 0 {
-                self.counts.late += 1;
-                self.counts.most_late = self.counts.most_late.max(late);
-            }
-            let frame = waiting.frame.saturating_sub(self.start) as usize;
-            let mut emit = |event: Event| {
-                if let Some(slot) = notes {
-                    io.emit(slot, event);
-                }
+            // A key comes up on the node it went down on, even when the
+            // device list, the device or the channel the node hears changed
+            // since: else its voice would sound on.
+            let ending = match (&waiting.to, waiting.play) {
+                (To::Node(to), _) if to != node => false,
+                (_, Play::Off(c, key)) => held.holds(from, c, key),
+                (To::Device(d), Play::Release) => held.holds_any(*d),
+                _ => false,
             };
-            match waiting.play {
-                Play::On(c, key, velocity) => {
-                    held.keys[c as usize] |= 1 << key;
-                    emit(voice(frame, 0x9, c, key, velocity));
-                }
-                Play::Off(c, key) => {
-                    held.keys[c as usize] &= !(1 << key);
-                    emit(voice(frame, 0x8, c, key, 0.0));
-                }
-                Play::Bend(_, amount) => held.bend = amount,
-                Play::Control(c, number, v) => {
-                    held.controls[number as usize] = v;
-                    if matches!(number as usize, SOUND_OFF | NOTES_OFF) {
-                        let keys = std::mem::take(&mut held.keys[c as usize]);
-                        release(c, keys, frame, &mut emit);
-                    }
-                }
-                Play::Release => {
-                    for c in 0..16u8 {
-                        let keys = std::mem::take(&mut held.keys[c as usize]);
-                        release(c, keys, frame, &mut emit);
-                    }
-                }
+            if chosen && heard || ending {
+                give.give(waiting.clone(), &mut emit);
             }
         }
+        let held = give.held;
         let outs = &step.outs;
         let sustain = (held.controls[SUSTAIN] >= 0.5) as u8 as f32;
         let values = [held.bend, held.controls[WHEEL], sustain, held.controls[cc]];
@@ -406,18 +553,103 @@ impl Inbox {
 
     /// What the inbox has done so far.
     pub fn counts(&self) -> Counts {
+        let carried: usize = self.held.values().map(|h| h.carry.len()).sum();
         Counts {
-            waiting: self.waiting.len(),
+            waiting: self.waiting.len() + carried,
             ..self.counts
         }
     }
 }
 
-/// Note-offs for every key in `keys`, which are down on channel `c`.
-fn release(c: u8, keys: u128, frame: usize, emit: &mut impl FnMut(Event)) {
-    for key in 0..128u8 {
-        if keys >> key & 1 == 1 {
-            emit(voice(frame, 0x8, c, key, 0.0));
+/// One node's notes being given in one block: what it holds, and room for
+/// how many more events its `notes` output has.
+struct Give<'a> {
+    held: &'a mut Held,
+    room: usize,
+    start: u64,
+    counts: &'a mut Counts,
+}
+
+impl Give<'_> {
+    /// Give one note the node took, or carry it to the next block when the
+    /// output is full. A release gives a note-off for each key it lets go:
+    /// those that do not fit are carried as note-offs of their own. Once
+    /// one is carried, everything after it is too, so the order holds.
+    fn give(&mut self, waiting: Waiting, emit: &mut impl FnMut(Event)) {
+        let held = &mut *self.held;
+        let full = self.room == 0 && waiting.play.is_note();
+        if !held.carry.is_empty() || full {
+            held.carry.push(waiting);
+            return;
+        }
+        let late = self.start.saturating_sub(waiting.frame);
+        self.counts.taken += 1;
+        if late > 0 {
+            self.counts.late += 1;
+            self.counts.most_late = self.counts.most_late.max(late);
+        }
+        let frame = waiting.frame.saturating_sub(self.start) as usize;
+        let from = match waiting.to {
+            To::Device(d) => Some(d),
+            To::Node(_) => None,
+        };
+        let mut released = [0u128; 16];
+        match waiting.play {
+            Play::On(c, key, velocity) => {
+                self.room -= 1;
+                held.down(from, c, key);
+                emit(voice(frame, 0x9, c, key, velocity));
+            }
+            Play::Off(c, key) => {
+                self.room -= 1;
+                held.up(c, 1 << key);
+                emit(voice(frame, 0x8, c, key, 0.0));
+            }
+            Play::Bend(_, amount) => held.bend = amount,
+            Play::Control(c, number, v) => {
+                held.controls[number as usize] = v;
+                if number as usize == SUSTAIN {
+                    held.pedal = from.filter(|_| v >= 0.5);
+                }
+                if matches!(number as usize, SOUND_OFF | NOTES_OFF) {
+                    released[c as usize] = held.keys[c as usize];
+                }
+            }
+            // A device that went away lets go of the keys it put down; a
+            // client's `off all` of every key.
+            Play::Release => {
+                // The pedal of a device that went away comes up with it.
+                if from.is_some() && held.pedal == from {
+                    held.controls[SUSTAIN] = 0.0;
+                    held.pedal = None;
+                }
+                released = match from {
+                    Some(d) => held.from(d),
+                    None => held.keys,
+                };
+            }
+        }
+        // Only the keys let go are looked at: a note that lets none go costs
+        // nothing here, so a burst of them does not slow the block.
+        for (c, mut keys) in released.into_iter().enumerate() {
+            let c = c as u8;
+            while keys != 0 {
+                let key = keys.trailing_zeros() as u8;
+                keys &= keys - 1;
+                if self.room == 0 {
+                    let play = Play::Off(c, key);
+                    let to = waiting.to.clone();
+                    held.carry.push(Waiting {
+                        play,
+                        to,
+                        ..waiting
+                    });
+                    continue;
+                }
+                self.room -= 1;
+                held.up(c, 1 << key);
+                emit(voice(frame, 0x8, c, key, 0.0));
+            }
         }
     }
 }
@@ -521,6 +753,54 @@ mod tests {
             };
             assert_eq!(*play, want, "{i}");
         }
+    }
+
+    #[test]
+    fn a_release_is_taken_when_the_line_is_full_and_nothing_else_is() {
+        let mut inbox = Inbox::default();
+        for i in 0..MOST_WAITING {
+            let to = To::Node("keys".into());
+            inbox.put(i as u64, to, Play::On(0, 1, 1.0)).unwrap();
+        }
+        let to = To::Node("keys".into());
+        assert!(inbox.put(0, to.clone(), Play::On(0, 2, 1.0)).is_err());
+        // Letting go is never refused: a device that went away or a client
+        // that left cannot ask again.
+        inbox.let_go(0, To::Device(3), Play::Release, true);
+        inbox.let_go(0, to, Play::Off(0, 1), true);
+        assert_eq!(inbox.counts().waiting, MOST_WAITING + 2);
+    }
+
+    #[test]
+    fn notes_for_a_node_that_went_away_are_not_played_on_a_new_one() {
+        let mut inbox = Inbox::default();
+        inbox.prepare(["keys"].into_iter());
+        inbox
+            .put(1000, To::Node("keys".into()), Play::On(0, 1, 1.0))
+            .unwrap();
+        inbox.put(1000, To::Device(2), Play::On(0, 1, 1.0)).unwrap();
+        // An edit takes `keys` out, and another puts a new `keys` in.
+        inbox.prepare(["other"].into_iter());
+        inbox.prepare(["keys", "other"].into_iter());
+        inbox.begin(1000, 64);
+        let due: Vec<&To> = inbox.due.iter().map(|w| &w.to).collect();
+        assert_eq!(due, [&To::Device(2)]);
+    }
+
+    #[test]
+    fn a_note_that_arrived_moves_with_the_clock_and_one_asked_for_at_a_frame_does_not() {
+        let mut inbox = Inbox::default();
+        let keys = || To::Node("keys".into());
+        inbox.put(70_000, keys(), Play::On(0, 1, 1.0)).unwrap();
+        inbox
+            .put_arrived(96_000, keys(), Play::On(0, 2, 1.0))
+            .unwrap();
+        inbox.let_go(96_010, keys(), Play::Off(0, 2), true);
+        // The engine was held up from frame 48000 until the clock said
+        // 96000, and the clock skipped what was not made.
+        inbox.rebase(96_000 - 48_064);
+        let frames: Vec<u64> = inbox.waiting.iter().map(|w| w.frame).collect();
+        assert_eq!(frames, [48_064, 48_074, 70_000]);
     }
 
     #[test]

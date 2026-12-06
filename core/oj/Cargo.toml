@@ -8,6 +8,9 @@ publish.workspace = true
 
 [dependencies]
 oj-core = { path = "../oj-core" }
+# The shared-memory wire to the plugin host, which holds the unsafe code of
+# the plugin path so that this crate keeps none.
+oj-wire = { path = "../oj-wire" }
 # The sandbox engine: the core's one heavy dependency, kept behind `sandbox.rs`.
 wasmtime = { version = "51", default-features = false, features = ["cranelift", "runtime"] }
 # The ring between the engine thread and the sound card's callback: one

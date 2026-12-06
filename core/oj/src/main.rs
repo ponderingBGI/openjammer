@@ -1,7 +1,7 @@
 //! `oj`: check, edit and run Openjammer patches without a window.
 
 use oj::kinds::{self, Library};
-use oj::{load, render, wav, BLOCK};
+use oj::{load, wav, BLOCK};
 use oj_core::{compile, Engine, Op, Patch};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -16,8 +16,11 @@ oj: run Openjammer patches
                                          --formats what each wire carries and
                                          the converters put on wires
   oj render <patch> [--seconds N] [--out FILE.wav] [--values FILE.csv] [--pictures DIR] [--rate HZ]
+           [--input-file FILE.wav] [--takes DIR]
                                        run a patch on the offline clock; --values
-                                         writes what its ctl.probe nodes read
+                                         writes what its ctl.probe nodes read;
+                                         --input-file is what audio.in hears;
+                                         --takes keeps what audio.recorder took
   oj op <patch> <op ...>               apply one op to a patch file, e.g.
                                          oj op song.oj set lp.cutoff 800
   oj fmt <patch>                       rewrite a patch as its shortest op list
@@ -40,7 +43,8 @@ oj: run Openjammer patches
                                          needs to run them: kinds.txt, <kind>.oj
                                          for every kind, <kind>.wasm for a built
                                          one, <kind>.patch.oj for one made of a patch
-  oj serve <patch> [--tcp ADDRESS] [--ws ADDRESS] [--play] [--device NAME] [--latency MS] [--muted]
+  oj serve <patch> [--tcp ADDRESS] [--ws ADDRESS] [--play] [--device NAME] [--latency MS]
+           [--input NAME] [--input-file FILE.wav]
                                        keep a patch running and take ops for it on
                                          the socket <patch>.sock; it follows the
                                          patch file and the kinds as they change;
@@ -49,10 +53,13 @@ oj: run Openjammer patches
                                          it on the default sound card, --device
                                          on another (oj devices lists them), and
                                          --latency is how far ahead the engine runs;
-                                         --muted starts it silent until a client
-                                         says audio unmute
-  oj devices                           list the devices a patch can play on, and
-                                         the MIDI inputs a midi.in node can take
+                                         --input NAME lets audio.in nodes hear a
+                                         sound input (default, null, or a name oj
+                                         devices lists), --input-file FILE.wav a
+                                         file played in time in its place
+  oj devices                           list the devices a patch can play on, the
+                                         sound inputs audio.in can hear, and the
+                                         MIDI inputs a midi.in node can take
   oj canvas <patch>                    print the link that opens the canvas of a
                                          patch served with --ws: a page that shows
                                          the patch as it runs, and edits it
@@ -83,6 +90,14 @@ oj: run Openjammer patches
                                          files beside the patch nothing names
   oj blob gc <patch>                   remove the files of <patch>.blobs that
                                          neither the patch nor its log names
+  oj plugins scan [--dir DIR ...]      find CLAP plugins in $CLAP_PATH and the
+                                         standard folders (or only in --dir), each
+                                         probed in a process of its own, and make
+                                         a kind of each: clap.<plugin id>
+  oj plugins                           list the plugins found, as kinds
+  oj plugins keep <patch>              keep the manifests of the plugins a patch
+                                         uses in <patch>.plugins, so that it opens
+                                         as stubs where they are missing
   oj bench [NODES] [--out FILE]        time a large patch against the audio deadline;
                                          --out writes the patch it times
 
@@ -105,6 +120,7 @@ struct Args {
     shared: bool,
     values: Option<PathBuf>,
     pictures: Option<PathBuf>,
+    takes: Option<PathBuf>,
     seconds: f32,
     rate: u32,
     out: Option<PathBuf>,
@@ -114,10 +130,12 @@ struct Args {
     /// Whether `--rate` was said, rather than left at its default.
     rate_given: bool,
     play: bool,
-    muted: bool,
     device: Option<String>,
     latency: f32,
     capture: Option<PathBuf>,
+    input: Option<String>,
+    input_file: Option<PathBuf>,
+    dirs: Vec<PathBuf>,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -130,6 +148,7 @@ fn parse_args() -> Result<Args, String> {
         shared: false,
         values: None,
         pictures: None,
+        takes: None,
         seconds: 2.0,
         rate: 48_000,
         out: None,
@@ -138,19 +157,23 @@ fn parse_args() -> Result<Args, String> {
         listen: 0.0,
         rate_given: false,
         play: false,
-        muted: false,
         device: None,
         latency: oj::sound::LATENCY_MS,
         capture: None,
+        input: None,
+        input_file: None,
+        dirs: Vec::new(),
     };
     let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
         let mut value = |name: &str| it.next().ok_or_else(|| format!("{name} needs a value"));
         match arg.as_str() {
             "--kinds" => args.kinds.push(value("--kinds")?.into()),
+            "--dir" => args.dirs.push(value("--dir")?.into()),
             "--out" => args.out = Some(value("--out")?.into()),
             "--values" => args.values = Some(value("--values")?.into()),
             "--pictures" => args.pictures = Some(value("--pictures")?.into()),
+            "--takes" => args.takes = Some(value("--takes")?.into()),
             "--tcp" => args.tcp = Some(value("--tcp")?),
             "--ws" => args.ws = Some(value("--ws")?),
             "--listen" => {
@@ -161,9 +184,10 @@ fn parse_args() -> Result<Args, String> {
                     .ok_or("--listen needs a number of seconds")?
             }
             "--play" => args.play = true,
-            "--muted" => args.muted = true,
             "--device" => args.device = Some(value("--device")?),
             "--capture" => args.capture = Some(value("--capture")?.into()),
+            "--input" => args.input = Some(value("--input")?),
+            "--input-file" => args.input_file = Some(value("--input-file")?.into()),
             "--latency" => {
                 args.latency = value("--latency")?
                     .parse()
@@ -186,7 +210,7 @@ fn parse_args() -> Result<Args, String> {
                 args.rate = value("--rate")?
                     .parse()
                     .ok()
-                    .filter(|r| *r >= 8000)
+                    .filter(|r| *r >= oj::sound::MIN_RATE)
                     .ok_or("--rate needs a sample rate in Hz")?;
                 args.rate_given = true;
             }
@@ -230,7 +254,7 @@ fn main() -> ExitCode {
         ["op", patch, op @ ..] if !op.is_empty() => {
             apply_op(Path::new(patch), &op.join(" "), &args)
         }
-        ["fmt", patch] => fmt(Path::new(patch)),
+        ["fmt", patch] => fmt(Path::new(patch), &args),
         ["kinds"] => list_kinds(None, &args),
         ["kinds", patch] => list_kinds(Some(Path::new(patch)), &args),
         ["pin", patch] => pin(Path::new(patch), &args),
@@ -243,6 +267,9 @@ fn main() -> ExitCode {
         ["serve", patch] => serve(Path::new(patch), &args),
         ["devices"] => {
             for line in oj::sound::devices() {
+                println!("{line}");
+            }
+            for line in oj::input::devices() {
                 println!("{line}");
             }
             for line in oj::midi::devices() {
@@ -267,8 +294,11 @@ fn main() -> ExitCode {
             blob_add(Path::new(patch), Path::new(file), Some(port), &args)
         }
         ["blob", "list", patch] => blob_list(Path::new(patch)),
-        ["blob", "check", patch] => blob_check(Path::new(patch)),
+        ["blob", "check", patch] => blob_check(Path::new(patch), &args),
         ["blob", "gc", patch] => blob_gc(Path::new(patch)),
+        ["plugins", "scan"] => plugins_scan(&args),
+        ["plugins"] => list_plugins(),
+        ["plugins", "keep", patch] => plugins_keep(Path::new(patch), &args),
         ["bench"] => bench(1000, &args),
         ["bench", n] => match n.parse() {
             Ok(n) => bench(n, &args),
@@ -429,9 +459,19 @@ fn run_render(path: &Path, args: &Args) -> Outcome {
     if !lines.is_empty() {
         return Err(lines);
     }
-    let done = render(&loaded, args.seconds, args.rate)?;
-    for line in &done.lacking {
+    let heard = match &args.input_file {
+        Some(file) => Some(oj::input::read_file(file).map_err(|e| vec![e])?),
+        None => None,
+    };
+    let done = oj::render_hearing(&loaded, args.seconds, args.rate, heard.as_ref())?;
+    for line in done.lacking.iter().chain(&done.plugins).chain(&done.notes) {
         eprintln!("note: {line}");
+    }
+    if done.latency > 0 {
+        eprintln!(
+            "note: the patch's sound comes out {} frames late, for the nodes in it that say they are late (plugins, and kinds with a latency line); the paths beside them are delayed to match, and the render leaves those frames out at its start",
+            done.latency
+        );
     }
     let n = done.samples.len().max(1) as f64;
     let peak = done.samples.iter().fold(0f32, |m, s| m.max(s.abs()));
@@ -454,6 +494,21 @@ fn run_render(path: &Path, args: &Args) -> Outcome {
             println!("nothing reached an audio.out node, so there is no audio to write");
         }
     } else if let Some(out) = &args.out {
+        // A take is never written over the sound, nor the sound over one.
+        if let Some(dir) = &args.takes {
+            let out_at = resolved(out);
+            let mut names = done.takes.iter().enumerate();
+            if let Some((n, take)) =
+                names.find(|(n, t)| resolved(&dir.join(t.file_name(n + 1))) == out_at)
+            {
+                return Err(vec![format!(
+                    "--out {} is where --takes writes the take of {} ({}): give them different places",
+                    out.display(),
+                    take.node,
+                    take.file_name(n + 1)
+                )]);
+            }
+        }
         wav::write(out, &done.samples, done.channels as u16, args.rate)
             .map_err(|e| vec![format!("{}: {e}", out.display())])?;
         println!("wrote {}", out.display());
@@ -466,6 +521,26 @@ fn run_render(path: &Path, args: &Args) -> Outcome {
     }
     for print in &done.prints {
         println!("{:.3} s  {}: {}", print.seconds, print.node, print.text);
+    }
+    for (n, take) in done.takes.iter().enumerate() {
+        let hash = oj::hash::hex(&take.hash);
+        let Some(dir) = &args.takes else {
+            println!(
+                "{}: a take of {:.3} s, blob:{hash}; add --takes DIR to keep the takes",
+                take.node, take.seconds
+            );
+            continue;
+        };
+        let file = dir.join(take.file_name(n + 1));
+        std::fs::create_dir_all(dir)
+            .and_then(|()| std::fs::write(&file, &take.bytes))
+            .map_err(|e| vec![format!("{}: {e}", file.display())])?;
+        println!(
+            "wrote {} ({:.3} s, blob:{hash}), the take of {}",
+            file.display(),
+            take.seconds,
+            take.node
+        );
     }
     for picture in &done.pictures {
         let Some(dir) = &args.pictures else {
@@ -518,6 +593,11 @@ fn apply_op(path: &Path, line: &str, args: &Args) -> Outcome {
     // written back, so the file never receives an op that was checked
     // against something else, and nobody else writes it in between.
     let _turn = oj::turn(path).map_err(|e| vec![format!("{}: {e}", path.display())])?;
+    apply_op_in_turn(path, line, args)
+}
+
+/// [`apply_op`] for a caller that holds the patch's turn.
+fn apply_op_in_turn(path: &Path, line: &str, args: &Args) -> Outcome {
     let mut text =
         std::fs::read_to_string(path).map_err(|e| vec![format!("{}: {e}", path.display())])?;
     let op = Op::parse(line)
@@ -539,9 +619,18 @@ fn apply_op(path: &Path, line: &str, args: &Args) -> Outcome {
         undo
     } else {
         let mut loaded = oj::parse(path, &text, &args.kinds)?;
-        let undo = loaded.patch.apply(&op).map_err(|e| vec![e.to_string()])?;
-        compile(&loaded.patch, &loaded.library.specs())
+        let specs = loaded.library.specs();
+        let (dropped, undo) = loaded
+            .patch
+            .apply_with(&op, &specs)
+            .map_err(|e| vec![e.to_string()])?;
+        compile(&loaded.patch, &specs)
             .map_err(|errors| refused(errors.iter().map(ToString::to_string).collect()))?;
+        oj::plugins::keep(path, &loaded.patch, &loaded.library);
+        // What a `kind` op dropped is not written: the line says it.
+        for op in dropped {
+            println!("dropped: {op}");
+        }
         undo
     };
     if !text.is_empty() && !text.ends_with('\n') {
@@ -556,16 +645,11 @@ fn apply_op(path: &Path, line: &str, args: &Args) -> Outcome {
     Ok(())
 }
 
-fn fmt(path: &Path) -> Outcome {
+fn fmt(path: &Path, args: &Args) -> Outcome {
     let name = path.display();
     let _turn = oj::turn(path).map_err(|e| vec![format!("{name}: {e}")])?;
     let text = std::fs::read_to_string(path).map_err(|e| vec![format!("{name}: {e}")])?;
-    let patch = Patch::parse(&text).map_err(|errors| {
-        errors
-            .iter()
-            .map(|e| format!("{name}: {e}"))
-            .collect::<Vec<_>>()
-    })?;
+    let patch = oj::read_patch(path, &text, &oj::kinds_of(path, &args.kinds))?;
     // Keep the comment block at the top of the file: it is the patch's title.
     let mut out: String = text
         .lines()
@@ -616,6 +700,12 @@ fn list_kinds(patch: Option<&Path>, args: &Args) -> Outcome {
             if found.spec.patch.is_some() {
                 place.push_str(" (a patch)");
             }
+            if let Some(plugin) = &found.plugin {
+                place = match &plugin.file {
+                    Some(file) => format!("(plugin: {}, {})", plugin.title(), file.display()),
+                    None => format!("(plugin missing here: {})", plugin.title()),
+                };
+            }
             if !found.spec.worker.is_empty() {
                 place.push_str(match library.allowed(id) {
                     Ok(true) => " (worker, allowed)",
@@ -633,6 +723,78 @@ fn list_kinds(patch: Option<&Path>, args: &Args) -> Outcome {
         Ok(())
     } else {
         Err(library.problems)
+    }
+}
+
+/// Find the plugins on this computer and make kinds of them.
+fn plugins_scan(args: &Args) -> Outcome {
+    let index = oj::plugins::index_dir().ok_or_else(|| {
+        vec![
+            "OJ_PLUGINS is empty and there is no HOME: there is nowhere to keep what a scan finds"
+                .to_string(),
+        ]
+    })?;
+    let host = oj::plugins::host_program().map_err(|e| vec![e])?;
+    let dirs = match args.dirs.is_empty() {
+        true => oj::plugins::standard_dirs(),
+        false => args.dirs.clone(),
+    };
+    let scanned = oj::plugins::scan(&dirs, &index, &host).map_err(|e| vec![e])?;
+    for (id, plugin) in &scanned.kinds {
+        println!(
+            "{id:<40} {}{}",
+            plugin.title(),
+            if plugin.instrument {
+                ", an instrument"
+            } else {
+                ""
+            }
+        );
+    }
+    for (file, why) in &scanned.quarantined {
+        println!("left out {}: {why}", file.display());
+    }
+    for why in &scanned.unread {
+        println!("could not read {why}: the kinds of plugins not found are kept");
+    }
+    println!(
+        "{} plugins in {} files probed now and {} known already; kinds kept in {}",
+        scanned.kinds.len(),
+        scanned.probed,
+        scanned.known,
+        index.display()
+    );
+    Ok(())
+}
+
+/// List the plugins found, as kinds with their ports.
+fn list_plugins() -> Outcome {
+    let library = Library::discover(&kinds::roots(None, &[]));
+    let mut none = true;
+    for (id, found) in &library.kinds {
+        let Some(plugin) = &found.plugin else {
+            continue;
+        };
+        none = false;
+        let ins: Vec<&str> = found.spec.ins.iter().map(|p| p.name.as_str()).collect();
+        println!("{id}  {}  in: {}", plugin.title(), ins.join(" "));
+    }
+    if none {
+        println!("no plugins found yet: run `oj plugins scan`");
+    }
+    Ok(())
+}
+
+/// Keep beside a patch the manifests of the plugins it uses.
+fn plugins_keep(path: &Path, args: &Args) -> Outcome {
+    let loaded = load(path, &args.kinds)?;
+    let (wrote, failed) = oj::plugins::keep(path, &loaded.patch, &loaded.library);
+    for id in wrote {
+        println!("kept {id} in {}", oj::plugins::kept_dir(path).display());
+    }
+    match failed.is_empty() {
+        true => Ok(()),
+        false => Err(failed),
     }
 }
 
@@ -662,12 +824,7 @@ fn pin(path: &Path, args: &Args) -> Outcome {
 fn freeze(path: &Path, args: &Args) -> Outcome {
     let name = path.display();
     let text = std::fs::read_to_string(path).map_err(|e| vec![format!("{name}: {e}")])?;
-    let patch = Patch::parse(&text).map_err(|errors| {
-        errors
-            .iter()
-            .map(|e| format!("{name}: {e}"))
-            .collect::<Vec<_>>()
-    })?;
+    let patch = oj::read_patch(path, &text, &oj::kinds_of(path, &args.kinds))?;
     let said = oj::freeze::freeze(path, &patch, &args.kinds)?;
     println!(
         "{}: the kinds of {name}, built and pinned",
@@ -679,8 +836,14 @@ fn freeze(path: &Path, args: &Args) -> Outcome {
     // A frozen patch travels with the folders beside it, so the bytes it
     // names that lie only in the shared folder are copied beside it too.
     if let Some(shared) = oj::blobs::shared_dir() {
-        for line in oj::blobs::bring(path, &patch, &shared) {
+        let brought = oj::blobs::bring(path, &patch, &shared);
+        for line in brought.said {
             println!("{line}");
+        }
+        // The shared copy is still there, so the patch plays here: but it
+        // would not where it is taken.
+        if !brought.failed.is_empty() {
+            return Err(brought.failed);
         }
     }
     let mut store = oj::blobs::Store::beside(path);
@@ -716,6 +879,26 @@ fn grant(kind: &str, patch: Option<&Path>, args: &Args) -> Outcome {
         .kinds
         .get(kind)
         .ok_or_else(|| vec![format!("unknown kind '{kind}'")])?;
+    if let Some(plugin) = &found.plugin {
+        // A plugin is allowed by the hash of its file, for the cautious
+        // trust mode: the same file under any name, and no other.
+        let file = plugin.file.as_ref().ok_or_else(|| {
+            vec![format!(
+                "{kind} is a plugin that is not on this computer: there is no file to allow"
+            )]
+        })?;
+        let hash = oj::plugins::grant(kind, file).map_err(|e| vec![e])?;
+        println!(
+            "{kind} is {} ({}), native code that runs in a host process beside the engine",
+            plugin.title(),
+            file.display()
+        );
+        println!(
+            "allowed, for this file only (SHA-256 {hash}), in {}",
+            kinds::grants_file().display()
+        );
+        return Ok(());
+    }
     if found.spec.worker.is_empty() {
         println!("{kind} runs in the sandbox and can reach nothing, so there is nothing to allow");
         return Ok(());
@@ -753,8 +936,13 @@ fn serve(patch: &Path, args: &Args) -> Outcome {
                 latency_ms: args.latency,
                 rate: args.rate_given.then_some(args.rate),
                 capture: args.capture.clone(),
-                muted: args.muted,
             }
+        }),
+        // Naming an input or a file to hear is asking to hear it.
+        input: (args.input.is_some() || args.input_file.is_some()).then(|| oj::input::Settings {
+            device: args.input.clone(),
+            file: args.input_file.clone(),
+            latency_ms: args.latency,
         }),
         midi: None,
     };
@@ -890,9 +1078,10 @@ fn merge_file(path: &Path, other: Option<&Path>, args: &Args) -> Outcome {
     let peer = oj::sync::peer().map_err(|e| vec![e])?;
     let _turn = oj::turn(path).map_err(|e| vec![format!("{name}: {e}")])?;
     let mut text = read(path)?;
-    let mut mine = oj::sync::open(path, &text, &peer)?;
+    let mut mine = oj::sync::open(path, &text, &peer, &args.kinds)?;
     if let Some(other) = other {
-        let theirs = oj::sync::open_beside(other, &read(other)?, &peer, Some(&mine.doc))?;
+        let theirs =
+            oj::sync::open_beside(other, &read(other)?, &peer, Some(&mine.doc), &args.kinds)?;
         if theirs.had_log && !theirs.caught_up.is_empty() {
             return Err(vec![
                 format!("{} holds edits its log does not know yet", other.display()),
@@ -912,8 +1101,9 @@ fn merge_file(path: &Path, other: Option<&Path>, args: &Args) -> Outcome {
             mine.doc.merge(stamped.clone());
         }
     }
-    let merged = mine.doc.patch();
-    let changes = oj_core::diff(&mine.patch, &merged);
+    let kinds = oj::kinds_of(path, &args.kinds);
+    let merged = mine.doc.patch_with(&kinds);
+    let changes = oj_core::diff_with(&mine.patch, &merged, &kinds);
     let log = oj::sync::log_file(path);
     let save =
         || oj::sync::save(path, &mine.doc).map_err(|e| vec![format!("{}: {e}", log.display())]);
@@ -975,8 +1165,12 @@ fn merge(path: &Path, other: Option<&Path>, args: &Args) -> Outcome {
     if let (Some(other), false) = (other, oj::layout::is_layout(path)) {
         let text = std::fs::read_to_string(path).unwrap_or_default();
         if let Ok(patch) = Patch::parse(&text) {
-            for line in oj::blobs::bring(path, &patch, &oj::blobs::own_dir(other)) {
+            let brought = oj::blobs::bring(path, &patch, &oj::blobs::own_dir(other));
+            for line in brought.said {
                 println!("{line}");
+            }
+            for line in brought.failed {
+                eprintln!("problem: {line}");
             }
         }
     }
@@ -1161,6 +1355,12 @@ fn blob_add(path: &Path, file: &Path, port: Option<&str>, args: &Args) -> Outcom
             .ok_or_else(|| vec!["there is no shared folder: set OJ_BLOBS to one".to_string()])?,
         false => oj::blobs::own_dir(path),
     };
+    // Set on a port, the bytes are kept and named in one turn of the
+    // patch, so `oj blob gc` never finds them named by nothing.
+    let _turn = match port {
+        Some(_) => Some(oj::turn(path).map_err(|e| vec![format!("{}: {e}", path.display())])?),
+        None => None,
+    };
     let hash = oj::blobs::put_in(&dir, &bytes).map_err(|e| vec![e])?;
     let constant = oj_core::Const::Blob {
         hash,
@@ -1168,7 +1368,7 @@ fn blob_add(path: &Path, file: &Path, port: Option<&str>, args: &Args) -> Outcom
     };
     println!("kept {} bytes in {}", bytes.len(), dir.display());
     match port {
-        Some(port) => apply_op(path, &format!("set {port} {constant}"), args),
+        Some(port) => apply_op_in_turn(path, &format!("set {port} {constant}"), args),
         None => {
             println!("{constant}");
             Ok(())
@@ -1195,11 +1395,17 @@ fn blob_list(path: &Path) -> Outcome {
 }
 
 /// Say what is missing, damaged, shared only or unused.
-fn blob_check(path: &Path) -> Outcome {
+fn blob_check(path: &Path, args: &Args) -> Outcome {
     let patch = read_patch(path)?;
+    // What the patch plays needs its bytes: a constant a later `kind` op
+    // dropped does not. What the file names is still kept.
+    let text =
+        std::fs::read_to_string(path).map_err(|e| vec![format!("{}: {e}", path.display())])?;
+    let playing = oj::read_patch(path, &text, &oj::kinds_of(path, &args.kinds))
+        .unwrap_or_else(|_| patch.clone());
     let mut store = oj::blobs::Store::beside(path);
-    let named = oj::blobs::named(&patch);
-    let problems = oj::blobs::lacking(path, &patch, &mut store);
+    let named = oj::blobs::named(&playing);
+    let problems = oj::blobs::lacking(path, &playing, &mut store);
     for (hash, about) in &named {
         if let Some((file, true)) = store.locate(hash) {
             println!(
@@ -1209,7 +1415,7 @@ fn blob_check(path: &Path) -> Outcome {
             );
         }
     }
-    let used = oj::blobs::used(path, &patch);
+    let used = oj::blobs::used(path, &patch).map_err(|e| vec![e])?;
     for hash in oj::blobs::listed(&store.own) {
         if !used.contains(&hash) {
             println!(
@@ -1228,9 +1434,14 @@ fn blob_check(path: &Path) -> Outcome {
 
 /// Remove the stored bytes beside a patch that nothing names.
 fn blob_gc(path: &Path) -> Outcome {
+    // In the patch's turn: an edit that names a blob is either in what is
+    // read here, or made after the collection.
+    let _turn = oj::turn(path).map_err(|e| vec![format!("{}: {e}", path.display())])?;
     let patch = read_patch(path)?;
     let own = oj::blobs::own_dir(path);
-    let used = oj::blobs::used(path, &patch);
+    // A log that cannot be read stops it: what only the log names would
+    // be taken for unused.
+    let used = oj::blobs::used(path, &patch).map_err(|e| vec![e])?;
     let mut removed = 0;
     for hash in oj::blobs::listed(&own) {
         if used.contains(&hash) {
@@ -1319,5 +1530,33 @@ fn bench(nodes: usize, args: &Args) -> Outcome {
         Ok(())
     } else {
         Err(sandbox.faults.clone())
+    }
+}
+
+/// Where `path` leads, as far as it can be known before it is written: the
+/// file itself when it exists, through any links; where a link that leads
+/// nowhere yet would write; otherwise its folder as the system resolves it,
+/// when that exists, and its file's name.
+fn resolved(path: &std::path::Path) -> PathBuf {
+    resolved_within(path, 40)
+}
+
+/// [`resolved`], following at most `links` links that lead nowhere yet.
+fn resolved_within(path: &std::path::Path, links: usize) -> PathBuf {
+    if let Ok(file) = path.canonicalize() {
+        return file;
+    }
+    let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    if let (Ok(target), Some(dir), true) =
+        (std::fs::read_link(&absolute), absolute.parent(), links > 0)
+    {
+        return resolved_within(&dir.join(target), links - 1);
+    }
+    match (
+        absolute.parent().map(Path::canonicalize),
+        absolute.file_name(),
+    ) {
+        (Some(Ok(dir)), Some(name)) => dir.join(name),
+        _ => absolute,
     }
 }

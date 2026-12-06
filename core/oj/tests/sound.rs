@@ -11,6 +11,10 @@ use std::time::{Duration, Instant};
 /// compiles its module on the engine thread, which in a test build (wasmtime
 /// not optimised) holds the engine for up to about 80 ms; this covers it.
 const EDIT_LATENCY_MS: &str = "250";
+/// Held to read by the tests that time the sound, and to write by those
+/// that load the computer or count underruns, so that no test makes another
+/// miss a deadline (as in `notes.rs`).
+static QUIET: std::sync::RwLock<()> = std::sync::RwLock::new(());
 
 fn oj(args: &[&str]) -> (bool, String) {
     let output = Command::new(env!("CARGO_BIN_EXE_oj"))
@@ -80,9 +84,31 @@ impl Serving {
     /// Say `stop` and wait for the engine to end. It must end by itself,
     /// soon, and well.
     fn stop(mut self, patch: &str) {
-        let (ok, said) = oj(&["tell", patch, "stop"]);
-        assert!(ok, "{said}");
+        // The whole stop is held to the time, the asking too: a `tell` that
+        // is never answered fails the test, not hangs it.
         let asked = Instant::now();
+        let mut tell = Command::new(env!("CARGO_BIN_EXE_oj"))
+            .args(["tell", patch, "stop"])
+            .env("OJ_STORE", "")
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .expect("oj tell runs");
+        let told = loop {
+            if let Some(status) = tell.try_wait().unwrap() {
+                break status;
+            }
+            if asked.elapsed() > Duration::from_secs(10) {
+                let _ = tell.kill();
+                let _ = tell.wait();
+                panic!("stop was not answered");
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        let output = tell.wait_with_output().unwrap();
+        let said = String::from_utf8_lossy(&output.stdout).into_owned()
+            + &String::from_utf8_lossy(&output.stderr);
+        assert!(told.success(), "{said}");
         loop {
             if let Some(status) = self.0.try_wait().unwrap() {
                 assert!(status.success(), "the engine ended with {status}");
@@ -117,6 +143,17 @@ fn audio(patch: &str) -> std::collections::HashMap<String, String> {
         .collect()
 }
 
+/// Frames the input device of a served patch has taken so far.
+fn input_taken(patch: &str) -> u64 {
+    let (ok, said) = oj(&["tell", patch, "audio"]);
+    assert!(ok, "{said}");
+    let line = said.lines().find(|l| l.starts_with("input ")).expect(&said);
+    let taken = line
+        .split_whitespace()
+        .find_map(|w| w.strip_prefix("taken="));
+    taken.expect(line).parse().unwrap()
+}
+
 fn count(patch: &str, name: &str) -> u64 {
     audio(patch)[name].parse().unwrap()
 }
@@ -135,6 +172,9 @@ fn wav(path: &str) -> (u16, Vec<f32>) {
 
 #[test]
 fn a_played_patch_is_heard_as_it_renders_in_time_and_stops_when_told() {
+    // It counts underruns: it waits for the other served patches, and they
+    // for it.
+    let _alone = QUIET.write().unwrap_or_else(|e| e.into_inner());
     let scratch = Scratch::new("heard");
     let example =
         std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/wide.oj"))
@@ -182,7 +222,10 @@ fn a_played_patch_is_heard_as_it_renders_in_time_and_stops_when_told() {
     let rendered = scratch.path("rendered.wav");
     let (ok, said) = oj(&["render", &patch, "--seconds", &seconds, "--out", &rendered]);
     assert!(ok, "{said}");
-    let (_, expected) = wav(&rendered);
+    let (rendered_channels, expected) = wav(&rendered);
+    // The render covers all that was heard: zip stops at the shorter.
+    assert_eq!(rendered_channels, 2);
+    assert!(expected.len() >= heard.len(), "{} rendered", expected.len());
     for (i, (got, want)) in heard.iter().zip(&expected).enumerate() {
         let want = oj::sound::clip(*want);
         assert!(
@@ -197,6 +240,9 @@ fn a_played_patch_is_heard_as_it_renders_in_time_and_stops_when_told() {
 
 #[test]
 fn an_edit_while_playing_leaves_no_gap_in_the_sound() {
+    // It counts the silence an edit leaves: it waits for the other served
+    // patches, and they for it.
+    let _alone = QUIET.write().unwrap_or_else(|e| e.into_inner());
     let scratch = Scratch::new("edit");
     let patch = scratch.write(
         "tone.oj",
@@ -249,15 +295,39 @@ fn an_edit_while_playing_leaves_no_gap_in_the_sound() {
     let (channels, heard) = wav(&capture);
     assert_eq!(channels, 2);
     assert!(heard.as_chunks::<2>().0.iter().all(|[l, r]| l == r));
-    let late = &heard[heard.len() - 9600..];
+    // The last tenth of a second is the edited patch: 220 and 330 Hz, and
+    // none of the 440 Hz it started with.
+    let late: Vec<f32> = heard[heard.len() - 9600..]
+        .iter()
+        .step_by(2)
+        .copied()
+        .collect();
+    let (low, added, first) = (tone(&late, 220.0), tone(&late, 330.0), tone(&late, 440.0));
     assert!(
-        late.iter().any(|s| s.abs() > 0.05),
-        "the edited patch sounds"
+        low > 0.05 && added > 0.02 && first < 0.01,
+        "the edited patch sounds: 220 Hz at {low}, 330 Hz at {added}, 440 Hz at {first}"
     );
+}
+
+/// How loud the tone of `hz` is in `samples` at 48 kHz, which hold a whole
+/// number of its periods. It measures; it makes no sound, so the platform's
+/// sine is close enough.
+#[allow(clippy::disallowed_methods)]
+fn tone(samples: &[f32], hz: f64) -> f64 {
+    let (mut re, mut im) = (0.0, 0.0);
+    for (i, s) in samples.iter().enumerate() {
+        let turn = std::f64::consts::TAU * hz * i as f64 / 48_000.0;
+        re += *s as f64 * turn.cos();
+        im += *s as f64 * turn.sin();
+    }
+    2.0 * (re * re + im * im).sqrt() / samples.len() as f64
 }
 
 #[test]
 fn an_engine_that_is_too_slow_plays_silence_and_says_so_once_a_second() {
+    // It loads a core on purpose: no test that times the sound runs
+    // meanwhile.
+    let _alone = QUIET.write().unwrap_or_else(|e| e.into_inner());
     let scratch = Scratch::new("slow");
     // A few milliseconds of work in every block of 1.3 ms: the engine makes
     // sound at well under the rate the card takes it.
@@ -302,69 +372,6 @@ fn an_engine_that_is_too_slow_plays_silence_and_says_so_once_a_second() {
 }
 
 #[test]
-fn a_muted_engine_runs_on_in_silence_until_it_is_unmuted() {
-    let scratch = Scratch::new("muted");
-    let patch = scratch.write(
-        "p.oj",
-        "node osc audio.sine freq=220 level=0.5\nnode out audio.out\nwire osc.audio -> out.audio\n",
-    );
-    let capture = scratch.path("muted.wav");
-    let serving = Serving::start(
-        &patch,
-        &[
-            "--device",
-            "null",
-            "--latency",
-            "40",
-            "--capture",
-            &capture,
-            "--muted",
-        ],
-    );
-    assert_eq!(audio(&patch)["muted"], "yes");
-    std::thread::sleep(Duration::from_millis(500));
-    // Time goes on while it is muted.
-    let before = count(&patch, "played");
-    assert!(before > 9_600, "{before} frames played while muted");
-    let (ok, said) = oj(&["tell", &patch, "audio", "unmute"]);
-    assert!(ok && said.contains("muted=no"), "{said}");
-    std::thread::sleep(Duration::from_millis(500));
-    let (ok, said) = oj(&["tell", &patch, "audio", "mute"]);
-    assert!(ok && said.contains("muted=yes"), "{said}");
-    std::thread::sleep(Duration::from_millis(300));
-    serving.stop(&patch);
-
-    let (_, heard) = wav(&capture);
-    let frames: Vec<f32> = heard.chunks(2).map(|f| f[0]).collect();
-    let loud: Vec<usize> = (0..frames.len())
-        .filter(|&i| frames[i].abs() > 1e-4)
-        .collect();
-    let (first, last) = (loud[0], *loud.last().unwrap());
-    // Silent before the unmute and after the mute, sound between.
-    assert!(
-        first >= before as usize,
-        "sound at {first}, before the unmute at {before}"
-    );
-    assert!(
-        last + 4_800 < frames.len(),
-        "sound until {last} of {}",
-        frames.len()
-    );
-    let held = &frames[first..last];
-    let peak = held.iter().fold(0.0f32, |m, s| m.max(s.abs()));
-    assert!(peak > 0.4, "peak {peak}");
-    // The change is a ramp of one block, not a step.
-    assert!(frames[first].abs() < 0.05, "starts at {}", frames[first]);
-
-    // Without a device there is nothing to mute.
-    let quiet = scratch.write("q.oj", "node out audio.out\n");
-    let serving = Serving::start(&quiet, &[]);
-    let (ok, said) = oj(&["tell", &quiet, "audio", "mute"]);
-    assert!(!ok && said.contains("--play"), "{said}");
-    serving.stop(&quiet);
-}
-
-#[test]
 fn devices_are_listed_and_a_wrong_request_is_refused_clearly() {
     let (ok, said) = oj(&["devices"]);
     assert!(ok && said.starts_with("null\t"), "{said}");
@@ -392,4 +399,562 @@ fn devices_are_listed_and_a_wrong_request_is_refused_clearly() {
     let (ok, said) = oj(&["tell", &patch, "audio"]);
     assert!(ok && said.contains("audio off"), "{said}");
     serving.stop(&patch);
+}
+
+#[test]
+fn a_serve_that_fails_to_start_leaves_no_endpoint() {
+    let scratch = Scratch::new("endpoint");
+    let patch = scratch.write("p.oj", "node out audio.out\n");
+    let (ok, said) = oj(&["serve", &patch, "--ws", "0.0.0.0:0"]);
+    assert!(!ok && said.contains("this computer only"), "{said}");
+    assert!(!Path::new(&format!("{patch}.sock")).exists(), "{said}");
+}
+
+#[test]
+fn a_capture_that_cannot_be_written_fails_the_run() {
+    let scratch = Scratch::new("capture");
+    let patch = scratch.write("p.oj", "node out audio.out\n");
+    let capture = scratch.path("no/such/folder/c.wav");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_oj"))
+        .args(["serve", &patch, "--device", "null", "--capture", &capture])
+        .env("OJ_STORE", "")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("oj serve starts");
+    let asked = Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if asked.elapsed() > Duration::from_secs(10) {
+            // It played: whatever it says, it must not end well.
+            let _ = oj(&["tell", &patch, "stop"]);
+            break child.wait().unwrap();
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let mut said = String::new();
+    std::io::Read::read_to_string(child.stderr.as_mut().unwrap(), &mut said).unwrap();
+    assert!(
+        !status.success(),
+        "a run with no capture ended well: {said}"
+    );
+    assert!(said.contains("--capture"), "{said}");
+    assert!(asked.elapsed() < Duration::from_secs(10), "it played first");
+}
+
+#[test]
+fn a_print_node_taken_out_while_playing_is_not_looked_for_after() {
+    let scratch = Scratch::new("print-gone");
+    // Prints every block, and the last node of the program: taken out
+    // between two blocks of one pass, its number is past the program's end.
+    let patch = scratch.write(
+        "say.oj",
+        "node osc audio.sine\nnode out audio.out\nwire osc.audio -> out.audio\n\
+         node a ctl.print rate=1000 text=\"a\"\n",
+    );
+    let serving = Serving::start(&patch, &["--device", "null", "--latency", "40"]);
+    std::thread::sleep(Duration::from_millis(200));
+    for i in 0..40 {
+        let (ok, said) = oj(&[
+            "tell",
+            &patch,
+            &format!("node z{i} ctl.print rate=1000 text=\"{i}\""),
+        ]);
+        assert!(ok, "{said}");
+        std::thread::sleep(Duration::from_millis(15));
+        let (ok, said) = oj(&["tell", &patch, &format!("del z{i}")]);
+        assert!(ok, "the engine ended: {said}");
+    }
+    serving.stop(&patch);
+}
+
+/// A second of sound that never repeats: two channels of noise, at most a
+/// half of full scale, so nothing reaches the soft clip.
+fn noise(frames: usize, channels: usize) -> Vec<f32> {
+    let mut seed = 0x1234_5678u32;
+    (0..frames * channels)
+        .map(|_| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 8) as f32 / (1u32 << 24) as f32 - 0.5
+        })
+        .collect()
+}
+
+#[test]
+fn a_render_hears_a_file_as_the_input_and_picks_its_channels() {
+    let scratch = Scratch::new("hear-render");
+    let input = noise(24_000, 2);
+    let file = scratch.path("in.wav");
+    oj::wav::write(Path::new(&file), &input, 2, 48_000).unwrap();
+    let render = |patch: &str| -> (u16, Vec<f32>, String) {
+        let path = scratch.write("p.oj", patch);
+        let out = scratch.path("out.wav");
+        let _ = std::fs::remove_file(&out);
+        let (ok, said) = oj(&[
+            "render",
+            &path,
+            "--seconds",
+            "0.5",
+            "--input-file",
+            &file,
+            "--out",
+            &out,
+        ]);
+        assert!(ok, "{said}");
+        let (channels, samples) = wav(&out);
+        (channels, samples, said)
+    };
+    let left: Vec<f32> = input.iter().step_by(2).copied().collect();
+    let right: Vec<f32> = input.iter().skip(1).step_by(2).copied().collect();
+    let mono = "node mic audio.in\nnode out audio.out\nwire mic.audio -> out.audio\n";
+    let (channels, heard, _) = render(mono);
+    assert_eq!((channels, heard), (1, left.clone()));
+    let (_, heard, _) = render(&mono.replace("audio.in", "audio.in channel=2"));
+    assert_eq!(heard, right);
+    let stereo = "node mic audio.in\nnode out audio.out\nwire mic.stereo -> out.audio\n";
+    let (channels, heard, _) = render(stereo);
+    assert_eq!((channels, heard), (2, input.clone()));
+    // A channel the file does not have is silent.
+    let (_, heard, _) = render(&mono.replace("audio.in", "audio.in channel=3"));
+    assert!(heard.iter().all(|s| *s == 0.0));
+    // A mono file is heard on both sides of `stereo`, and a channel it
+    // does not have on neither.
+    let one = scratch.path("one.wav");
+    oj::wav::write(Path::new(&one), &left, 1, 48_000).unwrap();
+    for (channel, want) in [(1, left.clone()), (2, vec![0.0; left.len()])] {
+        let patch = stereo.replace("audio.in", &format!("audio.in channel={channel}"));
+        let path = scratch.write("p.oj", &patch);
+        let out = scratch.path("out.wav");
+        let (ok, said) = oj(&[
+            "render",
+            &path,
+            "--seconds",
+            "0.5",
+            "--input-file",
+            &one,
+            "--out",
+            &out,
+        ]);
+        assert!(ok, "{said}");
+        let (channels, heard) = wav(&out);
+        assert_eq!(channels, 2);
+        let both: Vec<f32> = want.iter().flat_map(|s| [*s, *s]).collect();
+        assert!(heard == both, "channel {channel}");
+    }
+    // Without a file the input is silent, and the render says so.
+    let path = scratch.write("p.oj", mono);
+    let (ok, said) = oj(&["render", &path, "--seconds", "0.1"]);
+    assert!(ok && said.contains("audio.in hears silence"), "{said}");
+    // A file at another rate is refused: nothing is resampled.
+    let (ok, said) = oj(&[
+        "render",
+        &path,
+        "--seconds",
+        "0.1",
+        "--input-file",
+        &file,
+        "--rate",
+        "44100",
+    ]);
+    assert!(!ok && said.contains("does not resample"), "{said}");
+    // The meter of the input says how loud it is.
+    let metered =
+        format!("{mono}node look ctl.probe\nwire mic.peak -> look.a\nwire mic.rms -> look.b\n");
+    let path = scratch.write("p.oj", &metered);
+    let values = scratch.path("v.csv");
+    let (ok, said) = oj(&[
+        "render",
+        &path,
+        "--seconds",
+        "0.2",
+        "--input-file",
+        &file,
+        "--values",
+        &values,
+    ]);
+    assert!(ok, "{said}");
+    let text = std::fs::read_to_string(&values).unwrap();
+    let last: Vec<f32> = text
+        .lines()
+        .last()
+        .unwrap()
+        .split(',')
+        .skip(2)
+        .map(|v| v.parse().unwrap())
+        .collect();
+    // Uniform noise from -0.5 to 0.5: a peak near 0.5 and an rms of 0.5/√3.
+    assert!(last[0] > 0.49 && last[0] <= 0.5, "{last:?}");
+    assert!((last[1] - 0.5 / 3f32.sqrt()).abs() < 0.01, "{last:?}");
+}
+
+#[test]
+fn a_served_patch_hears_its_input_in_time_and_passes_every_sample() {
+    // It counts what the input lost: it waits for the other served
+    // patches, and they for it.
+    let _alone = QUIET.write().unwrap_or_else(|e| e.into_inner());
+    let scratch = Scratch::new("hear-serve");
+    let input = noise(48_000, 1);
+    let file = scratch.path("in.wav");
+    oj::wav::write(Path::new(&file), &input, 1, 48_000).unwrap();
+    let patch = scratch.write(
+        "p.oj",
+        "node mic audio.in\nnode out audio.out\nwire mic.audio -> out.audio\n",
+    );
+    let capture = scratch.path("heard.wav");
+    let serving = Serving::start(
+        &patch,
+        &[
+            "--device",
+            "null",
+            "--capture",
+            &capture,
+            "--input-file",
+            &file,
+        ],
+    );
+    std::thread::sleep(Duration::from_millis(1800));
+    let (ok, said) = oj(&["tell", &patch, "audio"]);
+    assert!(ok, "{said}");
+    let line = said.lines().find(|l| l.starts_with("input ")).expect(&said);
+    let fields: std::collections::HashMap<&str, &str> = line
+        .split_whitespace()
+        .filter_map(|w| w.split_once('='))
+        .collect();
+    assert!(line.contains("in.wav\""), "{line}");
+    assert_eq!(
+        (fields["short"], fields["skipped"], fields["dropped"]),
+        ("0", "0", "0"),
+        "{line}"
+    );
+    let behind: f64 = fields["latency_ms"].parse().unwrap();
+    assert!(behind > 0.0 && behind < 40.0, "{line}");
+    serving.stop(&patch);
+    // The card heard the file from its first frame to its last, every
+    // sample as it was, on both sides of a mono patch.
+    let (channels, heard) = wav(&capture);
+    assert_eq!(channels, 2);
+    let left: Vec<f32> = heard.iter().step_by(2).copied().collect();
+    let start = left
+        .iter()
+        .position(|s| *s == input[0])
+        .expect("the input is heard");
+    assert!(
+        left.len() >= start + input.len(),
+        "the file was not heard to its end"
+    );
+    assert_eq!(&left[start..start + input.len()], &input[..]);
+    // It reached the card one round trip after it was taken: what the
+    // input keeps plus what the output does, here well under 0.2 s.
+    assert!(start < 9_600, "heard {start} frames late");
+}
+
+#[test]
+fn inputs_are_listed_and_one_that_cannot_be_heard_is_refused_clearly() {
+    let (ok, said) = oj(&["devices"]);
+    assert!(ok && said.contains("\ninput null\t"), "{said}");
+    let scratch = Scratch::new("hear-refused");
+    let patch = scratch.write(
+        "p.oj",
+        "node mic audio.in\nnode out audio.out\nwire mic.audio -> out.audio\n",
+    );
+    let file = scratch.path("in.wav");
+    oj::wav::write(Path::new(&file), &[0.0; 100], 1, 44_100).unwrap();
+    let (ok, said) = oj(&["serve", &patch, "--device", "null", "--input-file", &file]);
+    assert!(!ok && said.contains("does not resample"), "{said}");
+    #[cfg(not(feature = "cpal"))]
+    {
+        let (ok, said) = oj(&["serve", &patch, "--device", "null", "--input", "default"]);
+        assert!(!ok && said.contains("--features cpal"), "{said}");
+    }
+    assert!(!Path::new(&format!("{patch}.sock")).exists());
+}
+
+/// A kind that gives one trigger at `at` seconds.
+const CUE: (&str, &str) = (
+    "kind test.cue\nin at value default=0.1 min=0 max=100\nout cue event trigger\n",
+    "pub struct State { n: u32, done: u32 }\npub fn process(s: &mut State, p: &Ports) {\n    \
+     let due = (p.value(IN_AT) * p.sample_rate + 0.5) as u32;\n    \
+     for frame in 0..p.frames {\n        \
+     if s.done == 0 && s.n + frame as u32 >= due {\n            p.emit(OUT_CUE, Event::trigger(frame, 1.0));\n            s.done = 1;\n        }\n    }\n    \
+     s.n += p.frames as u32;\n}\n",
+);
+
+/// A gate that is open from `at` until `until`, a block at a time.
+const WINDOW: (&str, &str) = (
+    "kind test.window\nin at value default=0.1 min=0 max=100\nin until value default=0.2 min=0 max=100\nout gate value\n",
+    "pub struct State { n: u32 }\npub fn process(s: &mut State, p: &Ports) {\n    \
+     let from = (p.value(IN_AT) * p.sample_rate + 0.5) as u32;\n    \
+     let to = (p.value(IN_UNTIL) * p.sample_rate + 0.5) as u32;\n    \
+     p.set(OUT_GATE, if s.n >= from && s.n < to { 1.0 } else { 0.0 });\n    \
+     s.n += p.frames as u32;\n}\n",
+);
+
+fn with_window(scratch: &Scratch) {
+    scratch.write("kinds/test.window/kind.oj", WINDOW.0);
+    scratch.write("kinds/test.window/kind.rs", WINDOW.1);
+    scratch.write("kinds/test.window/README.md", "A test kind.\n");
+}
+
+fn with_cue(scratch: &Scratch) {
+    scratch.write("kinds/test.cue/kind.oj", CUE.0);
+    scratch.write("kinds/test.cue/kind.rs", CUE.1);
+    scratch.write("kinds/test.cue/README.md", "A test kind.\n");
+}
+
+#[test]
+fn a_recorder_takes_what_it_hears_between_start_and_stop_and_a_sampler_plays_it() {
+    let scratch = Scratch::new("record");
+    with_cue(&scratch);
+    let input = noise(48_000, 2);
+    let file = scratch.path("in.wav");
+    oj::wav::write(Path::new(&file), &input, 2, 48_000).unwrap();
+    // Recorded from 0.1 s to 0.3 s, and played back from 0.5 s.
+    let patch = scratch.write(
+        "p.oj",
+        "node mic audio.in\nnode rec audio.recorder\nnode on test.cue at=0.1\nnode off test.cue at=0.3\n\
+         node again test.cue at=0.5\nnode play audio.sample\nnode out audio.out\n\
+         wire mic.stereo -> rec.audio\nwire on.cue -> rec.start\nwire off.cue -> rec.stop\n\
+         wire rec.take -> play.sample\nwire again.cue -> play.play\nwire play.audio -> out.audio\n",
+    );
+    let takes = scratch.path("takes");
+    let out = scratch.path("out.wav");
+    let (ok, said) = oj(&[
+        "render",
+        &patch,
+        "--seconds",
+        "1",
+        "--input-file",
+        &file,
+        "--takes",
+        &takes,
+        "--out",
+        &out,
+    ]);
+    assert!(ok, "{said}");
+    assert!(said.contains("the take of rec"), "{said}");
+    // The take is a stereo WAV of exactly the 0.2 s between the two cues,
+    // sample for sample.
+    let take = std::fs::read(Path::new(&takes).join("rec-1.wav")).unwrap();
+    let sound = oj::wav::parse(&take).unwrap();
+    assert_eq!((sound.channels, sound.rate), (2, 48_000));
+    assert_eq!(sound.samples, &input[2 * 4_800..2 * 14_400]);
+    // Named by its hash, as a blob constant names it.
+    let hash = oj::hash::hex(&oj::hash::of(&take));
+    assert!(said.contains(&format!("blob:{hash}")), "{said}");
+    // A sampler given the take plays it from 0.5 s on.
+    let (_, heard) = wav(&out);
+    assert_eq!(
+        &heard[2 * 24_000..2 * 33_600],
+        &input[2 * 4_800..2 * 14_400]
+    );
+    assert!(heard[..2 * 24_000].iter().all(|s| *s == 0.0));
+}
+
+#[test]
+fn a_gate_records_while_it_is_open_and_a_take_stops_at_its_longest() {
+    let scratch = Scratch::new("gate");
+    with_cue(&scratch);
+    let input = noise(48_000, 1);
+    let file = scratch.path("in.wav");
+    oj::wav::write(Path::new(&file), &input, 1, 48_000).unwrap();
+    let render = |patch: &str| -> String {
+        let path = scratch.write("p.oj", patch);
+        let takes = scratch.path("takes");
+        let _ = std::fs::remove_dir_all(&takes);
+        let (ok, said) = oj(&[
+            "render",
+            &path,
+            "--seconds",
+            "1",
+            "--input-file",
+            &file,
+            "--takes",
+            &takes,
+        ]);
+        assert!(ok, "{said}");
+        said
+    };
+    let take = |n: usize| -> Vec<f32> {
+        let bytes =
+            std::fs::read(Path::new(&scratch.path("takes")).join(format!("rec-{n}.wav"))).unwrap();
+        oj::wav::parse(&bytes).unwrap().samples
+    };
+    // A gate held open from the first block: the take runs to the end of
+    // the render, where it is ended.
+    render("node mic audio.in\nnode rec audio.recorder gate=1\nnode out audio.out\nwire mic.audio -> rec.audio\nwire mic.audio -> out.audio\n");
+    assert_eq!(take(1), input);
+    // At most `seconds`: the take ends there, and a gate still open does
+    // not start another.
+    let said = render("node mic audio.in\nnode rec audio.recorder gate=1 seconds=0.25\nnode out audio.out\nwire mic.audio -> rec.audio\nwire mic.audio -> out.audio\n");
+    assert_eq!(take(1), &input[..12_000]);
+    assert!(!said.contains("rec-2"), "{said}");
+    // A start, a take that ends at its longest, and a stop after it with
+    // nothing recording, which makes no take.
+    render(
+        "node mic audio.in\nnode rec audio.recorder seconds=0.1\nnode a test.cue at=0.1\nnode b test.cue at=0.3\n\
+         node out audio.out\nwire mic.audio -> rec.audio\nwire mic.audio -> out.audio\nwire a.cue -> rec.start\nwire b.cue -> rec.stop\n",
+    );
+    assert_eq!(take(1), &input[4_800..9_600]);
+    let second = Path::new(&scratch.path("takes")).join("rec-2.wav");
+    assert!(
+        !second.exists(),
+        "a stop with nothing recording made a take"
+    );
+}
+
+#[test]
+fn a_render_never_writes_a_take_over_its_sound() {
+    let scratch = Scratch::new("record-out");
+    let input = noise(4_800, 1);
+    let file = scratch.path("in.wav");
+    oj::wav::write(Path::new(&file), &input, 1, 48_000).unwrap();
+    let patch = scratch.write(
+        "p.oj",
+        "node mic audio.in\nnode rec audio.recorder gate=1\nnode out audio.out\nwire mic.audio -> rec.audio\nwire mic.audio -> out.audio\n",
+    );
+    let takes = scratch.path("takes");
+    std::fs::create_dir_all(&takes).unwrap();
+    let render = |out: &str| {
+        oj(&[
+            "render",
+            &patch,
+            "--seconds",
+            "0.1",
+            "--input-file",
+            &file,
+            "--takes",
+            &takes,
+            "--out",
+            out,
+        ])
+    };
+    let (ok, said) = render(&format!("{takes}/./rec-1.wav"));
+    assert!(!ok, "{said}");
+    assert!(said.contains("give them different places"), "{said}");
+    assert!(!Path::new(&takes).join("rec-1.wav").exists(), "{said}");
+    // A take whose file is a link to the sound, there already or not yet,
+    // would write through it.
+    #[cfg(unix)]
+    for there in [true, false] {
+        let mix = scratch.path("linked.wav");
+        let link = Path::new(&takes).join("rec-1.wav");
+        let _ = std::fs::remove_file(&mix);
+        let _ = std::fs::remove_file(&link);
+        if there {
+            std::fs::write(&mix, b"the mix").unwrap();
+        }
+        std::os::unix::fs::symlink(&mix, &link).unwrap();
+        let (ok, said) = render(&mix);
+        assert!(!ok, "there: {there}: {said}");
+        assert!(said.contains("give them different places"), "{said}");
+        assert_eq!(std::fs::read(&mix).ok(), there.then(|| b"the mix".to_vec()));
+        std::fs::remove_file(&link).unwrap();
+    }
+    // Elsewhere, both are written.
+    let (ok, said) = render(&scratch.path("mix.wav"));
+    assert!(ok, "{said}");
+    assert!(Path::new(&takes).join("rec-1.wav").exists(), "{said}");
+    assert!(Path::new(&scratch.path("mix.wav")).exists(), "{said}");
+}
+
+#[test]
+fn a_take_in_a_render_lines_up_with_the_patch_when_a_path_is_late() {
+    let scratch = Scratch::new("record-late");
+    with_cue(&scratch);
+    with_window(&scratch);
+    let input = noise(48_000, 1);
+    let file = scratch.path("in.wav");
+    oj::wav::write(Path::new(&file), &input, 1, 48_000).unwrap();
+    // The output hears the input through a convolution, 256 frames late,
+    // so the recorder, which ends a path, hears it that late too. The
+    // render leaves those frames out of the take as it does of its sound.
+    let late = "node mic audio.in\nnode conv audio.convolution mix=0\nnode out audio.out\n\
+                wire mic.audio -> conv.audio\nwire conv.audio -> out.audio\nwire mic.audio -> rec.audio\n";
+    let render = |rec: &str| -> (String, Vec<f32>) {
+        let patch = scratch.write("p.oj", &format!("{rec}{late}"));
+        let takes = scratch.path("takes");
+        let _ = std::fs::remove_dir_all(&takes);
+        let (ok, said) = oj(&[
+            "render",
+            &patch,
+            "--seconds",
+            "1",
+            "--input-file",
+            &file,
+            "--takes",
+            &takes,
+        ]);
+        assert!(ok, "{said}");
+        let bytes = std::fs::read(Path::new(&takes).join("rec-1.wav")).unwrap();
+        (said, oj::wav::parse(&bytes).unwrap().samples)
+    };
+    // A gate held open from the first block takes the input from its
+    // first frame to its last, as it does with no late path.
+    let (said, take) = render("node rec audio.recorder gate=1\n");
+    assert!(said.contains("256"), "the render says it is late: {said}");
+    assert_eq!(take, input);
+    // Triggers come as late as the sound: 0.1 s to 0.3 s is still that.
+    let (_, take) = render(
+        "node rec audio.recorder\nnode on test.cue at=0.1\nnode off test.cue at=0.3\n\
+         wire on.cue -> rec.start\nwire off.cue -> rec.stop\n",
+    );
+    assert_eq!(take, &input[4_800..14_400]);
+    // A gate is a value, which the engine does not delay: the recorder
+    // moves its edges as late as its stream, so 0.1 s to 0.2 s is that too.
+    let (_, take) = render(
+        "node rec audio.recorder\nnode w test.window at=0.1 until=0.2\nwire w.gate -> rec.gate\n",
+    );
+    assert_eq!(take, &input[4_800..9_600]);
+}
+
+#[test]
+fn a_served_recorder_keeps_each_take_beside_the_patch_and_says_its_name() {
+    let _quiet = QUIET.read().unwrap_or_else(|e| e.into_inner());
+    let scratch = Scratch::new("record-serve");
+    let input = noise(96_000, 1);
+    let file = scratch.path("in.wav");
+    oj::wav::write(Path::new(&file), &input, 1, 48_000).unwrap();
+    let patch = scratch.write(
+        "p.oj",
+        "node mic audio.in\nnode rec audio.recorder\nnode out audio.out\nwire mic.audio -> rec.audio\nwire mic.audio -> out.audio\n",
+    );
+    let serving = Serving::start(&patch, &["--device", "null", "--input-file", &file]);
+    // The input is silent until the engine holds enough of it to start:
+    // the gate opens once a tenth of a second of it has come, so that the
+    // take is all input. A loaded computer starts the service later than
+    // `tell` reaches it.
+    let started = Instant::now();
+    while input_taken(&patch) < 4_800 {
+        assert!(started.elapsed().as_secs() < 10, "the input never came");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let (ok, said) = oj(&["tell", &patch, "set rec.gate 1"]);
+    assert!(ok, "{said}");
+    std::thread::sleep(Duration::from_millis(500));
+    let (ok, said) = oj(&["tell", &patch, "set rec.gate 0", "--listen", "1.5"]);
+    assert!(ok, "{said}");
+    let line = said
+        .lines()
+        .find(|l| l.starts_with("recorded rec blob:"))
+        .expect(&said);
+    let words: Vec<&str> = line.split_whitespace().collect();
+    let hash = &words[2]["blob:".len().."blob:".len() + 64];
+    let seconds: f32 = words[3].parse().unwrap();
+    assert!((0.3..1.5).contains(&seconds), "{line}");
+    serving.stop(&patch);
+    // The take lies beside the patch under its hash, and holds a piece of
+    // the input, sample for sample.
+    let kept = std::fs::read(Path::new(&format!("{patch}.blobs")).join(hash)).unwrap();
+    assert_eq!(oj::hash::hex(&oj::hash::of(&kept)), hash);
+    let take = oj::wav::parse(&kept).unwrap().samples;
+    assert!(
+        (take.len() as f32 / 48_000.0 - seconds).abs() < 0.001,
+        "{line}"
+    );
+    // A sample of the noise may come again earlier in it, so the piece is
+    // found by all of it.
+    let found = input.windows(take.len()).any(|piece| piece == &take[..]);
+    assert!(found, "the take is a piece of the input, sample for sample");
 }

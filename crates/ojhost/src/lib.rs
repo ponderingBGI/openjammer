@@ -41,7 +41,7 @@ mod node;
 mod scan;
 
 pub use backend::take_latency_rescan_request;
-pub use backend::{HostedEvent, ParamGesture};
+pub use backend::{HostedEvent, MainThreadWaits, ParamGesture};
 pub use descriptor::{
     HostedAudioPort, HostedParam, HostedPortConfig, PluginDescriptor, PluginFormat, PortCounts,
 };

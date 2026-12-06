@@ -20,7 +20,12 @@ pub const PRELUDE: &str = include_str!("kind_prelude.rs");
 
 /// Kinds the host provides itself, because they touch the outside world.
 const HOST_KINDS: &[&str] = &[
-    "kind audio.out\nin audio stream formats=1,2",
+    // Where a patch is heard. Its manifest and README lie in `oj/host`.
+    include_str!("../host/audio.out/kind.oj"),
+    // What a sound card's input takes, in a served patch.
+    include_str!("../host/audio.in/kind.oj"),
+    // A stream recorded into stored bytes.
+    include_str!("../host/audio.recorder/kind.oj"),
     "kind ctl.probe\nclock own\nin rate value default=50 min=1 max=1000 unit=Hz\n\
      in a value\nin b value\nin c value\nin d value",
     "kind ctl.print\nclock own\nin rate value default=10 min=1 max=1000 unit=Hz\n\
@@ -150,7 +155,7 @@ fn remember_built(version: &[u8; 32], module: &[u8]) {
 /// Add every file of a worker's folder to a hash, each with its name. A
 /// worker can read and run any file in its folder, so every one of them is
 /// part of its version: hidden files and the README too.
-fn hash_folder(dir: &Path, hash: &mut crate::hash::Sha256) -> Result<(), String> {
+pub(crate) fn hash_folder(dir: &Path, hash: &mut crate::hash::Sha256) -> Result<(), String> {
     let mut files = Vec::new();
     let mut folders = vec![dir.to_path_buf()];
     while let Some(folder) = folders.pop() {
@@ -246,6 +251,9 @@ pub struct Found {
     module: Option<Vec<u8>>,
     /// Whether it was found among the frozen kinds of a patch.
     frozen: bool,
+    /// For a plugin kind, the plugin it stands for. Such a kind has no
+    /// folder of source: the host runs it.
+    pub plugin: Option<crate::plugins::Plugin>,
 }
 
 impl Found {
@@ -321,6 +329,12 @@ pub fn roots(patch: Option<&Path>, extra: &[PathBuf]) -> Vec<PathBuf> {
     if let Some(home) = std::env::var_os("HOME") {
         roots.push(Path::new(&home).join(".config/openjammer/kinds"));
     }
+    // The plugins found on this computer, and then the copies of their
+    // manifests a patch keeps, which stand in for a plugin that is missing.
+    roots.extend(crate::plugins::index_dir());
+    if let Some(patch) = patch {
+        roots.push(crate::plugins::kept_dir(patch));
+    }
     roots.push(shipped_root());
     // Clean paths read better in listings and errors.
     roots
@@ -348,9 +362,12 @@ impl Library {
                     inner: None,
                     module: None,
                     frozen: false,
+                    plugin: None,
                 },
             );
         }
+        // Plugins whose file is gone, kept for after every root.
+        let mut gone: Vec<Found> = Vec::new();
         for root in roots {
             // A root that does not exist is normal: most are optional. One that
             // exists and cannot be read would silently hand its kinds' names to
@@ -379,6 +396,42 @@ impl Library {
             let mut dirs: Vec<PathBuf> = Vec::new();
             for entry in entries {
                 match entry {
+                    // A plugin's kind is read by itself, beside the others.
+                    Ok(entry) if entry.path().join(crate::plugins::PLUGIN_FILE).is_file() => {
+                        let dir = entry.path();
+                        match crate::plugins::read_kind(&dir) {
+                            Ok((spec, manifest, mut plugin)) => {
+                                let found = |plugin| Found {
+                                    spec,
+                                    dir: None,
+                                    manifest,
+                                    inner: None,
+                                    module: None,
+                                    frozen: false,
+                                    plugin: Some(plugin),
+                                };
+                                // A plugin whose file is gone is missing: a
+                                // copy a patch keeps stands in for it first.
+                                match plugin.file.as_deref().is_some_and(|f| !f.exists()) {
+                                    true => {
+                                        plugin.file = None;
+                                        gone.push(found(plugin));
+                                    }
+                                    false => {
+                                        let found = found(plugin);
+                                        lib.kinds.entry(found.spec.id.clone()).or_insert(found);
+                                    }
+                                }
+                            }
+                            // A kind of source may keep a file of that name.
+                            Err(_) if dir.join("kind.oj").is_file() && read(&dir).is_ok() => {
+                                dirs.push(dir)
+                            }
+                            Err(problem) => {
+                                lib.problems.push(format!("{}: {problem}", dir.display()))
+                            }
+                        }
+                    }
                     Ok(entry) if entry.path().join("kind.oj").is_file() => dirs.push(entry.path()),
                     Ok(_) => {}
                     Err(e) => lib.problems.push(format!("{}: {e}", root.display())),
@@ -392,6 +445,25 @@ impl Library {
                     }
                     Err(problem) => lib.problems.push(format!("{}: {problem}", dir.display())),
                 }
+            }
+        }
+        for found in gone {
+            lib.kinds.entry(found.spec.id.clone()).or_insert(found);
+        }
+        // A patch may have chosen which parameters of a plugin are its
+        // ports: the kind is made again with those.
+        for (id, found) in lib.kinds.iter_mut() {
+            let Some(plugin) = &found.plugin else {
+                continue;
+            };
+            match crate::plugins::chosen_kind(roots, id, plugin.file.clone()) {
+                None => {}
+                Some(Ok((spec, manifest, plugin))) => {
+                    found.spec = spec;
+                    found.manifest = manifest;
+                    found.plugin = Some(plugin);
+                }
+                Some(Err(problem)) => lib.problems.push(problem),
             }
         }
         lib
@@ -736,6 +808,18 @@ impl Library {
                     self.allowed(id).unwrap_or(false)
                 );
             }
+            if let Some(plugin) = &found.plugin {
+                let _ = write!(
+                    more,
+                    ",\"plugin\":{{\"format\":{},\"id\":{},\"name\":{},\"vendor\":{},\"instrument\":{},\"installed\":{}}}",
+                    quote(&plugin.format),
+                    quote(&plugin.id),
+                    quote(&plugin.name),
+                    quote(&plugin.vendor),
+                    plugin.instrument,
+                    plugin.file.is_some()
+                );
+            }
             let _ = write!(
                 out,
                 "{}\n  {{\"id\":{},\"dir\":{dir},\"in\":[{}],\"out\":[{}]{more}}}",
@@ -765,6 +849,13 @@ fn read(dir: &Path) -> Result<Found, String> {
             "the folder must be named after its kind, '{}'",
             spec.id
         ));
+    }
+    if spec.host {
+        return Err(
+            "kind.oj: only the kinds oj runs itself say 'host'; a kind in a folder is built \
+             from its source or run by a worker"
+                .to_string(),
+        );
     }
     if spec.worker.is_empty() && !spec.needs.is_empty() {
         return Err(
@@ -820,6 +911,7 @@ fn read(dir: &Path) -> Result<Found, String> {
         inner,
         module: None,
         frozen: false,
+        plugin: None,
     })
 }
 

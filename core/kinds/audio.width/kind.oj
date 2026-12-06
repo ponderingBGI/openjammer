@@ -1,0 +1,4 @@
+kind audio.width
+in  audio stream formats=2
+in  width value default=1 min=0 max=2
+out audio stream formats=2 fail=bypass

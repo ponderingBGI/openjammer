@@ -208,6 +208,17 @@ impl Session {
                         }
                     }
                 }
+                // The kinds made of patches name blobs too: the program
+                // the patch compiles to holds every one it runs with.
+                if let Ok(program) = compile(&self.main.patch, &self.kinds) {
+                    for (_, hash) in &program.stored {
+                        let hex = oj_core::hash::hex(hash);
+                        let named = |l: &String| l.starts_with(&format!("missing blob:{hex}"));
+                        if !self.stage.has(hash) && !lines.iter().any(named) {
+                            lines.push(format!("missing blob:{hex}"));
+                        }
+                    }
+                }
                 Ok(lines)
             }
             ["watch", port] if !layout => {
@@ -244,7 +255,13 @@ impl Session {
                 Ok(lines)
             }
             ["load"] => {
-                let patch = Patch::parse(body).map_err(|errors| texts(&errors))?;
+                // Read knowing the kinds, as the file is: a `kind` op drops
+                // what does not fit the new kind, as one made here does.
+                let patch = match layout {
+                    true => Patch::parse(body),
+                    false => Patch::parse_with(body, &self.kinds),
+                }
+                .map_err(|errors| texts(&errors))?;
                 let problems = self.problems(layout, &patch);
                 if !problems.is_empty() {
                     return Err(problems);
@@ -290,7 +307,12 @@ impl Session {
                 }
                 Ok(lines)
             }
-            [word, ..] if matches!(*word, "node" | "del" | "wire" | "unwire" | "set" | "unset") => {
+            [word, ..]
+                if matches!(
+                    *word,
+                    "node" | "del" | "wire" | "unwire" | "set" | "unset" | "kind"
+                ) =>
+            {
                 self.op(layout, rest, now)
             }
             _ => Err(vec![format!(
@@ -324,10 +346,16 @@ impl Session {
         let sound = self
             .problems(layout, &self.side_ref(layout).patch)
             .is_empty();
-        let undo = self
+        // A swap drops what does not fit the new kind: the kinds are
+        // looked at for that op alone.
+        let kinds = match op {
+            Op::Kind { .. } => self.kinds.clone(),
+            _ => Kinds::new(),
+        };
+        let (dropped, undo) = self
             .side(layout)
             .patch
-            .apply(&op)
+            .apply_with(&op, &kinds)
             .map_err(|e| vec![e.to_string()])?;
         let problems = self.problems(layout, &self.side_ref(layout).patch);
         if sound && !problems.is_empty() {
@@ -338,6 +366,11 @@ impl Session {
         }
         let mut lines: Vec<String> = undo.iter().map(|op| format!("undo {op}")).collect();
         lines.extend(self.stamp(layout, &op, now));
+        // What the swap dropped is said and stamped as ops of their own.
+        for drop in &dropped {
+            lines.push(format!("op {drop}"));
+            lines.extend(self.stamp(layout, drop, now));
+        }
         Ok(lines)
     }
 
@@ -369,7 +402,9 @@ impl Session {
             clock.see(&stamped.stamp);
             side.doc.merge(stamped);
         }
-        let merged = side.doc.patch();
+        // A value set at the same time as a swap stays only where the new
+        // kind has its port.
+        let merged = side.doc.patch_with(&self.kinds);
         let said = if layout { "layout" } else { "op" };
         let mut lines: Vec<String> = diff(&side.patch, &merged)
             .iter()
@@ -522,6 +557,42 @@ mod tests {
     }
 
     #[test]
+    fn a_run_starts_every_output_again_and_an_edit_keeps_it() {
+        let mut s = session();
+        assert_eq!(s.say("load\nnode out audio.out", 0), "ok");
+        assert_eq!(s.say("run 48000", 0), "ok");
+        block(&mut s);
+        assert_eq!(s.stage().outlets_held(), 1);
+        // An edit keeps where the fader is, so it moves on from there.
+        assert!(s.say("node x audio.saw", 0).ends_with("ok"));
+        block(&mut s);
+        assert_eq!(s.stage().outlets_held(), 1);
+        // An output that becomes another kind lets its fader go, so it
+        // starts again at its volume when it is an output once more.
+        assert!(s.say("kind out audio.gain", 0).ends_with("ok"));
+        block(&mut s);
+        assert_eq!(s.stage().outlets_held(), 0);
+        assert!(s.say("kind out audio.out", 0).ends_with("ok"));
+        block(&mut s);
+        assert_eq!(s.stage().outlets_held(), 1);
+        // A run starts again: the output starts at its volume.
+        assert_eq!(s.say("run 48000", 0), "ok");
+        assert_eq!(s.stage().outlets_held(), 0);
+    }
+
+    #[test]
+    fn a_loaded_patch_drops_what_a_swap_in_it_does_not_fit() {
+        let mut s = session();
+        assert_eq!(s.say("kind\nkind ctl.one\nout value value", 0), "ok");
+        // The saw's frequency is wired, then the saw becomes a gain, which
+        // has no frequency: the wire goes with the swap, as in the file.
+        let patch = "node c ctl.one\nnode x audio.saw\nnode out audio.out\n\
+                     wire c.value -> x.freq\nwire x.audio -> out.audio\nkind x audio.gain";
+        assert_eq!(s.say(&format!("load\n{patch}"), 0), "ok");
+        assert_eq!(s.say("check", 0), "ok");
+    }
+
+    #[test]
     fn a_module_is_used_only_for_the_kind_it_was_loaded_for() {
         let mut s = Session::new();
         assert_eq!(s.say("kind\nkind t.one\nout value value", 0), "ok");
@@ -644,6 +715,44 @@ mod tests {
         assert_eq!(s.say(&format!("inside t.wrap\n{inside}"), 0), "ok");
         block(&mut s);
         assert_eq!(s.say("watch w/b.value", 0), "value w/b.value 0\nok");
+    }
+
+    #[test]
+    fn missing_names_the_blobs_of_patches_inside_kinds() {
+        let mut s = Session::new();
+        for kind in [
+            "kind t.read\nin data value bytes\nout value value",
+            "kind t.wrap\nout value value <- r.value",
+        ] {
+            assert_eq!(s.say(&format!("kind\n{kind}"), 0), "ok");
+        }
+        let hash = oj_core::hash::of(b"inside");
+        let hex = oj_core::hash::hex(&hash);
+        let inside = format!("node r t.read\nset r.data blob:{hex}");
+        assert_eq!(s.say(&format!("inside t.wrap\n{inside}"), 0), "ok");
+        assert_eq!(s.say("load\nnode w t.wrap", 0), "ok");
+        assert_eq!(s.say("missing", 0), format!("missing blob:{hex}\nok"));
+    }
+
+    #[test]
+    fn blobs_that_no_running_patch_names_are_let_go_past_a_budget() {
+        let mut s = Session::new();
+        assert_eq!(s.say("kind\nkind t.read\nin data value bytes", 0), "ok");
+        let bytes = |fill: u8| oj_core::Blob::from(vec![fill; 400_000]);
+        let hashes: Vec<[u8; 32]> = (1..=4u8)
+            .map(|fill| oj_core::hash::of(&bytes(fill)))
+            .collect();
+        for (fill, hash) in (1..=4u8).zip(&hashes) {
+            s.stage().give(*hash, bytes(fill));
+        }
+        let hex = oj_core::hash::hex(&hashes[0]);
+        let patch = format!("node r t.read\nset r.data blob:{hex}");
+        assert_eq!(s.say(&format!("load\n{patch}"), 0), "ok");
+        assert_eq!(s.say("run 48000", 0), "ok");
+        // The one the patch names is kept; the others fit the budget again.
+        assert!(s.stage().has(&hashes[0]));
+        let kept = hashes[1..].iter().filter(|h| s.stage().has(h)).count();
+        assert!(kept < 3, "{kept} kept");
     }
 
     #[test]
