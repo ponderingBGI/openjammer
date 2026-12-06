@@ -836,23 +836,26 @@ fn ending(format: &str) -> Option<&'static str> {
 }
 
 /// The formats the host program hosts, as it says (`oj-plughost formats`).
-/// A host from before it could say hosts CLAP only.
-pub fn host_formats(host: &Path) -> Result<Vec<String>, String> {
-    let said = Command::new(host)
+/// A host from before it could say hosts CLAP only; so is one that cannot be
+/// asked, whose probe then says why it cannot run.
+pub fn host_formats(host: &Path) -> Vec<String> {
+    let clap = || vec!["clap".to_string()];
+    let Ok(said) = Command::new(host)
         .arg("formats")
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()
-        .map_err(|e| format!("cannot start {}: {e}", host.display()))?;
+    else {
+        return clap();
+    };
     if !said.status.success() {
-        return Ok(vec!["clap".to_string()]);
+        return clap();
     }
     let text = String::from_utf8_lossy(&said.stdout);
-    Ok(text
-        .split_whitespace()
+    text.split_whitespace()
         .filter(|f| FORMATS.contains(f))
         .map(String::from)
-        .collect())
+        .collect()
 }
 
 /// Plugin files under `dir` of the formats in `formats`: a file or a bundle
@@ -1233,7 +1236,7 @@ pub fn scan_retrying(
     let cannot = |e: std::io::Error| format!("{}: {e}", index.display());
     std::fs::create_dir_all(index).map_err(cannot)?;
     let seen = read_seen(index);
-    let formats = host_formats(host)?;
+    let formats = host_formats(host);
     let mut files = Vec::new();
     let mut scanned = Scanned::default();
     for dir in dirs {
