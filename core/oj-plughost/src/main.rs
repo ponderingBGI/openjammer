@@ -18,7 +18,7 @@
 //!
 //! | Request | Answer |
 //! |---|---|
-//! | `open <n> <rate> <max block> <region> <plugin id> <file>` | `opened <n> <latency>` or `failed <n> <reason>` |
+//! | `open <n> <rate> <max block> <region> <plugin id> <file>` | `opened <n> <latency> <confined>` or `failed <n> <reason>` |
 //! | `state-get <n>` | `state <n> <length>`, the bytes and a new line |
 //! | `state-set <n> <length>`, the bytes and a new line | `ok <n>` or `failed <n> <reason>` |
 //! | `close <n>` | `closed <n>` |
@@ -397,7 +397,11 @@ fn answer(
                     if let Some(old) = instances.insert(n, instance) {
                         old.close();
                     }
-                    format!("opened\t{n}\t{latency}\n").into_bytes()
+                    // Whether `oj` confined this process before it became
+                    // this program, as its helper said.
+                    let confined = std::env::var("OJ_CONFINED").unwrap_or_default() == "yes";
+                    let confined = if confined { "confined" } else { "unconfined" };
+                    format!("opened\t{n}\t{latency}\t{confined}\n").into_bytes()
                 }
                 Err(why) => format!("failed\t{n}\t{}\n", field(&why)).into_bytes(),
             }

@@ -164,7 +164,8 @@ pub fn worker_helper(mut args: impl Iterator<Item = OsString>) -> i32 {
             }
         }
     };
-    if !confine_worker(&read, &write, net == "net") {
+    let confined = confine_worker(&read, &write, net == "net");
+    if !confined {
         if must == "must" {
             eprintln!("{WORKER_UNCONFINED}, and {REQUIRE} is set, so it was not started");
             return 1;
@@ -172,9 +173,11 @@ pub fn worker_helper(mut args: impl Iterator<Item = OsString>) -> i32 {
         eprintln!("{WORKER_UNCONFINED}");
     }
     // The helper becomes the program where the system allows it, so that
-    // stopping the worker stops the program and not only this helper.
+    // stopping the worker stops the program and not only this helper. The
+    // program is told whether it is confined, so that it can say so.
     let mut run = Command::new(&program);
-    run.args(args);
+    run.args(args)
+        .env("OJ_CONFINED", if confined { "yes" } else { "no" });
     #[cfg(unix)]
     let failed = std::os::unix::process::CommandExt::exec(&mut run);
     #[cfg(not(unix))]

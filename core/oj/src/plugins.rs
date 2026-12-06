@@ -48,6 +48,11 @@ pub const PARAMS_FILE: &str = "params";
 /// chose as ports, by index, one a line, in the order of the ports.
 pub const PORTS_FILE: &str = "ports";
 
+/// Set to run plugin hosts unconfined in the open trust mode, for a plugin
+/// that needs files outside its folder (its presets, its licence). The
+/// cautious mode does not hear it.
+pub const UNCONFINED: &str = "OJ_PLUGINS_UNCONFINED";
+
 /// How long a probe of one file may take.
 const PROBE_PATIENCE: Duration = Duration::from_secs(20);
 
@@ -581,6 +586,81 @@ pub fn chosen_kind(
     )
 }
 
+/// The SHA-256 of a plugin's file, as `sha256sum` gives it, or of a
+/// bundle's files and their names. Kept for as long as the file's size and
+/// time do not change, so that a patch that is edited does not read a large
+/// plugin again.
+pub fn file_hash(file: &Path) -> Result<[u8; 32], String> {
+    type Seen = HashMap<PathBuf, (String, [u8; 32])>;
+    static SEEN: std::sync::OnceLock<std::sync::Mutex<Seen>> = std::sync::OnceLock::new();
+    let seen = SEEN.get_or_init(Default::default);
+    let now = stamp(file);
+    if let Some((was, hash)) = seen.lock().unwrap_or_else(|e| e.into_inner()).get(file) {
+        if *was == now {
+            return Ok(*hash);
+        }
+    }
+    let cannot = |e: std::io::Error| format!("{}: {e}", file.display());
+    let mut hash = crate::hash::Sha256::default();
+    if file.is_dir() {
+        crate::kinds::hash_folder(file, &mut hash)?;
+    } else {
+        let mut read = std::fs::File::open(file).map_err(cannot)?;
+        let mut buffer = vec![0u8; 1 << 16];
+        loop {
+            match read.read(&mut buffer).map_err(cannot)? {
+                0 => break,
+                n => {
+                    hash.update(&buffer[..n]);
+                }
+            }
+        }
+    }
+    let hash = hash.finish();
+    seen.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(file.to_path_buf(), (now, hash));
+    Ok(hash)
+}
+
+/// The line of the grants file that allows a plugin file to run in the
+/// cautious trust mode: `allow-plugin <SHA-256 of the file> <kind>`.
+fn grant_line(kind: &str, hash: &[u8; 32]) -> String {
+    format!("allow-plugin {} {kind}", crate::hash::hex(hash))
+}
+
+/// Whether the person allowed this exact plugin file to run in the
+/// cautious trust mode. A changed file is another one and is not allowed.
+pub fn granted(file: &Path) -> Result<bool, String> {
+    let hash = crate::hash::hex(&file_hash(file)?);
+    let text = std::fs::read_to_string(crate::kinds::grants_file()).unwrap_or_default();
+    Ok(text.lines().any(|line| {
+        let mut words = line.split_whitespace();
+        words.next() == Some("allow-plugin") && words.next() == Some(hash.as_str())
+    }))
+}
+
+/// Allow this exact plugin file to run in the cautious trust mode, writing
+/// the line into the grants file. Returns the file's hash.
+pub fn grant(kind: &str, file: &Path) -> Result<String, String> {
+    let hash = file_hash(file)?;
+    if !granted(file)? {
+        let grants = crate::kinds::grants_file();
+        let mut text = std::fs::read_to_string(&grants).unwrap_or_default();
+        if !text.is_empty() && !text.ends_with('\n') {
+            text.push('\n');
+        }
+        text.push_str(&grant_line(kind, &hash));
+        text.push('\n');
+        grants
+            .parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| std::fs::write(&grants, text))
+            .map_err(|e| format!("{}: {e}", grants.display()))?;
+    }
+    Ok(crate::hash::hex(&hash))
+}
+
 /// The folders a scan looks in: those in `CLAP_PATH`, then the standard ones.
 pub fn standard_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
@@ -716,9 +796,71 @@ fn read_seen(index: &Path) -> BTreeMap<PathBuf, Seen> {
     seen
 }
 
+/// The command that runs the plugin host `program` for the plugin `file`.
+/// Where the system allows it, the host is confined as a worker is: it
+/// reads the system, the plugin's folder and its own, writes only `dir`,
+/// and opens no socket but a local one. With `must`, a host that cannot be
+/// confined is not started. Arguments for the host follow.
+fn host_command(program: &Path, file: &Path, dir: &Path, must: bool) -> Result<Command, String> {
+    let unconfined = std::env::var_os(UNCONFINED).is_some() && !must;
+    let helper =
+        crate::kinds::Library::helper().filter(|_| cfg!(target_os = "linux") && !unconfined);
+    if helper.is_none() && must {
+        return Err(format!(
+            "the plugin host cannot be confined on this system, and the trust mode or {} asks that it be",
+            crate::confine::REQUIRE
+        ));
+    }
+    let Some(oj) = helper else {
+        let mut run = Command::new(program);
+        run.env("TMPDIR", dir);
+        return Ok(run);
+    };
+    let mut run = Command::new(oj);
+    // The plugin's folder: a bundle, or the folder of its file.
+    let folder = match file.is_dir() {
+        true => file.to_path_buf(),
+        false => file.parent().unwrap_or(file).to_path_buf(),
+    };
+    run.arg(crate::worker::WORKER_WORD)
+        .arg(dir)
+        .arg(&folder)
+        .arg("no-net")
+        .arg(if must { "must" } else { "may" });
+    if let Some(own) = program.parent() {
+        run.arg("--read").arg(own);
+    }
+    // An editor reaches the display through its socket, which needs no
+    // file right, and with its cookie, which does.
+    let cookie = std::env::var_os("XAUTHORITY")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| Path::new(&h).join(".Xauthority")));
+    if let Some(cookie) = cookie.filter(|c| c.is_file()) {
+        run.arg("--read").arg(cookie);
+    }
+    run.arg("--").arg(program).env("TMPDIR", dir);
+    Ok(run)
+}
+
+/// Whether the trust mode, or the person, asks that native code run only
+/// confined.
+fn must_confine() -> Result<bool, String> {
+    Ok(crate::trust::mode()? != crate::trust::Mode::Open
+        || std::env::var_os(crate::confine::REQUIRE).is_some())
+}
+
 /// Probe one file in a process of its own, for at most [`PROBE_PATIENCE`].
 fn probe(host: &Path, file: &Path) -> Result<Vec<Probed>, String> {
-    let mut child = Command::new(host)
+    // A probe loads the plugin, so it is confined as its host will be.
+    let dir = std::env::temp_dir().join(format!("oj-probe-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let probed = probe_in(host, file, &dir);
+    let _ = std::fs::remove_dir_all(&dir);
+    probed
+}
+
+fn probe_in(host: &Path, file: &Path, dir: &Path) -> Result<Vec<Probed>, String> {
+    let mut child = host_command(host, file, dir, must_confine()?)?
         .arg("probe")
         .arg(file)
         .stdin(Stdio::null())
@@ -929,6 +1071,9 @@ enum Answer {
 /// One `oj-plughost serve` process, for the plugins of one file.
 struct Process {
     child: Child,
+    /// The folder of its regions, the one folder it may write when it is
+    /// confined. It goes when the process does.
+    dir: PathBuf,
     stdin: Option<ChildStdin>,
     answers: Receiver<Answer>,
     /// What the host says of its own accord, between answers: what a
@@ -937,14 +1082,47 @@ struct Process {
 }
 
 impl Process {
-    fn start(program: &Path) -> Result<Process, String> {
-        let mut child = Command::new(program)
+    /// Start a host for the plugin `file`. Where the system allows it, the
+    /// host is confined as a worker is: it reads the system, the plugin's
+    /// folder and its own, writes only its folder of regions, and opens no
+    /// socket but a local one. With `must`, a host that cannot be confined
+    /// is not started.
+    fn start(program: &Path, file: &Path, must: bool) -> Result<Process, String> {
+        static STARTED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let shm = Path::new("/dev/shm");
+        let base = match shm.is_dir() {
+            true => shm.to_path_buf(),
+            false => std::env::temp_dir(),
+        };
+        let dir = base.join(format!(
+            "oj-plughost-{}-{}",
+            std::process::id(),
+            STARTED.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let mut run = match host_command(program, file, &dir, must) {
+            Ok(run) => run,
+            Err(e) => {
+                let _ = std::fs::remove_dir_all(&dir);
+                return Err(e);
+            }
+        };
+        let spawned = run
             .arg("serve")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
-            .spawn()
-            .map_err(|e| format!("cannot start the plugin host {}: {e}", program.display()))?;
+            .spawn();
+        let mut child = match spawned {
+            Ok(child) => child,
+            Err(e) => {
+                let _ = std::fs::remove_dir_all(&dir);
+                return Err(format!(
+                    "cannot start the plugin host {}: {e}",
+                    program.display()
+                ));
+            }
+        };
         let stdin = child.stdin.take();
         let stdout = child.stdout.take().expect("piped");
         let (tx, answers) = std::sync::mpsc::channel();
@@ -991,6 +1169,7 @@ impl Process {
         });
         Ok(Process {
             child,
+            dir,
             stdin,
             answers,
             told,
@@ -1038,6 +1217,7 @@ impl Process {
         self.stdin = None;
         let _ = self.child.kill();
         let _ = self.child.wait();
+        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 
@@ -1142,6 +1322,8 @@ struct Node {
     held: Vec<Option<(f32, Instant)>>,
     /// The plugin's editor is open.
     editor: bool,
+    /// Its host said it is confined.
+    confined: bool,
     /// The text of the `more` input it was last given, what it asks for,
     /// and the value each parameter with no port was last sent.
     more: Option<Blob>,
@@ -1283,6 +1465,7 @@ impl Hosts {
                     beat: (0, Instant::now()),
                     held: vec![None; plugin.params.len()],
                     editor: false,
+                    confined: false,
                     more: None,
                     wanted: Vec::new(),
                     more_sent: HashMap::new(),
@@ -1332,31 +1515,24 @@ impl Hosts {
             outs: n.plugin.outs,
             max_block: self.max_block as u32,
         };
-        let shm = Path::new("/dev/shm");
-        let dir = match shm.is_dir() {
-            true => shm.to_path_buf(),
-            false => std::env::temp_dir(),
-        };
         let instance = self.next;
         self.next += 1;
-        let stamp = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_nanos());
-        let path = dir.join(format!(
-            "oj-plugin-{}-{instance}-{stamp}",
-            std::process::id()
-        ));
         let alive = self
             .processes
             .get_mut(&file)
             .is_some_and(|process| process.gone().is_none());
         if !alive {
+            // Only the open trust mode runs a plugin host that is not
+            // confined, and only when the system cannot confine it or the
+            // person said so.
+            let must = must_confine()?;
             self.processes
-                .insert(file.clone(), Process::start(&program)?);
+                .insert(file.clone(), Process::start(&program, &file, must)?);
         }
+        let process = self.processes.get_mut(&file).expect("just put there");
+        let path = process.dir.join(format!("region-{instance}"));
         let region =
             Region::create(&path, shape).map_err(|e| format!("{}: {e}", path.display()))?;
-        let process = self.processes.get_mut(&file).expect("just put there");
         if !self.seen.contains(&file) {
             self.seen.push(file.clone());
             self.notes.push(format!(
@@ -1378,6 +1554,7 @@ impl Hosts {
         match answer? {
             Answer::Line(f) if f.first().map(String::as_str) == Some("opened") => {
                 n.latency = f.get(2).and_then(|l| l.parse().ok()).unwrap_or(0);
+                n.confined = f.get(3).map(String::as_str) == Some("confined");
                 self.latencies.push((node.to_string(), n.latency));
             }
             Answer::Line(f) if f.first().map(String::as_str) == Some("failed") => {
@@ -1605,7 +1782,7 @@ impl Hosts {
                     .and_then(|file| self.processes.get(file))
                     .map_or(0, |process| process.child.id());
                 format!(
-                    "plugin {node} {} {} latency={} blocks={} late={} pid={pid} editor={} {}",
+                    "plugin {node} {} {} latency={} blocks={} late={} pid={pid} editor={} confined={} {}",
                     n.kind,
                     match n.status {
                         Status::Fresh => "starting",
@@ -1617,6 +1794,7 @@ impl Hosts {
                     n.blocks,
                     n.late,
                     if n.editor { "open" } else { "closed" },
+                    if n.confined { "yes" } else { "no" },
                     oj_core::Const::Text(match &n.status {
                         Status::Stopped(why) => why.clone(),
                         Status::Missing => format!("Missing: {}", n.plugin.title()),

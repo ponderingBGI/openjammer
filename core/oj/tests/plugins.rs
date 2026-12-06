@@ -516,6 +516,92 @@ fn a_control_with_no_port_turned_in_the_editor_goes_into_more() {
     assert!(said.contains("param m 159 level_160 more"), "{said}");
 }
 
+/// What the gain plugin could reach, served with `env`: the words its saved
+/// state adds, and the `plugins` line.
+fn reached(s: &Scratch, name: &str, env: &[(&str, &str)]) -> (String, String) {
+    let patch = gain_patch(s, name, false);
+    let served = Serving::start_with(s, &patch, &[], env);
+    let report = served.wait_for("plugins", "running", Duration::from_secs(20));
+    let saved = served.tell(&["save", "g"]);
+    assert!(saved.contains("op set g.state blob:"), "{saved}");
+    let text = std::fs::read_to_string(&patch).unwrap();
+    let hash = text.lines().last().unwrap().split("blob:").nth(1).unwrap();
+    let hash = hash.split(':').next().unwrap();
+    let blobs = s.0.join(format!("{name}.blobs"));
+    let state = std::fs::read_to_string(blobs.join(hash)).unwrap();
+    (state, report)
+}
+
+#[test]
+fn a_plugin_host_reads_only_its_folder_and_opens_no_network() {
+    let s = Scratch::new("confined");
+    s.scan();
+    let secret = s.write("secret.txt", "not for plugins");
+    let snoop = [("OJ_TEST_SNOOP", secret.as_str())];
+    let (state, report) = reached(&s, "shut.oj", &snoop);
+    if report.contains("confined=no") {
+        eprintln!("skipped: this kernel cannot confine the plugin host");
+        return;
+    }
+    assert!(report.contains("confined=yes"), "{report}");
+    assert!(
+        state.ends_with(" read=denied write=denied net=denied"),
+        "{state}"
+    );
+    // The same plugin unconfined, as the open mode allows when asked:
+    // the checks above are real.
+    let open = [
+        ("OJ_TEST_SNOOP", secret.as_str()),
+        ("OJ_PLUGINS_UNCONFINED", "1"),
+    ];
+    let (state, report) = reached(&s, "open.oj", &open);
+    assert!(report.contains("confined=no"), "{report}");
+    assert!(state.ends_with(" read=ok write=ok net=ok"), "{state}");
+}
+
+#[test]
+fn in_cautious_mode_a_plugin_runs_only_when_its_file_is_allowed() {
+    let s = Scratch::new("cautious");
+    s.scan();
+    let patch = gain_patch(&s, "c.oj", false);
+    let grants = s.path("grants");
+    let out = s.path("c.wav");
+    let render = |env: &[(&str, &str)]| {
+        s.oj_with(&["render", &patch, "--seconds", "0.1", "--out", &out], env)
+    };
+    let cautious = [("OJ_TRUST", "cautious"), ("OJ_GRANTS", grants.as_str())];
+    let (ok, said) = render(&cautious);
+    assert!(!ok, "{said}");
+    assert!(
+        said.contains("the trust mode is cautious: this file")
+            && said.contains(&format!("oj grant {GAIN}")),
+        "{said}"
+    );
+    // Allowed by the SHA-256 of the file, as `oj grant` writes it (the test
+    // writes the line itself, into a grants file of its own).
+    let file = s.0.join("clap/oj-test.clap");
+    let hash = oj::hash::hex(&oj::hash::of(&std::fs::read(&file).unwrap()));
+    std::fs::write(&grants, format!("allow-plugin {hash} {GAIN}\n")).unwrap();
+    let (ok, said) = render(&cautious);
+    if said.contains("cannot be confined") {
+        // Cautious runs nothing unconfined: on a kernel that cannot confine
+        // the host, the plugin does not run, and says why.
+        assert!(!ok, "{said}");
+        eprintln!("skipped the rest: this kernel cannot confine the plugin host");
+        return;
+    }
+    assert!(ok, "{said}");
+    // Another file under the same name is not the one allowed.
+    let mut bytes = std::fs::read(&file).unwrap();
+    bytes.extend_from_slice(b"changed");
+    std::fs::write(&file, bytes).unwrap();
+    let (ok, said) = render(&cautious);
+    assert!(!ok && said.contains("is not allowed"), "{said}");
+    // Locked runs no plugin at all.
+    let (ok, said) = render(&[("OJ_TRUST", "locked"), ("OJ_GRANTS", grants.as_str())]);
+    assert!(!ok && said.contains("the trust mode is locked"), "{said}");
+}
+
 /// What `org.openjammer.test.tone` plays for key 69 from frame 0: the same
 /// arithmetic as the plugin, in the same order.
 fn tone(level: f64, velocity: f64, square: bool, frames: usize) -> Vec<f32> {
@@ -702,10 +788,21 @@ struct Serving<'a> {
 
 impl<'a> Serving<'a> {
     fn start(scratch: &'a Scratch, patch: &str, more: &[&str]) -> Serving<'a> {
+        Serving::start_with(scratch, patch, more, &[])
+    }
+
+    fn start_with(
+        scratch: &'a Scratch,
+        patch: &str,
+        more: &[&str],
+        env: &[(&str, &str)],
+    ) -> Serving<'a> {
         let mut args = vec!["serve", patch, "--device", "null"];
         args.extend_from_slice(more);
+        let mut env = env.to_vec();
+        env.push(("OJ_PLUGIN_DEADLINE_MS", "1000"));
         let child = scratch
-            .command(&args, &[("OJ_PLUGIN_DEADLINE_MS", "1000")])
+            .command(&args, &env)
             .stdout(Stdio::null())
             .spawn()
             .expect("oj serve starts");

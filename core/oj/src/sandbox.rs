@@ -383,12 +383,26 @@ impl Sandbox {
                 (None, _) if id == "keys.in" => Target::Notes(crate::notes::Source::Keys),
                 (None, _) if id == "midi.in" => Target::Notes(crate::notes::Source::Midi),
                 (None, _) if found.plugin.is_some() => {
-                    // A plugin is native code no sandbox holds: only the
-                    // open trust mode runs one, for now.
-                    if crate::trust::mode()? != crate::trust::Mode::Open {
-                        return Err(format!(
-                            "kind '{id}' is a plugin, which runs as native code outside the sandbox, and the trust mode is not open: plugins are not run in cautious or locked mode yet"
-                        ));
+                    // A plugin is native code no sandbox holds. The cautious
+                    // mode runs one only when the person allowed that very
+                    // file; the locked mode none. A plugin that is missing
+                    // here runs no code: its stub plays in every mode.
+                    let file = found.plugin.as_ref().and_then(|p| p.file.as_deref());
+                    match (crate::trust::mode()?, file) {
+                        (crate::trust::Mode::Open, _) | (_, None) => {}
+                        (crate::trust::Mode::Cautious, Some(file)) => {
+                            if !crate::plugins::granted(file)? {
+                                return Err(format!(
+                                    "kind '{id}' is a plugin, which runs as native code outside the sandbox, and the trust mode is cautious: this file ({}) is not allowed. If you trust it, allow it with: oj grant {id}",
+                                    file.display()
+                                ));
+                            }
+                        }
+                        (crate::trust::Mode::Locked, Some(_)) => {
+                            return Err(format!(
+                                "kind '{id}' is a plugin, which runs as native code outside the sandbox, and the trust mode is locked: plugins do not run"
+                            ));
+                        }
                     }
                     Target::Plugin
                 }

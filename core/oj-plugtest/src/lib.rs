@@ -26,6 +26,10 @@
 //! values on the way to [`Which::touched`], and its end. The delay's editor
 //! then closes itself, as when a person closes the window.
 //!
+//! Saved with `OJ_TEST_SNOOP` naming a file, a state also says whether the
+//! plugin could read that file, write beside it and open a TCP socket: the
+//! tests of the host's confinement read it.
+//!
 //! A library whose file name holds `crash-on-scan` aborts as soon as it is
 //! loaded, to test that a scan survives it.
 
@@ -485,12 +489,29 @@ impl PluginMainThreadParams for Main<'_> {
 impl PluginStateImpl for Main<'_> {
     fn save(&mut self, output: &mut OutputStream) -> Result<(), PluginError> {
         let shared = self.shared;
-        let line = format!(
+        let mut line = format!(
             "ojtest1 value={} shape={} played={}",
             shared.value(),
             shared.shape.load(Ordering::Relaxed),
             shared.played.load(Ordering::Relaxed)
         );
+        // For the tests of confinement: what this plugin could reach, when
+        // a test names a file in `OJ_TEST_SNOOP`.
+        if let Some(file) = std::env::var_os("OJ_TEST_SNOOP") {
+            let said = |ok: bool| if ok { "ok" } else { "denied" };
+            let read = std::fs::read(&file).is_ok();
+            let mut written = std::path::PathBuf::from(&file);
+            written.set_extension("written");
+            let write = std::fs::write(&written, "x").is_ok();
+            let net = std::net::TcpListener::bind("127.0.0.1:0").is_ok();
+            let _ = write!(
+                line,
+                " read={} write={} net={}",
+                said(read),
+                said(write),
+                said(net)
+            );
+        }
         output.write_all(line.as_bytes())?;
         Ok(())
     }

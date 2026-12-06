@@ -150,7 +150,7 @@ fn remember_built(version: &[u8; 32], module: &[u8]) {
 /// Add every file of a worker's folder to a hash, each with its name. A
 /// worker can read and run any file in its folder, so every one of them is
 /// part of its version: hidden files and the README too.
-fn hash_folder(dir: &Path, hash: &mut crate::hash::Sha256) -> Result<(), String> {
+pub(crate) fn hash_folder(dir: &Path, hash: &mut crate::hash::Sha256) -> Result<(), String> {
     let mut files = Vec::new();
     let mut folders = vec![dir.to_path_buf()];
     while let Some(folder) = folders.pop() {

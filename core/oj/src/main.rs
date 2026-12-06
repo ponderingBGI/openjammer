@@ -812,6 +812,26 @@ fn grant(kind: &str, patch: Option<&Path>, args: &Args) -> Outcome {
         .kinds
         .get(kind)
         .ok_or_else(|| vec![format!("unknown kind '{kind}'")])?;
+    if let Some(plugin) = &found.plugin {
+        // A plugin is allowed by the hash of its file, for the cautious
+        // trust mode: the same file under any name, and no other.
+        let file = plugin.file.as_ref().ok_or_else(|| {
+            vec![format!(
+                "{kind} is a plugin that is not on this computer: there is no file to allow"
+            )]
+        })?;
+        let hash = oj::plugins::grant(kind, file).map_err(|e| vec![e])?;
+        println!(
+            "{kind} is {} ({}), native code that runs in a host process beside the engine",
+            plugin.title(),
+            file.display()
+        );
+        println!(
+            "allowed, for this file only (SHA-256 {hash}), in {}",
+            kinds::grants_file().display()
+        );
+        return Ok(());
+    }
     if found.spec.worker.is_empty() {
         println!("{kind} runs in the sandbox and can reach nothing, so there is nothing to allow");
         return Ok(());
