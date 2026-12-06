@@ -1,0 +1,23 @@
+# The old app's keys, strings and winds, as audio.voice families, playing
+# one step line together: keys as drawn, strings an octave down, winds
+# (the reed family) on top.
+# Render it:  oj render examples/voice.oj --seconds 4 --out voice.wav
+
+node beat    ctl.pulse   rate=3
+node steps   note.steps  s1=60 s2=64 s3=67 s4=72 s5=67 s6=64 s7=62 s8=-1 velocity=0.8
+node keys    audio.voice family=0 level=0.5
+node strings audio.voice family=8 transpose=-12 attack=0.08 release=0.4 level=0.5
+node winds   audio.voice family=10 transpose=12 attack=0.03 level=0.3
+node mix     audio.mix
+node mix2    audio.mix
+node out     audio.out
+
+wire beat.tick     -> steps.step
+wire steps.notes   -> keys.notes
+wire steps.notes   -> strings.notes
+wire steps.notes   -> winds.notes
+wire keys.audio    -> mix.a
+wire strings.audio -> mix.b
+wire mix.audio     -> mix2.a
+wire winds.audio   -> mix2.b
+wire mix2.audio    -> out.audio
