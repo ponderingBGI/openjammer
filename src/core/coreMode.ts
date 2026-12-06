@@ -13,6 +13,8 @@ import { CoreOutputs } from '../components/Nodes/CoreOutputs';
 import { toggleCoreTransport, usePillTransport } from './coreTransport';
 
 export { startCoreMode } from './coreGraph';
+export { followDesktopEngine } from './desktopEngine';
+export { tauriBridge } from './desktopBridge';
 
 /** What the top pill and Space need of the patch's transport (`coreTransport.ts`). */
 const transport = { usePillTransport, toggleCoreTransport };

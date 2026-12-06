@@ -12,13 +12,15 @@ import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { Banner, Button, Input } from '@openjammer/oj-ui';
 import { useCoreRuntime } from '../../core/coreRuntime';
-import { noticeToast, parseDoor, statusView } from '../../core/coreStatusView';
+import { desktopEngineView, noticeToast, parseDoor, statusView } from '../../core/coreStatusView';
+import { restartDesktopEngine } from '../../core/desktopEngine';
 import './CoreStatusHost.css';
 
 export function CoreStatusHost() {
     const binding = useCoreRuntime((state) => state.binding);
     const status = useCoreRuntime((state) => state.status);
     const detail = useCoreRuntime((state) => state.detail);
+    const engine = useCoreRuntime((state) => state.engine);
     const [door, setDoor] = useState('');
     const [wrongDoor, setWrongDoor] = useState(false);
 
@@ -32,7 +34,26 @@ export function CoreStatusHost() {
         });
     }, [binding]);
 
-    const view = statusView(status, detail);
+    // In the desktop app the app runs the engine: its state comes first, and the
+    // app brings each new door itself, so nobody is asked to paste one.
+    const engineView = engine ? desktopEngineView(engine) : null;
+    if (engineView) {
+        return <aside className="core-status" aria-label="Engine connection" data-core-status={`engine-${engine!.state}`}>
+            <Banner
+                tone={engineView.tone}
+                title={engineView.title}
+                message={engineView.message}
+                actions={engineView.offerRestart
+                    ? <Button variant="primary" onClick={() => {
+                        restartDesktopEngine().catch((error: unknown) => {
+                            toast.error('The engine could not be started', { description: error instanceof Error ? error.message : String(error) });
+                        });
+                    }}>Start the engine again</Button>
+                    : undefined}
+            />
+        </aside>;
+    }
+    const view = statusView(status, detail, engine !== undefined);
     if (!view) return null;
 
     const reconnect = () => {

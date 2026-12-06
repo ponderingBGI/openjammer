@@ -36,6 +36,16 @@ export function readCoreTarget(location: { search: string; hash: string }): Core
     return { url: `ws://${url.host}`, word };
 }
 
+/**
+ * Whether the door comes from the desktop app rather than the address:
+ * `?core=1&desktop=1`, the page the app opens in core mode. The app hands the
+ * page the door over IPC (`desktopEngine.ts`), so the word is never in the address.
+ */
+export function isDesktopCore(location: { search: string }): boolean {
+    const query = new URLSearchParams(location.search);
+    return query.get('core') === '1' && query.get('desktop') === '1';
+}
+
 let cached: boolean | undefined;
 
 /** Whether this page runs on the new core. Read once: the switch never flips while the page lives. */

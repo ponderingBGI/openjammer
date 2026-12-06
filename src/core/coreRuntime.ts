@@ -11,6 +11,7 @@ import { create } from 'zustand';
 import type { CoreStatus } from './CoreSession';
 import type { CoreGraphBinding } from './coreGraph';
 import type { CoreValueHub } from './coreValues';
+import type { DesktopEngineStatus } from './desktopEngine';
 
 export interface CoreRuntimeState {
     binding: CoreGraphBinding | null;
@@ -19,6 +20,8 @@ export interface CoreRuntimeState {
     status: CoreStatus;
     /** Why the status is what it is, when the session said (a refusal, a loss). */
     detail?: string;
+    /** The desktop app's engine process (`?core=1&desktop=1` only). */
+    engine?: DesktopEngineStatus;
 }
 
 export const useCoreRuntime = create<CoreRuntimeState>(() => ({ binding: null, hub: null, status: 'idle' }));

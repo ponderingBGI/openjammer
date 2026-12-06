@@ -7,6 +7,7 @@
 import type { CoreStatus } from './CoreSession';
 import type { CoreNotice } from './coreGraph';
 import { readCoreTarget } from './coreSwitch';
+import type { DesktopEngineStatus } from './desktopEngine';
 
 /** The banner for a state that is not "talking to the engine". */
 export interface CoreStatusView {
@@ -21,8 +22,12 @@ export interface CoreStatusView {
     askForDoor: boolean;
 }
 
-/** The banner for a status, or null when nothing needs saying. */
-export function statusView(status: CoreStatus, detail?: string): CoreStatusView | null {
+/**
+ * The banner for a status, or null when nothing needs saying. In the desktop
+ * app (`desktop`) the app hands the page each new door itself, so nobody is
+ * asked to paste one.
+ */
+export function statusView(status: CoreStatus, detail?: string, desktop = false): CoreStatusView | null {
     switch (status) {
         case 'live':
         case 'idle':
@@ -30,6 +35,14 @@ export function statusView(status: CoreStatus, detail?: string): CoreStatusView 
         case 'connecting':
             return { tone: 'info', title: 'Connecting to the engine', message: 'The patch shows once the engine answers.', askForDoor: false };
         case 'retrying':
+            if (desktop) {
+                return {
+                    tone: 'warning',
+                    title: 'Reconnecting to the engine',
+                    message: `${detail ? `${capital(detail)}. ` : ''}Trying again; edits made until it answers are not kept.`,
+                    askForDoor: false,
+                };
+            }
             return {
                 tone: 'warning',
                 title: 'Reconnecting to the engine',
@@ -37,6 +50,14 @@ export function statusView(status: CoreStatus, detail?: string): CoreStatusView 
                 askForDoor: true,
             };
         case 'refused':
+            if (desktop) {
+                return {
+                    tone: 'warning',
+                    title: 'Reconnecting to the engine',
+                    message: 'The app started the engine again, with a new word; the page takes it as soon as the app hands it over.',
+                    askForDoor: false,
+                };
+            }
             return {
                 tone: 'danger',
                 title: 'The engine did not take this page’s word',
@@ -45,6 +66,59 @@ export function statusView(status: CoreStatus, detail?: string): CoreStatusView 
             };
         case 'closed':
             return { tone: 'info', title: 'Not connected to the engine', message: detail ? capital(detail) : 'The conversation was closed.', askForDoor: false };
+    }
+}
+
+/** The banner for the desktop app's engine process, when it is not serving. */
+export interface DesktopEngineView {
+    tone: 'warning' | 'danger' | 'info';
+    title: string;
+    message: string;
+    /** Offer to start the engine again: the app gave up on it. */
+    offerRestart: boolean;
+}
+
+/** The name a person knows a patch by: its file name. */
+export function patchName(path: string): string {
+    return path.split(/[\\/]/).filter(Boolean).pop() ?? path;
+}
+
+/**
+ * The banner for the app's engine (`?core=1&desktop=1`): null while it serves,
+ * when the connection's own banner (`statusView`) speaks instead.
+ */
+export function desktopEngineView(engine: DesktopEngineStatus): DesktopEngineView | null {
+    const name = engine.patch ? patchName(engine.patch) : 'the patch';
+    switch (engine.state) {
+        case 'running':
+            return null;
+        case 'starting':
+            return {
+                tone: 'info',
+                title: 'Starting the engine',
+                message: `Serving ${name}. A first start builds the patch’s kinds, which takes a moment.`,
+                offerRestart: false,
+            };
+        case 'restarting': {
+            const seconds = Math.max(1, Math.round(engine.inMs / 1000));
+            return {
+                tone: 'warning',
+                title: 'The engine stopped',
+                message: `${capital(engine.reason)}. Starting it again in ${seconds} s (attempt ${engine.attempt} of ${engine.maxAttempts}). The patch stays on screen; edits made until it is back are not kept.`,
+                offerRestart: false,
+            };
+        }
+        case 'gave-up':
+            return {
+                tone: 'danger',
+                title: 'The engine is not running',
+                message: engine.attempts > 0
+                    ? `${capital(engine.reason)}. It was started again ${engine.attempts} times and did not stay up.`
+                    : capital(engine.reason),
+                offerRestart: true,
+            };
+        case 'stopped':
+            return { tone: 'info', title: 'The engine has stopped', message: `${name} is no longer served.`, offerRestart: false };
     }
 }
 
