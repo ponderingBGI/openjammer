@@ -14,6 +14,7 @@ import { installE2EBridge } from './test/e2eBridge'
 import { PluginWindowShell } from './components/Plugins/PluginWindowShell'
 import { isCoreMode, readCoreTarget } from './core/coreSwitch'
 import { startCoreMode } from './core/coreGraph'
+import { useCoreRuntime } from './core/coreRuntime'
 
 // Route every console.* line into the DevLog ring (and thereby the AI agent's
 // get_logs tool) before anything else logs. Idempotent + StrictMode-safe.
@@ -48,6 +49,8 @@ if (isCoreMode()) {
     if (target) void startCoreMode(target)
   } catch (error) {
     console.error('[core] the switch is on but the engine cannot be reached:', error)
+    // Said on screen too (CoreStatusHost), not only in the console.
+    useCoreRuntime.setState({ status: 'closed', detail: error instanceof Error ? error.message : String(error) })
   }
 }
 

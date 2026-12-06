@@ -33,9 +33,10 @@ export function CoreStatusHost() {
     }, [binding]);
 
     const view = statusView(status, detail);
-    if (!view || !binding) return null;
+    if (!view) return null;
 
     const reconnect = () => {
+        if (!binding) return;
         const target = parseDoor(door);
         if (!target) {
             setWrongDoor(true);
@@ -61,7 +62,7 @@ export function CoreStatusHost() {
             tone={view.tone}
             title={view.title}
             message={view.message}
-            actions={view.askForDoor
+            actions={view.askForDoor && binding
                 ? <form className="core-status__door" onSubmit={(event) => { event.preventDefault(); reconnect(); }}>
                     <Input
                         aria-label="New engine door"

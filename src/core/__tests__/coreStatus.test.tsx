@@ -81,4 +81,12 @@ describe('CoreStatusHost', () => {
         expect(window.location.search).toBe('?core=1&engine=127.0.0.1:41999');
         expect(window.location.hash).toBe('#n3wword');
     });
+
+    it('says why when the switch is on but the address cannot be used, with no engine to talk to', () => {
+        useCoreRuntime.setState({ binding: null, status: 'closed', detail: 'core=1 needs engine=<address of the WebSocket door> (from <patch>.ws)' });
+        render(<CoreStatusHost />);
+        expect(screen.getByText('Not connected to the engine')).toBeTruthy();
+        expect(screen.getByText(/needs engine=/)).toBeTruthy();
+        expect(screen.queryByLabelText('New engine door')).toBeNull();
+    });
 });
