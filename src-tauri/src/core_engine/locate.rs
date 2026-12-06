@@ -588,12 +588,13 @@ mod tests {
     fn the_development_core_folder_is_the_repositorys() {
         // A development build finds the repo's core/; a release build (also
         // `cargo test --release`) looks only in its resources.
+        let debug = cfg!(debug_assertions);
         match dev_core() {
             Some(core) => {
-                assert!(cfg!(debug_assertions));
+                assert!(debug, "a release build found {}", core.display());
                 assert!(core.join("oj/Cargo.toml").is_file(), "{}", core.display());
             }
-            None => assert!(!cfg!(debug_assertions)),
+            None => assert!(!debug, "a development build found no core/"),
         }
     }
 }
