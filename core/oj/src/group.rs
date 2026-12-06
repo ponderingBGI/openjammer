@@ -7,7 +7,7 @@
 //! one an output that comes from it. One node of the new kind takes the
 //! nodes' place, and the crossing wires come to it. The layout keeps where
 //! things stood: the places of the nodes go inside with them, and the new
-//! node stands where the group's top left stood.
+//! node stands where the node nearest the group's top left stood.
 //!
 //! These are plain functions over a patch, its layout and the kinds. The
 //! service writes the kind's files and makes the ops as one edit.
@@ -284,7 +284,12 @@ pub fn group(
             continue;
         };
         let (x, y) = (number(&place.sets, "x"), number(&place.sets, "y"));
-        corner = Some(corner.map_or((x, y), |(cx, cy)| (cx.min(x), cy.min(y))));
+        // Where the member nearest the top left stood: a place a node had,
+        // so the group does not land on a node outside that stood in the
+        // corner of the members' bounds.
+        if corner.is_none_or(|(cx, cy)| x + y < cx + cy) {
+            corner = Some((x, y));
+        }
         let put = Op::Node {
             id: node.id.clone(),
             kind: "place".to_string(),
@@ -444,14 +449,17 @@ pub fn ungroup(
         })
         .unwrap_or_default();
     if !places.is_empty() {
-        let left = places
+        // The node nearest the top left inside comes where the group stands,
+        // as grouping put the group where that node stood, and the rest keep
+        // where they stand from it.
+        let (left, top) = places
             .iter()
-            .map(|p| number(&p.sets, "x"))
-            .fold(f32::INFINITY, f32::min);
-        let top = places
-            .iter()
-            .map(|p| number(&p.sets, "y"))
-            .fold(f32::INFINITY, f32::min);
+            .map(|p| (number(&p.sets, "x"), number(&p.sets, "y")))
+            .fold(None, |best: Option<(f32, f32)>, (x, y)| match best {
+                Some((bx, by)) if bx + by <= x + y => Some((bx, by)),
+                _ => Some((x, y)),
+            })
+            .unwrap_or_default();
         let (dx, dy) = match here {
             Some(place) => (
                 number(&place.sets, "x") - left,
@@ -549,7 +557,7 @@ wire lp.audio -> out.audio
         let layout_ops: Vec<String> = made.layout_ops.iter().map(ToString::to_string).collect();
         assert_eq!(
             layout_ops,
-            ["del osc", "del lp", "node voice place x=100 y=10"]
+            ["del osc", "del lp", "node voice place x=100 y=40"]
         );
         // The kind reads as a kind made of a patch.
         let spec = parse_kind(&made.manifest).unwrap();
