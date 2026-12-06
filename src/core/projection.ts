@@ -24,19 +24,9 @@ import { AI_MANIFEST_PARAMS_KEY } from '../engine/dynamicRegistry';
 import { getNodeDefinition } from '../engine/registry';
 import { faceData, faceForKind, faceValues, facesForType, kindForFaceData, OLD_TYPES_AS_LIVE_KIND, ownedKeys, type FaceEntry } from './faces';
 import { formatNumber, parseConst, printConst, quoteText, splitRef, type CoreDoc, type Kind, type KindPort } from './protocol';
+import { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX } from './nodeKeys';
 
-/** The open id prefix a generic face is registered under in the dynamic registry. */
-export const CORE_PLUGIN_PREFIX = 'core:';
-
-/** The `data` key every projected node carries: the kind it runs. */
-export const CORE_KIND_KEY = 'coreKind';
-
-/**
- * The `data` key that says which inputs a wire feeds: `{ input: 'node.output' }`.
- * A driven input holds what the wire brings, not its constant, so a face shows
- * it as driven and offers no control for it.
- */
-export const CORE_DRIVEN_KEY = 'coreDriven';
+export { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX };
 
 /** Which inputs a wire feeds, and from where, for every node at once: one pass over the wires. */
 export function drivenByNode(model: CoreModel): Map<string, Record<string, string>> {
@@ -168,17 +158,39 @@ export function followedOutput(model: CoreModel, id: string, port: KindPort): st
     return found === undefined ? undefined : `${found}.${port.from.slice(at + 1)}`;
 }
 
-/** The ports of a node. A node whose kind is unknown gets the ports its wires name. */
+/**
+ * What the canvas adds to an output's socket id when the kind has an input of
+ * the same name (`audio.gain` hears `audio` and makes `audio`). The canvas
+ * finds a socket by node and id alone, so two sockets with one id would be one
+ * socket to it: a drag from the output would pick up the input's cable. A core
+ * name never holds `:`, so the core's own name comes back by {@link corePortName}.
+ */
+const OUTPUT_SOCKET_SUFFIX = ':out';
+
+/** The core port name a canvas socket id stands for. */
+export function corePortName(socketId: string): string {
+    return socketId.endsWith(OUTPUT_SOCKET_SUFFIX) ? socketId.slice(0, -OUTPUT_SOCKET_SUFFIX.length) : socketId;
+}
+
+function outputSocketId(name: string, inputs: ReadonlySet<string>): string {
+    return inputs.has(name) ? `${name}${OUTPUT_SOCKET_SUFFIX}` : name;
+}
+
+/**
+ * The ports of a node, with ids unique on the node (see {@link corePortName}).
+ * A node whose kind is unknown gets the ports its wires name.
+ */
 export function portsOf(model: CoreModel, id: string): PortDefinition[] {
     const node = model.patch.nodes.get(id);
     const kind = node ? model.kinds.get(node.kind) : undefined;
     if (kind) {
+        const inputs = new Set(kind.in.map((port) => port.name));
         return [
             ...kind.in.map((port): PortDefinition => {
                 const follows = followedOutput(model, id, port);
                 return { id: port.name, name: title(port.name), type: connectionTypeOf(port), direction: 'input', ...(follows ? { follows } : {}) };
             }),
-            ...kind.out.map((port): PortDefinition => ({ id: port.name, name: title(port.name), type: connectionTypeOf(port), direction: 'output' })),
+            ...kind.out.map((port): PortDefinition => ({ id: outputSocketId(port.name, inputs), name: title(port.name), type: connectionTypeOf(port), direction: 'output' })),
         ];
     }
     const ins = new Set<string>();
@@ -189,7 +201,7 @@ export function portsOf(model: CoreModel, id: string): PortDefinition[] {
     }
     return [
         ...[...ins].map((name): PortDefinition => ({ id: name, name: title(name), type: 'universal', direction: 'input' })),
-        ...[...outs].map((name): PortDefinition => ({ id: name, name: title(name), type: 'universal', direction: 'output' })),
+        ...[...outs].map((name): PortDefinition => ({ id: outputSocketId(name, ins), name: title(name), type: 'universal', direction: 'output' })),
     ];
 }
 
@@ -450,10 +462,12 @@ export function projectGraph(model: CoreModel, overlay: CoreOverlay): GraphSlice
         const [sourceNodeId, sourcePortId] = splitRef(from);
         const [targetNodeId, targetPortId] = splitRef(to);
         const sourceKind = model.kinds.get(model.patch.nodes.get(sourceNodeId)?.kind ?? '');
+        // The cable starts at the output's socket, which may not be the core's name.
+        const sourceSocket = nodes.get(sourceNodeId)?.ports.find((p) => p.direction === 'output' && corePortName(p.id) === sourcePortId)?.id;
         connections.set(to, {
             id: to,
             sourceNodeId,
-            sourcePortId,
+            sourcePortId: sourceSocket ?? sourcePortId,
             targetNodeId,
             targetPortId,
             type: connectionTypeOf(sourceKind?.out.find((p) => p.name === sourcePortId)),

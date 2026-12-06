@@ -8,6 +8,7 @@ import {
     addNodeLines,
     againLines,
     connectLines,
+    corePortName,
     CORE_KIND_KEY,
     dataLines,
     deleteLines,
@@ -96,7 +97,9 @@ describe('the face table', () => {
             const node = slice.nodes.get(`n${n}`)!;
             const kind = KINDS.get(id)!;
             expect(node.data.pluginLoadError, id).toBeUndefined();
-            expect(node.ports.map((p) => p.id), id).toEqual([...kind.in, ...kind.out].map((p) => p.name));
+            // Every port, in order, under a socket id unique on the node that names its core port.
+            expect(node.ports.map((p) => corePortName(p.id)), id).toEqual([...kind.in, ...kind.out].map((p) => p.name));
+            expect(new Set(node.ports.map((p) => p.id)).size, id).toBe(node.ports.length);
             if (faceForKind(id)) expect(node.pluginId, id).toBeUndefined();
             else expect(node.pluginId, id).toBe(`core:${id}`);
         });
@@ -182,10 +185,38 @@ describe('projecting a patch onto the graph store', () => {
         expect(slice.nodes.get('osc')!.data).toMatchObject({ freq: 110, level: 0.4 });
 
         expect(slice.connections.get('lp.cutoff')).toEqual({
-            id: 'lp.cutoff', sourceNodeId: 'sweep', sourcePortId: 'value', targetNodeId: 'lp', targetPortId: 'cutoff', type: 'control',
+            // ctl.scale hears `value` and makes `value`: its output's socket says so.
+            id: 'lp.cutoff', sourceNodeId: 'sweep', sourcePortId: 'value:out', targetNodeId: 'lp', targetPortId: 'cutoff', type: 'control',
         });
         expect(slice.connections.get('out.audio')!.type).toBe('audio');
         for (const node of slice.nodes.values()) expect(node.parentId).toBeNull();
+    });
+
+    it('gives an input and an output of the same name two sockets, and a wire its output socket', () => {
+        // audio.lowpass hears `audio` and makes `audio`: the canvas finds a socket by id alone.
+        const slice = projectGraph(model(WOBBLE), emptyOverlay());
+        const lp = slice.nodes.get('lp')!;
+        const ids = lp.ports.map((p) => p.id);
+        expect(new Set(ids).size).toBe(ids.length);
+        const input = lp.ports.find((p) => p.id === 'audio')!;
+        expect(input.direction).toBe('input');
+        const output = lp.ports.find((p) => p.direction === 'output')!;
+        expect(output).toMatchObject({ name: 'Audio', type: 'audio' });
+        expect(corePortName(output.id)).toBe('audio');
+
+        // The wire out of the filter starts at its output socket; the one into it ends at its input.
+        const out = slice.connections.get('out.audio')!;
+        expect(out).toMatchObject({ sourceNodeId: 'lp', sourcePortId: output.id, targetPortId: 'audio' });
+        expect(slice.connections.get('lp.audio')).toMatchObject({ sourceNodeId: 'osc', sourcePortId: 'audio', targetNodeId: 'lp', targetPortId: 'audio' });
+        // An output with no input of its name keeps the core's name.
+        expect(slice.nodes.get('osc')!.ports.find((p) => p.direction === 'output')!.id).toBe('audio');
+
+        // A kind the engine does not know gets the same treatment from its wires.
+        const unknown = projectGraph(model(['node a audio.saw', 'node fx my.fx', 'node out audio.out', 'wire a.audio -> fx.audio', 'wire fx.audio -> out.audio']), emptyOverlay());
+        const fxIds = unknown.nodes.get('fx')!.ports.map((p) => p.id);
+        expect(new Set(fxIds).size).toBe(2);
+        expect(corePortName(unknown.connections.get('out.audio')!.sourcePortId)).toBe('audio');
+        expect(unknown.connections.get('out.audio')!.sourcePortId).not.toBe('audio');
     });
 
     it('binds an existing face to the kind: an effect card reads the filter inputs', () => {

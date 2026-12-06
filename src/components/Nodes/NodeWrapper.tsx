@@ -62,11 +62,9 @@ import { resolveNodeDefinition } from '../../engine/registry';
 import { getDynamicPlugin, HOSTED_PLUGIN_DESCRIPTOR_KEY, type HostedPluginDescriptor } from '../../engine/dynamicRegistry';
 import { getInvoke, isTauri } from '../../ai/tauri';
 import { NodeFrame, NodeShell, PortRow } from '@openjammer/oj-ui';
-import { CORE_KIND_KEY, CORE_PLUGIN_PREFIX } from '../../core/projection';
+import { CORE_KIND_KEY, CORE_PLUGIN_PREFIX } from '../../core/nodeKeys';
 import { useCoreRuntime } from '../../core/coreRuntime';
-import { CoreOutputs } from './CoreOutputs';
-import { CoreDrivenList, CoreFace } from './CoreFace';
-import { CoreLivePanel } from './CoreLiveFaces';
+import { coreParts } from '../../core/coreParts';
 import { drivenFacePaths } from '../../core/faces';
 
 interface NodeWrapperProps {
@@ -430,7 +428,10 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     );
 
     const renderNodeContent = () => {
-        if (!coreKind) return renderFace();
+        // The core's parts come with its lazy chunk (`core/coreMode.ts`), loaded before a kind can resolve.
+        const core = coreKind ? coreParts() : null;
+        if (!coreKind || !core) return renderFace();
+        const { CoreDrivenList, CoreFace, CoreLivePanel, CoreOutputs } = core;
         // A core kind with no face of its own: the generic core face.
         const dynamic = node.pluginId?.startsWith(CORE_PLUGIN_PREFIX) ? getDynamicPlugin(node.pluginId) : undefined;
         if (dynamic && node.pluginId) {

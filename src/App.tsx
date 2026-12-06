@@ -64,7 +64,7 @@ import { ExportHost } from './components/Export';
 import { PianoRollSurfaceHost } from './components/PianoRoll';
 import { logger } from './utils/log';
 import { isCoreMode } from './core/coreSwitch';
-import { CoreStatusHost } from './components/CoreStatus/CoreStatusHost';
+import { coreParts } from './core/coreParts';
 import { getInvoke } from './ai/tauri';
 import './styles/global.css';
 
@@ -135,6 +135,8 @@ function App() {
   // On the core (`?core=1`) the page opens a patch the engine serves: the first
   // run would install a rig into that patch, so it does not open there.
   const showOnboarding = onboardingAnswers === null && !isCoreMode();
+  // The core's banner comes with its lazy chunk (`core/coreMode.ts`); `null` off the core.
+  const CoreStatusHost = coreParts()?.CoreStatusHost;
   const [toastTheme, setToastTheme] = useState<'light' | 'dark'>(() =>
     getSavedThemeId() === 'dark' ? 'dark' : 'light',
   );
@@ -685,7 +687,7 @@ function App() {
       {surface === 'canvas' && <HelpPanel />}
 
       {/* On the core (`?core=1`): the engine connection and its refusals, on screen. */}
-      {isCoreMode() && <CoreStatusHost />}
+      {CoreStatusHost && <CoreStatusHost />}
 
       {/* MIDI Integration - device detection, browser, and node creation */}
       <MIDIIntegration />

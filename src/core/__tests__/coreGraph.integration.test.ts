@@ -23,6 +23,7 @@ import { _resetCoreModeForTests } from '../coreSwitch';
 import { docFromLines, type CoreDoc } from '../protocol';
 import { getCommand, type ActionCtx } from '../../store/commandRegistry';
 import { kindActionId } from '../kindActions';
+import { beginConnectionFrom, completeConnectionAt } from '../../components/Nodes/connectionVerbs';
 
 // Vitest runs from the repository root (see vitest.config.ts).
 const CORE = join(process.cwd(), 'core');
@@ -298,5 +299,25 @@ describe.skipIf(!OJ)('the graph store on a served patch', () => {
         await settle();
         expect(patch().nodes.get('out')!.sets.get('mute')).toBe('1');
         expect(store().nodes.get('out')!.data).toMatchObject({ isMuted: true });
+    });
+
+    it('drags an effect\'s output to the speaker: the effect feeds it, and its own input cable stays', async () => {
+        // audio.filter hears `audio` and makes `audio`, and already has a cable in.
+        const fx = store().addNode('effect', { x: 600, y: 1500 }, null, { effectType: 'filter' });
+        await settle();
+        store().addConnection('osc', 'audio', fx, 'audio');
+        await settle();
+        expect(patch().wires.get(`${fx}.audio`)).toBe('osc.audio');
+
+        // The player's gesture: press on the effect's output socket, release on the speaker's input.
+        const effect = store().nodes.get(fx)!;
+        const output = effect.ports.find((p) => p.direction === 'output' && p.type === 'audio')!;
+        beginConnectionFrom(effect, output.id);
+        expect(completeConnectionAt(store().nodes.get('out')!, 'audio').ok).toBe(true);
+        await settle();
+
+        expect(patch().wires.get('out.audio')).toBe(`${fx}.audio`);
+        expect(patch().wires.get(`${fx}.audio`)).toBe('osc.audio');
+        expect(store().connections.get('out.audio')).toMatchObject({ sourceNodeId: fx, sourcePortId: output.id });
     });
 });

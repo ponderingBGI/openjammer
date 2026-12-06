@@ -41,6 +41,7 @@ import {
     addNodeLines,
     againLines,
     connectLines,
+    corePortName,
     CORE_PLUGIN_PREFIX,
     dataLines,
     deleteLines,
@@ -435,7 +436,8 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         addConnection: (sourceNodeId, sourcePortId, targetNodeId, targetPortId, replacingConnectionId) => {
             const to = `${targetNodeId}.${targetPortId}`;
             const build = () => {
-                const lines = connectLines(model(), `${sourceNodeId}.${sourcePortId}`, to);
+                // The canvas names an output by its socket id; the engine by the kind's port name.
+                const lines = connectLines(model(), `${sourceNodeId}.${corePortName(sourcePortId)}`, to);
                 if (replacingConnectionId && replacingConnectionId !== to && session.patch.wires.has(replacingConnectionId)) {
                     lines.unshift(`unwire ${replacingConnectionId}`);
                 }
