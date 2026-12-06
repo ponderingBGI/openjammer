@@ -1565,15 +1565,19 @@ mod tests {
         s.bpm = 180.0;
         s.ramp = 4.0;
         run(&mut t, &s, &mut heard, 64, 64);
+        // The wrap comes within a beat, under 24000 frames at 120 BPM and
+        // up: wait for it at most two beats' worth, and say if it never came.
         let mut wrapped = false;
         let mut before = t.bpm();
-        while !wrapped {
+        for _ in 0..48_000 / 64 {
             run(&mut t, &s, &mut heard, 64, 64);
             wrapped = t.position() < 1.0;
-            if !wrapped {
-                before = t.bpm();
+            if wrapped {
+                break;
             }
+            before = t.bpm();
         }
+        assert!(wrapped, "no wrap at beat 4: at beat {}", t.position());
         // A quarter of the way there, and still gliding after the wrap.
         assert!(before > 130.0 && before < 140.0, "{before}");
         let after = t.bpm();
