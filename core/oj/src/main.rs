@@ -494,6 +494,21 @@ fn run_render(path: &Path, args: &Args) -> Outcome {
             println!("nothing reached an audio.out node, so there is no audio to write");
         }
     } else if let Some(out) = &args.out {
+        // A take is never written over the sound, nor the sound over one.
+        if let Some(dir) = &args.takes {
+            let out_at = resolved(out);
+            let mut names = done.takes.iter().enumerate();
+            if let Some((n, take)) =
+                names.find(|(n, t)| resolved(&dir.join(t.file_name(n + 1))) == out_at)
+            {
+                return Err(vec![format!(
+                    "--out {} is where --takes writes the take of {} ({}): give them different places",
+                    out.display(),
+                    take.node,
+                    take.file_name(n + 1)
+                )]);
+            }
+        }
         wav::write(out, &done.samples, done.channels as u16, args.rate)
             .map_err(|e| vec![format!("{}: {e}", out.display())])?;
         println!("wrote {}", out.display());
@@ -516,7 +531,7 @@ fn run_render(path: &Path, args: &Args) -> Outcome {
             );
             continue;
         };
-        let file = dir.join(format!("{}-{}.wav", take.node, n + 1));
+        let file = dir.join(take.file_name(n + 1));
         std::fs::create_dir_all(dir)
             .and_then(|()| std::fs::write(&file, &take.bytes))
             .map_err(|e| vec![format!("{}: {e}", file.display())])?;
@@ -1515,5 +1530,18 @@ fn bench(nodes: usize, args: &Args) -> Outcome {
         Ok(())
     } else {
         Err(sandbox.faults.clone())
+    }
+}
+
+/// Where `path` leads, as far as it can be known before it is written: its
+/// folder as the system resolves it, when it exists, and its file's name.
+fn resolved(path: &std::path::Path) -> PathBuf {
+    let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    match (
+        absolute.parent().map(Path::canonicalize),
+        absolute.file_name(),
+    ) {
+        (Some(Ok(dir)), Some(name)) => dir.join(name),
+        _ => absolute,
     }
 }

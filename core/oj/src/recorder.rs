@@ -52,6 +52,25 @@ pub struct Take {
     pub kept: Option<Result<(), String>>,
 }
 
+impl Take {
+    /// The constant that names the take, `blob:<hash>:<name>.wav`, where
+    /// the name is the recorder's own, without the nodes it lies inside.
+    pub fn constant(&self) -> oj_core::Const {
+        let own = self.node.rsplit('/').next().unwrap_or_default();
+        oj_core::Const::Blob {
+            hash: self.hash,
+            name: format!("{own}.wav"),
+        }
+    }
+
+    /// The name of its file among the takes of a render, the `n`th: the
+    /// recorder's id with a dot for each slash, so that a recorder inside
+    /// another node's patch still names one file in the folder.
+    pub fn file_name(&self, n: usize) -> String {
+        format!("{}-{n}.wav", self.node.replace('/', "."))
+    }
+}
+
 /// One `audio.recorder` node.
 struct Recorder {
     /// The take being recorded: for each frame one sample per channel.
@@ -692,6 +711,21 @@ mod tests {
         bench.run_to(4096);
         let want: Vec<f32> = (1124..2148).map(|n| sample(n, 0)).collect();
         assert_eq!(sound(&bench.recorders.made[0]).samples, want);
+    }
+
+    #[test]
+    fn a_take_inside_another_patch_is_named_by_a_constant_and_a_file_of_its_own() {
+        let take = Take {
+            node: "outer/rec".into(),
+            bytes: Blob::from(Vec::new()),
+            hash: [7; 32],
+            seconds: 1.0,
+            kept: None,
+        };
+        let word = take.constant().to_string();
+        assert!(word.ends_with(":rec.wav"), "{word}");
+        assert_eq!(oj_core::Const::parse(&word).unwrap(), take.constant());
+        assert_eq!(take.file_name(3), "outer.rec-3.wav");
     }
 
     #[test]

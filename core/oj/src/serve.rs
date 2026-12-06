@@ -1301,10 +1301,9 @@ impl Service {
         }
     }
 
-    /// What to say of a take a recorder made: `recorded <node> blob:<hash>:<node>.wav
+    /// What to say of a take a recorder made: `recorded <node> blob:<hash>:<name>.wav
     /// <seconds>`, or why it could not be kept beside the patch.
     fn recorded(&self, take: &crate::recorder::Take) -> Vec<String> {
-        let hex = crate::hash::hex(&take.hash);
         match &take.kept {
             Some(Err(e)) => vec![format!(
                 "problem the take of {} could not be kept in {}: {e}",
@@ -1313,8 +1312,10 @@ impl Service {
             )],
             _ => {
                 vec![format!(
-                    "recorded {} blob:{hex}:{}.wav {:.3}",
-                    take.node, take.node, take.seconds
+                    "recorded {} {} {:.3}",
+                    take.node,
+                    take.constant(),
+                    take.seconds
                 )]
             }
         }

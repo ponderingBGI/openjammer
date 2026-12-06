@@ -781,6 +781,43 @@ fn a_gate_records_while_it_is_open_and_a_take_stops_at_its_longest() {
 }
 
 #[test]
+fn a_render_never_writes_a_take_over_its_sound() {
+    let scratch = Scratch::new("record-out");
+    let input = noise(4_800, 1);
+    let file = scratch.path("in.wav");
+    oj::wav::write(Path::new(&file), &input, 1, 48_000).unwrap();
+    let patch = scratch.write(
+        "p.oj",
+        "node mic audio.in\nnode rec audio.recorder gate=1\nnode out audio.out\nwire mic.audio -> rec.audio\nwire mic.audio -> out.audio\n",
+    );
+    let takes = scratch.path("takes");
+    std::fs::create_dir_all(&takes).unwrap();
+    let render = |out: &str| {
+        oj(&[
+            "render",
+            &patch,
+            "--seconds",
+            "0.1",
+            "--input-file",
+            &file,
+            "--takes",
+            &takes,
+            "--out",
+            out,
+        ])
+    };
+    let (ok, said) = render(&format!("{takes}/./rec-1.wav"));
+    assert!(!ok, "{said}");
+    assert!(said.contains("give them different places"), "{said}");
+    assert!(!Path::new(&takes).join("rec-1.wav").exists(), "{said}");
+    // Elsewhere, both are written.
+    let (ok, said) = render(&scratch.path("mix.wav"));
+    assert!(ok, "{said}");
+    assert!(Path::new(&takes).join("rec-1.wav").exists(), "{said}");
+    assert!(Path::new(&scratch.path("mix.wav")).exists(), "{said}");
+}
+
+#[test]
 fn a_take_in_a_render_lines_up_with_the_patch_when_a_path_is_late() {
     let scratch = Scratch::new("record-late");
     with_cue(&scratch);
