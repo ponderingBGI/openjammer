@@ -17,6 +17,11 @@ export interface CoreAudio {
     /** Frames the engine runs ahead of the card. */
     ahead: number;
     latencyMs: number;
+    /**
+     * The latency asked for, in ms: `latencyMs` can be longer when the card's
+     * period is. `null` from an engine that does not say.
+     */
+    askedMs: number | null;
     played: number;
     underruns: number;
     /** Frames of silence the card was given because the engine was late. */
@@ -41,7 +46,7 @@ function settings(rest: string): Map<string, string> {
     // `device="USB Audio"` may hold spaces: take quoted values whole.
     for (const match of rest.matchAll(/(\w+)=("(?:[^"\\]|\\.)*"|\S+)/g)) {
         const raw = match[2]!;
-        found.set(match[1]!, raw.startsWith('"') ? raw.slice(1, -1).replace(/\\(.)/g, '$1') : raw);
+        found.set(match[1]!, raw.startsWith('"') ? unescapeDevice(raw.slice(1, -1)) : raw);
     }
     return found;
 }
@@ -65,6 +70,7 @@ export function parseAudioLine(rest: string): CoreAudio | null {
         period: number('period'),
         ahead: number('ahead'),
         latencyMs: number('latency_ms'),
+        askedMs: s.has('asked_ms') && Number.isFinite(Number(s.get('asked_ms'))) ? Number(s.get('asked_ms')) : null,
         played: number('played'),
         underruns: number('underruns'),
         silent: number('silent'),
@@ -128,7 +134,7 @@ export function parseDeviceLine(rest: string): CoreDevice | null {
     if (!quoted) return null;
     const s = settings(quoted[2]!);
     return {
-        name: quoted[1]!.replace(/\\(.)/g, '$1'),
+        name: unescapeDevice(quoted[1]!),
         isDefault: s.get('default') === 'yes',
         current: s.get('current') === 'yes',
         channels: Number(s.get('channels')) || 0,
@@ -137,9 +143,35 @@ export function parseDeviceLine(rest: string): CoreDevice | null {
     };
 }
 
-/** A device name as `audio device` and `audio input` take it: in quotes, so spaces and quotes survive. */
+const ESCAPED: Record<string, string> = { t: '\t', n: '\n', r: '\r', '0': '\0' };
+const ESCAPES: Record<string, string> = { '\t': 't', '\n': 'n', '\r': 'r', '\0': '0' };
+
+/** A name as the engine writes it in quotes (Rust's `{:?}`), read back: `\t`, `\n`, `\r`, `\0`, `\u{..}` and an escaped character. */
+function unescapeDevice(inside: string): string {
+    return inside.replace(/\\(?:u\{([0-9a-fA-F]{1,6})\}|(.))/g, (whole, hex: string | undefined, char: string | undefined) => {
+        if (hex !== undefined) {
+            const code = parseInt(hex, 16);
+            return code <= 0x10ffff ? String.fromCodePoint(code) : whole;
+        }
+        return ESCAPED[char!] ?? char!;
+    });
+}
+
+/**
+ * A device name as `audio device` and `audio input` take it: in quotes, so
+ * spaces and quotes survive, and with the escapes the engine reads back, so a
+ * name with a tab or another control character in it reaches it whole.
+ */
 export function quoteDevice(name: string): string {
-    return `"${name.replace(/[\\"]/g, '\\$&')}"`;
+    let escaped = '';
+    for (const char of name) {
+        const code = char.codePointAt(0)!;
+        if (char === '\\' || char === '"') escaped += `\\${char}`;
+        else if (ESCAPES[char]) escaped += `\\${ESCAPES[char]}`;
+        else if (code < 0x20 || code === 0x7f) escaped += `\\u{${code.toString(16)}}`;
+        else escaped += char;
+    }
+    return `"${escaped}"`;
 }
 
 /** What `plugins` says of one node of a plugin kind. */

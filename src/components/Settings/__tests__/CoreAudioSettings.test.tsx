@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { CoreAudioSettings } from '../CoreAudioSettings';
 import { useCoreRuntime } from '../../../core/coreRuntime';
 import { useCoreLive } from '../../../core/coreLiveStore';
-import { _resetCoreAudioSettings } from '../../../core/coreAudioSettings';
+import { _resetCoreAudioSettings, useCoreAudioSettings } from '../../../core/coreAudioSettings';
 import { useAudioStore } from '../../../store/audioStore';
 import type { CoreAudio } from '../../../core/coreLive';
 
@@ -52,5 +52,49 @@ describe('the Audio tab on the core', () => {
             fireEvent.click(screen.getByRole('button', { name: /Apply/ }));
         });
         expect(asked).toEqual(['latency 10']);
+    });
+
+    it('shows the latency asked for, not the longer one the card made of it', () => {
+        live([], { ...AUDIO, device: 'Built-in Output', latencyMs: 16, askedMs: 10 });
+        render(<CoreAudioSettings />);
+        expect(screen.getByRole('checkbox', { name: /Low latency/ })).toBeChecked();
+        expect(screen.queryByRole('button', { name: /Apply/ })).toBeNull();
+    });
+
+    it('keeps a rate the engine refused staged after it took the latency, so Apply can try again', async () => {
+        const asked: string[] = [];
+        const audio = { ...AUDIO, device: 'Built-in Output', askedMs: 40 };
+        const session = {
+            devices: async () => ({ outputs: [], inputs: [] }),
+            request: async () => ({ ok: false, lines: [], reasons: [] }),
+            changeAudio: async (what: string, value: string | number) => {
+                asked.push(`${what} ${value}`);
+                return what === 'latency'
+                    ? { audio: { ...audio, latencyMs: 10.7, askedMs: 10 }, input: null, answer: { ok: true, lines: [], reasons: [] } }
+                    : { audio: null, input: null, answer: { ok: false, gone: false, lines: [], reasons: ['audio rate waits while a transport plays'] } };
+            },
+        };
+        useCoreRuntime.setState({ status: 'live', binding: { session } as never });
+        useCoreLive.setState({ audio, input: null, audioKnown: true });
+        render(<CoreAudioSettings />);
+        fireEvent.click(screen.getByRole('checkbox', { name: /Low latency/ }));
+        fireEvent.click(screen.getByRole('tab', { name: '96 kHz' }));
+        await act(async () => {
+            fireEvent.click(screen.getByRole('button', { name: /Apply/ }));
+        });
+        expect(asked).toEqual(['latency 10', 'rate 96000']);
+        expect(screen.getByRole('tab', { name: '96 kHz' })).toHaveAttribute('aria-selected', 'true');
+        await act(async () => {
+            fireEvent.click(screen.getByRole('button', { name: /Apply/ }));
+        });
+        expect(asked).toEqual(['latency 10', 'rate 96000', 'rate 96000']);
+    });
+
+    it('says only that it plays elsewhere than the remembered output', () => {
+        live([], { ...AUDIO, device: 'Built-in Output' });
+        useCoreAudioSettings.setState({ remembered: { device: 'Focusrite USB' } });
+        render(<CoreAudioSettings />);
+        expect(screen.getByText('Playing on another output')).toBeInTheDocument();
+        expect(screen.queryByText(/could not be opened/)).toBeNull();
     });
 });

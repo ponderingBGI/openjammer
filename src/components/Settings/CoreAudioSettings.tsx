@@ -20,7 +20,7 @@
  *   on it; a remembered device that is gone gives way to the default, said here.
  */
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
     Button,
     Callout,
@@ -40,7 +40,7 @@ import { classifyLatency } from '../../audio/executor/latency';
 import { detectLowLatencyDevice } from '../../utils/audioDeviceDetection';
 import { useCoreLive } from '../../core/coreLiveStore';
 import { useCoreRuntime } from '../../core/coreRuntime';
-import { formatRate } from '../../core/coreLive';
+import { formatRate, type CoreAudio } from '../../core/coreLive';
 import {
     BUFFER_MS,
     LOW_LATENCY_MS,
@@ -80,8 +80,20 @@ const COMMON_RATES = [44_100, 48_000, 96_000];
 /** The null device: it plays nothing (for computers without a sound card). */
 const NULL = 'null';
 
-/** A latency the engine reports at or below this is the Low latency setting (it rounds up to whole blocks). */
+/**
+ * From an engine that does not say what latency was asked of it: a latency it
+ * reports at or below this is the Low latency setting (it rounds up to whole
+ * blocks).
+ */
 const LOW_LATENCY_REPORTED_MS = LOW_LATENCY_MS + 2;
+
+/** What plays, as the controls show it: the latency asked for, not the longer one a card's period can make of it. */
+function stagedFrom(audio: CoreAudio): Staged {
+    const asked = audio.askedMs;
+    return asked === null || asked === undefined
+        ? { rate: audio.rate, lowLatency: audio.latencyMs <= LOW_LATENCY_REPORTED_MS, buffer: bufferFor(audio.latencyMs) }
+        : { rate: audio.rate, lowLatency: asked <= LOW_LATENCY_MS, buffer: bufferFor(asked) };
+}
 
 interface Staged {
     rate: number;
@@ -110,9 +122,7 @@ export function CoreAudioSettings() {
 
     const live = status === 'live' && session !== null;
     const isUsb = audio ? detectLowLatencyDevice(audio.device) : false;
-    const playing: Staged | null = audio
-        ? { rate: audio.rate, lowLatency: audio.latencyMs <= LOW_LATENCY_REPORTED_MS, buffer: bufferFor(audio.latencyMs) }
-        : null;
+    const playing: Staged | null = audio ? stagedFrom(audio) : null;
     // A USB interface defaults to Low latency, staged until Apply (A4): the
     // player chooses the moment the card reopens, and an explicit choice wins.
     const proposed: Staged | null = playing && isUsb && !lowLatencyUserSet && !playing.lowLatency
@@ -120,11 +130,23 @@ export function CoreAudioSettings() {
         : playing;
     const [staged, setStaged] = useState<Staged | null>(proposed);
     const playingKey = playing ? `${playing.rate}:${playing.lowLatency}:${playing.buffer}:${isUsb}` : '';
+    const playedBefore = useRef(playing);
     useEffect(() => {
-        setStaged(proposed);
         // `proposed` follows from what plays: take it whenever that changes,
         // and not when the toggle marks the choice as the player's own, which
-        // would throw away what was just staged.
+        // would throw away what was just staged. What the player staged and
+        // the engine has not taken yet (a rate refused while a transport
+        // rolls, after the latency was taken) stays, so Apply can try again.
+        const before = playedBefore.current;
+        playedBefore.current = playing;
+        setStaged((was) => {
+            if (!was || !before || !proposed) return proposed;
+            return {
+                rate: was.rate === before.rate ? proposed.rate : was.rate,
+                lowLatency: was.lowLatency === before.lowLatency ? proposed.lowLatency : was.lowLatency,
+                buffer: was.buffer === before.buffer ? proposed.buffer : was.buffer,
+            };
+        });
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [playingKey]);
 
@@ -207,7 +229,9 @@ export function CoreAudioSettings() {
     const rateOptions = Array.from(new Set([...(current?.rates.length ? current.rates : COMMON_RATES), ...(playing ? [playing.rate] : [])]))
         .sort((a, b) => a - b);
     const ownRate = current?.rate;
-    const missingChoice = remembered?.device && audio && audio.device !== remembered.device && !audio.device.includes(remembered.device)
+    // Only that it plays elsewhere is known here: the remembered output may be
+    // unplugged, or another client may have moved the patch.
+    const otherThanRemembered = remembered?.device && audio && audio.device !== remembered.device
         ? remembered.device
         : null;
 
@@ -268,9 +292,9 @@ export function CoreAudioSettings() {
                     {refused}
                 </Callout>
             )}
-            {missingChoice && !refused && (
-                <Callout variant="info" title="Your chosen output is not here">
-                    {missingChoice} could not be opened, so the engine plays on {deviceLabel(audio!.device)}. Plug it in and pick it again.
+            {otherThanRemembered && !refused && (
+                <Callout variant="info" title="Playing on another output">
+                    The app starts the engine on {deviceLabel(otherThanRemembered)}, and it plays on {deviceLabel(audio!.device)} now. Pick {deviceLabel(otherThanRemembered)} to go back to it.
                 </Callout>
             )}
 

@@ -66,6 +66,14 @@ describe('the live lines', () => {
         expect(parseDeviceLine('null default=yes')).toBeNull();
         expect(quoteDevice('a "b" \\c')).toBe('"a \\"b\\" \\\\c"');
         expect(parseDeviceLine(`${quoteDevice('a "b" \\c')} default=yes`)?.name).toBe('a "b" \\c');
+
+        // The engine writes names as Rust's `{:?}` does: control characters are escaped, not dropped.
+        expect(parseDeviceLine('"USB\\tAudio\\n\\u{1b}\\\'s" default=no')?.name).toBe("USB\tAudio\n\u001b's");
+        expect(parseAudioLine('device="USB\\tAudio" rate=48000 latency_ms=12.0 asked_ms=10.0')).toMatchObject({ device: 'USB\tAudio', askedMs: 10 });
+        expect(parseAudioLine('device="null" rate=48000 latency_ms=12.0')?.askedMs).toBeNull();
+        const odd = 'USB\tAudio\r\n\u0007 "2"';
+        expect(quoteDevice(odd)).toBe('"USB\\tAudio\\r\\n\\u{7} \\"2\\""');
+        expect(parseDeviceLine(`${quoteDevice(odd)} default=yes`)?.name).toBe(odd);
     });
 
     it('writes notes as the engine reads them, and reads what others played', () => {

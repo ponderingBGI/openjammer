@@ -73,15 +73,21 @@ export async function listDevices(session: CoreSession | null): Promise<void> {
     useCoreAudioSettings.setState({ outputs: said.outputs, inputs: said.inputs, listed: true });
 }
 
+/** The read of the remembered choice under way, which a write waits for. */
+let reading: Promise<void> | null = null;
+
 /** Read the choice the desktop app remembers. Nothing outside the desktop app. */
-export async function loadRemembered(bridge: DesktopBridge | null = inDesktopCore() ? tauriBridge() : null): Promise<void> {
-    if (!bridge) return;
-    try {
-        const choice = await bridge.invoke<AudioChoice>('core_audio_choice');
-        useCoreAudioSettings.setState({ remembered: choice ?? {} });
-    } catch {
-        // An app without the command remembers nothing: the panel shows what plays.
-    }
+export function loadRemembered(bridge: DesktopBridge | null = inDesktopCore() ? tauriBridge() : null): Promise<void> {
+    if (!bridge) return Promise.resolve();
+    reading = (async () => {
+        try {
+            const choice = await bridge.invoke<AudioChoice>('core_audio_choice');
+            useCoreAudioSettings.setState({ remembered: choice ?? {} });
+        } catch {
+            // An app without the command remembers nothing: the panel shows what plays.
+        }
+    })();
+    return reading;
 }
 
 /**
@@ -109,9 +115,11 @@ export async function changeAudio(
         return false;
     }
     useCoreLive.setState({ audio, input, audioKnown: true });
-    useCoreAudioSettings.setState({ changing: null });
     void listDevices(session);
-    if (bridge) await remember(bridge, what, value);
+    // The pickers stay shut until the choice is written, so that a second
+    // change cannot write over the first.
+    if (bridge) await remember(bridge, what, value, audio?.rate);
+    useCoreAudioSettings.setState({ changing: null });
     return true;
 }
 
@@ -123,14 +131,19 @@ async function refreshAudio(session: CoreSession): Promise<void> {
     useCoreLive.setState({ audio: line ? parseAudioLine(line.rest) : null, input: input ? parseInputLine(input.rest) : null, audioKnown: true });
 }
 
-/** The choice after a change the engine took. */
-export function nextChoice(was: AudioChoice, what: AudioChange, value: string | number): AudioChoice {
+/**
+ * The choice after a change the engine took. `rate` is the rate it plays at
+ * now: a device that cannot play at the remembered rate is opened at its
+ * own, and that is what the next start asks of it.
+ */
+export function nextChoice(was: AudioChoice, what: AudioChange, value: string | number, rate?: number): AudioChoice {
     const next: AudioChoice = { ...was };
     const name = String(value);
     switch (what) {
         case 'device':
             if (name === 'default') delete next.device;
             else next.device = name;
+            if (next.rate !== undefined && rate !== undefined && rate !== next.rate) next.rate = rate;
             break;
         case 'input':
             if (name === 'off') delete next.input;
@@ -147,8 +160,28 @@ export function nextChoice(was: AudioChoice, what: AudioChange, value: string | 
     return next;
 }
 
-async function remember(bridge: DesktopBridge, what: AudioChange, value: string | number): Promise<void> {
-    const choice = nextChoice(useCoreAudioSettings.getState().remembered ?? {}, what, value);
+/** What the app remembers, read first when it was not yet; `null` when it cannot be read. */
+async function rememberedNow(bridge: DesktopBridge): Promise<AudioChoice | null> {
+    if (reading) await reading;
+    const known = useCoreAudioSettings.getState().remembered;
+    if (known) return known;
+    try {
+        const choice = (await bridge.invoke<AudioChoice>('core_audio_choice')) ?? {};
+        useCoreAudioSettings.setState({ remembered: choice });
+        return choice;
+    } catch {
+        return null;
+    }
+}
+
+async function remember(bridge: DesktopBridge, what: AudioChange, value: string | number, rate?: number): Promise<void> {
+    const was = await rememberedNow(bridge);
+    if (!was) {
+        // Writing a choice made from nothing would forget the rest of it.
+        useCoreAudioSettings.setState({ refused: 'it plays there now, but the app could not read what it remembers, so the next start will not' });
+        return;
+    }
+    const choice = nextChoice(was, what, value, rate);
     try {
         await bridge.invoke('core_audio_remember', { choice });
         useCoreAudioSettings.setState({ remembered: choice });
@@ -160,5 +193,6 @@ async function remember(bridge: DesktopBridge, what: AudioChange, value: string 
 
 /** Test-only: forget everything. */
 export function _resetCoreAudioSettings(): void {
+    reading = null;
     useCoreAudioSettings.setState(EMPTY);
 }
