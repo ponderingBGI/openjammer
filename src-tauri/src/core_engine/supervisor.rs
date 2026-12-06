@@ -290,7 +290,7 @@ fn run(
                 patch: patch_of(&spec),
                 attempt: backoff.failures() + 1,
             });
-            match Engine::start(&spec, cancel) {
+            match Engine::start(&spec, &|| cancel.load(Ordering::SeqCst)) {
                 Ok(started) => {
                     started_at = Instant::now();
                     shared.set(EngineStatus::Running {

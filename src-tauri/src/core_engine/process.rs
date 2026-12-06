@@ -17,7 +17,6 @@ use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -102,9 +101,21 @@ pub struct Engine {
 }
 
 impl Engine {
-    /// Start `oj serve` and wait until it serves, or until `cancel` is set.
-    /// A start that fails says why, with the engine's own last lines.
-    pub fn start(spec: &EngineSpec, cancel: &AtomicBool) -> Result<Engine, String> {
+    /// Start `oj serve` and wait until it serves, or until `cancel` says to
+    /// stop waiting (the app is closing, or another patch or a restart was
+    /// asked for). A start that fails says why, with the engine's own last lines.
+    pub fn start(spec: &EngineSpec, cancel: &dyn Fn() -> bool) -> Result<Engine, String> {
+        // The engine works in the patch's folder; the app reads the files
+        // beside the patch from its own. Absolute paths name the same files
+        // for both, and the same program whatever the working folder.
+        let absolute = |path: &Path| {
+            std::path::absolute(path).map_err(|e| format!("cannot resolve {}: {e}", path.display()))
+        };
+        let spec = &EngineSpec {
+            oj: absolute(&spec.oj)?,
+            patch: absolute(&spec.patch)?,
+            ..spec.clone()
+        };
         let mut command = Command::new(&spec.oj);
         command
             .arg("serve")
@@ -153,7 +164,7 @@ impl Engine {
 
         let deadline = Instant::now() + spec.ready_within;
         loop {
-            if cancel.load(Ordering::SeqCst) {
+            if cancel() {
                 engine.kill();
                 return Err("the start was called off".into());
             }
@@ -226,13 +237,22 @@ impl Engine {
     /// stop` does, so it removes its files; kill it when it has not gone
     /// within `patience`. Says how it ended.
     pub fn stop(mut self, patience: Duration) -> String {
+        let deadline = Instant::now() + patience;
         if let Some(how) = self.exited() {
             return how;
         }
-        if let Err(e) = say_stop(&self.patch) {
-            tracing::warn!(target: "core", "could not ask the engine to stop: {e}");
-        }
-        let deadline = Instant::now() + patience;
+        // Said on a thread of its own: reading the meeting point or
+        // connecting to it can block (a FIFO, a hung network folder, a full
+        // backlog), and the engine is killed at the deadline whatever happens
+        // to the asking.
+        let patch = self.patch.clone();
+        let _ = std::thread::Builder::new()
+            .name("oj-stop".into())
+            .spawn(move || {
+                if let Err(e) = say_stop(&patch) {
+                    tracing::warn!(target: "core", "could not ask the engine to stop: {e}");
+                }
+            });
         while Instant::now() < deadline {
             if let Some(how) = self.exited() {
                 return how;
@@ -386,6 +406,7 @@ fn die_with_parent(_command: &mut Command) {}
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     /// The `oj` the tests run: built in the repo's `core/` (`cd core && cargo
     /// build -p oj`). Tests that need it say so and pass without it, so the
@@ -472,7 +493,7 @@ pub(crate) mod tests {
         std::fs::write(&patch, "").unwrap();
         // A door file left by an engine that was killed is not taken for the new one.
         std::fs::write(beside(&patch, ".ws"), "ws://127.0.0.1:9 stale\n").unwrap();
-        let engine = Engine::start(&spec(oj, patch.clone()), &AtomicBool::new(false)).unwrap();
+        let engine = Engine::start(&spec(oj, patch.clone()), &|| false).unwrap();
         assert_ne!(engine.door.word, "stale");
         assert!(engine.door.url.starts_with("ws://127.0.0.1:"));
         let written = std::fs::read_to_string(beside(&patch, ".ws")).unwrap();
@@ -504,7 +525,7 @@ pub(crate) mod tests {
         let dir = scratch("fail");
         let patch = dir.join("broken.oj");
         std::fs::write(&patch, "node a no.such.kind\n").unwrap();
-        let error = match Engine::start(&spec(oj, patch), &AtomicBool::new(false)) {
+        let error = match Engine::start(&spec(oj, patch), &|| false) {
             Ok(_) => panic!("a patch that does not compile is not served"),
             Err(e) => e,
         };
@@ -516,10 +537,7 @@ pub(crate) mod tests {
     #[test]
     fn a_missing_program_is_a_reason_not_a_panic() {
         let dir = scratch("missing");
-        let error = match Engine::start(
-            &spec(dir.join("no-oj"), dir.join("song.oj")),
-            &AtomicBool::new(false),
-        ) {
+        let error = match Engine::start(&spec(dir.join("no-oj"), dir.join("song.oj")), &|| false) {
             Ok(_) => panic!("there is no program"),
             Err(e) => e,
         };
@@ -545,12 +563,77 @@ pub(crate) mod tests {
             flag.store(true, Ordering::SeqCst);
         });
         let started = Instant::now();
-        let error = match Engine::start(&spec(slow, dir.join("song.oj")), &cancel) {
+        let error = match Engine::start(&spec(slow, dir.join("song.oj")), &|| {
+            cancel.load(Ordering::SeqCst)
+        }) {
             Ok(_) => panic!("the script never serves"),
             Err(e) => e,
         };
         assert!(error.contains("called off"), "{error}");
         assert!(started.elapsed() < Duration::from_secs(5));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A patch named relative to the app's folder is the same file for the
+    /// engine, whose working folder is the patch's own.
+    #[test]
+    fn a_relative_patch_is_served_from_where_the_app_names_it() {
+        let Some(oj) = real_oj() else { return };
+        let here = std::env::current_dir().unwrap();
+        let name = format!(".oj-tauri-relative-{}", std::process::id());
+        let dir = here.join(&name);
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("song.oj"), "").unwrap();
+        let relative = PathBuf::from(&name).join("song.oj");
+        let started = Engine::start(&spec(oj, relative), &|| false);
+        let result = started.map(|engine| {
+            let patch = engine.patch.clone();
+            engine.stop(Duration::from_secs(5));
+            patch
+        });
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(result.unwrap(), dir.join("song.oj"));
+    }
+
+    /// A meeting point that blocks whoever reads it (a FIFO; a hung network
+    /// folder) does not keep the engine alive past the patience.
+    #[cfg(unix)]
+    #[test]
+    fn a_stop_that_cannot_be_said_still_ends_within_the_patience() {
+        let dir = scratch("stuck");
+        // A stand-in engine: it says it serves, writes its door and never stops.
+        let fake = dir.join("fake-oj.sh");
+        std::fs::write(
+            &fake,
+            "#!/bin/sh\nprintf 'ws://127.0.0.1:9 w0rd\\n' > \"$2.ws\"\necho serving it\nexec sleep 60\n",
+        )
+        .unwrap();
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let patch = dir.join("song.oj");
+        std::fs::write(&patch, "").unwrap();
+        let engine = Engine::start(&spec(fake, patch.clone()), &|| false).unwrap();
+        let fifo = beside(&patch, ".sock");
+        let made = std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let pid = engine.pid();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(engine.stop(Duration::from_millis(500)));
+        });
+        let how = rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("stop returned within its patience");
+        assert!(how.starts_with("killed"), "{how}");
+        assert!(!alive(pid));
+        // Let the reader blocked on the FIFO go.
+        let _ = std::fs::OpenOptions::new().write(true).open(&fifo);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -566,7 +649,7 @@ pub(crate) mod tests {
         let spec = spec(oj, patch);
         let (tx, rx) = mpsc::channel();
         let starter = std::thread::spawn(move || {
-            let engine = Engine::start(&spec, &AtomicBool::new(false)).unwrap();
+            let engine = Engine::start(&spec, &|| false).unwrap();
             tx.send(engine.pid()).unwrap();
             // Leak it, as a killed app would: no stop, no drop.
             std::mem::forget(engine);

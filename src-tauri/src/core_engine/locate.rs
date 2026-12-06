@@ -58,11 +58,15 @@ pub fn default_project(documents: &Path) -> PathBuf {
     documents.join("OpenJammer").join("Untitled")
 }
 
-/// The patch a path names. A `.oj` file is itself. A folder serves
+/// The patch a path names, as an absolute path. A `.oj` file is itself. A folder serves
 /// `<folder name>.oj`, or the one patch it holds. With `create`, a folder or a
 /// patch that is not there yet is made (an empty patch is a valid one), so New
 /// and the default project always have something to serve; Open never creates.
 pub fn patch_in(path: &Path, create: bool) -> Result<PathBuf, String> {
+    // Absolute, so the engine (which works in the patch's folder), the app
+    // and the remembered project all name the same file.
+    let path = &std::path::absolute(path)
+        .map_err(|e| format!("cannot resolve {}: {e}", path.display()))?;
     let is_patch_name = path.extension().is_some_and(|e| e == "oj");
     if path.is_file() {
         return if is_patch_name {
@@ -181,7 +185,11 @@ pub fn program(name: &str) -> String {
 pub fn find_core(places: &Places) -> Result<CoreFiles, String> {
     let oj_name = program("oj");
     let mut looked = Vec::new();
-    let oj = if let Some(named) = &places.env_oj {
+    // Named paths are made absolute: the engine runs in the patch's folder.
+    let absolute = |path: &PathBuf| std::path::absolute(path).unwrap_or_else(|_| path.clone());
+    let env_oj = places.env_oj.as_ref().map(absolute);
+    let env_oj_home = places.env_oj_home.as_ref().map(absolute);
+    let oj = if let Some(named) = &env_oj {
         if !named.is_file() {
             return Err(format!(
                 "OPENJAMMER_OJ names {}, which is not there",
@@ -225,7 +233,7 @@ pub fn find_core(places: &Places) -> Result<CoreFiles, String> {
         .parent()
         .map(|dir| dir.join(program("oj-plughost")))
         .filter(|p| p.is_file());
-    let oj_home = places.env_oj_home.clone().or_else(|| {
+    let oj_home = env_oj_home.or_else(|| {
         let installed = places.resources.as_ref().map(|r| r.join("core"));
         installed
             .into_iter()
@@ -399,6 +407,26 @@ mod tests {
     }
 
     #[test]
+    fn a_relative_path_becomes_absolute() {
+        let here = std::env::current_dir().unwrap();
+        let name = format!(".oj-tauri-locate-rel-{}", std::process::id());
+        let made = patch_in(Path::new(&name).join("set.oj").as_path(), true).unwrap();
+        assert_eq!(made, here.join(&name).join("set.oj"));
+        assert_eq!(patch_in(Path::new(&name), false).unwrap(), made);
+        // Named programs and homes are made absolute too.
+        touch(&here.join(&name).join("bin").join(program("oj")));
+        let found = find_core(&Places {
+            env_oj: Some(PathBuf::from(&name).join("bin").join(program("oj"))),
+            env_oj_home: Some(PathBuf::from(&name)),
+            ..Places::default()
+        })
+        .unwrap();
+        assert_eq!(found.oj, here.join(&name).join("bin").join(program("oj")));
+        assert_eq!(found.oj_home, Some(here.join(&name)));
+        std::fs::remove_dir_all(here.join(&name)).unwrap();
+    }
+
+    #[test]
     fn open_never_creates_and_new_does() {
         let dir = scratch("create");
         let empty = dir.join("empty");
@@ -558,8 +586,14 @@ mod tests {
 
     #[test]
     fn the_development_core_folder_is_the_repositorys() {
-        // Tests are built with debug assertions: the repo's core/ is found.
-        let core = dev_core().expect("a test build is a development build");
-        assert!(core.join("oj/Cargo.toml").is_file(), "{}", core.display());
+        // A development build finds the repo's core/; a release build (also
+        // `cargo test --release`) looks only in its resources.
+        match dev_core() {
+            Some(core) => {
+                assert!(cfg!(debug_assertions));
+                assert!(core.join("oj/Cargo.toml").is_file(), "{}", core.display());
+            }
+            None => assert!(!cfg!(debug_assertions)),
+        }
     }
 }
