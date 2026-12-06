@@ -1,5 +1,63 @@
 [
   {
+    "id": "audio.click",
+    "dir": "core/kinds/audio.click",
+    "in": [
+      {
+        "name": "click",
+        "flow": "event",
+        "type": "trigger",
+        "from": "ctl.transport.click"
+      },
+      {
+        "name": "level",
+        "flow": "value",
+        "type": "number",
+        "default": 0.5,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "accent",
+        "flow": "value",
+        "type": "number",
+        "default": 2,
+        "min": 1,
+        "max": 8,
+        "unit": "x"
+      },
+      {
+        "name": "pitch",
+        "flow": "value",
+        "type": "number",
+        "default": 1000,
+        "min": 100,
+        "max": 8000,
+        "unit": "Hz"
+      },
+      {
+        "name": "length",
+        "flow": "value",
+        "type": "number",
+        "default": 0.03,
+        "min": 0.002,
+        "max": 0.5,
+        "unit": "s"
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1"
+        ],
+        "fail": "zero"
+      }
+    ]
+  },
+  {
     "id": "audio.convolution",
     "dir": "core/kinds/audio.convolution",
     "in": [
@@ -413,7 +471,8 @@
       {
         "name": "beat",
         "flow": "event",
-        "type": "trigger"
+        "type": "trigger",
+        "from": "ctl.transport.beat"
       },
       {
         "name": "length",
@@ -2079,6 +2138,186 @@
         "type": "number",
         "default": 0,
         "fail": "hold"
+      }
+    ]
+  },
+  {
+    "id": "ctl.transport",
+    "dir": null,
+    "in": [
+      {
+        "name": "play",
+        "flow": "event",
+        "type": "trigger"
+      },
+      {
+        "name": "pause",
+        "flow": "event",
+        "type": "trigger"
+      },
+      {
+        "name": "stop",
+        "flow": "event",
+        "type": "trigger"
+      },
+      {
+        "name": "seek",
+        "flow": "event",
+        "type": "trigger"
+      },
+      {
+        "name": "bpm",
+        "flow": "value",
+        "type": "number",
+        "default": 120,
+        "min": 10,
+        "max": 999,
+        "unit": "BPM"
+      },
+      {
+        "name": "ramp",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1024,
+        "unit": "beats"
+      },
+      {
+        "name": "per_bar",
+        "flow": "value",
+        "type": "number",
+        "default": 4,
+        "min": 1,
+        "max": 64
+      },
+      {
+        "name": "unit",
+        "flow": "value",
+        "type": "number",
+        "default": 4,
+        "min": 1,
+        "max": 64
+      },
+      {
+        "name": "count_in",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 16,
+        "unit": "bars"
+      },
+      {
+        "name": "loop",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "loop_from",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1000000,
+        "unit": "beats"
+      },
+      {
+        "name": "loop_to",
+        "flow": "value",
+        "type": "number",
+        "default": 4,
+        "min": 0,
+        "max": 1000000,
+        "unit": "beats"
+      },
+      {
+        "name": "autoplay",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "map",
+        "flow": "value",
+        "type": "text",
+        "default": ""
+      }
+    ],
+    "out": [
+      {
+        "name": "beat",
+        "flow": "event",
+        "type": "trigger",
+        "fail": "zero"
+      },
+      {
+        "name": "bar",
+        "flow": "event",
+        "type": "trigger",
+        "fail": "zero"
+      },
+      {
+        "name": "click",
+        "flow": "event",
+        "type": "trigger",
+        "fail": "zero"
+      },
+      {
+        "name": "playing",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "counting",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "position",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "bpm",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "bar_number",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "beat_number",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "phase",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1"
+        ],
+        "fail": "zero"
       }
     ]
   },

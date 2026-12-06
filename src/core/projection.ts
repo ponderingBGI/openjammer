@@ -194,6 +194,9 @@ export function categoryOf(kind: Kind | undefined): NodeCategory {
     if (!kind) return 'utility';
     if (kind.id === 'audio.out' || kind.id === 'audio.recorder') return 'output';
     if (kind.id === 'audio.in' || kind.id === 'keys.in' || kind.id === 'midi.in') return 'input';
+    // A control kind gives numbers and triggers: the transport's `phase` is a
+    // stream, but it is a clock to follow, not a sound to hear.
+    if (kind.id.startsWith('ctl.')) return 'utility';
     const streamIn = kind.in.some((p) => p.flow === 'stream');
     const streamOut = kind.out.some((p) => p.flow === 'stream');
     if (kind.converts) return 'routing';

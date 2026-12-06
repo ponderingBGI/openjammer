@@ -87,7 +87,7 @@ describe('the face table', () => {
     it('draws every kind the engine has as a usable node: a face of its own or the generic face from its manifest', () => {
         const ids = [...KINDS.keys()];
         // The new instruments, sound in, recording and looping are among them.
-        for (const id of ['audio.sampler', 'audio.soundfont', 'audio.voice', 'audio.string', 'audio.in', 'audio.out', 'audio.recorder', 'audio.looper', 'audio.convolution', 'keys.in', 'midi.in']) expect(ids).toContain(id);
+        for (const id of ['audio.sampler', 'audio.soundfont', 'audio.voice', 'audio.string', 'audio.in', 'audio.out', 'audio.recorder', 'audio.looper', 'audio.convolution', 'keys.in', 'midi.in', 'ctl.transport', 'audio.click']) expect(ids).toContain(id);
         const patch = ids.map((id, n) => `node n${n} ${id}`);
         const slice = projectGraph(model(patch), emptyOverlay());
         ids.forEach((id, n) => {
@@ -100,6 +100,17 @@ describe('the face table', () => {
         });
         for (const id of Object.keys(LIVE_FACES)) expect(KINDS.has(id), id).toBe(true);
         expect(slice.nodes.get(`n${ids.indexOf('audio.in')}`)!.category).toBe('input');
+        // The transport and the click that follows it are drawn by the generic
+        // face: a clock among the utilities, the click an instrument that sounds.
+        const transport = slice.nodes.get(`n${ids.indexOf('ctl.transport')}`)!;
+        expect(transport).toMatchObject({ pluginId: 'core:ctl.transport', category: 'utility' });
+        expect(transport.data).toMatchObject({ bpm: 120, per_bar: 4, unit: 4, autoplay: 1, map: '' });
+        const click = slice.nodes.get(`n${ids.indexOf('audio.click')}`)!;
+        expect(click).toMatchObject({ pluginId: 'core:audio.click', category: 'instruments' });
+        expect(click.data).toMatchObject({ level: 0.5, pitch: 1000 });
+        // Its click follows the transport without a wire, so nothing drives it on the canvas.
+        expect(KINDS.get('audio.click')!.in[0]).toMatchObject({ name: 'click', flow: 'event', from: 'ctl.transport.click' });
+        expect(click.data[CORE_DRIVEN_KEY]).toEqual({});
         // A sampler's zones and a SoundFont are bytes the generic face loads.
         expect(slice.nodes.get(`n${ids.indexOf('audio.soundfont')}`)!.data).toMatchObject({ font: '' });
     });

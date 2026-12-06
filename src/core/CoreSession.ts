@@ -503,6 +503,13 @@ export class CoreSession {
                 if (gap > 0) this.emit('edited', rest.slice(0, gap), rest.slice(gap + 1));
                 return;
             }
+            case 'transport':
+                // `transport <node> <status> frame=<n>` answers a `transport`
+                // request, and is said to every client when a transport moves,
+                // seeks or changes tempo. The page reads a transport from its
+                // watched outputs, so the news is not an answer to anything else.
+                if (this.waiting[0]?.line.startsWith('transport')) this.waiting[0].lines.push(said);
+                return;
             case 'exposed':
             case 'hidden':
             case 'learned':

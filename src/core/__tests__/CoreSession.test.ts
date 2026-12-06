@@ -55,6 +55,7 @@ class FakeEngine {
         if (line === 'patch') return [...this.patch.map((op) => `is ${op}`), 'ok'];
         if (line === 'layout') return [...this.layout.map((op) => `at ${op}`), 'ok'];
         if (line.startsWith('watch ')) return [`value ${line.slice(6)} 0.25`, 'ok'];
+        if (line === 'transport' || line === 'transport clock') return ['transport clock playing position=4 frame=96000', 'ok'];
         if (line === 'sync') return ['stamped 1.0@p ... node lfo ctl.lfo', 'layout stamped 1.0@p ... node lfo place', 'ok'];
         if (this.refuse.has(line)) return [`why ${line} is not allowed`, 'refused'];
         if (line.startsWith('set ')) {
@@ -162,6 +163,31 @@ describe('CoreSession', () => {
         ]);
         expect(session.values.get('lfo.value')).toBe('0.5');
         expect(session.layout.nodes.get('lfo')!.kind).toBe('place');
+    });
+
+    it('keeps the transport lines said to everyone out of other answers, and gives them to a transport request', async () => {
+        const engine = new FakeEngine();
+        const session = new CoreSession({ url: 'ws://x', word: 'secret', socket: engine.open });
+        await session.connect();
+        const errors = vi.spyOn(console, 'error');
+        const warnings = vi.spyOn(console, 'warn');
+        const door = engine.doors[0]!;
+
+        // News comes before the answer of the request that is waiting.
+        const patch = session.request('patch');
+        door.say('transport clock paused position=8 frame=48000');
+        expect((await patch).lines.map((l) => l.head)).toEqual(['is', 'is']);
+        door.say('transport clock playing position=8 frame=52800');
+
+        const asked = await session.request('transport');
+        expect(asked.lines).toEqual([{ head: 'transport', rest: 'clock playing position=4 frame=96000' }]);
+        const named = await session.request('transport clock');
+        expect(named.lines.map((l) => l.rest)).toEqual(['clock playing position=4 frame=96000']);
+
+        expect(errors).not.toHaveBeenCalled();
+        expect(warnings).not.toHaveBeenCalled();
+        errors.mockRestore();
+        warnings.mockRestore();
     });
 
     it('hands on takes, stopped plugins and their notes, and reads the kinds again when the ports of a plugin change', async () => {

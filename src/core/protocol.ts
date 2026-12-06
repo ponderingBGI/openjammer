@@ -65,6 +65,12 @@ export interface KindPort {
     unit?: string;
     formats?: string[];
     as?: string;
+    /**
+     * An input that follows an output of the patch's one node of another kind
+     * when nothing is wired or set into it, as `<kind>.<output>`: `audio.click`'s
+     * `click` follows `ctl.transport.click`.
+     */
+    from?: string;
     fail?: 'zero' | 'hold' | 'bypass';
 }
 
