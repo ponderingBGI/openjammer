@@ -2151,8 +2151,9 @@ fn copy_all(from: &Path, to: &Path) {
 
 /// A real VST3 instrument as a node, through a plugin host built with JUCE:
 /// `OJ_TEST_VST3` names the bundle and `OJ_TEST_JUCE_HOST` the host
-/// (`cargo build -p oj-plughost --features juce`). Without them it says so
-/// and passes: no VST3 ships with the tests.
+/// (`cargo build -p oj-plughost --features juce`, copied out of the target
+/// folder: these tests build `oj-plughost` without JUCE over it). Without
+/// them it says so and passes: no VST3 ships with the tests.
 #[test]
 fn a_real_vst3_instrument_is_a_node_like_any_other() {
     let (Some(bundle), Some(host)) = (
