@@ -1,0 +1,16 @@
+# A pluck played in a room: its sound convolved with the room's impulse
+# response, a WAV kept beside the patch in room.oj.blobs. The room comes out
+# 256 frames late, and the render lines the rest of the patch up with it.
+# Render it:  oj render examples/room.oj --seconds 3 --out room.wav
+# Another room:  oj blob add examples/room.oj hall.wav room.impulse
+
+node beat  ctl.pulse          rate=2
+node steps note.steps         s1=57 s2=60 s3=64 s4=69 length=4
+node voice audio.pluck        decay=0.15
+node room  audio.convolution  mix=0.5 impulse=blob:91256044070f04e870cbd30ea9d3603006fe1811729fca87355028a0e25da1ae:room.wav
+node out   audio.out          volume=0.8
+
+wire beat.tick   -> steps.step
+wire steps.notes -> voice.notes
+wire voice.audio -> room.audio
+wire room.audio  -> out.audio

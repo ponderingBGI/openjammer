@@ -469,7 +469,7 @@ fn run_render(path: &Path, args: &Args) -> Outcome {
     }
     if done.latency > 0 {
         eprintln!(
-            "note: the patch's sound comes out {} frames late, for the plugins in it; the paths beside them are delayed to match, and the render leaves those frames out at its start",
+            "note: the patch's sound comes out {} frames late, for the nodes in it that say they are late (plugins, and kinds with a latency line); the paths beside them are delayed to match, and the render leaves those frames out at its start",
             done.latency
         );
     }
