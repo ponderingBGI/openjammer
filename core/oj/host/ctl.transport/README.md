@@ -38,7 +38,7 @@ tempo <beat> <bpm> ->              it glides to the next tempo's bpm
 meter <beat> <n>/<d>               a meter from this bar line on
 ```
 
-The first tempo is at beat 0. A tempo may end in `frame=<n>` to pin the frame its beat falls on, as a timeline that places audio by frames does; otherwise its frame is worked out from the tempo before and rounded to a whole frame, and every beat is found from the tempo it is in, so a long song does not drift. A meter starts on a bar line of the meter before. A map that cannot be read is said once (`problem` to a served patch's clients, `note:` from `oj render`) and the inputs make the tempo until it is mended. A playhead keeps its beat when a map is given or changed.
+The first tempo is at beat 0. A tempo may end in `frame=<n>` to pin the frame its beat falls on, as a timeline that places audio by frames does; otherwise its frame is worked out from the tempo before and rounded to a whole frame, and every beat is found from the tempo it is in, so a long song does not drift. A meter starts on a bar line of the meter before. Beats are from 0 to 100,000,000 and frames, pinned or worked out, at most 2^52. `#` starts a comment that runs to the end of its line, `;` and all. A map that cannot be read is said once (`problem` to a served patch's clients, `note:` from `oj render`) and the inputs make the tempo until it is mended. A playhead keeps its beat when a map is given or changed.
 
 ## Outputs
 

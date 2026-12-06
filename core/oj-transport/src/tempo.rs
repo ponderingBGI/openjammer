@@ -89,6 +89,16 @@ pub struct Map {
 /// oldest go first.
 const METERS: usize = 256;
 
+/// The furthest beat a map, a seek or a meter may name: a hundred million
+/// beats, a week at 10000 BPM. Past it a frame or the index of a beat of
+/// the meter would no longer be a whole number that `f64` and `i64` hold
+/// exactly, so such a beat is refused where it comes in.
+pub const MAX_BEAT: f64 = 1e8;
+
+/// The furthest frame a tempo of a map may fall on, pinned or worked out:
+/// 2^52, past which an `f64` no longer holds every whole frame.
+pub const MAX_FRAME: i64 = 1 << 52;
+
 fn spq(rate: f64, bpm: f64) -> f64 {
     rate * 60.0 / bpm
 }
@@ -202,7 +212,9 @@ impl Map {
     /// otherwise it is worked out from the tempo before. The first tempo is
     /// at beat 0 (and frame 0), and beats and frames rise. A meter starts on
     /// a bar line of the meter before. Without a meter line the map has
-    /// none, and whoever reads it supplies one. `#` starts a comment.
+    /// none, and whoever reads it supplies one. `#` starts a comment, which
+    /// runs to the end of its line, `;` and all. Beats are at most
+    /// [`MAX_BEAT`] and frames at most [`MAX_FRAME`].
     pub fn parse(text: &str, rate: f64) -> Result<Map, String> {
         struct Point {
             beat: f64,
@@ -214,8 +226,8 @@ impl Map {
         let mut meters: Vec<Meter> = Vec::new();
         let parts = text
             .lines()
-            .flat_map(|line| line.split(';'))
-            .map(|part| part.split('#').next().unwrap_or(""));
+            .map(|line| line.split('#').next().unwrap_or(""))
+            .flat_map(|line| line.split(';'));
         for (n, part) in parts.enumerate() {
             let words: Vec<&str> = part.split_whitespace().collect();
             let bad = |why: &str| format!("tempo map, part {}: {why}: '{}'", n + 1, part.trim());
@@ -247,16 +259,22 @@ impl Map {
                     }
                     for word in rest {
                         match word.strip_prefix("frame=").map(str::parse::<i64>) {
-                            Some(Ok(frame)) if frame >= 0 => point.frame = Some(frame),
-                            _ => return Err(bad("expected frame=<whole frames>")),
+                            Some(Ok(frame)) if (0..=MAX_FRAME).contains(&frame) => {
+                                point.frame = Some(frame)
+                            }
+                            _ => {
+                                return Err(bad(&format!(
+                                    "expected frame=<whole frames from 0 to {MAX_FRAME}>"
+                                )))
+                            }
                         }
                     }
                     let ok = |bpm: f64| (1.0..=10_000.0).contains(&bpm);
                     if !ok(point.bpm) || point.end.flatten().is_some_and(|b| !ok(b)) {
                         return Err(bad("a tempo is from 1 to 10000 BPM"));
                     }
-                    if point.beat < 0.0 {
-                        return Err(bad("a beat is 0 or more"));
+                    if !(0.0..=MAX_BEAT).contains(&point.beat) {
+                        return Err(bad(&format!("a beat is from 0 to {MAX_BEAT}")));
                     }
                     if points.last().is_some_and(|p| p.beat >= point.beat) {
                         return Err(bad("tempos are in the order of their beats"));
@@ -264,11 +282,13 @@ impl Map {
                     points.push(point);
                 }
                 ["meter", beat, meter] => {
-                    let beat = number(beat).filter(|b| *b >= 0.0);
+                    let beat = number(beat).filter(|b| (0.0..=MAX_BEAT).contains(b));
                     let parts = meter.split_once('/');
                     let whole = |w: &str| w.parse::<u32>().ok().filter(|v| (1..=64).contains(v));
                     let (Some(beat), Some((n, d))) = (beat, parts) else {
-                        return Err(bad("expected meter <beat> <n>/<d>"));
+                        return Err(bad(&format!(
+                            "expected meter <beat> <n>/<d>, the beat from 0 to {MAX_BEAT}"
+                        )));
                     };
                     let (Some(per_bar), Some(unit)) = (whole(n), whole(d)) else {
                         return Err(bad("a meter is <1 to 64>/<1 to 64>"));
@@ -324,6 +344,12 @@ impl Map {
                 (Some(frame), false) => frame,
                 (None, false) => map.frame_at(point.beat),
             };
+            if frame > MAX_FRAME {
+                return Err(format!(
+                    "tempo map: the tempo at beat {} falls past frame {MAX_FRAME}",
+                    point.beat
+                ));
+            }
             if map.tempos.last().is_some_and(|t| t.frame >= frame) {
                 return Err(format!(
                     "tempo map: the tempo at beat {} falls on frame {frame}, which is not after the one before",
@@ -361,7 +387,9 @@ impl Map {
         } else {
             libm::log1p(t.spq0 * t.omega * q) / t.omega
         };
-        t.frame + frames.round() as i64
+        // A beat far past the map's end may lie past what a frame holds:
+        // it stays at the furthest frame rather than overflowing.
+        t.frame.saturating_add(frames.round() as i64)
     }
 
     /// The beat at a frame, with its fraction.
@@ -607,5 +635,41 @@ mod tests {
             let why = Map::parse(text, 48_000.0).unwrap_err();
             assert!(why.contains(says), "{text}: {why}");
         }
+    }
+
+    #[test]
+    fn a_comment_runs_to_the_end_of_its_line() {
+        let read = Map::parse("tempo 0 120 # rehearsal; pickup\ntempo 4 90", 48_000.0).unwrap();
+        assert_eq!(read.tempos().len(), 2);
+        assert_eq!(read.tempos()[1].bpm, 90.0);
+        // A `;` before the comment still parts the line.
+        let read = Map::parse("tempo 0 120; tempo 4 90 # slower", 48_000.0).unwrap();
+        assert_eq!(read.tempos().len(), 2);
+    }
+
+    #[test]
+    fn numbers_past_what_a_frame_holds_are_refused_not_overflowed() {
+        // Each of these overflowed an i64 while it was read, or later
+        // while beats were counted: now each is a map that cannot be read.
+        for (text, says) in [
+            ("tempo 0 120; meter 0 4/4; meter 1e20 4/4", "meter <beat>"),
+            ("tempo 0 120; tempo 1e20 120", "a beat is from 0"),
+            (
+                "tempo 0 120; tempo 1 120 frame=9223372036854775807; tempo 2 120",
+                "frame=<whole frames",
+            ),
+            (
+                "tempo 0 120; tempo 1 120 frame=4503599627370496; tempo 2 120",
+                "past frame",
+            ),
+        ] {
+            let why = Map::parse(text, 48_000.0).unwrap_err();
+            assert!(why.contains(says), "{text}: {why}");
+        }
+        // The furthest that may be said is read.
+        let far = Map::parse("tempo 0 120; meter 0 4/4; meter 1e8 3/4", 48_000.0).unwrap();
+        assert_eq!(far.meters()[1].bar, 25_000_001);
+        // A beat past the map is found at its furthest frame, not a panic.
+        assert_eq!(far.frame_at(1e300), i64::MAX);
     }
 }
