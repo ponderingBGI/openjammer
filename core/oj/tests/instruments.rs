@@ -661,6 +661,36 @@ fn a_sampler_loops_between_the_points_of_the_file_or_of_its_inputs() {
 }
 
 #[test]
+fn a_loop_shorter_than_a_step_keeps_sounding_and_reads_only_its_frames() {
+    // A two-frame loop at +0.5 in 200 frames of -0.5, played two octaves up:
+    // each step is four frames, twice the loop. Held, the voice stays in
+    // the loop, so after the attack it gives +0.5 only, and goes on until
+    // it is let go.
+    let scratch = Scratch::new("shortloop");
+    let mut samples = vec![-0.5f32; 200];
+    samples[100] = 0.5;
+    samples[101] = 0.5;
+    let mut short = Wav::mono(48_000, samples);
+    short.looped = Some((100, 101));
+    let file = scratch.wav("short.wav", &short);
+    let out = scratch.render(
+        &sampler_patch(
+            "root1=60 loop=1 attack=0 decay=0 sustain=1 release=0.01 level=1",
+            "key=84 off=0.8",
+        ),
+        &[(&file, "smp.zone1")],
+        "1",
+    );
+    let (l, _) = sides(&out);
+    let held = &l[2_400..38_000];
+    let (low, high) = held
+        .iter()
+        .fold((f32::MAX, f32::MIN), |(lo, hi), s| (lo.min(*s), hi.max(*s)));
+    assert!(low > 0.45 && high < 0.55, "held between {low} and {high}");
+    assert!(peak(&l[46_000..]) < 1e-3, "and stops after its release");
+}
+
+#[test]
 fn a_sampler_holds_sixteen_voices_and_takes_the_oldest_for_a_seventeenth() {
     let scratch = Scratch::new("voices");
     // A constant sample: every voice adds the same, whatever its pitch.
@@ -1039,6 +1069,44 @@ fn a_soundfont_voice_follows_its_envelope_and_lets_go_on_the_note_off() {
     assert!((fall + 20.0).abs() < 0.3, "{fall} dB in 25 ms of release");
     assert!(peak(&l[(0.37 * 48_000.0) as usize..]) > 0.0);
     assert_eq!(peak(&l[(0.385 * 48_000.0) as usize..]), 0.0);
+}
+
+#[test]
+fn a_soundfont_loop_shorter_than_a_step_keeps_sounding_and_reads_only_its_frames() {
+    // A two-frame loop at +0.5 in 200 frames of -0.5, played two octaves up:
+    // each step is four frames, twice the loop. Held, the voice stays in
+    // the loop and gives the same level, of the loop's sign, until it is
+    // let go.
+    let scratch = Scratch::new("sf2short");
+    let mut frames = vec![-16_384i16; 200];
+    frames[100] = 16_384;
+    frames[101] = 16_384;
+    let short = FontSample {
+        frames,
+        rate: 48_000,
+        root: 60,
+        looped: (100, 102),
+    };
+    let font = scratch.0.join("short.sf2");
+    std::fs::write(
+        &font,
+        soundfont(&[short], &[(0, 0, vec![], vec![vec![(54, 1), (53, 0)]])]),
+    )
+    .unwrap();
+    let (l, _) = sides(&scratch.render(
+        &soundfont_patch("", "key=84 off=0.8"),
+        &[(&font, "sf.font")],
+        "0.7",
+    ));
+    let held = &l[2_400..33_000];
+    let want = held[0];
+    assert!(want > 0.05, "sounding at {want}");
+    assert!(
+        held.iter().all(|s| (s - want).abs() < want * 0.01),
+        "held between {} and {}",
+        held.iter().fold(f32::MAX, |m, s| m.min(*s)),
+        peak(held)
+    );
 }
 
 #[test]

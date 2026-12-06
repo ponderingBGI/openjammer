@@ -432,7 +432,7 @@ pub fn process(state: &mut State, p: &Ports) {
             sum[1] += x * gain * voice.gain[1];
             voice.at += voice.step * voice.pitch * bend;
             if looping && voice.at >= voice.loop_end as f64 {
-                voice.at -= (voice.loop_end - voice.loop_start) as f64;
+                voice.at = wrap(voice.at, voice.loop_start as f64, voice.loop_end as f64);
             } else if voice.at >= voice.end as f64 {
                 voice.stage = IDLE;
             }
@@ -833,6 +833,24 @@ fn envelope(voice: &mut Voice) -> f32 {
 }
 
 /// e to the power `x`.
+/// A position past the end of the loop [start, end), wrapped back into it
+/// by whole lengths of the loop, however many a step went past.
+fn wrap(at: f64, start: f64, end: f64) -> f64 {
+    let length = end - start;
+    if length <= 0.0 {
+        return start;
+    }
+    let over = at - start;
+    let mut at = start + (over - (over / length) as u64 as f64 * length);
+    if at >= end {
+        at -= length;
+    }
+    if at < start {
+        at = start;
+    }
+    at
+}
+
 fn exp(x: f32) -> f32 {
     exp2(x as f64 * core::f64::consts::LOG2_E) as f32
 }

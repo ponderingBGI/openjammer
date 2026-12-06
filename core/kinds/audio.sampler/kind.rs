@@ -325,7 +325,7 @@ pub fn process(state: &mut State, p: &Ports) {
             voice.at += voice.step * bend;
             if loop_end > 0 {
                 if voice.at >= loop_end as f64 {
-                    voice.at -= (loop_end - loop_start) as f64;
+                    voice.at = wrap(voice.at, loop_start as f64, loop_end as f64);
                 }
             } else if voice.at >= wav.frames as f64 {
                 // Past the end: the tail releases.
@@ -418,6 +418,24 @@ fn envelope(voice: &mut Voice, attack: f32, decay: f32, sustain: f32, fall: f32)
 
 /// How far a straight stage moves in a frame to cross 0..1 in `time`
 /// seconds; a time of 0 crosses in one frame.
+/// A position past the end of the loop [start, end), wrapped back into it
+/// by whole lengths of the loop, however many a step went past.
+fn wrap(at: f64, start: f64, end: f64) -> f64 {
+    let length = end - start;
+    if length <= 0.0 {
+        return start;
+    }
+    let over = at - start;
+    let mut at = start + (over - (over / length) as u64 as f64 * length);
+    if at >= end {
+        at -= length;
+    }
+    if at < start {
+        at = start;
+    }
+    at
+}
+
 fn step_for(time: f32, rate: f32) -> f32 {
     if time <= 0.0 {
         1.0
