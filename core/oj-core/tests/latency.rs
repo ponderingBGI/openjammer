@@ -409,3 +409,62 @@ fn events_on_their_way_are_given_when_a_latency_changes() {
     let at: Vec<u64> = runner.hits.iter().map(|(_, at)| *at).collect();
     assert_eq!(at, vec![150, 200, 200, 250, 300]);
 }
+
+/// The hits a `beside_late` patch gives when its late node is 100 frames
+/// late for two blocks, then `after` frames late for three.
+fn hits_when_a_latency_goes_from_100_to(after: u32) -> Vec<u64> {
+    let (mut engine, mut runner) = start(&beside_late("ticks", "later"));
+    let fx = engine
+        .program()
+        .nodes
+        .iter()
+        .position(|n| n == "fx")
+        .unwrap() as u32;
+    engine.set_latency(fx, 100);
+    play(&mut engine, &mut runner, &[64, 64]);
+    assert!(runner.hits.is_empty());
+    engine.set_latency(fx, after);
+    play(&mut engine, &mut runner, &[64, 64, 64]);
+    runner.hits.iter().map(|(_, at)| *at).collect()
+}
+
+#[test]
+fn events_on_their_way_and_new_ones_are_given_in_the_order_they_are_due() {
+    // Those on their way are due at 150 and 200; the new ones, 1 frame
+    // late, at 151, 201, 251 and 301.
+    assert_eq!(
+        hits_when_a_latency_goes_from_100_to(1),
+        vec![150, 151, 200, 201, 251, 301]
+    );
+}
+
+#[test]
+fn events_on_their_way_are_given_when_a_latency_goes_to_nothing() {
+    // The new ones come at once, at 150, 200, 250 and 300.
+    assert_eq!(
+        hits_when_a_latency_goes_from_100_to(0),
+        vec![150, 150, 200, 200, 250, 300]
+    );
+}
+
+#[test]
+fn a_delay_switched_to_another_node_does_not_keep_the_first_ones_sound() {
+    // `u` and one of `b` and `c` are read by nobody: the compiler gives
+    // their buffers to others, so a buffer is not who made it.
+    let patch = |from: &str| {
+        format!(
+            "node src count\nnode fx late\nnode u count\nnode b count\nnode c count\nnode mx mix\nnode o out\n\
+             wire src.audio -> fx.audio\nwire fx.audio -> mx.a\nwire {from}.audio -> mx.b\nwire mx.audio -> o.audio"
+        )
+    };
+    let (mut engine, mut runner) = start(&patch("b"));
+    play(&mut engine, &mut runner, &[64, 64]);
+    // Lined up, the late path and the delayed one cancel.
+    assert!(runner.heard["o"][100..].iter().all(|s| *s == 0.0));
+    // Now `c` is read late: its delay starts from silence, not from what
+    // the delay of `b` held, so for 100 frames only the late path sounds.
+    let mut next = edit(&engine, &mut runner, &patch("c"));
+    play(&mut next, &mut runner, &[64, 64, 64]);
+    let after = &runner.heard["o"][128..228];
+    assert!(after.iter().all(|s| *s != 0.0), "{after:?}");
+}

@@ -296,7 +296,15 @@ impl Delay {
                     let room = DELAYED_EVENTS + leaving;
                     if self.waiting.len() < room.min(DELAYED_ROOM) {
                         let due = now + event.frame as u64 + self.frames as u64;
-                        self.waiting.push_back((due, event));
+                        // After a latency got shorter, those still on their
+                        // way may be due later than one that comes now.
+                        match self.waiting.back() {
+                            Some((last, _)) if *last > due => {
+                                let at = self.waiting.partition_point(|(d, _)| *d <= due);
+                                self.waiting.insert(at, (due, event));
+                            }
+                            _ => self.waiting.push_back((due, event)),
+                        }
                     }
                 }
                 // Given in order; one the block's list has no room for waits
@@ -548,6 +556,28 @@ impl Engine {
             input.slot = delay.slot;
             self.delays.push(delay);
         }
+        // An event input that is read on time now still gives what was on
+        // its way, each on the frame it was due, through a delay of none.
+        for was in old {
+            let same = |d: &Delay| d.step == was.step && d.input == was.input;
+            if was.waiting.is_empty()
+                || !matches!(was.source, Slot::Event(_))
+                || self.delays.iter().any(same)
+            {
+                continue;
+            }
+            let list = self.counts.len();
+            self.events
+                .resize(self.events.len() + EVENTS_PER_BLOCK, Event::default());
+            self.counts.push(0);
+            let slot = Slot::Event(list as u32);
+            self.program.steps[was.step].ins[was.input].slot = slot;
+            self.delays.push(Delay {
+                frames: 0,
+                slot,
+                ..was
+            });
+        }
         self.delays.sort_by_key(|d| d.step);
     }
 
@@ -659,9 +689,12 @@ impl Engine {
         if self.delays.is_empty() || old.delays.is_empty() {
             return;
         }
-        // Which node's output a slot of the audio clock is.
-        fn maker(program: &Program, slot: Slot) -> Option<(&str, usize)> {
-            program.steps.iter().find_map(|step| {
+        // Which node's output the step at `reader` reads in a slot of the
+        // audio clock: the last step before it that wrote there. A buffer
+        // nobody reads goes back to be given to others, so the first step
+        // that wrote it may be another node.
+        fn maker(program: &Program, reader: usize, slot: Slot) -> Option<(&str, usize)> {
+            program.steps[..reader].iter().rev().find_map(|step| {
                 let out = step.outs.iter().position(|o| *o == slot)?;
                 Some((program.nodes[step.node as usize].as_str(), out))
             })
@@ -672,7 +705,7 @@ impl Engine {
             delay: &Delay,
         ) -> Option<(String, String, usize, String, usize)> {
             let step = &program.steps[delay.step];
-            let (from, out) = maker(program, delay.source)?;
+            let (from, out) = maker(program, delay.step, delay.source)?;
             Some((
                 program.nodes[step.node as usize].clone(),
                 program.kinds[step.kind as usize].clone(),
