@@ -528,22 +528,31 @@ fn give_hand(shared: &Shared, output: &mut OutputEvents) {
     let Ok(mut hand) = shared.hand.try_lock() else {
         return;
     };
-    for done in hand.drain(..) {
-        let _ = match done {
+    // Each in turn, taken off only once the host took it: one its list had
+    // no room for, and those after it, go in a later block.
+    let mut given = 0;
+    for done in hand.iter() {
+        let pushed = match *done {
             Hand::Begin(id) => output.try_push(ParamGestureBeginEvent::new(0, ClapId::new(id))),
-            Hand::Value(id, value) => {
-                shared.set(id, value);
-                output.try_push(ParamValueEvent::new(
-                    0,
-                    ClapId::new(id),
-                    Pckn::match_all(),
-                    value,
-                    clack_plugin::utils::Cookie::empty(),
-                ))
-            }
+            Hand::Value(id, value) => output.try_push(ParamValueEvent::new(
+                0,
+                ClapId::new(id),
+                Pckn::match_all(),
+                value,
+                clack_plugin::utils::Cookie::empty(),
+            )),
             Hand::End(id) => output.try_push(ParamGestureEndEvent::new(0, ClapId::new(id))),
         };
+        if pushed.is_err() {
+            break;
+        }
+        // The value the host was told is the one the plugin has.
+        if let Hand::Value(id, value) = *done {
+            shared.set(id, value);
+        }
+        given += 1;
     }
+    hand.drain(..given);
 }
 
 /// The frequency of a MIDI key, from 440 Hz at key 69, by whole semitones
