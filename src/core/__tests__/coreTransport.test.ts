@@ -9,11 +9,11 @@ import { useCoreLive } from '../coreLiveStore';
 import {
     attachCoreTransport,
     barBeat,
-    beatsOfBarBeat,
     firstTransport,
     parseTransportLine,
     returnCoreTransport,
     seekCoreTransport,
+    seekPlace,
     setCoreTempo,
     toggleCoreTransport,
     transportRolling,
@@ -44,14 +44,19 @@ describe('reading a transport', () => {
         expect(firstTransport(docFromLines(['node out audio.out']))).toBeNull();
     });
 
-    it('writes bar.beat and reads a typed one as beats in the meter', () => {
+    it('writes bar.beat and reads a typed one as the place a seek names', () => {
         expect(barBeat(3, 2)).toBe('3.2');
         expect(barBeat(0, 0)).toBe('1.1');
-        expect(beatsOfBarBeat('1.1', [4, 4])).toBe(0);
-        expect(beatsOfBarBeat('3.2', [3, 4])).toBe(7);
-        expect(beatsOfBarBeat('2', [6, 8])).toBe(3);
-        expect(beatsOfBarBeat('2.4', [3, 4])).toBeNull();
-        expect(beatsOfBarBeat('soon', [4, 4])).toBeNull();
+        // The engine counts the beats, in its meters (oj-transport's
+        // a_seek_to_a_bar_goes_there_in_the_meters_it_has, 3/4's missing
+        // fourth beat included).
+        expect(seekPlace('1.1')).toBe('1:1');
+        expect(seekPlace('3.2')).toBe('3:2');
+        expect(seekPlace('3:2')).toBe('3:2');
+        expect(seekPlace('2')).toBe('2:1');
+        expect(seekPlace('0.1')).toBeNull();
+        expect(seekPlace('2.0')).toBeNull();
+        expect(seekPlace('soon')).toBeNull();
     });
 });
 
@@ -176,6 +181,22 @@ describe('the transport store', () => {
         detach();
     });
 
+    it('seeks a typed bar.beat before any status and under a tempo map, leaving the meter to the engine', async () => {
+        const { session, asked, answers } = fakeSession(['node clock ctl.transport']);
+        // No status yet: the page knows no meter, and needs none.
+        answers.set('transport clock', { ok: true, lines: [], reasons: [] });
+        const detach = attachCoreTransport(session);
+        await settle();
+        expect(useCoreTransport.getState().status).toBeNull();
+        asked.length = 0;
+        seekCoreTransport(session, '2.1');
+        // A map sets the time: the engine still finds bar 3 in it.
+        useCoreTransport.setState({ status: parseTransportLine('clock paused position=0 bar=1 beat=1 bpm=120 meter=4/4 map=given') });
+        seekCoreTransport(session, '3.2');
+        expect(asked).toEqual(['transport clock seek 2:1', 'transport clock seek 3:2']);
+        detach();
+    });
+
     it('returns to the start, seeks a typed bar.beat in the meter, and sets the tempo through the edit path', async () => {
         const { session, asked, answers } = fakeSession(['node clock ctl.transport']);
         answers.set('transport clock', { ok: true, lines: [{ head: 'transport', rest: 'clock playing position=0 bar=1 beat=1 bpm=96 meter=3/4 map=none frame=1' }], reasons: [] });
@@ -185,7 +206,7 @@ describe('the transport store', () => {
         returnCoreTransport(session);
         seekCoreTransport(session, '3.2');
         seekCoreTransport(session, 'later');
-        expect(asked).toEqual(['transport clock seek 0', 'transport clock seek 7']);
+        expect(asked).toEqual(['transport clock seek 0', 'transport clock seek 3:2']);
 
         const setInput = vi.fn(async () => true);
         const binding = { setInput } as unknown as CoreGraphBinding;

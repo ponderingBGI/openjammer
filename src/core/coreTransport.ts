@@ -40,7 +40,7 @@ export interface CoreTransportStatus {
     bpm: number;
     /** Beats in a bar and the note that is one, `3/4` as `[3, 4]`. */
     meter: [number, number];
-    /** Whether a tempo map sets the time: then a typed bar is not a beat count. */
+    /** Whether a tempo map sets the time. */
     map: boolean;
 }
 
@@ -88,19 +88,17 @@ export function barBeat(bar: number, beat: number): string {
 }
 
 /**
- * The beat a typed `bar.beat` (or `bar`) is at, in a meter that holds from
- * the start: what a seek takes. `null` for text that is not a place.
+ * A typed `bar.beat` (or `bar`) as a seek names it, `3:2`. The engine finds
+ * the beat in the meters the transport has, which after a live meter change
+ * or under a tempo map are not one meter from the start, so the page does
+ * not count beats itself. `null` for text that is not a place.
  */
-export function beatsOfBarBeat(text: string, meter: readonly [number, number]): number | null {
+export function seekPlace(text: string): string | null {
     const match = /^\s*(\d+)(?:[.:](\d+))?\s*$/.exec(text);
     if (!match) return null;
     const bar = Number(match[1]);
     const beat = match[2] === undefined ? 1 : Number(match[2]);
-    const [perBar, unit] = meter;
-    if (bar < 1 || beat < 1 || beat > perBar) return null;
-    // A beat of the meter is a 1/unit note; a beat of a position is a quarter.
-    const quarters = 4 / unit;
-    return ((bar - 1) * perBar + (beat - 1)) * quarters;
+    return bar >= 1 && beat >= 1 ? `${bar}:${beat}` : null;
 }
 
 export interface CoreTransportView {
@@ -192,12 +190,11 @@ export function returnCoreTransport(session: CoreSession | null): void {
     if (session && node) void session.transport('seek 0', node);
 }
 
-/** Go to a typed `bar.beat`. Refused (does nothing) where a tempo map makes a bar something else. */
+/** Go to a typed `bar.beat`, in the meters the engine's transport has. A beat its bar does not have is refused there. */
 export function seekCoreTransport(session: CoreSession | null, text: string): void {
-    const { node, status } = useCoreTransport.getState();
-    if (!session || !node || status?.map) return;
-    const beats = beatsOfBarBeat(text, status?.meter ?? [4, 4]);
-    if (beats !== null) void session.transport(`seek ${formatNumber(beats)}`, node);
+    const node = useCoreTransport.getState().node;
+    const place = seekPlace(text);
+    if (session && node && place) void session.transport(`seek ${place}`, node);
 }
 
 /**

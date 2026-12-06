@@ -1693,7 +1693,7 @@ impl Service {
                 }
             },
         };
-        const USAGE: &str = "transport [<node>] play|continue|pause|stop|seek <beats>|tempo <bpm> [<ramp beats>]|meter <n>/<d>|loop <from> <to>|loop on|loop off|count <bars>";
+        const USAGE: &str = "transport [<node>] play|continue|pause|stop|seek <beats>|seek <bar>:<beat>|tempo <bpm> [<ramp beats>]|meter <n>/<d>|loop <from> <to>|loop on|loop off|count <bars>";
         if !nodes.contains(&node) {
             return Err(vec![format!(
                 "'{node}' is neither a request nor a node of the kind ctl.transport: expected {USAGE}"

@@ -480,6 +480,12 @@ fn clients_play_stop_and_move_a_served_transport_and_all_hear_it() {
     // A seek past the furthest beat is refused, saying how far is.
     let (lines, ok) = one.ask("transport t seek 1e20");
     assert!(!ok && why(&lines, "from 0 to"), "{lines:?}");
+    // A seek to a bar and beat is in the transport's meter, here 6/8.
+    let (lines, ok) = one.ask("transport t seek 2:7");
+    assert!(!ok && why(&lines, "6/8"), "{lines:?}");
+    assert!(one.ask("transport t pause").1);
+    assert!(one.ask("transport t seek 3:2").1);
+    other.until("transport t paused position=6.5");
     one.ask("stop");
     served.join().unwrap();
 }
