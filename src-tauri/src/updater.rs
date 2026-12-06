@@ -622,6 +622,12 @@ pub fn install_on_quit(app: &tauri::AppHandle) {
         .unwrap_or_else(|p| p.into_inner())
         .take();
     if let Some((update, bytes)) = staged {
+        // The core's engine is stopped politely before the installer runs:
+        // on Windows the app exits below without reaching `RunEvent::Exit`,
+        // where it is stopped otherwise, and the installer replaces `oj`.
+        if let Some(core) = app.try_state::<crate::core_engine::CoreState>() {
+            core.stop();
+        }
         let started = install_staged_update_on_quit(update, bytes);
         #[cfg(windows)]
         if started {
