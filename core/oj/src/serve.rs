@@ -391,8 +391,11 @@ pub fn serve(
         // A page cannot read the file the word is in: whoever opens the
         // page gives it the word.
         let word = self::secret();
-        let door = listen_web(&web, address, &word)
-            .map_err(|e| vec![format!("{}: {e}", web.display())])?;
+        let door = listen_web(&web, address, &word).map_err(|e| {
+            // Nothing is served: the meeting point is not left behind.
+            let _ = std::fs::remove_file(&at);
+            vec![format!("{}: {e}", web.display())]
+        })?;
         greet_at(door, tx.clone(), word, true);
     }
     look_at_files(
@@ -434,7 +437,14 @@ pub fn serve(
     // sound and not with an underrun.
     service.play(None);
     if let Some(sound) = &mut service.sound {
-        sound.start().map_err(|e| vec![e])?;
+        if let Err(e) = sound.start() {
+            // Nothing is served: no endpoint is left behind.
+            let _ = std::fs::remove_file(&at);
+            if options.ws.is_some() {
+                let _ = std::fs::remove_file(&web);
+            }
+            return Err(vec![e]);
+        }
     }
     let playing = service.sound.as_ref().map(Sound::describe);
     ready(&at.display().to_string(), playing.as_deref());
@@ -442,11 +452,12 @@ pub fn serve(
     service.run(&rx);
     // The device stops before anything else ends: its callback reads the
     // ring, which goes with the service.
-    if let Some(sound) = &mut service.sound {
-        if let Err(e) = sound.stop() {
-            eprintln!("{e}");
-        }
-    }
+    // What the device could not finish, a capture it could not write, is
+    // said once the rest has ended, as the run's failure.
+    let stopped = match &mut service.sound {
+        Some(sound) => sound.stop(),
+        None => Ok(()),
+    };
     // Every client is let go, and what was said to it is written before the
     // engine ends: the `ok` to a `stop` among it. A client that does not
     // read is not waited for long.
@@ -459,7 +470,7 @@ pub fn serve(
     if options.ws.is_some() {
         let _ = std::fs::remove_file(&web);
     }
-    Ok(())
+    stopped.map_err(|e| vec![e])
 }
 
 /// Start listening. A socket file is for its owner alone. A TCP door is

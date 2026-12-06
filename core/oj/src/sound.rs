@@ -38,6 +38,8 @@ pub const NULL: &str = "null";
 pub const LATENCY_MS: f32 = 40.0;
 /// The shortest and longest latency that may be asked for, in milliseconds.
 pub const LATENCY_RANGE: (f32, f32) = (3.0, 2000.0);
+/// The lowest sample rate a device is opened at, and `--rate` takes.
+pub const MIN_RATE: u32 = 8000;
 /// Below this level a sample reaches the card untouched. Above it the soft
 /// clip bends it towards full scale, which it never reaches.
 pub const KNEE: f32 = 0.9;
@@ -238,8 +240,19 @@ pub fn open(settings: &Settings, rate: u32) -> Result<Box<dyn Sink>, String> {
             LATENCY_RANGE.0, LATENCY_RANGE.1
         ));
     }
+    let at = settings.rate.unwrap_or(rate);
+    if at < MIN_RATE {
+        return Err(format!(
+            "a sound device plays at {MIN_RATE} Hz or more, not {at}"
+        ));
+    }
     if settings.capture.is_some() && settings.device.as_deref() != Some(NULL) {
         return Err("--capture keeps what the null device took: use it with --device null".into());
+    }
+    if let Some(path) = &settings.capture {
+        // A capture that cannot be written is found before anything plays,
+        // not when the device stops.
+        std::fs::File::create(path).map_err(|e| format!("--capture {}: {e}", path.display()))?;
     }
     match settings.device.as_deref() {
         Some(NULL) => Ok(Box::new(Null::new(
@@ -330,6 +343,13 @@ pub struct Sound {
     /// Frames of the patch that no card played: what a lost device's ring
     /// still held. The card plays frame `played + skipped` of the patch.
     skipped: u64,
+    /// The device asked for could not be opened again after it was lost:
+    /// a stand-in plays nothing in its place, and it is looked for again
+    /// every second until it opens.
+    pending: bool,
+    /// What was said the last time the device did not start, so that a
+    /// device that keeps failing is said once.
+    last_start: Option<String>,
 }
 
 impl Sound {
@@ -361,6 +381,8 @@ impl Sound {
             held: Duration::ZERO,
             pushed: 0,
             skipped: 0,
+            pending: false,
+            last_start: None,
         }
     }
 
@@ -371,11 +393,27 @@ impl Sound {
 
     /// Start the device, if it is not playing yet. Fill the ring first, so
     /// that it starts with sound and not with an underrun.
+    /// A device that did not start has a new ring, and is started again
+    /// once the engine has filled it.
     pub fn start(&mut self) -> Result<(), String> {
-        match self.feed.take() {
-            Some(feed) => self.sink.start(feed),
-            None => Ok(()),
+        let Some(feed) = self.feed.take() else {
+            return Ok(());
+        };
+        let started = self.sink.start(feed);
+        if started.is_err() {
+            self.renew();
         }
+        started
+    }
+
+    /// A new ring for the device, which waits to start until the engine
+    /// has filled it. What the old ring held is never played: the new one
+    /// starts with the next frame the engine makes.
+    fn renew(&mut self) {
+        let (ring, feed) = ring(self.format, &self.stats);
+        (self.ring, self.feed) = (ring, Some(feed));
+        let played = self.stats.played.load(Ordering::Relaxed);
+        self.skipped = self.pushed.saturating_sub(played);
     }
 
     /// Whether the device waits for a full ring to start.
@@ -388,7 +426,11 @@ impl Sound {
     /// another rate or with other channels is refused: the patch runs at
     /// the rate it started with.
     fn reopen(&mut self) -> Result<(), String> {
-        let _ = self.sink.stop();
+        // A stand-in plays on while the device is looked for; a lost
+        // device is let go before it is opened again.
+        if !self.pending {
+            let _ = self.sink.stop();
+        }
         let mut settings = self.settings.clone();
         settings.rate = Some(self.format.rate);
         let sink = open(&settings, self.format.rate)?;
@@ -404,13 +446,23 @@ impl Sound {
                 self.format.channels
             ));
         }
-        let (ring, feed) = ring(format, &self.stats);
-        (self.ring, self.feed, self.sink, self.format) = (ring, Some(feed), sink, format);
-        // What the old ring held is never played: the new one starts with
-        // the next frame the engine makes.
-        let played = self.stats.played.load(Ordering::Relaxed);
-        self.skipped = self.pushed.saturating_sub(played);
+        let _ = self.sink.stop();
+        (self.sink, self.format) = (sink, format);
+        self.renew();
         Ok(())
+    }
+
+    /// Play on a stand-in for a device that could not be opened again: it
+    /// takes the sound at the device's rate and plays nothing, so that the
+    /// patch, its clock and its notes go on until the device is back.
+    fn stand_in(&mut self) {
+        let _ = self.sink.stop();
+        let name = format!("{} (away)", self.sink.name());
+        self.sink = Box::new(Away {
+            name,
+            null: Null::new(self.format, None),
+        });
+        self.renew();
     }
 
     /// How long the sound on the ring plays for: what the card has before
@@ -492,14 +544,23 @@ impl Sound {
             .collect();
         if self.looked_at.elapsed() >= Duration::from_secs(1) {
             self.looked_at = Instant::now();
-            if self.sink.lost() {
+            if self.pending || self.sink.lost() {
                 let name = self.sink.name();
                 let line = match self.reopen() {
-                    Ok(()) => format!(
-                        "problem the sound device {name} was lost: it plays on {} now",
-                        self.sink.name()
-                    ),
-                    Err(e) => format!("problem the sound device {name} was lost: {e}"),
+                    Ok(()) => {
+                        self.pending = false;
+                        format!(
+                            "problem the sound device {name} was lost: it plays on {} now",
+                            self.sink.name()
+                        )
+                    }
+                    Err(e) => {
+                        if !self.pending {
+                            self.stand_in();
+                            self.pending = true;
+                        }
+                        format!("problem the sound device {name} was lost: {e}")
+                    }
                 };
                 // A device that stays away is said once, not every second.
                 if self.last_loss.as_deref() != Some(line.as_str()) {
@@ -510,8 +571,16 @@ impl Sound {
         }
         // A device opened again starts once the engine has filled its ring.
         if self.waiting() && !self.room() {
-            if let Err(e) = self.start() {
-                lines.push(format!("problem the sound device: {e}"));
+            match self.start() {
+                Ok(()) => self.last_start = None,
+                Err(e) => {
+                    let line = format!("problem the sound device: {e}");
+                    // A device that keeps failing is said once.
+                    if self.last_start.as_deref() != Some(line.as_str()) {
+                        lines.push(line.clone());
+                    }
+                    self.last_start = Some(line);
+                }
             }
         }
         let [_, underruns, silent, _] = self.counts();
@@ -561,6 +630,31 @@ fn ring(format: Format, stats: &Arc<Stats>) -> (rtrb::Producer<f32>, Feed) {
         gap: 0,
     };
     (ring, feed)
+}
+
+/// What plays while a lost device is away: the null device's clock, under
+/// a name that says whose place it keeps.
+struct Away {
+    name: String,
+    null: Null,
+}
+
+impl Sink for Away {
+    fn name(&self) -> String {
+        self.name.clone()
+    }
+
+    fn format(&self) -> Format {
+        self.null.format()
+    }
+
+    fn start(&mut self, feed: Feed) -> Result<(), String> {
+        self.null.start(feed)
+    }
+
+    fn stop(&mut self) -> Result<(), String> {
+        self.null.stop()
+    }
 }
 
 /// The device that plays nothing. A thread takes a period of sound from the
@@ -682,7 +776,10 @@ mod card {
     struct Identity(String, u32, u16);
 
     fn default_identity(host: &cpal::Host) -> Option<Identity> {
-        let device = host.default_output_device()?;
+        identity(&host.default_output_device()?)
+    }
+
+    fn identity(device: &cpal::Device) -> Option<Identity> {
         let config = device.default_output_config().ok()?;
         let id = device.id().ok()?.to_string();
         Some(Identity(id, config.sample_rate(), config.channels()))
@@ -815,6 +912,9 @@ mod card {
             Some(_) => BufferSize::Fixed(format.period as u32),
             None => BufferSize::Default,
         };
+        // The device it plays on, not whatever is the default by now: a
+        // default that changed while it opened is noticed.
+        let default = follows_default.then(|| identity(&device)).flatten();
         Ok(Box::new(Card {
             name,
             device,
@@ -828,7 +928,7 @@ mod card {
             stream: None,
             errors: mpsc::channel(),
             gone: Arc::new(AtomicBool::new(false)),
-            default: follows_default.then(|| default_identity(&host)).flatten(),
+            default,
         }))
     }
 
@@ -932,6 +1032,116 @@ mod card {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A card for the tests: it fails to start as often as it is told, says
+    /// it is lost as often as it is told, and takes nothing.
+    struct Flaky {
+        fails: Arc<std::sync::atomic::AtomicUsize>,
+        losses: usize,
+        started: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl Sink for Flaky {
+        fn name(&self) -> String {
+            "flaky".into()
+        }
+        fn format(&self) -> Format {
+            Format::new(48_000, 2, 40.0)
+        }
+        fn start(&mut self, _: Feed) -> Result<(), String> {
+            if self.fails.load(Ordering::Relaxed) > 0 {
+                self.fails.fetch_sub(1, Ordering::Relaxed);
+                return Err("busy".into());
+            }
+            self.started.fetch_add(1, Ordering::Relaxed);
+            Ok(())
+        }
+        fn stop(&mut self) -> Result<(), String> {
+            Ok(())
+        }
+        fn lost(&mut self) -> bool {
+            let lost = self.losses > 0;
+            self.losses = self.losses.saturating_sub(1);
+            lost
+        }
+    }
+
+    fn flaky(fails: usize, losses: usize) -> (Sound, Arc<std::sync::atomic::AtomicUsize>) {
+        let started = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let sink = Flaky {
+            fails: Arc::new(std::sync::atomic::AtomicUsize::new(fails)),
+            losses,
+            started: started.clone(),
+        };
+        (Sound::new(Box::new(sink)), started)
+    }
+
+    fn fill(sound: &mut Sound) {
+        let block = vec![0.0; crate::BLOCK * 2];
+        while sound.room() {
+            sound.push(&block, 2, crate::BLOCK);
+        }
+    }
+
+    #[test]
+    fn no_device_is_opened_at_no_rate() {
+        let null = Settings {
+            device: Some(NULL.into()),
+            latency_ms: 40.0,
+            ..Settings::default()
+        };
+        assert!(open(&null, 0).is_err());
+        let zero = Settings {
+            rate: Some(0),
+            ..null.clone()
+        };
+        assert!(open(&zero, 48_000).is_err());
+        assert!(open(&null, 48_000).is_ok());
+    }
+
+    #[test]
+    fn a_card_that_did_not_start_is_started_again() {
+        let (mut sound, started) = flaky(1, 0);
+        fill(&mut sound);
+        let said = sound.news();
+        assert!(said.iter().any(|l| l.contains("busy")), "{said:?}");
+        // It waits for a full ring again, and is started once it is.
+        assert!(sound.waiting(), "it gave up");
+        fill(&mut sound);
+        sound.news();
+        assert_eq!(started.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn a_card_lost_and_not_found_again_is_looked_for_until_it_is() {
+        let (mut sound, _) = flaky(0, 1);
+        fill(&mut sound);
+        sound.news();
+        // It is lost, and what it was opened with cannot be opened again
+        // (a test's settings name no latency).
+        sound.looked_at = Instant::now() - Duration::from_secs(2);
+        let said = sound.news();
+        assert!(said.iter().any(|l| l.contains("was lost")), "{said:?}");
+        // While it is away the patch plays on: the ring is taken from, at
+        // the card's rate, so the engine keeps making blocks.
+        fill(&mut sound);
+        sound.news();
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(
+            sound.room(),
+            "nothing takes the sound while the card is away"
+        );
+        // The card says it is not lost any more, but it was never opened
+        // again: it is still looked for, and found once it can be opened.
+        sound.settings = Settings {
+            device: Some(NULL.into()),
+            latency_ms: 40.0,
+            ..Settings::default()
+        };
+        sound.looked_at = Instant::now() - Duration::from_secs(2);
+        let said = sound.news();
+        assert_eq!(sound.sink.name(), NULL, "{said:?}");
+    }
 
     #[test]
     fn what_reaches_the_card_is_finite_and_never_past_full_scale() {

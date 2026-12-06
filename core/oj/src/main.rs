@@ -181,7 +181,7 @@ fn parse_args() -> Result<Args, String> {
                 args.rate = value("--rate")?
                     .parse()
                     .ok()
-                    .filter(|r| *r >= 8000)
+                    .filter(|r| *r >= oj::sound::MIN_RATE)
                     .ok_or("--rate needs a sample rate in Hz")?;
                 args.rate_given = true;
             }

@@ -332,6 +332,49 @@ fn devices_are_listed_and_a_wrong_request_is_refused_clearly() {
 }
 
 #[test]
+fn a_serve_that_fails_to_start_leaves_no_endpoint() {
+    let scratch = Scratch::new("endpoint");
+    let patch = scratch.write("p.oj", "node out audio.out\n");
+    let (ok, said) = oj(&["serve", &patch, "--ws", "0.0.0.0:0"]);
+    assert!(!ok && said.contains("this computer only"), "{said}");
+    assert!(!Path::new(&format!("{patch}.sock")).exists(), "{said}");
+}
+
+#[test]
+fn a_capture_that_cannot_be_written_fails_the_run() {
+    let scratch = Scratch::new("capture");
+    let patch = scratch.write("p.oj", "node out audio.out\n");
+    let capture = scratch.path("no/such/folder/c.wav");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_oj"))
+        .args(["serve", &patch, "--device", "null", "--capture", &capture])
+        .env("OJ_STORE", "")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("oj serve starts");
+    let asked = Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if asked.elapsed() > Duration::from_secs(10) {
+            // It played: whatever it says, it must not end well.
+            let _ = oj(&["tell", &patch, "stop"]);
+            break child.wait().unwrap();
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let mut said = String::new();
+    std::io::Read::read_to_string(child.stderr.as_mut().unwrap(), &mut said).unwrap();
+    assert!(
+        !status.success(),
+        "a run with no capture ended well: {said}"
+    );
+    assert!(said.contains("--capture"), "{said}");
+    assert!(asked.elapsed() < Duration::from_secs(10), "it played first");
+}
+
+#[test]
 fn a_print_node_taken_out_while_playing_is_not_looked_for_after() {
     let scratch = Scratch::new("print-gone");
     // Prints every block, and the last node of the program: taken out
