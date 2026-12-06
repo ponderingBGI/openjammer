@@ -7,6 +7,15 @@ name: Build installers (on demand)
 
 on:
   workflow_dispatch:
+    inputs:
+      core_plughost_juce:
+        # The one switch for VST3/AU in the core's plugin host (oj-plughost
+        # with its `juce` feature) in these installers. Off until the owner
+        # decides the JUCE licensing question.
+        description: "Build the core's plugin host with JUCE (VST3/AU)"
+        required: false
+        type: boolean
+        default: false
 
 concurrency:
   group: build-installers-${{ github.ref }}
@@ -56,12 +65,21 @@ jobs:
       - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
         with:
           toolchain: stable
+          # The core's kinds are built ahead of time to WebAssembly.
+          targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@f0d9c3887740aee45f6153b24b3a6b815192ec16 # v2
         with:
-          workspaces: ". -> target"
+          workspaces: |
+            . -> target
+            core -> target
 
       - name: Install frontend deps
         run: bun install --frozen-lockfile
+
+      - name: Stage the core (oj, plugin host, kinds built ahead of time)
+        env:
+          OPENJAMMER_CORE_JUCE: ${{ inputs.core_plughost_juce && '1' || '0' }}
+        run: bun run build:core-bundle --target ${{ matrix.piTarget }}
 
       - name: Build the native app + installers
         env:
@@ -71,7 +89,7 @@ jobs:
           OJHOST_ENABLE_VST2: ${{ secrets.OJHOST_ENABLE_VST2 }}
           VST2_SDK_DIR: ${{ secrets.VST2_SDK_DIR }}
           VST3_SDK_DIR: ${{ secrets.VST3_SDK_DIR }}
-        run: bun run tauri build --features plugin-host-juce
+        run: bun run tauri build --features plugin-host-juce --config src-tauri/tauri.core.conf.json
 
       - name: Upload installers
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

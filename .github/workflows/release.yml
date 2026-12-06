@@ -23,6 +23,12 @@ concurrency:
   group: stable-release
   cancel-in-progress: false
 
+env:
+  # The one switch for VST3/AU in the core's plugin host (oj-plughost with its
+  # `juce` feature) in stable installers: "1" turns it on. Off until the owner
+  # decides the JUCE licensing question.
+  OPENJAMMER_CORE_JUCE: "0"
+
 jobs:
   prepare:
     name: Prepare stable release
@@ -170,16 +176,16 @@ jobs:
       matrix:
         include:
           - platform: macos-latest
-            args: "--target aarch64-apple-darwin --features plugin-host-juce"
+            args: "--target aarch64-apple-darwin --features plugin-host-juce --config src-tauri/tauri.core.conf.json"
             piTarget: "aarch64-apple-darwin"
           - platform: macos-latest
-            args: "--target x86_64-apple-darwin --features plugin-host-juce"
+            args: "--target x86_64-apple-darwin --features plugin-host-juce --config src-tauri/tauri.core.conf.json"
             piTarget: "x86_64-apple-darwin"
           - platform: ubuntu-latest
-            args: "--features plugin-host-juce"
+            args: "--features plugin-host-juce --config src-tauri/tauri.core.conf.json"
             piTarget: "x86_64-unknown-linux-gnu"
           - platform: windows-latest
-            args: "--features plugin-host-juce"
+            args: "--features plugin-host-juce --config src-tauri/tauri.core.conf.json"
             piTarget: "x86_64-pc-windows-msvc"
 
     runs-on: ${{ matrix.platform }}
@@ -217,15 +223,21 @@ jobs:
         uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
         with:
           toolchain: stable
-          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+          # The core's kinds are built ahead of time to WebAssembly.
+          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin,wasm32-unknown-unknown' || 'wasm32-unknown-unknown' }}
 
       - name: Rust cache
         uses: Swatinem/rust-cache@f0d9c3887740aee45f6153b24b3a6b815192ec16 # v2
         with:
-          workspaces: ". -> target"
+          workspaces: |
+            . -> target
+            core -> target
 
       - name: Install frontend dependencies
         run: bun install --frozen-lockfile
+
+      - name: Stage the core (oj, plugin host, kinds built ahead of time)
+        run: bun run build:core-bundle --target ${{ matrix.piTarget }}
 
       - name: Stable build config (updater artifacts)
         shell: bash

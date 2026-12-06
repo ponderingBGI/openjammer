@@ -33,6 +33,7 @@ learns the engine's address and word through `core_engine_status` and the
 | `src/core_engine/` | Core mode: finding `oj`, the patch to serve, the engine process and its supervisor. |
 | `src/engine.rs` | `EngineBackend`: the native RT engine wiring (registry, compile, `AudioHost`, command ring, program swap). |
 | `tauri.conf.json` | Tauri v2 config. Frontend = the root Vite app. |
+| `tauri.core.conf.json` | Added with `tauri build --config` after `bun run build:core-bundle`: the core's `openjammer-oj` and `openjammer-oj-plughost` as sidecars, and its shipped kinds with their prebuilt modules as resources (`core/`). |
 | `capabilities/` | Tauri v2 capability/permission set for the webview. |
 | `icons/` | Desktop app icons (regenerate with `bun run tauri icon <png>`). |
 

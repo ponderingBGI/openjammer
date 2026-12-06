@@ -19,6 +19,7 @@ pub mod notes;
 pub mod play;
 pub mod plugins;
 pub mod png;
+pub mod prebuilt;
 pub mod recorder;
 pub mod sandbox;
 pub mod serve;
