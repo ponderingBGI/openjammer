@@ -263,6 +263,10 @@ struct Gestures final : AudioProcessorParameter::Listener {
         }
         if (std::abs (known[i].exchange (value, std::memory_order_relaxed) - value) < 1.0e-7f) return;
         if (onMessageThread()) {
+            // A value the audio thread left waiting is older than this one,
+            // and `take` gives the waiting values last: it is let go, so the
+            // last value told is this one.
+            dirty[i].store (false, std::memory_order_release);
             push ({ 1, (uint32_t) index, (double) value });
         } else {
             // The audio thread: no lock, no memory. The latest value waits.
