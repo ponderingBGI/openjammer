@@ -50,8 +50,8 @@
 //! ```
 
 use oj_core::{
-    check_layout, compile, diff, parse_kind, stale_places, tidy_layout, Clock, Const, Doc, Kinds,
-    Op, Patch, Stamped,
+    check_layout, compile, diff, parse_kind, stale_places, tidy_layout, Clock, Const, Doc,
+    KindSpec, Kinds, Op, Patch, Stamped,
 };
 use std::cell::RefCell;
 
@@ -166,7 +166,13 @@ impl Session {
             }
             ["inside", kind] if !layout => {
                 let patch = Patch::parse(body).map_err(|errors| texts(&errors))?;
-                let known = self.kinds.get_mut(*kind).filter(|spec| spec.is_patch());
+                // A kind with no ports at all may be made of a patch too: a group
+                // that takes nothing in and gives nothing out.
+                let made = |spec: &&mut KindSpec| {
+                    spec.is_patch()
+                        || (spec.ins.is_empty() && spec.outs.is_empty() && spec.worker.is_empty())
+                };
+                let known = self.kinds.get_mut(*kind).filter(made);
                 let spec = known.ok_or_else(|| {
                     vec![format!(
                         "'{kind}' is not a kind whose ports lead inside: say 'kind' with its kind.oj first"
@@ -694,6 +700,18 @@ mod tests {
         }
         assert_eq!(did, [4, 1, 1, 2, 3], "zero, ports, text, call, read");
         assert_eq!(block(&mut s), 0);
+    }
+
+    #[test]
+    fn a_kind_with_no_ports_may_be_made_of_a_patch() {
+        let mut s = Session::new();
+        assert_eq!(
+            s.say("kind\nkind t.one\nin a value\nout value value", 0),
+            "ok"
+        );
+        assert_eq!(s.say("kind\nkind t.box", 0), "ok");
+        assert_eq!(s.say("inside t.box\nnode a t.one", 0), "ok");
+        assert_eq!(s.say("load\nnode b t.box", 0), "ok");
     }
 
     #[test]

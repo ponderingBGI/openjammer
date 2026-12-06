@@ -29,7 +29,8 @@ in z value default=0 min=-1000000 max=1000000
 in w value default=0 min=0 max=100000
 in h value default=0 min=0 max=100000
 in colour value colour default=0,0,0,0
-in folded value default=0 min=0 max=1",
+in folded value default=0 min=0 max=1
+in text value text",
     "kind draw.rect
 in x value default=0 min=-1000000 max=1000000
 in y value default=0 min=-1000000 max=1000000

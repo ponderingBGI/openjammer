@@ -172,6 +172,78 @@ pub fn pin(
     Ok(said)
 }
 
+/// Keep the pin of a kind that the service wrote itself (a group made of
+/// nodes, an edit inside a kind made of a patch) with what it is now, so
+/// that the patch's own edit is not refused as a kind that changed. A pin
+/// is written only where one is kept or wanted: when the patch pins that
+/// kind, or when the trust mode is cautious, which wants every kind of a
+/// patch's own pinned. A locked computer decides nothing itself, so there
+/// such an edit is refused.
+///
+/// Returns `None` when the pins file was left alone, and otherwise its text
+/// before (`None` when there was none), to put back when the edit is not
+/// made after all.
+pub fn repin(
+    path: &Path,
+    id: &str,
+    library: &Library,
+) -> Result<Option<Option<String>>, Vec<String>> {
+    let mode = mode().map_err(|e| vec![e])?;
+    if mode == Mode::Locked {
+        return Err(vec![
+            "in locked mode this computer changes no kind: its kinds and pins come with the patch, from someone who looked at them".to_string(),
+        ]);
+    }
+    let file = pins_file(path);
+    let pins = read(&file)?;
+    let pinned = pins.as_ref().is_some_and(|pins| pins.contains_key(id));
+    if !pinned && mode != Mode::Cautious {
+        return Ok(None);
+    }
+    let before = match std::fs::read_to_string(&file) {
+        Ok(text) => Some(text),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(vec![format!("{}: {e}", file.display())]),
+    };
+    let hash = crate::hash::hex(&library.identity(id).map_err(|e| vec![e])?);
+    let line = format!("pin {id} {hash}");
+    let mut text = String::new();
+    let mut put = false;
+    for old in before.as_deref().unwrap_or("").lines() {
+        let words: Vec<&str> = old
+            .split('#')
+            .next()
+            .unwrap_or("")
+            .split_whitespace()
+            .collect();
+        if matches!(words.as_slice(), ["pin", kind, _] if *kind == id) {
+            if !put {
+                text.push_str(&line);
+                text.push('\n');
+                put = true;
+            }
+            continue;
+        }
+        text.push_str(old);
+        text.push('\n');
+    }
+    if !put {
+        text.push_str(&line);
+        text.push('\n');
+    }
+    crate::replace(&file, &text).map_err(|e| vec![format!("{}: {e}", file.display())])?;
+    Ok(Some(before))
+}
+
+/// Put a pins file back as [`repin`] found it.
+pub fn unpin(path: &Path, before: Option<String>) {
+    let file = pins_file(path);
+    let _ = match before {
+        Some(text) => crate::replace(&file, &text),
+        None => std::fs::remove_file(&file),
+    };
+}
+
 /// What stops the patch at `path` from running under the trust mode and its
 /// pins. Empty when nothing does.
 pub fn problems(path: &Path, patch: &Patch, library: &Library) -> Vec<String> {

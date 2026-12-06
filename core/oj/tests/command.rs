@@ -4437,3 +4437,166 @@ fn shipped_kinds_run_from_their_prebuilt_modules_with_no_compiler() {
     let ran = render(&named);
     assert!(ran.ok, "{}", ran.err);
 }
+
+/// The undo lines of an answer, in the order to ask for them.
+fn undo_lines(out: &str) -> Vec<String> {
+    out.lines()
+        .filter_map(|l| l.strip_prefix("undo "))
+        .map(ToString::to_string)
+        .collect()
+}
+
+#[test]
+fn a_served_patch_groups_nodes_into_a_kind_goes_inside_it_and_takes_it_back() {
+    let scratch = Scratch::new("group");
+    let patch = scratch.write(
+        "live.oj",
+        "node lfo ctl.lfo rate=2\nnode half ctl.scale high=0.5\nnode more ctl.scale high=2\nwire lfo.value -> half.value\nwire half.value -> more.value\n",
+    );
+    scratch.write(
+        "live.oj.layout",
+        "node lfo place x=0 y=0\nnode half place x=240 y=40\nnode more place x=480 y=0\n",
+    );
+    let _serving = Serving::start(&patch, &[]);
+    let before = oj(&["tell", &patch, "patch"]).out;
+
+    // The node and its wires go inside a kind kept beside the patch; the
+    // wires that crossed are its ports, and one node of it stands in place.
+    let ran = oj(&["tell", &patch, "group group.1 g half"]);
+    assert!(ran.ok, "{}", ran.out);
+    assert!(ran.out.contains("kinds changed group.1\n"), "{}", ran.out);
+    let grouping = undo_lines(&ran.out);
+    let kind = scratch.0.join("kinds/group.1");
+    assert_eq!(
+        std::fs::read_to_string(kind.join("kind.oj")).unwrap(),
+        "kind group.1\nin value value number default=0 min=0 max=1 -> half.value\nout value value number <- half.value\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(kind.join("patch.oj")).unwrap(),
+        "node half ctl.scale high=0.5\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(kind.join("patch.oj.layout")).unwrap(),
+        "node half place x=240 y=40\n"
+    );
+    assert!(kind.join("README.md").is_file());
+    let now = oj(&["tell", &patch, "patch"]).out;
+    for line in [
+        "is node g group.1",
+        "is wire lfo.value -> g.value",
+        "is wire g.value -> more.value",
+    ] {
+        assert!(now.contains(line), "{line}: {now}");
+    }
+    assert!(!now.contains("half"), "{now}");
+    let layout = oj(&["tell", &patch, "layout"]).out;
+    assert!(layout.contains("at node g place x=240 y=40"), "{layout}");
+    until("the group runs", || watched(&patch, "more.value") > 0.0);
+
+    // Inside: its patch, its places, and ops on them, answered like ops.
+    let ran = oj(&["tell", &patch, "inside group.1"]);
+    assert_eq!(ran.out, "is node half ctl.scale high=0.5\nok\n");
+    let ran = oj(&["tell", &patch, "inside group.1 layout"]);
+    assert_eq!(ran.out, "at node half place x=240 y=40\nok\n");
+    let ran = oj(&["tell", &patch, "inside group.1 set half.high 0.25"]);
+    assert!(ran.ok, "{}", ran.out);
+    assert!(
+        ran.out.contains("inside group.1 set half.high 0.25\n"),
+        "{}",
+        ran.out
+    );
+    let inside_undo = undo_lines(&ran.out);
+    assert_eq!(inside_undo, ["inside group.1 set half.high 0.5"]);
+    assert!(std::fs::read_to_string(kind.join("patch.oj"))
+        .unwrap()
+        .ends_with("set half.high 0.25\n"));
+    let ran = oj(&["tell", &patch, "inside group.1 layout set half.x 300"]);
+    assert!(ran.ok, "{}", ran.out);
+    assert_eq!(
+        undo_lines(&ran.out),
+        ["inside group.1 layout set half.x 240"]
+    );
+    // An edit that breaks the patch that runs is refused and changes nothing.
+    let ran = oj(&["tell", &patch, "inside group.1 remove out value"]);
+    assert!(!ran.ok, "{}", ran.out);
+    assert!(std::fs::read_to_string(kind.join("kind.oj"))
+        .unwrap()
+        .contains("out value"));
+    // A port is changed by its line, and taken back by the line it had.
+    let ran = oj(&[
+        "tell",
+        &patch,
+        "inside group.1 in value value number default=0.5 min=0 max=1 -> half.value",
+    ]);
+    assert!(ran.ok, "{}", ran.out);
+    assert_eq!(
+        undo_lines(&ran.out),
+        ["inside group.1 in value value number default=0 min=0 max=1 -> half.value"]
+    );
+    for line in undo_lines(&ran.out) {
+        assert!(oj(&["tell", &patch, &line]).ok, "{line}");
+    }
+    // A kind that is not the project's own is shown but not changed.
+    assert!(oj(&["tell", &patch, "inside audio.sweep"]).ok);
+    let ran = oj(&["tell", &patch, "inside audio.sweep set lfo.rate 1"]);
+    assert!(
+        !ran.ok && ran.out.contains("not a kind of this project"),
+        "{}",
+        ran.out
+    );
+
+    // Undone in order, the patch is as it was; the kind stays.
+    for line in inside_undo.iter().chain(&grouping) {
+        let ran = oj(&["tell", &patch, line]);
+        assert!(ran.ok, "{line}: {}", ran.out);
+    }
+    let sorted = |text: &str| {
+        let mut lines: Vec<&str> = text.lines().collect();
+        lines.sort_unstable();
+        lines.join("\n")
+    };
+    assert_eq!(sorted(&oj(&["tell", &patch, "patch"]).out), sorted(&before));
+    let layout = oj(&["tell", &patch, "layout"]).out;
+    assert!(
+        layout.contains("at node half place x=240 y=40") && !layout.contains("node g "),
+        "{layout}"
+    );
+    assert!(kind.join("kind.oj").is_file());
+
+    // Made again (a redo), it takes the kind as it is.
+    let ran = oj(&["tell", &patch, "group group.1 g half"]);
+    assert!(ran.ok, "{}", ran.out);
+    // Another group of that kind but other nodes is refused.
+    let ran = oj(&["tell", &patch, "group group.1 h lfo"]);
+    assert!(
+        !ran.ok && ran.out.contains("there is a kind 'group.1' already"),
+        "{}",
+        ran.out
+    );
+
+    // An empty group takes nothing in and gives nothing out, and holds
+    // what is put inside it.
+    let ran = oj(&["tell", &patch, "group group.2 box"]);
+    assert!(ran.ok, "{}", ran.out);
+    assert_eq!(
+        std::fs::read_to_string(scratch.0.join("kinds/group.2/kind.oj")).unwrap(),
+        "kind group.2\n"
+    );
+    let ran = oj(&["tell", &patch, "inside group.2 node beat ctl.lfo"]);
+    assert!(ran.ok, "{}", ran.out);
+    assert_eq!(undo_lines(&ran.out), ["inside group.2 del beat"]);
+
+    // Ungrouped, the nodes come out where the group stood.
+    let ran = oj(&["tell", &patch, "ungroup g"]);
+    assert!(ran.ok, "{}", ran.out);
+    let now = oj(&["tell", &patch, "patch"]).out;
+    for line in [
+        "is wire lfo.value -> half.value",
+        "is wire half.value -> more.value",
+    ] {
+        assert!(now.contains(line), "{line}: {now}");
+    }
+    assert!(!now.contains("group.1"), "{now}");
+    let layout = oj(&["tell", &patch, "layout"]).out;
+    assert!(layout.contains("at node half place x=240 y=40"), "{layout}");
+}
