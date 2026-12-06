@@ -294,7 +294,10 @@ fn a_note_is_heard_on_its_frame_its_off_ends_it_and_nothing_is_written() {
 
 #[test]
 fn a_burst_of_a_thousand_notes_is_all_taken_without_an_underrun() {
-    let _quiet = QUIET.read().unwrap_or_else(|e| e.into_inner());
+    // It counts underruns, and the servers of the other tests that time the
+    // sound take the cores its engine needs: it waits for them, and they
+    // for it.
+    let _alone = QUIET.write().unwrap_or_else(|e| e.into_inner());
     let scratch = Scratch::new("burst");
     let patch = scratch.write("p.oj", PLAYED);
     let serving = Serving::start(&patch, &["--device", "null", "--latency", "40"]);

@@ -209,9 +209,14 @@ out audio  stream formats=as:audio   # gives what it was given
 |---|---|
 | `audio.sine`, `audio.saw`, `audio.pluck`, `audio.poly` | make sound; `audio.pluck` plays notes, `audio.poly` holds up to eight voices while their keys are down (see [Playing live](#playing-live)) |
 | `audio.sample` | plays a WAV kept as a blob, from the start on each trigger (see [Stored bytes](#stored-bytes-blob-constants)) |
+| `audio.sampler` | plays notes on up to eight WAV blobs spread across the keyboard: pitch from a root note, loops, an envelope, sixteen voices (the old app's Sampler) |
+| `audio.soundfont` | plays notes on a SoundFont 2 blob, a preset of a bank: zones, loops, envelopes, LFOs, filter (the old app's SoundFont node) |
+| `audio.voice` | the old app's drawn instrument voices (keys, piano, strings, reed, ...) in sixteen families, played across the keyboard with no sample file (the old keys, strings and winds nodes) |
+| `audio.string` | a plucked string (Karplus-Strong) with sixteen voices, damping and a gate (the old app's Karplus String, its pluck and bass voices) |
 | `audio.lowpass`, `audio.filter` | filter: a gentle low-pass, and a resonant low-pass, high-pass, band-pass or notch |
 | `audio.distortion`, `audio.delay`, `audio.reverb` | a soft clip, an echo with feedback, a room (Freeverb) |
 | `audio.gain`, `audio.mix`, `audio.pan`, `audio.mono`, `audio.widen` | level, sum, place in stereo, convert channels |
+| `audio.width`, `audio.multiply`, `audio.subtract`, `audio.limiter` | stereo width by mid and side, one sound times or minus another, a soft ceiling (the old app's Width, Multiplier, Subtract and master limiter) |
 | `audio.envelope`, `audio.sweep` | follow a level as a value; a filter swept by an LFO (a kind made of a patch) |
 | `ctl.lfo`, `ctl.pulse`, `note.steps` | a slow wave, a steady beat of triggers, a step sequence of notes |
 | `ctl.scale`, `ctl.add`, `ctl.subtract`, `ctl.multiply` | maths on values: 0..1 onto a range, `a + b`, `a - b`, `a * b` |
