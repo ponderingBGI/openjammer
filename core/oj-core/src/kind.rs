@@ -109,6 +109,12 @@ pub struct PortSpec {
     /// For an output: the input whose format it always has, written
     /// `formats=as:<input>`. Its `formats` are then that input's.
     pub follows: Option<String>,
+    /// For an input: the output it reads when the patch neither wires nor
+    /// sets it, on the patch's one node of a kind, written
+    /// `from=<kind>.<output>` (`from=ctl.transport.beat`). The compiler puts
+    /// that wire in. With no node of the kind the input stays unwired; with
+    /// two or more it must be wired by hand.
+    pub shared: Option<(String, String)>,
 }
 
 /// A kind as the core sees it: an id and its ports, in manifest order.
@@ -403,6 +409,7 @@ pub fn parse_kind(text: &str) -> Result<KindSpec, Vec<Error>> {
                 inner: Vec::new(),
                 formats: Vec::new(),
                 follows: None,
+                shared: None,
             });
         }
     }
@@ -616,6 +623,7 @@ fn port(w: &[&str]) -> Result<PortSpec, Error> {
         inner,
         formats: default_formats(ty),
         follows: None,
+        shared: None,
     };
     if !p.inner.is_empty() {
         if keys.iter().any(|word| word.starts_with("fail=")) {
@@ -687,6 +695,33 @@ fn port(w: &[&str]) -> Result<PortSpec, Error> {
             p.formats.push(format);
         }
     }
+    // An input that follows a shared node may be of any flow.
+    let (said, keys): (Vec<&str>, Vec<&str>) = keys
+        .iter()
+        .copied()
+        .partition(|word| word.starts_with("from="));
+    let keys = keys.as_slice();
+    for word in said {
+        let source = &word[5..];
+        let split = source.rsplit_once('.');
+        match split {
+            Some((kind, out))
+                if w[0] == "in"
+                    && p.inner.is_empty()
+                    && p.shared.is_none()
+                    && is_name(kind)
+                    && kind.contains('.')
+                    && is_name(out) =>
+            {
+                p.shared = Some((kind.to_string(), out.to_string()));
+            }
+            _ => {
+                return Err(Error::new(format!(
+                    "port '{name}': from=<kind>.<output> is said once, on an input of a kind that is not made of a patch, such as from=ctl.transport.beat"
+                )))
+            }
+        }
+    }
     // What an output does on failure may be said for any flow but events,
     // whose lists start every block empty.
     let (fails, keys): (Vec<&str>, Vec<&str>) = keys
@@ -750,8 +785,8 @@ fn port(w: &[&str]) -> Result<PortSpec, Error> {
             }
             other => {
                 return Err(Error::new(format!(
-                    "unknown key '{other}' (expected default, min, max, unit, formats or fail)"
-                )))
+                "unknown key '{other}' (expected default, min, max, unit, formats, fail or from)"
+            )))
             }
         }
     }

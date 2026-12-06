@@ -2,7 +2,7 @@
 //! flat schedule the executor can run without thinking.
 
 use crate::kind::{Fail, Flow, Kinds, PortSpec};
-use crate::patch::Patch;
+use crate::patch::{Node, Patch, PortRef};
 use crate::text::{Const, Error};
 use alloc::collections::{BTreeMap, BinaryHeap};
 use alloc::format;
@@ -169,9 +169,26 @@ pub fn compile(patch: &Patch, kinds: &Kinds) -> Result<Program, Vec<Error>> {
         // The patch as written is checked first, so that a mistake is
         // reported in the words its author used.
         build(patch, kinds, true)?;
-        let flat = crate::inline::flatten(patch, kinds)?;
-        return compile(&flat, kinds);
+        // Inputs that follow a node of a kind find it in the flat patch,
+        // which holds the nodes inside kinds too, at every depth. A node of
+        // a kind made of a patch was replaced, so it is counted from what
+        // was replaced, and the wire goes to the output inside.
+        let (flat, made) = crate::inline::flatten(patch, kinds)?;
+        return scheduled(&flat, kinds, &made);
     }
+    scheduled(patch, kinds, &[])
+}
+
+/// Schedule a patch that has no node of a kind made of a patch; `made` are
+/// the nodes replaced to make it so.
+fn scheduled(
+    patch: &Patch,
+    kinds: &Kinds,
+    made: &[crate::inline::Made],
+) -> Result<Program, Vec<Error>> {
+    // Inputs that follow the patch's one node of a kind get their wire.
+    let implied = crate::shared::implied(patch, kinds, made)?;
+    let patch = implied.as_ref().unwrap_or(patch);
     match build(patch, kinds, false)? {
         Built::Program(program) => Ok(*program),
         // Wires whose ends share no format got a converter each. With
@@ -197,9 +214,20 @@ enum Built {
 
 /// What is wrong with `patch` as it is written: its kinds, the values it
 /// sets and its wires. A kind made of a patch counts as a kind like any
-/// other here.
-pub(crate) fn problems(patch: &Patch, kinds: &Kinds) -> Vec<Error> {
-    build(patch, kinds, true).err().unwrap_or_default()
+/// other here. `open` are inputs that a patch around this one may wire or
+/// set (the patch is inside a kind, which lets them out): which node they
+/// follow is not asked of them here, but once that patch is known.
+pub(crate) fn problems(patch: &Patch, kinds: &Kinds, open: &[PortRef]) -> Vec<Error> {
+    let mut errors = build(patch, kinds, true).err().unwrap_or_default();
+    let shut = |node: &Node, input: &str, _: &str| {
+        !open.iter().any(|p| p.node == node.id && p.port == input)
+    };
+    errors.extend(
+        crate::shared::implied_where(patch, kinds, &[], &shut)
+            .err()
+            .unwrap_or_default(),
+    );
+    errors
 }
 
 /// Check `patch` and, unless only the check is wanted, schedule it.

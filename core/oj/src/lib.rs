@@ -31,6 +31,8 @@ pub mod ws;
 
 use kinds::Library;
 use oj_core::{compile, Patch};
+pub use oj_transport as transport;
+pub use oj_transport::tempo;
 use std::path::{Path, PathBuf};
 
 /// Frames per block on the offline clock.
@@ -234,7 +236,7 @@ pub struct Rendered {
     /// Time spent running blocks, excluding kind builds.
     pub took: std::time::Duration,
     /// Anything else the render has to say, such as an `audio.in` that
-    /// heard nothing.
+    /// heard nothing, or a transport's tempo map that could not be read.
     pub notes: Vec<String>,
     /// What the `audio.recorder` nodes recorded, in the order the takes
     /// ended.
@@ -400,6 +402,7 @@ pub fn render_hearing(
         .map(|(node, why)| format!("node '{node}' stopped: {why}"))
         .collect();
     sandbox.faults.extend(stopped);
+    notes.append(&mut sandbox.transports.problems);
     let pictures = seen
         .into_iter()
         .filter_map(|(node, (blob, changes))| {

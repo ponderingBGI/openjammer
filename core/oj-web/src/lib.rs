@@ -27,7 +27,7 @@
 //! | `inside <kind>` with a patch as its body | the kind made of a patch holds this patch |
 //! | `module <kind> <memory bytes> <state bytes>` | `module <number>` for a kind's module the page instantiated |
 //! | `run <sample rate>` | the patch runs from now on, see [`Stage`] |
-//! | `told` | `print <node> <text>` and `failed <reason>` lines since it was last asked: the newest 1,000, so ask often enough |
+//! | `told` | `print <node> <text>`, `failed <reason>` and `problem <reason>` lines since it was last asked: the newest 1,000, so ask often enough |
 //! | `watch <node>.<port>` | `value <port> <what the output holds now>` |
 //! | `pixels <node>` or `pixels <node>.<port>` | `pixels <what> <width>x<height>` for the picture a `picture.out` node last read or an output holds; its pixels are at [`oj_pixels`] |
 //! | `blob <hash>` with the bytes as its body | the bytes a `blob:` constant names, checked against the hash; `ok`, or `refused` when they are not those bytes |

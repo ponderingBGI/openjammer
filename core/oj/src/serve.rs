@@ -1262,6 +1262,16 @@ impl Service {
                 self.tell_all(&line);
             }
             self.take_edits();
+            // What the transports did: a change of motion or place at once,
+            // one of tempo alone as often as a watched value.
+            let due = reported.elapsed().as_secs_f64() >= 1.0 / WATCH_RATE;
+            let transports = &mut self.player.sandbox.transports;
+            let mut lines = transports.news(due);
+            let problems = std::mem::take(&mut transports.problems);
+            lines.extend(problems.iter().map(|p| format!("problem {p}")));
+            for line in lines {
+                self.tell_all(&line);
+            }
             let mut news = self.sound.as_mut().map(Sound::news).unwrap_or_default();
             if let Some(input) = &mut self.input {
                 news.extend(input.news());
@@ -1557,6 +1567,87 @@ impl Service {
         Ok(Vec::new())
     }
 
+    /// A `transport` request: say what a transport is doing, play, pause,
+    /// stop or move it, or change its tempo, meter, loop or count-in. The
+    /// last are ops on its inputs, kept in the patch and told to everyone
+    /// like any other; the first are not edits, and everyone hears the
+    /// `transport` line that says what changed once a block has run.
+    fn transport(&mut self, words: &[&str]) -> Result<Vec<String>, Vec<String>> {
+        const VERBS: [&str; 9] = [
+            "play", "continue", "pause", "stop", "seek", "tempo", "meter", "loop", "count",
+        ];
+        let transports = &self.player.sandbox.transports;
+        let nodes: Vec<String> = transports.nodes().map(|(node, _)| node.clone()).collect();
+        let (node, rest) = match words {
+            [] if nodes.is_empty() => {
+                return Err(vec!["the patch has no ctl.transport".to_string()])
+            }
+            [] => {
+                let lines = nodes.iter().filter_map(|n| transports.line(n));
+                return Ok(lines.collect());
+            }
+            // A transport may have the name of a request: followed by a
+            // request, it is the transport's; alone, it is the request.
+            [first, rest @ ..]
+                if !VERBS.contains(first)
+                    || (nodes.iter().any(|n| n == first)
+                        && rest.first().is_some_and(|word| VERBS.contains(word))) =>
+            {
+                (first.to_string(), rest)
+            }
+            _ => match nodes.as_slice() {
+                [one] => (one.clone(), words),
+                [] => return Err(vec!["the patch has no ctl.transport".to_string()]),
+                many => {
+                    return Err(vec![format!(
+                        "the patch has {} transports ({}): say which, as transport <node> {}",
+                        many.len(),
+                        many.join(", "),
+                        words.join(" ")
+                    )])
+                }
+            },
+        };
+        const USAGE: &str = "transport [<node>] play|continue|pause|stop|seek <beats>|tempo <bpm> [<ramp beats>]|meter <n>/<d>|loop <from> <to>|loop on|loop off|count <bars>";
+        if !nodes.contains(&node) {
+            return Err(vec![format!(
+                "'{node}' is neither a request nor a node of the kind ctl.transport: expected {USAGE}"
+            )]);
+        }
+        let set = |port: &str, value: &str| format!("set {node}.{port} {value}");
+        let number = |word: &str| word.parse::<f64>().ok().filter(|v| v.is_finite()).is_some();
+        let ops = match rest {
+            [] => return Ok(transports.line(&node).into_iter().collect()),
+            ["tempo", bpm] if number(bpm) => vec![set("bpm", bpm)],
+            ["tempo", bpm, ramp] if number(bpm) && number(ramp) => {
+                vec![set("ramp", ramp), set("bpm", bpm)]
+            }
+            ["meter", meter] => match meter.split_once('/') {
+                Some((n, d)) if number(n) && number(d) => vec![set("per_bar", n), set("unit", d)],
+                _ => {
+                    return Err(vec![format!(
+                        "a meter is <n>/<d>, such as 3/4: not '{meter}'"
+                    )])
+                }
+            },
+            ["loop", "off"] => vec![set("loop", "0")],
+            ["loop", "on"] => vec![set("loop", "1")],
+            ["loop", from, to] if number(from) && number(to) => {
+                vec![set("loop_from", from), set("loop_to", to), set("loop", "1")]
+            }
+            ["count", bars] if number(bars) => vec![set("count_in", bars)],
+            _ => {
+                let command = crate::transport::Command::parse(rest)
+                    .ok_or_else(|| vec![format!("expected {USAGE}, not '{}'", rest.join(" "))])?
+                    .map_err(|e| vec![e])?;
+                let transports = &mut self.player.sandbox.transports;
+                transports.ask(&node, command).map_err(|e| vec![e])?;
+                return Ok(Vec::new());
+            }
+        };
+        self.ops(&ops)
+    }
+
     /// A client left: the keys it holds down are let go now.
     fn let_go(&mut self, down: Vec<(String, u8, u8)>) {
         let now = self.due(Instant::now());
@@ -1840,6 +1931,7 @@ impl Service {
             [] => return,
             ["bye"] => return self.drop_client(client),
             ["note", rest @ ..] => self.note(client, rest, at),
+            ["transport", rest @ ..] => self.transport(rest),
             ["time"] => Ok(vec![format!(
                 "time {} {} {}",
                 self.heard(at).floor() as u64,
@@ -1988,7 +2080,7 @@ impl Service {
                 self.op(line)
             }
             [word, ..] => Err(vec![format!(
-                "unknown request '{word}' (an op, note, watch, unwatch, pixels, patch, kinds, check, audio, time, notes, layout, sync, merge, missing, fetch, blob, plugins, restart, save, editor-open, editor-close, learn, expose, hide, params, stop or bye)"
+                "unknown request '{word}' (an op, note, transport, watch, unwatch, pixels, patch, kinds, check, audio, time, notes, layout, sync, merge, missing, fetch, blob, plugins, restart, save, editor-open, editor-close, learn, expose, hide, params, stop or bye)"
             )]),
         };
         match answer {

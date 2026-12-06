@@ -58,15 +58,13 @@ impl Drop for Scratch {
     }
 }
 
-fn wait_for(path: &str) {
-    let started = Instant::now();
-    while !Path::new(path).exists() {
-        assert!(
-            started.elapsed().as_secs() < 60,
-            "the engine never listened"
-        );
-        std::thread::sleep(Duration::from_millis(20));
-    }
+/// Wait for the engine to say that it listens. Its socket file is there
+/// before it listens (a socket is bound, then listened on), so the file
+/// is not enough.
+fn wait_for(listening: &Receiver<()>) {
+    listening
+        .recv_timeout(Duration::from_secs(60))
+        .expect("the engine listens within a minute");
 }
 
 /// An `oj serve` that is ended when the test is.
@@ -74,15 +72,28 @@ struct Serving(Child);
 
 impl Serving {
     fn start(patch: &str, more: &[&str]) -> Serving {
-        let child = Command::new(env!("CARGO_BIN_EXE_oj"))
+        let mut child = Command::new(env!("CARGO_BIN_EXE_oj"))
             .args(["serve", patch])
             .args(more)
             .env("OJ_STORE", "")
-            .stdout(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
             .spawn()
             .expect("oj serve starts");
+        // `oj serve` says `serving <patch> at <where>` once it listens. Its
+        // output is read to the end, so that it never waits to write.
+        let out = child.stdout.take().expect("its output is piped");
+        let (said, listening) = mpsc::channel();
+        std::thread::spawn(move || {
+            use std::io::BufRead;
+            for line in std::io::BufReader::new(out).lines() {
+                let Ok(line) = line else { return };
+                if line.starts_with("serving ") {
+                    let _ = said.send(());
+                }
+            }
+        });
         let serving = Serving(child);
-        wait_for(&format!("{patch}.sock"));
+        wait_for(&listening);
         serving
     }
 
@@ -348,8 +359,15 @@ fn channels_and_controllers_are_filtered_and_named_nodes_only_are_played() {
         let (answered, said) = client.ask(line);
         assert_eq!(answered, ok, "{line}: {said:?}");
     }
-    // Another client hears what was played, but not the controllers.
-    assert_eq!(other.next(), "played k on 60 0.8");
+    // Another client hears what was played, but not the controllers. What
+    // the engine says to everyone about its MIDI devices may come first.
+    let heard = loop {
+        let said = other.next();
+        if !said.starts_with("problem ") && !said.starts_with("midi ") {
+            break said;
+        }
+    };
+    assert_eq!(heard, "played k on 60 0.8");
     std::thread::sleep(Duration::from_millis(100));
     assert!((client.value("m.control") - 64.0 / 127.0).abs() < 1e-6);
     assert_eq!(client.value("m.wheel"), 1.0);
@@ -379,10 +397,14 @@ fn serve_here(patch: &str, devices: &oj::midi::Virtual) -> std::thread::JoinHand
         input: None,
         midi: Some(devices.maker()),
     };
+    let (said, listening) = mpsc::channel();
     let served = std::thread::spawn(move || {
-        oj::serve::serve(&options, &mut |_, _| {}).unwrap();
+        oj::serve::serve(&options, &mut |_, _| {
+            let _ = said.send(());
+        })
+        .unwrap();
     });
-    wait_for(&format!("{patch}.sock"));
+    wait_for(&listening);
     served
 }
 

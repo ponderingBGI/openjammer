@@ -11,3 +11,5 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 oj-core = { path = "../oj-core" }
+# The transport, `ctl.transport`, run here as the `oj` host runs it.
+oj-transport = { path = "../oj-transport" }

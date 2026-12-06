@@ -43,6 +43,7 @@ mod kind;
 mod layout;
 pub mod level;
 mod patch;
+mod shared;
 mod sync;
 mod text;
 
