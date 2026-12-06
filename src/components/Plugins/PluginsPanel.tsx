@@ -40,6 +40,20 @@ function canvasMiddle(): { x: number; y: number } {
     return { x: Math.round(at.x - 100), y: Math.round(at.y - 60) };
 }
 
+/**
+ * The middle of the canvas, stepped down and to the right past nodes that
+ * already sit there: adding several in a row fans them out instead of
+ * stacking each on the last.
+ */
+function freeMiddle(): { x: number; y: number } {
+    const nodes = [...useGraphStore.getState().nodes.values()];
+    let at = canvasMiddle();
+    for (let step = 0; step < 12 && nodes.some((node) => Math.abs(node.position.x - at.x) < 40 && Math.abs(node.position.y - at.y) < 40); step++) {
+        at = { x: at.x + 48, y: at.y + 48 };
+    }
+    return at;
+}
+
 interface PluginDescriptor extends HostedPluginDescriptor {
     features?: string[];
     has_gui?: boolean;
@@ -144,6 +158,8 @@ export function PluginsPanel({ initiallyOpen = false, context = 'browse', trackI
             setBrowserContext(next);
             setPickTrackId(detail?.trackId ?? null);
             setFamilies(defaultBrowserFamilies(next));
+            // The list comes first each time; what sat out is one press away in the footer.
+            setQuarantineOpen(false);
             setOpen(true);
         };
         window.addEventListener('openjammer:toggle-plugins', onOpen);
@@ -164,7 +180,7 @@ export function PluginsPanel({ initiallyOpen = false, context = 'browse', trackI
         const kind = item.coreKind;
         const wire = browserContext === 'insert' ? insertWire : null;
         close();
-        void (wire ? binding.insertKind(kind, wire) : binding.addKind(kind, canvasMiddle())).then((id) => {
+        void (wire ? binding.insertKind(kind, wire) : binding.addKind(kind, freeMiddle())).then((id) => {
             if (!id) return;
             useGraphStore.setState({ selectedNodeIds: new Set([id]), selectedConnectionIds: new Set() });
             window.dispatchEvent(new CustomEvent('openjammer:browser-chosen', { detail: { context: browserContext, item } }));
