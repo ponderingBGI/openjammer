@@ -8,7 +8,8 @@
  * main thread, and `ojhost_idle` runs what waits for it.
  *
  * Real time: the [audio] calls of the header only fill buffers `ojhost_prepare`
- * sized, set parameters through JUCE's lock-free path, and take the editor's
+ * sized, set parameters through JUCE (lock-free for a VST3; an AU's under
+ * JUCE's per-instance lock, see `ojhost_queue_param`), and take the editor's
  * changes from a ring that has no lock.
  */
 #include "ojhost_juce.h"
@@ -624,9 +625,13 @@ void ojhost_queue_param (OjPlugin* plugin, uint32_t index, float value) {
     auto& params = plugin->instance->getParameters();
     if (index >= (uint32_t) params.size()) return;
     value = jlimit (0.0f, 1.0f, value);
-    // JUCE hands the value to the plugin's processor at the start of the
-    // next block, through its lock-free queue, and to its editor later on
-    // the message thread.
+    // A VST3's value JUCE hands to the processor at the start of the next
+    // block, through its lock-free queue, and to its editor later on the
+    // message thread. An AU's JUCE sets at once with AudioUnitSetParameter,
+    // under the instance's own lock (JUCE 8.0.4 `AUInstanceParameter::
+    // setValue`), which JUCE holds only around one such call; oj-plughost
+    // makes every call into a plugin under one mutex of its own, so its
+    // main thread never holds that lock while a block runs.
     params[(int) index]->setValue (value);
     if (plugin->gestures) plugin->gestures->heard ((int) index, value);
 }
