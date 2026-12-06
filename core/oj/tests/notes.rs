@@ -396,6 +396,7 @@ fn serve_here(patch: &str, devices: &oj::midi::Virtual) -> std::thread::JoinHand
         sound: None,
         input: None,
         midi: Some(devices.maker()),
+        or_default: false,
     };
     let (said, listening) = mpsc::channel();
     let served = std::thread::spawn(move || {

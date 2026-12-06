@@ -181,9 +181,11 @@ pub fn update_try_install(
 }
 
 /// Whether an install now could cut sound off. The old engine says whether it
-/// runs. In core mode (no old engine) an engine process that is up, or coming
-/// back up, counts as playing: the core cannot be asked yet whether it is idle
-/// (parity item D3), and a held note beats a glitch.
+/// runs. In core mode (no old engine) the core is asked: it is in use while
+/// sound reached the card in the last two seconds, a take is being recorded or
+/// a transport rolls (`audio`'s `sounding`, `recording` and `rolling`). An
+/// engine that is starting or cannot be asked counts as in use: a held note
+/// beats a glitch.
 fn audio_active(app: &tauri::AppHandle) -> Result<bool, String> {
     use tauri::Manager;
     if let Some(engine) = app.try_state::<BackendState>() {
@@ -195,7 +197,7 @@ fn audio_active(app: &tauri::AppHandle) -> Result<bool, String> {
     }
     Ok(app
         .try_state::<crate::core_engine::CoreState>()
-        .is_some_and(|core| core.engine_alive()))
+        .is_some_and(|core| core.in_use()))
 }
 
 // --- the real updater plugin seam (Win + Linux only) -------------------------

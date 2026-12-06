@@ -19,7 +19,7 @@
 //!   beside the patch goes the same way, as `layout stamped <line>` and
 //!   `layout merge <line>`.
 //! - `audio`: the device the patch plays on and what it has played, or
-//!   `audio off` when it plays on none.
+//!   `audio off` when it plays on none (with whether it records or rolls).
 //! - `missing`: a `missing blob:<hash>...` line for each blob the patch
 //!   names whose bytes are not here. `fetch <hash>` answers with the bytes
 //!   of a blob the patch names, in `blob <hash> <size> <offset> <base64>`
@@ -72,6 +72,11 @@ const LINE: u64 = 1 << 20;
 const LOOK: Duration = Duration::from_millis(150);
 /// How many edits of a layout that cannot be read are kept for later.
 const WAITING: usize = 10_000;
+/// How long the sound system may take to list its devices for `devices`.
+const LISTING_PATIENCE: Duration = Duration::from_secs(3);
+/// Lines to a client that may wait behind its `devices` answer: past that
+/// the listing is given up, and they are said.
+const LISTING_HOLDS: usize = 1024;
 
 /// How to serve a patch.
 pub struct Options {
@@ -96,6 +101,14 @@ pub struct Options {
     /// Where `midi.in` nodes find their devices: `None` is this computer's
     /// MIDI inputs, and a test gives [`crate::midi::Virtual`] devices.
     pub midi: Option<crate::midi::Maker>,
+    /// A device, rate or input that cannot be opened or started when the
+    /// service starts gives way to the default device at its own rate, or
+    /// to no input, and the service says so, rather than not starting
+    /// (`--or-default`). The desktop app starts the engine on the choices
+    /// it remembers this way, so that a card that was unplugged since does
+    /// not keep it from starting. A `--capture` that cannot be written
+    /// still keeps it from starting.
+    pub or_default: bool,
 }
 
 /// Where the WebSocket door of a served patch is written down: its address
@@ -270,6 +283,24 @@ enum Said {
     File(String),
     /// The kinds on disk changed.
     Kinds(Box<Library>, Vec<String>),
+    /// The sound devices were listed off the engine's thread, for the
+    /// clients that asked `devices` meanwhile: which listing it was, and the
+    /// outputs and inputs, or why they could not be listed.
+    Listed(
+        u64,
+        Result<(Vec<sound::Device>, Vec<sound::Device>), String>,
+    ),
+}
+
+/// A `devices` answer a client waits for, and what was said to it since.
+struct Listing {
+    /// Which listing: a late answer to one that was given up is not said.
+    id: u64,
+    since: Instant,
+    /// The lines said to the client since it asked, to be said after the
+    /// answer so that answers keep their order. The requests are heard at
+    /// once: a note off never waits for the sound system.
+    held: Vec<String>,
 }
 
 struct Client {
@@ -289,6 +320,8 @@ struct Client {
     /// The keys a page played that are still down: node, channel and key.
     /// They are let go when it leaves.
     down: Vec<(String, u8, u8)>,
+    /// While its `devices` are being listed: what is said to it meanwhile.
+    listing: Option<Listing>,
 }
 
 struct Service {
@@ -350,10 +383,68 @@ struct Service {
     /// The bytes of blobs that are arriving in pieces, by the client that
     /// sends them: two linked peers may send the same at once.
     arriving: HashMap<(u64, [u8; 32]), Vec<u8>>,
+    /// Where a thread that worked for a client off the engine's thread
+    /// hands its answer back.
+    back: Sender<Said>,
+    /// What could not be opened as asked when the service started and gave
+    /// way to the default (`--or-default`): said to each client that comes.
+    gave_way: Vec<String>,
+    /// Listings of devices started so far.
+    listings: u64,
+    /// The listing under way, if any: one at a time, whoever asks, so that a
+    /// sound system that hangs holds up one thread, not one for each ask.
+    /// It is under way until the sound system answers, also after the
+    /// clients that waited for it were given up on.
+    discovering: Option<u64>,
 }
 
 /// How long a service that stops waits for the takes still being made.
 const TAKES_PATIENCE: Duration = Duration::from_secs(5);
+
+/// Open the card `settings` name for a service that starts. With
+/// `lenient` (`--or-default`) it is started at once, before its ring is
+/// filled, so that a card that opens and then does not start gives way
+/// too, while the patch's rate is not settled yet; one that cannot be
+/// opened or started gives way to `default`, and the line that says so
+/// comes back. A `--capture` that cannot be written never gives way: it is
+/// not a device that is away, and the default would play out loud.
+fn open_sound(
+    settings: &sound::Settings,
+    rate: u32,
+    lenient: bool,
+    default: &sound::Settings,
+) -> Result<(Sound, Option<String>), String> {
+    let open = |settings: &sound::Settings, rate: u32| {
+        let mut sound = Sound::open(settings, rate)?;
+        if lenient {
+            sound.start()?;
+        }
+        Ok::<Sound, String>(sound)
+    };
+    match open(settings, rate) {
+        Ok(sound) => Ok((sound, None)),
+        Err(e)
+            if lenient
+                && settings.capture.is_none()
+                && (settings.device.is_some() || settings.rate.is_some()) =>
+        {
+            // A rate that was refused is not asked of the default either:
+            // it plays at its own, or the usual one.
+            let rate = match (sound::MIN_RATE..=sound::MAX_RATE).contains(&rate) {
+                true => rate,
+                false => sound::RATE,
+            };
+            let sound = open(default, rate)?;
+            let line = format!(
+                "problem the sound device: {e}: it plays on {} at {} Hz instead",
+                sound.name(),
+                sound.format().rate
+            );
+            Ok((sound, Some(line)))
+        }
+        Err(e) => Err(e),
+    }
+}
 
 /// Serve a patch until a client says `stop`. `ready` is called once the
 /// service listens, with where a client finds it and, when the patch plays
@@ -370,8 +461,26 @@ pub fn serve(
     let program = compile(&loaded.patch, &specs)
         .map_err(|errors| errors.iter().map(ToString::to_string).collect::<Vec<_>>())?;
     // The device is opened first: the patch runs at its rate.
+    // What could not be opened as asked, with `--or-default`: said to each
+    // client as it comes in.
+    let mut gave_way = Vec::new();
+    let lenient = options.or_default;
     let sound = match &options.sound {
-        Some(settings) => Some(Sound::open(settings, options.sample_rate).map_err(|e| vec![e])?),
+        Some(settings) => {
+            let default = sound::Settings {
+                device: None,
+                rate: None,
+                capture: None,
+                ..settings.clone()
+            };
+            let (sound, gave) = open_sound(settings, options.sample_rate, lenient, &default)
+                .map_err(|e| vec![e])?;
+            if let Some(line) = gave {
+                eprintln!("note: {}", &line["problem ".len()..]);
+                gave_way.push(line);
+            }
+            Some(sound)
+        }
         None => None,
     };
     let sample_rate = sound
@@ -380,9 +489,16 @@ pub fn serve(
     // The input is opened at the patch's rate, which it must take.
     let out_period = sound.as_ref().map_or(0, |s| s.format().period);
     let mut input = match &options.input {
-        Some(settings) => Some(
-            crate::input::Input::open(settings, sample_rate, out_period).map_err(|e| vec![e])?,
-        ),
+        Some(settings) => match crate::input::Input::open(settings, sample_rate, out_period) {
+            Ok(input) => Some(input),
+            Err(e) if lenient => {
+                let line = format!("problem the sound input: {e}: the patch hears no input");
+                eprintln!("note: {}", &line["problem ".len()..]);
+                gave_way.push(line);
+                None
+            }
+            Err(e) => return Err(vec![e]),
+        },
         None => None,
     };
     // With no card to play on, or the null one, the engine keeps the
@@ -416,8 +532,14 @@ pub fn serve(
     player.prime();
     // The input starts once the slow work of starting is done, so that it
     // is not heard from a backlog, and before anything listens.
-    if let Some(input) = &mut input {
-        input.start().map_err(|e| vec![e])?;
+    if let Some(Err(e)) = input.as_mut().map(crate::input::Input::start) {
+        if !lenient {
+            return Err(vec![e]);
+        }
+        let line = format!("problem the sound input: {e}: the patch hears no input");
+        eprintln!("note: {}", &line["problem ".len()..]);
+        gave_way.push(line);
+        input = None;
     }
 
     let at = meeting_point(path);
@@ -443,6 +565,7 @@ pub fn serve(
         })?;
         greet_at(door, tx.clone(), word, true);
     }
+    let back = tx.clone();
     look_at_files(
         path.clone(),
         options.kinds.clone(),
@@ -480,13 +603,20 @@ pub fn serve(
         lacking,
         arriving: HashMap::new(),
         unsaid: Vec::new(),
+        back,
+        gave_way,
+        listings: 0,
+        discovering: None,
     };
     service.want_midi();
     // The ring is filled before the device starts, so that it starts with
     // sound and not with an underrun.
     service.play(None);
     if let Some(sound) = &mut service.sound {
-        if let Err(e) = sound.start() {
+        if !sound.waiting() {
+            // Started before the ring was filled.
+            sound.restore_counts([0; 4]);
+        } else if let Err(e) = sound.start() {
             // Nothing is served: no endpoint is left behind.
             let _ = std::fs::remove_file(&at);
             if options.ws.is_some() {
@@ -495,10 +625,20 @@ pub fn serve(
             return Err(vec![e]);
         }
     }
-    let playing = service.sound.as_ref().map(Sound::describe);
+    let playing = service.sound.is_some().then(|| service.audio_line());
     ready(&at.display().to_string(), playing.as_deref());
     service.started = Instant::now();
     service.run(&rx);
+    // A listing is not waited for: a client that asked one hears it
+    // refused, and then what was said to it meanwhile, the `ok` to a `stop`
+    // among it.
+    let listing: Vec<u64> = (service.clients.iter())
+        .filter(|(_, c)| c.listing.is_some())
+        .map(|(id, _)| *id)
+        .collect();
+    for client in listing {
+        service.end_listing(client, Err("the service stops".into()));
+    }
     // The device stops before anything else ends: its callback reads the
     // ring, which goes with the service.
     // What the device could not finish, a capture it could not write, is
@@ -1276,9 +1416,20 @@ impl Service {
             if let Some(input) = &mut self.input {
                 news.extend(input.news());
             }
+            // A device that was lost, came back or was stood in for changes
+            // what `audio` says, as a change a client asked for does.
+            let output = self.sound.as_mut().is_some_and(Sound::take_changed);
+            let input = self
+                .input
+                .as_mut()
+                .is_some_and(crate::input::Input::take_changed);
+            if output || input {
+                news.push("audio changed".to_string());
+            }
             for line in news {
                 self.tell_all(&line);
             }
+            self.give_up_listings();
             if reported.elapsed().as_secs_f64() >= 1.0 / WATCH_RATE {
                 reported = Instant::now();
                 self.report();
@@ -1350,8 +1501,15 @@ impl Service {
     /// `ctl.print` nodes read comes back, by node id: a request heard
     /// before the next block may change the program, and its numbers.
     fn block(&mut self) -> Vec<(String, oj_core::Blob)> {
-        if let Some(input) = &mut self.input {
-            input.take(BLOCK, &mut self.player.sandbox.input);
+        match &mut self.input {
+            Some(input) => input.take(BLOCK, &mut self.player.sandbox.input),
+            // With no input the `audio.in` nodes hear nothing, not the last
+            // block an input that was let go took.
+            None => {
+                let heard = &mut self.player.sandbox.input;
+                heard.samples.clear();
+                heard.channels = 0;
+            }
         }
         let mut printed = Vec::new();
         self.player.advance(BLOCK, &mut |sandbox, _seconds| {
@@ -1383,7 +1541,9 @@ impl Service {
             }
             if let Some(rx) = rx {
                 self.listen(rx, false);
-                if self.stop {
+                // A request may have moved the patch to another card, whose
+                // ring is full already: the patch waits for room there.
+                if self.stop || !self.sound.as_ref().is_some_and(Sound::room) {
                     break;
                 }
             }
@@ -1756,6 +1916,77 @@ impl Service {
     }
 
     fn tell(&mut self, client: u64, line: &str) {
+        let waiting = self
+            .clients
+            .get_mut(&client)
+            .and_then(|c| c.listing.as_mut());
+        if let Some(listing) = waiting {
+            if listing.held.len() < LISTING_HOLDS {
+                listing.held.push(line.to_string());
+                return;
+            }
+            // Too much waits behind the listing: it is given up, so that
+            // the client hears on.
+            self.end_listing(client, Err("too much was said to it meanwhile".into()));
+        }
+        self.send(client, line);
+    }
+
+    /// Answer a client's `devices` with the devices listed, the one in use
+    /// marked as it is now, or refuse it with why; then say what was said
+    /// to it meanwhile.
+    fn end_listing(
+        &mut self,
+        client: u64,
+        listed: Result<(Vec<sound::Device>, Vec<sound::Device>), String>,
+    ) {
+        let Some(listing) = self.clients.get_mut(&client).and_then(|c| c.listing.take()) else {
+            return;
+        };
+        let lines = match listed {
+            Ok((outputs, inputs)) => {
+                let playing = self.sound.as_ref().map(Sound::name);
+                let hearing = self.input.as_ref().map(crate::input::Input::name);
+                let is = |name: &str, now: &Option<String>| now.as_deref() == Some(name);
+                let outputs = outputs
+                    .iter()
+                    .map(|d| d.line("output", is(&d.name, &playing)));
+                let inputs = inputs
+                    .iter()
+                    .map(|d| d.line("input", is(&d.name, &hearing)));
+                outputs.chain(inputs).chain(["ok".to_string()]).collect()
+            }
+            Err(why) => vec![
+                format!("why the devices could not be listed: {why}"),
+                "refused".to_string(),
+            ],
+        };
+        for line in lines.iter().chain(&listing.held) {
+            self.send(client, line);
+        }
+    }
+
+    /// Give up listings the sound system has taken too long for.
+    fn give_up_listings(&mut self) {
+        let late: Vec<u64> = (self.clients.iter())
+            .filter(|(_, c)| {
+                c.listing
+                    .as_ref()
+                    .is_some_and(|l| l.since.elapsed() > LISTING_PATIENCE)
+            })
+            .map(|(id, _)| *id)
+            .collect();
+        for client in late {
+            let why = format!(
+                "the sound system did not list them within {} seconds",
+                LISTING_PATIENCE.as_secs()
+            );
+            self.end_listing(client, Err(why));
+        }
+    }
+
+    /// Write a line to a client, now.
+    fn send(&mut self, client: u64, line: &str) {
         let full = match self.clients.get(&client) {
             Some(found) => found.out.try_send(line.to_string()).is_err(),
             None => false,
@@ -1792,6 +2023,7 @@ impl Service {
                         synced: false,
                         page,
                         down: Vec::new(),
+                        listing: None,
                     },
                 );
             }
@@ -1800,6 +2032,20 @@ impl Service {
             }
             Said::Left(client) => self.drop_client(client),
             Said::Line(client, line, at) => self.line(client, &line, at),
+            Said::Listed(id, listed) => {
+                if self.discovering == Some(id) {
+                    self.discovering = None;
+                }
+                // Each client that waits for it hears it; one that was given
+                // up on is not answered twice.
+                let waiting: Vec<u64> = (self.clients.iter())
+                    .filter(|(_, c)| c.listing.as_ref().is_some_and(|l| l.id == id))
+                    .map(|(client, _)| *client)
+                    .collect();
+                for client in waiting {
+                    self.end_listing(client, listed.clone());
+                }
+            }
             Said::File(text) => match self.reload(&text) {
                 Ok(()) => {
                     self.tell_all("reloaded");
@@ -1994,6 +2240,343 @@ impl Service {
         })
     }
 
+    /// The answer to `audio`: the device and what it played, with whether
+    /// the patch is in use; then the input's line, when it hears one.
+    fn audio_lines(&self) -> Vec<String> {
+        let mut lines = vec![self.audio_line()];
+        lines.extend(self.input.as_ref().map(crate::input::Input::describe));
+        lines
+    }
+
+    /// The device's line: what [`Sound::describe`] says, or `audio off`
+    /// when it plays on none, then whether the patch is in use now:
+    /// `sounding=yes` when sound above -80 dB reached the card in the last
+    /// two seconds (never without one), `recording=<n>` takes being
+    /// recorded and `rolling=<n>` transports playing or counting in, which
+    /// a patch does with no card as well.
+    fn audio_line(&self) -> String {
+        let sandbox = &self.player.sandbox;
+        let rolling = sandbox
+            .transports
+            .nodes()
+            .filter(|(_, t)| {
+                matches!(
+                    t.motion(),
+                    crate::transport::Motion::Playing | crate::transport::Motion::Counting { .. }
+                )
+            })
+            .count();
+        let (said, sounding) = match &self.sound {
+            Some(sound) => (sound.describe(), sound.sounding()),
+            None => ("audio off".to_string(), false),
+        };
+        format!(
+            "{said} sounding={} recording={} rolling={rolling}",
+            if sounding { "yes" } else { "no" },
+            sandbox.recorders.recording(),
+        )
+    }
+
+    /// Answer `devices` for a client: the sound outputs and inputs of the
+    /// computer, listed on a thread of their own, since asking a sound
+    /// system can take longer than the ring holds. What the client asks
+    /// meanwhile is heard at once, and what is said to it waits for the
+    /// answer, so that answers keep their order; for
+    /// [`LISTING_PATIENCE`] at most.
+    fn list_devices(&mut self, client: u64) {
+        let Some(found) = self.clients.get_mut(&client) else {
+            return;
+        };
+        if found.listing.is_some() {
+            self.tell(client, "why the devices are being listed for it already");
+            self.tell(client, "refused");
+            return;
+        }
+        // A listing under way is shared: no second thread asks the sound
+        // system while the first has not been answered.
+        let id = match self.discovering {
+            Some(id) => id,
+            None => self.listings + 1,
+        };
+        found.listing = Some(Listing {
+            id,
+            since: Instant::now(),
+            held: Vec::new(),
+        });
+        if self.discovering.is_some() {
+            return;
+        }
+        self.listings = id;
+        let back = self.back.clone();
+        let listed = std::thread::Builder::new()
+            .name("oj devices".into())
+            .spawn(move || {
+                crate::sound::wait_as_tests_ask();
+                let listed = (crate::sound::outputs(), crate::input::inputs());
+                let _ = back.send(Said::Listed(id, Ok(listed)));
+            });
+        match listed {
+            Ok(_) => self.discovering = Some(id),
+            Err(e) => self.end_listing(client, Err(e.to_string())),
+        }
+    }
+
+    /// Move the patch to another sound device, input, rate or latency while
+    /// it runs: `what` is `device`, `input`, `rate` or `latency`, and
+    /// `value` what it becomes. The new device is opened before the old one
+    /// is let go, so one that cannot be opened changes nothing; the old
+    /// card fades out and plays what it holds, the new one starts with a
+    /// full ring and fades in. A new device that opens and then does not
+    /// start gives way to the old one again. The patch, its values, its
+    /// nodes' state, its notes and its clients are kept throughout. The
+    /// answer is the `audio` lines, and every client hears `audio changed`.
+    fn change_audio(&mut self, what: &str, value: &str) -> Result<Vec<String>, Vec<String>> {
+        if what == "input" {
+            let name = crate::sound::unquote(value);
+            let latency_ms = match (&self.sound, &self.input) {
+                (Some(sound), _) => sound.settings().latency_ms,
+                (None, Some(input)) => input.settings().latency_ms,
+                (None, None) => crate::sound::LATENCY_MS,
+            };
+            let wanted = (name != "off").then(|| crate::input::Settings {
+                device: (name != "default").then_some(name),
+                file: None,
+                latency_ms,
+            });
+            return self.change_input(wanted);
+        }
+        let Some(sound) = &self.sound else {
+            return Err(vec![
+                "nothing is played: serve the patch with --play or --device to choose where"
+                    .to_string(),
+            ]);
+        };
+        let mut settings = sound.settings().clone();
+        // What `--capture` kept is written when the null device is let go;
+        // a device chosen later keeps nothing.
+        settings.capture = None;
+        settings.muted = sound.muted();
+        let mut asked_rate = None;
+        match what {
+            "device" => {
+                let name = crate::sound::unquote(value);
+                settings.device = (name != "default").then_some(name);
+            }
+            "rate" => {
+                let rate: u32 = value
+                    .parse()
+                    .ok()
+                    .filter(|r| (crate::sound::MIN_RATE..=crate::sound::MAX_RATE).contains(r))
+                    .ok_or_else(|| {
+                        vec![format!(
+                            "audio rate takes a sample rate of {} to {} Hz, not '{value}'",
+                            crate::sound::MIN_RATE,
+                            crate::sound::MAX_RATE
+                        )]
+                    })?;
+                asked_rate = Some(rate);
+            }
+            _ => {
+                let ms: f32 = value
+                    .trim_end_matches("ms")
+                    .parse()
+                    .ok()
+                    .filter(|ms: &f32| ms.is_finite())
+                    .ok_or_else(|| {
+                        vec![format!("audio latency takes milliseconds, not '{value}'")]
+                    })?;
+                settings.latency_ms = ms;
+            }
+        }
+        let rate = self.rate;
+        // The rate stays what it is unless it is asked for; a device that
+        // cannot play at it is opened at its own rate instead, unless the
+        // rate is what was asked for.
+        settings.rate = Some(asked_rate.unwrap_or(rate));
+        let sink = match crate::sound::open(&settings, rate) {
+            Ok(sink) => sink,
+            Err(e) if asked_rate.is_none() && what == "device" => {
+                let mut own = settings.clone();
+                own.rate = None;
+                let sink = crate::sound::open(&own, rate).map_err(|_| vec![e])?;
+                settings = own;
+                sink
+            }
+            Err(e) => return Err(vec![e]),
+        };
+        let format = sink.format();
+        let rate_changes = format.rate != rate;
+        // No block of the patch runs from here until it plays on the new
+        // card: what was asked of it meanwhile, a take or a transport to
+        // start, is heard at the rate it then runs at.
+        if rate_changes {
+            self.may_change_rate(format.rate)?;
+        }
+        // Only a rate that was asked for is kept for the next time the
+        // device is lost and opened again: else it is the patch's.
+        settings.rate = asked_rate.or(Some(format.rate));
+        let steady = settings.device.as_deref() == Some(crate::sound::NULL);
+        let latency_ms = settings.latency_ms;
+        // At a new rate the input is opened again, and started, before
+        // anything is let go; at the same rate it is kept, with what it
+        // has read, a file's place in it too.
+        let new_input = match (&self.input, rate_changes) {
+            (Some(input), true) => {
+                let mut wanted = input.settings().clone();
+                wanted.latency_ms = latency_ms;
+                let opened = crate::input::Input::open(&wanted, format.rate, format.period)
+                    .and_then(|mut opened| {
+                        opened.one_clock(steady)?;
+                        opened.start()?;
+                        Ok(opened)
+                    });
+                Some(opened.map_err(|e| vec![e])?)
+            }
+            _ => None,
+        };
+        let sound = self
+            .sound
+            .as_mut()
+            .expect("there is a card, as checked above");
+        // The old card fades out at once and is halted, not let go: the new
+        // one starts before the patch moves to it, so a card that does not
+        // start leaves the patch, its plugins, its input and the old card
+        // as they were, a capture it keeps too. The old card plays on.
+        let halted = sound.halt();
+        let mut old = sound.replace(sink, settings);
+        let before = sound.counts();
+        if let Err(why) = sound.start() {
+            if let Some(mut opened) = new_input {
+                let _ = opened.stop();
+            }
+            let back = self.play_on(old, halted);
+            self.tell_all("audio changed");
+            return Err(vec![why, back]);
+        }
+        if rate_changes {
+            self.rate = format.rate;
+            self.player.set_sample_rate(format.rate);
+            self.player.sandbox.recorders.set_rate(format.rate);
+        }
+        match new_input {
+            Some(opened) => {
+                if let Some(mut was) = self.input.replace(opened) {
+                    let _ = was.stop();
+                }
+            }
+            None => {
+                if let Some(input) = &mut self.input {
+                    input.follow_output(format.period, steady, latency_ms);
+                }
+            }
+        }
+        self.fill_started(before);
+        // Only now is the old card done with: its capture is written.
+        let let_go = halted.and_then(|()| old.sink.stop());
+        self.say_capture(let_go);
+        self.tell_all("audio changed");
+        Ok(self.audio_lines())
+    }
+
+    /// Fill the ring of a card that was started before it was, and forget
+    /// the silence it played meanwhile: `before` is what it had counted.
+    fn fill_started(&mut self, before: [u64; 4]) {
+        self.play(None);
+        if let Some(sound) = &mut self.sound {
+            sound.restore_counts(before);
+        }
+    }
+
+    /// Say what letting a card go could not do: write its capture.
+    fn say_capture(&mut self, let_go: Result<(), String>) {
+        if let Err(e) = let_go {
+            self.tell_all(&format!("problem the sound device: {e}"));
+        }
+    }
+
+    /// Hear another sound input, or none, while the patch runs: it is
+    /// opened at the patch's rate before the input that was is let go, so
+    /// one that cannot be opened changes nothing. The card plays on.
+    fn change_input(
+        &mut self,
+        wanted: Option<crate::input::Settings>,
+    ) -> Result<Vec<String>, Vec<String>> {
+        let period = self.sound.as_ref().map_or(0, |s| s.format().period);
+        let steady = self
+            .sound
+            .as_ref()
+            .is_none_or(|s| s.settings().device.as_deref() == Some(crate::sound::NULL));
+        let mut opened = match &wanted {
+            Some(wanted) => {
+                let mut input =
+                    crate::input::Input::open(wanted, self.rate, period).map_err(|e| vec![e])?;
+                input.one_clock(steady).map_err(|e| vec![e])?;
+                input.start().map_err(|e| vec![e])?;
+                Some(input)
+            }
+            None => None,
+        };
+        std::mem::swap(&mut self.input, &mut opened);
+        if let Some(mut was) = opened {
+            let _ = was.stop();
+        }
+        self.tell_all("audio changed");
+        Ok(self.audio_lines())
+    }
+
+    /// Whether the patch may move to another sample rate now: not while a
+    /// take is being recorded, which is at one rate, nor while a transport
+    /// rolls, which would start again from its beginning.
+    fn may_change_rate(&self, to: u32) -> Result<(), Vec<String>> {
+        let sandbox = &self.player.sandbox;
+        let recording = sandbox.recorders.recording();
+        if recording > 0 {
+            return Err(vec![format!(
+                "{recording} takes are being recorded at {} Hz: the rate changes to {to} Hz once they end",
+                self.rate
+            )]);
+        }
+        let rolling = sandbox.transports.nodes().find(|(_, t)| {
+            matches!(
+                t.motion(),
+                crate::transport::Motion::Playing | crate::transport::Motion::Counting { .. }
+            )
+        });
+        if let Some((node, _)) = rolling {
+            return Err(vec![format!(
+                "the transport {node} is playing: stop it to change the rate to {to} Hz"
+            )]);
+        }
+        Ok(())
+    }
+
+    /// Play on the card that played before, after a new card did not
+    /// start: the very device, halted and kept, at the rate the patch still
+    /// runs at, with what it captures going on. The patch and its input were
+    /// not moved and play on as they were. When it does not start again
+    /// either, a stand-in takes its place at that rate, and it is looked
+    /// for every second. Says what plays now.
+    fn play_on(&mut self, old: crate::sound::Replaced, halted: Result<(), String>) -> String {
+        let Some(sound) = self.sound.as_mut() else {
+            return "nothing plays".to_string();
+        };
+        let name = old.sink.name();
+        // The card that did not start is let go; its settings are not kept.
+        let mut failed = sound.replace(old.sink, old.settings);
+        let _ = failed.sink.stop();
+        let before = sound.counts();
+        match halted.and_then(|()| sound.start()) {
+            Ok(()) => {
+                self.fill_started(before);
+                format!("it plays on {name} again")
+            }
+            Err(e) => {
+                sound.lose();
+                format!("{name} did not start again ({e}): it is looked for every second")
+            }
+        }
+    }
+
     fn line(&mut self, client: u64, line: &str, at: Instant) {
         let Some(found) = self.clients.get_mut(&client) else {
             return;
@@ -2005,6 +2588,9 @@ impl Service {
             if greeting {
                 found.greeted = true;
                 self.tell(client, &format!("ok oj {VERSION}"));
+                for line in self.gave_way.clone() {
+                    self.tell(client, &line);
+                }
             } else {
                 // Whatever this is, it is not a client: say so and hang up.
                 self.tell(client, &format!("refused: say hello oj {VERSION} first"));
@@ -2075,13 +2661,15 @@ impl Service {
                 .map(|l| format!("kind {}", l.trim().trim_end_matches(',')))
                 .collect()),
             ["check"] => self.check(),
-            ["audio"] => {
-                let mut lines = vec![self
-                    .sound
-                    .as_ref()
-                    .map_or_else(|| "audio off".to_string(), Sound::describe)];
-                lines.extend(self.input.as_ref().map(crate::input::Input::describe));
-                Ok(lines)
+            ["audio"] => Ok(self.audio_lines()),
+            ["devices"] => {
+                self.list_devices(client);
+                return;
+            }
+            ["audio", what @ ("device" | "input" | "rate" | "latency"), _, ..] => {
+                let rest = line.trim_start().trim_start_matches("audio").trim_start();
+                let value = rest.trim_start_matches(what).trim();
+                self.change_audio(what, value)
             }
             ["audio", word @ ("mute" | "unmute")] => {
                 let muted = *word == "mute";
@@ -2095,7 +2683,7 @@ impl Service {
                         if changed {
                             self.tell_all(if muted { "audio muted" } else { "audio unmuted" });
                         }
-                        Ok(vec![self.sound.as_ref().map(Sound::describe).unwrap_or_default()])
+                        Ok(vec![self.audio_line()])
                     }
                 }
             }
@@ -2183,7 +2771,7 @@ impl Service {
                 self.op(line)
             }
             [word, ..] => Err(vec![format!(
-                "unknown request '{word}' (an op, note, transport, watch, unwatch, pixels, patch, kinds, check, audio, time, notes, layout, sync, merge, missing, fetch, blob, plugins, restart, save, editor-open, editor-close, learn, expose, hide, params, stop or bye)"
+                "unknown request '{word}' (an op, note, transport, watch, unwatch, pixels, patch, kinds, check, audio, devices, time, notes, layout, sync, merge, missing, fetch, blob, plugins, restart, save, editor-open, editor-close, learn, expose, hide, params, stop or bye)"
             )]),
         };
         match answer {
@@ -2868,5 +3456,64 @@ impl Service {
         for (client, line) in lines {
             self.tell(client, &line);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn null(device: &str) -> sound::Settings {
+        sound::Settings {
+            device: Some(device.into()),
+            latency_ms: 40.0,
+            ..sound::Settings::default()
+        }
+    }
+
+    #[test]
+    fn with_or_default_a_card_that_does_not_start_gives_way_at_the_start() {
+        std::env::set_var(sound::TEST_DEVICES, "1");
+        let default = null(sound::NULL);
+        // Without it, the card that does not start is found later, when it
+        // is started, and the service ends then.
+        let (sound, gave) = open_sound(&null(sound::UNSTARTABLE), 48_000, false, &default).unwrap();
+        assert!(sound.waiting() && gave.is_none());
+        let (mut sound, gave) =
+            open_sound(&null(sound::UNSTARTABLE), 48_000, true, &default).unwrap();
+        assert_eq!(sound.name(), sound::NULL);
+        assert!(!sound.waiting(), "it was started");
+        let gave = gave.unwrap();
+        assert!(
+            gave.contains("does not start") && gave.contains("plays on null"),
+            "{gave}"
+        );
+        sound.let_go().unwrap();
+        // A rate the device does not play gives way to its own, also when
+        // it is the patch's rate too, as `--rate` makes it.
+        let fast = sound::Settings {
+            rate: Some(sound::MAX_RATE + 1),
+            ..null(sound::NULL)
+        };
+        let (mut sound, gave) = open_sound(&fast, 48_000, true, &default).unwrap();
+        assert!(gave.is_some());
+        sound.let_go().unwrap();
+        let (mut sound, gave) = open_sound(&fast, sound::MAX_RATE + 1, true, &default).unwrap();
+        assert!(gave.is_some());
+        assert_eq!(sound.format().rate, sound::RATE);
+        sound.let_go().unwrap();
+    }
+
+    #[test]
+    fn a_capture_that_cannot_be_written_does_not_give_way() {
+        let dir = std::env::temp_dir().join(format!("oj-capture-gone-{}", std::process::id()));
+        let settings = sound::Settings {
+            capture: Some(dir.join("no/such/folder/c.wav")),
+            ..null(sound::NULL)
+        };
+        let e = open_sound(&settings, 48_000, true, &null(sound::NULL))
+            .err()
+            .expect("refused");
+        assert!(e.contains("--capture"), "{e}");
     }
 }

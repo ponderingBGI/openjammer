@@ -17,6 +17,11 @@ export interface CoreAudio {
     /** Frames the engine runs ahead of the card. */
     ahead: number;
     latencyMs: number;
+    /**
+     * The latency asked for, in ms: `latencyMs` can be longer when the card's
+     * period is. `null` from an engine that does not say.
+     */
+    askedMs: number | null;
     played: number;
     underruns: number;
     /** Frames of silence the card was given because the engine was late. */
@@ -26,6 +31,14 @@ export interface CoreAudio {
     heldMs: number;
     /** Whether the card is given silence while the patch runs on. */
     muted: boolean;
+    /**
+     * Whether the patch is in use: sound reached the card in the last two
+     * seconds. `null` from an engine that does not say.
+     */
+    sounding: boolean | null;
+    /** Takes being recorded, and transports playing or counting in. */
+    recording: number;
+    rolling: number;
 }
 
 function settings(rest: string): Map<string, string> {
@@ -33,7 +46,7 @@ function settings(rest: string): Map<string, string> {
     // `device="USB Audio"` may hold spaces: take quoted values whole.
     for (const match of rest.matchAll(/(\w+)=("(?:[^"\\]|\\.)*"|\S+)/g)) {
         const raw = match[2]!;
-        found.set(match[1]!, raw.startsWith('"') ? raw.slice(1, -1).replace(/\\(.)/g, '$1') : raw);
+        found.set(match[1]!, raw.startsWith('"') ? unescapeDevice(raw.slice(1, -1)) : raw);
     }
     return found;
 }
@@ -57,6 +70,7 @@ export function parseAudioLine(rest: string): CoreAudio | null {
         period: number('period'),
         ahead: number('ahead'),
         latencyMs: number('latency_ms'),
+        askedMs: s.has('asked_ms') && Number.isFinite(Number(s.get('asked_ms'))) ? Number(s.get('asked_ms')) : null,
         played: number('played'),
         underruns: number('underruns'),
         silent: number('silent'),
@@ -64,6 +78,9 @@ export function parseAudioLine(rest: string): CoreAudio | null {
         heldMs: number('held_ms'),
         // An engine from before muting has no such field, and always plays.
         muted: s.get('muted') === 'yes',
+        sounding: s.has('sounding') ? s.get('sounding') === 'yes' : null,
+        recording: number('recording'),
+        rolling: number('rolling'),
     };
 }
 
@@ -95,6 +112,66 @@ export function parseInputLine(rest: string): CoreInput | null {
         taken: number('taken'),
         dropped: number('dropped'),
     };
+}
+
+/** A sound device as `devices` lists it: an output a patch can play on, or an input it can hear. */
+export interface CoreDevice {
+    name: string;
+    /** The computer's default. */
+    isDefault: boolean;
+    /** The one the patch plays on, or hears, now. */
+    current: boolean;
+    channels: number;
+    /** Its own rate. */
+    rate: number;
+    /** The usual rates it can be opened at, and its own. */
+    rates: number[];
+}
+
+/** Read the rest of an `output "<name>" default=... current=... channels=... rate=... rates=...` (or `input ...`) line. */
+export function parseDeviceLine(rest: string): CoreDevice | null {
+    const quoted = /^"((?:[^"\\]|\\.)*)"(.*)$/.exec(rest);
+    if (!quoted) return null;
+    const s = settings(quoted[2]!);
+    return {
+        name: unescapeDevice(quoted[1]!),
+        isDefault: s.get('default') === 'yes',
+        current: s.get('current') === 'yes',
+        channels: Number(s.get('channels')) || 0,
+        rate: Number(s.get('rate')) || 0,
+        rates: (s.get('rates') ?? '').split(',').map(Number).filter((r) => Number.isFinite(r) && r > 0),
+    };
+}
+
+const ESCAPED: Record<string, string> = { t: '\t', n: '\n', r: '\r', '0': '\0' };
+const ESCAPES: Record<string, string> = { '\t': 't', '\n': 'n', '\r': 'r', '\0': '0' };
+
+/** A name as the engine writes it in quotes (Rust's `{:?}`), read back: `\t`, `\n`, `\r`, `\0`, `\u{..}` and an escaped character. */
+function unescapeDevice(inside: string): string {
+    return inside.replace(/\\(?:u\{([0-9a-fA-F]{1,6})\}|(.))/g, (whole, hex: string | undefined, char: string | undefined) => {
+        if (hex !== undefined) {
+            const code = parseInt(hex, 16);
+            return code <= 0x10ffff ? String.fromCodePoint(code) : whole;
+        }
+        return ESCAPED[char!] ?? char!;
+    });
+}
+
+/**
+ * A device name as `audio device` and `audio input` take it: in quotes, so
+ * spaces and quotes survive, and with the escapes the engine reads back, so a
+ * name with a tab or another control character in it reaches it whole.
+ */
+export function quoteDevice(name: string): string {
+    let escaped = '';
+    for (const char of name) {
+        const code = char.codePointAt(0)!;
+        if (char === '\\' || char === '"') escaped += `\\${char}`;
+        else if (ESCAPES[char]) escaped += `\\${ESCAPES[char]}`;
+        else if (code < 0x20 || code === 0x7f) escaped += `\\u{${code.toString(16)}}`;
+        else escaped += char;
+    }
+    return `"${escaped}"`;
 }
 
 /** What `plugins` says of one node of a plugin kind. */
@@ -134,7 +211,8 @@ export function parsePluginLine(rest: string): CorePlugin | null {
 /** The rate in kHz as people read it: `48 kHz`, `44.1 kHz`. */
 export function formatRate(rate: number): string {
     const khz = rate / 1000;
-    return `${Number.isInteger(khz) ? khz : khz.toFixed(1)} kHz`;
+    // 22050 is 22.05 kHz, not 22.1; 44100 stays 44.1.
+    return `${Number(khz.toFixed(2))} kHz`;
 }
 
 /** One sentence of what the card is doing, for a tooltip or a screen reader. */

@@ -36,6 +36,8 @@ import {
     Toggle,
 } from '@openjammer/oj-ui';
 import type { StatusDotStatus } from '@openjammer/oj-ui';
+import { isCoreMode } from '../../core/coreSwitch';
+import { CoreAudioSettings } from './CoreAudioSettings';
 import './AudioSettingsPanel.css';
 
 /**
@@ -112,7 +114,15 @@ function sampleRateOptionsFor(current: number, detected: number | null): number[
     ).sort((a, b) => a - b);
 }
 
+/**
+ * The Audio tab: in core mode the engine's sound card ({@link CoreAudioSettings}),
+ * otherwise the browser's or the native host's.
+ */
 export function AudioSettingsPanel() {
+    return isCoreMode() ? <CoreAudioSettings /> : <PageAudioSettings />;
+}
+
+function PageAudioSettings() {
     const audioConfig = useAudioStore((s) => s.audioConfig);
     const audioMetrics = useAudioStore((s) => s.audioMetrics);
     const deviceInfo = useAudioStore((s) => s.deviceInfo);
