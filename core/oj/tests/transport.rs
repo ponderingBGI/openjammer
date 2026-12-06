@@ -130,6 +130,70 @@ fn a_render_follows_a_tempo_map_exactly() {
     assert!(got.len() > 100);
 }
 
+/// A sound kept beside `path` whose convolution is the sound itself: one
+/// sample of 1. Through `audio.convolution` it comes out 256 frames late.
+fn identity_impulse(path: &Path) -> String {
+    let bytes = oj::wav::bytes(&[1.0], 1, RATE).unwrap();
+    let hash = oj::blobs::put_in(&oj::blobs::own_dir(path), &bytes).unwrap();
+    format!("blob:{}:one.wav", oj::hash::hex(&hash))
+}
+
+#[test]
+fn a_click_meets_a_late_path_on_the_beat_as_heard() {
+    let scratch = Scratch::new("late");
+    let path = scratch.0.join("p.oj");
+    let impulse = identity_impulse(&path);
+    // A player on the input, exactly on the beat, heard through a
+    // convolution that is 256 frames late; the click beside it is not.
+    let text = format!(
+        "node t ctl.transport bpm=120\nnode c audio.click length=0.002\n\
+         node mic audio.in\nnode conv audio.convolution\nset conv.impulse {impulse}\n\
+         node m audio.mix\nnode out audio.out\n\
+         wire mic.audio -> conv.audio\nwire conv.audio -> m.a\n\
+         wire c.audio -> m.b\nwire m.audio -> out.audio\n"
+    );
+    std::fs::write(&path, text).unwrap();
+    let beat = RATE as usize / 2;
+    let mut played = vec![0.0f32; 4 * RATE as usize];
+    for frame in (0..played.len()).step_by(beat) {
+        played[frame] = 0.125;
+    }
+    let sound = oj::wav::Sound {
+        samples: played,
+        channels: 1,
+        rate: RATE,
+    };
+    let loaded = oj::load(&path, &[]).unwrap();
+    let done = oj::render_hearing(&loaded, 4.0, RATE, Some(&sound)).unwrap();
+    assert!(done.faults.is_empty(), "{:?}", done.faults);
+    assert_eq!(done.latency, 256);
+    let left: Vec<f32> = done
+        .samples
+        .iter()
+        .step_by(done.channels)
+        .copied()
+        .collect();
+    // The engine reads the click 256 frames late to line it up with the
+    // convolution, and the render leaves those frames out: each click
+    // starts on its beat, on the very frame the player's note is heard.
+    // A convolution leaves dust of about 1e-9 around each note, which is
+    // no onset.
+    let audible: Vec<f32> = left
+        .iter()
+        .map(|s| if s.abs() < 1e-3 { 0.0 } else { *s })
+        .collect();
+    let beats: Vec<u64> = (0..8).map(|k| (k * beat) as u64).collect();
+    assert_eq!(onsets(&audible), beats);
+    for (k, frame) in beats.iter().enumerate() {
+        let click = if k % 4 == 0 { 0.5 } else { 0.25 };
+        let heard = left[*frame as usize];
+        assert!(
+            (heard - (click + 0.125)).abs() < 1e-4,
+            "beat {k}: {heard}, not the click and the note together"
+        );
+    }
+}
+
 /// Run a program for `frames` frames in blocks, keeping what was heard.
 fn run(player: &mut oj::play::Player, frames: usize, heard: &mut Vec<f32>) {
     let end = player.done() + frames;

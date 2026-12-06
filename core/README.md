@@ -257,6 +257,7 @@ wire click.audio -> out.audio
 - **A tempo map.** `map` takes a list of tempos (which may glide) and meters at beats, `tempo 0 120; tempo 32 140 ->; tempo 48 160; meter 0 4/4; meter 64 7/8`, with frames that can be pinned. While it is given it sets the time, and the playhead keeps its beat when it changes. This is how a timeline drives the transport: it sets or wires `map`, plays and seeks with the event inputs or `transport` requests, and reads `position` and `phase`.
 - `examples/metronome.oj` is a metronome in 3/4.
 - **One per patch.** `audio.click` follows the patch's transport with no wire (`from=` above). A kind such as a looper does the same with `in beat event trigger from=ctl.transport.beat`, and a `beat` wired by hand still works. A patch with two transports wires each follower to its own.
+- **On the beat as heard.** Beats, clicks and `phase` are triggers and a stream, so the engine reads them as late as the sound they meet when a path is late (a plugin, `audio.convolution`): a click mixed with a sound that came through a convolution keeps to the beat as it is heard (`oj/tests/transport.rs`). Values such as `position` and `bpm` are not delayed, as no value is: they hold for the block the transport is in, not for the sound coming out.
 - **Across an edit.** The transport's state is kept by node outside the engine, so an op that rebuilds the engine leaves the playhead where it was, on the same frame grid.
 
 ### Clocks
