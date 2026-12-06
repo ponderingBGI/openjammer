@@ -16,6 +16,7 @@ pub mod supervisor;
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tauri::{Emitter, Manager};
@@ -35,21 +36,61 @@ pub const CORE_PAGE: &str = "index.html?core=1&desktop=1";
 /// for machines without a sound card).
 pub const DEVICE_ENV: &str = "OPENJAMMER_CORE_DEVICE";
 
+/// Hears every change of the engine's status.
+type OnStatus = Arc<dyn Fn(&Stamped) + Send + Sync>;
+
 /// The app's hold on the core, kept as Tauri state in core mode only.
 pub struct CoreState {
-    supervisor: Option<Supervisor>,
-    /// Why there is no engine at all (no `oj` found, no patch).
+    /// Set once a patch is served; until then (no patch could be chosen at
+    /// launch) the next project the person picks starts it.
+    supervisor: Mutex<Option<Supervisor>>,
+    /// The core found, when it was.
+    files: Option<locate::CoreFiles>,
+    /// Why there is no engine (no `oj` found, no patch).
     unavailable: Option<String>,
     /// The file that remembers the project last served.
     remember: Option<PathBuf>,
     /// Where a new person's first project lives.
     documents: PathBuf,
+    on_status: OnStatus,
+    policy: Policy,
+    /// `OPENJAMMER_CORE_DEVICE`, read once.
+    device: Option<OsString>,
 }
 
 impl CoreState {
+    fn supervisor(&self) -> std::sync::MutexGuard<'_, Option<Supervisor>> {
+        self.supervisor.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Supervise an engine serving `patch` (one that was never started, or
+    /// another one now).
+    fn serve(&self, patch: PathBuf) -> Result<(), String> {
+        let mut held = self.supervisor();
+        if let Some(supervisor) = held.as_ref() {
+            supervisor.switch(patch);
+            return Ok(());
+        }
+        let files = self
+            .files
+            .as_ref()
+            .ok_or_else(|| self.unavailable.clone().unwrap_or_default())?;
+        let on_status = self.on_status.clone();
+        let remember_at = self.remember.clone();
+        *held = Some(Supervisor::start(
+            spec(files, patch, self.device.clone()),
+            self.policy,
+            Box::new(move |status| {
+                remember_served(remember_at.as_deref(), &status.status);
+                on_status(status);
+            }),
+        ));
+        Ok(())
+    }
+
     /// Stop the engine; the app is closing.
     pub fn stop(&self) {
-        if let Some(supervisor) = &self.supervisor {
+        if let Some(supervisor) = self.supervisor().as_ref() {
             supervisor.stop();
         }
     }
@@ -63,7 +104,7 @@ impl CoreState {
     }
 
     fn status(&self) -> Stamped {
-        match (&self.supervisor, &self.unavailable) {
+        match (self.supervisor().as_ref(), &self.unavailable) {
             (Some(supervisor), _) => supervisor.status(),
             (None, reason) => Stamped {
                 seq: 0,
@@ -77,15 +118,26 @@ impl CoreState {
     }
 
     fn switch(&self, patch: PathBuf) -> Result<String, String> {
-        let supervisor = self
-            .supervisor
-            .as_ref()
-            .ok_or_else(|| self.unavailable.clone().unwrap_or_default())?;
-        if let Some(file) = &self.remember {
-            remember(file, &patch);
-        }
-        supervisor.switch(patch.clone());
+        self.serve(patch.clone())?;
         Ok(patch.display().to_string())
+    }
+
+    fn restart(&self) -> Result<(), String> {
+        match self.supervisor().as_ref() {
+            Some(supervisor) => {
+                supervisor.restart();
+                Ok(())
+            }
+            None => Err(self.unavailable.clone().unwrap_or_default()),
+        }
+    }
+}
+
+/// A project is remembered for the next launch once it serves, not when it
+/// is asked for: one that never ran must not replace one that did.
+fn remember_served(file: Option<&Path>, status: &EngineStatus) {
+    if let (Some(file), EngineStatus::Running { patch, .. }) = (file, status) {
+        remember(file, Path::new(patch));
     }
 }
 
@@ -111,18 +163,26 @@ pub fn setup(app: &tauri::App, launch: &Launch) -> CoreState {
         resources,
         dev_core: locate::dev_core(),
     };
-    let unavailable = |reason: String| {
+    let handle = app.handle().clone();
+    let on_status: OnStatus = Arc::new(move |status| {
+        let _ = handle.emit(EVENT, status);
+    });
+    let unavailable = |files: Option<locate::CoreFiles>, reason: String| {
         tracing::error!(target: "core", "core mode has no engine: {reason}");
         CoreState {
-            supervisor: None,
+            supervisor: Mutex::new(None),
+            files,
             unavailable: Some(reason),
             remember: remember_at.clone(),
             documents: documents.clone(),
+            on_status: on_status.clone(),
+            policy: Policy::default(),
+            device: std::env::var_os(DEVICE_ENV),
         }
     };
     let mut files = match locate::find_core(&places) {
         Ok(files) => files,
-        Err(reason) => return unavailable(reason),
+        Err(reason) => return unavailable(None, reason),
     };
     // Installed kinds are read-only; `oj` keeps its builds beside them.
     let installed = places.resources.as_ref().map(|r| r.join("core"));
@@ -136,36 +196,34 @@ pub fn setup(app: &tauri::App, launch: &Launch) -> CoreState {
             });
         match mirrored {
             Ok(home) => files.oj_home = Some(home),
-            Err(reason) => return unavailable(reason),
+            Err(reason) => return unavailable(None, reason),
         }
     }
     let patch = match first_patch(launch, remember_at.as_deref(), &documents) {
         Ok(patch) => patch,
-        Err(reason) => return unavailable(reason),
+        // The core is there: the person can still pick a project.
+        Err(reason) => return unavailable(Some(files), reason),
     };
-    if let Some(file) = &remember_at {
-        remember(file, &patch);
-    }
     tracing::info!(
         target: "core",
         oj = %files.oj.display(),
         patch = %patch.display(),
         "core mode: serving the patch"
     );
-    let handle = app.handle().clone();
-    let supervisor = Supervisor::start(
-        spec(&files, patch, std::env::var_os(DEVICE_ENV)),
-        Policy::default(),
-        Box::new(move |status| {
-            let _ = handle.emit(EVENT, status);
-        }),
-    );
-    CoreState {
-        supervisor: Some(supervisor),
+    let state = CoreState {
+        supervisor: Mutex::new(None),
+        files: Some(files),
         unavailable: None,
         remember: remember_at,
         documents,
+        on_status,
+        policy: Policy::default(),
+        device: std::env::var_os(DEVICE_ENV),
+    };
+    if let Err(reason) = state.serve(patch) {
+        tracing::error!(target: "core", "core mode has no engine: {reason}");
     }
+    state
 }
 
 /// The patch a launch serves: the one named on the command line, else the
@@ -234,13 +292,7 @@ pub fn core_engine_status(state: tauri::State<'_, CoreState>) -> Stamped {
 /// Start the engine again now, counting from zero (after it gave up).
 #[tauri::command]
 pub fn core_engine_restart(state: tauri::State<'_, CoreState>) -> Result<(), String> {
-    match &state.supervisor {
-        Some(supervisor) => {
-            supervisor.restart();
-            Ok(())
-        }
-        None => Err(state.unavailable.clone().unwrap_or_default()),
-    }
+    state.restart()
 }
 
 /// Which project to serve next, as the page asks for it.
@@ -382,6 +434,97 @@ mod tests {
             .unwrap(),
             named.join("named.oj")
         );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A core state as `setup` makes it, on the core this repository built.
+    fn state_on_real_core(dir: &Path, unavailable: Option<String>) -> Option<CoreState> {
+        process::tests::real_oj()?;
+        let files = locate::find_core(&locate::Places {
+            env_oj: std::env::var_os("OPENJAMMER_OJ").map(PathBuf::from),
+            dev_core: locate::dev_core(),
+            ..Default::default()
+        })
+        .ok()?;
+        Some(CoreState {
+            supervisor: Mutex::new(None),
+            files: Some(files),
+            unavailable,
+            remember: Some(dir.join("config/core-last-project")),
+            documents: dir.join("Documents"),
+            on_status: Arc::new(|_| {}),
+            policy: Policy {
+                first_delay: Duration::from_millis(50),
+                max_delay: Duration::from_millis(200),
+                max_attempts: 1,
+                healthy_after: Duration::from_secs(10),
+                stop_patience: Duration::from_secs(3),
+            },
+            device: Some("null".into()),
+        })
+    }
+
+    fn wait_for(state: &CoreState, test: impl Fn(&EngineStatus) -> bool) -> EngineStatus {
+        let until = std::time::Instant::now() + Duration::from_secs(120);
+        loop {
+            let now = state.status().status;
+            if test(&now) || std::time::Instant::now() > until {
+                return now;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn a_patch(dir: &Path, name: &str, text: &str) -> PathBuf {
+        let patch = dir.join(name).join(format!("{name}.oj"));
+        std::fs::create_dir_all(patch.parent().unwrap()).unwrap();
+        std::fs::write(&patch, text).unwrap();
+        patch
+    }
+
+    #[test]
+    fn a_project_is_remembered_once_it_serves_not_when_asked_for() {
+        let dir = process::tests::scratch("remember-served");
+        let Some(state) = state_on_real_core(&dir, None) else {
+            return;
+        };
+        let good = a_patch(&dir, "good", "");
+        let broken = a_patch(&dir, "broken", "node a no.such.kind\n");
+        let remembered = || std::fs::read_to_string(dir.join("config/core-last-project")).ok();
+
+        state.serve(good.clone()).unwrap();
+        let served = wait_for(&state, |s| matches!(s, EngineStatus::Running { .. }));
+        assert!(matches!(served, EngineStatus::Running { .. }), "{served:?}");
+        assert_eq!(remembered(), Some(good.display().to_string()));
+
+        state.switch(broken.clone()).unwrap();
+        let gave_up = wait_for(&state, |s| matches!(s, EngineStatus::GaveUp { .. }));
+        assert!(
+            matches!(gave_up, EngineStatus::GaveUp { .. }),
+            "{gave_up:?}"
+        );
+        assert_eq!(
+            remembered(),
+            Some(good.display().to_string()),
+            "a project that never ran is not the next launch's"
+        );
+        state.stop();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_project_picked_after_a_launch_without_one_starts_the_engine() {
+        let dir = process::tests::scratch("late-start");
+        let Some(state) = state_on_real_core(&dir, Some("not a patch".into())) else {
+            return;
+        };
+        assert!(!state.engine_alive());
+        assert!(state.restart().is_err());
+        let patch = a_patch(&dir, "picked", "");
+        assert_eq!(state.switch(patch.clone()), Ok(patch.display().to_string()));
+        let served = wait_for(&state, |s| matches!(s, EngineStatus::Running { .. }));
+        assert!(matches!(served, EngineStatus::Running { .. }), "{served:?}");
+        state.stop();
         std::fs::remove_dir_all(dir).unwrap();
     }
 
