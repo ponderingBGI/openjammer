@@ -341,7 +341,13 @@ impl Client {
     fn until_that(&self, start: &str, fits: impl Fn(&str) -> bool) -> String {
         let deadline = Instant::now() + Duration::from_secs(30);
         loop {
+            // Checked before each line: a line already queued is taken even
+            // with no time left, so lines that keep coming would hold it.
             let left = deadline.saturating_duration_since(Instant::now());
+            assert!(
+                !left.is_zero(),
+                "no line '{start}...' that fits in thirty seconds"
+            );
             let line = self
                 .lines
                 .recv_timeout(left)
