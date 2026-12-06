@@ -594,3 +594,38 @@ fn a_key_up_reaches_the_node_its_key_down_did_when_what_it_hears_changed() {
     patch.put(To::Device(5), Play::Release);
     assert!(!patch.falls_silent(), "the other device's key stays down");
 }
+
+#[test]
+fn a_release_of_more_keys_than_a_block_holds_lets_every_one_go() {
+    let scratch = Scratch::new("release");
+    let keys = To::Node("m".into());
+    // 63 keys go down and `off all` comes in the same block: 63 note-offs
+    // follow 63 note-ons, more than one block's events.
+    for all_off in [Play::Release, Play::Control(0, 123, 1.0)] {
+        let mut patch = Offline::new(&scratch, &from_midi(""));
+        for key in 0..63 {
+            patch.put(keys.clone(), Play::On(0, key, 1.0));
+        }
+        patch.put(keys.clone(), all_off);
+        assert!(patch.falls_silent(), "{all_off:?} lets every key go");
+    }
+    // A node takes notes sent to it and those of every device: in one
+    // block, more than one block's events.
+    let mut patch = Offline::new(&scratch, &from_midi(""));
+    patch.player.sandbox.notes.listed = vec![5];
+    for key in 0..40 {
+        patch.put(keys.clone(), Play::On(0, key, 1.0));
+    }
+    patch.run(1);
+    for key in 0..40 {
+        patch.put(To::Device(5), Play::On(1, 60 + key, 1.0));
+    }
+    assert!(!patch.falls_silent());
+    for key in 0..40 {
+        patch.put(keys.clone(), Play::Off(0, key));
+    }
+    for key in 0..40 {
+        patch.put(To::Device(5), Play::Off(1, 60 + key));
+    }
+    assert!(patch.falls_silent(), "every key-up is given");
+}
