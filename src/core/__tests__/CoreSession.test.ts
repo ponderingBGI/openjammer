@@ -164,6 +164,42 @@ describe('CoreSession', () => {
         expect(session.layout.nodes.get('lfo')!.kind).toBe('place');
     });
 
+    it('hands on takes, stopped plugins and their notes, and reads the kinds again when the ports of a plugin change', async () => {
+        const engine = new FakeEngine();
+        const session = new CoreSession({ url: 'ws://x', word: 'secret', socket: engine.open });
+        await session.connect();
+        const seen: string[] = [];
+        session.on('recorded', (node, constant, seconds) => seen.push(`recorded ${node} ${constant} ${seconds}`));
+        session.on('stopped', (node, why) => seen.push(`stopped ${node}: ${why}`));
+        session.on('note', (text) => seen.push(`note ${text}`));
+        session.on('editor', (node, open) => seen.push(`editor ${node} ${open}`));
+        session.on('edited', (node, undo) => seen.push(`edited ${node} ${undo}`));
+        session.on('ports', (what, ref) => seen.push(`${what} ${ref}`));
+        session.on('op', (op) => seen.push(`op ${op.op} ${session.patch.nodes.get('lfo')?.kind}`));
+        let loads = 0;
+        session.on('loaded', () => loads++);
+        const door = engine.doors[0]!;
+        door.say(`recorded rec blob:${'a'.repeat(64)}:rec.wav 1.250`);
+        door.say('stopped verb "the host ended"');
+        door.say('note Missing: Acme Verb (Acme)');
+        door.say('editor verb open');
+        door.say('edited verb set verb.mix 0.3');
+        // A kind op from another client: the node keeps its id and gets the new kind.
+        door.say('op kind lfo ctl.pulse');
+        door.say('exposed verb.level_150');
+        await session.request('time');
+        expect(seen).toEqual([
+            `recorded rec blob:${'a'.repeat(64)}:rec.wav 1.25`,
+            'stopped verb: the host ended',
+            'note Missing: Acme Verb (Acme)',
+            'editor verb true',
+            'edited verb set verb.mix 0.3',
+            'op kind ctl.pulse',
+            'exposed verb.level_150',
+        ]);
+        await vi.waitFor(() => expect(loads).toBe(1));
+    });
+
     it('comes back after the engine goes away: greets again, watches again, loads again', async () => {
         const engine = new FakeEngine();
         const session = new CoreSession({ url: 'ws://x', word: 'secret', socket: engine.open, maxBackoffMs: 1 });

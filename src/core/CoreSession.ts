@@ -9,8 +9,10 @@
  *   `refused` (with `why <reason>` lines). Answers come back in the order the
  *   requests were sent, so requests are matched first-in, first-out;
  * - events the engine says to every client at any time: `op`, `layout`,
- *   `value`, `failed`, `print`, `problem`, `reloaded`, and after `sync`,
- *   `stamped` / `layout stamped`.
+ *   `value`, `failed`, `print`, `problem`, `reloaded`, `audio muted|unmuted`,
+ *   `underrun`, `played`, `midi opened|closed`, `missing`, `recorded` (a
+ *   recorder's take), and for plugins `stopped`, `note`, `editor`, `edited`,
+ *   `exposed`, `hidden`, `learned`; after `sync`, `stamped` / `layout stamped`.
  *
  * It keeps no truth of its own beyond what the engine said, and it has no UI
  * dependency: the graph store's projection (`coreGraph.ts`) and the protocol
@@ -37,9 +39,13 @@ import {
     BLOB_PIECE,
     blobLines,
     parseAudioLine,
+    parseInputLine,
     parseMissingLine,
+    parsePluginLine,
     parseTimeLine,
     type CoreAudio,
+    type CoreInput,
+    type CorePlugin,
     type CoreTime,
     type MissingBlob,
 } from './coreLive';
@@ -104,6 +110,21 @@ export interface CoreSessionEvents {
     midi: (opened: boolean, name: string, n?: number) => void;
     /** The patch names a blob whose bytes are not here (`missing blob:<hash>...`). */
     missing: (rest: string) => void;
+    /** A recorder kept a take beside the patch: `recorded <node> blob:<hash>:<name>.wav <seconds>`. */
+    recorded: (node: string, constant: string, seconds: number) => void;
+    /** A plugin node stopped (its host crashed or hung): `stopped <node> "<why>"`. */
+    stopped: (node: string, why: string) => void;
+    /** What a plugin node has to say once: a plugin that is missing, native code that runs. */
+    note: (text: string) => void;
+    /** A plugin's own editor opened or closed. */
+    editor: (node: string, open: boolean) => void;
+    /** A person changed a plugin in its editor: the op that undoes the whole gesture. */
+    edited: (node: string, undo: string) => void;
+    /**
+     * A plugin kind's ports changed (`exposed`, `hidden`, `learned`). The
+     * kinds are read again by the session itself, so faces get the new port.
+     */
+    ports: (what: 'exposed' | 'hidden' | 'learned', ref: string) => void;
 }
 
 type Listeners = { [K in keyof CoreSessionEvents]: Set<CoreSessionEvents[K]> };
@@ -139,7 +160,11 @@ export interface CoreSessionOptions {
 const OPEN = 1;
 
 /** Answer lines: what belongs to the request being answered, never an event. */
-const ANSWER_HEADS = new Set(['undo', 'is', 'kind', 'at', 'why', 'pixels', 'time', 'notes', 'blob']);
+const ANSWER_HEADS = new Set([
+    'undo', 'is', 'kind', 'at', 'why', 'pixels', 'time', 'notes', 'blob',
+    // `audio` answers a second line for the sound input; `plugins`, `params` and `learn` their own.
+    'input', 'plugin', 'latency', 'param', 'learning',
+]);
 
 interface Waiting {
     line: string;
@@ -165,7 +190,8 @@ export class CoreSession {
         status: new Set(), loaded: new Set(), op: new Set(), layout: new Set(), value: new Set(),
         failed: new Set(), print: new Set(), problem: new Set(), reloaded: new Set(),
         stamped: new Set(), layoutStamped: new Set(), muted: new Set(), underrun: new Set(),
-        played: new Set(), midi: new Set(), missing: new Set(),
+        played: new Set(), midi: new Set(), missing: new Set(), recorded: new Set(), stopped: new Set(),
+        note: new Set(), editor: new Set(), edited: new Set(), ports: new Set(),
     };
 
     /** The current status. */
@@ -454,6 +480,36 @@ export class CoreSession {
                 this.emit('missing', rest);
                 return;
             }
+            case 'recorded': {
+                const [node, constant, seconds] = rest.split(' ');
+                if (node && constant) this.emit('recorded', node, constant, Number(seconds) || 0);
+                return;
+            }
+            case 'stopped': {
+                const gap = rest.indexOf(' ');
+                this.emit('stopped', gap < 0 ? rest : rest.slice(0, gap), gap < 0 ? '' : unquoteText(rest.slice(gap + 1)));
+                return;
+            }
+            case 'note':
+                this.emit('note', rest);
+                return;
+            case 'editor': {
+                const [node, state] = rest.split(' ');
+                if (node) this.emit('editor', node, state === 'open');
+                return;
+            }
+            case 'edited': {
+                const gap = rest.indexOf(' ');
+                if (gap > 0) this.emit('edited', rest.slice(0, gap), rest.slice(gap + 1));
+                return;
+            }
+            case 'exposed':
+            case 'hidden':
+            case 'learned':
+                this.emit('ports', head, rest);
+                // The plugin kind has a port more or less: read the kinds again.
+                if (this.autoLoad) void this.load();
+                return;
             default:
                 if (ANSWER_HEADS.has(head)) this.waiting[0]?.lines.push(said);
                 // Anything else is a line this client does not know yet: ignored,
@@ -601,6 +657,25 @@ export class CoreSession {
             progress?.(sent);
         }
         return last;
+    }
+
+    /** Each node of a plugin kind and how it runs (`plugins`), and the patch's latency in frames. */
+    async plugins(): Promise<{ plugins: CorePlugin[]; latency: number } | null> {
+        const answer = await this.request('plugins');
+        if (!answer.ok) return null;
+        const plugins = answer.lines
+            .filter((l) => l.head === 'plugin')
+            .map((l) => parsePluginLine(l.rest))
+            .filter((p): p is CorePlugin => p !== null);
+        const latency = Number(answer.lines.find((l) => l.head === 'latency')?.rest) || 0;
+        return { plugins, latency };
+    }
+
+    /** The sound input the patch's `audio.in` nodes hear, or `null` when none was given to the engine. */
+    async input(): Promise<CoreInput | null> {
+        const answer = await this.request('audio');
+        const line = answer.lines.find((l) => l.head === 'input');
+        return answer.ok && line ? parseInputLine(line.rest) : null;
     }
 
     /** Whether the files on disk are what runs (`check`). */

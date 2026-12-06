@@ -10,7 +10,17 @@
 
 import { create } from 'zustand';
 import type { CoreSession } from './CoreSession';
-import { parseAudioLine, parseMissingLine, parseNote, type CoreAudio, type MissingBlob } from './coreLive';
+import { parseAudioLine, parseInputLine, parseMissingLine, parseNote, type CoreAudio, type CoreInput, type CorePlugin, type MissingBlob } from './coreLive';
+
+/** A take a recorder kept beside the patch, as `recorded` said it. */
+export interface CoreTake {
+    /** The constant that names it, `blob:<hash>:<name>.wav`: set an input to it to keep it in the patch. */
+    constant: string;
+    seconds: number;
+}
+
+/** The newest takes a recorder said, kept for the face. */
+export const TAKES_KEPT = 8;
 
 export interface CoreLiveState {
     /** The device, or `null` when the patch is served without one (`audio off`) or not yet asked. */
@@ -23,9 +33,15 @@ export interface CoreLiveState {
     heldByOthers: Readonly<Record<string, readonly number[]>>;
     /** Hashes whose bytes this page is sending, with the bytes sent so far. */
     sending: Readonly<Record<string, { sent: number; size: number }>>;
+    /** The sound input `audio.in` nodes hear, or `null` when the engine was given none. */
+    input: CoreInput | null;
+    /** The takes each recorder kept this session, newest last. */
+    takes: Readonly<Record<string, readonly CoreTake[]>>;
+    /** How each node of a plugin kind runs, by node (`plugins`). */
+    plugins: Readonly<Record<string, CorePlugin>>;
 }
 
-const EMPTY: CoreLiveState = { audio: null, audioKnown: false, missing: new Map(), heldByOthers: {}, sending: {} };
+const EMPTY: CoreLiveState = { audio: null, audioKnown: false, missing: new Map(), heldByOthers: {}, sending: {}, input: null, takes: {}, plugins: {} };
 
 export const useCoreLive = create<CoreLiveState>(() => EMPTY);
 
@@ -43,7 +59,19 @@ export function attachCoreLive(session: CoreSession): () => void {
         const answer = await session.request('audio');
         if (!alive || answer.gone) return;
         const line = answer.lines.find((l) => l.head === 'audio');
-        useCoreLive.setState({ audio: line ? parseAudioLine(line.rest) : null, audioKnown: true });
+        const input = answer.lines.find((l) => l.head === 'input');
+        useCoreLive.setState({ audio: line ? parseAudioLine(line.rest) : null, input: input ? parseInputLine(input.rest) : null, audioKnown: true });
+    };
+    const hasPlugins = () => [...session.patch.nodes.values()].some((node) => session.kinds.get(node.kind)?.plugin);
+    const readPlugins = async () => {
+        if (session.status !== 'live') return;
+        if (!hasPlugins()) {
+            if (Object.keys(useCoreLive.getState().plugins).length) useCoreLive.setState({ plugins: {} });
+            return;
+        }
+        const said = await session.plugins();
+        if (!alive || !said) return;
+        useCoreLive.setState({ plugins: Object.fromEntries(said.plugins.map((p) => [p.node, p])) });
     };
     const readMissing = async () => {
         if (session.status !== 'live') return;
@@ -51,23 +79,41 @@ export function attachCoreLive(session: CoreSession): () => void {
         if (!alive) return;
         useCoreLive.setState({ missing: new Map(missing.map((m) => [m.hash, m])) });
     };
-    const poll = setInterval(() => void readAudio(), AUDIO_POLL_MS);
+    const poll = setInterval(() => {
+        void readAudio();
+        void readPlugins();
+    }, AUDIO_POLL_MS);
 
     const offs = [
         session.on('status', (status) => {
             if (status === 'live') {
                 void readAudio();
                 void readMissing();
+                void readPlugins();
             } else if (status !== 'connecting') {
                 // Keys others held are let go by the engine when they leave;
                 // a lost connection hears none of it, so start clean.
                 useCoreLive.setState({ heldByOthers: {} });
             }
         }),
-        session.on('loaded', () => void readMissing()),
-        session.on('op', () => {
+        session.on('loaded', () => {
+            void readMissing();
+            void readPlugins();
+        }),
+        session.on('op', (op) => {
             // An input set to a new blob, or a node that named one removed.
             if (useCoreLive.getState().missing.size > 0) void readMissing();
+            if (op.op === 'node' || op.op === 'del' || op.op === 'kind') void readPlugins();
+        }),
+        session.on('stopped', () => void readPlugins()),
+        session.on('editor', (node, open) => {
+            const plugins = useCoreLive.getState().plugins;
+            const known = plugins[node];
+            if (known) useCoreLive.setState({ plugins: { ...plugins, [node]: { ...known, editor: open } } });
+        }),
+        session.on('recorded', (node, constant, seconds) => {
+            const takes = useCoreLive.getState().takes;
+            useCoreLive.setState({ takes: { ...takes, [node]: [...(takes[node] ?? []), { constant, seconds }].slice(-TAKES_KEPT) } });
         }),
         session.on('muted', (muted) => {
             const audio = useCoreLive.getState().audio;

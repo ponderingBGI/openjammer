@@ -66,6 +66,7 @@ describe('ops', () => {
             'set lp.cutoff 800',
             'set label.a "good evening"',
             'unset lp.cutoff',
+            'kind lp audio.filter',
         ];
         for (const line of lines) expect(printOp(parseOp(line)!)).toBe(line);
         expect(parseOp('node note draw.text text="a b"')).toEqual({ op: 'node', id: 'note', kind: 'draw.text', sets: [['text', '"a b"']] });
@@ -100,6 +101,20 @@ describe('ops', () => {
         // An op on a node that is not there changes nothing.
         applyOp(doc, parseOp('set gone.freq 1')!);
         expect(doc.nodes.has('gone')).toBe(false);
+    });
+
+    it('gives a node another kind in its place, as the engine tells it: the kind, then what it dropped', () => {
+        const doc = docFromLines(WOBBLE.split('\n'));
+        applyOp(doc, parseOp('set lp.cutoff 800')!);
+        // `op kind lp audio.reverb`, then `op unset lp.cutoff` and `op unwire lp.cutoff` for what a reverb has no room for.
+        for (const line of ['kind lp audio.reverb', 'unwire lp.cutoff', 'unset lp.cutoff']) applyOp(doc, parseOp(line)!);
+        expect(doc.nodes.get('lp')!.kind).toBe('audio.reverb');
+        expect(doc.nodes.get('lp')!.sets.size).toBe(0);
+        expect(doc.wires.get('lp.audio')).toBe('osc.audio');
+        expect(doc.wires.get('out.audio')).toBe('lp.audio');
+        expect(doc.wires.has('lp.cutoff')).toBe(false);
+        expect(isOpLine('kind lp audio.reverb')).toBe(true);
+        expect(() => parseOp('kind lp')).toThrow(/not an op/);
     });
 });
 

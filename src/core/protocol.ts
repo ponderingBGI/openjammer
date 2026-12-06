@@ -1,8 +1,9 @@
 /**
  * The core's lines, as text: the codec every client of `oj serve` shares.
  *
- * A patch and a layout are both lists of the same six ops (`node`, `del`,
- * `wire`, `unwire`, `set`, `unset`), and the engine speaks one line per answer
+ * A patch and a layout are both lists of the same ops (`node`, `del`,
+ * `wire`, `unwire`, `set`, `unset`, and on a patch `kind`, which gives a node
+ * another kind in its place), and the engine speaks one line per answer
  * or event. Nothing here is guessed: the grammar follows `core/README.md`
  * ("A patch", "The engine as a service", "Where things are: the layout") and
  * the reference client `core/canvas/canvas.js`, whose `words`, `apply` and
@@ -28,7 +29,14 @@ export type CoreOp =
     | { op: 'wire'; from: string; to: string }
     | { op: 'unwire'; to: string }
     | { op: 'set'; ref: string; value: string }
-    | { op: 'unset'; ref: string };
+    | { op: 'unset'; ref: string }
+    /**
+     * `kind <id> <kind>`: the node keeps its id, place, and the values and
+     * wires the new kind has room for. The engine says what it dropped as
+     * `unset` and `unwire` ops right after, so a client needs no kinds to
+     * follow it (`apply` in `canvas.js`).
+     */
+    | { op: 'kind'; id: string; kind: string };
 
 /** A node of a patch or a layout: its kind and the constants set on it. */
 export interface CoreNode {
@@ -72,6 +80,23 @@ export interface Kind {
     worker?: string;
     needs?: string[];
     allowed?: boolean;
+    /** A `limit time` in seconds, when the manifest says one. */
+    time?: number;
+    /** A `limit memory` in MiB, when the manifest says one. */
+    memory?: number;
+    /** A plugin found on this computer (`clap.<id>`), or one the patch keeps a copy of. */
+    plugin?: KindPlugin;
+}
+
+/** What `kinds` says of a plugin kind. */
+export interface KindPlugin {
+    format: string;
+    id: string;
+    name: string;
+    vendor: string;
+    instrument: boolean;
+    /** False when the plugin is not on this computer: the node is a stub made from the patch's copy. */
+    installed: boolean;
 }
 
 /** A line the engine said, split at its first space. */
@@ -80,9 +105,9 @@ export interface ServerLine {
     rest: string;
 }
 
-const OPS = new Set(['node', 'del', 'wire', 'unwire', 'set', 'unset']);
+const OPS = new Set(['node', 'del', 'wire', 'unwire', 'set', 'unset', 'kind']);
 
-/** Whether a line (after an optional `layout ` prefix) is one of the six ops. */
+/** Whether a line (after an optional `layout ` prefix) is an op. */
 export function isOpLine(line: string): boolean {
     const first = line.trimStart().split(/\s/, 1)[0] ?? '';
     return OPS.has(first);
@@ -232,6 +257,9 @@ export function parseOp(line: string): CoreOp | null {
         case 'unset':
             if (w.length !== 2) throw bad();
             return { op: 'unset', ref: w[1]! };
+        case 'kind':
+            if (w.length !== 3) throw bad();
+            return { op: 'kind', id: w[1]!, kind: w[2]! };
         default:
             throw bad();
     }
@@ -252,6 +280,8 @@ export function printOp(op: CoreOp): string {
             return `set ${op.ref} ${op.value}`;
         case 'unset':
             return `unset ${op.ref}`;
+        case 'kind':
+            return `kind ${op.id} ${op.kind}`;
     }
 }
 
@@ -281,6 +311,12 @@ export function applyOp(doc: CoreDoc, op: CoreOp): void {
         case 'unset': {
             const [node, port] = splitRef(op.ref);
             doc.nodes.get(node)?.sets.delete(port);
+            break;
+        }
+        case 'kind': {
+            // What the new kind has no room for comes as unset and unwire ops after.
+            const node = doc.nodes.get(op.id);
+            if (node) node.kind = op.kind;
             break;
         }
     }

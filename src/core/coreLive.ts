@@ -67,6 +67,70 @@ export function parseAudioLine(rest: string): CoreAudio | null {
     };
 }
 
+/** What `audio` says of the sound input the patch's `audio.in` nodes hear (its `input ...` line). */
+export interface CoreInput {
+    device: string;
+    rate: number;
+    channels: number;
+    latencyMs: number;
+    /** Frames taken from the input so far. */
+    taken: number;
+    /** Frames left out because the engine was held up. */
+    dropped: number;
+}
+
+/** Read the rest of an `input ...` line of the answer to `audio`. */
+export function parseInputLine(rest: string): CoreInput | null {
+    const s = settings(rest);
+    if (!s.has('device')) return null;
+    const number = (key: string) => {
+        const value = Number(s.get(key));
+        return Number.isFinite(value) ? value : 0;
+    };
+    return {
+        device: s.get('device')!,
+        rate: number('rate'),
+        channels: number('channels'),
+        latencyMs: number('latency_ms'),
+        taken: number('taken'),
+        dropped: number('dropped'),
+    };
+}
+
+/** What `plugins` says of one node of a plugin kind. */
+export interface CorePlugin {
+    node: string;
+    kind: string;
+    state: 'starting' | 'running' | 'stopped' | 'missing';
+    /** Frames its sound comes out late. */
+    latency: number;
+    /** Blocks it gave back too late, let through or silent. */
+    late: number;
+    editor: boolean;
+    confined: boolean;
+    /** The plugin's name, or why it stopped. */
+    said: string;
+}
+
+/** Read the rest of a `plugin <node> <kind> <state> key=value ... "<name or why>"` line. */
+export function parsePluginLine(rest: string): CorePlugin | null {
+    const match = /^(\S+) (\S+) (starting|running|stopped|missing)\b(.*)$/.exec(rest);
+    if (!match) return null;
+    const tail = match[4]!;
+    const s = settings(tail);
+    const quoted = /"((?:[^"\\]|\\.)*)"\s*$/.exec(tail);
+    return {
+        node: match[1]!,
+        kind: match[2]!,
+        state: match[3] as CorePlugin['state'],
+        latency: Number(s.get('latency')) || 0,
+        late: Number(s.get('late')) || 0,
+        editor: s.get('editor') === 'open',
+        confined: s.get('confined') === 'yes',
+        said: quoted ? quoted[1]!.replace(/\\(.)/g, '$1') : '',
+    };
+}
+
 /** The rate in kHz as people read it: `48 kHz`, `44.1 kHz`. */
 export function formatRate(rate: number): string {
     const khz = rate / 1000;

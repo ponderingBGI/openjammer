@@ -8,8 +8,10 @@ import {
     noteLine,
     parseAudioLine,
     parseBlobRef,
+    parseInputLine,
     parseMissingLine,
     parsePlayed,
+    parsePluginLine,
     parseTimeLine,
     printBlobRef,
     sha256Hex,
@@ -19,6 +21,20 @@ import { parseConst, printConst } from '../protocol';
 const HASH = 'e64574dc2c2eb8c2c4ef6d42daae2751d37c9d46055a51ebb98cdf836b316d0c';
 
 describe('the live lines', () => {
+    it('reads the input line of audio, and how each plugin node runs', () => {
+        expect(parseInputLine('device="file in.wav" rate=48000 channels=2 period=256 behind=640 latency_ms=13.3 taken=96000 dropped=0 short=0 skipped=0 drift_ppm=0')).toEqual({
+            device: 'file in.wav', rate: 48000, channels: 2, latencyMs: 13.3, taken: 96000, dropped: 0,
+        });
+        expect(parseInputLine('nothing')).toBeNull();
+        expect(parsePluginLine('verb clap.com.acme.verb running latency=64 blocks=900 late=2 pid=4242 editor=open confined=yes "Acme Verb"')).toEqual({
+            node: 'verb', kind: 'clap.com.acme.verb', state: 'running', latency: 64, late: 2, editor: true, confined: true, said: 'Acme Verb',
+        });
+        expect(parsePluginLine('crash clap.org.test.crash stopped latency=0 blocks=3 late=0 pid=0 editor=closed confined=no "the host ended: \\"signal 11\\""')).toMatchObject({
+            state: 'stopped', editor: false, confined: false, said: 'the host ended: "signal 11"',
+        });
+        expect(parsePluginLine('verb')).toBeNull();
+    });
+
     it('reads what audio says of the device, quoted names and all', () => {
         const audio = parseAudioLine(
             'device="USB Audio \\"2\\"" rate=44100 channels=2 period=256 ahead=1764 latency_ms=40.0 played=88200 underruns=2 silent=441 longest=300 held_ms=3.5 muted=yes',

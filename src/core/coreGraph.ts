@@ -103,7 +103,7 @@ interface Item {
 
 /** Something the engine or this binding said a person should know. */
 export interface CoreNotice {
-    level: 'refused' | 'failed' | 'problem' | 'print';
+    level: 'refused' | 'failed' | 'problem' | 'print' | 'stopped' | 'note';
     text: string;
     node?: string;
 }
@@ -124,7 +124,7 @@ export interface CoreGraphBinding {
      * step of undo. Resolves to whether the engine took it.
      */
     setInput(nodeId: string, port: string, constant: string, label?: string): Promise<boolean>;
-    /** Listen to notices: refusals, failures, problems, prints. */
+    /** Listen to notices: refusals, failures, problems, prints, stopped plugins and their notes. */
     onNotice(listener: (notice: CoreNotice) => void): () => void;
     /** Live output values for faces. */
     readonly hub: CoreValueHub;
@@ -226,6 +226,8 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         session.on('failed', (text) => notice({ level: 'failed', text, node: text.split(/[\s:']/).find((word) => session.patch.nodes.has(word)) })),
         session.on('problem', (text) => notice({ level: 'problem', text })),
         session.on('print', (node, text) => notice({ level: 'print', text, node })),
+        session.on('stopped', (node, why) => notice({ level: 'stopped', text: why || 'its plugin host ended', node })),
+        session.on('note', (text) => notice({ level: 'note', text })),
         session.on('status', (status: CoreStatus, detail?: string) => {
             useCoreRuntime.setState({ status, detail });
             // On screen as the status banner (CoreStatusHost); the log keeps the history.
@@ -380,7 +382,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 refuse(OLD_TYPES_WITHOUT_KIND[type] ? `${getNodeDefinition(type).name}: ${OLD_TYPES_WITHOUT_KIND[type]}` : picked.refused);
                 return '';
             }
-            const { id, lines } = addNodeLines(model(), picked.kind, position, new Map(), reserved);
+            const { id, lines } = addNodeLines(model(), picked.kind, position, new Map(Object.entries(picked.start ?? {})), reserved);
             reserved.add(id);
             enqueue({ build: () => keepPlaces(lines), record: true, label: `Add ${getNodeDefinition(type).name}` });
             return id;
@@ -402,7 +404,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             }
             if (!asked.lines.length) return;
             const sets = showSets(asked.lines, nodeId);
-            const swap = asked.lines.some((line) => line.startsWith('del '));
+            const swap = asked.lines.some((line) => line.startsWith('kind '));
             // Made again when its turn comes, against the patch without what this
             // screen shows ahead of the engine, so nothing is skipped as "unchanged".
             const build = () => {
@@ -425,9 +427,9 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             enqueue({ build: () => lines, record: true, label: 'Change node' });
         },
         setNodePluginId: () => refuse('a node is its kind on the core'),
-        updateInstrumentRow: () => refuse('instrument rows need blob constants, which the core does not have yet'),
-        updateKeyGain: () => refuse('instrument rows need blob constants, which the core does not have yet'),
-        updateSamplerRow: () => refuse('sampler rows need blob constants, which the core does not have yet'),
+        updateInstrumentRow: () => refuse('instrument rows are not on the core: audio.voice plays one family, audio.soundfont one preset'),
+        updateKeyGain: () => refuse('per-key gains are not on the core: a voice\'s loudness is its velocity'),
+        updateSamplerRow: () => refuse('sampler rows are not on the core: audio.sampler spreads eight zones by their root notes'),
         addConnection: (sourceNodeId, sourcePortId, targetNodeId, targetPortId, replacingConnectionId) => {
             const to = `${targetNodeId}.${targetPortId}`;
             const build = () => {
