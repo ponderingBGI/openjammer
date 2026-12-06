@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { dropParam, FACE_FIRST, pinParam, pluginFaceParams, unpinParam, useCorePlugins } from '../corePlugins';
+import type { CoreAnswer } from '../CoreSession';
+import { useCoreRuntime } from '../coreRuntime';
+import { dropParam, FACE_FIRST, pinParam, pluginFaceParams, savePluginStates, unpinParam, useCorePlugins } from '../corePlugins';
+import { docFromLines } from '../protocol';
 import type { Kind } from '../protocol';
 
 const param = (name: string) => ({ name, flow: 'value' as const, type: 'number' as const, default: 0, min: 0, max: 1 });
@@ -57,5 +60,50 @@ describe('a plugin node\'s face', () => {
         // A port hidden is no longer pinned, and not taken off either.
         unpinParam('m', 'level_1');
         expect(useCorePlugins.getState()).toMatchObject({ pinned: {}, dropped: { m: ['level_12'] } });
+    });
+});
+
+/** A session with plugin nodes a, b and c, whose `save` answers come from `answer`. */
+function bind(answer: (node: string) => Promise<CoreAnswer>, status = 'live') {
+    const asked: string[] = [];
+    const session = {
+        status,
+        patch: docFromLines(['node a clap.test.many', 'node b clap.test.many', 'node osc audio.sine', 'node c clap.test.many']),
+        kinds: new Map([[kind.id, kind]]),
+        request: (line: string) => {
+            asked.push(line);
+            return answer(line.split(' ')[1]!);
+        },
+    };
+    useCoreRuntime.setState({ binding: { session } as never, status: status as never });
+    return asked;
+}
+
+describe('saving the plugins\' states', () => {
+    afterEach(() => useCoreRuntime.setState({ binding: null, status: 'idle' }));
+
+    it('says every node left as not saved when the connection ends partway', async () => {
+        const asked = bind(async (node) => (node === 'a' ? { ok: true, lines: [], reasons: [] } : { ok: false, lines: [], reasons: [], gone: true }));
+        const result = await savePluginStates();
+        expect(asked).toEqual(['save a', 'save b']);
+        expect(result.saved).toEqual(['a']);
+        expect(result.failed.map((f) => f.node)).toEqual(['b', 'c']);
+        expect(result.failed[0]!.why).toMatch(/connection to the engine ended/);
+        expect(result.unreachable).toBeUndefined();
+    });
+
+    it('says a plugin whose save got no answer in time as not saved, and goes on', async () => {
+        bind((node) => (node === 'b' ? new Promise<CoreAnswer>(() => {}) : Promise.resolve({ ok: true, lines: [], reasons: [] })));
+        const result = await savePluginStates(20);
+        expect(result.saved).toEqual(['a', 'c']);
+        expect(result.failed).toEqual([{ node: 'b', why: 'the engine did not answer in 1 s' }]);
+    });
+
+    it('is not a save at all without an engine to ask', async () => {
+        const asked = bind(async () => ({ ok: true, lines: [], reasons: [] }), 'connecting');
+        expect(await savePluginStates()).toEqual({ saved: [], failed: [], unreachable: true });
+        expect(asked).toEqual([]);
+        useCoreRuntime.setState({ binding: null });
+        expect((await savePluginStates()).unreachable).toBe(true);
     });
 });

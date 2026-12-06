@@ -187,27 +187,52 @@ export async function savePluginState(node: string): Promise<boolean> {
     return ok;
 }
 
+/** How long a save waits for each plugin's answer before it says that plugin was not saved. */
+export const SAVE_PATIENCE_MS = 15_000;
+
+/** What a save of the plugins' states did: each node saved, each one not, and whether the engine was there at all. */
+export interface PluginSaveResult {
+    saved: string[];
+    failed: Array<{ node: string; why: string }>;
+    /** No engine to ask (none bound, or not connected): nothing was saved, and nothing can be said of the plugins. */
+    unreachable?: true;
+}
+
 /**
  * Save the state of every plugin node that runs, before a project save:
  * Ctrl+S on the core. A plugin that is stopped or missing has nothing to
  * give, and keeps the state it has. Resolves to what was saved and what
- * was refused.
+ * was not: a refusal, an answer that did not come in time, and every node
+ * left when the connection ended are said as failed, so a save cut short
+ * never reads as a whole one.
  */
-export async function savePluginStates(): Promise<{ saved: string[]; failed: Array<{ node: string; why: string }> }> {
+export async function savePluginStates(patience = SAVE_PATIENCE_MS): Promise<PluginSaveResult> {
     const session = sessionNow();
     const saved: string[] = [];
     const failed: Array<{ node: string; why: string }> = [];
-    if (!session || session.status !== 'live') return { saved, failed };
+    if (!session || session.status !== 'live') return { saved, failed, unreachable: true };
     const running = useCoreLive.getState().plugins;
-    for (const node of session.patch.nodes.keys()) {
-        if (!isPluginNode(session, node)) continue;
+    const nodes = [...session.patch.nodes.keys()].filter((node) => {
         const state = running[node]?.state;
-        if (state && state !== 'running') continue;
-        const answer = await session.request(`save ${node}`);
-        if (answer.ok) {
+        return isPluginNode(session, node) && (!state || state === 'running');
+    });
+    for (const [at, node] of nodes.entries()) {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const late = new Promise<null>((resolve) => {
+            timer = setTimeout(() => resolve(null), patience);
+        });
+        const answer = await Promise.race([session.request(`save ${node}`), late]);
+        clearTimeout(timer);
+        if (!answer) {
+            failed.push({ node, why: `the engine did not answer in ${Math.ceil(patience / 1000)} s` });
+        } else if (answer.ok) {
             saved.push(node);
             useCorePlugins.setState({ unsaved: without(useCorePlugins.getState().unsaved, node) });
-        } else if (!answer.gone) failed.push({ node, why: answer.reasons.join('; ') || 'the engine refused' });
+        } else if (answer.gone) {
+            const why = 'the connection to the engine ended before it was saved';
+            for (const left of nodes.slice(at)) failed.push({ node: left, why });
+            break;
+        } else failed.push({ node, why: answer.reasons.join('; ') || 'the engine refused' });
     }
     return { saved, failed };
 }
