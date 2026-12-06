@@ -4,7 +4,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { blobHashes, writeProjectFolder } from '../coreExport';
+import { blobHashes, freeFolderName, writeProjectFolder } from '../coreExport';
 
 const A = 'a'.repeat(64);
 const B = 'b'.repeat(64);
@@ -33,5 +33,19 @@ describe('exporting a patch folder', () => {
             missing: [],
         });
         expect([...written]).toEqual([['p/p.oj', 'node out audio.out\n'], [`p/p.oj.blobs/${A}`, 'RIFF']]);
+    });
+
+    it('never writes over an earlier export: the next free name', async () => {
+        const there = new Set(['p', 'p 2']);
+        const files = new Set(['p 3']);
+        const parent = {
+            getDirectoryHandle: async (name: string) => {
+                if (there.has(name)) return parent;
+                throw Object.assign(new Error(name), { name: files.has(name) ? 'TypeMismatchError' : 'NotFoundError' });
+            },
+            getFileHandle: async () => { throw new Error('unused'); },
+        } as Parameters<typeof freeFolderName>[0];
+        expect(await freeFolderName(parent, 'p')).toBe('p 4');
+        expect(await freeFolderName(parent, 'q')).toBe('q');
     });
 });

@@ -224,6 +224,8 @@ export function AppMenuBar() {
     // the served patch and exports the patch as a core project folder.
     const coreMode = isCoreMode();
     const servedPatch = useCoreRuntime((s) => s.engine?.patch);
+    // The app records a project as recent when it runs (before it says so), so the list is read again then.
+    const engineState = useCoreRuntime((s) => s.engine?.state);
     const missingSamples = useCoreLive((s) => s.missing.size);
     // What the desktop app remembers of the projects it served (Recent, Close).
     const [desktopList, setDesktopList] = useState<DesktopProjects | null>(null);
@@ -234,7 +236,12 @@ export function AppMenuBar() {
             .then((list) => { if (live) setDesktopList(list); })
             .catch(() => { if (live) setDesktopList(null); });
         return () => { live = false; };
-    }, [desktopCore, servedPatch]);
+    }, [desktopCore, servedPatch, engineState]);
+    // The browser export opens a folder picker, which must come within the
+    // click's gesture: have its module in hand before the click.
+    useEffect(() => {
+        if (coreMode && !desktopCore) void import('../../core/coreExport');
+    }, [coreMode, desktopCore]);
 
     // Continuous sources (loopers). The transport GESTURE plays the song when one
     // exists, so this stays reachable here — consolidating the gesture must never
@@ -269,11 +276,14 @@ export function AppMenuBar() {
                 toast.error('The engine is not connected, so there is nothing to export yet.');
                 return;
             }
-            const { collectProject, downloadProjectFile, folderPicker, writeProjectFolder } = await import('../../core/coreExport');
-            const name = 'OpenJammer patch';
+            // Loaded when the menu bar mounted on the core, so this resolves at once
+            // and the picker still opens inside the click's gesture.
+            const { collectProject, downloadProjectFile, folderPicker, freeFolderName, writeProjectFolder } = await import('../../core/coreExport');
             const picker = folderPicker();
             // The picker opens first, while the click still counts as the person's gesture.
             const parent = picker ? await picker({ mode: 'readwrite', id: 'oj-export' }) : null;
+            // Never over an earlier export: `OpenJammer patch 2` beside it, its patch named to match.
+            const name = parent ? await freeFolderName(parent, 'OpenJammer patch') : 'OpenJammer patch';
             const unkept = await keepPlugins();
             const project = await collectProject(session, name);
             const lacking = (project.missing.length

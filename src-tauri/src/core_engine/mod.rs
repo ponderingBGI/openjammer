@@ -255,28 +255,52 @@ fn export_project(patch: &Path, into: &Path) -> Result<PathBuf, String> {
         .file_stem()
         .and_then(|n| n.to_str())
         .ok_or("the patch has no name")?;
-    let folder = (1..1000)
-        .map(|n| {
-            if n == 1 {
-                into.join(stem)
-            } else {
-                into.join(format!("{stem} {n}"))
+    let parts = project_parts(patch)?;
+    // A folder the export copies cannot hold the copy: it would copy itself
+    // into itself until the disk is full.
+    let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let inside = real(into);
+    if let Some(part) = parts
+        .iter()
+        .filter(|part| part.is_dir())
+        .find(|part| inside.starts_with(real(part)))
+    {
+        return Err(format!(
+            "{} is inside {}, which the export copies: choose a folder outside the project's own folders",
+            into.display(),
+            part.display()
+        ));
+    }
+    // Each name is taken by making it (`create_dir` fails on one that is
+    // there), so two exports at once never share a folder.
+    let mut folder = None;
+    for n in 1..1000 {
+        let candidate = if n == 1 {
+            into.join(stem)
+        } else {
+            into.join(format!("{stem} {n}"))
+        };
+        match std::fs::create_dir(&candidate) {
+            Ok(()) => {
+                folder = Some(candidate);
+                break;
             }
-        })
-        .find(|folder| !folder.exists())
-        .ok_or_else(|| format!("{} has no free folder name for {stem}", into.display()))?;
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("cannot make {}: {e}", candidate.display())),
+        }
+    }
+    let folder =
+        folder.ok_or_else(|| format!("{} has no free folder name for {stem}", into.display()))?;
     let made = folder
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or(stem)
         .to_string();
-    std::fs::create_dir_all(&folder)
-        .map_err(|e| format!("cannot make {}: {e}", folder.display()))?;
     let name = patch
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or_default();
-    for part in project_parts(patch)? {
+    for part in parts {
         let file = part
             .file_name()
             .and_then(|n| n.to_str())
@@ -964,6 +988,12 @@ mod tests {
         assert!(!made.join("set.oj.sock").exists());
         assert!(!made.join("other.txt").exists());
         assert_eq!(locate::patch_in(&made, false).unwrap(), made.join("set.oj"));
+
+        // Never into a folder the export copies.
+        let refused = export_project(&patch, &home.join("set.oj.blobs")).unwrap_err();
+        assert!(refused.contains("inside"), "{refused}");
+        assert!(!home.join("set.oj.blobs/set").exists());
+        assert!(export_project(&patch, &home.join("kinds/my.kind")).is_err());
 
         // Again: a second folder, whose patch carries its name.
         let again = export_project(&patch, &into).unwrap();
