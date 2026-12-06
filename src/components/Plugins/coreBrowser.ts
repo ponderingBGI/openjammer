@@ -27,13 +27,18 @@ export function goesOnAWire(kind: Kind): boolean {
     return kind.in.some((port) => port.flow === 'stream') && kind.out.some((port) => port.flow === 'stream');
 }
 
-/** The family of a plugin kind: its CLAP features first, then what it is. */
-export function pluginFamily(kind: Kind): PluginFamily | undefined {
+/** Every family of a plugin kind: its CLAP features first, then what it is. */
+export function pluginFamilies(kind: Kind): PluginFamily[] {
     const plugin = kind.plugin;
-    if (!plugin) return undefined;
-    const [first] = familiesFromClapFeatures(plugin.features);
-    if (first) return first;
-    return plugin.instrument ? 'Synth' : undefined;
+    if (!plugin) return [];
+    const families = familiesFromClapFeatures(plugin.features);
+    if (families.length > 0) return families;
+    return plugin.instrument ? ['Synth'] : [];
+}
+
+/** The family a plugin kind's chip shows: the first of its families. */
+export function pluginFamily(kind: Kind): PluginFamily | undefined {
+    return pluginFamilies(kind)[0];
 }
 
 /**
@@ -53,6 +58,7 @@ export function coreBrowserItems(kinds: Iterable<Kind>, context: BrowserContext)
                 name: kind.plugin.name || kindTitle(kind),
                 vendor: kind.plugin.vendor || 'Unknown maker',
                 family: pluginFamily(kind),
+                families: pluginFamilies(kind),
                 format: kind.plugin.format.toUpperCase(),
                 source: 'installed',
                 declarationOrder,

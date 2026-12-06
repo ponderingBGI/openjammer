@@ -37,6 +37,15 @@ describe('the Browser on the core', () => {
         expect(coreBrowserItems([filter], 'browse')[0]!.family).toBe('Filter');
     });
 
+    it('finds an EQ that is also a reverb under Filter and under Space', () => {
+        const eqVerb = { ...verb, plugin: { ...verb.plugin!, features: ['audio-effect', 'equalizer', 'reverb'] } };
+        const items = coreBrowserItems([eqVerb], 'browse');
+        expect(items[0]).toMatchObject({ family: 'Filter', families: ['Filter', 'Space'] });
+        expect(filterBrowserItems(items, '', 'all', ['Space']).map((item) => item.coreKind)).toEqual(['clap.com.acme.verb']);
+        expect(filterBrowserItems(items, '', 'all', ['Filter']).map((item) => item.coreKind)).toEqual(['clap.com.acme.verb']);
+        expect(filterBrowserItems(items, '', 'all', ['Drive'])).toEqual([]);
+    });
+
     it('offers only what goes on a sound wire when it inserts on one', () => {
         expect(goesOnAWire(verb)).toBe(true);
         expect(goesOnAWire(synth)).toBe(false);
