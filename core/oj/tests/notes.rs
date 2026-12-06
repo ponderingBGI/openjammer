@@ -348,8 +348,15 @@ fn channels_and_controllers_are_filtered_and_named_nodes_only_are_played() {
         let (answered, said) = client.ask(line);
         assert_eq!(answered, ok, "{line}: {said:?}");
     }
-    // Another client hears what was played, but not the controllers.
-    assert_eq!(other.next(), "played k on 60 0.8");
+    // Another client hears what was played, but not the controllers. What
+    // the engine says to everyone about its MIDI devices may come first.
+    let heard = loop {
+        let said = other.next();
+        if !said.starts_with("problem ") && !said.starts_with("midi ") {
+            break said;
+        }
+    };
+    assert_eq!(heard, "played k on 60 0.8");
     std::thread::sleep(Duration::from_millis(100));
     assert!((client.value("m.control") - 64.0 / 127.0).abs() < 1e-6);
     assert_eq!(client.value("m.wheel"), 1.0);
