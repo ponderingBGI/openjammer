@@ -603,7 +603,34 @@ export function moveLines(model: CoreModel, overlay: CoreOverlay, positions: Rea
     return lines;
 }
 
-/** Replace a node's kind, keeping its id, the constants and wires the new kind has room for. */
+/**
+ * Replace a node's kind, keeping its id, the constants and wires the new kind
+ * has room for. Done here, on the client, as one atomic edit of plain ops:
+ * `del`, `node` with the kept constants, then a `wire` per kept wire. The
+ * engine's undo lines for those take it all back as one step.
+ *
+ * What the core should have instead, one op:
+ *
+ *     kind <id> <new-kind>
+ *
+ * - keeps the id and so the node's place in the layout (no layout op at all);
+ * - keeps each constant whose input the new kind has with the same flow and
+ *   type and whose value the new input takes, and each wire whose end on this
+ *   node the new kind has with the same flow and type; drops the rest;
+ * - broadcasts `op kind <id> <new-kind>`, then `op unset <id>.<port>` and
+ *   `op unwire <input>` for exactly what it dropped, so a client applies it
+ *   without knowing the rule (and without the kinds);
+ * - answers with undo lines that restore it exactly: `kind <id> <old-kind>`,
+ *   then a `set` per dropped constant and a `wire` per dropped wire;
+ * - is appended to the patch file as that one line.
+ *
+ * Why it matters beyond fewer lines: `del` then `node` resets the node's state
+ * in the running engine (a delay's buffer, a filter's memory) where a retype
+ * could carry what the two kinds share; other clients see a node vanish and
+ * come back; and under `sync`/merge a `set` stamped concurrently on the node
+ * is lost to the `del`, where with `kind` it lands on the new kind if the
+ * input is still there.
+ */
 export function swapLines(model: CoreModel, id: string, kind: string): string[] | Refusal {
     const node = model.patch.nodes.get(id);
     const next = model.kinds.get(kind);
