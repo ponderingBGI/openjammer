@@ -425,10 +425,16 @@ fn manifest(probed: &Probed, chosen: Option<&[u32]>) -> (String, Plugin) {
         taken.push(port.clone());
         port
     };
+    // Every parameter that could be a port is named first, in the plugin's
+    // order, so that which are ports changes no name.
+    let names: HashMap<u32, String> = portable
+        .iter()
+        .map(|(index, .., name)| (*index, name_of(*index, name, &mut taken)))
+        .collect();
     let mut params = Vec::new();
-    for (index, _, min, max, default, unit, name) in &ports {
+    for (index, _, min, max, default, unit, _) in &ports {
         let (min, max) = (*min as f32, *max as f32);
-        let port = name_of(*index, name, &mut taken);
+        let port = names[index].clone();
         let default = (*default as f32).clamp(min, max);
         let unit: String = unit.chars().filter(|c| c.is_ascii_graphic()).collect();
         let unit = match unit.is_empty() {
@@ -441,9 +447,9 @@ fn manifest(probed: &Probed, chosen: Option<&[u32]>) -> (String, Plugin) {
         params.push((port, *index));
     }
     let mut others = Vec::new();
-    for (index, _, _, _, _, _, name) in &portable {
+    for (index, ..) in &portable {
         if !params.iter().any(|(_, i)| i == index) {
-            others.push((name_of(*index, name, &mut taken), *index));
+            others.push((names[index].clone(), *index));
         }
     }
     if plugin.main_out > 0 {
@@ -1322,10 +1328,16 @@ impl Process {
             .map_err(|_| self.why_gone())?;
         match self.answers.recv_timeout(patience) {
             Ok(answer) => Ok(answer),
-            Err(RecvTimeoutError::Timeout) => Err(format!(
-                "the plugin host did not answer in {} s",
-                patience.as_secs()
-            )),
+            Err(RecvTimeoutError::Timeout) => {
+                // Its answer may still come, and would be taken for the
+                // answer to the next question: a host that is late is
+                // ended, and the next open starts another.
+                self.end();
+                Err(format!(
+                    "the plugin host did not answer in {} s",
+                    patience.as_secs()
+                ))
+            }
             Err(RecvTimeoutError::Disconnected) => Err(self.why_gone()),
         }
     }
@@ -1560,19 +1572,27 @@ impl Hosts {
                     && old.plugin.file == plugin.file
                     && old.plugin.id == plugin.id;
                 if same {
-                    let was: HashMap<u32, f32> = old
-                        .plugin
-                        .params
+                    // What a port sent is newer than what was sent by name
+                    // before it was a port: it comes last and wins.
+                    let mut was: HashMap<u32, f32> = old
+                        .more_sent
                         .iter()
-                        .zip(&old.sent)
-                        .map(|((_, i), v)| (*i, *v))
-                        .chain(old.more_sent.iter().map(|(i, v)| (*i, *v)))
+                        .map(|(i, v)| (*i, *v))
+                        .chain(
+                            old.plugin
+                                .params
+                                .iter()
+                                .zip(&old.sent)
+                                .map(|((_, i), v)| (*i, *v)),
+                        )
                         .collect();
                     old.sent = plugin
                         .params
                         .iter()
                         .map(|(_, i)| was.get(i).copied().unwrap_or(f32::NAN))
                         .collect();
+                    // A port is sent as a port from now on.
+                    was.retain(|i, _| !plugin.params.iter().any(|(_, p)| p == i));
                     old.more_sent = was;
                     old.held = vec![None; plugin.params.len()];
                     old.more = None;
@@ -1589,6 +1609,9 @@ impl Hosts {
                         "node '{node}' plays without its plugin, which is not on this computer. Missing: {}. Its wires, values and state are kept; install it and run `oj plugins scan`.",
                         plugin.title()
                     ));
+                    // It plays as a stopped node does: with no latency,
+                    // whatever the plugin it was before had.
+                    self.latencies.push((node.clone(), 0));
                     Status::Missing
                 }
             };
@@ -1632,6 +1655,10 @@ impl Hosts {
             self.close(&node);
             self.nodes.remove(&node);
         }
+        // A host no node plays in any more ends.
+        let nodes = &self.nodes;
+        self.processes
+            .retain(|file, _| nodes.values().any(|n| n.plugin.file.as_ref() == Some(file)));
     }
 
     /// Close a node's instance in its host, if it has one.
@@ -1865,7 +1892,13 @@ impl Hosts {
         said.extend_from_slice(bytes);
         said.push(b'\n');
         match process.ask(&said, OPEN_PATIENCE)? {
-            Answer::Line(f) if f.first().map(String::as_str) == Some("ok") => Ok(()),
+            Answer::Line(f) if f.first().map(String::as_str) == Some("ok") => {
+                // The state set the parameters too: the patch's values go
+                // again over it, as when the node opened.
+                n.sent.fill(f32::NAN);
+                n.more_sent.clear();
+                Ok(())
+            }
             Answer::Line(f) => Err(f.get(2).cloned().unwrap_or_default()),
             Answer::Bytes(..) => Err("the plugin host said something it should not".to_string()),
         }
@@ -2388,5 +2421,24 @@ mod tests {
         assert_eq!(kept.file, None);
         assert!(parse_probe("plugin\tx", Path::new("/x")).is_err());
         assert!(parse_probe("", Path::new("/x")).is_err(), "no end line");
+    }
+
+    #[test]
+    fn hiding_a_control_renames_no_other() {
+        let text = "plugin\tcom.acme.verb\tVerb\tAcme\t0\t2\t2\t4\t2\t0\taudio-effect\n\
+                    param\t0\t7\t32\t0\t1\t0.5\t\tMix\n\
+                    param\t1\t8\t32\t0\t1\t0.5\t\tMix\n\
+                    end\n";
+        let found = parse_probe(text, Path::new("/x/verb.clap")).unwrap();
+        let (_, both) = manifest(&found[0], None);
+        assert_eq!(
+            both.params,
+            [("mix".to_string(), 0), ("mix_2".to_string(), 1)]
+        );
+        // Only the second a port: it keeps its name, and the first keeps
+        // its own in `more`.
+        let (_, second) = manifest(&found[0], Some(&[1]));
+        assert_eq!(second.params, [("mix_2".to_string(), 1)]);
+        assert_eq!(second.others, [("mix".to_string(), 0)]);
     }
 }

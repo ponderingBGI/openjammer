@@ -459,6 +459,44 @@ fn a_plugin_stops_processing_on_the_thread_that_processed() {
     assert_eq!(told, "stop on the processing thread: yes\n");
 }
 
+/// The plugin hosts a process started, by pid.
+#[cfg(target_os = "linux")]
+fn hosts_of(parent: u32) -> Vec<u32> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir("/proc").unwrap().flatten() {
+        let Ok(stat) = std::fs::read_to_string(entry.path().join("stat")) else {
+            continue;
+        };
+        // pid (comm) state ppid ...
+        let Some((head, rest)) = stat.rsplit_once(") ") else {
+            continue;
+        };
+        let ppid = rest.split(' ').nth(1).and_then(|p| p.parse::<u32>().ok());
+        if ppid == Some(parent) && head.contains("(oj-plughost") {
+            found.push(entry.file_name().to_string_lossy().parse().unwrap());
+        }
+    }
+    found
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_host_no_node_plays_in_ends() {
+    let s = Scratch::new("host-ends");
+    s.scan();
+    let patch = gain_patch(&s, "p.oj", false);
+    let served = Serving::start(&s, &patch, &[]);
+    served.wait_for("plugins", "running", Duration::from_secs(20));
+    let pid = served.child.id();
+    assert_eq!(hosts_of(pid).len(), 1, "one host plays the gain");
+    served.tell(&["del", "g"]);
+    let since = Instant::now();
+    while !hosts_of(pid).is_empty() && since.elapsed() < Duration::from_secs(10) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(hosts_of(pid).is_empty(), "the host lives on with no node");
+}
+
 #[test]
 fn a_wired_parameter_reaches_the_plugin_on_the_frame_of_its_block() {
     let s = Scratch::new("automation");
@@ -710,6 +748,84 @@ fn touching_a_control_while_learning_makes_it_a_port_the_patch_keeps() {
     assert!(ok, "the stub has the chosen port: {said}");
     let (ok, said) = s.oj_with(&["op", &patch, "set", "m.level_150", "0.5"], &elsewhere);
     assert!(ok, "{said}");
+}
+
+/// The state a served node's plugin saves now, as text.
+fn saved_state(s: &Scratch, served: &Serving, patch: &str, node: &str) -> String {
+    let saved = served.tell(&["save", node]);
+    assert!(
+        saved.contains(&format!("op set {node}.state blob:")),
+        "{saved}"
+    );
+    let text = std::fs::read_to_string(patch).unwrap();
+    let last = text.lines().rev().find(|l| l.contains("blob:")).unwrap();
+    let hash = last
+        .split("blob:")
+        .nth(1)
+        .unwrap()
+        .split(':')
+        .next()
+        .unwrap();
+    let name = Path::new(patch).file_name().unwrap().to_string_lossy();
+    std::fs::read_to_string(s.0.join(format!("{name}.blobs")).join(hash)).unwrap()
+}
+
+#[test]
+fn a_value_set_by_name_comes_back_when_its_port_is_hidden_again() {
+    let s = Scratch::new("more-back");
+    s.scan();
+    let patch = s.write(
+        "back.oj",
+        &format!(
+            "node osc audio.sine freq=440\nnode m {MANY} more=\"level_150=0.5\"\nnode out audio.out\n\
+             wire osc.audio -> m.audio\nwire m.audio -> out.audio\n"
+        ),
+    );
+    let served = Serving::start(&s, &patch, &[]);
+    served.wait_for("plugins", "running", Duration::from_secs(20));
+    let settle = || std::thread::sleep(Duration::from_millis(300));
+    settle();
+    assert!(saved_state(&s, &served, &patch, "m").contains(" other=0.5"));
+    // Exposed, the port plays its own value, not the one set by name.
+    let said = served.tell(&["expose", "m", "level_150"]);
+    assert!(!said.contains("problem"), "{said}");
+    settle();
+    let state = saved_state(&s, &served, &patch, "m");
+    assert!(state.contains(" other=1"), "{state}");
+    // Hidden again, the value set by name is sent again.
+    let said = served.tell(&["hide", "m", "level_150"]);
+    assert!(!said.contains("problem"), "{said}");
+    settle();
+    let state = saved_state(&s, &served, &patch, "m");
+    assert!(state.contains(" other=0.5"), "{state}");
+}
+
+#[test]
+fn the_patch_values_go_again_over_a_state_given_while_playing() {
+    let s = Scratch::new("state-again");
+    s.scan();
+    let patch = gain_patch(&s, "again.oj", false);
+    let served = Serving::start(&s, &patch, &[]);
+    served.wait_for("plugins", "running", Duration::from_secs(20));
+    let settle = || std::thread::sleep(Duration::from_millis(300));
+    settle();
+    let saved = served.tell(&["save", "g"]);
+    let blob = saved
+        .split("op set g.state ")
+        .nth(1)
+        .and_then(|rest| rest.split_whitespace().next())
+        .unwrap_or_else(|| panic!("{saved}"))
+        .to_string();
+    served.tell(&["set", "g.gain", "0.75"]);
+    settle();
+    let state = saved_state(&s, &served, &patch, "g");
+    assert!(state.starts_with("ojtest1 value=0.75 "), "{state}");
+    // A state saved at 0.5, given back: the patch still says 0.75.
+    let said = served.tell(&["set", "g.state", &blob]);
+    assert!(!said.contains("problem"), "{said}");
+    settle();
+    let state = saved_state(&s, &served, &patch, "g");
+    assert!(state.starts_with("ojtest1 value=0.75 "), "{state}");
 }
 
 #[test]
