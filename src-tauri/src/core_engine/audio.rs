@@ -145,10 +145,13 @@ pub fn in_use(lines: &[String]) -> Result<InUse, String> {
     }
     let line = lines
         .iter()
-        .find(|l| l.starts_with("audio device="))
+        .find_map(|l| l.strip_prefix("audio device="))
         .ok_or("the engine did not say how its sound is")?;
+    // The fields come after the device's quoted name, which may hold
+    // anything, `sounding=yes` too.
+    let rest = after_quoted(line).ok_or("the engine's audio line names no device")?;
     let field = |key: &str| {
-        line.split_whitespace()
+        rest.split_whitespace()
             .find_map(|word| word.strip_prefix(key)?.strip_prefix('='))
             .ok_or_else(|| format!("the engine's audio line has no {key}"))
     };
@@ -164,9 +167,43 @@ pub fn in_use(lines: &[String]) -> Result<InUse, String> {
     })
 }
 
+/// What follows a quoted name written as Rust's `{:?}` writes it: `None`
+/// when `text` does not start with one, or it does not end.
+fn after_quoted(text: &str) -> Option<&str> {
+    let inner = text.strip_prefix('"')?;
+    let mut escaped = false;
+    for (at, c) in inner.char_indices() {
+        match (escaped, c) {
+            (false, '\\') => escaped = true,
+            (false, '"') => return Some(&inner[at + 1..]),
+            _ => escaped = false,
+        }
+    }
+    None
+}
+
+/// How long the whole of [`ask`] may take: reading the meeting point,
+/// connecting and the answer.
+const DEADLINE: Duration = Duration::from_secs(3);
+
 /// Ask the engine serving `patch` one request through its meeting point, as
-/// `oj tell` does, and return the lines of its answer before `ok`.
+/// `oj tell` does, and return the lines of its answer before `ok`. The
+/// whole of it is held to [`DEADLINE`]: a meeting point that blocks, as a
+/// FIFO with no writer does, is an error then, not a wait for ever.
 pub fn ask(patch: &Path, request: &str) -> Result<Vec<String>, String> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let (patch, request) = (patch.to_path_buf(), request.to_string());
+    std::thread::Builder::new()
+        .name("oj-tauri ask engine".into())
+        .spawn(move || {
+            let _ = tx.send(ask_now(&patch, &request));
+        })
+        .map_err(|e| e.to_string())?;
+    rx.recv_timeout(DEADLINE)
+        .map_err(|_| "the engine did not answer in time".to_string())?
+}
+
+fn ask_now(patch: &Path, request: &str) -> Result<Vec<String>, String> {
     let at = PathBuf::from(format!("{}.sock", patch.display()));
     let (read, mut write): (Box<dyn Read>, Box<dyn Write>) = match std::fs::read_to_string(&at) {
         // A file with text in it holds a TCP address of this computer and the
@@ -333,5 +370,38 @@ mod tests {
         // An engine that does not say cannot be taken to be idle.
         assert!(in_use(&line("")).is_err());
         assert!(in_use(&[]).is_err());
+        // What a device's name holds is not what the engine says.
+        let named =
+            |name: &str, rest: &str| vec![format!("audio device={name:?} rate=48000 {rest}")];
+        let busy = named(
+            "USB sounding=yes \"x\" Interface",
+            "sounding=no recording=0 rolling=0",
+        );
+        assert!(!in_use(&busy).unwrap().busy());
+        let idle = named(
+            "sounding=no recording=0 rolling=0",
+            "sounding=yes recording=0 rolling=0",
+        );
+        assert!(in_use(&idle).unwrap().busy());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_meeting_point_that_blocks_is_an_error_in_time() {
+        let dir = super::super::process::tests::scratch("audio-fifo");
+        let patch = dir.join("p.oj");
+        let fifo = dir.join("p.oj.sock");
+        let made = std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let began = std::time::Instant::now();
+        let said = ask(&patch, "audio");
+        assert!(said.is_err(), "{said:?}");
+        assert!(began.elapsed() < DEADLINE + Duration::from_secs(1));
+        // The thread that waits on it is let go: open the FIFO's other end.
+        let _ = std::fs::OpenOptions::new().write(true).open(&fifo);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }
