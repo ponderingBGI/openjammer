@@ -983,6 +983,19 @@ fn change_layout(file: &Path, ops: &[Op]) -> Result<Changed, Vec<String>> {
     Ok((turn, text, layout, undo, still))
 }
 
+/// A patch with its nodes, their constants and its wires in one order, so
+/// that two patches that hold the same are equal however they were made: a
+/// group taken back puts its members back in another order than it found
+/// them, and made again it must find its kind as the same.
+fn same_nodes(mut patch: Patch) -> Patch {
+    for node in &mut patch.nodes {
+        node.sets.sort_by(|a, b| a.0.cmp(&b.0));
+    }
+    patch.nodes.sort_by(|a, b| a.id.cmp(&b.id));
+    patch.wires.sort_by_key(|wire| wire.to.to_string());
+    patch
+}
+
 /// A path as the kinds folders name it, which are read through their real
 /// path: the same folder reached another way is the same folder.
 fn real(path: &Path) -> PathBuf {
@@ -3406,7 +3419,11 @@ impl Service {
             found.dir.as_deref().map(real) == Some(folder.clone())
                 && spec.is_some_and(|s| s.ins == found.spec.ins && s.outs == found.spec.outs)
                 && inner.is_some()
-                && inner == found.inner().and_then(|text| Patch::parse(text).ok())
+                && inner.map(same_nodes)
+                    == found
+                        .inner()
+                        .and_then(|text| Patch::parse(text).ok())
+                        .map(same_nodes)
         };
         let fresh = match self.library.kinds.get(kind) {
             None if !folder.exists() => true,

@@ -4447,6 +4447,30 @@ fn undo_lines(out: &str) -> Vec<String> {
 }
 
 #[test]
+fn a_group_taken_back_and_made_again_finds_its_kind_whatever_order_its_members_came_back_in() {
+    let scratch = Scratch::new("regroup");
+    let patch = scratch.write(
+        "live.oj",
+        "node lfo ctl.lfo rate=2\nnode a ctl.scale high=0.5\nnode b ctl.scale high=2\nwire lfo.value -> a.value\nwire a.value -> b.value\n",
+    );
+    let _serving = Serving::start(&patch, &[]);
+    let ran = oj(&["tell", &patch, "group group.1 g a b"]);
+    assert!(ran.ok, "{}", ran.out);
+    // The undo puts the members back last first: b before a.
+    for line in undo_lines(&ran.out) {
+        let back = oj(&["tell", &patch, &line]);
+        assert!(back.ok, "{line}: {}", back.out);
+    }
+    let now = oj(&["tell", &patch, "patch"]).out;
+    assert!(
+        now.find("node b ").unwrap() < now.find("node a ").unwrap(),
+        "{now}"
+    );
+    let again = oj(&["tell", &patch, "group group.1 g a b"]);
+    assert!(again.ok, "{}", again.out);
+}
+
+#[test]
 fn a_served_patch_groups_nodes_into_a_kind_goes_inside_it_and_takes_it_back() {
     let scratch = Scratch::new("group");
     let patch = scratch.write(
