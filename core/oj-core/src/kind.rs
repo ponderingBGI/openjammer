@@ -219,6 +219,7 @@ pub fn parse_kind(text: &str) -> Result<KindSpec, Vec<Error>> {
     let (mut time_limit, mut memory_limit) = (None, None);
     let mut converts = None;
     let mut latency = 0;
+    let mut latency_line = false;
     for (i, line) in text.lines().enumerate() {
         let w = words(line);
         let Some(&head) = w.first() else { continue };
@@ -264,6 +265,7 @@ pub fn parse_kind(text: &str) -> Result<KindSpec, Vec<Error>> {
                 [_, frames] => match frames.parse::<u32>() {
                     Ok(frames) if frames <= MAX_LATENCY => {
                         latency = frames;
+                        latency_line = true;
                         Ok(())
                     }
                     _ => Err(Error::new(format!(
@@ -453,10 +455,11 @@ pub fn parse_kind(text: &str) -> Result<KindSpec, Vec<Error>> {
             || !needs.is_empty()
             || !worker.is_empty()
             || converts.is_some()
+            || latency_line
             || time_limit.or(memory_limit.map(|m| m as f32)).is_some()
         {
             errors.push(Error::new(
-                "a kind made of a patch takes no clock, converts, limit, needs or worker line: the nodes inside have their own",
+                "a kind made of a patch takes no clock, converts, latency, limit, needs or worker line: the nodes inside have their own",
             ));
         }
     }

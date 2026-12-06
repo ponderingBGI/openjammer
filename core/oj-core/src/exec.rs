@@ -228,8 +228,13 @@ impl Io<'_> {
     }
 }
 
-/// The most events a delayed event input holds while they wait.
+/// The most events a delayed event input holds while they wait, beyond
+/// those that leave in the block they come in.
 const DELAYED_EVENTS: usize = 1024;
+
+/// The room made for a delayed event input's queue: what it holds, and one
+/// block more, so that it never grows on the audio thread.
+const DELAYED_ROOM: usize = DELAYED_EVENTS + EVENTS_PER_BLOCK;
 
 /// One input of a step on the audio clock that is read late, so that what
 /// reaches the step from a path with less latency lines up with the path
@@ -252,7 +257,8 @@ struct Delay {
     line: Vec<f32>,
     at: usize,
     /// For events: those not given yet, with the frame of the audio clock
-    /// at which each is due.
+    /// at which each is due, the earliest first. One that a block has no
+    /// room for stays, and is given on the first frame of the next.
     waiting: VecDeque<(u64, Event)>,
 }
 
@@ -280,22 +286,30 @@ impl Delay {
                 self.at = (self.at + frames) % length;
             }
             (Slot::Event(from), Slot::Event(to)) => {
+                let end = now + frames as u64;
+                // Those due in this block leave it, which makes room for as
+                // many of those that come now.
+                let leaving = self.waiting.partition_point(|(due, _)| *due < end);
                 let count = io.counts[from as usize] as usize;
                 for i in 0..count {
                     let event = io.events[from as usize * EVENTS_PER_BLOCK + i];
-                    if self.waiting.len() < DELAYED_EVENTS {
+                    let room = DELAYED_EVENTS + leaving;
+                    if self.waiting.len() < room.min(DELAYED_ROOM) {
                         let due = now + event.frame as u64 + self.frames as u64;
                         self.waiting.push_back((due, event));
                     }
                 }
-                let end = now + frames as u64;
+                // Given in order; one the block's list has no room for waits
+                // for the next block, with those after it.
                 while let Some(&(due, mut event)) = self.waiting.front() {
                     if due >= end {
                         break;
                     }
-                    self.waiting.pop_front();
                     event.frame = due.saturating_sub(now) as u32;
-                    let _ = io.emit(Slot::Event(to), event);
+                    if !io.emit(Slot::Event(to), event) {
+                        break;
+                    }
+                    self.waiting.pop_front();
                 }
             }
             _ => {}
@@ -483,6 +497,15 @@ impl Engine {
             let kept = old.iter().position(|d| {
                 d.step == index && d.input == k && d.frames == frames && d.source == source
             });
+            // Events on their way through a delay that changed length are
+            // still given, each on the frame it was due.
+            let waited = match kept {
+                Some(_) => None,
+                None => old
+                    .iter()
+                    .position(|d| d.step == index && d.input == k && d.source == source)
+                    .map(|at| core::mem::take(&mut old[at].waiting)),
+            };
             let mut delay = match kept {
                 Some(at) => old.swap_remove(at),
                 None => Delay {
@@ -513,8 +536,11 @@ impl Engine {
                     self.events
                         .resize(self.events.len() + EVENTS_PER_BLOCK, Event::default());
                     self.counts.push(0);
-                    if delay.waiting.capacity() < DELAYED_EVENTS {
-                        delay.waiting = VecDeque::with_capacity(DELAYED_EVENTS);
+                    if delay.waiting.capacity() < DELAYED_ROOM {
+                        delay.waiting = VecDeque::with_capacity(DELAYED_ROOM);
+                    }
+                    if let Some(waited) = waited {
+                        delay.waiting.extend(waited.into_iter().take(DELAYED_ROOM));
                     }
                     Slot::Event(list as u32)
                 }
@@ -558,12 +584,14 @@ impl Engine {
         let said: BTreeMap<(&str, &str), u32> = old
             .program
             .all_steps()
-            .map(|step| step.node as usize)
-            .filter(|&n| old.own.get(n) != old.program.latencies.get(n))
-            .filter_map(|n| {
-                let step = old.program.all_steps().find(|s| s.node as usize == n)?;
+            .filter(|step| {
+                let n = step.node as usize;
+                old.own.get(n) != old.program.latencies.get(n)
+            })
+            .map(|step| {
+                let n = step.node as usize;
                 let kind = old.program.kinds[step.kind as usize].as_str();
-                Some(((old.program.nodes[n].as_str(), kind), old.own[n]))
+                ((old.program.nodes[n].as_str(), kind), old.own[n])
             })
             .collect();
         let mut changed = false;
@@ -621,11 +649,12 @@ impl Engine {
     /// Take over what the delays of `old` hold: the samples and the events
     /// still on their way of every delayed input that is the same in both
     /// programs. That is the same input of a node with the same id and
-    /// kind, read from the same output of a node with the same id, as late
-    /// and with as many channels. An edit elsewhere in the patch then does
-    /// not put silence into a lined-up path or drop the notes it was
-    /// holding back. A delay that changed starts from silence, as it does
-    /// when a latency changes.
+    /// kind, read from the same output of a node with the same id. Sound
+    /// goes on through a delay as late and with as many channels; events go
+    /// on whatever the delay, each on the frame it was due. An edit
+    /// elsewhere in the patch then does not put silence into a lined-up
+    /// path or drop the notes it was holding back. A delay whose length
+    /// changed starts from silence, as it does when a latency changes.
     fn carry_delays(&mut self, old: &Engine) {
         if self.delays.is_empty() || old.delays.is_empty() {
             return;
@@ -665,21 +694,24 @@ impl Engine {
                 continue;
             };
             let delay = &mut self.delays[index];
-            let same_shape = was.frames == delay.frames
-                && was.channels == delay.channels
-                && matches!(
-                    (was.source, delay.source),
-                    (Slot::Stream(_), Slot::Stream(_)) | (Slot::Event(_), Slot::Event(_))
-                );
-            if !same_shape {
-                continue;
+            match (was.source, delay.source) {
+                // Sound goes on only through a delay of the same length.
+                (Slot::Stream(_), Slot::Stream(_))
+                    if was.frames == delay.frames
+                        && was.channels == delay.channels
+                        && delay.line.len() == was.line.len() =>
+                {
+                    delay.line.copy_from_slice(&was.line);
+                    delay.at = was.at;
+                }
+                // Events are given on the frame they were due either way.
+                (Slot::Event(_), Slot::Event(_)) => {
+                    delay.waiting.clear();
+                    let room = delay.waiting.capacity();
+                    delay.waiting.extend(was.waiting.iter().copied().take(room));
+                }
+                _ => {}
             }
-            if delay.line.len() == was.line.len() {
-                delay.line.copy_from_slice(&was.line);
-                delay.at = was.at;
-            }
-            delay.waiting.clear();
-            delay.waiting.extend(was.waiting.iter().copied());
         }
     }
 

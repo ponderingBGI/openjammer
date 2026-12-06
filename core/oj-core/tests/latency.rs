@@ -15,6 +15,9 @@ fn kinds() -> Kinds {
         "kind mix\nin a stream\nin b stream\nout audio stream",
         "kind out\nin audio stream",
         "kind ticks\nout hits event trigger",
+        // As many hits as a block's list holds, at its first frame, for as
+        // many blocks as the runner says.
+        "kind burst\nout hits event trigger",
         "kind rec\nin audio stream\nin hits event trigger",
     ]
     .into_iter()
@@ -35,6 +38,7 @@ struct Native {
     lines: HashMap<u32, Vec<f32>>,
     heard: HashMap<String, Vec<f32>>,
     hits: Vec<(String, u64)>,
+    bursts: usize,
 }
 
 impl Native {
@@ -88,6 +92,20 @@ impl Runner for Native {
                             step.outs[0],
                             Event {
                                 frame: i as u32,
+                                data: [1.0f32.to_bits(), 0, 0],
+                            },
+                        );
+                    }
+                }
+            }
+            "burst" => {
+                if self.bursts > 0 {
+                    self.bursts -= 1;
+                    for _ in 0..oj_core::EVENTS_PER_BLOCK {
+                        io.emit(
+                            step.outs[0],
+                            Event {
+                                frame: 0,
                                 data: [1.0f32.to_bits(), 0, 0],
                             },
                         );
@@ -264,7 +282,8 @@ fn an_edited_patch_keeps_what_a_host_said_of_a_node() {
     runner.kinds = next.program().kinds.clone();
     runner.nodes = next.program().nodes.clone();
     play(&mut next, &mut runner, &[64, 64]);
-    assert!(runner.heard["o"][128 + 20..].iter().all(|s| *s == 0.0));
+    // From the first frame after the edit: the delay kept what it held.
+    assert!(runner.heard["o"][128..].iter().all(|s| *s == 0.0));
 }
 
 #[test]
@@ -278,6 +297,15 @@ fn a_latency_line_is_checked() {
     ] {
         assert!(parse_kind(bad).is_err(), "{bad}");
     }
+    // A kind made of a patch is as late as the nodes inside: it cannot
+    // say so itself, where the engine would never hear it.
+    let made = "kind k\nin audio stream -> f.audio\nout audio stream <- f.audio";
+    assert!(parse_kind(made).is_ok());
+    let said = parse_kind(&format!("{made}\nlatency 64")).unwrap_err();
+    assert!(
+        said.iter().any(|e| e.to_string().contains("latency")),
+        "{said:?}"
+    );
 }
 
 /// Compile `text` and carry what `engine` holds over to it, as an edit of
@@ -323,4 +351,61 @@ fn an_unrelated_edit_keeps_the_events_a_delay_holds() {
     let at: Vec<u64> = runner.hits.iter().map(|(_, at)| *at).collect();
     assert_eq!(at, vec![150, 200, 250, 300]);
     assert_eq!(runner.heard["r"], behind(100, 320));
+}
+
+/// The recorder `r` beside the late `fx`, with hits from a node `b` of
+/// kind `hits`.
+fn beside_late(hits: &str, fx: &str) -> String {
+    format!(
+        "node src count\nnode fx {fx}\nnode b {hits}\nnode r rec\n\
+         wire src.audio -> fx.audio\nwire fx.audio -> r.audio\nwire b.hits -> r.hits"
+    )
+}
+
+#[test]
+fn delayed_events_a_block_has_no_room_for_come_in_the_next() {
+    let (mut engine, mut runner) = start(&beside_late("burst", "late"));
+    // Two blocks of one frame each make a full list of hits, which come
+    // due in the same later block: it gives as many as it has room for,
+    // and the next block the rest, on its first frame.
+    runner.bursts = 2;
+    play(&mut engine, &mut runner, &[1, 1, 64, 64, 64]);
+    let at: Vec<u64> = runner.hits.iter().map(|(_, at)| *at).collect();
+    let room = oj_core::EVENTS_PER_BLOCK;
+    assert_eq!(at.len(), 2 * room, "no hit is lost");
+    assert!(at[..room].iter().all(|at| *at == 100));
+    assert!(at[room..].iter().all(|at| *at == 130), "{:?}", &at[room..]);
+}
+
+#[test]
+fn hits_that_leave_in_a_block_make_room_for_those_that_come_in_it() {
+    let (mut engine, mut runner) = start(&beside_late("burst", "late"));
+    // Seventeen blocks of six frames, each with a full list: the first
+    // sixteen fill what a delay holds just as the first of them come due.
+    runner.bursts = 17;
+    let mut blocks = vec![6; 17];
+    blocks.extend([64; 30]);
+    play(&mut engine, &mut runner, &blocks);
+    assert_eq!(runner.hits.len(), 17 * oj_core::EVENTS_PER_BLOCK);
+}
+
+#[test]
+fn events_on_their_way_are_given_when_a_latency_changes() {
+    let (mut engine, mut runner) = start(&beside_late("ticks", "later"));
+    let fx = engine
+        .program()
+        .nodes
+        .iter()
+        .position(|n| n == "fx")
+        .unwrap() as u32;
+    engine.set_latency(fx, 100);
+    // The hits made at 50 and 100 are on their way, due at 150 and 200.
+    play(&mut engine, &mut runner, &[64, 64]);
+    assert!(runner.hits.is_empty());
+    // A shorter latency: those come when they were due, the new ones
+    // sooner.
+    engine.set_latency(fx, 50);
+    play(&mut engine, &mut runner, &[64, 64, 64]);
+    let at: Vec<u64> = runner.hits.iter().map(|(_, at)| *at).collect();
+    assert_eq!(at, vec![150, 200, 200, 250, 300]);
 }
