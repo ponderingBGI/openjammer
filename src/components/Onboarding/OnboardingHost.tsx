@@ -48,9 +48,18 @@ const ENGINE_WAIT_MS = 4000;
  * to a patch that is still empty, so a rig never comes in twice.
  */
 async function firstRigOnCore(chosen: OnboardingAnswers, retry: boolean): Promise<void> {
-    const { addFirstRig } = await import('../../core/coreOnboarding');
-    const outcome = await addFirstRig(chosen.goal, chosen.exp, retry);
     const again = { label: 'Try again', onClick: () => { void firstRigOnCore(chosen, true); } };
+    let outcome: Awaited<ReturnType<typeof import('../../core/coreOnboarding').addFirstRig>>;
+    try {
+        // The importer is loaded on demand: a load that fails (the network, a
+        // new build) is said like any other failure, not lost.
+        const { addFirstRig } = await import('../../core/coreOnboarding');
+        outcome = await addFirstRig(chosen.goal, chosen.exp, retry);
+    } catch (error) {
+        log.warn('the rig could not be added on the core', { error });
+        toast.error('Your rig could not be added', { description: 'The part of the app that adds it did not load.', action: again, duration: Infinity });
+        return;
+    }
     if ('added' in outcome) {
         if (reportLostNodes(outcome.added)) useImportReport.getState().show(outcome.added);
         return;
