@@ -1005,6 +1005,14 @@ impl HostedBackend for ClapBackend {
         use clack_host::events::event_types::{
             MidiEvent, NoteChokeEvent, NoteEndEvent, NoteOffEvent, NoteOnEvent, ParamValueEvent,
         };
+        // A plugin that takes no CLAP note events gets its notes as MIDI 1.0,
+        // on the same frames, as `note_on`/`note_off` do.
+        if !self.sends_clap_notes {
+            if let Some((at_frame, port, data)) = note_as_midi(&event) {
+                self.in_events.push(&MidiEvent::new(at_frame, port, data));
+                return;
+            }
+        }
         match event {
             HostedEvent::Param {
                 at_frame,
@@ -1372,6 +1380,50 @@ impl ClapBackend {
     }
 }
 
+/// A note on or off as the MIDI 1.0 message that says the same, for a plugin
+/// that takes only the MIDI dialect: its frame, its port and its three bytes.
+/// A wildcard channel is channel 1; a velocity goes from 0..=1 to 0..=127,
+/// and a note on keeps at least 1, since a note on of velocity 0 is a note
+/// off in MIDI. A note with no key, or any other event, is not a note here.
+fn note_as_midi(event: &HostedEvent) -> Option<(u32, u16, [u8; 3])> {
+    let (at_frame, port, channel, key, velocity, status) = match *event {
+        HostedEvent::NoteOn {
+            at_frame,
+            port,
+            channel,
+            key,
+            velocity,
+            ..
+        } => (at_frame, port, channel, key, velocity, 0x90u8),
+        HostedEvent::NoteOff {
+            at_frame,
+            port,
+            channel,
+            key,
+            velocity,
+            ..
+        } => (at_frame, port, channel, key, velocity, 0x80u8),
+        _ => return None,
+    };
+    if !(0..=127).contains(&key) {
+        return None;
+    }
+    let channel = channel.clamp(0, 15) as u8;
+    let velocity = match velocity.is_finite() {
+        true => (velocity.clamp(0.0, 1.0) * 127.0).round() as u8,
+        false => 0,
+    };
+    let velocity = match status {
+        0x90 => velocity.max(1),
+        _ => velocity,
+    };
+    Some((
+        at_frame,
+        port.max(0) as u16,
+        [status | channel, key as u8, velocity],
+    ))
+}
+
 fn capture_output_events(
     events: &EventBuffer,
     gestures: &mut Vec<ParamGesture>,
@@ -1474,8 +1526,49 @@ fn push_note_output(
 
 #[cfg(test)]
 mod tests {
-    use super::{probe, PluginFormat};
+    use super::{note_as_midi, probe, PluginFormat};
+    use crate::HostedEvent;
     use std::path::Path;
+
+    /// Notes for a plugin that takes only MIDI keep their frame, port,
+    /// channel and key, with the velocity in seven bits.
+    #[test]
+    fn notes_become_midi_on_their_frames() {
+        let on = HostedEvent::NoteOn {
+            at_frame: 37,
+            port: 0,
+            channel: 2,
+            key: 69,
+            note_id: -1,
+            velocity: 0.8,
+        };
+        assert_eq!(note_as_midi(&on), Some((37, 0, [0x92, 69, 102])));
+        let off = HostedEvent::NoteOff {
+            at_frame: 63,
+            port: 0,
+            channel: -1,
+            key: 69,
+            note_id: -1,
+            velocity: 0.0,
+        };
+        assert_eq!(note_as_midi(&off), Some((63, 0, [0x80, 69, 0])));
+        // A note on so soft it would round to 0 would be a note off.
+        let soft = HostedEvent::NoteOn {
+            at_frame: 0,
+            port: 0,
+            channel: 0,
+            key: 60,
+            note_id: -1,
+            velocity: 0.001,
+        };
+        assert_eq!(note_as_midi(&soft), Some((0, 0, [0x90, 60, 1])));
+        let param = HostedEvent::Param {
+            at_frame: 0,
+            id: 0,
+            value: 1.0,
+        };
+        assert_eq!(note_as_midi(&param), None);
+    }
 
     /// A non-CLAP candidate (a `.vst3`/`.component` the scan turns up next to
     /// real CLAPs) must be SKIPPED, never asserted on. Regression guard for the

@@ -1,5 +1,5 @@
 //! CLAP plugins for the tests of the `oj` plugin path, so that they need no
-//! plugin from anyone else. One library holds seven:
+//! plugin from anyone else. One library holds eight:
 //!
 //! - `org.openjammer.test.gain`, an effect: stereo in and out, each sample
 //!   times the parameter `Gain` (0 to 2), applied on the frame its change
@@ -19,6 +19,8 @@
 //!   to `Level 200`: its sound is times `Level 1` and times `Level 150`.
 //! - `org.openjammer.test.hang`, an effect that lets its sound through and
 //!   never returns from block number `After`, as a plugin that hangs.
+//! - `org.openjammer.test.miditone`, the tone with no editor, that takes
+//!   its notes only as MIDI 1.0 and does not hear CLAP's own note events.
 //!
 //! The gain, the tone, the delay and the many have an editor that floats in
 //! a window of its own: a real X11 window when a display can be reached, and
@@ -62,7 +64,8 @@ use clack_extensions::state::{PluginState, PluginStateImpl};
 use clack_extensions::timer::{HostTimer, PluginTimer, PluginTimerImpl, TimerId};
 use clack_plugin::entry::prelude::*;
 use clack_plugin::events::event_types::{
-    NoteOffEvent, NoteOnEvent, ParamGestureBeginEvent, ParamGestureEndEvent, ParamValueEvent,
+    MidiEvent, NoteOffEvent, NoteOnEvent, ParamGestureBeginEvent, ParamGestureEndEvent,
+    ParamValueEvent,
 };
 use clack_plugin::prelude::*;
 use clack_plugin::stream::{InputStream, OutputStream};
@@ -77,9 +80,10 @@ enum Which {
     Delay,
     Many,
     Hang,
+    MidiTone,
 }
 
-const IDS: [&str; 7] = [
+const IDS: [&str; 8] = [
     "org.openjammer.test.gain",
     "org.openjammer.test.tone",
     "org.openjammer.test.crash",
@@ -87,8 +91,9 @@ const IDS: [&str; 7] = [
     "org.openjammer.test.delay",
     "org.openjammer.test.many",
     "org.openjammer.test.hang",
+    "org.openjammer.test.miditone",
 ];
-const NAMES: [&str; 7] = [
+const NAMES: [&str; 8] = [
     "Test Gain",
     "Test Tone",
     "Test Crash",
@@ -96,8 +101,9 @@ const NAMES: [&str; 7] = [
     "Test Delay",
     "Test Many",
     "Test Hang",
+    "Test MIDI Tone",
 ];
-const WHICH: [Which; 7] = [
+const WHICH: [Which; 8] = [
     Which::Gain,
     Which::Tone,
     Which::Crash,
@@ -105,6 +111,7 @@ const WHICH: [Which; 7] = [
     Which::Delay,
     Which::Many,
     Which::Hang,
+    Which::MidiTone,
 ];
 
 /// How many parameters `org.openjammer.test.many` has: more than a kind
@@ -116,9 +123,14 @@ pub const MANY: u32 = 200;
 pub const DELAY: usize = 100;
 
 impl Which {
+    /// Whether it plays the tone: the tone, or the tone that takes MIDI.
+    fn tone(self) -> bool {
+        matches!(self, Which::Tone | Which::MidiTone)
+    }
+
     fn features(self) -> &'static [&'static CStr] {
         match self {
-            Which::Tone => &[c"instrument", c"synthesizer", c"mono"],
+            Which::Tone | Which::MidiTone => &[c"instrument", c"synthesizer", c"mono"],
             _ => &[c"audio-effect", c"stereo"],
         }
     }
@@ -138,7 +150,7 @@ impl Which {
             Which::Tone => Some((0, 0.125)),
             Which::Delay => Some((0, 0.5)),
             Which::Many => Some((149, 0.75)),
-            Which::Crash | Which::Slow | Which::Hang => None,
+            Which::Crash | Which::Slow | Which::Hang | Which::MidiTone => None,
         }
     }
 
@@ -147,7 +159,7 @@ impl Which {
     fn param(self) -> (&'static [u8], f64, f64, f64) {
         match self {
             Which::Gain => (b"Gain", 0.0, 2.0, 1.0),
-            Which::Tone => (b"Level", 0.0, 1.0, 0.5),
+            Which::Tone | Which::MidiTone => (b"Level", 0.0, 1.0, 0.5),
             Which::Crash => (b"After", 0.0, 100_000.0, 100.0),
             Which::Slow => (b"Delay", 0.0, 100.0, 0.0),
             Which::Delay => (b"Level", 0.0, 1.0, 1.0),
@@ -342,21 +354,25 @@ impl<'a> PluginAudioProcessor<'a, Shared, Main<'a>> for Voice<'a> {
                         150 => other = change.value(),
                         _ => {}
                     }
-                } else if let Some(on) = event.as_event::<NoteOnEvent>() {
-                    let key = on.as_raw().key;
-                    self.key = key;
-                    self.velocity = on.velocity();
-                    self.step = key_hz(key) / self.rate;
-                    self.phase = 0.0;
-                    self.sounding = true;
-                    self.shared.played.fetch_add(1, Ordering::Relaxed);
-                } else if let Some(off) = event.as_event::<NoteOffEvent>() {
-                    if off.as_raw().key == self.key {
-                        self.sounding = false;
+                } else if let Some(midi) = event.as_event::<MidiEvent>() {
+                    // Only the MIDI tone takes MIDI.
+                    let [status, key, velocity] = midi.data();
+                    if which == Which::MidiTone {
+                        match status & 0xf0 {
+                            0x90 if velocity > 0 => self.start(key as i16, velocity as f64 / 127.0),
+                            0x80 | 0x90 => self.stop(key as i16),
+                            _ => {}
+                        }
                     }
+                } else if which == Which::MidiTone {
+                    // It takes no CLAP note events, as it says.
+                } else if let Some(on) = event.as_event::<NoteOnEvent>() {
+                    self.start(on.as_raw().key, on.velocity());
+                } else if let Some(off) = event.as_event::<NoteOffEvent>() {
+                    self.stop(off.as_raw().key);
                 }
             }
-            if which == Which::Tone {
+            if which.tone() {
                 let sample = if self.sounding {
                     // A triangle from -1 up to 1 and back, or a square.
                     let shaped = match self.shared.shape.load(Ordering::Relaxed) {
@@ -417,6 +433,25 @@ impl<'a> PluginAudioProcessor<'a, Shared, Main<'a>> for Voice<'a> {
             }
         }
         Ok(ProcessStatus::Continue)
+    }
+}
+
+impl Voice<'_> {
+    /// Play `key` from now.
+    fn start(&mut self, key: i16, velocity: f64) {
+        self.key = key;
+        self.velocity = velocity;
+        self.step = key_hz(key) / self.rate;
+        self.phase = 0.0;
+        self.sounding = true;
+        self.shared.played.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Stop `key` if it is the one playing.
+    fn stop(&mut self, key: i16) {
+        if key == self.key {
+            self.sounding = false;
+        }
     }
 }
 
@@ -740,7 +775,7 @@ impl PluginTimerImpl for Main<'_> {
 impl PluginAudioPortsImpl for Main<'_> {
     fn count(&mut self, is_input: bool) -> u32 {
         match (self.shared.which, is_input) {
-            (Which::Tone, true) => 0,
+            (Which::Tone | Which::MidiTone, true) => 0,
             _ => 1,
         }
     }
@@ -749,11 +784,7 @@ impl PluginAudioPortsImpl for Main<'_> {
         if index >= PluginAudioPortsImpl::count(self, is_input) {
             return;
         }
-        let channels = if self.shared.which == Which::Tone {
-            1
-        } else {
-            2
-        };
+        let channels = if self.shared.which.tone() { 1 } else { 2 };
         writer.set(&AudioPortInfo {
             id: ClapId::new(if is_input { 10 } else { 20 }),
             name: if is_input { b"In" } else { b"Out" },
@@ -771,16 +802,20 @@ impl PluginAudioPortsImpl for Main<'_> {
 
 impl PluginNotePortsImpl for Main<'_> {
     fn count(&mut self, is_input: bool) -> u32 {
-        u32::from(self.shared.which == Which::Tone && is_input)
+        u32::from(self.shared.which.tone() && is_input)
     }
 
     fn get(&mut self, index: u32, is_input: bool, writer: &mut NotePortInfoWriter) {
-        if index == 0 && is_input && self.shared.which == Which::Tone {
+        if index == 0 && is_input && self.shared.which.tone() {
+            let (supported_dialects, preferred) = match self.shared.which {
+                Which::MidiTone => (NoteDialects::MIDI, NoteDialect::Midi),
+                _ => (NoteDialects::CLAP, NoteDialect::Clap),
+            };
             writer.set(&NotePortInfo {
                 id: ClapId::new(1),
                 name: b"Notes",
-                supported_dialects: NoteDialects::CLAP,
-                preferred_dialect: Some(NoteDialect::Clap),
+                supported_dialects,
+                preferred_dialect: Some(preferred),
             });
         }
     }

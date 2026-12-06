@@ -654,6 +654,27 @@ fn notes_reach_an_instrument_on_their_frames() {
 }
 
 #[test]
+fn notes_reach_an_instrument_that_takes_only_midi_on_their_frames() {
+    let s = Scratch::new("midi-notes");
+    s.scan();
+    let patch = s.write(
+        "melody.oj",
+        &melody("").replace(TONE, "clap.org.openjammer.test.miditone"),
+    );
+    let (ok, said, got, channels) = s.render(&patch, "1");
+    assert!(ok, "{said}");
+    assert_eq!((channels, got.len()), (1, 48_000));
+    // The same notes as for the tone, as MIDI: the velocity in seven bits.
+    let velocity = ((0.8f32 * 65535.0 + 0.5) as u32) as f64 / 65535.0;
+    let velocity = (velocity * 127.0).round() / 127.0;
+    let note = tone(0.5, velocity, false, 12_000);
+    assert_eq!(&got[..12_000], &note[..], "the first note");
+    assert!(got[12_000..24_000].iter().all(|x| *x == 0.0), "the rest");
+    assert_eq!(&got[24_000..36_000], &note[..], "the second note");
+    assert!(got[36_000..].iter().all(|x| *x == 0.0));
+}
+
+#[test]
 fn state_is_a_blob_that_restores_and_saves() {
     let s = Scratch::new("state");
     s.scan();
