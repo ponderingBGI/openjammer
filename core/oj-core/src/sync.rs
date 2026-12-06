@@ -838,6 +838,23 @@ mod tests {
     }
 
     #[test]
+    fn a_value_set_after_a_swap_on_a_port_only_the_new_kind_has_is_kept() {
+        let kinds = kinds();
+        let mut anna = Peer::new("anna");
+        anna.does(1, "node osc saw");
+        anna.does(2, "kind osc sine");
+        // A saw has no phase: the set is for the sine, and fits it.
+        anna.does(3, "set osc.phase 0.5");
+        anna.does(3, "node l lfo");
+        anna.does(4, "wire l.value -> osc.phase");
+        let merged = anna.doc.patch_with(&kinds);
+        assert_eq!(
+            merged.ops().iter().map(ToString::to_string).collect::<Vec<_>>(),
+            ["node osc sine phase=0.5", "node l lfo", "wire l.value -> osc.phase"]
+        );
+    }
+
+    #[test]
     fn a_kind_swap_and_a_set_made_at_once_merge_by_what_the_new_kind_has() {
         let kinds = kinds();
         for (first, second) in [(1u64, 2u64), (2, 1)] {

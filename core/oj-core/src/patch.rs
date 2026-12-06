@@ -379,19 +379,19 @@ impl Patch {
 /// What a node given the kind `new` cannot keep, as the ops that drop it:
 /// `unset` for a value on an input that the new kind does not have, and
 /// `unwire` for a wire into or out of a port it does not have. A port is
-/// kept only where the new kind has one of the same name, flow and type as
-/// the old kind's (`old`, when it is known; else the name is enough).
+/// kept where the new kind has one of its name, unless the old kind (`old`,
+/// when it is known) had one of that name of another flow or type.
 pub fn fit(patch: &Patch, id: &str, old: Option<&KindSpec>, new: &KindSpec) -> Vec<Op> {
     let same = |was: Option<&[PortSpec]>, now: &[PortSpec], name: &str| {
         let Some(now) = now.iter().find(|p| p.name == name) else {
             return false;
         };
-        match was {
+        // A port the old kind did not have was set or wired for the new
+        // one, whenever that was: it fits. One the old kind had in another
+        // form was meant for that and does not.
+        match was.and_then(|was| was.iter().find(|p| p.name == name)) {
             None => true,
-            Some(was) => was
-                .iter()
-                .find(|p| p.name == name)
-                .is_some_and(|p| p.flow == now.flow && p.ty == now.ty),
+            Some(p) => p.flow == now.flow && p.ty == now.ty,
         }
     };
     let ins = old.map(|k| k.ins.as_slice());
