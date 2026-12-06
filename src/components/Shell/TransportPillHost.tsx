@@ -33,7 +33,14 @@ import { isTauri } from '../../audio/executor';
 import { isCoreMode } from '../../core/coreSwitch';
 import { toggleCoreSound, useCoreLive } from '../../core/coreLiveStore';
 import { useCoreRuntime } from '../../core/coreRuntime';
+import { coreParts } from '../../core/coreParts';
+import type { PillTransport } from '../../core/coreTransport';
 import './TransportPillHost.css';
+
+/** The core's transport where there is none: off the core, or when its chunk did not come. */
+function useNoTransport(): PillTransport | null {
+    return null;
+}
 
 export function TransportPillHost({ onRequestAudio }: { onRequestAudio: () => void }) {
     const surface = useUiViewStore((state) => state.surface);
@@ -70,8 +77,18 @@ export function TransportPillHost({ onRequestAudio }: { onRequestAudio: () => vo
     const coreAudio = useCoreLive((state) => state.audio);
     const coreAudioKnown = useCoreLive((state) => state.audioKnown);
     const coreSession = useCoreRuntime((state) => state.binding?.session ?? null);
-
+    /**
+     * A served patch with a `ctl.transport` has a clock: the pill plays and
+     * pauses it, shows its bar and beat and sets its tempo (`coreTransport.ts`).
+     * Without one, the pill holds and gives back the sound, as above. That
+     * code comes with the core's lazy chunk (`coreParts()`); the choice never
+     * changes while the page lives, so the hook called is always the same one.
+     */
+    const clockParts = core ? coreParts()?.transport ?? null : null;
+    const usePillTransport = clockParts?.usePillTransport ?? useNoTransport;
     const positionRef = useRef<HTMLSpanElement>(null);
+    const coreClock = usePillTransport(positionRef);
+
     const meterRef = useRef<MeterHandle>(null);
     const hostRef = useRef<HTMLDivElement>(null);
 
@@ -172,7 +189,8 @@ export function TransportPillHost({ onRequestAudio }: { onRequestAudio: () => vo
      */
     const onPlayToggle = useCallback(() => {
         if (core) {
-            toggleCoreSound(coreSession);
+            if (clockParts) clockParts.toggleCoreTransport(coreSession);
+            else toggleCoreSound(coreSession);
             return;
         }
         if (!isAudioContextReady) {
@@ -181,7 +199,7 @@ export function TransportPillHost({ onRequestAudio }: { onRequestAudio: () => vo
             return;
         }
         useTransportStore.getState().toggleGlobalPause();
-    }, [core, coreSession, isAudioContextReady, onRequestAudio]);
+    }, [core, clockParts, coreSession, isAudioContextReady, onRequestAudio]);
 
     /**
      * Is it ACTUALLY rolling? The pill is the one place a performer looks to ask
@@ -211,7 +229,7 @@ export function TransportPillHost({ onRequestAudio }: { onRequestAudio: () => vo
      */
     const awaitingEngine = useArrangementStore((state) => transportAwaitingEngine(state));
     const rolling = core
-        ? Boolean(coreAudio && !coreAudio.muted)
+        ? coreClock ? coreClock.rolling : Boolean(coreAudio && !coreAudio.muted)
         : arrangement ? isPlaying && !awaitingEngine : isAudioContextReady && !isGloballyPaused;
 
     /**
@@ -241,6 +259,7 @@ export function TransportPillHost({ onRequestAudio }: { onRequestAudio: () => vo
      * is unconfirmed, so the tooltip that explains the dot also names it — a
      * hidden gesture with no visible twin is a secret.
      */
+    // A transport keeps time without a card, so it does not make this untrue.
     const coreFault = core && coreAudioKnown && !coreAudio
         ? 'The engine plays nothing: it was started without a sound card. Start it again with oj serve --play.'
         : undefined;
@@ -268,7 +287,7 @@ export function TransportPillHost({ onRequestAudio }: { onRequestAudio: () => vo
     const punch = arrangement?.locations?.find((location) => location.kind === 'punch' && location.endTick !== undefined);
     const outsidePunch = punchRecordState(punchEnabled, punch, playheadTick) === 'outside';
 
-    const tempo = useMemo(
+    const songTempo = useMemo(
         () =>
             arrangement
                 ? {
@@ -281,12 +300,13 @@ export function TransportPillHost({ onRequestAudio }: { onRequestAudio: () => vo
                       value: 120,
                       onCommit: () => undefined,
                       disabled: true,
-                      disabledReason: 'Add a Song node to set the tempo',
+                      disabledReason: core ? 'Add a Transport (ctl.transport) to set the tempo' : 'Add a Song node to set the tempo',
                   },
-        [arrangement],
+        [arrangement, core],
     );
+    const tempo = coreClock?.tempo ?? songTempo;
 
-    const position = useMemo(
+    const songPosition = useMemo(
         () =>
             arrangement
                 ? {
@@ -303,6 +323,7 @@ export function TransportPillHost({ onRequestAudio }: { onRequestAudio: () => vo
                 : undefined,
         [arrangement, playheadTick, transportPending],
     );
+    const position = coreClock?.position ?? songPosition;
 
     return (
         <div
@@ -315,11 +336,11 @@ export function TransportPillHost({ onRequestAudio }: { onRequestAudio: () => vo
                 playing={rolling}
                 faultReason={faultReason}
                 onPlayToggle={onPlayToggle}
-                playLabel={arrangement ? 'Play' : 'Start sound'}
-                stopLabel={arrangement ? 'Stop' : 'Hold all sound'}
+                playLabel={arrangement || coreClock ? 'Play' : 'Start sound'}
+                stopLabel={coreClock ? 'Pause' : arrangement ? 'Stop' : 'Hold all sound'}
                 returnArmed={returnArmed}
                 pulse={pulse}
-                onReturnToStart={arrangement ? () => useArrangementStore.getState().returnToStart() : undefined}
+                onReturnToStart={coreClock ? coreClock.onReturnToStart : arrangement ? () => useArrangementStore.getState().returnToStart() : undefined}
                 record={
                     arrangement
                         ? {

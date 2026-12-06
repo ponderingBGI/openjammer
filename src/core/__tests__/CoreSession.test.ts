@@ -203,6 +203,35 @@ describe('CoreSession', () => {
         warnings.mockRestore();
     });
 
+    it('tells listeners every transport line, news and answers alike, and asks a transport by name', async () => {
+        const engine = new FakeEngine();
+        const session = new CoreSession({ url: 'ws://x', word: 'secret', socket: engine.open });
+        await session.connect();
+        const heard: string[] = [];
+        session.on('transport', (node, rest) => heard.push(`${node}: ${rest}`));
+        engine.doors[0]!.say('transport clock paused position=8 frame=48000');
+        const asked = await session.transport('', 'clock');
+        expect(asked.lines.map((l) => l.rest)).toEqual(['clock playing position=4 frame=96000']);
+        expect(heard).toEqual(['clock: clock paused position=8 frame=48000', 'clock: clock playing position=4 frame=96000']);
+        await session.transport('play', 'clock');
+        await session.transport('pause');
+        expect(engine.doors[0]!.heard.slice(-3)).toEqual(['transport clock', 'transport clock play', 'transport pause']);
+    });
+
+    it('fires a trigger input, with or without a number, and refuses one that is not finite without asking', async () => {
+        const engine = new FakeEngine();
+        engine.refuse.add('fire lfo.rate');
+        const session = new CoreSession({ url: 'ws://x', word: 'secret', socket: engine.open });
+        await session.connect();
+        expect((await session.fire('loop.record')).ok).toBe(true);
+        expect((await session.fire('clock.seek', 0)).ok).toBe(true);
+        const refused = await session.fire('lfo.rate');
+        expect(refused).toMatchObject({ ok: false, reasons: ['fire lfo.rate is not allowed'] });
+        const notANumber = await session.fire('loop.record', Number.NaN);
+        expect(notANumber.ok).toBe(false);
+        expect(engine.doors[0]!.heard.filter((l) => l.startsWith('fire'))).toEqual(['fire loop.record', 'fire clock.seek 0', 'fire lfo.rate']);
+    });
+
     it('hands on takes, stopped plugins and their notes, and reads the kinds again when the ports of a plugin change', async () => {
         const engine = new FakeEngine();
         const session = new CoreSession({ url: 'ws://x', word: 'secret', socket: engine.open });

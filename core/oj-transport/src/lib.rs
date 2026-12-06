@@ -107,17 +107,32 @@ pub enum Command {
     Stop,
     /// Go to this beat.
     Seek(f64),
+    /// Go to this beat of this bar, 1 for the first of each, in the meters
+    /// the transport has when it goes: after a live meter change or under
+    /// a tempo map, a bar is not a fixed number of beats.
+    SeekBar(i64, u32),
 }
 
 impl Command {
     /// Read the words of a request: `play`, `continue`, `pause`, `stop`,
-    /// `seek <beats>`. `None` when they are none of these; an error when a
-    /// seek names a beat that is not from 0 to [`MAX_BEAT`].
+    /// `seek <beats>`, `seek <bar>:<beat>`. `None` when they are none of
+    /// these; an error when a seek names a beat that is not from 0 to
+    /// [`MAX_BEAT`], or a bar or beat below 1.
     pub fn parse(words: &[&str]) -> Option<Result<Command, String>> {
         match words {
             ["play"] | ["continue"] => Some(Ok(Command::Play)),
             ["pause"] => Some(Ok(Command::Pause)),
             ["stop"] => Some(Ok(Command::Stop)),
+            ["seek", place] if place.contains(':') => {
+                let (bar, beat) = place.split_once(':')?;
+                let (bar, beat) = (bar.parse::<i64>().ok()?, beat.parse::<u32>().ok()?);
+                Some(match bar >= 1 && beat >= 1 {
+                    true => Ok(Command::SeekBar(bar, beat)),
+                    false => Err(format!(
+                        "a seek to a bar counts bars and beats from 1, not {place}"
+                    )),
+                })
+            }
             ["seek", beats] => {
                 let beats = beats.parse::<f64>().ok()?;
                 Some(match (0.0..=MAX_BEAT).contains(&beats) {
@@ -271,6 +286,15 @@ impl Transport {
             return Err(format!(
                 "the transport has {PENDING} requests waiting for its next block: ask again after it"
             ));
+        }
+        if let Command::SeekBar(bar, beat) = command {
+            if self.map.beat_of(bar, beat).is_none() {
+                let m = self.map.meter_of_bar(bar);
+                return Err(format!(
+                    "bar {bar} has no beat {beat}: it is in {}/{}",
+                    m.per_bar, m.unit
+                ));
+            }
         }
         self.pending.push(command);
         Ok(())
@@ -592,6 +616,12 @@ impl Transport {
                 let origin = self.origin;
                 self.seek(origin);
             }
+            // The meters may have changed since it was asked: a bar that
+            // no longer has the beat is not gone to.
+            (Command::SeekBar(bar, beat), _) => match self.map.beat_of(bar, beat) {
+                Some(at) => return self.apply(Command::Seek(at)),
+                None => return,
+            },
             (Command::Seek(beat), motion) => {
                 self.seek(beat);
                 if !matches!(motion, Motion::Playing) {
@@ -1306,6 +1336,48 @@ mod tests {
             bars,
             [(0, 1.0), (96_000, 2.0), (168_000, 3.0), (240_000, 4.0)]
         );
+    }
+
+    #[test]
+    fn a_seek_to_a_bar_goes_there_in_the_meters_it_has() {
+        assert_eq!(
+            Command::parse(&["seek", "3:1"]),
+            Some(Ok(Command::SeekBar(3, 1)))
+        );
+        for word in ["0:1", "1:0"] {
+            let said = Command::parse(&["seek", word]).unwrap().unwrap_err();
+            assert!(said.contains("from 1"), "{word}: {said}");
+        }
+        assert_eq!(Command::parse(&["seek", "3:x"]), None);
+        // Bar 1 in 4/4, then 3/4 from bar 2 on: bar 3 starts on beat 7, not 6.
+        let mut t = Transport::new(RATE);
+        let mut heard = Heard::default();
+        let mut s = settings(120.0);
+        run(&mut t, &s, &mut heard, 24_000 * 5, 64);
+        s.per_bar = 3;
+        run(&mut t, &s, &mut heard, 64, 64);
+        t.ask(Command::SeekBar(3, 1)).unwrap();
+        run(&mut t, &s, &mut heard, 64, 64);
+        assert!(
+            (t.position() - 7.0 - 64.0 / 24_000.0).abs() < 1e-9,
+            "{}",
+            t.position()
+        );
+        // A bar of three beats has no fourth, and says its meter.
+        let said = t.ask(Command::SeekBar(2, 4)).unwrap_err();
+        assert!(said.contains("3/4"), "{said}");
+        // Under a tempo map, a bar is the map's.
+        let mut t = Transport::new(RATE);
+        let mut heard = Heard::default();
+        let mut s = settings(120.0);
+        s.autoplay = false;
+        s.map = Some(Blob::from(
+            "tempo 0 120; meter 0 4/4; meter 4 6/8".as_bytes(),
+        ));
+        run(&mut t, &s, &mut heard, 64, 64);
+        t.ask(Command::SeekBar(3, 2)).unwrap();
+        run(&mut t, &s, &mut heard, 64, 64);
+        assert!((t.position() - 7.5).abs() < 1e-6, "{}", t.position());
     }
 
     /// The meter a transport is in at its playhead, as `n/d`.

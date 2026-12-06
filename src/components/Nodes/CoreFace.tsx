@@ -10,9 +10,13 @@
  * - A `bytes` input (a sampler's zone, a SoundFont, an impulse response) is a
  *   well: drop a file on it or choose one, and it becomes a blob the engine
  *   keeps; a blob the patch names whose bytes are not here can be supplied.
+ * - A trigger input (a looper's record, a transport's play) is a small button
+ *   that fires it (`fire <node.port>`): beside whatever a wire brings, and not
+ *   an edit, so nothing goes into undo. An input that follows another node's
+ *   output (`from`, a looper's beat) is a clock, not a press, and has none.
  */
 
-import { memo, useMemo, useRef, useState, type DragEvent } from 'react';
+import { memo, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from 'react';
 import { Button, Input } from '@openjammer/oj-ui';
 import type { GraphNode, NodeData } from '../../engine/types';
 import type { PluginManifest } from '../../engine/manifest';
@@ -23,6 +27,7 @@ import { loadBlob, type SampleLoad } from '../../core/coreSamples';
 import { splitRef, type Kind, type KindPort } from '../../core/protocol';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { readout } from '../../core/readout';
+import { triggerInputs, triggerValue } from '../../core/projection';
 import { useCoreValue } from '../../core/useCoreValue';
 import { useGraphStore } from '../../store/graphStore';
 import { AutoParamPanel } from '../params/AutoParamPanel';
@@ -169,6 +174,40 @@ function BlobRow({ node, kind, port, value }: { node: GraphNode; kind: string; p
     </div>;
 }
 
+/** The trigger inputs of a node, each a button that fires it. */
+function TriggerRow({ node, kind, driven }: { node: GraphNode; kind: Kind; driven: Record<string, string> }) {
+    const session = useCoreRuntime((state) => state.binding?.session);
+    const [said, setSaid] = useState<string | null>(null);
+    const ports = triggerInputs(kind);
+    if (!ports.length) return null;
+    const fire = (port: KindPort) => {
+        if (!session) return;
+        setSaid(null);
+        void session.fire(`${node.id}.${port.name}`, triggerValue(kind.id, port.name)).then((answer) => {
+            if (!answer.ok && !answer.gone) setSaid(answer.reasons.join('; ') || `the engine refused to fire ${port.name}`);
+        });
+    };
+    // Space and Enter on a focused button press it: they stay here, not
+    // prevented, so the canvas does not take them for its transport or a node.
+    const keepActivation = (event: KeyboardEvent<HTMLDivElement>) => {
+        if (event.target instanceof HTMLButtonElement && (event.key === ' ' || event.key === 'Enter')) event.stopPropagation();
+    };
+    return <div className="core-face__triggers" role="group" aria-label={`${node.id} triggers`} onMouseDown={(event) => event.stopPropagation()} onKeyDown={keepActivation}>
+        {ports.map((port) => <Button
+            key={port.name}
+            variant="secondary"
+            className="core-face__trigger"
+            data-core-trigger={port.name}
+            aria-label={`${node.id}: fire ${port.name}`}
+            title={driven[port.name] ? `Fire ${port.name} now, beside what ${driven[port.name]} sends` : `Fire ${port.name} now`}
+            onClick={() => fire(port)}
+        >
+            {port.name}
+        </Button>)}
+        {said && <span className="core-face__problem" role="alert">{said}</span>}
+    </div>;
+}
+
 /** The generic face for a node of a core kind. */
 export function CoreFace({ node, manifest, kind }: { node: GraphNode; manifest: PluginManifest; kind: Kind }) {
     const data = node.data as Record<string, unknown>;
@@ -184,6 +223,7 @@ export function CoreFace({ node, manifest, kind }: { node: GraphNode; manifest: 
     // A plugin's state is saved from its panel, not loaded from a file.
     const blobs = kind.in.filter((port) => isBytesInput(port) && !(port.name in driven) && PANEL_BYTES[kind.id] !== port.name && !(kind.plugin && port.name === 'state'));
     return <div className="core-face">
+        <TriggerRow node={node} kind={kind} driven={driven} />
         {shown.params.some((param) => !param.hidden) && <AutoParamPanel node={node} manifest={shown} />}
         {rows.length > 0 && <div className="core-face__rows">
             {rows.map((port) => (isTextInput(port)

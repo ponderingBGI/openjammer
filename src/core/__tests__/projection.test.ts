@@ -19,6 +19,8 @@ import {
     kindParams,
     moveLines,
     projectGraph,
+    triggerInputs,
+    triggerValue,
     swapLines,
     takeCopy,
     typeSwapLines,
@@ -116,6 +118,53 @@ describe('the face table', () => {
         expect(click.data[CORE_DRIVEN_KEY]).toEqual({});
         // A sampler's zones and a SoundFont are bytes the generic face loads.
         expect(slice.nodes.get(`n${ids.indexOf('audio.soundfont')}`)!.data).toMatchObject({ font: '' });
+    });
+
+    it('marks an input that follows the transport with no wire, until a wire, a set value or a second transport says otherwise', () => {
+        const follows = (lines: string[], id: string, port: string) =>
+            projectGraph(model(lines), emptyOverlay()).nodes.get(id)!.ports.find((p) => p.id === port)!.follows;
+        const base = ['node clock ctl.transport', 'node click audio.click', 'node loop audio.looper'];
+        expect(follows(base, 'click', 'click')).toBe('clock.click');
+        expect(follows(base, 'loop', 'beat')).toBe('clock.beat');
+        // Only inputs whose kind says `from` follow anything.
+        expect(follows(base, 'loop', 'record')).toBeUndefined();
+        // No transport: as an unwired input. Two: it must be wired to one.
+        expect(follows(['node click audio.click'], 'click', 'click')).toBeUndefined();
+        expect(follows([...base, 'node other ctl.transport'], 'click', 'click')).toBeUndefined();
+        // A wire of the player's own wins.
+        expect(follows([...base, 'node p ctl.pulse', 'wire p.tick -> loop.beat'], 'loop', 'beat')).toBeUndefined();
+    });
+
+    it('offers a button for each trigger input that follows nothing, and sends a transport\'s seek to the start', () => {
+        expect(triggerInputs(KINDS.get('audio.looper')!).map((p) => p.name)).toEqual(['record', 'play', 'stop', 'clear', 'undo']);
+        expect(triggerInputs(KINDS.get('ctl.transport')!).map((p) => p.name)).toEqual(['play', 'pause', 'stop', 'seek']);
+        expect(triggerInputs(KINDS.get('audio.click')!)).toEqual([]);
+        expect(triggerValue('ctl.transport', 'seek')).toBe(0);
+        expect(triggerValue('ctl.transport', 'play')).toBeUndefined();
+        expect(triggerValue('audio.looper', 'record')).toBeUndefined();
+        // The card makes room for them.
+        const looper = KINDS.get('audio.looper')!;
+        const without = { ...looper, in: looper.in.filter((p) => p.flow !== 'event') };
+        expect(genericDefinition(looper).dimensions!.height).toBeGreaterThan(genericDefinition(without).dimensions!.height);
+    });
+
+    it('names followed outputs and trigger inputs by the core\'s port names when an output shares an input\'s name', () => {
+        // A transport hears `bpm` and says `bpm`; a looper hears `audio` and makes `audio`.
+        const tempo: Kind = { id: 'ctl.tempo_follower', dir: null, in: [{ name: 'bpm', flow: 'event', type: 'trigger', from: 'ctl.transport.bpm' }], out: [] };
+        const kinds = new Map([...KINDS, [tempo.id, tempo]]);
+        const patch = ['node clock ctl.transport', 'node loop audio.looper', 'node t ctl.tempo_follower', 'node out audio.out', 'wire loop.audio -> out.audio'];
+        const slice = projectGraph({ kinds, patch: docFromLines(patch), layout: docFromLines([]) }, emptyOverlay());
+        const clock = slice.nodes.get('clock')!.ports;
+        expect(clock.find((p) => p.direction === 'output' && corePortName(p.id) === 'bpm')!.id).toBe('bpm:out');
+        // The input it follows is said as the engine names it, not as the canvas's socket.
+        expect(slice.nodes.get('t')!.ports.find((p) => p.id === 'bpm')!.follows).toBe('clock.bpm');
+        expect(slice.nodes.get('loop')!.ports.find((p) => p.id === 'beat')!.follows).toBe('clock.beat');
+        // An outgoing cable from the looper's `audio` leaves its `audio` input free.
+        expect(slice.connections.get('out.audio')).toMatchObject({ sourceNodeId: 'loop', sourcePortId: 'audio:out' });
+        expect([...slice.connections.values()].some((c) => c.targetNodeId === 'loop')).toBe(false);
+        // The trigger buttons fire the inputs, by the kind's own names, whatever the outputs are called.
+        const inputs = new Set(clock.filter((p) => p.direction === 'input').map((p) => p.id));
+        for (const port of triggerInputs(KINDS.get('ctl.transport')!)) expect(inputs.has(port.name), port.name).toBe(true);
     });
 
     it('draws a plugin kind by the plugin\'s own name, with its parameters as dials', () => {

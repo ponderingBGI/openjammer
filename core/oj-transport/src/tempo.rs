@@ -457,6 +457,28 @@ impl Map {
         }
     }
 
+    /// The meter a bar is in, by the bar's number.
+    pub fn meter_of_bar(&self, bar: i64) -> Meter {
+        let at = self
+            .meters
+            .partition_point(|m| m.bar <= bar)
+            .saturating_sub(1);
+        self.meters[at]
+    }
+
+    /// The position of a beat of the meter, by its bar and its beat in that
+    /// bar (1 for the first of each), in the meter that bar is in: what a
+    /// `bar.beat` a person types means. `None` when the bar has no such
+    /// beat or the position is not from 0 to [`MAX_BEAT`].
+    pub fn beat_of(&self, bar: i64, beat: u32) -> Option<f64> {
+        let m = self.meter_of_bar(bar);
+        if beat == 0 || beat > m.per_bar {
+            return None;
+        }
+        let index = (bar - m.bar) * m.per_bar as i64 + (beat - 1) as i64;
+        Some(m.beat + index as f64 * m.beat_len()).filter(|at| (0.0..=MAX_BEAT).contains(at))
+    }
+
     /// Where a position lies in the meter.
     pub fn place(&self, beat: f64) -> Place {
         let at = self.meter_index(beat);

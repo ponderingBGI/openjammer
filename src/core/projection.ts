@@ -122,6 +122,42 @@ export function isNumberInput(port: KindPort): boolean {
     return port.flow === 'value' && port.type === 'number';
 }
 
+/** The trigger inputs a face offers a button for: event triggers that follow nothing. */
+export function triggerInputs(kind: Kind): KindPort[] {
+    return kind.in.filter((port) => port.flow === 'event' && port.type === 'trigger' && !port.from);
+}
+
+/**
+ * The number a face's button fires into a trigger input: 1, as the engine
+ * gives when none is said, except where the number is a place. A transport's
+ * `seek` goes to the beat it carries, so its button goes to the start.
+ */
+export function triggerValue(kind: string, port: string): number | undefined {
+    return kind === 'ctl.transport' && port === 'seek' ? 0 : undefined;
+}
+
+/**
+ * The output an input follows without a wire, as `node.port`: an input whose
+ * kind says `from=<kind>.<output>`, with nothing wired or set into it, in a
+ * patch with exactly one node of that kind (`core/README.md`, "Ports"). With
+ * none it is as an unwired input; with two or more it must be wired.
+ */
+export function followedOutput(model: CoreModel, id: string, port: KindPort): string | undefined {
+    if (!port.from) return undefined;
+    const node = model.patch.nodes.get(id);
+    if (!node || node.sets.has(port.name) || model.patch.wires.has(`${id}.${port.name}`)) return undefined;
+    const at = port.from.lastIndexOf('.');
+    if (at <= 0) return undefined;
+    const kind = port.from.slice(0, at);
+    let found: string | undefined;
+    for (const [other, made] of model.patch.nodes) {
+        if (made.kind !== kind) continue;
+        if (found !== undefined) return undefined;
+        found = other;
+    }
+    return found === undefined ? undefined : `${found}.${port.from.slice(at + 1)}`;
+}
+
 /**
  * What the canvas adds to an output's socket id when the kind has an input of
  * the same name (`audio.gain` hears `audio` and makes `audio`). The canvas
@@ -150,7 +186,10 @@ export function portsOf(model: CoreModel, id: string): PortDefinition[] {
     if (kind) {
         const inputs = new Set(kind.in.map((port) => port.name));
         return [
-            ...kind.in.map((port): PortDefinition => ({ id: port.name, name: title(port.name), type: connectionTypeOf(port), direction: 'input' })),
+            ...kind.in.map((port): PortDefinition => {
+                const follows = followedOutput(model, id, port);
+                return { id: port.name, name: title(port.name), type: connectionTypeOf(port), direction: 'input', ...(follows ? { follows } : {}) };
+            }),
             ...kind.out.map((port): PortDefinition => ({ id: outputSocketId(port.name, inputs), name: title(port.name), type: connectionTypeOf(port), direction: 'output' })),
         ];
     }
@@ -272,7 +311,9 @@ function genericHeight(kind: Kind): number {
     // Past 24 the panel shows pinned dials and folded groups, not every dial.
     const dials = Math.min(MANY_DIALS, kind.in.filter(isNumberInput).length);
     const rows = kind.in.filter((port) => isTextInput(port) || isColourInput(port) || isBytesInput(port)).length;
-    return 40 + 32 * Math.max(1, kind.in.length, kind.out.length) + 95 * Math.ceil(dials / 3) + 36 * rows + outputsHeight(kind) + 24;
+    // Trigger buttons wrap, about four to a row of a 200 px card.
+    const triggers = Math.ceil(triggerInputs(kind).length / 4);
+    return 40 + 32 * Math.max(1, kind.in.length, kind.out.length) + 95 * Math.ceil(dials / 3) + 36 * rows + 32 * triggers + outputsHeight(kind) + 24;
 }
 
 function sizeOf(model: CoreModel, id: string): { width: number; height: number } {

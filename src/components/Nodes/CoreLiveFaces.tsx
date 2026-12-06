@@ -234,7 +234,7 @@ export function LooperPanel({ node }: { node: GraphNode }) {
             <Chip>{LOOPER_STATES[state] ?? `state ${state}`}</Chip>
             <span className="core-looper__ring" aria-label={`${node.id} position`} style={{ '--core-looper-at': Math.min(1, Math.max(0, position)) } as React.CSSProperties} />
         </div>
-        <p className="core-play__note">{wired.length ? `Played by ${wired.map((port) => `${port} ← ${driven[port]}`).join(', ')}` : 'Wire a pulse or a controller into record, play and stop'}</p>
+        <p className="core-play__note">{wired.length ? `Played by ${wired.map((port) => `${port} ← ${driven[port]}`).join(', ')}` : 'Press record below, or wire a pulse or a controller into it'}</p>
     </div>;
 }
 

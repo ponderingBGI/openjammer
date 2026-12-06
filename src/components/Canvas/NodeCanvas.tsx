@@ -47,6 +47,7 @@ import './NodeCanvas.css';
 import { runAction } from '../Shell/runAction';
 import { isCoreMode } from '../../core/coreSwitch';
 import { toggleCoreSound } from '../../core/coreLiveStore';
+import { coreParts } from '../../core/coreParts';
 import { useCoreRuntime } from '../../core/coreRuntime';
 
 /**
@@ -966,8 +967,13 @@ export function NodeCanvas() {
                 // Spacebar in config mode - toggle global play/pause for continuous sources
                 if (actionId === 'canvas.transport' && !e.repeat) {
                     e.preventDefault();
-                    if (isCoreMode()) toggleCoreSound(useCoreRuntime.getState().binding?.session ?? null);
-                    else useTransportStore.getState().toggleGlobalPause();
+                    if (isCoreMode()) {
+                        // The transport's code comes with the core's lazy chunk; without it, the sound as before.
+                        const session = useCoreRuntime.getState().binding?.session ?? null;
+                        const transport = coreParts()?.transport;
+                        if (transport) transport.toggleCoreTransport(session);
+                        else toggleCoreSound(session);
+                    } else useTransportStore.getState().toggleGlobalPause();
                     return;
                 }
 

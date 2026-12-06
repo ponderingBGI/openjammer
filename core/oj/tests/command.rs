@@ -3339,6 +3339,38 @@ fn a_merge_that_does_not_compile_is_kept_and_mended_while_the_old_patch_runs() {
     );
 }
 
+#[test]
+fn a_fire_after_a_merge_that_does_not_compile_reaches_the_node_that_runs() {
+    let scratch = Scratch::new("firebroken");
+    let patch = scratch.write(
+        "song.oj",
+        "node a ctl.lfo\nnode b ctl.lfo\nnode x ctl.transport autoplay=0\n",
+    );
+    let _serving = Serving::start_with(&[("OJ_PEER", "anna")], &patch, &[]);
+    let ran = oj(&["tell", &patch, "sync"]);
+    let stamp = |node: &str| {
+        let line = ran
+            .out
+            .lines()
+            .find(|l| l.ends_with(&format!("node {node} ctl.lfo")));
+        line.unwrap().split(' ').nth(1).unwrap().to_string()
+    };
+    let (a, b) = (stamp("a"), stamp("b"));
+    assert!(oj(&["tell", &patch, "wire a.value -> b.rate"]).ok);
+    let far = format!("merge 9000000000000.0@zed {a} {b} wire b.value -> a.rate");
+    assert!(oj(&["tell", &patch, &far]).ok);
+    // The broken patch takes an op that gives x another kind, which does
+    // not run: the engine still runs x as a transport.
+    assert!(oj(&["tell", &patch, "kind x ctl.lfo"]).ok);
+    let ran = oj(&["tell", &patch, "fire x.play"]);
+    assert!(ran.ok, "{} {}", ran.out, ran.err);
+    until("x plays", || {
+        oj(&["tell", &patch, "transport x"])
+            .out
+            .contains("transport x playing")
+    });
+}
+
 /// A WAV file of `channels` channels at `rate`: 16-bit whole numbers, or
 /// 32-bit floats when `float`. `samples` are interleaved.
 fn wav_file(channels: u16, rate: u32, float: bool, samples: &[f32]) -> Vec<u8> {

@@ -62,6 +62,13 @@ impl Player {
         &self.engine
     }
 
+    /// Give a trigger to an event input of the node with this id, on the
+    /// first frame of the next block. See [`Engine::fire`].
+    pub fn fire(&mut self, node: &str, input: usize, value: f32) -> bool {
+        let at = self.engine.program().nodes.iter().position(|n| n == node);
+        at.is_some_and(|at| self.engine.fire(at as u32, input, value))
+    }
+
     /// Give the engine the bytes of every `blob:` constant it has not been
     /// given yet, from `store`. Returns the hashes whose bytes the store
     /// could not give, with why: the inputs that name them stay empty.

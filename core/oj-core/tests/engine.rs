@@ -1091,3 +1091,116 @@ fn only_a_host_kind_gives_bytes_from_the_audio_clock() {
     assert!(!parse_kind("kind k\nout a value").unwrap().host);
     assert!(parse_kind("kind k\nhost now").is_err());
 }
+
+/// Counts the triggers that reach a `counter`'s input, beside those a
+/// `ticker` sends on frame 5 of every block.
+struct Triggers {
+    kinds: Vec<String>,
+    heard: Vec<(u32, f32)>,
+}
+
+impl Runner for Triggers {
+    fn run(&mut self, step: &Step, io: &mut Io<'_>) {
+        match self.kinds[step.kind as usize].as_str() {
+            "ticker" => {
+                io.emit(
+                    step.outs[0],
+                    Event {
+                        frame: 5,
+                        data: [2f32.to_bits(), 0, 0],
+                    },
+                );
+            }
+            "counter" => {
+                for event in io.events(&step.ins[0]) {
+                    self.heard
+                        .push((event.frame, f32::from_bits(event.data[0])));
+                }
+            }
+            other => panic!("no such test kind: {other}"),
+        }
+    }
+}
+
+#[test]
+fn a_fired_trigger_comes_on_the_next_block_beside_what_is_wired() {
+    let kinds: Kinds = [
+        "kind ticker\nout tick event trigger",
+        "kind counter\nin tick event trigger\nin level value default=0 min=0 max=1",
+    ]
+    .into_iter()
+    .map(|text| {
+        let kind = parse_kind(text).unwrap();
+        (kind.id.clone(), kind)
+    })
+    .collect();
+    for (text, wired) in [
+        ("node c counter", false),
+        ("node t ticker\nnode c counter\nwire t.tick -> c.tick", true),
+    ] {
+        let program = compile(&Patch::parse(text).unwrap(), &kinds).unwrap();
+        let c = program.nodes.iter().position(|n| n == "c").unwrap() as u32;
+        let mut runner = Triggers {
+            kinds: program.kinds.clone(),
+            heard: Vec::new(),
+        };
+        let mut engine = Engine::new(program, 48_000.0, 64);
+        engine.block(&mut runner, 64);
+        runner.heard.clear();
+        // Only an event input takes one.
+        assert!(!engine.fire(c, 1, 1.0));
+        assert!(!engine.fire(c, 2, 1.0));
+        assert!(engine.fire(c, 0, 0.5));
+        engine.block(&mut runner, 64);
+        let mut want = vec![(0, 0.5)];
+        if wired {
+            want.push((5, 2.0));
+        }
+        assert_eq!(runner.heard, want, "{text}");
+        // Once given, it is not given again; the wire goes on.
+        runner.heard.clear();
+        engine.block(&mut runner, 64);
+        assert_eq!(runner.heard.len(), usize::from(wired), "{text}");
+    }
+}
+
+#[test]
+fn a_fired_trigger_outlives_an_edit_before_the_next_block() {
+    let kinds: Kinds = [
+        "kind ticker\nout tick event trigger",
+        "kind counter\nin tick event trigger\nin level value default=0 min=0 max=1",
+    ]
+    .into_iter()
+    .map(|text| {
+        let kind = parse_kind(text).unwrap();
+        (kind.id.clone(), kind)
+    })
+    .collect();
+    for (text, wired) in [
+        ("node c counter", false),
+        ("node t ticker\nnode c counter\nwire t.tick -> c.tick", true),
+    ] {
+        let program = compile(&Patch::parse(text).unwrap(), &kinds).unwrap();
+        let c = program.nodes.iter().position(|n| n == "c").unwrap() as u32;
+        let mut runner = Triggers {
+            kinds: program.kinds.clone(),
+            heard: Vec::new(),
+        };
+        let mut engine = Engine::new(program, 48_000.0, 64);
+        engine.block(&mut runner, 64);
+        assert!(engine.fire(c, 0, 0.5));
+        // An unrelated edit rebuilds the program before the block that gives it.
+        let edited = format!("{text}\nnode other counter");
+        let program = compile(&Patch::parse(&edited).unwrap(), &kinds).unwrap();
+        runner.kinds = program.kinds.clone();
+        let mut next = Engine::new(program, 48_000.0, 64);
+        next.carry(&engine);
+        runner.heard.clear();
+        next.block(&mut runner, 64);
+        let mut want = vec![(0, 0.5)];
+        if wired {
+            want.push((5, 2.0));
+        }
+        assert_eq!(runner.heard, want, "{text}");
+    }
+}

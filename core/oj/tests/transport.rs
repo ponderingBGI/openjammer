@@ -480,6 +480,82 @@ fn clients_play_stop_and_move_a_served_transport_and_all_hear_it() {
     // A seek past the furthest beat is refused, saying how far is.
     let (lines, ok) = one.ask("transport t seek 1e20");
     assert!(!ok && why(&lines, "from 0 to"), "{lines:?}");
+    // A seek to a bar and beat is in the transport's meter, here 6/8.
+    let (lines, ok) = one.ask("transport t seek 2:7");
+    assert!(!ok && why(&lines, "6/8"), "{lines:?}");
+    assert!(one.ask("transport t pause").1);
+    assert!(one.ask("transport t seek 3:2").1);
+    other.until("transport t paused position=6.5");
+    one.ask("stop");
+    served.join().unwrap();
+}
+
+#[test]
+fn a_client_fires_a_trigger_input_wired_or_not() {
+    let scratch = Scratch::new("fire");
+    let text = "node s audio.sine\nnode loop audio.looper\nnode t ctl.transport autoplay=0\nnode out audio.out\nwire s.audio -> loop.audio\nwire loop.audio -> out.audio\nwire t.beat -> loop.beat\n";
+    let path = scratch.write("p.oj", text);
+    let options = oj::serve::Options {
+        patch: path.clone(),
+        kinds: Vec::new(),
+        sample_rate: RATE,
+        tcp: None,
+        ws: None,
+        sound: None,
+        input: None,
+        midi: None,
+    };
+    let (listening, heard) = mpsc::channel();
+    let served = std::thread::spawn(move || {
+        oj::serve::serve(&options, &mut |_, _| {
+            let _ = listening.send(());
+        })
+        .unwrap();
+    });
+    heard
+        .recv_timeout(Duration::from_secs(60))
+        .expect("the service listens within a minute");
+    let mut one = Client::new(&path);
+    let other = Client::new(&path);
+    let why = |lines: &[String], says: &str| {
+        lines
+            .iter()
+            .any(|l| l.starts_with("why") && l.contains(says))
+    };
+    // The transport waits for play; its own play input is a trigger like any.
+    std::thread::sleep(Duration::from_millis(100));
+    let (lines, _) = one.ask("transport");
+    assert!(lines[0].starts_with("transport t stopped "), "{lines:?}");
+    let (lines, ok) = one.ask("fire t.play");
+    assert!(ok, "{lines:?}");
+    other.until("transport t playing");
+    // The looper is empty; record waits for the beat wired into it, which
+    // keeps coming beside the fired trigger, then records the first take.
+    assert!(one.ask("watch loop.state").1);
+    let (lines, ok) = one.ask("fire loop.record");
+    assert!(ok, "{lines:?}");
+    let recording = Instant::now();
+    loop {
+        let line = one.next();
+        if line == "value loop.state 2" {
+            break;
+        }
+        assert!(
+            recording.elapsed() < Duration::from_secs(10),
+            "the looper never recorded"
+        );
+    }
+    // The fired trigger did not take the wire's place: the file is as it was.
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+    // What is not a trigger input is refused, and says why.
+    let (lines, ok) = one.ask("fire loop.wet");
+    assert!(!ok && why(&lines, "not a trigger input"), "{lines:?}");
+    let (lines, ok) = one.ask("fire loop.nothing");
+    assert!(!ok && why(&lines, "has no input 'nothing'"), "{lines:?}");
+    let (lines, ok) = one.ask("fire nobody.record");
+    assert!(!ok && why(&lines, "there is no node 'nobody'"), "{lines:?}");
+    let (lines, ok) = one.ask("fire loop.record many");
+    assert!(!ok && why(&lines, "carries a number"), "{lines:?}");
     one.ask("stop");
     served.join().unwrap();
 }

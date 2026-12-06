@@ -26,6 +26,10 @@ const PATCH = [
     'node sf audio.soundfont',
     `node sp audio.sampler zone1=blob:${'b'.repeat(64)}:piano.wav`,
     'node v audio.voice family=8',
+    'node clock ctl.transport',
+    'node loop audio.looper',
+    'node p ctl.pulse',
+    'wire p.tick -> loop.stop',
     `node smp audio.sample sample=blob:${'c'.repeat(64)}:kick.wav`,
     'wire lfo.value -> sweep.value',
     'wire sweep.value -> lp.cutoff',
@@ -43,6 +47,7 @@ function face(id: string) {
 const frames: Array<() => void> = [];
 let say: (ref: string, value: string) => void = () => {};
 const updateNodeData = vi.fn();
+const fire = vi.fn(async (ref: string, _value?: number) => ({ ok: !ref.endsWith('.undo'), lines: [], reasons: ref.endsWith('.undo') ? ['the looper is busy'] : [] }));
 
 beforeEach(() => {
     const values = new Map<string, string>();
@@ -63,6 +68,7 @@ beforeEach(() => {
         // `fetch <hash>`: the bytes of a short WAV, so a loaded sample draws its shape.
         request: async () => ({ ok: true, lines: [{ head: 'blob', rest: `${'c'.repeat(64)} 0 0 ${Buffer.from(writeWav([new Float32Array(480).fill(0.5)], 48_000)).toString('base64')}` }], reasons: [] }),
         unwatch: async () => ({ ok: true, lines: [], reasons: [] }),
+        fire,
     };
     const hub = new CoreValueHub(session as unknown as ConstructorParameters<typeof CoreValueHub>[0], (flush) => void frames.push(flush));
     useCoreRuntime.setState({ hub, binding: { session } as never, status: 'live' });
@@ -72,10 +78,54 @@ beforeEach(() => {
 afterEach(() => {
     cleanup();
     updateNodeData.mockReset();
+    fire.mockClear();
     useCoreRuntime.setState({ hub: null, binding: null, status: 'idle' });
 });
 
 describe('CoreFace', () => {
+    it('gives each trigger input a button that fires it, beside a wire, and none to an input that follows the transport', async () => {
+        face('loop');
+        const triggers = screen.getByRole('group', { name: 'loop triggers' });
+        expect(within(triggers).getAllByRole('button').map((b) => b.textContent)).toEqual(['record', 'play', 'stop', 'clear', 'undo']);
+        expect(screen.queryByRole('button', { name: 'loop: fire beat' })).toBeNull();
+        fireEvent.click(screen.getByRole('button', { name: 'loop: fire record' }));
+        expect(fire).toHaveBeenCalledWith('loop.record', undefined);
+        // A wired trigger still fires, and says what else drives it.
+        const stop = screen.getByRole('button', { name: 'loop: fire stop' });
+        expect(stop.getAttribute('title')).toBe('Fire stop now, beside what p.tick sends');
+        // A refusal is said on the face.
+        await act(async () => {
+            fireEvent.click(screen.getByRole('button', { name: 'loop: fire undo' }));
+        });
+        expect(screen.getByRole('alert').textContent).toBe('the looper is busy');
+    });
+
+    it('keeps Space and Enter on a focused trigger button, away from the canvas keymap', () => {
+        const { container } = face('loop');
+        const heard = vi.fn();
+        window.addEventListener('keydown', heard);
+        try {
+            const record = screen.getByRole('button', { name: 'loop: fire record' });
+            for (const [key, code] of [[' ', 'Space'], ['Enter', 'Enter']] as const) {
+                // Not prevented: the button's own activation still fires it.
+                expect(fireEvent.keyDown(record, { key, code })).toBe(true);
+            }
+            expect(heard).not.toHaveBeenCalled();
+            // Space elsewhere on the face still reaches the canvas.
+            fireEvent.keyDown(container.firstElementChild!, { key: ' ', code: 'Space' });
+            expect(heard).toHaveBeenCalledTimes(1);
+        } finally {
+            window.removeEventListener('keydown', heard);
+        }
+    });
+
+    it('sends a transport\'s seek button to the start', () => {
+        face('clock');
+        fireEvent.click(screen.getByRole('button', { name: 'clock: fire seek' }));
+        fireEvent.click(screen.getByRole('button', { name: 'clock: fire pause' }));
+        expect(fire.mock.calls).toEqual([['clock.seek', 0], ['clock.pause', undefined]]);
+    });
+
     it('offers no dial for a driven input, and says where it is driven from and what it brings', () => {
         face('lp');
         expect(screen.queryByRole('slider', { name: /cutoff/i })).toBeNull();
