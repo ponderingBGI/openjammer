@@ -728,6 +728,99 @@ fn a_plugin_that_crashes_stops_its_node_and_the_rest_plays_on() {
     );
 }
 
+const HANG: &str = "clap.org.openjammer.test.hang";
+
+/// A sine through the plugin that hangs in its tenth block, beside a saw.
+fn hanging() -> String {
+    format!(
+        "node saw audio.saw freq=110 level=0.2\nnode h {HANG} after=10\n\
+         node m audio.mix\nnode out audio.out\nnode quiet audio.sine freq=440 level=0\n\
+         wire quiet.audio -> h.audio\nwire h.audio -> m.a\nwire saw.audio -> m.b\n\
+         wire m.audio -> out.audio\n"
+    )
+}
+
+#[test]
+fn a_plugin_that_hangs_in_a_render_stops_its_node_and_the_render_ends() {
+    let s = Scratch::new("hang-render");
+    s.scan();
+    let patch = s.write("hang.oj", &hanging());
+    let out = format!("{patch}.wav");
+    let mut child = s
+        .command(
+            &[
+                "render",
+                &patch,
+                "--seconds",
+                "1",
+                "--rate",
+                "48000",
+                "--out",
+                &out,
+            ],
+            &[("OJ_PLUGIN_STALL_MS", "500")],
+        )
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("oj runs");
+    // The host beats on from its other threads: without a watch on the
+    // block itself the render would wait for ever.
+    let began = Instant::now();
+    while child.try_wait().unwrap().is_none() {
+        if began.elapsed() > Duration::from_secs(60) {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("the render waited for ever on a plugin that hangs");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let output = child.wait_with_output().unwrap();
+    let mut said = String::from_utf8_lossy(&output.stdout).into_owned();
+    said.push_str(&String::from_utf8_lossy(&output.stderr));
+    assert!(
+        !output.status.success(),
+        "a stopped node fails the render: {said}"
+    );
+    assert!(
+        said.contains("node 'h' stopped: its plugin hung: a block did not come back in 0.5 s"),
+        "{said}"
+    );
+    let (got, _) = read_wav(Path::new(&out));
+    assert_eq!(got.len(), 48_000, "the whole second was rendered");
+    assert!(
+        got[got.len() - 4800..].iter().any(|x| x.abs() > 0.1),
+        "the saw plays to the end"
+    );
+}
+
+#[test]
+fn a_served_plugin_that_hangs_is_stopped_and_restarts() {
+    let s = Scratch::new("hang-serve");
+    s.scan();
+    let patch = s.write("hang.oj", &hanging());
+    let mut served = Serving::start_with(&s, &patch, &[], &[("OJ_PLUGIN_STALL_MS", "500")]);
+    let said = served.wait_for("plugins", "stopped", Duration::from_secs(20));
+    assert!(
+        said.contains("its plugin hung: a block did not come back in 0.5 s"),
+        "{said}"
+    );
+    let before = served.tell(&["time"]);
+    std::thread::sleep(Duration::from_millis(300));
+    assert_ne!(before, served.tell(&["time"]), "the engine plays on");
+    // The person recovers: the plugin is told not to hang so soon, and a
+    // restart starts a new host that keeps running.
+    let said = served.tell(&["set", "h.after", "100000"]);
+    assert!(said.contains("undo set h.after 10"), "{said}");
+    let said = served.tell(&["restart", "h"]);
+    assert!(said.trim_end().ends_with("ok"), "{said}");
+    served.wait_for("plugins", "running", Duration::from_secs(20));
+    std::thread::sleep(Duration::from_secs(1));
+    let said = served.tell(&["plugins"]);
+    assert!(said.contains("running"), "{said}");
+    served.stop();
+}
+
 #[test]
 fn a_patch_whose_plugin_is_missing_keeps_its_wires_values_and_state() {
     let s = Scratch::new("missing");

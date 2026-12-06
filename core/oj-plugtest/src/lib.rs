@@ -1,5 +1,5 @@
 //! CLAP plugins for the tests of the `oj` plugin path, so that they need no
-//! plugin from anyone else. One library holds six:
+//! plugin from anyone else. One library holds seven:
 //!
 //! - `org.openjammer.test.gain`, an effect: stereo in and out, each sample
 //!   times the parameter `Gain` (0 to 2), applied on the frame its change
@@ -17,6 +17,8 @@
 //!   [`DELAY`] frames late, times `Level`, and says so as its latency.
 //! - `org.openjammer.test.many`, an effect with [`MANY`] parameters, `Level 1`
 //!   to `Level 200`: its sound is times `Level 1` and times `Level 150`.
+//! - `org.openjammer.test.hang`, an effect that lets its sound through and
+//!   never returns from block number `After`, as a plugin that hangs.
 //!
 //! The gain, the tone, the delay and the many have an editor that floats in
 //! a window of its own: a real X11 window when a display can be reached, and
@@ -74,31 +76,35 @@ enum Which {
     Slow,
     Delay,
     Many,
+    Hang,
 }
 
-const IDS: [&str; 6] = [
+const IDS: [&str; 7] = [
     "org.openjammer.test.gain",
     "org.openjammer.test.tone",
     "org.openjammer.test.crash",
     "org.openjammer.test.slow",
     "org.openjammer.test.delay",
     "org.openjammer.test.many",
+    "org.openjammer.test.hang",
 ];
-const NAMES: [&str; 6] = [
+const NAMES: [&str; 7] = [
     "Test Gain",
     "Test Tone",
     "Test Crash",
     "Test Slow",
     "Test Delay",
     "Test Many",
+    "Test Hang",
 ];
-const WHICH: [Which; 6] = [
+const WHICH: [Which; 7] = [
     Which::Gain,
     Which::Tone,
     Which::Crash,
     Which::Slow,
     Which::Delay,
     Which::Many,
+    Which::Hang,
 ];
 
 /// How many parameters `org.openjammer.test.many` has: more than a kind
@@ -132,7 +138,7 @@ impl Which {
             Which::Tone => Some((0, 0.125)),
             Which::Delay => Some((0, 0.5)),
             Which::Many => Some((149, 0.75)),
-            Which::Crash | Which::Slow => None,
+            Which::Crash | Which::Slow | Which::Hang => None,
         }
     }
 
@@ -146,6 +152,7 @@ impl Which {
             Which::Slow => (b"Delay", 0.0, 100.0, 0.0),
             Which::Delay => (b"Level", 0.0, 1.0, 1.0),
             Which::Many => (b"Level 1", 0.0, 1.0, 1.0),
+            Which::Hang => (b"After", 0.0, 100_000.0, 100.0),
         }
     }
 }
@@ -273,6 +280,12 @@ impl<'a> PluginAudioProcessor<'a, Shared, Main<'a>> for Voice<'a> {
         self.blocks += 1;
         if which == Which::Crash && self.blocks as f64 >= self.shared.value() {
             std::process::abort();
+        }
+        if which == Which::Hang && self.blocks as f64 >= self.shared.value() {
+            // Never come back: only ending the process ends this.
+            loop {
+                std::thread::sleep(std::time::Duration::from_secs(1));
+            }
         }
         if which == Which::Slow {
             let ms = self.shared.value();

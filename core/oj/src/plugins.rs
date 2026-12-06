@@ -59,6 +59,13 @@ const PROBE_PATIENCE: Duration = Duration::from_secs(20);
 /// How long opening a plugin, or giving or taking its state, may take.
 const OPEN_PATIENCE: Duration = Duration::from_secs(30);
 
+/// How long one block may be in a plugin's host before the plugin is taken
+/// to hang, unless `OJ_PLUGIN_STALL_MS` says otherwise. The host beats from
+/// a thread of its own, so a plugin stuck in a block does not stop the beat:
+/// this is what sees it. Generous, as a plugin may load what it needs on
+/// its first block, or wait on its editor.
+const STALL: Duration = Duration::from_secs(10);
+
 /// A plugin a kind stands for.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Plugin {
@@ -1341,6 +1348,8 @@ struct Node {
     latency: u32,
     /// The host's beat when it was last seen to move.
     beat: (u32, Instant),
+    /// When the last block was posted.
+    posted: Instant,
     /// A value the editor gave a parameter that the patch does not have
     /// yet, by port, with when it was given: the patch's value is not sent
     /// over it until the two agree or [`HELD`] has passed.
@@ -1365,6 +1374,9 @@ pub struct Hosts {
     pub live: bool,
     /// How long a live block may take in the host.
     pub deadline: Duration,
+    /// How long a block may be in the host, live or not, before its plugin
+    /// is taken to hang and its host is ended.
+    pub stall: Duration,
     processes: HashMap<PathBuf, Process>,
     nodes: HashMap<String, Node>,
     next: u32,
@@ -1391,9 +1403,15 @@ impl Hosts {
             .map_or(Duration::from_millis(2), |ms| {
                 Duration::from_secs_f64(ms / 1000.0)
             });
+        let stall = std::env::var("OJ_PLUGIN_STALL_MS")
+            .ok()
+            .and_then(|ms| ms.parse::<f64>().ok())
+            .filter(|ms| *ms > 0.0)
+            .map_or(STALL, |ms| Duration::from_secs_f64(ms / 1000.0));
         Hosts {
             live: false,
             deadline,
+            stall,
             processes: HashMap::new(),
             nodes: HashMap::new(),
             next: 1,
@@ -1488,6 +1506,7 @@ impl Hosts {
                     late: 0,
                     latency: 0,
                     beat: (0, Instant::now()),
+                    posted: Instant::now(),
                     held: vec![None; plugin.params.len()],
                     editor: false,
                     confined: false,
@@ -1866,9 +1885,13 @@ impl Hosts {
         self.stopped.push((node.to_string(), why));
     }
 
-    /// Whether the host of a node is still there and still beating. A host
-    /// whose beat has not moved for two seconds is taken to hang, and ended.
+    /// Whether the host of a node is still there, still beating, and still
+    /// getting through its blocks. A host whose beat has not moved for two
+    /// seconds is taken to hang, and so is one that has held a block of
+    /// this node for longer than [`Hosts::stall`]: its plugin is stuck in
+    /// it, though the host's other threads go on.
     fn alive(&mut self, node: &str) -> Result<(), String> {
+        let stall = self.stall;
         let Some(n) = self.nodes.get_mut(node) else {
             return Ok(());
         };
@@ -1887,6 +1910,12 @@ impl Hosts {
                 n.beat = (beat, Instant::now());
             } else if n.beat.1.elapsed() > Duration::from_secs(2) {
                 return Err("its plugin host hung: it stopped beating for 2 s".to_string());
+            }
+            if region.done() != n.seq && n.posted.elapsed() > stall {
+                return Err(format!(
+                    "its plugin hung: a block did not come back in {} s",
+                    stall.as_secs_f64()
+                ));
             }
         }
         Ok(())
@@ -2119,6 +2148,7 @@ impl Hosts {
         n.seq = n.seq.wrapping_add(1);
         n.blocks += 1;
         let seq = n.seq;
+        n.posted = Instant::now();
         region.post(seq);
         let done = match live {
             true => region.wait_done(seq, Instant::now() + deadline),
