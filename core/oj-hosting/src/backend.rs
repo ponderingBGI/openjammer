@@ -152,7 +152,8 @@ pub trait HostedBackend: Send {
     fn drain_param_gestures(&mut self, _into: &mut Vec<ParamGesture>) {}
 
     /// Open the plugin's own editor in a floating window of its own, titled
-    /// `title`, and show it. `[main-thread]`.
+    /// `title`, and show it; an editor that is open already is shown again,
+    /// to bring it forward. `[main-thread]`.
     fn editor_open(&mut self, _title: &str) -> Result<(), String> {
         Err("this plugin has no editor that this host can show".to_string())
     }
