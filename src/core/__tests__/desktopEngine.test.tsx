@@ -17,7 +17,7 @@ import { useCoreRuntime } from '../coreRuntime';
 import { desktopEngineView, patchName, statusView } from '../coreStatusView';
 import { isDesktopCore, type CoreTarget } from '../coreSwitch';
 import { askDesktopProject, tauriBridge, type DesktopBridge } from '../desktopBridge';
-import { followDesktopEngine, type DesktopEngineStatus } from '../desktopEngine';
+import { followDesktopEngine, type DesktopEngineStatus, type StampedEngineStatus } from '../desktopEngine';
 
 afterEach(() => {
     cleanup();
@@ -31,49 +31,49 @@ const door = (port: number, word: string): CoreTarget => ({ url: `ws://127.0.0.1
 const running = (target: CoreTarget, pid = 1, patch = PATCH): DesktopEngineStatus => ({ state: 'running', patch, door: target, pid, restarts: 0 });
 
 /** An app whose status and events the test drives. */
-function fakeApp(first: DesktopEngineStatus | Error) {
-    let handler: ((status: DesktopEngineStatus) => void) | null = null;
+function fakeApp(first: StampedEngineStatus | Error | (() => Promise<StampedEngineStatus>)) {
+    let handler: ((status: StampedEngineStatus) => void) | null = null;
     const invoke = vi.fn(async (command: string) => {
         if (command !== 'core_engine_status') return null;
         if (first instanceof Error) throw first;
+        if (typeof first === 'function') return first();
         return first;
     });
     const unlisten = vi.fn();
     const bridge: DesktopBridge = {
         invoke: invoke as DesktopBridge['invoke'],
-        listen: (async (event: string, h: (status: DesktopEngineStatus) => void) => {
+        listen: (async (event: string, h: (status: StampedEngineStatus) => void) => {
             expect(event).toBe('core-engine');
             handler = h;
             return unlisten;
         }) as DesktopBridge['listen'],
     };
-    return { bridge, invoke, unlisten, say: (status: DesktopEngineStatus) => handler?.(status) };
+    return { bridge, invoke, unlisten, say: (status: StampedEngineStatus) => handler?.(status) };
 }
 
-function fakeStart() {
-    const retarget = vi.fn(() => Promise.resolve());
+/** A page whose first conversation never finishes unless the test says so. */
+function fakeOpen() {
+    const retarget = vi.fn(() => new Promise<void>(() => {}));
     const binding = { session: { retarget } } as unknown as CoreGraphBinding;
-    let resolve: (b: CoreGraphBinding) => void = () => {};
-    const start = vi.fn((_target: CoreTarget) => new Promise<CoreGraphBinding>((r) => { resolve = r; }));
-    return { start, retarget, binding, ready: async () => { resolve(binding); await Promise.resolve(); await Promise.resolve(); } };
+    const open = vi.fn((_target: CoreTarget) => binding);
+    return { open, retarget, binding };
 }
 
 describe('following the app’s engine', () => {
     it('waits while the engine starts, then connects to its door', async () => {
         const app = fakeApp({ state: 'starting', patch: PATCH, attempt: 1 });
-        const page = fakeStart();
-        await followDesktopEngine(app.bridge, { start: page.start });
-        expect(page.start).not.toHaveBeenCalled();
+        const page = fakeOpen();
+        await followDesktopEngine(app.bridge, { open: page.open });
+        expect(page.open).not.toHaveBeenCalled();
         expect(useCoreRuntime.getState().engine).toEqual({ state: 'starting', patch: PATCH, attempt: 1 });
         app.say(running(door(41000, 'first')));
-        expect(page.start).toHaveBeenCalledWith(door(41000, 'first'));
+        expect(page.open).toHaveBeenCalledWith(door(41000, 'first'));
     });
 
     it('takes each new door after a restart, without anyone pasting it', async () => {
         const app = fakeApp(running(door(41000, 'first')));
-        const page = fakeStart();
-        const follow = await followDesktopEngine(app.bridge, { start: page.start });
-        await page.ready();
+        const page = fakeOpen();
+        const follow = await followDesktopEngine(app.bridge, { open: page.open });
         expect(follow.binding()).toBe(page.binding);
         app.say({ state: 'restarting', patch: PATCH, attempt: 1, maxAttempts: 5, inMs: 500, reason: 'the engine stopped (ended by signal 9)' });
         expect(page.retarget).not.toHaveBeenCalled();
@@ -82,25 +82,46 @@ describe('following the app’s engine', () => {
         // The same door again is not a reason to reconnect.
         app.say(running(door(42000, 'second'), 2));
         expect(page.retarget).toHaveBeenCalledTimes(1);
-        expect(page.start).toHaveBeenCalledTimes(1);
+        expect(page.open).toHaveBeenCalledTimes(1);
     });
 
-    it('takes a door that came while it was still connecting to the first', async () => {
+    it('takes a door that came while the first conversation never finished', async () => {
+        // The engine greeted, then died before its first snapshot: that
+        // conversation never settles, and the new door must still be taken.
         const app = fakeApp(running(door(41000, 'first')));
-        const page = fakeStart();
-        await followDesktopEngine(app.bridge, { start: page.start });
+        const page = fakeOpen();
+        await followDesktopEngine(app.bridge, { open: page.open });
+        app.say({ state: 'restarting', patch: PATCH, attempt: 1, maxAttempts: 5, inMs: 500, reason: 'the engine stopped' });
         app.say(running(door(43000, 'later'), 3));
-        expect(page.retarget).not.toHaveBeenCalled();
-        await page.ready();
         expect(page.retarget).toHaveBeenCalledWith(door(43000, 'later'));
+        expect(page.open).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not let a late answer or event replace a newer status', async () => {
+        // The answer to asking was made before the restart but arrives after
+        // the event that names the new door.
+        let answer: (status: StampedEngineStatus) => void = () => {};
+        const app = fakeApp(() => new Promise((r) => { answer = r; }));
+        const page = fakeOpen();
+        const following = followDesktopEngine(app.bridge, { open: page.open });
+        await Promise.resolve();
+        app.say({ ...running(door(42000, 'second'), 2), seq: 4 });
+        answer({ ...running(door(41000, 'first')), seq: 2 });
+        await following;
+        expect(page.open).toHaveBeenCalledWith(door(42000, 'second'));
+        app.say({ ...running(door(41000, 'first')), seq: 3 });
+        expect(page.open).toHaveBeenCalledTimes(1);
+        expect(page.retarget).not.toHaveBeenCalled();
+        expect(useCoreRuntime.getState().engine).toEqual(running(door(42000, 'second'), 2));
+        app.say({ state: 'restarting', patch: PATCH, attempt: 1, maxAttempts: 5, inMs: 500, reason: 'r', seq: 5 });
+        expect(useCoreRuntime.getState().engine).toMatchObject({ state: 'restarting' });
     });
 
     it('loads afresh when the app serves another patch', async () => {
         const app = fakeApp(running(door(41000, 'first')));
-        const page = fakeStart();
+        const page = fakeOpen();
         const reload = vi.fn();
-        await followDesktopEngine(app.bridge, { start: page.start, reload });
-        await page.ready();
+        await followDesktopEngine(app.bridge, { open: page.open, reload });
         app.say({ state: 'starting', patch: '/music/set/set.oj', attempt: 1 });
         expect(reload).toHaveBeenCalledTimes(1);
         // Nothing more is done on this page.
@@ -110,19 +131,19 @@ describe('following the app’s engine', () => {
 
     it('says so when the app cannot say where its engine is', async () => {
         const app = fakeApp(new Error('state not managed'));
-        const page = fakeStart();
-        await followDesktopEngine(app.bridge, { start: page.start });
+        const page = fakeOpen();
+        await followDesktopEngine(app.bridge, { open: page.open });
         expect(useCoreRuntime.getState()).toMatchObject({ status: 'closed', detail: expect.stringContaining('state not managed') });
     });
 
     it('stops listening when asked', async () => {
         const app = fakeApp({ state: 'starting', patch: PATCH, attempt: 1 });
-        const page = fakeStart();
-        const follow = await followDesktopEngine(app.bridge, { start: page.start });
+        const page = fakeOpen();
+        const follow = await followDesktopEngine(app.bridge, { open: page.open });
         follow.stop();
         expect(app.unlisten).toHaveBeenCalled();
         app.say(running(door(41000, 'first')));
-        expect(page.start).not.toHaveBeenCalled();
+        expect(page.open).not.toHaveBeenCalled();
     });
 });
 

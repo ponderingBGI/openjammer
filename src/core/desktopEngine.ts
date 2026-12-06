@@ -10,7 +10,10 @@
  * its session to each new door, and loads afresh when the app serves another
  * patch. The word never goes into the address.
  *
- * The shapes mirror `src-tauri/src/core_engine/supervisor.rs` (`EngineStatus`).
+ * The shapes mirror `src-tauri/src/core_engine/supervisor.rs` (`EngineStatus`,
+ * sent as `Stamped`: with `seq`, which counts up with each change, so a status
+ * that arrives late, as an event or as the answer to asking, is not applied
+ * over a newer one).
  */
 
 import type { CoreGraphBinding } from './coreGraph';
@@ -26,12 +29,19 @@ export type DesktopEngineStatus =
     | { state: 'gave-up'; patch: string; attempts: number; reason: string }
     | { state: 'stopped'; patch: string };
 
+/** A status as the app sends it: with its place in the order of changes. */
+export type StampedEngineStatus = DesktopEngineStatus & { seq?: number };
+
 /** The event the app sends each status on. */
 export const ENGINE_EVENT = 'core-engine';
 
 export interface DesktopFollowOptions {
-    /** Connect the interface to a door (`startCoreMode`). */
-    start: (target: CoreTarget) => Promise<CoreGraphBinding>;
+    /**
+     * Attach the interface to a door and start connecting in the background
+     * (`openCoreMode`); the binding is needed at once, so a newer door can
+     * retarget a first conversation that never finished.
+     */
+    open: (target: CoreTarget) => CoreGraphBinding;
     /** Load the page afresh: the app serves another patch. */
     reload?: () => void;
 }
@@ -40,7 +50,7 @@ export interface DesktopFollowOptions {
 export interface DesktopFollow {
     /** Stop listening to the app. */
     stop(): void;
-    /** The binding once the first door was reached. */
+    /** The binding once the first door was named. */
     binding(): CoreGraphBinding | null;
 }
 
@@ -54,7 +64,8 @@ export async function followDesktopEngine(bridge: DesktopBridge, options: Deskto
     const reload = options.reload ?? (() => window.location.reload());
     let patch: string | undefined;
     let binding: CoreGraphBinding | null = null;
-    let starting: Promise<void> | null = null;
+    /** The newest status applied. */
+    let seq = -1;
     /** The door the session talks to (or is being started on). */
     let current: CoreTarget | null = null;
     /** The newest door the app named. */
@@ -64,17 +75,12 @@ export async function followDesktopEngine(bridge: DesktopBridge, options: Deskto
     const follow = () => {
         if (!latest || stopped) return;
         if (!binding) {
-            if (starting) return;
-            const target = latest;
-            current = target;
-            starting = options.start(target).then((made) => {
-                binding = made;
-                starting = null;
-                follow();
-            }, (error: unknown) => {
-                starting = null;
+            current = latest;
+            try {
+                binding = options.open(latest);
+            } catch (error) {
                 useCoreRuntime.setState({ status: 'closed', detail: error instanceof Error ? error.message : String(error) });
-            });
+            }
             return;
         }
         if (current && sameDoor(current, latest)) return;
@@ -84,8 +90,14 @@ export async function followDesktopEngine(bridge: DesktopBridge, options: Deskto
         });
     };
 
-    const apply = (status: DesktopEngineStatus) => {
+    const apply = (stamped: StampedEngineStatus) => {
         if (stopped) return;
+        if (stamped.seq !== undefined) {
+            if (stamped.seq <= seq) return;
+            seq = stamped.seq;
+        }
+        const { seq: _seq, ...rest } = stamped;
+        const status = rest as DesktopEngineStatus;
         useCoreRuntime.setState({ engine: status });
         if (patch !== undefined && status.patch && status.patch !== patch) {
             // Another patch: a fresh page, with its own history.
@@ -99,9 +111,9 @@ export async function followDesktopEngine(bridge: DesktopBridge, options: Deskto
         follow();
     };
 
-    const unlisten = await bridge.listen<DesktopEngineStatus>(ENGINE_EVENT, apply);
+    const unlisten = await bridge.listen<StampedEngineStatus>(ENGINE_EVENT, apply);
     try {
-        apply(await bridge.invoke<DesktopEngineStatus>('core_engine_status'));
+        apply(await bridge.invoke<StampedEngineStatus>('core_engine_status'));
     } catch (error) {
         useCoreRuntime.setState({ status: 'closed', detail: `the app did not say where its engine is: ${error instanceof Error ? error.message : String(error)}` });
     }

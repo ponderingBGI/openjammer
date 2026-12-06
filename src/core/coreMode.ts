@@ -12,7 +12,7 @@ import { CoreLivePanel } from '../components/Nodes/CoreLiveFaces';
 import { CoreOutputs } from '../components/Nodes/CoreOutputs';
 import { toggleCoreTransport, usePillTransport } from './coreTransport';
 
-export { startCoreMode } from './coreGraph';
+export { openCoreMode, startCoreMode } from './coreGraph';
 export { followDesktopEngine } from './desktopEngine';
 export { tauriBridge } from './desktopBridge';
 

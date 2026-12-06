@@ -69,7 +69,8 @@ if (isCoreMode() && isDesktopCore(window.location)) {
       provideCoreParts(core.CORE_PARTS)
       const bridge = core.tauriBridge()
       if (!bridge) throw new Error('desktop=1 is the desktop app’s page: this is not the desktop app')
-      void core.followDesktopEngine(bridge, { start: core.startCoreMode })
+      // Mounting does not wait for the engine; a failure to follow it is said.
+      core.followDesktopEngine(bridge, { open: (target) => core.openCoreMode(target).binding }).catch(coreUnreachable)
     })
     .catch(coreUnreachable)
     .then(mount)
