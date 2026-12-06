@@ -275,21 +275,25 @@ fn unconfined_allowed(id: &str, required: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// The folder of the toolchain `rustc` resolves to, asked once.
+/// The folder of the toolchain `rustc` resolves to. One that was found is
+/// not asked for again; a missing one is looked for at each build, so a
+/// compiler installed while `oj serve` runs is confined like any other.
 fn toolchain() -> Option<&'static PathBuf> {
-    static TOOLCHAIN: OnceLock<Option<PathBuf>> = OnceLock::new();
-    TOOLCHAIN
-        .get_or_init(|| {
-            let out = Command::new("rustc")
-                .env_clear()
-                .envs(toolchain_env())
-                .args(["--print", "sysroot"])
-                .output()
-                .ok()?;
-            let path = PathBuf::from(String::from_utf8(out.stdout).ok()?.trim());
-            (out.status.success() && crate::confine::rustc_in(&path).is_file()).then_some(path)
-        })
-        .as_ref()
+    static TOOLCHAIN: OnceLock<PathBuf> = OnceLock::new();
+    if let Some(found) = TOOLCHAIN.get() {
+        return Some(found);
+    }
+    let out = Command::new("rustc")
+        .env_clear()
+        .envs(toolchain_env())
+        .args(["--print", "sysroot"])
+        .output()
+        .ok()?;
+    let path = PathBuf::from(String::from_utf8(out.stdout).ok()?.trim());
+    if !(out.status.success() && crate::confine::rustc_in(&path).is_file()) {
+        return None;
+    }
+    Some(TOOLCHAIN.get_or_init(|| path))
 }
 
 /// A kind and where it came from.
