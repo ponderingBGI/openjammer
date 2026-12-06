@@ -69,6 +69,16 @@ const OPEN_PATIENCE: Duration = Duration::from_secs(30);
 /// its first block, or wait on its editor.
 const STALL: Duration = Duration::from_secs(10);
 
+/// A number of milliseconds an environment variable gives, when it is one
+/// a duration can be: positive and finite. `inf` or `1e300` is not.
+fn millis_from_env(name: &str) -> Option<Duration> {
+    let ms = std::env::var(name).ok()?.parse::<f64>().ok()?;
+    match ms > 0.0 {
+        true => Duration::try_from_secs_f64(ms / 1000.0).ok(),
+        false => None,
+    }
+}
+
 /// A plugin a kind stands for.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Plugin {
@@ -986,6 +996,12 @@ fn probe_in(host: &Path, file: &Path, dir: &Path) -> Result<Vec<Probed>, Unprobe
             Err(_) => break,
         }
     }
+    // The helper that confines the host did not start it: nothing is
+    // known of the plugin.
+    let refused = format!("{}\t", crate::confine::WORKER_REFUSED);
+    if let Some(why) = text.lines().find_map(|l| l.strip_prefix(refused.as_str())) {
+        return Err(Unprobed::Host(why.to_string()));
+    }
     if !status.success() {
         // A probe that failed says why; one that crashed says nothing.
         let said = text.lines().find_map(|l| l.strip_prefix("failed\t"));
@@ -1058,7 +1074,14 @@ pub fn scan(dirs: &[PathBuf], index: &Path, host: &Path) -> Result<Scanned, Stri
                         .kinds
                         .iter()
                         .all(|k| index.join(k).join(PLUGIN_FILE).is_file())
-                    && known.others.iter().all(|k| keep.contains(k)) =>
+                    && known.others.iter().all(|k| keep.contains(k))
+                    // and every plugin it won still its own: a file before
+                    // it may have taken one over since.
+                    && known.kinds.iter().all(|k| {
+                        !keep.contains(k)
+                            && read_kind(&index.join(k))
+                                .is_ok_and(|(_, _, p)| p.file.as_deref() == Some(file.as_path()))
+                    }) =>
             {
                 scanned.known += 1;
                 match &known.failed {
@@ -1513,18 +1536,8 @@ pub struct Hosts {
 impl Hosts {
     /// No plugins yet, for blocks of up to `max_block` frames.
     pub fn new(max_block: usize) -> Hosts {
-        let deadline = std::env::var("OJ_PLUGIN_DEADLINE_MS")
-            .ok()
-            .and_then(|ms| ms.parse::<f64>().ok())
-            .filter(|ms| *ms > 0.0)
-            .map_or(Duration::from_millis(2), |ms| {
-                Duration::from_secs_f64(ms / 1000.0)
-            });
-        let stall = std::env::var("OJ_PLUGIN_STALL_MS")
-            .ok()
-            .and_then(|ms| ms.parse::<f64>().ok())
-            .filter(|ms| *ms > 0.0)
-            .map_or(STALL, |ms| Duration::from_secs_f64(ms / 1000.0));
+        let deadline = millis_from_env("OJ_PLUGIN_DEADLINE_MS").unwrap_or(Duration::from_millis(2));
+        let stall = millis_from_env("OJ_PLUGIN_STALL_MS").unwrap_or(STALL);
         Hosts {
             live: false,
             deadline,
@@ -2049,7 +2062,9 @@ impl Hosts {
             } else if n.beat.1.elapsed() > Duration::from_secs(2) {
                 return Err("its plugin host hung: it stopped beating for 2 s".to_string());
             }
-            if region.done() != n.seq && n.posted.elapsed() > stall {
+            // The time first: a block that came back in time is then seen
+            // as done, however late this thread looks.
+            if n.posted.elapsed() > stall && region.done() != n.seq {
                 return Err(format!(
                     "its plugin hung: a block did not come back in {} s",
                     stall.as_secs_f64()

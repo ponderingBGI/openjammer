@@ -270,6 +270,26 @@ fn a_host_that_cannot_start_leaves_no_plugin_out() {
 }
 
 #[test]
+fn a_host_its_helper_cannot_run_leaves_no_plugin_out() {
+    let s = Scratch::new("host-not-run");
+    // There, but not a program: the helper that confines the host cannot
+    // become it, and says so rather than look like a plugin that crashed.
+    let host = s.write("not-a-program", "no");
+    let (ok, said) = s.oj_with(
+        &["plugins", "scan", "--dir", &s.path("clap")],
+        &[("OJ_PLUGHOST", host.as_str())],
+    );
+    assert!(
+        !ok && said.contains("the plugin host: cannot run"),
+        "{said}"
+    );
+    let said = s.scan();
+    assert!(said.contains("in 1 files probed now"), "{said}");
+    assert!(!said.contains("left out"), "{said}");
+    assert!(indexed(&s, GAIN));
+}
+
+#[test]
 fn a_helper_a_plugin_leaves_behind_does_not_hold_up_a_scan() {
     let s = Scratch::new("helper");
     std::fs::rename(
@@ -284,6 +304,24 @@ fn a_helper_a_plugin_leaves_behind_does_not_hold_up_a_scan() {
         "the scan waited for the helper: {said}"
     );
     assert!(indexed(&s, GAIN), "what the probe said is read: {said}");
+    // The helper was there to wait for: a `sleep` with the fixture's length.
+    #[cfg(target_os = "linux")]
+    {
+        // `oj_plugtest::HELPER_SLEEP`.
+        let wanted = "sleep\x0030.017\0";
+        let helpers: Vec<u32> = std::fs::read_dir("/proc")
+            .unwrap()
+            .flatten()
+            .filter(|e| {
+                std::fs::read(e.path().join("cmdline")).is_ok_and(|c| c == wanted.as_bytes())
+            })
+            .filter_map(|e| e.file_name().to_string_lossy().parse().ok())
+            .collect();
+        assert!(!helpers.is_empty(), "the fixture started no helper");
+        for pid in helpers {
+            let _ = Command::new("kill").arg(pid.to_string()).status();
+        }
+    }
 }
 
 #[test]
@@ -298,6 +336,22 @@ fn a_plugin_in_two_files_is_found_in_the_other_when_one_goes() {
     std::fs::remove_file(s.0.join("clap/a-first.clap")).unwrap();
     let said = s.scan();
     assert!(indexed(&s, GAIN), "{said}");
+    assert!(plugin().contains("oj-test.clap"), "{}", plugin());
+}
+
+#[test]
+fn a_plugin_a_new_file_took_over_goes_back_when_that_file_goes() {
+    let s = Scratch::new("taken-over");
+    let plugin = || std::fs::read_to_string(s.0.join("index").join(GAIN).join("plugin")).unwrap();
+    s.scan();
+    assert!(plugin().contains("oj-test.clap"), "{}", plugin());
+    // A file earlier in order comes, and takes the plugin over.
+    std::fs::copy(&built().1, s.0.join("clap/a-first.clap")).unwrap();
+    s.scan();
+    assert!(plugin().contains("a-first.clap"), "{}", plugin());
+    // It goes: the plugin is the first file's again, which is still there.
+    std::fs::remove_file(s.0.join("clap/a-first.clap")).unwrap();
+    s.scan();
     assert!(plugin().contains("oj-test.clap"), "{}", plugin());
 }
 
@@ -504,6 +558,24 @@ fn a_host_no_node_plays_in_ends() {
         std::thread::sleep(Duration::from_millis(20));
     }
     assert!(hosts_of(pid).is_empty(), "the host lives on with no node");
+}
+
+#[test]
+fn a_time_setting_that_is_no_duration_is_left_at_its_default() {
+    let s = Scratch::new("bad-times");
+    s.scan();
+    let patch = gain_patch(&s, "p.oj", false);
+    let out = s.path("p.wav");
+    for (name, value) in [
+        ("OJ_PLUGIN_STALL_MS", "inf"),
+        ("OJ_PLUGIN_DEADLINE_MS", "1e300"),
+    ] {
+        let (ok, said) = s.oj_with(
+            &["render", &patch, "--seconds", "0.1", "--out", &out],
+            &[(name, value)],
+        );
+        assert!(ok, "{name}={value}: {said}");
+    }
 }
 
 #[test]
@@ -1684,13 +1756,30 @@ fn a_change_made_in_a_plugin_editor_comes_back_as_one_undoable_edit() {
     assert!(said.contains("editor=closed"), "{said}");
 }
 
+/// A display no X server is on: no socket for it in the file system, none
+/// in the abstract namespace and no TCP port.
+fn unused_display() -> String {
+    let unix = std::fs::read_to_string("/proc/net/unix").unwrap_or_default();
+    let tcp = std::fs::read_to_string("/proc/net/tcp").unwrap_or_default()
+        + &std::fs::read_to_string("/proc/net/tcp6").unwrap_or_default();
+    (90..1000)
+        .find(|n| {
+            let socket = format!("/tmp/.X11-unix/X{n}");
+            let port = format!(":{:04X} ", 6000 + n);
+            !Path::new(&socket).exists() && !unix.contains(&socket) && !tcp.contains(&port)
+        })
+        .map(|n| format!(":{n}"))
+        .expect("a display number nothing uses")
+}
+
 #[test]
 fn an_editor_opens_as_a_stub_when_the_display_cannot_be_reached() {
     let s = Scratch::new("no-display");
     s.scan();
     let patch = gain_patch(&s, "g.oj", false);
     // A display is named, and nothing answers there.
-    let served = Serving::start_with(&s, &patch, &[], &[("DISPLAY", ":97")]);
+    let display = unused_display();
+    let served = Serving::start_with(&s, &patch, &[], &[("DISPLAY", display.as_str())]);
     served.wait_for("plugins", "running", Duration::from_secs(20));
     let said = served.tell(&["editor-open", "g"]);
     assert!(said.trim_end().ends_with("ok"), "{said}");

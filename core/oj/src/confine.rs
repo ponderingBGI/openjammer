@@ -139,6 +139,10 @@ fn confine(_: &Path, _: &Path) -> Result<bool, String> {
 /// Printed on the worker helper's first line of stderr when it could not
 /// confine itself.
 pub const WORKER_UNCONFINED: &str = "oj: the worker is not confined on this system";
+/// Said on the worker helper's standard output, before a tab and why, when
+/// it did not start its program: so that a caller tells the helper's own
+/// failure from one of the program it runs.
+pub const WORKER_REFUSED: &str = "oj-worker-refused";
 
 /// The worker helper: `oj __worker <scratch> <kind folder> net|no-net
 /// [--read <folder>]... [--write <folder>]... -- <program> [argument ...]`.
@@ -168,6 +172,7 @@ pub fn worker_helper(mut args: impl Iterator<Item = OsString>) -> i32 {
     if !confined {
         if must == "must" {
             eprintln!("{WORKER_UNCONFINED}, and {REQUIRE} is set, so it was not started");
+            println!("{WORKER_REFUSED}\tit cannot be confined on this system, and it must be");
             return 1;
         }
         eprintln!("{WORKER_UNCONFINED}");
@@ -185,7 +190,9 @@ pub fn worker_helper(mut args: impl Iterator<Item = OsString>) -> i32 {
         Ok(status) => return status.code().unwrap_or(1),
         Err(e) => e,
     };
-    eprintln!("cannot run {}: {failed}", PathBuf::from(program).display());
+    let why = format!("cannot run {}: {failed}", PathBuf::from(program).display());
+    eprintln!("{why}");
+    println!("{WORKER_REFUSED}\t{why}");
     1
 }
 

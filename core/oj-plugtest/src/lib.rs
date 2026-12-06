@@ -41,7 +41,7 @@
 //! A library whose file name holds `crash-on-scan` aborts as soon as it is
 //! loaded, to test that a scan survives it; one whose name holds
 //! `helper-on-scan` starts a process that outlives it and holds its standard
-//! output open for 30 seconds.
+//! output open for 30 seconds: `sleep` [`HELPER_SLEEP`].
 
 use std::ffi::CStr;
 use std::fmt::Write as _;
@@ -174,6 +174,9 @@ pub const MANY: u32 = 200;
 /// How many frames late `org.openjammer.test.delay` plays: not a whole
 /// number of blocks, so a delay that is off by a block shows.
 pub const DELAY: usize = 100;
+
+/// How long the process a `helper-on-scan` file starts sleeps, in seconds.
+pub const HELPER_SLEEP: &str = "30.017";
 
 /// The highest sample rate the plugins start at: each refuses to activate
 /// above it, as a plugin may.
@@ -931,7 +934,10 @@ impl Entry for TestEntry {
         // A helper that outlives whoever loaded the library, holding its
         // standard output open, as some plugins' licence checkers do.
         if path.is_some_and(|p| p.to_string_lossy().contains("helper-on-scan")) {
-            let _ = std::process::Command::new("sleep").arg("30").spawn();
+            // An odd length, by which the test finds it.
+            let _ = std::process::Command::new("sleep")
+                .arg(HELPER_SLEEP)
+                .spawn();
         }
         Ok(Self {
             factory: PluginFactoryWrapper::new(TestFactory::new()),
