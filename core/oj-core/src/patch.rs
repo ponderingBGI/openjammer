@@ -308,8 +308,16 @@ impl Patch {
     }
 }
 
-/// A patch holds only numbers its text form can carry.
+/// A patch holds only numbers and blob names its text form can carry.
 pub(crate) fn finite(port: &str, value: &Const) -> Result<(), Error> {
+    if let Const::Blob { name, .. } = value {
+        if !name.is_empty() && !crate::text::is_name(name) {
+            return Err(Error::new(format!(
+                "{port}: the name after a blob's hash is letters, digits, '.', '_' and '-' \
+                 (found '{name}')"
+            )));
+        }
+    }
     let ok = match value {
         Const::Number(v) => v.is_finite(),
         Const::Colour(parts) => parts.iter().all(|v| v.is_finite()),
@@ -517,6 +525,26 @@ set lp.cutoff 800
         assert_eq!(crate::hash::hex(hash), hex);
         assert_eq!(name, "kick.wav");
         assert_eq!(patch.nodes[0].sets[0].1.type_name(), "bytes");
+        // A name its text form cannot carry is refused when it is set too.
+        let mut held = patch.clone();
+        for name in ["a name", "a/b"] {
+            let set = Op::Set {
+                port: PortRef::parse("kick.sample").unwrap(),
+                value: Const::Blob {
+                    hash: *hash,
+                    name: name.into(),
+                },
+            };
+            assert!(held.apply(&set).is_err(), "{name}");
+        }
+        let set = Op::Set {
+            port: PortRef::parse("kick.sample").unwrap(),
+            value: Const::Blob {
+                hash: *hash,
+                name: "snare.wav".into(),
+            },
+        };
+        assert!(held.apply(&set).is_ok());
         for wrong in [
             "blob:12ab",
             &alloc::format!("blob:{}", hex.to_uppercase()),
