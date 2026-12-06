@@ -16,6 +16,7 @@ mod ai;
 mod auth;
 mod backup;
 mod bridge;
+mod core_engine;
 mod engine;
 mod sandbox;
 mod updater;
@@ -1024,6 +1025,14 @@ fn install_panic_hook() {
 /// panics on a missing audio device (the headless/CI path) — it simply leaves
 /// the host idle until a device is present.
 pub fn run() {
+    // Core mode (`--core [PATCH]`, `OPENJAMMER_CORE=1`): the app serves a patch
+    // with the new core's `oj serve` instead of building the old engine. Off by
+    // default; `core_engine::locate::CORE_BY_DEFAULT` is the one switch.
+    let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    let core_launch = core_engine::launch_from(
+        &args,
+        std::env::var_os(core_engine::locate::CORE_ENV).as_deref(),
+    );
     // The native auto-updater plugin is registered on Win + Linux, and on macOS
     // once the build is notarized (the `apple-notarized` feature — see
     // OWNER-PROVISIONING.md §4). A non-notarized macOS build ships a manual `.dmg`
@@ -1035,6 +1044,13 @@ pub fn run() {
         all(target_os = "macos", feature = "apple-notarized")
     ))]
     let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+    // The folder chooser behind core mode's Open and New. Used from Rust only.
+    let builder = if core_launch.is_some() {
+        builder.plugin(tauri_plugin_dialog::init())
+    } else {
+        builder
+    };
+    let app_core_launch = core_launch.clone();
     // Justified panic (Phase-4 scoped panic guard): top-level app bring-up. A
     // failure to generate the Tauri context / start the event loop is a fatal
     // startup bug with no recoverable in-app fallback — there is no instrument yet
@@ -1051,7 +1067,7 @@ pub fn run() {
                 updater::install_on_quit(window.app_handle());
             }
         })
-        .setup(|app| {
+        .setup(move |app| {
             // Bring up the off-RT structured logging sink (human stderr + a
             // daily-rolling NDJSON file under the platform log dir) and PARK its
             // flush guard in managed state for the process lifetime — dropping the
@@ -1068,6 +1084,30 @@ pub fn run() {
                     install_panic_hook();
                     log_dir_for_store = Some(log_dir);
                 }
+            }
+
+            // Core mode: the new core's engine runs in its own process, and the
+            // old one is not built at all (it would hold the sound card too).
+            // Its commands answer "state not managed" instead.
+            if let Some(launch) = &core_launch {
+                let core = core_engine::setup(app, launch);
+                app.manage(core);
+                app.manage(PluginEditorState::default());
+                app.manage(PluginWindowShellState::default());
+                app.manage(ai::WarmChildState::default());
+                app.manage(bridge::BridgeState::default());
+                app.manage::<updater::UpdateGateState>(std::sync::Arc::new(
+                    ojcore_native::UpdateGate::new(),
+                ));
+                #[cfg(any(
+                    windows,
+                    target_os = "linux",
+                    all(target_os = "macos", feature = "apple-notarized")
+                ))]
+                app.manage(updater::PendingUpdate::default());
+                app.manage(updater::AutoUpdateConfig::default());
+                open_main_window(app, Some(core_engine::CORE_PAGE))?;
+                return Ok(());
             }
 
             // Build the backend, then attach the L3 durable LOCAL log store
@@ -1116,6 +1156,7 @@ pub fn run() {
             // The native mirror of the auto-update preference (toggle + channel),
             // read by the install-after-close handler. Synced from the UI on mount.
             app.manage(updater::AutoUpdateConfig::default());
+            open_main_window(app, None)?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -1192,8 +1233,45 @@ pub fn run() {
             updater::update_set_config,
             updater::update_status,
             update_backup,
-            update_rollback
+            update_rollback,
+            core_engine::core_engine_status,
+            core_engine::core_engine_restart,
+            core_engine::core_project
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running OpenJammer tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building OpenJammer tauri application")
+        .run(move |app, event| {
+            // The engine never outlives the app: stopped politely here (it
+            // tidies its files up), and on Linux killed by the kernel if the
+            // app dies without getting here.
+            if let tauri::RunEvent::Exit = event {
+                if app_core_launch.is_some() {
+                    if let Some(core) = app.try_state::<core_engine::CoreState>() {
+                        core.stop();
+                    }
+                }
+            }
+        });
+}
+
+/// Open the main window from its `tauri.conf.json` entry (which has
+/// `create: false`, so it is made here), on `page` when one is given: core
+/// mode opens it on [`core_engine::CORE_PAGE`] so the interface never starts
+/// on the old engine first.
+fn open_main_window(
+    app: &tauri::App,
+    page: Option<&str>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut config = app
+        .config()
+        .app
+        .windows
+        .first()
+        .cloned()
+        .ok_or("tauri.conf.json names no main window")?;
+    if let Some(page) = page {
+        config.url = WebviewUrl::App(page.into());
+    }
+    WebviewWindowBuilder::from_config(app.handle(), &config)?.build()?;
+    Ok(())
 }

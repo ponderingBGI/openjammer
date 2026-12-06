@@ -172,16 +172,30 @@ pub fn update_is_pending(gate: tauri::State<'_, UpdateGateState>) -> bool {
 /// state immediately before the gate's atomic transition.
 #[tauri::command]
 pub fn update_try_install(
+    app: tauri::AppHandle,
     gate: tauri::State<'_, UpdateGateState>,
-    engine: tauri::State<'_, BackendState>,
 ) -> Result<bool, String> {
-    let running = engine
-        .0
-        .lock()
-        .map_err(|_| "engine backend mutex poisoned".to_string())?
-        .is_running();
+    let running = audio_active(&app)?;
     gate.set_audio_active(running);
     Ok(gate.try_begin_install())
+}
+
+/// Whether an install now could cut sound off. The old engine says whether it
+/// runs. In core mode (no old engine) an engine process that is up, or coming
+/// back up, counts as playing: the core cannot be asked yet whether it is idle
+/// (parity item D3), and a held note beats a glitch.
+fn audio_active(app: &tauri::AppHandle) -> Result<bool, String> {
+    use tauri::Manager;
+    if let Some(engine) = app.try_state::<BackendState>() {
+        return Ok(engine
+            .0
+            .lock()
+            .map_err(|_| "engine backend mutex poisoned".to_string())?
+            .is_running());
+    }
+    Ok(app
+        .try_state::<crate::core_engine::CoreState>()
+        .is_some_and(|core| core.engine_alive()))
 }
 
 // --- the real updater plugin seam (Win + Linux only) -------------------------
@@ -380,12 +394,7 @@ pub fn update_install_if_idle(app: tauri::AppHandle) -> Result<bool, String> {
         if !can_native_auto_update() {
             return Ok(false);
         }
-        let running = app
-            .state::<BackendState>()
-            .0
-            .lock()
-            .map_err(|_| "engine backend mutex poisoned".to_string())?
-            .is_running();
+        let running = audio_active(&app)?;
         let gate = app.state::<UpdateGateState>();
         gate.set_audio_active(running);
         if !gate.try_begin_install() {
