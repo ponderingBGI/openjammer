@@ -366,7 +366,7 @@ A client says `hello oj 1` and then one request a line. `oj tell` does the greet
 | `time` | `time <frame heard now> <frames made> <sample rate>`: the frames of the patch, counted from its start |
 | `notes` | `notes taken=<n> late=<n> most_late_ms=<ms> waiting=<n>`, then `midi <n> "<name>"` for each MIDI input that is open |
 | `missing` | `missing blob:<hash>[:name] (read by <node.port>, ...)` for each blob the patch names whose bytes are not here |
-| `plugins` | `plugin <node> <kind> starting\|running\|stopped\|missing latency=<frames> blocks=<n> late=<n> pid=<host> editor=open\|closed "<name or why>"` for each node of a plugin kind (see [Plugins](#plugins)), then `latency <frames>`: how late the patch's sound is |
+| `plugins` | `plugin <node> <kind> starting\|running\|stopped\|missing latency=<frames> blocks=<n> late=<n> pid=<host> editor=open\|closed confined=yes\|no "<name or why>"` for each node of a plugin kind (see [Plugins](#plugins)), then `latency <frames>`: how late the patch's sound is |
 | `editor-open <node>`, `editor-close <node>` | `ok`: the plugin's own editor opens in a floating window, or closes; everyone hears `editor <node> open\|closed` |
 | `params <node>` | `param <node> <index> <name> port\|more` for each parameter of a plugin node, ports and those reached by name in `more` |
 | `expose <node> <name or index>`, `hide <node> <port>` | `ok`: the parameter becomes a port of the plugin kind in this patch, or goes back to `more`; everyone hears `exposed <node>.<port>` or `hidden <node>.<port>` |
