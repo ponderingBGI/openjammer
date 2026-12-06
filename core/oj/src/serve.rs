@@ -728,7 +728,6 @@ impl Service {
             };
             let mut prints = Vec::new();
             for (node, blob) in printed {
-                let node = self.player.engine().program().nodes[node as usize].clone();
                 if self.shown.get(&node) != Some(&blob) {
                     let text = String::from_utf8_lossy(&blob).into_owned();
                     prints.push(format!("print {node} {}", Const::Text(text)));
@@ -793,15 +792,20 @@ impl Service {
     }
 
     /// Run one audio block and every tick that falls in it. What the
-    /// `ctl.print` nodes read comes back.
-    fn block(&mut self) -> Vec<(u32, oj_core::Blob)> {
+    /// `ctl.print` nodes read comes back, by node id: a request heard
+    /// before the next block may change the program, and its numbers.
+    fn block(&mut self) -> Vec<(String, oj_core::Blob)> {
         let mut printed = Vec::new();
         self.player.advance(BLOCK, &mut |sandbox, _seconds| {
             sandbox.probed.clear();
             sandbox.pictured.clear();
             printed.append(&mut sandbox.printed);
         });
-        printed
+        let nodes = &self.player.engine().program().nodes;
+        let named = printed.into_iter();
+        named
+            .map(|(node, blob)| (nodes[node as usize].clone(), blob))
+            .collect()
     }
 
     /// Make blocks while the ring to the device has room, and put each on
@@ -812,7 +816,7 @@ impl Service {
     /// Before each block the requests that came and the messages of MIDI
     /// devices are taken in, so that a note is in time for the block that
     /// holds its frame and not one call later.
-    fn play(&mut self, rx: Option<&Receiver<Said>>) -> Vec<(u32, oj_core::Blob)> {
+    fn play(&mut self, rx: Option<&Receiver<Said>>) -> Vec<(String, oj_core::Blob)> {
         let mut printed = Vec::new();
         let most = self.sound.as_ref().map_or(0, |s| s.format().ahead / BLOCK);
         for _ in 0..most {

@@ -330,3 +330,29 @@ fn devices_are_listed_and_a_wrong_request_is_refused_clearly() {
     assert!(ok && said.contains("audio off"), "{said}");
     serving.stop(&patch);
 }
+
+#[test]
+fn a_print_node_taken_out_while_playing_is_not_looked_for_after() {
+    let scratch = Scratch::new("print-gone");
+    // Prints every block, and the last node of the program: taken out
+    // between two blocks of one pass, its number is past the program's end.
+    let patch = scratch.write(
+        "say.oj",
+        "node osc audio.sine\nnode out audio.out\nwire osc.audio -> out.audio\n\
+         node a ctl.print rate=1000 text=\"a\"\n",
+    );
+    let serving = Serving::start(&patch, &["--device", "null", "--latency", "40"]);
+    std::thread::sleep(Duration::from_millis(200));
+    for i in 0..40 {
+        let (ok, said) = oj(&[
+            "tell",
+            &patch,
+            &format!("node z{i} ctl.print rate=1000 text=\"{i}\""),
+        ]);
+        assert!(ok, "{said}");
+        std::thread::sleep(Duration::from_millis(15));
+        let (ok, said) = oj(&["tell", &patch, &format!("del z{i}")]);
+        assert!(ok, "the engine ended: {said}");
+    }
+    serving.stop(&patch);
+}
