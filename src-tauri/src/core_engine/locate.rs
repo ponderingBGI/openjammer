@@ -125,7 +125,7 @@ pub fn patch_in(path: &Path, create: bool) -> Result<PathBuf, String> {
     }
 }
 
-fn folder_name(path: &Path) -> String {
+pub(crate) fn folder_name(path: &Path) -> String {
     path.file_name()
         .map(|n| n.to_string_lossy().trim().to_string())
         .filter(|n| !n.is_empty() && n != "." && n != "..")
