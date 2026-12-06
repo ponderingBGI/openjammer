@@ -206,6 +206,8 @@ function hear(line) {
     case "op":
       apply(state.patch, rest);
       drawSoon();
+      // The node played may be the one taken out: the keys move on.
+      showPlay();
       break;
     case "layout":
       apply(state.layout, rest);
@@ -228,7 +230,11 @@ function hear(line) {
     case "played": {
       // Another client played a node this page plays: its keys light up.
       const [node, what, key] = rest.split(" ");
-      if (node === played.node && (what === "on" || what === "off")) light(Number(key), what === "on" ? 1 : -1);
+      if (node !== played.node || (what !== "on" && what !== "off")) break;
+      // Another client let all its keys go: which those were is not said,
+      // so every light goes out but those of keys this page holds.
+      if (key === "all") showOwnLights();
+      else light(Number(key), what === "on" ? 1 : -1);
       break;
     }
   }
@@ -262,6 +268,7 @@ async function load() {
   state.made.clear();
   state.watched.clear();
   draw();
+  showPlay();
   if (!shown) fit();
   shown = true;
 }
@@ -2000,11 +2007,22 @@ function releaseMidi(input) {
   }
 }
 
+// Light only the keys this page holds on the node it plays: what other
+// clients held on another node, or let go of together, is not shown.
+function showOwnLights() {
+  played.lit.clear();
+  for (const { node, key } of played.down.values()) if (node === played.node) light(key, 1);
+  for (const { node, key } of played.notes.values()) if (node === played.node) light(key, 1);
+  for (const el of playBar.querySelectorAll("[data-key]")) el.classList.toggle("down", played.lit.has(Number(el.dataset.key)));
+}
+
 function showPlay() {
   const node = target();
   if (played.node && played.node !== node) {
     releaseAll();
     releaseMidi();
+    played.node = node;
+    showOwnLights();
   }
   played.node = node;
   playButton.setAttribute("aria-pressed", String(played.on));
@@ -2077,7 +2095,10 @@ addEventListener(
     event.stopImmediatePropagation();
     played.down.delete(event.code);
     light(held.key, -1);
-    note(held.node, `off ${held.key}`);
+    // Two keys of the computer can play one pitch: it stops when neither
+    // is down.
+    const still = [...played.down.values()].some((h) => h.node === held.node && h.key === held.key);
+    if (!still) note(held.node, `off ${held.key}`);
   },
   true,
 );
