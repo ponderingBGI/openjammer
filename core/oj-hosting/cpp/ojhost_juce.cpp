@@ -75,8 +75,24 @@ struct Host {
     Host() { formats.addDefaultFormats(); }
 };
 
+// JUCE's message thread, kept when the host is made on it. JUCE's own
+// `MessageManager::isThisTheMessageThread` takes a mutex, and a plugin's
+// listeners are called on the audio thread too: they compare with this.
+std::atomic<Thread::ThreadID> messageThread { nullptr };
+
+bool onMessageThread() {
+    const auto known = messageThread.load (std::memory_order_acquire);
+    return known != nullptr && known == Thread::getCurrentThreadId();
+}
+
 Host& host() {
-    static Host* h = new Host();
+    static Host* h = [] {
+        auto* made = new Host();
+        // The thread that first calls in, which the initialiser above made
+        // JUCE's message thread.
+        messageThread.store (Thread::getCurrentThreadId(), std::memory_order_release);
+        return made;
+    }();
     return *h;
 }
 
@@ -246,7 +262,7 @@ struct Gestures final : AudioProcessorParameter::Listener {
             return;
         }
         if (std::abs (known[i].exchange (value, std::memory_order_relaxed) - value) < 1.0e-7f) return;
-        if (MessageManager::existsAndIsCurrentThread()) {
+        if (onMessageThread()) {
             push ({ 1, (uint32_t) index, (double) value });
         } else {
             // The audio thread: no lock, no memory. The latest value waits.
@@ -258,7 +274,7 @@ struct Gestures final : AudioProcessorParameter::Listener {
 
     void parameterGestureChanged (int index, bool starting) override {
         if (index < 0 || index >= count || muted.load (std::memory_order_relaxed) || ! told[(size_t) index]) return;
-        if (! MessageManager::existsAndIsCurrentThread()) return;
+        if (! onMessageThread()) return;
         push ({ starting ? 0u : 2u, (uint32_t) index, 0.0 });
     }
 
