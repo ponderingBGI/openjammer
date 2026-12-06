@@ -301,7 +301,11 @@ describe('CoreSession', () => {
         await session.connect();
         await session.watch('lfo.value');
         const statuses: string[] = [];
-        session.on('status', (status) => statuses.push(status));
+        expect(session.hasSnapshot).toBe(true);
+        // While it is away and until it has read the patch again, what it
+        // holds is not known to be what the engine serves.
+        const known: boolean[] = [];
+        session.on('status', (status) => { statuses.push(status); known.push(session.hasSnapshot); });
         const pending = session.request('set lfo.rate 2');
         const loaded = new Promise((resolve) => session.on('loaded', resolve));
         engine.patch.push('node more ctl.lfo');
@@ -311,6 +315,8 @@ describe('CoreSession', () => {
         expect(await pending).toMatchObject({ ok: false, gone: true });
         await loaded;
         expect(statuses).toEqual(['retrying', 'live']);
+        expect(known).toEqual([false, false]);
+        expect(session.hasSnapshot).toBe(true);
         expect(engine.doors).toHaveLength(2);
         expect(engine.doors[1]!.heard).toEqual(['hello oj 1 secret', 'watch lfo.value', 'kinds', 'patch', 'layout']);
         expect(session.patch.nodes.has('more')).toBe(true);
