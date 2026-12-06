@@ -56,6 +56,9 @@ pub const UNCONFINED: &str = "OJ_PLUGINS_UNCONFINED";
 /// How long a probe of one file may take.
 const PROBE_PATIENCE: Duration = Duration::from_secs(20);
 
+// A state the host sends is kept as a blob.
+const _: () = assert!(oj_wire::MAX_STATE == oj_core::abi::MAX_BLOB);
+
 /// How long opening a plugin, or giving or taking its state, may take.
 const OPEN_PATIENCE: Duration = Duration::from_secs(30);
 
@@ -1278,7 +1281,7 @@ impl Process {
                 let answer = match fields.first().map(String::as_str) {
                     Some("state") => {
                         let len: usize = fields.get(2).and_then(|l| l.parse().ok()).unwrap_or(0);
-                        if len > oj_core::abi::MAX_BLOB {
+                        if len > oj_wire::MAX_STATE {
                             return;
                         }
                         let mut bytes = vec![0u8; len + 1];

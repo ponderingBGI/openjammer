@@ -34,6 +34,10 @@
 //! plugin could read that file, write beside it and open a TCP socket: the
 //! tests of the host's confinement read it.
 //!
+//! Every one refuses to activate above [`MAX_RATE`]. With `OJ_TEST_THREADS`
+//! naming a file, each adds a line to it when it stops processing, saying
+//! whether that was on the thread that processed, as CLAP asks.
+//!
 //! A library whose file name holds `crash-on-scan` aborts as soon as it is
 //! loaded, to test that a scan survives it; one whose name holds
 //! `helper-on-scan` starts a process that outlives it and holds its standard
@@ -171,6 +175,10 @@ pub const MANY: u32 = 200;
 /// number of blocks, so a delay that is off by a block shows.
 pub const DELAY: usize = 100;
 
+/// The highest sample rate the plugins start at: each refuses to activate
+/// above it, as a plugin may.
+pub const MAX_RATE: f64 = 192_000.0;
+
 impl Which {
     /// Whether it plays the tone: the tone, or the tone that takes MIDI.
     fn tone(self) -> bool {
@@ -290,6 +298,8 @@ struct Voice<'a> {
     /// next goes.
     line: [Vec<f32>; 2],
     at: usize,
+    /// The thread the last block was processed on.
+    thread: Option<std::thread::ThreadId>,
 }
 
 struct Test;
@@ -317,6 +327,9 @@ impl<'a> PluginAudioProcessor<'a, Shared, Main<'a>> for Voice<'a> {
         config: PluginAudioConfiguration,
     ) -> Result<Self, PluginError> {
         let _ = main;
+        if config.sample_rate > MAX_RATE {
+            return Err(PluginError::Message("no rate above 192 kHz"));
+        }
         Ok(Self {
             shared,
             rate: config.sample_rate,
@@ -328,7 +341,28 @@ impl<'a> PluginAudioProcessor<'a, Shared, Main<'a>> for Voice<'a> {
             sounding: false,
             line: [vec![0.0; DELAY], vec![0.0; DELAY]],
             at: 0,
+            thread: None,
         })
+    }
+
+    fn stop_processing(&mut self) {
+        // CLAP calls this on the thread that processed: with
+        // `OJ_TEST_THREADS` naming a file, say whether it was.
+        let Some(path) = std::env::var_os("OJ_TEST_THREADS") else {
+            return;
+        };
+        let same = self.thread.is_none_or(|t| t == std::thread::current().id());
+        let line = format!(
+            "stop on the processing thread: {}\n",
+            if same { "yes" } else { "no" }
+        );
+        if let Ok(mut file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+        {
+            let _ = file.write_all(line.as_bytes());
+        }
     }
 
     fn process(
@@ -339,6 +373,7 @@ impl<'a> PluginAudioProcessor<'a, Shared, Main<'a>> for Voice<'a> {
     ) -> Result<ProcessStatus, PluginError> {
         let which = self.shared.which;
         self.blocks += 1;
+        self.thread = Some(std::thread::current().id());
         if which == Which::Crash && self.blocks as f64 >= self.shared.value() {
             std::process::abort();
         }

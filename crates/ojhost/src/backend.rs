@@ -64,6 +64,14 @@ pub trait HostedBackend: Send {
     /// here. After this, [`HostedBackend::latency_samples`] is authoritative.
     fn activate(&mut self, sample_rate: f32, max_block: usize);
 
+    /// Off-RT: whether the last [`HostedBackend::activate`] took. A plugin
+    /// may refuse to activate (a sample rate or block size it cannot run
+    /// at), and then every block it is given stays silent. The default
+    /// backend always activates.
+    fn is_active(&self) -> bool {
+        true
+    }
+
     /// CLAP audio-thread lifecycle boundary. Called immediately before the
     /// first process block in a run; never performs main-thread work.
     fn start_processing(&mut self) {}

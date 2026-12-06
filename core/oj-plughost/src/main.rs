@@ -253,6 +253,12 @@ fn run(
         }
         region.finish(seq);
     }
+    // CLAP has a plugin stop processing on the thread that processed, so
+    // it is done here, before this thread is joined, and not by `close`.
+    plugin
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .stop_processing();
 }
 
 /// A request from the engine, as the reader thread hands it on.
@@ -409,11 +415,7 @@ fn answer(
         ["state-get", n] => match instances.get(&number(n)) {
             Some(instance) => {
                 let plugin = instance.plugin.lock().unwrap_or_else(|e| e.into_inner());
-                let bytes = plugin.save_state_blob().bytes;
-                let mut answer = format!("state\t{n}\t{}\n", bytes.len()).into_bytes();
-                answer.extend_from_slice(&bytes);
-                answer.push(b'\n');
-                answer
+                state_answer(n, &plugin.save_state_blob().bytes)
             }
             None => format!("failed\t{n}\tno such instance\n").into_bytes(),
         },
@@ -449,6 +451,27 @@ fn answer(
     }
 }
 
+/// The most bytes of state the engine takes in one answer: a state is kept
+/// as a blob, and the engine's reader stops at a longer one.
+const MAX_STATE: usize = oj_wire::MAX_STATE;
+
+/// The answer to `state-get`: the bytes, or a failure when there are more
+/// than the engine takes, so that the engine stays able to read the answers
+/// that follow.
+fn state_answer(n: &str, bytes: &[u8]) -> Vec<u8> {
+    if bytes.len() > MAX_STATE {
+        return format!(
+            "failed\t{n}\tthe plugin's state is {} bytes, more than {MAX_STATE}\n",
+            bytes.len()
+        )
+        .into_bytes();
+    }
+    let mut answer = format!("state\t{n}\t{}\n", bytes.len()).into_bytes();
+    answer.extend_from_slice(bytes);
+    answer.push(b'\n');
+    answer
+}
+
 /// The main-thread work of every instance, and the lines that tell the
 /// engine what the plugins did.
 fn main_thread_work(instances: &mut HashMap<u32, Instance>, done: &Receiver<Did>) -> Vec<u8> {
@@ -462,15 +485,26 @@ fn main_thread_work(instances: &mut HashMap<u32, Instance>, done: &Receiver<Did>
         instance
             .timers
             .retain(|id, _| timers.iter().any(|(t, _)| t == id));
+        let mut fired = false;
         for (id, period) in timers {
+            let period = Duration::from_millis(period as u64);
+            // A new timer counts from when it is seen, not from the start
+            // of this pass, which the work above may have made long.
             let due = instance
                 .timers
                 .entry(id)
-                .or_insert(now + Duration::from_millis(period as u64));
-            if *due <= now {
-                *due = now + Duration::from_millis(period as u64);
-                plugin.on_timer(id);
+                .or_insert_with(|| Instant::now() + period);
+            if *due > now {
+                continue;
             }
+            // A timer an earlier one of this pass took away is not called.
+            if fired && !plugin.main_thread_waits().1.iter().any(|(t, _)| *t == id) {
+                instance.timers.remove(&id);
+                continue;
+            }
+            *due = now + period;
+            plugin.on_timer(id);
+            fired = true;
         }
         for (fd, flags) in ready(&fds) {
             plugin.on_fd(fd, flags);
@@ -585,6 +619,11 @@ fn open(
     }
     let mut plugin = HostedPlugin::load(desc, rate, block).map_err(|e| e.to_string())?;
     plugin.activate(rate, block);
+    if !plugin.is_active() {
+        return Err(format!(
+            "the plugin would not start at {rate} Hz in blocks of {block} frames"
+        ));
+    }
     region.set_latency(plugin.latency_samples());
     let region = Arc::new(region);
     let plugin = Arc::new(Mutex::new(plugin));
@@ -606,4 +645,23 @@ fn open(
         ids,
         timers: HashMap::new(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_state_too_large_for_the_engine_is_a_failure_not_bytes() {
+        // Zeroed and never touched: the pages are not made.
+        let big = vec![0u8; MAX_STATE + 1];
+        let said = String::from_utf8(state_answer("3", &big)).unwrap();
+        assert!(
+            said.starts_with("failed\t3\t"),
+            "{}",
+            &said[..said.len().min(80)]
+        );
+        assert!(said.ends_with('\n') && said.lines().count() == 1);
+        assert_eq!(state_answer("3", b"ab"), b"state\t3\t2\nab\n");
+    }
 }

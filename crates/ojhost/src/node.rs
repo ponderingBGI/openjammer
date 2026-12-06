@@ -147,6 +147,12 @@ impl HostedPlugin {
         self.backend.activate(sample_rate, max_block);
     }
 
+    /// Whether the plugin took its activation: one that refused it plays
+    /// nothing.
+    pub fn is_active(&self) -> bool {
+        self.backend.is_active()
+    }
+
     pub fn start_processing(&mut self) {
         self.backend.start_processing();
     }

@@ -413,6 +413,53 @@ fn an_effect_renders_to_the_sample() {
 }
 
 #[test]
+fn a_plugin_that_will_not_start_is_said_and_not_played_silent() {
+    let s = Scratch::new("inactive");
+    s.scan();
+    let patch = gain_patch(&s, "p.oj", false);
+    // The test plugins refuse to activate above 192 kHz.
+    let out = s.path("p.wav");
+    let (_, said) = s.oj(&[
+        "render",
+        &patch,
+        "--seconds",
+        "0.1",
+        "--rate",
+        "384000",
+        "--out",
+        &out,
+    ]);
+    assert!(
+        said.contains("did not open: the plugin would not start at 384000 Hz"),
+        "{said}"
+    );
+}
+
+#[test]
+fn a_plugin_stops_processing_on_the_thread_that_processed() {
+    let s = Scratch::new("threads");
+    s.scan();
+    let patch = gain_patch(&s, "p.oj", false);
+    let log = s.path("threads.txt");
+    let env = [
+        ("OJ_TEST_THREADS", log.as_str()),
+        ("OJ_PLUGINS_UNCONFINED", "1"),
+    ];
+    let served = Serving::start_with(&s, &patch, &[], &env);
+    served.wait_for("plugins", "running", Duration::from_secs(20));
+    // Taking the node away closes its plugin in the host, which goes on.
+    served.tell(&["del", "g"]);
+    let since = Instant::now();
+    let mut told = String::new();
+    while told.is_empty() && since.elapsed() < Duration::from_secs(10) {
+        std::thread::sleep(Duration::from_millis(20));
+        told = std::fs::read_to_string(&log).unwrap_or_default();
+    }
+    assert!(!told.is_empty(), "the plugin never stopped processing");
+    assert_eq!(told, "stop on the processing thread: yes\n");
+}
+
+#[test]
 fn a_wired_parameter_reaches_the_plugin_on_the_frame_of_its_block() {
     let s = Scratch::new("automation");
     s.scan();

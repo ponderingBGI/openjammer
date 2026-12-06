@@ -784,6 +784,10 @@ impl HostedBackend for ClapBackend {
         self.stopped = Some(stopped);
     }
 
+    fn is_active(&self) -> bool {
+        self.processor.is_some() || self.stopped.is_some()
+    }
+
     fn start_processing(&mut self) {
         if self.processor.is_none() {
             if let Some(stopped) = self.stopped.take() {

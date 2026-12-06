@@ -32,6 +32,9 @@ pub const MAX_EVENTS: usize = 256;
 pub const MAX_CHANNELS: u32 = 64;
 /// The longest block, in frames.
 pub const MAX_BLOCK: u32 = 8192;
+/// The most bytes of state a plugin host sends in one answer: a state is
+/// kept as a blob, and a blob holds at most this (`oj_core::abi::MAX_BLOB`).
+pub const MAX_STATE: usize = 1 << 28;
 
 const INS_AT: usize = 8;
 const OUTS_AT: usize = 12;

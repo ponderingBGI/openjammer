@@ -2,7 +2,8 @@
 //! plugin and back, and the processor time it costs on each side.
 //!
 //! ```text
-//! cargo build --release -p oj-plughost -p oj-plugtest --examples
+//! cargo build --release -p oj-plughost -p oj-plugtest
+//! cargo build --release -p oj-plughost --example hop
 //! cp target/release/liboj_plugtest.so /tmp/test.clap
 //! target/release/examples/hop target/release/oj-plughost \
 //!     /tmp/test.clap org.openjammer.test.gain 20000
