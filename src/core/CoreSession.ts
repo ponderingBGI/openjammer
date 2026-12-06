@@ -127,8 +127,8 @@ interface Waiting {
 }
 
 export class CoreSession {
-    readonly url: string;
-    private readonly word: string;
+    url: string;
+    private word: string;
     private readonly makeSocket: SocketFactory;
     private readonly reconnect: boolean;
     private readonly maxBackoffMs: number;
@@ -290,6 +290,35 @@ export class CoreSession {
         // Watches are per conversation: say them again after a reconnect.
         for (const ref of this.watched) void this.request(`watch ${ref}`);
         if (this.autoLoad) await this.load();
+    }
+
+    /**
+     * Talk to the engine at a new door, or with a new word: what a person does
+     * when the engine was started again (each start makes a new word, and it may
+     * listen on a new port). Whatever this session was doing is let go, and the
+     * conversation starts over: greeting, watches, snapshot.
+     */
+    retarget(target: { url?: string; word: string }): Promise<void> {
+        if (this.retryTimer) clearTimeout(this.retryTimer);
+        this.retryTimer = null;
+        const old = this.socket;
+        this.socket = null;
+        if (old) {
+            old.onopen = old.onmessage = old.onerror = old.onclose = null;
+            try {
+                old.close();
+            } catch {
+                // Already gone.
+            }
+        }
+        for (const request of this.waiting) request.done({ ok: false, lines: request.lines, reasons: [], gone: true });
+        this.waiting = [];
+        this.greeting = null;
+        this.url = target.url ?? this.url;
+        this.word = target.word;
+        this.tries = 0;
+        this.status = 'idle';
+        return this.connect();
     }
 
     /** End the conversation for good (no reconnect). */

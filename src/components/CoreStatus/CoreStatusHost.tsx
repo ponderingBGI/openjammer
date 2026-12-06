@@ -1,0 +1,78 @@
+/**
+ * The core's voice on screen (`?core=1` only): a banner while the page is not
+ * talking to the engine, and a toast for each refused edit, failing node or
+ * problem the engine reports. Uses the app's existing patterns: the oj-ui
+ * Banner (as the plugin bench does) and sonner toasts (as engine health does).
+ *
+ * When the engine turns the word away (it was started again, which makes a new
+ * word), the banner asks for the new door and reconnects to it.
+ */
+
+import { useEffect, useState } from 'react';
+import { toast } from 'sonner';
+import { Banner, Button, Input } from '@openjammer/oj-ui';
+import { useCoreRuntime } from '../../core/coreRuntime';
+import { noticeToast, parseDoor, statusView } from '../../core/coreStatusView';
+import './CoreStatusHost.css';
+
+export function CoreStatusHost() {
+    const binding = useCoreRuntime((state) => state.binding);
+    const status = useCoreRuntime((state) => state.status);
+    const detail = useCoreRuntime((state) => state.detail);
+    const [door, setDoor] = useState('');
+    const [wrongDoor, setWrongDoor] = useState(false);
+
+    useEffect(() => {
+        if (!binding) return undefined;
+        return binding.onNotice((notice) => {
+            const shown = noticeToast(notice);
+            if (!shown) return;
+            const show = shown.kind === 'error' ? toast.error : toast.warning;
+            show(shown.title, { id: shown.id, description: shown.description, duration: 6000 });
+        });
+    }, [binding]);
+
+    const view = statusView(status, detail);
+    if (!view || !binding) return null;
+
+    const reconnect = () => {
+        const target = parseDoor(door);
+        if (!target) {
+            setWrongDoor(true);
+            return;
+        }
+        setWrongDoor(false);
+        setDoor('');
+        const session = binding.session;
+        // The address keeps the new door, so a reload finds the engine again.
+        try {
+            const host = new URL(target.url ?? session.url).host;
+            window.history.replaceState(window.history.state, '', `${window.location.pathname}?core=1&engine=${host}#${target.word}`);
+        } catch {
+            // The address is a convenience; the session is what matters.
+        }
+        session.retarget(target).catch(() => {
+            // The banner shows what the session says next.
+        });
+    };
+
+    return <aside className="core-status" aria-label="Engine connection" data-core-status={status}>
+        <Banner
+            tone={view.tone}
+            title={view.title}
+            message={view.message}
+            actions={view.askForDoor
+                ? <form className="core-status__door" onSubmit={(event) => { event.preventDefault(); reconnect(); }}>
+                    <Input
+                        aria-label="New engine door"
+                        aria-invalid={wrongDoor || undefined}
+                        placeholder="ws://127.0.0.1:41234 word"
+                        value={door}
+                        onChange={(event) => setDoor(event.target.value)}
+                    />
+                    <Button type="submit" variant="primary">Reconnect</Button>
+                </form>
+                : undefined}
+        />
+    </aside>;
+}

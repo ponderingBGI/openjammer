@@ -159,20 +159,36 @@ export function genericDefinition(kind: Kind): NodeDefinition {
         ui: 'auto',
         defaultPorts: [],
         defaultData: { [AI_MANIFEST_PARAMS_KEY]: params },
-        dimensions: { width: 200, height: 70 + 34 * Math.max(1, kind.in.length, kind.out.length) },
+        dimensions: { width: 200, height: genericHeight(kind) },
         canEnter: false,
     };
+}
+
+/** The height of the live outputs list under a face (`CoreOutputs`). */
+function outputsHeight(kind: Kind | undefined): number {
+    const shown = kind?.out.filter((port) => port.flow === 'value').length ?? 0;
+    return shown ? 14 + 22 * shown : 0;
+}
+
+/**
+ * About how tall the generic face draws a kind: the header, a row per port,
+ * three dials a row, the outputs, the padding. Only the page's own layout uses
+ * it (`settle`), to keep cards it places from covering each other.
+ */
+function genericHeight(kind: Kind): number {
+    const dials = kind.in.filter(isNumberInput).length;
+    return 40 + 32 * Math.max(1, kind.in.length, kind.out.length) + 95 * Math.ceil(dials / 3) + outputsHeight(kind) + 24;
 }
 
 function sizeOf(model: CoreModel, id: string): { width: number; height: number } {
     const node = model.patch.nodes.get(id);
     const face = node ? faceForKind(node.kind) : undefined;
+    const kind = node ? model.kinds.get(node.kind) : undefined;
     if (face) {
         const dims = getNodeDefinition(face.type).dimensions;
-        return { width: dims?.width ?? 200, height: dims?.height ?? 150 };
+        return { width: dims?.width ?? 200, height: (dims?.height ?? 150) + outputsHeight(kind) };
     }
-    const kind = node ? model.kinds.get(node.kind) : undefined;
-    return { width: 200, height: kind ? 70 + 34 * Math.max(1, kind.in.length, kind.out.length) : 120 };
+    return { width: 200, height: kind ? genericHeight(kind) : 120 };
 }
 
 function placeOf(layout: CoreDoc, id: string): Position | undefined {

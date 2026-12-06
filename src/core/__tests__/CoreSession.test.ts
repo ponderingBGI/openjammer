@@ -188,6 +188,18 @@ describe('CoreSession', () => {
         expect(session.status).toBe('closed');
     });
 
+    it('starts over at a new door when told, after being turned away', async () => {
+        const engine = new FakeEngine();
+        const session = new CoreSession({ url: 'ws://127.0.0.1:1', word: 'old', socket: engine.open, maxBackoffMs: 1 });
+        await expect(session.connect()).rejects.toThrow(/turned the word away/);
+        await session.retarget({ url: 'ws://127.0.0.1:2', word: 'secret' });
+        expect(session.status).toBe('live');
+        expect(session.url).toBe('ws://127.0.0.1:2');
+        expect(engine.doors).toHaveLength(2);
+        expect(engine.doors[1]!.heard[0]).toBe('hello oj 1 secret');
+        expect(session.patch.nodes.has('lfo')).toBe(true);
+    });
+
     it('says a request cannot be made while it is not connected', async () => {
         const session = new CoreSession({ url: 'ws://x', word: 'w', socket: new FakeEngine().open });
         expect(await session.request('patch')).toMatchObject({ ok: false, gone: true });

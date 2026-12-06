@@ -208,7 +208,8 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         session.on('print', (node, text) => notice({ level: 'print', text, node })),
         session.on('status', (status: CoreStatus, detail?: string) => {
             useCoreRuntime.setState({ status, detail });
-            if (status === 'refused' || status === 'retrying') notice({ level: 'problem', text: detail ?? status });
+            // On screen as the status banner (CoreStatusHost); the log keeps the history.
+            if (status === 'refused' || status === 'retrying') log.warn(`engine ${status}: ${detail ?? ''}`);
         }),
     ];
 

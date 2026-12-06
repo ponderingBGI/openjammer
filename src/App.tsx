@@ -64,6 +64,7 @@ import { ExportHost } from './components/Export';
 import { PianoRollSurfaceHost } from './components/PianoRoll';
 import { logger } from './utils/log';
 import { isCoreMode } from './core/coreSwitch';
+import { CoreStatusHost } from './components/CoreStatus/CoreStatusHost';
 import { getInvoke } from './ai/tauri';
 import './styles/global.css';
 
@@ -682,6 +683,9 @@ function App() {
       {surface === 'canvas' && !showOnboarding && <HintBubble />}
       {surface === 'canvas' && <StepGrid />}
       {surface === 'canvas' && <HelpPanel />}
+
+      {/* On the core (`?core=1`): the engine connection and its refusals, on screen. */}
+      {isCoreMode() && <CoreStatusHost />}
 
       {/* MIDI Integration - device detection, browser, and node creation */}
       <MIDIIntegration />
