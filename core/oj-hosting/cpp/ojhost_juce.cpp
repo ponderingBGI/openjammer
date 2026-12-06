@@ -1000,7 +1000,11 @@ int32_t ojhost_editor_was_closed (OjPlugin* plugin) {
 int32_t ojhost_idle (void) {
     if (MessageManager::getInstanceWithoutCreating() == nullptr) return 0;
    #if JUCE_MAC
-    MessageManager::getInstance()->runDispatchLoopUntil (0);
+    // JUCE 8.0.4's macOS loop checks its deadline before it runs the run
+    // loop or reads an event, so 0 ms runs nothing. One millisecond runs
+    // the run loop once and reads one waiting event (each for at most a
+    // millisecond), and the host's main loop goes on a few ms later.
+    MessageManager::getInstance()->runDispatchLoopUntil (1);
    #else
     // What waits now, and no more: a plugin that keeps posting does not hold
     // the host's main loop.

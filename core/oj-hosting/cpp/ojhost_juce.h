@@ -164,8 +164,9 @@ void ojhost_editor_close(OjPlugin* plugin);
 int32_t ojhost_editor_was_closed(OjPlugin* plugin);
 
 /* [main] Run what JUCE has waiting: window events, timers, the plugins' own
- * main-thread work. Returns at once when there is nothing; returns 0 when
- * JUCE was never started in this process (nothing to run), else 1. */
+ * main-thread work. Returns at once when there is nothing (on macOS within
+ * about two milliseconds); returns 0 when JUCE was never started in this
+ * process (nothing to run), else 1. */
 int32_t ojhost_idle(void);
 
 /* [main] Unload. */
