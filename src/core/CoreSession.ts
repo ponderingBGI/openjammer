@@ -12,7 +12,8 @@
  *   `value`, `failed`, `print`, `problem`, `reloaded`, `audio muted|unmuted`,
  *   `underrun`, `played`, `midi opened|closed`, `missing`, `recorded` (a
  *   recorder's take), and for plugins `stopped`, `note`, `editor`, `edited`,
- *   `exposed`, `hidden`, `learned`; after `sync`, `stamped` / `layout stamped`.
+ *   `exposed`, `hidden`, `learned`; `transport <node> ...` when a transport
+ *   moves; after `sync`, `stamped` / `layout stamped`.
  *
  * It keeps no truth of its own beyond what the engine said, and it has no UI
  * dependency: the graph store's projection (`coreGraph.ts`) and the protocol
@@ -125,6 +126,13 @@ export interface CoreSessionEvents {
      * kinds are read again by the session itself, so faces get the new port.
      */
     ports: (what: 'exposed' | 'hidden' | 'learned', ref: string) => void;
+    /**
+     * A transport's status line, `transport <node> playing|paused|stopped|counting
+     * position=... bar=... beat=... bpm=... meter=... frame=...`: said to every
+     * client when a transport plays, pauses, seeks or changes tempo or meter,
+     * and in answer to a `transport` request. `rest` is the line after `transport `.
+     */
+    transport: (node: string, rest: string) => void;
 }
 
 type Listeners = { [K in keyof CoreSessionEvents]: Set<CoreSessionEvents[K]> };
@@ -191,7 +199,7 @@ export class CoreSession {
         failed: new Set(), print: new Set(), problem: new Set(), reloaded: new Set(),
         stamped: new Set(), layoutStamped: new Set(), muted: new Set(), underrun: new Set(),
         played: new Set(), midi: new Set(), missing: new Set(), recorded: new Set(), stopped: new Set(),
-        note: new Set(), editor: new Set(), edited: new Set(), ports: new Set(),
+        note: new Set(), editor: new Set(), edited: new Set(), ports: new Set(), transport: new Set(),
     };
 
     /** The current status. */
@@ -503,13 +511,17 @@ export class CoreSession {
                 if (gap > 0) this.emit('edited', rest.slice(0, gap), rest.slice(gap + 1));
                 return;
             }
-            case 'transport':
+            case 'transport': {
                 // `transport <node> <status> frame=<n>` answers a `transport`
                 // request, and is said to every client when a transport moves,
-                // seeks or changes tempo. The page reads a transport from its
-                // watched outputs, so the news is not an answer to anything else.
+                // seeks or changes tempo. Either way it is the truth of that
+                // moment, so it is told to listeners too; it belongs to no
+                // other request's answer.
                 if (this.waiting[0]?.line.startsWith('transport')) this.waiting[0].lines.push(said);
+                const gap = rest.indexOf(' ');
+                if (gap > 0) this.emit('transport', rest.slice(0, gap), rest);
                 return;
+            }
             case 'exposed':
             case 'hidden':
             case 'learned':
@@ -631,6 +643,28 @@ export class CoreSession {
      */
     note(line: string): Promise<CoreAnswer> {
         return this.request(line);
+    }
+
+    /**
+     * A `transport` request: with no verb, the status of each transport (or
+     * the one named); `play`, `pause`, `stop` and `seek <beats>` act at the
+     * next block and are not edits. Tempo, meter and loop are ops: set the
+     * transport's inputs through the edit path instead, so they are undone.
+     */
+    transport(words: string, node?: string): Promise<CoreAnswer> {
+        return this.request(['transport', node, words].filter(Boolean).join(' '));
+    }
+
+    /**
+     * Give a trigger to an event input (`node.port`), carrying `value` (1 when
+     * not said), on the first frame of the engine's next block, beside whatever
+     * is wired into it. Not an op: nothing is written or kept for undo.
+     */
+    fire(ref: string, value?: number): Promise<CoreAnswer> {
+        if (value !== undefined && !Number.isFinite(value)) {
+            return Promise.resolve({ ok: false, lines: [], reasons: ['a trigger carries a finite number'] });
+        }
+        return this.request(value === undefined ? `fire ${ref}` : `fire ${ref} ${value}`);
     }
 
     /** `time`: the frame heard now, the frames made and the rate. */

@@ -31,6 +31,7 @@ import { logger } from '../utils/log';
 import { CoreSession, type CoreStatus } from './CoreSession';
 import { useCoreRuntime } from './coreRuntime';
 import { attachCoreLive } from './coreLiveStore';
+import { attachCoreTransport } from './coreTransport';
 import { installCoreKeys, playedNode } from './coreKeys';
 import { CoreValueHub } from './coreValues';
 import type { CoreTarget } from './coreSwitch';
@@ -209,6 +210,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
 
     const offs = [
         attachCoreLive(session),
+        attachCoreTransport(session),
         installCoreKeys(
             session,
             () => playedNode(store.getState().selectedNodeIds, (id) => session.patch.nodes.get(id)?.kind),

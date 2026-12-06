@@ -1,5 +1,5 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const executor = {
     pauseContinuousSources: vi.fn(),
@@ -26,6 +26,11 @@ const { TransportPillHost } = await import('../TransportPillHost');
 const { parseBarBeat } = await import('../barBeat');
 const { resolveKeydown } = await import('../../../keymap/arbiter');
 const { buildBeatSong } = await import('../../../rigs');
+const { _resetCoreModeForTests } = await import('../../../core/coreSwitch');
+const { useCoreRuntime } = await import('../../../core/coreRuntime');
+const { useCoreLive } = await import('../../../core/coreLiveStore');
+const { useCoreTransport } = await import('../../../core/coreTransport');
+const { CoreValueHub } = await import('../../../core/coreValues');
 
 describe('parseBarBeat', () => {
     it('reads the positions a musician actually types', () => {
@@ -400,6 +405,126 @@ describe('TransportPillHost', () => {
             useUiViewStore.setState({ surface: 'pianoroll' });
             const { container } = render(<TransportPillHost onRequestAudio={vi.fn()} />);
             expect(container.querySelector('.oj-transport__hint')).toBeNull();
+        });
+    });
+
+    describe('on a served patch (core=1)', () => {
+        const transport = vi.fn(async (_words: string, _node?: string) => ({ ok: true, lines: [], reasons: [] }));
+        const mute = vi.fn(async (muted: boolean) => ({ audio: { muted } as never, answer: { ok: true, lines: [], reasons: [] } }));
+        const setInput = vi.fn(async () => true);
+        let say: (ref: string, value: string) => void = () => {};
+        let frames: Array<() => void> = [];
+
+        beforeEach(() => {
+            _resetCoreModeForTests(true);
+            const values = new Map<string, string>();
+            const listeners = new Set<(ref: string, value: string) => void>();
+            say = (ref, value) => {
+                values.set(ref, value);
+                for (const listener of listeners) listener(ref, value);
+            };
+            frames = [];
+            const session = {
+                status: 'live',
+                values,
+                kinds: new Map([['ctl.transport', { id: 'ctl.transport', in: [{ name: 'bpm', flow: 'value', type: 'number', min: 10, max: 999 }], out: [] }]]),
+                on: (_event: string, listener: (ref: string, value: string) => void) => {
+                    listeners.add(listener);
+                    return () => listeners.delete(listener);
+                },
+                watch: async () => ({ ok: true, lines: [], reasons: [] }),
+                unwatch: async () => ({ ok: true, lines: [], reasons: [] }),
+                transport,
+                mute,
+            };
+            const hub = new CoreValueHub(session as never, (flush) => void frames.push(flush));
+            useCoreRuntime.setState({ binding: { session, setInput } as never, hub, status: 'live' });
+            useCoreLive.setState({ audio: { muted: false } as never, audioKnown: true });
+            useCoreTransport.setState({
+                node: 'clock',
+                status: { node: 'clock', state: 'playing', position: 4, bar: 2, beat: 2, bpm: 96, meter: [3, 4], map: false },
+                asked: null,
+            });
+        });
+
+        afterEach(() => {
+            // Unmounted before the stores it reads are emptied.
+            cleanup();
+            _resetCoreModeForTests(undefined);
+            useCoreRuntime.setState({ binding: null, hub: null, status: 'idle' });
+            useCoreLive.setState({ audio: null, audioKnown: false });
+            useCoreTransport.setState({ node: null, status: null, asked: null });
+        });
+
+        it('plays and pauses the patch\'s transport, shows its tempo and its bar and beat', async () => {
+            await act(async () => {
+                render(<TransportPillHost onRequestAudio={vi.fn()} />);
+            });
+            expect(screen.getByRole('button', { name: 'Tempo 96 BPM' })).toBeInTheDocument();
+            const readout = screen.getByLabelText('Playhead at 2.2');
+            // While it rolls, the engine's watched bar and beat are written straight onto the readout.
+            act(() => {
+                say('clock.bar_number', '3');
+                say('clock.beat_number', '1');
+                for (const flush of frames.splice(0)) flush();
+            });
+            expect(readout.textContent).toBe('3.1');
+
+            await act(async () => {
+
+                fireEvent.click(screen.getByRole('button', { name: 'Pause' }));
+
+            });
+            expect(transport).toHaveBeenLastCalledWith('pause', 'clock');
+            // Shown at once, ahead of the engine's word.
+            expect(screen.getByRole('button', { name: 'Play' })).toBeInTheDocument();
+            await act(async () => {
+                fireEvent.click(screen.getByRole('button', { name: 'Play' }));
+            });
+            expect(transport).toHaveBeenLastCalledWith('play', 'clock');
+            expect(mute).not.toHaveBeenCalled();
+
+            await act(async () => {
+
+                fireEvent.click(screen.getByRole('button', { name: 'Return to start' }));
+
+            });
+            expect(transport).toHaveBeenLastCalledWith('seek 0', 'clock');
+        });
+
+        it('sets the tempo as an edit of the transport\'s bpm', async () => {
+            await act(async () => {
+                render(<TransportPillHost onRequestAudio={vi.fn()} />);
+            });
+            const tempo = screen.getByRole('button', { name: 'Tempo 96 BPM' });
+            await act(async () => {
+                fireEvent.keyDown(tempo, { key: 'ArrowUp' });
+            });
+            expect(setInput).toHaveBeenLastCalledWith('clock', 'bpm', '97', 'Set tempo');
+            await act(async () => {
+                fireEvent.keyDown(tempo, { key: 'Enter' });
+            });
+            const field = screen.getByRole('spinbutton', { name: 'Tempo in BPM' });
+            await act(async () => {
+                fireEvent.change(field, { target: { value: '132' } });
+            });
+            await act(async () => {
+                fireEvent.keyDown(field, { key: 'Enter' });
+            });
+            expect(setInput).toHaveBeenLastCalledWith('clock', 'bpm', '132', 'Set tempo');
+        });
+
+        it('holds the sound, as before, when the patch has no transport', async () => {
+            useCoreTransport.setState({ node: null, status: null, asked: null });
+            await act(async () => {
+                render(<TransportPillHost onRequestAudio={vi.fn()} />);
+            });
+            await act(async () => {
+                fireEvent.click(screen.getByRole('button', { name: 'Hold all sound' }));
+            });
+            expect(mute).toHaveBeenCalledWith(true);
+            expect(transport).not.toHaveBeenCalled();
+            expect(screen.getByRole('button', { name: /^Tempo/ }).getAttribute('title')).toBe('Add a Transport (ctl.transport) to set the tempo');
         });
     });
 });

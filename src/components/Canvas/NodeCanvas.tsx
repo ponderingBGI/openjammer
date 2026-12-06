@@ -46,7 +46,7 @@ import { useCollabStore } from '../../store/collabStore';
 import './NodeCanvas.css';
 import { runAction } from '../Shell/runAction';
 import { isCoreMode } from '../../core/coreSwitch';
-import { toggleCoreSound } from '../../core/coreLiveStore';
+import { toggleCoreTransport } from '../../core/coreTransport';
 import { useCoreRuntime } from '../../core/coreRuntime';
 
 /**
@@ -966,7 +966,7 @@ export function NodeCanvas() {
                 // Spacebar in config mode - toggle global play/pause for continuous sources
                 if (actionId === 'canvas.transport' && !e.repeat) {
                     e.preventDefault();
-                    if (isCoreMode()) toggleCoreSound(useCoreRuntime.getState().binding?.session ?? null);
+                    if (isCoreMode()) toggleCoreTransport(useCoreRuntime.getState().binding?.session ?? null);
                     else useTransportStore.getState().toggleGlobalPause();
                     return;
                 }

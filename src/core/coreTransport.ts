@@ -1,0 +1,209 @@
+/**
+ * The patch's transport, as the top pill plays it on the core.
+ *
+ * A served patch may hold a `ctl.transport` node: its clock of beats. When it
+ * does, the pill's play button and Space play and pause THAT (the first one,
+ * if there are several), its tempo is the transport's own and an edit of it is
+ * an op on the node's `bpm`, undone like any other edit, and its readout is the
+ * transport's bar and beat. Without one, the pill keeps holding and giving back
+ * the engine's sound card (`toggleCoreSound`).
+ *
+ * The truth is the engine's: a `transport <node> ...` line is said to every
+ * client whenever a transport plays, pauses, stops, seeks or changes tempo or
+ * meter, so a second canvas or `oj tell` moving it shows here at once. What
+ * this page asked for shows ahead of that line (`asked`), and is dropped as
+ * soon as the engine says anything, or refuses.
+ */
+
+import { create } from 'zustand';
+import type { CoreSession } from './CoreSession';
+import type { CoreGraphBinding } from './coreGraph';
+import { toggleCoreSound, useCoreLive } from './coreLiveStore';
+import { formatNumber, type CoreDoc } from './protocol';
+
+/** The kind that is a patch's clock of beats. */
+export const TRANSPORT_KIND = 'ctl.transport';
+
+/** What a transport is doing, as its status line says. */
+export type CoreTransportState = 'playing' | 'paused' | 'stopped' | 'counting';
+
+/** One `transport <node> ...` status line, read. */
+export interface CoreTransportStatus {
+    node: string;
+    state: CoreTransportState;
+    /** Beats from the start (beat 0 is the first beat of bar 1). */
+    position: number;
+    bar: number;
+    beat: number;
+    bpm: number;
+    /** Beats in a bar and the note that is one, `3/4` as `[3, 4]`. */
+    meter: [number, number];
+    /** Whether a tempo map sets the time: then a typed bar is not a beat count. */
+    map: boolean;
+}
+
+const STATES = new Set<CoreTransportState>(['playing', 'paused', 'stopped', 'counting']);
+
+/** Read the words after `transport ` in a status line. `null` when it is not one. */
+export function parseTransportLine(rest: string): CoreTransportStatus | null {
+    const [node, state, ...pairs] = rest.trim().split(/\s+/);
+    if (!node || !STATES.has(state as CoreTransportState)) return null;
+    const fields = new Map(pairs.map((pair) => {
+        const at = pair.indexOf('=');
+        return at < 0 ? [pair, ''] : [pair.slice(0, at), pair.slice(at + 1)];
+    }));
+    const number = (key: string, fallback: number) => {
+        const value = Number(fields.get(key));
+        return fields.has(key) && Number.isFinite(value) ? value : fallback;
+    };
+    const [n, d] = (fields.get('meter') ?? '4/4').split('/').map(Number);
+    return {
+        node,
+        state: state as CoreTransportState,
+        position: number('position', 0),
+        bar: number('bar', 1),
+        beat: number('beat', 1),
+        bpm: number('bpm', 120),
+        meter: [Number.isFinite(n) && n! > 0 ? n! : 4, Number.isFinite(d) && d! > 0 ? d! : 4],
+        map: fields.get('map') === 'given',
+    };
+}
+
+/** Whether the transport moves: playing, or counting in before it plays. */
+export function isRolling(state: CoreTransportState | undefined): boolean {
+    return state === 'playing' || state === 'counting';
+}
+
+/** The transport the pill plays: the patch's first `ctl.transport` node, in the order the patch holds them. */
+export function firstTransport(patch: CoreDoc): string | null {
+    for (const [id, node] of patch.nodes) if (node.kind === TRANSPORT_KIND) return id;
+    return null;
+}
+
+/** `bar.beat`, as the old pill shows a song's position. */
+export function barBeat(bar: number, beat: number): string {
+    return `${Math.max(1, Math.round(bar))}.${Math.max(1, Math.round(beat))}`;
+}
+
+/**
+ * The beat a typed `bar.beat` (or `bar`) is at, in a meter that holds from
+ * the start: what a seek takes. `null` for text that is not a place.
+ */
+export function beatsOfBarBeat(text: string, meter: readonly [number, number]): number | null {
+    const match = /^\s*(\d+)(?:[.:](\d+))?\s*$/.exec(text);
+    if (!match) return null;
+    const bar = Number(match[1]);
+    const beat = match[2] === undefined ? 1 : Number(match[2]);
+    const [perBar, unit] = meter;
+    if (bar < 1 || beat < 1 || beat > perBar) return null;
+    // A beat of the meter is a 1/unit note; a beat of a position is a quarter.
+    const quarters = 4 / unit;
+    return ((bar - 1) * perBar + (beat - 1)) * quarters;
+}
+
+export interface CoreTransportView {
+    /** The transport the pill plays, or `null` when the patch has none. */
+    node: string | null;
+    /** What the engine last said of it. */
+    status: CoreTransportStatus | null;
+    /** What this page asked for and the engine has not said yet: rolling or not. */
+    asked: boolean | null;
+}
+
+const EMPTY: CoreTransportView = { node: null, status: null, asked: null };
+
+export const useCoreTransport = create<CoreTransportView>(() => EMPTY);
+
+/** Whether the pill shows the transport rolling: what was asked, else what the engine said. */
+export function transportRolling(view: CoreTransportView): boolean {
+    return view.asked ?? isRolling(view.status?.state);
+}
+
+/**
+ * Follow the patch's transport on one session. Returns the function that
+ * stops following and clears what was shown.
+ */
+export function attachCoreTransport(session: CoreSession): () => void {
+    let alive = true;
+    const read = async (node: string) => {
+        if (session.status !== 'live') return;
+        const answer = await session.transport('', node);
+        if (!alive || !answer.ok || useCoreTransport.getState().node !== node) return;
+        const line = answer.lines.find((l) => l.head === 'transport');
+        const status = line ? parseTransportLine(line.rest) : null;
+        if (status?.node === node) useCoreTransport.setState({ status });
+    };
+    /** Which transport the pill plays, again: after a load or an edit that adds, removes or re-kinds a node. */
+    const choose = () => {
+        const node = firstTransport(session.patch);
+        if (node === useCoreTransport.getState().node) return;
+        useCoreTransport.setState({ node, status: null, asked: null });
+        if (node) void read(node);
+    };
+    const offs = [
+        session.on('loaded', () => {
+            const node = firstTransport(session.patch);
+            useCoreTransport.setState({ node, asked: null, ...(node === useCoreTransport.getState().node ? {} : { status: null }) });
+            if (node) void read(node);
+        }),
+        session.on('op', (op) => {
+            if (op.op === 'node' || op.op === 'del' || op.op === 'kind') choose();
+        }),
+        session.on('transport', (node, rest) => {
+            if (node !== useCoreTransport.getState().node) return;
+            const status = parseTransportLine(rest);
+            if (status) useCoreTransport.setState({ status, asked: null });
+        }),
+    ];
+    if (session.status === 'live') choose();
+    return () => {
+        alive = false;
+        for (const off of offs) off();
+        useCoreTransport.setState(EMPTY);
+    };
+}
+
+/**
+ * The pill's play button and Space on the canvas. With a transport: play it,
+ * or pause it where it is; the first play of an engine started muted gives the
+ * card the patch too, as the old pill's first press starts the sound and the
+ * song together. Without one: hold or give back the sound, as before.
+ */
+export function toggleCoreTransport(session: CoreSession | null): void {
+    const view = useCoreTransport.getState();
+    if (!session || !view.node) {
+        toggleCoreSound(session);
+        return;
+    }
+    const node = view.node;
+    const play = !transportRolling(view);
+    if (play && useCoreLive.getState().audio?.muted) toggleCoreSound(session);
+    useCoreTransport.setState({ asked: play });
+    void session.transport(play ? 'play' : 'pause', node).then((answer) => {
+        if (!answer.ok && useCoreTransport.getState().node === node) useCoreTransport.setState({ asked: null });
+    });
+}
+
+/** Go back to the start, playing or not: the pill's return-to-start. */
+export function returnCoreTransport(session: CoreSession | null): void {
+    const node = useCoreTransport.getState().node;
+    if (session && node) void session.transport('seek 0', node);
+}
+
+/** Go to a typed `bar.beat`. Refused (does nothing) where a tempo map makes a bar something else. */
+export function seekCoreTransport(session: CoreSession | null, text: string): void {
+    const { node, status } = useCoreTransport.getState();
+    if (!session || !node || status?.map) return;
+    const beats = beatsOfBarBeat(text, status?.meter ?? [4, 4]);
+    if (beats !== null) void session.transport(`seek ${formatNumber(beats)}`, node);
+}
+
+/**
+ * Set the transport's tempo: an op on its `bpm`, through the binding's edit
+ * path, so it is one step of undo and every other client hears it.
+ */
+export function setCoreTempo(binding: CoreGraphBinding | null, bpm: number): Promise<boolean> {
+    const node = useCoreTransport.getState().node;
+    if (!binding || !node || !Number.isFinite(bpm)) return Promise.resolve(false);
+    return binding.setInput(node, 'bpm', formatNumber(bpm), 'Set tempo');
+}

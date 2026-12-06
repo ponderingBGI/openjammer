@@ -31,8 +31,9 @@ import { parseBarBeat } from './barBeat';
 import { releaseChromeFocus } from './chromeFocus';
 import { isTauri } from '../../audio/executor';
 import { isCoreMode } from '../../core/coreSwitch';
-import { toggleCoreSound, useCoreLive } from '../../core/coreLiveStore';
+import { useCoreLive } from '../../core/coreLiveStore';
 import { useCoreRuntime } from '../../core/coreRuntime';
+import { barBeat, returnCoreTransport, seekCoreTransport, setCoreTempo, toggleCoreTransport, transportRolling, useCoreTransport } from '../../core/coreTransport';
 import './TransportPillHost.css';
 
 export function TransportPillHost({ onRequestAudio }: { onRequestAudio: () => void }) {
@@ -70,6 +71,18 @@ export function TransportPillHost({ onRequestAudio }: { onRequestAudio: () => vo
     const coreAudio = useCoreLive((state) => state.audio);
     const coreAudioKnown = useCoreLive((state) => state.audioKnown);
     const coreSession = useCoreRuntime((state) => state.binding?.session ?? null);
+    const coreBinding = useCoreRuntime((state) => state.binding);
+    const coreHub = useCoreRuntime((state) => state.hub);
+    /**
+     * A served patch with a `ctl.transport` has a clock: the pill plays and
+     * pauses it, shows its bar and beat and sets its tempo (`coreTransport.ts`).
+     * Without one, the pill holds and gives back the sound, as above.
+     */
+    const coreClock = useCoreTransport((state) => (core ? state.node : null));
+    const coreClockStatus = useCoreTransport((state) => state.status);
+    const coreClockRolling = useCoreTransport(transportRolling);
+    const coreClockAsked = useCoreTransport((state) => state.asked);
+    const coreTempoRange = useCoreRuntime((state) => state.binding?.session.kinds.get('ctl.transport')?.in.find((port) => port.name === 'bpm'));
 
     const positionRef = useRef<HTMLSpanElement>(null);
     const meterRef = useRef<MeterHandle>(null);
@@ -117,6 +130,24 @@ export function TransportPillHost({ onRequestAudio }: { onRequestAudio: () => vo
 
     // The readout. While the transport is still we write once; while it rolls we
     // ride the shared frame. Either way React never sees the number.
+    /**
+     * The transport's bar and beat while it rolls: the engine says them as
+     * watched outputs (at most 30 times a second), written straight onto the
+     * readout like the song's, so a rolling clock costs no render.
+     */
+    useEffect(() => {
+        if (!coreClock || !coreHub) return undefined;
+        const bar = `${coreClock}.bar_number`;
+        const beat = `${coreClock}.beat_number`;
+        const write = () => {
+            const b = Number(coreHub.get(bar));
+            const n = Number(coreHub.get(beat));
+            if (positionRef.current && Number.isFinite(b) && Number.isFinite(n) && b > 0) positionRef.current.textContent = barBeat(b, n);
+        };
+        const offs = [coreHub.subscribe(bar, write), coreHub.subscribe(beat, write)];
+        return () => offs.forEach((off) => off());
+    }, [coreClock, coreHub]);
+
     useEffect(() => {
         if (!arrangement) return;
         const write = () => {
@@ -172,7 +203,7 @@ export function TransportPillHost({ onRequestAudio }: { onRequestAudio: () => vo
      */
     const onPlayToggle = useCallback(() => {
         if (core) {
-            toggleCoreSound(coreSession);
+            toggleCoreTransport(coreSession);
             return;
         }
         if (!isAudioContextReady) {
@@ -211,7 +242,7 @@ export function TransportPillHost({ onRequestAudio }: { onRequestAudio: () => vo
      */
     const awaitingEngine = useArrangementStore((state) => transportAwaitingEngine(state));
     const rolling = core
-        ? Boolean(coreAudio && !coreAudio.muted)
+        ? coreClock ? coreClockRolling : Boolean(coreAudio && !coreAudio.muted)
         : arrangement ? isPlaying && !awaitingEngine : isAudioContextReady && !isGloballyPaused;
 
     /**
@@ -241,7 +272,7 @@ export function TransportPillHost({ onRequestAudio }: { onRequestAudio: () => vo
      * is unconfirmed, so the tooltip that explains the dot also names it — a
      * hidden gesture with no visible twin is a secret.
      */
-    const coreFault = core && coreAudioKnown && !coreAudio
+    const coreFault = core && !coreClock && coreAudioKnown && !coreAudio
         ? 'The engine plays nothing: it was started without a sound card. Start it again with oj serve --play.'
         : undefined;
     const faultReason = coreFault ?? (transportError
@@ -268,9 +299,20 @@ export function TransportPillHost({ onRequestAudio }: { onRequestAudio: () => vo
     const punch = arrangement?.locations?.find((location) => location.kind === 'punch' && location.endTick !== undefined);
     const outsidePunch = punchRecordState(punchEnabled, punch, playheadTick) === 'outside';
 
+    const coreBpm = coreClockStatus?.bpm;
     const tempo = useMemo(
         () =>
-            arrangement
+            coreClock
+                ? {
+                      // The transport's tempo at the playhead, as the engine said it.
+                      value: coreBpm ?? 120,
+                      min: coreTempoRange?.min ?? 10,
+                      max: coreTempoRange?.max ?? 999,
+                      onCommit: (bpm: number): void => {
+                          void setCoreTempo(coreBinding, Math.round(bpm * 100) / 100);
+                      },
+                  }
+                : arrangement
                 ? {
                       value: arrangement.tempoBpm,
                       onCommit: (bpm: number) => useArrangementStore.getState().setTempo(bpm),
@@ -281,14 +323,22 @@ export function TransportPillHost({ onRequestAudio }: { onRequestAudio: () => vo
                       value: 120,
                       onCommit: () => undefined,
                       disabled: true,
-                      disabledReason: 'Add a Song node to set the tempo',
+                      disabledReason: core ? 'Add a Transport (ctl.transport) to set the tempo' : 'Add a Song node to set the tempo',
                   },
-        [arrangement],
+        [arrangement, core, coreClock, coreBpm, coreTempoRange, coreBinding],
     );
 
+    const coreBar = coreClockStatus?.bar;
+    const coreBeat = coreClockStatus?.beat;
     const position = useMemo(
         () =>
-            arrangement
+            coreClock
+                ? {
+                      display: barBeat(coreBar ?? 1, coreBeat ?? 1),
+                      pending: coreClockAsked !== null,
+                      onSeek: (text: string) => seekCoreTransport(coreSession, text),
+                  }
+                : arrangement
                 ? {
                       display: formatBarBeat(timebase(arrangement), playheadTick),
                       pending: transportPending !== null,
@@ -301,7 +351,7 @@ export function TransportPillHost({ onRequestAudio }: { onRequestAudio: () => vo
                       },
                   }
                 : undefined,
-        [arrangement, playheadTick, transportPending],
+        [arrangement, playheadTick, transportPending, coreClock, coreBar, coreBeat, coreClockAsked, coreSession],
     );
 
     return (
@@ -315,11 +365,11 @@ export function TransportPillHost({ onRequestAudio }: { onRequestAudio: () => vo
                 playing={rolling}
                 faultReason={faultReason}
                 onPlayToggle={onPlayToggle}
-                playLabel={arrangement ? 'Play' : 'Start sound'}
-                stopLabel={arrangement ? 'Stop' : 'Hold all sound'}
+                playLabel={arrangement || coreClock ? 'Play' : 'Start sound'}
+                stopLabel={coreClock ? 'Pause' : arrangement ? 'Stop' : 'Hold all sound'}
                 returnArmed={returnArmed}
                 pulse={pulse}
-                onReturnToStart={arrangement ? () => useArrangementStore.getState().returnToStart() : undefined}
+                onReturnToStart={coreClock ? () => returnCoreTransport(coreSession) : arrangement ? () => useArrangementStore.getState().returnToStart() : undefined}
                 record={
                     arrangement
                         ? {
