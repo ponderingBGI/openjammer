@@ -1,5 +1,5 @@
 //! CLAP plugins for the tests of the `oj` plugin path, so that they need no
-//! plugin from anyone else. One library holds five:
+//! plugin from anyone else. One library holds six:
 //!
 //! - `org.openjammer.test.gain`, an effect: stereo in and out, each sample
 //!   times the parameter `Gain` (0 to 2), applied on the frame its change
@@ -15,6 +15,16 @@
 //!   sleeps `Delay` milliseconds in every block.
 //! - `org.openjammer.test.delay`, an effect that plays its sound
 //!   [`DELAY`] frames late, times `Level`, and says so as its latency.
+//! - `org.openjammer.test.many`, an effect with [`MANY`] parameters, `Level 1`
+//!   to `Level 200`: its sound is times `Level 1` and times `Level 150`.
+//!
+//! The gain, the tone, the delay and the many have an editor that floats in
+//! a window of its own: a real X11 window when a display can be reached, and
+//! no window at all when not (a stub, so that the protocol is tested
+//! without a display). Shown, the editor turns one of its controls as a
+//! person would, on a timer the host runs: a gesture that begins, four
+//! values on the way to [`Which::touched`], and its end. The delay's editor
+//! then closes itself, as when a person closes the window.
 //!
 //! A library whose file name holds `crash-on-scan` aborts as soon as it is
 //! loaded, to test that a scan survives it.
@@ -24,9 +34,14 @@ use std::fmt::Write as _;
 use std::io::{Read, Write as _};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
+pub mod x11;
+
 use clack_extensions::audio_ports::{
     AudioPortFlags, AudioPortInfo, AudioPortInfoWriter, AudioPortType, PluginAudioPorts,
     PluginAudioPortsImpl,
+};
+use clack_extensions::gui::{
+    GuiApiType, GuiConfiguration, GuiSize, HostGui, PluginGui, PluginGuiImpl, Window,
 };
 use clack_extensions::latency::{PluginLatency, PluginLatencyImpl};
 use clack_extensions::note_ports::{
@@ -38,10 +53,14 @@ use clack_extensions::params::{
     PluginMainThreadParams, PluginParams,
 };
 use clack_extensions::state::{PluginState, PluginStateImpl};
+use clack_extensions::timer::{HostTimer, PluginTimer, PluginTimerImpl, TimerId};
 use clack_plugin::entry::prelude::*;
-use clack_plugin::events::event_types::{NoteOffEvent, NoteOnEvent, ParamValueEvent};
+use clack_plugin::events::event_types::{
+    NoteOffEvent, NoteOnEvent, ParamGestureBeginEvent, ParamGestureEndEvent, ParamValueEvent,
+};
 use clack_plugin::prelude::*;
 use clack_plugin::stream::{InputStream, OutputStream};
+use std::sync::Mutex;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Which {
@@ -50,29 +69,37 @@ enum Which {
     Crash,
     Slow,
     Delay,
+    Many,
 }
 
-const IDS: [&str; 5] = [
+const IDS: [&str; 6] = [
     "org.openjammer.test.gain",
     "org.openjammer.test.tone",
     "org.openjammer.test.crash",
     "org.openjammer.test.slow",
     "org.openjammer.test.delay",
+    "org.openjammer.test.many",
 ];
-const NAMES: [&str; 5] = [
+const NAMES: [&str; 6] = [
     "Test Gain",
     "Test Tone",
     "Test Crash",
     "Test Slow",
     "Test Delay",
+    "Test Many",
 ];
-const WHICH: [Which; 5] = [
+const WHICH: [Which; 6] = [
     Which::Gain,
     Which::Tone,
     Which::Crash,
     Which::Slow,
     Which::Delay,
+    Which::Many,
 ];
+
+/// How many parameters `org.openjammer.test.many` has: more than a kind
+/// makes ports of.
+pub const MANY: u32 = 200;
 
 /// How many frames late `org.openjammer.test.delay` plays: not a whole
 /// number of blocks, so a delay that is off by a block shows.
@@ -86,7 +113,27 @@ impl Which {
         }
     }
 
-    /// The one parameter: its name, range and default.
+    fn params(self) -> u32 {
+        match self {
+            Which::Many => MANY,
+            _ => 1,
+        }
+    }
+
+    /// The control the editor turns, by index, and the value it leaves it
+    /// at. A plugin without an editor has none.
+    pub fn touched(self) -> Option<(u32, f64)> {
+        match self {
+            Which::Gain => Some((0, 0.25)),
+            Which::Tone => Some((0, 0.125)),
+            Which::Delay => Some((0, 0.5)),
+            Which::Many => Some((149, 0.75)),
+            Which::Crash | Which::Slow => None,
+        }
+    }
+
+    /// The first parameter: its name, range and default. Every parameter
+    /// of the many has the range and default of its first.
     fn param(self) -> (&'static [u8], f64, f64, f64) {
         match self {
             Which::Gain => (b"Gain", 0.0, 2.0, 1.0),
@@ -94,15 +141,26 @@ impl Which {
             Which::Crash => (b"After", 0.0, 100_000.0, 100.0),
             Which::Slow => (b"Delay", 0.0, 100.0, 0.0),
             Which::Delay => (b"Level", 0.0, 1.0, 1.0),
+            Which::Many => (b"Level 1", 0.0, 1.0, 1.0),
         }
     }
+}
+
+/// What the editor did, waiting for the audio thread to tell the host.
+#[derive(Clone, Copy)]
+enum Hand {
+    Begin(u32),
+    Value(u32, f64),
+    End(u32),
 }
 
 /// What both threads of an instance see.
 struct Shared {
     which: Which,
-    /// The parameter, as the bits of an f64.
-    value: AtomicU64,
+    /// Each parameter, as the bits of an f64.
+    values: Vec<AtomicU64>,
+    /// What the editor did since the last block.
+    hand: Mutex<Vec<Hand>>,
     /// The sine's shape: 0 a sine, 1 a square. Only state sets it.
     shape: AtomicU32,
     /// How many notes the sine has started.
@@ -112,12 +170,38 @@ impl PluginShared<'_> for Shared {}
 
 impl Shared {
     fn value(&self) -> f64 {
-        f64::from_bits(self.value.load(Ordering::Relaxed))
+        self.get(0)
     }
+
+    fn get(&self, index: usize) -> f64 {
+        self.values
+            .get(index)
+            .map_or(0.0, |v| f64::from_bits(v.load(Ordering::Relaxed)))
+    }
+
+    fn set(&self, id: u32, value: f64) {
+        if let Some(v) = (id as usize)
+            .checked_sub(1)
+            .and_then(|i| self.values.get(i))
+        {
+            v.store(value.to_bits(), Ordering::Relaxed);
+        }
+    }
+}
+
+/// The editor: its window when there is a display, and how far its hand
+/// has got.
+struct Editor {
+    window: Option<(x11::Connection, std::ffi::c_ulong)>,
+    timer: Option<TimerId>,
+    step: u32,
+    from: f64,
 }
 
 struct Main<'a> {
     shared: &'a Shared,
+    host: HostMainThreadHandle<'a>,
+    editor: Option<Editor>,
 }
 impl<'a> PluginMainThread<'a, Shared> for Main<'a> {}
 
@@ -148,6 +232,8 @@ impl Plugin for Test {
         builder.register::<PluginAudioPorts>();
         builder.register::<PluginNotePorts>();
         builder.register::<PluginLatency>();
+        builder.register::<PluginGui>();
+        builder.register::<PluginTimer>();
     }
 }
 
@@ -188,10 +274,34 @@ impl<'a> PluginAudioProcessor<'a, Shared, Main<'a>> for Voice<'a> {
             let ms = self.shared.value();
             std::thread::sleep(std::time::Duration::from_secs_f64(ms / 1000.0));
         }
+        // What the editor did goes to the host first, on the first frame.
+        if let Ok(mut hand) = self.shared.hand.try_lock() {
+            for done in hand.drain(..) {
+                let _ = match done {
+                    Hand::Begin(id) => events
+                        .output
+                        .try_push(ParamGestureBeginEvent::new(0, ClapId::new(id))),
+                    Hand::Value(id, value) => {
+                        self.shared.set(id, value);
+                        events.output.try_push(ParamValueEvent::new(
+                            0,
+                            ClapId::new(id),
+                            Pckn::match_all(),
+                            value,
+                            clack_plugin::utils::Cookie::empty(),
+                        ))
+                    }
+                    Hand::End(id) => events
+                        .output
+                        .try_push(ParamGestureEndEvent::new(0, ClapId::new(id))),
+                };
+            }
+        }
         let frames = audio.frames_count() as usize;
         let mut next = 0u32;
         let count = events.input.len();
         let mut value = self.shared.value();
+        let mut other = self.shared.get(149);
         let mut port = audio.port_pair(0).ok_or(PluginError::Message("no port"))?;
         let mut channels = port
             .channels()?
@@ -208,8 +318,13 @@ impl<'a> PluginAudioProcessor<'a, Shared, Main<'a>> for Voice<'a> {
                 }
                 next += 1;
                 if let Some(change) = event.as_event::<ParamValueEvent>() {
-                    value = change.value();
-                    self.shared.value.store(value.to_bits(), Ordering::Relaxed);
+                    let id = change.param_id().map_or(0, |id| id.get());
+                    self.shared.set(id, change.value());
+                    match id {
+                        1 => value = change.value(),
+                        150 => other = change.value(),
+                        _ => {}
+                    }
                 } else if let Some(on) = event.as_event::<NoteOnEvent>() {
                     let key = on.as_raw().key;
                     self.key = key;
@@ -269,10 +384,10 @@ impl<'a> PluginAudioProcessor<'a, Shared, Main<'a>> for Voice<'a> {
                 }
                 self.at = (at + 1) % DELAY;
             } else {
-                let gain = if which == Which::Gain {
-                    value as f32
-                } else {
-                    1.0
+                let gain = match which {
+                    Which::Gain => value as f32,
+                    Which::Many => (value * other) as f32,
+                    _ => 1.0,
                 };
                 for channel in channels.iter_mut() {
                     match channel {
@@ -305,9 +420,7 @@ fn key_hz(key: i16) -> f64 {
 fn take_params(shared: &Shared, input: &InputEvents) {
     for event in input {
         if let Some(change) = event.as_event::<ParamValueEvent>() {
-            shared
-                .value
-                .store(change.value().to_bits(), Ordering::Relaxed);
+            shared.set(change.param_id().map_or(0, |id| id.get()), change.value());
         }
     }
 }
@@ -320,19 +433,24 @@ impl PluginAudioProcessorParams for Voice<'_> {
 
 impl PluginMainThreadParams for Main<'_> {
     fn count(&mut self) -> u32 {
-        1
+        self.shared.which.params()
     }
 
     fn get_info(&mut self, index: u32, writer: &mut ParamInfoWriter) {
-        if index != 0 {
+        let which = self.shared.which;
+        if index >= which.params() {
             return;
         }
-        let (name, min, max, default) = self.shared.which.param();
+        let (first, min, max, default) = which.param();
+        let name = match which {
+            Which::Many => format!("Level {}", index + 1).into_bytes(),
+            _ => first.to_vec(),
+        };
         writer.set(&ParamInfo {
-            id: ClapId::new(1),
+            id: ClapId::new(index + 1),
             flags: ParamInfoFlags::IS_AUTOMATABLE,
             cookie: clack_plugin::utils::Cookie::empty(),
-            name,
+            name: &name,
             module: b"",
             min_value: min,
             max_value: max,
@@ -341,7 +459,8 @@ impl PluginMainThreadParams for Main<'_> {
     }
 
     fn get_value(&mut self, id: ClapId) -> Option<f64> {
-        (id.get() == 1).then(|| self.shared.value())
+        let index = (id.get() as usize).checked_sub(1)?;
+        (index < self.shared.values.len()).then(|| self.shared.get(index))
     }
 
     fn value_to_text(
@@ -389,7 +508,7 @@ impl PluginStateImpl for Main<'_> {
             match key {
                 "value" => {
                     let v: f64 = value.parse().map_err(|_| PluginError::Message("value"))?;
-                    shared.value.store(v.to_bits(), Ordering::Relaxed);
+                    shared.set(1, v);
                 }
                 "shape" => shared
                     .shape
@@ -409,6 +528,177 @@ impl PluginLatencyImpl for Main<'_> {
         match self.shared.which {
             Which::Delay => DELAY as u32,
             _ => 0,
+        }
+    }
+}
+
+impl Main<'_> {
+    fn has_editor(&self) -> bool {
+        self.shared.which.touched().is_some()
+    }
+}
+
+impl PluginGuiImpl for Main<'_> {
+    fn is_api_supported(&mut self, configuration: GuiConfiguration) -> bool {
+        self.has_editor()
+            && configuration.is_floating
+            && Some(configuration.api_type) == GuiApiType::default_for_current_platform()
+    }
+
+    fn get_preferred_api(&mut self) -> Option<GuiConfiguration<'_>> {
+        Some(GuiConfiguration {
+            api_type: GuiApiType::default_for_current_platform()?,
+            is_floating: true,
+        })
+    }
+
+    fn create(&mut self, configuration: GuiConfiguration) -> Result<(), PluginError> {
+        if !self.is_api_supported(configuration) || self.editor.is_some() {
+            return Err(PluginError::Message("cannot make this editor"));
+        }
+        // A real window when a display can be reached; none, as a stub,
+        // when not.
+        let window = x11::Xlib::load()
+            .and_then(x11::Xlib::connect)
+            .map(|connection| {
+                let window = connection.window(320, 120);
+                (connection, window)
+            });
+        self.editor = Some(Editor {
+            window,
+            timer: None,
+            step: 0,
+            from: 0.0,
+        });
+        Ok(())
+    }
+
+    fn destroy(&mut self) {
+        if let Some(editor) = self.editor.take() {
+            if let (Some(timer), Some(ext)) = (editor.timer, self.host.get_extension::<HostTimer>())
+            {
+                let _ = ext.unregister_timer(&mut self.host, timer);
+            }
+            if let Some((connection, window)) = editor.window {
+                connection.destroy(window);
+            }
+        }
+    }
+
+    fn set_scale(&mut self, _scale: f64) -> Result<(), PluginError> {
+        Ok(())
+    }
+
+    fn get_size(&mut self) -> Option<GuiSize> {
+        Some(GuiSize {
+            width: 320,
+            height: 120,
+        })
+    }
+
+    fn set_size(&mut self, _size: GuiSize) -> Result<(), PluginError> {
+        Err(PluginError::Message("the editor floats"))
+    }
+
+    fn set_parent(&mut self, _window: Window) -> Result<(), PluginError> {
+        Err(PluginError::Message("the editor floats"))
+    }
+
+    fn set_transient(&mut self, _window: Window) -> Result<(), PluginError> {
+        Ok(())
+    }
+
+    fn suggest_title(&mut self, title: &str) {
+        if let Some(Editor {
+            window: Some((connection, window)),
+            ..
+        }) = &self.editor
+        {
+            connection.title(*window, title);
+        }
+    }
+
+    fn show(&mut self) -> Result<(), PluginError> {
+        let timer = self
+            .host
+            .get_extension::<HostTimer>()
+            .and_then(|ext| ext.register_timer(&mut self.host, 20).ok());
+        let from = self
+            .shared
+            .which
+            .touched()
+            .map_or(0.0, |(index, _)| self.shared.get(index as usize));
+        let editor = self
+            .editor
+            .as_mut()
+            .ok_or(PluginError::Message("no editor"))?;
+        if let Some((connection, window)) = &editor.window {
+            connection.show(*window, true);
+        }
+        editor.timer = timer;
+        editor.step = 0;
+        editor.from = from;
+        Ok(())
+    }
+
+    fn hide(&mut self) -> Result<(), PluginError> {
+        if let Some(Editor {
+            window: Some((connection, window)),
+            ..
+        }) = &self.editor
+        {
+            connection.show(*window, false);
+        }
+        Ok(())
+    }
+}
+
+impl PluginTimerImpl for Main<'_> {
+    /// The editor's hand: one move every tick, as a person turns a knob.
+    fn on_timer(&mut self, timer_id: TimerId) {
+        let which = self.shared.which;
+        let Some((index, to)) = which.touched() else {
+            return;
+        };
+        let Some(editor) = self.editor.as_mut().filter(|e| e.timer == Some(timer_id)) else {
+            return;
+        };
+        editor.step += 1;
+        let id = index + 1;
+        let done = match editor.step {
+            1 => Hand::Begin(id),
+            step @ 2..=5 => {
+                let part = (step - 1) as f64 / 4.0;
+                Hand::Value(id, editor.from + (to - editor.from) * part)
+            }
+            _ => Hand::End(id),
+        };
+        let end = matches!(done, Hand::End(_));
+        if let Ok(mut hand) = self.shared.hand.lock() {
+            hand.push(done);
+        }
+        if let Some(params) = self
+            .host
+            .get_extension::<clack_extensions::params::HostParams>()
+        {
+            params.request_flush(&self.host.shared());
+        }
+        if !end {
+            return;
+        }
+        if let Some(timer) = editor.timer.take() {
+            if let Some(ext) = self.host.get_extension::<HostTimer>() {
+                let _ = ext.unregister_timer(&mut self.host, timer);
+            }
+        }
+        if which == Which::Delay {
+            // As when a person closes the window.
+            if let Some((connection, window)) = &editor.window {
+                connection.show(*window, false);
+            }
+            if let Some(gui) = self.host.get_extension::<HostGui>() {
+                gui.closed(&self.host.shared(), false);
+            }
         }
     }
 }
@@ -521,14 +811,24 @@ impl PluginFactoryImpl for TestFactory {
             host,
             &self.descriptors[index],
             move |_| {
+                let default = which.param().3.to_bits();
                 Ok(Shared {
                     which,
-                    value: AtomicU64::new(which.param().3.to_bits()),
+                    values: (0..which.params())
+                        .map(|_| AtomicU64::new(default))
+                        .collect(),
+                    hand: Mutex::new(Vec::with_capacity(64)),
                     shape: AtomicU32::new(0),
                     played: AtomicU64::new(0),
                 })
             },
-            |_host, shared| Ok(Main { shared }),
+            |host, shared| {
+                Ok(Main {
+                    shared,
+                    host,
+                    editor: None,
+                })
+            },
         ))
     }
 }

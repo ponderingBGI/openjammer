@@ -304,6 +304,9 @@ struct Service {
     clients: HashMap<u64, Client>,
     /// What `ctl.print` nodes last showed, so that only a change is said.
     shown: HashMap<String, oj_core::Blob>,
+    /// What the plugins' editors are changing, not made into ops yet or
+    /// not told as one change yet.
+    editing: HashMap<(String, crate::plugins::Param), Editing>,
     /// The merge log and this computer's clock, once a client said `sync`.
     sync: Option<(Doc, Clock)>,
     /// The same for the layout beside the patch.
@@ -420,6 +423,7 @@ pub fn serve(
         sound,
         clients: HashMap::new(),
         shown: HashMap::new(),
+        editing: HashMap::new(),
         sync: None,
         layout_sync: None,
         layout_waiting: Vec::new(),
@@ -708,7 +712,140 @@ fn saved(path: &Path, known: &str) -> Result<Option<String>, String> {
     Err("the patch file is being saved, try again".to_string())
 }
 
+/// A parameter a plugin's editor is changing.
+struct Editing {
+    /// The value the patch gave it before: what undoing the change puts
+    /// back. `None` when the patch left it at its default.
+    before: Option<Const>,
+    /// A value the editor gave that is not an op yet.
+    pending: Option<f32>,
+    /// A person holds the control, and whether one let go of it.
+    held: bool,
+    let_go: bool,
+    /// An op was made for it.
+    made_one: bool,
+    /// When the last op for it was made, and when the editor last changed it.
+    made: Instant,
+    changed: Instant,
+}
+
+/// How often a parameter that an editor is changing becomes an op: often
+/// enough to be seen moving, seldom enough that a turned knob is not a
+/// flood of edits.
+const EDIT_EVERY: Duration = Duration::from_millis(100);
+
+/// A parameter an editor changed without a person holding it (a preset, a
+/// plugin that sends no gestures) is one change once it has been still for
+/// this long.
+const EDIT_SETTLES: Duration = Duration::from_millis(500);
+
 impl Service {
+    /// Make what the plugins' editors did into ops: one `set` for each
+    /// parameter that changed, at most every [`EDIT_EVERY`], all in one
+    /// edit; and, when a person lets go of a control (or a change settles),
+    /// one `edited <node> <undo op>` line, so that a client can undo the
+    /// whole gesture at once. A parameter that is wired keeps its wire: its
+    /// change is not an op, and the wire's value comes back.
+    fn take_edits(&mut self) {
+        use crate::plugins::{Edited, Param};
+        let now = Instant::now();
+        for edit in self.player.sandbox.plugins.take_edits() {
+            let (param, value, held) = match edit.what {
+                Edited::Closed => {
+                    self.tell_all(&format!("editor {} closed", edit.node));
+                    continue;
+                }
+                Edited::Begin(param) => (param, None, Some(true)),
+                Edited::End(param) => (param, None, Some(false)),
+                Edited::Value(param, value) => (param, Some(value), None),
+            };
+            let Param::Port(port) = &param else {
+                continue; // a parameter with no port: see `learn`
+            };
+            let wired = self
+                .patch
+                .wires
+                .iter()
+                .any(|w| w.to.node == edit.node && w.to.port == *port);
+            if wired {
+                continue;
+            }
+            let before = self
+                .patch
+                .nodes
+                .iter()
+                .find(|n| n.id == edit.node)
+                .and_then(|n| n.sets.iter().find(|(p, _)| p == port))
+                .map(|(_, v)| v.clone());
+            let entry = self
+                .editing
+                .entry((edit.node.clone(), param.clone()))
+                .or_insert(Editing {
+                    before,
+                    pending: None,
+                    held: false,
+                    let_go: false,
+                    made_one: false,
+                    made: now - EDIT_EVERY,
+                    changed: now,
+                });
+            if let Some(held) = held {
+                entry.held = held;
+                entry.let_go |= !held;
+            }
+            if let Some(value) = value {
+                entry.pending = Some(value as f32);
+                entry.changed = now;
+            }
+        }
+        if self.editing.is_empty() {
+            return;
+        }
+        // The values that are due, as one edit.
+        let mut lines = Vec::new();
+        let mut done = Vec::new();
+        for ((node, param), e) in self.editing.iter_mut() {
+            let Param::Port(port) = param else { continue };
+            let letting_go = !e.held;
+            if let Some(value) = e.pending {
+                if letting_go || now.duration_since(e.made) >= EDIT_EVERY {
+                    lines.push(format!("set {node}.{port} {}", Const::Number(value)));
+                    e.pending = None;
+                    e.made = now;
+                    e.made_one = true;
+                }
+            }
+            let settled = now.duration_since(e.changed) >= EDIT_SETTLES;
+            if e.pending.is_none() && letting_go && (settled || e.let_go) {
+                done.push((node.clone(), param.clone()));
+            }
+        }
+        lines.sort();
+        if !lines.is_empty() {
+            if let Err(problems) = self.ops(&lines) {
+                for problem in problems {
+                    self.tell_all(&format!(
+                        "problem the editor's change was not made: {problem}"
+                    ));
+                }
+            }
+        }
+        done.sort();
+        for key in done {
+            let Some(e) = self.editing.remove(&key).filter(|e| e.made_one) else {
+                continue;
+            };
+            let (node, Param::Port(port)) = key else {
+                continue;
+            };
+            let undo = match e.before {
+                Some(value) => format!("set {node}.{port} {value}"),
+                None => format!("unset {node}.{port}"),
+            };
+            self.tell_all(&format!("edited {node} {undo}"));
+        }
+    }
+
     fn run(&mut self, rx: &Receiver<Said>) {
         let sample_rate = self.rate;
         let mut reported = Instant::now();
@@ -763,6 +900,7 @@ impl Service {
             for line in stopped {
                 self.tell_all(&line);
             }
+            self.take_edits();
             let news = self.sound.as_mut().map(Sound::news).unwrap_or_default();
             for line in news {
                 self.tell_all(&line);
@@ -1390,6 +1528,20 @@ impl Service {
                 .map(|()| Vec::new())
                 .map_err(|e| vec![e]),
             ["save", node] => self.save_plugin(node),
+            ["editor-open", node] => match self.player.sandbox.plugins.editor_open(node) {
+                Ok(()) => {
+                    self.tell_all(&format!("editor {node} open"));
+                    Ok(Vec::new())
+                }
+                Err(e) => Err(vec![e]),
+            },
+            ["editor-close", node] => match self.player.sandbox.plugins.editor_close(node) {
+                Ok(()) => {
+                    self.tell_all(&format!("editor {node} closed"));
+                    Ok(Vec::new())
+                }
+                Err(e) => Err(vec![e]),
+            },
             ["fetch", hash] => self.fetch(hash),
             ["blob", rest @ ..] => self.take_piece(client, rest),
             ["sync"] => self.start_sync_in_turn().map(|()| {
@@ -1431,7 +1583,7 @@ impl Service {
                 self.op(line)
             }
             [word, ..] => Err(vec![format!(
-                "unknown request '{word}' (an op, note, watch, unwatch, pixels, patch, kinds, check, audio, time, notes, layout, sync, merge, missing, fetch, blob, plugins, restart, save, stop or bye)"
+                "unknown request '{word}' (an op, note, watch, unwatch, pixels, patch, kinds, check, audio, time, notes, layout, sync, merge, missing, fetch, blob, plugins, restart, save, editor-open, editor-close, stop or bye)"
             )]),
         };
         match answer {
@@ -1766,13 +1918,39 @@ impl Service {
     }
 
     fn op(&mut self, line: &str) -> Result<Vec<String>, Vec<String>> {
-        let op = Op::parse(line)
-            .map_err(|e| vec![e.to_string()])?
-            .ok_or_else(|| vec!["empty op".to_string()])?;
+        self.ops(&[line.to_string()])
+    }
+
+    /// Make several ops as one edit: the patch is rebuilt and written once,
+    /// and every op is told. When one does not apply, none is made.
+    fn ops(&mut self, lines: &[String]) -> Result<Vec<String>, Vec<String>> {
+        let mut parsed = Vec::with_capacity(lines.len());
+        for line in lines {
+            parsed.push(
+                Op::parse(line)
+                    .map_err(|e| vec![e.to_string()])?
+                    .ok_or_else(|| vec!["empty op".to_string()])?,
+            );
+        }
         let _turn =
             crate::turn(&self.path).map_err(|e| vec![format!("{}: {e}", self.path.display())])?;
         self.catch_up("the op was not made")?;
-        let undo = self.patch.apply(&op).map_err(|e| vec![e.to_string()])?;
+        let mut undo: Vec<Op> = Vec::new();
+        for op in &parsed {
+            match self.patch.apply(op) {
+                Ok(back) => {
+                    // Undone last first: each op's undo goes before those
+                    // of the ops made before it.
+                    undo.splice(0..0, back);
+                }
+                Err(e) => {
+                    for op in &undo {
+                        let _ = self.patch.apply(op);
+                    }
+                    return Err(vec![e.to_string()]);
+                }
+            }
+        }
         let take_back = |service: &mut Service| {
             for op in &undo {
                 let _ = service.patch.apply(op);
@@ -1791,7 +1969,9 @@ impl Service {
         }
         let mut known = self.text.lock().unwrap_or_else(|e| e.into_inner());
         let mut text = known.clone();
-        crate::add_op(&mut text, &op);
+        for op in &parsed {
+            crate::add_op(&mut text, op);
+        }
         if let Err(e) = crate::replace(&self.path, &text) {
             drop(known);
             take_back(self);
@@ -1800,7 +1980,9 @@ impl Service {
         }
         *known = text;
         drop(known);
-        self.tell_all(&format!("op {op}"));
+        for op in &parsed {
+            self.tell_all(&format!("op {op}"));
+        }
         for problem in still {
             self.tell_all(&format!("problem {problem}"));
         }

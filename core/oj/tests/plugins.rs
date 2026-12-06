@@ -76,7 +76,10 @@ impl Scratch {
             .env("OJ_PLUGINS", self.0.join("index"))
             .env("OJ_PLUGHOST", &built().0)
             .env_remove("OJ_TRUST")
-            .env_remove("CLAP_PATH");
+            .env_remove("CLAP_PATH")
+            // Editors are stubs without a display; a test that wants a
+            // window names one.
+            .env_remove("DISPLAY");
         for (key, value) in env {
             command.env(key, value);
         }
@@ -703,4 +706,279 @@ fn a_served_patch_lines_up_a_plugin_latency_too() {
             "a cycle peaked at {peak}"
         );
     }
+}
+
+/// A client of a served patch that hears everything the engine tells.
+struct Listener {
+    heard: std::sync::mpsc::Receiver<String>,
+    _write: Box<dyn std::io::Write + Send>,
+}
+
+impl Listener {
+    fn join(patch: &str) -> Listener {
+        use std::io::BufRead;
+        let (read, write) = oj::serve::connect(Path::new(patch)).expect("a client joins");
+        let (tx, heard) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for line in read.lines() {
+                let Ok(line) = line else { return };
+                if tx.send(line).is_err() {
+                    return;
+                }
+            }
+        });
+        Listener {
+            heard,
+            _write: write,
+        }
+    }
+
+    /// Every line heard until one holds `word`, that one included.
+    fn until(&self, word: &str, patience: Duration) -> Vec<String> {
+        let began = Instant::now();
+        let mut lines = Vec::new();
+        loop {
+            let left = patience.saturating_sub(began.elapsed());
+            match self.heard.recv_timeout(left) {
+                Ok(line) => {
+                    let found = line.contains(word);
+                    lines.push(line);
+                    if found {
+                        return lines;
+                    }
+                }
+                Err(_) => panic!("never heard '{word}': {lines:#?}"),
+            }
+        }
+    }
+
+    /// What is heard in the next while.
+    fn during(&self, time: Duration) -> Vec<String> {
+        let began = Instant::now();
+        let mut lines = Vec::new();
+        while let Ok(line) = self
+            .heard
+            .recv_timeout(time.saturating_sub(began.elapsed()))
+        {
+            lines.push(line);
+        }
+        lines
+    }
+}
+
+fn gain_patch(s: &Scratch, name: &str, wired: bool) -> String {
+    let more = if wired {
+        "node lfo ctl.lfo rate=0.01\nnode to ctl.scale low=0.5 high=0.5\nwire lfo.value -> to.value\nwire to.value -> g.gain\n"
+    } else {
+        ""
+    };
+    s.write(
+        name,
+        &format!(
+            "node osc audio.sine freq=440\nnode g {GAIN} gain=0.5\nnode out audio.out\n\
+             wire osc.audio -> g.audio\nwire g.audio -> out.audio\n{more}"
+        ),
+    )
+}
+
+#[test]
+fn a_change_made_in_a_plugin_editor_comes_back_as_one_undoable_edit() {
+    let s = Scratch::new("editor");
+    s.scan();
+    let patch = gain_patch(&s, "edit.oj", false);
+    let served = Serving::start(&s, &patch, &[]);
+    served.wait_for("plugins", "running", Duration::from_secs(20));
+    let listener = Listener::join(&patch);
+    // No display here: the test plugin's editor is a stub with no window,
+    // and its hand turns the gain from 0.5 to 0.25 in a gesture of four
+    // steps, 20 ms apart, on a timer the plugin host runs.
+    let said = served.tell(&["editor-open", "g"]);
+    assert!(said.trim_end().ends_with("ok"), "{said}");
+    let heard = listener.until("edited g ", Duration::from_secs(10));
+    assert!(heard.contains(&"editor g open".to_string()), "{heard:#?}");
+    // The values became ops, at most one every tenth of a second: fewer than
+    // the editor's steps, and the last is where the hand stopped.
+    let ops: Vec<&String> = heard
+        .iter()
+        .filter(|l| l.starts_with("op set g.gain"))
+        .collect();
+    assert!(!ops.is_empty() && ops.len() < 4, "{heard:#?}");
+    assert_eq!(ops.last().unwrap().as_str(), "op set g.gain 0.25");
+    // One line tells how to undo the whole gesture: back to where it began.
+    assert_eq!(heard.last().unwrap(), "edited g set g.gain 0.5");
+    let text = std::fs::read_to_string(&patch).unwrap();
+    assert!(text.ends_with("set g.gain 0.25\n"), "{text}");
+    // The plugin holds the value it set, and the patch did not send its
+    // old one back: what the plugin saves says 0.25, long after.
+    std::thread::sleep(Duration::from_millis(1500));
+    let saved = served.tell(&["save", "g"]);
+    assert!(saved.contains("op set g.state blob:"), "{saved}");
+    let quiet = listener.during(Duration::from_millis(300));
+    assert!(
+        quiet.iter().all(|l| !l.starts_with("op set g.gain")),
+        "no echo: {quiet:#?}"
+    );
+    let text = std::fs::read_to_string(&patch).unwrap();
+    let hash = text
+        .lines()
+        .last()
+        .unwrap()
+        .split("blob:")
+        .nth(1)
+        .unwrap()
+        .split(':')
+        .next()
+        .unwrap()
+        .to_string();
+    let state = std::fs::read_to_string(s.0.join("edit.oj.blobs").join(hash)).unwrap();
+    assert!(state.starts_with("ojtest1 value=0.25 "), "{state}");
+    // Undoing the edit as a client would: the plugin follows the patch.
+    let said = served.tell(&["set", "g.gain", "0.5"]);
+    assert!(said.contains("undo set g.gain 0.25"), "{said}");
+    std::thread::sleep(Duration::from_millis(300));
+    served.tell(&["save", "g"]);
+    let text = std::fs::read_to_string(&patch).unwrap();
+    let hash = text.lines().last().unwrap().split("blob:").nth(1).unwrap();
+    let hash = hash.split(':').next().unwrap();
+    let state = std::fs::read_to_string(s.0.join("edit.oj.blobs").join(hash)).unwrap();
+    assert!(state.starts_with("ojtest1 value=0.5 "), "{state}");
+    // Closed by a client: every client hears it, and the plugin list says so.
+    let said = served.tell(&["editor-close", "g"]);
+    assert!(said.contains("editor g closed"), "{said}");
+    let said = served.tell(&["plugins"]);
+    assert!(said.contains("editor=closed"), "{said}");
+}
+
+#[test]
+fn an_editor_window_the_person_closes_is_told_closed() {
+    let s = Scratch::new("editor-closes");
+    s.scan();
+    // The delay's editor turns its level to 0.5 and then closes itself, as
+    // a person closing the window does.
+    let patch = s.write(
+        "d.oj",
+        &format!(
+            "node osc audio.sine freq=440\nnode d {DELAY}\nnode out audio.out\n\
+             wire osc.audio -> d.audio\nwire d.audio -> out.audio\n"
+        ),
+    );
+    let served = Serving::start(&s, &patch, &[]);
+    served.wait_for("plugins", "running", Duration::from_secs(20));
+    let listener = Listener::join(&patch);
+    served.tell(&["editor-open", "d"]);
+    let heard = listener.until("editor d closed", Duration::from_secs(10));
+    let heard = [heard, listener.during(Duration::from_millis(800))].concat();
+    // The level was left at its default by the patch: undoing unsets it.
+    assert!(
+        heard.contains(&"edited d unset d.level".to_string()),
+        "{heard:#?}"
+    );
+    let said = served.tell(&["plugins"]);
+    assert!(said.contains("editor=closed"), "{said}");
+}
+
+#[test]
+fn a_wired_parameter_keeps_its_wire_when_the_editor_turns_it() {
+    let s = Scratch::new("editor-wired");
+    s.scan();
+    let patch = gain_patch(&s, "wired.oj", true);
+    let before = std::fs::read_to_string(&patch).unwrap();
+    let served = Serving::start(&s, &patch, &[]);
+    served.wait_for("plugins", "running", Duration::from_secs(20));
+    let listener = Listener::join(&patch);
+    served.tell(&["editor-open", "g"]);
+    let heard = listener.during(Duration::from_millis(2500));
+    assert!(
+        heard
+            .iter()
+            .all(|l| !l.starts_with("op ") && !l.starts_with("edited ")),
+        "the wire has the last word: {heard:#?}"
+    );
+    assert_eq!(std::fs::read_to_string(&patch).unwrap(), before);
+    // And the plugin is back on the wire's value once the editor's has had
+    // its moment.
+    served.tell(&["save", "g"]);
+    let text = std::fs::read_to_string(&patch).unwrap();
+    let hash = text.lines().last().unwrap().split("blob:").nth(1).unwrap();
+    let hash = hash.split(':').next().unwrap();
+    let state = std::fs::read_to_string(s.0.join("wired.oj.blobs").join(hash)).unwrap();
+    assert!(state.starts_with("ojtest1 value=0.5 "), "{state}");
+}
+
+#[test]
+#[ignore = "needs Xvfb, which CI does not have: run with `cargo test -- --ignored`"]
+fn an_editor_floats_in_a_window_of_its_own_on_a_display() {
+    let s = Scratch::new("editor-x11");
+    s.scan();
+    // A display of its own, on a number no one else uses.
+    let number = 90 + std::process::id() % 100;
+    let display = format!(":{number}");
+    let mut xvfb = Command::new("Xvfb")
+        .args([display.as_str(), "-screen", "0", "640x480x24"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("Xvfb starts");
+    struct Ends<'a>(&'a mut Child);
+    impl Drop for Ends<'_> {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let _ends = Ends(&mut xvfb);
+    let examples = built().0.parent().unwrap().join("examples");
+    let status = Command::new(env!("CARGO"))
+        .args(["build", "-q", "-p", "oj-plugtest", "--example", "xwindows"])
+        .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/.."))
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let windows = || -> String {
+        let out = Command::new(examples.join("xwindows"))
+            .env("DISPLAY", &display)
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    let began = Instant::now();
+    while Command::new(examples.join("xwindows"))
+        .env("DISPLAY", &display)
+        .output()
+        .map_or(true, |o| !o.status.success())
+    {
+        assert!(began.elapsed().as_secs() < 10, "Xvfb never answered");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let patch = gain_patch(&s, "x.oj", false);
+    let child = s
+        .command(
+            &["serve", &patch, "--device", "null"],
+            &[("OJ_PLUGIN_DEADLINE_MS", "1000"), ("DISPLAY", &display)],
+        )
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    let served = Serving {
+        child,
+        patch: patch.clone(),
+        scratch: &s,
+    };
+    let sock = format!("{patch}.sock");
+    while !Path::new(&sock).exists() {
+        assert!(began.elapsed().as_secs() < 60);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    served.wait_for("plugins", "running", Duration::from_secs(20));
+    assert!(!windows().contains("Test Gain"));
+    let said = served.tell(&["editor-open", "g"]);
+    assert!(said.trim_end().ends_with("ok"), "{said}");
+    // A window of the plugin's own, titled with the node and the plugin.
+    assert!(
+        windows().lines().any(|w| w == "g - Test Gain (Openjammer)"),
+        "{}",
+        windows()
+    );
+    served.tell(&["editor-close", "g"]);
+    assert!(!windows().contains("Test Gain"), "{}", windows());
 }

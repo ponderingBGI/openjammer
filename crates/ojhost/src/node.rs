@@ -196,6 +196,53 @@ impl HostedPlugin {
         self.backend.take_output_events()
     }
 
+    /// See [`crate::backend::HostedBackend::drain_param_gestures`].
+    pub fn drain_param_gestures(&mut self, into: &mut Vec<ParamGesture>) {
+        self.backend.drain_param_gestures(into);
+    }
+
+    /// Open the plugin's own editor in a floating window. `[main-thread]`.
+    pub fn editor_open(&mut self, title: &str) -> Result<(), String> {
+        self.backend.editor_open(title)
+    }
+
+    /// Close the plugin's editor. `[main-thread]`.
+    pub fn editor_close(&mut self) {
+        self.backend.editor_close();
+    }
+
+    /// Whether the plugin's editor is open.
+    pub fn editor_is_open(&self) -> bool {
+        self.backend.editor_is_open()
+    }
+
+    /// Whether the person closed the editor's window since this was last
+    /// asked. `[main-thread]`.
+    pub fn editor_was_closed(&mut self) -> bool {
+        self.backend.editor_was_closed()
+    }
+
+    /// The descriptors and timers the plugin wants its host's main loop to
+    /// wait on.
+    pub fn main_thread_waits(&self) -> (Vec<(i32, u32)>, Vec<(u32, u32)>) {
+        self.backend.main_thread_waits()
+    }
+
+    /// A descriptor the plugin asked about is ready. `[main-thread]`.
+    pub fn on_fd(&mut self, fd: i32, flags: u32) {
+        self.backend.on_fd(fd, flags);
+    }
+
+    /// A timer of the plugin is due. `[main-thread]`.
+    pub fn on_timer(&mut self, id: u32) {
+        self.backend.on_timer(id);
+    }
+
+    /// Do the main-thread work the plugin asked for. `[main-thread]`.
+    pub fn main_thread_idle(&mut self) {
+        self.backend.main_thread_idle();
+    }
+
     pub fn take_descriptor_rescan_request(&self) -> bool {
         self.backend.take_descriptor_rescan_request()
     }

@@ -22,17 +22,34 @@
 //! | `state-get <n>` | `state <n> <length>`, the bytes and a new line |
 //! | `state-set <n> <length>`, the bytes and a new line | `ok <n>` or `failed <n> <reason>` |
 //! | `close <n>` | `closed <n>` |
+//! | `editor-open <n> <title>` | `ok <n>` or `failed <n> <reason>` |
+//! | `editor-close <n>` | `ok <n>` |
+//!
+//! The host also says, between answers and whenever it happens:
+//!
+//! | Line | When |
+//! |---|---|
+//! | `param <n> <index> <value>` | the plugin changed a parameter itself, as its editor does |
+//! | `gesture <n> begin\|end <index>` | a person took hold of a control in the editor, or let go |
+//! | `editor <n> closed` | the person closed the editor's window |
+//!
+//! The main thread waits on requests, on the timers and descriptors that a
+//! plugin's editor asks for, and on what the plugins did; each instance's
+//! own thread runs its blocks. CLAP's main-thread calls (state, editor,
+//! timers, descriptors) are made on the main thread, which holds the
+//! instance's plugin for their length.
 //!
 //! When standard input closes, the engine has gone, and so does this.
 
 use oj_wire::{kind, Region};
-use ojhost::{HostedEvent, HostedPlugin, PluginDescriptor};
+use ojhost::{HostedEvent, HostedPlugin, ParamGesture, PluginDescriptor};
 use std::collections::HashMap;
 use std::io::{BufRead, Read, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -119,6 +136,11 @@ struct Instance {
     plugin: Arc<Mutex<HostedPlugin>>,
     stop: Arc<AtomicBool>,
     thread: Option<std::thread::JoinHandle<()>>,
+    /// The CLAP id of each parameter, by index: the engine names a
+    /// parameter by its index.
+    ids: Vec<u32>,
+    /// When each of the plugin's timers is next due.
+    timers: HashMap<u32, Instant>,
 }
 
 impl Instance {
@@ -129,13 +151,27 @@ impl Instance {
             let _ = thread.join();
         }
         let mut plugin = self.plugin.lock().unwrap_or_else(|e| e.into_inner());
+        plugin.editor_close();
         plugin.stop_processing();
         plugin.deactivate();
     }
 }
 
+/// What a plugin did on its own, from the thread of an instance to the
+/// main thread.
+type Did = (u32, Vec<ParamGesture>);
+
 /// Run blocks of one instance as the engine posts them, until told to stop.
-fn run(region: Arc<Region>, plugin: Arc<Mutex<HostedPlugin>>, stop: Arc<AtomicBool>) {
+/// The gestures the plugin makes go to the main thread, which tells the
+/// engine.
+fn run(
+    n: u32,
+    region: Arc<Region>,
+    plugin: Arc<Mutex<HostedPlugin>>,
+    stop: Arc<AtomicBool>,
+    did: Sender<Did>,
+) {
+    let mut gestures: Vec<ParamGesture> = Vec::with_capacity(256);
     let shape = region.shape();
     let block = shape.max_block as usize;
     let mut ins = vec![vec![0.0f32; block]; shape.ins as usize];
@@ -207,7 +243,11 @@ fn run(region: Arc<Region>, plugin: Arc<Mutex<HostedPlugin>>, stop: Arc<AtomicBo
             }
             plugin.process(&in_refs[..n_ins], &mut out_refs[..n_outs], frames);
         }
+        plugin.drain_param_gestures(&mut gestures);
         drop(plugin);
+        if !gestures.is_empty() {
+            let _ = did.send((n, std::mem::replace(&mut gestures, Vec::with_capacity(256))));
+        }
         for (channel, buffer) in outs.iter().enumerate() {
             region.write_out(channel, &buffer[..frames]);
         }
@@ -215,7 +255,51 @@ fn run(region: Arc<Region>, plugin: Arc<Mutex<HostedPlugin>>, stop: Arc<AtomicBo
     }
 }
 
-/// The host proper: take requests until the engine goes.
+/// A request from the engine, as the reader thread hands it on.
+enum Request {
+    Line(Vec<String>),
+    /// `state-set`, with its bytes.
+    State(String, Vec<u8>),
+}
+
+/// Read requests from standard input and hand them to the main thread,
+/// until the engine goes.
+fn read_requests(to: Sender<Request>) {
+    let stdin = std::io::stdin();
+    let mut input = stdin.lock();
+    let mut line = String::new();
+    loop {
+        line.clear();
+        match input.read_line(&mut line) {
+            Ok(0) | Err(_) => return,
+            Ok(_) => {}
+        }
+        let words: Vec<String> = line
+            .trim_end_matches(['\n', '\r'])
+            .split('\t')
+            .map(str::to_string)
+            .collect();
+        let request = match words.as_slice() {
+            [verb, n, len] if verb == "state-set" => {
+                let len: usize = len.parse().unwrap_or(0);
+                let mut bytes = vec![0u8; len + 1];
+                if input.read_exact(&mut bytes).is_err() {
+                    return;
+                }
+                bytes.pop();
+                Request::State(n.clone(), bytes)
+            }
+            _ => Request::Line(words),
+        };
+        if to.send(request).is_err() {
+            return;
+        }
+    }
+}
+
+/// The host proper: take requests until the engine goes, and between them
+/// do the main-thread work of the plugins: their timers, their descriptors,
+/// their callbacks, and telling the engine what their editors did.
 fn serve() -> i32 {
     let regions: Arc<Mutex<Vec<Arc<Region>>>> = Arc::default();
     // The engine tells a hung host from a busy one by this beat.
@@ -226,83 +310,29 @@ fn serve() -> i32 {
         }
         std::thread::sleep(Duration::from_millis(10));
     });
+    let (requests, asked) = std::sync::mpsc::channel();
+    std::thread::spawn(move || read_requests(requests));
+    let (did, done) = std::sync::mpsc::channel::<Did>();
     let mut known: HashMap<(String, String), PluginDescriptor> = HashMap::new();
     let mut instances: HashMap<u32, Instance> = HashMap::new();
-    let stdin = std::io::stdin();
-    let mut input = stdin.lock();
     let stdout = std::io::stdout();
-    let mut line = String::new();
     loop {
-        line.clear();
-        match input.read_line(&mut line) {
-            Ok(0) | Err(_) => break,
-            Ok(_) => {}
-        }
-        let words: Vec<&str> = line.trim_end_matches(['\n', '\r']).split('\t').collect();
-        let answer = match words.as_slice() {
-            ["open", n, rate, block, region, id, file] => {
-                let n: u32 = n.parse().unwrap_or(0);
-                match open(&mut known, rate, block, region, id, file) {
-                    Ok(instance) => {
-                        let latency = instance.region.latency();
-                        regions
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner())
-                            .push(Arc::clone(&instance.region));
-                        if let Some(old) = instances.insert(n, instance) {
-                            old.close();
-                        }
-                        format!("opened\t{n}\t{latency}\n").into_bytes()
-                    }
-                    Err(why) => format!("failed\t{n}\t{}\n", field(&why)).into_bytes(),
-                }
-            }
-            ["state-get", n] => match instances.get(&n.parse().unwrap_or(u32::MAX)) {
-                Some(instance) => {
-                    let plugin = instance.plugin.lock().unwrap_or_else(|e| e.into_inner());
-                    let bytes = plugin.save_state_blob().bytes;
-                    let mut answer = format!("state\t{n}\t{}\n", bytes.len()).into_bytes();
-                    answer.extend_from_slice(&bytes);
-                    answer.push(b'\n');
-                    answer
-                }
-                None => format!("failed\t{n}\tno such instance\n").into_bytes(),
-            },
-            ["state-set", n, len] => {
-                let len: usize = len.parse().unwrap_or(0);
-                let mut bytes = vec![0u8; len + 1];
-                if input.read_exact(&mut bytes).is_err() {
-                    break;
-                }
-                bytes.pop();
-                match instances.get(&n.parse().unwrap_or(u32::MAX)) {
-                    Some(instance) => {
-                        let mut plugin = instance.plugin.lock().unwrap_or_else(|e| e.into_inner());
-                        match plugin.restore_state_checked(&bytes) {
-                            true => format!("ok\t{n}\n").into_bytes(),
-                            false => {
-                                format!("failed\t{n}\tthe plugin refused the state\n").into_bytes()
-                            }
-                        }
-                    }
-                    None => format!("failed\t{n}\tno such instance\n").into_bytes(),
-                }
-            }
-            ["close", n] => {
-                if let Some(instance) = instances.remove(&n.parse().unwrap_or(u32::MAX)) {
-                    let region = Arc::clone(&instance.region);
-                    instance.close();
-                    regions
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .retain(|r| !Arc::ptr_eq(r, &region));
-                }
-                format!("closed\t{n}\n").into_bytes()
-            }
-            _ => format!("failed\t0\tunknown request '{}'\n", field(line.trim())).into_bytes(),
+        let wait = next_wait(&instances);
+        let request = match asked.recv_timeout(wait) {
+            Ok(request) => Some(request),
+            Err(RecvTimeoutError::Timeout) => None,
+            Err(RecvTimeoutError::Disconnected) => break,
         };
+        let mut said: Vec<u8> = Vec::new();
+        if let Some(request) = request {
+            said = answer(request, &mut known, &mut instances, &regions, &did);
+        }
+        said.extend(main_thread_work(&mut instances, &done));
+        if said.is_empty() {
+            continue;
+        }
         let mut out = stdout.lock();
-        if out.write_all(&answer).and_then(|()| out.flush()).is_err() {
+        if out.write_all(&said).and_then(|()| out.flush()).is_err() {
             break;
         }
     }
@@ -312,14 +342,222 @@ fn serve() -> i32 {
     0
 }
 
+/// How long the main thread may wait for a request: until the next timer
+/// of a plugin, and never more than 10 ms, so that descriptors and what the
+/// plugins did are looked at often enough for an editor to feel at once.
+fn next_wait(instances: &HashMap<u32, Instance>) -> Duration {
+    let now = Instant::now();
+    let soonest = instances
+        .values()
+        .flat_map(|i| i.timers.values())
+        .map(|due| due.saturating_duration_since(now))
+        .min();
+    soonest.map_or(Duration::from_millis(10), |d| {
+        d.min(Duration::from_millis(10))
+    })
+}
+
+/// Answer one request.
+fn answer(
+    request: Request,
+    known: &mut HashMap<(String, String), PluginDescriptor>,
+    instances: &mut HashMap<u32, Instance>,
+    regions: &Arc<Mutex<Vec<Arc<Region>>>>,
+    did: &Sender<Did>,
+) -> Vec<u8> {
+    let words = match request {
+        Request::State(n, bytes) => {
+            return match instances.get(&n.parse().unwrap_or(u32::MAX)) {
+                Some(instance) => {
+                    let mut plugin = instance.plugin.lock().unwrap_or_else(|e| e.into_inner());
+                    match plugin.restore_state_checked(&bytes) {
+                        true => format!("ok\t{n}\n").into_bytes(),
+                        false => {
+                            format!("failed\t{n}\tthe plugin refused the state\n").into_bytes()
+                        }
+                    }
+                }
+                None => format!("failed\t{n}\tno such instance\n").into_bytes(),
+            };
+        }
+        Request::Line(words) => words,
+    };
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    let number = |n: &str| n.parse::<u32>().unwrap_or(u32::MAX);
+    match words.as_slice() {
+        ["open", n, rate, block, region, id, file] => {
+            let n: u32 = n.parse().unwrap_or(0);
+            match open(known, n, rate, block, region, id, file, did) {
+                Ok(instance) => {
+                    let latency = instance.region.latency();
+                    regions
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .push(Arc::clone(&instance.region));
+                    if let Some(old) = instances.insert(n, instance) {
+                        old.close();
+                    }
+                    format!("opened\t{n}\t{latency}\n").into_bytes()
+                }
+                Err(why) => format!("failed\t{n}\t{}\n", field(&why)).into_bytes(),
+            }
+        }
+        ["state-get", n] => match instances.get(&number(n)) {
+            Some(instance) => {
+                let plugin = instance.plugin.lock().unwrap_or_else(|e| e.into_inner());
+                let bytes = plugin.save_state_blob().bytes;
+                let mut answer = format!("state\t{n}\t{}\n", bytes.len()).into_bytes();
+                answer.extend_from_slice(&bytes);
+                answer.push(b'\n');
+                answer
+            }
+            None => format!("failed\t{n}\tno such instance\n").into_bytes(),
+        },
+        ["editor-open", n, title] => match instances.get(&number(n)) {
+            Some(instance) => {
+                let mut plugin = instance.plugin.lock().unwrap_or_else(|e| e.into_inner());
+                match plugin.editor_open(title) {
+                    Ok(()) => format!("ok\t{n}\n").into_bytes(),
+                    Err(why) => format!("failed\t{n}\t{}\n", field(&why)).into_bytes(),
+                }
+            }
+            None => format!("failed\t{n}\tno such instance\n").into_bytes(),
+        },
+        ["editor-close", n] => {
+            if let Some(instance) = instances.get(&number(n)) {
+                let mut plugin = instance.plugin.lock().unwrap_or_else(|e| e.into_inner());
+                plugin.editor_close();
+            }
+            format!("ok\t{n}\n").into_bytes()
+        }
+        ["close", n] => {
+            if let Some(instance) = instances.remove(&number(n)) {
+                let region = Arc::clone(&instance.region);
+                instance.close();
+                regions
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .retain(|r| !Arc::ptr_eq(r, &region));
+            }
+            format!("closed\t{n}\n").into_bytes()
+        }
+        _ => format!("failed\t0\tunknown request '{}'\n", field(&words.join(" "))).into_bytes(),
+    }
+}
+
+/// The main-thread work of every instance, and the lines that tell the
+/// engine what the plugins did.
+fn main_thread_work(instances: &mut HashMap<u32, Instance>, done: &Receiver<Did>) -> Vec<u8> {
+    let mut said = String::new();
+    let now = Instant::now();
+    for (n, instance) in instances.iter_mut() {
+        let mut plugin = instance.plugin.lock().unwrap_or_else(|e| e.into_inner());
+        plugin.main_thread_idle();
+        let (fds, timers) = plugin.main_thread_waits();
+        // Timers: those that are new start now, those that are gone go.
+        instance
+            .timers
+            .retain(|id, _| timers.iter().any(|(t, _)| t == id));
+        for (id, period) in timers {
+            let due = instance
+                .timers
+                .entry(id)
+                .or_insert(now + Duration::from_millis(period as u64));
+            if *due <= now {
+                *due = now + Duration::from_millis(period as u64);
+                plugin.on_timer(id);
+            }
+        }
+        for (fd, flags) in ready(&fds) {
+            plugin.on_fd(fd, flags);
+        }
+        if plugin.editor_was_closed() {
+            said.push_str(&format!("editor\t{n}\tclosed\n"));
+        }
+    }
+    while let Ok((n, gestures)) = done.try_recv() {
+        let Some(instance) = instances.get(&n) else {
+            continue;
+        };
+        let index = |id: u32| instance.ids.iter().position(|known| *known == id);
+        for gesture in gestures {
+            match gesture {
+                ParamGesture::Begin { id } | ParamGesture::End { id } => {
+                    let Some(at) = index(id) else { continue };
+                    let what = match gesture {
+                        ParamGesture::Begin { .. } => "begin",
+                        _ => "end",
+                    };
+                    said.push_str(&format!("gesture\t{n}\t{what}\t{at}\n"));
+                }
+                ParamGesture::Adjust { id, value } => {
+                    let Some(at) = index(id) else { continue };
+                    if value.is_finite() {
+                        said.push_str(&format!("param\t{n}\t{at}\t{value}\n"));
+                    }
+                }
+            }
+        }
+    }
+    said.into_bytes()
+}
+
+/// Which of these descriptors are ready now, with what happened (1 read,
+/// 2 write, 4 error), without waiting.
+#[cfg(unix)]
+fn ready(fds: &[(i32, u32)]) -> Vec<(i32, u32)> {
+    if fds.is_empty() {
+        return Vec::new();
+    }
+    let mut polled: Vec<libc::pollfd> = fds
+        .iter()
+        .map(|&(fd, flags)| libc::pollfd {
+            fd,
+            events: (if flags & 1 != 0 { libc::POLLIN } else { 0 })
+                | (if flags & 2 != 0 { libc::POLLOUT } else { 0 }),
+            revents: 0,
+        })
+        .collect();
+    // SAFETY: `polled` is a live array of as many pollfd as is said.
+    let count = unsafe { libc::poll(polled.as_mut_ptr(), polled.len() as libc::nfds_t, 0) };
+    if count <= 0 {
+        return Vec::new();
+    }
+    polled
+        .iter()
+        .filter(|p| p.revents != 0)
+        .map(|p| {
+            let mut flags = 0;
+            if p.revents & libc::POLLIN != 0 {
+                flags |= 1;
+            }
+            if p.revents & libc::POLLOUT != 0 {
+                flags |= 2;
+            }
+            if p.revents & (libc::POLLERR | libc::POLLHUP | libc::POLLNVAL) != 0 {
+                flags |= 4;
+            }
+            (p.fd, flags)
+        })
+        .collect()
+}
+
+#[cfg(not(unix))]
+fn ready(_fds: &[(i32, u32)]) -> Vec<(i32, u32)> {
+    Vec::new()
+}
+
 /// Load a plugin, activate it and start the thread that runs its blocks.
+#[allow(clippy::too_many_arguments)]
 fn open(
     known: &mut HashMap<(String, String), PluginDescriptor>,
+    n: u32,
     rate: &str,
     block: &str,
     region: &str,
     id: &str,
     file: &str,
+    did: &Sender<Did>,
 ) -> Result<Instance, String> {
     let rate: f32 = rate.parse().map_err(|_| "bad rate".to_string())?;
     let block: usize = block.parse().map_err(|_| "bad block".to_string())?;
@@ -347,11 +585,13 @@ fn open(
     let region = Arc::new(region);
     let plugin = Arc::new(Mutex::new(plugin));
     let stop = Arc::new(AtomicBool::new(false));
+    let ids = desc.params.iter().map(|p| p.id).collect();
     let thread = {
         let (region, plugin, stop) = (Arc::clone(&region), Arc::clone(&plugin), Arc::clone(&stop));
+        let did = did.clone();
         std::thread::Builder::new()
             .name("oj-plughost-audio".into())
-            .spawn(move || run(region, plugin, stop))
+            .spawn(move || run(n, region, plugin, stop, did))
             .map_err(|e| e.to_string())?
     };
     Ok(Instance {
@@ -359,5 +599,7 @@ fn open(
         plugin,
         stop,
         thread: Some(thread),
+        ids,
+        timers: HashMap::new(),
     })
 }

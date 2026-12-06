@@ -1230,6 +1230,7 @@ version = "0.0.0"
 name = "oj-plughost"
 version = "0.0.0"
 dependencies = [
+ "libc",
  "oj-wire",
  "ojhost",
 ]
@@ -1240,6 +1241,7 @@ version = "0.0.0"
 dependencies = [
  "clack-extensions",
  "clack-plugin",
+ "libc",
 ]
 
 [[package]]

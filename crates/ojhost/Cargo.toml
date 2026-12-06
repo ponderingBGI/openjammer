@@ -58,7 +58,7 @@ clack-host = { version = "0.1.0", optional = true }
 # save/restore the plugin's opaque state (the `oj.state` capability — host-managed
 # binary streams) so a project reopens with its CLAP plugins restored. Same
 # pure-Rust clack family (MIT); only linked with `--features clap-host`.
-clack-extensions = { version = "0.1.0", optional = true, features = ["clack-host", "audio-ports", "audio-ports-config", "latency", "note-ports", "params", "state", "tail"] }
+clack-extensions = { version = "0.1.0", optional = true, features = ["clack-host", "audio-ports", "audio-ports-config", "gui", "latency", "note-ports", "params", "posix-fd", "state", "tail", "timer"] }
 
 [dev-dependencies]
 ojcore = { path = "../ojcore", features = ["std"] }
@@ -80,7 +80,7 @@ toml = "1.1.2"
 # test build; harmless (plugin-side only) when clap-host is off.
 [dev-dependencies.clack-extensions]
 version = "0.1.0"
-features = ["clack-plugin", "audio-ports", "audio-ports-config", "latency", "note-ports", "params", "state", "tail"]
+features = ["clack-plugin", "audio-ports", "audio-ports-config", "gui", "latency", "note-ports", "params", "posix-fd", "state", "tail", "timer"]
 
 # clack-host with its `clack-plugin` feature (test-only): exposes
 # `PluginEntry::load_from_clack`, which loads an IN-PROCESS clack plugin (no dylib).

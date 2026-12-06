@@ -132,6 +132,51 @@ pub trait HostedBackend: Send {
         Vec::new()
     }
 
+    /// Move the parameter gestures the plugin made since the last call into
+    /// `into`, keeping the backend's own list and its room: unlike
+    /// [`HostedBackend::take_param_gestures`], this never makes memory, so it
+    /// may be called on the audio thread after every block.
+    fn drain_param_gestures(&mut self, _into: &mut Vec<ParamGesture>) {}
+
+    /// Open the plugin's own editor in a floating window of its own, titled
+    /// `title`, and show it. `[main-thread]`.
+    fn editor_open(&mut self, _title: &str) -> Result<(), String> {
+        Err("this plugin has no editor that this host can show".to_string())
+    }
+
+    /// Close the editor, if it is open. `[main-thread]`.
+    fn editor_close(&mut self) {}
+
+    /// Whether the editor is open.
+    fn editor_is_open(&self) -> bool {
+        false
+    }
+
+    /// Whether the person closed the editor's window since this was last
+    /// asked. The host closes what is left of it. `[main-thread]`.
+    fn editor_was_closed(&mut self) -> bool {
+        false
+    }
+
+    /// The file descriptors the plugin asked to be told about (with what to
+    /// wait for: 1 read, 2 write, 4 error) and the timers it asked for (an id
+    /// and a period in milliseconds), for a host's main loop to wait on.
+    fn main_thread_waits(&self) -> (Vec<(i32, u32)>, Vec<(u32, u32)>) {
+        (Vec::new(), Vec::new())
+    }
+
+    /// Tell the plugin that a descriptor it asked about is ready.
+    /// `[main-thread]`.
+    fn on_fd(&mut self, _fd: i32, _flags: u32) {}
+
+    /// Tell the plugin that one of its timers is due. `[main-thread]`.
+    fn on_timer(&mut self, _id: u32) {}
+
+    /// Do what the plugin asked to have done on the main thread: its
+    /// callback, and a flush of its parameters while it is not processing.
+    /// `[main-thread]`.
+    fn main_thread_idle(&mut self) {}
+
     /// OFF-RT: consume a coalesced params/ports descriptor refresh request.
     fn take_descriptor_rescan_request(&self) -> bool {
         false

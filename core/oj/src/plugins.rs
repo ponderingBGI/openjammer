@@ -736,6 +736,9 @@ struct Process {
     child: Child,
     stdin: Option<ChildStdin>,
     answers: Receiver<Answer>,
+    /// What the host says of its own accord, between answers: what a
+    /// plugin's editor did.
+    told: Receiver<Vec<String>>,
 }
 
 impl Process {
@@ -750,6 +753,7 @@ impl Process {
         let stdin = child.stdin.take();
         let stdout = child.stdout.take().expect("piped");
         let (tx, answers) = std::sync::mpsc::channel();
+        let (tell, told) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let mut reader = BufReader::new(stdout);
             let mut line = String::new();
@@ -777,6 +781,12 @@ impl Process {
                         bytes.pop();
                         Answer::Bytes(bytes)
                     }
+                    Some("param" | "gesture" | "editor") => {
+                        if tell.send(fields).is_err() {
+                            return;
+                        }
+                        continue;
+                    }
                     _ => Answer::Line(fields),
                 };
                 if tx.send(answer).is_err() {
@@ -788,6 +798,7 @@ impl Process {
             child,
             stdin,
             answers,
+            told,
         })
     }
 
@@ -855,6 +866,44 @@ pub enum Status {
     Missing,
 }
 
+/// What a plugin's editor did, for the engine to make into ops.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Edit {
+    /// The node whose plugin it is.
+    pub node: String,
+    /// What happened.
+    pub what: Edited,
+}
+
+/// One thing a plugin's editor did.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Edited {
+    /// A person took hold of a control, by the parameter's port (or its
+    /// index, when it has no port).
+    Begin(Param),
+    /// A parameter has a new value.
+    Value(Param, f64),
+    /// The person let go.
+    End(Param),
+    /// The person closed the editor's window.
+    Closed,
+}
+
+/// A parameter of a plugin, by the port it has, or by its index among the
+/// plugin's parameters when it has none.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Param {
+    /// The parameter's port, by its name.
+    Port(String),
+    /// The parameter's index among the plugin's, for one with no port.
+    Index(u32),
+}
+
+/// How long a value the editor gave holds against the patch's: long enough
+/// for the op that makes it the patch's to land, and no longer, so that a
+/// wired parameter, which the editor cannot change, goes back to its wire.
+const HELD: Duration = Duration::from_secs(1);
+
 /// Where a plugin kind's ports are among a step's inputs.
 #[derive(Debug, Clone, Copy, Default)]
 struct Ports {
@@ -888,6 +937,12 @@ struct Node {
     latency: u32,
     /// The host's beat when it was last seen to move.
     beat: (u32, Instant),
+    /// A value the editor gave a parameter that the patch does not have
+    /// yet, by port, with when it was given: the patch's value is not sent
+    /// over it until the two agree or [`HELD`] has passed.
+    held: Vec<Option<(f32, Instant)>>,
+    /// The plugin's editor is open.
+    editor: bool,
 }
 
 /// The plugin nodes of a running patch and the processes that host them.
@@ -990,6 +1045,8 @@ impl Hosts {
                     late: 0,
                     latency: 0,
                     beat: (0, Instant::now()),
+                    held: vec![None; plugin.params.len()],
+                    editor: false,
                 },
             );
         }
@@ -1100,7 +1157,129 @@ impl Hosts {
         n.state = None;
         n.status = Status::Running;
         n.beat = (0, Instant::now());
+        n.held.fill(None);
+        n.editor = false;
         Ok(())
+    }
+
+    /// Open a running node's plugin editor, in a window of its own.
+    pub fn editor_open(&mut self, node: &str) -> Result<(), String> {
+        let (process, instance) = self.running(node)?;
+        let title = format!("{node} - {}", self.nodes[node].plugin.title());
+        let said = format!(
+            "editor-open\t{instance}\t{}\n",
+            title.replace(['\t', '\n'], " ")
+        );
+        let process = self.processes.get_mut(&process).ok_or("no host")?;
+        match process.ask(said.as_bytes(), OPEN_PATIENCE)? {
+            Answer::Line(f) if f.first().map(String::as_str) == Some("ok") => {
+                if let Some(n) = self.nodes.get_mut(node) {
+                    n.editor = true;
+                }
+                Ok(())
+            }
+            Answer::Line(f) => Err(format!(
+                "node '{node}': {}",
+                f.get(2).cloned().unwrap_or_default()
+            )),
+            Answer::Bytes(..) => Err("the plugin host said something it should not".to_string()),
+        }
+    }
+
+    /// Close a node's plugin editor.
+    pub fn editor_close(&mut self, node: &str) -> Result<(), String> {
+        let (process, instance) = self.running(node)?;
+        let process = self.processes.get_mut(&process).ok_or("no host")?;
+        process.ask(
+            format!("editor-close\t{instance}\n").as_bytes(),
+            OPEN_PATIENCE,
+        )?;
+        if let Some(n) = self.nodes.get_mut(node) {
+            n.editor = false;
+        }
+        Ok(())
+    }
+
+    /// The plugin file and instance of a node that is running.
+    fn running(&self, node: &str) -> Result<(PathBuf, u32), String> {
+        let n = self
+            .nodes
+            .get(node)
+            .ok_or_else(|| format!("node '{node}' is not a plugin"))?;
+        if n.status != Status::Running {
+            return Err(format!(
+                "node '{node}' is not running: {}",
+                describe(&n.status)
+            ));
+        }
+        Ok((n.plugin.file.clone().ok_or("missing")?, n.instance))
+    }
+
+    /// What the plugins' editors did since this was last asked. A value
+    /// the editor gives a parameter with a port holds against the patch's
+    /// for a moment, so that the patch does not send its old value back
+    /// before the op that changes it lands.
+    pub fn take_edits(&mut self) -> Vec<Edit> {
+        let mut edits = Vec::new();
+        let by_instance: HashMap<(PathBuf, u32), String> = self
+            .nodes
+            .iter()
+            .filter_map(|(node, n)| Some(((n.plugin.file.clone()?, n.instance), node.clone())))
+            .collect();
+        for (file, process) in &self.processes {
+            while let Ok(fields) = process.told.try_recv() {
+                let words: Vec<&str> = fields.iter().map(String::as_str).collect();
+                let instance = words.get(1).and_then(|n| n.parse::<u32>().ok());
+                let Some(node) = instance.and_then(|i| by_instance.get(&(file.clone(), i))) else {
+                    continue;
+                };
+                let n = self.nodes.get_mut(node).expect("known");
+                let param = |index: &str| -> Option<(Param, Option<usize>)> {
+                    let index: u32 = index.parse().ok()?;
+                    let port = n.plugin.params.iter().position(|(_, i)| *i == index);
+                    Some(match port {
+                        Some(k) => (Param::Port(n.plugin.params[k].0.clone()), Some(k)),
+                        None => (Param::Index(index), None),
+                    })
+                };
+                let what = match words.as_slice() {
+                    ["param", _, index, value] => {
+                        let (Some((param, port)), Ok(value)) = (param(index), value.parse::<f64>())
+                        else {
+                            continue;
+                        };
+                        if let Some(k) = port {
+                            n.held[k] = Some((value as f32, Instant::now()));
+                            n.sent[k] = value as f32;
+                        }
+                        Edited::Value(param, value)
+                    }
+                    ["gesture", _, "begin", index] => match param(index) {
+                        Some((param, _)) => Edited::Begin(param),
+                        None => continue,
+                    },
+                    ["gesture", _, "end", index] => match param(index) {
+                        Some((param, _)) => Edited::End(param),
+                        None => continue,
+                    },
+                    ["editor", _, "closed"] => {
+                        n.editor = false;
+                        Edited::Closed
+                    }
+                    _ => continue,
+                };
+                edits.push(Edit {
+                    node: node.clone(),
+                    what,
+                });
+            }
+        }
+        edits
+    }
+
+    /// The plugin of a plugin node.
+    pub fn plugin_of(&self, node: &str) -> Option<&Plugin> {
+        self.nodes.get(node).map(|n| &n.plugin)
     }
 
     /// Give a node's plugin a saved state.
@@ -1178,7 +1357,7 @@ impl Hosts {
                     .and_then(|file| self.processes.get(file))
                     .map_or(0, |process| process.child.id());
                 format!(
-                    "plugin {node} {} {} latency={} blocks={} late={} pid={pid} {}",
+                    "plugin {node} {} {} latency={} blocks={} late={} pid={pid} editor={} {}",
                     n.kind,
                     match n.status {
                         Status::Fresh => "starting",
@@ -1189,6 +1368,7 @@ impl Hosts {
                     n.latency,
                     n.blocks,
                     n.late,
+                    if n.editor { "open" } else { "closed" },
                     oj_core::Const::Text(match &n.status {
                         Status::Stopped(why) => why.clone(),
                         Status::Missing => format!("Missing: {}", n.plugin.title()),
@@ -1366,6 +1546,15 @@ impl Hosts {
                 break;
             };
             let value = io.value(input);
+            if let Some((given, when)) = n.held[k] {
+                // The editor gave this value: the patch's is not sent over
+                // it until it is the same, or for a moment at most.
+                if value.to_bits() == given.to_bits() || when.elapsed() > HELD {
+                    n.held[k] = None;
+                } else {
+                    continue;
+                }
+            }
             if value.to_bits() != n.sent[k].to_bits() && n.events.len() < oj_wire::MAX_EVENTS {
                 n.sent[k] = value;
                 n.events.push(WireEvent {
