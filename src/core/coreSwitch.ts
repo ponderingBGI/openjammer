@@ -46,6 +46,11 @@ export function isDesktopCore(location: { search: string }): boolean {
     return query.get('core') === '1' && query.get('desktop') === '1';
 }
 
+/** Whether this page is the desktop app's page on the core, now. */
+export function inDesktopCore(): boolean {
+    return isCoreMode() && typeof window !== 'undefined' && isDesktopCore(window.location);
+}
+
 let cached: boolean | undefined;
 
 /** Whether this page runs on the new core. Read once: the switch never flips while the page lives. */

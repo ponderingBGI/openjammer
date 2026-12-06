@@ -25,10 +25,9 @@ import { keyComboToString, useKeybindingsStore } from '../../store/keybindingsSt
 import { Button, Callout, Input } from '@openjammer/oj-ui';
 import { useConfirmFocus } from './confirmFocus';
 import { engineKeepsThePatch } from './saveProjectNow';
-import { newProjectInvoker, requestNewProject, useNewProjectDialog, type NewProjectIntent } from './newProjectDialog';
+import { inDesktopCore } from '../../core/coreSwitch';
+import { askDesktopProjectOrSay, newProjectInvoker, requestNewProject, useNewProjectDialog, type NewProjectIntent } from './newProjectDialog';
 import { isTauri } from '../../audio/executor';
-import { isCoreMode, isDesktopCore } from '../../core/coreSwitch';
-import { askDesktopProject, type DesktopProjectChoice } from '../../core/desktopBridge';
 
 /**
  * A question the menu bar has to ask before it does something irreversible.
@@ -212,12 +211,8 @@ export function AppMenuBar() {
     const closeProject = useProjectStore((s) => s.closeProject);
     // The desktop app on the core (`?core=1&desktop=1`): a project is a folder
     // the app serves with `oj serve`, chosen in the system's folder chooser.
-    const desktopCore = isCoreMode() && typeof window !== 'undefined' && isDesktopCore(window.location);
-    const askProject = useCallback((choice: DesktopProjectChoice) => {
-        askDesktopProject(choice).catch((err: unknown) => {
-            toast.error('The project could not be opened', { description: err instanceof Error ? err.message : String(err) });
-        });
-    }, []);
+    const desktopCore = inDesktopCore();
+    const askProject = askDesktopProjectOrSay;
 
     // Continuous sources (loopers). The transport GESTURE plays the song when one
     // exists, so this stays reachable here — consolidating the gesture must never
@@ -361,10 +356,8 @@ export function AppMenuBar() {
         }
     }, [createProject, saveProject, clearGraph, resetView]);
 
-    const handleNewProject = useCallback(() => {
-        if (desktopCore) askProject('new');
-        else requestNewProject('new');
-    }, [desktopCore, askProject]);
+    // In the desktop app on the core this asks the app (`requestNewProject`).
+    const handleNewProject = useCallback(() => requestNewProject('new'), []);
 
     const handleOpenProject = useCallback(async () => {
         if (desktopCore) {
