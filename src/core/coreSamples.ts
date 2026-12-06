@@ -1,0 +1,209 @@
+/**
+ * Samples for `audio.sample`: a file the person drops or chooses becomes a
+ * blob the engine keeps, and the node's `sample` input names it.
+ *
+ * `audio.sample` plays WAV files of 16-bit whole numbers or 32-bit floats.
+ * Such a file goes as it is, so its hash is the file's own. Anything else the
+ * browser can decode (MP3, Ogg, FLAC, AIFF, other WAVs) is written as a 32-bit
+ * float WAV first, and named `<name>.wav`.
+ *
+ * The engine takes only bytes the patch names and lacks, so the input is set
+ * first (one step of undo) and the bytes follow, in pieces.
+ */
+
+import type { CoreGraphBinding } from './coreGraph';
+import type { CoreSession } from './CoreSession';
+import { BLOB_MAX, blobName, parseBlobRef, sha256Hex, type MissingBlob } from './coreLive';
+import { refreshMissing, useCoreLive } from './coreLiveStore';
+
+/** Where a load stands, for the face. */
+export type SampleLoad =
+    | { stage: 'reading' | 'converting' | 'sending'; name: string }
+    | { stage: 'done'; name: string; hash: string }
+    | { stage: 'refused'; name: string; reason: string };
+
+/** A WAV as `audio.sample` reads it. */
+export interface Wav {
+    channels: number;
+    rate: number;
+    frames: number;
+    /** 1 for 16-bit whole numbers, 3 for 32-bit floats. */
+    format: 1 | 3;
+    /** The first channel's sample at a frame, -1 to 1. */
+    at(frame: number): number;
+}
+
+/** Read a WAV that `audio.sample` plays, or say why it does not. */
+export function readWav(bytes: Uint8Array): Wav | string {
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const tag = (at: number) => String.fromCharCode(...bytes.subarray(at, at + 4));
+    if (bytes.length < 12 || tag(0) !== 'RIFF' || tag(8) !== 'WAVE') return 'not a WAV file';
+    let at = 12;
+    let fmt: { format: number; channels: number; rate: number; bits: number } | null = null;
+    while (at + 8 <= bytes.length) {
+        const id = tag(at);
+        const size = view.getUint32(at + 4, true);
+        const body = at + 8;
+        if (id === 'fmt ' && size >= 16) {
+            let format = view.getUint16(body, true);
+            // WAVE_FORMAT_EXTENSIBLE: the real format is the first word of the sub-format.
+            if (format === 0xfffe && size >= 26) format = view.getUint16(body + 24, true);
+            fmt = { format, channels: view.getUint16(body + 2, true), rate: view.getUint32(body + 4, true), bits: view.getUint16(body + 14, true) };
+        } else if (id === 'data' && fmt) {
+            const { format, channels, rate, bits } = fmt;
+            const usable = (format === 1 && bits === 16) || (format === 3 && bits === 32);
+            if (!usable || channels < 1 || channels > 2) {
+                return `a WAV of ${bits}-bit ${format === 3 ? 'floats' : 'samples'} in ${channels} channels; audio.sample plays 16-bit or 32-bit float, mono or stereo`;
+            }
+            const width = bits / 8;
+            const length = Math.min(size, bytes.length - body);
+            const frames = Math.floor(length / (width * channels));
+            return {
+                channels,
+                rate,
+                frames,
+                format: format as 1 | 3,
+                at: (frame) => (format === 3 ? view.getFloat32(body + frame * channels * 4, true) : view.getInt16(body + frame * channels * 2, true) / 32768),
+            };
+        }
+        at = body + size + (size & 1);
+    }
+    return 'a WAV with no sound in it';
+}
+
+/** A 32-bit float WAV of some channels. */
+export function writeWav(channels: readonly Float32Array[], rate: number): Uint8Array {
+    const frames = channels[0]?.length ?? 0;
+    const count = channels.length;
+    const bytes = new Uint8Array(44 + frames * count * 4);
+    const view = new DataView(bytes.buffer);
+    const text = (at: number, s: string) => [...s].forEach((c, i) => view.setUint8(at + i, c.charCodeAt(0)));
+    text(0, 'RIFF');
+    view.setUint32(4, 36 + frames * count * 4, true);
+    text(8, 'WAVE');
+    text(12, 'fmt ');
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 3, true);
+    view.setUint16(22, count, true);
+    view.setUint32(24, rate, true);
+    view.setUint32(28, rate * count * 4, true);
+    view.setUint16(32, count * 4, true);
+    view.setUint16(34, 32, true);
+    text(36, 'data');
+    view.setUint32(40, frames * count * 4, true);
+    for (let frame = 0; frame < frames; frame++) {
+        for (let c = 0; c < count; c++) view.setFloat32(44 + (frame * count + c) * 4, channels[c]![frame]!, true);
+    }
+    return bytes;
+}
+
+/** The shape of a sample: 64 peaks and its length. */
+export interface Shape {
+    peaks: number[];
+    seconds: number;
+}
+
+export function shapeOf(wav: Wav, bars = 64): Shape {
+    const peaks: number[] = [];
+    const per = Math.max(1, Math.floor(wav.frames / bars));
+    for (let bar = 0; bar < bars; bar++) {
+        let most = 0;
+        const end = Math.min(wav.frames, (bar + 1) * per);
+        // At most 256 looks a bar: a long sample is drawn, not read whole.
+        const step = Math.max(1, Math.floor(per / 256));
+        for (let frame = bar * per; frame < end; frame += step) most = Math.max(most, Math.abs(wav.at(frame)));
+        peaks.push(Math.min(1, most));
+    }
+    return { peaks, seconds: wav.rate > 0 ? wav.frames / wav.rate : 0 };
+}
+
+const shapes = new Map<string, Promise<Shape | null>>();
+
+/** The shape of the sample a hash names, from the bytes the engine holds (`fetch`), once per hash. */
+export function peaksOf(session: CoreSession, hash: string): Promise<Shape | null> {
+    let found = shapes.get(hash);
+    if (!found) {
+        found = session.request(`fetch ${hash}`).then((answer) => {
+            if (!answer.ok) {
+                shapes.delete(hash);
+                return null;
+            }
+            const pieces = answer.lines.filter((l) => l.head === 'blob').map((l) => l.rest.split(' ')[3] ?? '');
+            const parts = pieces.map((piece) => Uint8Array.from(atob(piece), (c) => c.charCodeAt(0)));
+            const bytes = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+            let at = 0;
+            for (const part of parts) {
+                bytes.set(part, at);
+                at += part.length;
+            }
+            const wav = readWav(bytes);
+            return typeof wav === 'string' ? null : shapeOf(wav);
+        });
+        shapes.set(hash, found);
+    }
+    return found;
+}
+
+/** What to say on a node whose sample is missing. */
+export function sampleProblem(missing: MissingBlob): string {
+    const name = missing.name || `blob ${missing.hash.slice(0, 12)}…`;
+    return `The patch plays ${name}, but its bytes are not beside the patch, so the node is silent. Supply the same file and it plays; another file replaces it.`;
+}
+
+async function decode(bytes: ArrayBuffer): Promise<{ channels: Float32Array[]; rate: number }> {
+    const Context = (globalThis as { OfflineAudioContext?: typeof OfflineAudioContext }).OfflineAudioContext;
+    if (!Context) throw new Error('this browser cannot decode audio');
+    // decodeAudioData resamples to the context's rate: 48 kHz, the rate a
+    // served patch plays at unless its card says otherwise. The file says it.
+    const context = new Context(1, 1, 48_000);
+    const buffer = await context.decodeAudioData(bytes.slice(0));
+    const count = Math.min(2, buffer.numberOfChannels);
+    return { channels: Array.from({ length: count }, (_, c) => buffer.getChannelData(c)), rate: buffer.sampleRate };
+}
+
+/**
+ * Load a file into an `audio.sample` node: convert it when it must be, name it
+ * by its hash, set the input, and send the bytes when the engine lacks them.
+ */
+export async function loadSample(binding: CoreGraphBinding, nodeId: string, file: File, report: (load: SampleLoad) => void): Promise<void> {
+    const refuse = (reason: string) => report({ stage: 'refused', name: file.name, reason });
+    if (file.size > BLOB_MAX) return refuse(`${file.name} is larger than a blob may be (256 MiB)`);
+    let bytes: Uint8Array = new Uint8Array(await file.arrayBuffer());
+    let name = blobName(file.name);
+    let wav = readWav(bytes);
+    if (typeof wav === 'string') {
+        report({ stage: 'converting', name: file.name });
+        try {
+            const decoded = await decode(bytes.buffer as ArrayBuffer);
+            bytes = writeWav(decoded.channels, decoded.rate);
+            name = `${name.replace(/\.[A-Za-z0-9]+$/, '')}.wav`;
+            wav = readWav(bytes);
+        } catch (error) {
+            return refuse(`${file.name} is ${wav}, and the browser could not decode it (${error instanceof Error ? error.message : String(error)})`);
+        }
+        if (typeof wav === 'string') return refuse(`${file.name}: ${wav}`);
+    }
+    if (bytes.length > BLOB_MAX) return refuse(`${file.name} is larger than a blob may be (256 MiB) once written as WAV`);
+    const hash = await sha256Hex(bytes);
+    shapes.set(hash, Promise.resolve(shapeOf(wav)));
+    report({ stage: 'sending', name: file.name });
+    const session = binding.session;
+    // The same bytes as the input names: they are supplied, and keep their name.
+    const named = parseBlobRef(session.patch.nodes.get(nodeId)?.sets.get('sample') ?? '');
+    if (named?.hash !== hash) {
+        const set = await binding.setInput(nodeId, 'sample', `blob:${hash}:${name}`, 'Load sample');
+        if (!set) return refuse(`the engine did not take ${name} for ${nodeId}`);
+    }
+    const lacking = (await session.missingBlobs()).some((missing) => missing.hash === hash);
+    if (lacking) {
+        const sending = (sent: number) => useCoreLive.setState({ sending: { ...useCoreLive.getState().sending, [hash]: { sent, size: bytes.length } } });
+        sending(0);
+        const answer = await session.sendBlob(hash, bytes, sending);
+        const after = { ...useCoreLive.getState().sending };
+        delete after[hash];
+        useCoreLive.setState({ sending: after });
+        if (!answer.ok) return refuse(answer.reasons.join('; ') || 'the engine did not take the bytes');
+    }
+    await refreshMissing(session);
+    report({ stage: 'done', name, hash });
+}

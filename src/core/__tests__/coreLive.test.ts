@@ -53,6 +53,7 @@ describe('the live lines', () => {
         expect(() => parseConst(`blob:${HASH}:a b`)).toThrow();
         expect(blobName('Grosse Caisse (été) #2.wav')).toBe('Grosse-Caisse-ete-2.wav');
         expect(blobName('???')).toBe('sample');
+        expect(blobName('My Tone (1).wav')).toBe('My-Tone-1.wav');
         expect(parseMissingLine(`blob:${HASH}:kick.wav (read by kick.sample, two.sample)`)).toEqual({
             hash: HASH,
             name: 'kick.wav',

@@ -10,14 +10,17 @@
  * as edits; a sample goes to the engine as a blob and the input names it.
  */
 
-import { memo, useMemo, useRef, type PointerEvent as ReactPointerEvent } from 'react';
-import { Button, KeyTile } from '@openjammer/oj-ui';
+import { memo, useEffect, useMemo, useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { Button, Callout, KeyTile, WaveformView } from '@openjammer/oj-ui';
 import type { GraphNode } from '../../engine/types';
 import { pressKey, releaseKey, labelForKey, togglePlaying, toggleWebMidi, useCoreKeys, KEY_VELOCITY } from '../../core/coreKeys';
 import { useCoreLive } from '../../core/coreLiveStore';
 import { useCoreRuntime } from '../../core/coreRuntime';
+import { parseBlobRef } from '../../core/coreLive';
+import { loadSample, peaksOf, sampleProblem, type SampleLoad } from '../../core/coreSamples';
 import { noteName } from '../controls/noteNames';
 import { useGraphStore } from '../../store/graphStore';
+import './SamplerNode.css';
 import './CoreLiveFaces.css';
 
 const EMPTY: readonly number[] = [];
@@ -137,6 +140,101 @@ export function VoicesPanel({ node }: { node: GraphNode }) {
     </div>;
 }
 
+/** `audio.sample`: the sample it plays, a well to drop or choose another, and a missing one supplied. */
+export function SamplePanel({ node }: { node: GraphNode }) {
+    const binding = useCoreRuntime((state) => state.binding);
+    const constant = String((node.data as Record<string, unknown>).sample ?? '');
+    const ref = parseBlobRef(constant);
+    const missing = useCoreLive((state) => (ref ? state.missing.get(ref.hash) : undefined));
+    const sending = useCoreLive((state) => (ref ? state.sending[ref.hash] : undefined));
+    const [load, setLoad] = useState<SampleLoad | null>(null);
+    const [over, setOver] = useState(false);
+    const [peaks, setPeaks] = useState<{ hash: string; peaks: number[]; seconds: number } | null>(null);
+    const fileRef = useRef<HTMLInputElement>(null);
+
+    // The shape of the sample, from the bytes the engine holds (once per hash).
+    useEffect(() => {
+        if (!binding || !ref || missing) return;
+        let alive = true;
+        void peaksOf(binding.session, ref.hash).then((shape) => {
+            if (alive && shape) setPeaks({ hash: ref.hash, ...shape });
+        });
+        return () => {
+            alive = false;
+        };
+    }, [binding, ref?.hash, missing]); // eslint-disable-line react-hooks/exhaustive-deps -- the hash is the identity
+
+    const take = (file: File | undefined) => {
+        if (!file || !binding) return;
+        setLoad({ stage: 'reading', name: file.name });
+        void loadSample(binding, node.id, file, setLoad);
+    };
+    const drop = (event: DragEvent) => {
+        event.preventDefault();
+        event.stopPropagation();
+        setOver(false);
+        take(event.dataTransfer.files[0]);
+    };
+    const shown = ref && peaks?.hash === ref.hash ? peaks : null;
+    const problem = load?.stage === 'refused' ? load.reason : null;
+    return <div className="core-sample sampler-body" data-core-live-panel="audio.sample" onMouseDown={(event) => event.stopPropagation()}>
+        <div
+            className={`sampler-slot${over ? ' is-drop-target' : ''}${shown && !missing ? ' has-sample' : ''}`}
+            onDragOver={(event) => {
+                if (!event.dataTransfer.types.includes('Files')) return;
+                event.preventDefault();
+                event.stopPropagation();
+                setOver(true);
+            }}
+            onDragLeave={() => setOver(false)}
+            onDrop={drop}
+            data-sample-state={missing ? 'missing' : ref ? 'loaded' : 'empty'}
+        >
+            {shown && !missing ? (
+                <WaveformView
+                    className="sampler-clip"
+                    peaks={shown.peaks}
+                    durationLabel={`${shown.seconds.toFixed(2)} s`}
+                    name={ref?.name || 'sample'}
+                    dropTarget={over}
+                    title="Drop another file here to play it instead"
+                />
+            ) : (
+                <div className="sampler-empty">
+                    <Button variant="secondary" className="sampler-load" onClick={() => fileRef.current?.click()}>
+                        {missing ? `Supply ${ref?.name || 'the sample'}…` : ref ? 'Replace…' : 'Load audio…'}
+                    </Button>
+                    <p className="sampler-empty__hint">
+                        {missing
+                            ? 'Its bytes are not on this computer. Drop the file or choose it.'
+                            : ref
+                                ? `${ref.name || 'a sample'} is loading`
+                                : 'or drop an audio file here'}
+                    </p>
+                </div>
+            )}
+        </div>
+        <input
+            ref={fileRef}
+            type="file"
+            accept="audio/*,.wav,.mp3,.ogg,.flac,.aiff,.m4a"
+            className="sampler-file-input"
+            data-core-sample-input={node.id}
+            onChange={(event) => {
+                take(event.target.files?.[0]);
+                event.target.value = '';
+            }}
+        />
+        {missing && (
+            <Callout variant="warning" title="Sample missing" aria-label={`${node.id} sample missing`}>
+                {sampleProblem(missing)}
+            </Callout>
+        )}
+        {sending && <p className="core-sample__progress" role="status">Sending {Math.round((100 * sending.sent) / Math.max(1, sending.size))}%</p>}
+        {problem && <p className="core-sample__problem" role="alert">{problem}</p>}
+    </div>;
+}
+
 /** The live panel for a kind, or nothing when it has none. */
 export function CoreLivePanel({ kind, node }: { kind: string; node: GraphNode }) {
     switch (kind) {
@@ -145,6 +243,8 @@ export function CoreLivePanel({ kind, node }: { kind: string; node: GraphNode })
             return <PlayPanel node={node} kind={kind} />;
         case 'audio.poly':
             return <VoicesPanel node={node} />;
+        case 'audio.sample':
+            return <SamplePanel node={node} />;
         default:
             return null;
     }

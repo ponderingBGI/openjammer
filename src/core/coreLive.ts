@@ -201,6 +201,7 @@ export function blobName(fileName: string): string {
         .normalize('NFKD')
         .replace(/[^\x20-\x7e]/g, '')
         .replace(/[^A-Za-z0-9._-]+/g, '-')
+        .replace(/-+\./g, '.')
         .replace(/^-+|-+$/g, '')
         .slice(0, 80);
     return cleaned || 'sample';
