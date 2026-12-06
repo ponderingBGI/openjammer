@@ -160,6 +160,13 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Test
         run: cargo test --workspace
+      # The workspace build above unifies oj-hosting's features with
+      # oj-plughost's, so it is built and tested with its CLAP backend only.
+      # Alone it is the scaffold (no backend), which the old app also builds.
+      - name: Plugin host scaffold (oj-hosting, no backend)
+        run: |
+          cargo clippy -p oj-hosting --all-targets -- -D warnings
+          cargo test -p oj-hosting
       # Prints the block time for 1,000 sandboxed nodes. It reports only: shared
       # runners are too noisy to fail a merge on a timing.
       - name: Report the block time for 1,000 nodes
@@ -176,6 +183,10 @@ jobs:
         uses: ./.github/actions/setup-rust
         with:
           nightly: 'true'
+          # ojhost's tests build oj-hosting's probe plugins in core/.
+          cache-workspaces: |
+            . -> target
+            core -> target
       # The Pi sidecar (`src-tauri/binaries`) is a BUNDLE-only resource, built for
       # real by `bun run build:pi-runtime` inside the release/canary bundling jobs.
       # The cargo gate here compiles oj-tauri but never bundles, so an empty dir
@@ -221,13 +232,16 @@ jobs:
       - name: Plugin host — real CLAP backend builds + tests
         # The DEFAULT `ojhost` build is a dependency-free scaffold (scan empty,
         # load Unavailable), so the workspace clippy/test above don't exercise the
-        # real hosting code. This compiles, lints, and tests the REAL pure-Rust
-        # CLAP backend (clack, MIT — no C++/CMake) so the plugin-host path stays
-        # green on every commit. The JUCE VST3/AU backend (`--features juce`) needs
-        # CMake + a C++ toolchain + the VST3 SDK and is exercised by installer/release jobs.
+        # real hosting code. This compiles, lints, and tests the old engine's node
+        # over the REAL pure-Rust CLAP backend (clack, MIT — no C++/CMake) so the
+        # plugin-host path stays green on every commit. The hosting itself is
+        # `core/oj-hosting`, whose own tests run in the Core job; its probe
+        # plugins are built in the core's workspace. The JUCE VST3/AU backend
+        # (`--features juce`) needs CMake + a C++ toolchain + the VST3 SDK and is
+        # exercised by installer/release jobs.
         run: |
           cargo clippy -p ojhost --features clap-host --all-targets -- -D warnings
-          cargo build -p ojhost-probes
+          cargo build --manifest-path core/Cargo.toml -p oj-hosting-probes
           cargo test -p ojhost --features clap-host
           # The desktop shell (oj-tauri) is excluded from the workspace gate above.
           # Lint + test it here with the pure-Rust CLAP backend so the IPC surface +

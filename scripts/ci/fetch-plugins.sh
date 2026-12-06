@@ -2,7 +2,7 @@
 set -euo pipefail
 
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
-manifest=${OJ_PLUGIN_MANIFEST:-"$repo_root/crates/ojhost/tests/fixtures/realworld-plugins.toml"}
+manifest=${OJ_PLUGIN_MANIFEST:-"$repo_root/core/oj-hosting/tests/fixtures/realworld-plugins.toml"}
 cache=${OJ_PLUGIN_CACHE:-"$repo_root/.cache/oj-plugins"}
 selected=",${OJ_PLUGIN_IDS:-},"
 

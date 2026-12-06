@@ -73,9 +73,12 @@ render:
     cargo run -p ojcore-native --bin render --features demo -- "{{wav}}" 2
 
 # Real pure-Rust CLAP backend (clack, MIT). The default ojhost build is a
-# dependency-free scaffold, so this leg is the only one that exercises real hosting.
+# dependency-free scaffold, so this leg is the only one that exercises real hosting
+# in the old engine. The hosting itself is core/oj-hosting (tested by `core`);
+# ojhost's tests host its probe plugins, built in the core's workspace.
 clap-host:
     cargo clippy -p ojhost --features clap-host --all-targets -- -D warnings
+    cargo build --manifest-path core/Cargo.toml -p oj-hosting-probes
     cargo test -p ojhost --features clap-host
 
 # ── Web control plane ────────────────────────────────────────────────────────
@@ -94,6 +97,8 @@ core:
     cd core && cargo fmt --all -- --check
     cd core && cargo clippy --workspace --all-targets -- -D warnings
     cd core && cargo test --workspace
+    cd core && cargo clippy -p oj-hosting --all-targets -- -D warnings
+    cd core && cargo test -p oj-hosting
 
 # ── Aggregates the CI lanes call (dependency form: run in listed order) ────────
 # `test-rt` (assert_no_alloc) is a REQUIRED per-PR check, wired into the ci.yml
