@@ -325,14 +325,20 @@ export function SamplePanel({ node }: { node: GraphNode }) {
             data-sample-state={missing ? 'missing' : ref ? 'loaded' : 'empty'}
         >
             {shown && !missing ? (
-                <WaveformView
-                    className="sampler-clip"
-                    peaks={shown.peaks}
-                    durationLabel={`${shown.seconds.toFixed(2)} s`}
-                    name={ref?.name || 'sample'}
-                    dropTarget={over}
-                    title="Drop another file here to play it instead"
-                />
+                <>
+                    <WaveformView
+                        className="sampler-clip"
+                        peaks={shown.peaks}
+                        durationLabel={`${shown.seconds.toFixed(2)} s`}
+                        name={ref?.name || 'sample'}
+                        dropTarget={over}
+                        title="Drop another file here to play it instead"
+                    />
+                    {/* Dropping is not the only way: a key reaches the picker too. */}
+                    <Button variant="ghost" className="core-sample__replace" onClick={() => fileRef.current?.click()}>
+                        {`Replace ${ref?.name || 'the sample'}…`}
+                    </Button>
+                </>
             ) : (
                 <div className="sampler-empty">
                     <Button variant="secondary" className="sampler-load" onClick={() => fileRef.current?.click()}>

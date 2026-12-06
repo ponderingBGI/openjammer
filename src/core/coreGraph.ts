@@ -154,6 +154,8 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     let depth = 0;
     let scheduled = false;
     let idleWaiters: Array<() => void> = [];
+    /** Set by `detach`: work scheduled before it, or answered after it, stops before it touches the store or the history. */
+    let detached = false;
 
     const notice = (n: CoreNotice) => {
         if (n.level === 'print') log.info(`print ${n.node ?? ''}: ${n.text}`);
@@ -167,6 +169,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     const stats = { reprojects: 0, reprojectMs: 0, maxReprojectMs: 0 };
     const reproject = () => {
         scheduled = false;
+        if (detached) return;
         const started = performance.now();
         const state = store.getState();
         const slice = keepUnchanged(state, projectGraph(model(), overlay));
@@ -192,7 +195,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         }
     };
     const schedule = () => {
-        if (scheduled) return;
+        if (scheduled || detached) return;
         scheduled = true;
         queueMicrotask(reproject);
     };
@@ -206,7 +209,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     const addAndChoose = async (kind: string, position?: Position) => {
         const id = await binding.addKind(kind, position);
         // Chosen, like an add from the old menu: the visible answer to "which one is new".
-        if (id) store.setState({ selectedNodeIds: new Set([id]), selectedConnectionIds: new Set() });
+        if (id && !detached) store.setState({ selectedNodeIds: new Set([id]), selectedConnectionIds: new Set() });
     };
 
     const offs = [
@@ -263,6 +266,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 const lines = item.build();
                 item.lines = lines;
                 const result = lines.length ? await session.edit(lines) : { ok: true, undo: [], reasons: [] };
+                if (detached) return;
                 queue.shift();
                 for (const line of lines) {
                     const id = line.match(/^node (\S+)/)?.[1];
@@ -287,6 +291,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 // What was shown ahead of the engine is now either its answer or refused.
                 for (const id of item.positions ?? []) if (!queue.some((q) => q.positions?.includes(id))) overlay.positions.delete(id);
                 for (const ref of item.sets ?? []) if (!queue.some((q) => q.sets?.includes(ref))) overlay.sets.delete(ref);
+                moveHistoryWhenRecorded();
                 schedule();
             }
         } finally {
@@ -296,6 +301,10 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     };
 
     const enqueue = (item: Omit<Item, 'batch'> & { batch?: Batch | null }) => {
+        if (detached) {
+            item.after?.(false);
+            return;
+        }
         const owner = item.record ? (item.batch !== undefined ? item.batch : batch) : null;
         const last = queue[queue.length - 1];
         if (item.key && last && !last.started && last.key === item.key && last.batch === owner && last.record === item.record) {
@@ -315,6 +324,25 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     };
 
     // ---- history ---------------------------------------------------------------
+
+    /*
+     * Undo and redo wait for every edit still to be recorded. An edit is
+     * recorded when the engine answers it, at the history's cursor then: an
+     * undo that moved the cursor first would have that edit cut the entry it
+     * undid out of the history, while its inverse still ran after the edit.
+     */
+    const historyActions = { undo: useHistoryStore.getState().undo, redo: useHistoryStore.getState().redo };
+    const waitingMoves: Array<'undo' | 'redo'> = [];
+    const recordPending = () => batch !== null || queue.some((item) => item.record);
+    const moveHistoryWhenRecorded = () => {
+        while (waitingMoves.length && !recordPending()) historyActions[waitingMoves.shift()!]();
+    };
+    const moveHistory = (move: 'undo' | 'redo') => {
+        if (detached) return;
+        waitingMoves.push(move);
+        moveHistoryWhenRecorded();
+    };
+    useHistoryStore.setState({ undo: () => moveHistory('undo'), redo: () => moveHistory('redo') });
 
     const unregisterDriver = registerHistoryDriver((verbs) => {
         for (const item of verbs) {
@@ -491,6 +519,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             closing.open = false;
             batch = null;
             finishBatch(closing);
+            moveHistoryWhenRecorded();
         },
     };
     store.setState(replacement as Partial<GraphState>);
@@ -514,7 +543,8 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             reserved.add(id);
             enqueue({ build: () => keepPlaces(lines), record: true, label: `Add ${kind}` });
             await this.idle();
-            return session.patch.nodes.has(id) ? id : null;
+            // A detach lets go of everyone waiting: what they waited for is no longer this binding's to hand out.
+            return !detached && session.patch.nodes.has(id) ? id : null;
         },
         idle() {
             return new Promise((resolve) => {
@@ -532,10 +562,14 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             return () => noticeListeners.delete(listener);
         },
         detach() {
+            detached = true;
+            waitingMoves.length = 0;
+            useHistoryStore.setState(historyActions);
             for (const off of offs) off();
             unregisterDriver();
             for (const unregister of registered.splice(0)) unregister();
-            queue.length = 0;
+            // Whoever waits on an edit that will now never be answered hears that it did not happen.
+            for (const item of queue.splice(0)) item.after?.(false);
             store.setState({
                 ...(original as Partial<GraphState>),
                 nodes: new Map(),
@@ -546,6 +580,9 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 selectedConnectionIds: new Set(),
             });
             hub.detach();
+            const waiters = idleWaiters;
+            idleWaiters = [];
+            for (const done of waiters) done();
             if (useCoreRuntime.getState().binding === binding) useCoreRuntime.setState({ binding: null, hub: null, status: 'idle', detail: undefined });
         },
     };

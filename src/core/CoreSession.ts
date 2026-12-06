@@ -691,9 +691,14 @@ export class CoreSession {
         return answer.ok && line ? parseTimeLine(line.rest) : null;
     }
 
-    /** The blobs the patch names whose bytes are not here. */
-    async missingBlobs(): Promise<MissingBlob[]> {
+    /**
+     * The blobs the patch names whose bytes are not here, or `null` when the
+     * engine did not answer (the connection went away, or it refused): an
+     * unanswered check says nothing about what is missing.
+     */
+    async missingBlobs(): Promise<MissingBlob[] | null> {
         const answer = await this.request('missing');
+        if (!answer.ok) return null;
         return answer.lines
             .filter((l) => l.head === 'missing')
             .map((l) => parseMissingLine(l.rest))

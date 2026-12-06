@@ -304,6 +304,19 @@ describe('CoreSession', () => {
         expect(session.patch.nodes.has('lfo')).toBe(true);
     });
 
+    it('says the blob check went unanswered, not that nothing is missing, when the connection drops', async () => {
+        const engine = new FakeEngine();
+        const session = new CoreSession({ url: 'ws://x', word: 'secret', socket: engine.open, reconnect: false });
+        await session.connect();
+        const answer = engine.answer.bind(engine);
+        engine.answer = (line) => (line === 'missing' ? [`missing blob:${'a'.repeat(64)}:kick.wav`, 'ok'] : answer(line));
+        expect(await session.missingBlobs()).toEqual([expect.objectContaining({ hash: 'a'.repeat(64) })]);
+        engine.answer = (line) => (line === 'missing' ? [] : answer(line));
+        const pending = session.missingBlobs();
+        engine.doors[0]!.close();
+        expect(await pending).toBeNull();
+    });
+
     it('says a request cannot be made while it is not connected', async () => {
         const session = new CoreSession({ url: 'ws://x', word: 'w', socket: new FakeEngine().open });
         expect(await session.request('patch')).toMatchObject({ ok: false, gone: true });

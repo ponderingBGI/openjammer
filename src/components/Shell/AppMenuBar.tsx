@@ -24,6 +24,7 @@ import { DropdownMenu, type MenuItemOrSeparator } from '../Toolbar/DropdownMenu'
 import { keyComboToString, useKeybindingsStore } from '../../store/keybindingsStore';
 import { Button, Callout, Input } from '@openjammer/oj-ui';
 import { useConfirmFocus } from './confirmFocus';
+import { engineKeepsThePatch } from './saveProjectNow';
 import { newProjectInvoker, requestNewProject, useNewProjectDialog, type NewProjectIntent } from './newProjectDialog';
 import { isTauri } from '../../audio/executor';
 
@@ -399,6 +400,8 @@ export function AppMenuBar() {
     }, [projectIsSupported, openProject, loadGraph, clearGraph, resetView, runNewProject]);
 
     const handleSaveProject = useCallback(async () => {
+        // On the core the engine writes the patch; Save must not write its projection into a project.
+        if (engineKeepsThePatch()) return;
         if (!projectName) {
             // Nowhere to save yet — ask for a home, then write THIS song into it.
             requestNewProject('save-current');

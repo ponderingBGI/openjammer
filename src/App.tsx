@@ -6,7 +6,7 @@ import { useState, useCallback, useEffect, useLayoutEffect, useRef, useMemo, laz
 import { Toaster, toast } from 'sonner';
 import { NodeCanvas } from './components/Canvas/NodeCanvas';
 import { Topbar } from './components/Shell/Topbar';
-import { requestNewProject } from './components/Shell/newProjectDialog';
+import { saveProjectNow } from './components/Shell/saveProjectNow';
 import { TransportPillHost } from './components/Shell/TransportPillHost';
 import { HintBubble } from './components/Shell/HintBubble';
 import { StepGrid } from './components/Shell/StepGrid';
@@ -473,22 +473,7 @@ function App() {
       {
         actionId: 'file.save',
         run: () => {
-          if (!projectName || !projectHandleKey) {
-            // Settings advertises Ctrl+S as "Save Project", so it must DO
-            // something. There is nowhere to save yet, so the honest answer is
-            // to offer one — and to say, in the dialog, where the work is being
-            // kept in the meantime. This used to dispatch an event no listener
-            // anywhere subscribed to (UX-INV Q4).
-            requestNewProject('save-current');
-            return true;
-          }
-          if (useProjectStore.getState().isSaving) return true;
-          void saveProject(collectSaveData())
-            .then(() => toast.success('Project saved'))
-            .catch((err: Error) => {
-              console.error('[Save] Failed:', err);
-              toast.error(`Failed to save project: ${err.message}`);
-            });
+          saveProjectNow();
           return true;
         },
       },
@@ -517,7 +502,7 @@ function App() {
         },
       })),
     ],
-  }), [projectName, projectHandleKey, saveProject]));
+  }), []));
 
   /**
    * Unlock audio. Called from the FINAL onboarding tap and from the transport

@@ -203,8 +203,11 @@ export async function loadBlob(binding: CoreGraphBinding, nodeId: string, port: 
         const set = await binding.setInput(nodeId, port, `blob:${hash}:${name}`, port === 'sample' ? 'Load sample' : `Load ${port}`);
         if (!set) return refuse(`the engine did not take ${name} for ${nodeId}`);
     }
-    const lacking = (await session.missingBlobs()).some((missing) => missing.hash === hash);
-    if (lacking) {
+    const missing = await session.missingBlobs();
+    // Unanswered, the check cannot say the engine holds the bytes: the input
+    // may name a blob it lacks, so the load is not done.
+    if (!missing) return refuse(`the connection to the engine went away before it said whether it holds ${name}: load ${file.name} again`);
+    if (missing.some((blob) => blob.hash === hash)) {
         const sending = (sent: number) => useCoreLive.setState({ sending: { ...useCoreLive.getState().sending, [hash]: { sent, size: bytes.length } } });
         sending(0);
         const answer = await session.sendBlob(hash, bytes, sending);
