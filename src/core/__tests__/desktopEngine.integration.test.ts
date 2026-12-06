@@ -5,7 +5,7 @@
  * is played by this test: it starts `oj serve` and says what the supervisor
  * would say (`src-tauri/src/core_engine/supervisor.rs`).
  *
- * Needs the `oj` binary: `cd core && cargo build -p oj`. Skips without it.
+ * Needs the `oj` binary: `(cd core && cargo build -p oj)`. Skips without it.
  */
 
 import { spawn, type ChildProcess } from 'node:child_process';
@@ -78,19 +78,23 @@ describe.skipIf(!OJ)('the desktop app restarts its engine', () => {
                 return () => {};
             }) as DesktopBridge['listen'],
         };
-        const start = async (target: CoreTarget) => {
+        const open = (target: CoreTarget) => {
             const session = new CoreSession({ ...target, socket: (at) => new NodeSocket(at), maxBackoffMs: 250 });
             sessions.push(session);
             binding = attachCoreGraph(session);
-            await session.connect();
+            void session.connect().catch(() => {});
             return binding;
         };
+        // `live` is said at the greeting, before the snapshot: wait for the snapshot.
+        const loaded = () => new Promise<void>((resolve) => {
+            const off = sessions[0]!.on('loaded', () => { off(); resolve(); });
+        });
 
-        follow = await followDesktopEngine(bridge, { start, reload: () => { throw new Error('same patch: no reload'); } });
+        follow = await followDesktopEngine(bridge, { open, reload: () => { throw new Error('same patch: no reload'); } });
         const first = await serve();
         now = { state: 'running', patch, door: first, pid: engine!.pid!, restarts: 0 };
         say(now);
-        await until('live', () => (sessions[0]?.status === 'live' ? true : undefined));
+        await loaded();
         await binding!.idle();
         expect(useGraphStore.getState().nodes.has('lfo')).toBe(true);
 
@@ -103,10 +107,13 @@ describe.skipIf(!OJ)('the desktop app restarts its engine', () => {
         await until('the page notices', () => (sessions[0]!.status === 'retrying' ? true : undefined));
         const second = await serve();
         expect(second.word).not.toBe(first.word);
+        const back = loaded();
         say({ state: 'running', patch, door: second, pid: engine!.pid!, restarts: 1 });
 
         // Back, on the same session and binding, with nobody pasting a door.
-        await until('live again', () => (sessions[0]!.status === 'live' && sessions[0]!.url === second.url ? true : undefined));
+        await back;
+        expect(sessions[0]!.status).toBe('live');
+        expect(sessions[0]!.url).toBe(second.url);
         expect(sessions).toHaveLength(1);
         await binding!.idle();
         expect([...useGraphStore.getState().nodes.keys()]).toEqual(['lfo', 'sweep', 'osc', 'lp', 'out']);
