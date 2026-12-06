@@ -824,8 +824,14 @@ function draw() {
   byId("empty").hidden = state.patch.nodes.size > 0 || !socket || socket.readyState !== WebSocket.OPEN;
 }
 
-// Ask to be told what every output that holds a value holds.
+// The outputs of the transport that the bar reads.
+const TRANSPORT_READS = ["playing", "counting", "bpm", "bar_number", "beat_number"];
+
+// Ask to be told what every output that holds a value holds: at most 400,
+// and beyond them the outputs of the transport the bar shows, which it must
+// read to say whether it plays.
 function watch() {
+  const bar = theTransport();
   for (const ref of state.watched) {
     if (state.made.get(split(ref)[0])?.outs.has(split(ref)[1])) continue;
     state.watched.delete(ref);
@@ -835,7 +841,8 @@ function watch() {
   for (const [id, made] of state.made) {
     for (const [name, output] of made.outs) {
       const ref = `${id}.${name}`;
-      if (output.port.flow !== "value" || state.watched.has(ref) || state.watched.size >= 400) continue;
+      if (output.port.flow !== "value" || state.watched.has(ref)) continue;
+      if (state.watched.size >= 400 && !(id === bar && TRANSPORT_READS.includes(name))) continue;
       state.watched.add(ref);
       ask(`watch ${ref}`);
     }
@@ -2007,8 +2014,10 @@ roll.addEventListener("click", () => {
   // Stop goes back to where play started, as the transport's stop does.
   if (id) transport(transportValue(id, "playing") >= 0.5 || transportValue(id, "counting") >= 0.5 ? "stop" : "play");
 });
+// A tempo is an edit of the transport's bpm, undone like any other.
 tempoField.addEventListener("change", () => {
-  if (tempoField.value) transport(`tempo ${tempoField.value}`);
+  const id = theTransport();
+  if (id && tempoField.value) act([`transport ${id} tempo ${tempoField.value}`]);
 });
 
 const sources = () => [...state.patch.nodes].filter(([, node]) => node.kind === "keys.in").map(([id]) => id).sort();
