@@ -4,6 +4,8 @@ description = "Third-party plugin host for OpenJammer (UNIT U-JUCE). Scans for a
 edition.workspace = true
 version.workspace = true
 license.workspace = true
+# Never published: its dependencies are path-only, inside this repository.
+publish = false
 
 [features]
 # DEFAULT OFF on both backends. The crate MUST build + clippy clean + test
