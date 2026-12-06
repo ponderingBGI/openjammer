@@ -56,19 +56,35 @@ export function DeviceSelect({
 
     // The list opens upward when the box that scrolls or clips it has no room
     // for it below the trigger and more room above (a picker low in a
-    // scrolling settings pane).
+    // scrolling settings pane). When it fits neither way it is cut to the
+    // room there is and scrolls inside. It is placed again as that box
+    // scrolls or the window changes size, and when the class names change,
+    // which would take its own away. A portal out of the box is not needed
+    // for that, and would leave the canvas's own zoom behind.
     const rootRef = useRef<HTMLDivElement>(null);
     useLayoutEffect(() => {
         const root = rootRef.current;
         const list = root?.querySelector<HTMLElement>('.oj-device-select__list');
         if (!open || !root || !list) return;
-        const clip = clippingBox(root);
-        const trigger = root.getBoundingClientRect();
-        const height = list.getBoundingClientRect().height;
-        const below = clip.bottom - trigger.bottom;
-        const above = trigger.top - clip.top;
-        root.classList.toggle('is-upward', height > below && above > below);
-    }, [open, items.length]);
+        const place = () => {
+            const clip = clippingBox(root);
+            const trigger = root.getBoundingClientRect();
+            const height = Math.max(list.getBoundingClientRect().height, list.scrollHeight);
+            const below = clip.bottom - trigger.bottom - LIST_GAP;
+            const above = trigger.top - clip.top - LIST_GAP;
+            const upward = height > below && above > below;
+            root.classList.toggle('is-upward', upward);
+            const room = Math.max(upward ? above : below, LEAST_LIST);
+            list.style.maxHeight = height > room ? `${room}px` : '';
+        };
+        place();
+        window.addEventListener('scroll', place, true);
+        window.addEventListener('resize', place);
+        return () => {
+            window.removeEventListener('scroll', place, true);
+            window.removeEventListener('resize', place);
+        };
+    }, [open, items.length, className]);
 
     const optionId = (index: number) => `${listId}-option-${index}`;
     const activateIndex = (index: number) => {
@@ -198,6 +214,12 @@ export function DeviceSelect({
         </div>
     );
 }
+
+/** The room left between the trigger and the list, in px. */
+const LIST_GAP = 8;
+
+/** The least height a list is cut to, in px: a few options always show. */
+const LEAST_LIST = 120;
 
 /** The box of the nearest ancestor that scrolls or clips, or the window's. */
 function clippingBox(from: HTMLElement): { top: number; bottom: number } {

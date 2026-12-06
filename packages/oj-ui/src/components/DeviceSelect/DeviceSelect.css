@@ -79,6 +79,9 @@
     display: flex;
     flex-direction: column;
     min-width: 100%;
+    box-sizing: border-box;
+    overflow-y: auto;
+    overscroll-behavior: contain;
     padding: 6px;
     border: 1px solid var(--border-subtle);
     border-radius: 12px;
@@ -93,6 +96,7 @@
 
 .oj-device-select__option {
     display: flex;
+    flex: none;
     align-items: center;
     width: 100%;
     min-width: 0;
