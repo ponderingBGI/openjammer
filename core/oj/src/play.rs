@@ -157,6 +157,27 @@ impl Player {
         Ok(())
     }
 
+    /// The sample rate the patch runs at.
+    pub fn sample_rate(&self) -> u32 {
+        self.sample_rate
+    }
+
+    /// Run on at another sample rate, between blocks: the nodes keep their
+    /// state and are told the new rate from their next block on, each
+    /// clock's next tick stays as far away in seconds, and the plugins are
+    /// started again at the new rate with the state and values the patch
+    /// gives them. Frames go on being counted from the start.
+    pub fn set_sample_rate(&mut self, sample_rate: u32) {
+        if sample_rate == self.sample_rate {
+            return;
+        }
+        self.sample_rate = sample_rate;
+        self.engine.set_sample_rate(sample_rate as f32);
+        self.beat.set_sample_rate(sample_rate);
+        self.sandbox.plugins.restart_all();
+        self.start_plugins();
+    }
+
     /// Run one audio block of `frames` frames, at most [`BLOCK`], and then
     /// every tick of another clock that fell inside it, the earliest first,
     /// so a clock that reads another sees what it had at that moment.

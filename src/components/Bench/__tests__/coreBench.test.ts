@@ -21,5 +21,8 @@ describe('the Bench on the core', () => {
         const hung = coreBenchCopy({ node: 'b', pluginName: 'Synth', instrument: true, why: 'its host stopped beating' });
         expect(hung.title).toBe('Synth stopped answering.');
         expect(hung.message.startsWith('It is silent')).toBe(true);
+        // A block the plugin kept past the stall, in the engine's own words, is a hang too.
+        const stalled = coreBenchCopy({ node: 'b', pluginName: 'Verb', instrument: false, why: 'its plugin hung: a block did not come back in 2 s' });
+        expect(stalled.title).toBe('Verb stopped answering.');
     });
 });

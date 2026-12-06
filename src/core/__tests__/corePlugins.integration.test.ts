@@ -2,8 +2,8 @@
  * Hosted plugins from the page, against a real engine on the null device and
  * the test plugins of `core/oj-plugtest`: a scan the page asks for, the
  * Browser's list from it, a plugin node's parameters made ports and given
- * back, learning a control in its editor, saving its state before a project
- * save, and a plugin that crashes on the Bench and restarted.
+ * back, learning a control in its editor and taking a learn back, saving its
+ * state before a project save, and a plugin that crashes on the Bench and restarted.
  *
  * Needs `oj`, `oj-plughost` and the test plugins built beside each other:
  * `cd core && cargo build -p oj -p oj-plughost -p oj-plugtest`. Skips without them.
@@ -17,7 +17,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { CoreSession } from '../CoreSession';
 import type { CoreGraphBinding } from '../coreGraph';
 import { attachCoreLive, useCoreLive } from '../coreLiveStore';
-import { attachCorePlugins, exposeParam, hideParam, learnControl, readParams, restartPlugin, savePluginStates, scanPlugins, useCorePlugins } from '../corePlugins';
+import { attachCorePlugins, exposeParam, focusEditor, hideParam, learnControl, readParams, restartPlugin, savePluginStates, scanPlugins, stopLearning, toggleEditor, useCorePlugins } from '../corePlugins';
 import { useCoreRuntime } from '../coreRuntime';
 import { coreBrowserItems } from '../../components/Plugins/coreBrowser';
 import { coreBenchCards } from '../../components/Bench/coreBench';
@@ -56,7 +56,8 @@ describe.skipIf(!READY)('hosted plugins from the page, on a real engine', () => 
         copyFileSync(PLUGINS!, join(dir, 'clap/oj-test.clap'));
         const patch = join(dir, 'song.oj');
         writeFileSync(patch, 'node osc audio.sine freq=440\nnode out audio.out\nwire osc.audio -> out.audio\n');
-        const env: NodeJS.ProcessEnv = { ...process.env, HOME: join(dir, 'home'), OJ_PLUGINS: join(dir, 'index'), CLAP_PATH: join(dir, 'clap'), OJ_PLUGHOST: HOST!, OJ_STORE: '', OJ_BLOBS: '' };
+        // Only its own folder is scanned (`OJ_CLAP_DIRS`), never the plugins installed on this computer.
+        const env: NodeJS.ProcessEnv = { ...process.env, HOME: join(dir, 'home'), OJ_PLUGINS: join(dir, 'index'), OJ_CLAP_DIRS: join(dir, 'clap'), OJ_PLUGHOST: HOST!, OJ_STORE: '', OJ_BLOBS: '' };
         delete env.DISPLAY;
         delete env.OJ_TRUST;
         engine = spawn(OJ!, ['serve', patch, '--ws', '127.0.0.1:0', '--device', 'null', '--latency', '40', '--muted'], { cwd: dir, env, stdio: 'ignore' });
@@ -90,6 +91,39 @@ describe.skipIf(!READY)('hosted plugins from the page, on a real engine', () => 
         expect(tone).toMatchObject({ name: 'Test Tone', vendor: 'Openjammer', family: 'Synth', source: 'installed', format: 'CLAP' });
         expect(items.find((item) => item.coreKind === 'audio.filter')).toMatchObject({ source: 'built-in', family: 'Filter' });
         expect(coreBrowserItems(session.kinds.values(), 'insert').some((item) => item.coreKind === 'clap.org.openjammer.test.tone')).toBe(false);
+    }, 90_000);
+
+    it('takes a learn back: the next control touched goes into more, and no port is made', async () => {
+        expect((await session.edit([`node n ${MANY}`])).ok).toBe(true);
+        await until('the plugin runs', () => useCoreLive.getState().plugins.n?.state === 'running');
+        const more = () => session.patch.nodes.get('n')?.sets.get('more') ?? '';
+        // The test plugin's editor (a stub without a display) turns `Level 150` each time it is shown.
+        expect(await focusEditor('n')).toBe(true);
+        await until('the editor is open', () => useCoreLive.getState().plugins.n?.editor);
+        await until('the control went into more', () => more().includes('level_150=0.75'));
+        // Somewhere else, so that the next touch changes it again.
+        expect((await session.edit(['set n.more "level_150=0.25"'])).ok).toBe(true);
+
+        // Not learning: the engine says so, and nothing shows.
+        expect(await stopLearning('n')).toBe(true);
+        expect(useCorePlugins.getState().learning.n).toBeUndefined();
+        // Learning with the editor open, then taken back from here.
+        expect(await learnControl('n')).toBe(true);
+        expect(useCorePlugins.getState().learning.n).toBe(true);
+        expect(await stopLearning('n')).toBe(true);
+        expect(useCorePlugins.getState().learning.n).toBeUndefined();
+        // Taken back by another client: everyone hears `unlearned`.
+        expect(await learnControl('n')).toBe(true);
+        expect((await session.request('unlearn n')).ok).toBe(true);
+        await until('the page stops showing it', () => !useCorePlugins.getState().learning.n);
+
+        expect(await toggleEditor('n')).toBe(true);
+        await until('the editor is closed', () => useCoreLive.getState().plugins.n?.editor === false);
+        expect(await focusEditor('n')).toBe(true);
+        await until('the control went into more again', () => more().includes('level_150=0.75'));
+        expect(session.kinds.get(MANY)?.in.some((port) => port.name === 'level_150')).toBe(false);
+        expect((await readParams('n'))?.find((param) => param.name === 'level_150')).toMatchObject({ port: false });
+        expect((await session.edit(['del n'])).ok).toBe(true);
     }, 90_000);
 
     it('makes a parameter a port and gives it back, and learns a control touched in the editor', async () => {

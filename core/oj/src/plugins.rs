@@ -787,7 +787,12 @@ pub fn grant(kind: &str, file: &Path) -> Result<String, String> {
 /// The folders a scan looks in: those in `CLAP_PATH` and `VST3_PATH`, then
 /// the standard ones of each format. A scan looks only for the files of the
 /// formats its host hosts, so a folder of another format costs a listing.
+/// `OJ_CLAP_DIRS`, when set, names the only folders a scan looks in, as
+/// `--dir` does for `oj plugins scan`: a served patch scans no others.
 pub fn standard_dirs() -> Vec<PathBuf> {
+    if let Some(only) = std::env::var_os("OJ_CLAP_DIRS") {
+        return std::env::split_paths(&only).collect();
+    }
     let mut dirs = Vec::new();
     for list in ["CLAP_PATH", "VST3_PATH"] {
         if let Some(list) = std::env::var_os(list) {
@@ -899,9 +904,11 @@ fn candidates(
 /// What a file is now, to see without loading it that it has not changed.
 /// A bundle (a VST3, an AU, a CLAP on macOS) is a folder whose own time
 /// does not change when a file inside it is replaced: its stamp is the sum
-/// of the sizes and the latest time of everything in it.
+/// of the sizes of everything in it and a hash of each entry's path in it,
+/// size and time, so that any entry that changes changes it, not only the
+/// latest.
 fn stamp(file: &Path) -> String {
-    fn walk(path: &Path, depth: usize, size: &mut u64, latest: &mut u128) {
+    fn walk(path: &Path, inner: &Path, depth: usize, entries: &mut Vec<(String, u64, u128)>) {
         let Ok(meta) = std::fs::symlink_metadata(path) else {
             return;
         };
@@ -910,21 +917,42 @@ fn stamp(file: &Path) -> String {
             .ok()
             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
             .map_or(0, |d| d.as_nanos());
-        *latest = (*latest).max(modified);
+        let size = if meta.is_dir() { 0 } else { meta.len() };
+        entries.push((inner.to_string_lossy().into_owned(), size, modified));
         if meta.is_dir() && depth < 8 {
             for entry in std::fs::read_dir(path).into_iter().flatten().flatten() {
-                walk(&entry.path(), depth + 1, size, latest);
+                walk(
+                    &entry.path(),
+                    &inner.join(entry.file_name()),
+                    depth + 1,
+                    entries,
+                );
             }
-        } else {
-            *size += meta.len();
         }
     }
     if !file.exists() {
         return "gone".to_string();
     }
-    let (mut size, mut latest) = (0, 0);
-    walk(file, 0, &mut size, &mut latest);
-    format!("{size}-{latest}")
+    let mut entries = Vec::new();
+    walk(file, Path::new(""), 0, &mut entries);
+    entries.sort();
+    // FNV-1a: the stamp is kept in the plugin list, so its hash must be the
+    // same in every build.
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut size: u64 = 0;
+    for (inner, bytes, modified) in &entries {
+        size += bytes;
+        for byte in inner
+            .as_bytes()
+            .iter()
+            .chain(&[0])
+            .chain(&bytes.to_le_bytes())
+            .chain(&modified.to_le_bytes())
+        {
+            hash = (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+    format!("{size}-{hash:016x}")
 }
 
 /// The program that hosts plugins: `OJ_PLUGHOST`, or `oj-plughost` beside
@@ -2148,6 +2176,20 @@ impl Hosts {
         Ok(())
     }
 
+    /// Start every plugin host anew, as [`Hosts::restart`] does for one:
+    /// the nodes open again on [`Hosts::start`], at the rate given there.
+    pub fn restart_all(&mut self) {
+        for (_, mut process) in self.processes.drain() {
+            process.end();
+        }
+        for n in self.nodes.values_mut() {
+            if n.plugin.file.is_some() {
+                n.status = Status::Fresh;
+                n.region = None;
+            }
+        }
+    }
+
     /// One line for each plugin node: how it stands.
     pub fn report(&self) -> Vec<String> {
         let mut lines: Vec<String> = self
@@ -2750,6 +2792,24 @@ mod tests {
         // A file replaced inside the bundle changes its stamp.
         let before = stamp(&base.join("Synth.vst3"));
         std::fs::write(bundle.join("Synth.so"), b"two and more").unwrap();
+        assert_ne!(stamp(&base.join("Synth.vst3")), before);
+        // A file of the same size whose time changes, though another
+        // entry's time is later, changes it too; nothing changed, nothing
+        // does.
+        let at = |name: &str, secs: u64| {
+            std::fs::File::options()
+                .write(true)
+                .open(bundle.join(name))
+                .unwrap()
+                .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs))
+                .unwrap();
+        };
+        std::fs::write(bundle.join("Other.so"), b"same").unwrap();
+        at("Synth.so", 100);
+        at("Other.so", 200);
+        let before = stamp(&base.join("Synth.vst3"));
+        assert_eq!(stamp(&base.join("Synth.vst3")), before);
+        at("Synth.so", 150);
         assert_ne!(stamp(&base.join("Synth.vst3")), before);
         let _ = std::fs::remove_dir_all(&base);
     }

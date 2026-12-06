@@ -84,8 +84,8 @@ fn main() {
 
 /// Where this process's answers go: the standard output it was started
 /// with. A plugin's own prints (Surge XT says its errors there) would break
-/// the lines the engine reads, so on Unix the answers keep a copy of the
-/// standard output for themselves and the plugin's go to standard error.
+/// the lines the engine reads, so the answers keep a copy of the standard
+/// output for themselves and the plugin's go to standard error.
 fn answers() -> Box<dyn Write> {
     #[cfg(unix)]
     {
@@ -101,6 +101,32 @@ fn answers() -> Box<dyn Write> {
                     return Box::new(std::fs::File::from_raw_fd(own));
                 }
                 libc::close(own);
+            }
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::{AsHandle, AsRawHandle};
+        extern "system" {
+            fn SetStdHandle(which: u32, handle: *mut std::ffi::c_void) -> i32;
+        }
+        extern "C" {
+            fn _dup2(from: std::ffi::c_int, to: std::ffi::c_int) -> std::ffi::c_int;
+        }
+        const STD_OUTPUT_HANDLE: u32 = -11i32 as u32;
+        // A copy of the standard output, not inherited by what a plugin
+        // starts, for the answers.
+        if let Ok(own) = std::io::stdout().as_handle().try_clone_to_owned() {
+            let error = std::io::stderr().as_raw_handle();
+            // SAFETY: plain calls on this process's own standard handles and
+            // the C runtime's descriptors 1 and 2. The process's handle is
+            // what a plugin's own C runtime starts from when it loads (after
+            // this); the shared runtime's descriptor 1 is moved as on Unix.
+            unsafe {
+                if SetStdHandle(STD_OUTPUT_HANDLE, error) != 0 {
+                    _dup2(2, 1);
+                    return Box::new(std::fs::File::from(own));
+                }
             }
         }
     }

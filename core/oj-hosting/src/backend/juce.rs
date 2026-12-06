@@ -88,6 +88,7 @@ extern "C" {
     fn ojhost_load(
         path: *const c_char,
         format: c_int,
+        identity: *const c_char,
         name: *const c_char,
         vendor: *const c_char,
         err: *mut *const c_char,
@@ -273,6 +274,7 @@ pub(super) fn probe(path: &Path, format: PluginFormat) -> Result<Vec<PluginDescr
             param_count: params.len() as u32,
             params,
             latency_samples: d.latency_samples,
+            identity,
         });
     }
     // SAFETY: freed once, after everything was copied out.
@@ -308,6 +310,7 @@ unsafe fn params_from_c(ptr: *const OjHostedParam, count: u32) -> Vec<HostedPara
 
 fn load(desc: &PluginDescriptor) -> Result<*mut OjPlugin, HostError> {
     let path = c_string("path", &desc.path)?;
+    let identity = c_string("identity", &desc.identity)?;
     let name = c_string("name", &desc.name)?;
     let vendor = c_string("vendor", &desc.vendor)?;
     let mut err: *const c_char = ptr::null();
@@ -316,6 +319,7 @@ fn load(desc: &PluginDescriptor) -> Result<*mut OjPlugin, HostError> {
         ojhost_load(
             path.as_ptr(),
             fmt_to_c(desc.format),
+            identity.as_ptr(),
             name.as_ptr(),
             vendor.as_ptr(),
             &mut err,

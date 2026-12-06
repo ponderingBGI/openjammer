@@ -60,6 +60,17 @@ describe('the keys of the computer', () => {
         expect(press('KeyX').defaultPrevented).toBe(false);
     });
 
+    it('presses the keys of the computer as hard as the velocity says', () => {
+        const sent: string[] = [];
+        let velocity = 0.5;
+        off = installCoreKeys(fakeSession(sent), () => 'keys', () => () => undefined, () => velocity);
+        press('KeyZ');
+        press('KeyZ', 'keyup');
+        velocity = 1;
+        press('KeyX');
+        expect(sent).toEqual(['note keys on 48 0.5', 'note keys off 48', 'note keys on 50 1']);
+    });
+
     it('Play on a face wins over the choice, and Esc stops it', () => {
         const kinds = new Map([['a', 'keys.in'], ['b', 'midi.in'], ['c', 'audio.poly']]);
         const kindOf = (id: string) => kinds.get(id);

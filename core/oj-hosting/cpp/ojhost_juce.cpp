@@ -8,8 +8,9 @@
  * main thread, and `ojhost_idle` runs what waits for it.
  *
  * Real time: the [audio] calls of the header only fill buffers `ojhost_prepare`
- * sized, set parameters through JUCE's lock-free path, and try (never wait
- * for) the lock of the gesture list.
+ * sized, set parameters through JUCE (lock-free for a VST3; an AU's under
+ * JUCE's per-instance lock, see `ojhost_queue_param`), and take the editor's
+ * changes from a ring that has no lock.
  */
 #include "ojhost_juce.h"
 
@@ -34,6 +35,9 @@
 #else
 #include <csetjmp>
 #include <csignal>
+#endif
+#if JUCE_MAC
+#include <CoreFoundation/CoreFoundation.h>
 #endif
 #if JUCE_LINUX || JUCE_BSD
 #include <dlfcn.h>
@@ -75,8 +79,24 @@ struct Host {
     Host() { formats.addDefaultFormats(); }
 };
 
+// JUCE's message thread, kept when the host is made on it. JUCE's own
+// `MessageManager::isThisTheMessageThread` takes a mutex, and a plugin's
+// listeners are called on the audio thread too: they compare with this.
+std::atomic<Thread::ThreadID> messageThread { nullptr };
+
+bool onMessageThread() {
+    const auto known = messageThread.load (std::memory_order_acquire);
+    return known != nullptr && known == Thread::getCurrentThreadId();
+}
+
 Host& host() {
-    static Host* h = new Host();
+    static Host* h = [] {
+        auto* made = new Host();
+        // The thread that first calls in, which the initialiser above made
+        // JUCE's message thread.
+        messageThread.store (Thread::getCurrentThreadId(), std::memory_order_release);
+        return made;
+    }();
     return *h;
 }
 
@@ -102,6 +122,57 @@ const char* formatName (OjPluginFormat fmt) {
         case OJ_FORMAT_CLAP: return "CLAP";
     }
     return "this";
+}
+
+#if JUCE_MAC
+// The Audio Units an AU bundle registers: one JUCE identifier
+// (`AudioUnit:type,subtype,maker`) for each entry of its Info.plist's
+// AudioComponents. JUCE 8.0.4, given a bundle's path, reads only the first.
+StringArray auComponentsIn (const String& path) {
+    StringArray ids;
+    const auto utf8 = path.toStdString();
+    CFURLRef url = CFURLCreateFromFileSystemRepresentation (nullptr, (const UInt8*) utf8.c_str(), (CFIndex) utf8.size(), true);
+    if (url == nullptr) return ids;
+    CFBundleRef bundle = CFBundleCreate (kCFAllocatorDefault, url);
+    CFRelease (url);
+    if (bundle == nullptr) return ids;
+    const auto text = [] (CFDictionaryRef entry, CFStringRef key) {
+        const auto value = CFDictionaryGetValue (entry, key);
+        return value != nullptr && CFGetTypeID (value) == CFStringGetTypeID()
+            ? String::fromCFString ((CFStringRef) value) : String();
+    };
+    const auto list = CFBundleGetValueForInfoDictionaryKey (bundle, CFSTR ("AudioComponents"));
+    if (list != nullptr && CFGetTypeID (list) == CFArrayGetTypeID()) {
+        for (CFIndex i = 0; i < CFArrayGetCount ((CFArrayRef) list); ++i) {
+            const auto entry = CFArrayGetValueAtIndex ((CFArrayRef) list, i);
+            if (entry == nullptr || CFGetTypeID (entry) != CFDictionaryGetTypeID()) continue;
+            const auto type = text ((CFDictionaryRef) entry, CFSTR ("type"));
+            const auto subtype = text ((CFDictionaryRef) entry, CFSTR ("subtype"));
+            const auto maker = text ((CFDictionaryRef) entry, CFSTR ("manufacturer"));
+            if (type.isNotEmpty() && subtype.isNotEmpty() && maker.isNotEmpty())
+                ids.add ("AudioUnit:" + type + "," + subtype + "," + maker);
+        }
+    }
+    CFRelease (bundle);
+    return ids;
+}
+#endif
+
+// Every plugin of `format` in the file or bundle `path`, as JUCE describes it.
+void typesIn (AudioPluginFormat& fmt, [[maybe_unused]] OjPluginFormat format, const String& path,
+              OwnedArray<PluginDescription>& types) {
+   #if JUCE_MAC
+    // A bundle with several Audio Units: each by its own identifier, which
+    // JUCE then finds in the system's registry.
+    if (format == OJ_FORMAT_AU) {
+        const auto ids = auComponentsIn (path);
+        if (ids.size() > 1) {
+            for (const auto& id : ids) fmt.findAllTypesForFile (types, id);
+            return;
+        }
+    }
+   #endif
+    fmt.findAllTypesForFile (types, path);
 }
 
 // A plugin runs with its main buses only: a side-chain or an extra output is
@@ -133,7 +204,10 @@ bool isHiddenParam (AudioPluginInstance& inst, AudioProcessorParameter& p) {
 
 uint32_t paramFlags (AudioPluginInstance& inst, AudioProcessorParameter& p) {
     uint32_t flags = 0;
-    if (p.isDiscrete()) flags |= OJ_PARAM_STEPPED;
+    // CLAP's stepped means whole numbers in the parameter's range, which
+    // here is 0..1: only a switch (two states, 0 and 1) is that. A choice
+    // of more is left unstepped, or a step of 1 would reach only its ends.
+    if (p.isBoolean() || (p.isDiscrete() && p.getNumSteps() == 2)) flags |= OJ_PARAM_STEPPED;
     if (isHiddenParam (inst, p)) flags |= OJ_PARAM_HIDDEN;
     if (&p == inst.getBypassParameter()) flags |= OJ_PARAM_BYPASS | OJ_PARAM_HIDDEN;
     return flags;
@@ -222,8 +296,8 @@ struct Gestures final : AudioProcessorParameter::Listener {
           known (new std::atomic<float>[(size_t) jmax (1, count)]),
           pending (new std::atomic<float>[(size_t) jmax (1, count)]),
           dirty (new std::atomic<bool>[(size_t) jmax (1, count)]),
-          told (new bool[(size_t) jmax (1, count)]) {
-        list.reserve (capacity);
+          told (new bool[(size_t) jmax (1, count)]),
+          ring (new Slot[capacity]) {
         auto& params = inst.getParameters();
         for (int i = 0; i < count; ++i) {
             known[(size_t) i].store (params[i]->getValue(), std::memory_order_relaxed);
@@ -246,7 +320,11 @@ struct Gestures final : AudioProcessorParameter::Listener {
             return;
         }
         if (std::abs (known[i].exchange (value, std::memory_order_relaxed) - value) < 1.0e-7f) return;
-        if (MessageManager::existsAndIsCurrentThread()) {
+        if (onMessageThread()) {
+            // A value the audio thread left waiting is older than this one,
+            // and `take` gives the waiting values last: it is let go, so the
+            // last value told is this one.
+            dirty[i].store (false, std::memory_order_release);
             push ({ 1, (uint32_t) index, (double) value });
         } else {
             // The audio thread: no lock, no memory. The latest value waits.
@@ -258,28 +336,57 @@ struct Gestures final : AudioProcessorParameter::Listener {
 
     void parameterGestureChanged (int index, bool starting) override {
         if (index < 0 || index >= count || muted.load (std::memory_order_relaxed) || ! told[(size_t) index]) return;
-        if (! MessageManager::existsAndIsCurrentThread()) return;
+        if (! onMessageThread()) return;
         push ({ starting ? 0u : 2u, (uint32_t) index, 0.0 });
     }
 
+    // The editor's changes go from the message thread, the only one that
+    // pushes, to the thread that takes them through a ring of `capacity`
+    // slots, with no lock on either side. `head` and `tail` only grow. A full
+    // ring lets its oldest change go (an engine that does not take them for a
+    // long while loses the start of a long gesture, not its end): the pusher
+    // moves `tail` on before it writes over that slot, so a taker that read
+    // the slot meanwhile fails its own move of `tail` and reads again.
     void push (OjGesture g) {
-        std::lock_guard<std::mutex> hold (lock);
-        // Bounded, so nothing is made: an engine that does not take them for
-        // a long while loses the oldest of a long gesture, not its end.
-        if (list.size() >= capacity) list.erase (list.begin());
-        list.push_back (g);
+        const auto h = head.load (std::memory_order_relaxed);
+        auto t = tail.load (std::memory_order_acquire);
+        if (h - t >= capacity)
+            // Fails only when a taker moved `tail` on first: there is room.
+            tail.compare_exchange_strong (t, t + 1, std::memory_order_acq_rel, std::memory_order_acquire);
+        auto& slot = ring[(size_t) (h % capacity)];
+        uint64_t bits = 0;
+        std::memcpy (&bits, &g.value, sizeof bits);
+        slot.what.store (((uint64_t) g.kind << 32) | g.index, std::memory_order_relaxed);
+        slot.value.store (bits, std::memory_order_relaxed);
+        head.store (h + 1, std::memory_order_release);
     }
 
     size_t take (OjGesture* out, size_t cap) {
         size_t n = 0;
-        {
-            std::unique_lock<std::mutex> hold (lock, std::try_to_lock);
-            if (hold.owns_lock() && ! list.empty()) {
-                n = std::min (cap, list.size());
-                std::copy (list.begin(), list.begin() + (std::ptrdiff_t) n, out);
-                list.erase (list.begin(), list.begin() + (std::ptrdiff_t) n);
+        bool left = false;
+        for (int attempt = 0; attempt < 4; ++attempt) {
+            auto t = tail.load (std::memory_order_acquire);
+            const auto h = head.load (std::memory_order_acquire);
+            n = (size_t) std::min<uint64_t> (cap, h - t);
+            for (size_t k = 0; k < n; ++k) {
+                const auto& slot = ring[(size_t) ((t + k) % capacity)];
+                const auto what = slot.what.load (std::memory_order_relaxed);
+                const auto bits = slot.value.load (std::memory_order_relaxed);
+                out[k].kind = (uint32_t) (what >> 32);
+                out[k].index = (uint32_t) what;
+                std::memcpy (&out[k].value, &bits, sizeof bits);
             }
+            if (n == 0 || tail.compare_exchange_strong (t, t + n, std::memory_order_acq_rel, std::memory_order_acquire)) {
+                left = false;
+                break;
+            }
+            // The pusher let the oldest go while these were read: read again.
+            n = 0;
+            left = true;
         }
+        // The audio thread's values come after the editor's changes, never
+        // before one still waiting in the ring.
+        if (left) return 0;
         if (n < cap && anyDirty.exchange (false, std::memory_order_acquire)) {
             for (int i = 0; i < count; ++i) {
                 if (! dirty[(size_t) i].load (std::memory_order_acquire)) continue;
@@ -305,8 +412,14 @@ struct Gestures final : AudioProcessorParameter::Listener {
     std::unique_ptr<std::atomic<bool>[]> dirty;
     std::unique_ptr<bool[]> told;
     std::atomic<bool> anyDirty { false };
-    std::mutex lock;
-    std::vector<OjGesture> list;
+    struct Slot {
+        std::atomic<uint64_t> what { 0 }; // kind << 32 | index
+        std::atomic<uint64_t> value { 0 }; // the double's bits
+    };
+    static_assert (std::atomic<uint64_t>::is_always_lock_free);
+    std::unique_ptr<Slot[]> ring;
+    std::atomic<uint64_t> head { 0 };
+    std::atomic<uint64_t> tail { 0 };
     std::atomic<bool> muted { false };
 };
 
@@ -382,7 +495,7 @@ OjProbeResult ojhost_probe (const char* path, OjPluginFormat format, const char*
         return result;
     }
     OwnedArray<PluginDescription> types;
-    fmt->findAllTypesForFile (types, String::fromUTF8 (path));
+    typesIn (*fmt, format, String::fromUTF8 (path), types);
     if (types.isEmpty()) {
         if (err) *err = setError (String ("no ") + formatName (format) + " plugin in it");
         return result;
@@ -438,20 +551,26 @@ void ojhost_free_probe (OjProbeResult result) {
     std::free (result.items);
 }
 
-OjPlugin* ojhost_load (const char* path, OjPluginFormat format, const char* name,
-                       const char* vendor, const char** err) {
+OjPlugin* ojhost_load (const char* path, OjPluginFormat format, const char* identity,
+                       const char* name, const char* vendor, const char** err) {
     auto* fmt = formatFor (format);
     if (fmt == nullptr) {
         if (err) *err = setError (String ("this host was built without ") + formatName (format));
         return nullptr;
     }
     OwnedArray<PluginDescription> types;
-    fmt->findAllTypesForFile (types, String::fromUTF8 (path));
+    typesIn (*fmt, format, String::fromUTF8 (path), types);
+    const auto wantedIdentity = String::fromUTF8 (identity);
     const auto wantedName = String::fromUTF8 (name);
     const auto wantedVendor = String::fromUTF8 (vendor);
     PluginDescription* chosen = nullptr;
-    for (auto* t : types)
-        if (t->name == wantedName && t->manufacturerName == wantedVendor) { chosen = t; break; }
+    // The class itself: two classes of one file can share a maker and a name.
+    if (wantedIdentity.isNotEmpty())
+        for (auto* t : types)
+            if (identityOf (*t) == wantedIdentity) { chosen = t; break; }
+    if (chosen == nullptr)
+        for (auto* t : types)
+            if (t->name == wantedName && t->manufacturerName == wantedVendor) { chosen = t; break; }
     if (chosen == nullptr && types.size() == 1) chosen = types[0];
     if (chosen == nullptr) {
         if (err) *err = setError ("the file holds no plugin " + wantedName + " by " + wantedVendor);
@@ -506,9 +625,13 @@ void ojhost_queue_param (OjPlugin* plugin, uint32_t index, float value) {
     auto& params = plugin->instance->getParameters();
     if (index >= (uint32_t) params.size()) return;
     value = jlimit (0.0f, 1.0f, value);
-    // JUCE hands the value to the plugin's processor at the start of the
-    // next block, through its lock-free queue, and to its editor later on
-    // the message thread.
+    // A VST3's value JUCE hands to the processor at the start of the next
+    // block, through its lock-free queue, and to its editor later on the
+    // message thread. An AU's JUCE sets at once with AudioUnitSetParameter,
+    // under the instance's own lock (JUCE 8.0.4 `AUInstanceParameter::
+    // setValue`), which JUCE holds only around one such call; oj-plughost
+    // makes every call into a plugin under one mutex of its own, so its
+    // main thread never holds that lock while a block runs.
     params[(int) index]->setValue (value);
     if (plugin->gestures) plugin->gestures->heard ((int) index, value);
 }
@@ -526,6 +649,14 @@ size_t ojhost_take_gestures (OjPlugin* plugin, OjGesture* out, size_t cap) {
 }
 
 namespace {
+// The buffer back at the size `ojhost_prepare` made, with no memory made:
+// JUCE makes new memory to grow a buffer that keeps its content, but not to
+// grow one that need not, within what it has. Nothing in it is kept: the
+// next block's `fillInputs` writes every frame it lets the plugin see.
+void fullSize (OjPlugin* plugin) {
+    plugin->buffer.setSize (plugin->preparedChannels, plugin->maxBlock, false, false, true);
+}
+
 // Inputs into the plugin's buffer: the channels it has, the rest silent.
 int fillInputs (OjPlugin* plugin, const float* const* inputs, int32_t in_channels, int32_t nframes) {
     const int n = jlimit (0, plugin->maxBlock, (int) nframes);
@@ -552,7 +683,7 @@ void copyOutputs (OjPlugin* plugin, float* const* outputs, int32_t out_channels,
         else
             std::memset (outputs[ch], 0, sizeof (float) * (size_t) n);
     }
-    plugin->buffer.setSize (chans, plugin->maxBlock, true, false, true);
+    fullSize (plugin);
 }
 } // namespace
 
@@ -731,7 +862,7 @@ int32_t ojhost_process_guarded (OjPlugin* plugin, const float* const* inputs, in
     if (ojGuardedProcessBlock (plugin) != 0) {
         for (int ch = 0; ch < out_channels; ++ch)
             if (outputs[ch] != nullptr) std::memset (outputs[ch], 0, sizeof (float) * (size_t) n);
-        plugin->buffer.setSize (plugin->preparedChannels, plugin->maxBlock, true, false, true);
+        fullSize (plugin);
         return OJ_PROCESS_FAULT;
     }
     plugin->midi.clear();
@@ -877,7 +1008,11 @@ int32_t ojhost_editor_was_closed (OjPlugin* plugin) {
 int32_t ojhost_idle (void) {
     if (MessageManager::getInstanceWithoutCreating() == nullptr) return 0;
    #if JUCE_MAC
-    MessageManager::getInstance()->runDispatchLoopUntil (0);
+    // JUCE 8.0.4's macOS loop checks its deadline before it runs the run
+    // loop or reads an event, so 0 ms runs nothing. One millisecond runs
+    // the run loop once and reads one waiting event (each for at most a
+    // millisecond), and the host's main loop goes on a few ms later.
+    MessageManager::getInstance()->runDispatchLoopUntil (1);
    #else
     // What waits now, and no more: a plugin that keeps posting does not hold
     // the host's main loop.

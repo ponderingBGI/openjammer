@@ -18,6 +18,9 @@
     display: flex;
     flex-direction: column;
     gap: var(--space-sm);
+    /* Every stopped node shown: the stack scrolls rather than leave the screen. */
+    max-height: calc(100vh - 2 * var(--space-md));
+    overflow-y: auto;
 }
 
 .plugin-bench .oj-banner {

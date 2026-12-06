@@ -381,6 +381,19 @@ impl Engine {
         engine
     }
 
+    /// The sample rate the nodes are told.
+    pub fn sample_rate(&self) -> f32 {
+        self.sample_rate
+    }
+
+    /// Run on at another sample rate, between blocks, as a served patch
+    /// does when it moves to another sound device. Nothing is made anew:
+    /// every node keeps its state and what it last gave, and is told the
+    /// new rate from its next block on.
+    pub fn set_sample_rate(&mut self, sample_rate: f32) {
+        self.sample_rate = sample_rate;
+    }
+
     /// Say that a node's sound comes out `frames` frames late, as a plugin's
     /// host says once the plugin is loaded. The engine then delays the
     /// paths beside it so that everything that meets again lines up, and

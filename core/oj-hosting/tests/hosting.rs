@@ -76,6 +76,7 @@ fn load_bogus_descriptor_errors_gracefully() {
         param_count: 0,
         params: Vec::new(),
         latency_samples: 0,
+        identity: String::new(),
     };
     let res = HostedPlugin::load(&desc, 48_000.0, 64);
     assert!(res.is_err(), "loading a bogus plugin must error, not panic");

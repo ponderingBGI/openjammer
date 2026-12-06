@@ -25,6 +25,7 @@ import { registerDynamicPlugin } from '../engine/dynamicRegistry';
 import { registerAll } from '../store/commandRegistry';
 import type { NodeType, Position } from '../engine/types';
 import { useGraphStore } from '../store/graphStore';
+import { useAudioStore } from '../store/audioStore';
 import { registerHistoryDriver, useHistoryStore, type EditVerb } from '../store/historyStore';
 import { useUIFeedbackStore } from '../store/uiFeedbackStore';
 import { logger } from '../utils/log';
@@ -230,6 +231,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             (listener) => store.subscribe((state, before) => {
                 if (state.selectedNodeIds !== before.selectedNodeIds) listener();
             }),
+            () => useAudioStore.getState().defaultVelocity,
         ),
         session.on('loaded', (snapshot) => {
             registerKinds();
@@ -574,7 +576,18 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             const { id, lines } = addNodeLines(model(), kind, place, new Map(), reserved);
             reserved.add(id);
             enqueue({
-                build: () => keepPlaces([...lines, `unwire ${wire}`, `wire ${from} -> ${id}.${input.name}`, `wire ${id}.${output.name} -> ${wire}`]),
+                // The wire's source as it is when this edit is made: an insert
+                // queued before it may have put a node on the wire already, and
+                // this one then goes after that node, not around it.
+                build: () => {
+                    const now = session.patch.wires.get(wire);
+                    if (!now) {
+                        reserved.delete(id);
+                        refuse(`there is no wire into ${wire} any more`);
+                        return [];
+                    }
+                    return keepPlaces([...lines, `unwire ${wire}`, `wire ${now} -> ${id}.${input.name}`, `wire ${id}.${output.name} -> ${wire}`]);
+                },
                 record: true,
                 label: `Insert ${kind}`,
             });

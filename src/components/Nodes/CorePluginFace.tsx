@@ -5,9 +5,11 @@
  * - its exposed parameters are the face's own dials and ports (the generic
  *   face draws them; nothing here);
  * - "Learn" opens the plugin's editor and gives the next control touched
- *   there a port and a dial on this node;
- * - the face shows a few parameters (`pluginFaceParams`): the first ones,
- *   those the patch sets or wires, and those put there by hand. "More" lists
+ *   there a port and a dial on this node; pressed again, the engine stops
+ *   waiting (`unlearn`);
+ * - the face shows a few parameters (`pluginFaceParams`): the first ones
+ *   unless taken off by hand, those the patch sets or wires, and those put
+ *   there by hand. "More" lists
  *   every parameter from `params`: one press puts one on the node (a port of
  *   the kind already, or exposed then), and one takes it off again;
  * - a node whose plugin stopped says why where its dials are, with Restart;
@@ -16,14 +18,14 @@
  *   settings that were not saved yet (Ctrl+S keeps them).
  */
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type KeyboardEvent } from 'react';
 import { Button, Callout, Input, Toggle } from '@openjammer/oj-ui';
 import type { GraphNode, NodeData } from '../../engine/types';
 import type { Kind } from '../../core/protocol';
 import { useCoreLive } from '../../core/coreLiveStore';
 import { useCoreRuntime } from '../../core/coreRuntime';
-import { exposeParam, forgetLearning, hideParam, learnControl, isPluginParam, paramLabel, pinParam, pluginFaceParams, readParams, restartPlugin, unpinParam, useCorePlugins } from '../../core/corePlugins';
-import type { CoreParam } from '../../core/CoreSession';
+import { dropParam, exposeParam, hideParam, learnControl, isPluginParam, paramLabel, pinParam, pluginFaceParams, readParams, restartPlugin, stopLearning, useCorePlugins } from '../../core/corePlugins';
+import type { CoreParam, CoreSession } from '../../core/CoreSession';
 import { useGraphStore } from '../../store/graphStore';
 import { sentence } from '../Bench/coreBench';
 import './CorePluginFace.css';
@@ -36,9 +38,27 @@ const FILTER_FROM = 12;
 /** Parameters past this index are not ports until one is exposed (`MAX_PARAMS` in `core/oj/src/plugins.rs`). */
 const FIRST_PORTS = 128;
 
+/** Whether another node of this one's kind has a port on its face by hand: the kind's ports are theirs too. */
+function pinnedElsewhere(session: CoreSession | undefined, node: string, port: string): boolean {
+    const kind = session?.patch.nodes.get(node)?.kind;
+    if (!session || !kind) return false;
+    const pinned = useCorePlugins.getState().pinned;
+    for (const [other, placed] of session.patch.nodes) {
+        if (other !== node && placed.kind === kind && pinned[other]?.includes(port)) return true;
+    }
+    return false;
+}
+
+/** Space and Enter on a focused button press it, and reach no canvas shortcut (as `TriggerRow` in CoreFace). */
+function keepActivation(event: KeyboardEvent<HTMLElement>): void {
+    if (event.target instanceof HTMLButtonElement && (event.key === ' ' || event.key === 'Enter')) event.stopPropagation();
+}
+
 function MoreList({ node, kind, driven }: { node: GraphNode; kind: Kind; driven: Record<string, string> }) {
-    const params = useCorePlugins((state) => state.params[node.id] ?? EMPTY);
+    const listed = useCorePlugins((state) => state.params[node.id]);
+    const params = listed ?? EMPTY;
     const pinned = useCorePlugins((state) => state.pinned[node.id]);
+    const dropped = useCorePlugins((state) => state.dropped[node.id]);
     const [query, setQuery] = useState('');
     const [busy, setBusy] = useState<string | null>(null);
     useEffect(() => {
@@ -48,7 +68,7 @@ function MoreList({ node, kind, driven }: { node: GraphNode; kind: Kind; driven:
     // The ports the patch sets or wires stay on the face, and the engine refuses to hide them.
     const sets = session?.patch.nodes.get(node.id)?.sets;
     const held = new Set([...Object.keys(driven), ...(sets ? sets.keys() : [])]);
-    const face = pluginFaceParams(kind, sets?.keys() ?? [], driven, pinned);
+    const face = pluginFaceParams(kind, sets?.keys() ?? [], driven, pinned, dropped);
     const q = query.trim().toLowerCase();
     const shown = params.filter((param) => !q || param.name.toLowerCase().includes(q) || paramLabel(param.name).toLowerCase().includes(q));
     const off = shown.filter((param) => !face.has(param.name));
@@ -56,9 +76,10 @@ function MoreList({ node, kind, driven }: { node: GraphNode; kind: Kind; driven:
     const act = async (param: CoreParam) => {
         setBusy(param.name);
         if (face.has(param.name)) {
-            unpinParam(node.id, param.name);
-            // A port exposed past the first ones goes back to the engine's list too.
-            if (param.index >= FIRST_PORTS) await hideParam(node.id, param.name);
+            dropParam(node.id, param.name);
+            // A port exposed past the first ones goes back to the engine's list
+            // too, unless another node of the kind has it on its face.
+            if (param.index >= FIRST_PORTS && !pinnedElsewhere(session, node.id, param.name)) await hideParam(node.id, param.name);
         } else if (param.port) pinParam(node.id, param.name);
         else await exposeParam(node.id, param.index);
         setBusy(null);
@@ -93,7 +114,8 @@ function MoreList({ node, kind, driven }: { node: GraphNode; kind: Kind; driven:
                 onKeyDown={(event) => event.stopPropagation()}
             />
         )}
-        {params.length === 0 && <p className="core-plugin-more__empty">Reading the parameters…</p>}
+        {!listed && <p className="core-plugin-more__empty">Reading the parameters…</p>}
+        {listed?.length === 0 && <p className="core-plugin-more__empty">This plugin has no parameters.</p>}
         {on.length > 0 && <>
             <h4 className="core-plugin-more__heading">On the node</h4>
             <ul className="core-plugin-more__list" aria-label="On the node">{on.map(row)}</ul>
@@ -112,13 +134,28 @@ export function CorePluginFace({ node, kind, driven }: { node: GraphNode; kind: 
     const learning = useCorePlugins((state) => state.learning[node.id] === true);
     const unsaved = useCorePlugins((state) => state.unsaved[node.id] === true);
     const pinned = useCorePlugins((state) => state.pinned[node.id]);
+    const dropped = useCorePlugins((state) => state.dropped[node.id]);
     const listed = useCorePlugins((state) => state.params[node.id]);
     const session = useCoreRuntime((state) => state.binding?.session);
-    const face = pluginFaceParams(kind, session?.patch.nodes.get(node.id)?.sets.keys() ?? [], driven, pinned);
+    const face = pluginFaceParams(kind, session?.patch.nodes.get(node.id)?.sets.keys() ?? [], driven, pinned, dropped);
     // Before `params` is read, the kind's own ports past the face are known.
     const others = listed ? listed.filter((param) => !face.has(param.name)).length : kind.in.filter((port) => isPluginParam(port) && !face.has(port.name)).length;
     const updateNodeData = useGraphStore((state) => state.updateNodeData);
     const [open, setOpen] = useState(false);
+    // Learn pressed again: waiting for the engine to take it back.
+    const [stopping, setStopping] = useState(false);
+    const learn = async () => {
+        if (!learning) {
+            await learnControl(node.id);
+            return;
+        }
+        setStopping(true);
+        try {
+            await stopLearning(node.id);
+        } finally {
+            setStopping(false);
+        }
+    };
     const state = plugin?.state ?? 'starting';
     // The count on More is every parameter not on the face: read them once the plugin runs.
     const running = state === 'running';
@@ -126,7 +163,7 @@ export function CorePluginFace({ node, kind, driven }: { node: GraphNode; kind: 
         if (running && !listed) void readParams(node.id);
     }, [running, listed, node.id]);
     const ramp = (node.data as Record<string, unknown>).ramp === 1;
-    return <div className="core-plugin-face" data-plugin-state={state} onMouseDown={(event) => event.stopPropagation()}>
+    return <div className="core-plugin-face" data-plugin-state={state} onMouseDown={(event) => event.stopPropagation()} onKeyDown={keepActivation}>
         {state === 'stopped' && (
             <Callout variant="warning" title={kind.plugin?.instrument ? 'Stopped: silent' : 'Stopped: sound passes through'} className="core-plugin-face__stopped">
                 <span>{sentence(plugin?.said ?? '') || 'Its plugin host ended.'} The rest of the patch plays on.</span>
@@ -142,9 +179,10 @@ export function CorePluginFace({ node, kind, driven }: { node: GraphNode; kind: 
             <Button
                 variant={learning ? 'primary' : 'secondary'}
                 aria-pressed={learning}
-                disabled={!running}
+                disabled={!running || stopping}
+                loading={stopping}
                 title={learning ? 'Touch a control in the plugin’s window: it becomes a dial here. Press again to stop waiting.' : 'Give the next control you touch in the plugin’s window a dial and a port on this node'}
-                onClick={() => void (learning ? forgetLearning(node.id) : learnControl(node.id))}
+                onClick={() => void learn()}
             >
                 {learning ? 'Touch a control…' : 'Learn'}
             </Button>

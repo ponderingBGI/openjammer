@@ -189,6 +189,14 @@ pub struct PluginDescriptor {
     /// Live-Monitoring budget enforcement). May be 0 at scan time and refined
     /// once the plugin is activated at the real sample rate.
     pub latency_samples: u32,
+    /// The format's own id of the plugin's class, which `uid` does not carry
+    /// for VST3, AU and VST2: a VST3's class id (JUCE's hash of it, in hex),
+    /// an AU's type, subtype and maker. With `path` it opens the very class
+    /// a probe described when one file holds several by the same maker and
+    /// name. Empty for CLAP, whose `uid` is its own id, and in a descriptor
+    /// cached before it was kept (that one opens by maker and name).
+    #[serde(default)]
+    pub identity: String,
 }
 
 /// A name made into a piece of an id: small ASCII letters and digits, with
@@ -374,6 +382,7 @@ mod tests {
             param_count: 12,
             params: Vec::new(),
             latency_samples: 256,
+            identity: String::new(),
         };
         let json = serde_json::to_string(&d).expect("serialize");
         let back: PluginDescriptor = serde_json::from_str(&json).expect("deserialize");

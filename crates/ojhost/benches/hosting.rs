@@ -84,6 +84,7 @@ fn desc(index: usize) -> PluginDescriptor {
             })
             .collect(),
         latency_samples: 0,
+        identity: String::new(),
     }
 }
 
