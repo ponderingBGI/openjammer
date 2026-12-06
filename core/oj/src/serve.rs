@@ -1567,6 +1567,78 @@ impl Service {
         Ok(Vec::new())
     }
 
+    /// A `fire` request: give a trigger to an event input, on the first
+    /// frame of the next block, beside whatever is wired into it. Firing is
+    /// not editing, as playing a note is not: nothing is written or kept for
+    /// undo. An input of a kind made of a patch fires every input inside
+    /// that it leads to.
+    fn fire(&mut self, port: &str, value: &str) -> Result<Vec<String>, Vec<String>> {
+        let refuse = |why: String| vec![why];
+        let value = value
+            .parse::<f32>()
+            .ok()
+            .filter(|v| v.is_finite())
+            .ok_or_else(|| refuse(format!("a trigger carries a number, not '{value}'")))?;
+        let (node, name) = port
+            .rsplit_once('.')
+            .ok_or_else(|| refuse(format!("expected <node>.<port>, found '{port}'")))?;
+        let kind = self
+            .patch
+            .node(node)
+            .map(|n| n.kind.clone())
+            .ok_or_else(|| refuse(format!("there is no node '{node}'")))?;
+        // Each (node id, its kind, input name) the trigger reaches, followed
+        // into kinds made of a patch however deep.
+        let mut open = vec![(node.to_string(), kind, name.to_string())];
+        let mut reached = Vec::new();
+        while let Some((node, kind, name)) = open.pop() {
+            let spec = self
+                .running
+                .get(&kind)
+                .ok_or_else(|| refuse(format!("kind '{kind}' is not known")))?;
+            let input = spec
+                .ins
+                .iter()
+                .position(|p| p.name == name)
+                .ok_or_else(|| {
+                    let names: Vec<&str> = spec.ins.iter().map(|p| p.name.as_str()).collect();
+                    refuse(format!(
+                        "kind '{kind}' has no input '{name}' (it has: {})",
+                        names.join(", ")
+                    ))
+                })?;
+            let found = &spec.ins[input];
+            if found.flow != oj_core::Flow::Event || found.ty != "trigger" {
+                return Err(refuse(format!(
+                    "{node}.{name} is not a trigger input: only an event trigger input is fired"
+                )));
+            }
+            match &spec.patch {
+                Some(body) => {
+                    for inner in &found.inner {
+                        let Some(made) = body.node(&inner.node) else {
+                            continue;
+                        };
+                        let id = format!("{node}/{}", inner.node);
+                        open.push((id, made.kind.clone(), inner.port.clone()));
+                    }
+                }
+                None => reached.push((node, input)),
+            }
+        }
+        if reached.is_empty() {
+            return Err(refuse(format!("{port} leads to no node that runs")));
+        }
+        for (node, input) in reached {
+            if !self.player.fire(&node, input, value) {
+                return Err(refuse(format!(
+                    "{node} cannot take a trigger now: it is not on the audio clock, or it holds as many as it can until the next block"
+                )));
+            }
+        }
+        Ok(Vec::new())
+    }
+
     /// A `transport` request: say what a transport is doing, play, pause,
     /// stop or move it, or change its tempo, meter, loop or count-in. The
     /// last are ops on its inputs, kept in the patch and told to everyone
@@ -1932,6 +2004,8 @@ impl Service {
             ["bye"] => return self.drop_client(client),
             ["note", rest @ ..] => self.note(client, rest, at),
             ["transport", rest @ ..] => self.transport(rest),
+            ["fire", port] => self.fire(port, "1"),
+            ["fire", port, value] => self.fire(port, value),
             ["time"] => Ok(vec![format!(
                 "time {} {} {}",
                 self.heard(at).floor() as u64,

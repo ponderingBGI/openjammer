@@ -581,6 +581,68 @@ impl Engine {
         self.delays.sort_by_key(|d| d.step);
     }
 
+    /// Give a trigger to an event input of a node on the audio clock, as if
+    /// what it reads had sent one on the first frame of the next block. It
+    /// goes beside what the input reads, wired or not, and after anything
+    /// already waiting for that frame. Call it between blocks; the first
+    /// trigger an input is given makes a little memory, as a delay does.
+    /// Returns `false` when the node is not on the audio clock, the input is
+    /// not an event input, or the input already holds as many as it can.
+    pub fn fire(&mut self, node: u32, input: usize, value: f32) -> bool {
+        let Some(index) = self.program.steps.iter().position(|s| s.node == node) else {
+            return false;
+        };
+        let Some(slot) = self.program.steps[index].ins.get(input).map(|i| i.slot) else {
+            return false;
+        };
+        if !matches!(slot, Slot::Event(_)) {
+            return false;
+        }
+        let event = Event {
+            frame: 0,
+            data: [value.to_bits(), 0, 0],
+        };
+        let due = self.now + self.last as u64;
+        let found = self
+            .delays
+            .iter_mut()
+            .find(|d| d.step == index && d.input == input);
+        if let Some(delay) = found {
+            if delay.waiting.len() >= DELAYED_ROOM {
+                return false;
+            }
+            let at = delay.waiting.partition_point(|(d, _)| *d <= due);
+            delay.waiting.insert(at, (due, event));
+            return true;
+        }
+        // The input reads a list of its own from now on, filled from where
+        // it read before, as a delay of no frames does.
+        let list = self.counts.len();
+        self.events
+            .resize(self.events.len() + EVENTS_PER_BLOCK, Event::default());
+        self.counts.push(0);
+        let own = Slot::Event(list as u32);
+        let mut waiting = VecDeque::with_capacity(DELAYED_ROOM);
+        waiting.push_back((due, event));
+        self.program.steps[index].ins[input].slot = own;
+        let at = self.delays.partition_point(|d| d.step <= index);
+        self.delays.insert(
+            at,
+            Delay {
+                step: index,
+                input,
+                source: slot,
+                slot: own,
+                channels: 1,
+                frames: 0,
+                line: Vec::new(),
+                at: 0,
+                waiting,
+            },
+        );
+        true
+    }
+
     /// Fill the delayed inputs of the step at `index` of the audio clock.
     fn fill(&mut self, index: usize, frames: usize) {
         let first = self.delays.partition_point(|d| d.step < index);
