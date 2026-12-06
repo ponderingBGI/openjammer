@@ -31,6 +31,8 @@ import { triggerInputs, triggerValue } from '../../core/projection';
 import { useCoreValue } from '../../core/useCoreValue';
 import { useGraphStore } from '../../store/graphStore';
 import { AutoParamPanel } from '../params/AutoParamPanel';
+import { PLUGIN_OWN, pluginFaceParams, useCorePlugins } from '../../core/corePlugins';
+import { CorePluginFace } from './CorePluginFace';
 import './CoreFace.css';
 
 const DrivenRow = memo(function DrivenRow({ nodeId, port, from, source }: { nodeId: string; port: KindPort; from: string; source: KindPort | undefined }) {
@@ -213,13 +215,23 @@ export function CoreFace({ node, manifest, kind }: { node: GraphNode; manifest: 
     const data = node.data as Record<string, unknown>;
     const driven = (data[CORE_DRIVEN_KEY] ?? {}) as Record<string, string>;
     const drivenKey = Object.entries(driven).map(([port, from]) => `${port}<${from}`).join(',');
+    // A plugin shows some of its parameters (`pluginFaceParams`); the rest are in More.
+    const session = useCoreRuntime((state) => state.binding?.session);
+    const pinned = useCorePlugins((state) => state.pinned[node.id]);
+    const dropped = useCorePlugins((state) => state.dropped[node.id]);
+    const sets = session?.patch.nodes.get(node.id)?.sets;
+    const faceKey = kind.plugin ? [...pluginFaceParams(kind, sets?.keys() ?? [], driven, pinned, dropped)].join(',') : '';
     // Driven inputs have no dial: the panel is given them hidden.
     const shown = useMemo<PluginManifest>(
-        () => ({ ...manifest, params: manifest.params.map((param) => (param.name in driven || PANEL_NUMBERS[kind.id]?.includes(param.name) ? { ...param, hidden: true } : param)) }),
+        () => {
+            const face = new Set(faceKey.split(','));
+            const hide = (name: string) => name in driven || PANEL_NUMBERS[kind.id]?.includes(name) || (kind.plugin && (PLUGIN_OWN.has(name) || !face.has(name)));
+            return { ...manifest, params: manifest.params.map((param) => (hide(param.name) ? { ...param, hidden: true } : param)) };
+        },
         // eslint-disable-next-line react-hooks/exhaustive-deps -- drivenKey is the content of `driven`
-        [manifest, drivenKey, kind.id],
+        [manifest, drivenKey, kind.id, faceKey],
     );
-    const rows = kind.in.filter((port) => (isTextInput(port) || isColourInput(port)) && !(port.name in driven));
+    const rows = kind.in.filter((port) => (isTextInput(port) || isColourInput(port)) && !(port.name in driven) && !(kind.plugin && PLUGIN_OWN.has(port.name)));
     // A plugin's state is saved from its panel, not loaded from a file.
     const blobs = kind.in.filter((port) => isBytesInput(port) && !(port.name in driven) && PANEL_BYTES[kind.id] !== port.name && !(kind.plugin && port.name === 'state'));
     return <div className="core-face">
@@ -234,6 +246,7 @@ export function CoreFace({ node, manifest, kind }: { node: GraphNode; manifest: 
             {blobs.map((port) => <BlobRow key={port.name} node={node} kind={kind.id} port={port} value={typeof data[port.name] === 'string' ? data[port.name] as string : ''} />)}
         </div>}
         <CoreDrivenList node={node} kind={kind} />
+        {kind.plugin && <CorePluginFace node={node} kind={kind} driven={driven} />}
     </div>;
 }
 

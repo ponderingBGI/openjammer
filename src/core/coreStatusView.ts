@@ -162,8 +162,8 @@ export function noticeToast(notice: CoreNotice): { kind: 'error' | 'warning'; id
             return { kind: 'warning', id: `core-failed:${notice.node ?? notice.text}`, title: `A node is failing${where}`, description: capital(notice.text) };
         case 'problem':
             return { kind: 'warning', id: `core-problem:${notice.text}`, title: 'The engine says', description: capital(notice.text) };
+        // A stopped plugin has its card on the Bench and on its node, with Restart.
         case 'stopped':
-            return { kind: 'warning', id: `core-stopped:${notice.node ?? notice.text}`, title: `A plugin stopped${where}`, description: `${capital(notice.text)}. Restart it from its node.` };
         case 'print':
         case 'note':
             return null;

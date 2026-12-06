@@ -106,6 +106,9 @@ pub struct Plugin {
     pub notes: bool,
     /// Whether it is an instrument: silent, not let through, when stopped.
     pub instrument: bool,
+    /// What the plugin says it is, in CLAP's words (`audio-effect`,
+    /// `reverb`, `synthesizer`, ...), for a browser to sort it by.
+    pub features: Vec<String>,
     /// For each parameter port, in the manifest's order, its name and the
     /// parameter's index in the plugin's list.
     pub params: Vec<(String, u32)>,
@@ -138,6 +141,9 @@ impl Plugin {
             u8::from(self.notes),
             u8::from(self.instrument)
         );
+        if !self.features.is_empty() {
+            text.push_str(&format!("features {}\n", self.features.join(" ")));
+        }
         if let (true, Some(file)) = (with_file, &self.file) {
             text.push_str(&format!("file {}\n", file.display()));
         }
@@ -163,6 +169,7 @@ impl Plugin {
             main_out: 0,
             notes: false,
             instrument: false,
+            features: Vec::new(),
             params: Vec::new(),
             others: Vec::new(),
         };
@@ -180,6 +187,7 @@ impl Plugin {
                 "file" => plugin.file = Some(PathBuf::from(rest)),
                 "notes" => plugin.notes = rest == "1",
                 "instrument" => plugin.instrument = rest == "1",
+                "features" => plugin.features = feature_words(rest),
                 "channels" => {
                     let mut w = rest.split(' ');
                     plugin.ins = number(w.next())?;
@@ -241,7 +249,16 @@ pub fn read_kind(dir: &Path) -> Result<(oj_core::KindSpec, String, Plugin), Stri
     })?;
     let text = std::fs::read_to_string(dir.join(PLUGIN_FILE))
         .map_err(|e| format!("{PLUGIN_FILE}: {e}"))?;
-    let plugin = Plugin::parse(&text)?;
+    let mut plugin = Plugin::parse(&text)?;
+    // A kind made by a scan before plugin files said their features has
+    // them in what the probe said, kept beside it.
+    if plugin.features.is_empty() {
+        let probed = std::fs::read_to_string(dir.join(PARAMS_FILE)).unwrap_or_default();
+        let line = probed.lines().find(|l| l.starts_with("plugin\t"));
+        if let Some(features) = line.and_then(|l| l.split('\t').nth(10)) {
+            plugin.features = feature_words(features);
+        }
+    }
     let folder = dir.file_name().map(|n| n.to_string_lossy().into_owned());
     if folder.as_deref() != Some(spec.id.as_str()) {
         return Err(format!(
@@ -259,6 +276,11 @@ pub fn read_kind(dir: &Path) -> Result<(oj_core::KindSpec, String, Plugin), Stri
         return Err("kind.oj does not match the plugin file beside it".to_string());
     }
     Ok((spec, manifest, plugin))
+}
+
+/// The features of a plugin, from the words a probe or a plugin file says.
+fn feature_words(text: &str) -> Vec<String> {
+    text.split_whitespace().map(String::from).collect()
 }
 
 /// The kind id of a plugin: its format, a dot, and its own id with anything
@@ -332,6 +354,7 @@ fn parse_probe(text: &str, file: &Path) -> Result<Vec<Probed>, String> {
                             .min(oj_core::MAX_CHANNELS as u32),
                         notes: num(notes)? > 0,
                         instrument: *instrument == "1",
+                        features: feature_words(features),
                         params: Vec::new(),
                         others: Vec::new(),
                     },
@@ -743,7 +766,12 @@ pub fn grant(kind: &str, file: &Path) -> Result<String, String> {
 }
 
 /// The folders a scan looks in: those in `CLAP_PATH`, then the standard ones.
+/// `OJ_CLAP_DIRS`, when set, names the only folders a scan looks in, as
+/// `--dir` does for `oj plugins scan`: a served patch scans no others.
 pub fn standard_dirs() -> Vec<PathBuf> {
+    if let Some(only) = std::env::var_os("OJ_CLAP_DIRS") {
+        return std::env::split_paths(&only).collect();
+    }
     let mut dirs = Vec::new();
     if let Some(list) = std::env::var_os("CLAP_PATH") {
         dirs.extend(std::env::split_paths(&list));
@@ -1091,6 +1119,18 @@ fn ended(status: &std::process::ExitStatus) -> String {
 /// A file that did not change since it was last probed is not probed again,
 /// and one that failed is not tried again until it changes.
 pub fn scan(dirs: &[PathBuf], index: &Path, host: &Path) -> Result<Scanned, String> {
+    scan_retrying(dirs, index, host, &|_| false)
+}
+
+/// [`scan`], probing again the files that were left out for which `retry`
+/// is true, though they did not change: a person who fixed what made a
+/// plugin fail (a library it needed, a licence) says to try it again.
+pub fn scan_retrying(
+    dirs: &[PathBuf],
+    index: &Path,
+    host: &Path,
+    retry: &dyn Fn(&Path) -> bool,
+) -> Result<Scanned, String> {
     // A probe loads the plugin's code, which the locked mode never runs.
     if crate::trust::mode()? == crate::trust::Mode::Locked {
         return Err(
@@ -1125,6 +1165,7 @@ pub fn scan(dirs: &[PathBuf], index: &Path, host: &Path) -> Result<Scanned, Stri
             // plugin an earlier file won still won by one.
             Some(known)
                 if known.stamp == now
+                    && !(known.failed.is_some() && retry(&file))
                     && known
                         .kinds
                         .iter()

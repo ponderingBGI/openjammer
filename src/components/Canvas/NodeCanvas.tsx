@@ -49,6 +49,7 @@ import { isCoreMode } from '../../core/coreSwitch';
 import { toggleCoreSound } from '../../core/coreLiveStore';
 import { coreParts } from '../../core/coreParts';
 import { useCoreRuntime } from '../../core/coreRuntime';
+import { KIND_DRAG_TYPE } from '../../core/nodeKeys';
 
 /**
  * Editing commands that must reach the canvas in EVERY mode, not just config
@@ -614,8 +615,8 @@ export function NodeCanvas() {
 
     // Handle drag over for library items
     const handleDragOver = useCallback((e: React.DragEvent) => {
-        // Allow drop if it's a library item
-        if (e.dataTransfer.types.includes('application/library-item')) {
+        // Allow drop if it's a library item, or (on the core) a kind from the Browser
+        if (e.dataTransfer.types.includes('application/library-item') || (isCoreMode() && e.dataTransfer.types.includes(KIND_DRAG_TYPE))) {
             e.preventDefault();
             e.dataTransfer.dropEffect = 'copy';
         }
@@ -623,6 +624,16 @@ export function NodeCanvas() {
 
     // Handle drop of library items onto canvas
     const handleDrop = useCallback(async (e: React.DragEvent) => {
+        // On the core: a kind dragged out of the Browser lands where it is let go.
+        const kind = isCoreMode() ? e.dataTransfer.getData(KIND_DRAG_TYPE) : '';
+        if (kind) {
+            e.preventDefault();
+            const binding = useCoreRuntime.getState().binding;
+            const at = useCanvasStore.getState().screenToCanvas({ x: e.clientX - 100, y: e.clientY - 20 });
+            const id = await binding?.addKind(kind, at);
+            if (id) useGraphStore.setState({ selectedNodeIds: new Set([id]), selectedConnectionIds: new Set() });
+            return;
+        }
         const itemDataStr = e.dataTransfer.getData('application/library-item');
         if (!itemDataStr) return;
 

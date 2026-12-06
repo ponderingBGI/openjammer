@@ -12,7 +12,7 @@
  *   `value`, `failed`, `print`, `problem`, `reloaded`, `audio muted|unmuted`,
  *   `underrun`, `played`, `midi opened|closed`, `missing`, `recorded` (a
  *   recorder's take), and for plugins `stopped`, `note`, `editor`, `edited`,
- *   `exposed`, `hidden`, `learned`; `transport <node> ...` when a transport
+ *   `exposed`, `hidden`, `learned`, `unlearned`; `transport <node> ...` when a transport
  *   moves; after `sync`, `stamped` / `layout stamped`.
  *
  * It keeps no truth of its own beyond what the engine said, and it has no UI
@@ -23,6 +23,7 @@
 
 import {
     applyOp,
+    words,
     docFromLines,
     emptyDoc,
     isOpLine,
@@ -134,6 +135,8 @@ export interface CoreSessionEvents {
      * kinds are read again by the session itself, so faces get the new port.
      */
     ports: (what: 'exposed' | 'hidden' | 'learned', ref: string) => void;
+    /** A client took a node's `learn` back (`unlearn`): the node waits for no control any more. */
+    unlearned: (node: string) => void;
     /**
      * A transport's status line, `transport <node> playing|paused|stopped|counting
      * position=... bar=... beat=... bpm=... meter=... frame=...`: said to every
@@ -141,6 +144,34 @@ export interface CoreSessionEvents {
      * and in answer to a `transport` request. `rest` is the line after `transport `.
      */
     transport: (node: string, rest: string) => void;
+    /**
+     * A scan for plugins that a client asked for is done (`scan`): the files
+     * it left out (`left-out` lines, said just before) and what it counted,
+     * or why it could not scan. The session reads the kinds again by itself.
+     */
+    scanned: (result: CoreScan) => void;
+}
+
+/** What a scan for plugins found, as `left-out` and `scanned` lines said it. */
+export interface CoreScan {
+    ok: boolean;
+    /** Plugin kinds found, files probed now and files known already. */
+    kinds: number;
+    probed: number;
+    known: number;
+    /** Files left out because their plugin failed while it was read, with why. */
+    leftOut: Array<{ file: string; why: string }>;
+    /** Why there was no scan (`scanned failed "<why>"`). */
+    failed?: string;
+}
+
+/** One parameter of a plugin node, as `params <node>` lists it. */
+export interface CoreParam {
+    index: number;
+    /** The port name it has, or the name it is reached by in `more`. */
+    name: string;
+    /** Whether it is a port of the node (true) or reached by name in `more`. */
+    port: boolean;
 }
 
 type Listeners = { [K in keyof CoreSessionEvents]: Set<CoreSessionEvents[K]> };
@@ -179,7 +210,7 @@ const OPEN = 1;
 const ANSWER_HEADS = new Set([
     'undo', 'is', 'kind', 'at', 'why', 'pixels', 'time', 'notes', 'blob',
     // `audio` answers a second line for the sound input; `plugins`, `params` and `learn` their own.
-    'input', 'plugin', 'latency', 'param', 'learning',
+    'input', 'plugin', 'latency', 'param', 'learning', 'scanning',
     // `devices` answers an `output` line for each device and an `input` line for each input.
     'output',
 ]);
@@ -212,7 +243,10 @@ export class CoreSession {
         stamped: new Set(), layoutStamped: new Set(), muted: new Set(), audioChanged: new Set(), underrun: new Set(),
         played: new Set(), midi: new Set(), missing: new Set(), recorded: new Set(), stopped: new Set(),
         note: new Set(), editor: new Set(), edited: new Set(), ports: new Set(), transport: new Set(),
+        scanned: new Set(), unlearned: new Set(),
     };
+    /** `left-out` lines heard since the last `scanned`. */
+    private leftOut: Array<{ file: string; why: string }> = [];
 
     /** The current status. */
     status: CoreStatus = 'idle';
@@ -537,12 +571,34 @@ export class CoreSession {
                 if (gap > 0) this.emit('transport', rest.slice(0, gap), rest);
                 return;
             }
+            case 'left-out': {
+                const [file, why] = words(rest);
+                if (file) this.leftOut.push({ file: unquoteText(file), why: why ? unquoteText(why) : '' });
+                return;
+            }
+            case 'scanned': {
+                const leftOut = this.leftOut;
+                this.leftOut = [];
+                if (rest.startsWith('failed')) {
+                    this.emit('scanned', { ok: false, kinds: 0, probed: 0, known: 0, leftOut, failed: unquoteText(rest.slice('failed'.length).trim()) });
+                    return;
+                }
+                const count = (key: string) => Number(new RegExp(`(?:^| )${key}=(\\d+)`).exec(rest)?.[1] ?? 0);
+                // The kinds found are read before anyone hears it is done.
+                const said = () => this.emit('scanned', { ok: true, kinds: count('kinds'), probed: count('probed'), known: count('known'), leftOut });
+                if (this.autoLoad) void this.load().then(said);
+                else said();
+                return;
+            }
             case 'exposed':
             case 'hidden':
             case 'learned':
                 this.emit('ports', head, rest);
                 // The plugin kind has a port more or less: read the kinds again.
                 if (this.autoLoad) void this.load();
+                return;
+            case 'unlearned':
+                if (rest) this.emit('unlearned', rest);
                 return;
             default:
                 if (ANSWER_HEADS.has(head)) this.waiting[0]?.lines.push(said);
@@ -777,6 +833,26 @@ export class CoreSession {
             .filter((p): p is CorePlugin => p !== null);
         const latency = Number(answer.lines.find((l) => l.head === 'latency')?.rest) || 0;
         return { plugins, latency };
+    }
+
+    /**
+     * Look for plugins on the engine's computer (`scan`), probing again a file
+     * that was left out (`retry` its path) or every one (`'all'`). Resolves
+     * once the engine started; the result comes as a `scanned` event.
+     */
+    scan(retry?: string): Promise<CoreAnswer> {
+        return this.request(retry ? `scan retry ${retry}` : 'scan');
+    }
+
+    /** Every parameter of a plugin node (`params`), or `null` when the engine refused. */
+    async params(node: string): Promise<CoreParam[] | null> {
+        const answer = await this.request(`params ${node}`);
+        if (!answer.ok) return null;
+        return answer.lines
+            .filter((l) => l.head === 'param')
+            .map((l) => /^\S+ (\d+) (\S+) (port|more)$/.exec(l.rest))
+            .filter((m): m is RegExpExecArray => m !== null)
+            .map((m) => ({ index: Number(m[1]), name: m[2]!, port: m[3] === 'port' }));
     }
 
     /** The sound input the patch's `audio.in` nodes hear, or `null` when none was given to the engine. */

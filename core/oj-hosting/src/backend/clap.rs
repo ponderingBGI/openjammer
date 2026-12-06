@@ -1153,7 +1153,22 @@ impl HostedBackend for ClapBackend {
 
     fn editor_open(&mut self, title: &str) -> Result<(), String> {
         use clack_extensions::gui::{GuiApiType, GuiConfiguration, PluginGui};
+        // A close the plugin said that the main loop has not acted on yet
+        // is acted on now, so that it cannot destroy the editor this
+        // request shows: it is made again below.
+        if self.editor && self.signals.gui_closed.swap(false, Ordering::AcqRel) {
+            self.editor_close();
+        }
         if self.editor {
+            // Open already: shown again, which brings a floating window
+            // forward where the plugin and the window system let it.
+            let mut guard = self.instance.borrow_mut();
+            let instance = guard.as_mut().ok_or("the plugin is closed")?;
+            if let Some(gui) = instance.plugin_shared_handle().get_extension::<PluginGui>() {
+                let mut handle = instance.plugin_handle();
+                gui.show(&mut handle)
+                    .map_err(|e| format!("the plugin could not show its editor: {e:?}"))?;
+            }
             return Ok(());
         }
         self.service_main_thread_callback();

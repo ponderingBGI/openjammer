@@ -97,7 +97,8 @@ oj: run Openjammer patches
   oj blob gc <patch>                   remove the files of <patch>.blobs that
                                          neither the patch nor its log names
   oj plugins scan [--dir DIR ...]      find CLAP plugins in $CLAP_PATH and the
-                                         standard folders (or only in --dir), each
+                                         standard folders (or only in --dir, or
+                                         only in $OJ_CLAP_DIRS), each
                                          probed in a process of its own, and make
                                          a kind of each: clap.<plugin id>
   oj plugins                           list the plugins found, as kinds

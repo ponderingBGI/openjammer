@@ -77,6 +77,7 @@ impl Scratch {
             .env("OJ_PLUGHOST", &built().0)
             .env_remove("OJ_TRUST")
             .env_remove("CLAP_PATH")
+            .env_remove("OJ_CLAP_DIRS")
             // Editors are stubs without a display; a test that wants a
             // window names one.
             .env_remove("DISPLAY");
@@ -193,7 +194,7 @@ fn a_scan_makes_kinds_of_plugins_and_survives_a_file_that_crashes() {
     let (ok, kinds) = s.oj(&["kinds", "--json"]);
     assert!(ok, "{kinds}");
     assert!(
-        kinds.contains("\"plugin\":{\"format\":\"clap\",\"id\":\"org.openjammer.test.tone\",\"name\":\"Test Tone\",\"vendor\":\"Openjammer\",\"instrument\":true,\"installed\":true}"),
+        kinds.contains("\"plugin\":{\"format\":\"clap\",\"id\":\"org.openjammer.test.tone\",\"name\":\"Test Tone\",\"vendor\":\"Openjammer\",\"instrument\":true,\"installed\":true,\"features\":[\"instrument\",\"synthesizer\",\"mono\"]}"),
         "{kinds}"
     );
     // A second scan probes nothing that did not change, the crashing file
@@ -831,6 +832,54 @@ fn touching_a_control_while_learning_makes_it_a_port_the_patch_keeps() {
     assert!(ok, "{said}");
 }
 
+#[test]
+fn a_learn_taken_back_leaves_the_next_control_touched_in_more() {
+    let s = Scratch::new("unlearn");
+    s.scan();
+    let patch = s.write(
+        "unlearn.oj",
+        &format!(
+            "node osc audio.sine freq=440\nnode m {MANY}\nnode out audio.out\n\
+             wire osc.audio -> m.audio\nwire m.audio -> out.audio\n"
+        ),
+    );
+    let served = Serving::start(&s, &patch, &[]);
+    served.wait_for("plugins", "running", Duration::from_secs(20));
+    let listener = Listener::join(&patch);
+    // Not waiting yet: said so, and nobody else is told anything.
+    let said = served.tell(&["unlearn", "m"]);
+    assert!(said.contains("learning m already off"), "{said}");
+    let said = served.tell(&["learn", "m"]);
+    assert!(said.contains("learning m"), "{said}");
+    let said = served.tell(&["unlearn", "m"]);
+    assert!(said.contains("learning m off"), "{said}");
+    let heard = listener.until("unlearned m", Duration::from_secs(10));
+    assert_eq!(heard, ["unlearned m"], "only the take-back is heard");
+    // The editor's hand turns Level 150, which has no port: it goes into
+    // `more`, and no port is made for it.
+    served.tell(&["editor-open", "m"]);
+    let heard = listener.until("edited m ", Duration::from_secs(10));
+    assert!(
+        !heard
+            .iter()
+            .any(|l| l.starts_with("learned ") || l.starts_with("exposed ")),
+        "{heard:#?}"
+    );
+    assert!(
+        heard
+            .iter()
+            .any(|l| l == "op set m.more \"level_150=0.75\""),
+        "{heard:#?}"
+    );
+    let said = served.tell(&["params", "m"]);
+    assert!(said.contains("param m 149 level_150 more"), "{said}");
+    // Taken back twice, it is already off; a node that is no plugin is refused.
+    let said = served.tell(&["unlearn", "m"]);
+    assert!(said.contains("learning m already off"), "{said}");
+    let said = served.tell(&["unlearn", "osc"]);
+    assert!(said.contains("node 'osc' is not a plugin"), "{said}");
+}
+
 /// The state a served node's plugin saves now, as text.
 fn saved_state(s: &Scratch, served: &Serving, patch: &str, node: &str) -> String {
     let saved = served.tell(&["save", node]);
@@ -879,6 +928,39 @@ fn a_value_set_by_name_comes_back_when_its_port_is_hidden_again() {
     settle();
     let state = saved_state(&s, &served, &patch, "m");
     assert!(state.contains(" other=0.5"), "{state}");
+}
+
+#[test]
+fn the_kinds_after_an_expose_or_a_hide_are_never_those_from_before() {
+    // The thread that looks at the files reads the kinds again after each
+    // change it sees; one it began before a `hide` must not put the port
+    // back after it, in the engine or in what `kinds` says.
+    let s = Scratch::new("ports-race");
+    s.scan();
+    let patch = s.write(
+        "race.oj",
+        &format!("node osc audio.sine freq=440\nnode m {MANY}\nnode out audio.out\nwire osc.audio -> m.audio\nwire m.audio -> out.audio\n"),
+    );
+    let served = Serving::start(&s, &patch, &[]);
+    served.wait_for("plugins", "running", Duration::from_secs(20));
+    let port = "\"name\":\"level_140\"";
+    for round in 0..16u64 {
+        let said = served.tell(&["expose", "m", "level_140"]);
+        assert!(said.trim_end().ends_with("ok"), "{said}");
+        // Each round waits a little longer, to meet the thread at another point of its look.
+        std::thread::sleep(Duration::from_millis(round * 23 % 170));
+        assert!(
+            served.tell(&["kinds"]).contains(port),
+            "round {round}: exposed, and not a port"
+        );
+        let said = served.tell(&["hide", "m", "level_140"]);
+        assert!(said.trim_end().ends_with("ok"), "{said}");
+        std::thread::sleep(Duration::from_millis(round * 31 % 170));
+        assert!(
+            !served.tell(&["kinds"]).contains(port),
+            "round {round}: hidden, and a port again"
+        );
+    }
 }
 
 #[test]
@@ -1928,4 +2010,127 @@ fn an_editor_floats_in_a_window_of_its_own_on_a_display() {
     );
     served.tell(&["editor-close", "g"]);
     assert!(!windows().contains("Test Gain"), "{}", windows());
+}
+
+#[test]
+fn a_served_patch_scans_for_plugins_and_tries_a_left_out_file_again() {
+    let s = Scratch::new("served-scan");
+    let crashing = s.0.join("clap/crash-on-scan.clap");
+    std::fs::copy(&built().1, &crashing).unwrap();
+    let patch = s.write(
+        "p.oj",
+        "node osc audio.sine freq=440\nnode out audio.out\nwire osc.audio -> out.audio\n",
+    );
+    // Only the scratch folder: the plugins installed on this computer are
+    // not scanned, so the counts below are the test's own. A folder of
+    // `CLAP_PATH` is passed over too.
+    let clap = s.path("clap");
+    std::fs::create_dir_all(s.0.join("elsewhere")).unwrap();
+    std::fs::copy(&built().1, s.0.join("elsewhere/other.clap")).unwrap();
+    let elsewhere = s.path("elsewhere");
+    let served = Serving::start_with(
+        &s,
+        &patch,
+        &[],
+        &[
+            ("OJ_CLAP_DIRS", clap.as_str()),
+            ("CLAP_PATH", elsewhere.as_str()),
+        ],
+    );
+    let listener = Listener::join(&patch);
+    // Nothing is known yet: the kinds have no plugin.
+    assert!(!served.tell(&["kinds"]).contains(GAIN));
+    let said = served.tell(&["scan"]);
+    assert!(
+        said.contains("scanning") && said.trim_end().ends_with("ok"),
+        "{said}"
+    );
+    let heard = listener.until("scanned ", Duration::from_secs(60));
+    // The file as the scan names it: found, made canonical, said as text.
+    let named = crashing.canonicalize().unwrap_or_else(|_| crashing.clone());
+    let left_out = format!(
+        "left-out {} \"it crashed while loading",
+        oj_core::Const::Text(named.display().to_string())
+    );
+    assert!(heard.iter().any(|l| l.starts_with(&left_out)), "{heard:#?}");
+    assert!(
+        heard.contains(&"scanned kinds=8 probed=2 known=0 left-out=1".to_string()),
+        "{heard:#?}"
+    );
+    // The patch runs on the kinds the scan made, with their features.
+    let kinds = served.tell(&["kinds"]);
+    assert!(
+        kinds.contains("\"id\":\"org.openjammer.test.gain\"")
+            && kinds.contains("\"features\":[\"audio-effect\",\"stereo\"]"),
+        "{kinds}"
+    );
+    let added = served.tell(&["node", "g", GAIN]);
+    assert!(added.trim_end().ends_with("ok"), "{added}");
+    // Again: nothing that did not change is probed, the left-out file
+    // neither, until it is named to be tried again, or all are.
+    served.tell(&["scan"]);
+    let heard = listener.until("scanned ", Duration::from_secs(60));
+    assert!(
+        heard.contains(&"scanned kinds=8 probed=0 known=2 left-out=1".to_string()),
+        "{heard:#?}"
+    );
+    let file = named.display().to_string();
+    served.tell(&["scan", "retry", &file]);
+    let heard = listener.until("scanned ", Duration::from_secs(60));
+    assert!(
+        heard.contains(&"scanned kinds=8 probed=1 known=1 left-out=1".to_string()),
+        "{heard:#?}"
+    );
+    served.tell(&["scan", "retry", "all"]);
+    let heard = listener.until("scanned ", Duration::from_secs(60));
+    assert!(
+        heard.contains(&"scanned kinds=8 probed=1 known=1 left-out=1".to_string()),
+        "{heard:#?}"
+    );
+    // A file that is fixed comes back on a retry.
+    std::fs::copy(&built().1, s.0.join("clap/fixed.clap")).unwrap();
+    std::fs::remove_file(&crashing).unwrap();
+    served.tell(&["scan"]);
+    let heard = listener.until("scanned ", Duration::from_secs(60));
+    assert!(
+        heard.iter().all(|l| !l.starts_with("left-out")),
+        "{heard:#?}"
+    );
+    assert!(served.tell(&["plugins"]).contains(GAIN));
+}
+
+#[test]
+fn a_served_scan_in_the_locked_mode_says_why_it_did_not_scan() {
+    let s = Scratch::new("served-scan-locked");
+    // An empty patch: the locked mode runs no kind it was not told to pin.
+    let patch = s.write("p.oj", "");
+    let served = Serving::start_with(&s, &patch, &[], &[("OJ_TRUST", "locked")]);
+    let listener = Listener::join(&patch);
+    served.tell(&["scan"]);
+    let heard = listener.until("scanned ", Duration::from_secs(20));
+    assert!(
+        heard
+            .last()
+            .is_some_and(|l| l.starts_with("scanned failed \"the trust mode is locked")),
+        "{heard:#?}"
+    );
+}
+
+#[test]
+fn opening_an_open_editor_shows_it_again() {
+    let s = Scratch::new("editor-again");
+    s.scan();
+    let patch = gain_patch(&s, "g.oj", false);
+    let served = Serving::start(&s, &patch, &[]);
+    served.wait_for("plugins", "running", Duration::from_secs(20));
+    let listener = Listener::join(&patch);
+    for _ in 0..2 {
+        let said = served.tell(&["editor-open", "g"]);
+        assert!(said.trim_end().ends_with("ok"), "{said}");
+        listener.until("editor g open", Duration::from_secs(10));
+    }
+    let said = served.tell(&["plugins"]);
+    assert!(said.contains("editor=open"), "{said}");
+    served.tell(&["editor-close", "g"]);
+    listener.until("editor g closed", Duration::from_secs(10));
 }

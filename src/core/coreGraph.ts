@@ -32,6 +32,7 @@ import { logger } from '../utils/log';
 import { CoreSession, type CoreStatus } from './CoreSession';
 import { useCoreRuntime } from './coreRuntime';
 import { attachCoreLive } from './coreLiveStore';
+import { attachCorePlugins } from './corePlugins';
 import { attachCoreTransport } from './coreTransport';
 import { installCoreKeys, playedNode } from './coreKeys';
 import { CoreValueHub } from './coreValues';
@@ -120,6 +121,13 @@ export interface CoreGraphBinding {
      * everything. Resolves to its id, or null when refused.
      */
     addKind(kind: string, position?: Position, sets?: ReadonlyMap<string, number>): Promise<string | null>;
+    /**
+     * Put a node of a kind on a sound wire (named by the input it leads to),
+     * between its two nodes, as one edit and one undo step: the wire goes, the
+     * node comes, and its sound input and output take the wire's two ends.
+     * Resolves to its id, or null when refused.
+     */
+    insertKind(kind: string, wire: string, position?: Position): Promise<string | null>;
     /** Resolves once every asked edit has been answered and the store shows the result. */
     idle(): Promise<void>;
     /**
@@ -215,6 +223,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
 
     const offs = [
         attachCoreLive(session),
+        attachCorePlugins(session),
         attachCoreTransport(session),
         installCoreKeys(
             session,
@@ -546,6 +555,43 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             enqueue({ build: () => keepPlaces(lines), record: true, label: `Add ${kind}` });
             await this.idle();
             // A detach lets go of everyone waiting: what they waited for is no longer this binding's to hand out.
+            return !detached && session.patch.nodes.has(id) ? id : null;
+        },
+        async insertKind(kind, wire, position) {
+            const spec = session.kinds.get(kind);
+            const from = session.patch.wires.get(wire);
+            const input = spec?.in.find((port) => port.flow === 'stream');
+            const output = spec?.out.find((port) => port.flow === 'stream');
+            if (!spec || !from || !input || !output) {
+                refuse(!spec ? `the engine does not know the kind '${kind}'` : !from ? `there is no wire into ${wire}` : `${kind} has no sound input and output to put on a wire`);
+                return null;
+            }
+            // Halfway between the wire's two nodes, unless a place was asked for.
+            const [source] = splitRef(from);
+            const [target] = splitRef(wire);
+            const at = (id: string) => store.getState().nodes.get(id)?.position;
+            const a = at(source);
+            const b = at(target);
+            const place = position ?? (a && b ? { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 + 40 } : undefined);
+            const { id, lines } = addNodeLines(model(), kind, place, new Map(), reserved);
+            reserved.add(id);
+            enqueue({
+                // The wire's source as it is when this edit is made: an insert
+                // queued before it may have put a node on the wire already, and
+                // this one then goes after that node, not around it.
+                build: () => {
+                    const now = session.patch.wires.get(wire);
+                    if (!now) {
+                        reserved.delete(id);
+                        refuse(`there is no wire into ${wire} any more`);
+                        return [];
+                    }
+                    return keepPlaces([...lines, `unwire ${wire}`, `wire ${now} -> ${id}.${input.name}`, `wire ${id}.${output.name} -> ${wire}`]);
+                },
+                record: true,
+                label: `Insert ${kind}`,
+            });
+            await this.idle();
             return !detached && session.patch.nodes.has(id) ? id : null;
         },
         idle() {

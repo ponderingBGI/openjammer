@@ -103,6 +103,8 @@ export interface KindPlugin {
     instrument: boolean;
     /** False when the plugin is not on this computer: the node is a stub made from the patch's copy. */
     installed: boolean;
+    /** What the plugin says it is, in CLAP's words (`audio-effect`, `reverb`, `synthesizer`). An older engine says none. */
+    features?: string[];
 }
 
 /** A line the engine said, split at its first space. */
