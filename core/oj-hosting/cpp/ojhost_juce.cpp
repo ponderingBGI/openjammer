@@ -203,7 +203,10 @@ bool isHiddenParam (AudioPluginInstance& inst, AudioProcessorParameter& p) {
 
 uint32_t paramFlags (AudioPluginInstance& inst, AudioProcessorParameter& p) {
     uint32_t flags = 0;
-    if (p.isDiscrete()) flags |= OJ_PARAM_STEPPED;
+    // CLAP's stepped means whole numbers in the parameter's range, which
+    // here is 0..1: only a switch (two states, 0 and 1) is that. A choice
+    // of more is left unstepped, or a step of 1 would reach only its ends.
+    if (p.isBoolean() || (p.isDiscrete() && p.getNumSteps() == 2)) flags |= OJ_PARAM_STEPPED;
     if (isHiddenParam (inst, p)) flags |= OJ_PARAM_HIDDEN;
     if (&p == inst.getBypassParameter()) flags |= OJ_PARAM_BYPASS | OJ_PARAM_HIDDEN;
     return flags;
