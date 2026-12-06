@@ -178,7 +178,10 @@ mod tests {
                 formats.contains(&PluginFormat::Clap),
                 cfg!(feature = "clap-host")
             );
-            assert_eq!(formats.contains(&PluginFormat::Au), cfg!(target_os = "macos"));
+            assert_eq!(
+                formats.contains(&PluginFormat::Au),
+                cfg!(target_os = "macos")
+            );
         }
     }
 

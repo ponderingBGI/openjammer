@@ -217,8 +217,14 @@ pub(super) fn probe(path: &Path, format: PluginFormat) -> Result<Vec<PluginDescr
     let mut out: Vec<PluginDescriptor> = Vec::with_capacity(items.len());
     for d in items {
         // SAFETY: every string and the parameter array belong to `result`.
-        let (identity, name, vendor, category) =
-            unsafe { (text(d.identity), text(d.name), text(d.vendor), text(d.category)) };
+        let (identity, name, vendor, category) = unsafe {
+            (
+                text(d.identity),
+                text(d.name),
+                text(d.vendor),
+                text(d.category),
+            )
+        };
         let format = fmt_from_c(d.format);
         let instrument = d.is_instrument != 0;
         let mut uid = juce_uid(&vendor, &name, &identity);
@@ -355,7 +361,9 @@ pub(super) fn open(
 pub(super) fn open_editor(desc: &PluginDescriptor) -> Result<Box<dyn EditorBackend>, HostError> {
     let plugin = load(desc)?;
     let mut editor = JuceEditor { plugin };
-    editor.show(&desc.name).map_err(|message| HostError::Load { message })?;
+    editor
+        .show(&desc.name)
+        .map_err(|message| HostError::Load { message })?;
     Ok(Box::new(editor))
 }
 
@@ -559,14 +567,24 @@ impl HostedBackend for JuceBackend {
                 key: k,
                 velocity,
                 ..
-            } => self.midi(at_frame, 0x90 | channel(c), key(k), velocity7(velocity, true)),
+            } => self.midi(
+                at_frame,
+                0x90 | channel(c),
+                key(k),
+                velocity7(velocity, true),
+            ),
             HostedEvent::NoteOff {
                 at_frame,
                 channel: c,
                 key: k,
                 velocity,
                 ..
-            } => self.midi(at_frame, 0x80 | channel(c), key(k), velocity7(velocity, false)),
+            } => self.midi(
+                at_frame,
+                0x80 | channel(c),
+                key(k),
+                velocity7(velocity, false),
+            ),
             HostedEvent::NoteChoke {
                 at_frame,
                 channel: c,

@@ -236,7 +236,11 @@ fn plays_notes_and_keeps_its_state(path: &Path) {
         .find(|descriptor| Path::new(&descriptor.path) == path)
         .expect("JUCE reports requested VST3");
     assert_eq!(descriptor.format, PluginFormat::Vst3);
-    assert!(descriptor.uid.contains('.'), "maker.name: {}", descriptor.uid);
+    assert!(
+        descriptor.uid.contains('.'),
+        "maker.name: {}",
+        descriptor.uid
+    );
     assert!(descriptor.param_count > 0);
     let mut plugin = HostedPlugin::load(descriptor, 48_000.0, 64).expect("JUCE instantiates VST3");
     plugin.activate(48_000.0, 64);
@@ -267,7 +271,10 @@ fn plays_notes_and_keeps_its_state(path: &Path) {
         let sounding = rms(&mut plugin, 200);
         assert!(sounding > 1e-3, "a note sounds: rms {sounding}");
     }
-    assert!(plugin.param_value_to_text(0, 0.5).is_some(), "the plugin's own text");
+    assert!(
+        plugin.param_value_to_text(0, 0.5).is_some(),
+        "the plugin's own text"
+    );
     plugin.stop_processing();
     let saved = plugin.save_state_blob();
     assert!(!saved.bytes.is_empty());

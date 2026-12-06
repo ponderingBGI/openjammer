@@ -2104,7 +2104,10 @@ fn a_real_vst3_instrument_is_a_node_like_any_other() {
         (samples.iter().map(|s| f64::from(*s).powi(2)).sum::<f64>() / samples.len().max(1) as f64)
             .sqrt()
     };
-    for (name, notes) in [("silent", ""), ("played", "wire steps.notes -> voice.notes\n")] {
+    for (name, notes) in [
+        ("silent", ""),
+        ("played", "wire steps.notes -> voice.notes\n"),
+    ] {
         let patch = s.write(
             &format!("{name}.oj"),
             &format!(
@@ -2119,7 +2122,16 @@ fn a_real_vst3_instrument_is_a_node_like_any_other() {
         for rate in ["44100", "96000"] {
             let out = format!("{patch}.{rate}.wav");
             let (ok, said) = s.oj_with(
-                &["render", &patch, "--seconds", "1", "--rate", rate, "--out", &out],
+                &[
+                    "render",
+                    &patch,
+                    "--seconds",
+                    "1",
+                    "--rate",
+                    rate,
+                    "--out",
+                    &out,
+                ],
                 &env,
             );
             assert!(ok, "{said}");
@@ -2127,7 +2139,10 @@ fn a_real_vst3_instrument_is_a_node_like_any_other() {
             assert!(samples.iter().all(|s| s.is_finite()));
             let level = rms(&samples);
             match notes.is_empty() {
-                true => assert!(level < 1e-4, "{kind} at {rate} is silent with no notes: {level}"),
+                true => assert!(
+                    level < 1e-4,
+                    "{kind} at {rate} is silent with no notes: {level}"
+                ),
                 false => assert!(level > 1e-3, "{kind} at {rate} sounds with notes: {level}"),
             }
         }

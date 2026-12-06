@@ -236,7 +236,11 @@ pub(crate) fn juce_features(format: PluginFormat, category: &str, instrument: bo
             words.push(word.to_string());
         }
     };
-    add(if instrument { "instrument" } else { "audio-effect" });
+    add(if instrument {
+        "instrument"
+    } else {
+        "audio-effect"
+    });
     for part in category.split('|').map(str::trim).filter(|p| !p.is_empty()) {
         let lower = part.to_ascii_lowercase();
         match (format, lower.as_str()) {
@@ -261,10 +265,16 @@ mod tests {
 
     #[test]
     fn a_juce_plugin_id_is_its_maker_and_name() {
-        assert_eq!(juce_uid("Surge Synth Team", "Surge XT", "1a2b"), "surge-synth-team.surge-xt");
+        assert_eq!(
+            juce_uid("Surge Synth Team", "Surge XT", "1a2b"),
+            "surge-synth-team.surge-xt"
+        );
         assert_eq!(juce_uid("", "Dexed", "1a2b"), "dexed");
         assert_eq!(juce_uid("Acme", "  Big   Verb!! ", "x"), "acme.big-verb");
-        assert_eq!(juce_uid("Acme", "\u{97f3}", "aumu/Dexd,DGSB"), "acme.id-aumu-dexd-dgsb");
+        assert_eq!(
+            juce_uid("Acme", "\u{97f3}", "aumu/Dexd,DGSB"),
+            "acme.id-aumu-dexd-dgsb"
+        );
     }
 
     #[test]
@@ -278,12 +288,31 @@ mod tests {
             ["audio-effect", "reverb", "stereo"]
         );
         assert_eq!(
-            juce_features(PluginFormat::Vst3, "Fx|EQ|Tools|Pitch Shift|Dynamics", false),
-            ["audio-effect", "equalizer", "utility", "pitch-shifter", "dynamics"]
+            juce_features(
+                PluginFormat::Vst3,
+                "Fx|EQ|Tools|Pitch Shift|Dynamics",
+                false
+            ),
+            [
+                "audio-effect",
+                "equalizer",
+                "utility",
+                "pitch-shifter",
+                "dynamics"
+            ]
         );
-        assert_eq!(juce_features(PluginFormat::Au, "Synth", true), ["instrument", "synthesizer"]);
-        assert_eq!(juce_features(PluginFormat::Au, "Effect", false), ["audio-effect"]);
-        assert_eq!(juce_features(PluginFormat::Vst3, "", false), ["audio-effect"]);
+        assert_eq!(
+            juce_features(PluginFormat::Au, "Synth", true),
+            ["instrument", "synthesizer"]
+        );
+        assert_eq!(
+            juce_features(PluginFormat::Au, "Effect", false),
+            ["audio-effect"]
+        );
+        assert_eq!(
+            juce_features(PluginFormat::Vst3, "", false),
+            ["audio-effect"]
+        );
     }
 
     #[test]
