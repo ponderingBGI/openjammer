@@ -1,0 +1,24 @@
+# Play along with a click: a microphone through an echo and a room, mixed
+# with a steady pluck four times a second, and a meter on what comes in.
+# Play it on the computer's sound card and hear its input:
+#   oj serve examples/listen.oj --play --input default
+#   oj tell examples/listen.oj watch mic.peak --listen 5
+# Render it with a file in place of the microphone:
+#   oj render examples/listen.oj --input-file voice.wav --seconds 4 --out heard.wav
+
+node mic   audio.in     channel=1
+node echo  audio.delay  time=0.25 feedback=0.35 mix=0.3
+node room  audio.reverb size=0.6 mix=0.25
+node beat  ctl.pulse    rate=4
+node steps note.steps   s1=84
+node click audio.pluck  decay=0.05 level=0.3
+node both  audio.mix
+node out   audio.out    volume=0.8
+
+wire mic.audio   -> echo.audio
+wire echo.audio  -> both.a
+wire beat.tick   -> steps.step
+wire steps.notes -> click.notes
+wire click.audio -> both.b
+wire both.audio  -> room.audio
+wire room.audio  -> out.audio

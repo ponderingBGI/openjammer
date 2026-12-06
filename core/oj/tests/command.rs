@@ -158,7 +158,9 @@ fn every_example_checks_and_renders_the_same_audio_twice() {
 fn the_example_in_every_kind_readme_is_a_valid_patch() {
     let scratch = Scratch::new("readmes");
     let mut checked = 0;
-    for entry in std::fs::read_dir(core_dir().join("kinds")).unwrap() {
+    // The shipped kinds, and the host kinds that have a README.
+    let folders = ["kinds", "oj/host"].map(|dir| std::fs::read_dir(core_dir().join(dir)).unwrap());
+    for entry in folders.into_iter().flatten() {
         let readme = entry.unwrap().path().join("README.md");
         let Ok(text) = std::fs::read_to_string(&readme) else {
             continue;

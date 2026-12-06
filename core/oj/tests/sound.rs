@@ -445,3 +445,177 @@ fn a_print_node_taken_out_while_playing_is_not_looked_for_after() {
     }
     serving.stop(&patch);
 }
+
+/// A second of sound that never repeats: two channels of noise, at most a
+/// half of full scale, so nothing reaches the soft clip.
+fn noise(frames: usize, channels: usize) -> Vec<f32> {
+    let mut seed = 0x1234_5678u32;
+    (0..frames * channels)
+        .map(|_| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 8) as f32 / (1u32 << 24) as f32 - 0.5
+        })
+        .collect()
+}
+
+#[test]
+fn a_render_hears_a_file_as_the_input_and_picks_its_channels() {
+    let scratch = Scratch::new("hear-render");
+    let input = noise(24_000, 2);
+    let file = scratch.path("in.wav");
+    oj::wav::write(Path::new(&file), &input, 2, 48_000).unwrap();
+    let render = |patch: &str| -> (u16, Vec<f32>, String) {
+        let path = scratch.write("p.oj", patch);
+        let out = scratch.path("out.wav");
+        let _ = std::fs::remove_file(&out);
+        let (ok, said) = oj(&[
+            "render",
+            &path,
+            "--seconds",
+            "0.5",
+            "--input-file",
+            &file,
+            "--out",
+            &out,
+        ]);
+        assert!(ok, "{said}");
+        let (channels, samples) = wav(&out);
+        (channels, samples, said)
+    };
+    let left: Vec<f32> = input.iter().step_by(2).copied().collect();
+    let right: Vec<f32> = input.iter().skip(1).step_by(2).copied().collect();
+    let mono = "node mic audio.in\nnode out audio.out\nwire mic.audio -> out.audio\n";
+    let (channels, heard, _) = render(mono);
+    assert_eq!((channels, heard), (1, left));
+    let (_, heard, _) = render(&mono.replace("audio.in", "audio.in channel=2"));
+    assert_eq!(heard, right);
+    let stereo = "node mic audio.in\nnode out audio.out\nwire mic.stereo -> out.audio\n";
+    let (channels, heard, _) = render(stereo);
+    assert_eq!((channels, heard), (2, input.clone()));
+    // A channel the file does not have is silent.
+    let (_, heard, _) = render(&mono.replace("audio.in", "audio.in channel=3"));
+    assert!(heard.iter().all(|s| *s == 0.0));
+    // Without a file the input is silent, and the render says so.
+    let path = scratch.write("p.oj", mono);
+    let (ok, said) = oj(&["render", &path, "--seconds", "0.1"]);
+    assert!(ok && said.contains("audio.in hears silence"), "{said}");
+    // A file at another rate is refused: nothing is resampled.
+    let (ok, said) = oj(&[
+        "render",
+        &path,
+        "--seconds",
+        "0.1",
+        "--input-file",
+        &file,
+        "--rate",
+        "44100",
+    ]);
+    assert!(!ok && said.contains("does not resample"), "{said}");
+    // The meter of the input says how loud it is.
+    let metered =
+        format!("{mono}node look ctl.probe\nwire mic.peak -> look.a\nwire mic.rms -> look.b\n");
+    let path = scratch.write("p.oj", &metered);
+    let values = scratch.path("v.csv");
+    let (ok, said) = oj(&[
+        "render",
+        &path,
+        "--seconds",
+        "0.2",
+        "--input-file",
+        &file,
+        "--values",
+        &values,
+    ]);
+    assert!(ok, "{said}");
+    let text = std::fs::read_to_string(&values).unwrap();
+    let last: Vec<f32> = text
+        .lines()
+        .last()
+        .unwrap()
+        .split(',')
+        .skip(2)
+        .map(|v| v.parse().unwrap())
+        .collect();
+    // Uniform noise from -0.5 to 0.5: a peak near 0.5 and an rms of 0.5/√3.
+    assert!(last[0] > 0.49 && last[0] <= 0.5, "{last:?}");
+    assert!((last[1] - 0.5 / 3f32.sqrt()).abs() < 0.01, "{last:?}");
+}
+
+#[test]
+fn a_served_patch_hears_its_input_in_time_and_passes_every_sample() {
+    let scratch = Scratch::new("hear-serve");
+    let input = noise(48_000, 1);
+    let file = scratch.path("in.wav");
+    oj::wav::write(Path::new(&file), &input, 1, 48_000).unwrap();
+    let patch = scratch.write(
+        "p.oj",
+        "node mic audio.in\nnode out audio.out\nwire mic.audio -> out.audio\n",
+    );
+    let capture = scratch.path("heard.wav");
+    let serving = Serving::start(
+        &patch,
+        &[
+            "--device",
+            "null",
+            "--capture",
+            &capture,
+            "--input-file",
+            &file,
+        ],
+    );
+    std::thread::sleep(Duration::from_millis(1800));
+    let (ok, said) = oj(&["tell", &patch, "audio"]);
+    assert!(ok, "{said}");
+    let line = said.lines().find(|l| l.starts_with("input ")).expect(&said);
+    let fields: std::collections::HashMap<&str, &str> = line
+        .split_whitespace()
+        .filter_map(|w| w.split_once('='))
+        .collect();
+    assert!(line.contains("in.wav\""), "{line}");
+    assert_eq!(
+        (fields["short"], fields["skipped"], fields["dropped"]),
+        ("0", "0", "0"),
+        "{line}"
+    );
+    let behind: f64 = fields["latency_ms"].parse().unwrap();
+    assert!(behind > 0.0 && behind < 40.0, "{line}");
+    serving.stop(&patch);
+    // The card heard the file from its first frame to its last, every
+    // sample as it was, on both sides of a mono patch.
+    let (channels, heard) = wav(&capture);
+    assert_eq!(channels, 2);
+    let left: Vec<f32> = heard.iter().step_by(2).copied().collect();
+    let start = left
+        .iter()
+        .position(|s| *s == input[0])
+        .expect("the input is heard");
+    assert!(
+        left.len() >= start + input.len(),
+        "the file was not heard to its end"
+    );
+    assert_eq!(&left[start..start + input.len()], &input[..]);
+    // It reached the card one round trip after it was taken: what the
+    // input keeps plus what the output does, here well under 0.2 s.
+    assert!(start < 9_600, "heard {start} frames late");
+}
+
+#[test]
+fn inputs_are_listed_and_one_that_cannot_be_heard_is_refused_clearly() {
+    let (ok, said) = oj(&["devices"]);
+    assert!(ok && said.contains("\ninput null\t"), "{said}");
+    let scratch = Scratch::new("hear-refused");
+    let patch = scratch.write(
+        "p.oj",
+        "node mic audio.in\nnode out audio.out\nwire mic.audio -> out.audio\n",
+    );
+    let file = scratch.path("in.wav");
+    oj::wav::write(Path::new(&file), &[0.0; 100], 1, 44_100).unwrap();
+    let (ok, said) = oj(&["serve", &patch, "--device", "null", "--input-file", &file]);
+    assert!(!ok && said.contains("does not resample"), "{said}");
+    #[cfg(not(feature = "cpal"))]
+    {
+        let (ok, said) = oj(&["serve", &patch, "--device", "null", "--input", "default"]);
+        assert!(!ok && said.contains("--features cpal"), "{said}");
+    }
+    assert!(!Path::new(&format!("{patch}.sock")).exists());
+}

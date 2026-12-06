@@ -376,6 +376,7 @@ fn serve_here(patch: &str, devices: &oj::midi::Virtual) -> std::thread::JoinHand
         tcp: None,
         ws: None,
         sound: None,
+        input: None,
         midi: Some(devices.maker()),
     };
     let served = std::thread::spawn(move || {

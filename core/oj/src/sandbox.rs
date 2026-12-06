@@ -119,6 +119,8 @@ enum Target {
     Picture,
     /// The host's `keys.in` or `midi.in`: gives the notes played live.
     Notes(crate::notes::Source),
+    /// The host's `audio.in`: gives what the sound input took.
+    In,
     /// A job run by the worker program with this index.
     Worker(usize),
     /// A node of a plugin kind, run by a plugin host process.
@@ -290,6 +292,11 @@ pub struct Sandbox {
     pub channels: usize,
     /// The fader and the meter of each `audio.out` node, by node id.
     outlets: HashMap<String, oj_core::level::Outlet>,
+    /// What the sound input took for the block being made, which every
+    /// `audio.in` node hears. Whoever runs the patch fills it.
+    pub input: crate::input::Block,
+    /// The meter of each `audio.in` node, by node id.
+    in_meters: HashMap<String, oj_core::level::Meter>,
     /// The `audio.out` node that runs first in a block. It starts the block's
     /// samples and every other one adds to them.
     first_out: Option<u32>,
@@ -353,6 +360,8 @@ impl Sandbox {
             output: Vec::new(),
             first_out: None,
             outlets: HashMap::new(),
+            input: crate::input::Block::default(),
+            in_meters: HashMap::new(),
             channels: 1,
             probed: Vec::new(),
             printed: Vec::new(),
@@ -383,6 +392,7 @@ impl Sandbox {
                 (None, _) if id == "ctl.probe" => Target::Probe,
                 (None, _) if id == "ctl.print" => Target::Print,
                 (None, _) if id == "picture.out" => Target::Picture,
+                (None, _) if id == "audio.in" => Target::In,
                 (None, _) if id == "keys.in" => Target::Notes(crate::notes::Source::Keys),
                 (None, _) if id == "midi.in" => Target::Notes(crate::notes::Source::Midi),
                 (None, _) if found.plugin.is_some() => {
@@ -539,6 +549,17 @@ impl Sandbox {
         self.outlets.retain(|node, _| outs.contains(&node.as_str()));
         for node in outs {
             self.outlets.entry(node.to_string()).or_default();
+        }
+        let ins: Vec<&str> = program
+            .steps
+            .iter()
+            .filter(|step| matches!(targets[step.kind as usize], Target::In))
+            .map(|step| program.nodes[step.node as usize].as_str())
+            .collect();
+        self.in_meters
+            .retain(|node, _| ins.contains(&node.as_str()));
+        for node in ins {
+            self.in_meters.entry(node.to_string()).or_default();
         }
         self.first_out = program
             .steps
@@ -709,6 +730,7 @@ impl Runner for Sandbox {
                 let node = &self.node_ids[step.node as usize];
                 return self.notes.run(node, source, step, io);
             }
+            Target::In => return self.hear_input(step, io),
             Target::Worker(_) => return self.run_job(plan, step, io),
             Target::Plugin => {
                 let node = &self.node_ids[step.node as usize];
@@ -724,6 +746,44 @@ impl Runner for Sandbox {
 }
 
 impl Sandbox {
+    /// Run an `audio.in` node: its `audio` is the device's channel that
+    /// `channel` names, counted from 1, and its `stereo` that channel and
+    /// the next. A channel the device does not have is silent, except that
+    /// a device with one channel is heard on both sides of `stereo`. Its
+    /// `peak` and `rms` meter `audio`.
+    fn hear_input(&mut self, step: &Step, io: &mut Io<'_>) {
+        let block = &self.input;
+        let channels = block.channels;
+        let first = step.ins.first().map_or(1.0, |input| io.value(input));
+        let first = (first.round() as usize).max(1) - 1;
+        let read = |channel: usize, frame: usize| match channel < channels {
+            true => block.samples.get(frame * channels + channel).copied(),
+            false => None,
+        };
+        let sides = [first, if channels == 1 { 0 } else { first + 1 }];
+        for (out, wanted) in [(0, &sides[..1]), (1, &sides[..])] {
+            for (channel, &from) in wanted.iter().enumerate() {
+                let into = io.channel_out(step, out, channel);
+                for (frame, sample) in into.iter_mut().enumerate() {
+                    *sample = read(from, frame).unwrap_or(0.0);
+                }
+            }
+        }
+        let node = self.node_ids[step.node as usize].as_str();
+        let Some(meter) = self.in_meters.get_mut(node) else {
+            return;
+        };
+        meter.take(
+            0,
+            (0..io.frames).map(|frame| read(first, frame).unwrap_or(0.0)),
+        );
+        if let Some(level) = meter.end(io.frames, 1, io.sample_rate) {
+            for (slot, value) in step.outs.iter().skip(2).zip([level.peak[0], level.rms[0]]) {
+                io.set_value(*slot, value);
+            }
+        }
+    }
+
     /// Run one node of a loaded kind: lay out its inputs, call it, and check
     /// and publish what it wrote.
     fn run_wasm(&mut self, k: usize, plan: Plan, step: &Step, io: &mut Io<'_>) {

@@ -45,6 +45,8 @@ oj tell song.oj notes                        # taken, late, waiting, and the MID
 
 A note is not an op: it changes no file, has no undo and is not merged. A note sounds until its `off` is told, even after `oj tell` has left, so send an `off` for every `on` (or `note <node> off all`). `note <node> bend <-1 to 1>`, `note <node> cc <controller> <0 to 1>` and `note <node> midi <hex bytes>` work too, with `channel=<1 to 16>`. To check what notes do, serve with `--device null --capture FILE.wav` and read the file. MIDI controllers need an `oj` built with `--features midir`; `oj devices` lists them. Do not ask a person to play for a test: send the notes yourself.
 
+A sound card's input comes in through an `audio.in` node (`audio` mono from the card channel `channel`, `stereo` that channel and the next, `peak` and `rms`). Serve with `--input default` (or a name from `oj devices`) to hear it; to test, use `--input-file FILE.wav` with `--device null --capture FILE.wav`, or `oj render <patch> --input-file FILE.wav`. Without those it is silent. A person's microphone is theirs: open it only when asked.
+
 ## Layout
 
 Where nodes are drawn is not part of a patch. After adding nodes, run `oj layout <patch>`: it gives each new node a place in `<patch>.layout` and leaves existing places alone. Notes, boxes and arrows for people are nodes of `draw.text`, `draw.rect`, `draw.arrow` and `draw.ink` in that file, edited with `oj op <patch>.layout ...`. Never put positions in the patch itself.
@@ -129,4 +131,4 @@ A **plugin** (CLAP) is a kind too, named `clap.<plugin id>`. `oj plugins scan` f
 
 To make a picture from a text, use `picture.comfyui` (a ComfyUI server; `server`, `checkpoint`, a picture in `image` for image to image, `workflow` for a workflow in the kind's `workflows/` folder) or `picture.openai` (an OpenAI-compatible images endpoint; the key in `OPENAI_API_KEY`). Both are workers: the person allows each with `oj grant`. Their READMEs list the inputs.
 
-MIDI output, audio input, reading picture or video files, VST3 hosting, plugin editors inside the canvas (they float in their own window) and hardware drivers are designed but not built. Say so when a task needs one; do not fake it with a workaround.
+MIDI output, reading picture or video files, VST3 hosting, plugin editors inside the canvas (they float in their own window) and hardware drivers are designed but not built. Say so when a task needs one; do not fake it with a workaround.

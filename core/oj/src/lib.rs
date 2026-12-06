@@ -11,6 +11,7 @@ pub mod canvas;
 pub mod confine;
 pub mod freeze;
 pub mod hash;
+pub mod input;
 pub mod kinds;
 pub mod layout;
 pub mod midi;
@@ -231,6 +232,9 @@ pub struct Rendered {
     pub latency: u32,
     /// Time spent running blocks, excluding kind builds.
     pub took: std::time::Duration,
+    /// Anything else the render has to say, such as an `audio.in` that
+    /// heard nothing.
+    pub notes: Vec<String>,
 }
 
 /// One reading of a `ctl.probe` node.
@@ -277,6 +281,24 @@ pub struct Picture {
 /// second in the same way. Clocks tick in time order, and before the first
 /// tick every node on these clocks runs once for no frames.
 pub fn render(loaded: &Loaded, seconds: f32, sample_rate: u32) -> Result<Rendered, Vec<String>> {
+    render_hearing(loaded, seconds, sample_rate, None)
+}
+
+/// [`render`], with what the `audio.in` nodes hear: a sound at the render's
+/// rate, from its first frame on, and silence after it. Without one they
+/// hear silence, and the render says so.
+pub fn render_hearing(
+    loaded: &Loaded,
+    seconds: f32,
+    sample_rate: u32,
+    heard: Option<&wav::Sound>,
+) -> Result<Rendered, Vec<String>> {
+    if let Some(sound) = heard.filter(|sound| sound.rate != sample_rate) {
+        return Err(vec![format!(
+            "the input is at {} Hz and the render at {sample_rate} Hz: oj does not resample",
+            sound.rate
+        )]);
+    }
     let frames = seconds as f64 * sample_rate as f64;
     if !(frames >= 0.0 && frames <= MAX_FRAMES as f64) {
         return Err(vec![format!(
@@ -286,6 +308,13 @@ pub fn render(loaded: &Loaded, seconds: f32, sample_rate: u32) -> Result<Rendere
     let program = compile(&loaded.patch, &loaded.library.specs())
         .map_err(|errors| errors.iter().map(ToString::to_string).collect::<Vec<_>>())?;
     let nodes = program.nodes.clone();
+    let hears = program.kinds.iter().any(|kind| kind == "audio.in");
+    let mut notes = Vec::new();
+    if hears && heard.is_none() {
+        notes.push(
+            "audio.in hears silence in a render: give it a sound with --input-file FILE.wav".into(),
+        );
+    }
     let mut player =
         play::Player::new(program, &loaded.library, sample_rate).map_err(|e| vec![e])?;
     player.sandbox.results.dir = results_dir();
@@ -312,6 +341,16 @@ pub fn render(loaded: &Loaded, seconds: f32, sample_rate: u32) -> Result<Rendere
     player.prime();
     while player.done() < total {
         let frames = (total - player.done()).min(BLOCK);
+        if let Some(sound) = heard {
+            let channels = sound.channels;
+            let start = (player.done() * channels).min(sound.samples.len());
+            let end = ((player.done() + frames) * channels).min(sound.samples.len());
+            let block = &mut player.sandbox.input;
+            block.channels = channels;
+            block.samples.clear();
+            block.samples.extend_from_slice(&sound.samples[start..end]);
+            block.samples.resize(frames * channels, 0.0);
+        }
         player.advance(frames, &mut |sandbox, seconds| {
             // The frames run on for latency give sound only: what the other
             // clocks did then is past the time asked for.
@@ -381,6 +420,7 @@ pub fn render(loaded: &Loaded, seconds: f32, sample_rate: u32) -> Result<Rendere
         lacking,
         jobs: (sandbox.results.ran, sandbox.results.reused),
         took,
+        notes,
     })
 }
 

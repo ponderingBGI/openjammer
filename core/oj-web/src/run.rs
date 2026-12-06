@@ -408,6 +408,9 @@ impl Stage {
                 ("ctl.print", _) => Target::Print,
                 ("picture.out", _) => Target::Picture,
                 ("ctl.probe", _) => Target::Quiet,
+                // A sound card's input reaches an engine, not a page: the
+                // node is silent there.
+                ("audio.in", _) => Target::Silent,
                 // Notes played live reach an engine, not a page.
                 ("keys.in" | "midi.in", _) => Target::Quiet,
                 (_, Some(k)) if !same(k) => {

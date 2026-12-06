@@ -90,6 +90,9 @@ pub struct Options {
     /// Play the patch on this device. The patch then runs at the device's
     /// rate unless the settings name one.
     pub sound: Option<sound::Settings>,
+    /// Hear this sound input in the patch's `audio.in` nodes, at the rate
+    /// the patch runs at.
+    pub input: Option<crate::input::Settings>,
     /// Where `midi.in` nodes find their devices: `None` is this computer's
     /// MIDI inputs, and a test gives [`crate::midi::Virtual`] devices.
     pub midi: Option<crate::midi::Maker>,
@@ -301,6 +304,8 @@ struct Service {
     player: Player,
     /// The device the patch plays on, if any.
     sound: Option<Sound>,
+    /// The sound input its `audio.in` nodes hear, if any.
+    input: Option<crate::input::Input>,
     clients: HashMap<u64, Client>,
     /// What `ctl.print` nodes last showed, so that only a change is said.
     shown: HashMap<String, oj_core::Blob>,
@@ -369,8 +374,19 @@ pub fn serve(
     let sample_rate = sound
         .as_ref()
         .map_or(options.sample_rate, |s| s.format().rate);
+    // The input is opened at the patch's rate, which it must take.
+    let out_period = sound.as_ref().map_or(0, |s| s.format().period);
+    let mut input = match &options.input {
+        Some(settings) => Some(
+            crate::input::Input::open(settings, sample_rate, out_period).map_err(|e| vec![e])?,
+        ),
+        None => None,
+    };
     let mut player = Player::new(program, &loaded.library, sample_rate).map_err(|e| vec![e])?;
     player.sandbox.results.dir = crate::results_dir();
+    if let Some(input) = &mut input {
+        input.start().map_err(|e| vec![e])?;
+    }
     // A served patch is heard as it is made: a plugin that is late is let
     // go for that block rather than waited for.
     player.sandbox.plugins.live = true;
@@ -425,6 +441,7 @@ pub fn serve(
         specs,
         player,
         sound,
+        input,
         clients: HashMap::new(),
         shown: HashMap::new(),
         editing: HashMap::new(),
@@ -472,6 +489,9 @@ pub fn serve(
         Some(sound) => sound.stop(),
         None => Ok(()),
     };
+    if let Some(input) = &mut service.input {
+        let _ = input.stop();
+    }
     // Every client is let go, and what was said to it is written before the
     // engine ends: the `ok` to a `stop` among it. A client that does not
     // read is not waited for long.
@@ -1198,7 +1218,10 @@ impl Service {
                 self.tell_all(&line);
             }
             self.take_edits();
-            let news = self.sound.as_mut().map(Sound::news).unwrap_or_default();
+            let mut news = self.sound.as_mut().map(Sound::news).unwrap_or_default();
+            if let Some(input) = &mut self.input {
+                news.extend(input.news());
+            }
             for line in news {
                 self.tell_all(&line);
             }
@@ -1253,6 +1276,9 @@ impl Service {
     /// `ctl.print` nodes read comes back, by node id: a request heard
     /// before the next block may change the program, and its numbers.
     fn block(&mut self) -> Vec<(String, oj_core::Blob)> {
+        if let Some(input) = &mut self.input {
+            input.take(BLOCK, &mut self.player.sandbox.input);
+        }
         let mut printed = Vec::new();
         self.player.advance(BLOCK, &mut |sandbox, _seconds| {
             sandbox.probed.clear();
@@ -1806,10 +1832,14 @@ impl Service {
                 .map(|l| format!("kind {}", l.trim().trim_end_matches(',')))
                 .collect()),
             ["check"] => self.check(),
-            ["audio"] => Ok(vec![self
-                .sound
-                .as_ref()
-                .map_or_else(|| "audio off".to_string(), Sound::describe)]),
+            ["audio"] => {
+                let mut lines = vec![self
+                    .sound
+                    .as_ref()
+                    .map_or_else(|| "audio off".to_string(), Sound::describe)];
+                lines.extend(self.input.as_ref().map(crate::input::Input::describe));
+                Ok(lines)
+            }
             ["missing"] => Ok(self.missing()),
             ["plugins"] => {
                 let mut lines = self.player.sandbox.plugins.report();
