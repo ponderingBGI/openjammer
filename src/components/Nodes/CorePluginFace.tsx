@@ -6,8 +6,9 @@
  *   face draws them; nothing here);
  * - "Learn" opens the plugin's editor and gives the next control touched
  *   there a port and a dial on this node;
- * - the face shows a few parameters (`pluginFaceParams`): the first ones,
- *   those the patch sets or wires, and those put there by hand. "More" lists
+ * - the face shows a few parameters (`pluginFaceParams`): the first ones
+ *   unless taken off by hand, those the patch sets or wires, and those put
+ *   there by hand. "More" lists
  *   every parameter from `params`: one press puts one on the node (a port of
  *   the kind already, or exposed then), and one takes it off again;
  * - a node whose plugin stopped says why where its dials are, with Restart;
@@ -22,7 +23,7 @@ import type { GraphNode, NodeData } from '../../engine/types';
 import type { Kind } from '../../core/protocol';
 import { useCoreLive } from '../../core/coreLiveStore';
 import { useCoreRuntime } from '../../core/coreRuntime';
-import { exposeParam, forgetLearning, hideParam, learnControl, isPluginParam, paramLabel, pinParam, pluginFaceParams, readParams, restartPlugin, unpinParam, useCorePlugins } from '../../core/corePlugins';
+import { dropParam, exposeParam, forgetLearning, hideParam, learnControl, isPluginParam, paramLabel, pinParam, pluginFaceParams, readParams, restartPlugin, useCorePlugins } from '../../core/corePlugins';
 import type { CoreParam } from '../../core/CoreSession';
 import { useGraphStore } from '../../store/graphStore';
 import { sentence } from '../Bench/coreBench';
@@ -39,6 +40,7 @@ const FIRST_PORTS = 128;
 function MoreList({ node, kind, driven }: { node: GraphNode; kind: Kind; driven: Record<string, string> }) {
     const params = useCorePlugins((state) => state.params[node.id] ?? EMPTY);
     const pinned = useCorePlugins((state) => state.pinned[node.id]);
+    const dropped = useCorePlugins((state) => state.dropped[node.id]);
     const [query, setQuery] = useState('');
     const [busy, setBusy] = useState<string | null>(null);
     useEffect(() => {
@@ -48,7 +50,7 @@ function MoreList({ node, kind, driven }: { node: GraphNode; kind: Kind; driven:
     // The ports the patch sets or wires stay on the face, and the engine refuses to hide them.
     const sets = session?.patch.nodes.get(node.id)?.sets;
     const held = new Set([...Object.keys(driven), ...(sets ? sets.keys() : [])]);
-    const face = pluginFaceParams(kind, sets?.keys() ?? [], driven, pinned);
+    const face = pluginFaceParams(kind, sets?.keys() ?? [], driven, pinned, dropped);
     const q = query.trim().toLowerCase();
     const shown = params.filter((param) => !q || param.name.toLowerCase().includes(q) || paramLabel(param.name).toLowerCase().includes(q));
     const off = shown.filter((param) => !face.has(param.name));
@@ -56,7 +58,7 @@ function MoreList({ node, kind, driven }: { node: GraphNode; kind: Kind; driven:
     const act = async (param: CoreParam) => {
         setBusy(param.name);
         if (face.has(param.name)) {
-            unpinParam(node.id, param.name);
+            dropParam(node.id, param.name);
             // A port exposed past the first ones goes back to the engine's list too.
             if (param.index >= FIRST_PORTS) await hideParam(node.id, param.name);
         } else if (param.port) pinParam(node.id, param.name);
@@ -112,9 +114,10 @@ export function CorePluginFace({ node, kind, driven }: { node: GraphNode; kind: 
     const learning = useCorePlugins((state) => state.learning[node.id] === true);
     const unsaved = useCorePlugins((state) => state.unsaved[node.id] === true);
     const pinned = useCorePlugins((state) => state.pinned[node.id]);
+    const dropped = useCorePlugins((state) => state.dropped[node.id]);
     const listed = useCorePlugins((state) => state.params[node.id]);
     const session = useCoreRuntime((state) => state.binding?.session);
-    const face = pluginFaceParams(kind, session?.patch.nodes.get(node.id)?.sets.keys() ?? [], driven, pinned);
+    const face = pluginFaceParams(kind, session?.patch.nodes.get(node.id)?.sets.keys() ?? [], driven, pinned, dropped);
     // Before `params` is read, the kind's own ports past the face are known.
     const others = listed ? listed.filter((param) => !face.has(param.name)).length : kind.in.filter((port) => isPluginParam(port) && !face.has(port.name)).length;
     const updateNodeData = useGraphStore((state) => state.updateNodeData);

@@ -218,8 +218,9 @@ export function CoreFace({ node, manifest, kind }: { node: GraphNode; manifest: 
     // A plugin shows some of its parameters (`pluginFaceParams`); the rest are in More.
     const session = useCoreRuntime((state) => state.binding?.session);
     const pinned = useCorePlugins((state) => state.pinned[node.id]);
+    const dropped = useCorePlugins((state) => state.dropped[node.id]);
     const sets = session?.patch.nodes.get(node.id)?.sets;
-    const faceKey = kind.plugin ? [...pluginFaceParams(kind, sets?.keys() ?? [], driven, pinned)].join(',') : '';
+    const faceKey = kind.plugin ? [...pluginFaceParams(kind, sets?.keys() ?? [], driven, pinned, dropped)].join(',') : '';
     // Driven inputs have no dial: the panel is given them hidden.
     const shown = useMemo<PluginManifest>(
         () => {

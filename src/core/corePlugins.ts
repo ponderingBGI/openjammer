@@ -5,10 +5,11 @@
  *
  * The engine is the truth (`core/README.md`, "Plugins"): every action here is
  * one request of the served patch, and what the page shows follows what the
- * engine then says to every client (`editor`, `learned`, `exposed`, `hidden`,
- * `stopped`, `scanned`). The store keeps only what the engine does not say
- * back on its own: which nodes this page is learning for, which may hold
- * settings that were not saved, the parameters last listed, and the last scan.
+ * engine then says to every client (`editor`, `learned`, `exposed`,
+ * `hidden`, `stopped`, `scanned`). The store keeps only what the
+ * engine does not say back on its own: which nodes this page is learning for,
+ * which may hold settings that were not saved, the parameters last listed,
+ * the last scan, and the ports put on or taken off a face by hand.
  *
  * Imports no session at run time (types only), so the always-loaded app (the
  * Bench, the context menu, Ctrl+S) can use it without the core's chunk.
@@ -41,9 +42,15 @@ export interface CorePluginsState {
      * and a port the patch sets stays on the face.
      */
     pinned: Readonly<Record<string, readonly string[]>>;
+    /**
+     * Ports taken off a node's face by hand on this page, the first ones it
+     * shows on its own included. Kept as `pinned` is: not kept, and a port
+     * the patch sets or wires stays on the face all the same.
+     */
+    dropped: Readonly<Record<string, readonly string[]>>;
 }
 
-const EMPTY: CorePluginsState = { learning: {}, unsaved: {}, params: {}, scan: { running: false, result: null }, pinned: {} };
+const EMPTY: CorePluginsState = { learning: {}, unsaved: {}, params: {}, scan: { running: false, result: null }, pinned: {}, dropped: {} };
 
 export const useCorePlugins = create<CorePluginsState>(() => EMPTY);
 
@@ -88,7 +95,7 @@ export function attachCorePlugins(session: CoreSession): () => void {
                 const [node, port] = splitRef(op.ref);
                 if (port === 'state') set({ unsaved: without(state.unsaved, node) });
             } else if (op.op === 'del') {
-                set({ unsaved: without(state.unsaved, op.id), learning: without(state.learning, op.id), params: without(state.params, op.id), pinned: without(state.pinned, op.id) });
+                set({ unsaved: without(state.unsaved, op.id), learning: without(state.learning, op.id), params: without(state.params, op.id), pinned: without(state.pinned, op.id), dropped: without(state.dropped, op.id) });
             }
         }),
         session.on('ports', (what, ref) => {
@@ -217,19 +224,37 @@ export async function hideParam(node: string, port: string): Promise<boolean> {
     return ok;
 }
 
-/** Put a port of a plugin node on its face: a dial and a socket. Asks the engine nothing. */
-export function pinParam(node: string, port: string): void {
-    const pinned = useCorePlugins.getState().pinned;
-    if (pinned[node]?.includes(port)) return;
-    useCorePlugins.setState({ pinned: { ...pinned, [node]: [...(pinned[node] ?? []), port] } });
+type Chosen = Readonly<Record<string, readonly string[]>>;
+
+function adding(chosen: Chosen, node: string, port: string): Chosen {
+    return chosen[node]?.includes(port) ? chosen : { ...chosen, [node]: [...(chosen[node] ?? []), port] };
 }
 
-/** Take a port off a plugin node's face; it stays a port, listed in More. */
+function removing(chosen: Chosen, node: string, port: string): Chosen {
+    if (!chosen[node]?.includes(port)) return chosen;
+    const rest = chosen[node]!.filter((name) => name !== port);
+    return rest.length ? { ...chosen, [node]: rest } : without(chosen, node);
+}
+
+/** Put a port of a plugin node on its face: a dial and a socket. Asks the engine nothing. */
+export function pinParam(node: string, port: string): void {
+    const { pinned, dropped } = useCorePlugins.getState();
+    useCorePlugins.setState({ pinned: adding(pinned, node, port), dropped: removing(dropped, node, port) });
+}
+
+/** Forget that a port was put on a node's face by hand (it was hidden, say). Asks the engine nothing. */
 export function unpinParam(node: string, port: string): void {
-    const pinned = useCorePlugins.getState().pinned;
-    if (!pinned[node]?.includes(port)) return;
-    const rest = pinned[node]!.filter((name) => name !== port);
-    useCorePlugins.setState({ pinned: rest.length ? { ...pinned, [node]: rest } : without(pinned, node) });
+    useCorePlugins.setState({ pinned: removing(useCorePlugins.getState().pinned, node, port) });
+}
+
+/**
+ * Take a port off a plugin node's face, one of the first ones it shows on its
+ * own too; it stays a port, listed in More. A port the patch sets or wires
+ * stays on the face all the same. Asks the engine nothing.
+ */
+export function dropParam(node: string, port: string): void {
+    const { pinned, dropped } = useCorePlugins.getState();
+    useCorePlugins.setState({ pinned: removing(pinned, node, port), dropped: adding(dropped, node, port) });
 }
 
 /** The inputs every plugin kind has that are the node's plumbing, not the plugin's parameters. */
@@ -250,14 +275,15 @@ export function isPluginParam(port: KindPort): boolean {
 /**
  * The parameters a plugin node shows on its face, each as a dial and a
  * socket. A plugin can have hundreds of ports, and a node with a dial for each
- * is a wall no one plays. So the face shows the first few, every one the
- * patch sets or a wire drives (that is where its sound comes from), and every
- * one put there by hand. The rest are in More, one press from the face.
+ * is a wall no one plays. So the face shows the first few unless taken off
+ * by hand (`dropped`), every one the patch sets or a wire drives (that is
+ * where its sound comes from), and every one put there by hand. The rest are
+ * in More, one press from the face.
  */
-export function pluginFaceParams(kind: Kind, sets: Iterable<string>, driven: Readonly<Record<string, string>>, pinned: readonly string[] = []): Set<string> {
+export function pluginFaceParams(kind: Kind, sets: Iterable<string>, driven: Readonly<Record<string, string>>, pinned: readonly string[] = [], dropped: readonly string[] = []): Set<string> {
     const params = kind.in.filter(isPluginParam).map((port) => port.name);
     const known = new Set(params);
-    const face = new Set(params.slice(0, FACE_FIRST));
+    const face = new Set(params.slice(0, FACE_FIRST).filter((name) => !dropped.includes(name)));
     for (const name of [...sets, ...Object.keys(driven), ...pinned]) if (known.has(name)) face.add(name);
     return face;
 }
