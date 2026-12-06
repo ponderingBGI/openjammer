@@ -1,11 +1,18 @@
 #![cfg(any(feature = "clap-host", feature = "juce"))]
 
 use std::path::{Path, PathBuf};
+#[cfg(not(feature = "juce"))]
 use std::process::Command;
+#[cfg(not(feature = "juce"))]
 use std::sync::OnceLock;
 
-use oj_hosting::{HostedEvent, HostedPlugin};
+#[cfg(not(feature = "juce"))]
+use oj_hosting::HostedEvent;
+use oj_hosting::HostedPlugin;
 
+// The probes are CLAP plugins, which the JUCE backend does not host: only the
+// CLAP build runs them.
+#[cfg(not(feature = "juce"))]
 fn probe_binary() -> &'static Path {
     static PATH: OnceLock<PathBuf> = OnceLock::new();
     PATH.get_or_init(|| {
