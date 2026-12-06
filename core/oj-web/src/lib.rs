@@ -208,6 +208,17 @@ impl Session {
                         }
                     }
                 }
+                // The kinds made of patches name blobs too: the program
+                // the patch compiles to holds every one it runs with.
+                if let Ok(program) = compile(&self.main.patch, &self.kinds) {
+                    for (_, hash) in &program.stored {
+                        let hex = oj_core::hash::hex(hash);
+                        let named = |l: &String| l.starts_with(&format!("missing blob:{hex}"));
+                        if !self.stage.has(hash) && !lines.iter().any(named) {
+                            lines.push(format!("missing blob:{hex}"));
+                        }
+                    }
+                }
                 Ok(lines)
             }
             ["watch", port] if !layout => {
@@ -644,6 +655,23 @@ mod tests {
         assert_eq!(s.say(&format!("inside t.wrap\n{inside}"), 0), "ok");
         block(&mut s);
         assert_eq!(s.say("watch w/b.value", 0), "value w/b.value 0\nok");
+    }
+
+    #[test]
+    fn missing_names_the_blobs_of_patches_inside_kinds() {
+        let mut s = Session::new();
+        for kind in [
+            "kind t.read\nin data value bytes\nout value value",
+            "kind t.wrap\nout value value <- r.value",
+        ] {
+            assert_eq!(s.say(&format!("kind\n{kind}"), 0), "ok");
+        }
+        let hash = oj_core::hash::of(b"inside");
+        let hex = oj_core::hash::hex(&hash);
+        let inside = format!("node r t.read\nset r.data blob:{hex}");
+        assert_eq!(s.say(&format!("inside t.wrap\n{inside}"), 0), "ok");
+        assert_eq!(s.say("load\nnode w t.wrap", 0), "ok");
+        assert_eq!(s.say("missing", 0), format!("missing blob:{hex}\nok"));
     }
 
     #[test]
