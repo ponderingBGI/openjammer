@@ -53,7 +53,7 @@ The first tempo is at beat 0. A tempo may end in `frame=<n>` to pin the frame it
 | `bar_number`, `beat_number` | where the playhead is in the meter, on the first frame of the block |
 | `phase` | a stream: how far through the beat of the meter each frame is, from 0 to below 1 |
 
-Like every value, these hold for a whole block; what happens later in the block (a beat, a wrap of the loop, the end of a count-in) shows in the next one. The triggers and `phase` say what falls on each frame.
+Like every value, these hold for a whole block: each block says the state on its first frame. What changes between those frames shows only as it stands on the next block's first frame, so a change undone within one block (a `pause` and then a `play`) may not show at all. The triggers and `phase` say what falls on each frame.
 
 ## Played from clients
 
