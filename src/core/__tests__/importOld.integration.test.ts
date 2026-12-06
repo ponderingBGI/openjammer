@@ -27,6 +27,8 @@ import { collectProject } from '../coreExport';
 import { applyImport, planImport } from '../coreImport';
 import { installRigOnCore, liveBinding, patchIsEmpty } from '../coreOnboarding';
 import { readWav, writeWav } from '../coreSamples';
+import { sha256Hex } from '../coreLive';
+import { fileFor, relinkBlob } from '../coreRelink';
 import { _resetCoreModeForTests } from '../coreSwitch';
 import { importOldProject, type CoreImport } from '../importOld';
 import { docFromLines, type CoreDoc, type Kind } from '../protocol';
@@ -192,6 +194,43 @@ describe.skipIf(!OJ)('importing into a served patch', () => {
         await binding.idle();
         expect([...patch().nodes.keys()].sort()).toEqual(['osc', 'out']);
         expect([...layout().nodes.keys()]).toEqual([]);
+    }, 300_000);
+
+    it('a missing sample is found again: the same bytes are supplied, others take its place', async () => {
+        const wavAt = (freq: number) => {
+            const samples = new Float32Array(2400);
+            for (let i = 0; i < samples.length; i++) samples[i] = 0.4 * Math.sin((2 * Math.PI * freq * i) / 48_000);
+            return writeWav([samples], 48_000);
+        };
+        const same = wavAt(330);
+        const other = wavAt(440);
+        const hash = await sha256Hex(same);
+        const gone = await sha256Hex(wavAt(550));
+        expect(await binding.applyEach([`node hit audio.sample sample=blob:${hash}:hit.wav`, `node lost audio.sample sample=blob:${gone}:lost.wav`], 'Two samples')).toEqual([]);
+        await binding.idle();
+        const missing = await session.missingBlobs();
+        expect(missing?.map((m) => m.name).sort()).toEqual(['hit.wav', 'lost.wav']);
+        const byName = (name: string) => missing!.find((m) => m.name === name)!;
+        const files = [new File([same as BlobPart], 'hit.wav'), new File([other as BlobPart], 'lost.wav'), new File([other as BlobPart], 'unrelated.wav')];
+        expect(fileFor(byName('hit.wav'), files)?.name).toBe('hit.wav');
+
+        const supplied = await relinkBlob(binding, byName('hit.wav'), fileFor(byName('hit.wav'), files)!);
+        expect(supplied.how).toBe('supplied');
+        expect(patch().nodes.get('hit')?.sets.get('sample')).toBe(`blob:${hash}:hit.wav`);
+        expect(existsSync(join(`${patchFile}.blobs`, hash))).toBe(true);
+
+        const replaced = await relinkBlob(binding, byName('lost.wav'), fileFor(byName('lost.wav'), files)!);
+        await binding.idle();
+        expect(replaced.how).toBe('replaced');
+        expect(patch().nodes.get('lost')?.sets.get('sample')).toBe(`blob:${await sha256Hex(other)}:lost.wav`);
+        expect(await session.missingBlobs()).toEqual([]);
+        // The replacement is a step of undo; supplying the same bytes was none.
+        useHistoryStore.getState().undo();
+        await binding.idle();
+        expect(patch().nodes.get('lost')?.sets.get('sample')).toBe(`blob:${gone}:lost.wav`);
+        useHistoryStore.getState().undo();
+        await binding.idle();
+        expect([...patch().nodes.keys()].sort()).toEqual(['osc', 'out']);
     }, 300_000);
 
     it('the first run adds its rig the same way, and says the song did not come', async () => {

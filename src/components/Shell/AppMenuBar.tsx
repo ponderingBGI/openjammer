@@ -30,6 +30,9 @@ import { useCoreRuntime } from '../../core/coreRuntime';
 import { desktopProjects, exportDesktopProject, openRecentDesktopProject, type DesktopProjects } from '../../core/desktopBridge';
 import { useImportReport } from '../Dialogs/importReportStore';
 import { ImportReportDialog } from '../Dialogs/ImportReportDialog';
+import { CoreRelinkDialog } from '../Dialogs/CoreRelinkDialog';
+import { useCoreRelink } from '../Dialogs/coreRelinkStore';
+import { useCoreLive } from '../../core/coreLiveStore';
 import { askDesktopProjectOrSay, newProjectInvoker, requestNewProject, useNewProjectDialog, type NewProjectIntent } from './newProjectDialog';
 import { isTauri } from '../../audio/executor';
 
@@ -221,6 +224,7 @@ export function AppMenuBar() {
     // the served patch and exports the patch as a core project folder.
     const coreMode = isCoreMode();
     const servedPatch = useCoreRuntime((s) => s.engine?.patch);
+    const missingSamples = useCoreLive((s) => s.missing.size);
     // What the desktop app remembers of the projects it served (Recent, Close).
     const [desktopList, setDesktopList] = useState<DesktopProjects | null>(null);
     useEffect(() => {
@@ -670,6 +674,12 @@ export function AppMenuBar() {
             label: coreMode ? 'Export Patch Folder...' : 'Export Workflow...',
             onClick: coreMode ? handleExportCore : handleExport,
         },
+        // Samples the served patch plays whose bytes are not beside it.
+        ...(coreMode && missingSamples > 0 ? [{
+            id: 'relink-samples',
+            label: `Find Missing Samples (${missingSamples})...`,
+            onClick: () => useCoreRelink.getState().show(),
+        }] : []),
     ];
 
     const editMenuItems: MenuItemOrSeparator[] = [
@@ -808,6 +818,7 @@ export function AppMenuBar() {
 
             {/* What an import of an old project brought, and what it could not. */}
             <ImportReportDialog />
+            {coreMode && <CoreRelinkDialog />}
 
             {/* Hidden File Input */}
             <input
