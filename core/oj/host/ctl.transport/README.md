@@ -20,12 +20,12 @@ wire click.audio -> out.audio
 | Input | What it does |
 |---|---|
 | `play`, `pause`, `stop` | triggers: play (counting in first when `count_in` says so), stand still where it is, stop and go back to where play started (a second `stop` goes to beat 0) |
-| `seek` | a trigger whose number is a position in beats: go there, on the trigger's frame |
+| `seek` | a trigger whose number is a position in beats, from 0 to 100,000,000: go there, on the trigger's frame. A seek past that is left out and said once as a `problem`. A tempo glide under way goes on from where it had come to, for the beats it had left |
 | `bpm` | the tempo, 10 to 999. A change takes effect on the next block, from where the playhead is: the beat does not jump |
 | `ramp` | beats a change of `bpm` glides over; 0 jumps. The glide is straight in beats per frame against beats, as in a tempo map |
 | `per_bar`, `unit` | the meter: 3 and 4 for 3/4. A change takes the bar the playhead is in: that bar keeps its number and has the new meter |
 | `count_in` | bars to count before playing: the `click` sounds, `counting` is 1 and the playhead waits |
-| `loop`, `loop_from`, `loop_to` | with `loop` at 1 and `loop_to` above `loop_from`, the playhead goes back to `loop_from` on the frame it reaches `loop_to`. A playhead that is already past `loop_to` plays on |
+| `loop`, `loop_from`, `loop_to` | with `loop` at 1 and `loop_to` above `loop_from`, the playhead goes back to `loop_from` on the frame it reaches `loop_to`, and a tempo glide goes on across the wrap. A playhead on `loop_to` goes back at once; one already past it plays on, as does a loop whose ends fall on one frame |
 | `autoplay` | 1 (the default) plays from the node's first block, so a render plays from frame 0; 0 waits for `play` |
 | `map` | a tempo map as text; empty for none. While it is given it sets the tempo, and the meter when it has meter lines (without them `per_bar` and `unit` give the meter); `bpm` and `ramp` are not heard |
 
@@ -38,7 +38,7 @@ tempo <beat> <bpm> ->              it glides to the next tempo's bpm
 meter <beat> <n>/<d>               a meter from this bar line on
 ```
 
-The first tempo is at beat 0. A tempo may end in `frame=<n>` to pin the frame its beat falls on, as a timeline that places audio by frames does; otherwise its frame is worked out from the tempo before and rounded to a whole frame, and every beat is found from the tempo it is in, so a long song does not drift. A meter starts on a bar line of the meter before. Beats are from 0 to 100,000,000 and frames, pinned or worked out, at most 2^52. `#` starts a comment that runs to the end of its line, `;` and all. A map that cannot be read is said once (`problem` to a served patch's clients, `note:` from `oj render`) and the inputs make the tempo until it is mended. A playhead keeps its beat when a map is given or changed.
+The first tempo is at beat 0. A tempo may end in `frame=<n>` to pin the frame its beat falls on, as a timeline that places audio by frames does; otherwise its frame is worked out from the tempo before and rounded to a whole frame, and every beat is found from the tempo it is in, so a long song does not drift. A beat that the tempo before a pin puts on or after the pinned frame is given late, on the frame of the beat before it: no beat is lost and they come in order. A meter starts on a bar line of the meter before. Beats are from 0 to 100,000,000 and frames, pinned or worked out, at most 2^52. `#` starts a comment that runs to the end of its line, `;` and all. A map that cannot be read is said once (`problem` to a served patch's clients, `note:` from `oj render`) and the inputs make the tempo until it is mended. A playhead keeps its beat when a map is given or changed, and a change of map, tempo or meter gives no beat twice.
 
 ## Outputs
 
@@ -68,4 +68,4 @@ oj tell song.oj transport meter 7/8
 oj tell song.oj transport loop 0 16
 ```
 
-Play, pause, stop and seek are not edits: nothing is written. Tempo, meter, loop and count-in are ops on the inputs above, kept in the patch and told as `op` lines. A `transport` line says where the transport is at its `frame=`, the first frame of the block after the one that ran last, before what is asked for that block: the outputs of that next block say the same unless something acts on its first frame. Every client hears a `transport` line when the transport's motion, place, loop or map changes, and when its tempo or meter changes (at most 30 times a second).
+Play, pause, stop and seek are not edits: nothing is written. They act at the next block; a transport keeps 64 of them for it, and refuses one more until that block has run. A transport named like a request is named before one: `transport play stop`. Tempo, meter, loop and count-in are ops on the inputs above, kept in the patch and told as `op` lines. A `transport` line says where the transport is at its `frame=`, the first frame of the block after the one that ran last, before what is asked for that block: the outputs of that next block say the same unless something acts on its first frame. Every client hears a `transport` line when the transport's motion, place, loop or map changes, and when its tempo or meter changes (at most 30 times a second).

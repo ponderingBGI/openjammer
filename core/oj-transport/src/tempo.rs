@@ -411,6 +411,17 @@ impl Map {
         self.rate * 60.0 * (1.0 / t.spq0 + t.omega * q)
     }
 
+    /// The glide a beat is in: the beats left of it and the tempo it ends
+    /// at. Where the tempo holds, no beats and the tempo there.
+    pub fn glide_at(&self, beat: f64) -> (f64, f64) {
+        let at = self.tempos.partition_point(|t| t.beat <= beat);
+        let at = at.saturating_sub(1);
+        match self.tempos.get(at + 1) {
+            Some(next) if self.tempos[at].omega != 0.0 => ((next.beat - beat).max(0.0), next.bpm),
+            _ => (0.0, self.bpm_at(beat)),
+        }
+    }
+
     fn meter_index(&self, beat: f64) -> usize {
         self.meters
             .partition_point(|m| m.beat <= beat)

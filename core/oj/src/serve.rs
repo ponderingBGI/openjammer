@@ -1586,7 +1586,15 @@ impl Service {
                 let lines = nodes.iter().filter_map(|n| transports.line(n));
                 return Ok(lines.collect());
             }
-            [first, rest @ ..] if !VERBS.contains(first) => (first.to_string(), rest),
+            // A transport may have the name of a request: followed by a
+            // request, it is the transport's; alone, it is the request.
+            [first, rest @ ..]
+                if !VERBS.contains(first)
+                    || (nodes.iter().any(|n| n == first)
+                        && rest.first().is_some_and(|word| VERBS.contains(word))) =>
+            {
+                (first.to_string(), rest)
+            }
             _ => match nodes.as_slice() {
                 [one] => (one.clone(), words),
                 [] => return Err(vec!["the patch has no ctl.transport".to_string()]),
@@ -1630,7 +1638,8 @@ impl Service {
             ["count", bars] if number(bars) => vec![set("count_in", bars)],
             _ => {
                 let command = crate::transport::Command::parse(rest)
-                    .ok_or_else(|| vec![format!("expected {USAGE}, not '{}'", rest.join(" "))])?;
+                    .ok_or_else(|| vec![format!("expected {USAGE}, not '{}'", rest.join(" "))])?
+                    .map_err(|e| vec![e])?;
                 let transports = &mut self.player.sandbox.transports;
                 transports.ask(&node, command).map_err(|e| vec![e])?;
                 return Ok(Vec::new());

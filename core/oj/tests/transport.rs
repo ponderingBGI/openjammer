@@ -333,9 +333,20 @@ impl Client {
 
     /// The next line that starts with `start`.
     fn until(&self, start: &str) -> String {
+        self.until_that(start, |_| true)
+    }
+
+    /// The next line that starts with `start` and that `fits`, within
+    /// thirty seconds in all: lines that keep coming do not hold it longer.
+    fn until_that(&self, start: &str, fits: impl Fn(&str) -> bool) -> String {
+        let deadline = Instant::now() + Duration::from_secs(30);
         loop {
-            let line = self.next();
-            if line.starts_with(start) {
+            let left = deadline.saturating_duration_since(Instant::now());
+            let line = self
+                .lines
+                .recv_timeout(left)
+                .unwrap_or_else(|_| panic!("no line '{start}...' that fits in thirty seconds"));
+            if line.starts_with(start) && fits(&line) {
                 return line;
             }
         }
@@ -363,18 +374,18 @@ fn clients_play_stop_and_move_a_served_transport_and_all_hear_it() {
         input: None,
         midi: None,
     };
+    // A client connects once the service says it listens, which is after
+    // its address is written down, however it listens.
+    let (listening, heard) = mpsc::channel();
     let served = std::thread::spawn(move || {
-        oj::serve::serve(&options, &mut |_, _| {}).unwrap();
+        oj::serve::serve(&options, &mut |_, _| {
+            let _ = listening.send(());
+        })
+        .unwrap();
     });
-    let sock = scratch.0.join("p.oj.sock");
-    let started = Instant::now();
-    while !sock.exists() {
-        assert!(
-            started.elapsed() < Duration::from_secs(60),
-            "never listened"
-        );
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    heard
+        .recv_timeout(Duration::from_secs(60))
+        .expect("the service listens within a minute");
     let mut one = Client::new(&path);
     let other = Client::new(&path);
     // It plays from the start, at 120 BPM: 24000 frames a beat. The status
@@ -420,8 +431,12 @@ fn clients_play_stop_and_move_a_served_transport_and_all_hear_it() {
         heard.contains("meter=6/8") && heard.contains("bpm=90"),
         "{heard}"
     );
-    // A loop wrap is said: it goes from 6 to 8 and on at 4.
-    let wrapped = other.until("transport t playing position=4.000000");
+    // A loop wrap is said: it goes from 6 to 8 and on at 4. The service
+    // may have run a block or more past the wrap before it says so.
+    let wrapped = other.until_that("transport t playing", |line| {
+        let position: f64 = field(line, "position").parse().unwrap();
+        (4.0..5.0).contains(&position)
+    });
     assert!(wrapped.contains("bar="), "{wrapped}");
     // What is not a request is refused, and says what is.
     let (lines, ok) = one.ask("transport dance");
@@ -447,6 +462,18 @@ fn clients_play_stop_and_move_a_served_transport_and_all_hear_it() {
     let (lines, ok) = one.ask("transport pause");
     assert!(!ok && why(&lines, "say which"), "{lines:?}");
     assert!(one.ask("transport u pause").1);
+    // A transport may have the name of a request: followed by one, it is
+    // the transport's; alone, the request is for the one transport there
+    // is, and here there is more than one.
+    assert!(one.ask("node play ctl.transport autoplay=0").1);
+    let (lines, ok) = one.ask("transport play play");
+    assert!(ok, "{lines:?}");
+    other.until("transport play playing");
+    let (lines, ok) = one.ask("transport play");
+    assert!(!ok && why(&lines, "say which"), "{lines:?}");
+    // A seek past the furthest beat is refused, saying how far is.
+    let (lines, ok) = one.ask("transport t seek 1e20");
+    assert!(!ok && why(&lines, "from 0 to"), "{lines:?}");
     one.ask("stop");
     served.join().unwrap();
 }

@@ -19,7 +19,15 @@ pub mod tempo;
 
 use oj_core::{Blob, Event, Io, Slot, Step, EVENTS_PER_BLOCK};
 use std::collections::BTreeMap;
-use tempo::{Map, Tick};
+use tempo::{Map, Tick, MAX_BEAT};
+
+/// The most requests a transport keeps for its next block.
+pub const PENDING: usize = 64;
+
+/// The most beats one block gives late, on the frame it has reached, when
+/// the map puts them before a beat it gave already. Past them it goes on
+/// from the first beat that is not late.
+const LATE: usize = 16;
 
 /// The kind's manifest.
 pub const KIND: &str = include_str!("../kind.oj");
@@ -103,15 +111,21 @@ pub enum Command {
 
 impl Command {
     /// Read the words of a request: `play`, `continue`, `pause`, `stop`,
-    /// `seek <beats>`.
-    pub fn parse(words: &[&str]) -> Option<Command> {
+    /// `seek <beats>`. `None` when they are none of these; an error when a
+    /// seek names a beat that is not from 0 to [`MAX_BEAT`].
+    pub fn parse(words: &[&str]) -> Option<Result<Command, String>> {
         match words {
-            ["play"] | ["continue"] => Some(Command::Play),
-            ["pause"] => Some(Command::Pause),
-            ["stop"] => Some(Command::Stop),
+            ["play"] | ["continue"] => Some(Ok(Command::Play)),
+            ["pause"] => Some(Ok(Command::Pause)),
+            ["stop"] => Some(Ok(Command::Stop)),
             ["seek", beats] => {
                 let beats = beats.parse::<f64>().ok()?;
-                (beats.is_finite() && beats >= 0.0).then_some(Command::Seek(beats))
+                Some(match (0.0..=MAX_BEAT).contains(&beats) {
+                    true => Ok(Command::Seek(beats)),
+                    false => Err(format!(
+                        "a seek is to a beat from 0 to {MAX_BEAT}, not {beats}"
+                    )),
+                })
             }
             _ => None,
         }
@@ -184,6 +198,10 @@ pub struct Transport {
     begun: bool,
     /// The next beat of the meter to give while playing.
     next: Option<Tick>,
+    /// The position of the beat that was next when a change of tempo, map
+    /// or meter made the beats be found again: the beats before it were
+    /// given, and it was not.
+    due: Option<f64>,
     /// Requests waiting for the next block.
     pending: Vec<Command>,
     /// Where it was on the first frame of the block that ran last.
@@ -214,7 +232,8 @@ impl Transport {
             origin: 0.0,
             begun: false,
             next: None,
-            pending: Vec::new(),
+            due: None,
+            pending: Vec::with_capacity(PENDING),
             head: Head {
                 motion: Motion::Stopped,
                 position: 0.0,
@@ -227,11 +246,16 @@ impl Transport {
         }
     }
 
-    /// Ask for something at the start of the next block.
-    pub fn ask(&mut self, command: Command) {
-        if self.pending.len() < 64 {
-            self.pending.push(command);
+    /// Ask for something at the start of the next block. Refused when
+    /// [`PENDING`] requests wait for it already.
+    pub fn ask(&mut self, command: Command) -> Result<(), String> {
+        if self.pending.len() >= PENDING {
+            return Err(format!(
+                "the transport has {PENDING} requests waiting for its next block: ask again after it"
+            ));
         }
+        self.pending.push(command);
+        Ok(())
     }
 
     /// What it is doing.
@@ -301,12 +325,16 @@ impl Transport {
         if !self.begun {
             self.begun = true;
             if self.seen.autoplay {
-                self.pending.insert(0, Command::Play);
+                self.apply(Command::Play);
             }
         }
-        for command in std::mem::take(&mut self.pending) {
+        // Taken by index and cleared, so that the list keeps its room and
+        // a block neither frees nor takes memory.
+        for i in 0..self.pending.len() {
+            let command = self.pending[i];
             self.apply(command);
         }
+        self.pending.clear();
         let mut t = 0;
         let mut next = 0;
         loop {
@@ -390,7 +418,7 @@ impl Transport {
             // The playhead keeps its beat: a timeline that takes over, or
             // changes a tempo later in the song, does not move it.
             self.frame = self.map.frame_at(at);
-            self.next = None;
+            self.retime();
             self.news = 2;
         } else if !self.given && settings.bpm != self.seen.bpm {
             let now = self.map.bpm_at(at);
@@ -401,12 +429,12 @@ impl Transport {
                 settings.bpm as f64,
                 settings.ramp as f64,
             );
-            self.next = None;
+            self.retime();
             self.news = self.news.max(1);
         }
         if meter_changed && !self.given_meters {
             self.map.set_meter(at, settings.per_bar, settings.unit);
-            self.next = None;
+            self.retime();
             self.news = self.news.max(1);
         }
         if settings.looped != self.seen.looped || settings.count_in != self.seen.count_in {
@@ -415,15 +443,34 @@ impl Transport {
         self.seen = settings;
     }
 
+    /// The beats are to be found again from the playhead, after a change
+    /// of tempo, map or meter: the beat that was next is still to come, and
+    /// those before it are not given again.
+    fn retime(&mut self) {
+        if let Some(next) = self.next.take() {
+            self.due = Some(next.at);
+        }
+    }
+
     fn seek(&mut self, beat: f64) {
-        let beat = beat.max(0.0);
+        // Requests and the seek input are held to this already; a loop's
+        // start, from a wire, is held here.
+        let beat = match beat.is_nan() {
+            true => 0.0,
+            false => beat.clamp(0.0, MAX_BEAT),
+        };
         if self.given {
             self.frame = self.map.frame_at(beat);
         } else {
-            let bpm = self.seen.bpm as f64;
-            self.map.anchor(beat, self.frame, bpm, bpm, 0.0);
+            // A glide under way goes on from where it had come to, for the
+            // beats it had left, wherever the playhead goes.
+            let at = self.position();
+            let (left, to) = self.map.glide_at(at);
+            let now = self.map.bpm_at(at);
+            self.map.anchor(beat, self.frame, now, to, left);
         }
         self.next = None;
+        self.due = None;
         self.news = 2;
     }
 
@@ -445,13 +492,14 @@ impl Transport {
                     Motion::Playing
                 };
                 self.next = None;
+                self.due = None;
             }
             (Command::Play, _) => return,
             (Command::Pause, Motion::Playing | Motion::Counting { .. }) => {
                 self.motion = Motion::Paused;
             }
             (Command::Pause, _) => return,
-            (Command::Stop, Motion::Stopped) if (at - self.origin).abs() < 1e-9 => {
+            (Command::Stop, Motion::Stopped) if self.map.frame_at(self.origin) == self.frame => {
                 self.origin = 0.0;
                 self.seek(0.0);
             }
@@ -463,7 +511,9 @@ impl Transport {
             (Command::Seek(beat), motion) => {
                 self.seek(beat);
                 if !matches!(motion, Motion::Playing) {
-                    self.origin = beat.max(0.0);
+                    // Where the seek landed, which a map may have put on
+                    // a whole frame a hair from the beat asked.
+                    self.origin = self.position();
                 }
             }
         }
@@ -524,9 +574,11 @@ impl Transport {
     /// Play frames `t` to `end`, or to the loop's end when it comes first.
     /// Returns where it got to.
     fn play(&mut self, t: usize, end: usize, sink: &mut dyn Sink) -> usize {
+        // A playhead on the loop's end wraps at once; one past it plays on.
+        // A loop whose ends fall on one frame has no room to play round.
         let wrap = self.seen.looped.and_then(|(from, to)| {
             let at = self.map.frame_at(to);
-            (self.frame < at).then_some((from, at))
+            (self.frame <= at && self.map.frame_at(from) < at).then_some((from, at))
         });
         let mut stop = end;
         if let Some((_, at)) = wrap {
@@ -536,22 +588,40 @@ impl Transport {
         let last = self.frame + (stop - t) as i64;
         let mut tick = match self.next {
             Some(tick) => tick,
-            None => self.map.tick_from(self.frame),
+            None => self.first_tick(),
         };
+        // Beats are given in order. One the map puts before the frame
+        // already reached (a tempo pinned to a frame before the beats ahead
+        // of it, or a beat due when the tempo changed) is given late, on
+        // that frame, rather than lost; past a few, it goes on from the
+        // first beat that is not late.
+        let mut floor = self.frame;
+        let mut late = 0;
         loop {
-            let at = self.map.frame_at(tick.at);
+            let mut at = self.map.frame_at(tick.at);
+            if at < floor {
+                if late == LATE {
+                    let ahead = self.map.tick_from(floor);
+                    tick = match ahead.at > tick.at {
+                        true => ahead,
+                        false => self.map.after(tick, 1),
+                    };
+                    continue;
+                }
+                late += 1;
+                at = floor;
+            }
             if at >= last {
                 break;
             }
-            if at >= self.frame {
-                let frame = t + (at - self.frame) as usize;
-                let beat = tick.beat as f32;
-                sink.trigger(OUT_BEAT, frame, beat);
-                if tick.beat == 1 {
-                    sink.trigger(OUT_BAR, frame, tick.bar as f32);
-                }
-                sink.trigger(OUT_CLICK, frame, beat);
+            let frame = t + (at - self.frame) as usize;
+            let beat = tick.beat as f32;
+            sink.trigger(OUT_BEAT, frame, beat);
+            if tick.beat == 1 {
+                sink.trigger(OUT_BAR, frame, tick.bar as f32);
             }
+            sink.trigger(OUT_CLICK, frame, beat);
+            floor = at;
             tick = self.map.after(tick, 1);
         }
         self.next = Some(tick);
@@ -566,6 +636,27 @@ impl Transport {
             }
         }
         stop
+    }
+
+    /// The first beat to give from the playhead. After a change of tempo,
+    /// map or meter it is the beat that was due then, even when the change
+    /// puts it a hair behind the playhead, and never one before it, which
+    /// was given.
+    fn first_tick(&mut self) -> Tick {
+        let mut tick = self.map.tick_from(self.frame);
+        if let Some(due) = self.due.take() {
+            for _ in 0..LATE {
+                if tick.at >= due - 1e-9 {
+                    break;
+                }
+                tick = self.map.after(tick, 1);
+            }
+            let before = self.map.after(tick, -1);
+            if before.at >= due - 1e-9 && before.at < tick.at {
+                tick = before;
+            }
+        }
+        tick
     }
 }
 
@@ -628,8 +719,7 @@ impl Transports {
             .nodes
             .get_mut(node)
             .ok_or_else(|| format!("node '{node}' is not a ctl.transport"))?;
-        found.ask(command);
-        Ok(())
+        found.ask(command)
     }
 
     /// A transport's status line: `transport <node> <status> frame=<n>`,
@@ -687,28 +777,16 @@ impl Transports {
             autoplay: value(IN_AUTOPLAY) >= 0.5,
             map: step.ins.get(IN_MAP).map(|input| io.blob(input).clone()),
         };
-        let mut events: [(usize, Command); EVENTS_PER_BLOCK] =
-            [(0, Command::Play); EVENTS_PER_BLOCK];
-        let mut count = 0;
-        for (i, input) in [IN_PLAY, IN_PAUSE, IN_STOP, IN_SEEK].iter().enumerate() {
-            let Some(input) = step.ins.get(*input) else {
-                continue;
-            };
-            for event in io.events(input) {
-                let command = match i {
-                    0 => Command::Play,
-                    1 => Command::Pause,
-                    2 => Command::Stop,
-                    _ => Command::Seek(f32::from_bits(event.data[0]).max(0.0) as f64),
-                };
-                if count < events.len() {
-                    events[count] = (event.frame as usize, command);
-                    count += 1;
-                }
-            }
+        let lists = [IN_PLAY, IN_PAUSE, IN_STOP, IN_SEEK]
+            .map(|i| step.ins.get(i).map_or(&[][..], |input| io.events(input)));
+        let mut events = [(0, Command::Play); COMMANDS];
+        let (count, far) = commands(lists, &mut events);
+        if let Some(beat) = far {
+            transport.problem = Some(format!(
+                "a seek to beat {beat} is past beat {MAX_BEAT}, the furthest: it was not taken"
+            ));
         }
-        let events = &mut events[..count];
-        events.sort_by_key(|(frame, _)| *frame);
+        let events = &events[..count];
         // Each output's slot, by the manifest's order.
         let out = |i: usize| step.outs.get(i).copied();
         let mut sink = IoSink {
@@ -746,6 +824,53 @@ impl Transports {
         }
         if let Some(why) = transport.problem.take() {
             self.problems.push(format!("node '{node}': {why}"));
+        }
+    }
+}
+
+/// The most commands a block takes from the event inputs: all that the
+/// four can carry.
+const COMMANDS: usize = 4 * EVENTS_PER_BLOCK;
+
+/// The commands of the event inputs `play`, `pause`, `stop` and `seek`, in
+/// frame order, and on one frame in that order of the inputs, put in `out`:
+/// how many, and the beat of a seek past [`MAX_BEAT`], which is left out.
+/// Each list is in frame order already, so they are merged without a sort,
+/// which could take memory.
+fn commands(lists: [&[Event]; 4], out: &mut [(usize, Command); COMMANDS]) -> (usize, Option<f32>) {
+    let mut at = [0usize; 4];
+    let mut count = 0;
+    let mut far = None;
+    loop {
+        let mut first: Option<(usize, u32)> = None;
+        for (i, list) in lists.iter().enumerate() {
+            if let Some(event) = list.get(at[i]) {
+                if first.is_none_or(|(_, frame)| event.frame < frame) {
+                    first = Some((i, event.frame));
+                }
+            }
+        }
+        let Some((i, frame)) = first else {
+            return (count, far);
+        };
+        let event = lists[i][at[i]];
+        at[i] += 1;
+        let command = match i {
+            0 => Command::Play,
+            1 => Command::Pause,
+            2 => Command::Stop,
+            _ => {
+                let beat = f32::from_bits(event.data[0]).max(0.0);
+                if beat as f64 > MAX_BEAT {
+                    far = Some(beat);
+                    continue;
+                }
+                Command::Seek(beat as f64)
+            }
+        };
+        if count < out.len() {
+            out[count] = (frame as usize, command);
+            count += 1;
         }
     }
 }
@@ -1015,26 +1140,26 @@ mod tests {
         };
         let mut t = Transport::new(RATE);
         let mut heard = Heard::default();
-        t.ask(Command::Seek(8.0));
+        t.ask(Command::Seek(8.0)).unwrap();
         run(&mut t, &s, &mut heard, 64, 64);
         assert_eq!(t.motion(), Motion::Stopped);
-        t.ask(Command::Play);
+        t.ask(Command::Play).unwrap();
         run(&mut t, &s, &mut heard, 24_000, 64);
         assert!((t.position() - 9.0).abs() < 1e-9);
-        t.ask(Command::Pause);
+        t.ask(Command::Pause).unwrap();
         run(&mut t, &s, &mut heard, 24_000, 64);
         assert!((t.position() - 9.0).abs() < 1e-9, "a pause holds");
-        t.ask(Command::Play);
+        t.ask(Command::Play).unwrap();
         run(&mut t, &s, &mut heard, 12_000, 64);
         assert!((t.position() - 9.5).abs() < 1e-9, "play continues");
-        t.ask(Command::Stop);
+        t.ask(Command::Stop).unwrap();
         run(&mut t, &s, &mut heard, 64, 64);
         assert!((t.position() - 9.0).abs() < 1e-9, "stop goes back");
-        t.ask(Command::Stop);
+        t.ask(Command::Stop).unwrap();
         run(&mut t, &s, &mut heard, 64, 64);
         assert_eq!(t.position(), 0.0, "a second stop goes to the start");
         // A seek while playing lands on its frame, and its beat is given.
-        t.ask(Command::Play);
+        t.ask(Command::Play).unwrap();
         run(&mut t, &s, &mut heard, 64, 64);
         let at = heard.start;
         t.block(s.clone(), &[(10, Command::Seek(4.0))], 64, &mut heard);
@@ -1157,5 +1282,240 @@ mod tests {
             assert_eq!(meter(&t), "3/4", "{text}");
             assert_eq!(t.map().meters().len(), 2, "{text}: bar 1 is still 4/4");
         }
+    }
+
+    #[test]
+    fn a_request_past_what_waits_is_refused_not_dropped() {
+        let mut t = Transport::new(RATE);
+        for _ in 0..PENDING {
+            t.ask(Command::Play).unwrap();
+        }
+        let why = t.ask(Command::Stop).unwrap_err();
+        assert!(why.contains("ask again"), "{why}");
+        // After the block there is room again, and the stop is taken.
+        let s = settings(120.0);
+        let mut heard = Heard::default();
+        run(&mut t, &s, &mut heard, 64, 64);
+        t.ask(Command::Stop).unwrap();
+        run(&mut t, &s, &mut heard, 64, 64);
+        assert_eq!(t.motion(), Motion::Stopped);
+    }
+
+    fn events(frames: &[u32], data: u32) -> Vec<Event> {
+        frames
+            .iter()
+            .map(|frame| Event {
+                frame: *frame,
+                data: [data, 0, 0],
+            })
+            .collect()
+    }
+
+    #[test]
+    fn every_command_of_the_four_inputs_is_taken_in_frame_order() {
+        // A full play input does not crowd out the pause before its events.
+        let play = events(&[10; EVENTS_PER_BLOCK], 0);
+        let pause = events(&[3], 0);
+        let stop = events(&[10, 20], 0);
+        let seek = events(&[10, 63], 4.0f32.to_bits());
+        let mut out = [(0, Command::Play); COMMANDS];
+        let (count, far) = commands([&play, &pause, &stop, &seek], &mut out);
+        assert_eq!(count, EVENTS_PER_BLOCK + 5);
+        assert_eq!(far, None);
+        assert_eq!(out[0], (3, Command::Pause));
+        assert!(out[1..=EVENTS_PER_BLOCK]
+            .iter()
+            .all(|c| *c == (10, Command::Play)));
+        // On one frame, in the order of the inputs.
+        assert_eq!(
+            out[EVENTS_PER_BLOCK + 1..count],
+            [
+                (10, Command::Stop),
+                (10, Command::Seek(4.0)),
+                (20, Command::Stop),
+                (63, Command::Seek(4.0))
+            ]
+        );
+    }
+
+    #[test]
+    fn a_seek_past_the_furthest_beat_is_refused_and_the_transport_runs_on() {
+        for word in ["1e20", "100000001", "inf", "-1"] {
+            let said = Command::parse(&["seek", word]).unwrap().unwrap_err();
+            assert!(said.contains("from 0 to"), "{word}: {said}");
+        }
+        assert_eq!(
+            Command::parse(&["seek", "1e8"]),
+            Some(Ok(Command::Seek(1e8)))
+        );
+        assert_eq!(Command::parse(&["seek", "x"]), None);
+        // On the seek input it is left out, and said.
+        let far = events(&[5], 1e20f32.to_bits());
+        let mut out = [(0, Command::Play); COMMANDS];
+        let (count, said) = commands([&[], &[], &[], &far], &mut out);
+        assert_eq!((count, said), (0, Some(1e20)));
+        // The furthest beat that may be asked plays, beats and all.
+        let mut t = Transport::new(RATE);
+        let mut heard = Heard::default();
+        t.ask(Command::Seek(MAX_BEAT)).unwrap();
+        run(&mut t, &settings(120.0), &mut heard, 48_000, 64);
+        assert_eq!(heard.beats.len(), 2);
+        assert!(
+            (t.position() - MAX_BEAT - 2.0).abs() < 1e-6,
+            "{}",
+            t.position()
+        );
+    }
+
+    #[test]
+    fn a_beat_given_before_a_tempo_change_is_not_given_again() {
+        // At 100.9 BPM beat 1 falls on frame 28543, the last of a block of
+        // 64; the next block starts at 999 BPM, a hair after the beat.
+        let mut t = Transport::new(RATE);
+        let mut heard = Heard::default();
+        let mut s = settings(100.9);
+        run(&mut t, &s, &mut heard, 28_544, 64);
+        assert_eq!(heard.beats, [(0, 1.0), (28_543, 2.0)]);
+        s.bpm = 999.0;
+        run(&mut t, &s, &mut heard, 6_000, 64);
+        let numbers: Vec<f32> = heard.beats.iter().map(|b| b.1).collect();
+        assert_eq!(numbers[..4], [1.0, 2.0, 3.0, 4.0], "{:?}", heard.beats);
+        // Beat 2 comes at 999 BPM from where the change found it.
+        let at = 28_544.0 / (48_000.0 * 60.0 / 100.9f32 as f64);
+        let two = 28_544 + ((2.0 - at) * 48_000.0 * 60.0 / 999.0).round() as u64;
+        assert_eq!(heard.beats[2].0, two);
+        // A beat the change puts a hair behind the playhead is given on
+        // the change's frame, not lost: 999 BPM down to 10.
+        let mut t = Transport::new(RATE);
+        let mut heard = Heard::default();
+        let mut s = settings(999.0);
+        // Beat 1 at 999 BPM is frame 2882.88: given on 2883. Stop on 2883,
+        // a hair past the beat's own place, which is not given yet.
+        run(&mut t, &s, &mut heard, 2_883, 2_883);
+        assert_eq!(heard.beats, [(0, 1.0)]);
+        s.bpm = 10.0;
+        run(&mut t, &s, &mut heard, 64, 64);
+        assert_eq!(heard.beats, [(0, 1.0), (2_883, 2.0)]);
+    }
+
+    #[test]
+    fn a_stop_after_a_seek_that_a_map_rounds_goes_to_the_start() {
+        let s = Settings {
+            autoplay: false,
+            map: Some(Blob::from("tempo 0 120".as_bytes())),
+            ..settings(120.0)
+        };
+        let mut t = Transport::new(RATE);
+        let mut heard = Heard::default();
+        // Beat 1.00001 falls on frame 24000.24, which is beat 1.
+        t.ask(Command::Seek(1.00001)).unwrap();
+        run(&mut t, &s, &mut heard, 64, 64);
+        assert_eq!(t.position(), 1.0);
+        t.ask(Command::Stop).unwrap();
+        run(&mut t, &s, &mut heard, 64, 64);
+        assert_eq!(t.position(), 0.0, "it stood where the seek put it");
+    }
+
+    #[test]
+    fn a_playhead_on_the_loops_end_wraps() {
+        let s = Settings {
+            autoplay: false,
+            looped: Some((0.0, 4.0)),
+            ..settings(120.0)
+        };
+        let mut t = Transport::new(RATE);
+        let mut heard = Heard::default();
+        t.ask(Command::Seek(4.0)).unwrap();
+        run(&mut t, &s, &mut heard, 64, 64);
+        t.ask(Command::Play).unwrap();
+        run(&mut t, &s, &mut heard, 24_000, 64);
+        // It went to beat 0 on the frame play began, and gave beat 1 there.
+        assert_eq!(heard.beats, [(64, 1.0)]);
+        assert_eq!(heard.bars, [(64, 1.0)]);
+        assert!((t.position() - 1.0).abs() < 1e-9, "{}", t.position());
+        // A loop whose ends fall on one frame plays on rather than spin.
+        let s = Settings {
+            looped: Some((4.0, 4.000_01)),
+            ..s
+        };
+        let mut t = Transport::new(RATE);
+        let mut heard = Heard::default();
+        t.ask(Command::Seek(4.0)).unwrap();
+        t.ask(Command::Play).unwrap();
+        run(&mut t, &s, &mut heard, 24_000, 64);
+        assert!((t.position() - 5.0).abs() < 1e-9, "{}", t.position());
+    }
+
+    #[test]
+    fn a_glide_goes_on_across_a_loops_wrap() {
+        let mut s = settings(120.0);
+        s.looped = Some((0.0, 4.0));
+        let mut t = Transport::new(RATE);
+        let mut heard = Heard::default();
+        run(&mut t, &s, &mut heard, 72_000, 64);
+        // At beat 3, glide to 180 over four beats; one beat later it wraps.
+        s.bpm = 180.0;
+        s.ramp = 4.0;
+        run(&mut t, &s, &mut heard, 64, 64);
+        let mut wrapped = false;
+        let mut before = t.bpm();
+        while !wrapped {
+            run(&mut t, &s, &mut heard, 64, 64);
+            wrapped = t.position() < 1.0;
+            if !wrapped {
+                before = t.bpm();
+            }
+        }
+        // A quarter of the way there, and still gliding after the wrap.
+        assert!(before > 130.0 && before < 140.0, "{before}");
+        let after = t.bpm();
+        assert!(after > before && after < 140.0, "{before} then {after}");
+        // Three beats later (under 72000 frames at 135 BPM and up) it is
+        // there, and holds.
+        run(&mut t, &s, &mut heard, 72_000, 64);
+        assert!((t.bpm() - 180.0).abs() < 1e-9, "{}", t.bpm());
+        // A loop at a tempo that holds wraps on the same frames as before.
+        let mut s = settings(120.0);
+        s.looped = Some((0.0, 4.0));
+        let mut t = Transport::new(RATE);
+        let mut heard = Heard::default();
+        run(&mut t, &s, &mut heard, 24_000 * 9, 64);
+        let bars: Vec<u64> = heard.bars.iter().map(|b| b.0).collect();
+        assert_eq!(bars, [0, 96_000, 192_000]);
+    }
+
+    #[test]
+    fn a_tempo_pinned_before_its_beats_loses_none_and_keeps_their_order() {
+        // Beat 4 is pinned to frame 60000, before beat 3 at 72000: beat 4,
+        // bar 2, is given late, on beat 3's frame, and the rest follow it.
+        let mut s = settings(120.0);
+        s.map = Some(Blob::from(
+            "tempo 0 120; tempo 4 120 frame=60000".as_bytes(),
+        ));
+        let mut t = Transport::new(RATE);
+        let mut heard = Heard::default();
+        run(&mut t, &s, &mut heard, 120_000, 64);
+        assert_eq!(
+            heard.beats,
+            [
+                (0, 1.0),
+                (24_000, 2.0),
+                (48_000, 3.0),
+                (72_000, 4.0),
+                (72_000, 1.0),
+                (84_000, 2.0),
+                (108_000, 3.0)
+            ]
+        );
+        assert_eq!(heard.bars, [(0, 1.0), (72_000, 2.0)]);
+        // A pin where the tempo puts the beat changes nothing.
+        s.map = Some(Blob::from(
+            "tempo 0 120; tempo 4 120 frame=96000".as_bytes(),
+        ));
+        let mut t = Transport::new(RATE);
+        let mut heard = Heard::default();
+        run(&mut t, &s, &mut heard, 120_000, 64);
+        assert_eq!(heard.bars, [(0, 1.0), (96_000, 2.0)]);
+        assert_eq!(heard.beats.len(), 5);
     }
 }
