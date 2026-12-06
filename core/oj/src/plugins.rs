@@ -572,8 +572,14 @@ fn write_ports(patch: &Path, kind: &str, chosen: &[u32]) -> Result<(), String> {
     let dir = kept_dir(patch).join(kind);
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     // The parameters go with the choice, so that it holds where the plugin
-    // is missing.
-    let params = read_params(patch, kind)?;
+    // is missing: those the indices are of, the installed plugin's when it
+    // is in the index, as `chosen_kind` reads them.
+    let indexed =
+        index_dir().and_then(|d| std::fs::read_to_string(d.join(kind).join(PARAMS_FILE)).ok());
+    let params = match indexed {
+        Some(params) => params,
+        None => read_params(patch, kind)?,
+    };
     std::fs::write(dir.join(PARAMS_FILE), params).map_err(|e| format!("{}: {e}", dir.display()))?;
     let text: String =
         std::iter::once("# The parameters this patch has as ports, by index.\n".to_string())
@@ -590,9 +596,11 @@ pub fn chosen_kind(
     kind: &str,
     file: Option<PathBuf>,
 ) -> Option<Result<(oj_core::KindSpec, String, Plugin), String>> {
-    let ports = roots
-        .iter()
-        .find_map(|root| std::fs::read_to_string(root.join(kind).join(PORTS_FILE)).ok())?;
+    let (ports, saved) = roots.iter().find_map(|root| {
+        let dir = root.join(kind);
+        let ports = std::fs::read_to_string(dir.join(PORTS_FILE)).ok()?;
+        Some((ports, std::fs::read_to_string(dir.join(PARAMS_FILE)).ok()))
+    })?;
     let params = roots
         .iter()
         .find_map(|root| std::fs::read_to_string(root.join(kind).join(PARAMS_FILE)).ok());
@@ -600,6 +608,16 @@ pub fn chosen_kind(
         return Some(Err(format!(
             "{kind}: the patch chose its ports, and the plugin's parameters are not known: run `oj plugins scan`"
         )));
+    };
+    // The choice is by index into the parameters saved beside it; the
+    // plugin installed may have them in another order. Each is found again
+    // by its CLAP id, and one that is gone is said, not taken for another.
+    let ports = match saved.filter(|saved| *saved != params) {
+        None => ports,
+        Some(saved) => match by_id(kind, &ports, &saved, &params) {
+            Ok(ports) => ports,
+            Err(why) => return Some(Err(why)),
+        },
     };
     Some(
         choose(&params, &ports, file).and_then(|(manifest, plugin)| {
@@ -610,6 +628,39 @@ pub fn chosen_kind(
             Ok((spec, manifest, plugin))
         }),
     )
+}
+
+/// A [`PORTS_FILE`] that names parameters by their index in `saved`, made
+/// to name the same parameters, by their CLAP id, in `installed`.
+fn by_id(kind: &str, ports: &str, saved: &str, installed: &str) -> Result<String, String> {
+    // Index and CLAP id of each parameter a probe listed.
+    let ids = |text: &str| -> Vec<(u32, u32)> {
+        text.lines()
+            .filter_map(|line| {
+                let mut words = line.split('\t');
+                if words.next() != Some("param") {
+                    return None;
+                }
+                Some((words.next()?.parse().ok()?, words.next()?.parse().ok()?))
+            })
+            .collect()
+    };
+    let (saved, installed) = (ids(saved), ids(installed));
+    let mut text = String::from("# The parameters this patch has as ports, by index.\n");
+    for line in ports.lines().map(str::trim) {
+        let Ok(index) = line.parse::<u32>() else {
+            continue;
+        };
+        let id = saved.iter().find(|(i, _)| *i == index).map(|(_, id)| *id);
+        let now = id.and_then(|id| installed.iter().find(|(_, i)| *i == id));
+        let Some((now, _)) = now else {
+            return Err(format!(
+                "{kind}: the patch has parameter {index} of the plugin as a port, and the plugin installed here has no such parameter: `hide` it, or install the plugin the patch was made with"
+            ));
+        };
+        text.push_str(&format!("{now}\n"));
+    }
+    Ok(text)
 }
 
 /// The SHA-256 of a plugin's file, as `sha256sum` gives it, or of a
@@ -2436,6 +2487,49 @@ mod tests {
         assert_eq!(kept.file, None);
         assert!(parse_probe("plugin\tx", Path::new("/x")).is_err());
         assert!(parse_probe("", Path::new("/x")).is_err(), "no end line");
+    }
+
+    #[test]
+    fn a_choice_of_ports_follows_the_parameter_and_not_its_place() {
+        let probe = |first: (u32, &str), second: (u32, &str)| {
+            format!(
+                "plugin\tcom.acme.verb\tVerb\tAcme\t0\t2\t2\t4\t2\t0\taudio-effect\n\
+                 param\t0\t{}\t32\t0\t1\t0.5\t\t{}\n\
+                 param\t1\t{}\t32\t0\t1\t0.5\t\t{}\n\
+                 end\n",
+                first.0, first.1, second.0, second.1
+            )
+        };
+        let base = std::env::temp_dir().join(format!("oj-chosen-{}", std::process::id()));
+        let (index, kept) = (base.join("index"), base.join("kept"));
+        let kind = "clap.com.acme.verb";
+        for dir in [&index, &kept] {
+            std::fs::create_dir_all(dir.join(kind)).unwrap();
+        }
+        // Saved with Drive second; installed now with Drive first.
+        std::fs::write(
+            kept.join(kind).join(PARAMS_FILE),
+            probe((7, "Mix"), (8, "Drive")),
+        )
+        .unwrap();
+        std::fs::write(kept.join(kind).join(PORTS_FILE), "# by index\n1\n").unwrap();
+        std::fs::write(
+            index.join(kind).join(PARAMS_FILE),
+            probe((8, "Drive"), (7, "Mix")),
+        )
+        .unwrap();
+        let roots = [index.clone(), kept.clone()];
+        let (_, _, plugin) = chosen_kind(&roots, kind, None).unwrap().unwrap();
+        assert_eq!(plugin.params, [("drive".to_string(), 0)]);
+        // An update that took Drive away: said, not another taken for it.
+        std::fs::write(
+            index.join(kind).join(PARAMS_FILE),
+            probe((7, "Mix"), (9, "Tone")),
+        )
+        .unwrap();
+        let said = chosen_kind(&roots, kind, None).unwrap().unwrap_err();
+        assert!(said.contains("no such parameter"), "{said}");
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

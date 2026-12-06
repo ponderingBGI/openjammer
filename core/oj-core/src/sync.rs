@@ -849,8 +849,16 @@ mod tests {
         anna.does(4, "wire l.value -> osc.phase");
         let merged = anna.doc.patch_with(&kinds);
         assert_eq!(
-            merged.ops().iter().map(ToString::to_string).collect::<Vec<_>>(),
-            ["node osc sine phase=0.5", "node l lfo", "wire l.value -> osc.phase"]
+            merged
+                .ops()
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>(),
+            [
+                "node osc sine phase=0.5",
+                "node l lfo",
+                "wire l.value -> osc.phase"
+            ]
         );
     }
 
