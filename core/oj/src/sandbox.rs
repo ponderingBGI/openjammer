@@ -775,7 +775,8 @@ impl Sandbox {
             true => block.samples.get(frame * channels + channel).copied(),
             false => None,
         };
-        let sides = [first, if channels == 1 { 0 } else { first + 1 }];
+        // A mono device gives the channel chosen to both sides.
+        let sides = [first, if channels == 1 { first } else { first + 1 }];
         for (out, wanted) in [(0, &sides[..1]), (1, &sides[..])] {
             for (channel, &from) in wanted.iter().enumerate() {
                 let into = io.channel_out(step, out, channel);

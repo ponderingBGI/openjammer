@@ -510,7 +510,7 @@ fn a_render_hears_a_file_as_the_input_and_picks_its_channels() {
     let right: Vec<f32> = input.iter().skip(1).step_by(2).copied().collect();
     let mono = "node mic audio.in\nnode out audio.out\nwire mic.audio -> out.audio\n";
     let (channels, heard, _) = render(mono);
-    assert_eq!((channels, heard), (1, left));
+    assert_eq!((channels, heard), (1, left.clone()));
     let (_, heard, _) = render(&mono.replace("audio.in", "audio.in channel=2"));
     assert_eq!(heard, right);
     let stereo = "node mic audio.in\nnode out audio.out\nwire mic.stereo -> out.audio\n";
@@ -519,6 +519,30 @@ fn a_render_hears_a_file_as_the_input_and_picks_its_channels() {
     // A channel the file does not have is silent.
     let (_, heard, _) = render(&mono.replace("audio.in", "audio.in channel=3"));
     assert!(heard.iter().all(|s| *s == 0.0));
+    // A mono file is heard on both sides of `stereo`, and a channel it
+    // does not have on neither.
+    let one = scratch.path("one.wav");
+    oj::wav::write(Path::new(&one), &left, 1, 48_000).unwrap();
+    for (channel, want) in [(1, left.clone()), (2, vec![0.0; left.len()])] {
+        let patch = stereo.replace("audio.in", &format!("audio.in channel={channel}"));
+        let path = scratch.write("p.oj", &patch);
+        let out = scratch.path("out.wav");
+        let (ok, said) = oj(&[
+            "render",
+            &path,
+            "--seconds",
+            "0.5",
+            "--input-file",
+            &one,
+            "--out",
+            &out,
+        ]);
+        assert!(ok, "{said}");
+        let (channels, heard) = wav(&out);
+        assert_eq!(channels, 2);
+        let both: Vec<f32> = want.iter().flat_map(|s| [*s, *s]).collect();
+        assert!(heard == both, "channel {channel}");
+    }
     // Without a file the input is silent, and the render says so.
     let path = scratch.write("p.oj", mono);
     let (ok, said) = oj(&["render", &path, "--seconds", "0.1"]);
