@@ -816,13 +816,14 @@ impl Library {
             if let Some(plugin) = &found.plugin {
                 let _ = write!(
                     more,
-                    ",\"plugin\":{{\"format\":{},\"id\":{},\"name\":{},\"vendor\":{},\"instrument\":{},\"installed\":{}}}",
+                    ",\"plugin\":{{\"format\":{},\"id\":{},\"name\":{},\"vendor\":{},\"instrument\":{},\"installed\":{},\"features\":[{}]}}",
                     quote(&plugin.format),
                     quote(&plugin.id),
                     quote(&plugin.name),
                     quote(&plugin.vendor),
                     plugin.instrument,
-                    plugin.file.is_some()
+                    plugin.file.is_some(),
+                    plugin.features.iter().map(String::as_str).map(quote).collect::<Vec<_>>().join(",")
                 );
             }
             let _ = write!(

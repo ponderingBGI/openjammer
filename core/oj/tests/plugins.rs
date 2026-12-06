@@ -193,7 +193,7 @@ fn a_scan_makes_kinds_of_plugins_and_survives_a_file_that_crashes() {
     let (ok, kinds) = s.oj(&["kinds", "--json"]);
     assert!(ok, "{kinds}");
     assert!(
-        kinds.contains("\"plugin\":{\"format\":\"clap\",\"id\":\"org.openjammer.test.tone\",\"name\":\"Test Tone\",\"vendor\":\"Openjammer\",\"instrument\":true,\"installed\":true}"),
+        kinds.contains("\"plugin\":{\"format\":\"clap\",\"id\":\"org.openjammer.test.tone\",\"name\":\"Test Tone\",\"vendor\":\"Openjammer\",\"instrument\":true,\"installed\":true,\"features\":[\"instrument\",\"synthesizer\",\"mono\"]}"),
         "{kinds}"
     );
     // A second scan probes nothing that did not change, the crashing file
@@ -1928,4 +1928,111 @@ fn an_editor_floats_in_a_window_of_its_own_on_a_display() {
     );
     served.tell(&["editor-close", "g"]);
     assert!(!windows().contains("Test Gain"), "{}", windows());
+}
+
+#[test]
+fn a_served_patch_scans_for_plugins_and_tries_a_left_out_file_again() {
+    let s = Scratch::new("served-scan");
+    let crashing = s.0.join("clap/crash-on-scan.clap");
+    std::fs::copy(&built().1, &crashing).unwrap();
+    let patch = s.write(
+        "p.oj",
+        "node osc audio.sine freq=440\nnode out audio.out\nwire osc.audio -> out.audio\n",
+    );
+    let clap = s.path("clap");
+    let served = Serving::start_with(&s, &patch, &[], &[("CLAP_PATH", clap.as_str())]);
+    let listener = Listener::join(&patch);
+    // Nothing is known yet: the kinds have no plugin.
+    assert!(!served.tell(&["kinds"]).contains(GAIN));
+    let said = served.tell(&["scan"]);
+    assert!(
+        said.contains("scanning") && said.trim_end().ends_with("ok"),
+        "{said}"
+    );
+    let heard = listener.until("scanned ", Duration::from_secs(60));
+    let left_out = format!(
+        "left-out \"{}\" \"it crashed while loading",
+        crashing.display()
+    );
+    assert!(heard.iter().any(|l| l.starts_with(&left_out)), "{heard:#?}");
+    assert!(
+        heard.contains(&"scanned kinds=8 probed=2 known=0 left-out=1".to_string()),
+        "{heard:#?}"
+    );
+    // The patch runs on the kinds the scan made, with their features.
+    let kinds = served.tell(&["kinds"]);
+    assert!(
+        kinds.contains("\"id\":\"org.openjammer.test.gain\"")
+            && kinds.contains("\"features\":[\"audio-effect\",\"stereo\"]"),
+        "{kinds}"
+    );
+    let added = served.tell(&["node", "g", GAIN]);
+    assert!(added.trim_end().ends_with("ok"), "{added}");
+    // Again: nothing that did not change is probed, the left-out file
+    // neither, until it is named to be tried again, or all are.
+    served.tell(&["scan"]);
+    let heard = listener.until("scanned ", Duration::from_secs(60));
+    assert!(
+        heard.contains(&"scanned kinds=8 probed=0 known=2 left-out=1".to_string()),
+        "{heard:#?}"
+    );
+    let file = crashing.display().to_string();
+    served.tell(&["scan", "retry", &file]);
+    let heard = listener.until("scanned ", Duration::from_secs(60));
+    assert!(
+        heard.contains(&"scanned kinds=8 probed=1 known=1 left-out=1".to_string()),
+        "{heard:#?}"
+    );
+    served.tell(&["scan", "retry", "all"]);
+    let heard = listener.until("scanned ", Duration::from_secs(60));
+    assert!(
+        heard.contains(&"scanned kinds=8 probed=1 known=1 left-out=1".to_string()),
+        "{heard:#?}"
+    );
+    // A file that is fixed comes back on a retry.
+    std::fs::copy(&built().1, s.0.join("clap/fixed.clap")).unwrap();
+    std::fs::remove_file(&crashing).unwrap();
+    served.tell(&["scan"]);
+    let heard = listener.until("scanned ", Duration::from_secs(60));
+    assert!(
+        heard.iter().all(|l| !l.starts_with("left-out")),
+        "{heard:#?}"
+    );
+    assert!(served.tell(&["plugins"]).contains(GAIN));
+}
+
+#[test]
+fn a_served_scan_in_the_locked_mode_says_why_it_did_not_scan() {
+    let s = Scratch::new("served-scan-locked");
+    // An empty patch: the locked mode runs no kind it was not told to pin.
+    let patch = s.write("p.oj", "");
+    let served = Serving::start_with(&s, &patch, &[], &[("OJ_TRUST", "locked")]);
+    let listener = Listener::join(&patch);
+    served.tell(&["scan"]);
+    let heard = listener.until("scanned ", Duration::from_secs(20));
+    assert!(
+        heard
+            .last()
+            .is_some_and(|l| l.starts_with("scanned failed \"the trust mode is locked")),
+        "{heard:#?}"
+    );
+}
+
+#[test]
+fn opening_an_open_editor_shows_it_again() {
+    let s = Scratch::new("editor-again");
+    s.scan();
+    let patch = gain_patch(&s, "g.oj", false);
+    let served = Serving::start(&s, &patch, &[]);
+    served.wait_for("plugins", "running", Duration::from_secs(20));
+    let listener = Listener::join(&patch);
+    for _ in 0..2 {
+        let said = served.tell(&["editor-open", "g"]);
+        assert!(said.trim_end().ends_with("ok"), "{said}");
+        listener.until("editor g open", Duration::from_secs(10));
+    }
+    let said = served.tell(&["plugins"]);
+    assert!(said.contains("editor=open"), "{said}");
+    served.tell(&["editor-close", "g"]);
+    listener.until("editor g closed", Duration::from_secs(10));
 }

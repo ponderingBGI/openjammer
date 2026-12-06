@@ -270,6 +270,8 @@ enum Said {
     File(String),
     /// The kinds on disk changed.
     Kinds(Box<Library>, Vec<String>),
+    /// A scan for plugins that a client asked for is done.
+    Scanned(Result<crate::plugins::Scanned, String>),
 }
 
 struct Client {
@@ -314,6 +316,10 @@ struct Service {
     editing: HashMap<(String, crate::plugins::Param), Editing>,
     /// Plugin nodes whose next touched control with no port gets one.
     learning: std::collections::HashSet<String>,
+    /// Where a thread of the service gives back what it did: a scan.
+    said: Sender<Said>,
+    /// Whether a scan for plugins is running.
+    scanning: bool,
     /// The folders of kinds named when the service started.
     extra: Vec<PathBuf>,
     /// The merge log and this computer's clock, once a client said `sync`.
@@ -448,7 +454,7 @@ pub fn serve(
         options.kinds.clone(),
         text.clone(),
         fingerprint(&kinds::roots(Some(path), &options.kinds)),
-        tx,
+        tx.clone(),
     );
     let mut service = Service {
         path: path.clone(),
@@ -464,6 +470,8 @@ pub fn serve(
         shown: HashMap::new(),
         editing: HashMap::new(),
         learning: Default::default(),
+        said: tx,
+        scanning: false,
         extra: options.kinds.clone(),
         sync: None,
         layout_sync: None,
@@ -1174,6 +1182,69 @@ impl Service {
         Ok(Vec::new())
     }
 
+    /// Look for plugins on this computer on a thread of its own, as `oj
+    /// plugins scan` does, so that the patch plays on while each new file
+    /// is probed; `retry` names a file that was left out to probe again,
+    /// or is `all` for every one. What it found is told to every client
+    /// when it is done ([`Service::scanned`]).
+    fn scan(&mut self, retry: Option<String>) -> Result<Vec<String>, Vec<String>> {
+        if self.scanning {
+            return Err(vec![
+                "a scan is running: its `scanned` line says when it is done".to_string(),
+            ]);
+        }
+        let index = crate::plugins::index_dir().ok_or_else(|| {
+            vec!["OJ_PLUGINS is empty and there is no HOME: there is nowhere to keep what a scan finds".to_string()]
+        })?;
+        let host = crate::plugins::host_program().map_err(|e| vec![e])?;
+        let dirs = crate::plugins::standard_dirs();
+        let said = self.said.clone();
+        self.scanning = true;
+        std::thread::spawn(move || {
+            let retry = |file: &Path| match retry.as_deref() {
+                None => false,
+                Some("all") => true,
+                Some(named) => file == Path::new(named),
+            };
+            let scanned = crate::plugins::scan_retrying(&dirs, &index, &host, &retry);
+            let _ = said.send(Said::Scanned(scanned));
+        });
+        Ok(vec!["scanning".to_string()])
+    }
+
+    /// Tell every client what a scan found, and run the patch on the kinds
+    /// it made: `left-out "<file>" "<why>"` for each file left out, then
+    /// `scanned kinds=<n> probed=<n> known=<n> left-out=<n>`, or
+    /// `scanned failed "<why>"`.
+    fn scanned(&mut self, scanned: Result<crate::plugins::Scanned, String>) {
+        self.scanning = false;
+        let scanned = match scanned {
+            Ok(scanned) => scanned,
+            Err(why) => return self.tell_all(&format!("scanned failed {}", Const::Text(why))),
+        };
+        for (file, why) in &scanned.quarantined {
+            let file = Const::Text(file.display().to_string());
+            self.tell_all(&format!("left-out {file} {}", Const::Text(why.clone())));
+        }
+        for why in &scanned.unread {
+            self.tell_all(&format!(
+                "problem could not read {why}: the kinds of plugins not found are kept"
+            ));
+        }
+        if let Err(problems) = self.read_kinds() {
+            for problem in problems {
+                self.tell_all(&format!("problem {problem}"));
+            }
+        }
+        self.tell_all(&format!(
+            "scanned kinds={} probed={} known={} left-out={}",
+            scanned.kinds.len(),
+            scanned.probed,
+            scanned.known,
+            scanned.quarantined.len()
+        ));
+    }
+
     /// Every parameter of a node's plugin: its index, its name, and the
     /// port it has or `more` when it is reached by name.
     fn params(&self, node: &str) -> Result<Vec<String>, Vec<String>> {
@@ -1811,6 +1882,7 @@ impl Service {
                     }
                 }
             },
+            Said::Scanned(scanned) => self.scanned(scanned),
             Said::Kinds(library, mut problems) => {
                 self.specs = library.specs();
                 self.library = *library;
@@ -2137,6 +2209,13 @@ impl Service {
             ["expose", node, param] => self.expose(node, param).map(|_| Vec::new()),
             ["hide", node, port] => self.hide(node, port),
             ["params", node] => self.params(node),
+            ["scan"] => self.scan(None),
+            ["scan", "retry", ..] => {
+                // A file's path may hold spaces: it is the rest of the line.
+                let file = line.trim_start().trim_start_matches("scan").trim_start();
+                let file = file.trim_start_matches("retry").trim();
+                self.scan(Some(file.to_string()))
+            }
             ["fetch", hash] => self.fetch(hash),
             ["blob", rest @ ..] => self.take_piece(client, rest),
             ["sync"] => self.start_sync_in_turn().map(|()| {
@@ -2183,7 +2262,7 @@ impl Service {
                 self.op(line)
             }
             [word, ..] => Err(vec![format!(
-                "unknown request '{word}' (an op, note, transport, watch, unwatch, pixels, patch, kinds, check, audio, time, notes, layout, sync, merge, missing, fetch, blob, plugins, restart, save, editor-open, editor-close, learn, expose, hide, params, stop or bye)"
+                "unknown request '{word}' (an op, note, transport, watch, unwatch, pixels, patch, kinds, check, audio, time, notes, layout, sync, merge, missing, fetch, blob, plugins, restart, save, editor-open, editor-close, learn, expose, hide, params, scan, stop or bye)"
             )]),
         };
         match answer {
