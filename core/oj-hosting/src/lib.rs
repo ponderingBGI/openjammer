@@ -186,6 +186,56 @@ mod tests {
     }
 
     #[test]
+    fn a_format_this_build_does_not_host_finds_nothing_and_opens_nothing() {
+        let hosted = HostingBackend::current().formats();
+        for format in [
+            PluginFormat::Vst2,
+            PluginFormat::Vst3,
+            PluginFormat::Clap,
+            PluginFormat::Au,
+        ] {
+            if hosted.contains(&format) {
+                continue;
+            }
+            let path = format!("/nonexistent/plugin.{}", format.extension());
+            let found = backend::probe(std::path::Path::new(&path), format);
+            assert!(
+                matches!(&found, Ok(found) if found.is_empty()),
+                "{format:?}: {found:?}"
+            );
+            let desc = PluginDescriptor {
+                uid: "acme.none".into(),
+                name: "None".into(),
+                vendor: "Acme".into(),
+                path,
+                format,
+                is_instrument: false,
+                features: Vec::new(),
+                has_gui: false,
+                ports: PortCounts::default(),
+                audio_ports: Vec::new(),
+                port_configs: Vec::new(),
+                note_ports: PortCounts::default(),
+                param_count: 0,
+                params: Vec::new(),
+                latency_samples: 0,
+                identity: String::new(),
+            };
+            assert!(
+                matches!(
+                    backend::open(&desc, 48_000.0, 64),
+                    Err(HostError::Unavailable)
+                ),
+                "{format:?} opens"
+            );
+            assert!(
+                matches!(backend::open_editor(&desc), Err(HostError::Unavailable)),
+                "{format:?} opens an editor"
+            );
+        }
+    }
+
+    #[test]
     fn no_loop_runs_before_a_plugin_is_loaded() {
         #[cfg(not(feature = "juce"))]
         assert!(!main_loop_idle());

@@ -9,7 +9,8 @@
 //!   `cpp/ojhost_juce.h`.
 //!
 //! A CLAP goes to `clack` and every other format to JUCE (JUCE does not host
-//! CLAP). A format whose backend is not built is [`HostError::Unavailable`]
+//! CLAP), when JUCE was built with it: AU only on macOS, VST2 only with an
+//! owner's SDK (`HostingBackend::formats`). A format whose backend is not built is [`HostError::Unavailable`]
 //! to open and finds nothing to probe. With neither feature this is the
 //! scaffold: nothing is found and nothing opens.
 //!
@@ -275,7 +276,11 @@ pub(crate) fn probe(path: &Path, format: PluginFormat) -> Result<Vec<PluginDescr
         #[cfg(feature = "clap-host")]
         PluginFormat::Clap => clap::probe(path, format),
         #[cfg(feature = "juce")]
-        PluginFormat::Vst2 | PluginFormat::Vst3 | PluginFormat::Au => juce::probe(path, format),
+        PluginFormat::Vst3 => juce::probe(path, format),
+        #[cfg(all(feature = "juce", target_os = "macos"))]
+        PluginFormat::Au => juce::probe(path, format),
+        #[cfg(all(feature = "juce", oj_vst2))]
+        PluginFormat::Vst2 => juce::probe(path, format),
         #[allow(unreachable_patterns)]
         _ => scaffold::probe(path, format),
     }
@@ -291,9 +296,11 @@ pub(crate) fn open(
         #[cfg(feature = "clap-host")]
         PluginFormat::Clap => clap::open(desc, sample_rate, max_block),
         #[cfg(feature = "juce")]
-        PluginFormat::Vst2 | PluginFormat::Vst3 | PluginFormat::Au => {
-            juce::open(desc, sample_rate, max_block)
-        }
+        PluginFormat::Vst3 => juce::open(desc, sample_rate, max_block),
+        #[cfg(all(feature = "juce", target_os = "macos"))]
+        PluginFormat::Au => juce::open(desc, sample_rate, max_block),
+        #[cfg(all(feature = "juce", oj_vst2))]
+        PluginFormat::Vst2 => juce::open(desc, sample_rate, max_block),
         #[allow(unreachable_patterns)]
         _ => scaffold::open(desc, sample_rate, max_block),
     }
@@ -304,7 +311,11 @@ pub(crate) fn open_editor(desc: &PluginDescriptor) -> Result<Box<dyn EditorBacke
         #[cfg(feature = "clap-host")]
         PluginFormat::Clap => clap::open_editor(desc),
         #[cfg(feature = "juce")]
-        PluginFormat::Vst2 | PluginFormat::Vst3 | PluginFormat::Au => juce::open_editor(desc),
+        PluginFormat::Vst3 => juce::open_editor(desc),
+        #[cfg(all(feature = "juce", target_os = "macos"))]
+        PluginFormat::Au => juce::open_editor(desc),
+        #[cfg(all(feature = "juce", oj_vst2))]
+        PluginFormat::Vst2 => juce::open_editor(desc),
         #[allow(unreachable_patterns)]
         _ => scaffold::open_editor(desc),
     }
