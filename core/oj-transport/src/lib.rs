@@ -139,6 +139,22 @@ pub struct Settings {
     pub map: Option<Blob>,
 }
 
+/// Where a transport was on the first frame of a block, after what was
+/// asked on that frame: what its value outputs say for the block.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Head {
+    /// What it was doing.
+    pub motion: Motion,
+    /// Where the playhead was, in beats.
+    pub position: f64,
+    /// The tempo there, in BPM.
+    pub bpm: f64,
+    /// The bar it was in, 1 for the first.
+    pub bar: i64,
+    /// The beat of the meter it was on in that bar, 1 for the first.
+    pub beat: u32,
+}
+
 /// What one block of a transport gave.
 pub trait Sink {
     /// A trigger on an event output, on a frame of the block.
@@ -170,6 +186,8 @@ pub struct Transport {
     next: Option<Tick>,
     /// Requests waiting for the next block.
     pending: Vec<Command>,
+    /// Where it was on the first frame of the block that ran last.
+    head: Head,
     /// Something a client follows changed: the motion, the playhead, the
     /// loop or the map (`2`), or only the tempo or the meter (`1`).
     pub news: u8,
@@ -197,6 +215,13 @@ impl Transport {
             begun: false,
             next: None,
             pending: Vec::new(),
+            head: Head {
+                motion: Motion::Stopped,
+                position: 0.0,
+                bpm: 120.0,
+                bar: 1,
+                beat: 1,
+            },
             news: 0,
             problem: None,
         }
@@ -214,7 +239,16 @@ impl Transport {
         self.motion
     }
 
-    /// Where the playhead is, in beats.
+    /// Where it was on the first frame of the block that ran last, after
+    /// the inputs and what was asked on that frame were taken: what its
+    /// value outputs say. [`Transport::position`] is where the playhead
+    /// is now, after the block.
+    pub fn head(&self) -> Head {
+        self.head
+    }
+
+    /// Where the playhead is, in beats: after the block that ran last, on
+    /// the first frame of the next.
     pub fn position(&self) -> f64 {
         self.map.beat_at(self.frame as f64)
     }
@@ -279,6 +313,18 @@ impl Transport {
             while next < events.len() && events[next].0 <= t {
                 self.apply(events[next].1);
                 next += 1;
+            }
+            if t == 0 {
+                // The first frame, with all that acts on it done.
+                let position = self.position();
+                let place = self.map.place(position);
+                self.head = Head {
+                    motion: self.motion,
+                    position,
+                    bpm: self.bpm(),
+                    bar: place.bar,
+                    beat: place.beat,
+                };
             }
             let end = events.get(next).map_or(frames, |e| e.0.min(frames));
             self.span(t, end, sink);
@@ -674,21 +720,19 @@ impl Transports {
         };
         transport.block(settings, events, sink.io.frames, &mut sink);
         let io = sink.io;
-        let at = transport.position();
-        let place = transport.map.place(at);
+        // The values hold for the block's first frame, as its triggers
+        // and phase say what falls on each of its frames.
+        let head = transport.head();
         let values = [
-            (
-                OUT_PLAYING,
-                (transport.motion == Motion::Playing) as u8 as f32,
-            ),
+            (OUT_PLAYING, (head.motion == Motion::Playing) as u8 as f32),
             (
                 OUT_COUNTING,
-                matches!(transport.motion, Motion::Counting { .. }) as u8 as f32,
+                matches!(head.motion, Motion::Counting { .. }) as u8 as f32,
             ),
-            (OUT_POSITION, at as f32),
-            (OUT_BPM, transport.bpm() as f32),
-            (OUT_BAR_NUMBER, place.bar as f32),
-            (OUT_BEAT_NUMBER, place.beat as f32),
+            (OUT_POSITION, head.position as f32),
+            (OUT_BPM, head.bpm as f32),
+            (OUT_BAR_NUMBER, head.bar as f32),
+            (OUT_BEAT_NUMBER, head.beat as f32),
         ];
         for (i, v) in values {
             if let Some(slot) = out(i) {

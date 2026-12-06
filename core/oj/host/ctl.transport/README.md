@@ -47,11 +47,13 @@ The first tempo is at beat 0. A tempo may end in `frame=<n>` to pin the frame it
 | `beat` | a trigger on each beat of the meter while playing, carrying its number in the bar (1 for the first) |
 | `bar` | a trigger on the first beat of each bar while playing, carrying the bar's number (1 for the first) |
 | `click` | a trigger on each beat while playing and while counting in, carrying its number in the bar: what a metronome follows |
-| `playing`, `counting` | 1 or 0 |
-| `position` | where the playhead is, in beats, on the first frame of the block. A number of the engine has 24 bits, so past about 16,000 beats it is exact to a thousandth of a beat only; the triggers and `phase` are exact |
-| `bpm` | the tempo at the playhead |
-| `bar_number`, `beat_number` | where the playhead is in the meter |
+| `playing`, `counting` | 1 or 0, on the first frame of the block |
+| `position` | where the playhead is, in beats, on the first frame of the block, after a `seek`, `stop` or request that acts on that frame. A number of the engine has 24 bits, so past about 16,000 beats it is exact to a thousandth of a beat only; the triggers and `phase` are exact |
+| `bpm` | the tempo at the playhead, on the first frame of the block |
+| `bar_number`, `beat_number` | where the playhead is in the meter, on the first frame of the block |
 | `phase` | a stream: how far through the beat of the meter each frame is, from 0 to below 1 |
+
+Like every value, these hold for a whole block; what happens later in the block (a beat, a wrap of the loop, the end of a count-in) shows in the next one. The triggers and `phase` say what falls on each frame.
 
 ## Played from clients
 
@@ -66,4 +68,4 @@ oj tell song.oj transport meter 7/8
 oj tell song.oj transport loop 0 16
 ```
 
-Play, pause, stop and seek are not edits: nothing is written. Tempo, meter, loop and count-in are ops on the inputs above, kept in the patch and told as `op` lines. Every client hears a `transport` line when the transport's motion, place, loop or map changes, and when its tempo or meter changes (at most 30 times a second).
+Play, pause, stop and seek are not edits: nothing is written. Tempo, meter, loop and count-in are ops on the inputs above, kept in the patch and told as `op` lines. A `transport` line says where the transport is at its `frame=`, the first frame of the block after the one that ran last, before what is asked for that block: the outputs of that next block say the same unless something acts on its first frame. Every client hears a `transport` line when the transport's motion, place, loop or map changes, and when its tempo or meter changes (at most 30 times a second).

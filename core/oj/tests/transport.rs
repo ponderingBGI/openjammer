@@ -233,6 +233,60 @@ fn an_edit_of_the_patch_does_not_move_the_beat() {
     assert!((position - frames * 133.33f32 as f64 / 60.0 / RATE as f64).abs() < 1e-9);
 }
 
+/// The values the transport `t` gave in the block that ran last:
+/// `playing`, `counting`, `position`, `bpm`, `bar_number`, `beat_number`.
+fn values(player: &oj::play::Player) -> [f32; 6] {
+    let program = player.engine().program();
+    let step = program
+        .all_steps()
+        .find(|step| program.nodes[step.node as usize] == "t")
+        .unwrap();
+    // The value outputs follow beat, bar and click in the manifest.
+    std::array::from_fn(|i| player.engine().value(step.outs[3 + i]).unwrap())
+}
+
+#[test]
+fn the_values_hold_for_the_first_frame_of_their_block() {
+    let scratch = Scratch::new("first");
+    // 120 BPM, looping beat 0 to beat 2: 24000 frames a beat, so block 750
+    // of 64 frames ends on the frame the loop wraps.
+    let text = "node t ctl.transport bpm=120 loop=1 loop_from=0 loop_to=2\n\
+         node c audio.click\nnode out audio.out\nwire c.audio -> out.audio\n";
+    let path = scratch.write("p.oj", text);
+    let loaded = oj::load(&path, &[]).unwrap();
+    let specs = loaded.library.specs();
+    let program = oj_core::compile(&loaded.patch, &specs).unwrap();
+    let mut player = oj::play::Player::new(program, &loaded.library, RATE).unwrap();
+    player.prime();
+    let mut heard = Vec::new();
+    run(&mut player, 64, &mut heard);
+    assert_eq!(values(&player), [1.0, 0.0, 0.0, 120.0, 1.0, 1.0]);
+    run(&mut player, 64, &mut heard);
+    assert_eq!(values(&player)[2], (64.0 / 24_000.0) as f32);
+    // The last block before the wrap starts on frame 47936, beat 1.997...
+    run(&mut player, 47_936 - 128, &mut heard);
+    run(&mut player, 64, &mut heard);
+    assert_eq!(values(&player)[2], (47_936.0 / 24_000.0) as f32);
+    assert_eq!(values(&player)[5], 2.0);
+    // The block after it starts at beat 0 again.
+    run(&mut player, 64, &mut heard);
+    assert_eq!(values(&player)[2], 0.0);
+    assert_eq!(values(&player)[5], 1.0);
+    // A seek or a stop asked for a block acts on its first frame, so the
+    // values of that block show it.
+    let transports = &mut player.sandbox.transports;
+    transports
+        .ask("t", oj::transport::Command::Seek(1.5))
+        .unwrap();
+    run(&mut player, 64, &mut heard);
+    assert_eq!(values(&player), [1.0, 0.0, 1.5, 120.0, 1.0, 2.0]);
+    let transports = &mut player.sandbox.transports;
+    transports.ask("t", oj::transport::Command::Stop).unwrap();
+    run(&mut player, 64, &mut heard);
+    // Play started at beat 0, and the stop goes back there.
+    assert_eq!(values(&player), [0.0, 0.0, 0.0, 120.0, 1.0, 1.0]);
+}
+
 /// A client of a served patch.
 struct Client {
     lines: Receiver<String>,
