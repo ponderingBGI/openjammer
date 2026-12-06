@@ -99,7 +99,7 @@ fn oj(args: &[&str]) -> (bool, String) {
     )
 }
 
-const SOURCES: [(&str, &str, &str); 2] = [
+const SOURCES: [(&str, &str, &str); 3] = [
     // `count` notes at once from `key` up, played at `on` seconds with
     // `velocity` and let go at `off`. A second chord the same way with `key2`,
     // played with `velocity2` when that is set.
@@ -136,6 +136,13 @@ const SOURCES: [(&str, &str, &str); 2] = [
         "test.step",
         "kind test.step\nin low value default=0\nin high value default=1\nin at value default=0.5\nout value value\n",
         "pub struct State { t: f32 }\npub fn process(s: &mut State, p: &Ports) {\n    let v = if s.t < p.value(IN_AT) { p.value(IN_LOW) } else { p.value(IN_HIGH) };\n    p.set(OUT_VALUE, v);\n    s.t += p.seconds();\n}\n",
+    ),
+    // The bytes of `a` until `at` seconds, then those of `b`: a file set in
+    // place of another while the node that reads it plays.
+    (
+        "test.swap",
+        "kind test.swap\nin a value bytes\nin b value bytes\nin at value default=0.5\nout bytes value bytes\n",
+        "pub struct State { t: f32, sent: u32 }\npub fn process(s: &mut State, p: &Ports) {\n    let want = if s.t < p.value(IN_AT) { 1 } else { 2 };\n    if s.sent != want {\n        let from = p.bytes(if want == 1 { IN_A } else { IN_B });\n        p.new_bytes(OUT_BYTES, from.len()).copy_from_slice(from);\n        s.sent = want;\n    }\n    s.t += p.seconds();\n}\n",
     ),
 ];
 
@@ -1444,6 +1451,80 @@ fn a_soundfont_lfo_can_make_a_note_quieter_as_it_rises() {
     assert!(
         swing > 15.0,
         "{swing} dB between the quiet and the loud point"
+    );
+}
+
+#[test]
+fn a_font_set_in_place_of_another_stops_the_voices_of_the_first() {
+    let scratch = Scratch::new("sf2swap");
+    let first = scratch.0.join("first.sf2");
+    std::fs::write(&first, test_font()).unwrap();
+    // A second font whose one sample is loud where the first font's a440
+    // loops: a voice left playing would read it.
+    let loud = FontSample {
+        frames: vec![16_000; 9_000],
+        rate: 44_000,
+        root: 69,
+        looped: (0, 0),
+    };
+    let second = scratch.0.join("second.sf2");
+    std::fs::write(
+        &second,
+        soundfont(&[loud], &[(0, 0, vec![], vec![vec![(53, 0)]])]),
+    )
+    .unwrap();
+    let patch = |at: &str| {
+        format!(
+            "node keys test.notes key=69 on=0.05
+node fonts test.swap at={at}
+             node sf audio.soundfont
+node out audio.out
+             wire fonts.bytes -> sf.font
+wire keys.notes -> sf.notes
+wire sf.audio -> out.audio
+"
+        )
+    };
+    let (l, _) = sides(&scratch.render(
+        &patch("0.3"),
+        &[(&first, "fonts.a"), (&second, "fonts.b")],
+        "0.6",
+    ));
+    assert!(peak(&l[5_000..12_000]) > 0.05, "the note sounds");
+    assert_eq!(peak(&l[20_000..]), 0.0, "and stops when the font is set");
+    // The same font set again is the same font: the note goes on.
+    let (l, _) = sides(&scratch.render(
+        &patch("0.3"),
+        &[(&first, "fonts.a"), (&first, "fonts.b")],
+        "0.6",
+    ));
+    assert!(peak(&l[20_000..]) > 0.05, "the same font again keeps it");
+}
+
+#[test]
+fn a_wav_set_in_place_of_another_stops_the_voices_of_its_zone() {
+    let scratch = Scratch::new("swap");
+    let first = scratch.wav("first.wav", &Wav::mono(48_000, vec![0.25; 96_000]));
+    let second = scratch.wav("second.wav", &Wav::mono(24_000, vec![-0.5; 96_000]));
+    let patch = "node keys test.notes key=60 on=0.05
+node wavs test.swap at=0.3
+                 node smp audio.sampler attack=0 decay=0 sustain=1 level=1
+node out audio.out
+                 wire wavs.bytes -> smp.zone1
+wire keys.notes -> smp.notes
+wire smp.audio -> out.audio
+";
+    let (l, _) = sides(&scratch.render(patch, &[(&first, "wavs.a"), (&second, "wavs.b")], "0.6"));
+    assert!(
+        (l[10_000] - 0.25).abs() < 1e-5,
+        "the note sounds: {}",
+        l[10_000]
+    );
+    assert_eq!(peak(&l[20_000..]), 0.0, "and stops when the WAV is set");
+    let (l, _) = sides(&scratch.render(patch, &[(&first, "wavs.a"), (&first, "wavs.b")], "0.6"));
+    assert!(
+        (l[25_000] - 0.25).abs() < 1e-5,
+        "the same WAV again keeps it"
     );
 }
 

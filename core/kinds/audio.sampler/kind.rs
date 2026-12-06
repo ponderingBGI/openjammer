@@ -35,6 +35,8 @@ pub struct State {
     voices: [Voice; VOICES],
     /// Notes started so far, to find the oldest voice.
     count: u32,
+    /// What tells each zone's WAV from any other: see `identity`.
+    zones: [u64; ZONES],
 }
 
 /// What a WAV file holds: where its samples are, their format, and the
@@ -153,6 +155,24 @@ impl Wav {
     }
 }
 
+/// A number that tells one WAV from another without reading all of it: its
+/// length and 1,024 words spread over it.
+fn identity(bytes: &[u8]) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut mix = |x: u64| {
+        hash ^= x;
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    };
+    mix(bytes.len() as u64);
+    let step = (bytes.len() / 1024).max(1);
+    let mut at = 0;
+    while at + 4 <= bytes.len() {
+        mix(word(bytes, at) as u64);
+        at += step;
+    }
+    hash
+}
+
 /// The loop a voice of this sample runs, as frames [start, end), or (0, 0)
 /// for none: the file's own loop, or else the part `loop_start` to
 /// `loop_end` of the whole.
@@ -186,6 +206,17 @@ pub fn process(state: &mut State, p: &Ports) {
     for zone in 0..ZONES {
         bytes[zone] = p.bytes(zone_ports[zone]);
         wavs[zone] = wav(bytes[zone]);
+        // A WAV set in place of another keeps the node, but the voices of
+        // its zone were started on the other's rate and length: they stop.
+        let id = identity(bytes[zone]);
+        if id != state.zones[zone] {
+            state.zones[zone] = id;
+            for voice in state.voices.iter_mut() {
+                if voice.zone == zone as u32 {
+                    voice.stage = IDLE;
+                }
+            }
+        }
         if let Some(wav) = &wavs[zone] {
             let set = p.value(root_ports[zone]);
             roots[zone] = if set >= 0.0 {

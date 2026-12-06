@@ -142,6 +142,8 @@ pub struct State {
     /// Voices and note-ons started so far.
     count: u32,
     notes: u32,
+    /// What tells the font the voices play from any other: see `identity`.
+    font: u64,
 }
 
 /// Where the parts of a font lie: each is (start, count of records).
@@ -330,6 +332,32 @@ fn holds(g: &[i32; GENERATORS], key: u32, velocity: u32) -> bool {
     inside(g[KEY_RANGE], key) && inside(g[VELOCITY_RANGE], velocity)
 }
 
+/// A number that tells one font from another without reading all of it:
+/// its length, 1,024 words spread over it, and 256 spread over its sample
+/// headers, which say where each voice reads.
+fn identity(bytes: &[u8], found: Option<Font>) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut mix = |x: u64| {
+        hash ^= x;
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    };
+    mix(bytes.len() as u64);
+    let mut spread = |from: usize, to: usize, count: usize| {
+        let step = ((to - from) / count).max(1);
+        let mut at = from;
+        while at + 4 <= to {
+            mix(word(bytes, at) as u64);
+            at += step;
+        }
+    };
+    spread(0, bytes.len(), 1024);
+    if let Some(font) = found {
+        let (start, count) = font.shdr;
+        spread(start, start + count * 46, 256);
+    }
+    hash
+}
+
 /// The last generator of a zone, which names its instrument or sample when
 /// it is not a global zone.
 fn last(
@@ -359,6 +387,15 @@ pub fn process(state: &mut State, p: &Ports) {
                 voice.held = 0;
                 let_go(voice);
             }
+        }
+    }
+    // A font set in place of another keeps the node, but its voices read
+    // where the other font's samples lay: they stop.
+    let id = identity(bytes, found);
+    if id != state.font {
+        state.font = id;
+        for voice in state.voices.iter_mut() {
+            voice.stage = IDLE;
         }
     }
     let Some(font) = found else {

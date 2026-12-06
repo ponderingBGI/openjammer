@@ -7,7 +7,7 @@ Plays notes on a SoundFont 2 (`.sf2`) kept as stored bytes: `oj blob add song.oj
 - Loudness and timing follow the old app's SoundFont node, which played fonts through rustysynth: velocity squared, 40% of a zone's attenuation, decay and release falling 80 dB in their time, voices ending 60 dB down, and `level` 1 as loud as that node at a MIDI channel's default volume. That synth left out a modulation LFO that makes a note quieter as it rises (a negative depth on loudness); this kind follows it.
 - `pedal` at 0.5 or more holds the voices whose keys come up (wire `keys.sustain` to it). `bend` from -1 to 1 bends every voice by up to `range` semitones. `transpose` moves every note's pitch, not the zone it chooses.
 - 32 voices; a new one takes a free voice, or the one that started first.
-- A font that is missing, cut short or not a SoundFont is silence.
+- A font that is missing, cut short or not a SoundFont is silence. Setting another font stops the voices that sound.
 - The output is stereo when what reads it takes stereo, otherwise the two sides mixed.
 
 Not followed: modulators in the font (`pmod`, `imod`) beyond the velocity curve all fonts share, the reverb and chorus sends (the old node added its synth's own reverb and chorus; put `audio.reverb` after this kind instead), 24-bit samples (`sm24`), and controllers other than the pedal and bend.
