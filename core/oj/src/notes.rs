@@ -192,6 +192,9 @@ struct Waiting {
     frame: u64,
     to: To,
     play: Play,
+    /// Whether its frame was worked out from when it arrived, and not
+    /// asked for with `at=`: such a frame moves when the clock does.
+    arrived: bool,
 }
 
 /// What a note source holds between blocks: the keys that are down, which
@@ -327,27 +330,62 @@ pub struct Inbox {
 }
 
 impl Inbox {
-    /// Put a note in line for the frame it is due at. Refused when too many
-    /// are waiting already.
+    /// Put a note in line for the frame it is due at, which was asked for.
+    /// Refused when too many are waiting already.
     pub fn put(&mut self, frame: u64, to: To, play: Play) -> Result<(), String> {
+        self.put_as(frame, to, play, false)
+    }
+
+    /// Put a note in line for the frame it is due at, which was worked out
+    /// from when it arrived: [`Inbox::rebase`] moves it.
+    pub fn put_arrived(&mut self, frame: u64, to: To, play: Play) -> Result<(), String> {
+        self.put_as(frame, to, play, true)
+    }
+
+    fn put_as(&mut self, frame: u64, to: To, play: Play, arrived: bool) -> Result<(), String> {
         if self.waiting.len() >= MOST_WAITING {
             return Err(format!(
                 "{MOST_WAITING} notes are waiting already: this one was not taken"
             ));
         }
-        self.let_go(frame, to, play);
+        self.insert(Waiting {
+            frame,
+            to,
+            play,
+            arrived,
+        });
         Ok(())
     }
 
     /// Put in line a note that lets go: the release of a device that went
     /// away, or a key-up for a client that left. It is never refused, as
     /// nobody is left to ask again; there are no more of these than keys
-    /// that went down.
-    pub fn let_go(&mut self, frame: u64, to: To, play: Play) {
+    /// that went down. `arrived` as for [`Inbox::put_arrived`].
+    pub fn let_go(&mut self, frame: u64, to: To, play: Play, arrived: bool) {
+        self.insert(Waiting {
+            frame,
+            to,
+            play,
+            arrived,
+        });
+    }
+
+    fn insert(&mut self, waiting: Waiting) {
         // Mostly the last place; a note sent with a frame of its own may
         // belong further in.
-        let at = self.waiting.partition_point(|w| w.frame <= frame);
-        self.waiting.insert(at, Waiting { frame, to, play });
+        let at = self.waiting.partition_point(|w| w.frame <= waiting.frame);
+        self.waiting.insert(at, waiting);
+    }
+
+    /// The clock skipped `by` frames that were never made, after the engine
+    /// was held up: a note whose frame was worked out from when it arrived
+    /// is moved back by as much, so that it is not that much later than it
+    /// would have been. A note asked for at a frame keeps it.
+    pub fn rebase(&mut self, by: u64) {
+        for waiting in self.waiting.iter_mut().filter(|w| w.arrived) {
+            waiting.frame = waiting.frame.saturating_sub(by);
+        }
+        self.waiting.make_contiguous().sort_by_key(|w| w.frame);
     }
 
     /// The frame of the last note-on waiting for `node` on channel `c` and
@@ -724,8 +762,8 @@ mod tests {
         assert!(inbox.put(0, to.clone(), Play::On(0, 2, 1.0)).is_err());
         // Letting go is never refused: a device that went away or a client
         // that left cannot ask again.
-        inbox.let_go(0, To::Device(3), Play::Release);
-        inbox.let_go(0, to, Play::Off(0, 1));
+        inbox.let_go(0, To::Device(3), Play::Release, true);
+        inbox.let_go(0, to, Play::Off(0, 1), true);
         assert_eq!(inbox.counts().waiting, MOST_WAITING + 2);
     }
 
@@ -743,6 +781,22 @@ mod tests {
         inbox.begin(1000, 64);
         let due: Vec<&To> = inbox.due.iter().map(|w| &w.to).collect();
         assert_eq!(due, [&To::Device(2)]);
+    }
+
+    #[test]
+    fn a_note_that_arrived_moves_with_the_clock_and_one_asked_for_at_a_frame_does_not() {
+        let mut inbox = Inbox::default();
+        let keys = || To::Node("keys".into());
+        inbox.put(70_000, keys(), Play::On(0, 1, 1.0)).unwrap();
+        inbox
+            .put_arrived(96_000, keys(), Play::On(0, 2, 1.0))
+            .unwrap();
+        inbox.let_go(96_010, keys(), Play::Off(0, 2), true);
+        // The engine was held up from frame 48000 until the clock said
+        // 96000, and the clock skipped what was not made.
+        inbox.rebase(96_000 - 48_064);
+        let frames: Vec<u64> = inbox.waiting.iter().map(|w| w.frame).collect();
+        assert_eq!(frames, [48_064, 48_074, 70_000]);
     }
 
     #[test]

@@ -710,8 +710,12 @@ impl Service {
                 // After a long hold-up (a job, a build) time moves on without
                 // the engine rather than being caught up in a rush.
                 if due > self.player.done() + sample_rate as usize / 2 {
-                    self.dropped += due - self.player.done() - BLOCK;
+                    let skipped = due - self.player.done() - BLOCK;
+                    self.dropped += skipped;
                     due = self.player.done() + BLOCK;
+                    // Notes that came while it was held up were given
+                    // frames of the clock before it skipped.
+                    self.player.sandbox.notes.rebase(skipped as u64);
                 }
                 let mut printed = Vec::new();
                 while self.player.done() + BLOCK <= due {
@@ -874,7 +878,7 @@ impl Service {
                     // A device pulled out with keys down lets them go.
                     let now = self.due(Instant::now());
                     let notes = &mut self.player.sandbox.notes;
-                    notes.let_go(now, To::Device(device), Play::Release);
+                    notes.let_go(now, To::Device(device), Play::Release, true);
                     lines.push(format!("midi closed {}", Const::Text(name)));
                 }
                 Seen::Problem(problem) => lines.push(format!("problem {problem}")),
@@ -890,7 +894,7 @@ impl Service {
                 .player
                 .sandbox
                 .notes
-                .put(frame, To::Device(message.device), play)
+                .put_arrived(frame, To::Device(message.device), play)
                 .is_err()
             {
                 continue;
@@ -910,7 +914,7 @@ impl Service {
             ));
             let frame = self.due(Instant::now());
             let notes = &mut self.player.sandbox.notes;
-            notes.let_go(frame, To::Device(device), Play::Release);
+            notes.let_go(frame, To::Device(device), Play::Release, true);
         }
         for line in lines {
             self.tell_all(&line);
@@ -948,9 +952,12 @@ impl Service {
             When::At(frame) => frame,
         };
         let inbox = &mut self.player.sandbox.notes;
-        inbox
-            .put(frame, To::Node(node.clone()), play)
-            .map_err(|e| vec![e])?;
+        let to = To::Node(node.clone());
+        match when {
+            When::Now => inbox.put_arrived(frame, to, play),
+            When::At(_) => inbox.put(frame, to, play),
+        }
+        .map_err(|e| vec![e])?;
         // A page that is closed with a key down lets it go. Another client,
         // such as `oj tell`, may leave and have its note sound on.
         if let Some(found) = self.clients.get_mut(&client).filter(|c| c.page) {
@@ -989,7 +996,7 @@ impl Service {
             let frame = notes
                 .last_on(&node, channel, key)
                 .map_or(now, |f| f.max(now));
-            notes.let_go(frame, To::Node(node), Play::Off(channel, key));
+            notes.let_go(frame, To::Node(node), Play::Off(channel, key), frame == now);
         }
     }
 
