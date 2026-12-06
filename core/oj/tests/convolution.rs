@@ -193,3 +193,59 @@ fn mix_blends_the_sound_with_its_convolution_and_no_impulse_gives_nothing_wet() 
     let none = scratch.render(&patch("audio", ""), None, (&x, 1), 0.25);
     assert!(none.samples.iter().all(|s| *s == 0.0));
 }
+
+#[test]
+fn a_side_that_goes_and_comes_back_starts_from_silence() {
+    let scratch = Scratch::new("sides");
+    let path = scratch.0.join("conv.oj");
+    let h = impulse(700, 1, 17);
+    let bytes = oj::wav::bytes(&h, 1, RATE).unwrap();
+    let hash = oj::blobs::put_in(&oj::blobs::own_dir(&path), &bytes).unwrap();
+    let set = format!("set conv.impulse blob:{}:ir.wav\n", oj::hash::hex(&hash));
+    let load = |input: &str| {
+        std::fs::write(&path, format!("{}{set}", patch(input, ""))).unwrap();
+        let loaded = oj::load(&path, &[]).unwrap();
+        let program = oj_core::compile(&loaded.patch, &loaded.library.specs()).unwrap();
+        (program, loaded.library)
+    };
+    // Stereo, then only the left side for less than the impulse is long,
+    // then stereo again.
+    let (gone, back, end) = (9_600, 9_920, 14_720);
+    let x = noise(2 * end, 19);
+    let (program, library) = load("stereo");
+    let mut store = oj::blobs::Store::beside(&path);
+    let mut player = oj::play::Player::new(program, &library, RATE).unwrap();
+    assert!(player.stock(&mut store).is_empty());
+    player.prime();
+    let mut right = Vec::new();
+    while player.done() < end {
+        let at = player.done();
+        if at == gone || at == back {
+            let (program, library) = load(if at == gone { "audio" } else { "stereo" });
+            player
+                .swap_stocked(program, &library, Some(&mut store))
+                .unwrap();
+        }
+        let block = &mut player.sandbox.input;
+        block.channels = 2;
+        block.samples.clear();
+        block
+            .samples
+            .extend_from_slice(&x[2 * at..2 * (at + oj::BLOCK)]);
+        player.advance(oj::BLOCK, &mut |_, _| {});
+        let sandbox = &mut player.sandbox;
+        if at >= back {
+            right.extend(channel(&sandbox.output, sandbox.channels, 1));
+        }
+        sandbox.output.clear();
+    }
+    // What the right side heard before it went is not heard again: from
+    // its return on, its sound is the convolution of what came since,
+    // a partition late.
+    let mut since = channel(&x, 2, 1);
+    since[..back].fill(0.0);
+    let want = direct(&since, &channel(&h, 1, 0), end);
+    let want: Vec<f64> = want[back - 256..end - 256].to_vec();
+    let error = worst(&right, &want);
+    assert!(error < 1e-5, "off by {error}");
+}

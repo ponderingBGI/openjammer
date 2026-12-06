@@ -35,6 +35,8 @@ pub struct State {
     parts: u32,
     ready: u32,
     channels: u32,
+    /// Channels of sound that came in at the last run.
+    heard: u32,
     /// What the impulse's bytes were, to see when they change.
     print: [u32; 3],
 }
@@ -189,14 +191,25 @@ fn transform(a: &mut [[f32; 2]; M], twiddles: &[[f32; 2]; M / 2]) {
     }
 }
 
-/// A few words of the impulse's bytes and where they lie, which change
-/// when the bytes do.
-fn fingerprint(bytes: &[u8]) -> [u32; 3] {
+/// A few words of the impulse's bytes and where they lie, and everything
+/// its header says, which change when the bytes do.
+fn fingerprint(bytes: &[u8], wav: Option<&Wav>) -> [u32; 3] {
     let mut hash = 0x811c_9dc5u32;
+    let mut mix = |word: u32| {
+        for byte in word.to_le_bytes() {
+            hash = (hash ^ byte as u32).wrapping_mul(0x0100_0193);
+        }
+    };
+    if let Some(w) = wav {
+        for word in [w.start, w.frames, w.channels, w.float as usize] {
+            mix(word as u32);
+        }
+        mix(w.rate.to_bits());
+    }
     let step = (bytes.len() / 64).max(1);
     let mut at = 0;
     while at < bytes.len() {
-        hash = (hash ^ bytes[at] as u32).wrapping_mul(0x0100_0193);
+        mix(bytes[at] as u32);
         at += step;
     }
     [bytes.as_ptr() as u32, bytes.len() as u32, hash]
@@ -286,8 +299,8 @@ pub fn process(state: &mut State, p: &Ports) {
         state.made = 1;
     }
     let bytes = p.bytes(IN_IMPULSE);
-    let print = fingerprint(bytes);
     let wav = wav(bytes);
+    let print = fingerprint(bytes, wav.as_ref());
     if print != state.print {
         state.print = print;
         // A new impulse starts again from its first partition: its tail
@@ -310,6 +323,14 @@ pub fn process(state: &mut State, p: &Ports) {
     }
     let (level, mix) = (p.value(IN_LEVEL), p.value(IN_MIX));
     let ins = p.channels(IN_AUDIO).min(2);
+    // A side that comes back starts from silence, not from what it heard
+    // before it went.
+    for c in state.heard as usize..ins {
+        state.blocks[c].fill([0.0; 2]);
+        state.sound[c] = [0.0; M];
+        state.out[c] = [0.0; N];
+    }
+    state.heard = ins as u32;
     for frame in 0..p.frames {
         let fill = state.fill as usize;
         for c in 0..ins {
