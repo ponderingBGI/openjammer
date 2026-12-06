@@ -320,4 +320,14 @@ describe.skipIf(!OJ)('the graph store on a served patch', () => {
         expect(patch().wires.get(`${fx}.audio`)).toBe('osc.audio');
         expect(store().connections.get('out.audio')).toMatchObject({ sourceNodeId: fx, sourcePortId: output.id });
     });
+
+    it('puts two effects inserted on one wire at once one after the other, both in the sound', async () => {
+        const from = patch().wires.get('out.audio');
+        expect(from).toBeTruthy();
+        const [first, second] = await Promise.all([binding.insertKind('audio.lowpass', 'out.audio'), binding.insertKind('audio.lowpass', 'out.audio')]);
+        expect(first && second).toBeTruthy();
+        expect(patch().wires.get(`${first}.audio`)).toBe(from);
+        expect(patch().wires.get(`${second}.audio`)).toBe(`${first}.audio`);
+        expect(patch().wires.get('out.audio')).toBe(`${second}.audio`);
+    });
 });

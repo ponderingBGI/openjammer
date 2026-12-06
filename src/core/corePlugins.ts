@@ -5,10 +5,11 @@
  *
  * The engine is the truth (`core/README.md`, "Plugins"): every action here is
  * one request of the served patch, and what the page shows follows what the
- * engine then says to every client (`editor`, `learned`, `exposed`, `hidden`,
- * `stopped`, `scanned`). The store keeps only what the engine does not say
- * back on its own: which nodes this page is learning for, which may hold
- * settings that were not saved, the parameters last listed, and the last scan.
+ * engine then says to every client (`editor`, `learned`, `unlearned`,
+ * `exposed`, `hidden`, `stopped`, `scanned`). The store keeps only what the
+ * engine does not say back on its own: which nodes this page is learning for,
+ * which may hold settings that were not saved, the parameters last listed,
+ * the last scan, and the ports put on or taken off a face by hand.
  *
  * Imports no session at run time (types only), so the always-loaded app (the
  * Bench, the context menu, Ctrl+S) can use it without the core's chunk.
@@ -41,13 +42,22 @@ export interface CorePluginsState {
      * and a port the patch sets stays on the face.
      */
     pinned: Readonly<Record<string, readonly string[]>>;
+    /**
+     * Ports taken off a node's face by hand on this page, the first ones it
+     * shows on its own included. Kept as `pinned` is: not kept, and a port
+     * the patch sets or wires stays on the face all the same.
+     */
+    dropped: Readonly<Record<string, readonly string[]>>;
 }
 
-const EMPTY: CorePluginsState = { learning: {}, unsaved: {}, params: {}, scan: { running: false, result: null }, pinned: {} };
+const EMPTY: CorePluginsState = { learning: {}, unsaved: {}, params: {}, scan: { running: false, result: null }, pinned: {}, dropped: {} };
 
 export const useCorePlugins = create<CorePluginsState>(() => EMPTY);
 
 const sessionNow = (): CoreSession | null => useCoreRuntime.getState().binding?.session ?? null;
+
+/** Counts each attach and detach: an answer read for an earlier one is not kept. */
+let attachment = 0;
 
 function without<T>(record: Readonly<Record<string, T>>, key: string): Readonly<Record<string, T>> {
     if (!(key in record)) return record;
@@ -73,6 +83,7 @@ export function pluginOf(session: CoreSession | null, node: string) {
  * what was shown.
  */
 export function attachCorePlugins(session: CoreSession): () => void {
+    attachment++;
     const set = (patch: Partial<CorePluginsState>) => useCorePlugins.setState(patch);
     const relist = () => {
         for (const node of Object.keys(useCorePlugins.getState().params)) void readParams(node, session);
@@ -88,7 +99,7 @@ export function attachCorePlugins(session: CoreSession): () => void {
                 const [node, port] = splitRef(op.ref);
                 if (port === 'state') set({ unsaved: without(state.unsaved, node) });
             } else if (op.op === 'del') {
-                set({ unsaved: without(state.unsaved, op.id), learning: without(state.learning, op.id), params: without(state.params, op.id), pinned: without(state.pinned, op.id) });
+                set({ unsaved: without(state.unsaved, op.id), learning: without(state.learning, op.id), params: without(state.params, op.id), pinned: without(state.pinned, op.id), dropped: without(state.dropped, op.id) });
             }
         }),
         session.on('ports', (what, ref) => {
@@ -98,6 +109,8 @@ export function attachCorePlugins(session: CoreSession): () => void {
             if (what === 'hidden') unpinParam(node, port);
             else pinParam(node, port);
         }),
+        // A learn taken back here or by another client.
+        session.on('unlearned', (node) => set({ learning: without(useCorePlugins.getState().learning, node) })),
         // Every node of a kind shares its ports: a port exposed on one is on all.
         session.on('loaded', relist),
         session.on('scanned', (result) => set({ scan: { running: false, result } })),
@@ -107,6 +120,7 @@ export function attachCorePlugins(session: CoreSession): () => void {
     ];
     return () => {
         for (const off of offs) off();
+        attachment++;
         useCorePlugins.setState(EMPTY);
     };
 }
@@ -148,11 +162,22 @@ export async function learnControl(node: string): Promise<boolean> {
 }
 
 /**
- * Stop showing a node as learning. The engine has no request to take a
- * `learn` back: the next control touched with no port still gets one.
+ * Take a `learn` back (`unlearn`): the next control touched with no port goes
+ * into `more` again. The node stops showing as learning once the engine has
+ * answered, or when the node or the engine is gone; a refusal for a node that
+ * is still there is said, and it still shows as learning.
  */
-export function forgetLearning(node: string): void {
-    useCorePlugins.setState({ learning: without(useCorePlugins.getState().learning, node) });
+export async function stopLearning(node: string): Promise<boolean> {
+    const session = sessionNow();
+    const forget = () => useCorePlugins.setState({ learning: without(useCorePlugins.getState().learning, node) });
+    if (!session) {
+        forget();
+        return false;
+    }
+    const answer = await session.request(`unlearn ${node}`);
+    if (answer.ok || answer.gone || !session.patch.nodes.has(node)) forget();
+    else toast.error(answer.reasons.join('; ') || `The engine refused: unlearn ${node}`, { id: `core-plugin:unlearn ${node}` });
+    return answer.ok;
 }
 
 /** Start a stopped plugin's host anew (`restart`); it is given its state and values again. */
@@ -167,27 +192,52 @@ export async function savePluginState(node: string): Promise<boolean> {
     return ok;
 }
 
+/** How long a save waits for each plugin's answer before it says that plugin was not saved. */
+export const SAVE_PATIENCE_MS = 15_000;
+
+/** What a save of the plugins' states did: each node saved, each one not, and whether the engine was there at all. */
+export interface PluginSaveResult {
+    saved: string[];
+    failed: Array<{ node: string; why: string }>;
+    /** No engine to ask (none bound, or not connected): nothing was saved, and nothing can be said of the plugins. */
+    unreachable?: true;
+}
+
 /**
  * Save the state of every plugin node that runs, before a project save:
  * Ctrl+S on the core. A plugin that is stopped or missing has nothing to
  * give, and keeps the state it has. Resolves to what was saved and what
- * was refused.
+ * was not: a refusal, an answer that did not come in time, and every node
+ * left when the connection ended are said as failed, so a save cut short
+ * never reads as a whole one.
  */
-export async function savePluginStates(): Promise<{ saved: string[]; failed: Array<{ node: string; why: string }> }> {
+export async function savePluginStates(patience = SAVE_PATIENCE_MS): Promise<PluginSaveResult> {
     const session = sessionNow();
     const saved: string[] = [];
     const failed: Array<{ node: string; why: string }> = [];
-    if (!session || session.status !== 'live') return { saved, failed };
+    if (!session || session.status !== 'live') return { saved, failed, unreachable: true };
     const running = useCoreLive.getState().plugins;
-    for (const node of session.patch.nodes.keys()) {
-        if (!isPluginNode(session, node)) continue;
+    const nodes = [...session.patch.nodes.keys()].filter((node) => {
         const state = running[node]?.state;
-        if (state && state !== 'running') continue;
-        const answer = await session.request(`save ${node}`);
-        if (answer.ok) {
+        return isPluginNode(session, node) && (!state || state === 'running');
+    });
+    for (const [at, node] of nodes.entries()) {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const late = new Promise<null>((resolve) => {
+            timer = setTimeout(() => resolve(null), patience);
+        });
+        const answer = await Promise.race([session.request(`save ${node}`), late]);
+        clearTimeout(timer);
+        if (!answer) {
+            failed.push({ node, why: `the engine did not answer in ${Math.ceil(patience / 1000)} s` });
+        } else if (answer.ok) {
             saved.push(node);
             useCorePlugins.setState({ unsaved: without(useCorePlugins.getState().unsaved, node) });
-        } else if (!answer.gone) failed.push({ node, why: answer.reasons.join('; ') || 'the engine refused' });
+        } else if (answer.gone) {
+            const why = 'the connection to the engine ended before it was saved';
+            for (const left of nodes.slice(at)) failed.push({ node: left, why });
+            break;
+        } else failed.push({ node, why: answer.reasons.join('; ') || 'the engine refused' });
     }
     return { saved, failed };
 }
@@ -195,7 +245,10 @@ export async function savePluginStates(): Promise<{ saved: string[]; failed: Arr
 /** List a plugin node's parameters again (`params`): its ports and those in `more`. */
 export async function readParams(node: string, session = sessionNow()): Promise<readonly CoreParam[] | null> {
     if (!session) return null;
+    const asked = attachment;
     const params = await session.params(node);
+    // Read for a session since let go of: what it says is not this page's any more.
+    if (asked !== attachment) return null;
     if (params) useCorePlugins.setState({ params: { ...useCorePlugins.getState().params, [node]: params } });
     return params;
 }
@@ -217,19 +270,37 @@ export async function hideParam(node: string, port: string): Promise<boolean> {
     return ok;
 }
 
-/** Put a port of a plugin node on its face: a dial and a socket. Asks the engine nothing. */
-export function pinParam(node: string, port: string): void {
-    const pinned = useCorePlugins.getState().pinned;
-    if (pinned[node]?.includes(port)) return;
-    useCorePlugins.setState({ pinned: { ...pinned, [node]: [...(pinned[node] ?? []), port] } });
+type Chosen = Readonly<Record<string, readonly string[]>>;
+
+function adding(chosen: Chosen, node: string, port: string): Chosen {
+    return chosen[node]?.includes(port) ? chosen : { ...chosen, [node]: [...(chosen[node] ?? []), port] };
 }
 
-/** Take a port off a plugin node's face; it stays a port, listed in More. */
+function removing(chosen: Chosen, node: string, port: string): Chosen {
+    if (!chosen[node]?.includes(port)) return chosen;
+    const rest = chosen[node]!.filter((name) => name !== port);
+    return rest.length ? { ...chosen, [node]: rest } : without(chosen, node);
+}
+
+/** Put a port of a plugin node on its face: a dial and a socket. Asks the engine nothing. */
+export function pinParam(node: string, port: string): void {
+    const { pinned, dropped } = useCorePlugins.getState();
+    useCorePlugins.setState({ pinned: adding(pinned, node, port), dropped: removing(dropped, node, port) });
+}
+
+/** Forget that a port was put on a node's face by hand (it was hidden, say). Asks the engine nothing. */
 export function unpinParam(node: string, port: string): void {
-    const pinned = useCorePlugins.getState().pinned;
-    if (!pinned[node]?.includes(port)) return;
-    const rest = pinned[node]!.filter((name) => name !== port);
-    useCorePlugins.setState({ pinned: rest.length ? { ...pinned, [node]: rest } : without(pinned, node) });
+    useCorePlugins.setState({ pinned: removing(useCorePlugins.getState().pinned, node, port) });
+}
+
+/**
+ * Take a port off a plugin node's face, one of the first ones it shows on its
+ * own too; it stays a port, listed in More. A port the patch sets or wires
+ * stays on the face all the same. Asks the engine nothing.
+ */
+export function dropParam(node: string, port: string): void {
+    const { pinned, dropped } = useCorePlugins.getState();
+    useCorePlugins.setState({ pinned: removing(pinned, node, port), dropped: adding(dropped, node, port) });
 }
 
 /** The inputs every plugin kind has that are the node's plumbing, not the plugin's parameters. */
@@ -250,14 +321,15 @@ export function isPluginParam(port: KindPort): boolean {
 /**
  * The parameters a plugin node shows on its face, each as a dial and a
  * socket. A plugin can have hundreds of ports, and a node with a dial for each
- * is a wall no one plays. So the face shows the first few, every one the
- * patch sets or a wire drives (that is where its sound comes from), and every
- * one put there by hand. The rest are in More, one press from the face.
+ * is a wall no one plays. So the face shows the first few unless taken off
+ * by hand (`dropped`), every one the patch sets or a wire drives (that is
+ * where its sound comes from), and every one put there by hand. The rest are
+ * in More, one press from the face.
  */
-export function pluginFaceParams(kind: Kind, sets: Iterable<string>, driven: Readonly<Record<string, string>>, pinned: readonly string[] = []): Set<string> {
+export function pluginFaceParams(kind: Kind, sets: Iterable<string>, driven: Readonly<Record<string, string>>, pinned: readonly string[] = [], dropped: readonly string[] = []): Set<string> {
     const params = kind.in.filter(isPluginParam).map((port) => port.name);
     const known = new Set(params);
-    const face = new Set(params.slice(0, FACE_FIRST));
+    const face = new Set(params.slice(0, FACE_FIRST).filter((name) => !dropped.includes(name)));
     for (const name of [...sets, ...Object.keys(driven), ...pinned]) if (known.has(name)) face.add(name);
     return face;
 }

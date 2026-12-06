@@ -144,6 +144,7 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     const hosted = coreKind?.plugin;
     const corePlugin = useCoreLive((s) => (hosted ? s.plugins[node.id] : undefined));
     const pinnedOnFace = useCorePlugins((s) => (hosted ? s.pinned[node.id] : undefined));
+    const droppedOffFace = useCorePlugins((s) => (hosted ? s.dropped[node.id] : undefined));
 
     // Check if this node is being hovered while connections are active
     const isHoveredWithConnections = isConnecting && hoverTarget?.nodeId === node.id;
@@ -400,7 +401,7 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     // A plugin's sockets are those of the parameters on its face, and its sound
     // and notes; the plumbing (`state`, `ramp`, `more`) only once it is wired.
     const faceParams = hosted && coreKind
-        ? pluginFaceParams(coreKind, coreBinding?.session.patch.nodes.get(node.id)?.sets.keys() ?? [], ((node.data as Record<string, unknown>)[CORE_DRIVEN_KEY] ?? {}) as Record<string, string>, pinnedOnFace)
+        ? pluginFaceParams(coreKind, coreBinding?.session.patch.nodes.get(node.id)?.sets.keys() ?? [], ((node.data as Record<string, unknown>)[CORE_DRIVEN_KEY] ?? {}) as Record<string, string>, pinnedOnFace, droppedOffFace)
         : null;
     const onFace = (portId: string) => {
         if (!faceParams || !coreKind || hasConnection(portId)) return true;

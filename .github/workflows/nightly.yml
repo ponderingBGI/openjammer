@@ -179,6 +179,9 @@ jobs:
         run: |
           plugin=$(find "$OJ_PLUGIN_CACHE/plugins/dexed" -name Dexed.vst3 -print -quit)
           cargo build --manifest-path core/Cargo.toml -p oj-plughost --features juce
+          # The test builds oj-plughost without JUCE into the same target
+          # folder first, over this one: it runs a copy.
+          cp core/target/debug/oj-plughost "$RUNNER_TEMP/oj-plughost-juce"
           cargo clippy --manifest-path core/Cargo.toml -p oj-hosting -p oj-plughost --features oj-plughost/juce --all-targets -- -D warnings
-          OJ_TEST_VST3="$plugin" OJ_TEST_JUCE_HOST="$PWD/core/target/debug/oj-plughost" \
+          OJ_TEST_VST3="$plugin" OJ_TEST_JUCE_HOST="$RUNNER_TEMP/oj-plughost-juce" \
             cargo test --manifest-path core/Cargo.toml -p oj --test plugins a_real_vst3_instrument_is_a_node_like_any_other -- --nocapture

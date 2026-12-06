@@ -77,6 +77,7 @@ impl Scratch {
             .env("OJ_PLUGHOST", &built().0)
             .env_remove("OJ_TRUST")
             .env_remove("CLAP_PATH")
+            .env_remove("OJ_CLAP_DIRS")
             // Editors are stubs without a display; a test that wants a
             // window names one.
             .env_remove("DISPLAY");
@@ -829,6 +830,54 @@ fn touching_a_control_while_learning_makes_it_a_port_the_patch_keeps() {
     assert!(ok, "the stub has the chosen port: {said}");
     let (ok, said) = s.oj_with(&["op", &patch, "set", "m.level_150", "0.5"], &elsewhere);
     assert!(ok, "{said}");
+}
+
+#[test]
+fn a_learn_taken_back_leaves_the_next_control_touched_in_more() {
+    let s = Scratch::new("unlearn");
+    s.scan();
+    let patch = s.write(
+        "unlearn.oj",
+        &format!(
+            "node osc audio.sine freq=440\nnode m {MANY}\nnode out audio.out\n\
+             wire osc.audio -> m.audio\nwire m.audio -> out.audio\n"
+        ),
+    );
+    let served = Serving::start(&s, &patch, &[]);
+    served.wait_for("plugins", "running", Duration::from_secs(20));
+    let listener = Listener::join(&patch);
+    // Not waiting yet: said so, and nobody else is told anything.
+    let said = served.tell(&["unlearn", "m"]);
+    assert!(said.contains("learning m already off"), "{said}");
+    let said = served.tell(&["learn", "m"]);
+    assert!(said.contains("learning m"), "{said}");
+    let said = served.tell(&["unlearn", "m"]);
+    assert!(said.contains("learning m off"), "{said}");
+    let heard = listener.until("unlearned m", Duration::from_secs(10));
+    assert_eq!(heard, ["unlearned m"], "only the take-back is heard");
+    // The editor's hand turns Level 150, which has no port: it goes into
+    // `more`, and no port is made for it.
+    served.tell(&["editor-open", "m"]);
+    let heard = listener.until("edited m ", Duration::from_secs(10));
+    assert!(
+        !heard
+            .iter()
+            .any(|l| l.starts_with("learned ") || l.starts_with("exposed ")),
+        "{heard:#?}"
+    );
+    assert!(
+        heard
+            .iter()
+            .any(|l| l == "op set m.more \"level_150=0.75\""),
+        "{heard:#?}"
+    );
+    let said = served.tell(&["params", "m"]);
+    assert!(said.contains("param m 149 level_150 more"), "{said}");
+    // Taken back twice, it is already off; a node that is no plugin is refused.
+    let said = served.tell(&["unlearn", "m"]);
+    assert!(said.contains("learning m already off"), "{said}");
+    let said = served.tell(&["unlearn", "osc"]);
+    assert!(said.contains("node 'osc' is not a plugin"), "{said}");
 }
 
 /// The state a served node's plugin saves now, as text.
@@ -1972,8 +2021,22 @@ fn a_served_patch_scans_for_plugins_and_tries_a_left_out_file_again() {
         "p.oj",
         "node osc audio.sine freq=440\nnode out audio.out\nwire osc.audio -> out.audio\n",
     );
+    // Only the scratch folder: the plugins installed on this computer are
+    // not scanned, so the counts below are the test's own. A folder of
+    // `CLAP_PATH` is passed over too.
     let clap = s.path("clap");
-    let served = Serving::start_with(&s, &patch, &[], &[("CLAP_PATH", clap.as_str())]);
+    std::fs::create_dir_all(s.0.join("elsewhere")).unwrap();
+    std::fs::copy(&built().1, s.0.join("elsewhere/other.clap")).unwrap();
+    let elsewhere = s.path("elsewhere");
+    let served = Serving::start_with(
+        &s,
+        &patch,
+        &[],
+        &[
+            ("OJ_CLAP_DIRS", clap.as_str()),
+            ("CLAP_PATH", elsewhere.as_str()),
+        ],
+    );
     let listener = Listener::join(&patch);
     // Nothing is known yet: the kinds have no plugin.
     assert!(!served.tell(&["kinds"]).contains(GAIN));
@@ -1983,9 +2046,11 @@ fn a_served_patch_scans_for_plugins_and_tries_a_left_out_file_again() {
         "{said}"
     );
     let heard = listener.until("scanned ", Duration::from_secs(60));
+    // The file as the scan names it: found, made canonical, said as text.
+    let named = crashing.canonicalize().unwrap_or_else(|_| crashing.clone());
     let left_out = format!(
-        "left-out \"{}\" \"it crashed while loading",
-        crashing.display()
+        "left-out {} \"it crashed while loading",
+        oj_core::Const::Text(named.display().to_string())
     );
     assert!(heard.iter().any(|l| l.starts_with(&left_out)), "{heard:#?}");
     assert!(
@@ -2009,7 +2074,7 @@ fn a_served_patch_scans_for_plugins_and_tries_a_left_out_file_again() {
         heard.contains(&"scanned kinds=8 probed=0 known=2 left-out=1".to_string()),
         "{heard:#?}"
     );
-    let file = crashing.display().to_string();
+    let file = named.display().to_string();
     served.tell(&["scan", "retry", &file]);
     let heard = listener.until("scanned ", Duration::from_secs(60));
     assert!(
@@ -2070,10 +2135,25 @@ fn opening_an_open_editor_shows_it_again() {
     listener.until("editor g closed", Duration::from_secs(10));
 }
 
+/// `from`, a file or a folder with all in it, copied to `to`.
+#[cfg(not(unix))]
+fn copy_all(from: &Path, to: &Path) {
+    if from.is_dir() {
+        std::fs::create_dir_all(to).unwrap();
+        for entry in std::fs::read_dir(from).unwrap() {
+            let entry = entry.unwrap();
+            copy_all(&entry.path(), &to.join(entry.file_name()));
+        }
+    } else {
+        std::fs::copy(from, to).unwrap();
+    }
+}
+
 /// A real VST3 instrument as a node, through a plugin host built with JUCE:
 /// `OJ_TEST_VST3` names the bundle and `OJ_TEST_JUCE_HOST` the host
-/// (`cargo build -p oj-plughost --features juce`). Without them it says so
-/// and passes: no VST3 ships with the tests.
+/// (`cargo build -p oj-plughost --features juce`, copied out of the target
+/// folder: these tests build `oj-plughost` without JUCE over it). Without
+/// them it says so and passes: no VST3 ships with the tests.
 #[test]
 fn a_real_vst3_instrument_is_a_node_like_any_other() {
     let (Some(bundle), Some(host)) = (
@@ -2090,6 +2170,10 @@ fn a_real_vst3_instrument_is_a_node_like_any_other() {
     std::fs::create_dir_all(&dir).unwrap();
     #[cfg(unix)]
     std::os::unix::fs::symlink(&bundle, dir.join(bundle.file_name().unwrap())).unwrap();
+    // A symbolic link needs a privilege on Windows: a copy of the bundle (a
+    // folder, or one file in the old layout) instead.
+    #[cfg(not(unix))]
+    copy_all(&bundle, &dir.join(bundle.file_name().unwrap()));
     let env = [("OJ_PLUGHOST", host.as_str())];
     let (ok, said) = s.oj_with(&["plugins", "scan", "--dir", &s.path("vst3")], &env);
     assert!(ok, "{said}");

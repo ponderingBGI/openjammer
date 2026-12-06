@@ -242,6 +242,10 @@ fn plays_notes_and_keeps_its_state(path: &Path) {
         descriptor.uid
     );
     assert!(descriptor.param_count > 0);
+    assert!(
+        !descriptor.identity.is_empty(),
+        "a VST3 keeps its class id, which opens it"
+    );
     let mut plugin = HostedPlugin::load(descriptor, 48_000.0, 64).expect("JUCE instantiates VST3");
     plugin.activate(48_000.0, 64);
     plugin.start_processing();
@@ -254,9 +258,19 @@ fn plays_notes_and_keeps_its_state(path: &Path) {
                 sum += channel.iter().map(|s| f64::from(*s).powi(2)).sum::<f64>();
                 n += channel.len();
             }
+            // `process` replaces what is not finite before it is seen here:
+            // the latch of this very instance tells.
+            assert!(!plugin.take_output_fault(), "every sample finite");
         }
         (sum / n as f64).sqrt()
     };
+    // A block shorter than the prepared one, then a whole one again.
+    for frames in [17, 64] {
+        let mut outputs = vec![vec![0.0f32; frames]; channels];
+        let mut refs: Vec<&mut [f32]> = outputs.iter_mut().map(Vec::as_mut_slice).collect();
+        plugin.process(&[], &mut refs, frames);
+        assert!(!plugin.take_output_fault(), "a block of {frames} is finite");
+    }
     let instrument = descriptor.features.first().map(String::as_str) == Some("instrument");
     if instrument && descriptor.note_ports.audio_in > 0 {
         assert!(rms(&mut plugin, 40) < 1e-4, "silent before a note");
@@ -278,6 +292,24 @@ fn plays_notes_and_keeps_its_state(path: &Path) {
     plugin.stop_processing();
     let saved = plugin.save_state_blob();
     assert!(!saved.bytes.is_empty());
+    // Another state first, so that a restore that does nothing shows.
+    let (index, param) = descriptor
+        .params
+        .iter()
+        .enumerate()
+        .find(|(_, p)| p.flags & (1 << 2) == 0)
+        .expect("a parameter a person reaches");
+    let other = if param.default < 0.5 { 1.0 } else { 0.0 };
+    plugin.start_processing();
+    plugin.set_param(index as u16, other);
+    let _ = rms(&mut plugin, 4);
+    plugin.stop_processing();
+    assert_ne!(
+        plugin.save_state_blob(),
+        saved,
+        "{} at {other} is another state",
+        param.name
+    );
     plugin.restore_state(&saved.bytes);
     assert_eq!(plugin.save_state_blob(), saved, "state round trip");
     plugin.deactivate();

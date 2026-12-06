@@ -12,7 +12,7 @@
  *   `value`, `failed`, `print`, `problem`, `reloaded`, `audio muted|unmuted`,
  *   `underrun`, `played`, `midi opened|closed`, `missing`, `recorded` (a
  *   recorder's take), and for plugins `stopped`, `note`, `editor`, `edited`,
- *   `exposed`, `hidden`, `learned`; `transport <node> ...` when a transport
+ *   `exposed`, `hidden`, `learned`, `unlearned`; `transport <node> ...` when a transport
  *   moves; after `sync`, `stamped` / `layout stamped`.
  *
  * It keeps no truth of its own beyond what the engine said, and it has no UI
@@ -41,11 +41,14 @@ import {
     BLOB_PIECE,
     blobLines,
     parseAudioLine,
+    parseDeviceLine,
     parseInputLine,
+    quoteDevice,
     parseMissingLine,
     parsePluginLine,
     parseTimeLine,
     type CoreAudio,
+    type CoreDevice,
     type CoreInput,
     type CorePlugin,
     type CoreTime,
@@ -104,6 +107,11 @@ export interface CoreSessionEvents {
     layoutStamped: (line: string) => void;
     /** Someone muted the sound card or gave it the patch again (`audio muted|unmuted`). */
     muted: (muted: boolean) => void;
+    /**
+     * The device, input, rate or latency changed (`audio changed`): a client
+     * asked for it, or a device was lost and opened again. Ask `audio` anew.
+     */
+    audioChanged: () => void;
     /** The card was given silence because the engine was late (at most once a second). */
     underrun: (times: number, ms: number) => void;
     /** Another client, or a MIDI input of the computer (`midi:<n>`), played a note. */
@@ -127,6 +135,8 @@ export interface CoreSessionEvents {
      * kinds are read again by the session itself, so faces get the new port.
      */
     ports: (what: 'exposed' | 'hidden' | 'learned', ref: string) => void;
+    /** A client took a node's `learn` back (`unlearn`): the node waits for no control any more. */
+    unlearned: (node: string) => void;
     /**
      * A transport's status line, `transport <node> playing|paused|stopped|counting
      * position=... bar=... beat=... bpm=... meter=... frame=...`: said to every
@@ -201,6 +211,8 @@ const ANSWER_HEADS = new Set([
     'undo', 'is', 'kind', 'at', 'why', 'pixels', 'time', 'notes', 'blob',
     // `audio` answers a second line for the sound input; `plugins`, `params` and `learn` their own.
     'input', 'plugin', 'latency', 'param', 'learning', 'scanning',
+    // `devices` answers an `output` line for each device and an `input` line for each input.
+    'output',
 ]);
 
 interface Waiting {
@@ -228,10 +240,10 @@ export class CoreSession {
     private readonly listeners: Listeners = {
         status: new Set(), loaded: new Set(), op: new Set(), layout: new Set(), value: new Set(),
         failed: new Set(), print: new Set(), problem: new Set(), reloaded: new Set(),
-        stamped: new Set(), layoutStamped: new Set(), muted: new Set(), underrun: new Set(),
+        stamped: new Set(), layoutStamped: new Set(), muted: new Set(), audioChanged: new Set(), underrun: new Set(),
         played: new Set(), midi: new Set(), missing: new Set(), recorded: new Set(), stopped: new Set(),
         note: new Set(), editor: new Set(), edited: new Set(), ports: new Set(), transport: new Set(),
-        scanned: new Set(),
+        scanned: new Set(), unlearned: new Set(),
     };
     /** `left-out` lines heard since the last `scanned`. */
     private leftOut: Array<{ file: string; why: string }> = [];
@@ -496,6 +508,7 @@ export class CoreSession {
                 // `audio muted|unmuted` is said to everyone; `audio device=...`
                 // and `audio off` answer a request.
                 if (rest === 'muted' || rest === 'unmuted') this.emit('muted', rest === 'muted');
+                else if (rest === 'changed') this.emit('audioChanged');
                 else this.waiting[0]?.lines.push(said);
                 return;
             case 'underrun': {
@@ -583,6 +596,9 @@ export class CoreSession {
                 this.emit('ports', head, rest);
                 // The plugin kind has a port more or less: read the kinds again.
                 if (this.autoLoad) void this.load();
+                return;
+            case 'unlearned':
+                if (rest) this.emit('unlearned', rest);
                 return;
             default:
                 if (ANSWER_HEADS.has(head)) this.waiting[0]?.lines.push(said);
@@ -696,6 +712,40 @@ export class CoreSession {
     /** The device the patch plays on, or `null` when it is served without one. */
     async audio(): Promise<CoreAudio | null> {
         return audioOf(await this.request('audio'));
+    }
+
+    /**
+     * The sound devices of the engine's computer (`devices`): the outputs a
+     * patch can play on and the inputs it can hear, the one in use marked.
+     * `null` when the engine did not answer.
+     */
+    async devices(): Promise<{ outputs: CoreDevice[]; inputs: CoreDevice[] } | null> {
+        const answer = await this.request('devices');
+        if (!answer.ok) return null;
+        const outputs: CoreDevice[] = [];
+        const inputs: CoreDevice[] = [];
+        for (const line of answer.lines) {
+            const device = line.head === 'output' || line.head === 'input' ? parseDeviceLine(line.rest) : null;
+            if (device) (line.head === 'output' ? outputs : inputs).push(device);
+        }
+        return { outputs, inputs };
+    }
+
+    /**
+     * Move the running patch to another output (`device`), input (`input`,
+     * `off` for none), sample rate (`rate`, in Hz) or latency (`latency`, in
+     * ms). The engine opens the new one before letting the old one go, so a
+     * refusal changes nothing; the answer is the `audio` lines once it plays
+     * there.
+     */
+    async changeAudio(
+        what: 'device' | 'input' | 'rate' | 'latency',
+        value: string | number,
+    ): Promise<{ audio: CoreAudio | null; input: CoreInput | null; answer: CoreAnswer }> {
+        const text = typeof value === 'number' ? String(value) : quoteDevice(value);
+        const answer = await this.request(`audio ${what} ${text}`);
+        const input = answer.lines.find((l) => l.head === 'input');
+        return { audio: audioOf(answer), input: answer.ok && input ? parseInputLine(input.rest) : null, answer };
     }
 
     /** Give the card silence while the patch runs on, or the patch again. */

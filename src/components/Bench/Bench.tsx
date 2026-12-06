@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Banner, Button } from '@openjammer/oj-ui';
 import { useCanvasStore } from '../../store/canvasStore';
 import { useGraphStore } from '../../store/graphStore';
@@ -33,13 +34,15 @@ function CoreBench() {
     const plugins = useCoreLive((state) => state.plugins);
     const session = useCoreRuntime((state) => state.binding?.session);
     const ghost = useCanvasStore((state) => state.ghostMode);
+    // Past the first three, the rest are one press away: all of them, each with its own Show node.
+    const [all, setAll] = useState(false);
     const cards = coreBenchCards(plugins, (_node, kind) => {
         const plugin = session?.kinds.get(kind)?.plugin;
         return plugin ? { name: plugin.name, instrument: plugin.instrument } : undefined;
     });
     if (cards.length === 0) return null;
     if (ghost) return <button className="plugin-bench__ghost" type="button" aria-label={`${cards.length} plugin reports`}>{cards.length}</button>;
-    const visible = cards.slice(0, 3);
+    const visible = all ? cards : cards.slice(0, 3);
     return <aside className="plugin-bench" aria-label="Plugin reports">
         {visible.map((card) => {
             const words = coreBenchCopy(card);
@@ -55,7 +58,7 @@ function CoreBench() {
                 </>}
             />;
         })}
-        {cards.length > 3 && <button type="button" className="plugin-bench__more" onClick={() => showNode(cards[3]!.node)}>{cards.length - 3} more stopped</button>}
+        {cards.length > 3 && <button type="button" className="plugin-bench__more" aria-expanded={all} onClick={() => setAll((value) => !value)}>{all ? 'Show fewer' : `${cards.length - 3} more stopped`}</button>}
         <span className="sr-only" aria-live="polite">{cards.at(-1)?.pluginName} stopped — audio continues.</span>
     </aside>;
 }

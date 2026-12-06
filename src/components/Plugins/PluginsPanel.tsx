@@ -13,7 +13,7 @@ import { register as registerCommand } from '../../store/commandRegistry';
 import { useGraphStore } from '../../store/graphStore';
 import { useBindingSet, useModalKeymap } from '../../keymap/useKeymap';
 import './PluginsPanel.css';
-import { browserActionWord, defaultBrowserFamilies, filterBrowserItems, isBindableTrackVoice, type BrowserContext, type BrowserItem, type BrowserSource } from './browserModel';
+import { browserActionWord, defaultBrowserFamilies, familiesOf, filterBrowserItems, isBindableTrackVoice, type BrowserContext, type BrowserItem, type BrowserSource } from './browserModel';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { bindTrackVerbs } from '../../song/bindTrack';
 import { isCoreMode } from '../../core/coreSwitch';
@@ -94,6 +94,7 @@ function installedItem(plugin: PluginDescriptor, declarationOrder: number): Brow
     return {
         id: hostedPluginIdFor(plugin), name: plugin.name, vendor: plugin.vendor || 'Unknown maker',
         family: format === 'CLAP' ? familiesFromClapFeatures(plugin.features)[0] : undefined,
+        families: format === 'CLAP' ? familiesFromClapFeatures(plugin.features) : undefined,
         format, path: plugin.path, source: 'installed', reliability: plugin.reliability_note,
         descriptor: plugin, declarationOrder, benched: plugin.benched,
     };
@@ -149,7 +150,14 @@ export function PluginsPanel({ initiallyOpen = false, context = 'browse', trackI
 
     const close = useCallback(() => setOpen(false), []);
     useModalKeymap('plugins', open, useMemo(() => [{ actionId: 'panel.plugins', run: () => { close(); return true; } }], [close]));
-    useBindingSet(useMemo(() => ({ id: 'plugins-toggle-mounted', scope: 'global' as const, entries: [{ actionId: 'panel.plugins', run: () => { setBrowserContext('browse'); setOpen((value) => !value); return true; } }] }), []));
+    // As an open asked for by event: on the core, a sound wire chosen now is where Insert puts what is picked.
+    useBindingSet(useMemo(() => ({ id: 'plugins-toggle-mounted', scope: 'global' as const, entries: [{ actionId: 'panel.plugins', run: () => {
+        const next = contextOnCore('browse');
+        setBrowserContext(next);
+        setFamilies(defaultBrowserFamilies(next));
+        setOpen((value) => !value);
+        return true;
+    } }] }), [contextOnCore]));
 
     useEffect(() => {
         const onOpen = (event: Event) => {
@@ -274,7 +282,7 @@ export function PluginsPanel({ initiallyOpen = false, context = 'browse', trackI
         else void getInvoke()?.('plugin_quarantine_reset').then(scan);
     };
     const visible = useMemo(() => filterBrowserItems(items, query, source, families), [families, items, query, source]);
-    const availableFamilies = useMemo(() => PLUGIN_FAMILIES.filter((family) => items.some((item) => item.family === family)), [items]);
+    const availableFamilies = useMemo(() => PLUGIN_FAMILIES.filter((family) => items.some((item) => familiesOf(item).includes(family))), [items]);
     const action = browserActionWord(browserContext);
     const folderCount = dirs.length;
 

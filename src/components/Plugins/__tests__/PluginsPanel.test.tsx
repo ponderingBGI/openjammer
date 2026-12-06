@@ -5,6 +5,10 @@ const invokeMock = vi.fn();
 let tauriPresent = false;
 vi.mock('../../../ai/tauri', () => ({ isTauri: () => tauriPresent, getInvoke: () => tauriPresent ? invokeMock : null }));
 import { PluginsPanel } from '../PluginsPanel';
+import { _resetCoreModeForTests } from '../../../core/coreSwitch';
+import { useCoreRuntime } from '../../../core/coreRuntime';
+import { getBindingSets } from '../../../keymap/registry';
+import { useGraphStore } from '../../../store/graphStore';
 import { browserActionWord, defaultBrowserFamilies, filterBrowserItems, type BrowserItem } from '../browserModel';
 
 beforeEach(() => { tauriPresent = false; invokeMock.mockReset(); });
@@ -28,4 +32,26 @@ describe('Browser ranking', () => {
     ];
     it('puts built-ins before hosted results without alphabetizing', () => expect(filterBrowserItems(items, '', 'all', []).map((item) => item.id)).toEqual(['built', 'host']));
     it('ranks exact matches first', () => expect(filterBrowserItems(items, 'Zebra', 'all', [])[0]?.id).toBe('host'));
+});
+
+describe('the Browser shortcut on the core', () => {
+    afterEach(() => {
+        useCoreRuntime.setState({ binding: null, status: 'idle' });
+        useGraphStore.setState({ selectedConnectionIds: new Set(), connections: new Map() });
+        _resetCoreModeForTests();
+    });
+
+    it('opens to insert on the sound wire chosen when it is pressed', () => {
+        _resetCoreModeForTests(true);
+        const verb = { id: 'clap.com.acme.verb', dir: null, in: [{ name: 'audio', flow: 'stream', type: 'audio' }], out: [{ name: 'audio', flow: 'stream', type: 'audio' }], plugin: { format: 'clap', id: 'com.acme.verb', name: 'Big Verb', vendor: 'Acme', instrument: false, installed: true } };
+        const session = { kinds: new Map([[verb.id, verb]]), on: () => () => {}, scan: async () => ({ ok: true, lines: [], reasons: [] }) };
+        useCoreRuntime.setState({ binding: { session } as never, status: 'live' });
+        render(<PluginsPanel />);
+        // A sound wire is chosen after the panel was mounted, then the shortcut is pressed.
+        act(() => useGraphStore.setState({ connections: new Map([['out.audio', { id: 'out.audio', type: 'audio' } as never]]), selectedConnectionIds: new Set(['out.audio']) }));
+        const toggle = getBindingSets().find((set) => set.id === 'plugins-toggle-mounted')!.entries[0]!;
+        act(() => void toggle.run(new KeyboardEvent('keydown')));
+        expect(screen.getByRole('dialog', { name: 'Browser' })).toBeTruthy();
+        expect(screen.getAllByRole('button', { name: 'Insert' }).length).toBeGreaterThan(0);
+    });
 });
