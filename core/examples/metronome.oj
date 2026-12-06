@@ -1,0 +1,8 @@
+# A metronome: a transport at 96 BPM in 3/4 and a click that follows it.
+# The click has no wire into it: its `click` input follows the patch's one
+# ctl.transport. In a served patch, `oj tell <patch> transport stop` stops it.
+node clock ctl.transport bpm=96 per_bar=3
+node click audio.click
+node out   audio.out
+
+wire click.audio -> out.audio

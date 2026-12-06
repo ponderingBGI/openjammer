@@ -47,7 +47,21 @@ A note is not an op: it changes no file, has no undo and is not merged. A note s
 
 A sound card's input comes in through an `audio.in` node (`audio` mono from the card channel `channel`, `stereo` that channel and the next, `peak` and `rms`). Serve with `--input default` (or a name from `oj devices`) to hear it; a sound card needs an `oj` built with `--features cpal` (on Linux the ALSA headers first, as the README says), and without it only `null` and `--input-file` work; to test, use `--input-file IN.wav` with `--device null --capture OUT.wav` (two files: the capture writes over its own), or `oj render <patch> --input-file IN.wav`. Without those it is silent. A person's microphone is theirs: open it only when asked.
 
-`audio.looper` loops what it hears: triggers on `record` (first take, then a layer each time), `stop`, `play`, `undo` (the last layer) and `clear`; `length` ends the first take by itself, and a `ctl.pulse` wired to `beat` makes it start and end on the beat. Its `state` output says what it is doing (0 empty, 1 waiting for the beat, 2 recording, 3 playing, 4 recording a layer, 5 stopped). The loop is node state and survives edits; to start over, send `clear` rather than deleting the node.
+`audio.looper` loops what it hears: triggers on `record` (first take, then a layer each time), `stop`, `play`, `undo` (the last layer) and `clear`; `length` ends the first take by itself, and a `ctl.pulse` wired to `beat`, or the patch's one `ctl.transport` with no wire, makes it start and end on the beat. Its `state` output says what it is doing (0 empty, 1 waiting for the beat, 2 recording, 3 playing, 4 recording a layer, 5 stopped). The loop is node state and survives edits; to start over, send `clear` rather than deleting the node.
+
+## Keeping time
+
+A patch keeps time with one `ctl.transport` node: tempo (`bpm`, with `ramp` beats to glide), meter (`per_bar`, `unit`), `count_in` bars, a loop (`loop`, `loop_from`, `loop_to`, in beats) or a tempo map in `map` (`"tempo 0 120; tempo 16 140 ->; tempo 24 160; meter 0 4/4"`). A beat is a quarter note. It gives `beat`, `bar` and `click` triggers on their exact frames, and `playing`, `position`, `bpm`, `bar_number`, `beat_number` and a `phase` stream. It plays from the first frame unless `autoplay=0`, so a render plays it. `audio.click` is the metronome and needs no wire: an input that says `from=ctl.transport.<output>` in its manifest follows the patch's one transport by itself (with two transports, wire each such input). A kind of yours that wants the beat can say the same on its input.
+
+```bash
+oj tell song.oj transport                # what it is doing: transport <node> playing position=... frame=...
+oj tell song.oj transport stop           # back to where play started; again for beat 0
+oj tell song.oj transport play           # also pause, continue, seek <beats>
+oj tell song.oj transport tempo 128 4    # an op: set bpm (and ramp), kept in the patch
+oj tell song.oj transport meter 6/8      # also loop <from> <to>, loop off, count <bars>
+```
+
+To check timing, render with `audio.click length=0.002` and read where each click starts in the WAV, or wire `position` into a `ctl.probe`. `oj/host/ctl.transport/README.md` has every port.
 
 ## Layout
 

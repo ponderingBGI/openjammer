@@ -109,6 +109,8 @@ enum Target {
     Picture,
     /// `ctl.probe`, which a page reads with `watch`.
     Quiet,
+    /// `ctl.transport`: plays, and gives beats, as on the `oj` host.
+    Transport,
     /// A node that failed, or whose kind cannot run here.
     Silent,
 }
@@ -220,6 +222,8 @@ pub struct Stage {
     given: BTreeMap<[u8; 32], Blob>,
     /// The hashes whose bytes the page was told are missing.
     said_missing: BTreeSet<[u8; 32]>,
+    /// The transports of the patch, by node, which go on across an edit.
+    transports: oj_transport::Transports,
 }
 
 impl Stage {
@@ -430,6 +434,7 @@ impl Stage {
                 ("audio.recorder", _) => Target::Silent,
                 // Notes played live reach an engine, not a page.
                 ("keys.in" | "midi.in", _) => Target::Quiet,
+                ("ctl.transport", _) => Target::Transport,
                 (_, Some(k)) if !same(k) => {
                     why = Some(format!(
                         "its kind '{id}' changed since its module was loaded: load the module again"
@@ -481,6 +486,11 @@ impl Stage {
             self.release(k);
         }
         self.names = program.nodes.clone();
+        let transports = program.all_steps().filter_map(|step| {
+            let id = &program.kinds[step.kind as usize];
+            (id == "ctl.transport").then(|| program.nodes[step.node as usize].as_str())
+        });
+        self.transports.prepare(transports);
         let heard = program
             .steps
             .iter()
@@ -740,6 +750,14 @@ impl Stage {
                 return false;
             }
             Target::Quiet => return false,
+            Target::Transport => {
+                let node = self.node(step);
+                self.transports.run(&node, step, io);
+                for problem in core::mem::take(&mut self.transports.problems) {
+                    self.tell(format!("problem {problem}"));
+                }
+                return false;
+            }
             Target::Silent => {
                 abi::silence(step, io);
                 return false;

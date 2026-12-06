@@ -1216,6 +1216,7 @@ dependencies = [
  "libc",
  "midir",
  "oj-core",
+ "oj-transport",
  "oj-wire",
  "rtrb",
  "seccompiler",
@@ -1245,10 +1246,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "oj-transport"
+version = "0.0.0"
+dependencies = [
+ "libm",
+ "oj-core",
+]
+
+[[package]]
 name = "oj-web"
 version = "0.0.0"
 dependencies = [
  "oj-core",
+ "oj-transport",
 ]
 
 [[package]]

@@ -36,6 +36,8 @@ const HOST_KINDS: &[&str] = &[
     // `oj/host`, because there is no source to keep beside them.
     include_str!("../host/keys.in/kind.oj"),
     include_str!("../host/midi.in/kind.oj"),
+    // The transport: a patch's clock of beats, played from requests.
+    crate::transport::KIND,
 ];
 
 static HELPER: OnceLock<PathBuf> = OnceLock::new();
@@ -747,6 +749,9 @@ impl Library {
                         }
                         if let Some(input) = &p.follows {
                             let _ = write!(s, ",\"as\":{}", quote(input));
+                        }
+                        if let Some((kind, port)) = &p.shared {
+                            let _ = write!(s, ",\"from\":{}", quote(&format!("{kind}.{port}")));
                         }
                         if is_out {
                             let _ = write!(
