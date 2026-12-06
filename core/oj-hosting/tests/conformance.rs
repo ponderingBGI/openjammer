@@ -292,6 +292,24 @@ fn plays_notes_and_keeps_its_state(path: &Path) {
     plugin.stop_processing();
     let saved = plugin.save_state_blob();
     assert!(!saved.bytes.is_empty());
+    // Another state first, so that a restore that does nothing shows.
+    let (index, param) = descriptor
+        .params
+        .iter()
+        .enumerate()
+        .find(|(_, p)| p.flags & (1 << 2) == 0)
+        .expect("a parameter a person reaches");
+    let other = if param.default < 0.5 { 1.0 } else { 0.0 };
+    plugin.start_processing();
+    plugin.set_param(index as u16, other);
+    let _ = rms(&mut plugin, 4);
+    plugin.stop_processing();
+    assert_ne!(
+        plugin.save_state_blob(),
+        saved,
+        "{} at {other} is another state",
+        param.name
+    );
     plugin.restore_state(&saved.bytes);
     assert_eq!(plugin.save_state_blob(), saved, "state round trip");
     plugin.deactivate();
