@@ -139,6 +139,13 @@ fn read_wav(path: &Path) -> (Vec<f32>, usize) {
 }
 
 const GAIN: &str = "clap.org.openjammer.test.gain";
+
+/// How a process that aborted is said to have ended: by its signal on Unix,
+/// by its exit code elsewhere.
+#[cfg(unix)]
+const ABORTED: &str = " (signal 6 (abort))";
+#[cfg(not(unix))]
+const ABORTED: &str = " (";
 const TONE: &str = "clap.org.openjammer.test.tone";
 
 #[test]
@@ -154,7 +161,9 @@ fn a_scan_makes_kinds_of_plugins_and_survives_a_file_that_crashes() {
         "{said}"
     );
     assert!(
-        said.contains("crash-on-scan.clap: it crashed while loading (signal 6 (abort))"),
+        said.contains(&format!(
+            "crash-on-scan.clap: it crashed while loading{ABORTED}"
+        )),
         "the crashing file is left out and the scan goes on: {said}"
     );
     assert!(
@@ -1084,7 +1093,7 @@ fn a_plugin_that_crashes_stops_its_node_and_the_rest_plays_on() {
         "a stopped node fails the render, as a failed kind does"
     );
     assert!(
-        said.contains("node 'c' stopped: its plugin host ended (signal 6 (abort))"),
+        said.contains(&format!("node 'c' stopped: its plugin host ended{ABORTED}")),
         "{said}"
     );
     assert_eq!(got.len(), 48_000, "the whole second was rendered");
@@ -1318,6 +1327,8 @@ impl Drop for Serving<'_> {
     }
 }
 
+// Killed with a Unix signal.
+#[cfg(unix)]
 #[test]
 fn a_served_plugin_plays_stops_when_its_host_is_killed_and_restarts() {
     let s = Scratch::new("serve");

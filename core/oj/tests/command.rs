@@ -2173,7 +2173,12 @@ fn a_refused_swap_leaves_the_patch_as_it_was() {
     let ran = oj(&["tell", &patch, "kind d audio.sine"]);
     assert!(!ran.out.contains("op kind"), "{}", ran.out);
     let ran = oj(&["tell", &patch, "check"]);
-    assert!(!ran.out.contains("differs"), "{}", ran.out);
+    assert!(
+        ran.ok && !ran.out.contains("differs"),
+        "{} {}",
+        ran.out,
+        ran.err
+    );
 }
 
 #[test]
@@ -2202,7 +2207,12 @@ fn a_kind_op_swaps_a_node_in_place_and_says_what_it_dropped() {
     let ran = oj(&["check", &patch]);
     assert!(ran.ok, "{} {}", ran.out, ran.err);
     let ran = oj(&["tell", &patch, "check"]);
-    assert!(!ran.out.contains("differs"), "{}", ran.out);
+    assert!(
+        ran.ok && !ran.out.contains("differs"),
+        "{} {}",
+        ran.out,
+        ran.err
+    );
     // The values a sine has alike are kept: nothing is dropped.
     let ran = oj(&["tell", &patch, "kind osc audio.sine"]);
     assert_eq!(
