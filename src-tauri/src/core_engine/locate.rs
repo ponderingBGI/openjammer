@@ -239,6 +239,61 @@ pub fn find_core(places: &Places) -> Result<CoreFiles, String> {
     })
 }
 
+/// Copy the shipped kinds from the app's resources into a folder this person
+/// can write, and return the `OJ_HOME` to hand `oj` (the folder holding
+/// `kinds/`). `oj` keeps the modules it builds in `kinds/.cache`, beside the
+/// kinds, and an installed app's resources are read-only (`/usr/lib/...`,
+/// `Program Files`, a signed `.app`). Each start brings the copy up to date:
+/// kinds are written again, kinds no longer shipped are removed, and the
+/// built modules in `.cache` are kept (`oj` rebuilds one whose source changed).
+pub fn mirror_kinds(home: &Path, into: &Path) -> Result<PathBuf, String> {
+    let from = home.join("kinds");
+    let to = into.join("kinds");
+    let failed = |what: &Path, e: std::io::Error| {
+        format!("cannot copy the kinds to {}: {e}", what.display())
+    };
+    std::fs::create_dir_all(&to).map_err(|e| failed(&to, e))?;
+    let shipped: Vec<std::ffi::OsString> = std::fs::read_dir(&from)
+        .map_err(|e| failed(&from, e))?
+        .filter_map(Result::ok)
+        .filter(|entry| entry.path().is_dir() && entry.file_name() != ".cache")
+        .map(|entry| entry.file_name())
+        .collect();
+    for entry in std::fs::read_dir(&to)
+        .map_err(|e| failed(&to, e))?
+        .filter_map(Result::ok)
+    {
+        let name = entry.file_name();
+        if name != ".cache" && !shipped.contains(&name) {
+            let path = entry.path();
+            let gone = if path.is_dir() {
+                std::fs::remove_dir_all(&path)
+            } else {
+                std::fs::remove_file(&path)
+            };
+            gone.map_err(|e| failed(&path, e))?;
+        }
+    }
+    for name in &shipped {
+        copy_tree(&from.join(name), &to.join(name)).map_err(|e| failed(&to.join(name), e))?;
+    }
+    Ok(into.to_path_buf())
+}
+
+fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_tree(&entry.path(), &target)?;
+        } else if entry.path().extension().is_none_or(|e| e != "wasm") {
+            std::fs::copy(entry.path(), &target)?;
+        }
+    }
+    Ok(())
+}
+
 fn modified(path: &Path) -> Option<std::time::SystemTime> {
     std::fs::metadata(path).and_then(|m| m.modified()).ok()
 }
@@ -471,6 +526,33 @@ mod tests {
             error.contains(&dir.join("res/core/bin").display().to_string()),
             "{error}"
         );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn shipped_kinds_are_mirrored_where_oj_can_keep_its_builds() {
+        let dir = scratch("mirror");
+        let home = dir.join("resources/core");
+        touch(&home.join("kinds/audio.sine/kind.oj"));
+        touch(&home.join("kinds/audio.sine/kind.rs"));
+        touch(&home.join("kinds/ctl.lfo/kind.oj"));
+        touch(&home.join("kinds/ctl.lfo/stray.wasm"));
+        let into = dir.join("data/core");
+        assert_eq!(mirror_kinds(&home, &into).unwrap(), into);
+        assert!(into.join("kinds/audio.sine/kind.rs").is_file());
+        assert!(!into.join("kinds/ctl.lfo/stray.wasm").exists());
+        // oj's builds survive the next start; a kind no longer shipped does not.
+        touch(&into.join("kinds/.cache/audio.sine.0123.wasm"));
+        std::fs::remove_dir_all(home.join("kinds/ctl.lfo")).unwrap();
+        std::fs::write(home.join("kinds/audio.sine/kind.rs"), "changed").unwrap();
+        mirror_kinds(&home, &into).unwrap();
+        assert!(into.join("kinds/.cache/audio.sine.0123.wasm").is_file());
+        assert!(!into.join("kinds/ctl.lfo").exists());
+        assert_eq!(
+            std::fs::read_to_string(into.join("kinds/audio.sine/kind.rs")).unwrap(),
+            "changed"
+        );
+        assert!(mirror_kinds(&dir.join("nowhere"), &into).is_err());
         std::fs::remove_dir_all(dir).unwrap();
     }
 

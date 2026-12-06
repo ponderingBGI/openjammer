@@ -117,10 +117,25 @@ pub fn setup(app: &tauri::App, launch: &Launch) -> CoreState {
             documents: documents.clone(),
         }
     };
-    let files = match locate::find_core(&places) {
+    let mut files = match locate::find_core(&places) {
         Ok(files) => files,
         Err(reason) => return unavailable(reason),
     };
+    // Installed kinds are read-only; `oj` keeps its builds beside them.
+    let installed = places.resources.as_ref().map(|r| r.join("core"));
+    if places.env_oj_home.is_none() && files.oj_home.is_some() && files.oj_home == installed {
+        let mirrored = app
+            .path()
+            .app_local_data_dir()
+            .map_err(|e| e.to_string())
+            .and_then(|data| {
+                locate::mirror_kinds(&installed.clone().unwrap_or_default(), &data.join("core"))
+            });
+        match mirrored {
+            Ok(home) => files.oj_home = Some(home),
+            Err(reason) => return unavailable(reason),
+        }
+    }
     let patch = match first_patch(launch, remember_at.as_deref(), &documents) {
         Ok(patch) => patch,
         Err(reason) => return unavailable(reason),

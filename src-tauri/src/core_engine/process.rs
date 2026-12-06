@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
-/// How many of the engine's last lines are kept to explain a failure.
+/// How many of the engine's last error lines are kept to explain a failure.
 const KEPT_LINES: usize = 40;
 
 /// What it takes to start an engine.
@@ -273,7 +273,7 @@ fn describe(status: std::process::ExitStatus) -> String {
 }
 
 /// Read an engine's output a line at a time on a thread of its own: logged,
-/// the last kept, and the first `serving ` line of standard output signalled.
+/// the last error lines kept, and the first `serving ` line of standard output signalled.
 fn follow(
     stream: impl Read + Send + 'static,
     lines: Arc<Mutex<VecDeque<String>>>,
@@ -293,6 +293,10 @@ fn follow(
                 if let Some(tx) = ready.take() {
                     let _ = tx.send(());
                 }
+            }
+            // Only what it says on standard error explains a failure.
+            if !errors {
+                continue;
             }
             let mut kept = lines.lock().unwrap_or_else(|p| p.into_inner());
             if kept.len() == KEPT_LINES {
