@@ -757,6 +757,20 @@ fn more_with(plugin: &crate::plugins::Plugin, had: &str, index: u32, value: f32)
     Some(pairs.join("; "))
 }
 
+/// A `more` text without the pair of one parameter.
+fn more_without(plugin: &crate::plugins::Plugin, had: &str, index: u32) -> String {
+    let pairs: Vec<&str> = had
+        .split([';', '\n'])
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .filter(|pair| {
+            let (wanted, _) = crate::plugins::read_more(plugin, pair.as_bytes());
+            wanted.first().is_none_or(|(i, _)| *i != index)
+        })
+        .collect();
+    pairs.join("; ")
+}
+
 /// How often a parameter that an editor is changing becomes an op: often
 /// enough to be seen moving, seldom enough that a turned knob is not a
 /// flood of edits.
@@ -781,6 +795,13 @@ impl Service {
             let (param, value, held) = match edit.what {
                 Edited::Closed => {
                     self.tell_all(&format!("editor {} closed", edit.node));
+                    // A control held as the editor closed is let go of.
+                    for ((node, _), e) in self.editing.iter_mut() {
+                        if *node == edit.node {
+                            e.held = false;
+                            e.let_go = true;
+                        }
+                    }
                     continue;
                 }
                 Edited::Begin(param) => (param, None, Some(true)),
@@ -865,11 +886,12 @@ impl Service {
         for ((node, param), e) in self.editing.iter_mut() {
             let letting_go = !e.held;
             if let Some(value) = e.pending {
-                if letting_go || now.duration_since(e.made) >= EDIT_EVERY {
+                // Only a control let go of skips the wait: values that come
+                // with no gesture are as few as those of a held one.
+                if e.let_go || now.duration_since(e.made) >= EDIT_EVERY {
                     due.push((node.clone(), param.clone(), value));
                     e.pending = None;
                     e.made = now;
-                    e.made_one = true;
                 }
             }
             let settled = now.duration_since(e.changed) >= EDIT_SETTLES;
@@ -878,6 +900,21 @@ impl Service {
             }
         }
         due.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
+        // A wire a client made since the value came keeps its input: the
+        // value is not set behind it.
+        let patch = &self.patch;
+        due.retain(|(node, param, _)| {
+            let port = match param {
+                Param::Port(port) => port.as_str(),
+                Param::Index(_) => "more",
+            };
+            !patch
+                .wires
+                .iter()
+                .any(|w| w.to.node == *node && w.to.port == port)
+        });
+        let made: Vec<(String, Param)> =
+            due.iter().map(|(n, p, _)| (n.clone(), p.clone())).collect();
         let mut lines: Vec<String> = Vec::new();
         let mut more: Vec<(String, String)> = Vec::new();
         for (node, param, value) in due {
@@ -908,11 +945,21 @@ impl Service {
             lines.push(format!("set {node}.more {}", Const::Text(text)));
         }
         if !lines.is_empty() {
-            if let Err(problems) = self.ops(&lines) {
-                for problem in problems {
-                    self.tell_all(&format!(
-                        "problem the editor's change was not made: {problem}"
-                    ));
+            match self.ops(&lines) {
+                // Only a change that was made is undone.
+                Ok(_) => {
+                    for key in &made {
+                        if let Some(e) = self.editing.get_mut(key) {
+                            e.made_one = true;
+                        }
+                    }
+                }
+                Err(problems) => {
+                    for problem in problems {
+                        self.tell_all(&format!(
+                            "problem the editor's change was not made: {problem}"
+                        ));
+                    }
                 }
             }
         }
@@ -922,13 +969,39 @@ impl Service {
                 continue;
             };
             let (node, param) = key;
-            let port = match param {
-                Param::Port(port) => port,
-                Param::Index(_) => "more".to_string(),
-            };
-            let undo = match e.before {
-                Some(value) => format!("set {node}.{port} {value}"),
-                None => format!("unset {node}.{port}"),
+            let undo = match param {
+                Param::Port(port) => match e.before {
+                    Some(value) => format!("set {node}.{port} {value}"),
+                    None => format!("unset {node}.{port}"),
+                },
+                // Only this parameter's pair goes back to what it was: the
+                // others in `more` may have changed since.
+                Param::Index(index) => {
+                    let Some(plugin) = self.plugin(&node) else {
+                        continue;
+                    };
+                    let now = match self.constant(&node, "more") {
+                        Some(Const::Text(text)) => text,
+                        _ => String::new(),
+                    };
+                    let was = match &e.before {
+                        Some(Const::Text(text)) => {
+                            let (wanted, _) = crate::plugins::read_more(plugin, text.as_bytes());
+                            wanted.into_iter().find(|(i, _)| *i == index)
+                        }
+                        _ => None,
+                    };
+                    let text = match was {
+                        Some((_, value)) => more_with(plugin, &now, index, value),
+                        None => Some(more_without(plugin, &now, index)),
+                    };
+                    match text {
+                        Some(text) if !text.is_empty() => {
+                            format!("set {node}.more {}", Const::Text(text))
+                        }
+                        _ => format!("unset {node}.more"),
+                    }
+                }
             };
             self.tell_all(&format!("edited {node} {undo}"));
         }
@@ -1538,12 +1611,16 @@ impl Service {
             .plugins
             .save(node)
             .map_err(|e| vec![e])?;
+        // One turn for the bytes and the op that names them, so that a
+        // `blob gc` between the two cannot take the bytes away.
+        let _turn =
+            crate::turn(&self.path).map_err(|e| vec![format!("{}: {e}", self.path.display())])?;
         let hash = self.store.put(&bytes).map_err(|e| vec![e])?;
         let constant = Const::Blob {
             hash,
             name: format!("{node}.state"),
         };
-        self.op(&format!("set {node}.state {constant}"))
+        self.ops_in_turn(&[format!("set {node}.state {constant}")])
     }
 
     /// `missing` lines for every blob whose bytes are not here.
@@ -2158,6 +2235,13 @@ impl Service {
     /// Make several ops as one edit: the patch is rebuilt and written once,
     /// and every op is told. When one does not apply, none is made.
     fn ops(&mut self, lines: &[String]) -> Result<Vec<String>, Vec<String>> {
+        let _turn =
+            crate::turn(&self.path).map_err(|e| vec![format!("{}: {e}", self.path.display())])?;
+        self.ops_in_turn(lines)
+    }
+
+    /// [`Service::ops`], with the patch's turn already held.
+    fn ops_in_turn(&mut self, lines: &[String]) -> Result<Vec<String>, Vec<String>> {
         let mut parsed = Vec::with_capacity(lines.len());
         for line in lines {
             parsed.push(
@@ -2166,9 +2250,10 @@ impl Service {
                     .ok_or_else(|| vec!["empty op".to_string()])?,
             );
         }
-        let _turn =
-            crate::turn(&self.path).map_err(|e| vec![format!("{}: {e}", self.path.display())])?;
         self.catch_up("the op was not made")?;
+        // Taken back exactly, wires in their order, when the edit is not
+        // made: undoing a dropped wire would add it at the end.
+        let before = self.patch.clone();
         let mut undo: Vec<Op> = Vec::new();
         // What a `kind` op dropped, after the op: told, and not written.
         let mut told: Vec<Op> = Vec::new();
@@ -2182,18 +2267,12 @@ impl Service {
                     told.extend(dropped);
                 }
                 Err(e) => {
-                    for op in &undo {
-                        let _ = self.patch.apply(op);
-                    }
+                    self.patch = before;
                     return Err(vec![e.to_string()]);
                 }
             }
         }
-        let take_back = |service: &mut Service| {
-            for op in &undo {
-                let _ = service.patch.apply(op);
-            }
-        };
+        let take_back = |service: &mut Service| service.patch = before.clone();
         // A patch that a merge left not compiling takes any op that applies,
         // so that it can be mended one op at a time.
         let was_broken = self.broken;
@@ -2331,10 +2410,21 @@ impl Service {
         if ops.is_empty() {
             return Ok(Vec::new());
         }
+        // Clients are told what a `kind` op drops as ops of their own, as
+        // for a swap made here: the file leaves them out, a client that
+        // does not know the kinds needs them.
+        let mut told = Vec::with_capacity(ops.len());
+        let mut patch = self.patch.clone();
+        for op in &ops {
+            told.push(op.clone());
+            if let Ok((dropped, _)) = patch.apply_with(op, &self.specs) {
+                told.extend(dropped);
+            }
+        }
         self.patch = merged;
         let problems = self.rebuild().err().unwrap_or_default();
         self.broken = !problems.is_empty();
-        for op in &ops {
+        for op in &told {
             self.tell_all(&format!("op {op}"));
         }
         for problem in &problems {

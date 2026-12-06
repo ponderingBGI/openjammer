@@ -2160,6 +2160,23 @@ fn two_copies_edited_apart_merge_into_the_same_patch() {
 }
 
 #[test]
+fn a_refused_swap_leaves_the_patch_as_it_was() {
+    let scratch = Scratch::new("swap-refused");
+    let patch = scratch.write(
+        "swap.oj",
+        "node osc audio.saw\nnode d audio.distortion level=1.5\nnode out audio.out\n\
+         wire osc.audio -> d.audio\nwire d.audio -> out.audio\n",
+    );
+    let _serving = Serving::start(&patch, &[]);
+    // A sine has no audio input, so the first wire goes; and its level
+    // goes no higher than 1, so the swap is refused.
+    let ran = oj(&["tell", &patch, "kind d audio.sine"]);
+    assert!(!ran.out.contains("op kind"), "{}", ran.out);
+    let ran = oj(&["tell", &patch, "check"]);
+    assert!(!ran.out.contains("differs"), "{}", ran.out);
+}
+
+#[test]
 fn a_kind_op_swaps_a_node_in_place_and_says_what_it_dropped() {
     let scratch = Scratch::new("swap");
     let patch = scratch.write(
