@@ -1,7 +1,8 @@
 // The old app's built-in instrument voices. For each of sixteen families it
 // drew one note, middle C at 24 kHz, from a recipe of partials, and its
 // sampler played that note across the keyboard with an envelope. This kind
-// draws the same note when `family` changes and plays it the same way.
+// draws the same note and plays it the same way. When `family` changes the
+// new note is drawn a little each block, beside the one that sounds.
 
 /// Voices that can sound at once, as in the old sampler.
 const VOICES: usize = 16;
@@ -298,12 +299,17 @@ const RECIPES: [Recipe; 16] = [
     },
 ];
 
-/// One voice: its key, where it is in the note and how fast it moves, its
-/// envelope, how hard it was played, its brightness filter, and whether its
-/// key is down or held by the pedal.
+/// Frames of a note drawn for each frame a block plays, while a new family
+/// is drawn: 1,024 in a block of 64, a small part of its time.
+const DRAWN_PER_FRAME: usize = 16;
+
+/// One voice: its key, the drawn note it plays, where it is in the note and
+/// how fast it moves, its envelope, how hard it was played, its brightness
+/// filter, and whether its key is down or held by the pedal.
 #[derive(Clone, Copy)]
 pub struct Voice {
     key: u32,
+    buffer: u32,
     at: f64,
     step: f64,
     stage: u32,
@@ -316,21 +322,54 @@ pub struct Voice {
     started: u32,
 }
 
+/// A note being drawn: its family plus one (0: none), the next frame to
+/// draw, where each partial's decay has got to, the breath noise, the
+/// peak so far and the noise generator.
+#[derive(Clone, Copy)]
+pub struct Drawing {
+    family: u32,
+    at: u32,
+    fade: [f64; 8],
+    breath: f64,
+    peak: f64,
+    random: u32,
+}
+
 pub struct State {
-    /// The drawn note, its length, and its family plus one (0: none yet).
-    note: [f32; LONGEST],
-    length: u32,
+    /// Two drawn notes, each with its length and the gain that brings its
+    /// peak to 0.9. New notes play `current`, whose family plus one is
+    /// `drawn` (0: none yet); a new family is drawn into the other.
+    notes: [[f32; LONGEST]; 2],
+    lengths: [u32; 2],
+    gains: [f32; 2],
+    current: u32,
     drawn: u32,
+    drawing: Drawing,
     voices: [Voice; VOICES],
     count: u32,
 }
 
-/// Draw a family's note into `note`, as `synthesize` in `voiceSynth.ts` did:
-/// partials of middle C under an envelope, with vibrato, tremolo and breath
-/// where the recipe has them, then scaled so its peak is 0.9.
-fn draw(recipe: &Recipe, note: &mut [f32; LONGEST]) -> usize {
+/// Start drawing `family`'s note from its first frame.
+fn begin(family: usize) -> Drawing {
+    Drawing {
+        family: family as u32 + 1,
+        at: 0,
+        fade: [1.0; 8],
+        breath: 0.0,
+        peak: 0.0,
+        random: seed(RECIPES[family].name),
+    }
+}
+
+/// Draw up to `budget` more frames of a family's note into `note`, as
+/// `synthesize` in `voiceSynth.ts` did: partials of middle C under an
+/// envelope, with vibrato, tremolo and breath where the recipe has them.
+/// Returns true when the note is whole; its peak is then `drawing.peak`.
+fn draw(recipe: &Recipe, note: &mut [f32; LONGEST], drawing: &mut Drawing, budget: usize) -> bool {
     let frames = ((RATE * recipe.seconds) as usize).min(LONGEST);
-    let mut random = Mulberry(seed(recipe.name));
+    let from = drawing.at as usize;
+    let to = frames.min(from.saturating_add(budget));
+    let mut random = Mulberry(drawing.random);
     let sustained = recipe.partials.iter().any(|p| p.2 == 0.0);
     let release = if recipe.release > 0.0 {
         recipe.release
@@ -338,14 +377,14 @@ fn draw(recipe: &Recipe, note: &mut [f32; LONGEST]) -> usize {
         0.05
     };
     let release_start = recipe.seconds - release;
-    // Each partial's decay, one frame of it, and where it has got to.
-    let mut fade = [(1.0f64, 1.0f64); 8];
-    for (f, p) in fade.iter_mut().zip(recipe.partials) {
-        f.0 = if p.2 > 0.0 { exp(-p.2 / RATE) } else { 1.0 };
+    // Each partial's decay over one frame.
+    let mut fall = [1.0f64; 8];
+    for (f, p) in fall.iter_mut().zip(recipe.partials) {
+        *f = if p.2 > 0.0 { exp(-p.2 / RATE) } else { 1.0 };
     }
-    let mut breath = 0.0f64;
-    let mut peak = 0.0f64;
-    for (i, out) in note.iter_mut().take(frames).enumerate() {
+    let mut breath = drawing.breath;
+    let mut peak = drawing.peak;
+    for (i, out) in note.iter_mut().enumerate().take(to).skip(from) {
         let t = i as f64 / RATE;
         let mut shape = if t < recipe.attack {
             t / recipe.attack
@@ -363,15 +402,17 @@ fn draw(recipe: &Recipe, note: &mut [f32; LONGEST]) -> usize {
             1.0
         };
         let mut sum = 0.0;
-        for (f, &(multiple, amount, _)) in fade.iter_mut().zip(recipe.partials) {
+        for ((fade, fall), &(multiple, amount, _)) in
+            drawing.fade.iter_mut().zip(fall).zip(recipe.partials)
+        {
             let stretch = if recipe.stretch > 0.0 {
                 1.0 + recipe.stretch * multiple * multiple
             } else {
                 1.0
             };
             let hz = ROOT_HZ * multiple * stretch * vibrato;
-            sum += amount * f.1 * sin_turns(hz * t);
-            f.1 *= f.0;
+            sum += amount * *fade * sin_turns(hz * t);
+            *fade *= fall;
         }
         if recipe.noise > 0.0 {
             let white = random.next() * 2.0 - 1.0;
@@ -384,13 +425,20 @@ fn draw(recipe: &Recipe, note: &mut [f32; LONGEST]) -> usize {
             peak = v.abs();
         }
     }
+    drawing.at = to as u32;
+    drawing.breath = breath;
+    drawing.peak = peak;
+    drawing.random = random.0;
+    to == frames
+}
+
+/// The gain that scales a drawn note's peak to 0.9.
+fn gain_for(peak: f64) -> f32 {
     if peak > 0.0 {
-        let gain = 0.9 / peak;
-        for out in note.iter_mut().take(frames) {
-            *out = (*out as f64 * gain) as f32;
-        }
+        (0.9 / peak) as f32
+    } else {
+        1.0
     }
-    frames
 }
 
 /// The FNV-1a hash of a name, as `stableSeed` worked it out.
@@ -418,11 +466,43 @@ impl Mulberry {
 
 pub fn process(state: &mut State, p: &Ports) {
     let family = (p.value(IN_FAMILY) + 0.5) as usize % RECIPES.len();
-    if state.drawn != family as u32 + 1 {
-        state.length = draw(&RECIPES[family], &mut state.note) as u32;
-        state.drawn = family as u32 + 1;
+    let wanted = family as u32 + 1;
+    if state.drawn == 0 {
+        // Nothing has played yet, so nothing can be cut short: the first
+        // note is drawn whole, and a note on the first frame sounds.
+        let mut drawing = begin(family);
+        let current = state.current as usize;
+        draw(&RECIPES[family], &mut state.notes[current], &mut drawing, LONGEST);
+        state.lengths[current] = drawing.at;
+        state.gains[current] = gain_for(drawing.peak);
+        state.drawn = wanted;
+    } else if state.drawn == wanted {
+        // Back to the family that sounds: stop any drawing.
+        state.drawing.family = 0;
+    } else {
+        // Another family is drawn into the other note a little each block,
+        // while new notes still play the family that sounds. Voices of the
+        // other note, from two families ago, stop when it is drawn over.
+        let other = 1 - state.current;
+        if state.drawing.family != wanted {
+            state.drawing = begin(family);
+            for voice in state.voices.iter_mut() {
+                if voice.buffer == other {
+                    voice.stage = IDLE;
+                    voice.level = 0.0;
+                }
+            }
+        }
+        let budget = p.frames.max(1) * DRAWN_PER_FRAME;
+        let note = &mut state.notes[other as usize];
+        if draw(&RECIPES[family], note, &mut state.drawing, budget) {
+            state.lengths[other as usize] = state.drawing.at;
+            state.gains[other as usize] = gain_for(state.drawing.peak);
+            state.current = other;
+            state.drawn = wanted;
+            state.drawing.family = 0;
+        }
     }
-    let note = &state.note[..state.length as usize];
     let rate = p.sample_rate;
     let attack = step_for(p.value(IN_ATTACK), rate);
     let sustain = p.value(IN_SUSTAIN);
@@ -458,6 +538,7 @@ pub fn process(state: &mut State, p: &Ports) {
                     let semitones = key as f32 + transpose - ROOT_KEY;
                     state.voices[at] = Voice {
                         key,
+                        buffer: state.current,
                         at: 0.0,
                         step: exp2(semitones as f64 / 12.0) * RATE / rate as f64,
                         stage: ATTACK,
@@ -495,7 +576,9 @@ pub fn process(state: &mut State, p: &Ports) {
             if voice.stage == IDLE {
                 continue;
             }
-            let gain = envelope(voice, attack, decay, sustain, fall);
+            let buffer = voice.buffer as usize;
+            let note = &state.notes[buffer][..state.lengths[buffer] as usize];
+            let gain = envelope(voice, attack, decay, sustain, fall) * state.gains[buffer];
             let whole = voice.at as usize;
             let part = (voice.at - whole as f64) as f32;
             let x = if whole + 1 < note.len() {

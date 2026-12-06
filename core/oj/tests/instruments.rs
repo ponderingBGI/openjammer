@@ -1941,7 +1941,7 @@ fn the_reference_voices_are_the_old_apps_voices() {
 
 #[test]
 fn every_voice_plays_as_the_old_sampler_played_the_old_voice() {
-    let scratch = Scratch::new("voices");
+    let scratch = Scratch::new("families");
     // Two overlapping notes, one above and one below middle C, let go
     // before the end of the drawn note; the defaults of the old sampler.
     let vel = |v: f32| ((v * 65535.0 + 0.5) as u32) as f32 / 65535.0;
@@ -1978,6 +1978,64 @@ fn every_voice_plays_as_the_old_sampler_played_the_old_voice() {
         let worst = apart(&out, &want);
         assert!(worst < 1e-4, "{}: {worst} from the old sound", old.0);
         assert!(peak(&out) > 0.1, "{}", old.0);
+    }
+}
+
+fn voice_patch(voice: &str, notes: &str, family: &str) -> String {
+    format!(
+        "node keys test.notes {notes}\nnode v audio.voice {voice}\n{family}node out audio.out\n\
+         wire keys.notes -> v.notes\nwire v.audio -> out.audio\n"
+    )
+}
+
+/// `family` going from 0 to 1 at 0.5 s.
+const KEYS_TO_PIANO: &str = "node fam test.step low=0 high=1 at=0.5\nwire fam.value -> v.family\n";
+
+#[test]
+fn a_new_family_sounds_for_the_notes_after_it_is_drawn_and_the_old_rings_on() {
+    let scratch = Scratch::new("voicechange");
+    let render = |voice: &str, notes: &str, family: &str| {
+        scratch.render(&voice_patch(voice, notes, family), &[], "3")
+    };
+    // Keys from 0 s to 1 s, with the change to piano at 0.5 s, and a second
+    // note at 2 s.
+    let changed = render(
+        "",
+        "key=60 off=1 key2=67 count2=1 on2=2 off2=2.6",
+        KEYS_TO_PIANO,
+    );
+    // The note held through the change is the keys note it began as.
+    let keys = render("family=0", "key=60 off=1", "");
+    assert!(
+        peak(&keys[24_000..48_000]) > 0.02,
+        "still sounding at the change"
+    );
+    let first = apart(&changed[..90_000], &keys[..90_000]);
+    assert!(first < 1e-6, "{first} from the keys note");
+    // The note after it is piano, as in a render of piano alone.
+    let piano = render("family=1", "key=67 on=2 off=2.6", "");
+    assert!(peak(&piano[96_000..]) > 0.1);
+    let second = apart(&changed[96_000..], &piano[96_000..]);
+    assert!(second < 1e-6, "{second} from the piano note");
+}
+
+#[test]
+fn a_new_family_is_drawn_over_many_blocks() {
+    let scratch = Scratch::new("voicedraw");
+    let render = |voice: &str, notes: &str, family: &str| {
+        scratch.render(&voice_patch(voice, notes, family), &[], "1.5")
+    };
+    // Piano's note is 48,000 frames at 24 kHz: drawn 16 frames for each
+    // frame played, it is ready 3,000 frames (62.5 ms) after the change. A
+    // note 10 ms after the change still plays keys; one 0.2 s after plays
+    // piano.
+    for (on, family, name) in [(0.51, 0, "keys"), (0.7, 1, "piano")] {
+        let notes = format!("key=64 on={on} off=1");
+        let changed = render("", &notes, KEYS_TO_PIANO);
+        let alone = render(&format!("family={family}"), &notes, "");
+        assert!(peak(&alone) > 0.1);
+        let gap = apart(&changed, &alone);
+        assert!(gap < 1e-6, "a note at {on} s is {gap} from {name}");
     }
 }
 
