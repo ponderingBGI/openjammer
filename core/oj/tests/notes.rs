@@ -243,7 +243,16 @@ fn a_note_is_heard_on_its_frame_its_off_ends_it_and_nothing_is_written() {
     assert!(ok && said.is_empty(), "{said:?}");
     let (ok, said) = client.ask(&format!("note keys off 69 at={off}"));
     assert!(ok, "{said:?}");
-    while client.now() < off + RATE / 2 {
+    let waited = Instant::now();
+    loop {
+        let now = client.now();
+        if now >= off + RATE / 2 {
+            break;
+        }
+        assert!(
+            waited.elapsed() < Duration::from_secs(30),
+            "the engine stopped at frame {now}"
+        );
         std::thread::sleep(Duration::from_millis(50));
     }
     assert_eq!(client.count("notes", "late"), "0");

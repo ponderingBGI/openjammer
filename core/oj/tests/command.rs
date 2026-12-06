@@ -3701,8 +3701,11 @@ fn served_patches_say_what_they_lack_and_fetch_it_from_each_other_when_linked() 
         bytes
     );
 
-    // A blob set on one side reaches the other with its bytes.
-    let more = wav_file(1, 48_000, false, &[0.25; 2000]);
+    // A blob set on one side reaches the other with its bytes, in more than
+    // one piece.
+    let samples: Vec<f32> = (0..200_000).map(|i| (i % 200) as f32 / 400.0).collect();
+    let more = wav_file(1, 48_000, false, &samples);
+    assert!(more.len() > oj::blobs::PIECE);
     let source = scratch.0.join("more.wav");
     std::fs::write(&source, &more).unwrap();
     let ran = oj_with(

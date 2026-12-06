@@ -80,9 +80,31 @@ impl Serving {
     /// Say `stop` and wait for the engine to end. It must end by itself,
     /// soon, and well.
     fn stop(mut self, patch: &str) {
-        let (ok, said) = oj(&["tell", patch, "stop"]);
-        assert!(ok, "{said}");
+        // The whole stop is held to the time, the asking too: a `tell` that
+        // is never answered fails the test, not hangs it.
         let asked = Instant::now();
+        let mut tell = Command::new(env!("CARGO_BIN_EXE_oj"))
+            .args(["tell", patch, "stop"])
+            .env("OJ_STORE", "")
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .expect("oj tell runs");
+        let told = loop {
+            if let Some(status) = tell.try_wait().unwrap() {
+                break status;
+            }
+            if asked.elapsed() > Duration::from_secs(10) {
+                let _ = tell.kill();
+                let _ = tell.wait();
+                panic!("stop was not answered");
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        let output = tell.wait_with_output().unwrap();
+        let said = String::from_utf8_lossy(&output.stdout).into_owned()
+            + &String::from_utf8_lossy(&output.stderr);
+        assert!(told.success(), "{said}");
         loop {
             if let Some(status) = self.0.try_wait().unwrap() {
                 assert!(status.success(), "the engine ended with {status}");
@@ -182,7 +204,10 @@ fn a_played_patch_is_heard_as_it_renders_in_time_and_stops_when_told() {
     let rendered = scratch.path("rendered.wav");
     let (ok, said) = oj(&["render", &patch, "--seconds", &seconds, "--out", &rendered]);
     assert!(ok, "{said}");
-    let (_, expected) = wav(&rendered);
+    let (rendered_channels, expected) = wav(&rendered);
+    // The render covers all that was heard: zip stops at the shorter.
+    assert_eq!(rendered_channels, 2);
+    assert!(expected.len() >= heard.len(), "{} rendered", expected.len());
     for (i, (got, want)) in heard.iter().zip(&expected).enumerate() {
         let want = oj::sound::clip(*want);
         assert!(
@@ -249,11 +274,32 @@ fn an_edit_while_playing_leaves_no_gap_in_the_sound() {
     let (channels, heard) = wav(&capture);
     assert_eq!(channels, 2);
     assert!(heard.as_chunks::<2>().0.iter().all(|[l, r]| l == r));
-    let late = &heard[heard.len() - 9600..];
+    // The last tenth of a second is the edited patch: 220 and 330 Hz, and
+    // none of the 440 Hz it started with.
+    let late: Vec<f32> = heard[heard.len() - 9600..]
+        .iter()
+        .step_by(2)
+        .copied()
+        .collect();
+    let (low, added, first) = (tone(&late, 220.0), tone(&late, 330.0), tone(&late, 440.0));
     assert!(
-        late.iter().any(|s| s.abs() > 0.05),
-        "the edited patch sounds"
+        low > 0.05 && added > 0.02 && first < 0.01,
+        "the edited patch sounds: 220 Hz at {low}, 330 Hz at {added}, 440 Hz at {first}"
     );
+}
+
+/// How loud the tone of `hz` is in `samples` at 48 kHz, which hold a whole
+/// number of its periods. It measures; it makes no sound, so the platform's
+/// sine is close enough.
+#[allow(clippy::disallowed_methods)]
+fn tone(samples: &[f32], hz: f64) -> f64 {
+    let (mut re, mut im) = (0.0, 0.0);
+    for (i, s) in samples.iter().enumerate() {
+        let turn = std::f64::consts::TAU * hz * i as f64 / 48_000.0;
+        re += *s as f64 * turn.cos();
+        im += *s as f64 * turn.sin();
+    }
+    2.0 * (re * re + im * im).sqrt() / samples.len() as f64
 }
 
 #[test]
