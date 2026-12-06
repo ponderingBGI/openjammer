@@ -42,6 +42,11 @@ pub fn take_latency_rescan_request() -> bool {
     LATENCY_RESCAN_REQUESTED.swap(false, Ordering::AcqRel)
 }
 
+/// What a plugin asked its host's main loop to wait on: file descriptors
+/// (with what to wait for: 1 read, 2 write, 4 error) and timers (an id and a
+/// period in milliseconds).
+pub type MainThreadWaits = (Vec<(i32, u32)>, Vec<(u32, u32)>);
+
 /// The live, backend-specific half of a hosted plugin. The RT-safe
 /// [`crate::node::PluginHostNode`] owns one and forwards `DspInstance` calls to
 /// it. `process` is on the audio thread and MUST NOT allocate or lock — backends
@@ -161,7 +166,7 @@ pub trait HostedBackend: Send {
     /// The file descriptors the plugin asked to be told about (with what to
     /// wait for: 1 read, 2 write, 4 error) and the timers it asked for (an id
     /// and a period in milliseconds), for a host's main loop to wait on.
-    fn main_thread_waits(&self) -> (Vec<(i32, u32)>, Vec<(u32, u32)>) {
+    fn main_thread_waits(&self) -> MainThreadWaits {
         (Vec::new(), Vec::new())
     }
 

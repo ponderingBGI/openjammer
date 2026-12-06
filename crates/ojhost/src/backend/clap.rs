@@ -49,7 +49,7 @@ use std::sync::Arc;
 
 use clack_host::prelude::*;
 
-use super::{EditorBackend, HostedBackend, HostedEvent, ParamGesture};
+use super::{EditorBackend, HostedBackend, HostedEvent, MainThreadWaits, ParamGesture};
 use crate::descriptor::{
     HostedAudioPort, HostedParam, HostedPortConfig, PluginDescriptor, PluginFormat, PortCounts,
 };
@@ -1125,7 +1125,7 @@ impl HostedBackend for ClapBackend {
     }
 
     fn drain_param_gestures(&mut self, into: &mut Vec<ParamGesture>) {
-        into.extend(self.pending_gestures.drain(..));
+        into.append(&mut self.pending_gestures);
     }
 
     fn editor_open(&mut self, title: &str) -> Result<(), String> {
@@ -1195,7 +1195,7 @@ impl HostedBackend for ClapBackend {
         false
     }
 
-    fn main_thread_waits(&self) -> (Vec<(i32, u32)>, Vec<(u32, u32)>) {
+    fn main_thread_waits(&self) -> MainThreadWaits {
         let waits = self.signals.waits();
         (waits.fds.clone(), waits.timers.clone())
     }

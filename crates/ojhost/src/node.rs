@@ -18,7 +18,7 @@ use ojcore::{DspInstance, ParamDecl, PluginLoader, PluginManifest, PortDecl, Pro
 use ojcore::{DspKind, ExtId, LatencyExt, StateSave, TailExt, UiKind};
 use ojproto::PrimitiveKind;
 
-use crate::backend::{self, HostedBackend, HostedEvent, ParamGesture};
+use crate::backend::{self, HostedBackend, HostedEvent, MainThreadWaits, ParamGesture};
 use crate::descriptor::PluginDescriptor;
 use crate::error::HostError;
 
@@ -224,7 +224,7 @@ impl HostedPlugin {
 
     /// The descriptors and timers the plugin wants its host's main loop to
     /// wait on.
-    pub fn main_thread_waits(&self) -> (Vec<(i32, u32)>, Vec<(u32, u32)>) {
+    pub fn main_thread_waits(&self) -> MainThreadWaits {
         self.backend.main_thread_waits()
     }
 
