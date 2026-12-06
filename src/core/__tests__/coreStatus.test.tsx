@@ -82,6 +82,16 @@ describe('CoreStatusHost', () => {
         expect(window.location.hash).toBe('#n3wword');
     });
 
+    it('offers the new door while it keeps retrying, for an engine started again on another port', () => {
+        const fake = fakeBinding();
+        useCoreRuntime.setState({ binding: fake.binding, status: 'retrying', detail: 'the engine is not answering' });
+        render(<CoreStatusHost />);
+        expect(screen.getByText('Reconnecting to the engine')).toBeTruthy();
+        fireEvent.change(screen.getByLabelText('New engine door'), { target: { value: 'ws://127.0.0.1:42000 fr3sh' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Reconnect' }));
+        expect(fake.retarget).toHaveBeenCalledWith({ url: 'ws://127.0.0.1:42000', word: 'fr3sh' });
+    });
+
     it('says why when the switch is on but the address cannot be used, with no engine to talk to', () => {
         useCoreRuntime.setState({ binding: null, status: 'closed', detail: 'core=1 needs engine=<address of the WebSocket door> (from <patch>.ws)' });
         render(<CoreStatusHost />);

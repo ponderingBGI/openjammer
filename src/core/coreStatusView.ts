@@ -13,7 +13,11 @@ export interface CoreStatusView {
     tone: 'warning' | 'danger' | 'info';
     title: string;
     message: string;
-    /** The engine turned the word away: ask for the new door. */
+    /**
+     * Offer to paste a new door: the engine turned the word away, or it is not
+     * answering at this door (started again on another port, the old one stays
+     * unreachable). Retries go on until a new door is given.
+     */
     askForDoor: boolean;
 }
 
@@ -29,8 +33,8 @@ export function statusView(status: CoreStatus, detail?: string): CoreStatusView 
             return {
                 tone: 'warning',
                 title: 'Reconnecting to the engine',
-                message: `${detail ? `${capital(detail)}. ` : ''}Trying again; edits made until it answers are not kept.`,
-                askForDoor: false,
+                message: `${detail ? `${capital(detail)}. ` : ''}Trying again; edits made until it answers are not kept. If the engine was started again elsewhere, paste its new door.`,
+                askForDoor: true,
             };
         case 'refused':
             return {
