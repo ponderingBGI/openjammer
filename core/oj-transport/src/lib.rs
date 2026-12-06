@@ -307,10 +307,17 @@ impl Transport {
                 .map(|text| Map::parse(&String::from_utf8_lossy(text), rate));
             match read {
                 Some(Ok(mut map)) => {
-                    self.given_meters = !map.meters().is_empty();
-                    if !self.given_meters {
+                    // A map without meters keeps the meters the inputs made;
+                    // when the map before had its own, the inputs give the
+                    // meter again, as when the map is taken away.
+                    let own = !map.meters().is_empty();
+                    if !own && self.given_meters {
+                        let inputs = Map::constant(rate, 120.0, settings.per_bar, settings.unit);
+                        map.take_meters(&inputs);
+                    } else if !own {
                         map.take_meters(&self.map);
                     }
+                    self.given_meters = own;
                     self.map = map;
                     self.given = true;
                 }
@@ -1049,5 +1056,62 @@ mod tests {
             bars,
             [(0, 1.0), (96_000, 2.0), (168_000, 3.0), (240_000, 4.0)]
         );
+    }
+
+    /// The meter a transport is in at its playhead, as `n/d`.
+    fn meter(t: &Transport) -> String {
+        let m = t.map().meter_at(t.position());
+        format!("{}/{}", m.per_bar, m.unit)
+    }
+
+    #[test]
+    fn the_inputs_give_the_meter_again_when_a_map_drops_its_meters() {
+        // What replaces a map in 7/8, with the inputs at 3/4 all along.
+        let after = [
+            Some("tempo 0 120"),
+            Some(""),
+            None,
+            Some("tempo 0 nonsense"),
+        ];
+        for then in after {
+            let mut t = Transport::new(RATE);
+            let mut heard = Heard::default();
+            let mut s = settings(120.0);
+            s.per_bar = 3;
+            s.map = Some(Blob::from("tempo 0 120; meter 0 7/8".as_bytes()));
+            run(&mut t, &s, &mut heard, 48_000, 64);
+            assert_eq!(meter(&t), "7/8");
+            s.map = then.map(|text| Blob::from(text.as_bytes()));
+            run(&mut t, &s, &mut heard, 64, 64);
+            assert_eq!(meter(&t), "3/4", "after {then:?}");
+            assert!(t.status().contains("meter=3/4"), "{}", t.status());
+            // The bars that follow have three quarters.
+            let from = heard.bars.len();
+            run(&mut t, &s, &mut heard, 24_000 * 7, 64);
+            let bars: Vec<u64> = heard.bars[from..].iter().map(|b| b.0).collect();
+            assert!(bars.len() >= 2, "after {then:?}: {bars:?}");
+            assert!(
+                bars.windows(2).all(|w| w[1] - w[0] == 72_000),
+                "after {then:?}: {bars:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_map_without_meters_keeps_the_meter_the_inputs_made() {
+        // A meter the inputs changed mid-song is kept when a tempo-only map
+        // takes over, and when another tempo-only map follows it.
+        let mut t = Transport::new(RATE);
+        let mut heard = Heard::default();
+        let mut s = settings(120.0);
+        run(&mut t, &s, &mut heard, 24_000 * 5, 64);
+        s.per_bar = 3;
+        run(&mut t, &s, &mut heard, 64, 64);
+        for text in ["tempo 0 120", "tempo 0 90"] {
+            s.map = Some(Blob::from(text.as_bytes()));
+            run(&mut t, &s, &mut heard, 64, 64);
+            assert_eq!(meter(&t), "3/4", "{text}");
+            assert_eq!(t.map().meters().len(), 2, "{text}: bar 1 is still 4/4");
+        }
     }
 }

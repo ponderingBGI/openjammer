@@ -27,7 +27,7 @@ wire click.audio -> out.audio
 | `count_in` | bars to count before playing: the `click` sounds, `counting` is 1 and the playhead waits |
 | `loop`, `loop_from`, `loop_to` | with `loop` at 1 and `loop_to` above `loop_from`, the playhead goes back to `loop_from` on the frame it reaches `loop_to`. A playhead that is already past `loop_to` plays on |
 | `autoplay` | 1 (the default) plays from the node's first block, so a render plays from frame 0; 0 waits for `play` |
-| `map` | a tempo map as text; empty for none. While it is given it sets the tempo, and the meter when it has meter lines; `bpm` and `ramp` are not heard |
+| `map` | a tempo map as text; empty for none. While it is given it sets the tempo, and the meter when it has meter lines (without them `per_bar` and `unit` give the meter); `bpm` and `ramp` are not heard |
 
 A tempo map has one change a line, or a part between `;`:
 
