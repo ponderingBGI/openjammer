@@ -24,6 +24,8 @@ const kind = {
     in: [
         { name: 'audio', flow: 'stream', type: 'audio' },
         ...Array.from({ length: 10 }, (_, i) => param(`level_${i + 1}`)),
+        // One exposed past the first 128 ports.
+        param('level_131'),
         param('ramp'),
         { name: 'more', flow: 'value', type: 'text' },
         { name: 'state', flow: 'value', type: 'bytes' },
@@ -32,13 +34,14 @@ const kind = {
     plugin: { id: 'test.many', name: 'Test Many', vendor: 'Openjammer', format: 'clap', instrument: false, installed: true },
 } as unknown as Kind;
 
-const PARAMS: CoreParam[] = Array.from({ length: 10 }, (_, i) => ({ index: i, name: `level_${i + 1}`, port: true }));
+const PARAMS: CoreParam[] = [...Array.from({ length: 10 }, (_, i) => ({ index: i, name: `level_${i + 1}`, port: true })), { index: 130, name: 'level_131', port: true }];
 const node = { id: 'm', type: 'core', position: { x: 0, y: 0 }, data: {} } as unknown as GraphNode;
 
 type Listener = (...args: unknown[]) => void;
 let listeners: Map<string, Set<Listener>>;
 let asked: string[];
 let answer: (line: string) => Promise<CoreAnswer>;
+let listing: CoreParam[];
 let off: () => void;
 
 const said = (event: string, ...args: unknown[]) => {
@@ -50,7 +53,8 @@ beforeEach(() => {
     listeners = new Map();
     asked = [];
     answer = async () => ok;
-    const patch = docFromLines(['node m clap.test.many level_2=0.5']);
+    listing = PARAMS;
+    const patch = docFromLines(['node m clap.test.many level_2=0.5', 'node n clap.test.many']);
     const session = {
         patch,
         kinds: new Map([[kind.id, kind]]),
@@ -63,7 +67,7 @@ beforeEach(() => {
             asked.push(line);
             return answer(line);
         },
-        params: async () => PARAMS,
+        params: async () => listing,
     };
     useCoreRuntime.setState({ binding: { session } as never, status: 'live' });
     useCoreLive.setState({ plugins: { m: { node: 'm', kind: kind.id, state: 'running', latency: 0, late: 0, editor: true, confined: true, said: 'Test Many' } } });
@@ -73,6 +77,7 @@ beforeEach(() => {
 afterEach(() => {
     cleanup();
     off();
+    useCorePlugins.setState({ pinned: {}, dropped: {} });
     useCoreLive.setState({ plugins: {} });
     useCoreRuntime.setState({ binding: null, status: 'idle' });
 });
@@ -107,6 +112,53 @@ describe('CorePluginFace', () => {
         });
         expect(lists().on).toContain('level_1');
         expect(useCorePlugins.getState().dropped).toEqual({});
+    });
+
+    it('gives a port past the first ones back to the engine only when no other node of the kind has it on its face', async () => {
+        useCorePlugins.setState({ pinned: { m: ['level_131'], n: ['level_131'] } });
+        render(<CorePluginFace node={node} kind={kind} driven={{}} />);
+        fireEvent.click(screen.getByRole('button', { name: /More/ }));
+        await screen.findByRole('list', { name: 'On the node' });
+        await act(async () => {
+            fireEvent.click(screen.getByRole('button', { name: 'Take Level 131 off the node' }));
+        });
+        expect(lists().off).toContain('level_131');
+        expect(asked).not.toContain('hide m level_131');
+        // Put back, then taken off with no other node holding it: hidden.
+        await act(async () => {
+            fireEvent.click(screen.getByRole('button', { name: 'Put Level 131 on the node' }));
+        });
+        act(() => useCorePlugins.setState({ pinned: { m: ['level_131'] } }));
+        await act(async () => {
+            fireEvent.click(screen.getByRole('button', { name: 'Take Level 131 off the node' }));
+        });
+        expect(asked).toContain('hide m level_131');
+    });
+
+    it('says a plugin has no parameters once the list is read, not that it is reading them', async () => {
+        listing = [];
+        render(<CorePluginFace node={node} kind={kind} driven={{}} />);
+        fireEvent.click(screen.getByRole('button', { name: /More/ }));
+        expect(await screen.findByText('This plugin has no parameters.')).toBeInTheDocument();
+        expect(screen.queryByText('Reading the parameters…')).toBeNull();
+    });
+
+    it('keeps Space and Enter on its buttons, away from the canvas keymap', async () => {
+        const canvas = vi.fn();
+        window.addEventListener('keydown', canvas);
+        try {
+            render(<CorePluginFace node={node} kind={kind} driven={{}} />);
+            // The parameters it reads on its own first.
+            await act(async () => {});
+            fireEvent.keyDown(screen.getByRole('button', { name: /More/ }), { key: ' ' });
+            fireEvent.keyDown(screen.getByRole('button', { name: 'Learn' }), { key: 'Enter' });
+            expect(canvas).not.toHaveBeenCalled();
+            // Any other key still reaches it.
+            fireEvent.keyDown(screen.getByRole('button', { name: 'Learn' }), { key: 'k' });
+            expect(canvas).toHaveBeenCalledTimes(1);
+        } finally {
+            window.removeEventListener('keydown', canvas);
+        }
     });
 
     it('keeps a parameter the patch sets or a wire drives on the face', async () => {
