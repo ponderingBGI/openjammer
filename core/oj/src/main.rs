@@ -513,6 +513,11 @@ fn apply_op(path: &Path, line: &str, args: &Args) -> Outcome {
     // written back, so the file never receives an op that was checked
     // against something else, and nobody else writes it in between.
     let _turn = oj::turn(path).map_err(|e| vec![format!("{}: {e}", path.display())])?;
+    apply_op_in_turn(path, line, args)
+}
+
+/// [`apply_op`] for a caller that holds the patch's turn.
+fn apply_op_in_turn(path: &Path, line: &str, args: &Args) -> Outcome {
     let mut text =
         std::fs::read_to_string(path).map_err(|e| vec![format!("{}: {e}", path.display())])?;
     let op = Op::parse(line)
@@ -674,8 +679,14 @@ fn freeze(path: &Path, args: &Args) -> Outcome {
     // A frozen patch travels with the folders beside it, so the bytes it
     // names that lie only in the shared folder are copied beside it too.
     if let Some(shared) = oj::blobs::shared_dir() {
-        for line in oj::blobs::bring(path, &patch, &shared) {
+        let brought = oj::blobs::bring(path, &patch, &shared);
+        for line in brought.said {
             println!("{line}");
+        }
+        // The shared copy is still there, so the patch plays here: but it
+        // would not where it is taken.
+        if !brought.failed.is_empty() {
+            return Err(brought.failed);
         }
     }
     let mut store = oj::blobs::Store::beside(path);
@@ -969,8 +980,12 @@ fn merge(path: &Path, other: Option<&Path>, args: &Args) -> Outcome {
     if let (Some(other), false) = (other, oj::layout::is_layout(path)) {
         let text = std::fs::read_to_string(path).unwrap_or_default();
         if let Ok(patch) = Patch::parse(&text) {
-            for line in oj::blobs::bring(path, &patch, &oj::blobs::own_dir(other)) {
+            let brought = oj::blobs::bring(path, &patch, &oj::blobs::own_dir(other));
+            for line in brought.said {
                 println!("{line}");
+            }
+            for line in brought.failed {
+                eprintln!("problem: {line}");
             }
         }
     }
@@ -1155,6 +1170,12 @@ fn blob_add(path: &Path, file: &Path, port: Option<&str>, args: &Args) -> Outcom
             .ok_or_else(|| vec!["there is no shared folder: set OJ_BLOBS to one".to_string()])?,
         false => oj::blobs::own_dir(path),
     };
+    // Set on a port, the bytes are kept and named in one turn of the
+    // patch, so `oj blob gc` never finds them named by nothing.
+    let _turn = match port {
+        Some(_) => Some(oj::turn(path).map_err(|e| vec![format!("{}: {e}", path.display())])?),
+        None => None,
+    };
     let hash = oj::blobs::put_in(&dir, &bytes).map_err(|e| vec![e])?;
     let constant = oj_core::Const::Blob {
         hash,
@@ -1162,7 +1183,7 @@ fn blob_add(path: &Path, file: &Path, port: Option<&str>, args: &Args) -> Outcom
     };
     println!("kept {} bytes in {}", bytes.len(), dir.display());
     match port {
-        Some(port) => apply_op(path, &format!("set {port} {constant}"), args),
+        Some(port) => apply_op_in_turn(path, &format!("set {port} {constant}"), args),
         None => {
             println!("{constant}");
             Ok(())
@@ -1203,7 +1224,7 @@ fn blob_check(path: &Path) -> Outcome {
             );
         }
     }
-    let used = oj::blobs::used(path, &patch);
+    let used = oj::blobs::used(path, &patch).map_err(|e| vec![e])?;
     for hash in oj::blobs::listed(&store.own) {
         if !used.contains(&hash) {
             println!(
@@ -1222,9 +1243,14 @@ fn blob_check(path: &Path) -> Outcome {
 
 /// Remove the stored bytes beside a patch that nothing names.
 fn blob_gc(path: &Path) -> Outcome {
+    // In the patch's turn: an edit that names a blob is either in what is
+    // read here, or made after the collection.
+    let _turn = oj::turn(path).map_err(|e| vec![format!("{}: {e}", path.display())])?;
     let patch = read_patch(path)?;
     let own = oj::blobs::own_dir(path);
-    let used = oj::blobs::used(path, &patch);
+    // A log that cannot be read stops it: what only the log names would
+    // be taken for unused.
+    let used = oj::blobs::used(path, &patch).map_err(|e| vec![e])?;
     let mut removed = 0;
     for hash in oj::blobs::listed(&own) {
         if used.contains(&hash) {

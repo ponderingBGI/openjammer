@@ -3884,3 +3884,94 @@ fn a_node_put_in_while_served_has_its_blob_from_its_first_run() {
     let ran = oj(&["tell", &patch, "watch f.seen"]);
     assert!(ran.out.starts_with("value f.seen 1000\n"), "{}", ran.out);
 }
+
+#[test]
+fn freezing_says_when_the_bytes_could_not_be_put_beside_the_patch() {
+    let scratch = Scratch::new("blob-freeze-fails");
+    let bytes = wav_file(1, 48_000, false, &[0.5; 100]);
+    let hex = oj::hash::hex(&oj::hash::of(&bytes));
+    let shared = scratch.0.join("shared");
+    std::fs::create_dir_all(&shared).unwrap();
+    std::fs::write(shared.join(&hex), &bytes).unwrap();
+    let patch = scratch.write("song.oj", &format!("{SAMPLER}set s.sample blob:{hex}\n"));
+    // Where the bytes beside the patch go, a file lies: nothing can be put.
+    std::fs::write(format!("{patch}.blobs"), "in the way").unwrap();
+    let shared = shared.display().to_string();
+    let ran = oj_with(&[("OJ_BLOBS", shared.as_str())], &["freeze", &patch]);
+    assert!(!ran.ok, "{}{}", ran.out, ran.err);
+    assert!(ran.err.contains(&hex), "{}", ran.err);
+}
+
+#[test]
+fn collecting_keeps_every_blob_when_the_merge_log_cannot_be_read() {
+    let scratch = Scratch::new("blob-gc-log");
+    let patch = scratch.write("song.oj", SAMPLER);
+    let bytes = b"only the log names these";
+    let hex = oj::hash::hex(&oj::hash::of(bytes));
+    std::fs::create_dir_all(format!("{patch}.blobs")).unwrap();
+    std::fs::write(format!("{patch}.blobs/{hex}"), bytes).unwrap();
+    std::fs::write(format!("{patch}.log"), "this is not a merge log\n").unwrap();
+    let ran = oj_blobs(&["blob", "gc", &patch]);
+    assert!(!ran.ok, "{}", ran.out);
+    assert!(ran.err.contains(".log"), "{}", ran.err);
+    assert!(Path::new(&format!("{patch}.blobs/{hex}")).exists());
+}
+
+#[test]
+fn merging_mends_damaged_bytes_from_the_other_copy() {
+    let scratch = Scratch::new("blob-mend");
+    let bytes = wav_file(1, 48_000, false, &[0.5; 100]);
+    let hex = oj::hash::hex(&oj::hash::of(&bytes));
+    let text = format!("{SAMPLER}set s.sample blob:{hex}\n");
+    let here = scratch.write("here/song.oj", &text);
+    let there = scratch.write("there/song.oj", &text);
+    std::fs::create_dir_all(format!("{here}.blobs")).unwrap();
+    std::fs::write(format!("{here}.blobs/{hex}"), b"damaged").unwrap();
+    std::fs::create_dir_all(format!("{there}.blobs")).unwrap();
+    std::fs::write(format!("{there}.blobs/{hex}"), &bytes).unwrap();
+    let ran = oj_blobs(&["merge", &here, &there]);
+    assert!(ran.ok, "{}", ran.err);
+    assert_eq!(std::fs::read(format!("{here}.blobs/{hex}")).unwrap(), bytes);
+}
+
+#[test]
+fn collecting_and_adding_blobs_wait_for_the_patch_s_turn() {
+    let scratch = Scratch::new("blob-turn");
+    let patch = scratch.write("song.oj", SAMPLER);
+    let unused = b"nothing names these";
+    let hex = oj::hash::hex(&oj::hash::of(unused));
+    std::fs::create_dir_all(format!("{patch}.blobs")).unwrap();
+    std::fs::write(format!("{patch}.blobs/{hex}"), unused).unwrap();
+    let sample = wav_file(1, 48_000, false, &[0.5; 100]);
+    let added = oj::hash::hex(&oj::hash::of(&sample));
+    let file = scratch.0.join("kick.wav");
+    std::fs::write(&file, &sample).unwrap();
+    let start = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_oj"))
+            .args(args)
+            .env("OJ_STORE", "")
+            .env("OJ_BLOBS", "")
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap()
+    };
+    // Someone edits the patch: whatever names a blob now is not seen by a
+    // collection that has read the patch already, so it waits.
+    let turn = oj::turn(Path::new(&patch)).unwrap();
+    let mut gc = start(&["blob", "gc", &patch]);
+    let file = file.display().to_string();
+    let mut add = start(&["blob", "add", &patch, &file, "s.sample"]);
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert!(gc.try_wait().unwrap().is_none(), "gc did not wait");
+    assert!(Path::new(&format!("{patch}.blobs/{hex}")).exists());
+    // The bytes of an added blob are kept only in the turn that names
+    // them, so a collection never finds them named by nothing.
+    assert!(!Path::new(&format!("{patch}.blobs/{added}")).exists());
+    drop(turn);
+    assert!(gc.wait().unwrap().success());
+    assert!(add.wait().unwrap().success());
+    assert!(!Path::new(&format!("{patch}.blobs/{hex}")).exists());
+    assert!(Path::new(&format!("{patch}.blobs/{added}")).exists());
+    let text = std::fs::read_to_string(&patch).unwrap();
+    assert!(text.contains(&added), "{text}");
+}

@@ -214,39 +214,59 @@ pub fn listed(dir: &Path) -> Vec<[u8; 32]> {
 }
 
 /// Every hash a patch and its merge log name. Content that only the log
-/// names may still come back with a merge, so it counts as used.
-pub fn used(path: &Path, patch: &Patch) -> BTreeSet<[u8; 32]> {
+/// names may still come back with a merge, so it counts as used. A log
+/// that is there but cannot be read is an error: what it names is not
+/// known, so nothing may be taken for unused.
+pub fn used(path: &Path, patch: &Patch) -> Result<BTreeSet<[u8; 32]>, String> {
     let mut all: BTreeSet<[u8; 32]> = named(patch).into_keys().collect();
-    let log = std::fs::read_to_string(crate::sync::log_file(path)).unwrap_or_default();
-    if let Ok(doc) = oj_core::Doc::parse(&log) {
-        for stamped in doc.ops() {
-            let value = match &stamped.op {
-                oj_core::Op::Set { value, .. } => Some(value),
-                _ => None,
-            };
-            let sets = match &stamped.op {
-                oj_core::Op::Node { sets, .. } => sets.iter().map(|(_, v)| v).collect(),
-                _ => Vec::new(),
-            };
-            for value in value.into_iter().chain(sets) {
-                if let Const::Blob { hash, .. } = value {
-                    all.insert(*hash);
-                }
+    let file = crate::sync::log_file(path);
+    let log = match std::fs::read_to_string(&file) {
+        Ok(log) => log,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(format!("{}: {e}", file.display())),
+    };
+    let doc = oj_core::Doc::parse(&log).map_err(|errors| {
+        let first = errors.first().map(ToString::to_string).unwrap_or_default();
+        format!("{}: cannot be read: {first}", file.display())
+    })?;
+    for stamped in doc.ops() {
+        let value = match &stamped.op {
+            oj_core::Op::Set { value, .. } => Some(value),
+            _ => None,
+        };
+        let sets = match &stamped.op {
+            oj_core::Op::Node { sets, .. } => sets.iter().map(|(_, v)| v).collect(),
+            _ => Vec::new(),
+        };
+        for value in value.into_iter().chain(sets) {
+            if let Const::Blob { hash, .. } = value {
+                all.insert(*hash);
             }
         }
     }
-    all
+    Ok(all)
+}
+
+/// What [`bring`] did: a line for each blob it copied, and one for each
+/// it could not.
+#[derive(Debug, Default)]
+pub struct Brought {
+    /// The blobs copied.
+    pub said: Vec<String>,
+    /// The blobs that were to be copied and could not be.
+    pub failed: Vec<String>,
 }
 
 /// Copy into the patch's own folder the bytes it names that lie only in
 /// `from`, a folder of stored bytes such as the shared one or another
-/// copy's. Each is checked. Returns a line for each that was copied.
-pub fn bring(path: &Path, patch: &Patch, from: &Path) -> Vec<String> {
+/// copy's, or that lie damaged in its own. Each is checked.
+pub fn bring(path: &Path, patch: &Patch, from: &Path) -> Brought {
     let own = own_dir(path);
-    let mut said = Vec::new();
+    let mut brought = Brought::default();
     for (hash, named) in named(patch) {
         let name = hash::hex(&hash);
-        if own.join(&name).is_file() {
+        let whole = std::fs::read(own.join(&name)).is_ok_and(|b| hash::of(&b) == hash);
+        if whole {
             continue;
         }
         let Ok(bytes) = std::fs::read(from.join(&name)) else {
@@ -255,15 +275,18 @@ pub fn bring(path: &Path, patch: &Patch, from: &Path) -> Vec<String> {
         if hash::of(&bytes) != hash {
             continue;
         }
-        if put_in(&own, &bytes).is_ok() {
-            said.push(format!(
-                "took {} from {}",
-                describe(&hash, Some(&named)),
-                from.display()
-            ));
+        let what = describe(&hash, Some(&named));
+        match put_in(&own, &bytes) {
+            Ok(_) => brought
+                .said
+                .push(format!("took {what} from {}", from.display())),
+            Err(e) => brought.failed.push(format!(
+                "{what} was not copied beside {}: {e}",
+                path.display()
+            )),
         }
     }
-    said
+    brought
 }
 
 /// A line for each hash of `patch` whose bytes could not be had.
