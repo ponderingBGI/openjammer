@@ -1,6 +1,6 @@
 # audio.limiter
 
-Keeps a sound under `ceiling`. Below half the ceiling a sample passes exactly as it is; above that it is bent along a curve towards three quarters of the ceiling, which it reaches as the sample reaches the ceiling, and from the ceiling up it is held at the ceiling. So the curve steps by a quarter of the ceiling there: a sound that crosses the ceiling jumps, and a sound that only nears it is held under three quarters of it. A sample that is not a number, or is infinite, comes out as silence.
+Keeps a sound under `ceiling`. Below half the ceiling a sample passes exactly as it is; above that it is bent along a curve towards three quarters of the ceiling, which it approaches as the sample approaches the ceiling, and from the ceiling up it is held at the ceiling. So the curve steps by a quarter of the ceiling there: a sound that crosses the ceiling jumps, and a sound that only nears it is held under three quarters of it. A sample that is not a number, or is infinite, comes out as silence.
 
 - It has no memory and no time constants: it shapes each sample on its own, so it adds no delay and no pumping. Driven hard it distorts, as a clipper does.
 - Mono or stereo; each side is shaped on its own.
