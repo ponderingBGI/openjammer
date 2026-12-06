@@ -24,6 +24,8 @@ const HOST_KINDS: &[&str] = &[
     include_str!("../host/audio.out/kind.oj"),
     // What a sound card's input takes, in a served patch.
     include_str!("../host/audio.in/kind.oj"),
+    // A stream recorded into stored bytes.
+    include_str!("../host/audio.recorder/kind.oj"),
     "kind ctl.probe\nclock own\nin rate value default=50 min=1 max=1000 unit=Hz\n\
      in a value\nin b value\nin c value\nin d value",
     "kind ctl.print\nclock own\nin rate value default=10 min=1 max=1000 unit=Hz\n\
@@ -847,6 +849,13 @@ fn read(dir: &Path) -> Result<Found, String> {
             "the folder must be named after its kind, '{}'",
             spec.id
         ));
+    }
+    if spec.host {
+        return Err(
+            "kind.oj: only the kinds oj runs itself say 'host'; a kind in a folder is built \
+             from its source or run by a worker"
+                .to_string(),
+        );
     }
     if spec.worker.is_empty() && !spec.needs.is_empty() {
         return Err(

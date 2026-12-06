@@ -160,6 +160,8 @@ oj blob gc song.oj                         # remove the files beside the patch t
 
 `oj blob gc` keeps what the patch or its merge log names, since a merge may bring that back. Nothing else removes stored bytes.
 
+`audio.recorder` makes them: a served patch keeps each take in `song.oj.blobs` as it is made and says `recorded <node> blob:<hash>:<node>.wav <seconds>`, and `oj render --takes DIR` writes them out. A take is made off the audio clock, which is why that host kind may give bytes from a node with a stream port: its manifest says `host`, which only the kinds `oj` runs itself may say.
+
 `audio.sample` is the shipped kind that reads them: it plays a WAV of 16-bit whole numbers or 32-bit floats, mono or stereo, from the start each time a trigger arrives. `examples/kick.oj` plays a kick drum kept in `examples/kick.oj.blobs`.
 
 ### Events
@@ -214,6 +216,7 @@ out audio  stream formats=as:audio   # gives what it was given
 | `audio.soundfont` | plays notes on a SoundFont 2 blob, a preset of a bank: zones, loops, envelopes, LFOs, filter (the old app's SoundFont node) |
 | `audio.voice` | the old app's drawn instrument voices (keys, piano, strings, reed, ...) in sixteen families, played across the keyboard with no sample file (the old keys, strings and winds nodes) |
 | `audio.string` | a plucked string (Karplus-Strong) with sixteen voices, damping and a gate (the old app's Karplus String, its pluck and bass voices) |
+| `audio.recorder` | records a stream into a WAV kept as a blob, between a `start` and a `stop` trigger or while `gate` is open, at most `seconds` long; a host kind (`oj/host/audio.recorder/README.md`) |
 | `audio.lowpass`, `audio.filter` | filter: a gentle low-pass, and a resonant low-pass, high-pass, band-pass or notch |
 | `audio.distortion`, `audio.delay`, `audio.reverb` | a soft clip, an echo with feedback, a room (Freeverb) |
 | `audio.gain`, `audio.mix`, `audio.pan`, `audio.mono`, `audio.widen` | level, sum, place in stereo, convert channels |

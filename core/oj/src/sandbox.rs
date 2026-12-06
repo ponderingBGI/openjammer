@@ -121,6 +121,8 @@ enum Target {
     Notes(crate::notes::Source),
     /// The host's `audio.in`: gives what the sound input took.
     In,
+    /// The host's `audio.recorder`: records a stream into stored bytes.
+    Recorder,
     /// A job run by the worker program with this index.
     Worker(usize),
     /// A node of a plugin kind, run by a plugin host process.
@@ -297,6 +299,8 @@ pub struct Sandbox {
     pub input: crate::input::Block,
     /// The meter of each `audio.in` node, by node id.
     in_meters: HashMap<String, oj_core::level::Meter>,
+    /// The `audio.recorder` nodes and the takes they made.
+    pub recorders: crate::recorder::Recorders,
     /// The `audio.out` node that runs first in a block. It starts the block's
     /// samples and every other one adds to them.
     first_out: Option<u32>,
@@ -362,6 +366,7 @@ impl Sandbox {
             outlets: HashMap::new(),
             input: crate::input::Block::default(),
             in_meters: HashMap::new(),
+            recorders: Default::default(),
             channels: 1,
             probed: Vec::new(),
             printed: Vec::new(),
@@ -393,6 +398,7 @@ impl Sandbox {
                 (None, _) if id == "ctl.print" => Target::Print,
                 (None, _) if id == "picture.out" => Target::Picture,
                 (None, _) if id == "audio.in" => Target::In,
+                (None, _) if id == "audio.recorder" => Target::Recorder,
                 (None, _) if id == "keys.in" => Target::Notes(crate::notes::Source::Keys),
                 (None, _) if id == "midi.in" => Target::Notes(crate::notes::Source::Midi),
                 (None, _) if found.plugin.is_some() => {
@@ -556,6 +562,11 @@ impl Sandbox {
             .filter(|step| matches!(targets[step.kind as usize], Target::In))
             .map(|step| program.nodes[step.node as usize].as_str())
             .collect();
+        let recorders = program.all_steps().filter_map(|step| {
+            let recorder = matches!(targets[step.kind as usize], Target::Recorder);
+            recorder.then(|| program.nodes[step.node as usize].as_str())
+        });
+        self.recorders.prepare(recorders);
         self.in_meters
             .retain(|node, _| ins.contains(&node.as_str()));
         for node in ins {
@@ -731,6 +742,10 @@ impl Runner for Sandbox {
                 return self.notes.run(node, source, step, io);
             }
             Target::In => return self.hear_input(step, io),
+            Target::Recorder => {
+                let node = &self.node_ids[step.node as usize];
+                return self.recorders.run(node, step, io);
+            }
             Target::Worker(_) => return self.run_job(plan, step, io),
             Target::Plugin => {
                 let node = &self.node_ids[step.node as usize];

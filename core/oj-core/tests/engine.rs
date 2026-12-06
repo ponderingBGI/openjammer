@@ -1077,3 +1077,17 @@ fn a_stream_of_several_channels_keeps_them_apart() {
         ]
     );
 }
+
+#[test]
+fn only_a_host_kind_gives_bytes_from_the_audio_clock() {
+    let text = "kind rec\nin audio stream\nout take value bytes";
+    let errors = parse_kind(text).unwrap_err();
+    assert!(
+        errors[0].to_string().contains("value ports only"),
+        "{errors:?}"
+    );
+    let kind = parse_kind(&format!("{text}\nhost")).unwrap();
+    assert!(kind.host && kind.outs[0].is_blob());
+    assert!(!parse_kind("kind k\nout a value").unwrap().host);
+    assert!(parse_kind("kind k\nhost now").is_err());
+}

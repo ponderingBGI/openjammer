@@ -16,10 +16,11 @@ oj: run Openjammer patches
                                          --formats what each wire carries and
                                          the converters put on wires
   oj render <patch> [--seconds N] [--out FILE.wav] [--values FILE.csv] [--pictures DIR] [--rate HZ]
-           [--input-file FILE.wav]
+           [--input-file FILE.wav] [--takes DIR]
                                        run a patch on the offline clock; --values
                                          writes what its ctl.probe nodes read;
-                                         --input-file is what audio.in hears
+                                         --input-file is what audio.in hears;
+                                         --takes keeps what audio.recorder took
   oj op <patch> <op ...>               apply one op to a patch file, e.g.
                                          oj op song.oj set lp.cutoff 800
   oj fmt <patch>                       rewrite a patch as its shortest op list
@@ -119,6 +120,7 @@ struct Args {
     shared: bool,
     values: Option<PathBuf>,
     pictures: Option<PathBuf>,
+    takes: Option<PathBuf>,
     seconds: f32,
     rate: u32,
     out: Option<PathBuf>,
@@ -146,6 +148,7 @@ fn parse_args() -> Result<Args, String> {
         shared: false,
         values: None,
         pictures: None,
+        takes: None,
         seconds: 2.0,
         rate: 48_000,
         out: None,
@@ -170,6 +173,7 @@ fn parse_args() -> Result<Args, String> {
             "--out" => args.out = Some(value("--out")?.into()),
             "--values" => args.values = Some(value("--values")?.into()),
             "--pictures" => args.pictures = Some(value("--pictures")?.into()),
+            "--takes" => args.takes = Some(value("--takes")?.into()),
             "--tcp" => args.tcp = Some(value("--tcp")?),
             "--ws" => args.ws = Some(value("--ws")?),
             "--listen" => {
@@ -502,6 +506,26 @@ fn run_render(path: &Path, args: &Args) -> Outcome {
     }
     for print in &done.prints {
         println!("{:.3} s  {}: {}", print.seconds, print.node, print.text);
+    }
+    for (n, take) in done.takes.iter().enumerate() {
+        let hash = oj::hash::hex(&take.hash);
+        let Some(dir) = &args.takes else {
+            println!(
+                "{}: a take of {:.3} s, blob:{hash}; add --takes DIR to keep the takes",
+                take.node, take.seconds
+            );
+            continue;
+        };
+        let file = dir.join(format!("{}-{}.wav", take.node, n + 1));
+        std::fs::create_dir_all(dir)
+            .and_then(|()| std::fs::write(&file, &take.bytes))
+            .map_err(|e| vec![format!("{}: {e}", file.display())])?;
+        println!(
+            "wrote {} ({:.3} s, blob:{hash}), the take of {}",
+            file.display(),
+            take.seconds,
+            take.node
+        );
     }
     for picture in &done.pictures {
         let Some(dir) = &args.pictures else {

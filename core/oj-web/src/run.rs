@@ -411,6 +411,9 @@ impl Stage {
                 // A sound card's input reaches an engine, not a page: the
                 // node is silent there.
                 ("audio.in", _) => Target::Silent,
+                // A take is made by an engine, which keeps it beside the
+                // patch: a page records nothing.
+                ("audio.recorder", _) => Target::Silent,
                 // Notes played live reach an engine, not a page.
                 ("keys.in" | "midi.in", _) => Target::Quiet,
                 (_, Some(k)) if !same(k) => {

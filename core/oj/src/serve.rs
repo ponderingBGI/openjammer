@@ -390,6 +390,10 @@ pub fn serve(
     // A served patch is heard as it is made: a plugin that is late is let
     // go for that block rather than waited for.
     player.sandbox.plugins.live = true;
+    // A take is made off the engine's thread, and kept beside the patch
+    // by its hash as soon as it is.
+    player.sandbox.recorders.live = true;
+    player.sandbox.recorders.keep_in = Some(crate::blobs::own_dir(path));
     crate::plugins::keep(path, &loaded.patch, &loaded.library);
     // The bytes the patch names are in place before anything runs.
     let mut store = crate::blobs::Store::beside(path);
@@ -1209,6 +1213,12 @@ impl Service {
             for fault in std::mem::take(&mut self.player.sandbox.faults) {
                 self.tell_all(&format!("failed {fault}"));
             }
+            for take in std::mem::take(&mut self.player.sandbox.recorders.made) {
+                let lines = self.recorded(&take);
+                for line in lines {
+                    self.tell_all(&line);
+                }
+            }
             let plugins = &mut self.player.sandbox.plugins;
             let stopped: Vec<String> = (plugins.stopped.drain(..))
                 .map(|(node, why)| format!("stopped {node} {}", Const::Text(why)))
@@ -1268,6 +1278,25 @@ impl Service {
             // latency, and the card hears a gap.
             if let Some(sound) = &mut self.sound {
                 sound.held = sound.held.max(began.elapsed());
+            }
+        }
+    }
+
+    /// What to say of a take a recorder made: `recorded <node> blob:<hash>:<node>.wav
+    /// <seconds>`, or why it could not be kept beside the patch.
+    fn recorded(&self, take: &crate::recorder::Take) -> Vec<String> {
+        let hex = crate::hash::hex(&take.hash);
+        match &take.kept {
+            Some(Err(e)) => vec![format!(
+                "problem the take of {} could not be kept in {}: {e}",
+                take.node,
+                crate::blobs::own_dir(&self.path).display()
+            )],
+            _ => {
+                vec![format!(
+                    "recorded {} blob:{hex}:{}.wav {:.3}",
+                    take.node, take.node, take.seconds
+                )]
             }
         }
     }

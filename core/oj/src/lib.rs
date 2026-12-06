@@ -19,6 +19,7 @@ pub mod notes;
 pub mod play;
 pub mod plugins;
 pub mod png;
+pub mod recorder;
 pub mod sandbox;
 pub mod serve;
 pub mod sound;
@@ -235,6 +236,9 @@ pub struct Rendered {
     /// Anything else the render has to say, such as an `audio.in` that
     /// heard nothing.
     pub notes: Vec<String>,
+    /// What the `audio.recorder` nodes recorded, in the order the takes
+    /// ended.
+    pub takes: Vec<recorder::Take>,
 }
 
 /// One reading of a `ctl.probe` node.
@@ -388,6 +392,8 @@ pub fn render_hearing(
     }
     let sandbox = &mut player.sandbox;
     let took = started.elapsed();
+    // A take still recording when the render ends is ended there.
+    sandbox.recorders.finish(sample_rate);
     let stopped = sandbox.plugins.stopped.drain(..);
     let stopped: Vec<String> = stopped
         .map(|(node, why)| format!("node '{node}' stopped: {why}"))
@@ -421,6 +427,7 @@ pub fn render_hearing(
         jobs: (sandbox.results.ran, sandbox.results.reused),
         took,
         notes,
+        takes: std::mem::take(&mut sandbox.recorders.made),
     })
 }
 
