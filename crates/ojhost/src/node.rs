@@ -217,11 +217,6 @@ impl HostedPlugin {
         self.backend.editor_close();
     }
 
-    /// Whether the plugin's editor is open.
-    pub fn editor_is_open(&self) -> bool {
-        self.backend.editor_is_open()
-    }
-
     /// Whether the person closed the editor's window since this was last
     /// asked. `[main-thread]`.
     pub fn editor_was_closed(&mut self) -> bool {

@@ -148,7 +148,8 @@ pub trait HostedBackend: Send {
     /// Move the parameter gestures the plugin made since the last call into
     /// `into`, keeping the backend's own list and its room: unlike
     /// [`HostedBackend::take_param_gestures`], this never makes memory, so it
-    /// may be called on the audio thread after every block.
+    /// may be called on the audio thread after every block. It moves only as
+    /// many as `into` has room for; the rest wait for the next call.
     fn drain_param_gestures(&mut self, _into: &mut Vec<ParamGesture>) {}
 
     /// Open the plugin's own editor in a floating window of its own, titled
@@ -159,11 +160,6 @@ pub trait HostedBackend: Send {
 
     /// Close the editor, if it is open. `[main-thread]`.
     fn editor_close(&mut self) {}
-
-    /// Whether the editor is open.
-    fn editor_is_open(&self) -> bool {
-        false
-    }
 
     /// Whether the person closed the editor's window since this was last
     /// asked. The host closes what is left of it. `[main-thread]`.

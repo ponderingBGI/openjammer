@@ -199,12 +199,19 @@ impl clack_extensions::gui::HostGuiImpl for OjShared {
         Ok(())
     }
 
+    // The host shows and hides a floating editor only when the person asks
+    // (`editor-open`, `editor-close`): a plugin's own request is refused
+    // rather than said to be done.
     fn request_show(&self) -> Result<(), clack_host::host::HostError> {
-        Ok(())
+        Err(clack_host::host::HostError::Message(
+            "the host shows an editor only when asked to",
+        ))
     }
 
     fn request_hide(&self) -> Result<(), clack_host::host::HostError> {
-        Ok(())
+        Err(clack_host::host::HostError::Message(
+            "the host hides an editor only when asked to",
+        ))
     }
 
     fn closed(&self, _was_destroyed: bool) {
@@ -1137,7 +1144,11 @@ impl HostedBackend for ClapBackend {
     }
 
     fn drain_param_gestures(&mut self, into: &mut Vec<ParamGesture>) {
-        into.append(&mut self.pending_gestures);
+        // Only as many as `into` has room for, so that nothing is
+        // allocated here: the rest wait for the next call.
+        let room = into.capacity() - into.len();
+        let n = room.min(self.pending_gestures.len());
+        into.extend(self.pending_gestures.drain(..n));
     }
 
     fn editor_open(&mut self, title: &str) -> Result<(), String> {
@@ -1166,6 +1177,8 @@ impl HostedBackend for ClapBackend {
                 api.0.to_string_lossy()
             ));
         }
+        // A close the plugin says from here on is for this editor.
+        self.signals.gui_closed.store(false, Ordering::Release);
         gui.create(&mut handle, floating)
             .map_err(|e| format!("the plugin could not make its editor: {e:?}"))?;
         if let Ok(title) = std::ffi::CString::new(title) {
@@ -1175,7 +1188,6 @@ impl HostedBackend for ClapBackend {
             gui.destroy(&mut handle);
             return Err(format!("the plugin could not show its editor: {e:?}"));
         }
-        self.signals.gui_closed.store(false, Ordering::Release);
         self.editor = true;
         Ok(())
     }
@@ -1193,10 +1205,6 @@ impl HostedBackend for ClapBackend {
             // CLAP [main-thread]
             gui.destroy(&mut instance.plugin_handle());
         }
-    }
-
-    fn editor_is_open(&self) -> bool {
-        self.editor
     }
 
     fn editor_was_closed(&mut self) -> bool {
