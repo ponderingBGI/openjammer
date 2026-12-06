@@ -1,5 +1,9 @@
-//! Plugins as kinds: CLAP plugins found on this computer, run by a host
-//! process beside the engine.
+//! Plugins as kinds: CLAP, VST3 and AU plugins found on this computer, run by
+//! a host process beside the engine. Which formats a computer hosts is the
+//! host program's to say (`oj-plughost formats`): CLAP always, VST3 (and AU on
+//! macOS) when it was built with JUCE. Past the scan the formats do not
+//! differ: a VST3 is a kind `vst3.<maker>.<name>` as a CLAP is
+//! `clap.<its id>`, with the same ports, state, editor and failures.
 //!
 //! A scan (`oj plugins scan`) looks for plugin files in the standard folders,
 //! starts `oj-plughost probe <file>` for each one, so that a file that crashes
@@ -33,6 +37,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
+
+/// The plugin formats a kind can stand for, by the slug that starts its id.
+pub const FORMATS: [&str; 3] = ["clap", "vst3", "au"];
 
 /// The most parameters of one plugin that become ports.
 pub const MAX_PARAMS: usize = 128;
@@ -82,9 +89,10 @@ fn millis_from_env(name: &str) -> Option<Duration> {
 /// A plugin a kind stands for.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Plugin {
-    /// The plugin's format: `clap`.
+    /// The plugin's format: `clap`, `vst3` or `au` ([`FORMATS`]).
     pub format: String,
-    /// Its own id, such as `org.openjammer.test.gain`.
+    /// Its own id, such as `org.openjammer.test.gain`, or for a VST3 or an
+    /// AU its maker and name, `surge-synth-team.surge-xt`.
     pub id: String,
     /// Its name, for people.
     pub name: String,
@@ -107,7 +115,8 @@ pub struct Plugin {
     /// Whether it is an instrument: silent, not let through, when stopped.
     pub instrument: bool,
     /// What the plugin says it is, in CLAP's words (`audio-effect`,
-    /// `reverb`, `synthesizer`, ...), for a browser to sort it by.
+    /// `reverb`, `synthesizer`, ...), for a browser to sort it by. A VST3's
+    /// or an AU's categories are put in the same words by its host.
     pub features: Vec<String>,
     /// For each parameter port, in the manifest's order, its name and the
     /// parameter's index in the plugin's list.
@@ -207,8 +216,11 @@ impl Plugin {
                 _ => {}
             }
         }
-        if plugin.format != "clap" || plugin.id.is_empty() {
-            return Err(format!("{PLUGIN_FILE}: not a CLAP plugin this oj knows"));
+        if !FORMATS.contains(&plugin.format.as_str()) || plugin.id.is_empty() {
+            return Err(format!(
+                "{PLUGIN_FILE}: not a plugin of a format this oj knows ({})",
+                FORMATS.join(", ")
+            ));
         }
         let most = oj_wire::MAX_CHANNELS;
         if plugin.ins > most || plugin.outs > most {
@@ -323,7 +335,8 @@ struct Probed {
     params: Vec<(u32, u32, f64, f64, f64, String, String)>,
 }
 
-/// CLAP flags of parameters that are not ports: hidden and read only.
+/// CLAP flags of parameters that are not ports: hidden and read only. The
+/// host gives a VST3's or an AU's parameters the same bits.
 const HIDDEN: u32 = 1 << 2;
 const READ_ONLY: u32 = 1 << 3;
 
@@ -335,11 +348,17 @@ fn parse_probe(text: &str, file: &Path) -> Result<Vec<Probed>, String> {
         let bad = || format!("the probe said something it should not: '{line}'");
         let num = |s: &str| s.parse::<u32>().map_err(|_| bad());
         match f.as_slice() {
-            ["plugin", id, name, vendor, instrument, main_in, main_out, ins, outs, notes, features] =>
+            ["plugin", id, name, vendor, instrument, main_in, main_out, ins, outs, notes, features, format @ ..] =>
             {
+                // A host from before it said the format hosted CLAP only.
+                let format = match format {
+                    [] => "clap",
+                    [format] if FORMATS.contains(format) => format,
+                    _ => return Err(bad()),
+                };
                 found.push(Probed {
                     plugin: Plugin {
-                        format: "clap".to_string(),
+                        format: format.to_string(),
                         id: id.to_string(),
                         name: name.to_string(),
                         vendor: vendor.to_string(),
@@ -765,37 +784,86 @@ pub fn grant(kind: &str, file: &Path) -> Result<String, String> {
     Ok(crate::hash::hex(&hash))
 }
 
-/// The folders a scan looks in: those in `CLAP_PATH`, then the standard ones.
+/// The folders a scan looks in: those in `CLAP_PATH` and `VST3_PATH`, then
+/// the standard ones of each format. A scan looks only for the files of the
+/// formats its host hosts, so a folder of another format costs a listing.
 pub fn standard_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
-    if let Some(list) = std::env::var_os("CLAP_PATH") {
-        dirs.extend(std::env::split_paths(&list));
+    for list in ["CLAP_PATH", "VST3_PATH"] {
+        if let Some(list) = std::env::var_os(list) {
+            dirs.extend(std::env::split_paths(&list));
+        }
     }
     let home = std::env::var_os("HOME").map(PathBuf::from);
     if cfg!(target_os = "macos") {
-        if let Some(home) = &home {
-            dirs.push(home.join("Library/Audio/Plug-Ins/CLAP"));
+        for folder in ["CLAP", "VST3", "Components"] {
+            if let Some(home) = &home {
+                dirs.push(home.join("Library/Audio/Plug-Ins").join(folder));
+            }
+            dirs.push(Path::new("/Library/Audio/Plug-Ins").join(folder));
         }
-        dirs.push("/Library/Audio/Plug-Ins/CLAP".into());
     } else if cfg!(windows) {
-        if let Some(common) = std::env::var_os("COMMONPROGRAMFILES") {
-            dirs.push(Path::new(&common).join("CLAP"));
-        }
-        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-            dirs.push(Path::new(&local).join("Programs/Common/CLAP"));
+        for folder in ["CLAP", "VST3"] {
+            if let Some(common) = std::env::var_os("COMMONPROGRAMFILES") {
+                dirs.push(Path::new(&common).join(folder));
+            }
+            if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+                dirs.push(Path::new(&local).join("Programs/Common").join(folder));
+            }
         }
     } else {
-        if let Some(home) = &home {
-            dirs.push(home.join(".clap"));
+        for folder in ["clap", "vst3"] {
+            if let Some(home) = &home {
+                dirs.push(home.join(format!(".{folder}")));
+            }
+            dirs.push(Path::new("/usr/lib").join(folder));
+            dirs.push(Path::new("/usr/local/lib").join(folder));
         }
-        dirs.push("/usr/lib/clap".into());
-        dirs.push("/usr/local/lib/clap".into());
     }
     dirs
 }
 
-/// Plugin files under `dir`: a `.clap` file or, on macOS, bundle.
-fn candidates(dir: &Path, depth: usize, out: &mut Vec<PathBuf>, unread: &mut Vec<String>) {
+/// The file name ending of a plugin of `format`: `.clap`, `.vst3`, or on
+/// macOS `.component` for an AU. A VST3 and an AU, and a CLAP on macOS, are
+/// bundles: folders, which a scan does not look into.
+fn ending(format: &str) -> Option<&'static str> {
+    match format {
+        "clap" => Some("clap"),
+        "vst3" => Some("vst3"),
+        "au" if cfg!(target_os = "macos") => Some("component"),
+        _ => None,
+    }
+}
+
+/// The formats the host program hosts, as it says (`oj-plughost formats`).
+/// A host from before it could say hosts CLAP only.
+pub fn host_formats(host: &Path) -> Result<Vec<String>, String> {
+    let said = Command::new(host)
+        .arg("formats")
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .map_err(|e| format!("cannot start {}: {e}", host.display()))?;
+    if !said.status.success() {
+        return Ok(vec!["clap".to_string()]);
+    }
+    let text = String::from_utf8_lossy(&said.stdout);
+    Ok(text
+        .split_whitespace()
+        .filter(|f| FORMATS.contains(f))
+        .map(String::from)
+        .collect())
+}
+
+/// Plugin files under `dir` of the formats in `formats`: a file or a bundle
+/// with the format's ending ([`ending`]).
+fn candidates(
+    dir: &Path,
+    formats: &[String],
+    depth: usize,
+    out: &mut Vec<PathBuf>,
+    unread: &mut Vec<String>,
+) {
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
         // A standard folder that is not there is normal.
@@ -811,28 +879,49 @@ fn candidates(dir: &Path, depth: usize, out: &mut Vec<PathBuf>, unread: &mut Vec
     }
     paths.sort();
     for path in paths {
-        let clap = path
-            .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("clap"));
-        if clap {
+        let plugin = path.extension().is_some_and(|e| {
+            formats
+                .iter()
+                .filter_map(|f| ending(f))
+                .any(|ending| e.eq_ignore_ascii_case(ending))
+        });
+        if plugin {
             out.push(path.canonicalize().unwrap_or(path));
         } else if path.is_dir() && depth < 4 {
-            candidates(&path, depth + 1, out, unread);
+            candidates(&path, formats, depth + 1, out, unread);
         }
     }
 }
 
 /// What a file is now, to see without loading it that it has not changed.
+/// A bundle (a VST3, an AU, a CLAP on macOS) is a folder whose own time
+/// does not change when a file inside it is replaced: its stamp is the sum
+/// of the sizes and the latest time of everything in it.
 fn stamp(file: &Path) -> String {
-    let Ok(meta) = std::fs::metadata(file) else {
+    fn walk(path: &Path, depth: usize, size: &mut u64, latest: &mut u128) {
+        let Ok(meta) = std::fs::symlink_metadata(path) else {
+            return;
+        };
+        let modified = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_nanos());
+        *latest = (*latest).max(modified);
+        if meta.is_dir() && depth < 8 {
+            for entry in std::fs::read_dir(path).into_iter().flatten().flatten() {
+                walk(&entry.path(), depth + 1, size, latest);
+            }
+        } else {
+            *size += meta.len();
+        }
+    }
+    if !file.exists() {
         return "gone".to_string();
-    };
-    let modified = meta
-        .modified()
-        .ok()
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map_or(0, |d| d.as_nanos());
-    format!("{}-{modified}", meta.len())
+    }
+    let (mut size, mut latest) = (0, 0);
+    walk(file, 0, &mut size, &mut latest);
+    format!("{size}-{latest}")
 }
 
 /// The program that hosts plugins: `OJ_PLUGHOST`, or `oj-plughost` beside
@@ -1144,10 +1233,11 @@ pub fn scan_retrying(
     let cannot = |e: std::io::Error| format!("{}: {e}", index.display());
     std::fs::create_dir_all(index).map_err(cannot)?;
     let seen = read_seen(index);
+    let formats = host_formats(host)?;
     let mut files = Vec::new();
     let mut scanned = Scanned::default();
     for dir in dirs {
-        candidates(dir, 0, &mut files, &mut scanned.unread);
+        candidates(dir, &formats, 0, &mut files, &mut scanned.unread);
     }
     files.dedup();
     let mut list = String::new();
