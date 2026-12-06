@@ -3856,3 +3856,31 @@ fn a_blob_set_on_one_side_is_fetched_from_the_other_that_has_its_bytes() {
     assert!(oj(&["tell", &there, "stop"]).ok);
     until("the link ends", || link.try_wait().unwrap().is_some());
 }
+
+#[test]
+fn a_node_put_in_while_served_has_its_blob_from_its_first_run() {
+    let scratch = Scratch::new("blob-first");
+    // Keeps the length of the bytes it was given on its first run.
+    scratch.kind(
+        "test.first",
+        "kind test.first\nclock own\nin rate value default=4\nin sample value bytes\nout seen value\n",
+        "pub struct State { seen: f32, ran: u32 }\npub fn process(s: &mut State, p: &Ports) {\n    \
+         if s.ran == 0 { s.seen = p.bytes(IN_SAMPLE).len() as f32; s.ran = 1; }\n    \
+         p.set(OUT_SEEN, s.seen);\n}\n",
+    );
+    let bytes: Vec<u8> = (0..1000u32).map(|i| (i % 251) as u8).collect();
+    let hex = oj::hash::hex(&oj::hash::of(&bytes));
+    let patch = scratch.write("song.oj", "node lfo ctl.lfo\n");
+    std::fs::create_dir_all(format!("{patch}.blobs")).unwrap();
+    std::fs::write(format!("{patch}.blobs/{hex}"), &bytes).unwrap();
+    let _serving = Serving::start_with(&[("OJ_BLOBS", "")], &patch, &[]);
+    let ran = oj(&[
+        "tell",
+        &patch,
+        &format!("node f test.first sample=blob:{hex}"),
+    ]);
+    assert!(ran.ok, "{}", ran.out);
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    let ran = oj(&["tell", &patch, "watch f.seen"]);
+    assert!(ran.out.starts_with("value f.seen 1000\n"), "{}", ran.out);
+}

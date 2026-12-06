@@ -1111,7 +1111,7 @@ impl Service {
         let program = compile(&self.patch, &self.specs)
             .map_err(|errors| errors.iter().map(ToString::to_string).collect::<Vec<_>>())?;
         self.player
-            .swap(program, &self.library)
+            .swap_stocked(program, &self.library, Some(&mut self.store))
             .map_err(|e| vec![e])?;
         self.running.clone_from(&self.specs);
         self.broken = false;

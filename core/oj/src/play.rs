@@ -91,6 +91,18 @@ impl Player {
     /// of their clocks. When the new program cannot be made ready, the old
     /// one keeps running and the reason comes back.
     pub fn swap(&mut self, program: Program, library: &Library) -> Result<(), String> {
+        self.swap_stocked(program, library, None)
+    }
+
+    /// [`Player::swap`], giving the new program the bytes it names from
+    /// `store` before a clock that is new runs: a node of it may read
+    /// them on that first run, as it does when the patch starts.
+    pub fn swap_stocked(
+        &mut self,
+        program: Program,
+        library: &Library,
+        store: Option<&mut Store>,
+    ) -> Result<(), String> {
         if let Err(reason) = self.sandbox.prepare(&program, library) {
             // Getting ready may have stopped half way: put the old plan back.
             let _ = self.sandbox.prepare(self.engine.program(), library);
@@ -100,6 +112,10 @@ impl Player {
         let mut engine = Engine::new(program, self.sample_rate as f32, BLOCK);
         engine.carry(&self.engine);
         self.engine = engine;
+        if let Some(store) = store {
+            // What it lacks is said by whoever stocks it again.
+            let _ = self.stock(store);
+        }
         // A clock that is new has not run yet: like at the start, it runs
         // once for no frames so that its rate is known.
         for clock in fresh {
