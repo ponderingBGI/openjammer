@@ -5,7 +5,9 @@
  * name, sent to the engine.
  *
  * Nothing already in the patch is replaced: what is imported lands to the
- * right of it, under ids it does not use.
+ * right of it, under ids it does not use. An old container is made a group
+ * (a kind made of a patch in the kinds folder beside the patch) in the same
+ * edit.
  */
 
 import { getItemFile } from '../store/libraryStore';
@@ -41,7 +43,8 @@ export async function planImport(binding: CoreGraphBinding, json: unknown, sampl
  * bytes the engine lacks. Resolves to the report, with what the engine refused.
  */
 export async function applyImport(binding: CoreGraphBinding, made: CoreImport): Promise<ImportReport> {
-    const lines = [...made.patch, ...made.layout.map((line) => `layout ${line}`)];
+    // The groups after the nodes they are made of: each old container, innermost first.
+    const lines = [...made.patch, ...made.layout.map((line) => `layout ${line}`), ...made.groups];
     const refused = await binding.applyEach(lines, `Import ${made.report.name}`);
     const report: ImportReport = { ...made.report, refused: refused.map(({ line, why }) => ({ line, why })) };
     if (made.blobs.length) {

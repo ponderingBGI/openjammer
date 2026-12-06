@@ -1,7 +1,9 @@
 /**
  * The served patch, written out as a core project a person keeps: the patch
  * file, its layout and the stored bytes it names, in the folder layout `oj`
- * reads (`patch.oj`, `patch.oj.layout`, `patch.oj.blobs/<hash>`).
+ * reads (`patch.oj`, `patch.oj.layout`, `patch.oj.blobs/<hash>`), and the
+ * groups the patch uses (`kinds/<kind>/`: a kind made of a patch, kept beside
+ * the patch).
  *
  * In the desktop app the app copies the project folder itself
  * (`exportDesktopProject`). In a browser the page asks the engine for each
@@ -12,6 +14,8 @@
 
 import type { CoreSession } from './CoreSession';
 import { fetchBlob } from './coreSamples';
+import { isGroupKind, patchKindsIn, portLine } from './coreGroups';
+import { docFromLines, type CoreDoc, type Kind } from './protocol';
 
 /** One file of an exported project, at its path inside the project folder. */
 export interface ProjectFile {
@@ -45,13 +49,51 @@ export async function collectProject(session: CoreSession, name = 'patch'): Prom
     const layoutLines = layout.ok ? layout.lines.filter((l) => l.head === 'at').map((l) => l.rest) : [];
     const files: ProjectFile[] = [{ path: `${name}.oj`, bytes: text(patchLines) }];
     if (layoutLines.length) files.push({ path: `${name}.oj.layout`, bytes: text(layoutLines) });
+    const inner = await collectGroups(session, docFromLines(patchLines));
+    files.push(...inner.files);
     const missing: string[] = [];
-    for (const hash of blobHashes([...patchLines, ...layoutLines])) {
+    for (const hash of blobHashes([...patchLines, ...layoutLines, ...inner.lines])) {
         const bytes = await fetchBlob(session, hash);
         if (bytes) files.push({ path: `${name}.oj.blobs/${hash}`, bytes });
         else missing.push(hash);
     }
     return { files, missing };
+}
+
+/** A group's manifest, written again from what `kinds` says of it: its id and its ports, each with where it leads inside. */
+export function groupManifest(kind: Kind): string {
+    const lines = [`kind ${kind.id}`];
+    for (const port of kind.in) lines.push(portLine('in', port.name, port, port.inside ?? []));
+    for (const port of kind.out) lines.push(portLine('out', port.name, port, port.inside ?? []));
+    return `${lines.join('\n')}\n`;
+}
+
+/** The groups a patch uses, however deep, as `kinds/<kind>/` files, and the lines inside them. */
+async function collectGroups(session: CoreSession, patch: CoreDoc): Promise<{ files: ProjectFile[]; lines: string[] }> {
+    const files: ProjectFile[] = [];
+    const lines: string[] = [];
+    const seen = new Set<string>();
+    const open = [patch];
+    while (open.length) {
+        const doc = open.pop()!;
+        for (const id of patchKindsIn(doc, session.kinds)) {
+            const kind = session.kinds.get(id)!;
+            if (seen.has(id) || !isGroupKind(kind)) continue;
+            seen.add(id);
+            const [inside, layout] = await Promise.all([session.request(`inside ${id}`), session.request(`inside ${id} layout`)]);
+            if (!inside.ok) continue;
+            const patchLines = inside.lines.filter((l) => l.head === 'is').map((l) => l.rest);
+            const layoutLines = layout.ok ? layout.lines.filter((l) => l.head === 'at').map((l) => l.rest) : [];
+            files.push({ path: `kinds/${id}/kind.oj`, bytes: new TextEncoder().encode(groupManifest(kind)) });
+            files.push({ path: `kinds/${id}/patch.oj`, bytes: text(patchLines) });
+            // A kind folder holds a README; the engine's own is not asked for, so a short one says what this is.
+            files.push({ path: `kinds/${id}/README.md`, bytes: new TextEncoder().encode(`# ${id}\n\nA group of nodes, kept beside the patch: a kind made of a patch. Its ports lead to the inputs and come from the outputs of the patch inside it (\`patch.oj\`).\n`) });
+            if (layoutLines.length) files.push({ path: `kinds/${id}/patch.oj.layout`, bytes: text(layoutLines) });
+            lines.push(...patchLines);
+            open.push(docFromLines(patchLines));
+        }
+    }
+    return { files, lines };
 }
 
 interface WritableDir {

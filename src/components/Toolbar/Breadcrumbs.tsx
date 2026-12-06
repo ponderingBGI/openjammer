@@ -16,6 +16,10 @@ import './Breadcrumbs.css';
  * Get display name for a node
  */
 function getNodeDisplayName(node: GraphNode): string {
+    // A container's own name, as its card shows it.
+    const own = node.data?.displayName;
+    if (typeof own === 'string' && own) return own;
+    if (node.type === 'container') return 'Untitled';
     const definition = getNodeDefinition(node.type);
     return definition?.name || node.type;
 }

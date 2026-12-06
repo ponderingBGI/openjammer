@@ -13,7 +13,8 @@
  *   `underrun`, `played`, `midi opened|closed`, `missing`, `recorded` (a
  *   recorder's take), and for plugins `stopped`, `note`, `editor`, `edited`,
  *   `exposed`, `hidden`, `learned`, `unlearned`; `transport <node> ...` when a transport
- *   moves; after `sync`, `stamped` / `layout stamped`.
+ *   moves; after `sync`, `stamped` / `layout stamped`; for groups, `inside <kind> ...`
+ *   (an edit of the patch inside a kind) and `kinds changed <kind>`.
  *
  * It keeps no truth of its own beyond what the engine said, and it has no UI
  * dependency: the graph store's projection (`coreGraph.ts`) and the protocol
@@ -150,6 +151,25 @@ export interface CoreSessionEvents {
      * or why it could not scan. The session reads the kinds again by itself.
      */
     scanned: (result: CoreScan) => void;
+    /**
+     * The patch or layout inside a kind made of a patch changed, or its ports
+     * did (`inside <kind> <op|layout op|port line>`). A copy this session
+     * holds of that kind's inside is kept current before this is said.
+     */
+    inside: (kind: string, rest: string) => void;
+    /** The kinds were read again after `kinds changed <kind>` (a group was made, a port changed). */
+    kinds: (kinds: Map<string, Kind>) => void;
+}
+
+/** The patch inside a kind made of a patch, and its own layout. */
+export interface CoreInside {
+    patch: CoreDoc;
+    layout: CoreDoc;
+}
+
+/** Whether a line is a request the edit path asks for whose undo lines come whole (`inside`, `group`, `ungroup`). */
+export function isWholeEditLine(line: string): boolean {
+    return /^(inside \S+ |group \S+ \S+|ungroup \S+$)/.test(line);
 }
 
 /** What a scan for plugins found, as `left-out` and `scanned` lines said it. */
@@ -243,7 +263,7 @@ export class CoreSession {
         stamped: new Set(), layoutStamped: new Set(), muted: new Set(), audioChanged: new Set(), underrun: new Set(),
         played: new Set(), midi: new Set(), missing: new Set(), recorded: new Set(), stopped: new Set(),
         note: new Set(), editor: new Set(), edited: new Set(), ports: new Set(), transport: new Set(),
-        scanned: new Set(), unlearned: new Set(),
+        scanned: new Set(), unlearned: new Set(), inside: new Set(), kinds: new Set(),
     };
     /** `left-out` lines heard since the last `scanned`. */
     private leftOut: Array<{ file: string; why: string }> = [];
@@ -258,6 +278,8 @@ export class CoreSession {
     patch: CoreDoc = emptyDoc();
     layout: CoreDoc = emptyDoc();
     kinds = new Map<string, Kind>();
+    /** The insides of kinds made of a patch this session read (`inside <kind>`), kept current by `inside` events. */
+    readonly insides = new Map<string, CoreInside>();
 
     constructor(options: CoreSessionOptions) {
         this.url = options.url;
@@ -391,6 +413,8 @@ export class CoreSession {
     private async afterGreeting(): Promise<void> {
         // Watches are per conversation: say them again after a reconnect.
         for (const ref of this.watched) void this.request(`watch ${ref}`);
+        // What was read inside kinds may have changed while the engine was away.
+        this.insides.clear();
         if (this.autoLoad) await this.load();
     }
 
@@ -500,7 +524,27 @@ export class CoreSession {
             case 'problem':
                 this.emit('problem', rest);
                 return;
+            case 'inside': {
+                const gap = rest.indexOf(' ');
+                if (gap < 0) return;
+                const kind = rest.slice(0, gap);
+                const line = rest.slice(gap + 1);
+                const held = this.insides.get(kind);
+                if (held) {
+                    const layout = line.startsWith('layout ');
+                    const op = safeOp(layout ? line.slice('layout '.length) : line);
+                    if (op) applyOp(layout ? held.layout : held.patch, op);
+                }
+                this.emit('inside', kind, line);
+                return;
+            }
+            case 'kinds':
+                // `kinds changed <kind>`: a group was made, or a port of one changed.
+                if (rest.startsWith('changed') && this.autoLoad) void this.loadKinds();
+                return;
             case 'reloaded':
+                // The files changed on disk: what was read of the insides may be old.
+                this.insides.clear();
                 this.emit('reloaded');
                 if (this.autoLoad) void this.load();
                 return;
@@ -644,8 +688,9 @@ export class CoreSession {
     async edit(lines: readonly string[]): Promise<CoreEditResult> {
         let back: string[] = [];
         for (const line of lines) {
-            const layout = line.startsWith('layout ');
-            if (!isOpLine(layout ? line.slice('layout '.length) : line)) {
+            const whole = isWholeEditLine(line);
+            const layout = !whole && line.startsWith('layout ');
+            if (!whole && !isOpLine(layout ? line.slice('layout '.length) : line)) {
                 await this.takeBack(back);
                 return { ok: false, undo: [], reasons: [`not an op: ${line}`] };
             }
@@ -692,6 +737,47 @@ export class CoreSession {
         this.kinds = snapshot.kinds;
         this.emit('loaded', snapshot);
         return snapshot;
+    }
+
+    /** Read the kinds again by themselves, and say so (`kinds`). */
+    async loadKinds(): Promise<Map<string, Kind> | null> {
+        const answer = await this.request('kinds');
+        if (!answer.ok) return null;
+        const kinds = new Map<string, Kind>();
+        for (const line of answer.lines) {
+            if (line.head !== 'kind') continue;
+            const kind = parseKind(line.rest);
+            if (kind) kinds.set(kind.id, kind);
+        }
+        this.kinds = kinds;
+        this.emit('kinds', kinds);
+        return kinds;
+    }
+
+    /**
+     * Read the patch inside a kind made of a patch and its layout
+     * (`inside <kind>`, `inside <kind> layout`), and keep it current from
+     * then on. Null when the engine refused (no such kind).
+     */
+    async readInside(kind: string): Promise<CoreInside | null> {
+        let patch: CoreDoc | null = null;
+        let layout: CoreDoc = emptyDoc();
+        const [a, b] = await Promise.all([
+            this.ask(`inside ${kind}`, (answer) => {
+                if (!answer.ok) return;
+                patch = docFromLines(answer.lines.filter((l) => l.head === 'is').map((l) => l.rest));
+                // Installed now, so an `inside` event said after this answer lands on it.
+                this.insides.set(kind, { patch, layout });
+            }),
+            this.ask(`inside ${kind} layout`, (answer) => {
+                if (!answer.ok) return;
+                layout = docFromLines(answer.lines.filter((l) => l.head === 'at').map((l) => l.rest));
+                const held = this.insides.get(kind);
+                if (held) held.layout = layout;
+            }),
+        ]);
+        if (!a.ok || !b.ok) return null;
+        return this.insides.get(kind) ?? null;
     }
 
     /** Watch an output (`node.port`): `value` events follow whenever it changes, at most 30 Hz. */

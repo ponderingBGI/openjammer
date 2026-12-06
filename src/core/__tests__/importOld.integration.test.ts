@@ -161,12 +161,22 @@ describe.skipIf(!OJ)('importing into a served patch', () => {
         await binding.idle();
         expect(report.refused).toEqual([]);
         const now = patch();
-        for (const carried of report.carried) expect(now.nodes.get(carried.id)?.kind, carried.id).toBe(carried.kind);
+        for (const carried of report.carried.filter((c) => !c.group)) expect(now.nodes.get(carried.id)?.kind, carried.id).toBe(carried.kind);
+        // The old container is a group: its node in the patch, what it held inside its kind beside the patch.
+        expect(report.groups).toHaveLength(1);
+        const group = report.groups[0]!;
+        expect(now.nodes.get(group.id)?.kind).toBe(group.kind);
+        const inside = docFromLines(readFileSync(join(dir, 'kinds', group.kind, 'patch.oj'), 'utf8').split('\n'));
+        for (const carried of report.carried.filter((c) => c.group)) {
+            expect(now.nodes.has(carried.id), carried.id).toBe(false);
+            expect(inside.nodes.get(carried.id)?.kind, carried.id).toBe(carried.kind);
+        }
         expect(now.nodes.get('osc')?.kind).toBe('audio.sine');
         expect(now.wires.get('out2.audio')).toBe('sampler.audio');
         // Places beside what was there, to its right.
         const placed = layout();
-        for (const carried of report.carried) expect(placed.nodes.get(carried.id)?.kind, carried.id).toBe('place');
+        for (const carried of report.carried.filter((c) => !c.group)) expect(placed.nodes.get(carried.id)?.kind, carried.id).toBe('place');
+        expect(placed.nodes.get(group.id)?.kind).toBe('place');
         expect(Number(placed.nodes.get('keys')!.sets.get('x'))).toBeGreaterThan(0);
         // The sample's bytes are kept beside the patch, under their hash.
         const zone = now.nodes.get('sampler')!.sets.get('zone1')!;
@@ -179,7 +189,7 @@ describe.skipIf(!OJ)('importing into a served patch', () => {
         // Export Patch Folder: what the engine gives back is a project `oj check` takes, with the sample.
         const exported = await collectProject(session, 'exported');
         expect(exported.missing).toEqual([]);
-        expect(exported.files.map((f) => f.path)).toEqual(['exported.oj', 'exported.oj.layout', `exported.oj.blobs/${hash}`]);
+        expect(exported.files.map((f) => f.path)).toEqual(['exported.oj', 'exported.oj.layout', `kinds/${group.kind}/kind.oj`, `kinds/${group.kind}/patch.oj`, `kinds/${group.kind}/README.md`, `kinds/${group.kind}/patch.oj.layout`, `exported.oj.blobs/${hash}`]);
         const out = join(dir, 'exported');
         for (const file of exported.files) {
             mkdirSync(join(out, file.path, '..'), { recursive: true });

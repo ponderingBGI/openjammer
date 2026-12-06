@@ -13,8 +13,8 @@
  *   one wire per input, so that is the wire's identity;
  * - a face's `data` is DERIVED from the node's constants through the face table,
  *   and any field the table does not own lives only in the overlay (`ui`);
- * - every projected node sits at the root: going inside a kind made of a patch
- *   is not built, so `parentId` is always null.
+ * - every node this file projects sits at its level's top (`parentId` null);
+ *   what is inside groups is put under its holder by `coreGroups.ts`.
  */
 
 import { liveFaceOf } from './liveFaces';
@@ -268,6 +268,8 @@ const KIND_NAMES: Readonly<Record<string, string>> = {
 export function kindLabel(kind: string): string {
     const named = KIND_NAMES[kind];
     if (named) return named;
+    // A group the group command made: `group.3` -> `Group 3`.
+    if (/^group\.\d+$/.test(kind)) return `Group ${kind.slice('group.'.length)}`;
     const last = kind.split('.').pop() ?? kind;
     return title(last);
 }
@@ -289,7 +291,8 @@ export function genericDefinition(kind: Kind): NodeDefinition {
         defaultPorts: [],
         defaultData: { [AI_MANIFEST_PARAMS_KEY]: params },
         dimensions: { width: 200, height: genericHeight(kind) },
-        canEnter: false,
+        // A kind made of a patch is gone into like a container (`coreGroups.ts`).
+        canEnter: Boolean(kind.patch),
     };
 }
 
@@ -320,6 +323,11 @@ function sizeOf(model: CoreModel, id: string): { width: number; height: number }
     const node = model.patch.nodes.get(id);
     const face = node ? faceForKind(node.kind) : undefined;
     const kind = node ? model.kinds.get(node.kind) : undefined;
+    // A group is drawn as a container card.
+    if (kind?.patch && kind.id.startsWith('group.')) {
+        const dims = getNodeDefinition('container').dimensions;
+        return { width: dims?.width ?? 160, height: (dims?.height ?? 100) + 24 * Math.max(kind.in.length, kind.out.length) };
+    }
     if (face) {
         const dims = getNodeDefinition(face.type).dimensions;
         return { width: dims?.width ?? 200, height: (dims?.height ?? 150) + outputsHeight(kind) };

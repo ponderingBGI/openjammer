@@ -142,11 +142,11 @@ export interface LiveKind {
  */
 export const OLD_TYPES_WITHOUT_KIND: Readonly<Partial<Record<NodeType, string>>> = {
     library: 'the core has no sample library to browse yet; load each sample on its sampler node',
-    container: 'a container is a kind made of a patch; going inside is not built',
-    'canvas-input': 'a container is a kind made of a patch; going inside is not built',
-    'canvas-output': 'a container is a kind made of a patch; going inside is not built',
-    'input-panel': 'a container is a kind made of a patch; going inside is not built',
-    'output-panel': 'a container is a kind made of a patch; going inside is not built',
+    container: 'a container is a group on the core: a kind made of a patch (Add Empty Node, or Group selection), not a node of one kind',
+    'canvas-input': 'what a node holds inside it is not a node on the core; a group\'s ports are its Inputs and Outputs panels',
+    'canvas-output': 'what a node holds inside it is not a node on the core; a group\'s ports are its Inputs and Outputs panels',
+    'input-panel': 'a group has its own Inputs panel, made with it; one is not added',
+    'output-panel': 'a group has its own Outputs panel, made with it; one is not added',
     song: 'the song timeline is not built for the core yet; its tracks and clips stay in the old file',
 };
 
