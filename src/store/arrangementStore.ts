@@ -834,6 +834,15 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
 
         haltAtEnd: () => {
             if (!get().isPlaying) return;
+            // A take that runs to the end of the song is finished, not abandoned:
+            // any republish mid-take (a mixer or note-edit gesture) hands this
+            // handler the end callback, and halting without finalizing would
+            // leave the recording, its bindings and the live-note tap running
+            // with no Stop able to reach them (`stop()` bails on !isPlaying).
+            if (get().isRecording) {
+                void finishRecording();
+                return;
+            }
             const generation = ++transportGeneration;
             playCommandSample = -1;
             set({ isPlaying: false, transportPending: 'stop', transportError: null, transportAwaitedCommand: null, pendingSeekSample: null, returnToOriginArmed: false });

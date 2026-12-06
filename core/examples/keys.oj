@@ -1,0 +1,20 @@
+# A bass line to play along with. Serve it with --play and --ws 127.0.0.1:0,
+# open oj canvas examples/keys.oj and press the keys of the computer, or
+# say oj tell examples/keys.oj note keys on 64
+node beat  ctl.pulse rate=4
+node steps note.steps s1=40 s2=40 s3=47 s4=40 s5=43 s6=40 s7=47 s8=45 velocity=0.6
+node bass  audio.pluck decay=0.3 level=0.4
+node keys  keys.in
+node synth audio.poly release=0.4
+node mix   audio.mix
+node lp    audio.lowpass cutoff=3000
+node out   audio.out
+wire beat.tick    -> steps.step
+wire steps.notes  -> bass.notes
+wire keys.notes   -> synth.notes
+wire keys.bend    -> synth.bend
+wire keys.sustain -> synth.sustain
+wire bass.audio   -> mix.a
+wire synth.audio  -> mix.b
+wire mix.audio    -> lp.audio
+wire lp.audio     -> out.audio

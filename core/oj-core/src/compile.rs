@@ -122,6 +122,10 @@ pub struct Program {
     /// Starting contents of the blob pool: [`NO_BLOB`], set texts, defaults
     /// and empties.
     pub blobs: Vec<Vec<u8>>,
+    /// The blobs of the pool that a `blob:` constant names, with the hash of
+    /// the bytes it stands for. They start empty: the host fills them with
+    /// [`crate::Engine::give`] once it has the bytes.
+    pub stored: Vec<(u32, [u8; 32])>,
     /// Node ids, indexed by [`Step::node`].
     pub nodes: Vec<String>,
     /// Kind ids in use, indexed by [`Step::kind`].
@@ -147,8 +151,8 @@ impl Program {
 /// a `clock own` kind is a clock itself. Any other node runs on the clock of
 /// the nodes that read it; when they are on different clocks, or nothing
 /// reads it, it runs on the audio clock and the others see its latest value.
-/// A node of a kind with a blob port never runs on the audio clock: it takes
-/// the main clock instead. A job is always on the main clock, where the host
+/// A node of a kind with a blob port and no stream or event port never runs
+/// on the audio clock: it takes the main clock instead. A job is always on the main clock, where the host
 /// runs it only when its inputs have changed.
 ///
 /// Every problem is reported at once, each naming its node and port. Stream
@@ -246,6 +250,7 @@ fn build(patch: &Patch, kinds: &Kinds, check: bool) -> Result<Built, Vec<Error>>
                         "text" => " (write a text in double quotes)",
                         "colour" => " (write a colour as red,green,blue such as 1,0.5,0)",
                         "number" => "",
+                        "bytes" => " (name stored bytes as blob:<hash>, which `oj blob add` gives)",
                         _ => " (it cannot be written in a patch: wire one in)",
                     }
                 ))),
@@ -424,6 +429,7 @@ fn build(patch: &Patch, kinds: &Kinds, check: bool) -> Result<Built, Vec<Error>>
     let mut kind_ids = Vec::new();
     let mut values: Vec<f32> = Vec::new();
     let mut blobs: Vec<Vec<u8>> = vec![Vec::new()]; // blob 0 is NO_BLOB
+    let mut stored = Vec::new();
     let mut main = Vec::new();
     let mut out_slots: Vec<Vec<Slot>> = vec![Vec::new(); n];
     let mut out_widths: Vec<Vec<u8>> = vec![Vec::new(); n];
@@ -467,6 +473,11 @@ fn build(patch: &Patch, kinds: &Kinds, check: bool) -> Result<Built, Vec<Error>>
                             }
                             Const::Text(text) => {
                                 blobs.push(text.as_bytes().to_vec());
+                                Slot::Blob(blobs.len() as u32 - 1)
+                            }
+                            Const::Blob { hash, .. } => {
+                                blobs.push(Vec::new());
+                                stored.push((blobs.len() as u32 - 1, *hash));
                                 Slot::Blob(blobs.len() as u32 - 1)
                             }
                             Const::Nothing => Slot::Blob(NO_BLOB),
@@ -585,6 +596,7 @@ fn build(patch: &Patch, kinds: &Kinds, check: bool) -> Result<Built, Vec<Error>>
         events,
         values,
         blobs,
+        stored,
         nodes: patch.nodes.iter().map(|n| n.id.clone()).collect(),
         kinds: kind_ids,
         formats: carried,

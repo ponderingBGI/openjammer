@@ -25,7 +25,9 @@ import type { PortDefinition } from './types';
  *  2. `nodeInternals.ts` / `portSync.ts` — what a CONTAINER card derives from its
  *     internal children (this is where the Sampler's `Input`/`Audio` came from,
  *     and why renaming the registry alone left the screen unchanged);
- *  3. `graphStore.migrateNodePorts` — what a SAVED project comes back as;
+ *  3. `graphStore.migrateNodePorts` — what a SAVED project comes back as, and
+ *     `song/spec.ts` `migrateSpecPortNames` — what a SAVED song's own graph
+ *     (wired by port NAME) comes back as, at `readArrangement`;
  *  4. `ai/plan.ts` `resolvePlanPort` — what an AGENT is allowed to say.
  *
  * (3) and (4) are the two that need the retired names to keep RESOLVING rather

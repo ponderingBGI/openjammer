@@ -159,6 +159,19 @@ test.describe('Wave 7b record flow', () => {
         await page.getByTitle('Record').click();
         await page.evaluate(() => window.dispatchEvent(new CustomEvent('openjammer:test-live-note', { detail: { note: 60, velocity: 104, on: true, tick: 120 } })));
         await page.evaluate(() => window.dispatchEvent(new CustomEvent('openjammer:test-live-note', { detail: { note: 60, velocity: 0, on: false, tick: 480 } })));
+        /*
+         * Stop only once the transport has played past the note. The hook stamps
+         * the ticks it is given, but a real tap is stamped at the engine's own
+         * position (`wasmTapToCapturedNote`), so it can never lie ahead of the
+         * playhead. Since the browser tier reports its transport, the take ends
+         * where the ENGINE is when Stop lands: pressed before tick 120 (84 bpm,
+         * about 90 ms in), it correctly kept nothing and this test went red on
+         * any runner fast enough to click within that window. The readout leaves
+         * bar 1 beat 1 (`1.1` / `1.1.<tick>`) at tick 960, which only the engine
+         * can report (the hook raises the playhead no further than its own 480),
+         * so this waits for the real transport to pass the note-off.
+         */
+        await expect(page.getByRole('button', { name: /^Playhead at / })).toHaveAccessibleName(/^Playhead at (?!1\.1(\.|$))/);
         await page.getByTitle('Stop recording').click();
         await expect(page.locator('.arrangement-clip')).toHaveCount(before + 1);
         await expect(page.locator('.arrangement-track').first().locator('.arrangement-clip[aria-label*="1 notes"]')).toHaveCount(1);

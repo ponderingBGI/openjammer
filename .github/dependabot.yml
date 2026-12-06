@@ -22,6 +22,12 @@ updates:
     schedule:
       interval: "weekly"
 
+  # The new core: its own Cargo workspace and lockfile (core/Cargo.lock).
+  - package-ecosystem: "cargo"
+    directory: "/core"
+    schedule:
+      interval: "weekly"
+
   # Frontend / control-plane deps installed via Bun from the npm registry.
   - package-ecosystem: "bun"
     directory: "/"

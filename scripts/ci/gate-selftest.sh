@@ -54,8 +54,69 @@ check "success,failure,skipped"   1 "skip-due-to-error still red-walls"
 check_strict "success,success" 0 "strict all green"
 check_strict "success,skipped" 1 "strict selected skip is red"
 
+# The watcher's expected-job list: always-required jobs plus the selection. A
+# stub `gh` serves the run's jobs, so no network is needed. The watcher must
+# fail when a required job fails, is cancelled, skipped or missing, when the
+# selection cannot be read or is empty, when the API errors, and when it
+# expects nothing at all.
+stub="$(mktemp -d)"
+trap 'rm -rf "$stub"' EXIT
+cat > "$stub/gh" <<'STUB'
+#!/usr/bin/env bash
+[ -z "${STUB_GH_FAIL:-}" ] || { echo "HTTP 502" >&2; exit 1; }
+printf '%s\n' "$STUB_JOBS_JSON"
+STUB
+chmod +x "$stub/gh"
+printf 'Affected selection\nWeb (control plane)\n' > "$stub/selection.txt"
+: > "$stub/empty.txt"
+
+jobs_json() { # pairs of "name=conclusion"; conclusion "-" means still running
+  local out="" pair name conclusion
+  for pair in "$@"; do
+    name="${pair%=*}"
+    conclusion="${pair##*=}"
+    if [ "$conclusion" = "-" ]; then
+      out="$out{\"name\":\"$name\",\"status\":\"in_progress\",\"conclusion\":null},"
+    else
+      out="$out{\"name\":\"$name\",\"status\":\"completed\",\"conclusion\":\"$conclusion\"},"
+    fi
+  done
+  printf '{"jobs":[%s]}' "${out%,}"
+}
+
+check_watch() { # $1=expected exit  $2=description  $3=required jobs  $4=selection file  $5=jobs json  [$6=gh fails]
+  if env PATH="$stub:$PATH" GITHUB_REPOSITORY=o/r GITHUB_RUN_ID=1 GH_TOKEN=x \
+    GITHUB_STEP_SUMMARY= GATE_WATCH_POLL_SECONDS=0 GATE_WATCH_TIMEOUT_SECONDS=0 \
+    GATE_WATCH_SELECTION_ARTIFACT= GATE_WATCH_REQUIRED_JOBS="$3" \
+    GATE_WATCH_SELECTION_FILE="$4" STUB_JOBS_JSON="$5" STUB_GH_FAIL="${6:-}" \
+    bash "$here/gate-watch.sh" >/dev/null 2>&1; then got=0; else got=$?; fi
+  if [ "$got" != "$1" ]; then
+    echo "FAIL [watch: $2]: expected exit $1, got $got"
+    fail=1
+  else
+    echo "ok   [watch: $2] -> exit $1"
+  fi
+}
+
+core="Core (new foundation)"
+green="$(jobs_json "Affected selection=success" "Web (control plane)=success" "$core=success")"
+check_watch 0 "required + selection all green" "$core" "$stub/selection.txt" "$green"
+check_watch 0 "required only (no selection), green" "$core" "" "$(jobs_json "$core=success")"
+check_watch 1 "required job failed" "$core" "$stub/selection.txt" \
+  "$(jobs_json "Affected selection=success" "Web (control plane)=success" "$core=failure")"
+check_watch 1 "required job cancelled" "$core" "" "$(jobs_json "$core=cancelled")"
+check_watch 1 "required job skipped" "$core" "" "$(jobs_json "$core=skipped")"
+check_watch 1 "required job missing" "$core" "" "$(jobs_json "Affected selection=success")"
+check_watch 1 "required job still running at timeout" "$core" "" "$(jobs_json "$core=-")"
+check_watch 1 "selected job failed, required green" "$core" "$stub/selection.txt" \
+  "$(jobs_json "Affected selection=success" "Web (control plane)=failure" "$core=success")"
+check_watch 1 "selection unreadable, required green" "$core" "$stub/missing.txt" "$green"
+check_watch 1 "selection empty, required green" "$core" "$stub/empty.txt" "$green"
+check_watch 1 "jobs API errors (e.g. 502)" "$core" "$stub/selection.txt" "$green" 1
+check_watch 1 "nothing expected at all" "" "" "$green"
+
 if [ "$fail" -ne 0 ]; then
-  echo "::error::gate predicate self-test FAILED — gate-eval.sh does not red-wall correctly"
+  echo "::error::gate self-test FAILED — gate-eval.sh or gate-watch.sh does not red-wall correctly"
   exit 1
 fi
-echo "gate predicate self-test passed: red-walls on failure/cancelled, passes on success/skipped."
+echo "gate self-test passed: red-walls on failure/cancelled/skip/missing and on a broken selection."

@@ -26,6 +26,8 @@
   <button id="undo" type="button" title="Undo (Ctrl+Z)" disabled>Undo</button>
   <button id="redo" type="button" title="Redo (Ctrl+Shift+Z)" disabled>Redo</button>
   <button id="fit" type="button" title="Show the whole patch (F)">Fit</button>
+  <button id="play" type="button" title="Play a keys.in node from the keyboard" aria-pressed="false">Play</button>
+  <button id="midi" type="button" title="Play a keys.in node from a MIDI device in this browser" aria-pressed="false" hidden>MIDI</button>
   <details id="keys">
     <summary>Keys</summary>
     <dl>
@@ -45,6 +47,7 @@
       <dt>scroll</dt><dd>move the paper; with <kbd>Ctrl</kbd>, zoom</dd>
       <dt><kbd>F</kbd></dt><dd>show the whole patch</dd>
       <dt><kbd>Esc</kbd></dt><dd>let go of a wire, a menu or a choice</dd>
+      <dt><kbd>Z</kbd> <kbd>S</kbd> <kbd>X</kbd> ... <kbd>Q</kbd> <kbd>2</kbd> <kbd>W</kbd> ...</dt><dd>while a <code>keys.in</code> node is chosen or Play is on: play it, two rows as a piano; <kbd>-</kbd> and <kbd>=</kbd> move the octave, <kbd>Esc</kbd> stops</dd>
     </dl>
   </details>
 </nav>
@@ -67,6 +70,11 @@
          role="combobox" aria-expanded="true" aria-controls="found" aria-autocomplete="list">
   <ul id="found" role="listbox" aria-label="Kinds"></ul>
 </div>
+
+<section id="piano" aria-label="Playing" hidden>
+  <div id="piano-keys" aria-hidden="true"></div>
+  <p id="piano-says"></p>
+</section>
 
 <footer id="foot">
   <span id="link" data-state="opening">opening</span>

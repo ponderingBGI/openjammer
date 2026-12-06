@@ -295,6 +295,34 @@ impl Engine {
         }
     }
 
+    /// The bytes each `blob:` constant of the program stands for, by hash,
+    /// with whether they were given yet. A hash named twice is listed once.
+    pub fn stored(&self) -> BTreeMap<[u8; 32], bool> {
+        let mut all = BTreeMap::new();
+        // No bytes at all need not be given: an empty input holds them.
+        let empty = crate::hash::of(&[]);
+        for (blob, hash) in &self.program.stored {
+            let given = !self.blobs[*blob as usize].is_empty() || *hash == empty;
+            *all.entry(*hash).or_insert(given) |= given;
+        }
+        all
+    }
+
+    /// Give the bytes of a `blob:` constant: every input that names `hash`
+    /// holds `bytes` from now on, as one blob that readers share. The caller
+    /// has checked that they are the bytes the hash names. Returns whether
+    /// an input names it.
+    pub fn give(&mut self, hash: &[u8; 32], bytes: &Blob) -> bool {
+        let mut named = false;
+        for (blob, wanted) in &self.program.stored {
+            if wanted == hash {
+                self.blobs[*blob as usize] = bytes.clone();
+                named = true;
+            }
+        }
+        named
+    }
+
     /// The program being run.
     pub fn program(&self) -> &Program {
         &self.program

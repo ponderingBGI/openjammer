@@ -18,16 +18,34 @@
 //!   that pass each other these lines hold the same patch. The layout
 //!   beside the patch goes the same way, as `layout stamped <line>` and
 //!   `layout merge <line>`.
+//! - `audio`: the device the patch plays on and what it has played, or
+//!   `audio off` when it plays on none.
+//! - `missing`: a `missing blob:<hash>...` line for each blob the patch
+//!   names whose bytes are not here. `fetch <hash>` answers with the bytes
+//!   of a blob the patch names, in `blob <hash> <size> <offset> <base64>`
+//!   lines of at most [`crate::blobs::PIECE`] bytes each. The same lines,
+//!   said to the engine, give it the bytes of a blob it lacks: each is
+//!   checked, and the whole against its hash.
 //! - `stop` ends the service and `bye` ends the conversation.
 //!
 //! To every client the engine says `op <op>` for each op it took from anyone,
 //! in order, `failed <reason>` when a node fails, `print <node> <text>` for
-//! a `ctl.print`, `reloaded` when the patch file was changed by something
-//! else and taken over, and `problem <reason>` when a file on disk could not
-//! be used. The patch that last compiled keeps running through all of it.
+//! a `ctl.print`, `missing <blob>` once for each blob the patch names whose
+//! bytes are not here, `reloaded` when the patch file was changed by something
+//! else and taken over, `problem <reason>` when a file on disk or the sound
+//! device could not be used, and `underrun <times> <milliseconds>` at most
+//! once a second when the sound card was given silence because the engine
+//! was late. The patch that last compiled keeps running through all of it.
+//!
+//! Played on a device ([`crate::sound`]), the patch keeps time with the
+//! device: the engine runs ahead of it by the latency asked for. Without
+//! one, it keeps time with the computer's clock and its sound is let go.
 
 use crate::kinds::{self, Library};
+use crate::midi::{self, Midi, Seen};
+use crate::notes::{Play, To, When};
 use crate::play::Player;
+use crate::sound::{self, Sound};
 use crate::BLOCK;
 use oj_core::{compile, diff, Clock, Const, Doc, Kinds, Op, Patch, Slot, Stamped};
 use std::collections::HashMap;
@@ -69,6 +87,12 @@ pub struct Options {
     /// Also listen for WebSocket clients, such as a page in a browser, on
     /// this TCP address of this computer.
     pub ws: Option<String>,
+    /// Play the patch on this device. The patch then runs at the device's
+    /// rate unless the settings name one.
+    pub sound: Option<sound::Settings>,
+    /// Where `midi.in` nodes find their devices: `None` is this computer's
+    /// MIDI inputs, and a test gives [`crate::midi::Virtual`] devices.
+    pub midi: Option<crate::midi::Maker>,
 }
 
 /// Where the WebSocket door of a served patch is written down: its address
@@ -233,10 +257,11 @@ pub fn connect(patch: &Path) -> Result<Conversation, String> {
 
 /// What reaches the engine from the other threads.
 enum Said {
-    /// A client came in: its number, where to write to it, and the word
-    /// its door asks for.
-    Joined(u64, SyncSender<String>, String),
-    Line(u64, String),
+    /// A client came in: its number, where to write to it, the word its
+    /// door asks for, and whether that is the door for pages.
+    Joined(u64, SyncSender<String>, String, bool),
+    /// A line from a client, with the moment it arrived.
+    Line(u64, String, Instant),
     Left(u64),
     /// The patch file holds this text now, and nobody here wrote it.
     File(String),
@@ -255,6 +280,12 @@ struct Client {
     watches: Vec<(String, Option<String>)>,
     /// Whether it asked for the stamped form of every edit.
     synced: bool,
+    /// Whether it came in at the WebSocket door: a page, which may be
+    /// closed while a key is down.
+    page: bool,
+    /// The keys a page played that are still down: node, channel and key.
+    /// They are let go when it leaves.
+    down: Vec<(String, u8, u8)>,
 }
 
 struct Service {
@@ -268,6 +299,8 @@ struct Service {
     /// the kinds on disk do not compile with the patch.
     running: Kinds,
     player: Player,
+    /// The device the patch plays on, if any.
+    sound: Option<Sound>,
     clients: HashMap<u64, Client>,
     /// What `ctl.print` nodes last showed, so that only a change is said.
     shown: HashMap<String, oj_core::Blob>,
@@ -282,11 +315,33 @@ struct Service {
     /// ahead of the one that runs, until an op or a merge mends it.
     broken: bool,
     stop: bool,
+    /// The sample rate the patch runs at.
+    rate: u32,
+    /// Without a device: when time started, and the frames of time that
+    /// were let go because the engine was held up.
+    started: Instant,
+    dropped: usize,
+    /// MIDI devices, once the patch has a `midi.in` node.
+    midi: Option<Midi>,
+    /// What makes the MIDI backend.
+    midi_maker: Option<midi::Maker>,
+    /// Messages taken off the MIDI rings, made once and used again.
+    taken: Vec<(Instant, midi::Message)>,
+    /// The stored bytes of the patch.
+    store: crate::blobs::Store,
+    /// Blobs whose bytes are not here, with what was said about them.
+    lacking: std::collections::BTreeMap<[u8; 32], String>,
+    /// The bytes of blobs that are arriving in pieces.
+    arriving: HashMap<[u8; 32], Vec<u8>>,
 }
 
 /// Serve a patch until a client says `stop`. `ready` is called once the
-/// service listens, with where a client finds it.
-pub fn serve(options: &Options, ready: &mut dyn FnMut(&str)) -> Result<(), Vec<String>> {
+/// service listens, with where a client finds it and, when the patch plays
+/// on a device, what [`Sound::describe`] says of it.
+pub fn serve(
+    options: &Options,
+    ready: &mut dyn FnMut(&str, Option<&str>),
+) -> Result<(), Vec<String>> {
     let path = &options.patch;
     let text =
         std::fs::read_to_string(path).map_err(|e| vec![format!("{}: {e}", path.display())])?;
@@ -294,9 +349,25 @@ pub fn serve(options: &Options, ready: &mut dyn FnMut(&str)) -> Result<(), Vec<S
     let specs = loaded.library.specs();
     let program = compile(&loaded.patch, &specs)
         .map_err(|errors| errors.iter().map(ToString::to_string).collect::<Vec<_>>())?;
-    let mut player =
-        Player::new(program, &loaded.library, options.sample_rate).map_err(|e| vec![e])?;
+    // The device is opened first: the patch runs at its rate.
+    let sound = match &options.sound {
+        Some(settings) => Some(Sound::open(settings, options.sample_rate).map_err(|e| vec![e])?),
+        None => None,
+    };
+    let sample_rate = sound
+        .as_ref()
+        .map_or(options.sample_rate, |s| s.format().rate);
+    let mut player = Player::new(program, &loaded.library, sample_rate).map_err(|e| vec![e])?;
     player.sandbox.results.dir = crate::results_dir();
+    // The bytes the patch names are in place before anything runs.
+    let mut store = crate::blobs::Store::beside(path);
+    let named = crate::blobs::named(&loaded.patch);
+    let mut lacking = std::collections::BTreeMap::new();
+    for (hash, lack) in player.stock(&mut store) {
+        let line = crate::blobs::say_lack(path, &store, &hash, named.get(&hash), &lack);
+        eprintln!("note: {line}");
+        lacking.insert(hash, line);
+    }
     player.prime();
 
     let at = meeting_point(path);
@@ -309,7 +380,7 @@ pub fn serve(options: &Options, ready: &mut dyn FnMut(&str)) -> Result<(), Vec<S
         .map_err(|e| vec![format!("{}: {e}", at.display())])?;
     let (tx, rx) = mpsc::channel();
     let text = Arc::new(Mutex::new(text));
-    greet_at(door, tx.clone(), secret.clone());
+    greet_at(door, tx.clone(), secret.clone(), false);
     let web = web_door(path);
     if let Some(address) = &options.ws {
         // A page cannot read the file the word is in: whoever opens the
@@ -317,7 +388,7 @@ pub fn serve(options: &Options, ready: &mut dyn FnMut(&str)) -> Result<(), Vec<S
         let word = self::secret();
         let door = listen_web(&web, address, &word)
             .map_err(|e| vec![format!("{}: {e}", web.display())])?;
-        greet_at(door, tx.clone(), word);
+        greet_at(door, tx.clone(), word, true);
     }
     look_at_files(
         path.clone(),
@@ -326,8 +397,6 @@ pub fn serve(options: &Options, ready: &mut dyn FnMut(&str)) -> Result<(), Vec<S
         fingerprint(&kinds::roots(Some(path), &options.kinds)),
         tx,
     );
-    ready(&at.display().to_string());
-
     let mut service = Service {
         path: path.clone(),
         text,
@@ -336,6 +405,7 @@ pub fn serve(options: &Options, ready: &mut dyn FnMut(&str)) -> Result<(), Vec<S
         running: specs.clone(),
         specs,
         player,
+        sound,
         clients: HashMap::new(),
         shown: HashMap::new(),
         sync: None,
@@ -343,8 +413,34 @@ pub fn serve(options: &Options, ready: &mut dyn FnMut(&str)) -> Result<(), Vec<S
         layout_waiting: Vec::new(),
         broken: false,
         stop: false,
+        rate: sample_rate,
+        started: Instant::now(),
+        dropped: 0,
+        midi: None,
+        midi_maker: options.midi.clone(),
+        taken: Vec::new(),
+        store,
+        lacking,
+        arriving: HashMap::new(),
     };
-    service.run(&rx, options.sample_rate);
+    service.want_midi();
+    // The ring is filled before the device starts, so that it starts with
+    // sound and not with an underrun.
+    service.play(None);
+    if let Some(sound) = &mut service.sound {
+        sound.start().map_err(|e| vec![e])?;
+    }
+    let playing = service.sound.as_ref().map(Sound::describe);
+    ready(&at.display().to_string(), playing.as_deref());
+    service.started = Instant::now();
+    service.run(&rx);
+    // The device stops before anything else ends: its callback reads the
+    // ring, which goes with the service.
+    if let Some(sound) = &mut service.sound {
+        if let Err(e) = sound.stop() {
+            eprintln!("{e}");
+        }
+    }
     // Every client is let go, and what was said to it is written before the
     // engine ends: the `ok` to a `stop` among it. A client that does not
     // read is not waited for long.
@@ -427,7 +523,7 @@ static WRITING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize:
 
 /// Let clients in on a thread of their own. Each gets a thread that reads
 /// its lines and one that writes to it, so a slow client holds up nobody.
-fn greet_at(door: Door, tx: Sender<Said>, word: String) {
+fn greet_at(door: Door, tx: Sender<Said>, word: String, page: bool) {
     // Clients are numbered across every door.
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     std::thread::spawn(move || {
@@ -439,7 +535,10 @@ fn greet_at(door: Door, tx: Sender<Said>, word: String) {
             };
             let client = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
             let (out, lines) = mpsc::sync_channel::<String>(BACKLOG);
-            if tx.send(Said::Joined(client, out, word.clone())).is_err() {
+            if tx
+                .send(Said::Joined(client, out, word.clone(), page))
+                .is_err()
+            {
                 return;
             }
             WRITING.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -465,7 +564,8 @@ fn greet_at(door: Door, tx: Sender<Said>, word: String) {
                     match (&mut read).take(LINE).read_line(&mut line) {
                         Ok(n) if n > 0 && line.ends_with('\n') => {
                             let line = line.trim_end_matches(['\n', '\r']).to_string();
-                            if tx.send(Said::Line(client, line)).is_err() {
+                            let said = Said::Line(client, line, Instant::now());
+                            if tx.send(said).is_err() {
                                 return;
                             }
                         }
@@ -588,33 +688,34 @@ fn saved(path: &Path, known: &str) -> Result<Option<String>, String> {
 }
 
 impl Service {
-    fn run(&mut self, rx: &Receiver<Said>, sample_rate: u32) {
-        let started = Instant::now();
-        // Frames of time that were let go because the engine was held up.
-        let mut dropped = 0usize;
+    fn run(&mut self, rx: &Receiver<Said>) {
+        let sample_rate = self.rate;
         let mut reported = Instant::now();
         while !self.stop {
-            while let Ok(said) = rx.try_recv() {
-                self.hear(said);
-            }
-            let now = (started.elapsed().as_secs_f64() * sample_rate as f64) as usize;
-            let mut due = now.saturating_sub(dropped);
-            // After a long hold-up (a job, a build) time moves on without
-            // the engine rather than being caught up in a rush.
-            if due > self.player.done() + sample_rate as usize / 2 {
-                dropped += due - self.player.done() - BLOCK;
-                due = self.player.done() + BLOCK;
-            }
-            let mut printed = Vec::new();
-            while self.player.done() + BLOCK <= due {
-                self.player.advance(BLOCK, &mut |sandbox, _seconds| {
-                    sandbox.probed.clear();
-                    sandbox.pictured.clear();
-                    printed.append(&mut sandbox.printed);
-                });
-                // Nobody listens to a service's sound yet: it is let go.
-                self.player.sandbox.output.clear();
-            }
+            self.listen(rx);
+            self.take_midi();
+            let printed = if self.sound.is_some() {
+                // The device keeps the time: the engine makes blocks while
+                // the ring has room, and is ahead by what the ring holds.
+                self.play(Some(rx))
+            } else {
+                let now = (self.started.elapsed().as_secs_f64() * sample_rate as f64) as usize;
+                let mut due = now.saturating_sub(self.dropped);
+                // After a long hold-up (a job, a build) time moves on without
+                // the engine rather than being caught up in a rush.
+                if due > self.player.done() + sample_rate as usize / 2 {
+                    self.dropped += due - self.player.done() - BLOCK;
+                    due = self.player.done() + BLOCK;
+                }
+                let mut printed = Vec::new();
+                while self.player.done() + BLOCK <= due {
+                    self.take_midi();
+                    printed.extend(self.block());
+                    // Nobody listens: the sound is let go.
+                    self.player.sandbox.output.clear();
+                }
+                printed
+            };
             let mut prints = Vec::new();
             for (node, blob) in printed {
                 let node = self.player.engine().program().nodes[node as usize].clone();
@@ -630,6 +731,10 @@ impl Service {
             for fault in std::mem::take(&mut self.player.sandbox.faults) {
                 self.tell_all(&format!("failed {fault}"));
             }
+            let news = self.sound.as_mut().map(Sound::news).unwrap_or_default();
+            for line in news {
+                self.tell_all(&line);
+            }
             if reported.elapsed().as_secs_f64() >= 1.0 / WATCH_RATE {
                 reported = Instant::now();
                 self.report();
@@ -638,6 +743,231 @@ impl Service {
                     .retain(|_, c| c.greeted || c.since.elapsed() < GREETING);
             }
             std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    /// Hear every request that has come, and keep the longest time one
+    /// held the engine.
+    fn listen(&mut self, rx: &Receiver<Said>) {
+        while let Ok(said) = rx.try_recv() {
+            let began = Instant::now();
+            self.hear(said);
+            // How long one request held the engine: longer than the
+            // latency, and the card hears a gap.
+            if let Some(sound) = &mut self.sound {
+                sound.held = sound.held.max(began.elapsed());
+            }
+        }
+    }
+
+    /// Run one audio block and every tick that falls in it. What the
+    /// `ctl.print` nodes read comes back.
+    fn block(&mut self) -> Vec<(u32, oj_core::Blob)> {
+        let mut printed = Vec::new();
+        self.player.advance(BLOCK, &mut |sandbox, _seconds| {
+            sandbox.probed.clear();
+            sandbox.pictured.clear();
+            printed.append(&mut sandbox.printed);
+        });
+        printed
+    }
+
+    /// Make blocks while the ring to the device has room, and put each on
+    /// it. What the `ctl.print` nodes read comes back. At most one ring of
+    /// blocks is made in a call: an engine slower than the card would
+    /// otherwise always find room, and never hear its clients.
+    ///
+    /// Before each block the requests that came and the messages of MIDI
+    /// devices are taken in, so that a note is in time for the block that
+    /// holds its frame and not one call later.
+    fn play(&mut self, rx: Option<&Receiver<Said>>) -> Vec<(u32, oj_core::Blob)> {
+        let mut printed = Vec::new();
+        let most = self.sound.as_ref().map_or(0, |s| s.format().ahead / BLOCK);
+        for _ in 0..most {
+            if !self.sound.as_ref().is_some_and(Sound::room) {
+                break;
+            }
+            if let Some(rx) = rx {
+                self.listen(rx);
+                if self.stop {
+                    break;
+                }
+            }
+            self.take_midi();
+            printed.extend(self.block());
+            let sandbox = &mut self.player.sandbox;
+            if let Some(sound) = &mut self.sound {
+                sound.push(&sandbox.output, sandbox.channels, BLOCK);
+            }
+            sandbox.output.clear();
+        }
+        printed
+    }
+
+    /// The frame of the patch that is heard at the moment `at`, with a
+    /// fraction. On a device it is the frame the card plays then; without
+    /// one, the frame the computer's clock says.
+    fn heard(&self, at: Instant) -> f64 {
+        match &self.sound {
+            Some(sound) => sound.heard(at),
+            None => {
+                let since = at.checked_duration_since(self.started).unwrap_or_default();
+                (since.as_secs_f64() * self.rate as f64 - self.dropped as f64).max(0.0)
+            }
+        }
+    }
+
+    /// The frame a note that arrived at `at` is heard at: one latency later,
+    /// which is the frame the block made now will be heard at. Every note
+    /// is late by the same time, so playing is steady.
+    fn due(&self, at: Instant) -> u64 {
+        let ahead = self.sound.as_ref().map_or(0, |s| s.format().ahead);
+        (self.heard(at) + ahead as f64).round() as u64
+    }
+
+    /// Start looking for MIDI devices once the patch has a `midi.in` node.
+    fn want_midi(&mut self) {
+        let program = self.player.engine().program();
+        if self.midi.is_none() && program.kinds.iter().any(|k| k == "midi.in") {
+            let make = self.midi_maker.clone();
+            self.midi = Some(Midi::start(make.unwrap_or_else(|| Arc::new(midi::system))));
+        }
+    }
+
+    /// Take in what the MIDI devices played and what changed among them.
+    fn take_midi(&mut self) {
+        let Some(midi) = &mut self.midi else { return };
+        let seen = midi.changes();
+        self.player.sandbox.notes.listed.clone_from(&midi.listed);
+        let mut taken = std::mem::take(&mut self.taken);
+        midi.take(&mut taken);
+        // Mostly nothing came: then nothing is made.
+        if seen.is_empty() && taken.is_empty() {
+            self.taken = taken;
+            return;
+        }
+        let listed = midi.listed.clone();
+        let mut lines = Vec::new();
+        for change in seen {
+            match change {
+                Seen::Opened(device, name) => {
+                    let n = listed
+                        .iter()
+                        .position(|d| *d == device)
+                        .map_or(0, |n| n + 1);
+                    lines.push(format!("midi opened {n} {}", Const::Text(name)));
+                }
+                Seen::Closed(device, name) => {
+                    // A device pulled out with keys down lets them go.
+                    let now = self.due(Instant::now());
+                    let _ = self
+                        .player
+                        .sandbox
+                        .notes
+                        .put(now, To::Device(device), Play::Release);
+                    lines.push(format!("midi closed {}", Const::Text(name)));
+                }
+                Seen::Problem(problem) => lines.push(format!("problem {problem}")),
+            }
+        }
+        for (at, message) in taken.drain(..) {
+            let bytes = &message.bytes[..message.len as usize];
+            let Some(play) = Play::from_midi(bytes) else {
+                continue;
+            };
+            let frame = self.due(at);
+            if self
+                .player
+                .sandbox
+                .notes
+                .put(frame, To::Device(message.device), play)
+                .is_err()
+            {
+                continue;
+            }
+            if matches!(play, Play::On(..) | Play::Off(..)) {
+                let n = listed.iter().position(|d| *d == message.device);
+                let n = n.map_or(0, |n| n + 1);
+                lines.push(format!("played midi:{n} {}", play.words()));
+            }
+        }
+        self.taken = taken;
+        for line in lines {
+            self.tell_all(&line);
+        }
+    }
+
+    /// Whether a node of the running patch is a source of notes.
+    fn source(&self, node: &str) -> Result<(), String> {
+        let program = self.player.engine().program();
+        let step = program
+            .all_steps()
+            .find(|step| program.nodes[step.node as usize] == node)
+            .ok_or_else(|| format!("there is no node '{node}'"))?;
+        match program.kinds[step.kind as usize].as_str() {
+            "keys.in" | "midi.in" => Ok(()),
+            kind => Err(format!(
+                "node '{node}' is of the kind '{kind}': notes are played to a keys.in or a midi.in"
+            )),
+        }
+    }
+
+    /// A `note` request: put the note in line for its frame, and say it to
+    /// the other clients. Playing is not editing: nothing is written, kept
+    /// for undo or stamped.
+    fn note(
+        &mut self,
+        client: u64,
+        words: &[&str],
+        at: Instant,
+    ) -> Result<Vec<String>, Vec<String>> {
+        let (node, play, when) = crate::notes::parse(words).map_err(|e| vec![e])?;
+        self.source(&node).map_err(|e| vec![e])?;
+        let frame = match when {
+            When::Now => self.due(at),
+            When::At(frame) => frame,
+        };
+        let inbox = &mut self.player.sandbox.notes;
+        inbox
+            .put(frame, To::Node(node.clone()), play)
+            .map_err(|e| vec![e])?;
+        // A page that is closed with a key down lets it go. Another client,
+        // such as `oj tell`, may leave and have its note sound on.
+        if let Some(found) = self.clients.get_mut(&client).filter(|c| c.page) {
+            let down = &mut found.down;
+            match play {
+                Play::On(c, key, _) if !down.contains(&(node.clone(), c, key)) => {
+                    down.push((node.clone(), c, key));
+                }
+                Play::Off(c, key) => down.retain(|d| *d != (node.clone(), c, key)),
+                Play::Release => down.retain(|d| d.0 != node),
+                _ => {}
+            }
+        }
+        if matches!(play, Play::On(..) | Play::Off(..) | Play::Release) {
+            let line = format!("played {node} {}", play.words());
+            let others: Vec<u64> = self
+                .clients
+                .iter()
+                .filter(|(id, c)| c.greeted && **id != client)
+                .map(|(id, _)| *id)
+                .collect();
+            for other in others {
+                self.tell(other, &line);
+            }
+        }
+        Ok(Vec::new())
+    }
+
+    /// A client left: the keys it holds down are let go now.
+    fn let_go(&mut self, down: Vec<(String, u8, u8)>) {
+        let now = self.due(Instant::now());
+        for (node, channel, key) in down {
+            let _ = self
+                .player
+                .sandbox
+                .notes
+                .put(now, To::Node(node), Play::Off(channel, key));
         }
     }
 
@@ -666,7 +996,7 @@ impl Service {
 
     fn hear(&mut self, said: Said) {
         match said {
-            Said::Joined(client, out, word) if self.clients.len() < CLIENTS => {
+            Said::Joined(client, out, word, page) if self.clients.len() < CLIENTS => {
                 self.clients.insert(
                     client,
                     Client {
@@ -676,14 +1006,20 @@ impl Service {
                         word,
                         watches: Vec::new(),
                         synced: false,
+                        page,
+                        down: Vec::new(),
                     },
                 );
             }
-            Said::Joined(_, out, _) => {
+            Said::Joined(_, out, _, _) => {
                 let _ = out.try_send("refused".to_string());
             }
-            Said::Left(client) => drop(self.clients.remove(&client)),
-            Said::Line(client, line) => self.line(client, &line),
+            Said::Left(client) => {
+                if let Some(left) = self.clients.remove(&client) {
+                    self.let_go(left.down);
+                }
+            }
+            Said::Line(client, line, at) => self.line(client, &line, at),
             Said::File(text) => match self.reload(&text) {
                 Ok(()) => {
                     self.tell_all("reloaded");
@@ -723,7 +1059,118 @@ impl Service {
             .map_err(|e| vec![e])?;
         self.running.clone_from(&self.specs);
         self.broken = false;
+        self.want_midi();
+        self.restock();
         Ok(())
+    }
+
+    /// Give the running patch the bytes it names, and say once for each
+    /// blob whose bytes are not here.
+    fn restock(&mut self) {
+        let named = crate::blobs::named(&self.patch);
+        let mut lacking = std::collections::BTreeMap::new();
+        for (hash, lack) in self.player.stock(&mut self.store) {
+            let line =
+                crate::blobs::say_lack(&self.path, &self.store, &hash, named.get(&hash), &lack);
+            lacking.insert(hash, line);
+        }
+        let new: Vec<String> = lacking
+            .keys()
+            .filter(|hash| !self.lacking.contains_key(*hash))
+            .map(|hash| format!("missing {}", crate::blobs::describe(hash, named.get(hash))))
+            .collect();
+        self.arriving.retain(|hash, _| lacking.contains_key(hash));
+        self.lacking = lacking;
+        for line in new {
+            self.tell_all(&line);
+        }
+    }
+
+    /// `missing` lines for every blob whose bytes are not here.
+    fn missing(&self) -> Vec<String> {
+        let named = crate::blobs::named(&self.patch);
+        let lines = self
+            .lacking
+            .keys()
+            .map(|hash| format!("missing {}", crate::blobs::describe(hash, named.get(hash))));
+        lines.collect()
+    }
+
+    /// The bytes of a blob the patch names, as `blob` lines.
+    fn fetch(&mut self, hex: &str) -> Result<Vec<String>, Vec<String>> {
+        let hash = crate::hash::parse_hex(hex)
+            .ok_or_else(|| vec![format!("'{hex}' is not a hash: 64 small hex digits")])?;
+        if !crate::blobs::named(&self.patch).contains_key(&hash) {
+            return Err(vec![format!("the patch names no blob {hex}")]);
+        }
+        let blob = self
+            .store
+            .get(&hash)
+            .map_err(|_| vec![format!("the bytes of blob {hex} are not here either")])?;
+        if blob.is_empty() {
+            return Ok(vec![format!("blob {hex} 0 0")]);
+        }
+        let pieces = blob.chunks(crate::blobs::PIECE).enumerate();
+        let lines = pieces.map(|(i, piece)| {
+            let offset = i * crate::blobs::PIECE;
+            let text = crate::ws::base64(piece);
+            format!("blob {hex} {} {offset} {text}", blob.len())
+        });
+        Ok(lines.collect())
+    }
+
+    /// Take one piece of the bytes of a blob the patch names and lacks. The
+    /// pieces come in order; once all are here they are checked against the
+    /// hash, kept beside the patch and given to the inputs that name them.
+    fn take_piece(&mut self, words: &[&str]) -> Result<Vec<String>, Vec<String>> {
+        use oj_core::abi::MAX_BLOB;
+        let (hex, size, offset, text) = match words {
+            [hex, size, offset] => (*hex, *size, *offset, ""),
+            [hex, size, offset, text] => (*hex, *size, *offset, *text),
+            _ => {
+                return Err(vec![
+                    "expected: blob <hash> <size> <offset> <base64>".to_string()
+                ])
+            }
+        };
+        let hash = crate::hash::parse_hex(hex)
+            .ok_or_else(|| vec![format!("'{hex}' is not a hash: 64 small hex digits")])?;
+        let (Ok(size), Ok(offset)) = (size.parse::<usize>(), offset.parse::<usize>()) else {
+            return Err(vec!["the size and the offset are whole numbers".to_string()]);
+        };
+        if !self.lacking.contains_key(&hash) {
+            // Only bytes the patch asks for are taken, so that nobody can
+            // fill this computer's disk with what no patch names.
+            return Err(vec![format!("the patch does not lack blob {hex}")]);
+        }
+        if size > MAX_BLOB {
+            return Err(vec![format!(
+                "{size} bytes is more than a blob may hold ({MAX_BLOB} bytes)"
+            )]);
+        }
+        let piece =
+            crate::ws::unbase64(text).ok_or_else(|| vec!["the piece is not base64".to_string()])?;
+        let had = self.arriving.get(&hash).map_or(0, Vec::len);
+        if offset != had || had + piece.len() > size || (piece.is_empty() && size > 0) {
+            self.arriving.remove(&hash);
+            return Err(vec![format!(
+                "blob {hex}: the piece at {offset} does not follow the {had} bytes that came, so they are let go"
+            )]);
+        }
+        let bytes = self.arriving.entry(hash).or_default();
+        bytes.extend_from_slice(&piece);
+        if bytes.len() < size {
+            return Ok(Vec::new());
+        }
+        let bytes = self.arriving.remove(&hash).unwrap_or_default();
+        if crate::hash::of(&bytes) != hash {
+            return Err(vec![format!(
+                "blob {hex}: the bytes that came are not the ones its hash names, so they are let go"
+            )]);
+        }
+        self.store.put(&bytes).map_err(|e| vec![e])?;
+        self.restock();
+        Ok(Vec::new())
     }
 
     /// Take over the patch file as something else wrote it.
@@ -745,7 +1192,7 @@ impl Service {
         })
     }
 
-    fn line(&mut self, client: u64, line: &str) {
+    fn line(&mut self, client: u64, line: &str, at: Instant) {
         let Some(found) = self.clients.get_mut(&client) else {
             return;
         };
@@ -766,8 +1213,32 @@ impl Service {
         let answer: Result<Vec<String>, Vec<String>> = match words.as_slice() {
             [] => return,
             ["bye"] => {
-                self.clients.remove(&client);
+                if let Some(left) = self.clients.remove(&client) {
+                    self.let_go(left.down);
+                }
                 return;
+            }
+            ["note", rest @ ..] => self.note(client, rest, at),
+            ["time"] => Ok(vec![format!(
+                "time {} {} {}",
+                self.heard(at).floor() as u64,
+                self.player.done(),
+                self.rate
+            )]),
+            ["notes"] => {
+                let counts = self.player.sandbox.notes.counts();
+                let ms = counts.most_late as f64 * 1000.0 / self.rate as f64;
+                let mut lines = vec![format!(
+                    "notes taken={} late={} most_late_ms={ms:.1} waiting={}",
+                    counts.taken, counts.late, counts.waiting
+                )];
+                if let Some(midi) = &self.midi {
+                    for (n, device) in midi.listed.iter().enumerate() {
+                        let name = midi.names.get(device).cloned().unwrap_or_default();
+                        lines.push(format!("midi {} {}", n + 1, Const::Text(name)));
+                    }
+                }
+                Ok(lines)
             }
             ["stop"] => {
                 self.stop = true;
@@ -803,6 +1274,13 @@ impl Service {
                 .map(|l| format!("kind {}", l.trim().trim_end_matches(',')))
                 .collect()),
             ["check"] => self.check(),
+            ["audio"] => Ok(vec![self
+                .sound
+                .as_ref()
+                .map_or_else(|| "audio off".to_string(), Sound::describe)]),
+            ["missing"] => Ok(self.missing()),
+            ["fetch", hash] => self.fetch(hash),
+            ["blob", rest @ ..] => self.take_piece(rest),
             ["sync"] => self.start_sync_in_turn().map(|()| {
                 // A layout that cannot be read does not keep the patch from
                 // being synced: its problems are said, and it is left out.
@@ -816,6 +1294,8 @@ impl Service {
                 let ops = self.sync.iter().flat_map(|(doc, _)| doc.ops());
                 let mut lines: Vec<String> = ops.map(|op| format!("stamped {op}")).collect();
                 lines.extend(layout);
+                // Whoever syncs may hold the bytes this side lacks.
+                lines.extend(self.missing());
                 lines
             }),
             ["merge", ..] => {
@@ -840,7 +1320,7 @@ impl Service {
                 self.op(line)
             }
             [word, ..] => Err(vec![format!(
-                "unknown request '{word}' (an op, watch, unwatch, pixels, patch, kinds, check, layout, sync, merge, stop or bye)"
+                "unknown request '{word}' (an op, note, watch, unwatch, pixels, patch, kinds, check, audio, time, notes, layout, sync, merge, missing, fetch, blob, stop or bye)"
             )]),
         };
         match answer {

@@ -37,6 +37,7 @@ mod beat;
 mod compile;
 mod exec;
 mod format;
+pub mod hash;
 mod inline;
 mod kind;
 mod layout;

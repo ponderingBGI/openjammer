@@ -151,9 +151,18 @@ export function TransportPillHost({ onRequestAudio }: { onRequestAudio: () => vo
      * The transport gesture. `initAudioContext` runs FIRST and synchronously —
      * this handler is the user gesture the browser's autoplay policy wants, and
      * deferring the unlock into a promise chain or an effect loses it.
+     *
+     * The press that unlocks audio is a START, never a toggle: the button reads
+     * Start sound because nothing is sounding yet, and on a bare canvas
+     * `isGloballyPaused` is still false then, so toggling would hold the loopers
+     * and leave the pill on Start once audio came up.
      */
     const onPlayToggle = useCallback(() => {
-        if (!isAudioContextReady) onRequestAudio();
+        if (!isAudioContextReady) {
+            onRequestAudio();
+            useTransportStore.getState().startTransport();
+            return;
+        }
         useTransportStore.getState().toggleGlobalPause();
     }, [isAudioContextReady, onRequestAudio]);
 

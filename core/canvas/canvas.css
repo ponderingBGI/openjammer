@@ -403,6 +403,43 @@ button, summary { font: inherit; color: inherit; }
 #log:empty::before { content: "Nothing was said yet."; color: var(--ink-soft); margin-left: -20px; }
 #log li.refused, #log li.failed { color: #8a3d3d; }
 
+/* The keys that play a keys.in node, lit while they are down. */
+#piano {
+  position: fixed;
+  z-index: var(--z-panel);
+  left: 50%;
+  bottom: 52px;
+  transform: translateX(-50%);
+  padding: 10px 14px 6px;
+  border: 2px solid var(--ink);
+  border-radius: var(--radius-md);
+  background: var(--node-white);
+  box-shadow: var(--shadow-menu);
+}
+#piano[hidden] { display: none; }
+#piano-keys { position: relative; display: flex; height: 54px; }
+#piano-keys .white {
+  width: 18px;
+  height: 54px;
+  border: 1.5px solid var(--ink);
+  border-left-width: 0;
+  background: var(--node-white);
+}
+#piano-keys .white:first-child { border-left-width: 1.5px; border-radius: 0 0 0 var(--radius-sm); }
+#piano-keys .white:last-child { border-radius: 0 0 var(--radius-sm) 0; }
+#piano-keys .black {
+  position: relative;
+  z-index: 1;
+  width: 12px;
+  height: 32px;
+  margin: 0 -6px;
+  border-radius: 0 0 3px 3px;
+  background: var(--ink);
+}
+#piano-keys .down { background: var(--ochre); }
+#piano-keys .black.down { background: var(--clay); }
+#piano-says { margin: 6px 0 0; color: var(--ink-soft); font: 13px/1.4 var(--font-sans); text-align: center; }
+
 @media (max-width: 560px) {
   #tools { flex-wrap: wrap; right: 16px; }
   #zoom { display: none; }
@@ -411,3 +448,4 @@ button, summary { font: inherit; color: inherit; }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }
 }
+#tools [hidden] { display: none; }

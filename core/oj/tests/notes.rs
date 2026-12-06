@@ -1,0 +1,492 @@
+//! Notes played live into a served patch: from a client with `note` lines,
+//! and from MIDI devices, here virtual ones. The sound is taken by the null
+//! device, so none of this needs a sound card or a controller.
+
+use oj::notes::{Play, To};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command};
+use std::sync::mpsc::{self, Receiver};
+use std::time::{Duration, Instant};
+
+const RATE: u64 = 48_000;
+/// A patch played from `keys`, with a voice that ends soon after its key
+/// comes up.
+const PLAYED: &str = "node keys keys.in\nnode synth audio.poly release=0.01 attack=0.001\n\
+                      node out audio.out\nwire keys.notes -> synth.notes\n\
+                      wire synth.audio -> out.audio\n";
+
+fn oj(args: &[&str]) -> (bool, String) {
+    let output = Command::new(env!("CARGO_BIN_EXE_oj"))
+        .args(args)
+        .env("OJ_STORE", "")
+        .output()
+        .expect("oj runs");
+    let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
+    text.push_str(&String::from_utf8_lossy(&output.stderr));
+    (output.status.success(), text)
+}
+
+/// A scratch folder that is removed when the test ends.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(name: &str) -> Scratch {
+        let dir = std::env::temp_dir().join(format!("oj-notes-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        Scratch(dir)
+    }
+
+    fn write(&self, path: &str, text: &str) -> String {
+        let full = self.0.join(path);
+        std::fs::write(&full, text).unwrap();
+        full.display().to_string()
+    }
+
+    fn path(&self, name: &str) -> String {
+        self.0.join(name).display().to_string()
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn wait_for(path: &str) {
+    let started = Instant::now();
+    while !Path::new(path).exists() {
+        assert!(
+            started.elapsed().as_secs() < 60,
+            "the engine never listened"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// An `oj serve` that is ended when the test is.
+struct Serving(Child);
+
+impl Serving {
+    fn start(patch: &str, more: &[&str]) -> Serving {
+        let child = Command::new(env!("CARGO_BIN_EXE_oj"))
+            .args(["serve", patch])
+            .args(more)
+            .env("OJ_STORE", "")
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .expect("oj serve starts");
+        let serving = Serving(child);
+        wait_for(&format!("{patch}.sock"));
+        serving
+    }
+
+    fn stop(mut self, patch: &str) {
+        let (ok, said) = oj(&["tell", patch, "stop"]);
+        assert!(ok, "{said}");
+        let asked = Instant::now();
+        while self.0.try_wait().unwrap().is_none() {
+            assert!(asked.elapsed() < Duration::from_secs(10), "it did not end");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
+impl Drop for Serving {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// A conversation with an engine that stays open, with its lines read on a
+/// thread so that a test never hangs on one that does not come.
+struct Client {
+    lines: Receiver<String>,
+    write: Box<dyn Write + Send>,
+}
+
+impl Client {
+    fn new(patch: &str) -> Client {
+        let (mut read, write) = oj::serve::connect(Path::new(patch)).unwrap();
+        let (tx, lines) = mpsc::channel();
+        std::thread::spawn(move || {
+            use std::io::BufRead;
+            let mut line = String::new();
+            while read.read_line(&mut line).is_ok_and(|n| n > 0) {
+                if tx.send(line.trim_end().to_string()).is_err() {
+                    return;
+                }
+                line.clear();
+            }
+        });
+        Client { lines, write }
+    }
+
+    fn send(&mut self, text: &str) {
+        self.write.write_all(text.as_bytes()).unwrap();
+        self.write.flush().unwrap();
+    }
+
+    /// The next line, or a failed test after ten seconds.
+    fn next(&self) -> String {
+        self.lines
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the engine answers")
+    }
+
+    /// Say one request and gather its answer up to `ok` or `refused`. Lines
+    /// said to everyone in between are left out.
+    fn ask(&mut self, line: &str) -> (bool, Vec<String>) {
+        self.send(&format!("{line}\n"));
+        let mut answer = Vec::new();
+        loop {
+            match self.next() {
+                ok if ok == "ok" => return (true, answer),
+                no if no == "refused" => return (false, answer),
+                said if said.starts_with("played ") || said.starts_with("midi opened ") => {}
+                said if said.starts_with("midi closed ") => {}
+                said if said.starts_with("problem ") => {}
+                // A watched port says what it holds whenever it changes.
+                said if said.starts_with("value ") && !line.starts_with("watch ") => {}
+                line => answer.push(line),
+            }
+        }
+    }
+
+    /// The first word after `name=` in the answer to `request`.
+    fn count(&mut self, request: &str, name: &str) -> String {
+        let (ok, lines) = self.ask(request);
+        assert!(ok, "{lines:?}");
+        let word = lines[0]
+            .split_whitespace()
+            .find_map(|w| w.strip_prefix(&format!("{name}=")));
+        word.unwrap_or_else(|| panic!("no {name} in {lines:?}"))
+            .trim_matches('"')
+            .to_string()
+    }
+
+    /// The frame of the patch heard now.
+    fn now(&mut self) -> u64 {
+        let (ok, lines) = self.ask("time");
+        assert!(ok, "{lines:?}");
+        lines[0].split_whitespace().nth(1).unwrap().parse().unwrap()
+    }
+
+    /// What an output holds, as a `watch` answers it.
+    fn value(&mut self, port: &str) -> f32 {
+        let (ok, lines) = self.ask(&format!("watch {port}"));
+        assert!(ok, "{lines:?}");
+        lines[0].rsplit(' ').next().unwrap().parse().unwrap()
+    }
+}
+
+/// The left channel of a WAV the null device kept.
+fn left(path: &str) -> Vec<f32> {
+    let bytes = std::fs::read(path).unwrap();
+    assert_eq!(u16::from_le_bytes([bytes[22], bytes[23]]), 2);
+    let samples: Vec<f32> = bytes[44..]
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|b| f32::from_le_bytes(*b))
+        .collect();
+    samples.iter().step_by(2).copied().collect()
+}
+
+/// What the patch gives when these notes are put in for `keys` before it
+/// runs: the same engine, offline.
+fn expected(patch: &str, notes: &[(u64, Play)], frames: usize) -> Vec<f32> {
+    let loaded = oj::load(Path::new(patch), &[]).unwrap();
+    let program = oj_core::compile(&loaded.patch, &loaded.library.specs()).unwrap();
+    let mut player = oj::play::Player::new(program, &loaded.library, RATE as u32).unwrap();
+    for (frame, play) in notes {
+        let to = To::Node("keys".into());
+        player.sandbox.notes.put(*frame, to, *play).unwrap();
+    }
+    player.prime();
+    let mut out = Vec::new();
+    while player.done() < frames {
+        player.advance(oj::BLOCK, &mut |_, _| {});
+        out.append(&mut player.sandbox.output);
+    }
+    out.iter().map(|s| oj::sound::clip(*s)).collect()
+}
+
+#[test]
+fn a_note_is_heard_on_its_frame_its_off_ends_it_and_nothing_is_written() {
+    let scratch = Scratch::new("frame");
+    let patch = scratch.write("p.oj", PLAYED);
+    let capture = scratch.path("heard.wav");
+    let serving = Serving::start(
+        &patch,
+        &[
+            "--device",
+            "null",
+            "--latency",
+            "100",
+            "--capture",
+            &capture,
+        ],
+    );
+    let mut client = Client::new(&patch);
+    // A frame half a second ahead, which no block has reached yet.
+    let on = client.now() + RATE / 2 + 17;
+    let off = on + 4_800 + 5;
+    let (ok, said) = client.ask(&format!("note keys on 69 1 at={on}"));
+    assert!(ok && said.is_empty(), "{said:?}");
+    let (ok, said) = client.ask(&format!("note keys off 69 at={off}"));
+    assert!(ok, "{said:?}");
+    while client.now() < off + RATE / 2 {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(client.count("notes", "late"), "0");
+    assert_eq!(client.count("audio", "underruns"), "0");
+    drop(client);
+    serving.stop(&patch);
+
+    // The patch file is as it was: playing is not editing.
+    assert_eq!(std::fs::read_to_string(&patch).unwrap(), PLAYED);
+    assert!(!Path::new(&format!("{patch}.log")).exists());
+
+    let heard = left(&capture);
+    let notes = [(on, Play::On(0, 69, 1.0)), (off, Play::Off(0, 69))];
+    let want = expected(&patch, &notes, heard.len());
+    let (on, off) = (on as usize, off as usize);
+    assert!(
+        heard[..on].iter().all(|s| *s == 0.0),
+        "silent before its frame"
+    );
+    assert!(heard[on] != 0.0, "it starts on its frame");
+    for (i, (got, want)) in heard.iter().zip(&want).enumerate() {
+        assert!(
+            (got - want).abs() < 1e-6,
+            "frame {i}: heard {got}, expected {want}"
+        );
+    }
+    // The release is 10 ms: well within 50 ms of its off the voice is
+    // silent, exactly, and stays so.
+    let after = off + RATE as usize / 20;
+    assert!(heard[off..after].iter().any(|s| *s != 0.0));
+    assert!(
+        heard[after..].iter().all(|s| *s == 0.0),
+        "the note-off ends it"
+    );
+}
+
+#[test]
+fn a_burst_of_a_thousand_notes_is_all_taken_without_an_underrun() {
+    let scratch = Scratch::new("burst");
+    let patch = scratch.write("p.oj", PLAYED);
+    let serving = Serving::start(&patch, &["--device", "null", "--latency", "40"]);
+    let mut client = Client::new(&patch);
+    let mut burst = String::new();
+    for i in 0..500 {
+        let key = 36 + i % 48;
+        burst.push_str(&format!("note keys on {key} 0.5\nnote keys off {key}\n"));
+    }
+    let sent = Instant::now();
+    client.send(&burst);
+    for _ in 0..1000 {
+        assert_eq!(client.next(), "ok");
+    }
+    let answered = sent.elapsed();
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(client.count("notes", "taken"), "1000");
+    assert_eq!(client.count("notes", "waiting"), "0");
+    assert_eq!(client.count("audio", "underruns"), "0");
+    println!("1000 notes answered in {answered:?}");
+    drop(client);
+    serving.stop(&patch);
+}
+
+#[test]
+fn channels_and_controllers_are_filtered_and_named_nodes_only_are_played() {
+    let scratch = Scratch::new("filters");
+    let patch = scratch.write(
+        "p.oj",
+        "node m midi.in channel=2 cc=74\nnode k keys.in\nnode lfo ctl.lfo\n",
+    );
+    let serving = Serving::start(&patch, &[]);
+    let mut client = Client::new(&patch);
+    let other = Client::new(&patch);
+    for (line, ok) in [
+        // Channel 1 is not heard by a node that takes channel 2.
+        ("note m midi b0 4a 7f", true),
+        ("note m midi b1 4a 40", true),
+        ("note m cc 1 1 channel=2", true),
+        ("note m bend -1 channel=2", true),
+        ("note m cc 64 1 channel=2", true),
+        ("note m cc 64 1 channel=3", true),
+        ("note k on 60", true),
+        ("note nobody on 60", false),
+        ("note lfo on 60", false),
+        ("note k on 300", false),
+    ] {
+        let (answered, said) = client.ask(line);
+        assert_eq!(answered, ok, "{line}: {said:?}");
+    }
+    // Another client hears what was played, but not the controllers.
+    assert_eq!(other.next(), "played k on 60 0.8");
+    std::thread::sleep(Duration::from_millis(100));
+    assert!((client.value("m.control") - 64.0 / 127.0).abs() < 1e-6);
+    assert_eq!(client.value("m.wheel"), 1.0);
+    assert_eq!(client.value("m.bend"), -1.0);
+    assert_eq!(client.value("m.sustain"), 1.0);
+    assert_eq!(client.value("k.control"), 0.0, "a node hears only its own");
+    // Five were taken: the two of other channels were not.
+    assert_eq!(client.count("notes", "taken"), "5");
+    // The cc input chooses the controller that `control` gives.
+    let (ok, said) = client.ask("set m.cc 1");
+    assert!(ok, "{said:?}");
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(client.value("m.control"), 1.0);
+    drop((client, other));
+    serving.stop(&patch);
+}
+
+/// An engine served in this process, on virtual MIDI devices.
+fn serve_here(patch: &str, devices: &oj::midi::Virtual) -> std::thread::JoinHandle<()> {
+    let options = oj::serve::Options {
+        patch: PathBuf::from(patch),
+        kinds: Vec::new(),
+        sample_rate: RATE as u32,
+        tcp: None,
+        ws: None,
+        sound: None,
+        midi: Some(devices.maker()),
+    };
+    let served = std::thread::spawn(move || {
+        oj::serve::serve(&options, &mut |_, _| {}).unwrap();
+    });
+    wait_for(&format!("{patch}.sock"));
+    served
+}
+
+fn until(what: &str, done: impl Fn() -> bool) {
+    let started = Instant::now();
+    while !done() {
+        assert!(started.elapsed() < Duration::from_secs(10), "{what}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn a_device_plugged_in_later_is_played_and_one_pulled_out_is_survived() {
+    let scratch = Scratch::new("devices");
+    let patch = scratch.write(
+        "p.oj",
+        "node a midi.in device=1\nnode b midi.in device=2\nnode all midi.in\n",
+    );
+    let devices = oj::midi::Virtual::default();
+    let served = serve_here(&patch, &devices);
+    let mut client = Client::new(&patch);
+    // Plugged in while the patch is served, and listed by name.
+    devices.plug("Bravo");
+    devices.plug("Alpha");
+    until("both are opened", || {
+        devices.is_open("Alpha") && devices.is_open("Bravo")
+    });
+    std::thread::sleep(Duration::from_millis(100));
+    let (ok, said) = client.ask("notes");
+    assert!(ok, "{said:?}");
+    assert_eq!(said[1..], ["midi 1 \"Alpha\"", "midi 2 \"Bravo\""]);
+
+    assert!(devices.send("Alpha", &[0xb0, 74, 127]));
+    assert!(devices.send("Bravo", &[0xb5, 74, 0]));
+    assert!(devices.send("Bravo", &[0x95, 60, 100]));
+    std::thread::sleep(Duration::from_millis(150));
+    assert_eq!(client.value("a.control"), 1.0);
+    assert_eq!(client.value("b.control"), 0.0);
+    assert_eq!(client.value("all.control"), 0.0, "Bravo's came last");
+    // Two nodes heard each message: six.
+    assert_eq!(client.count("notes", "taken"), "6");
+
+    devices.unplug("Alpha");
+    until("Alpha is let go", || !devices.is_open("Alpha"));
+    let said = (0..20)
+        .map(|_| client.next())
+        .find(|line| line.starts_with("midi closed"));
+    assert_eq!(said.as_deref(), Some("midi closed \"Alpha\""));
+    // The patch plays on, and the device that is left is the first now.
+    assert!(devices.send("Bravo", &[0xb5, 74, 64]));
+    std::thread::sleep(Duration::from_millis(150));
+    assert!((client.value("a.control") - 64.0 / 127.0).abs() < 1e-6);
+    assert_eq!(
+        client.value("b.control"),
+        0.0,
+        "there is no second device now"
+    );
+    let (ok, said) = client.ask("check");
+    assert!(ok, "{said:?}");
+    devices.plug("Alpha");
+    until("Alpha is back", || devices.is_open("Alpha"));
+    client.ask("stop");
+    served.join().unwrap();
+}
+
+/// Notes sent "now" are heard one latency after they were sent, every time
+/// the same. Each note is found in what the null device took, and the time
+/// it was sent is turned into a frame with `time`.
+#[test]
+fn a_note_sent_now_is_heard_one_latency_later_and_steadily() {
+    let scratch = Scratch::new("latency");
+    let patch = scratch.write("p.oj", PLAYED);
+    let capture = scratch.path("heard.wav");
+    let serving = Serving::start(
+        &patch,
+        &["--device", "null", "--latency", "40", "--capture", &capture],
+    );
+    let mut client = Client::new(&patch);
+    std::thread::sleep(Duration::from_millis(300));
+    // Where the patch is at a moment of this clock: the middle of a `time`
+    // request and its answer.
+    let asked = Instant::now();
+    let then = client.now() as f64;
+    let then_at = asked + asked.elapsed() / 2;
+    let mut sent = Vec::new();
+    for i in 0..12 {
+        std::thread::sleep(Duration::from_millis(130 + i * 7));
+        let at = Instant::now();
+        client.send("note keys on 69 1\n");
+        sent.push(then + at.duration_since(then_at).as_secs_f64() * RATE as f64);
+        std::thread::sleep(Duration::from_millis(60));
+        client.send("note keys off 69\n");
+    }
+    for _ in 0..2 * sent.len() {
+        assert_eq!(client.next(), "ok");
+    }
+    std::thread::sleep(Duration::from_millis(300));
+    let ahead: f64 = client.count("audio", "ahead").parse().unwrap();
+    assert_eq!(client.count("audio", "underruns"), "0");
+    drop(client);
+    serving.stop(&patch);
+
+    let heard = left(&capture);
+    // A note starts where the sound starts after a silence: the voice is
+    // heard from the very frame of its note-on.
+    let starts: Vec<f64> = (1..heard.len())
+        .filter(|&i| heard[i] != 0.0 && heard[i.saturating_sub(480)..i].iter().all(|s| *s == 0.0))
+        .map(|i| i as f64)
+        .collect();
+    assert_eq!(starts.len(), sent.len(), "{starts:?}");
+    let late: Vec<f64> = starts
+        .iter()
+        .zip(&sent)
+        .map(|(heard, sent)| (heard - sent) * 1000.0 / RATE as f64)
+        .collect();
+    let mean = late.iter().sum::<f64>() / late.len() as f64;
+    let spread = late.iter().cloned().fold(f64::MIN, f64::max)
+        - late.iter().cloned().fold(f64::MAX, f64::min);
+    let latency = ahead * 1000.0 / RATE as f64;
+    println!(
+        "latency {latency:.1} ms: heard {mean:.2} ms after sent, spread {spread:.2} ms: {late:.2?}"
+    );
+    assert!(
+        (mean - latency).abs() < 5.0,
+        "{mean} ms for a latency of {latency}"
+    );
+    assert!(spread < 5.0, "{late:?}");
+}

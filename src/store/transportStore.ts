@@ -38,6 +38,13 @@ interface TransportStore {
      * pill AND by Space on the canvas — they are the same act.
      */
     toggleGlobalPause: () => void;
+    /**
+     * The gesture that UNLOCKS audio. Before the browser has let sound through,
+     * the pill reads Start whatever `isGloballyPaused` says, so the press that
+     * unlocks it can only mean start: roll the song if there is one, release
+     * continuous sources if they were held, and never take the pause branch.
+     */
+    startTransport: () => void;
     /** Hold continuous sources, whatever the song is doing. */
     pause: () => void;
     /** Release continuous sources. */
@@ -73,6 +80,16 @@ export const useTransportStore = create<TransportStore>((set, get) => ({
         }
         if (get().isGloballyPaused) get().resume();
         else get().pause();
+    },
+
+    startTransport: () => {
+        const arrangement = useArrangementStore.getState();
+        if (arrangement.arrangement) {
+            if (transportAwaitingEngine(arrangement)) arrangement.retryTransport();
+            else if (!arrangement.isPlaying) arrangement.play();
+            return;
+        }
+        if (get().isGloballyPaused) get().resume();
     },
 
     pause: () => {
