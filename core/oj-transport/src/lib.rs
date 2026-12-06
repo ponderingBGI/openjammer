@@ -351,7 +351,11 @@ impl Transport {
                 next += 1;
             }
             if t == 0 {
-                // The first frame, with all that acts on it done.
+                // The first frame, with all that acts on it done: a playhead
+                // on the loop's end plays from the loop's start there.
+                if self.motion == Motion::Playing {
+                    self.wrap_at_once();
+                }
                 let position = self.position();
                 let place = self.map.place(position);
                 self.head = Head {
@@ -641,6 +645,17 @@ impl Transport {
             }
         }
         stop
+    }
+
+    /// Go back to the loop's start when the playhead is on its end, as
+    /// [`Transport::play`] does on the frame it reaches it.
+    fn wrap_at_once(&mut self) {
+        if let Some((from, to)) = self.seen.looped {
+            let at = self.map.frame_at(to);
+            if self.frame == at && self.map.frame_at(from) < at {
+                self.seek(from);
+            }
+        }
     }
 
     /// The first beat to give from the playhead. After a change of tempo,
@@ -1449,6 +1464,33 @@ mod tests {
         t.ask(Command::Play).unwrap();
         run(&mut t, &s, &mut heard, 24_000, 64);
         assert!((t.position() - 5.0).abs() < 1e-9, "{}", t.position());
+    }
+
+    #[test]
+    fn play_at_the_loops_end_says_where_its_first_frame_plays() {
+        let s = Settings {
+            autoplay: false,
+            looped: Some((2.0, 4.0)),
+            ..settings(120.0)
+        };
+        let mut t = Transport::new(RATE);
+        let mut heard = Heard::default();
+        t.ask(Command::Seek(4.0)).unwrap();
+        run(&mut t, &s, &mut heard, 64, 64);
+        assert_eq!(t.head().position, 4.0, "stopped on the loop's end");
+        t.ask(Command::Play).unwrap();
+        run(&mut t, &s, &mut heard, 64, 64);
+        // The block's first frame plays beat 2, bar 1, beat 3 of the meter:
+        // its values say so, as its trigger does.
+        assert_eq!(heard.beats, [(64, 3.0)]);
+        let head = t.head();
+        assert_eq!(head.motion, Motion::Playing);
+        assert_eq!((head.position, head.bar, head.beat), (2.0, 1, 3));
+        // A seek to the loop's end while playing is the same.
+        t.ask(Command::Seek(4.0)).unwrap();
+        run(&mut t, &s, &mut heard, 64, 64);
+        assert_eq!(heard.beats.last(), Some(&(128, 3.0)));
+        assert_eq!(t.head().position, 2.0);
     }
 
     #[test]
