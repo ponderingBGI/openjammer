@@ -43,6 +43,10 @@ pub struct EngineSpec {
     /// How long the engine may take to say it is serving. The first start
     /// compiles the patch's kinds, which takes a while.
     pub ready_within: Duration,
+    /// The file of the sound choice the app remembers, read at every start
+    /// so that an engine started again plays where the person chose last
+    /// ([`super::audio`]).
+    pub audio: Option<PathBuf>,
 }
 
 /// Where a page reaches the engine and the word it says in its greeting.
@@ -123,6 +127,12 @@ impl Engine {
             .arg("--ws")
             .arg(&spec.ws)
             .args(&spec.args)
+            .args(
+                spec.audio
+                    .as_deref()
+                    .map(|file| super::audio::remembered(file).args())
+                    .unwrap_or_default(),
+            )
             .envs(spec.env.iter().map(|(k, v)| (k, v)))
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -443,6 +453,7 @@ pub(crate) mod tests {
             args: vec!["--device".into(), "null".into()],
             env: Vec::new(),
             ready_within: Duration::from_secs(120),
+            audio: None,
         }
     }
 
