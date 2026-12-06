@@ -15,10 +15,12 @@
  * soon as the engine says anything, or refuses.
  */
 
+import { useEffect, useMemo, type RefObject } from 'react';
 import { create } from 'zustand';
 import type { CoreSession } from './CoreSession';
 import type { CoreGraphBinding } from './coreGraph';
 import { toggleCoreSound, useCoreLive } from './coreLiveStore';
+import { useCoreRuntime } from './coreRuntime';
 import { formatNumber, type CoreDoc } from './protocol';
 
 /** The kind that is a patch's clock of beats. */
@@ -206,4 +208,66 @@ export function setCoreTempo(binding: CoreGraphBinding | null, bpm: number): Pro
     const node = useCoreTransport.getState().node;
     if (!binding || !node || !Number.isFinite(bpm)) return Promise.resolve(false);
     return binding.setInput(node, 'bpm', formatNumber(bpm), 'Set tempo');
+}
+
+/** What the top pill shows and does for the patch's transport. */
+export interface PillTransport {
+    /** The transport's node. */
+    node: string;
+    /** Rolling, as asked or as the engine said. */
+    rolling: boolean;
+    tempo: { value: number; min: number; max: number; onCommit: (bpm: number) => void };
+    position: { display: string; pending: boolean; onSeek: (text: string) => void };
+    onReturnToStart: () => void;
+}
+
+/**
+ * The top pill's hold on the patch's transport, or `null` when the patch has
+ * none. While it rolls, its bar and beat (watched outputs the engine says at
+ * most 30 times a second) are written straight onto `readout`, so a rolling
+ * clock costs no render. It lives here, in the core's lazy chunk, and reaches
+ * the always-loaded pill through `coreParts()`.
+ */
+export function usePillTransport(readout: RefObject<HTMLElement | null>): PillTransport | null {
+    const node = useCoreTransport((state) => state.node);
+    const status = useCoreTransport((state) => state.status);
+    const rolling = useCoreTransport(transportRolling);
+    const asked = useCoreTransport((state) => state.asked);
+    const binding = useCoreRuntime((state) => state.binding);
+    const hub = useCoreRuntime((state) => state.hub);
+    const range = useCoreRuntime((state) => state.binding?.session.kinds.get(TRANSPORT_KIND)?.in.find((port) => port.name === 'bpm'));
+
+    useEffect(() => {
+        if (!node || !hub) return undefined;
+        const bar = `${node}.bar_number`;
+        const beat = `${node}.beat_number`;
+        const write = () => {
+            const b = Number(hub.get(bar));
+            const n = Number(hub.get(beat));
+            if (readout.current && Number.isFinite(b) && Number.isFinite(n) && b > 0) readout.current.textContent = barBeat(b, n);
+        };
+        const offs = [hub.subscribe(bar, write), hub.subscribe(beat, write)];
+        return () => offs.forEach((off) => off());
+    }, [node, hub, readout]);
+
+    const session = binding?.session ?? null;
+    const bpm = status?.bpm;
+    const tempo = useMemo(() => ({
+        // The transport's tempo at the playhead, as the engine said it.
+        value: bpm ?? 120,
+        min: range?.min ?? 10,
+        max: range?.max ?? 999,
+        onCommit: (next: number): void => {
+            void setCoreTempo(binding, Math.round(next * 100) / 100);
+        },
+    }), [bpm, range, binding]);
+    const bar = status?.bar;
+    const beat = status?.beat;
+    const position = useMemo(() => ({
+        display: barBeat(bar ?? 1, beat ?? 1),
+        pending: asked !== null,
+        onSeek: (text: string) => seekCoreTransport(session, text),
+    }), [bar, beat, asked, session]);
+    const onReturnToStart = useMemo(() => () => returnCoreTransport(session), [session]);
+    return node ? { node, rolling, tempo, position, onReturnToStart } : null;
 }

@@ -1,18 +1,23 @@
 /**
  * Everything that runs only on the core (`?core=1`), as one chunk `main.tsx`
  * loads with `import()` when the switch is on: the session and its graph
- * binding, and the interface parts only a served patch shows. A page without
- * the switch never downloads any of it.
+ * binding, the interface parts only a served patch shows, and the top pill's
+ * hold on the patch's transport. A page without the switch never downloads
+ * any of it.
  */
 
 import { CoreStatusHost } from '../components/CoreStatus/CoreStatusHost';
 import { CoreDrivenList, CoreFace } from '../components/Nodes/CoreFace';
 import { CoreLivePanel } from '../components/Nodes/CoreLiveFaces';
 import { CoreOutputs } from '../components/Nodes/CoreOutputs';
+import { toggleCoreTransport, usePillTransport } from './coreTransport';
 
 export { startCoreMode } from './coreGraph';
 
+/** What the top pill and Space need of the patch's transport (`coreTransport.ts`). */
+const transport = { usePillTransport, toggleCoreTransport };
+
 /** The parts the always-loaded app shows on the core, handed over through `coreParts.ts`. */
-export const CORE_PARTS = { CoreStatusHost, CoreFace, CoreDrivenList, CoreLivePanel, CoreOutputs };
+export const CORE_PARTS = { CoreStatusHost, CoreFace, CoreDrivenList, CoreLivePanel, CoreOutputs, transport };
 
 export type CoreParts = typeof CORE_PARTS;

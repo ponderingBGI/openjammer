@@ -31,6 +31,8 @@ const { useCoreRuntime } = await import('../../../core/coreRuntime');
 const { useCoreLive } = await import('../../../core/coreLiveStore');
 const { useCoreTransport } = await import('../../../core/coreTransport');
 const { CoreValueHub } = await import('../../../core/coreValues');
+const { provideCoreParts } = await import('../../../core/coreParts');
+const { CORE_PARTS } = await import('../../../core/coreMode');
 
 describe('parseBarBeat', () => {
     it('reads the positions a musician actually types', () => {
@@ -417,6 +419,8 @@ describe('TransportPillHost', () => {
 
         beforeEach(() => {
             _resetCoreModeForTests(true);
+            // As `main.tsx` does once the core's chunk has come.
+            provideCoreParts(CORE_PARTS);
             const values = new Map<string, string>();
             const listeners = new Set<(ref: string, value: string) => void>();
             say = (ref, value) => {
@@ -451,6 +455,7 @@ describe('TransportPillHost', () => {
             // Unmounted before the stores it reads are emptied.
             cleanup();
             _resetCoreModeForTests(undefined);
+            provideCoreParts(null);
             useCoreRuntime.setState({ binding: null, hub: null, status: 'idle' });
             useCoreLive.setState({ audio: null, audioKnown: false });
             useCoreTransport.setState({ node: null, status: null, asked: null });

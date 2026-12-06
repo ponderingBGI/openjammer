@@ -148,6 +148,25 @@ describe('the face table', () => {
         expect(genericDefinition(looper).dimensions!.height).toBeGreaterThan(genericDefinition(without).dimensions!.height);
     });
 
+    it('names followed outputs and trigger inputs by the core\'s port names when an output shares an input\'s name', () => {
+        // A transport hears `bpm` and says `bpm`; a looper hears `audio` and makes `audio`.
+        const tempo: Kind = { id: 'ctl.tempo_follower', dir: null, in: [{ name: 'bpm', flow: 'event', type: 'trigger', from: 'ctl.transport.bpm' }], out: [] };
+        const kinds = new Map([...KINDS, [tempo.id, tempo]]);
+        const patch = ['node clock ctl.transport', 'node loop audio.looper', 'node t ctl.tempo_follower', 'node out audio.out', 'wire loop.audio -> out.audio'];
+        const slice = projectGraph({ kinds, patch: docFromLines(patch), layout: docFromLines([]) }, emptyOverlay());
+        const clock = slice.nodes.get('clock')!.ports;
+        expect(clock.find((p) => p.direction === 'output' && corePortName(p.id) === 'bpm')!.id).toBe('bpm:out');
+        // The input it follows is said as the engine names it, not as the canvas's socket.
+        expect(slice.nodes.get('t')!.ports.find((p) => p.id === 'bpm')!.follows).toBe('clock.bpm');
+        expect(slice.nodes.get('loop')!.ports.find((p) => p.id === 'beat')!.follows).toBe('clock.beat');
+        // An outgoing cable from the looper's `audio` leaves its `audio` input free.
+        expect(slice.connections.get('out.audio')).toMatchObject({ sourceNodeId: 'loop', sourcePortId: 'audio:out' });
+        expect([...slice.connections.values()].some((c) => c.targetNodeId === 'loop')).toBe(false);
+        // The trigger buttons fire the inputs, by the kind's own names, whatever the outputs are called.
+        const inputs = new Set(clock.filter((p) => p.direction === 'input').map((p) => p.id));
+        for (const port of triggerInputs(KINDS.get('ctl.transport')!)) expect(inputs.has(port.name), port.name).toBe(true);
+    });
+
     it('draws a plugin kind by the plugin\'s own name, with its parameters as dials', () => {
         const verb: Kind = {
             id: 'clap.com.acme.verb', dir: null,
