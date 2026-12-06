@@ -325,6 +325,50 @@ fn a_loop_keeps_to_the_beat_when_one_is_wired() {
 }
 
 #[test]
+fn a_stop_on_the_beat_takes_back_the_layer_a_record_asked_for() {
+    let scratch = Scratch::new("stopped-layer");
+    let x = noise(2 * RATE);
+    // Record at 0.1 s waits for the beat at 0.25 s. A second record at
+    // 0.4 s asks to close on the beat at 0.5 s and record a layer; a stop
+    // at 0.45 s says only close.
+    let mut text = patch(
+        "wet=1 dry=0",
+        &[("record", "t1=0.1 t2=0.4"), ("stop", "t1=0.45")],
+    );
+    text.push_str("node beat ctl.pulse rate=4\nwire beat.tick -> loop.beat\n");
+    let mut p = Playing::new(&scratch, &text, x.clone());
+    p.until(0.6);
+    assert_eq!(p.value("state"), 3.0, "playing, no layer recording");
+    p.until(1.2);
+    assert_eq!(p.value("layers"), 1.0);
+    same(p.heard(0.75, 1.0), &x[at(0.25)..at(0.5)], "the take alone");
+}
+
+#[test]
+fn a_first_take_closed_before_it_recorded_anything_is_let_go() {
+    let scratch = Scratch::new("empty");
+    let x = noise(RATE);
+    // A loop, cleared, and then two records on one frame: the second ends
+    // a take of no frames, which must not play what the first loop left.
+    let mut p = Playing::new(
+        &scratch,
+        &patch(
+            "wet=1 dry=0",
+            &[
+                ("record", "t1=0.1 t2=0.4 t3=0.4"),
+                ("stop", "t1=0.2"),
+                ("clear", "t1=0.3"),
+            ],
+        ),
+        x,
+    );
+    p.until(0.6);
+    assert_eq!(p.value("state"), 0.0, "empty again");
+    assert_eq!(p.value("layers"), 0.0);
+    assert!(p.heard(0.4, 0.6).iter().all(|s| *s == 0.0));
+}
+
+#[test]
 fn a_loop_plays_on_through_an_edit_of_the_patch() {
     let scratch = Scratch::new("edit");
     let x = noise(RATE);

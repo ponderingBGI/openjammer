@@ -63,9 +63,15 @@ impl State {
         ) = (RECORDING, channels as u32, 0, 0, 0, 0);
     }
 
-    /// End the first take: the loop is as long as what it recorded.
+    /// End the first take: the loop is as long as what it recorded. A take
+    /// that recorded nothing is let go, so no layer plays memory it never
+    /// wrote.
     fn close_first(&mut self) {
-        self.length = self.at.max(1);
+        if self.at == 0 {
+            self.clear();
+            return;
+        }
+        self.length = self.at;
         (self.starts[0], self.lengths[0], self.layers) = (0, self.length, 1);
         (self.at, self.mode) = (0, PLAYING);
         if self.pending & THEN_LAYER != 0 {
@@ -124,8 +130,12 @@ impl State {
     fn stop(&mut self, timed: bool) {
         match self.mode {
             ARMED => self.mode = IDLE,
-            RECORDING if timed => self.pending |= CLOSE,
-            RECORDING => self.close_first(),
+            // A stop takes back a layer a record asked to follow.
+            RECORDING if timed => self.pending = CLOSE,
+            RECORDING => {
+                self.pending = CLOSE;
+                self.close_first();
+            }
             OVERDUBBING => self.commit(),
             PLAYING => (self.mode, self.at) = (STOPPED, 0),
             _ => {}
