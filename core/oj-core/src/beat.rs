@@ -116,6 +116,21 @@ impl Beat {
         self.done
     }
 
+    /// Go on at another sample rate, between blocks. Frames are still
+    /// counted from the start; each clock's next tick stays as far away in
+    /// seconds as it was, counted in frames of the new rate.
+    pub fn set_sample_rate(&mut self, sample_rate: u32) {
+        let (old, new) = (self.sample_rate, sample_rate as f64);
+        if old == new || new <= 0.0 {
+            return;
+        }
+        let done = self.done as f64;
+        for next in &mut self.next {
+            *next = done + (*next - done).max(0.0) * new / old;
+        }
+        self.sample_rate = new;
+    }
+
     /// Every clock that ticks, in the order they tick in when they are due
     /// at the same instant. Before time starts, each is run once for no
     /// frames in this order, so its values exist: the first audio block
@@ -226,6 +241,27 @@ mod tests {
             kinds.insert(kind.id.clone(), kind);
         }
         compile(&Patch::parse(patch).unwrap(), &kinds).unwrap()
+    }
+
+    #[test]
+    fn a_new_sample_rate_keeps_each_next_tick_as_far_away_in_seconds() {
+        let program = program("node c t.clock rate=10");
+        let mut beat = Beat::new(&program, 48_000, 100.0);
+        let mut engine = Engine::new(program, 48_000.0, 64);
+        beat.pass(64);
+        while beat.tick(&engine).is_some() {}
+        // The clock ticks ten times a second: every 4800 frames.
+        assert_eq!(beat.next[1], 4_800.0);
+        beat.set_sample_rate(96_000);
+        engine.set_sample_rate(96_000.0);
+        assert_eq!(engine.sample_rate(), 96_000.0);
+        assert_eq!(beat.done(), 64);
+        assert_eq!(beat.next[1], 64.0 + (4_800.0 - 64.0) * 2.0);
+        beat.pass(9_472);
+        assert!(beat.tick(&engine).is_none(), "not before its frame");
+        beat.pass(1);
+        let due = beat.tick(&engine).unwrap();
+        assert_eq!(due.frames, 9_600, "and every 9600 frames from then on");
     }
 
     #[test]

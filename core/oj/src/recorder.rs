@@ -223,6 +223,35 @@ impl Recorders {
         self.live = Some(live);
     }
 
+    /// How many takes are being recorded now.
+    pub fn recording(&self) -> usize {
+        self.nodes.values().filter(|r| r.recording).count()
+    }
+
+    /// Make takes at another rate from now on, as a served patch does when
+    /// it moves to another sound device. Call it only while no take is
+    /// being recorded: a take is at one rate. Takes still being made are
+    /// made at the rate they were recorded at, and the memory made for the
+    /// next take is made again for the new rate.
+    pub fn set_rate(&mut self, rate: u32) {
+        let Some(live) = &mut self.live else {
+            return;
+        };
+        if live.rate == rate {
+            return;
+        }
+        live.rate = rate;
+        for (node, recorder) in &mut self.nodes {
+            if let Some(worker) = recorder.worker.take() {
+                if worker.pending > 0 {
+                    self.gone.push(worker);
+                }
+            }
+            recorder.buffer = Vec::new();
+            set_up(node, recorder, live, &mut self.problems);
+        }
+    }
+
     /// The recorder nodes of the program that runs now. One that stays
     /// keeps what it is recording.
     pub fn prepare<'a>(&mut self, nodes: impl Iterator<Item = &'a str>) {

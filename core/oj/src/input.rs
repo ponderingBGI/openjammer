@@ -205,6 +205,13 @@ pub fn devices() -> Vec<String> {
     lines
 }
 
+/// Every input a patch can hear, the null input first.
+pub fn inputs() -> Vec<crate::sound::Device> {
+    let mut all = vec![crate::sound::Device::null()];
+    all.extend(crate::sound::listed_inputs());
+    all
+}
+
 /// One block of what the input took, as the patch hears it.
 #[derive(Debug, Default)]
 pub struct Block {
@@ -576,6 +583,16 @@ impl Input {
         let _ = self.renew(Box::new(stand_in));
     }
 
+    /// What the input was opened with.
+    pub fn settings(&self) -> &Settings {
+        &self.settings
+    }
+
+    /// The input's name, as `oj devices` lists it.
+    pub fn name(&self) -> String {
+        self.source.name()
+    }
+
     /// The line `audio` says of the input: the device, its format, how far
     /// behind it the patch hears it and what was lost on the way.
     pub fn describe(&self) -> String {
@@ -730,41 +747,7 @@ mod card {
     }
 
     pub fn devices() -> Vec<String> {
-        let host = cpal::default_host();
-        let default = host.default_input_device().map(|d| name_of(&d));
-        let Ok(devices) = host.input_devices() else {
-            return vec!["(the sound system lists no inputs)".into()];
-        };
-        let mut lines = Vec::new();
-        for device in devices {
-            let name = name_of(&device);
-            let mut line = name.clone();
-            if let Ok(config) = device.default_input_config() {
-                line.push_str(&format!(
-                    "\t{} channels at {} Hz",
-                    config.channels(),
-                    config.sample_rate()
-                ));
-            }
-            if let Ok(ranges) = device.supported_input_configs() {
-                let (mut low, mut high) = (u32::MAX, 0);
-                for range in ranges {
-                    low = low.min(range.min_sample_rate());
-                    high = high.max(range.max_sample_rate());
-                }
-                if low <= high {
-                    line.push_str(&format!(", takes {low} to {high} Hz"));
-                }
-            }
-            if default.as_deref() == Some(name.as_str()) {
-                line.push_str(" (default)");
-            }
-            lines.push(line);
-        }
-        if lines.is_empty() {
-            lines.push("(no sound input was found)".into());
-        }
-        lines
+        crate::sound::card::lines(true)
     }
 
     pub fn open(
