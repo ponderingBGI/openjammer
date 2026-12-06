@@ -158,7 +158,9 @@ fn every_example_checks_and_renders_the_same_audio_twice() {
 fn the_example_in_every_kind_readme_is_a_valid_patch() {
     let scratch = Scratch::new("readmes");
     let mut checked = 0;
-    for entry in std::fs::read_dir(core_dir().join("kinds")).unwrap() {
+    // The shipped kinds, and the host kinds that have a README.
+    let folders = ["kinds", "oj/host"].map(|dir| std::fs::read_dir(core_dir().join(dir)).unwrap());
+    for entry in folders.into_iter().flatten() {
         let readme = entry.unwrap().path().join("README.md");
         let Ok(text) = std::fs::read_to_string(&readme) else {
             continue;
@@ -4182,5 +4184,24 @@ fn blobs_kept_for_one_node_leave_room_for_what_the_next_one_makes() {
     assert!(
         last.contains(&format!(",{size},{size},")),
         "both nodes made their bytes: {last}"
+    );
+}
+
+#[test]
+fn a_kind_in_a_folder_cannot_say_it_is_run_by_the_host() {
+    let scratch = Scratch::new("host-line");
+    // A built kind that gives bytes on the audio clock would make memory
+    // there: only the host's own kinds may, and they make it elsewhere.
+    scratch.kind(
+        "my.rec",
+        "kind my.rec\nhost\nin audio stream\nout take value bytes\n",
+        "pub struct State;\npub fn process(_: &mut State, _: &Ports) {}\n",
+    );
+    let patch = scratch.write("p.oj", "node r my.rec\n");
+    let ran = oj(&["check", &patch]);
+    assert!(
+        !ran.ok && ran.err.contains("only the kinds oj runs itself say 'host'"),
+        "{}",
+        ran.err
     );
 }

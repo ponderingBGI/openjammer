@@ -747,7 +747,7 @@ impl Drop for Null {
 /// are taken from the app's native host (`crates/ojcore-native`), without
 /// its engine.
 #[cfg(feature = "cpal")]
-mod card {
+pub(crate) mod card {
     use super::{Feed, Format, Settings, Sink};
     use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
     use cpal::{BufferSize, SampleFormat, StreamConfig, SupportedBufferSize};
@@ -786,7 +786,7 @@ mod card {
     }
 
     /// Whether an error means there is no usable device any more.
-    fn is_device_absent(error: &cpal::Error) -> bool {
+    pub(crate) fn is_device_absent(error: &cpal::Error) -> bool {
         matches!(
             error.kind(),
             cpal::ErrorKind::DeviceNotAvailable
@@ -795,7 +795,7 @@ mod card {
         )
     }
 
-    fn name_of(device: &cpal::Device) -> String {
+    pub(crate) fn name_of(device: &cpal::Device) -> String {
         device
             .description()
             .map(|d| d.name().to_string())

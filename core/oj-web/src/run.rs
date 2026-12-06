@@ -187,6 +187,8 @@ pub struct Stage {
     stale: bool,
     /// Samples of the last audio block: for each frame one per channel.
     heard: Vec<f32>,
+    /// The fader and the meter of each `audio.out` node.
+    outlets: BTreeMap<String, oj_core::level::Outlet>,
     /// Lines for the page, in the words of a service: `print` and `failed`.
     told: Vec<String>,
     shown: BTreeMap<String, Blob>,
@@ -299,6 +301,12 @@ impl Stage {
         self.modules.held.len()
     }
 
+    /// How many outputs keep a volume and a meter.
+    #[cfg(test)]
+    pub fn outlets_held(&self) -> usize {
+        self.outlets.len()
+    }
+
     /// The kinds changed: one was said anew, or the patch inside one. What
     /// runs is compiled again before the next block.
     pub fn kinds_changed(&mut self) {
@@ -321,6 +329,8 @@ impl Stage {
         self.shown.clear();
         self.absent.clear();
         self.failed.clear();
+        // An output starts again at its volume, with its meter at rest.
+        self.outlets.clear();
         self.pending = None;
         for module in self.modules.held.values_mut() {
             module.next_state = module.layout.end;
@@ -381,6 +391,13 @@ impl Stage {
         self.failed.retain(|node, _| program.nodes.contains(node));
         self.seen.retain(|node, _| program.nodes.contains(node));
         self.shown.retain(|node, _| program.nodes.contains(node));
+        // An output keeps its fader and meter only while its node is still
+        // an output: one that was another kind meanwhile starts again.
+        let outs: Vec<&String> = (program.all_steps())
+            .filter(|step| program.kinds[step.kind as usize] == "audio.out")
+            .map(|step| &program.nodes[step.node as usize])
+            .collect();
+        self.outlets.retain(|node, _| outs.contains(&node));
         let mut absent = BTreeMap::new();
         let mut outs = BTreeMap::new();
         for step in program.all_steps() {
@@ -405,6 +422,12 @@ impl Stage {
                 ("ctl.print", _) => Target::Print,
                 ("picture.out", _) => Target::Picture,
                 ("ctl.probe", _) => Target::Quiet,
+                // A sound card's input reaches an engine, not a page: the
+                // node is silent there.
+                ("audio.in", _) => Target::Silent,
+                // A take is made by an engine, which keeps it beside the
+                // patch: a page records nothing.
+                ("audio.recorder", _) => Target::Silent,
                 // Notes played live reach an engine, not a page.
                 ("keys.in" | "midi.in", _) => Target::Quiet,
                 (_, Some(k)) if !same(k) => {
@@ -687,17 +710,11 @@ impl Stage {
                 // The frames of all channels lie side by side. A patch with
                 // several outputs hears their sum, and an output with fewer
                 // channels than the patch has fills the rest with its last.
-                let Some(input) = step.ins.first() else {
-                    return false;
-                };
+                // At its volume, muted or not, and metered.
                 let wide = (self.heard.len() / io.frames.max(1)).max(1);
-                for channel in 0..wide {
-                    let of = channel.min(input.channels.max(1) as usize - 1);
-                    let frames = self.heard.chunks_exact_mut(wide);
-                    for (frame, sample) in frames.zip(io.channel(input, of)) {
-                        frame[channel] += sample;
-                    }
-                }
+                let node = self.node(step);
+                let outlet = self.outlets.entry(node).or_default();
+                outlet.hear(step, io, &mut self.heard, wide);
                 return false;
             }
             Target::Print => {

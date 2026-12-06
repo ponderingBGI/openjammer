@@ -155,6 +155,12 @@ pub struct KindSpec {
     /// is only known once it runs, such as a plugin, has 0 here and its host
     /// tells the engine with [`crate::Engine::set_latency`].
     pub latency: u32,
+    /// `true` when the program that runs patches runs the kind itself, from
+    /// a `host` line: a sound card's input, a recorder. Such a kind may give
+    /// a text, picture or bytes from a node on the audio clock, because its
+    /// host makes them off that clock and only hands them on there. A kind
+    /// found in a folder may not say it.
+    pub host: bool,
 }
 
 impl PortSpec {
@@ -198,7 +204,8 @@ pub type Kinds = BTreeMap<String, KindSpec>;
 /// kind a job, `needs <capability> [detail]` asks for something outside the
 /// kind, `worker <program> [argument ...]` names the program that runs it,
 /// `limit time <seconds>` and `limit memory <mebibytes>` bound it, and
-/// `latency <frames>` says how late its sound comes out.
+/// `latency <frames>` says how late its sound comes out, and `host` says
+/// that the program running the patch runs the kind itself.
 ///
 /// A port line is `in|out <name> <flow> [<type>] [key=value ...]`. The type
 /// may be left out for a stream (`audio`) and a value (`number`); a value
@@ -220,6 +227,7 @@ pub fn parse_kind(text: &str) -> Result<KindSpec, Vec<Error>> {
     let mut converts = None;
     let mut latency = 0;
     let mut latency_line = false;
+    let mut host = false;
     for (i, line) in text.lines().enumerate() {
         let w = words(line);
         let Some(&head) = w.first() else { continue };
@@ -260,6 +268,13 @@ pub fn parse_kind(text: &str) -> Result<KindSpec, Vec<Error>> {
                 _ => Err(Error::new(
                     "expected: limit time <seconds>, or limit memory <mebibytes>",
                 )),
+            },
+            "host" => match w.as_slice() {
+                [_] => {
+                    host = true;
+                    Ok(())
+                }
+                _ => Err(Error::new("expected: host")),
             },
             "latency" => match w.as_slice() {
                 [_, frames] => match frames.parse::<u32>() {
@@ -338,7 +353,7 @@ pub fn parse_kind(text: &str) -> Result<KindSpec, Vec<Error>> {
                 Ok(())
             }),
             other => Err(Error::new(format!(
-                "unknown statement '{other}' (expected kind, clock, converts, latency, limit, needs, worker, in or out)"
+                "unknown statement '{other}' (expected kind, clock, converts, host, latency, limit, needs, worker, in or out)"
             ))),
         };
         if let Err(e) = result {
@@ -465,7 +480,8 @@ pub fn parse_kind(text: &str) -> Result<KindSpec, Vec<Error>> {
     }
     // A blob is read where it lies, so a kind on the audio clock may take
     // one in. Making one makes new memory, which the audio clock never does.
-    if outs.iter().any(PortSpec::is_blob) && ports().any(|p| p.flow != Flow::Value) {
+    // A host makes them off the audio clock and only hands them on there.
+    if !host && outs.iter().any(PortSpec::is_blob) && ports().any(|p| p.flow != Flow::Value) {
         errors.push(Error::new(
             "a kind that gives a text, picture or bytes has value ports only (streams and events run on the audio clock, where these cannot be made)",
         ));
@@ -489,6 +505,7 @@ pub fn parse_kind(text: &str) -> Result<KindSpec, Vec<Error>> {
             patch: None,
             converts,
             latency,
+            host,
         }),
         _ => Err(errors),
     }

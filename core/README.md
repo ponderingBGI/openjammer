@@ -160,7 +160,9 @@ oj blob gc song.oj                         # remove the files beside the patch t
 
 `oj blob gc` keeps what the patch or its merge log names, since a merge may bring that back. Nothing else removes stored bytes.
 
-`audio.sample` is the shipped kind that reads them: it plays a WAV of 16-bit whole numbers or 32-bit floats, mono or stereo, from the start each time a trigger arrives. `examples/kick.oj` plays a kick drum kept in `examples/kick.oj.blobs`.
+`audio.recorder` makes them: a served patch keeps each take in `song.oj.blobs` as it is made and says `recorded <node> blob:<hash>:<node>.wav <seconds>`, and `oj render --takes DIR` writes them out. A take is made off the audio clock, which is why that host kind may give bytes from a node with a stream port: its manifest says `host`, which only the kinds `oj` runs itself may say.
+
+`audio.sample` is the shipped kind that reads them: it plays a WAV of 16-bit whole numbers or 32-bit floats, mono or stereo, from the start each time a trigger arrives. `examples/kick.oj` plays a kick drum kept in `examples/kick.oj.blobs`. `audio.convolution` reads an impulse response the same way (`examples/room.oj`).
 
 ### Events
 
@@ -200,8 +202,9 @@ out audio  stream formats=as:audio   # gives what it was given
 - When two ends share no format, the compiler looks for a kind that says `converts <type> <from> -> <to>` and puts it on the wire: `audio.mono` (`converts audio 2 -> 1`) and `audio.widen` (`converts audio 1 -> 2`) are shipped. The converter is a node named after the input it leads to, such as `lp/~audio`. Where no kind converts, the wire is refused and the message names both sides.
 - In `kind.rs`, `p.channels(IN_AUDIO)` is the count for this run, and `p.input_channel(IN_AUDIO, 0)` and `p.output_channel(OUT_AUDIO, 1)` are single channels. `p.input` and `p.output` are the first channel, so a mono kind needs none of this.
 - `audio.out` takes one or two channels. A render is stereo as soon as one `audio.out` gets a stereo stream, and a mono output is then heard on both sides.
+- `audio.out` also has a fader and a meter: `volume` (0 to 4) and `mute` move its level at a steady pace, silence to full in 10 ms, so they never click, and `peak_left`, `peak_right`, `rms_left` and `rms_right` say how loud it is after them, 30 times a second (`oj/host/audio.out/README.md`).
 
-`audio.pan` places a mono sound in stereo, `audio.gain` works on either, and `examples/wide.oj` is a stereo patch. The effects `audio.filter`, `audio.distortion` and `audio.delay` take mono or stereo and give what they got, and `audio.reverb` takes either and gives stereo. The other shipped audio kinds are mono; a stereo stream wired into one is mixed down by `audio.mono`.
+`audio.pan` places a mono sound in stereo, `audio.gain` works on either, and `examples/wide.oj` is a stereo patch. The effects `audio.filter`, `audio.distortion`, `audio.delay` and `audio.looper` take mono or stereo and give what they got, and `audio.reverb` takes either and gives stereo. The other shipped audio kinds are mono; a stereo stream wired into one is mixed down by `audio.mono`.
 
 ### The shipped kinds
 
@@ -213,8 +216,11 @@ out audio  stream formats=as:audio   # gives what it was given
 | `audio.soundfont` | plays notes on a SoundFont 2 blob, a preset of a bank: zones, loops, envelopes, LFOs, filter (the old app's SoundFont node) |
 | `audio.voice` | the old app's drawn instrument voices (keys, piano, strings, reed, ...) in sixteen families, played across the keyboard with no sample file (the old keys, strings and winds nodes) |
 | `audio.string` | a plucked string (Karplus-Strong) with sixteen voices, damping and a gate (the old app's Karplus String, its pluck and bass voices) |
+| `audio.looper` | records a phrase and loops it, with layers laid over it, `undo` of the last one, `stop`, `play` and `clear`; a wired `beat` keeps the loop a whole number of beats long (`kinds/audio.looper/README.md`, `examples/layers.oj`) |
+| `audio.recorder` | records a stream into a WAV kept as a blob, between a `start` and a `stop` trigger or while `gate` is open, at most `seconds` long; a host kind (`oj/host/audio.recorder/README.md`) |
 | `audio.lowpass`, `audio.filter` | filter: a gentle low-pass, and a resonant low-pass, high-pass, band-pass or notch |
 | `audio.distortion`, `audio.delay`, `audio.reverb` | a soft clip, an echo with feedback, a room (Freeverb) |
+| `audio.convolution` | plays a sound through an impulse response kept as a blob (a room, a cabinet): uniformly partitioned FFT convolution, 256 frames late (`kinds/audio.convolution/README.md`, `examples/room.oj`) |
 | `audio.gain`, `audio.mix`, `audio.pan`, `audio.mono`, `audio.widen` | level, sum, place in stereo, convert channels |
 | `audio.width`, `audio.multiply`, `audio.subtract`, `audio.limiter` | stereo width by mid and side, one sound times or minus another, a soft ceiling (the old app's Width, Multiplier, Subtract and master limiter) |
 | `audio.envelope`, `audio.sweep` | follow a level as a value; a filter swept by an LFO (a kind made of a patch) |
@@ -224,7 +230,7 @@ out audio  stream formats=as:audio   # gives what it was given
 | `text.join`, `text.number` | texts, described above |
 | `picture.fill`, `picture.plasma`, `picture.average`, `picture.blend` | pictures, described above |
 | `picture.comfyui`, `picture.openai` | make a picture from a text with a model (see [Making pictures with a model](#making-pictures-with-a-model)) |
-| `audio.out`, `ctl.probe`, `ctl.print`, `picture.out`, `keys.in`, `midi.in` | host kinds, run by `oj` itself: hear, read numbers, print a text, show a picture, take notes played live |
+| `audio.out`, `audio.in`, `ctl.probe`, `ctl.print`, `picture.out`, `keys.in`, `midi.in` | host kinds, run by `oj` itself: hear, take a sound card's input, read numbers, print a text, show a picture, take notes played live |
 | `clap.<plugin id>` | the CLAP plugins found on this computer by `oj plugins scan` (see [Plugins](#plugins)) |
 
 `oj kinds` lists them with their ports. `examples/space.oj` uses the effects and the maths together.
@@ -310,7 +316,7 @@ Every kind is held to a time and a memory, and says what its outputs do when it 
 - A kind that panics, runs out of time or asks for more memory than it may use has failed. That node is stopped for good, `oj render` names it with the reason and exits non-zero, and the rest of the patch keeps running.
 - Each output of a failed node then does what its port says. A value keeps what it last held (`fail=hold`), so a lamp stays lit and a fader stays where it was; write `fail=zero` on a value that must drop, such as a gate. A stream goes silent (`fail=zero`); write `fail=bypass` on an effect's output and it carries the stream input of the same name, or the kind's first stream input, so the sound passes untouched. `audio.lowpass` does. An event output sends nothing.
 - A job that fails is not stopped for good. It is a function of its inputs, so its outputs do what their ports say, nothing is kept for those inputs, and it runs again when they change.
-- A kind whose sound comes out late, such as a look-ahead limiter, says by how many frames with `latency <frames>` (up to 192000). The engine delays the paths beside it to match, as for a plugin (see [Plugins](#plugins), Latency).
+- A kind whose sound comes out late, such as a look-ahead limiter or `audio.convolution`, says by how many frames with `latency <frames>` (up to 192000). The engine delays the paths beside it to match, as for a plugin (see [Plugins](#plugins), Latency).
 
 ```text
 kind my.reverb
@@ -366,7 +372,7 @@ A client says `hello oj 1` and then one request a line. `oj tell` does the greet
 | `sync` | every edit so far as a `stamped <line>`, and a `missing` line for each blob whose bytes are not here, then `ok`; from then on this client also hears `stamped <line>` for each edit made here |
 | `merge <stamped op>` | `ok` once the edit is in the log; `op <op>` lines go to everyone for what it changed |
 | `layout merge <stamped op>` | the same for the layout: a client that said `sync` hears `layout stamped <line>` for each edit of the layout, and gives one made elsewhere back with this |
-| `audio` | `audio off`, or the device the patch plays on and what it has played (see [Live sound](#live-sound)) |
+| `audio` | `audio off`, or the device the patch plays on and what it has played; then, when the patch hears a sound input, an `input ...` line for it (see [Live sound](#live-sound)) |
 | `note <node> on <key> [<velocity>]`, `note <node> off <key>`, `note <node> off all`, `note <node> bend <amount>`, `note <node> cc <controller> <value>`, `note <node> midi <bytes>`, each with `channel=<1 to 16>` and `at=<frame>` if wanted | `ok`: the note is played on a `keys.in` or `midi.in` node (see [Playing live](#playing-live)) |
 | `time` | `time <frame heard now> <frames made> <sample rate>`: the frames of the patch, counted from its start |
 | `notes` | `notes taken=<n> late=<n> most_late_ms=<ms> waiting=<n>`, then `midi <n> "<name>"` for each MIDI input that is open |
@@ -410,10 +416,12 @@ oj serve song.oj --device "USB Audio" --latency 20
 - **Late is silence, not a stall.** When the ring is empty the card plays silence. The engine counts it and says `underrun <times> <milliseconds>` to every client, at most once a second. A request that holds the engine longer than the latency is heard as a gap: a job, or an op that adds a kind the patch did not use yet (its module is compiled then, about 10 ms in a release build). Setting values, wiring and adding nodes of kinds in use take a few milliseconds.
 - **The rate is the card's.** A patch has no rate of its own: it runs at the rate it is served at. With `--play` that is the device's own rate, or `--rate` if you say one; a device that cannot play at that rate is refused with the rates it can. Nothing is resampled.
 - **Channels.** The `audio.out` nodes are summed, as in a render. A mono patch is heard on the first two channels of the card, a stereo patch on left and right, and a card with one channel hears the mean of the two. Further channels are silent.
+- **Levels.** Each `audio.out` node has `volume` and `mute` inputs and four meter outputs, `peak_left`, `peak_right`, `rms_left` and `rms_right`, measured over a thirtieth of a second after the fader: `oj tell song.oj watch out.peak_left` follows one. They are part of the patch, set and merged like any input, and a render honours them as a served patch does.
 - **Nothing too loud reaches the card.** A sample that is not a number becomes silence. Up to 0.9 a sample is untouched; above it a soft curve bends it towards full scale, which it never reaches.
 - **A device that goes away** is opened again, and so is the default output when it changes under a patch that plays on the default. The patch keeps running meanwhile. A device that comes back at another rate is refused, and said.
 - `audio` answers `audio device="..." rate=48000 channels=2 period=256 ahead=1920 latency_ms=40.0 played=<frames> underruns=<times> silent=<frames> longest=<frames> held_ms=<ms>`: the frames played, the silences, the longest silence, and the longest that one request held the engine.
-- **No sound card here.** `--device null` takes sound at the rate a card would and plays nothing, and `--capture FILE.wav` writes what it took when the service ends (at most ten minutes). The tests use it: what the null device takes is, sample for sample, what `oj render` gives for the same patch.
+- **No sound card here.** `--device null` takes sound at the rate a card would and plays nothing, and `--capture FILE.wav` writes what it took when the service ends (at most ten minutes). The tests use it: what the null device takes is, sample for sample, what `oj render` gives for the same patch, and a file heard with `--input-file` reaches the capture sample for sample.
+- **Sound in.** `--input default` (or a name `oj devices` lists after `input`, or `null`) lets the patch's `audio.in` nodes hear a sound card's input, at the patch's rate; `--input-file FILE.wav` plays a file in time in its place, and `oj render --input-file FILE.wav` hears one offline, sample for sample. The engine takes a block of the input before each block it makes and keeps about one period of each device and a block in hand (14 ms at 48 kHz by default), so the round trip is that plus the output's latency. An input and an output on two devices run on two clocks: the engine keeps the input's ring at the level it found and follows the drift by reading up to half a percent faster or slower, interpolating, and reads frame for frame whenever the level is where it should be, so one clock passes every sample untouched; a file or the null input with the null device, or none, is on the computer's clock with the engine and is never read faster or slower. A held-up engine leaves out what piled up rather than keep the delay, and a device that goes away is stood in for and looked for again every second. `audio` answers a second line, `input device="..." rate=... channels=... period=... behind=<frames> latency_ms=... taken=... dropped=... short=... skipped=... drift_ppm=...`. See `oj/host/audio.in/README.md` and `examples/listen.oj`.
 - **Sound cards are a build option.** They come through `cpal` behind the `cpal` feature, which is off by default because on Linux it needs the ALSA headers: `sudo apt install libasound2-dev`, then `cargo build --release --features cpal`. Without it `oj devices` lists only `null`, and `--play` says how to build it.
 
 ### Playing live
@@ -793,7 +801,7 @@ oj pin song.oj         # after a thaw, pin what is there now
 - Clocks on their own threads, and jobs that run beside the patch instead of holding it up.
 - In playing: MIDI output, MIDI 2.0 devices with their own 16-bit velocities, per-note expression (MPE), aftertouch, and a bend for each channel (`bend` is the last bend of any channel the node takes). Notes in a page that runs the module without an engine. MIDI devices have been tested with virtual devices only, not yet with a controller.
 - Stereo versions of the shipped filters and mixers, and more than two channels at `audio.out`. Picture formats other than 8-bit sRGB, reading picture and video files, and compressed PNG output. A picture is copied into a kind's memory when it changes and out again when one is made; that copy is the sandbox's cost per megapixel and has not been measured yet.
-- On the canvas: what is listed under "The canvas". In live sound: audio input, a choice of channels on the card, resampling, and compiling a new kind's module off the engine thread, so that adding a kind cannot be heard. A served patch with live sound has been tested on the null device only, not yet heard on a sound card.
+- On the canvas: what is listed under "The canvas". In live sound: a choice of channels on the output card, more than one sound input at once (every `audio.in` hears the one input the service opened), resampling (an input runs at the patch's rate or is refused), and compiling a new kind's module off the engine thread, so that adding a kind cannot be heard. A served patch with live sound, in and out, has been tested on the null devices and files only, not yet on a sound card.
 - Confining a worker on macOS and Windows, and limiting a worker's network to the host it names. The image generation kinds are tested against fakes of ComfyUI and of an images endpoint on this computer, not yet against a real server or service. Live progress from ComfyUI, which it sends only over a WebSocket.
 - Signed kinds. Kinds built to native code: measured and left out, see "Freezing a patch".
 - In plugins: an editor embedded in the canvas rather than floating, and remembering a window's place per node, presets as a list, VST3 and AU (the app's JUCE host has them behind its own feature; they are not wired to the core yet), ramps of parameters a plugin has no port for (`more` values jump), sidechains and more than one audio port a side, a search over a plugin's parameters by more than name, the plugin picker of the canvas, a host per instance rather than per file, pinning a plugin with the patch (a grant is this computer's), and confining the host on macOS and Windows. A served patch that saves a plugin's state, or opens a plugin it did not use yet, holds the engine while it does (a few milliseconds for the test plugins). Plugins have been tested with the test plugins in `oj-plugtest` only, on Linux, not yet with plugins from other makers.

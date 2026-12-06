@@ -45,6 +45,10 @@ oj tell song.oj notes                        # taken, late, waiting, and the MID
 
 A note is not an op: it changes no file, has no undo and is not merged. A note sounds until its `off` is told, even after `oj tell` has left, so send an `off` for every `on` (or `note <node> off all`). `note <node> bend <-1 to 1>`, `note <node> cc <controller> <0 to 1>` and `note <node> midi <hex bytes>` work too, with `channel=<1 to 16>`. To check what notes do, serve with `--device null --capture FILE.wav` and read the file. MIDI controllers need an `oj` built with `--features midir`; `oj devices` lists them. Do not ask a person to play for a test: send the notes yourself.
 
+A sound card's input comes in through an `audio.in` node (`audio` mono from the card channel `channel`, `stereo` that channel and the next, `peak` and `rms`). Serve with `--input default` (or a name from `oj devices`) to hear it; a sound card needs an `oj` built with `--features cpal` (on Linux the ALSA headers first, as the README says), and without it only `null` and `--input-file` work; to test, use `--input-file IN.wav` with `--device null --capture OUT.wav` (two files: the capture writes over its own), or `oj render <patch> --input-file IN.wav`. Without those it is silent. A person's microphone is theirs: open it only when asked.
+
+`audio.looper` loops what it hears: triggers on `record` (first take, then a layer each time), `stop`, `play`, `undo` (the last layer) and `clear`; `length` ends the first take by itself, and a `ctl.pulse` wired to `beat` makes it start and end on the beat. Its `state` output says what it is doing (0 empty, 1 waiting for the beat, 2 recording, 3 playing, 4 recording a layer, 5 stopped). The loop is node state and survives edits; to start over, send `clear` rather than deleting the node.
+
 ## Layout
 
 Where nodes are drawn is not part of a patch. After adding nodes, run `oj layout <patch>`: it gives each new node a place in `<patch>.layout` and leaves existing places alone. Notes, boxes and arrows for people are nodes of `draw.text`, `draw.rect`, `draw.arrow` and `draw.ink` in that file, edited with `oj op <patch>.layout ...`. Never put positions in the patch itself.
@@ -73,7 +77,7 @@ Ops: `node <id> <kind> [port=value ...]`, `del <id>`, `wire <a.out> -> <b.in>`, 
 
 Write a value by the type of its port: a number as `0.5`, a colour as `1,0.5,0` or `1,0.5,0,0.8` (red, green, blue, alpha in linear light, no spaces), a text in double quotes as `prompt="a red fox"` (`\"`, `\\` and `\n` inside). In a shell, wrap the whole op in single quotes: `oj op p.oj 'set label.a "good evening"'`.
 
-A `bytes` input (a sample, a saved state, a key map) takes stored bytes named by their hash: `blob:<64 hex digits>:<name>`. Never write the hash yourself and never put bytes in a patch. `oj blob add <patch> <file> <node.port>` keeps the file in `<patch>.blobs/` and sets the input; without the port it prints the constant. `oj blob list <patch>` shows each blob, its size and where it lies; `oj blob check <patch>` fails on missing or damaged ones. A patch whose bytes are missing still runs with that input empty, and `oj render` says so in a `note:` line: do not take a silent render for a broken kind before you read it. Commit `<patch>.blobs/` with the patch. `oj blob gc` deletes files: run it only when asked. `audio.sample` plays a WAV kept this way (`examples/kick.oj`).
+A `bytes` input (a sample, a saved state, a key map) takes stored bytes named by their hash: `blob:<64 hex digits>:<name>`. Never write the hash yourself and never put bytes in a patch. `oj blob add <patch> <file> <node.port>` keeps the file in `<patch>.blobs/` and sets the input; without the port it prints the constant. `oj blob list <patch>` shows each blob, its size and where it lies; `oj blob check <patch>` fails on missing or damaged ones. A patch whose bytes are missing still runs with that input empty, and `oj render` says so in a `note:` line: do not take a silent render for a broken kind before you read it. Commit `<patch>.blobs/` with the patch. `oj blob gc` deletes files: run it only when asked. `audio.sample` plays a WAV kept this way (`examples/kick.oj`), and `audio.convolution` plays a sound through one as an impulse response (`examples/room.oj`; it is 256 frames late, which the engine makes up for). `audio.recorder` records a stream into such bytes (`start`/`stop` triggers or a `gate`, at most `seconds`); its `take` wires straight into `audio.sample.sample`, a served patch keeps each take beside the patch and says `recorded <node> blob:<hash>:<node>.wav <seconds>`, and `oj render --takes DIR` writes them out.
 
 Rules the compiler enforces:
 
@@ -84,6 +88,7 @@ Rules the compiler enforces:
 - You never choose a clock. `oj check <patch> --clocks` shows which clock runs each node: a node with a stream or event port is on the audio clock, a node that only feeds a `ctl.probe` or a `ctl.print` runs at that node's rate, and a node with a text, picture or bytes port and no stream or event port that would otherwise land on the audio clock runs on the main clock, 60 times a second.
 - A `set` must be inside the port's range.
 - Sound reaches the output only through a node of kind `audio.out`.
+- `audio.out` has `volume` (0 to 4) and `mute` inputs, and `peak_left`, `peak_right`, `rms_left`, `rms_right` meter outputs (plain amplitudes, 30 a second): wire them into a `ctl.probe` to check a level, or `watch` them on a served patch.
 
 ## Writing a kind
 
@@ -128,4 +133,4 @@ A **plugin** (CLAP) is a kind too, named `clap.<plugin id>`. `oj plugins scan` f
 
 To make a picture from a text, use `picture.comfyui` (a ComfyUI server; `server`, `checkpoint`, a picture in `image` for image to image, `workflow` for a workflow in the kind's `workflows/` folder) or `picture.openai` (an OpenAI-compatible images endpoint; the key in `OPENAI_API_KEY`). Both are workers: the person allows each with `oj grant`. Their READMEs list the inputs.
 
-MIDI output, audio input, reading picture or video files, VST3 hosting, plugin editors inside the canvas (they float in their own window) and hardware drivers are designed but not built. Say so when a task needs one; do not fake it with a workaround.
+MIDI output, reading picture or video files, VST3 hosting, plugin editors inside the canvas (they float in their own window) and hardware drivers are designed but not built. Say so when a task needs one; do not fake it with a workaround.

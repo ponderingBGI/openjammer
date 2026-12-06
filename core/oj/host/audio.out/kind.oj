@@ -1,0 +1,8 @@
+kind audio.out
+in  audio      stream formats=1,2
+in  volume     value default=1 min=0 max=4 unit=x
+in  mute       value default=0 min=0 max=1
+out peak_left  value
+out peak_right value
+out rms_left   value
+out rms_right  value

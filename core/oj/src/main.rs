@@ -1,7 +1,7 @@
 //! `oj`: check, edit and run Openjammer patches without a window.
 
 use oj::kinds::{self, Library};
-use oj::{load, render, wav, BLOCK};
+use oj::{load, wav, BLOCK};
 use oj_core::{compile, Engine, Op, Patch};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -16,8 +16,11 @@ oj: run Openjammer patches
                                          --formats what each wire carries and
                                          the converters put on wires
   oj render <patch> [--seconds N] [--out FILE.wav] [--values FILE.csv] [--pictures DIR] [--rate HZ]
+           [--input-file FILE.wav] [--takes DIR]
                                        run a patch on the offline clock; --values
-                                         writes what its ctl.probe nodes read
+                                         writes what its ctl.probe nodes read;
+                                         --input-file is what audio.in hears;
+                                         --takes keeps what audio.recorder took
   oj op <patch> <op ...>               apply one op to a patch file, e.g.
                                          oj op song.oj set lp.cutoff 800
   oj fmt <patch>                       rewrite a patch as its shortest op list
@@ -41,6 +44,7 @@ oj: run Openjammer patches
                                          for every kind, <kind>.wasm for a built
                                          one, <kind>.patch.oj for one made of a patch
   oj serve <patch> [--tcp ADDRESS] [--ws ADDRESS] [--play] [--device NAME] [--latency MS]
+           [--input NAME] [--input-file FILE.wav]
                                        keep a patch running and take ops for it on
                                          the socket <patch>.sock; it follows the
                                          patch file and the kinds as they change;
@@ -48,9 +52,14 @@ oj: run Openjammer patches
                                          browser in, over WebSocket; --play plays
                                          it on the default sound card, --device
                                          on another (oj devices lists them), and
-                                         --latency is how far ahead the engine runs
-  oj devices                           list the devices a patch can play on, and
-                                         the MIDI inputs a midi.in node can take
+                                         --latency is how far ahead the engine runs;
+                                         --input NAME lets audio.in nodes hear a
+                                         sound input (default, null, or a name oj
+                                         devices lists), --input-file FILE.wav a
+                                         file played in time in its place
+  oj devices                           list the devices a patch can play on, the
+                                         sound inputs audio.in can hear, and the
+                                         MIDI inputs a midi.in node can take
   oj canvas <patch>                    print the link that opens the canvas of a
                                          patch served with --ws: a page that shows
                                          the patch as it runs, and edits it
@@ -111,6 +120,7 @@ struct Args {
     shared: bool,
     values: Option<PathBuf>,
     pictures: Option<PathBuf>,
+    takes: Option<PathBuf>,
     seconds: f32,
     rate: u32,
     out: Option<PathBuf>,
@@ -123,6 +133,8 @@ struct Args {
     device: Option<String>,
     latency: f32,
     capture: Option<PathBuf>,
+    input: Option<String>,
+    input_file: Option<PathBuf>,
     dirs: Vec<PathBuf>,
 }
 
@@ -136,6 +148,7 @@ fn parse_args() -> Result<Args, String> {
         shared: false,
         values: None,
         pictures: None,
+        takes: None,
         seconds: 2.0,
         rate: 48_000,
         out: None,
@@ -147,6 +160,8 @@ fn parse_args() -> Result<Args, String> {
         device: None,
         latency: oj::sound::LATENCY_MS,
         capture: None,
+        input: None,
+        input_file: None,
         dirs: Vec::new(),
     };
     let mut it = std::env::args().skip(1);
@@ -158,6 +173,7 @@ fn parse_args() -> Result<Args, String> {
             "--out" => args.out = Some(value("--out")?.into()),
             "--values" => args.values = Some(value("--values")?.into()),
             "--pictures" => args.pictures = Some(value("--pictures")?.into()),
+            "--takes" => args.takes = Some(value("--takes")?.into()),
             "--tcp" => args.tcp = Some(value("--tcp")?),
             "--ws" => args.ws = Some(value("--ws")?),
             "--listen" => {
@@ -170,6 +186,8 @@ fn parse_args() -> Result<Args, String> {
             "--play" => args.play = true,
             "--device" => args.device = Some(value("--device")?),
             "--capture" => args.capture = Some(value("--capture")?.into()),
+            "--input" => args.input = Some(value("--input")?),
+            "--input-file" => args.input_file = Some(value("--input-file")?.into()),
             "--latency" => {
                 args.latency = value("--latency")?
                     .parse()
@@ -249,6 +267,9 @@ fn main() -> ExitCode {
         ["serve", patch] => serve(Path::new(patch), &args),
         ["devices"] => {
             for line in oj::sound::devices() {
+                println!("{line}");
+            }
+            for line in oj::input::devices() {
                 println!("{line}");
             }
             for line in oj::midi::devices() {
@@ -438,13 +459,17 @@ fn run_render(path: &Path, args: &Args) -> Outcome {
     if !lines.is_empty() {
         return Err(lines);
     }
-    let done = render(&loaded, args.seconds, args.rate)?;
-    for line in done.lacking.iter().chain(&done.plugins) {
+    let heard = match &args.input_file {
+        Some(file) => Some(oj::input::read_file(file).map_err(|e| vec![e])?),
+        None => None,
+    };
+    let done = oj::render_hearing(&loaded, args.seconds, args.rate, heard.as_ref())?;
+    for line in done.lacking.iter().chain(&done.plugins).chain(&done.notes) {
         eprintln!("note: {line}");
     }
     if done.latency > 0 {
         eprintln!(
-            "note: the patch's sound comes out {} frames late, for the plugins in it; the paths beside them are delayed to match, and the render leaves those frames out at its start",
+            "note: the patch's sound comes out {} frames late, for the nodes in it that say they are late (plugins, and kinds with a latency line); the paths beside them are delayed to match, and the render leaves those frames out at its start",
             done.latency
         );
     }
@@ -469,6 +494,21 @@ fn run_render(path: &Path, args: &Args) -> Outcome {
             println!("nothing reached an audio.out node, so there is no audio to write");
         }
     } else if let Some(out) = &args.out {
+        // A take is never written over the sound, nor the sound over one.
+        if let Some(dir) = &args.takes {
+            let out_at = resolved(out);
+            let mut names = done.takes.iter().enumerate();
+            if let Some((n, take)) =
+                names.find(|(n, t)| resolved(&dir.join(t.file_name(n + 1))) == out_at)
+            {
+                return Err(vec![format!(
+                    "--out {} is where --takes writes the take of {} ({}): give them different places",
+                    out.display(),
+                    take.node,
+                    take.file_name(n + 1)
+                )]);
+            }
+        }
         wav::write(out, &done.samples, done.channels as u16, args.rate)
             .map_err(|e| vec![format!("{}: {e}", out.display())])?;
         println!("wrote {}", out.display());
@@ -481,6 +521,26 @@ fn run_render(path: &Path, args: &Args) -> Outcome {
     }
     for print in &done.prints {
         println!("{:.3} s  {}: {}", print.seconds, print.node, print.text);
+    }
+    for (n, take) in done.takes.iter().enumerate() {
+        let hash = oj::hash::hex(&take.hash);
+        let Some(dir) = &args.takes else {
+            println!(
+                "{}: a take of {:.3} s, blob:{hash}; add --takes DIR to keep the takes",
+                take.node, take.seconds
+            );
+            continue;
+        };
+        let file = dir.join(take.file_name(n + 1));
+        std::fs::create_dir_all(dir)
+            .and_then(|()| std::fs::write(&file, &take.bytes))
+            .map_err(|e| vec![format!("{}: {e}", file.display())])?;
+        println!(
+            "wrote {} ({:.3} s, blob:{hash}), the take of {}",
+            file.display(),
+            take.seconds,
+            take.node
+        );
     }
     for picture in &done.pictures {
         let Some(dir) = &args.pictures else {
@@ -877,6 +937,12 @@ fn serve(patch: &Path, args: &Args) -> Outcome {
                 rate: args.rate_given.then_some(args.rate),
                 capture: args.capture.clone(),
             }
+        }),
+        // Naming an input or a file to hear is asking to hear it.
+        input: (args.input.is_some() || args.input_file.is_some()).then(|| oj::input::Settings {
+            device: args.input.clone(),
+            file: args.input_file.clone(),
+            latency_ms: args.latency,
         }),
         midi: None,
     };
@@ -1464,5 +1530,33 @@ fn bench(nodes: usize, args: &Args) -> Outcome {
         Ok(())
     } else {
         Err(sandbox.faults.clone())
+    }
+}
+
+/// Where `path` leads, as far as it can be known before it is written: the
+/// file itself when it exists, through any links; where a link that leads
+/// nowhere yet would write; otherwise its folder as the system resolves it,
+/// when that exists, and its file's name.
+fn resolved(path: &std::path::Path) -> PathBuf {
+    resolved_within(path, 40)
+}
+
+/// [`resolved`], following at most `links` links that lead nowhere yet.
+fn resolved_within(path: &std::path::Path, links: usize) -> PathBuf {
+    if let Ok(file) = path.canonicalize() {
+        return file;
+    }
+    let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    if let (Ok(target), Some(dir), true) =
+        (std::fs::read_link(&absolute), absolute.parent(), links > 0)
+    {
+        return resolved_within(&dir.join(target), links - 1);
+    }
+    match (
+        absolute.parent().map(Path::canonicalize),
+        absolute.file_name(),
+    ) {
+        (Some(Ok(dir)), Some(name)) => dir.join(name),
+        _ => absolute,
     }
 }

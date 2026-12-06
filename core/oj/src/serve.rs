@@ -90,6 +90,9 @@ pub struct Options {
     /// Play the patch on this device. The patch then runs at the device's
     /// rate unless the settings name one.
     pub sound: Option<sound::Settings>,
+    /// Hear this sound input in the patch's `audio.in` nodes, at the rate
+    /// the patch runs at.
+    pub input: Option<crate::input::Settings>,
     /// Where `midi.in` nodes find their devices: `None` is this computer's
     /// MIDI inputs, and a test gives [`crate::midi::Virtual`] devices.
     pub midi: Option<crate::midi::Maker>,
@@ -301,6 +304,8 @@ struct Service {
     player: Player,
     /// The device the patch plays on, if any.
     sound: Option<Sound>,
+    /// The sound input its `audio.in` nodes hear, if any.
+    input: Option<crate::input::Input>,
     clients: HashMap<u64, Client>,
     /// What `ctl.print` nodes last showed, so that only a change is said.
     shown: HashMap<String, oj_core::Blob>,
@@ -347,6 +352,9 @@ struct Service {
     arriving: HashMap<(u64, [u8; 32]), Vec<u8>>,
 }
 
+/// How long a service that stops waits for the takes still being made.
+const TAKES_PATIENCE: Duration = Duration::from_secs(5);
+
 /// Serve a patch until a client says `stop`. `ready` is called once the
 /// service listens, with where a client finds it and, when the patch plays
 /// on a device, what [`Sound::describe`] says of it.
@@ -369,11 +377,32 @@ pub fn serve(
     let sample_rate = sound
         .as_ref()
         .map_or(options.sample_rate, |s| s.format().rate);
+    // The input is opened at the patch's rate, which it must take.
+    let out_period = sound.as_ref().map_or(0, |s| s.format().period);
+    let mut input = match &options.input {
+        Some(settings) => Some(
+            crate::input::Input::open(settings, sample_rate, out_period).map_err(|e| vec![e])?,
+        ),
+        None => None,
+    };
+    // With no card to play on, or the null one, the engine keeps the
+    // computer's time, as a file or the null input does.
+    let steady = options
+        .sound
+        .as_ref()
+        .is_none_or(|s| s.device.as_deref() == Some(crate::sound::NULL));
+    if let Some(input) = &mut input {
+        input.one_clock(steady).map_err(|e| vec![e])?;
+    }
     let mut player = Player::new(program, &loaded.library, sample_rate).map_err(|e| vec![e])?;
     player.sandbox.results.dir = crate::results_dir();
     // A served patch is heard as it is made: a plugin that is late is let
     // go for that block rather than waited for.
     player.sandbox.plugins.live = true;
+    // A take is made off the engine's thread, and kept beside the patch
+    // by its hash as soon as it is.
+    let keep_in = Some(crate::blobs::own_dir(path));
+    player.sandbox.recorders.serve(sample_rate, keep_in);
     crate::plugins::keep(path, &loaded.patch, &loaded.library);
     // The bytes the patch names are in place before anything runs.
     let mut store = crate::blobs::Store::beside(path);
@@ -385,6 +414,11 @@ pub fn serve(
         lacking.insert(hash, line);
     }
     player.prime();
+    // The input starts once the slow work of starting is done, so that it
+    // is not heard from a backlog, and before anything listens.
+    if let Some(input) = &mut input {
+        input.start().map_err(|e| vec![e])?;
+    }
 
     let at = meeting_point(path);
     let secret = if options.tcp.is_some() || cfg!(not(unix)) {
@@ -425,6 +459,7 @@ pub fn serve(
         specs,
         player,
         sound,
+        input,
         clients: HashMap::new(),
         shown: HashMap::new(),
         editing: HashMap::new(),
@@ -472,6 +507,23 @@ pub fn serve(
         Some(sound) => sound.stop(),
         None => Ok(()),
     };
+    if let Some(input) = &mut service.input {
+        let _ = input.stop();
+    }
+    // Takes that ended and are still being made are waited for a while,
+    // and said like any other.
+    let recorders = &mut service.player.sandbox.recorders;
+    let left = recorders.settle(Instant::now() + TAKES_PATIENCE);
+    for take in std::mem::take(&mut recorders.made) {
+        for line in service.recorded(&take) {
+            service.tell_all(&line);
+        }
+    }
+    if left > 0 {
+        service.tell_all(&format!(
+            "problem {left} takes were still being made when the service stopped, and are lost"
+        ));
+    }
     // Every client is let go, and what was said to it is written before the
     // engine ends: the `ok` to a `stop` among it. A client that does not
     // read is not waited for long.
@@ -1189,6 +1241,18 @@ impl Service {
             for fault in std::mem::take(&mut self.player.sandbox.faults) {
                 self.tell_all(&format!("failed {fault}"));
             }
+            let recorders = &mut self.player.sandbox.recorders;
+            recorders.collect();
+            let problems = std::mem::take(&mut recorders.problems);
+            for problem in problems {
+                self.tell_all(&format!("problem {problem}"));
+            }
+            for take in std::mem::take(&mut self.player.sandbox.recorders.made) {
+                let lines = self.recorded(&take);
+                for line in lines {
+                    self.tell_all(&line);
+                }
+            }
             let plugins = &mut self.player.sandbox.plugins;
             let stopped: Vec<String> = (plugins.stopped.drain(..))
                 .map(|(node, why)| format!("stopped {node} {}", Const::Text(why)))
@@ -1198,7 +1262,10 @@ impl Service {
                 self.tell_all(&line);
             }
             self.take_edits();
-            let news = self.sound.as_mut().map(Sound::news).unwrap_or_default();
+            let mut news = self.sound.as_mut().map(Sound::news).unwrap_or_default();
+            if let Some(input) = &mut self.input {
+                news.extend(input.news());
+            }
             for line in news {
                 self.tell_all(&line);
             }
@@ -1249,10 +1316,33 @@ impl Service {
         }
     }
 
+    /// What to say of a take a recorder made: `recorded <node> blob:<hash>:<name>.wav
+    /// <seconds>`, or why it could not be kept beside the patch.
+    fn recorded(&self, take: &crate::recorder::Take) -> Vec<String> {
+        match &take.kept {
+            Some(Err(e)) => vec![format!(
+                "problem the take of {} could not be kept in {}: {e}",
+                take.node,
+                crate::blobs::own_dir(&self.path).display()
+            )],
+            _ => {
+                vec![format!(
+                    "recorded {} {} {:.3}",
+                    take.node,
+                    take.constant(),
+                    take.seconds
+                )]
+            }
+        }
+    }
+
     /// Run one audio block and every tick that falls in it. What the
     /// `ctl.print` nodes read comes back, by node id: a request heard
     /// before the next block may change the program, and its numbers.
     fn block(&mut self) -> Vec<(String, oj_core::Blob)> {
+        if let Some(input) = &mut self.input {
+            input.take(BLOCK, &mut self.player.sandbox.input);
+        }
         let mut printed = Vec::new();
         self.player.advance(BLOCK, &mut |sandbox, _seconds| {
             sandbox.probed.clear();
@@ -1806,10 +1896,14 @@ impl Service {
                 .map(|l| format!("kind {}", l.trim().trim_end_matches(',')))
                 .collect()),
             ["check"] => self.check(),
-            ["audio"] => Ok(vec![self
-                .sound
-                .as_ref()
-                .map_or_else(|| "audio off".to_string(), Sound::describe)]),
+            ["audio"] => {
+                let mut lines = vec![self
+                    .sound
+                    .as_ref()
+                    .map_or_else(|| "audio off".to_string(), Sound::describe)];
+                lines.extend(self.input.as_ref().map(crate::input::Input::describe));
+                Ok(lines)
+            }
             ["missing"] => Ok(self.missing()),
             ["plugins"] => {
                 let mut lines = self.player.sandbox.plugins.report();
