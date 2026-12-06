@@ -733,13 +733,14 @@ struct FontSample {
     looped: (u32, u32),
 }
 
+/// A preset for [`soundfont`]: bank, number, its generators, and its
+/// instrument's zones, each a list of generators.
+type FontPreset = (u16, u16, Vec<(u16, u16)>, Vec<Vec<(u16, u16)>>);
+
 /// A SoundFont 2 file: each preset `(bank, number, preset generators,
 /// instrument zones)` gets an instrument of its own whose zones are lists
 /// of generators `(number, amount)`; a zone's sample is its generator 53.
-fn soundfont(
-    samples: &[FontSample],
-    presets: &[(u16, u16, Vec<(u16, u16)>, Vec<Vec<(u16, u16)>>)],
-) -> Vec<u8> {
+fn soundfont(samples: &[FontSample], presets: &[FontPreset]) -> Vec<u8> {
     let chunk = |id: &[u8], body: &[u8]| {
         let mut out = id.to_vec();
         out.extend_from_slice(&(body.len() as u32).to_le_bytes());
@@ -1882,7 +1883,7 @@ fn every_voice_plays_as_the_old_sampler_played_the_old_voice() {
         (4_800, 48, vel(0.5)),
         (38_400, 48, 0.0),
     ];
-    for family in 0..16 {
+    for (family, old) in OLD_VOICES.iter().enumerate() {
         let patch = format!(
             "node a test.notes key=67 velocity=0.9 off=0.3\nnode b test.notes key=48 velocity=0.5 on=0.1 off=0.8\nnode v audio.voice family={family}\nnode w audio.voice family={family}\nnode mix audio.mix\nnode out audio.out\nwire a.notes -> v.notes\nwire b.notes -> w.notes\nwire v.audio -> mix.a\nwire w.audio -> mix.b\nwire mix.audio -> out.audio\n"
         );
@@ -1907,11 +1908,233 @@ fn every_voice_plays_as_the_old_sampler_played_the_old_voice() {
         // Within -80 dB: the rounding of the read position, times the slope
         // of the brightest partials, gives up to 3.5e-5 (reed).
         let worst = apart(&out, &want);
-        assert!(
-            worst < 1e-4,
-            "{}: {worst} from the old sound",
-            OLD_VOICES[family].0
-        );
-        assert!(peak(&out) > 0.1, "{}", OLD_VOICES[family].0);
+        assert!(worst < 1e-4, "{}: {worst} from the old sound", old.0);
+        assert!(peak(&out) > 0.1, "{}", old.0);
     }
+}
+
+// ---------------------------------------------------------------------------
+// The old Karplus-Strong string (`crates/ojinstrument/src/karplus.rs` and
+// `KarplusString` in `crates/ojcore-dsp`), as it was written: f32
+// throughout, a gate of 1 ms up and 10 ms down, gain 0.5.
+// ---------------------------------------------------------------------------
+
+#[derive(Clone)]
+struct OldString {
+    buf: Vec<f32>,
+    idx: usize,
+    len: usize,
+    note: u8,
+    stamp: u64,
+    active: bool,
+    env: OldAdsr,
+    amp: f32,
+}
+
+/// The old string instrument through `frames` frames at 48 kHz with these
+/// note events: `(frame, key, velocity)`, a velocity of 0 letting go.
+fn old_string(notes: &[(usize, u8, f32)], frames: usize) -> Vec<f32> {
+    let sr = 48_000.0f32;
+    let fresh = OldString {
+        buf: vec![0.0; 16_384],
+        idx: 0,
+        len: 2,
+        note: 0,
+        stamp: 0,
+        active: false,
+        env: OldAdsr::new(sr, 0.001, 0.0, 1.0, 0.010),
+        amp: 0.0,
+    };
+    let mut voices = vec![fresh; 16];
+    let mut stamp = 0u64;
+    let mut out = vec![0.0f32; frames];
+    let flush = |x: f32| if x.abs() < 1.0e-30 { 0.0 } else { x };
+    for (f, sample) in out.iter_mut().enumerate() {
+        for &(_, key, velocity) in notes.iter().filter(|e| e.0 == f) {
+            if velocity > 0.0 {
+                let slot = match voices.iter().position(|v| !v.active) {
+                    Some(free) => free,
+                    None => {
+                        let mut oldest = 0;
+                        for (i, v) in voices.iter().enumerate() {
+                            if v.stamp <= voices[oldest].stamp {
+                                oldest = i;
+                            }
+                        }
+                        oldest
+                    }
+                };
+                let v = &mut voices[slot];
+                v.note = key;
+                v.stamp = stamp;
+                stamp += 1;
+                v.active = true;
+                // pluck
+                let freq = 440.0 * 2.0f32.powf((key as f32 - 69.0) / 12.0);
+                let l = ((sr / freq) as usize).clamp(2, v.buf.len());
+                v.len = l;
+                v.idx = 0;
+                let mut state: u32 = (0x2545_f491 ^ (l as u32).wrapping_mul(2_654_435_761)) | 1;
+                let mut lp = 0.0f32;
+                let mut peak = 0.0f32;
+                for s in v.buf[..l].iter_mut() {
+                    state ^= state << 13;
+                    state ^= state >> 17;
+                    state ^= state << 5;
+                    let white = (state as f32 / u32::MAX as f32) * 2.0 - 1.0;
+                    lp += 0.35 * (white - lp);
+                    *s = lp;
+                    peak = peak.max(lp.abs());
+                }
+                if peak > 0.0 {
+                    let g = 0.9 / peak;
+                    for s in v.buf[..l].iter_mut() {
+                        *s *= g;
+                    }
+                }
+                v.amp = velocity;
+                v.env.level = 0.0;
+                v.env.stage = Stage::Attack;
+            } else {
+                let mut best: Option<usize> = None;
+                for (i, v) in voices.iter().enumerate() {
+                    if v.active && v.note == key && best.is_none_or(|b| v.stamp > voices[b].stamp) {
+                        best = Some(i);
+                    }
+                }
+                if let Some(i) = best {
+                    if voices[i].env.stage != Stage::Idle {
+                        voices[i].env.stage = Stage::Release;
+                    }
+                }
+            }
+        }
+        for v in voices.iter_mut().filter(|v| v.active) {
+            let g = v.env.tick();
+            let cur = v.buf[v.idx];
+            let next = if v.idx + 1 == v.len { 0 } else { v.idx + 1 };
+            let nxt = v.buf[next];
+            v.buf[v.idx] = flush(0.5 * (cur + nxt) * 0.999);
+            v.idx = next;
+            *sample += cur * g * v.amp * 0.5;
+            if v.env.stage == Stage::Idle {
+                v.active = false;
+            }
+        }
+    }
+    out
+}
+
+/// The old tests' pitch of a plucked string: the shortest lag whose
+/// autocorrelation is a local peak within 85% of the highest, past the
+/// first quarter of `samples`.
+fn pitch_by_lag(samples: &[f32], rate: f32) -> f32 {
+    let win = &samples[samples.len() / 4..];
+    let (min_lag, max_lag) = ((rate / 1200.0) as usize, (rate / 80.0) as usize);
+    let corr: Vec<f32> = (0..=max_lag)
+        .map(|lag| {
+            if lag < min_lag {
+                0.0
+            } else {
+                (0..win.len() - lag).map(|i| win[i] * win[i + lag]).sum()
+            }
+        })
+        .collect();
+    let best = corr.iter().fold(0.0f32, |a, b| a.max(*b));
+    let lag = (min_lag + 1..max_lag)
+        .find(|&l| corr[l] >= 0.85 * best && corr[l] >= corr[l - 1] && corr[l] >= corr[l + 1])
+        .unwrap();
+    rate / lag as f32
+}
+
+fn string_patch(string: &str, notes: &str) -> String {
+    format!(
+        "node keys test.notes {notes}\nnode s audio.string {string}\nnode out audio.out\n\
+         wire keys.notes -> s.notes\nwire s.audio -> out.audio\n"
+    )
+}
+
+#[test]
+fn a_string_plays_as_the_old_one_note_for_note() {
+    let scratch = Scratch::new("string-old");
+    // Eighteen notes over sixteen voices, so two are taken from the oldest.
+    let out = scratch.render(
+        &string_patch(
+            "",
+            "key=50 count=9 velocity=0.8 off=0.6 key2=62 count2=9 on2=0.1 off2=0.9",
+        ),
+        &[],
+        "1.2",
+    );
+    let vel = ((0.8f32 * 65535.0 + 0.5) as u32) as f32 / 65535.0;
+    let mut notes = Vec::new();
+    for k in 0..9u8 {
+        notes.push((0, 50 + k, vel));
+        notes.push((28_800, 50 + k, 0.0));
+        notes.push((4_800, 62 + k, vel));
+        notes.push((43_200, 62 + k, 0.0));
+    }
+    let want = old_string(&notes, out.len());
+    let worst = apart(&out, &want);
+    assert!(worst < 1e-6, "differs from the old string by {worst}");
+    assert!(peak(&out) > 0.5);
+}
+
+#[test]
+fn a_string_sounds_rings_and_stops_as_the_old_tests_asked() {
+    let scratch = Scratch::new("string-ring");
+    // The old golden render: middle C at full velocity, let go after nine
+    // blocks of 256 frames, and heard to the end of 400 more.
+    let out = scratch.render(&string_patch("", "key=60 off=0.048"), &[], "2.2");
+    assert!(peak(&out[..256]) > 0.02, "pluck silent");
+    assert!(
+        peak(&out[256..2304]) > 0.02,
+        "no ring past the first period"
+    );
+    let tail = &out[2304 + 399 * 256..2304 + 400 * 256];
+    assert!(peak(tail) < 5e-2, "did not ring down: {}", peak(tail));
+    // The gate falls 80 dB in 92 ms, and then the voice is free.
+    assert!(peak(&out[2304 + 4800..2304 + 9600]) == 0.0);
+
+    // A4 at 440 Hz, within the old test's 25 Hz.
+    let a4 = scratch.render(&string_patch("", "key=69 velocity=0.79"), &[], "0.1");
+    let hz = pitch_by_lag(&a4[..8 * 512], 48_000.0);
+    assert!((hz - 440.0).abs() < 25.0, "A4 at {hz} Hz");
+
+    // The old decay test: blocks of 512 at A2, each later one quieter.
+    let a2 = scratch.render(&string_patch("", "key=45 velocity=0.945"), &[], "0.4");
+    let early = peak(&a2[..1024]);
+    let late = peak(&a2[1024..2048]);
+    let very_late = peak(&a2[6144..7168]);
+    assert!(
+        early > late && very_late < early,
+        "{early} {late} {very_late}"
+    );
+}
+
+#[test]
+fn a_string_moves_damps_and_holds_with_its_inputs() {
+    let scratch = Scratch::new("string-inputs");
+    // A3 transposed an octave up is A4.
+    let up = scratch.render(&string_patch("transpose=12", "key=57"), &[], "0.1");
+    let a4 = scratch.render(&string_patch("", "key=69"), &[], "0.1");
+    assert_eq!(up, a4);
+    // Less damping rings down sooner: C3 goes round its line 130 times a
+    // second, so after one it is down by (0.99 / 0.999)^130, about 0.3.
+    let loose = scratch.render(&string_patch("damping=0.99", "key=48"), &[], "1");
+    let tight = scratch.render(&string_patch("", "key=48"), &[], "1");
+    let end = 47_000..48_000;
+    assert!(
+        (peak(&loose[end.clone()]) / peak(&tight[end.clone()]) - 0.31).abs() < 0.03,
+        "{} {}",
+        peak(&loose[end.clone()]),
+        peak(&tight[end])
+    );
+    // The pedal holds a let-go string until it comes up at 0.3 s.
+    let patch = "node keys test.notes key=48 off=0.1\nnode pedal test.step low=1 high=0 at=0.3\n\
+                 node s audio.string\nnode out audio.out\n\
+                 wire keys.notes -> s.notes\nwire pedal.value -> s.pedal\nwire s.audio -> out.audio\n";
+    let held = scratch.render(patch, &[], "0.5");
+    assert!(peak(&held[13_000..14_000]) > 0.05, "pedal let it go");
+    assert!(peak(&held[19_500..24_000]) == 0.0, "pedal held it on");
 }
