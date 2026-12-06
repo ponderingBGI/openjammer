@@ -25,6 +25,11 @@ export interface PortDefinition {
     // For universal ports: what type they resolved to after connection
     resolvedType?: 'audio' | 'control' | null;
 
+    // An input that follows another node's output with no wire, as `node.port`
+    // (a core kind's `from=`: a metronome's click follows the transport). Shown
+    // as carrying something, with no cable drawn.
+    follows?: string;
+
     // Hide label on parent node's external port (label still shows inside panel)
     // Default: false (labels are shown on parent)
     hideExternalLabel?: boolean;

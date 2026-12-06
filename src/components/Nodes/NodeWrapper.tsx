@@ -517,13 +517,26 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
             (node.data as { resolvedType?: 'audio' | 'control' | null }).resolvedType ??
             port.resolvedType ??
             undefined;
+        /*
+         * An input that FOLLOWS another node's output with no wire (a core
+         * metronome's click, a looper's beat, both from the patch's transport)
+         * is carrying something, so its socket reads as live, and says from
+         * where on hover. No cable is drawn: there is none, and a drawn one
+         * would offer to be cut. A wire of the player's own still lands here
+         * and wins, and then it is an ordinary connected port.
+         */
+        const follows = side === 'input' && !hasConnection(port.id) ? port.follows : undefined;
+        const followsText = follows
+            ? `${port.name} follows ${follows} with no wire. Drag a cable here to drive it from somewhere else.`
+            : undefined;
         return (
             <PortRow
                 key={port.id}
                 side={side}
                 kind={portKind}
                 {...(port.type === 'universal' && resolved ? { resolvedKind: resolved } : {})}
-                connected={hasConnection(port.id)}
+                {...(followsText ? { title: followsText, 'aria-label': followsText, 'data-port-follows': follows } : {})}
+                connected={hasConnection(port.id) || Boolean(follows)}
                 hideLabel={!!port.hideExternalLabel}
                 label={port.name}
                 data-node-id={node.id}

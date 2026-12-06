@@ -112,3 +112,19 @@
     font-family: var(--font-mono);
     font-size: var(--text-xs);
 }
+
+/* Trigger inputs: one small button each, in the order the kind lists them. */
+.core-face__triggers {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-xs);
+    min-width: 0;
+}
+
+.core-face__triggers .core-face__trigger {
+    flex: none;
+    height: 24px;
+    padding-inline: var(--space-sm);
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+}

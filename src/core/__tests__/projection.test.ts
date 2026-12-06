@@ -18,6 +18,8 @@ import {
     kindParams,
     moveLines,
     projectGraph,
+    triggerInputs,
+    triggerValue,
     swapLines,
     takeCopy,
     typeSwapLines,
@@ -113,6 +115,34 @@ describe('the face table', () => {
         expect(click.data[CORE_DRIVEN_KEY]).toEqual({});
         // A sampler's zones and a SoundFont are bytes the generic face loads.
         expect(slice.nodes.get(`n${ids.indexOf('audio.soundfont')}`)!.data).toMatchObject({ font: '' });
+    });
+
+    it('marks an input that follows the transport with no wire, until a wire, a set value or a second transport says otherwise', () => {
+        const follows = (lines: string[], id: string, port: string) =>
+            projectGraph(model(lines), emptyOverlay()).nodes.get(id)!.ports.find((p) => p.id === port)!.follows;
+        const base = ['node clock ctl.transport', 'node click audio.click', 'node loop audio.looper'];
+        expect(follows(base, 'click', 'click')).toBe('clock.click');
+        expect(follows(base, 'loop', 'beat')).toBe('clock.beat');
+        // Only inputs whose kind says `from` follow anything.
+        expect(follows(base, 'loop', 'record')).toBeUndefined();
+        // No transport: as an unwired input. Two: it must be wired to one.
+        expect(follows(['node click audio.click'], 'click', 'click')).toBeUndefined();
+        expect(follows([...base, 'node other ctl.transport'], 'click', 'click')).toBeUndefined();
+        // A wire of the player's own wins.
+        expect(follows([...base, 'node p ctl.pulse', 'wire p.tick -> loop.beat'], 'loop', 'beat')).toBeUndefined();
+    });
+
+    it('offers a button for each trigger input that follows nothing, and sends a transport\'s seek to the start', () => {
+        expect(triggerInputs(KINDS.get('audio.looper')!).map((p) => p.name)).toEqual(['record', 'play', 'stop', 'clear', 'undo']);
+        expect(triggerInputs(KINDS.get('ctl.transport')!).map((p) => p.name)).toEqual(['play', 'pause', 'stop', 'seek']);
+        expect(triggerInputs(KINDS.get('audio.click')!)).toEqual([]);
+        expect(triggerValue('ctl.transport', 'seek')).toBe(0);
+        expect(triggerValue('ctl.transport', 'play')).toBeUndefined();
+        expect(triggerValue('audio.looper', 'record')).toBeUndefined();
+        // The card makes room for them.
+        const looper = KINDS.get('audio.looper')!;
+        const without = { ...looper, in: looper.in.filter((p) => p.flow !== 'event') };
+        expect(genericDefinition(looper).dimensions!.height).toBeGreaterThan(genericDefinition(without).dimensions!.height);
     });
 
     it('draws a plugin kind by the plugin\'s own name, with its parameters as dials', () => {
