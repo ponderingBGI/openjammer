@@ -10,6 +10,9 @@ use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
 const RATE: u64 = 48_000;
+/// Held to read by the tests that time the sound, and to write by one that
+/// loads the computer, so that it never makes them miss a deadline.
+static QUIET: std::sync::RwLock<()> = std::sync::RwLock::new(());
 /// A patch played from `keys`, with a voice that ends soon after its key
 /// comes up.
 const PLAYED: &str = "node keys keys.in\nnode synth audio.poly release=0.01 attack=0.001\n\
@@ -217,6 +220,7 @@ fn expected(patch: &str, notes: &[(u64, Play)], frames: usize) -> Vec<f32> {
 
 #[test]
 fn a_note_is_heard_on_its_frame_its_off_ends_it_and_nothing_is_written() {
+    let _quiet = QUIET.read().unwrap_or_else(|e| e.into_inner());
     let scratch = Scratch::new("frame");
     let patch = scratch.write("p.oj", PLAYED);
     let capture = scratch.path("heard.wav");
@@ -278,6 +282,7 @@ fn a_note_is_heard_on_its_frame_its_off_ends_it_and_nothing_is_written() {
 
 #[test]
 fn a_burst_of_a_thousand_notes_is_all_taken_without_an_underrun() {
+    let _quiet = QUIET.read().unwrap_or_else(|e| e.into_inner());
     let scratch = Scratch::new("burst");
     let patch = scratch.write("p.oj", PLAYED);
     let serving = Serving::start(&patch, &["--device", "null", "--latency", "40"]);
@@ -432,6 +437,7 @@ fn a_device_plugged_in_later_is_played_and_one_pulled_out_is_survived() {
 /// it was sent is turned into a frame with `time`.
 #[test]
 fn a_note_sent_now_is_heard_one_latency_later_and_steadily() {
+    let _quiet = QUIET.read().unwrap_or_else(|e| e.into_inner());
     let scratch = Scratch::new("latency");
     let patch = scratch.write("p.oj", PLAYED);
     let capture = scratch.path("heard.wav");
@@ -805,6 +811,7 @@ fn a_page_that_leaves_before_its_note_is_due_leaves_it_silent() {
 
 #[test]
 fn a_page_that_does_not_read_is_let_go_and_so_are_its_keys() {
+    let _alone = QUIET.write().unwrap_or_else(|e| e.into_inner());
     let silent = heard_after("evicted", |patch, client| {
         let mut page = Page::open(patch);
         page.ask("note keys on 69 1");
