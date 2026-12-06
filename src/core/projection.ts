@@ -17,6 +17,7 @@
  *   is not built, so `parentId` is always null.
  */
 
+import { LIVE_FACES } from './liveFaces';
 import type { Connection, ConnectionType, GraphNode, NodeCategory, NodeDefinition, NodeType, PortDefinition, Position } from '../engine/types';
 import type { ParamDecl } from '../engine/manifest';
 import { AI_MANIFEST_PARAMS_KEY } from '../engine/dynamicRegistry';
@@ -57,6 +58,8 @@ export function drivenInputs(model: CoreModel, id: string): Record<string, strin
 /** Whether a face edits an input as text or as a colour (the generic face's rows). */
 export const isTextInput = (port: KindPort) => port.flow === 'value' && port.type === 'text';
 export const isColourInput = (port: KindPort) => port.flow === 'value' && port.type === 'colour';
+/** A `bytes` input: it holds a `blob:<hash>[:name]` constant, or nothing. */
+export const isBytesInput = (port: KindPort) => port.flow === 'value' && port.type === 'bytes';
 
 /** The colour an input holds: its constant, or the kind's default. */
 export function colourOf(model: CoreModel, overlay: CoreOverlay | undefined, id: string, port: KindPort): [number, number, number, number] {
@@ -245,7 +248,13 @@ function sizeOf(model: CoreModel, id: string): { width: number; height: number }
         const dims = getNodeDefinition(face.type).dimensions;
         return { width: dims?.width ?? 200, height: (dims?.height ?? 150) + outputsHeight(kind) };
     }
-    return { width: 200, height: kind ? genericHeight(kind) : 120 };
+    const live = node ? LIVE_FACES[node.kind] : undefined;
+    // The dial panel lays its dials in one row, about 78 px each.
+    const dials = kind ? kind.in.filter(isNumberInput).length : 0;
+    return {
+        width: Math.max(live?.width ?? 200, 32 + 78 * dials),
+        height: (kind ? genericHeight(kind) : 120) + (live?.extraHeight ?? 0),
+    };
 }
 
 function placeOf(layout: CoreDoc, id: string): Position | undefined {
@@ -341,6 +350,8 @@ export function projectNode(
             if (isNumberInput(port)) data[port.name] = number(port.name);
             else if (isTextInput(port)) data[port.name] = textOf(model, overlay, id, port);
             else if (isColourInput(port)) data[port.name] = colourOf(model, overlay, id, port);
+            // The constant as written; the face reads the hash and the name from it.
+            else if (isBytesInput(port)) data[port.name] = model.patch.nodes.get(id)?.sets.get(port.name) ?? '';
         }
         // A kind the engine does not know shows the "missing plugin" badge.
         if (!kind) data.pluginLoadError = true;

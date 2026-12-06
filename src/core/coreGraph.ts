@@ -31,6 +31,7 @@ import { logger } from '../utils/log';
 import { CoreSession, type CoreStatus } from './CoreSession';
 import { useCoreRuntime } from './coreRuntime';
 import { attachCoreLive } from './coreLiveStore';
+import { installCoreKeys, playedNode } from './coreKeys';
 import { CoreValueHub } from './coreValues';
 import type { CoreTarget } from './coreSwitch';
 import { OLD_TYPES_WITHOUT_KIND } from './faces';
@@ -118,6 +119,11 @@ export interface CoreGraphBinding {
     addKind(kind: string, position?: Position, sets?: ReadonlyMap<string, number>): Promise<string | null>;
     /** Resolves once every asked edit has been answered and the store shows the result. */
     idle(): Promise<void>;
+    /**
+     * Set one input to a constant as written (`blob:<hash>:kick.wav`), as one
+     * step of undo. Resolves to whether the engine took it.
+     */
+    setInput(nodeId: string, port: string, constant: string, label?: string): Promise<boolean>;
     /** Listen to notices: refusals, failures, problems, prints. */
     onNotice(listener: (notice: CoreNotice) => void): () => void;
     /** Live output values for faces. */
@@ -203,6 +209,13 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
 
     const offs = [
         attachCoreLive(session),
+        installCoreKeys(
+            session,
+            () => playedNode(store.getState().selectedNodeIds, (id) => session.patch.nodes.get(id)?.kind),
+            (listener) => store.subscribe((state, before) => {
+                if (state.selectedNodeIds !== before.selectedNodeIds) listener();
+            }),
+        ),
         session.on('loaded', (snapshot) => {
             registerKinds();
             if (snapshot.layoutProblem) notice({ level: 'problem', text: `the layout cannot be read: ${snapshot.layoutProblem}` });
@@ -493,6 +506,11 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             return new Promise((resolve) => {
                 idleWaiters.push(resolve);
                 schedule();
+            });
+        },
+        setInput(nodeId, port, constant, label = 'Set input') {
+            return new Promise<boolean>((resolve) => {
+                enqueue({ build: () => [`set ${nodeId}.${port} ${constant}`], record: true, label, after: resolve });
             });
         },
         onNotice(listener) {

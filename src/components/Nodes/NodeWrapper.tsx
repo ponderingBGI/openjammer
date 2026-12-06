@@ -66,6 +66,7 @@ import { CORE_KIND_KEY, CORE_PLUGIN_PREFIX } from '../../core/projection';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { CoreOutputs } from './CoreOutputs';
 import { CoreDrivenList, CoreFace } from './CoreFace';
+import { CoreLivePanel } from './CoreLiveFaces';
 
 interface NodeWrapperProps {
     node: GraphNode;
@@ -432,7 +433,7 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
         // A core kind with no face of its own: the generic core face.
         const dynamic = node.pluginId?.startsWith(CORE_PLUGIN_PREFIX) ? getDynamicPlugin(node.pluginId) : undefined;
         if (dynamic && node.pluginId) {
-            return <><CoreFace node={node} manifest={manifestForDynamic(node.pluginId, dynamic)} kind={coreKind} /><CoreOutputs nodeId={node.id} outputs={coreKind.out} /></>;
+            return <><CoreLivePanel kind={coreKind.id} node={node} /><CoreFace node={node} manifest={manifestForDynamic(node.pluginId, dynamic)} kind={coreKind} /><CoreOutputs nodeId={node.id} outputs={coreKind.out} /></>;
         }
         return <>{renderFace()}<CoreDrivenList node={node} kind={coreKind} /><CoreOutputs nodeId={node.id} outputs={coreKind.out} /></>;
     };

@@ -81,4 +81,20 @@ describe.skipIf(!OJ)('a real engine playing on the null device', () => {
         expect(back?.muted).toBe(true);
         await until('this page follows', () => useCoreLive.getState().audio?.muted === true);
     });
+
+    it('plays notes into keys.in, tells the other pages, and says the time', async () => {
+        const page = sessions[0]!;
+        const other = sessions[1]!;
+        const time = await page.time();
+        expect(time?.rate).toBe(48000);
+        expect(time!.made).toBeGreaterThanOrEqual(time!.heard);
+        const on = await other.note('note keys on 64 0.9');
+        expect(on.ok).toBe(true);
+        await until('the page sees the key', () => useCoreLive.getState().heldByOthers.keys?.includes(64));
+        await other.note('note keys off all');
+        await until('and sees it let go', () => useCoreLive.getState().heldByOthers.keys?.length === 0);
+        const refused = await other.note('note synth on 60');
+        expect(refused.ok).toBe(false);
+        expect(refused.reasons.join(' ')).toMatch(/keys\.in|midi\.in|not/);
+    });
 });
