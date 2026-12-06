@@ -158,6 +158,7 @@ impl Player {
     pub fn advance(&mut self, frames: usize, after_tick: &mut dyn FnMut(&mut Sandbox, f64)) {
         // Notes played live are given in the block that holds their frame.
         self.sandbox.notes.begin(self.beat.done(), frames);
+        self.sandbox.transports.begin(self.beat.done(), frames);
         self.engine.block(&mut self.sandbox, frames);
         self.sandbox.notes.end();
         if !self.sandbox.plugins.latencies.is_empty() {

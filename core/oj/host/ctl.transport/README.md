@@ -1,0 +1,67 @@
+# ctl.transport
+
+A patch's clock of beats: it plays, pauses, stops and seeks, and gives the beats and bars of its meter on their exact frames. The host provides this kind; its code is the `oj-transport` crate, which the `oj` host and the core in a page both run, and its manifest is `oj-transport/kind.oj`.
+
+A beat here is a quarter note, which is what a tempo in BPM counts. A position, a seek, a loop and a tempo map are in beats from the start (beat 0 is the first beat of bar 1). The `beat` trigger fires on each beat of the meter: quarters in 4/4, eighths in 6/8.
+
+**One per patch, followed without wires.** An input of another kind that says `from=ctl.transport.<output>` in its manifest reads that output of the patch's one transport when nothing is wired or set into it: `audio.click` follows `click` this way. With two transports such an input must be wired to one, and `oj check` says so.
+
+## Inputs
+
+| Input | What it does |
+|---|---|
+| `play`, `pause`, `stop` | triggers: play (counting in first when `count_in` says so), stand still where it is, stop and go back to where play started (a second `stop` goes to beat 0) |
+| `seek` | a trigger whose number is a position in beats: go there, on the trigger's frame |
+| `bpm` | the tempo, 10 to 999. A change takes effect on the next block, from where the playhead is: the beat does not jump |
+| `ramp` | beats a change of `bpm` glides over; 0 jumps. The glide is straight in beats per frame against beats, as in a tempo map |
+| `per_bar`, `unit` | the meter: 3 and 4 for 3/4. A change takes the bar the playhead is in: that bar keeps its number and has the new meter |
+| `count_in` | bars to count before playing: the `click` sounds, `counting` is 1 and the playhead waits |
+| `loop`, `loop_from`, `loop_to` | with `loop` at 1 and `loop_to` above `loop_from`, the playhead goes back to `loop_from` on the frame it reaches `loop_to`. A playhead that is already past `loop_to` plays on |
+| `autoplay` | 1 (the default) plays from the node's first block, so a render plays from frame 0; 0 waits for `play` |
+| `map` | a tempo map as text; empty for none. While it is given it sets the tempo, and the meter when it has meter lines; `bpm` and `ramp` are not heard |
+
+A tempo map has one change a line, or a part between `;`:
+
+```text
+tempo <beat> <bpm>                 the tempo holds from this beat
+tempo <beat> <bpm> -> <bpm2>       it glides to bpm2 by the next tempo
+tempo <beat> <bpm> ->              it glides to the next tempo's bpm
+meter <beat> <n>/<d>               a meter from this bar line on
+```
+
+The first tempo is at beat 0. A tempo may end in `frame=<n>` to pin the frame its beat falls on, as a timeline that places audio by frames does; otherwise its frame is worked out from the tempo before and rounded to a whole frame, and every beat is found from the tempo it is in, so a long song does not drift. A meter starts on a bar line of the meter before. A map that cannot be read is said once (`problem` to a served patch's clients, `note:` from `oj render`) and the inputs make the tempo until it is mended. A playhead keeps its beat when a map is given or changed.
+
+## Outputs
+
+| Output | What it gives |
+|---|---|
+| `beat` | a trigger on each beat of the meter while playing, carrying its number in the bar (1 for the first) |
+| `bar` | a trigger on the first beat of each bar while playing, carrying the bar's number (1 for the first) |
+| `click` | a trigger on each beat while playing and while counting in, carrying its number in the bar: what a metronome follows |
+| `playing`, `counting` | 1 or 0 |
+| `position` | where the playhead is, in beats, on the first frame of the block. A number of the engine has 24 bits, so past about 16,000 beats it is exact to a thousandth of a beat only; the triggers and `phase` are exact |
+| `bpm` | the tempo at the playhead |
+| `bar_number`, `beat_number` | where the playhead is in the meter |
+| `phase` | a stream: how far through the beat of the meter each frame is, from 0 to below 1 |
+
+## Played from clients
+
+`oj serve` takes `transport` requests (see the service table in `core/README.md`):
+
+```bash
+oj tell song.oj transport                 # transport <node> playing position=... frame=...
+oj tell song.oj transport stop
+oj tell song.oj transport seek 16
+oj tell song.oj transport tempo 128 4     # glide to 128 BPM over four beats
+oj tell song.oj transport meter 7/8
+oj tell song.oj transport loop 0 16
+```
+
+Play, pause, stop and seek are not edits: nothing is written. Tempo, meter, loop and count-in are ops on the inputs above, kept in the patch and told as `op` lines. Every client hears a `transport` line when the transport's motion, place, loop or map changes, and when its tempo or meter changes (at most 30 times a second).
+
+```
+node clock ctl.transport bpm=96 per_bar=3
+node click audio.click
+node out   audio.out
+wire click.audio -> out.audio
+```

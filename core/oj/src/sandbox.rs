@@ -123,6 +123,8 @@ enum Target {
     In,
     /// The host's `audio.recorder`: records a stream into stored bytes.
     Recorder,
+    /// The host's `ctl.transport`: plays, and gives beats.
+    Transport,
     /// A job run by the worker program with this index.
     Worker(usize),
     /// A node of a plugin kind, run by a plugin host process.
@@ -317,6 +319,8 @@ pub struct Sandbox {
     pub faults: Vec<String>,
     /// Notes played live, waiting for their block.
     pub notes: crate::notes::Inbox,
+    /// The transports of the patch, by node.
+    pub transports: crate::transport::Transports,
     /// The nodes of plugin kinds and the processes that host them.
     pub plugins: crate::plugins::Hosts,
     /// The results of jobs.
@@ -373,6 +377,7 @@ impl Sandbox {
             pictured: Vec::new(),
             faults: Vec::new(),
             notes: crate::notes::Inbox::default(),
+            transports: crate::transport::Transports::default(),
             plugins: crate::plugins::Hosts::new(max_block),
             results: Results::default(),
             seen: HashMap::new(),
@@ -401,6 +406,7 @@ impl Sandbox {
                 (None, _) if id == "audio.recorder" => Target::Recorder,
                 (None, _) if id == "keys.in" => Target::Notes(crate::notes::Source::Keys),
                 (None, _) if id == "midi.in" => Target::Notes(crate::notes::Source::Midi),
+                (None, _) if id == "ctl.transport" => Target::Transport,
                 (None, _) if found.plugin.is_some() => {
                     // A plugin is native code no sandbox holds. The cautious
                     // mode runs one only when the person allowed that very
@@ -525,6 +531,11 @@ impl Sandbox {
             source.then(|| program.nodes[step.node as usize].as_str())
         });
         self.notes.prepare(sources);
+        let transports = program.all_steps().filter_map(|step| {
+            let transport = matches!(targets[step.kind as usize], Target::Transport);
+            transport.then(|| program.nodes[step.node as usize].as_str())
+        });
+        self.transports.prepare(transports);
         let plugged: Vec<_> = program
             .all_steps()
             .filter(|step| matches!(targets[step.kind as usize], Target::Plugin))
@@ -745,6 +756,10 @@ impl Runner for Sandbox {
             Target::Recorder => {
                 let node = &self.node_ids[step.node as usize];
                 return self.recorders.run(node, step, io);
+            }
+            Target::Transport => {
+                let node = &self.node_ids[step.node as usize];
+                return self.transports.run(node, step, io);
             }
             Target::Worker(_) => return self.run_job(plan, step, io),
             Target::Plugin => {
