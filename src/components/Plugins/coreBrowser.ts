@@ -11,6 +11,7 @@
  */
 
 import { familiesFromClapFeatures, familyForBuiltIn, type PluginFamily } from '../../engine/pluginFamily';
+import { isPluginParam } from '../../core/corePlugins';
 import { categoryOf, kindTitle } from '../../core/projection';
 import type { Kind } from '../../core/protocol';
 import type { BrowserContext, BrowserItem } from './browserModel';
@@ -81,12 +82,14 @@ export function describeKind(kind: Kind): string {
     };
     const ins = channels(kind.in);
     const outs = channels(kind.out);
-    const values = kind.in.filter((port) => port.flow === 'value' && port.type === 'number').length;
+    // A plugin's own parameters, not the inputs every plugin node has (`ramp`).
+    const values = kind.plugin ? kind.in.filter(isPluginParam).length : kind.in.filter((port) => port.flow === 'value' && port.type === 'number').length;
     const notes = kind.in.some((port) => port.type === 'note');
     const parts = [
         ins || outs ? `${ins ?? 'no sound'} → ${outs ?? 'no sound'}` : null,
         notes ? 'takes notes' : null,
-        `${values} ${values === 1 ? 'param' : 'params'}${kind.in.some((port) => port.name === 'more') ? ' on the node, more inside' : ''}`,
+        // Exposed as ports, not all on the face: the face shows a few (`pluginFaceParams`).
+        `${values} ${values === 1 ? 'param' : 'params'}${kind.in.some((port) => port.name === 'more') ? ' exposed, more inside' : ''}`,
         kind.id,
     ];
     return parts.filter(Boolean).join(' · ');
