@@ -22,6 +22,7 @@ import type { CoreSession } from './CoreSession';
 import type { CoreGraphBinding } from './coreGraph';
 import { toggleCoreSound, useCoreLive } from './coreLiveStore';
 import { useCoreRuntime } from './coreRuntime';
+import { useCoreValue } from './useCoreValue';
 import { formatNumber, type CoreDoc } from './protocol';
 
 /** The kind that is a patch's clock of beats. */
@@ -270,9 +271,12 @@ export function usePillTransport(readout: RefObject<HTMLElement | null>): PillTr
     }, [node, hub, readout]);
 
     const session = binding?.session ?? null;
-    const bpm = status?.bpm;
+    // The transport's tempo at the playhead: its watched `bpm` output, which
+    // follows a glide block by block where status lines are said only as it
+    // starts; the status's before the engine has said the output.
+    const watched = Number(useCoreValue(node ? `${node}.bpm` : null) ?? Number.NaN);
+    const bpm = Number.isFinite(watched) && watched > 0 ? watched : status?.bpm;
     const tempo = useMemo(() => ({
-        // The transport's tempo at the playhead, as the engine said it.
         value: bpm ?? 120,
         min: range?.min ?? 10,
         max: range?.max ?? 999,

@@ -497,6 +497,24 @@ describe('TransportPillHost', () => {
             expect(transport).toHaveBeenLastCalledWith('seek 0', 'clock');
         });
 
+        it('follows the transport\'s watched bpm through a glide that says no status', async () => {
+            await act(async () => {
+                render(<TransportPillHost onRequestAudio={vi.fn()} />);
+            });
+            expect(screen.getByRole('button', { name: 'Tempo 96 BPM' })).toBeInTheDocument();
+            // A glide to 132: the status said 96 as it began, the output goes on.
+            act(() => {
+                say('clock.bpm', '118.4');
+                for (const flush of frames.splice(0)) flush();
+            });
+            expect(screen.getByRole('button', { name: 'Tempo 118 BPM' })).toBeInTheDocument();
+            act(() => {
+                say('clock.bpm', '132');
+                for (const flush of frames.splice(0)) flush();
+            });
+            expect(screen.getByRole('button', { name: 'Tempo 132 BPM' })).toBeInTheDocument();
+        });
+
         it('opens the position editor on the watched bar and beat, not the last status', async () => {
             await act(async () => {
                 render(<TransportPillHost onRequestAudio={vi.fn()} />);
