@@ -29,7 +29,21 @@ oj tell song.oj check                        # ok when the files on disk are wha
 oj tell song.oj stop
 ```
 
-The engine follows the files too: edit the patch or a `kind.rs`, save, and it takes the change over, keeping the state of the nodes that stay. Run `oj tell <patch> check` after such an edit: `refused` with `why` lines means your file is not in use and the patch as it was keeps running. `oj tell` exits non-zero when the answer is `refused`. Watch a node inside a kind made of a patch as `wah/lfo.value`. `oj tell <patch> pixels <node.port> 64` answers with the picture an output holds, made to fit in 64 pixels, as `<width>x<height>` and base64 of its RGBA bytes. A served patch makes no sound yet; use `oj render` to hear or measure audio. For a page in a browser, add `--ws 127.0.0.1:0`: the address and the word the page must say are in `<patch>.ws`. With that door open, `oj canvas <patch>` prints a link to the canvas, a page where a person sees the patch run and edits it; your ops show on it as you make them. The link holds the word of the door, so give it only to the person you work for.
+The engine follows the files too: edit the patch or a `kind.rs`, save, and it takes the change over, keeping the state of the nodes that stay. Run `oj tell <patch> check` after such an edit: `refused` with `why` lines means your file is not in use and the patch as it was keeps running. `oj tell` exits non-zero when the answer is `refused`. Watch a node inside a kind made of a patch as `wah/lfo.value`. `oj tell <patch> pixels <node.port> 64` answers with the picture an output holds, made to fit in 64 pixels, as `<width>x<height>` and base64 of its RGBA bytes. A served patch makes no sound unless it was started with `--play` (the person's sound card, which only they hear) or `--device null --capture FILE.wav`; to measure audio, use `oj render`. `oj tell <patch> audio` says what the device has played and how often it got silence because the engine was late. For a page in a browser, add `--ws 127.0.0.1:0`: the address and the word the page must say are in `<patch>.ws`. With that door open, `oj canvas <patch>` prints a link to the canvas, a page where a person sees the patch run and edits it; your ops show on it as you make them. The link holds the word of the door, so give it only to the person you work for.
+
+## Playing notes
+
+A served patch is played through a `keys.in` node (notes from clients) or a `midi.in` node (MIDI controllers, and clients). Wire its `notes` into a kind that plays them, such as `audio.poly`, and its `bend`, `wheel`, `sustain` and `control` value outputs where they are wanted.
+
+```bash
+oj tell song.oj note keys on 60 0.8          # heard one latency from now
+oj tell song.oj note keys off 60
+oj tell song.oj time                         # time <frame heard now> <frames made> <rate>
+oj tell song.oj 'note keys on 64 1 at=96000' # on that frame of the patch
+oj tell song.oj notes                        # taken, late, waiting, and the MIDI inputs
+```
+
+A note is not an op: it changes no file, has no undo and is not merged. A note sounds until its `off` is told, even after `oj tell` has left, so send an `off` for every `on` (or `note <node> off all`). `note <node> bend <-1 to 1>`, `note <node> cc <controller> <0 to 1>` and `note <node> midi <hex bytes>` work too, with `channel=<1 to 16>`. To check what notes do, serve with `--device null --capture FILE.wav` and read the file. MIDI controllers need an `oj` built with `--features midir`; `oj devices` lists them. Do not ask a person to play for a test: send the notes yourself.
 
 ## Layout
 
@@ -37,9 +51,9 @@ Where nodes are drawn is not part of a patch. After adding nodes, run `oj layout
 
 ## Merging
 
-`oj merge <patch> <other patch>` takes the edits of a copy that was changed elsewhere into a patch: the later of two writes to one input wins, a node added on one side survives a deletion on the other, and the changes are put on the end of the patch file as ops. It reads `<patch>.log` beside each file; leave those files alone and commit them with the patch. Exit code 1 with "does not compile" means the merge is written and needs one more op to mend it, usually an `unwire`.
+`oj merge <patch> <other patch>` takes the edits of a copy that was changed elsewhere into a patch: the later of two writes to one input wins, a node added on one side survives a deletion on the other, and the changes are put on the end of the patch file as ops. Stored bytes the merged patch names come along from the other copy's `.blobs` folder. It reads `<patch>.log` beside each file; leave those files alone and commit them with the patch. Exit code 1 with "does not compile" means the merge is written and needs one more op to mend it, usually an `unwire`.
 
-Two served copies merge as edits are made with `oj link <patch> <other patch>`, which runs until one engine ends. While a merge has left a patch that does not compile, `oj tell <patch> check` says so and the engine runs the patch as it last compiled: mend it with one op.
+Two served copies merge as edits are made with `oj link <patch> <other patch>`, which runs until one engine ends. It also fetches the stored bytes one side lacks from the other. `oj tell <patch> missing` lists what a served patch lacks. While a merge has left a patch that does not compile, `oj tell <patch> check` says so and the engine runs the patch as it last compiled: mend it with one op.
 
 ## Editing a patch
 
@@ -59,13 +73,15 @@ Ops: `node <id> <kind> [port=value ...]`, `del <id>`, `wire <a.out> -> <b.in>`, 
 
 Write a value by the type of its port: a number as `0.5`, a colour as `1,0.5,0` or `1,0.5,0,0.8` (red, green, blue, alpha in linear light, no spaces), a text in double quotes as `prompt="a red fox"` (`\"`, `\\` and `\n` inside). In a shell, wrap the whole op in single quotes: `oj op p.oj 'set label.a "good evening"'`.
 
+A `bytes` input (a sample, a saved state, a key map) takes stored bytes named by their hash: `blob:<64 hex digits>:<name>`. Never write the hash yourself and never put bytes in a patch. `oj blob add <patch> <file> <node.port>` keeps the file in `<patch>.blobs/` and sets the input; without the port it prints the constant. `oj blob list <patch>` shows each blob, its size and where it lies; `oj blob check <patch>` fails on missing or damaged ones. A patch whose bytes are missing still runs with that input empty, and `oj render` says so in a `note:` line: do not take a silent render for a broken kind before you read it. Commit `<patch>.blobs/` with the patch. `oj blob gc` deletes files: run it only when asked. `audio.sample` plays a WAV kept this way (`examples/kick.oj`).
+
 Rules the compiler enforces:
 
 - An input takes one wire. To combine two sources, add a mix node.
-- A wire joins two ports of the same flow (`stream`, `value` or `event`) and the same type. Put a converter kind between them (`audio.envelope` turns a stream into a value). `oj kinds` shows a stream port as `name~`, a number as `name=default`, any other value as `name:type` and an event as `name!type`. A picture, bytes or a dotted type of a kind's own cannot be written in a patch: wire one in.
+- A wire joins two ports of the same flow (`stream`, `value` or `event`) and the same type. Put a converter kind between them (`audio.envelope` turns a stream into a value). `oj kinds` shows a stream port as `name~`, a number as `name=default`, any other value as `name:type` and an event as `name!type`. A picture or a dotted type of a kind's own cannot be written in a patch: wire one in. Bytes are written only as a `blob:` constant.
 - Audio is mono unless a port says otherwise (`oj kinds` shows `audio~2` or `audio~1,2`). Wire mono into stereo or stereo into mono freely: the compiler puts `audio.widen` or `audio.mono` on the wire, and `oj check <patch> --formats` shows what each wire carries. `audio.pan` makes stereo from mono; a render is stereo when an `audio.out` gets a stereo stream.
 - No feedback loops.
-- You never choose a clock. `oj check <patch> --clocks` shows which clock runs each node: a node with a stream or event port is on the audio clock, a node that only feeds a `ctl.probe` or a `ctl.print` runs at that node's rate, and a node with a text, picture or bytes port that would otherwise land on the audio clock runs on the main clock, 60 times a second.
+- You never choose a clock. `oj check <patch> --clocks` shows which clock runs each node: a node with a stream or event port is on the audio clock, a node that only feeds a `ctl.probe` or a `ctl.print` runs at that node's rate, and a node with a text, picture or bytes port and no stream or event port that would otherwise land on the audio clock runs on the main clock, 60 times a second.
 - A `set` must be inside the port's range.
 - Sound reaches the output only through a node of kind `audio.out`.
 
@@ -73,12 +89,12 @@ Rules the compiler enforces:
 
 Create `kinds/<id>/` beside your patch with `kind.oj`, `kind.rs` and `README.md`. All three are required and the folder name is the kind id. Copy a shipped kind from `core/kinds/` as a start. A kind beside the patch overrides a shipped kind of the same id.
 
-- `kind.oj` declares ports: `in <name> stream`, `in <name> value default= min= max= unit=`, `in <name> value colour default=1,0.5,0`, `in <name> value text default="..."`, `in <name> event note|trigger`, `in <name> value picture`, `in <name> value bytes`, `in <name> value <your.type>`, and the same with `out`. A kind with a text, picture or bytes port has value ports only.
+- `kind.oj` declares ports: `in <name> stream`, `in <name> value default= min= max= unit=`, `in <name> value colour default=1,0.5,0`, `in <name> value text default="..."`, `in <name> event note|trigger`, `in <name> value picture`, `in <name> value bytes`, `in <name> value <your.type>`, and the same with `out`. A kind with a text, picture or bytes output has value ports only. A kind with a stream or event port may still take a text, picture or bytes input.
 - `kind.rs` defines `pub struct State` and `pub fn process(state: &mut State, p: &Ports)`. Use the generated `IN_<NAME>` and `OUT_<NAME>` constants with `p.input`, `p.output`, `p.value` and `p.set`. `p.frames`, `p.sample_rate` and `p.seconds()` describe the block. On a clock of its own, a node first runs once with `p.frames` at 0, before time starts.
 - Channels: a stream port is mono unless `kind.oj` says `formats=2` (stereo) or `formats=1,2` (either; an output can say `formats=as:<input>` to give what that input got). Read `p.channels(IN_X)` and use `p.input_channel(IN_X, n)` and `p.output_channel(OUT_X, n)`; fill every channel of an output.
 - Events: `p.events(IN_X)` is the block's events in frame order and `p.emit(OUT_X, event)` adds one (at most 64 per output per block). Build them with `Event::trigger(frame, value)`, `Event::note_on(frame, key, velocity)` and `Event::note_off(frame, key)`; read them with `event.frame`, `event.value()` and `event.note()`. `key_hz(key)` gives a note's frequency. Apply each event on its own frame while you walk the block, as `core/kinds/audio.pluck/kind.rs` does.
 - Colour: `p.colour(IN_X)` gives `[red, green, blue, alpha]` and `p.set_colour(OUT_X, [r, g, b, a])` publishes one. Text: `p.text(IN_X)` is a `&str`; publish with `p.set_text(OUT_X, text)` or `p.write(OUT_X, format_args!("{a} {b:.2}"))`. A text output you do not write keeps its last text.
-- Pictures: `p.picture(IN_X)` gives `.width`, `.height` and `.pixels` (four sRGB bytes a pixel, rows from the top; empty when nothing is wired). `p.new_picture(OUT_X, width, height)` returns clear pixels to fill. Convert with `srgb_byte(linear)` and `linear_light(byte)`. Other data: `p.bytes(IN_X)` and `p.new_bytes(OUT_X, len)`.
+- Pictures: `p.picture(IN_X)` gives `.width`, `.height` and `.pixels` (four sRGB bytes a pixel, rows from the top; empty when nothing is wired). `p.new_picture(OUT_X, width, height)` returns clear pixels to fill. Convert with `srgb_byte(linear)` and `linear_light(byte)`. Other data: `p.bytes(IN_X)` and `p.new_bytes(OUT_X, len)`. Stored bytes count against the kind's memory limit once however many nodes read them; a kind that holds many large samples needs `limit memory`.
 - `State` starts as zero bytes. Keep only plain numbers and arrays in it.
 - Slow work is a job: add the line `clock job` to `kind.oj`. The kind then runs only when an input changes, may take minutes, starts from a zeroed `State` every time, and its result is kept and reused for the same inputs (`oj render` prints `jobs: N ran, M answered from kept results`). A job has value ports only and gets `busy` and `progress` outputs by itself. Set `OJ_STORE=` (empty) to stop results outliving a run while you are changing a job.
 - There is no standard library, no allocation, no files, no network and no clock. `kind.rs` is one file: `mod`, `include!`, `include_str!`, `include_bytes!`, `env!`, `option_env!` and inline assembly are refused, even inside a comment. Helpers available: `sine(turns)`, `abs(x)`, `smoothing(seconds, sample_rate)`, `key_hz(key)`.
@@ -93,13 +109,14 @@ To reuse a group of nodes, make a **kind made of a patch**: the folder holds `ki
 
 A patch can pin its kinds: `oj pin <patch>` writes `<patch>.pins`, and a pinned kind that changed does not run until it is pinned again. When you edit a kind of a pinned patch on purpose, run `oj pin <patch>` after the edit and say so. When `oj` reports a kind that is "not the version this patch was pinned to" and you did not change it, stop and tell the person: do not pin over it. If `oj` says the trust mode is `locked`, pinning and granting are not yours to do there.
 
-A patch with a `<patch>.frozen` folder runs the kinds in it, built, and not the ones you edit: an edit to a kind changes nothing there until `oj freeze <patch>` is run again. Freeze again only when the person wants the edit in the frozen patch, and say so. `oj thaw <patch>` removes the folder; do not thaw a patch someone froze without asking.
+A patch with a `<patch>.frozen` folder runs the kinds in it, built, and not the ones you edit: an edit to a kind changes nothing there until `oj freeze <patch>` is run again. Freeze again only when the person wants the edit in the frozen patch, and say so. Freezing also copies the stored bytes that lie only in the shared folder into `<patch>.blobs`. `oj thaw <patch>` removes the folder; do not thaw a patch someone froze without asking.
 
 ## Where things are
 
 | Path | Edit it? |
 |---|---|
 | your patch and the `kinds/` folder beside it | yes |
+| `<patch>.blobs/` | only through `oj blob`; never edit a file in it |
 | `~/.config/openjammer/kinds` | yes, for kinds shared by all your patches |
 | `core/kinds` | only when changing a shipped kind for everyone |
 | `core/kinds/.cache`, `core/target` | never, they are build output |
@@ -108,4 +125,4 @@ A patch with a `<patch>.frozen` folder runs the kinds in it, built, and not the 
 
 To make a picture from a text, use `picture.comfyui` (a ComfyUI server; `server`, `checkpoint`, a picture in `image` for image to image, `workflow` for a workflow in the kind's `workflows/` folder) or `picture.openai` (an OpenAI-compatible images endpoint; the key in `OPENAI_API_KEY`). Both are workers: the person allows each with `oj grant`. Their READMEs list the inputs.
 
-MIDI devices, live audio output, reading picture or video files, VST hosting and hardware drivers are designed but not built. Say so when a task needs one; do not fake it with a workaround.
+MIDI output, audio input, reading picture or video files, VST hosting and hardware drivers are designed but not built. Say so when a task needs one; do not fake it with a workaround.

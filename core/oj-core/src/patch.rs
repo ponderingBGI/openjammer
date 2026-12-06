@@ -308,12 +308,20 @@ impl Patch {
     }
 }
 
-/// A patch holds only numbers its text form can carry.
+/// A patch holds only numbers and blob names its text form can carry.
 pub(crate) fn finite(port: &str, value: &Const) -> Result<(), Error> {
+    if let Const::Blob { name, .. } = value {
+        if !name.is_empty() && !crate::text::is_name(name) {
+            return Err(Error::new(format!(
+                "{port}: the name after a blob's hash is letters, digits, '.', '_' and '-' \
+                 (found '{name}')"
+            )));
+        }
+    }
     let ok = match value {
         Const::Number(v) => v.is_finite(),
         Const::Colour(parts) => parts.iter().all(|v| v.is_finite()),
-        Const::Text(_) | Const::Nothing => true,
+        Const::Text(_) | Const::Blob { .. } | Const::Nothing => true,
     };
     if ok {
         Ok(())
@@ -490,5 +498,75 @@ set lp.cutoff 800
             assert!(patch.apply(&node).is_err());
         }
         assert_eq!(patch.ops(), before);
+    }
+
+    #[test]
+    fn a_blob_names_bytes_by_their_hash_and_is_written_back_as_it_was_read() {
+        let hex = "e64574dc2c2eb8c2c4ef6d42daae2751d37c9d46055a51ebb98cdf836b316d0c";
+        let patch = Patch::parse(&alloc::format!(
+            "node kick audio.sample sample=blob:{hex}:kick.wav\nnode hat audio.sample\nset hat.sample blob:{hex}"
+        ))
+        .unwrap();
+        let ops: alloc::vec::Vec<alloc::string::String> = patch
+            .ops()
+            .iter()
+            .map(alloc::string::ToString::to_string)
+            .collect();
+        assert_eq!(
+            ops,
+            [
+                alloc::format!("node kick audio.sample sample=blob:{hex}:kick.wav"),
+                alloc::format!("node hat audio.sample sample=blob:{hex}"),
+            ]
+        );
+        let Const::Blob { hash, name } = &patch.nodes[0].sets[0].1 else {
+            panic!("not a blob");
+        };
+        assert_eq!(crate::hash::hex(hash), hex);
+        assert_eq!(name, "kick.wav");
+        assert_eq!(patch.nodes[0].sets[0].1.type_name(), "bytes");
+        // A name its text form cannot carry is refused when it is set too.
+        let mut held = patch.clone();
+        for name in ["a name", "a/b"] {
+            let set = Op::Set {
+                port: PortRef::parse("kick.sample").unwrap(),
+                value: Const::Blob {
+                    hash: *hash,
+                    name: name.into(),
+                },
+            };
+            assert!(held.apply(&set).is_err(), "{name}");
+        }
+        let set = Op::Set {
+            port: PortRef::parse("kick.sample").unwrap(),
+            value: Const::Blob {
+                hash: *hash,
+                name: "snare.wav".into(),
+            },
+        };
+        assert!(held.apply(&set).is_ok());
+        for wrong in [
+            "blob:12ab",
+            &alloc::format!("blob:{}", hex.to_uppercase()),
+            &alloc::format!("blob:{hex}:a name"),
+            &alloc::format!("blob:{hex}:a/b"),
+        ] {
+            assert!(Const::parse(wrong).is_err(), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn a_kind_on_the_audio_clock_may_take_a_blob_in_but_not_make_one() {
+        use crate::parse_kind;
+        assert!(parse_kind("kind t.a\nin sample value bytes\nout audio stream").is_ok());
+        let made = parse_kind("kind t.b\nin audio stream\nout copy value bytes").unwrap_err();
+        assert!(
+            made[0].msg.contains("gives a text, picture or bytes"),
+            "{made:?}"
+        );
+        let hex = "e64574dc2c2eb8c2c4ef6d42daae2751d37c9d46055a51ebb98cdf836b316d0c";
+        let manifest = alloc::format!("kind t.c\nin sample value bytes default=blob:{hex}");
+        let said = parse_kind(&manifest).unwrap_err();
+        assert!(said[0].msg.contains("cannot name stored bytes"), "{said:?}");
     }
 }

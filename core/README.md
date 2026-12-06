@@ -46,7 +46,7 @@ Every line is an op. The same six ops edit a patch and are the file format:
 
 A parameter is a value input. Wire something into it and it is modulated; leave it unwired and it holds its constant. There is no separate parameter system.
 
-A constant is written by its type: a number as `0.5`, a colour as `red,green,blue` or `red,green,blue,alpha` with no spaces (`1,0.5,0`), and a text in double quotes (`prompt="a red fox"`). Inside the quotes, `\"` is a quote, `\\` a backslash and `\n` a new line.
+A constant is written by its type: a number as `0.5`, a colour as `red,green,blue` or `red,green,blue,alpha` with no spaces (`1,0.5,0`), and a text in double quotes (`prompt="a red fox"`). Inside the quotes, `\"` is a quote, `\\` a backslash and `\n` a new line. Bytes kept outside the patch, such as a sample, are named by their hash: `sample=blob:<hash>:kick.wav` (see [Stored bytes](#stored-bytes-blob-constants)).
 
 `oj op <patch> <op>` applies one op, appends it to the file only if the patch still compiles, and prints the op that undoes it:
 
@@ -127,9 +127,37 @@ A `picture` is one frame of pixels: 8-bit sRGB with straight alpha, four bytes a
 
 `picture.fill`, `picture.blend` and `picture.average` are the shipped kinds. `picture.average` is the bridge to everything else: its `brightness` and `colour` outputs let a picture drive a sound or a lamp with one wire. The host kind `picture.out` shows a picture, and `oj render --pictures DIR` writes the last one each such node read as `DIR/<node>.png`. `examples/wash.oj` fades between two pictures and lets a tone follow the brightness.
 
-`bytes` is anything else, read with `p.bytes(port)` and made with `p.new_bytes(port, len)`. A type name with a dot in it, such as `model.weights`, is a type of your own: the core hands it on untouched and a wire joins it only to a port of the same name. That is how a handle from another system passes through a patch.
+`bytes` is anything else, read with `p.bytes(port)` and made with `p.new_bytes(port, len)`. A patch sets a `bytes` input to stored bytes with a `blob:` constant. A type name with a dot in it, such as `model.weights`, is a type of your own: the core hands it on untouched and a wire joins it only to a port of the same name. That is how a handle from another system passes through a patch.
 
-Text, pictures and bytes are **blobs**: they never change once made, a wire hands on a pointer, and the same bytes written again do not count as a change. A kind with a blob port has value ports only, because blobs are made off the audio clock (see below).
+Text, pictures and bytes are **blobs**: they never change once made, a wire hands on a pointer, and the same bytes written again do not count as a change. A kind that makes a blob has value ports only, because blobs are made off the audio clock (see below). A kind with a stream or an event port may take blobs in: `audio.sample` reads a sample where it lies.
+
+### Stored bytes: blob constants
+
+Some things a patch needs are not a number, a colour or a text: a sample, a recorded loop, a plugin's saved state, a key map, a soundfont. A patch names such bytes by their SHA-256 and never holds them:
+
+```
+node kick audio.sample sample=blob:e64574dc2c2eb8c2c4ef6d42daae2751d37c9d46055a51ebb98cdf836b316d0c:kick.wav
+```
+
+- The constant is `blob:` and the 64 small hex digits of the hash, and after another colon a name for people, which may be left out. It fits a `bytes` input. Two constants with the same hash name the same bytes, whatever their names.
+- The bytes lie beside the patch in `song.oj.blobs/`, one file each, named by its hash. A folder that many patches share is looked in after it: `OJ_BLOBS`, or `~/.local/share/openjammer/blobs` (an empty `OJ_BLOBS` means none). A file is checked against its name each time it is read, so a damaged or swapped file is never given to a kind.
+- **A patch loads before its bytes.** When the bytes a constant names are not there, or are damaged, the input is empty, as an unwired one is, and the rest runs. `oj render` says so in a note, and a served patch says `missing blob:<hash>...` once to its clients. When the bytes come, the input holds them from the next run of its node on.
+- A kind reads them with `p.bytes(port)`. They are copied into the kind's memory once and stay there while an input reads them, so two nodes that play two samples do not copy them again on every block. They count against the kind's memory limit (256 MiB unless `limit memory` says otherwise) once, however many of its nodes read them. A 50 MB sample fits five times; a kind that holds a large set of samples raises its `limit memory`. The copy is made on the clock of the node that reads them, the audio clock too, when the bytes first arrive.
+- A worker is given them like any other input: `in <port> bytes <length>` and the bytes.
+- A kind's manifest cannot name stored bytes as a default: a patch sets them.
+
+```bash
+oj blob add song.oj kick.wav kick.sample   # keep the file in song.oj.blobs and set kick.sample to it
+oj blob add song.oj kick.wav               # keep it and print the constant, for an op of your own
+oj blob add song.oj kick.wav --shared      # keep it in the shared folder instead
+oj blob list song.oj                       # each blob the patch names: size, where it lies, who reads it
+oj blob check song.oj                      # missing or damaged ones (exit 1), shared ones, unnamed files
+oj blob gc song.oj                         # remove the files beside the patch that nothing names
+```
+
+`oj blob gc` keeps what the patch or its merge log names, since a merge may bring that back. Nothing else removes stored bytes.
+
+`audio.sample` is the shipped kind that reads them: it plays a WAV of 16-bit whole numbers or 32-bit floats, mono or stereo, from the start each time a trigger arrives. `examples/kick.oj` plays a kick drum kept in `examples/kick.oj.blobs`.
 
 ### Events
 
@@ -176,15 +204,19 @@ out audio  stream formats=as:audio   # gives what it was given
 
 | Kinds | What they do |
 |---|---|
-| `audio.sine`, `audio.saw`, `audio.pluck` | make sound; `audio.pluck` plays notes |
+| `audio.sine`, `audio.saw`, `audio.pluck`, `audio.poly` | make sound; `audio.pluck` plays notes, `audio.poly` holds up to eight voices while their keys are down (see [Playing live](#playing-live)) |
+| `audio.sample` | plays a WAV kept as a blob, from the start on each trigger (see [Stored bytes](#stored-bytes-blob-constants)) |
 | `audio.lowpass`, `audio.filter` | filter: a gentle low-pass, and a resonant low-pass, high-pass, band-pass or notch |
 | `audio.distortion`, `audio.delay`, `audio.reverb` | a soft clip, an echo with feedback, a room (Freeverb) |
 | `audio.gain`, `audio.mix`, `audio.pan`, `audio.mono`, `audio.widen` | level, sum, place in stereo, convert channels |
 | `audio.envelope`, `audio.sweep` | follow a level as a value; a filter swept by an LFO (a kind made of a patch) |
 | `ctl.lfo`, `ctl.pulse`, `note.steps` | a slow wave, a steady beat of triggers, a step sequence of notes |
 | `ctl.scale`, `ctl.add`, `ctl.subtract`, `ctl.multiply` | maths on values: 0..1 onto a range, `a + b`, `a - b`, `a * b` |
-| `colour.*`, `text.*`, `picture.*` | colours, texts and pictures, described above |
-| `audio.out`, `ctl.probe`, `ctl.print`, `picture.out` | host kinds, run by `oj` itself: hear, read numbers, print a text, show a picture |
+| `colour.hsv`, `colour.mix`, `colour.split` | colours, described above |
+| `text.join`, `text.number` | texts, described above |
+| `picture.fill`, `picture.plasma`, `picture.average`, `picture.blend` | pictures, described above |
+| `picture.comfyui`, `picture.openai` | make a picture from a text with a model (see [Making pictures with a model](#making-pictures-with-a-model)) |
+| `audio.out`, `ctl.probe`, `ctl.print`, `picture.out`, `keys.in`, `midi.in` | host kinds, run by `oj` itself: hear, read numbers, print a text, show a picture, take notes played live |
 
 `oj kinds` lists them with their ports. `examples/space.oj` uses the effects and the maths together.
 
@@ -195,7 +227,7 @@ A clock decides when a node runs. The compiler picks each node's clock; a patch 
 - A node with a stream or an event port runs on the **audio clock**, once per block.
 - A kind whose manifest says `clock own` makes every node of it a clock of its own, ticked by the host at the rate on its first input. Lighting universes and displays will be kinds like this. Such a kind has value ports only.
 - Any other node runs on the clock of the nodes that read it. If they are on different clocks, or nothing reads it, it runs on the audio clock.
-- A node with a text, picture or bytes port never runs on the audio clock, because making one makes new memory. When the rule above would put it there, it runs on the **main clock** instead, which the host ticks 60 times a second.
+- A node with a text, picture or bytes port and no stream or event port never runs on the audio clock, because making a blob makes new memory. When the rule above would put it there, it runs on the **main clock** instead, which the host ticks 60 times a second.
 
 Only values cross between clocks, and the reader sees the latest one. So a slow clock can follow something on the audio clock with one wire and no converter. On a clock of its own a kind's `p.frames` is the number of audio frames until its next tick, as a block's is, which keeps `p.seconds()` right. Before time starts, every node on such a clock or on the main clock runs once with `p.frames` at 0, so its values exist before anything reads them.
 
@@ -231,7 +263,7 @@ out picture value picture
 - **On Linux it is confined** to what it asked for: it reads its own folder, the system's programs and the folders it named, writes a scratch folder and the folders it named, and reaches the network only with `needs net`. Without that line it can open no network socket at all, TCP or UDP. The host on a `needs net` line is for you to read; the system opens or closes the network as a whole. Elsewhere, and on Linux older than 6.2, a worker is not confined: `oj` prints a note, and `OJ_REQUIRE_SANDBOX=1` refuses to start it.
 - The engine starts the program once and keeps it for every job of that kind, so a model is loaded once. A worker that fails, sends something that does not fit its ports, or does not answer in ten minutes (`OJ_JOB_SECONDS` changes that) fails that job, and the next job gets a fresh program.
 
-The two talk over the program's standard input and output. The engine sends `run`, then for each input a line `in <port> <type> <bytes>` followed by that many bytes and a new line, then `end`. The worker answers with any number of `progress <0 to 1>` lines, then for each output `out <port> <type> <bytes>` with its bytes and a new line, then `done`; or with `fail <reason>`. A number travels as text (`0.5`), a colour as four numbers with commas, a text as UTF-8, and a picture as 16 bytes of header (width, height, the format word 1 and a spare word, each four bytes, low byte first) followed by four sRGB bytes a pixel. A worker must send every output its kind has, a line of at most 4096 bytes, and nothing when no job is running; otherwise the job fails. The results of a worker are kept like those of any job.
+The two talk over the program's standard input and output. The engine sends `run`, then for each input a line `in <port> <type> <bytes>` followed by that many bytes and a new line, then `end`. The worker answers with any number of `progress <0 to 1>` lines, then for each output `out <port> <type> <bytes>` with its bytes and a new line, then `done`; or with `fail <reason>`. A number travels as text (`0.5`), a colour as four numbers with commas, a text as UTF-8, bytes (stored ones too) as they are, and a picture as 16 bytes of header (width, height, the format word 1 and a spare word, each four bytes, low byte first) followed by four sRGB bytes a pixel. A worker must send every output its kind has, a line of at most 4096 bytes, and nothing when no job is running; otherwise the job fails. The results of a worker are kept like those of any job.
 
 ### Making pictures with a model
 
@@ -320,12 +352,19 @@ A client says `hello oj 1` and then one request a line. `oj tell` does the greet
 | `kinds` | one `kind <json>` line per kind |
 | `check` | `ok` when the patch file and the kinds on disk are what runs |
 | `layout`, `layout <op>` | the layout file as `at <op>` lines; or an op on it, answered like an op |
-| `sync` | every edit so far as a `stamped <line>`, then `ok`; from then on this client also hears `stamped <line>` for each edit made here |
+| `sync` | every edit so far as a `stamped <line>`, and a `missing` line for each blob whose bytes are not here, then `ok`; from then on this client also hears `stamped <line>` for each edit made here |
 | `merge <stamped op>` | `ok` once the edit is in the log; `op <op>` lines go to everyone for what it changed |
 | `layout merge <stamped op>` | the same for the layout: a client that said `sync` hears `layout stamped <line>` for each edit of the layout, and gives one made elsewhere back with this |
+| `audio` | `audio off`, or the device the patch plays on and what it has played (see [Live sound](#live-sound)) |
+| `note <node> on <key> [<velocity>]`, `note <node> off <key>`, `note <node> off all`, `note <node> bend <amount>`, `note <node> cc <controller> <value>`, `note <node> midi <bytes>`, each with `channel=<1 to 16>` and `at=<frame>` if wanted | `ok`: the note is played on a `keys.in` or `midi.in` node (see [Playing live](#playing-live)) |
+| `time` | `time <frame heard now> <frames made> <sample rate>`: the frames of the patch, counted from its start |
+| `notes` | `notes taken=<n> late=<n> most_late_ms=<ms> waiting=<n>`, then `midi <n> "<name>"` for each MIDI input that is open |
+| `missing` | `missing blob:<hash>[:name] (read by <node.port>, ...)` for each blob the patch names whose bytes are not here |
+| `fetch <hash>` | the bytes of a blob the patch names, as `blob <hash> <size> <offset> <base64>` lines of at most 384 KiB of bytes each; `refused` when they are not here |
+| `blob <hash> <size> <offset> <base64>` | one piece of the bytes of a blob the patch lacks, in order from offset 0. Once all have come they are checked against the hash, kept in `song.oj.blobs` and given to the inputs that name them. Bytes the patch does not lack, a piece out of order, more than 256 MiB, or bytes that are not the ones the hash names are refused and let go |
 | `stop`, `bye` | end the service, or the conversation |
 
-To every client the engine also says `op <op>` for each op it took from anyone, `failed <reason>` when a node fails, `print <node> <text>` for a `ctl.print`, `layout <op>` for each op on the layout, `reloaded` when it took over a patch file that something else changed, and `problem <reason>` when a file on disk could not be used.
+To every client the engine also says `op <op>` for each op it took from anyone, `failed <reason>` when a node fails, `print <node> <text>` for a `ctl.print`, `layout <op>` for each op on the layout, `missing blob:<hash>...` once for each blob whose bytes are not here, `reloaded` when it took over a patch file that something else changed, `problem <reason>` when a file on disk, the sound device or a MIDI input could not be used, `underrun <times> <milliseconds>` when the sound card was given silence because the engine was late, `played <node> <note>` when another client played a note (`played midi:<n> <note>` for a MIDI input), and `midi opened <n> "<name>"` and `midi closed "<name>"` when a MIDI input comes or goes.
 
 - An op that would not compile is refused and changes nothing. The patch that last compiled keeps running whatever arrives.
 - The engine follows the files. Save the patch in an editor, or run `oj op` on it, and the engine takes the new file over; if it does not compile, the engine says why and keeps running the patch as it was. Edit a kind's `kind.rs` and the rebuilt kind takes the place of the old one between two blocks. Kinds are built on a thread of their own, so the patch does not wait for the compiler.
@@ -338,7 +377,57 @@ To every client the engine also says `op <op>` for each op it took from anyone, 
   ws.onopen = () => { ws.send("hello oj 1 " + word); ws.send("watch lfo.value"); };
   ws.onmessage = (m) => console.log(m.data);   // "ok oj 1", "value lfo.value 0.42", "ok", ...
   ```
-- A served patch is not heard yet: its sound is made and let go until live audio is built. Values, colours, texts, pictures and jobs are live. A job holds the engine while it runs.
+- A served patch is heard only with `--play` (see below). Without it, its sound is made and let go. Values, colours, texts, pictures and jobs are live either way. A job holds the engine while it runs.
+
+### Live sound
+
+```bash
+oj devices                              # where a patch can play
+oj serve song.oj --play                 # on the default sound card
+oj serve song.oj --device "USB Audio" --latency 20
+```
+
+- **Sound is asked for.** `oj serve` alone plays nothing, as before: agents, tests and the canvas start engines that nobody should hear. `--play` plays on the default output, and `--device <name>` on the one `oj devices` lists under that name (a part of the name is enough). A device that cannot be opened stops `oj serve` with the reason; it does not fall back to silence.
+- **The engine runs ahead of the card.** It makes blocks of 64 frames and puts them on a ring that the card's callback reads. `--latency` says how far ahead, in milliseconds (40 when not said, 3 to 2000). The card asks for about a quarter of that at a time. The callback only copies what is ready: it takes no lock, makes no memory and never waits for the engine.
+- **Late is silence, not a stall.** When the ring is empty the card plays silence. The engine counts it and says `underrun <times> <milliseconds>` to every client, at most once a second. A request that holds the engine longer than the latency is heard as a gap: a job, or an op that adds a kind the patch did not use yet (its module is compiled then, about 10 ms in a release build). Setting values, wiring and adding nodes of kinds in use take a few milliseconds.
+- **The rate is the card's.** A patch has no rate of its own: it runs at the rate it is served at. With `--play` that is the device's own rate, or `--rate` if you say one; a device that cannot play at that rate is refused with the rates it can. Nothing is resampled.
+- **Channels.** The `audio.out` nodes are summed, as in a render. A mono patch is heard on the first two channels of the card, a stereo patch on left and right, and a card with one channel hears the mean of the two. Further channels are silent.
+- **Nothing too loud reaches the card.** A sample that is not a number becomes silence. Up to 0.9 a sample is untouched; above it a soft curve bends it towards full scale, which it never reaches.
+- **A device that goes away** is opened again, and so is the default output when it changes under a patch that plays on the default. The patch keeps running meanwhile. A device that comes back at another rate is refused, and said.
+- `audio` answers `audio device="..." rate=48000 channels=2 period=256 ahead=1920 latency_ms=40.0 played=<frames> underruns=<times> silent=<frames> longest=<frames> held_ms=<ms>`: the frames played, the silences, the longest silence, and the longest that one request held the engine.
+- **No sound card here.** `--device null` takes sound at the rate a card would and plays nothing, and `--capture FILE.wav` writes what it took when the service ends (at most ten minutes). The tests use it: what the null device takes is, sample for sample, what `oj render` gives for the same patch.
+- **Sound cards are a build option.** They come through `cpal` behind the `cpal` feature, which is off by default because on Linux it needs the ALSA headers: `sudo apt install libasound2-dev`, then `cargo build --release --features cpal`. Without it `oj devices` lists only `null`, and `--play` says how to build it.
+
+### Playing live
+
+```bash
+oj serve examples/keys.oj --play --ws 127.0.0.1:0 &
+oj tell examples/keys.oj note keys on 64 0.9
+oj tell examples/keys.oj note keys off 64
+```
+
+A person plays a served patch from a MIDI controller, from the keys of the computer in [the canvas](#the-canvas), or from an agent. Two host kinds are where notes come into a patch:
+
+| Kind | Where the notes come from | Inputs | Outputs |
+|---|---|---|---|
+| `keys.in` | clients, with `note` requests | `channel`, `cc` | `notes`, `bend`, `wheel`, `sustain`, `control` |
+| `midi.in` | MIDI inputs of the computer, and clients | `device`, `channel`, `cc` | the same |
+
+- `notes` gives each note-on and note-off on its frame. `bend` is the pitch bend from -1 to 1, `wheel` the modulation wheel (controller 1), `sustain` the pedal (controller 64) as 0 or 1, and `control` the controller that the input `cc` names (74 when not set), each from 0 to 1. `channel` 0 takes every MIDI channel and 1 to 16 one only. `device` 0 takes every input, and 1 and up the input of that number in `oj devices`, which lists them by name: pull one out and those after it move up.
+- `audio.poly` is the shipped kind to play with: up to eight voices that are held while their key is down, with `bend` and `sustain` inputs. `examples/keys.oj` wires one behind a `keys.in`.
+- **Playing is not editing.** A `note` is not an op: it is not written to the patch file, not answered with an `undo`, not stamped and not merged, so a performance never fills the file or the undo history, and two people who merge a patch do not replay each other's playing. `oj link` does not pass notes either: each engine is played where it is heard, and a note sent on to another engine would arrive a network trip late, or twice in a ring. What is played is said to the other clients as `played <node> <note>`, so a second canvas or an agent sees it and can play it elsewhere on purpose.
+- A note goes to one node by its id, as `wah/keys` inside a kind made of a patch. A page that is closed with keys down lets them go, and so does a MIDI input that is pulled out. Any other client may leave while its note sounds: `oj tell <patch> note keys on 60` holds the key until `note keys off 60` is told. `note <node> off all` and controllers 120 and 123 let every key go.
+- `note <node> midi 90 3c 64` gives one MIDI message, in hex, as a device would: it goes through the node's channel filter. It lets a page pass on a MIDI device of the browser, and a test stand in for a device.
+- A render plays no notes. A served patch without `--play` takes them in time all the same, so values follow.
+
+**When a note is heard.** A note that has no `at=` is heard one latency after it arrived: the engine notes when its line or its MIDI message came in, takes the frame the card was playing at that moment, adds what the ring holds (`ahead` in `audio`), and gives the note on that frame of the block that holds it. So every note is late by the same time, the latency asked for, and not by however full the ring happened to be. `at=<frame>` places a note on a frame of the patch itself; `time` says which frame is heard now. A note whose frame was already made is given on the first frame of the next block and counted as `late` in `notes`.
+
+- The engine takes in requests and MIDI messages before every block it makes, not only between rounds of blocks, so a note is in time for its block. The worst case it adds to the latency is one block (64 frames, 1.3 ms at 48 kHz), when the note's block is being made as it arrives, and anything that holds the engine longer: a job, or an op that compiles a new kind.
+- MIDI arrives on threads of its own. Each input has a ring with one writer and one reader: the device's thread puts each message on it with the time it came, takes no lock and makes no memory, and the engine takes them off.
+- One output holds 64 events a block. A burst of more is spread over the next blocks in the order it came, never dropped: 1,000 notes at once are all played within about 21 ms.
+- Measured on the null device with `--latency 40`: twelve notes sent over two seconds were each heard 40.6 ms after they were sent, all within 0.06 ms of each other (`oj/tests/notes.rs` measures it). The 0.6 ms is the time a line takes to reach the engine. A sound card adds its own output latency, which is not measured yet.
+
+**MIDI devices are a build option.** They come through `midir` behind the `midir` feature, which is off by default because on Linux it needs the ALSA headers, as sound cards do: `cargo build --release --features midir`. Without it `oj devices` says so and a `midi.in` takes notes from clients only. The engine starts looking for inputs when the patch first has a `midi.in` node, and looks twice a second: a controller plugged in later is opened, one pulled out is let go and the patch plays on. A computer with no MIDI system is looked at every ten seconds and said so once.
 
 ## The canvas
 
@@ -355,6 +444,7 @@ Open the link in a browser on the same computer. The engine hands out the page a
 - **Pictures.** A node that makes a picture shows it, and so does a `picture.out` for the picture it is given. The page asks the engine for them a few times a second, 160 pixels wide at most.
 - **Notes and drawings.** The boxes, notes, arrows and ink of the layout (`draw.rect`, `draw.text`, `draw.arrow`, `draw.ink`) are drawn with the nodes. Press `T` for a note or `B` for a box where the pointer is, or use the `Note` and `Box` buttons. Drag a note to move it; a box is held by its edge or its label, so the paper inside it stays free, and the corner of a chosen box sizes it. Double-click a note, a box or an arrow, or press `Enter` on it, to write its text: `Enter` keeps it, `Shift+Enter` is a new line and `Esc` leaves it as it was. A note left empty goes. Press `A` for the arrow pen or `I` for the ink pen (or use the `Arrow` and `Ink` buttons), then drag; `Esc` puts the pen down. An arrow that starts or ends on a node, a note or a box follows it and stops at its edge. An arrow or a line of ink can be chosen, moved and removed; an arrow end that follows something stays with it. While a drawing is chosen, a row under the tools sets its colour from the page's palette, fills a box with its colour (`Fill`), and brings it to the front or sends it to the back (`Front` and `Back`, or `]` and `[`); these write `colour`, `fill` and `z` in the layout.
 - **Edit.** Drag a card by its head. Drag from one port to another to wire them, or press a port and then the port it goes to. Drag a number to turn it, or click it to type one; an empty field goes back to the default. Double-click the paper, or press `N`, to add a node. `Delete` removes what is chosen. `Shift`+click chooses one thing more, `Shift`+drag on the paper draws a frame that chooses what it touches (a box when all of it is inside), and `Ctrl+A` chooses everything; what is chosen together is moved by dragging one of it or with the arrow keys, and removed with `Delete`, each as one step for undo. `Ctrl+D` makes what is chosen again beside it, and `Ctrl+C` then `Ctrl+V` makes it again where the pointer is: copied nodes keep their values and the wires into them, an arrow between two copies joins the copies, and the copies are chosen. `Ctrl+Z` undoes and `Ctrl+Shift+Z` redoes, with the ops the engine answered.
+- **Playing.** While a `keys.in` node is chosen, or `Play` is pressed, the keys of the computer play it: `Z S X D C V ...` from C3 and `Q 2 W 3 E R ...` an octave up, as in a tracker; `-` and `=` move the octave. A bar shows the keys that are down, and the notes others play on the same node. The keys are found by where they lie, so the piano is the same on every keyboard layout. A key that is held repeats nothing, and every key is let go when the page loses the keyboard, is hidden or stops playing, so no note is left sounding. In this mode the piano keys and `-` and `=` play; everything else keeps its meaning (`Ctrl+Z`, `Delete`, the arrow keys, Tab), and `Esc` stops playing. Outside it the letters are the shortcuts below. Where the browser has Web MIDI, the `MIDI` button asks for its devices and passes what they play to the same node. The notes are not edits and are not in undo.
 - **Keyboard.** Everything is reachable with Tab: `Enter` on a port picks a wire up and `Enter` on another puts it down, the arrow keys move the chosen node or drawing, and the arrow keys in a number step it. `Keys` on the page lists them all.
 - **Several at once.** What `oj tell`, an agent, an editor or a second canvas changes shows on the page as it happens. A refusal is said in the line at the foot with the engine's reason, and `failed` and `print` lines are kept under `Told`.
 - **Places.** A patch with no layout is laid out by the page in columns along the wires, and nothing is written. The first time you move a node, every place is written to `song.oj.layout`.
@@ -386,6 +476,7 @@ A merge always gives a patch, but it may not compile: two wires that are each fi
 
 - `oj merge` refuses a copy whose log is behind its file: run `oj merge <that patch>` where it is edited first, so its edits are stamped by the computer that made them.
 - A patch that never had a log is merged as new work: its nodes and values are added, and what was deleted in it is not deleted here.
+- A `blob:` constant merges like any value: of two `set` on one input, the later wins. The bytes the merged patch names come along: `oj merge` copies those this copy lacks from `theirs/song.oj.blobs`, each checked, and says `took` for each.
 - The name a computer signs with is made up on first use and kept in `~/.config/openjammer/peer`; `OJ_PEER` overrides it. A served patch signs with that name and a short hash of where its file lies, so that two engines of one user never give two edits the same stamp. It says nothing about the person or the computer.
 - A write that a later write to the same input replaces is dropped from the log, so the log stays about as long as the patch plus what was deleted. Delete the log when no copy is left to merge.
 - A library that embeds `oj-core` uses `Doc`, `Clock` and `Stamped` directly: `Doc::stamp` an op made here, `Doc::merge` an op from anywhere, `Doc::patch` for the result.
@@ -407,6 +498,7 @@ oj link song.oj theirs/song.oj        # until one of the engines ends
 - An engine passes an edit it merged on to its other clients that sync, so several engines and pages linked in a row or a ring end up the same.
 - `oj link` reaches engines through their socket files, on this computer. To link with another computer, bring its socket here over a connection you trust (`ssh -L ./theirs/song.oj.sock:/path/there/song.oj.sock`, with a copy of the patch at `theirs/song.oj`). The engine has no door to the network of its own.
 - Start from copies that share a log. Two copies that were each given a log apart count as different work, and their nodes are added to each other.
+- **Stored bytes come along.** When an engine says `missing blob:<hash>`, in the answer to `sync` or after a merge, `oj link` asks the other engine to `fetch` it and hands the `blob` lines it answers to the one that lacks it. An engine takes only bytes its patch names and lacks, in pieces that fit a line, at most 256 MiB, and keeps them only when they are the bytes their hash names. This is the same in every trust mode: the hash pins the bytes as tightly as a pin pins a kind, and the kinds that read them are held to their pins as usual. A page at the WebSocket door may say `missing`, `fetch` and `blob` like any client, and gives what it fetched to its own module with `blob <hash>` (see [In the browser](#in-the-browser)).
 - The layout beside the patch goes the same way: the engines say `layout stamped <line>` and take `layout merge <line>`, and `oj link` passes these too. A change made to the layout file by another program (`oj op`, `oj layout`, an editor) is passed on with the next layout edit made through the engine.
 
 ## Where things are: the layout
@@ -540,6 +632,8 @@ function block(frames) {
 | `told` | what happened since it was last asked: `print <node> <text>` and `failed <reason>` lines, the newest 1,000 |
 | `watch <node>.<port>` | `value <port> <what the output holds now>` |
 | `pixels <node>` or `pixels <node>.<port>` | `pixels <what> <width>x<height>`, and the pixels are at `oj_pixels()`: the picture a `picture.out` node last read, or the one an output holds now |
+| `blob <hash>`, with the bytes after the first line | the bytes a `blob:` constant names. They are checked against the hash and answered `ok`, or `refused` when they are not those bytes |
+| `missing` | `missing blob:<hash>[:name]` for each blob the patch names whose bytes the page has not given |
 
 - An edit that leaves a patch that does not compile is not run: the patch as it was keeps running, as with a served engine.
 - A node whose kind has no module in the page, or is run by a worker program, does what its kind does on failure, and `told` says so once. Load the module and it runs.
@@ -560,6 +654,19 @@ function block(frames) {
   ```
 
 - `ctl.probe` says nothing by itself in a page: `watch` what is wired into it.
+- A page gives the bytes of a blob itself, from wherever it got them (`oj blob` files, a fetch from an engine, a file the person dropped). The body of `blob <hash>` is bytes, not text, so it is written into the request as it is. Until the page gives them, the input is empty and `told` says `missing blob:<hash>` once.
+
+  ```js
+  function give(hash, bytes) {                       // bytes: a Uint8Array
+    const head = new TextEncoder().encode(`blob ${hash}\n`);
+    const at = wasm.oj_request(head.length + bytes.length);
+    const room = new Uint8Array(wasm.memory.buffer, at, head.length + bytes.length);
+    room.set(head);
+    room.set(bytes, head.length);
+    const length = wasm.oj_say(Date.now());          // "ok", or "why ..." and "refused"
+    return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.oj_answer(), length));
+  }
+  ```
 
 ## Trust: pinning kinds
 
@@ -585,7 +692,7 @@ Pins say a kind is the one that was looked at. They do not say who made it: sign
 - The patch keeps playing the same while its kinds are edited further. Kinds are found in `<patch>.frozen` before anywhere else.
 - A module that is swapped afterwards does not run: the pin of a frozen kind is the hash of its manifest, its source and its module.
 
-Give someone the patch, its `.pins` file and its `.frozen` folder, and it plays there as it does here, in every trust mode. A frozen module is still sandboxed: it imports nothing and is held to its time and memory like any other kind. Only a folder whose name ends in `.frozen` may hold built modules; a `kind.wasm` in any other kinds folder is ignored.
+Give someone the patch, its `.pins` file, its `.frozen` folder and its `.blobs` folder, and it plays there as it does here, in every trust mode. `oj freeze` copies into `song.oj.blobs` the stored bytes the patch names that lie only in the shared folder, and notes those that are nowhere. A frozen module is still sandboxed: it imports nothing and is held to its time and memory like any other kind. Only a folder whose name ends in `.frozen` may hold built modules; a `kind.wasm` in any other kinds folder is ignored.
 
 ```sh
 oj freeze song.oj      # build, keep and pin; again after an edit, to take the edit in
@@ -617,7 +724,8 @@ oj pin song.oj         # after a thaw, pin what is there now
 | Path | What |
 |---|---|
 | `oj-core/` | patch, ops, kind manifests, compiler, executor, clock timing, where a run lies in a kind's memory, merge rules, layout rules. `no_std`, no dependencies, no `unsafe` |
-| `oj/` | the `oj` command: kind discovery and build, the WebAssembly sandbox, the service, its socket and its WebSocket door, the merge log, the layout file, pins and the trust mode, WAV and PNG output |
+| `oj/` | the `oj` command: kind discovery and build, the WebAssembly sandbox, the service, its socket and its WebSocket door, live sound, notes played live and MIDI devices, the merge log, the layout file, stored bytes, pins and the trust mode, WAV and PNG output |
+| `oj/host/` | the manifests and READMEs of host kinds that have them (`keys.in`, `midi.in`) |
 | `kinds/` | the shipped kinds |
 | `examples/` | patches that the tests render |
 | `oj-web/` | the core for the browser: one WebAssembly module that edits, checks, lays out, merges and runs a patch |
@@ -628,13 +736,15 @@ oj pin song.oj         # after a thaw, pin what is there now
 
 ## Not built yet
 
-- Clocks on their own threads, jobs that run beside the patch instead of holding it up, and MIDI devices as a source of notes.
-- Stereo versions of `audio.lowpass` and `audio.mix`, and more than two channels at `audio.out`. Picture formats other than 8-bit sRGB, reading picture and video files, and compressed PNG output. A picture is copied into a kind's memory when it changes and out again when one is made; that copy is the sandbox's cost per megapixel and has not been measured yet.
-- Live audio output: a served patch runs in time but is not heard. On the canvas: what is listed under "The canvas".
+- Clocks on their own threads, and jobs that run beside the patch instead of holding it up.
+- In playing: MIDI output, MIDI 2.0 devices with their own 16-bit velocities, per-note expression (MPE), aftertouch, and a bend for each channel (`bend` is the last bend of any channel the node takes). Notes in a page that runs the module without an engine. MIDI devices have been tested with virtual devices only, not yet with a controller.
+- Stereo versions of the shipped filters and mixers, and more than two channels at `audio.out`. Picture formats other than 8-bit sRGB, reading picture and video files, and compressed PNG output. A picture is copied into a kind's memory when it changes and out again when one is made; that copy is the sandbox's cost per megapixel and has not been measured yet.
+- On the canvas: what is listed under "The canvas". In live sound: audio input, a choice of channels on the card, resampling, and compiling a new kind's module off the engine thread, so that adding a kind cannot be heard. A served patch with live sound has been tested on the null device only, not yet heard on a sound card.
 - Confining a worker on macOS and Windows, and limiting a worker's network to the host it names. The image generation kinds are tested against fakes of ComfyUI and of an images endpoint on this computer, not yet against a real server or service. Live progress from ComfyUI, which it sends only over a WebSocket.
 - Signed kinds. Kinds built to native code: measured and left out, see "Freezing a patch".
 - Plugin hosting (VST, CLAP) and hardware drivers.
 - Changing a kind's `State` layout resets that kind's nodes; there is no migration.
+- Stored bytes: a kind reads a whole blob from its own memory, so a large one counts in full against the kind's limit. A read-only view handed over in pieces, so that a 1 GB soundfont needs only the part that plays, would need an import and is not built. Kinds made of a patch hold no stored bytes of their own. A page fetches bytes for itself; the module does not ask for them.
 
 ## The name
 

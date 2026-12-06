@@ -674,11 +674,13 @@ fn a_manifest_gives_each_type_a_default_it_can_hold() {
         "kind k\nin a value colour unit=Hz",
         "kind k\nin a value nubmer",
         "kind k\nin a value picture default=1",
-        "kind k\nin a value text\nout audio stream",
+        "kind k\nin audio stream\nout a value bytes",
         "kind k\nin notes event note\nout text value text",
     ] {
         assert!(parse_kind(bad).is_err(), "should be rejected: {bad:?}");
     }
+    // A blob is read where it lies, so a kind on the audio clock may take one in.
+    assert!(parse_kind("kind k\nin a value text\nout audio stream").is_ok());
 }
 
 #[test]

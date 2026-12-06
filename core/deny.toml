@@ -21,6 +21,8 @@ allow = [
     "Apache-2.0 WITH LLVM-exception",
     "BSD-2-Clause",
     "BSD-3-Clause",
+    # ISC: libloading, only behind the off-by-default `cpal` and `midir` features.
+    "ISC",
     "MIT",
     "Unicode-3.0",
     "Zlib",

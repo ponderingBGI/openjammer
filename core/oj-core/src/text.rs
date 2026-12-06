@@ -91,6 +91,16 @@ pub enum Const {
     Colour([f32; 4]),
     /// Text, written in double quotes: `"a red fox"`.
     Text(String),
+    /// Bytes kept outside the patch, for a `bytes` input: a sample, a saved
+    /// state, a key map. The patch names them by their SHA-256 and never
+    /// holds them. Written `blob:<64 hex digits>`, or with a name for people
+    /// after another colon: `blob:<hex>:kick.wav`.
+    Blob {
+        /// The SHA-256 of the bytes.
+        hash: [u8; 32],
+        /// A name to read, such as the file the bytes came from. May be empty.
+        name: String,
+    },
     /// What an unwired input of any other type holds, such as a picture
     /// input with no picture. It cannot be written in a patch.
     Nothing,
@@ -99,6 +109,21 @@ pub enum Const {
 impl Const {
     /// Read a constant from one word.
     pub fn parse(word: &str) -> Result<Const, Error> {
+        if let Some(rest) = word.strip_prefix("blob:") {
+            let (hex, name) = rest.split_once(':').unwrap_or((rest, ""));
+            let hash = crate::hash::parse_hex(hex).ok_or_else(|| {
+                Error::new(format!(
+                    "a blob is named by 64 small hex digits of its SHA-256, as blob:<hash> (found '{word}')"
+                ))
+            })?;
+            if !name.is_empty() && !is_name(name) {
+                return Err(Error::new(format!(
+                    "the name after a blob's hash is letters, digits, '.', '_' and '-' (found '{name}')"
+                )));
+            }
+            let name = name.into();
+            return Ok(Const::Blob { hash, name });
+        }
         if let Some(rest) = word.strip_prefix('"') {
             let mut text = String::new();
             let mut chars = rest.chars();
@@ -132,7 +157,7 @@ impl Const {
         }
         number(word).map(Const::Number).ok_or_else(|| {
             Error::new(format!(
-                "expected a number, a colour such as 1,0.5,0 or text in quotes, found '{word}'"
+                "expected a number, a colour such as 1,0.5,0, text in quotes or blob:<hash>, found '{word}'"
             ))
         })
     }
@@ -143,6 +168,7 @@ impl Const {
             Const::Number(_) => "number",
             Const::Colour(_) => "colour",
             Const::Text(_) => "text",
+            Const::Blob { .. } => "bytes",
             Const::Nothing => "nothing",
         }
     }
@@ -179,6 +205,16 @@ impl fmt::Display for Const {
                     }
                 }
                 f.write_str("\"")
+            }
+            Const::Blob { hash, name } => {
+                f.write_str("blob:")?;
+                for byte in hash {
+                    write!(f, "{byte:02x}")?;
+                }
+                match name.is_empty() {
+                    true => Ok(()),
+                    false => write!(f, ":{name}"),
+                }
             }
             Const::Nothing => f.write_str("nothing"),
         }

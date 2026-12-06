@@ -168,8 +168,9 @@ impl KindSpec {
             .any(|p| !p.inner.is_empty())
     }
 
-    /// `true` when a port of this kind carries a blob. Such a kind makes
-    /// new memory while it runs, so it never runs on the audio clock.
+    /// `true` when a port of this kind carries a blob. Such a kind with
+    /// value ports only never runs on the audio clock, where new memory is
+    /// not made; one with a stream or an event port may only take blobs in.
     pub fn has_blobs(&self) -> bool {
         self.ins.iter().chain(&self.outs).any(PortSpec::is_blob)
     }
@@ -439,9 +440,11 @@ pub fn parse_kind(text: &str) -> Result<KindSpec, Vec<Error>> {
             ));
         }
     }
-    if ports().any(PortSpec::is_blob) && ports().any(|p| p.flow != Flow::Value) {
+    // A blob is read where it lies, so a kind on the audio clock may take
+    // one in. Making one makes new memory, which the audio clock never does.
+    if outs.iter().any(PortSpec::is_blob) && ports().any(|p| p.flow != Flow::Value) {
         errors.push(Error::new(
-            "a kind with a text, picture or bytes port has value ports only (streams and events run on the audio clock, where these cannot be made)",
+            "a kind that gives a text, picture or bytes has value ports only (streams and events run on the audio clock, where these cannot be made)",
         ));
     }
     if !worker.is_empty() && memory_limit.is_some() {
@@ -675,6 +678,11 @@ fn port(w: &[&str]) -> Result<PortSpec, Error> {
             "default" => {
                 let value =
                     Const::parse(v).map_err(|e| Error::new(format!("'default': {}", e.msg)))?;
+                if let Const::Blob { .. } = value {
+                    return Err(Error::new(format!(
+                        "port '{name}': a kind's default cannot name stored bytes: a patch sets them"
+                    )));
+                }
                 if value.type_name() != ty {
                     return Err(Error::new(format!(
                         "port '{name}': the default {value} is a {} and the port carries {ty}",

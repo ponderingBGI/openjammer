@@ -19,6 +19,7 @@ use crate::exec::{Blob, Event, Io, EVENTS_PER_BLOCK};
 use crate::kind::{Flow, KindSpec};
 use alloc::borrow::Cow;
 use alloc::string::{String, ToString};
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 /// Bytes of one page of a module's memory.
@@ -83,6 +84,10 @@ pub struct Layout {
     pub types: Vec<String>,
     /// Whether a port carries a blob, so each run lays blobs out in memory.
     pub has_blobs: bool,
+    /// Whether an output carries a blob. Such a kind makes its blobs after
+    /// the shelf, so its shelf holds the blobs of one run only: blobs kept
+    /// for other nodes would take the room its outputs need.
+    pub publishes_blobs: bool,
     /// The first address after the port buffers, where node states start.
     pub end: usize,
 }
@@ -122,6 +127,7 @@ impl Layout {
                 .collect(),
             types: ports_of().map(|p| p.ty.to_string()).collect(),
             has_blobs: spec.has_blobs(),
+            publishes_blobs: spec.outs.iter().any(|p| p.is_blob()),
             end: next,
         }
     }
@@ -137,19 +143,21 @@ impl Layout {
     /// Lay out the inputs of one run of a node, the address where its blobs
     /// end and the channels of each port.
     ///
-    /// The input blobs go one after another from `arena`, and their bytes
-    /// are written only if `copy` says so: a run that reads the same blobs as
-    /// the one before finds them where they were. Returns the address after
-    /// the last blob.
+    /// The input blobs lie where [`Shelf::place`] put them, and only the
+    /// ones it says to copy are written: the others are there from an
+    /// earlier run.
     pub fn write_inputs(
         &self,
         step: &Step,
         io: &Io<'_>,
         data: &mut [u8],
         base: usize,
-        mut arena: usize,
-        copy: bool,
-    ) -> usize {
+        placed: &Placed,
+    ) {
+        for (at, blob) in &placed.copy {
+            data[at - base..at - base + blob.len()].copy_from_slice(blob);
+        }
+        let mut places = placed.at.iter();
         for (port, input) in step.ins.iter().enumerate() {
             let at = self.ports[port] - base;
             match input.slot {
@@ -179,12 +187,9 @@ impl Layout {
                 }
                 Slot::Blob(_) => {
                     let blob = io.blob(input);
-                    if copy {
-                        data[arena - base..arena - base + blob.len()].copy_from_slice(blob);
-                    }
-                    data[at..at + 4].copy_from_slice(&(arena as u32).to_le_bytes());
+                    let place = places.next().copied().unwrap_or(placed.end);
+                    data[at..at + 4].copy_from_slice(&(place as u32).to_le_bytes());
                     data[at + 4..at + 8].copy_from_slice(&(blob.len() as u32).to_le_bytes());
-                    arena += blob.len().next_multiple_of(16);
                 }
                 Slot::Event(_) => {
                     let events = io.events(input);
@@ -200,13 +205,12 @@ impl Layout {
             }
         }
         let arena_word = self.table - base + (step.ins.len() + step.outs.len()) * 4;
-        data[arena_word..arena_word + 4].copy_from_slice(&(arena as u32).to_le_bytes());
+        data[arena_word..arena_word + 4].copy_from_slice(&(placed.end as u32).to_le_bytes());
         let counts = step.ins.iter().map(|input| input.channels);
         for (port, count) in counts.chain(step.channels.iter().copied()).enumerate() {
             let at = arena_word + 4 + port * 4;
             data[at..at + 4].copy_from_slice(&(count as u32).to_le_bytes());
         }
-        arena
     }
 
     /// Make the outputs of one run of a node ready. An event output starts
@@ -385,6 +389,124 @@ impl Layout {
     }
 }
 
+/// The input blobs a kind's memory holds between runs, after the last node
+/// state. A blob that is there already is not copied again, so nodes of one
+/// kind that read different blobs (two samples, two pictures) do not copy
+/// them on every run. A blob that nothing outside the shelf holds any more
+/// gives its place to the next one that needs it.
+///
+/// A kind reads its input blobs and does not write them: they are held for
+/// the next node of its kind that reads the same bytes. A host empties the
+/// shelf when a run fails, since a kind that failed may have written over
+/// them.
+#[derive(Debug, Clone, Default)]
+pub struct Shelf {
+    /// Where the shelf starts: the first address after the node states.
+    start: usize,
+    /// Each blob with its address, in the order of their addresses.
+    held: Vec<(Blob, usize)>,
+}
+
+/// Where the input blobs of one run lie, from [`Shelf::place`].
+#[derive(Debug, Clone, Default)]
+pub struct Placed {
+    /// The address of each blob input of the run, in the order of its inputs.
+    pub at: Vec<usize>,
+    /// The blobs to copy in before the run, each with its address.
+    pub copy: Vec<(usize, Blob)>,
+    /// The first address after the shelf: the kind makes its own blobs from
+    /// here.
+    pub end: usize,
+}
+
+impl Shelf {
+    /// Forget what the shelf holds: the memory may have been written over.
+    pub fn clear(&mut self) {
+        self.held.clear();
+    }
+
+    /// The first address after everything on the shelf.
+    fn end(&self) -> usize {
+        self.held.last().map_or(self.start, |(blob, at)| {
+            at + blob.len().next_multiple_of(16)
+        })
+    }
+
+    /// Find a place for each of `blobs`, the blob inputs of one run, with
+    /// the shelf starting at `start`, and write them into `placed`. Blobs
+    /// that are there keep their place. When the shelf would end past
+    /// `room`, it is emptied and holds this run's blobs alone. False when
+    /// even those end past `room`. A run whose blobs are all there makes no
+    /// new memory, so a kind on the audio clock may read blobs.
+    pub fn place<'a>(
+        &mut self,
+        start: usize,
+        blobs: impl Iterator<Item = &'a Blob> + Clone,
+        room: usize,
+        placed: &mut Placed,
+    ) -> bool {
+        // What the run before copied is let go first, so that it does not
+        // count as read.
+        placed.at.clear();
+        placed.copy.clear();
+        if start != self.start {
+            self.clear();
+            self.start = start;
+        }
+        let used = |blob: &Blob| blobs.clone().any(|b| Blob::ptr_eq(b, blob));
+        // Only the shelf holds it: no input reads it any more.
+        self.held
+            .retain(|(blob, _)| Arc::strong_count(blob) > 1 || used(blob));
+        for blob in blobs.clone() {
+            if let Some((_, at)) = self.held.iter().find(|(b, _)| Blob::ptr_eq(b, blob)) {
+                placed.at.push(*at);
+                continue;
+            }
+            let size = blob.len().next_multiple_of(16);
+            // The first gap it fits in, or the end.
+            let mut at = self.start;
+            let mut index = 0;
+            for (b, place) in &self.held {
+                if *place >= at + size {
+                    break;
+                }
+                at = place + b.len().next_multiple_of(16);
+                index += 1;
+            }
+            self.held.insert(index, (blob.clone(), at));
+            placed.at.push(at);
+            if !blob.is_empty() {
+                placed.copy.push((at, blob.clone()));
+            }
+        }
+        if self.end() > room {
+            self.clear();
+            let mut at = start;
+            placed.at.clear();
+            placed.copy.clear();
+            for blob in blobs {
+                if let Some((_, was)) = self.held.iter().find(|(b, _)| Blob::ptr_eq(b, blob)) {
+                    placed.at.push(*was);
+                    continue;
+                }
+                self.held.push((blob.clone(), at));
+                placed.at.push(at);
+                if !blob.is_empty() {
+                    placed.copy.push((at, blob.clone()));
+                }
+                at += blob.len().next_multiple_of(16);
+            }
+            if at > room {
+                self.clear();
+                placed.copy.clear();
+                return false;
+            }
+        }
+        placed.end = self.end();
+        true
+    }
+}
+
 /// What a failed node gives on every block: each output does what its kind
 /// said it does on failure.
 pub fn silence(step: &Step, io: &mut Io<'_>) {
@@ -412,6 +534,48 @@ pub fn silence(step: &Step, io: &mut Io<'_>) {
 mod tests {
     use super::*;
     use crate::parse_kind;
+    use alloc::vec;
+
+    #[test]
+    fn a_shelf_keeps_blobs_that_are_read_and_lets_go_of_the_others() {
+        let mut shelf = Shelf::default();
+        let mut placed = Placed::default();
+        let (a, b) = (Blob::from(&[1u8; 20][..]), Blob::from(&[2u8; 40][..]));
+        let mut place = |shelf: &mut Shelf, start, blobs: &[&Blob], room| {
+            let fits = shelf.place(start, blobs.iter().copied(), room, &mut placed);
+            fits.then(|| (placed.at.clone(), placed.copy.len(), placed.end))
+        };
+        assert_eq!(
+            place(&mut shelf, 1000, &[&a], 10_000),
+            Some((vec![1000], 1, 1032))
+        );
+        // Another node reads another blob: the first stays where it is.
+        assert_eq!(
+            place(&mut shelf, 1000, &[&b], 10_000),
+            Some((vec![1032], 1, 1080))
+        );
+        assert_eq!(
+            place(&mut shelf, 1000, &[&a], 10_000),
+            Some((vec![1000], 0, 1080))
+        );
+        // Once nothing else holds the first, its place goes to the next.
+        drop(a);
+        let c = Blob::from(&[3u8; 16][..]);
+        assert_eq!(
+            place(&mut shelf, 1000, &[&c], 10_000),
+            Some((vec![1000], 1, 1080))
+        );
+        // A shelf that would grow past the room holds this run's alone.
+        let big = Blob::from(&[4u8; 100][..]);
+        let crowded = place(&mut shelf, 1000, &[&big, &b], 1170);
+        assert_eq!(crowded, Some((vec![1000, 1112], 2, 1160)));
+        assert_eq!(place(&mut shelf, 1000, &[&big, &b], 1100), None);
+        // States that grow move the shelf: everything is copied again.
+        assert_eq!(
+            place(&mut shelf, 2000, &[&b], 10_000),
+            Some((vec![2000], 1, 2048))
+        );
+    }
 
     #[test]
     fn a_layout_larger_than_can_be_addressed_ends_at_the_last_address() {

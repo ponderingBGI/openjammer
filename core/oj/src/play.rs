@@ -1,6 +1,7 @@
 //! Running a compiled patch through time: the audio clock in blocks, and
 //! the main clock and every clock of its own at their rates.
 
+use crate::blobs::{Lack, Store};
 use crate::kinds::Library;
 use crate::sandbox::Sandbox;
 use crate::{BLOCK, MAIN_RATE};
@@ -36,6 +37,31 @@ impl Player {
         &self.engine
     }
 
+    /// Give the engine the bytes of every `blob:` constant it has not been
+    /// given yet, from `store`. Returns the hashes whose bytes the store
+    /// could not give, with why: the inputs that name them stay empty.
+    pub fn stock(&mut self, store: &mut Store) -> Vec<([u8; 32], Lack)> {
+        let mut lacking = Vec::new();
+        let stored = self.engine.stored();
+        for (hash, given) in &stored {
+            if *given {
+                continue;
+            }
+            match store.get(hash) {
+                Ok(blob) => drop(self.engine.give(hash, &blob)),
+                Err(lack) => lacking.push((*hash, lack)),
+            }
+        }
+        store.forget_all_but(&stored.into_keys().collect());
+        lacking
+    }
+
+    /// Give every input that names `hash` these bytes, which the caller
+    /// checked. Returns whether one does.
+    pub fn give(&mut self, hash: &[u8; 32], blob: &oj_core::Blob) -> bool {
+        self.engine.give(hash, blob)
+    }
+
     /// Frames run so far.
     pub fn done(&self) -> usize {
         self.beat.done() as usize
@@ -65,6 +91,18 @@ impl Player {
     /// of their clocks. When the new program cannot be made ready, the old
     /// one keeps running and the reason comes back.
     pub fn swap(&mut self, program: Program, library: &Library) -> Result<(), String> {
+        self.swap_stocked(program, library, None)
+    }
+
+    /// [`Player::swap`], giving the new program the bytes it names from
+    /// `store` before a clock that is new runs: a node of it may read
+    /// them on that first run, as it does when the patch starts.
+    pub fn swap_stocked(
+        &mut self,
+        program: Program,
+        library: &Library,
+        store: Option<&mut Store>,
+    ) -> Result<(), String> {
         if let Err(reason) = self.sandbox.prepare(&program, library) {
             // Getting ready may have stopped half way: put the old plan back.
             let _ = self.sandbox.prepare(self.engine.program(), library);
@@ -74,6 +112,10 @@ impl Player {
         let mut engine = Engine::new(program, self.sample_rate as f32, BLOCK);
         engine.carry(&self.engine);
         self.engine = engine;
+        if let Some(store) = store {
+            // What it lacks is said by whoever stocks it again.
+            let _ = self.stock(store);
+        }
         // A clock that is new has not run yet: like at the start, it runs
         // once for no frames so that its rate is known.
         for clock in fresh {
@@ -88,7 +130,10 @@ impl Player {
     /// `after_tick` is called after each of those with the sandbox and the
     /// tick's time in seconds.
     pub fn advance(&mut self, frames: usize, after_tick: &mut dyn FnMut(&mut Sandbox, f64)) {
+        // Notes played live are given in the block that holds their frame.
+        self.sandbox.notes.begin(self.beat.done(), frames);
         self.engine.block(&mut self.sandbox, frames);
+        self.sandbox.notes.end();
         self.beat.pass(frames);
         while let Some(due) = self.beat.tick(&self.engine) {
             self.run(due.clock, due.frames);
