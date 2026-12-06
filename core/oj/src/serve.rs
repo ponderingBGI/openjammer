@@ -1904,6 +1904,22 @@ impl Service {
                 lines.extend(self.input.as_ref().map(crate::input::Input::describe));
                 Ok(lines)
             }
+            ["audio", word @ ("mute" | "unmute")] => {
+                let muted = *word == "mute";
+                match self.sound.as_mut().map(|sound| sound.mute(muted)) {
+                    None => Err(vec![
+                        "nothing is played: serve the patch with --play or --device".to_string(),
+                    ]),
+                    Some(changed) => {
+                        // Every client says what it shows of the sound by
+                        // this line, the one that asked too.
+                        if changed {
+                            self.tell_all(if muted { "audio muted" } else { "audio unmuted" });
+                        }
+                        Ok(vec![self.sound.as_ref().map(Sound::describe).unwrap_or_default()])
+                    }
+                }
+            }
             ["missing"] => Ok(self.missing()),
             ["plugins"] => {
                 let mut lines = self.player.sandbox.plugins.report();

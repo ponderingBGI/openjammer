@@ -44,7 +44,7 @@ oj: run Openjammer patches
                                          for every kind, <kind>.wasm for a built
                                          one, <kind>.patch.oj for one made of a patch
   oj serve <patch> [--tcp ADDRESS] [--ws ADDRESS] [--play] [--device NAME] [--latency MS]
-           [--input NAME] [--input-file FILE.wav]
+           [--input NAME] [--input-file FILE.wav] [--muted]
                                        keep a patch running and take ops for it on
                                          the socket <patch>.sock; it follows the
                                          patch file and the kinds as they change;
@@ -56,7 +56,9 @@ oj: run Openjammer patches
                                          --input NAME lets audio.in nodes hear a
                                          sound input (default, null, or a name oj
                                          devices lists), --input-file FILE.wav a
-                                         file played in time in its place
+                                         file played in time in its place;
+                                         --muted starts it silent until a client
+                                         says audio unmute
   oj devices                           list the devices a patch can play on, the
                                          sound inputs audio.in can hear, and the
                                          MIDI inputs a midi.in node can take
@@ -130,6 +132,7 @@ struct Args {
     /// Whether `--rate` was said, rather than left at its default.
     rate_given: bool,
     play: bool,
+    muted: bool,
     device: Option<String>,
     latency: f32,
     capture: Option<PathBuf>,
@@ -157,6 +160,7 @@ fn parse_args() -> Result<Args, String> {
         listen: 0.0,
         rate_given: false,
         play: false,
+        muted: false,
         device: None,
         latency: oj::sound::LATENCY_MS,
         capture: None,
@@ -184,6 +188,7 @@ fn parse_args() -> Result<Args, String> {
                     .ok_or("--listen needs a number of seconds")?
             }
             "--play" => args.play = true,
+            "--muted" => args.muted = true,
             "--device" => args.device = Some(value("--device")?),
             "--capture" => args.capture = Some(value("--capture")?.into()),
             "--input" => args.input = Some(value("--input")?),
@@ -936,6 +941,7 @@ fn serve(patch: &Path, args: &Args) -> Outcome {
                 latency_ms: args.latency,
                 rate: args.rate_given.then_some(args.rate),
                 capture: args.capture.clone(),
+                muted: args.muted,
             }
         }),
         // Naming an input or a file to hear is asking to hear it.
