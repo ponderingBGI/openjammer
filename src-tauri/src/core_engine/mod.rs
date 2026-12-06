@@ -10,6 +10,7 @@
 //! The page can ask to open or start a project, which the person chooses in the
 //! system's folder chooser; it never names a path itself.
 
+pub mod audio;
 pub mod locate;
 pub mod process;
 pub mod supervisor;
@@ -56,6 +57,8 @@ pub struct CoreState {
     policy: Policy,
     /// `OPENJAMMER_CORE_DEVICE`, read once.
     device: Option<OsString>,
+    /// The file that remembers the person's sound choice.
+    audio: Option<PathBuf>,
 }
 
 impl CoreState {
@@ -78,7 +81,7 @@ impl CoreState {
         let on_status = self.on_status.clone();
         let remember_at = self.remember.clone();
         *held = Some(Supervisor::start(
-            spec(files, patch, self.device.clone()),
+            spec(files, patch, self.device.clone(), self.audio.clone()),
             self.policy,
             Box::new(move |status| {
                 remember_served(remember_at.as_deref(), &status.status);
@@ -95,12 +98,25 @@ impl CoreState {
         }
     }
 
-    /// Whether an engine process is up or being brought back.
-    pub fn engine_alive(&self) -> bool {
-        !matches!(
-            self.status().status,
-            EngineStatus::GaveUp { .. } | EngineStatus::Stopped { .. }
-        )
+    /// Whether the engine is in use: sound reached the card in the last two
+    /// seconds, a take is being recorded or a transport rolls, as it says in
+    /// its `audio` line. An engine that is starting, or cannot be asked, is
+    /// taken to be in use: a held note beats a glitch. One that is stopped,
+    /// or gave up, is not.
+    pub fn in_use(&self) -> bool {
+        match self.status().status {
+            EngineStatus::GaveUp { .. } | EngineStatus::Stopped { .. } => false,
+            EngineStatus::Running { patch, .. } => audio::ask(Path::new(&patch), "audio")
+                .and_then(|lines| audio::in_use(&lines))
+                .map_or_else(
+                    |why| {
+                        tracing::warn!(target: "core", "cannot ask the engine whether it plays: {why}");
+                        true
+                    },
+                    |now| now.busy(),
+                ),
+            EngineStatus::Starting { .. } | EngineStatus::Restarting { .. } => true,
+        }
     }
 
     fn status(&self) -> Stamped {
@@ -151,6 +167,11 @@ pub fn setup(app: &tauri::App, launch: &Launch) -> CoreState {
         .app_config_dir()
         .ok()
         .map(|dir| dir.join("core-last-project"));
+    let audio_at = app
+        .path()
+        .app_config_dir()
+        .ok()
+        .map(|dir| dir.join(AUDIO_FILE));
     let documents = app
         .path()
         .document_dir()
@@ -178,6 +199,7 @@ pub fn setup(app: &tauri::App, launch: &Launch) -> CoreState {
             on_status: on_status.clone(),
             policy: Policy::default(),
             device: std::env::var_os(DEVICE_ENV),
+            audio: audio_at.clone(),
         }
     };
     let mut files = match locate::find_core(&places) {
@@ -219,6 +241,7 @@ pub fn setup(app: &tauri::App, launch: &Launch) -> CoreState {
         on_status,
         policy: Policy::default(),
         device: std::env::var_os(DEVICE_ENV),
+        audio: audio_at,
     };
     if let Err(reason) = state.serve(patch) {
         tracing::error!(target: "core", "core mode has no engine: {reason}");
@@ -255,13 +278,19 @@ fn remember(file: &Path, patch: &Path) {
     }
 }
 
-/// How the engine is started: `--play` on the default device, or on the one
-/// named in `OPENJAMMER_CORE_DEVICE`; with the shipped kinds and plugin host
-/// the app found.
-fn spec(files: &locate::CoreFiles, patch: PathBuf, device: Option<OsString>) -> EngineSpec {
-    let args = match device.filter(|d| !d.is_empty()) {
-        Some(device) => vec!["--device".into(), device],
-        None => vec!["--play".into()],
+/// How the engine is started: `--play` on the default device, then on the
+/// sound the person chose last ([`audio`]), or on the device named in
+/// `OPENJAMMER_CORE_DEVICE`, which overrides the choice; with the shipped
+/// kinds and plugin host the app found.
+fn spec(
+    files: &locate::CoreFiles,
+    patch: PathBuf,
+    device: Option<OsString>,
+    audio: Option<PathBuf>,
+) -> EngineSpec {
+    let (args, audio) = match device.filter(|d| !d.is_empty()) {
+        Some(device) => (vec!["--device".into(), device], None),
+        None => (vec!["--play".into()], audio),
     };
     let mut env = Vec::new();
     if let Some(home) = &files.oj_home {
@@ -279,7 +308,36 @@ fn spec(files: &locate::CoreFiles, patch: PathBuf, device: Option<OsString>) -> 
         env,
         // The first start compiles the patch's kinds.
         ready_within: Duration::from_secs(180),
+        audio,
     }
+}
+
+/// The file in the app's config folder that remembers the sound choice.
+pub const AUDIO_FILE: &str = "core-audio.json";
+
+/// The sound the person chose last in core mode, which the next engine
+/// starts on.
+#[tauri::command]
+pub fn core_audio_choice(state: tauri::State<'_, CoreState>) -> audio::AudioChoice {
+    state
+        .audio
+        .as_deref()
+        .map(audio::remembered)
+        .unwrap_or_default()
+}
+
+/// Remember the sound the person chose in the Audio tab, for the next start
+/// of the engine. The running engine was already moved there by the page.
+#[tauri::command]
+pub fn core_audio_remember(
+    state: tauri::State<'_, CoreState>,
+    choice: audio::AudioChoice,
+) -> Result<(), String> {
+    let file = state
+        .audio
+        .as_deref()
+        .ok_or("the app has no folder to remember settings in")?;
+    audio::remember(file, &choice)
 }
 
 /// What the engine is doing now; the page asks once and then follows the
@@ -369,7 +427,14 @@ mod tests {
             plughost: Some(PathBuf::from("/app/core/bin/oj-plughost")),
             oj_home: Some(PathBuf::from("/app/core")),
         };
-        let played = spec(&files, PathBuf::from("/p/song.oj"), None);
+        let remembered = Some(PathBuf::from("/config/core-audio.json"));
+        let played = spec(
+            &files,
+            PathBuf::from("/p/song.oj"),
+            None,
+            remembered.clone(),
+        );
+        assert_eq!(played.audio, remembered, "the choice is read at each start");
         assert_eq!(played.args, vec![OsString::from("--play")]);
         assert_eq!(played.ws, "127.0.0.1:0");
         assert_eq!(
@@ -382,7 +447,13 @@ mod tests {
                 ),
             ]
         );
-        let null = spec(&files, PathBuf::from("/p/song.oj"), Some("null".into()));
+        let null = spec(
+            &files,
+            PathBuf::from("/p/song.oj"),
+            Some("null".into()),
+            remembered,
+        );
+        assert_eq!(null.audio, None, "the device named overrides the choice");
         assert_eq!(
             null.args,
             vec![OsString::from("--device"), OsString::from("null")]
@@ -392,9 +463,11 @@ mod tests {
             oj_home: None,
             ..files
         };
-        assert!(spec(&bare, PathBuf::from("/p/song.oj"), Some("".into()))
-            .env
-            .is_empty());
+        assert!(
+            spec(&bare, PathBuf::from("/p/song.oj"), Some("".into()), None)
+                .env
+                .is_empty()
+        );
     }
 
     #[test]
@@ -461,6 +534,7 @@ mod tests {
                 stop_patience: Duration::from_secs(3),
             },
             device: Some("null".into()),
+            audio: Some(dir.join("config/core-audio.json")),
         })
     }
 
@@ -518,7 +592,7 @@ mod tests {
         let Some(state) = state_on_real_core(&dir, Some("not a patch".into())) else {
             return;
         };
-        assert!(!state.engine_alive());
+        assert!(!state.in_use());
         assert!(state.restart().is_err());
         let patch = a_patch(&dir, "picked", "");
         assert_eq!(state.switch(patch.clone()), Ok(patch.display().to_string()));

@@ -25,6 +25,7 @@ import { registerDynamicPlugin } from '../engine/dynamicRegistry';
 import { registerAll } from '../store/commandRegistry';
 import type { NodeType, Position } from '../engine/types';
 import { useGraphStore } from '../store/graphStore';
+import { useAudioStore } from '../store/audioStore';
 import { registerHistoryDriver, useHistoryStore, type EditVerb } from '../store/historyStore';
 import { useUIFeedbackStore } from '../store/uiFeedbackStore';
 import { logger } from '../utils/log';
@@ -230,6 +231,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             (listener) => store.subscribe((state, before) => {
                 if (state.selectedNodeIds !== before.selectedNodeIds) listener();
             }),
+            () => useAudioStore.getState().defaultVelocity,
         ),
         session.on('loaded', (snapshot) => {
             registerKinds();

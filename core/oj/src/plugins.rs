@@ -2055,6 +2055,20 @@ impl Hosts {
         Ok(())
     }
 
+    /// Start every plugin host anew, as [`Hosts::restart`] does for one:
+    /// the nodes open again on [`Hosts::start`], at the rate given there.
+    pub fn restart_all(&mut self) {
+        for (_, mut process) in self.processes.drain() {
+            process.end();
+        }
+        for n in self.nodes.values_mut() {
+            if n.plugin.file.is_some() {
+                n.status = Status::Fresh;
+                n.region = None;
+            }
+        }
+    }
+
     /// One line for each plugin node: how it stands.
     pub fn report(&self) -> Vec<String> {
         let mut lines: Vec<String> = self
