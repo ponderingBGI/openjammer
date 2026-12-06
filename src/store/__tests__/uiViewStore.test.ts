@@ -28,11 +28,16 @@ describe('uiViewStore', () => {
     it('keeps the canvas on the core, whichever way the arrangement is asked for', () => {
         _resetCoreModeForTests(true);
         const view = useUiViewStore.getState();
-        view.toggle();
-        view.setSurface('arrangement', 'song-1');
-        view.openPianoRoll('clip-1');
-        view.closePianoRoll();
-        expect(useUiViewStore.getState().surface).toBe('canvas');
+        const ways = [
+            () => view.toggle(),
+            () => view.setSurface('arrangement', 'song-1'),
+            () => view.openPianoRoll('clip-1'),
+            () => view.closePianoRoll(),
+        ];
+        for (const way of ways) {
+            way();
+            expect(useUiViewStore.getState().surface).toBe('canvas');
+        }
 
         render(createElement(SurfaceSwitcher));
         for (const tab of screen.getAllByRole('tab')) expect((tab as HTMLButtonElement).disabled).toBe(true);

@@ -208,7 +208,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     const addAndChoose = async (kind: string, position?: Position) => {
         const id = await binding.addKind(kind, position);
         // Chosen, like an add from the old menu: the visible answer to "which one is new".
-        if (id) store.setState({ selectedNodeIds: new Set([id]), selectedConnectionIds: new Set() });
+        if (id && !detached) store.setState({ selectedNodeIds: new Set([id]), selectedConnectionIds: new Set() });
     };
 
     const offs = [
@@ -538,7 +538,8 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             reserved.add(id);
             enqueue({ build: () => keepPlaces(lines), record: true, label: `Add ${kind}` });
             await this.idle();
-            return session.patch.nodes.has(id) ? id : null;
+            // A detach lets go of everyone waiting: what they waited for is no longer this binding's to hand out.
+            return !detached && session.patch.nodes.has(id) ? id : null;
         },
         idle() {
             return new Promise((resolve) => {

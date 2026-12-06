@@ -22,6 +22,8 @@ class HeldEngine implements SocketLike {
     onerror: ((event: unknown) => void) | null = null;
     readonly sets = new Map<string, string>([['lfo.rate', '0.5']]);
     held = false;
+    /** Every line sent, in order. */
+    readonly sent: string[] = [];
     private waiting: string[] = [];
 
     constructor() {
@@ -32,6 +34,7 @@ class HeldEngine implements SocketLike {
     }
 
     send(line: string): void {
+        this.sent.push(line);
         if (this.held && !line.startsWith('hello')) {
             this.waiting.push(line);
             return;
@@ -133,5 +136,22 @@ describe('the graph binding', () => {
         await turn();
         expect(useGraphStore.getState().nodes.size).toBe(0);
         expect(useHistoryStore.getState().entries).toEqual([]);
+    });
+
+    it('hands out no added node, and selects none, once it has detached', async () => {
+        const { engine, binding: b } = await attach();
+        engine.held = true;
+        const added = b.addKind('ctl.lfo');
+        await turn();
+        const line = engine.sent.find((sent) => sent.startsWith('node '));
+        expect(line).toBeTruthy();
+
+        // The engine's word of the new node is heard, then the binding detaches while the add still waits.
+        engine.say([`op ${line}`]);
+        b.detach();
+        expect(await added).toBeNull();
+        await turn();
+        expect(useGraphStore.getState().selectedNodeIds.size).toBe(0);
+        expect(useGraphStore.getState().nodes.size).toBe(0);
     });
 });
