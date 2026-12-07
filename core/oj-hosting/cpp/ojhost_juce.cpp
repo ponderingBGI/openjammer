@@ -903,7 +903,7 @@ int32_t ojhost_param_text (OjPlugin* plugin, uint32_t index, float value, char* 
     if (index >= (uint32_t) params.size()) return 0;
     const auto text = params[(int) index]->getText (jlimit (0.0f, 1.0f, value), 128).toStdString();
     if (text.empty()) return 0;
-    const size_t n = std::min (cap - 1, text.size());
+    const size_t n = std::min<size_t> (cap - 1, text.size());
     std::memcpy (buf, text.data(), n);
     buf[n] = 0;
     return 1;

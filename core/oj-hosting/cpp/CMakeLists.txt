@@ -85,6 +85,11 @@ if(NOT FETCHCONTENT_SOURCE_DIR_JUCE)
     endif()
 endif()
 message(STATUS "oj-hosting: JUCE ${OJHOST_JUCE_FOUND_VERSION} from ${juce_SOURCE_DIR}")
+# Name the JUCE tree that is compiled, for the licence notices the installers
+# carry: build.rs copies this file into cargo's OUT_DIR, and
+# scripts/build-core-bundle.ts copies JUCE's licence texts from that tree.
+file(WRITE "${CMAKE_BINARY_DIR}/ojhost-juce-source.txt"
+     "source=${juce_SOURCE_DIR}\nversion=${OJHOST_JUCE_FOUND_VERSION}\n")
 
 # --- owner-provisioned SDK paths -------------------------------------------
 option(OJHOST_WITH_VST2 "Build VST2 hosting; requires owner-provisioned VST2 SDK headers" OFF)

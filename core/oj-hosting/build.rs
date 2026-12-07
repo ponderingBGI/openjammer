@@ -97,10 +97,26 @@ fn build_juce() {
     // checks its version (8.0.12 or later, see `cpp/CMakeLists.txt`). Always
     // defined, empty when unset, so that a checkout named once does not stay
     // in CMake's cache after the variable is gone.
+    let juce_source = non_empty_env("OJHOST_JUCE_SOURCE_DIR");
     cfg.define(
         "FETCHCONTENT_SOURCE_DIR_JUCE",
-        non_empty_env("OJHOST_JUCE_SOURCE_DIR").unwrap_or_default(),
+        juce_source.as_deref().unwrap_or_default(),
     );
+    // The environment variable above only tracks which checkout is named;
+    // edits inside it must rebuild too. Watch what CMake and the compile read:
+    // JUCE's top `CMakeLists.txt`, its `modules` (the code compiled into the
+    // host) and `extras/Build` (its CMake helpers and `juceaide`). Not the
+    // whole folder, whose `.git` changes on every git command.
+    if let Some(dir) = juce_source.as_deref() {
+        let dir = std::path::Path::new(dir);
+        for input in [
+            dir.join("CMakeLists.txt"),
+            dir.join("modules"),
+            dir.join("extras").join("Build"),
+        ] {
+            println!("cargo:rerun-if-changed={}", input.display());
+        }
+    }
     // A build folder that outlives cargo's: CI caches it between runs so JUCE
     // is neither fetched nor compiled again (`.github/workflows`). One folder
     // per target triple; cargo's `OUT_DIR` is the default.
@@ -126,6 +142,22 @@ fn build_juce() {
     println!("cargo:rerun-if-env-changed=OJHOST_JUCE_JOBS");
     std::env::set_var("NUM_JOBS", juce_jobs.to_string());
     let dst = cfg.build();
+
+    // Which JUCE tree was compiled (CMake writes it at configure time), kept
+    // in OUT_DIR, where `scripts/build-core-bundle.ts` finds it through
+    // cargo's `build-script-executed` message and copies that tree's licence
+    // texts into the installers. `OJHOST_JUCE_BUILD_DIR` can put CMake's
+    // folder outside OUT_DIR, so the record is copied rather than read there.
+    let record = dst.join("build").join("ojhost-juce-source.txt");
+    let out_dir = std::path::PathBuf::from(
+        std::env::var_os("OUT_DIR").expect("cargo sets OUT_DIR for build scripts"),
+    );
+    if let Err(e) = std::fs::copy(&record, out_dir.join("juce-source.txt")) {
+        panic!(
+            "oj-hosting/juce: cannot copy {} into OUT_DIR: {e}",
+            record.display()
+        );
+    }
 
     // Link the produced static library + JUCE's transitive system deps. JUCE's
     // CMake module code is compiled into the static lib; platform SDK libs still
