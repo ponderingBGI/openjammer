@@ -931,13 +931,24 @@ impl Follower for Conductor {
             if jumped {
                 player.release_all(at);
             }
-            // Notes that end in this stretch.
+            // What a take records over is not played while it records: from
+            // the frame where that begins, in this stretch.
+            let replaced = Self::replaced_frames(recording, punch, player.armed, map, from, to);
+            let cut = replaced.map(|(a, _)| (at as i64 + a - from) as usize);
+            // Notes that end in this stretch: one that began before the take
+            // and ends inside it ends where the take begins.
             let mut i = 0;
             while i < player.sounding.len() {
                 let note = player.sounding[i];
                 if map.frame_at(note.off) < to {
                     player.sounding.swap_remove(i);
-                    player.push(frame_of(note.off) as usize, 0, note_off(0, note.key));
+                    let mut off = frame_of(note.off) as usize;
+                    if let (Some(cut), Some((a, _))) = (cut, replaced) {
+                        if map.frame_at(note.on) < a {
+                            off = off.min(cut);
+                        }
+                    }
+                    player.push(off, 0, note_off(0, note.key));
                 } else {
                     i += 1;
                 }
@@ -948,10 +959,6 @@ impl Follower for Conductor {
                 .tracks
                 .get(&player.node)
                 .map_or(&[], |t| t.notes.as_slice());
-            // What a take records over is not played while it records: from
-            // the frame where that begins, in this stretch.
-            let replaced = Self::replaced_frames(recording, punch, player.armed, map, from, to);
-            let cut = replaced.map(|(a, _)| (at as i64 + a - from) as usize);
             if jumped || player.changed {
                 // Where it lands, the notes that fall before it are passed,
                 // and so are those a change of the song put behind it.

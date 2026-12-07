@@ -204,17 +204,18 @@ pub fn serving(patch: &Path) -> std::io::Result<PathBuf> {
 
 /// Take the turn at serving the patch at `patch` if no engine holds it,
 /// without waiting: `None` when one does. The system lets go of it when
-/// the engine ends, however it ends. In a folder where no file can be made
-/// it is a lock kept with the others ([`turn`]), which only engines that
-/// share a `HOME` share.
+/// the engine ends, however it ends. There is one lock for a patch, its
+/// file beside it: in a folder where it cannot be made, it is taken when
+/// it is there already, and otherwise the patch is not served, since no
+/// other lock would keep out an engine that can make it.
 pub fn try_serve(patch: &Path) -> std::io::Result<Option<Turn>> {
     let at = serving(patch)?;
-    let beside = std::fs::OpenOptions::new()
+    let made = std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)
         .write(true)
         .open(&at);
-    let file = match beside {
+    let file = match made {
         Ok(file) => file,
         Err(e)
             if matches!(
@@ -222,7 +223,7 @@ pub fn try_serve(patch: &Path) -> std::io::Result<Option<Turn>> {
                 std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ReadOnlyFilesystem
             ) =>
         {
-            lock_file(&at)?
+            std::fs::File::open(&at).map_err(|_| e)?
         }
         Err(e) => return Err(e),
     };

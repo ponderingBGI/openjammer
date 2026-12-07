@@ -823,8 +823,8 @@ pub fn serve(
     // and said like any other.
     let recorders = &mut service.player.sandbox.recorders;
     let left = recorders.settle(Instant::now() + TAKES_PATIENCE);
-    for (_, pass) in std::mem::take(&mut recorders.unmade) {
-        service.sound_takes.unmade(pass);
+    for (recorder, pass) in std::mem::take(&mut recorders.unmade) {
+        service.sound_takes.unmade(&recorder, pass);
     }
     for take in std::mem::take(&mut recorders.made) {
         for line in service.recorded(&take) {
@@ -837,12 +837,12 @@ pub fn serve(
     let patience = Instant::now() + TAKES_PATIENCE;
     while service.sound_takes.reading() && Instant::now() < patience {
         for (pass, kept, bytes) in service.sound_takes.read() {
-            service.commits.push_back(Commit::Sound(pass, kept, bytes));
+            service.queue_sound(pass, kept, bytes);
         }
         std::thread::sleep(Duration::from_millis(5));
     }
     for (pass, kept, bytes) in service.sound_takes.pair_now() {
-        service.commits.push_back(Commit::Sound(pass, kept, bytes));
+        service.queue_sound(pass, kept, bytes);
     }
     service.commit_due(true);
     if service.sound_takes.waiting() || !service.commits.is_empty() {
@@ -1157,6 +1157,52 @@ fn saved(path: &Path, known: &str) -> Result<Option<String>, String> {
         None => Err("the patch file cannot be read (it is not UTF-8 text)".to_string()),
         Some(_) => Err("the patch file is being saved, try again".to_string()),
     }
+}
+
+/// What [`Service::look_at_song`] says of a song file that read as `read`
+/// at `now`: `seen` keeps the save last read and since when, `unreadable`
+/// since when the file has not been UTF-8 text, or has been empty where
+/// the engine knows a song. A read that is not text starts the wait for a
+/// save again: what reads the same around it has not read the same for a
+/// while. An empty file is what a program that saves by emptying the file
+/// and then writing it leaves between the two, for as long as it is held
+/// up: it is taken for a save only once it has stayed empty for
+/// [`SAVE_GIVES_UP`], so that a take is not written over a save still
+/// being made.
+fn look_at(
+    read: std::io::Result<Option<String>>,
+    known: &str,
+    seen: &mut Option<(String, Instant)>,
+    unreadable: &mut Option<Instant>,
+    now: Instant,
+) -> Option<Result<bool, String>> {
+    let text = match read {
+        Ok(Some(text)) if text.is_empty() && !known.is_empty() => {
+            let since = *unreadable.get_or_insert(now);
+            if now.duration_since(since) < SAVE_GIVES_UP {
+                *seen = None;
+                return None;
+            }
+            // Emptied for good: still so since then, it is the save.
+            return settled_save(Some(text), known, seen, now).map(Ok);
+        }
+        Ok(Some(text)) => Some(text),
+        Ok(None) => {
+            *seen = None;
+            let since = *unreadable.get_or_insert(now);
+            if now.duration_since(since) < SAVE_GIVES_UP {
+                return None;
+            }
+            *unreadable = None;
+            return Some(Err(
+                "the song file cannot be read (it is not UTF-8 text)".to_string()
+            ));
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Some(Err(format!("the song file cannot be read ({e})"))),
+    };
+    *unreadable = None;
+    settled_save(text, known, seen, now).map(Ok)
 }
 
 /// The text of a file, or `None` when what it holds is not all UTF-8, as
@@ -1806,8 +1852,8 @@ impl Service {
             for problem in problems {
                 self.tell_all(&format!("problem {problem}"));
             }
-            for (_, pass) in std::mem::take(&mut self.player.sandbox.recorders.unmade) {
-                self.sound_takes.unmade(pass);
+            for (recorder, pass) in std::mem::take(&mut self.player.sandbox.recorders.unmade) {
+                self.sound_takes.unmade(&recorder, pass);
             }
             for take in std::mem::take(&mut self.player.sandbox.recorders.made) {
                 let lines = self.recorded(&take);
@@ -2379,9 +2425,12 @@ impl Service {
             lines.push(line);
             passes.extend(pass);
             // The number the track's `start` gave its recorder for it.
+            // The pass is bound to the recorder that `start` reached as it
+            // began: its sound is that one's, whatever is wired after.
             if let oj_timeline::Mark::Begin { pass: number, .. } = mark {
                 if let Some(id) = self.takes.open_id(&track) {
-                    self.sound_takes.begun(id, number);
+                    let recorder = crate::sounds::recorder_of(&self.patch, &track);
+                    self.sound_takes.begun(id, number, recorder);
                 }
             }
         }
@@ -2411,7 +2460,9 @@ impl Service {
             self.journal.spill(file, &samples);
         }
         for pass in passes {
-            match crate::sounds::recorder_of(&self.patch, &pass.track) {
+            // The recorder it began on, though an edit took it away since:
+            // what it recorded then is still the pass's sound.
+            match self.sound_takes.recorder(&pass.id).map(str::to_string) {
                 Some(recorder) => self.sound_takes.ended(&recorder, pass.clone()),
                 None => self.sound_takes.dropped(&pass.id),
             }
@@ -2419,7 +2470,7 @@ impl Service {
         }
         self.sound_takes.pair();
         for (pass, kept, bytes) in self.sound_takes.read() {
-            self.commits.push_back(Commit::Sound(pass, kept, bytes));
+            self.queue_sound(pass, kept, bytes);
         }
         self.commit_due(false);
         let settled = !self.takes.busy() && !self.sound_takes.waiting() && self.commits.is_empty();
@@ -2447,6 +2498,22 @@ impl Service {
         for problem in problems {
             self.tell_all(&format!("problem {problem}"));
         }
+    }
+
+    /// Queue the sound of a pass to go into the song. The journal says
+    /// first which WAV file beside the patch is its whole take, so that an
+    /// engine killed while it waits for the song recovers it whole.
+    fn queue_sound(
+        &mut self,
+        pass: oj_timeline::take::Pass,
+        kept: Result<oj_timeline::take::Kept, String>,
+        bytes: Option<oj_core::Blob>,
+    ) {
+        if let Ok(kept) = &kept {
+            let line = oj_timeline::take::wav_line(&pass.id, &kept.hash, &kept.file_name);
+            self.journal.write(vec![line]);
+        }
+        self.commits.push_back(Commit::Sound(pass, kept, bytes));
     }
 
     /// Put the passes waiting into the song, in order. Without `wait`, one
@@ -2506,25 +2573,8 @@ impl Service {
     /// while. A file that is not all UTF-8 is being written too, until it
     /// has been for [`SAVE_GIVES_UP`]: then it cannot be read.
     fn look_at_song(&mut self, file: &Path, known: &str) -> Option<Result<bool, String>> {
-        let now = Instant::now();
-        let text = match read_text(file) {
-            Ok(Some(text)) => Some(text),
-            Ok(None) => {
-                let since = *self.song_unreadable.get_or_insert(now);
-                if now.duration_since(since) < SAVE_GIVES_UP {
-                    return None;
-                }
-                self.song_unreadable = None;
-                return Some(Err(
-                    "the song file cannot be read (it is not UTF-8 text)".to_string()
-                ));
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-            Err(e) => return Some(Err(format!("the song file cannot be read ({e})"))),
-        };
-        self.song_unreadable = None;
-        let seen = settled_save(text, known, &mut self.song_seen, now);
-        seen.map(Ok)
+        let (seen, unreadable) = (&mut self.song_seen, &mut self.song_unreadable);
+        look_at(read_text(file), known, seen, unreadable, Instant::now())
     }
 
     /// Put one pass into the song and play it, and tell everyone.
@@ -4866,6 +4916,54 @@ mod tests {
             Some(true)
         );
         assert!(seen.is_none());
+    }
+
+    #[test]
+    fn a_save_read_again_after_half_a_character_is_waited_for_from_then() {
+        let now = Instant::now();
+        let (mut seen, mut unreadable) = (None, None);
+        let known = "node song song\n";
+        let saved = "node song song name=\"S\"\n".to_string();
+        let mut look = |read: Option<&str>, at| {
+            let read = Ok(read.map(str::to_string));
+            look_at(read, known, &mut seen, &mut unreadable, at)
+        };
+        assert_eq!(look(Some(&saved), now), None);
+        // Half a character, and then the same text again a while later: it
+        // has read the same only since then.
+        assert_eq!(look(None, now + SAVE_SETTLES / 2), None);
+        let back = now + SAVE_SETTLES * 2;
+        assert_eq!(look(Some(&saved), back), None);
+        assert_eq!(look(Some(&saved), back + SAVE_SETTLES), Some(Ok(true)));
+        // Never text for long enough, it cannot be read.
+        assert_eq!(look(None, back), None);
+        assert!(matches!(look(None, back + SAVE_GIVES_UP), Some(Err(_))));
+    }
+
+    #[test]
+    fn a_song_file_emptied_by_a_save_is_waited_for_before_a_take_is_written() {
+        let now = Instant::now();
+        let (mut seen, mut unreadable) = (None, None);
+        let known = "node song song\n";
+        let mut look = |read: &str, at| {
+            let read = Ok(Some(read.to_string()));
+            look_at(read, known, &mut seen, &mut unreadable, at)
+        };
+        // Emptied, and held up before it is written: not a save yet.
+        assert_eq!(look("", now), None);
+        assert_eq!(look("", now + SAVE_SETTLES * 4), None);
+        assert_eq!(look("", now + SAVE_GIVES_UP / 2), None);
+        // Written: that is the save, once it reads the same for a while.
+        let saved = "node song song name=\"S\"\n";
+        let at = now + SAVE_GIVES_UP / 2 + SAVE_SETTLES;
+        assert_eq!(look(saved, at), None);
+        assert_eq!(look(saved, at + SAVE_SETTLES), Some(Ok(true)));
+        // A song emptied for good is its save, after a while.
+        let later = now + SAVE_GIVES_UP * 2;
+        assert_eq!(look("", later), None);
+        let gone = later + SAVE_GIVES_UP;
+        assert_eq!(look("", gone), None);
+        assert_eq!(look("", gone + SAVE_SETTLES), Some(Ok(true)));
     }
 
     fn null(device: &str) -> sound::Settings {

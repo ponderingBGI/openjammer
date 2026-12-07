@@ -161,6 +161,10 @@ pub struct Recording {
     passes: BTreeMap<String, u32>,
     /// The highest such number given yet.
     newest: u32,
+    /// The recorder each open or ended pass was begun on, by number: the
+    /// one its track's `start` led to when the pass began. Only its take
+    /// is the pass's, however the patch is wired since.
+    bound: BTreeMap<u32, String>,
     /// Passes that ended, waiting for their take, by pass number.
     waiting: BTreeMap<u32, Waiting>,
     /// Takes made before their pass ended, by pass number.
@@ -211,9 +215,22 @@ impl Recording {
     /// The pass named `pass` began, numbered `number` (see
     /// [`oj_timeline::Mark::Begin`]): a recorder's take for it carries
     /// that number.
-    pub fn begun(&mut self, pass: &str, number: u32) {
+    pub fn begun(&mut self, pass: &str, number: u32, recorder: Option<String>) {
         self.passes.insert(pass.to_string(), number);
         self.newest = self.newest.max(number);
+        if let Some(recorder) = recorder {
+            // A take that came first from another recorder is not its.
+            if self.takes.get(&number).is_some_and(|t| t.node != recorder) {
+                self.takes.remove(&number);
+            }
+            self.bound.insert(number, recorder);
+        }
+    }
+
+    /// The recorder the pass named `pass` was begun on, if one was.
+    pub fn recorder(&self, pass: &str) -> Option<&str> {
+        let number = self.passes.get(pass)?;
+        self.bound.get(number).map(String::as_str)
     }
 
     /// A pass recorded as sound by `recorder` ended.
@@ -242,6 +259,10 @@ impl Recording {
         let Some(n) = take.pass else {
             return;
         };
+        // A take of another recorder the same `start` began is not its.
+        if self.bound.get(&n).is_some_and(|r| *r != take.node) {
+            return;
+        }
         let known = self.passes.values().any(|p| *p == n);
         // One for a pass not begun yet is kept for it; one for a pass that
         // is gone, or not ours, is not.
@@ -256,11 +277,16 @@ impl Recording {
         if let Some(n) = self.passes.remove(pass) {
             self.takes.remove(&n);
             self.unmade.remove(&n);
+            self.bound.remove(&n);
         }
     }
 
     /// The recorder of the pass numbered `number` makes no take of it.
-    pub fn unmade(&mut self, number: u32) {
+    pub fn unmade(&mut self, recorder: &str, number: u32) {
+        // Another recorder the same `start` reached says nothing of it.
+        if self.bound.get(&number).is_some_and(|r| r != recorder) {
+            return;
+        }
         if number > self.newest || self.passes.values().any(|p| *p == number) {
             self.unmade.insert(number);
         }
@@ -308,6 +334,7 @@ impl Recording {
     fn forget(&mut self, n: u32) -> Option<Waiting> {
         let waiting = self.waiting.remove(&n)?;
         self.passes.remove(&waiting.pass.id);
+        self.bound.remove(&n);
         Some(waiting)
     }
 
@@ -432,7 +459,7 @@ impl Recording {
             let Some(number) = self.passes.get(&pass).copied() else {
                 continue;
             };
-            let Some(recorder) = recorder_of(patch, &track) else {
+            let Some(recorder) = self.bound.get(&number).cloned() else {
                 continue;
             };
             let Some(live) = recorders.live(&recorder) else {
@@ -509,7 +536,7 @@ mod tests {
     #[test]
     fn a_pass_gets_the_take_begun_for_it_and_not_one_its_recorder_made_on_its_own() {
         let mut recording = Recording::default();
-        recording.begun("p-1", 1);
+        recording.begun("p-1", 1, None);
         // The recorder's own take, from its gate, while the pass records.
         recording.made(take(None, 10, Some(Ok(()))));
         recording.ended("rec", pass("p-1"));
@@ -526,12 +553,12 @@ mod tests {
     #[test]
     fn a_pass_whose_take_will_not_come_does_not_take_another() {
         let mut recording = Recording::default();
-        recording.begun("p-1", 1);
+        recording.begun("p-1", 1, None);
         recording.ended("rec", pass("p-1"));
-        recording.begun("p-2", 2);
+        recording.begun("p-2", 2, None);
         recording.ended("rec", pass("p-2"));
         // The recorder was recording something else when pass 1 began.
-        recording.unmade(1);
+        recording.unmade("rec", 1);
         recording.made(take(Some(2), 20, Some(Ok(()))));
         let out = read(&mut recording, 2);
         assert_eq!(out.len(), 2);
@@ -545,11 +572,11 @@ mod tests {
     fn a_take_of_a_pass_still_open_is_not_given_to_one_that_ended() {
         let mut recording = Recording::default();
         // Pass 1 ends with no take of its own.
-        recording.begun("p-1", 1);
+        recording.begun("p-1", 1, None);
         recording.ended("rec", pass("p-1"));
         // Pass 2's take ends at the recorder's limit while pass 2 is open:
         // pass 1 gets none of it, and none of its own will come.
-        recording.begun("p-2", 2);
+        recording.begun("p-2", 2, None);
         recording.made(take(Some(2), 20, Some(Ok(()))));
         let out = read(&mut recording, 1);
         assert_eq!(out.len(), 1);
@@ -566,7 +593,7 @@ mod tests {
     fn a_take_that_comes_before_its_pass_began_is_kept_for_it_and_one_for_a_gone_pass_is_not() {
         let mut recording = Recording::default();
         recording.made(take(Some(1), 10, Some(Ok(()))));
-        recording.begun("p-1", 1);
+        recording.begun("p-1", 1, None);
         recording.ended("rec", pass("p-1"));
         assert_eq!(read(&mut recording, 1).len(), 1);
         // A late take of pass 1, which was paired: let go.
@@ -575,11 +602,33 @@ mod tests {
     }
 
     #[test]
+    fn a_pass_takes_only_from_the_recorder_it_began_on() {
+        let other = |n: u32, frames: usize| Take {
+            node: "rec2".into(),
+            ..take(Some(n), frames, Some(Ok(())))
+        };
+        let mut recording = Recording::default();
+        // Its `start` reaches two recorders; `rec` is the track's. The
+        // other's take comes first, before the pass is known, then after.
+        recording.made(other(1, 30));
+        recording.begun("p-1", 1, Some("rec".into()));
+        assert_eq!(recording.recorder("p-1"), Some("rec"));
+        recording.made(take(Some(1), 20, Some(Ok(()))));
+        recording.made(other(1, 40));
+        // The other says it made none: that is not the pass's recorder.
+        recording.unmade("rec2", 1);
+        recording.ended("rec", pass("p-1"));
+        let out = read(&mut recording, 1);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].1.as_ref().unwrap().frames, 20);
+    }
+
+    #[test]
     fn a_take_whose_file_could_not_be_kept_is_not_put_in_the_song_and_order_holds() {
         let mut recording = Recording::default();
-        recording.begun("p-1", 1);
+        recording.begun("p-1", 1, None);
         recording.ended("rec", pass("p-1"));
-        recording.begun("p-2", 2);
+        recording.begun("p-2", 2, None);
         recording.ended("rec", pass("p-2"));
         // The first is read on a thread; the second is known at once to
         // have no file, and still comes after it.

@@ -949,6 +949,19 @@ fn a_note_that_begins_after_a_punch_that_ends_inside_its_block_ends_when_it_ends
 }
 
 #[test]
+fn a_note_held_into_the_block_where_a_punch_begins_ends_at_the_punch() {
+    // The note runs from beat 0 to tick 961 (frame 24,025); the punch
+    // begins at beat 1 (frame 24,000), in the same block of 50 where the
+    // note would end.
+    let mut run = Run::new(&song(&[(0, 961, 50)]), settings(120.0));
+    run.armed = true;
+    run.conductor.record(true, Some((1.0, 2.0)));
+    run.play(48_000, 50);
+    assert_eq!(run.ons(), [(0, 50)]);
+    assert_eq!(run.offs(), [(24_000, 50)]);
+}
+
+#[test]
 fn a_track_whose_arm_comes_after_its_transport_ran_records_as_its_transport_played() {
     // The note at beat 1 falls on the first frame of a block whose arm its
     // transport read as off, and the track as on: it plays, and is not

@@ -351,6 +351,7 @@ pub fn recover(patch: &Path) -> Recovered {
     let song = file(patch);
     let mut said = Vec::new();
     let mut spills = Vec::new();
+    let wavs = oj_timeline::take::wavs(&text);
     for pass in oj_timeline::take::recover(&text) {
         let notes = commit(&song, &pass, None);
         if notes.is_ok() {
@@ -359,33 +360,46 @@ pub fn recover(patch: &Path) -> Recovered {
                 .push(oj_timeline::take::kept_line(&pass.id, false));
         }
         let mut committed = notes.map(|made| made.map(|_| format!("{}.clip", pass.id)));
-        // Its sound, from what was kept of it beside the journal.
-        if let Some(recorded) = &pass.sound {
-            let spill = oj_timeline::journal::spill_file(&journal, &pass.id);
-            match recover_sound(patch, &spill, recorded) {
-                Ok(Some((kept, wav))) => {
-                    let sound = commit_sound(&song, &blobs, &pass, &kept, Some(&wav), None);
-                    if sound.is_ok() {
-                        in_song
-                            .borrow_mut()
-                            .push(oj_timeline::take::kept_line(&pass.id, true));
-                    }
-                    committed = match (committed, sound) {
-                        (Err(e), _) | (_, Err(e)) => Err(e),
-                        (Ok(_), Ok(Some(_))) => Ok(Some(pass.sound_clip())),
-                        (made, Ok(None)) => made,
-                    };
+        // Its sound: the whole take, when it was made and is still there,
+        // or what was kept of it beside the journal as it recorded.
+        let whole = wavs.get(&pass.id).and_then(|(hash, name)| {
+            let bytes = std::fs::read(blobs.join(crate::hash::hex(hash))).ok()?;
+            let kept = (crate::hash::of(&bytes) == *hash)
+                .then(|| kept(*hash, name, &bytes).ok())
+                .flatten()?;
+            Some((kept, bytes))
+        });
+        let spill = oj_timeline::journal::spill_file(&journal, &pass.id);
+        if pass.sound.is_some() || whole.is_some() {
+            spills.push(spill.clone());
+        }
+        let found = match (whole, &pass.sound) {
+            (Some(whole), _) => Ok(Some(whole)),
+            (None, Some(recorded)) => recover_sound(patch, &spill, recorded),
+            (None, None) => Ok(None),
+        };
+        match found {
+            Ok(Some((kept, wav))) => {
+                let sound = commit_sound(&song, &blobs, &pass, &kept, Some(&wav), None);
+                if sound.is_ok() {
+                    in_song
+                        .borrow_mut()
+                        .push(oj_timeline::take::kept_line(&pass.id, true));
                 }
-                Ok(None) => {}
-                Err(why) => {
-                    said.push(format!(
-                        "the sound of a take on the track {} could not be recovered: {why}",
-                        pass.track
-                    ));
-                    return kept_for_later(said);
-                }
+                committed = match (committed, sound) {
+                    (Err(e), _) | (_, Err(e)) => Err(e),
+                    (Ok(_), Ok(Some(_))) => Ok(Some(pass.sound_clip())),
+                    (made, Ok(None)) => made,
+                };
             }
-            spills.push(spill);
+            Ok(None) => {}
+            Err(why) => {
+                said.push(format!(
+                    "the sound of a take on the track {} could not be recovered: {why}",
+                    pass.track
+                ));
+                return kept_for_later(said);
+            }
         }
         match committed {
             Ok(Some(clip)) => said.push(format!(
@@ -415,6 +429,11 @@ pub fn recover(patch: &Path) -> Recovered {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
         Err(e) => {
             said.push(format!("{}: {e}", journal.display()));
+            // It is read again next time: what is in the song now is not
+            // put there again, after someone took it away.
+            if let Err(e) = oj_timeline::journal::add(&journal, &in_song.borrow()) {
+                said.push(format!("{}: {e}", journal.display()));
+            }
             false
         }
     };

@@ -247,13 +247,18 @@ fn write(file: &Path, rx: Receiver<Message>, say: Sender<String>) {
                     if let Some(f) = &mut open {
                         let mut text = lines.join("\n");
                         text.push('\n');
-                        if let Err(e) = f.write_all(text.as_bytes()) {
-                            let why = format!("{}: {e}", file.display());
-                            if !failed {
+                        if let Err(e) = append(f, text.as_bytes()) {
+                            // What part of the lines got there is taken
+                            // back, and the journal opened again for the
+                            // next ones, after its last whole line: they
+                            // are never joined to a line cut short. What
+                            // was lost is said until the journal is cleared.
+                            open = None;
+                            if !lost.contains_key(file) {
+                                let why = format!("{}: {e}", file.display());
                                 let _ = say.send(why.clone());
+                                lost.insert(file.to_path_buf(), why);
                             }
-                            failed = true;
-                            lost.entry(file.to_path_buf()).or_insert(why);
                         }
                         wrote = true;
                     }
@@ -276,6 +281,12 @@ fn write(file: &Path, rx: Receiver<Message>, say: Sender<String>) {
                 }
                 Message::Sync(done) => waiting.push(done),
                 Message::Spill(path, bytes) => {
+                    // A file of sound that lost samples is not added to
+                    // again: what follows would not follow what it holds.
+                    // What it holds up to there stays, to be recovered.
+                    if lost.contains_key(&path) {
+                        continue;
+                    }
                     if spilling.as_ref().is_none_or(|(at, _)| *at != path) {
                         // The file left behind is flushed until it is.
                         if let Some(left) = spilling.take() {
@@ -298,18 +309,19 @@ fn write(file: &Path, rx: Receiver<Message>, say: Sender<String>) {
                             }
                         }
                     }
-                    match &mut spilling {
-                        Some((at, f)) if *at == path => {
-                            if let Err(e) = f.write_all(&bytes) {
-                                if !lost.contains_key(at) {
-                                    let why = format!("{}: {e}", at.display());
-                                    let _ = say.send(why.clone());
-                                    lost.insert(at.clone(), why);
+                    if let Some((at, f)) = spilling.as_mut().filter(|(at, _)| *at == path) {
+                        if let Err(e) = append(f, &bytes) {
+                            let why = format!("{}: {e}", at.display());
+                            let _ = say.send(why.clone());
+                            lost.insert(at.clone(), why);
+                            // Kept to be flushed: what it holds is whole.
+                            if let Some(left) = spilling.take() {
+                                if !unflushed.iter().any(|(at, _)| *at == left.0) {
+                                    unflushed.push(left);
                                 }
                             }
-                            wrote = true;
                         }
-                        _ => {}
+                        wrote = true;
                     }
                 }
                 Message::Remove(path) => {
@@ -375,6 +387,16 @@ fn write(file: &Path, rx: Receiver<Message>, say: Sender<String>) {
             let _ = done.send(answer);
         }
     }
+}
+
+/// Add `bytes` to the end of `f`, or, when that fails, leave none of them
+/// there: a write cut short (a disk that filled) is taken back, so that the
+/// file ends where its last whole write did.
+fn append(f: &mut std::fs::File, bytes: &[u8]) -> std::io::Result<()> {
+    let before = f.metadata()?.len();
+    f.write_all(bytes).inspect_err(|_| {
+        let _ = f.set_len(before);
+    })
 }
 
 /// Add `lines` to the journal `file` that is there, at once and not by

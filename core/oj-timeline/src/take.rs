@@ -317,6 +317,7 @@ pub fn recover(journal: &str) -> Vec<Pass> {
             in_song.insert((id.to_string(), *what));
         }
     }
+    let wavs = wavs(journal);
     passes.retain_mut(|pass| {
         let notes = in_song.contains(&(pass.id.clone(), "notes"));
         let sound = in_song.contains(&(pass.id.clone(), "sound"));
@@ -326,9 +327,41 @@ pub fn recover(journal: &str) -> Vec<Pass> {
         if sound {
             pass.sound = None;
         }
-        !((notes || sound) && pass.notes.is_empty() && pass.sound.is_none())
+        let wav = !sound && wavs.contains_key(&pass.id);
+        !((notes || sound) && pass.notes.is_empty() && pass.sound.is_none() && !wav)
     });
     passes
+}
+
+/// The journal line that says the whole take of the pass `id` is the WAV
+/// file of SHA-256 `hash` beside the patch, called `name`: written once it
+/// is, and before it goes into the song, so that a pass whose sound waited
+/// for the song when the engine was killed is recovered from it, whole.
+pub fn wav_line(id: &str, hash: &[u8; 32], name: &str) -> String {
+    let hex: String = hash.iter().map(|b| format!("{b:02x}")).collect();
+    format!("wav {id} {hex} {name}")
+}
+
+/// What the `wav` lines of a journal say (see [`wav_line`]): the hash and
+/// name of each pass's take, by pass.
+pub fn wavs(journal: &str) -> std::collections::BTreeMap<String, ([u8; 32], String)> {
+    let whole = journal.rfind('\n').map_or("", |at| &journal[..=at]);
+    let mut out = std::collections::BTreeMap::new();
+    for line in whole.lines() {
+        if let ["wav", id, hex, name] = line.split_whitespace().collect::<Vec<_>>().as_slice() {
+            let mut hash = [0u8; 32];
+            let read = hex.len() == 64
+                && (0..32).all(|i| {
+                    u8::from_str_radix(&hex[2 * i..2 * i + 2], 16)
+                        .map(|b| hash[i] = b)
+                        .is_ok()
+                });
+            if read {
+                out.insert(id.to_string(), (hash, name.to_string()));
+            }
+        }
+    }
+    out
 }
 
 /// The journal line that says what of the pass `id` is in the song: its

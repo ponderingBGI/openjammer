@@ -1080,6 +1080,41 @@ fn a_take_that_ends_while_an_editor_is_half_way_through_a_character_waits_for_th
 }
 
 #[test]
+fn a_take_whose_recorder_is_unwired_after_it_recorded_still_goes_into_the_song() {
+    let scratch = Scratch::new("audio-unwired");
+    let path = scratch.write(
+        "p.oj",
+        &SOUND.replace("rec audio.recorder", "rec audio.recorder seconds=0.2"),
+    );
+    scratch.write("p.oj.song", "node song song ppq=960\nnode bass track\n");
+    let _serving = Serving::start(&path);
+    let mut one = Client::new(&path);
+    let other = Client::new(&path);
+    assert!(one.ask("record on").1);
+    assert!(one.ask("transport play").1);
+    other.until("transport t playing");
+    // The recorder reaches its length while the pass records on.
+    other.until("recorded rec ");
+    // Then it is wired away from the track, and the pass ends.
+    assert!(one.ask("unwire rec.start").1);
+    assert!(one.ask("unwire rec.stop").1);
+    assert!(one.ask("transport stop").1);
+    other.until("took bass ");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let (lines, _) = one.ask("song");
+        if lines.iter().any(|l| l.contains(".sound clip ")) {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the take's sound is not in the song: {lines:?}"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
 fn a_second_engine_neither_serves_nor_recovers_a_patch_being_served() {
     let scratch = Scratch::new("second-engine");
     let path = scratch.write("p.oj", RECORDING);
@@ -1094,10 +1129,8 @@ fn a_second_engine_neither_serves_nor_recovers_a_patch_being_served() {
     // patch's folder, from another working folder.
     let home = scratch.0.join("other-home");
     std::fs::create_dir_all(&home).unwrap();
-    let link = scratch.0.with_extension("link");
-    let _ = std::fs::remove_file(&link);
-    std::os::unix::fs::symlink(&scratch.0, &link).unwrap();
-    let ways = [
+    #[cfg_attr(not(unix), allow(unused_mut))]
+    let mut ways = vec![
         (
             path.clone(),
             std::env::var_os("HOME").unwrap_or_default(),
@@ -1108,8 +1141,16 @@ fn a_second_engine_neither_serves_nor_recovers_a_patch_being_served() {
             home.clone().into_os_string(),
             scratch.0.clone(),
         ),
-        (PathBuf::from("p.oj"), home.into_os_string(), link.clone()),
     ];
+    // A link to the folder is made only where links are plain to make.
+    #[cfg(unix)]
+    let link = {
+        let link = scratch.0.with_extension("link");
+        let _ = std::fs::remove_file(&link);
+        std::os::unix::fs::symlink(&scratch.0, &link).unwrap();
+        ways.push((PathBuf::from("p.oj"), home.into_os_string(), link.clone()));
+        link
+    };
     for (patch, home, dir) in ways {
         let second = std::process::Command::new(env!("CARGO_BIN_EXE_oj"))
             .arg("serve")
@@ -1128,6 +1169,7 @@ fn a_second_engine_neither_serves_nor_recovers_a_patch_being_served() {
             song
         );
     }
+    #[cfg(unix)]
     std::fs::remove_file(&link).unwrap();
 }
 
@@ -1276,6 +1318,54 @@ fn a_short_punch_gets_its_own_sound_and_not_a_take_its_recorder_made_on_its_own(
     let song = std::fs::read_to_string(scratch.0.join("p.oj.song")).unwrap();
     let frames = set_on(&song, &source, "frames").unwrap();
     assert!(frames <= 128.0, "{frames} frames: {song}");
+}
+
+#[test]
+fn a_take_whose_sound_waits_for_the_song_when_the_engine_is_killed_is_recovered_whole() {
+    let scratch = Scratch::new("audio-wait-killed");
+    let path = scratch.write("p.oj", SOUND);
+    let song = scratch.write("p.oj.song", "node song song ppq=960\nnode bass track\n");
+    let serving = Serving::start(&path);
+    let mut one = Client::new(&path);
+    let other = Client::new(&path);
+    // Someone holds the song while a punch of 24 frames is recorded: too
+    // short for anything of it to be kept beside the journal as it records.
+    let turn = oj::turn(&song).unwrap();
+    assert!(one.ask("record on punch=1-1.001").1);
+    assert!(one.ask("transport play").1);
+    let recorded = other.until("recorded rec ");
+    let journal = scratch.0.join("p.oj.song.take");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !std::fs::read_to_string(&journal)
+        .unwrap_or_default()
+        .contains("\nwav ")
+    {
+        assert!(
+            Instant::now() < deadline,
+            "the take's file is not in the journal"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // The engine is killed while the take waits for the song.
+    drop((one, other));
+    kill(serving, &path);
+    drop(turn);
+    assert!(!std::fs::read_to_string(&song).unwrap().contains(".sound"));
+    // Its next start puts the whole take in the song.
+    let _serving = Serving::start(&path);
+    let mut one = Client::new(&path);
+    let (lines, _) = one.ask("song");
+    let hash = recorded.split_whitespace().nth(2).unwrap();
+    let hash = hash.trim_start_matches("blob:").split(':').next().unwrap();
+    assert!(
+        lines.iter().any(|l| l.contains(".sound clip ")),
+        "{lines:?}"
+    );
+    assert!(
+        lines.iter().any(|l| l.contains(hash)),
+        "{recorded} {lines:?}"
+    );
+    assert!(!journal.exists());
 }
 
 #[test]
