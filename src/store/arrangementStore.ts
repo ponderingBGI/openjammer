@@ -163,7 +163,7 @@ export interface SongTransportDriver {
      * Arm a track for recording, or disarm it. Returns why it cannot be,
      * in words for the player, or `null`. Absent: this transport records nothing.
      */
-    arm?: (arr: Arrangement, trackId: string, on: boolean) => string | null;
+    arm?: (arr: Arrangement, trackId: string, on: boolean, as?: 'midi' | 'audio') => string | null;
     /**
      * Record the armed tracks from `tick`, inside `punch` (ticks) when one is
      * given: recording starts, then play. Throws with words for the player.
@@ -458,7 +458,8 @@ export interface ArrangementStore {
     setPunchEnabled: (on: boolean) => void;
     setClick: (on: boolean) => void;
     setCountIn: (bars: 0 | 1 | 2) => void;
-    armTrack: (trackId: string, on: boolean) => { ok: boolean; message?: string };
+    /** Arm a track or disarm it; `as` asks for MIDI or sound where the track could record either. */
+    armTrack: (trackId: string, on: boolean, as?: 'midi' | 'audio') => { ok: boolean; message?: string };
     record: () => Promise<void>;
     receiveTransportFrame: (frame: TransportFrame) => void;
     /** Visual interpolation from the last complete engine snapshot. */
@@ -1064,12 +1065,12 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
             if (arr && get().isPlaying) republishPreview(arr, get().currentTick(), () => get().stop());
         },
 
-        armTrack: (trackId, on) => {
+        armTrack: (trackId, on, as) => {
             const arr = get().arrangement;
             const track = arr?.tracks.find((item) => (item.id ?? item.ref) === trackId);
             if (!arr || !track) return { ok: false, message: `Track ${trackId} was not found.` };
             if (songTransport) {
-                const refused = songTransport.arm ? songTransport.arm(arr, trackId, on) : songTransport.lacks('record');
+                const refused = songTransport.arm ? songTransport.arm(arr, trackId, on, as) : songTransport.lacks('record');
                 if (refused) {
                     set({ recordError: refused });
                     return { ok: false, message: refused };

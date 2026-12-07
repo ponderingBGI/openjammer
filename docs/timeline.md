@@ -13,9 +13,10 @@ For the agent's callable contract, see [agent-tools.md](agent-tools.md).
 
 On the core the arrangement and the piano roll edit the song the engine keeps beside the
 served patch (`<patch>.song`, see "The timeline" in `core/README.md`), and the patch's
-transport plays it. Recording MIDI, loop takes, punch in and out, the click and count-in
-work on the core (see "Recording" below). What this page says about the mixer, automation,
-audio clips and audio recording, and exporting a finished file is not on the core yet:
+transport plays it. Recording MIDI and audio, loop takes, punch in and out, the click and
+count-in work on the core (see "Recording" below), and recorded audio clips play and are
+drawn with their waveform. What this page says about the mixer, automation, bringing audio
+files into the song, and exporting a finished file is not on the core yet:
 those controls are hidden or disabled there and say so. A track added on the core
 gets a `timeline.track` node, an `audio.poly` voice and an `audio.out` in the patch; its
 instrument is changed on the canvas. Tempo and meter are the transport's. Song nodes the
@@ -526,8 +527,22 @@ inside the punch. Every note is also a line of a journal beside the song
 engine being killed: the next start makes it into the song and says so. The click is an
 `audio.click` into its own `audio.out`, muted when the click is off; count-in is the
 transport's (`transport count N`) and is heard through a second `audio.click` whose level
-is the transport's `counting`. Recording from a pad or a key binding, and audio takes, are
-not on the core yet.
+is the transport's `counting`. Recording from a pad or a key binding is not on the core yet.
+
+**Audio on the core.** **Record audio** on an empty song arms its track for sound: the
+page adds an `audio.in`, an `audio.recorder` (`<track>-rec`, `seconds=600`) whose `start`
+and `stop` come from the track's `start` and `stop` triggers, and an `audio.out`
+(`<track>-sound`) for the track's `audio` output; the track then shows the recorder as its
+ref. Each pass starts and stops the recorder on its exact frames, and the take becomes an
+`audio` source in the song (its bytes a blob beside the patch, its id from its content, its
+waveform peaks in the song) and a clip placed where the pass began, one step of undo like a
+MIDI take. The track's `audio` output plays the audio clips through the transport's tempo
+map, at the sound's own speed; sounds are read and decoded off the audio thread. While a
+pass records, what the recorder holds is kept beside the journal
+(`<patch>.song.take.<pass>.f32`), so a killed engine's take is recovered on the next start.
+There is no input latency compensation, no fades, and no input chooser per track yet (the
+first `audio.in` is used); taking the recorder away on the canvas makes it a MIDI track
+again.
 
 The compact `×N` layer badge is not a comp editor. **Take-lane expansion and comping UI are
 still pending**; the stored layers and clip verbs are the seam that future UI will use.

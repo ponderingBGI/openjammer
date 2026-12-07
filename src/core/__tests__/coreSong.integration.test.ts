@@ -253,6 +253,61 @@ describe.skipIf(!OJ)('the arrangement on a served patch', () => {
         await until('disarmed', () => patchNow().nodes.get('track-1')?.sets.get('arm') === '0');
     });
 
+    it('records the sound of a track armed for audio into an audio clip, one step of undo', async () => {
+        const store = useArrangementStore.getState();
+        expect(store.armTrack('track-1', true, 'audio')).toEqual({ ok: true });
+        // A recorder fed by the input, started and stopped by the track's passes.
+        const patch = await until('the recorder wired', () => {
+            const now = patchNow();
+            return now.nodes.get('track-1')?.sets.get('arm') === '1' && now.wires.has('track-1-rec.start') ? now : undefined;
+        });
+        expect(patch.wires.get('track-1-rec.stop')).toBe('track-1.stop');
+        expect(patch.nodes.get(patch.wires.get('track-1-rec.audio')!.split('.')[0]!)?.kind).toBe('audio.in');
+        await until('armed here', () => useArrangementStore.getState().armedTrackIds.includes('track-1'));
+        // The track shows its recorder, and records sound.
+        await until('an audio track', () => useArrangementStore.getState().arrangement?.tracks[0]?.ref === 'track-1-rec');
+        store.seek(0);
+        for (let tries = 0; !(await other.transport('', 'clock')).lines[0]?.rest.includes('position=0.000000'); tries++) {
+            if (tries > 500) throw new Error('timed out waiting for the transport at beat 0');
+            await wait(20);
+        }
+        await useArrangementStore.getState().record();
+        await wait(500);
+        useArrangementStore.getState().stop();
+        const take = await until('the sound in the arrangement', () => {
+            const arr = useArrangementStore.getState().arrangement;
+            const clips = arr?.tracks[0]?.clips ?? [];
+            return clips.find((clip) => arr?.sources?.[clip.sourceId]?.kind === 'audio');
+        });
+        const source = useArrangementStore.getState().arrangement!.sources![take.sourceId]!;
+        expect(source.kind).toBe('audio');
+        if (source.kind !== 'audio') return;
+        expect(take.sourceId).toBe(`src:audio:${source.assetId}`);
+        expect(source.sampleRate).toBe(48000);
+        expect(source.frames).toBeGreaterThan(4800);
+        expect(source.peaks).toHaveLength(512);
+        expect(take.startTick).toBe(0);
+        // It ends before the riff at beat 2: no layer.
+        expect(take.layerIndex).toBeUndefined();
+        // The clip is as long as the sound, to a block.
+        const ticks = (source.frames / 24000) * 960;
+        expect(Math.abs(take.lengthTick - ticks)).toBeLessThanOrEqual(3);
+        // One undo takes it out of the song, redo puts it back.
+        const clipNode = [...songFile()!.nodes].find(([, n]) => n.kind === 'clip' && n.sets.get('source')?.includes('src_3aaudio'))![0];
+        useArrangementStore.getState().undo();
+        await until('the sound gone from the file', () => !songFile()?.nodes.has(clipNode));
+        useArrangementStore.getState().redo();
+        await until('the sound back in the file', () => songFile()?.nodes.has(clipNode));
+        // Left as it was found, for the tests that follow.
+        useArrangementStore.getState().undo();
+        await until('the sound gone again', () => !songFile()?.nodes.has(clipNode));
+        expect(useArrangementStore.getState().armTrack('track-1', false).ok).toBe(true);
+        await until('disarmed', () => patchNow().nodes.get('track-1')?.sets.get('arm') === '0');
+        // Its recorder taken away on the canvas, it is the instrument's track again.
+        expect((await other.edit(['del track-1-rec'])).ok).toBe(true);
+        await until('a MIDI track again', () => useArrangementStore.getState().arrangement?.tracks[0]?.ref === 'track-1-voice');
+    }, 60_000);
+
     it('turns the click and the count-in on through the transport', async () => {
         const store = useArrangementStore.getState();
         store.setClick(true);

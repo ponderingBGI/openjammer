@@ -26,18 +26,19 @@
  * the transport's, heard through `audio.click` nodes this page makes once.
  *
  * What the song does not hold yet is not offered on the core (the mixer,
- * automation, audio clips): see `CORE_SONG_LACKS`.
+ * automation, audio files brought in from outside): see `CORE_SONG_LACKS`.
  */
 
 import { setSongTransportDriver, songTransportDriven, useArrangementStore, type SongTransportDriver } from '../store/arrangementStore';
 import { buildTempoMap, tickToSample } from '../song/tempoMap';
-import type { Arrangement, ArrangementClip, ArrangementTrack, Location, LocationKind, MidiSource } from '../song/types';
+import type { Arrangement, ArrangementClip, ArrangementTrack, AudioSource, Location, LocationKind, MidiSource, Source } from '../song/types';
 import type { CoreSession } from './CoreSession';
 import { cloneDoc, emptyDoc, formatNumber, parseConst, quoteText, splitRef, type CoreConst, type CoreDoc, type CoreNode } from './protocol';
 import { firstTransport, isRolling, parseTransportLine, TRANSPORT_KIND, type CoreTransportStatus } from './coreTransport';
 import { useCoreRuntime } from './coreRuntime';
 import { arrangementId, CORE_SONG_LACKS, setSongNames, songId, songNames, type SongNames } from './coreSongNotes';
 import { useHistoryStore } from '../store/historyStore';
+import { trackRecordKind } from '../song/recording';
 
 /** The host kind that plays one track of the song. */
 export const TRACK_KIND = 'timeline.track';
@@ -45,6 +46,10 @@ export const TRACK_KIND = 'timeline.track';
 /** The voice and the output a track added on the core gets. */
 export const TRACK_VOICE_KIND = 'audio.poly';
 export const TRACK_OUT_KIND = 'audio.out';
+/** What records a track's sound. */
+export const RECORDER_KIND = 'audio.recorder';
+/** What a recorder hears: the sound card's input. */
+export const AUDIO_IN_KIND = 'audio.in';
 
 export { CORE_SONG_LACKS, songId, arrangementId, songNames };
 
@@ -85,9 +90,11 @@ export function songHeader(song: CoreDoc): string | undefined {
 
 /**
  * The song an arrangement shows, as the engine keeps it: a `song` node,
- * tracks, MIDI sources with their notes, clips and locations. Audio sources
- * and clips of them, track gain and pan, automation and clip fades are not
- * written: the song does not hold them yet.
+ * tracks, MIDI sources with their notes, the recorded sounds the engine
+ * named (`audio`, with their `blob:` constant), clips and locations. An
+ * audio source the core has no bytes of (no `blob`), and clips of it, track
+ * gain and pan, automation and clip fades are not written: the song does
+ * not hold them yet.
  *
  * `names` are the names the engine's song gives nodes otherwise than
  * {@link songId} would write them, and `header` the id of its `song` node:
@@ -98,7 +105,19 @@ export function songFromArrangement(arr: Arrangement, names?: SongNames, header?
     const nameOf = (id: string) => songId(id, names);
     const midi = new Set<string>();
     for (const source of Object.values(arr.sources ?? {})) {
-        if (source.kind !== 'midi') continue;
+        if (source.kind === 'audio') {
+            if (!source.blob) continue;
+            midi.add(source.id);
+            doc.nodes.set(nameOf(source.id), node('audio', [
+                ['name', source.name ? quoteText(source.name) : null],
+                ['sound', source.blob],
+                ['frames', int(source.frames)],
+                ['rate', int(source.sampleRate)],
+                ['channels', int(source.channels)],
+                ['peaks', source.peaks ? quoteText(source.peaks) : null],
+            ]));
+            continue;
+        }
         const id = nameOf(source.id);
         midi.add(source.id);
         doc.nodes.set(id, node('midi', [['name', source.name ? quoteText(source.name) : null], ['len', int(source.lengthTick)]]));
@@ -200,6 +219,24 @@ export function arrangementFromSong(song: CoreDoc, context: SongContext): Arrang
         const name = text(n, 'name');
         sources.set(id, { id: arrangementId(id), kind: 'midi', name: name || arrangementId(id), notes: [], lengthTick: num(n, 'len', 3840) });
     }
+    const sounds = new Map<string, AudioSource>();
+    for (const [id, n] of of('audio')) {
+        const sound = read(n, 'sound');
+        if (sound?.type !== 'blob') continue;
+        const source: AudioSource = {
+            id: arrangementId(id),
+            kind: 'audio',
+            name: text(n, 'name') || sound.name || arrangementId(id),
+            assetId: sound.hash,
+            frames: num(n, 'frames', 0),
+            sampleRate: num(n, 'rate', 48000),
+            channels: num(n, 'channels', 1),
+            blob: n.sets.get('sound')!,
+        };
+        const peaks = text(n, 'peaks');
+        if (peaks) source.peaks = peaks;
+        sounds.set(id, source);
+    }
     const notes = of('note').map(([id, n]) => ({ id, n, of: text(n, 'of'), at: num(n, 'at', 0), key: num(n, 'key', 60) }));
     notes.sort((a, b) => a.at - b.at || a.key - b.key || (a.id < b.id ? -1 : 1));
     for (const note of notes) {
@@ -210,7 +247,8 @@ export function arrangementFromSong(song: CoreDoc, context: SongContext): Arrang
     const instruments = new Set<string>();
     const tracks: Array<ArrangementTrack & { order: number }> = of('track').map(([id, n]) => {
         const trackId = arrangementId(id);
-        const instrument = trackInstrument(context.patch, trackId, names);
+        // A track that records sound shows its recorder: it is an audio track.
+        const instrument = trackRecorder(context.patch, songId(trackId, names)) ?? trackInstrument(context.patch, trackId, names);
         if (instrument) instruments.add(instrument);
         const track: ArrangementTrack & { order: number } = { id: trackId, ref: instrument ?? trackId, clips: [], order: num(n, 'order', 0) };
         const name = text(n, 'name');
@@ -225,7 +263,7 @@ export function arrangementFromSong(song: CoreDoc, context: SongContext): Arrang
     const byId = new Map(tracks.map((track) => [songId(track.id!, names), track]));
     for (const [id, n] of of('clip')) {
         const track = byId.get(text(n, 'track'));
-        const source = sources.get(text(n, 'source'));
+        const source = sources.get(text(n, 'source')) ?? sounds.get(text(n, 'source'));
         if (!track || !source) continue;
         const sourceId = source.id;
         const clip: ArrangementClip = { id: arrangementId(id), sourceId, startTick: num(n, 'at', 0), lengthTick: num(n, 'len', 3840) };
@@ -257,7 +295,8 @@ export function arrangementFromSong(song: CoreDoc, context: SongContext): Arrang
         },
         tracks: tracks.map(({ order: _order, ...track }) => track),
     };
-    if (sources.size) arr.sources = Object.fromEntries([...sources.values()].map((source) => [source.id, source]));
+    const all: Source[] = [...sources.values(), ...sounds.values()];
+    if (all.length) arr.sources = Object.fromEntries(all.map((source) => [source.id, source]));
     if (locations.length) arr.locations = locations;
     return arr;
 }
@@ -274,6 +313,10 @@ export function arrangementFromSong(song: CoreDoc, context: SongContext): Arrang
 export function hiddenNodes(song: CoreDoc): Map<string, CoreNode> {
     const hidden = new Map<string, CoreNode>();
     const is = (id: string, kind: string) => song.nodes.get(id)?.kind === kind;
+    const sounding = (id: string) => {
+        const source = song.nodes.get(id);
+        return source?.kind === 'audio' && read(source, 'sound')?.type === 'blob';
+    };
     for (const [id, n] of song.nodes) {
         let shown: boolean;
         switch (n.kind) {
@@ -282,11 +325,14 @@ export function hiddenNodes(song: CoreDoc): Map<string, CoreNode> {
             case 'midi':
                 shown = true;
                 break;
+            case 'audio':
+                shown = sounding(id);
+                break;
             case 'note':
                 shown = is(text(n, 'of'), 'midi');
                 break;
             case 'clip':
-                shown = is(text(n, 'track'), 'track') && is(text(n, 'source'), 'midi');
+                shown = is(text(n, 'track'), 'track') && (is(text(n, 'source'), 'midi') || sounding(text(n, 'source')));
                 break;
             case 'location':
                 shown = LOCATION_KINDS.has(text(n, 'type') as LocationKind);
@@ -452,6 +498,50 @@ export function armLines(patch: CoreDoc, node: string, on: boolean): string[] {
     return lines;
 }
 
+/** The `audio.recorder` that records the sound of the track node `node`: the one its `start` leads to. */
+export function trackRecorder(patch: CoreDoc, node: string): string | null {
+    for (const [to, from] of patch.wires) {
+        const [target, port] = splitRef(to);
+        if (from === `${node}.start` && port === 'start' && patch.nodes.get(target)?.kind === RECORDER_KIND) return target;
+    }
+    return null;
+}
+
+/**
+ * The patch ops that make the track node `node` record sound, or disarm
+ * it. Armed, each pass it records is recorded by an `audio.recorder` that
+ * its `start` and `stop` lead to, fed by the patch's first `audio.in` (one
+ * is made when there is none), and the track's own sound (`audio`) goes to
+ * an `audio.out` of its own; what is there already is kept. A recorder
+ * holds ten minutes, the longest pass it records.
+ */
+export function armAudioLines(patch: CoreDoc, node: string, on: boolean): string[] {
+    if (!on) return [`set ${node}.arm 0`];
+    const lines: string[] = [];
+    const taken = new Set<string>();
+    if (!trackRecorder(patch, node)) {
+        let input = [...patch.nodes].find(([, n]) => n.kind === AUDIO_IN_KIND)?.[0];
+        if (!input) {
+            input = freeId(patch, 'mic', taken);
+            lines.push(`node ${input} ${AUDIO_IN_KIND}`);
+        }
+        const rec = freeId(patch, `${node}-rec`, taken);
+        lines.push(
+            `node ${rec} ${RECORDER_KIND} seconds=600`,
+            `wire ${input}.audio -> ${rec}.audio`,
+            `wire ${node}.start -> ${rec}.start`,
+            `wire ${node}.stop -> ${rec}.stop`,
+        );
+    }
+    const heard = [...patch.wires.values()].includes(`${node}.audio`);
+    if (!heard) {
+        const out = freeId(patch, `${node}-sound`, taken);
+        lines.push(`node ${out} ${TRACK_OUT_KIND}`, `wire ${node}.audio -> ${out}.audio`);
+    }
+    lines.push(`set ${node}.arm 1`);
+    return lines;
+}
+
 /** The node a track hears live, if one is wired into its `input`. */
 export function trackInputNode(patch: CoreDoc, node: string): string | null {
     const from = patch.wires.get(`${node}.input`);
@@ -564,7 +654,7 @@ export function attachCoreSong(session: CoreSession): () => void {
     let loopSent: string | null = null;
     let queue: Promise<void> = Promise.resolve();
     /** Track nodes asked for and not made yet, to arm once they are. */
-    const armWhenMade = new Set<string>();
+    const armWhenMade = new Map<string, 'midi' | 'audio'>();
     /** Passes the engine recorded, waiting for their clip to be in the arrangement to get an undo step. */
     let tookWaiting: Array<{ track: string; clip: string; source: string }> = [];
 
@@ -675,13 +765,13 @@ export function attachCoreSong(session: CoreSession): () => void {
 
     /** What the patch says of recording: the armed tracks and the click. */
     const syncRecording = () => {
-        for (const node of [...armWhenMade]) {
+        for (const [node, as] of [...armWhenMade]) {
             if (session.patch.nodes.get(node)?.kind !== TRACK_KIND) continue;
             armWhenMade.delete(node);
-            patchEdit(armLines(session.patch, node, true));
+            patchEdit(as === 'audio' ? armAudioLines(session.patch, node, true) : armLines(session.patch, node, true));
         }
         const state = store.getState();
-        const armed = [...armedTracks(session.patch), ...[...armWhenMade].map(arrangementId)].sort();
+        const armed = [...armedTracks(session.patch), ...[...armWhenMade.keys()].map(arrangementId)].sort();
         const click = clickOn(session.patch, transportNode());
         const next: Partial<ReturnType<typeof store.getState>> = {};
         if (armed.join('\n') !== [...state.armedTrackIds].sort().join('\n')) next.armedTrackIds = armed;
@@ -704,9 +794,15 @@ export function attachCoreSong(session: CoreSession): () => void {
             const clip = track?.clips.find((item) => item.id === clipId);
             const source = arr.sources?.[sourceId];
             if (!track || !clip || !source) return true;
+            // A sound is one source however many takes recorded the same bytes: undo keeps it while another clip plays it.
+            const shared = arr.tracks.some((item) => item.clips.some((other) => other.sourceId === sourceId && other.id !== clipId));
             useHistoryStore.getState().record(
-                [{ domain: 'arrangement', verb: { kind: 'addSource', source } }, { domain: 'arrangement', verb: { kind: 'addClip', trackId, clip } }],
-                [{ domain: 'arrangement', verb: { kind: 'removeClip', clipId } }, { domain: 'arrangement', verb: { kind: 'removeSource', sourceId } }],
+                shared
+                    ? [{ domain: 'arrangement', verb: { kind: 'addClip', trackId, clip } }]
+                    : [{ domain: 'arrangement', verb: { kind: 'addSource', source } }, { domain: 'arrangement', verb: { kind: 'addClip', trackId, clip } }],
+                shared
+                    ? [{ domain: 'arrangement', verb: { kind: 'removeClip', clipId } }]
+                    : [{ domain: 'arrangement', verb: { kind: 'removeClip', clipId } }, { domain: 'arrangement', verb: { kind: 'removeSource', sourceId } }],
                 `Record ${clip.name ?? 'take'}`,
                 'arrangement',
             );
@@ -803,18 +899,20 @@ export function attachCoreSong(session: CoreSession): () => void {
             }
         },
         lacks: (feature) => CORE_SONG_LACKS[feature],
-        arm: (_arr, trackId, on) => {
+        arm: (_arr, trackId, on, as) => {
             const node = songId(trackId);
             const there = session.patch.nodes.get(node);
             if (there && there.kind !== TRACK_KIND) return `The node ${node} is not this track's timeline.track, so this track cannot record. ${CORE_SONG_LACKS.instrument}`;
             // A track just added has its node on the way: it is armed once the node is there.
             if (!there) {
                 if (!asked.has(node)) return `This track has no timeline.track node yet. ${CORE_SONG_LACKS.instrument}`;
-                if (on) armWhenMade.add(node);
+                if (on) armWhenMade.set(node, as ?? 'midi');
                 else armWhenMade.delete(node);
                 return null;
             }
-            patchEdit(armLines(session.patch, node, on));
+            // A track that records sound is armed for it: by its recorder, or as asked.
+            const audio = as === 'audio' || (as === undefined && trackRecorder(session.patch, node) !== null);
+            patchEdit(audio ? armAudioLines(session.patch, node, on) : armLines(session.patch, node, on));
             return null;
         },
         record: (arr, tick, punch) => {
@@ -892,7 +990,11 @@ export function attachCoreSong(session: CoreSession): () => void {
                 store.setState({ isRecording: false, recordStartTick: null, ghostNotes: [], recordingBindings: [] });
             } else if (on && !state.isRecording && state.arrangement) {
                 const tick = state.currentTick();
-                const bindings = state.armedTrackIds.map((trackId) => ({ trackId, ref: trackId, node: -1, kind: 'midi' as const, inputLabel: 'MIDI' }));
+                const bindings = state.armedTrackIds.map((trackId) => {
+                    const track = state.arrangement!.tracks.find((item) => (item.id ?? item.ref) === trackId);
+                    const kind = track ? trackRecordKind(state.arrangement!, track) : 'midi';
+                    return { trackId, ref: trackId, node: -1, kind, inputLabel: kind === 'audio' ? 'Audio input' : 'MIDI' };
+                });
                 store.setState({ isRecording: true, recordStartTick: tick, recordingBindings: bindings });
             }
         }),

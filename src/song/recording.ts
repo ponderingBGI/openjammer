@@ -26,12 +26,16 @@ export interface RecordMint {
     (prefix: string): string;
 }
 
+/** Kinds of the node a track plays through that record sound: a microphone, or on the core the track's `audio.recorder`. */
+const AUDIO_KINDS = new Set(['microphone', 'audio.recorder']);
+
 export function trackRecordKind(arrangement: Arrangement, track: ArrangementTrack): 'audio' | 'midi' {
-    return arrangement.graph.nodes.find((node) => node.ref === track.ref)?.type === 'microphone' ? 'audio' : 'midi';
+    return AUDIO_KINDS.has(arrangement.graph.nodes.find((node) => node.ref === track.ref)?.type ?? '') ? 'audio' : 'midi';
 }
 
 export function trackRecordInput(arrangement: Arrangement, track: ArrangementTrack): string {
     const node = arrangement.graph.nodes.find((item) => item.ref === track.ref);
+    if (node?.type === 'audio.recorder') return 'Audio input';
     if (node?.type !== 'microphone') return 'MIDI';
     const device = node.data?.deviceId;
     return typeof device === 'string' && device !== 'default' ? device : 'Default input';

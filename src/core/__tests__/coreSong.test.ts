@@ -7,8 +7,10 @@
 import { describe, expect, it } from 'vitest';
 import { normalizeArrangement } from '../../song/normalize';
 import type { Arrangement } from '../../song/types';
-import { armedTracks, armLines, arrangementFromSong, arrangementId, clickLines, clickNodes, clickOn, hiddenNodes, keepHidden, sameSong, songFromArrangement, songHeader, songId, songNames, songOps, trackInputNode, trackInstrument, trackPatchLines } from '../coreSong';
+import { armAudioLines, armedTracks, armLines, arrangementFromSong, arrangementId, clickLines, clickNodes, clickOn, hiddenNodes, keepHidden, sameSong, songFromArrangement, songHeader, songId, songNames, songOps, trackInputNode, trackInstrument, trackPatchLines, trackRecorder } from '../coreSong';
 import { applyOp, cloneDoc, docFromLines, parseOp } from '../protocol';
+import { trackRecordKind, trackRecordInput } from '../../song/recording';
+import { hexPeaksWindow } from '../../utils/audioMetadata';
 
 const SONG: Arrangement = normalizeArrangement({
     name: 'First "light"',
@@ -255,5 +257,78 @@ describe('arming and the click on the core', () => {
         const off = apply(on, offLines);
         expect(clickOn(off, 'transport')).toBe(false);
         expect(clickOn(PATCH, 'transport')).toBe(false);
+    });
+});
+
+describe('recorded sound on the core', () => {
+    const HEX = 'ab'.repeat(32);
+    const SOURCE = `src_3aaudio_3a${HEX}`;
+    const SOUNDED = docFromLines([
+        'node song song name="Sound" ppq=960',
+        'node bass_5f1 track name="Bass" order=0',
+        `node ${SOURCE} audio name="Take 1" sound=blob:${HEX}:rec.wav frames=96000 rate=48000 channels=1 peaks="00ff"`,
+        `node t1.sound clip track="bass_5f1" source="${SOURCE}" at=960 len=1920 start=4800 name="Take 1" layer=1`,
+    ]);
+    const apply = (doc: ReturnType<typeof docFromLines>, lines: string[]) => {
+        const next = cloneDoc(doc);
+        for (const line of lines) applyOp(next, parseOp(line)!);
+        return next;
+    };
+
+    it('reads a recorded sound as an audio source by its content, and writes it back the same', () => {
+        const arr = arrangementFromSong(SOUNDED, { patch: PATCH });
+        const source = arr.sources![`src:audio:${HEX}`];
+        expect(source).toEqual({ id: `src:audio:${HEX}`, kind: 'audio', name: 'Take 1', assetId: HEX, frames: 96000, sampleRate: 48000, channels: 1, blob: `blob:${HEX}:rec.wav`, peaks: '00ff' });
+        expect(arr.tracks[0]!.clips).toEqual([{ id: 't1.sound', sourceId: `src:audio:${HEX}`, startTick: 960, lengthTick: 1920, sourceStart: 4800, name: 'Take 1', layerIndex: 1 }]);
+        expect(hiddenNodes(SOUNDED).size).toBe(0);
+        expect(songOps(SOUNDED, keepHidden(songFromArrangement(arr, undefined, 'song'), SOUNDED))).toEqual([]);
+        // Moved, only the clip changes; deleted, the clip goes and the sound stays for undo.
+        const moved = { ...arr, tracks: arr.tracks.map((t) => ({ ...t, clips: t.clips.map((c) => ({ ...c, startTick: 3840 })) })) };
+        expect(songOps(SOUNDED, keepHidden(songFromArrangement(moved, undefined, 'song'), SOUNDED))).toEqual(['set t1.sound.at 3840']);
+    });
+
+    it('keeps an audio node with no sound, and its clip, as they are', () => {
+        const bare = docFromLines(['node song song', 'node t track', 'node a audio name="x"', 'node c clip track="t" source="a"']);
+        expect([...hiddenNodes(bare).keys()]).toEqual(['a', 'c']);
+        expect(arrangementFromSong(bare, { patch: docFromLines([]) }).sources).toBeUndefined();
+    });
+
+    it('arms a track for sound with a recorder fed by the input, and its own output', () => {
+        const lines = armAudioLines(PATCH, 'bass_5f1', true);
+        expect(lines).toEqual([
+            'node mic audio.in',
+            'node bass_5f1-rec audio.recorder seconds=600',
+            'wire mic.audio -> bass_5f1-rec.audio',
+            'wire bass_5f1.start -> bass_5f1-rec.start',
+            'wire bass_5f1.stop -> bass_5f1-rec.stop',
+            'node bass_5f1-sound audio.out',
+            'wire bass_5f1.audio -> bass_5f1-sound.audio',
+            'set bass_5f1.arm 1',
+        ]);
+        const armed = apply(PATCH, lines);
+        expect(trackRecorder(armed, 'bass_5f1')).toBe('bass_5f1-rec');
+        expect(armedTracks(armed)).toEqual(['bass_1']);
+        // Armed again: only armed. Off: only disarmed.
+        expect(armAudioLines(armed, 'bass_5f1', true)).toEqual(['set bass_5f1.arm 1']);
+        expect(armAudioLines(armed, 'bass_5f1', false)).toEqual(['set bass_5f1.arm 0']);
+        // An input there already is the one heard.
+        const withIn = apply(PATCH, ['node room audio.in']);
+        expect(armAudioLines(withIn, 'bass_5f1', true)[1]).toBe('wire room.audio -> bass_5f1-rec.audio');
+    });
+
+    it('shows a track that records sound as an audio track, whatever it plays', () => {
+        const patch = apply(PATCH, armAudioLines(PATCH, 'bass_5f1', true));
+        const arr = arrangementFromSong(SOUNDED, { patch });
+        const track = arr.tracks[0]!;
+        expect(track.ref).toBe('bass_5f1-rec');
+        expect(trackRecordKind(arr, track)).toBe('audio');
+        expect(trackRecordInput(arr, track)).toBe('Audio input');
+    });
+
+    it('draws the part of a sound a clip shows', () => {
+        // Four parts, the second loud: the first half of the sound is parts 0 and 1.
+        expect([...hexPeaksWindow('00ff0000', 100, 0, 50)]).toEqual([-0, 0, -1, 1]);
+        // Past its end it is silent.
+        expect([...hexPeaksWindow('ffffffff', 100, 100, 100)].every((v) => v === 0)).toBe(true);
     });
 });
