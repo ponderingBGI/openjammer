@@ -64,6 +64,10 @@ pub const SEGMENTS: usize = 64;
 /// The most times a track says a pass begins or ends in one block.
 pub const EDGES: usize = 16;
 
+/// The most notes played into one track that it holds on at once. A note
+/// past these is not given on, so that its end always is.
+pub const LIVE: usize = 128;
+
 /// A recorded sound, decoded, as a track plays it.
 #[derive(Debug, Clone)]
 pub struct Sound {
@@ -140,6 +144,8 @@ struct Clock {
     done: bool,
     /// Whether it played on into the block that ran last.
     playing: bool,
+    /// Whether it played any of the block being run.
+    rolled: bool,
     /// Whether the timeline recorded when this block began.
     recording: bool,
 }
@@ -154,6 +160,7 @@ impl Clock {
             frames: 0,
             done: true,
             playing: false,
+            rolled: false,
             recording,
         }
     }
@@ -167,6 +174,7 @@ impl Clock {
                 self.moved.fill(false);
             }
             self.recording = recording;
+            self.rolled = false;
             self.done = false;
         }
     }
@@ -214,10 +222,15 @@ struct Player {
     /// behind the playhead are then passed, not due (a track unmuted, a
     /// note written in behind).
     changed: bool,
-    /// For each key, how many notes it began on the node's output that it
-    /// has not let go of. A note of a key another note still holds is let
-    /// go with the last of them, not cutting the other short.
-    voices: [u16; 128],
+    /// For each channel and key, how many notes it began on the node's
+    /// output that it has not let go of. A note of a key another note of
+    /// its channel still holds is let go with the last of them, not
+    /// cutting the other short.
+    voices: [[u16; 128]; 16],
+    /// The notes played into it that it gave on, or will, and whose end
+    /// it has not taken yet, by channel and key: room is kept for each
+    /// end, and a host that takes the track away lets go of them.
+    live: Vec<(u8, u8)>,
     /// The frame of this block where the last stretch it played ended.
     last_end: Option<usize>,
     /// Whether its `arm` was up when it last ran.
@@ -251,7 +264,8 @@ impl Player {
             following: false,
             done: f64::NEG_INFINITY,
             changed: false,
-            voices: [0; 128],
+            voices: [[0; 128]; 16],
+            live: Vec::with_capacity(LIVE),
             last_end: None,
             armed: false,
             capturing: false,
@@ -314,10 +328,46 @@ impl Player {
         }
     }
 
+    /// Room in the queue beside the end kept for every note that is on,
+    /// of the song or played in.
+    fn room(&self) -> usize {
+        QUEUE.saturating_sub(self.queue.len() + self.sounding.len() + self.live.len())
+    }
+
     /// Whether a note may start: it and its end fit, beside the end of every
     /// note that is on.
     fn can_start(&self) -> bool {
-        self.sounding.len() < SOUNDING && self.queue.len() + 2 + self.sounding.len() <= QUEUE
+        self.sounding.len() < SOUNDING && self.room() >= 2
+    }
+
+    /// Take an event played into the track, to give on in the order it
+    /// came, after what the song gives on its frame. A note begun is given
+    /// only when its end will fit; its end always fits.
+    fn hear(&mut self, event: Event) {
+        let status = (event.data[0] >> 20) & 0xf;
+        let channel = ((event.data[0] >> 16) & 0xf) as u8;
+        let key = ((event.data[0] >> 8) & 0x7f) as u8;
+        let frame = event.frame as usize;
+        let begins = status == 0x9 && velocity_of(&event) > 0.0;
+        let ends = status == 0x8 || (status == 0x9 && !begins);
+        if begins {
+            if self.live.len() < LIVE && self.room() >= 2 {
+                self.live.push((channel, key));
+                self.push(frame, 1, event);
+            }
+        } else if ends {
+            match self.live.iter().position(|&n| n == (channel, key)) {
+                // Its room was kept when it began.
+                Some(i) => {
+                    self.live.swap_remove(i);
+                    self.push(frame, 1, event);
+                }
+                None if self.room() >= 1 => self.push(frame, 1, event),
+                None => {}
+            }
+        } else if self.room() >= 1 {
+            self.push(frame, 1, event);
+        }
     }
 }
 
@@ -357,6 +407,9 @@ pub struct Conductor {
     stopped: bool,
     /// The sounds the host decoded, by the hash of their bytes.
     sounds: BTreeMap<[u8; 32], Sound>,
+    /// The marks of tracks that went while they recorded, their passes
+    /// ended, for the host to read.
+    orphans: Vec<(String, Mark)>,
 }
 
 /// What a velocity on a note event is, from 0 to 1.
@@ -383,6 +436,18 @@ impl Conductor {
     /// transport it follows. A node that stays keeps what it was doing; a
     /// node that is gone is forgotten. Not called while a block runs.
     pub fn prepare(&mut self, nodes: &[(String, Option<String>)]) {
+        // A track that goes while it records ends its pass where it got to,
+        // and what it recorded is still read.
+        for player in &mut self.players {
+            if nodes.iter().any(|(node, _)| *node == player.node) {
+                continue;
+            }
+            let at = player.taken_to.unwrap_or(0.0);
+            player.end_pass(at);
+            let node = player.node.clone();
+            self.orphans
+                .extend(player.marks.drain(..).map(|m| (node.clone(), m)));
+        }
         self.players
             .retain(|p| nodes.iter().any(|(node, _)| *node == p.node));
         for (node, transport) in nodes {
@@ -542,11 +607,40 @@ impl Conductor {
     /// block runs: `out` grows.
     pub fn drain(&mut self, out: &mut Vec<(String, Mark)>) -> usize {
         let mut lost = 0;
+        out.append(&mut self.orphans);
         for player in &mut self.players {
             out.extend(player.marks.drain(..).map(|m| (player.node.clone(), m)));
             lost += std::mem::take(&mut player.lost);
         }
         lost
+    }
+
+    /// Whether the track node `node` is armed, said before its transport
+    /// runs in a block, so that what the transport plays already knows.
+    pub fn arm(&mut self, node: &str, armed: bool) {
+        if let Some(player) = self.players.iter_mut().find(|p| p.node == node) {
+            player.armed = armed;
+        }
+    }
+
+    /// The frames of `from..to` (frames of the transport) where `player`'s
+    /// own sound gives way to what it records, if any.
+    fn replaced_frames(
+        recording: bool,
+        punch: Option<(f64, f64)>,
+        armed: bool,
+        map: &Map,
+        from: i64,
+        to: i64,
+    ) -> Option<(i64, i64)> {
+        if !(recording && armed) {
+            return None;
+        }
+        let (a, b) = match punch {
+            None => (from, to),
+            Some((p, q)) => (map.frame_at(p).max(from), map.frame_at(q).min(to)),
+        };
+        (a < b).then_some((a, b))
     }
 
     /// Whether the playing of `player`'s own notes at `beat` gives way to
@@ -677,15 +771,15 @@ impl Conductor {
                 player.edge(frame.min(clock.frames.saturating_sub(1)), false);
             }
         }
-        // What it hears goes on to its instrument, in order with its notes.
+        // What it hears goes on to its instrument, in the order it came,
+        // after the song's notes of its frame.
         for event in input {
-            let status = (event.data[0] >> 20) & 0xf;
-            let rank = if status == 0x8 { 0 } else { 1 };
-            player.push(event.frame as usize, rank, *event);
+            player.hear(*event);
         }
         if !connected {
             player.queue.clear();
-            player.voices = [0; 128];
+            player.voices = [[0; 128]; 16];
+            player.live.clear();
             return;
         }
         player
@@ -696,21 +790,26 @@ impl Conductor {
             let mut event = queued.event;
             event.frame = queued.frame;
             let key = ((event.data[0] >> 8) & 0x7f) as usize;
-            let on = (event.data[0] >> 20) & 0xf == 0x9;
+            let channel = ((event.data[0] >> 16) & 0xf) as usize;
+            let status = (event.data[0] >> 20) & 0xf;
+            let on = status == 0x9 && velocity_of(&event) > 0.0;
+            let off = status == 0x8 || (status == 0x9 && !on);
+            let voices = &mut player.voices[channel][key];
             // An off while another note of its key is on lets go of
             // nothing: the last off lets go of the key.
-            if !on && player.voices[key] > 1 {
-                player.voices[key] -= 1;
+            if off && *voices > 1 {
+                *voices -= 1;
                 given += 1;
                 continue;
             }
             if !emit(event) {
                 break;
             }
-            player.voices[key] = match on {
-                true => player.voices[key].saturating_add(1),
-                false => 0,
-            };
+            if on {
+                *voices = voices.saturating_add(1);
+            } else if off {
+                *voices = 0;
+            }
             given += 1;
         }
         player.queue.drain(..given);
@@ -720,23 +819,39 @@ impl Conductor {
         }
     }
 
-    /// The keys the track node `node` holds on, or will let go of in a
-    /// block to come: what an instrument it led to still sounds. A host
-    /// that takes the node or its wire away lets go of these on the
-    /// instrument itself, with [`Conductor::note_off`].
-    pub fn held(&self, node: &str) -> Vec<u8> {
+    /// The notes the track node `node` holds on, or will let go of in a
+    /// block to come, its own and those played into it, each as the event
+    /// on frame 0 that lets go of it: what an instrument it led to still
+    /// sounds. A host that takes the node or its wire away gives these to
+    /// the instrument itself.
+    pub fn held(&self, node: &str) -> Vec<Event> {
         let Some(player) = self.players.iter().find(|p| p.node == node) else {
             return Vec::new();
+        };
+        let channel_key = |e: &Event| {
+            (
+                ((e.data[0] >> 16) & 0xf) as u8,
+                ((e.data[0] >> 8) & 0x7f) as u8,
+            )
         };
         let offs = player
             .queue
             .iter()
             .filter(|q| (q.event.data[0] >> 20) & 0xf == 0x8)
-            .map(|q| ((q.event.data[0] >> 8) & 0x7f) as u8);
-        let mut keys: Vec<u8> = player.sounding.iter().map(|s| s.key).chain(offs).collect();
-        keys.sort_unstable();
-        keys.dedup();
-        keys
+            .map(|q| channel_key(&q.event));
+        let mut held: Vec<(u8, u8)> = (player.sounding.iter().map(|s| (0, s.key)))
+            .chain(player.live.iter().copied())
+            .chain(offs)
+            .collect();
+        held.sort_unstable();
+        held.dedup();
+        held.into_iter()
+            .map(|(channel, key)| {
+                let mut off = note_off(0, key);
+                off.data[0] |= (channel as u32) << 16;
+                off
+            })
+            .collect()
     }
 
     /// The event that lets go of `key`, as a track gives it, on frame 0.
@@ -758,6 +873,7 @@ impl Follower for Conductor {
         let recording = self.recording;
         if let Some(clock) = self.clocks.iter_mut().find(|c| c.node == node) {
             clock.begin(recording);
+            clock.rolled |= frames > 0;
             if clock.recording {
                 let mut beat = map.beat_at(from as f64);
                 if let Some(slot) = clock.moved.get_mut(at) {
@@ -802,10 +918,10 @@ impl Follower for Conductor {
                 .tracks
                 .get(&player.node)
                 .map_or(&[], |t| t.notes.as_slice());
-            // What a take records over is not played while it records.
-            if Self::replaced(recording, punch, player.armed, map.beat_at(from as f64)) {
-                player.release_all(at);
-            }
+            // What a take records over is not played while it records: from
+            // the frame where that begins, in this stretch.
+            let replaced = Self::replaced_frames(recording, punch, player.armed, map, from, to);
+            let cut = replaced.map(|(a, _)| (at as i64 + a - from) as usize);
             if jumped || player.changed {
                 // Where it lands, the notes that fall before it are passed,
                 // and so are those a change of the song put behind it.
@@ -840,7 +956,11 @@ impl Follower for Conductor {
                 player.push(on_frame, 1, note_on(0, note.key, note.velocity));
                 let off = map.frame_at(note.off);
                 if off < to {
-                    let off_frame = (at as i64 + off - from).max(on_frame as i64) as usize;
+                    let mut off_frame = (at as i64 + off - from).max(on_frame as i64) as usize;
+                    // One that runs into where the take begins ends there.
+                    if let Some(cut) = cut.filter(|c| on_frame < *c && *c < off_frame) {
+                        off_frame = cut;
+                    }
                     let rank = if off_frame == on_frame { 2 } else { 0 };
                     player.push(off_frame, rank, note_off(0, note.key));
                 } else {
@@ -851,6 +971,9 @@ impl Follower for Conductor {
                     });
                 }
             }
+            if let Some(cut) = cut {
+                player.release_all(cut);
+            }
             // The stretches of its sound that the playhead runs through,
             // where its own sound is not replaced by what it records.
             let sounds = self
@@ -858,24 +981,32 @@ impl Follower for Conductor {
                 .tracks
                 .get(&player.node)
                 .map_or(&[][..], |t| t.audio.as_slice());
-            let replaced = Self::replaced(recording, punch, player.armed, map.beat_at(from as f64));
-            for audio in sounds.iter().filter(|_| !replaced) {
+            for audio in sounds {
                 let on = map.frame_at(audio.on);
                 if on >= to {
                     break;
                 }
                 let off = map.frame_at(audio.off);
-                if off <= from || player.segments.len() == SEGMENTS {
+                if off <= from {
                     continue;
                 }
                 let (first, last) = (on.max(from), off.min(to));
-                player.segments.push(Segment {
-                    at: (at as i64 + first - from) as u32,
-                    frames: (last - first) as u32,
-                    offset: (first - map.frame_at(audio.origin)) as f64,
-                    start: audio.start,
-                    sound: audio.sound,
-                });
+                let pieces = match replaced {
+                    Some((a, b)) => [(first, last.min(a)), (first.max(b), last)],
+                    None => [(first, last), (0, 0)],
+                };
+                for (first, last) in pieces {
+                    if last <= first || player.segments.len() == SEGMENTS {
+                        continue;
+                    }
+                    player.segments.push(Segment {
+                        at: (at as i64 + first - from) as u32,
+                        frames: (last - first) as u32,
+                        offset: (first - map.frame_at(audio.origin)) as f64,
+                        start: audio.start,
+                        sound: audio.sound,
+                    });
+                }
             }
             player.following = true;
             player.last_end = Some(at + frames);
@@ -891,7 +1022,7 @@ impl Follower for Conductor {
             // A transport that stops or pauses while recording stops the
             // recording, from the next block on: this one is recorded to
             // where it stopped.
-            if clock.playing && !playing && self.recording {
+            if (clock.playing || clock.rolled) && !playing && self.recording {
                 self.recording = false;
                 self.stopped = true;
             }
