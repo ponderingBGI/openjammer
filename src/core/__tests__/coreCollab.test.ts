@@ -15,7 +15,7 @@ import { useHistoryStore } from '../../store/historyStore';
 import { attachCoreGraph, type CoreGraphBinding, type CoreNotice } from '../coreGraph';
 import { CoreSession } from '../CoreSession';
 import { _resetCoreModeForTests } from '../coreSwitch';
-import { attachCorePresence, parsePresence, presenceFields, PRESENCE_BYTES } from '../corePresence';
+import { attachCorePresence, pageLink, parsePresence, presenceFields, PRESENCE_BYTES } from '../corePresence';
 import { createCorePresenceStore } from '../corePresenceStore';
 import { docLines, FakeEngine } from './fakeEngine';
 
@@ -317,5 +317,13 @@ describe('presence on one engine', () => {
         expect(back.color).toBe('#3b82f6');
         expect(back.selection.length).toBeGreaterThan(10);
         expect(selection.slice(0, back.selection.length)).toEqual(back.selection);
+    });
+
+    it('links another window to this engine: this page in a browser, the engine\'s canvas from the desktop app', () => {
+        const session = new CoreSession({ url: 'ws://127.0.0.1:41234', word: 'abc123', socket: new FakeEngine().connect, reconnect: false });
+        const page = pageLink(session, { origin: 'http://localhost:5173', pathname: '/', search: '?core=1&engine=127.0.0.1:41234&x=1' }, false);
+        expect(page).toEqual({ kind: 'page', url: 'http://localhost:5173/?core=1&engine=127.0.0.1%3A41234&x=1#abc123' });
+        const desktop = pageLink(session, { origin: 'tauri://localhost', pathname: '/', search: '?core=1&desktop=1' }, true);
+        expect(desktop).toEqual({ kind: 'canvas', url: 'http://127.0.0.1:41234/#abc123' });
     });
 });
