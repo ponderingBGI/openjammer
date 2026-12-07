@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { useArrangementStore } from '../arrangementStore';
+import { setSongTransportDriver, useArrangementStore, type SongTransportDriver } from '../arrangementStore';
+import { buildTempoMap, tickToSample } from '../../song/tempoMap';
 import { useHistoryStore } from '../historyStore';
 import type { Arrangement } from '../../song/types';
 
@@ -506,5 +507,112 @@ describe('arrangementStore — the timeline SSOT + command-log', () => {
         await stopping;
         expect(store().arrangement!.name).toBe('replacement');
         expect(store().recordError).toContain('different song session');
+    });
+});
+
+describe('arrangementStore — playing and recording on the core transport', () => {
+    // One bar of 4/4 at 120 BPM: the song ends two seconds after it starts.
+    const driver = () => ({
+        play: vi.fn(),
+        pause: vi.fn(),
+        seek: vi.fn(),
+        loop: vi.fn(),
+        lacks: vi.fn(() => 'lacks'),
+        arm: vi.fn(() => null),
+        record: vi.fn(),
+        stopRecording: vi.fn(),
+        click: vi.fn(),
+        countIn: vi.fn(),
+    });
+    let core: ReturnType<typeof driver>;
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance', 'Date'] });
+        core = driver();
+        setSongTransportDriver(core as unknown as SongTransportDriver);
+        store().setArrangement({ ...seed, timeSignature: [4, 4] });
+    });
+    afterEach(() => {
+        store().stop();
+        // The count-in is the transport's, kept across documents.
+        store().setCountIn(0);
+        setSongTransportDriver(null);
+        store().setArrangement(null);
+        vi.useRealTimers();
+    });
+
+    const trackId = () => store().arrangement!.tracks[0]!.id!;
+
+    /** Record from where the playhead stands, the track armed. */
+    const recording = async () => {
+        expect(store().armTrack(trackId(), true).ok).toBe(true);
+        await store().record();
+        expect(store().isRecording).toBe(true);
+    };
+
+    /** The engine says its transport rolls at `tick`. */
+    const rollingAt = (tick: number) => {
+        const sample = tickToSample(buildTempoMap(store().arrangement!), tick);
+        store().receiveTransportFrame({ sample, tick, bar: 1, beat: 1, phase: 0, motion: 1, rec: true, loop_on: false });
+    };
+
+    it('ends a song after its count-in and its length, not its length alone', () => {
+        store().setCountIn(2);
+        store().play();
+        // Two bars of count-in take four seconds; the song two more.
+        vi.advanceTimersByTime(2500);
+        expect(core.pause).not.toHaveBeenCalled();
+        expect(store().isPlaying).toBe(true);
+        vi.advanceTimersByTime(4000);
+        expect(core.pause).toHaveBeenCalled();
+    });
+
+    it('ends a song played without a count-in at its length', () => {
+        store().play();
+        vi.advanceTimersByTime(2200);
+        expect(core.pause).toHaveBeenCalled();
+    });
+
+    it('records on past the end of the song when the song is edited meanwhile', async () => {
+        await recording();
+        rollingAt(0);
+        store().apply({ kind: 'setTrackName', trackId: trackId(), name: 'Renamed' });
+        vi.advanceTimersByTime(5000);
+        expect(core.stopRecording).not.toHaveBeenCalled();
+        expect(core.pause).not.toHaveBeenCalled();
+        expect(store().isRecording).toBe(true);
+    });
+
+    it('records from a seek the engine has not answered yet', async () => {
+        store().seek(1920);
+        await recording();
+        expect(core.record).toHaveBeenCalledWith(expect.anything(), 1920, undefined);
+    });
+
+    it('shows the playhead past the end of the song while it records', async () => {
+        await recording();
+        // Three seconds in, on a song of two.
+        rollingAt(5760);
+        expect(store().playheadTick).toBe(5760);
+        expect(store().currentTick()).toBeGreaterThanOrEqual(5760);
+    });
+
+    it('keeps the end of the song for ordinary playback', () => {
+        store().play();
+        rollingAt(5760);
+        expect(store().playheadTick).toBe(3840);
+    });
+
+    it('ends a looped song at its end once the punch takes its loop away', () => {
+        store().setArrangement({ ...seed, timeSignature: [4, 4], locations: [{ id: 'loop', name: 'Loop', kind: 'loop', startTick: 0, endTick: 1920 }, { id: 'punch', name: 'Punch', kind: 'punch', startTick: 0, endTick: 960 }] });
+        store().setLoopEnabled(true);
+        store().play();
+        vi.advanceTimersByTime(3000);
+        expect(core.pause).not.toHaveBeenCalled();
+        store().setPunchEnabled(true);
+        expect(core.loop).toHaveBeenLastCalledWith(expect.anything(), false);
+        vi.advanceTimersByTime(2200);
+        expect(core.pause).toHaveBeenCalled();
     });
 });
