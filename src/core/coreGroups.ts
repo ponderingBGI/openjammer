@@ -154,8 +154,13 @@ function portOfNode(model: CoreModel, ref: string, side: 'in' | 'out'): KindPort
 
 /**
  * Where nodes of a kind are used, and how each holds a port of it: the lines
- * that let go of the port (a wire, a constant) and those that take it back
- * under another name. Looked at in the root patch and in every inside read.
+ * that let go of the port (a wire, a constant, a port of an enclosing group
+ * leading to it) and those that take it back under another name. Looked at in
+ * the root patch and in every inside read.
+ *
+ * A port of an enclosing group that leads to it is written again without that
+ * lead first; one left leading nowhere is taken away, with its own uses, and
+ * after a rename put back leading to the new name, its uses taken back too.
  */
 export function portUses(
     root: CoreModel,
@@ -164,9 +169,35 @@ export function portUses(
     side: 'in' | 'out',
     port: string,
     renamed?: string,
+    depth = 0,
 ): { before: string[]; after: string[] } {
     const before: string[] = [];
     const after: string[] = [];
+    // Ports of the groups that hold nodes of this kind, leading to this port.
+    const enclosingBefore: string[] = [];
+    const enclosingAfter: string[] = [];
+    for (const [outer, inside] of depth < MOST_DEPTH ? insides : []) {
+        const spec = root.kinds.get(outer);
+        if (!spec) continue;
+        const held = new Map<string, string>();
+        for (const [id, node] of inside.patch.nodes) if (node.kind === kind) held.set(`${id}.${port}`, `${id}.${renamed ?? port}`);
+        if (!held.size) continue;
+        for (const outerPort of side === 'in' ? spec.in : spec.out) {
+            const leads = outerPort.inside ?? [];
+            if (!leads.some((lead) => held.has(lead))) continue;
+            const kept = leads.filter((lead) => !held.has(lead));
+            const back = leads.map((lead) => held.get(lead) ?? lead);
+            if (kept.length) {
+                enclosingBefore.push(`inside ${outer} ${portLine(side, outerPort.name, outerPort, kept)}`);
+                if (renamed) enclosingAfter.push(`inside ${outer} ${portLine(side, outerPort.name, outerPort, back)}`);
+                continue;
+            }
+            // Leading nowhere: taken away with what holds it, and put back after a rename.
+            const uses = portUses(root, insides, outer, side, outerPort.name, renamed ? outerPort.name : undefined, depth + 1);
+            enclosingBefore.push(...uses.before, `inside ${outer} remove ${side} ${outerPort.name}`);
+            if (renamed) enclosingAfter.push(`inside ${outer} ${portLine(side, outerPort.name, outerPort, back)}`, ...uses.after);
+        }
+    }
     const levels: Array<[string | null, CoreDoc]> = [[null, root.patch], ...[...insides].map(([k, inside]): [string, CoreDoc] => [k, inside.patch])];
     for (const [level, doc] of levels) {
         const less: string[] = [];
@@ -195,7 +226,7 @@ export function portUses(
         before.push(...scopedLines(level, less));
         after.push(...scopedLines(level, more));
     }
-    return { before, after };
+    return { before: [...before, ...enclosingBefore], after: [...enclosingAfter, ...after] };
 }
 
 /** Lines that take a port of a group away, letting go of it where nodes of the kind hold it first. */
@@ -228,9 +259,11 @@ export function renamePortLines(root: CoreModel, insides: ReadonlyMap<string, Co
  * A cable from the Inputs panel's port (or its empty slot) to an input inside:
  * the port leads there too. From the empty slot a port is made, named after the
  * input, starting from what it holds now. What was wired into the input inside
- * is let go first: an input listens to one thing.
+ * is let go first: an input listens to one thing. `instead` is a lead of the
+ * port this one takes the place of (a cable's end moved from one input inside
+ * to another): the port is written once, its uses outside kept.
  */
-export function leadInLines(level: Scope, kind: Kind, port: string, to: string): string[] | { refused: string } {
+export function leadInLines(level: Scope, kind: Kind, port: string, to: string, instead?: string): string[] | { refused: string } {
     const target = portOfNode(level.model, to, 'in');
     if (!target) return { refused: `there is no input ${to} inside` };
     if (kind.in.some((p) => p.name !== port && p.inside?.includes(to))) return { refused: `${to} is led to by another input of the group already` };
@@ -245,9 +278,10 @@ export function leadInLines(level: Scope, kind: Kind, port: string, to: string):
     }
     const spec = kind.in.find((p) => p.name === port);
     if (!spec) return { refused: `${kind.id} has no input '${port}'` };
-    if (spec.inside?.includes(to)) return [];
+    const kept = (spec.inside ?? []).filter((lead) => lead !== instead);
+    if (kept.includes(to) && kept.length === (spec.inside ?? []).length) return [];
     if (spec.flow !== target.flow || spec.type !== target.type) return { refused: `the input '${port}' carries ${spec.flow} ${spec.type}; ${to} hears ${target.flow} ${target.type}` };
-    lines.push(`inside ${kind.id} ${portLine('in', port, spec, [...(spec.inside ?? []), to])}`);
+    lines.push(`inside ${kind.id} ${portLine('in', port, spec, kept.includes(to) ? kept : [...kept, to])}`);
     return lines;
 }
 

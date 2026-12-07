@@ -386,7 +386,11 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         attachCoreTransport(session),
         installCoreKeys(
             session,
-            () => playedNode(store.getState().selectedNodeIds, (id) => session.patch.nodes.get(id)?.kind),
+            // Inside a group too: a keys.in there is `<holder>/<name>`, as the engine runs it.
+            () => playedNode(store.getState().selectedNodeIds, (id) => {
+                const { holder, local } = splitStoreId(id);
+                return scope(holder)?.model.patch.nodes.get(local)?.kind;
+            }),
             (listener) => store.subscribe((state, before) => {
                 if (state.selectedNodeIds !== before.selectedNodeIds) listener();
             }),
@@ -836,12 +840,19 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 const kind = kindOfLevel(level);
                 const before: string[] = [];
                 const replaced = replacingConnectionId ? parseLeadConnection(replacingConnectionId) : null;
-                if (replacingConnectionId && kind && replaced) {
+                // A lead's end moved and the port kept: the port is written again
+                // in place, so nothing outside lets go of it.
+                const samePort = replaced
+                    && ((replaced.side === 'in' && source.local === PANEL_IN && sourcePortId === replaced.port)
+                        || (replaced.side === 'out' && target.local === PANEL_OUT && targetPortId === replaced.port));
+                if (replacingConnectionId && kind && replaced && !samePort) {
                     before.push(...dropLeadLines(model(), session.insides, kind, (side, port, lead) => side === replaced.side && port === replaced.port && (side === 'out' || lead === replaced.lead)));
                 }
                 if (source.local === PANEL_IN || target.local === PANEL_OUT) {
                     if (!kind) return [];
-                    const lines = source.local === PANEL_IN ? leadInLines(level, kind, sourcePortId, to) : leadOutLines(level, kind, targetPortId, `${source.local}.${output}`);
+                    const lines = source.local === PANEL_IN
+                        ? leadInLines(level, kind, sourcePortId, to, samePort ? replaced.lead : undefined)
+                        : leadOutLines(level, kind, targetPortId, `${source.local}.${output}`);
                     if ('refused' in lines) {
                         refuse(lines.refused, targetNodeId);
                         return [];
