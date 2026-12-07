@@ -313,8 +313,9 @@ enum Said {
     Left(u64),
     /// The patch file holds this text now, and nobody here wrote it.
     File(String),
-    /// The song file holds this text now, and nobody here wrote it.
-    Song(String),
+    /// The song file was saved by something else: the text it holds now
+    /// is the one known.
+    Song,
     /// The kinds on disk changed: the library read, the problems found,
     /// and when the reading began.
     Kinds(Box<Library>, Vec<String>, Instant),
@@ -975,7 +976,7 @@ fn look_at_files(
         if let Ok(Some(text)) = saved(&song, &known) {
             known.clone_from(&text);
             drop(known);
-            if tx.send(Said::Song(text)).is_err() {
+            if tx.send(Said::Song).is_err() {
                 return;
             }
         }
@@ -2248,18 +2249,30 @@ impl Service {
         let file = crate::timeline::file(&self.path);
         let song_text = self.song_text.clone();
         let mut known = song_text.lock().unwrap_or_else(|e| e.into_inner());
-        match crate::timeline::commit(&file, pass) {
-            Ok(Some((_turn, text, song, ops))) => {
+        // A save the thread that looks at files has not seen yet is taken
+        // in with the take, and told as a save, as an op of the song does.
+        let unseen = saved(&file, &known).map_err(|why| {
+            vec![format!(
+                "{}: {}",
+                file.display(),
+                why.replace("the patch file", "the song file")
+            )]
+        });
+        match unseen.and_then(|unseen| Ok((unseen, crate::timeline::commit(&file, pass)?))) {
+            Ok((unseen, Some((_turn, text, song, ops)))) => {
                 *known = text;
                 drop(known);
                 let playing = crate::timeline::Song::from_patch(&song);
                 self.player.sandbox.timeline.set_song(playing);
+                if unseen.is_some() {
+                    self.tell_all("song reloaded");
+                }
                 for op in &ops {
                     self.tell_all(&format!("song {op}"));
                 }
                 self.tell_all(&format!("took {} {}.clip {}", pass.track, pass.id, pass.id));
             }
-            Ok(None) => {}
+            Ok((_, None)) => {}
             Err(problems) => {
                 drop(known);
                 self.journal_kept = true;
@@ -2437,7 +2450,14 @@ impl Service {
                     }
                 }
             },
-            Said::Song(text) => {
+            // The song as it is known now: an op since the save was read
+            // holds the save and is newer than it.
+            Said::Song => {
+                let text = self
+                    .song_text
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone();
                 let name = crate::timeline::file(&self.path).display().to_string();
                 match oj_timeline::song::read(&name, &text) {
                     Ok(song) => {
@@ -3256,11 +3276,23 @@ impl Service {
         // that looks at files never takes this write for someone else's.
         let song_text = self.song_text.clone();
         let mut known = song_text.lock().unwrap_or_else(|e| e.into_inner());
+        // A save the thread that looks at files has not seen yet is taken
+        // in with the op, and told as a save, as an edit of the patch does.
+        let unseen = saved(&file, &known).map_err(|why| {
+            vec![format!(
+                "{}: {}",
+                file.display(),
+                why.replace("the patch file", "the song file")
+            )]
+        })?;
         let (_turn, text, song, undo) = crate::timeline::change(&file, std::slice::from_ref(&op))?;
         *known = text;
         drop(known);
         let playing = crate::timeline::Song::from_patch(&song);
         self.player.sandbox.timeline.set_song(playing);
+        if unseen.is_some() {
+            self.tell_all("song reloaded");
+        }
         self.tell_all(&format!("song {op}"));
         Ok(undo.iter().map(|op| format!("undo {op}")).collect())
     }

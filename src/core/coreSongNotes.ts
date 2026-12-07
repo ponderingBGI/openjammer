@@ -21,13 +21,13 @@ export const CORE_SONG_LACKS = {
     instrument: 'Choose this track\'s instrument on the canvas: wire the notes of its timeline.track node to one.',
 } as const;
 
-/**
- * An arrangement id as a name the core takes (`[A-Za-z0-9_.-]`): letters,
- * digits, `.` and `-` stay; anything else, `_` included, is `_` and its code
- * in two hex digits (`_3a` for `:`, `_5f` for `_`), or `_u` and six hex
- * digits past one byte, so the id comes back exactly with {@link arrangementId}.
- */
-export function songId(id: string): string {
+/** The names a song of the engine gives its nodes that {@link songId} would not write for the ids they read as, by those ids. */
+export type SongNames = ReadonlyMap<string, string>;
+
+/** The names of the song the arrangement on the core follows now (see {@link setSongNames}). */
+const following = new Map<string, string>();
+
+function encode(id: string): string {
     let out = '';
     for (const c of id) {
         if (/[A-Za-z0-9.-]/.test(c)) out += c;
@@ -39,8 +39,38 @@ export function songId(id: string): string {
     return out;
 }
 
-/** The arrangement id a {@link songId} stands for. */
+/**
+ * An arrangement id as a name the core takes (`[A-Za-z0-9_.-]`): letters,
+ * digits, `.` and `-` stay; anything else, `_` included, is `_` and its code
+ * in two hex digits (`_3a` for `:`, `_5f` for `_`), or `_u` and six hex
+ * digits past one byte, so the id comes back exactly with {@link arrangementId}.
+ * A node the engine's song names otherwise (`bass_1`, written by hand) keeps
+ * its name: `names` holds those, by default the song followed now.
+ */
+export function songId(id: string, names: SongNames = following): string {
+    return names.get(id) ?? encode(id);
+}
+
+/** The arrangement id a {@link songId} stands for. A name that is not one reads as itself, but for the escapes it holds. */
 export function arrangementId(name: string): string {
-    return name.replace(/_u([0-9a-f]{6})|_([0-9a-f]{2})/g, (_, wide: string | undefined, byte: string | undefined) =>
-        String.fromCodePoint(parseInt(wide ?? byte!, 16)));
+    return name.replace(/_u([0-9a-f]{6})|_([0-9a-f]{2})/g, (match, wide: string | undefined, byte: string | undefined) => {
+        const code = parseInt(wide ?? byte!, 16);
+        return code <= 0x10ffff ? String.fromCodePoint(code) : match;
+    });
+}
+
+/** The names of a song's nodes that {@link songId} would not write back as they are, by the ids they read as. */
+export function songNames(names: Iterable<string>): Map<string, string> {
+    const kept = new Map<string, string>();
+    for (const name of names) {
+        const id = arrangementId(name);
+        if (encode(id) !== name) kept.set(id, name);
+    }
+    return kept;
+}
+
+/** Follow the names of another song: {@link songId} keeps them from now on. */
+export function setSongNames(names: SongNames): void {
+    following.clear();
+    for (const [id, name] of names) following.set(id, name);
 }

@@ -300,6 +300,11 @@ function stopPreview(): void {
  */
 function seedCounter(arr: Arrangement): number {
     if (arr.idCounter !== undefined) return arr.idCounter;
+    return counterPast(arr);
+}
+
+/** One past the largest `-<n>` an id of `arr` ends in. */
+function counterPast(arr: Arrangement): number {
     let max = 0;
     const scan = (id: string | undefined) => {
         if (!id) return;
@@ -751,9 +756,18 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
         adoptArrangement: (arr) => {
             if (gestureDepth > 0 || previewBase) return false;
             const normalized = normalizeArrangement(arr);
-            idCounter = Math.max(idCounter, seedCounter(normalized));
+            // Ids another client minted are past the counter here too: a
+            // song from the engine carries no counter of its own.
+            idCounter = Math.max(idCounter, seedCounter(normalized), counterPast(normalized));
+            // Where the playhead is, read on the tempo map it was heard on.
+            const playing = get().isPlaying;
+            const tick = playing ? get().currentTick() : 0;
             set({ arrangement: normalized, docVersion: get().docVersion + 1 });
-            if (get().isPlaying) republishPreview(normalized, get().currentTick(), () => get().haltAtEnd());
+            if (playing) {
+                // The same tick on the new map, from now.
+                if (get().transportFrameAtMs !== null) set({ transportSample: tickToSample(buildTempoMap(normalized), tick), transportFrameAtMs: visualNow() });
+                republishPreview(normalized, tick, () => get().haltAtEnd());
+            }
             return true;
         },
         undo: () => useHistoryStore.getState().undo(),
@@ -849,12 +863,15 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
             flushQueuedApplies();
         },
         abortGesture: () => {
-            if (previewBase) set({ arrangement: previewBase });
+            const base = previewBase;
             previewBase = null;
             previewVerbs = [];
             gestureDepth = 0;
             gestureIds = [];
             gestureFrames = [];
+            // Put back once the gesture is closed, so that whoever waited for
+            // it to close (a song from the engine, on the core) hears it.
+            if (base) set({ arrangement: base });
             clearGestureWatchdog();
             if (gesturePublishTimer !== null) {
                 clearTimeout(gesturePublishTimer);

@@ -7,7 +7,7 @@
 import { describe, expect, it } from 'vitest';
 import { normalizeArrangement } from '../../song/normalize';
 import type { Arrangement } from '../../song/types';
-import { armedTracks, armLines, arrangementFromSong, arrangementId, clickLines, clickNodes, clickOn, hiddenNodes, keepHidden, sameSong, songFromArrangement, songId, songOps, trackInputNode, trackInstrument, trackPatchLines } from '../coreSong';
+import { armedTracks, armLines, arrangementFromSong, arrangementId, clickLines, clickNodes, clickOn, hiddenNodes, keepHidden, sameSong, songFromArrangement, songHeader, songId, songNames, songOps, trackInputNode, trackInstrument, trackPatchLines } from '../coreSong';
 import { applyOp, cloneDoc, docFromLines, parseOp } from '../protocol';
 
 const SONG: Arrangement = normalizeArrangement({
@@ -128,7 +128,7 @@ describe('the song on the core', () => {
         const { lines, tracks } = trackPatchLines(SONG, none, new Set());
         expect(tracks).toEqual(['bass_5f1', 't1']);
         expect(lines.slice(0, 7)).toEqual([
-            'node transport ctl.transport autoplay=0',
+            'node transport ctl.transport autoplay=0 bpm=120 per_bar=4 unit=4',
             'node bass_5f1 timeline.track',
             'node bass_5f1-voice audio.poly',
             'node bass_5f1-out audio.out',
@@ -143,6 +143,7 @@ describe('the song on the core', () => {
         for (const line of lines) applyOp(made, parseOp(line)!);
         expect(trackInstrument(made, 'bass_1')).toBe('bass_5f1-voice');
     });
+
     it('keeps a take\'s layer through the song', () => {
         const layered: Arrangement = { ...SONG, tracks: SONG.tracks.map((t, i) => (i === 0 ? { ...t, clips: t.clips.map((c) => ({ ...c, layerIndex: 2 })) } : t)) };
         const song = songFromArrangement(layered);
@@ -150,6 +151,69 @@ describe('the song on the core', () => {
         expect(arrangementFromSong(song, { patch: PATCH }).tracks[0]!.clips[0]!.layerIndex).toBe(2);
         // A clip on no layer writes none.
         expect(songFromArrangement(SONG).nodes.get('clip-7')?.sets.has('layer')).toBe(false);
+    });
+
+    it('starts a transport it makes at the song\'s tempo and meter', () => {
+        const slow: Arrangement = { ...SONG, tempoBpm: 84, timeSignature: [3, 4] };
+        const { lines } = trackPatchLines(slow, docFromLines([]), new Set());
+        expect(lines[0]).toBe('node transport ctl.transport autoplay=0 bpm=84 per_bar=3 unit=4');
+    });
+
+    it('never gives a helper the id of a track', () => {
+        const two: Arrangement = { ...SONG, tracks: [{ id: 'bass', ref: 'bass', clips: [] }, { id: 'bass-voice', ref: 'bass-voice', clips: [] }, { id: 'transport', ref: 'transport', clips: [] }] };
+        const { lines } = trackPatchLines(two, docFromLines([]), new Set());
+        const made = lines.filter((line) => line.startsWith('node ')).map((line) => line.split(' ')[1]);
+        expect(new Set(made).size).toBe(made.length);
+        expect(made).toContain('bass-voice-2');
+        expect(made).toContain('transport-2');
+        expect(lines).toContain('node bass-voice timeline.track');
+        expect(lines).toContain('node transport timeline.track');
+    });
+
+    it('keeps the names a song written by hand gives its nodes', () => {
+        const had = docFromLines([
+            'node header song name="Hand" ppq=480',
+            'node bass_1 track name="Bass" order=0',
+            'node m_12 midi name="Riff" len=3840',
+            'node m_12.n_01 note of="m_12" at=0 len=480 key=40 vel=100',
+            'node c_1 clip track="bass_1" source="m_12" at=0 len=3840',
+        ]);
+        const patch = docFromLines(['node bass_1 timeline.track', 'node synth audio.poly', 'wire bass_1.notes -> synth.notes']);
+        const arr = arrangementFromSong(had, { patch });
+        expect(arr.ppq).toBe(480);
+        expect(arr.tracks[0]!.ref).toBe('synth');
+        expect(arr.tracks[0]!.clips).toHaveLength(1);
+        const source = Object.values(arr.sources ?? {})[0];
+        expect(source?.kind === 'midi' ? source.notes : []).toHaveLength(1);
+        // An edit changes only what it changed, under the names the file has.
+        const edited: Arrangement = { ...arr, tracks: arr.tracks.map((t) => ({ ...t, name: 'B' })) };
+        const want = keepHidden(songFromArrangement(edited, songNames(had.nodes.keys()), songHeader(had)), had);
+        expect(songOps(had, want)).toEqual(['set bass_1.name "B"']);
+    });
+
+    it('keeps the song node apart from a node of the arrangement called song', () => {
+        const named: Arrangement = { ...SONG, tracks: [{ id: 'song', ref: 'song', clips: [] }] };
+        const song = songFromArrangement(named);
+        expect(song.nodes.get('song')?.kind).toBe('track');
+        expect(songHeader(song)).toBe('song-2');
+        expect(song.nodes.get('song-2')?.sets.get('ppq')).toBe('960');
+        // A header the engine's song has keeps its id.
+        expect(songHeader(songFromArrangement(named, undefined, 'header'))).toBe('header');
+    });
+
+    it('writes whole ticks exactly, past seven digits', () => {
+        const far: Arrangement = { ...SONG, locations: [{ id: 'm', name: 'Far', kind: 'mark', startTick: 12_345_673 }, { id: 'e', name: 'End', kind: 'mark', startTick: 16_777_216 }] };
+        const song = songFromArrangement(far);
+        expect(song.nodes.get('m')?.sets.get('at')).toBe('12345673');
+        expect(song.nodes.get('e')?.sets.get('at')).toBe('16777216');
+    });
+
+    it('reads a song whose names look like what they are not', () => {
+        expect(arrangementId('track_u110000')).toBe('track_u110000');
+        const odd = docFromLines(['node t track', 'node stray note of="toString" at=0 len=480 key=50', 'node c clip track="t" source="constructor"']);
+        const arr = arrangementFromSong(odd, { patch: docFromLines([]) });
+        expect(arr.sources).toBeUndefined();
+        expect(arr.tracks[0]!.clips).toEqual([]);
     });
 });
 

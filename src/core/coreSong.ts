@@ -36,7 +36,7 @@ import type { CoreSession } from './CoreSession';
 import { cloneDoc, emptyDoc, formatNumber, parseConst, quoteText, splitRef, type CoreConst, type CoreDoc, type CoreNode } from './protocol';
 import { firstTransport, isRolling, parseTransportLine, TRANSPORT_KIND, type CoreTransportStatus } from './coreTransport';
 import { useCoreRuntime } from './coreRuntime';
-import { arrangementId, CORE_SONG_LACKS, songId } from './coreSongNotes';
+import { arrangementId, CORE_SONG_LACKS, setSongNames, songId, songNames, type SongNames } from './coreSongNotes';
 import { useHistoryStore } from '../store/historyStore';
 
 /** The host kind that plays one track of the song. */
@@ -46,15 +46,18 @@ export const TRACK_KIND = 'timeline.track';
 export const TRACK_VOICE_KIND = 'audio.poly';
 export const TRACK_OUT_KIND = 'audio.out';
 
-export { CORE_SONG_LACKS, songId, arrangementId };
+export { CORE_SONG_LACKS, songId, arrangementId, songNames };
 
 // ---- the song as nodes --------------------------------------------------------
 
 const PPQ = 960;
 const LOCATION_KINDS = new Set<LocationKind>(['mark', 'range', 'section', 'loop', 'punch', 'songRange']);
 
+/** A whole number of ticks, written exactly (not to seven digits, as a knob's value is). */
 function int(value: number): string {
-    return formatNumber(Math.round(value));
+    const whole = Math.round(value);
+    if (!Number.isFinite(whole)) throw new Error(`not a finite number: ${value}`);
+    return String(whole);
 }
 
 function hexColour(hex: string | undefined): string | null {
@@ -74,23 +77,33 @@ function node(kind: string, sets: Array<[string, string | null | undefined]>): C
     return { kind, sets: new Map(sets.filter((pair): pair is [string, string] => typeof pair[1] === 'string')) };
 }
 
+/** The id of a song's `song` node, if it has one. */
+export function songHeader(song: CoreDoc): string | undefined {
+    for (const [id, n] of song.nodes) if (n.kind === 'song') return id;
+    return undefined;
+}
+
 /**
  * The song an arrangement shows, as the engine keeps it: a `song` node,
  * tracks, MIDI sources with their notes, clips and locations. Audio sources
  * and clips of them, track gain and pan, automation and clip fades are not
  * written: the song does not hold them yet.
+ *
+ * `names` are the names the engine's song gives nodes otherwise than
+ * {@link songId} would write them, and `header` the id of its `song` node:
+ * both are kept. The `song` node takes an id no other node has.
  */
-export function songFromArrangement(arr: Arrangement): CoreDoc {
+export function songFromArrangement(arr: Arrangement, names?: SongNames, header?: string): CoreDoc {
     const doc = emptyDoc();
-    doc.nodes.set('song', node('song', [['name', quoteText(arr.name ?? '')], ['ppq', int(arr.ppq ?? PPQ)]]));
+    const nameOf = (id: string) => songId(id, names);
     const midi = new Set<string>();
     for (const source of Object.values(arr.sources ?? {})) {
         if (source.kind !== 'midi') continue;
-        const id = songId(source.id);
+        const id = nameOf(source.id);
         midi.add(source.id);
         doc.nodes.set(id, node('midi', [['name', source.name ? quoteText(source.name) : null], ['len', int(source.lengthTick)]]));
         source.notes.forEach((note, index) => {
-            doc.nodes.set(songId(note.id ?? `${source.id}.n${index}`), node('note', [
+            doc.nodes.set(nameOf(note.id ?? `${source.id}.n${index}`), node('note', [
                 ['of', quoteText(id)],
                 ['at', int(note.tick)],
                 ['len', int(Math.max(0, note.durTick))],
@@ -100,7 +113,7 @@ export function songFromArrangement(arr: Arrangement): CoreDoc {
         });
     }
     arr.tracks.forEach((track, order) => {
-        const id = songId(track.id ?? track.ref);
+        const id = nameOf(track.id ?? track.ref);
         doc.nodes.set(id, node('track', [
             ['name', track.name ? quoteText(track.name) : null],
             ['colour', hexColour(track.color)],
@@ -110,9 +123,9 @@ export function songFromArrangement(arr: Arrangement): CoreDoc {
         ]));
         track.clips.forEach((clip, index) => {
             if (!midi.has(clip.sourceId)) return;
-            doc.nodes.set(songId(clip.id ?? `${track.id}.c${index}`), node('clip', [
+            doc.nodes.set(nameOf(clip.id ?? `${track.id}.c${index}`), node('clip', [
                 ['track', quoteText(id)],
-                ['source', quoteText(songId(clip.sourceId))],
+                ['source', quoteText(nameOf(clip.sourceId))],
                 ['at', int(clip.startTick)],
                 ['len', int(Math.max(0, clip.lengthTick))],
                 ['start', clip.sourceStart ? int(clip.sourceStart) : null],
@@ -123,13 +136,17 @@ export function songFromArrangement(arr: Arrangement): CoreDoc {
         });
     });
     (arr.locations ?? []).forEach((location, index) => {
-        doc.nodes.set(songId(location.id ?? `l${index}`), node('location', [
+        doc.nodes.set(nameOf(location.id ?? `l${index}`), node('location', [
             ['type', quoteText(location.kind)],
             ['at', int(location.startTick)],
             ['end', location.endTick !== undefined ? int(location.endTick) : null],
             ['name', location.name ? quoteText(location.name) : null],
         ]));
     });
+    let head = header && !doc.nodes.has(header) ? header : 'song';
+    for (let n = 2; doc.nodes.has(head); n++) head = `song-${n}`;
+    const body = [...doc.nodes];
+    doc.nodes = new Map([[head, node('song', [['name', quoteText(arr.name ?? '')], ['ppq', int(arr.ppq ?? PPQ)]])], ...body]);
     return doc;
 }
 
@@ -161,8 +178,8 @@ export interface SongContext {
 }
 
 /** The instrument a track's node plays: the node its `notes` output is wired to, if any. */
-export function trackInstrument(patch: CoreDoc, trackId: string): string | null {
-    const from = `${songId(trackId)}.notes`;
+export function trackInstrument(patch: CoreDoc, trackId: string, names?: SongNames): string | null {
+    const from = `${songId(trackId, names)}.notes`;
     for (const [to, wire] of patch.wires) if (wire === from) return splitRef(to)[0];
     return null;
 }
@@ -176,22 +193,24 @@ export function trackInstrument(patch: CoreDoc, trackId: string): string | null 
 export function arrangementFromSong(song: CoreDoc, context: SongContext): Arrangement {
     const of = (kind: string) => [...song.nodes].filter(([, n]) => n.kind === kind);
     const head = of('song')[0]?.[1];
-    const sources: Record<string, MidiSource> = {};
+    const names = songNames(song.nodes.keys());
+    // By the song's own names: a name such as `toString` is no source.
+    const sources = new Map<string, MidiSource>();
     for (const [id, n] of of('midi')) {
         const name = text(n, 'name');
-        sources[arrangementId(id)] = { id: arrangementId(id), kind: 'midi', name: name || arrangementId(id), notes: [], lengthTick: num(n, 'len', 3840) };
+        sources.set(id, { id: arrangementId(id), kind: 'midi', name: name || arrangementId(id), notes: [], lengthTick: num(n, 'len', 3840) });
     }
     const notes = of('note').map(([id, n]) => ({ id, n, of: text(n, 'of'), at: num(n, 'at', 0), key: num(n, 'key', 60) }));
     notes.sort((a, b) => a.at - b.at || a.key - b.key || (a.id < b.id ? -1 : 1));
     for (const note of notes) {
-        const source = sources[arrangementId(note.of)];
+        const source = sources.get(note.of);
         if (!source) continue;
         source.notes.push({ id: arrangementId(note.id), tick: note.at, durTick: num(note.n, 'len', 240), pitch: note.key, vel: num(note.n, 'vel', 100) });
     }
     const instruments = new Set<string>();
     const tracks: Array<ArrangementTrack & { order: number }> = of('track').map(([id, n]) => {
         const trackId = arrangementId(id);
-        const instrument = trackInstrument(context.patch, trackId);
+        const instrument = trackInstrument(context.patch, trackId, names);
         if (instrument) instruments.add(instrument);
         const track: ArrangementTrack & { order: number } = { id: trackId, ref: instrument ?? trackId, clips: [], order: num(n, 'order', 0) };
         const name = text(n, 'name');
@@ -203,11 +222,12 @@ export function arrangementFromSong(song: CoreDoc, context: SongContext): Arrang
         return track;
     });
     tracks.sort((a, b) => a.order - b.order || (a.id! < b.id! ? -1 : 1));
-    const byId = new Map(tracks.map((track) => [songId(track.id!), track]));
+    const byId = new Map(tracks.map((track) => [songId(track.id!, names), track]));
     for (const [id, n] of of('clip')) {
         const track = byId.get(text(n, 'track'));
-        const sourceId = arrangementId(text(n, 'source'));
-        if (!track || !sources[sourceId]) continue;
+        const source = sources.get(text(n, 'source'));
+        if (!track || !source) continue;
+        const sourceId = source.id;
         const clip: ArrangementClip = { id: arrangementId(id), sourceId, startTick: num(n, 'at', 0), lengthTick: num(n, 'len', 3840) };
         const start = num(n, 'start', 0);
         if (start) clip.sourceStart = start;
@@ -237,7 +257,7 @@ export function arrangementFromSong(song: CoreDoc, context: SongContext): Arrang
         },
         tracks: tracks.map(({ order: _order, ...track }) => track),
     };
-    if (Object.keys(sources).length) arr.sources = sources;
+    if (sources.size) arr.sources = Object.fromEntries([...sources.values()].map((source) => [source.id, source]));
     if (locations.length) arr.locations = locations;
     return arr;
 }
@@ -355,24 +375,26 @@ function freeId(patch: CoreDoc, base: string, taken: Set<string>): string {
  * The patch ops that let the arrangement's tracks be heard: for each track
  * with no `timeline.track` node of its id, that node, a voice it plays and an
  * output of the voice's own (the patch hears the sum of its outputs); and a
- * transport, held until played, when the patch has none. A track's clock is
- * wired to the transport's beat, so a patch with several transports still
- * compiles. `asked` are tracks already asked for: they are not asked again.
+ * transport, held until played, at the arrangement's tempo and meter, when
+ * the patch has none. A track's clock is wired to the transport's beat, so a
+ * patch with several transports still compiles. `asked` are tracks already
+ * asked for: they are not asked again. A helper never takes a track's id.
  */
-export function trackPatchLines(arr: Arrangement, patch: CoreDoc, asked: ReadonlySet<string>): { lines: string[]; tracks: string[] } {
+export function trackPatchLines(arr: Arrangement, patch: CoreDoc, asked: ReadonlySet<string>, names?: SongNames): { lines: string[]; tracks: string[] } {
     const lines: string[] = [];
     const tracks: string[] = [];
-    const taken = new Set<string>();
+    const taken = new Set(arr.tracks.map((track) => songId(track.id ?? track.ref, names)));
     let transport = firstTransport(patch);
     for (const track of arr.tracks) {
-        const id = songId(track.id ?? track.ref);
+        const id = songId(track.id ?? track.ref, names);
         if (asked.has(id)) continue;
         const there = patch.nodes.get(id);
         if (there?.kind === TRACK_KIND) continue;
         if (there) continue; // Another node has its id: the track stays silent, and the lane says it has no instrument.
         if (!transport) {
             transport = freeId(patch, 'transport', taken);
-            lines.push(`node ${transport} ${TRANSPORT_KIND} autoplay=0`);
+            const [perBar, unit] = arr.timeSignature ?? [4, 4];
+            lines.push(`node ${transport} ${TRANSPORT_KIND} autoplay=0 bpm=${formatNumber(arr.tempoBpm)} per_bar=${int(perBar)} unit=${int(unit)}`);
         }
         const voice = freeId(patch, `${id}-voice`, taken);
         const out = freeId(patch, `${id}-out`, taken);
@@ -523,8 +545,12 @@ export function attachCoreSong(session: CoreSession): () => void {
     const store = useArrangementStore;
     /** The song as the engine holds it once every op sent so far is taken. */
     let sent: CoreDoc = emptyDoc();
-    /** Song ops sent and not yet told back, or refused. */
+    /** Song ops sent here and not answered yet. */
     let inflight = 0;
+    /** Stopped following: work queued or awaited before then changes nothing. */
+    let disposed = false;
+    /** Advanced by each play and pause: a play whose seek is answered after a pause does not play. */
+    let playGeneration = 0;
     /** Taking in the engine's song: the change to the arrangement is not an edit to send. */
     let adopting = false;
     /** A song from the engine to take in once the open gesture closes. */
@@ -564,47 +590,66 @@ export function attachCoreSong(session: CoreSession): () => void {
             } else {
                 waiting = !state.adoptArrangement(arr);
             }
-            if (!waiting) sent = cloneDoc(session.song);
+            if (!waiting) follow(cloneDoc(session.song));
         } finally {
             adopting = false;
         }
         if (!waiting) settleTakes();
     };
 
+    /** The song the engine holds once what was sent is taken, and the names its nodes have. */
+    function follow(song: CoreDoc) {
+        sent = song;
+        setSongNames(songNames(song.nodes.keys()));
+    }
+
     const settle = () => {
-        if (inflight === 0 && !sameSong(session.song, sent)) adopt();
+        if (!disposed && inflight === 0 && !sameSong(session.song, sent)) adopt();
     };
 
+    // Each op is counted until its own answer comes: another client's op,
+    // told while ours wait, answers none of ours.
     const say = (line: string) => {
         inflight += 1;
         queue = queue.then(async () => {
+            if (disposed) return;
             const answer = await session.request(`song ${line}`);
-            if (!answer.ok) {
-                inflight = Math.max(0, inflight - 1);
-                useArrangementStore.setState({ transportError: `The song refused an edit: ${answer.reasons.join('; ') || line}` });
-                settle();
-            }
+            inflight = Math.max(0, inflight - 1);
+            if (disposed) return;
+            if (!answer.ok) useArrangementStore.setState({ transportError: `The song refused an edit: ${answer.reasons.join('; ') || line}` });
+            settle();
         });
     };
 
-    const patchEdit = (lines: string[]) => {
+    const patchEdit = (lines: string[], then?: () => void) => {
         if (!lines.length) return;
         queue = queue.then(async () => {
+            if (disposed) return;
             const result = await session.edit(lines);
+            if (disposed) return;
             if (!result.ok) useArrangementStore.setState({ transportError: `The patch refused: ${result.reasons.join('; ')}` });
+            else then?.();
         });
     };
 
     /** Send what the arrangement changed: the song, new tracks' nodes, and the tempo, meter and loop. */
     const send = (arr: Arrangement) => {
         // What the arrangement does not show is kept as it is, not deleted.
-        const want = keepHidden(songFromArrangement(arr), sent);
+        const names = songNames(sent.nodes.keys());
+        const want = keepHidden(songFromArrangement(arr, names, songHeader(sent)), sent);
         const lines = songOps(sent, want);
-        sent = want;
+        follow(want);
         for (const line of lines) say(line);
-        const made = trackPatchLines(arr, session.patch, asked);
+        const made = trackPatchLines(arr, session.patch, asked, names);
         for (const id of made.tracks) asked.add(id);
-        patchEdit(made.lines);
+        // A transport made here starts at the song's tempo and meter.
+        patchEdit(made.lines, () => {
+            const node = transportNode();
+            if (!node) return;
+            tempoSent = arr.tempoBpm;
+            meterSent = (arr.timeSignature ?? [4, 4]).join('/');
+            if (store.getState().loopEnabled) loopTo(arr, node);
+        });
         const node = transportNode();
         if (!node) return;
         if (status && arr.tempoBpm !== status.bpm && arr.tempoBpm !== tempoSent) {
@@ -716,13 +761,13 @@ export function attachCoreSong(session: CoreSession): () => void {
     };
 
     const read = async () => {
-        if (session.status !== 'live') return;
+        if (disposed || session.status !== 'live') return;
         const song = await session.loadSong();
+        if (disposed) return;
         if (!song) {
             loaded = false;
             return;
         }
-        inflight = 0;
         asked.clear();
         adopt();
         // Where the transport is, now that there is a song to show it on.
@@ -734,9 +779,13 @@ export function attachCoreSong(session: CoreSession): () => void {
             const node = transportNode();
             if (!node) throw new Error('the patch has no ctl.transport: add one on the canvas, or add a track here and one is made');
             const ppq = arr.ppq ?? PPQ;
-            void session.transport(`seek ${formatNumber(tick / ppq)}`, node).then(() => session.transport('play', node));
+            const generation = ++playGeneration;
+            void session.transport(`seek ${formatNumber(tick / ppq)}`, node).then(() => {
+                if (!disposed && generation === playGeneration) void session.transport('play', node);
+            });
         },
         pause: () => {
+            playGeneration += 1;
             const node = transportNode();
             if (node) void session.transport('pause', node);
         },
@@ -847,10 +896,7 @@ export function attachCoreSong(session: CoreSession): () => void {
                 store.setState({ isRecording: true, recordStartTick: tick, recordingBindings: bindings });
             }
         }),
-        session.on('song', () => {
-            if (inflight > 0) inflight -= 1;
-            settle();
-        }),
+        session.on('song', () => settle()),
         session.on('op', (op) => {
             if (op.op === 'node' || op.op === 'del' || op.op === 'kind') followPosition();
             if (op.op === 'wire' || op.op === 'unwire' || op.op === 'del' || op.op === 'node' || op.op === 'kind') refreshBindings();
@@ -901,8 +947,10 @@ export function attachCoreSong(session: CoreSession): () => void {
         void read();
     }
     return () => {
+        disposed = true;
         for (const off of offs) off();
         positionOff?.();
+        setSongNames(new Map());
         if (songTransportDriven()) setSongTransportDriver(null);
     };
 }

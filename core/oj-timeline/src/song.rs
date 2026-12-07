@@ -97,9 +97,17 @@ pub fn song_kinds() -> Kinds {
     kinds
 }
 
+/// The ports of the song kinds that count ticks, which are whole numbers.
+const TICKS: [(&str, &[&str]); 4] = [
+    ("midi", &["len"]),
+    ("note", &["at", "len"]),
+    ("clip", &["at", "len", "start"]),
+    ("location", &["at", "end"]),
+];
+
 /// What is wrong with a song, if anything: a kind that is not a song's,
-/// a value out of its range, a wire (nothing in a song is wired), or more
-/// than one `song` node.
+/// a value out of its range, a tick that is not a whole number, a wire
+/// (nothing in a song is wired), or more than one `song` node.
 pub fn check(song: &Patch) -> Result<(), Vec<String>> {
     let mut problems: Vec<String> = song
         .wires
@@ -118,6 +126,21 @@ pub fn check(song: &Patch) -> Result<(), Vec<String>> {
             heads.len(),
             heads.join(", ")
         ));
+    }
+    for node in &song.nodes {
+        let Some((_, ports)) = TICKS.iter().find(|(kind, _)| *kind == node.kind) else {
+            continue;
+        };
+        for port in *ports {
+            let set = node.sets.iter().rev().find(|(name, _)| name == port);
+            let fraction = set.and_then(|(_, value)| value.number().filter(|v| v.fract() != 0.0));
+            if let Some(v) = fraction {
+                problems.push(format!(
+                    "{}.{port} is {v}: ticks are whole numbers",
+                    node.id
+                ));
+            }
+        }
     }
     if let Err(errors) = compile(song, &song_kinds()) {
         problems.extend(errors.iter().map(|e| {
@@ -333,6 +356,17 @@ mod tests {
             assert!(problems.contains(why), "{bad}: {problems}");
             assert!(problems.starts_with("s: "), "{problems}");
         }
+    }
+
+    #[test]
+    fn ticks_are_whole_numbers() {
+        let base = "node m midi len=3840\nnode a note of=\"m\" at=0 len=960\nnode c clip start=-960\nnode l location end=-1";
+        assert!(check(&Patch::parse(base).unwrap()).is_ok());
+        let half = Patch::parse(&format!("{base}\nset a.at 0.5")).unwrap();
+        let problems = check(&half).unwrap_err();
+        assert_eq!(problems, ["a.at is 0.5: ticks are whole numbers"]);
+        let half = Patch::parse(&format!("{base}\nset l.end 1.25")).unwrap();
+        assert!(check(&half).is_err());
     }
 
     #[test]

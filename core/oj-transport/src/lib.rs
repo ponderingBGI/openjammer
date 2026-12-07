@@ -199,8 +199,14 @@ pub trait Sink {
     /// in or standing still, and before the playhead goes back at the end
     /// of a loop. A block that plays on through a seek, a stop or the end
     /// of a loop says one span for each stretch.
-    fn ran(&mut self, at: usize, map: &Map, from: i64, frames: usize) {
-        let _ = (at, map, from, frames);
+    ///
+    /// `moved` is true when the playhead was put where the stretch starts
+    /// (by play, a seek, a stop or the end of a loop) and false when it
+    /// goes on from where the stretch before ended. A change of tempo or
+    /// map does not move it, though its beat may read a hair differently
+    /// on the new map's whole frames.
+    fn ran(&mut self, at: usize, map: &Map, from: i64, frames: usize, moved: bool) {
+        let _ = (at, map, from, frames, moved);
     }
 }
 
@@ -211,8 +217,9 @@ pub trait Sink {
 /// follows it.
 pub trait Follower {
     /// The transport `node` played frames `at..at + frames` of the block,
-    /// from frame `from` of the axis of `map` on (see [`Sink::ran`]).
-    fn ran(&mut self, node: &str, at: usize, map: &Map, from: i64, frames: usize);
+    /// from frame `from` of the axis of `map` on, `moved` there or going on
+    /// from the stretch before (see [`Sink::ran`]).
+    fn ran(&mut self, node: &str, at: usize, map: &Map, from: i64, frames: usize, moved: bool);
     /// The transport `node` ran a block of `frames` frames, and plays on
     /// into the next one when `playing`: a follower lets go of what it
     /// holds when it does not.
@@ -258,6 +265,9 @@ pub struct Transport {
     /// Whether a beat was held back in this block, for want of room: the
     /// rest wait for the next block, unless the playhead is put elsewhere.
     held: bool,
+    /// Whether the playhead was put where it is since the last stretch it
+    /// played: what the next span says as `moved`.
+    moved: bool,
     /// Requests waiting for the next block.
     pending: Vec<Command>,
     /// Where it was on the first frame of the block that ran last.
@@ -293,6 +303,7 @@ impl Transport {
             room: EVENTS_PER_BLOCK,
             bunch: (usize::MAX, 0),
             held: false,
+            moved: true,
             pending: Vec::with_capacity(PENDING),
             head: Head {
                 motion: Motion::Stopped,
@@ -608,6 +619,7 @@ impl Transport {
         self.next = None;
         self.gave = None;
         self.held = false;
+        self.moved = true;
     }
 
     fn apply(&mut self, command: Command) {
@@ -764,7 +776,8 @@ impl Transport {
         }
         self.next = Some(tick);
         if stop > t {
-            sink.ran(t, &self.map, self.frame, stop - t);
+            sink.ran(t, &self.map, self.frame, stop - t, self.moved);
+            self.moved = false;
         }
         for (i, frame) in (t..stop).enumerate() {
             let beat = self.map.beat_at((self.frame + i as i64) as f64);
@@ -1070,9 +1083,9 @@ impl Sink for IoSink<'_, '_, '_, '_> {
         }
     }
 
-    fn ran(&mut self, at: usize, map: &Map, from: i64, frames: usize) {
+    fn ran(&mut self, at: usize, map: &Map, from: i64, frames: usize, moved: bool) {
         if let Some(follower) = self.follower.as_deref_mut() {
-            follower.ran(self.node, at, map, from, frames);
+            follower.ran(self.node, at, map, from, frames, moved);
         }
     }
 }
@@ -1148,6 +1161,8 @@ mod tests {
         start: u64,
         beats: Vec<(u64, f32)>,
         spans: Vec<(u64, usize)>,
+        /// Where each span starts, as a beat, and whether it was moved there.
+        starts: Vec<(f64, bool)>,
         found: Vec<u64>,
     }
 
@@ -1158,8 +1173,9 @@ mod tests {
             }
         }
         fn phase(&mut self, _: usize, _: f32) {}
-        fn ran(&mut self, at: usize, map: &Map, from: i64, frames: usize) {
+        fn ran(&mut self, at: usize, map: &Map, from: i64, frames: usize, moved: bool) {
             self.spans.push((self.start + at as u64, frames));
+            self.starts.push((map.beat_at(from as f64), moved));
             let first = map.beat_at(from as f64 - 1.0).floor().max(0.0) as i64;
             let last = map.beat_at((from + frames as i64) as f64 + 1.0).ceil() as i64;
             for beat in first..=last {
@@ -1175,7 +1191,8 @@ mod tests {
     fn a_follower_finds_each_beat_on_the_frame_of_its_trigger() {
         // A glide, a seek in the middle of a block and a loop: the spans
         // tile the frames played, and a beat worked out from a span falls
-        // where the transport gives its trigger.
+        // where the transport gives its trigger. Only a play, the seek and
+        // each wrap move the playhead; the glide does not.
         let mut t = Transport::new(RATE);
         let mut s = settings(97.0);
         s.ramp = 0.0;
@@ -1191,7 +1208,7 @@ mod tests {
                 s.looped = Some((3.0, 9.5));
             }
             let events: &[(usize, Command)] = match blocks {
-                300 => &[(17, Command::Seek(41.25))],
+                300 => &[(17, Command::Seek(5.25))],
                 _ => &[],
             };
             t.block(s.clone(), events, 64, &mut heard);
@@ -1207,10 +1224,22 @@ mod tests {
         for pair in heard.spans.windows(2) {
             assert_eq!(pair[0].0 + pair[0].1 as u64, pair[1].0);
         }
-        assert!(
-            heard.spans.iter().any(|s| s.0 == 299 * 64 + 17),
-            "a cut at the seek"
-        );
+        let cut = heard.spans.iter().position(|s| s.0 == 299 * 64 + 17);
+        let cut = cut.expect("a cut at the seek");
+        assert!((heard.starts[cut].0 - 5.25).abs() < 1e-3);
+        // The loop wraps from inside it, back to its start, more than once.
+        let moved: Vec<usize> = (0..heard.starts.len())
+            .filter(|i| heard.starts[*i].1)
+            .collect();
+        assert_eq!(moved[..2], [0, cut]);
+        assert!(moved.len() > 3, "{moved:?}");
+        for i in &moved[2..] {
+            assert!(
+                (heard.starts[*i].0 - 3.0).abs() < 1e-3,
+                "{:?}",
+                heard.starts[*i]
+            );
+        }
     }
 
     #[test]
