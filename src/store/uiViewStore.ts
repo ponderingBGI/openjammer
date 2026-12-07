@@ -1,5 +1,4 @@
 import { create } from 'zustand';
-import { isCoreMode } from '../core/coreSwitch';
 
 export type SurfaceId = 'canvas' | 'arrangement' | 'pianoroll';
 
@@ -14,14 +13,11 @@ interface UiViewState {
 }
 
 /**
- * On the core (`?core=1`) the canvas is the only surface: the arrangement and
- * piano roll edit the local arrangement store, which the engine never sees and
- * nothing saves (`CORE_ARRANGEMENT_NOTE`). Every way in goes through here.
+ * Every way onto a surface goes through here. On the core (`?core=1`) the
+ * arrangement and the piano roll edit the song beside the served patch
+ * (`src/core/coreSong.ts`), so every surface is open there too.
  */
-const onSurface = (surface: SurfaceId): SurfaceId => (isCoreMode() ? 'canvas' : surface);
-
-/** Why the arrangement is shut on the core, for the switch to say. */
-export const CORE_ARRANGEMENT_NOTE = 'The arrangement is not on the core yet: its clips would not reach the served patch, so the canvas is the only surface here.';
+const onSurface = (surface: SurfaceId): SurfaceId => surface;
 
 export const useUiViewStore = create<UiViewState>((set) => ({
     surface: 'canvas',

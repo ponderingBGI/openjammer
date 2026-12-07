@@ -694,6 +694,37 @@ oj tell song.oj layout set lp.y 200        # or through the engine, which tells 
 - Through the engine, `layout <op>` is answered like an op and said to every client as `layout <op>`; `layout` alone lists the file as `at <op>` lines. The engine keeps no layout in memory: the file is the layout, so an edit by hand is there at the next request.
 - `oj merge` merges the layout beside a patch with it, by the same rules and with a log of its own (`song.oj.layout.log`).
 
+## The timeline: a song beside the patch
+
+The timeline is a first-party plugin kept out of `oj-core`: the crate `oj-timeline`, which `oj` uses from one module (`oj/src/timeline.rs`). A song is a third file beside the patch, `song.oj.song`, in the same six ops as a patch and a layout, with kinds of its own that the engine never runs:
+
+```
+node song    song     name="First light" ppq=960
+node bass    track    name="Bass" order=0 colour=0.2,0.4,0.8,1
+node m0      midi     name="Riff" len=3840
+node m0.n0   note     of="m0" at=0 len=480 key=40 vel=100
+node c0      clip     track="bass" source="m0" at=1920 len=3840 start=0
+node l0      location type="loop" at=0 end=15360 name="Loop"
+```
+
+| Kind | What it is | Inputs |
+|---|---|---|
+| `song` | the song itself, at most one | `name`, `ppq` (ticks in a beat, 960 when it does not say) |
+| `track` | one track | `name`, `colour`, `order` (tracks are shown from the lowest up), `mute`, `solo` |
+| `midi` | notes a clip shows a window onto | `name`, `len` |
+| `note` | one note of the `midi` node `of` names | `of`, `at`, `len`, `key` (0 to 127), `vel` (0 to 127) |
+| `clip` | a window onto `source`, on `track` | `track`, `source`, `at`, `len`, `start` (where in the source the window starts), `mute`, `name` |
+| `location` | a mark or a range on the timeline | `type` (`mark`, `range`, `section`, `loop`, `punch`, `songRange`), `at`, `end` (-1 for a mark), `name` |
+
+- Positions and lengths are whole ticks, because a number of the core holds a whole number exactly only up to 2^24: about 17,000 beats at 960 ticks a beat.
+- A track is played by the patch node of kind `timeline.track` with the track's id. Its `clock` input follows the transport's `beat` (`from=ctl.transport.beat`, or a wire when the patch has several transports), so it runs after the transport in every block, and its `notes` output goes to an instrument, as a `keys.in`'s does. The patch keeps the routing; the song keeps the music.
+- A clip plays the notes of its source that sound inside its window: a note that began before the window starts at the clip's start, one that runs past its end is cut there. A muted clip or track plays nothing, and when any track is soloed only soloed tracks play.
+- The conductor puts each note on the exact frame the transport gives a beat trigger for the same beat, whatever the block size, across tempo changes, a tempo map's glides, seeks and loops. It learns where the playhead ran in each block from the transport itself (`oj_transport::Follower`), with the tempo map in use, so the two never disagree. A block allocates nothing.
+- No note is left on: a note is let go at its end, where the playhead jumps (a seek, the end of a loop, a play from elsewhere), when the transport pauses or stops, and when an edit of the song takes it away, mutes it or moves it. A note whose end moved ends at its new end. A note that began before the place play starts from is not sounded (as before, in the old engine).
+- `oj check song.oj` checks the song with the patch and notes a track no `timeline.track` node plays. `oj render` plays it.
+- Through the engine, `song` lists the song as `at <op>` lines, and `song <op>` changes it, all or nothing, answered like an op and said to every client as `song <op>`. A change made to the file by something else is taken and said as `song reloaded`. The patch's tracks play the song as it is from the next block.
+- Not yet: merging and logging the song (`oj merge` and `oj link` leave it out), the tempo in the song (it is the transport's, in the patch), audio clips, automation, a mix per track, recording into a clip, chasing a note that began before the playhead, a page that runs the module without an engine (it has no `timeline.track`), and letting go of a note whose `timeline.track` node is deleted, or whose `notes` wire is taken away, while it sounds.
+
 ## In the browser
 
 `oj-web` is the core as one WebAssembly module of about 450 KB with no imports: a page loads it, holds a patch in it and runs it without any server.

@@ -292,7 +292,8 @@ export function AppMenuBar() {
                 : '') + unkept;
             if (parent) {
                 await writeProjectFolder(parent, name, project);
-                toast.success('Patch folder exported', { description: `“${name}” holds the patch, its layout and its samples.${lacking}` });
+                const song = project.files.some((file) => file.path.endsWith('.oj.song')) ? ', its song' : '';
+                toast.success('Patch folder exported', { description: `“${name}” holds the patch, its layout${song} and its samples.${lacking}` });
                 return;
             }
             // No folder chooser in this browser: the patch and its layout as files.
@@ -302,7 +303,7 @@ export function AppMenuBar() {
             toast.success('Patch exported', {
                 description: blobs
                     ? `This browser cannot write a folder, so the ${blobs} sample${blobs === 1 ? '' : 's'} it plays stayed behind. Chrome or Edge exports them too.${lacking}`
-                    : `Downloaded the patch and its layout.${lacking}`,
+                    : `Downloaded the patch, its layout and its song, if it has one.${lacking}`,
             });
         } catch (err) {
             if ((err as DOMException).name === 'AbortError') return;

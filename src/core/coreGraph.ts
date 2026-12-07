@@ -40,6 +40,7 @@ import { useCoreRuntime } from './coreRuntime';
 import { attachCoreLive } from './coreLiveStore';
 import { attachCorePlugins } from './corePlugins';
 import { attachCoreTransport } from './coreTransport';
+import { attachCoreSong } from './coreSong';
 import { installCoreKeys, playedNode } from './coreKeys';
 import { CoreValueHub } from './coreValues';
 import type { CoreTarget } from './coreSwitch';
@@ -384,6 +385,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         attachCoreLive(session),
         attachCorePlugins(session),
         attachCoreTransport(session),
+        attachCoreSong(session),
         installCoreKeys(
             session,
             () => playedNode(store.getState().selectedNodeIds, (id) => session.patch.nodes.get(id)?.kind),

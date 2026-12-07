@@ -1,0 +1,42 @@
+/**
+ * What the arrangement says on the core, and how its ids are written as the
+ * core's names. Pure and small, so the always-loaded arrangement can import
+ * it without pulling in the core's session (`coreSong.ts` holds the rest).
+ */
+
+/** What the arrangement offers off the core and the song does not hold yet, in words for the player. */
+export const CORE_SONG_LACKS = {
+    record: 'Recording is not on the core yet: draw the notes in with the piano roll for now.',
+    punch: 'Punch in and out is not on the core yet.',
+    click: 'The click is not on the core yet: add an audio.click on the canvas, it follows the transport.',
+    'count-in': 'Count-in is not on the core yet.',
+    mixer: 'The mixer is not on the core yet: each track has its own audio.out on the canvas, with its volume.',
+    automation: 'Automation is not on the core yet.',
+    audio: 'Audio clips are not on the core yet: the song holds MIDI clips only.',
+    export: 'Exporting the song as sound is not on the core yet: File, Export keeps the patch and its song.',
+    instrument: 'Choose this track\'s instrument on the canvas: wire the notes of its timeline.track node to one.',
+} as const;
+
+/**
+ * An arrangement id as a name the core takes (`[A-Za-z0-9_.-]`): letters,
+ * digits, `.` and `-` stay; anything else, `_` included, is `_` and its code
+ * in two hex digits (`_3a` for `:`, `_5f` for `_`), or `_u` and six hex
+ * digits past one byte, so the id comes back exactly with {@link arrangementId}.
+ */
+export function songId(id: string): string {
+    let out = '';
+    for (const c of id) {
+        if (/[A-Za-z0-9.-]/.test(c)) out += c;
+        else {
+            const code = c.codePointAt(0)!;
+            out += code < 0x100 ? `_${code.toString(16).padStart(2, '0')}` : `_u${code.toString(16).padStart(6, '0')}`;
+        }
+    }
+    return out;
+}
+
+/** The arrangement id a {@link songId} stands for. */
+export function arrangementId(name: string): string {
+    return name.replace(/_u([0-9a-f]{6})|_([0-9a-f]{2})/g, (_, wide: string | undefined, byte: string | undefined) =>
+        String.fromCodePoint(parseInt(wide ?? byte!, 16)));
+}

@@ -99,6 +99,10 @@ export interface CoreSessionEvents {
     op: (op: CoreOp, line: string) => void;
     /** An op on the layout, from anyone. */
     layout: (op: CoreOp, line: string) => void;
+    /** An op on the song beside the patch, from anyone (ourselves included). */
+    song: (op: CoreOp, line: string) => void;
+    /** The song file was changed by something else and taken over (`song reloaded`): read it again. */
+    songReloaded: () => void;
     value: (ref: string, value: string) => void;
     failed: (reason: string) => void;
     print: (node: string, text: string) => void;
@@ -259,7 +263,7 @@ export class CoreSession {
     private closedByUs = false;
     private everLive = false;
     private readonly listeners: Listeners = {
-        status: new Set(), loaded: new Set(), op: new Set(), layout: new Set(), value: new Set(),
+        status: new Set(), loaded: new Set(), op: new Set(), layout: new Set(), song: new Set(), songReloaded: new Set(), value: new Set(),
         failed: new Set(), print: new Set(), problem: new Set(), reloaded: new Set(),
         stamped: new Set(), layoutStamped: new Set(), muted: new Set(), audioChanged: new Set(), underrun: new Set(),
         played: new Set(), midi: new Set(), missing: new Set(), recorded: new Set(), stopped: new Set(),
@@ -278,6 +282,11 @@ export class CoreSession {
     /** The patch and layout as the engine last said them, kept current by `op`/`layout` events. */
     patch: CoreDoc = emptyDoc();
     layout: CoreDoc = emptyDoc();
+    /**
+     * The song beside the patch (`<patch>.song`) as the engine last said it:
+     * read with {@link loadSong}, kept current by `song` events.
+     */
+    song: CoreDoc = emptyDoc();
     kinds = new Map<string, Kind>();
     /** The insides of kinds made of a patch this session read (`inside <kind>`), kept current by `inside` events. */
     readonly insides = new Map<string, CoreInside>();
@@ -513,6 +522,17 @@ export class CoreSession {
                 if (!op) return;
                 applyOp(this.layout, op);
                 this.emit('layout', op, rest);
+                return;
+            }
+            case 'song': {
+                if (rest === 'reloaded') {
+                    this.emit('songReloaded');
+                    return;
+                }
+                const op = safeOp(rest);
+                if (!op) return;
+                applyOp(this.song, op);
+                this.emit('song', op, rest);
                 return;
             }
             case 'value': {
@@ -751,6 +771,21 @@ export class CoreSession {
         this.snapshots++;
         this.emit('loaded', snapshot);
         return snapshot;
+    }
+
+    /**
+     * Read the song beside the patch (`song`) and keep it as {@link song}. A
+     * `song` line said after the answer lands on the new document. `null`
+     * when the engine refused (the file cannot be read) or the connection went.
+     */
+    async loadSong(): Promise<CoreDoc | null> {
+        let read: CoreDoc | null = null;
+        const answer = await this.ask('song', (heard) => {
+            if (!heard.ok) return;
+            read = docFromLines(heard.lines.filter((l) => l.head === 'at').map((l) => l.rest));
+            this.song = read;
+        });
+        return answer.ok ? read : null;
     }
 
     /** Read the kinds again by themselves, and say so (`kinds`). */

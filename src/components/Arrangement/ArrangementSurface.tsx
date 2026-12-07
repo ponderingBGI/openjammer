@@ -18,6 +18,7 @@ import { addMarker, createClip, deleteTime, duplicateClips, insertTime, loopRang
 import { gridTicks } from '../../store/editingContextStore';
 import { useHistoryStore } from '../../store/historyStore';
 import { useUiViewStore } from '../../store/uiViewStore';
+import { isCoreMode } from '../../core/coreSwitch';
 import './ArrangementSurface.css';
 import './DragGhost.css';
 import './gestureHandles.css';
@@ -295,11 +296,12 @@ export function ArrangementSurface({ active, visible = active, transition, songN
                         <div className="arrangement-empty-starters">
                             <Button variant="primary" onClick={() => useArrangementStore.getState().setArrangement({ ...buildPaperSketch(), codeNodes: undefined })}>Start from 'Paper Sketch'</Button>
                             <Button onClick={() => useArrangementStore.getState().setArrangement(buildFirstLight())}>Start from 'First Light'</Button>
-                            <Button onClick={() => {
+                            {/* Recording is not on the core yet (`CORE_SONG_LACKS.record`). */}
+                            {!isCoreMode() && <Button onClick={() => {
                                 const store = useArrangementStore.getState();
                                 store.setArrangement(EMPTY_TRACK_ARRANGEMENT);
                                 store.armTrack(EMPTY_TRACK_ARRANGEMENT.tracks[0]!.id, true);
-                            }}>Record something</Button>
+                            }}>Record something</Button>}
                             <Button onClick={() => {
                                 useArrangementStore.getState().setArrangement(EMPTY_TRACK_ARRANGEMENT);
                                 useEditingContextStore.getState().setViewport('arrangement', { tool: 'draw' });
@@ -530,7 +532,7 @@ export function ArrangementSurface({ active, visible = active, transition, songN
                     <DragGhostLayer bounds={{ left: headerWidth, top: SKY_HEIGHT + RULER_HEIGHT, right: headerWidth + fieldViewportWidth, bottom: SKY_HEIGHT + RULER_HEIGHT + Math.max(0, view.height - RULER_HEIGHT) }} />
                 </div>
             </div>
-            {mixerOpen && <MixerDrawer />}
+            {mixerOpen && !isCoreMode() && <MixerDrawer />}
             {timePrompt && <form className="arrangement-time-prompt" aria-label={`${timePrompt === 'insert' ? 'Insert' : 'Delete'} time`} onSubmit={(event) => {
                 event.preventDefault();
                 const current = useArrangementStore.getState();

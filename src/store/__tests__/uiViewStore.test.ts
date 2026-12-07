@@ -22,25 +22,21 @@ describe('uiViewStore', () => {
     });
 
     /*
-     * On the core the arrangement editor would edit the local arrangement
-     * store, which the engine never sees and nothing saves: it stays shut.
+     * On the core the arrangement and the piano roll edit the song beside the
+     * served patch (`src/core/coreSong.ts`), so they open there as anywhere.
      */
-    it('keeps the canvas on the core, whichever way the arrangement is asked for', () => {
+    it('opens the arrangement and the piano roll on the core too', () => {
         _resetCoreModeForTests(true);
         const view = useUiViewStore.getState();
-        const ways = [
-            () => view.toggle(),
-            () => view.setSurface('arrangement', 'song-1'),
-            () => view.openPianoRoll('clip-1'),
-            () => view.closePianoRoll(),
-        ];
-        for (const way of ways) {
-            way();
-            expect(useUiViewStore.getState().surface).toBe('canvas');
-        }
+        view.toggle();
+        expect(useUiViewStore.getState().surface).toBe('arrangement');
+        view.openPianoRoll('clip-1');
+        expect(useUiViewStore.getState()).toMatchObject({ surface: 'pianoroll', pianoRollClipId: 'clip-1' });
+        view.closePianoRoll();
+        expect(useUiViewStore.getState().surface).toBe('arrangement');
 
         render(createElement(SurfaceSwitcher));
-        for (const tab of screen.getAllByRole('tab')) expect((tab as HTMLButtonElement).disabled).toBe(true);
-        expect(screen.getByText(/arrangement is not on the core yet/i)).toBeTruthy();
+        for (const tab of screen.getAllByRole('tab')) expect((tab as HTMLButtonElement).disabled).toBe(false);
+        expect(screen.queryByText(/arrangement is not on the core yet/i)).toBeNull();
     });
 });
