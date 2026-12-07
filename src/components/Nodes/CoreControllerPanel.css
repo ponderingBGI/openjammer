@@ -33,14 +33,6 @@
     font-size: var(--text-xs);
 }
 
-.core-controller__state.is-on {
-    flex: 0 1 auto;
-    padding: 0 var(--space-xs);
-    border-radius: var(--radius-pill);
-    background: color-mix(in srgb, var(--success-ink) 14%, transparent);
-    color: var(--success-ink);
-}
-
 .core-controller__choose {
     margin-left: auto;
 }
