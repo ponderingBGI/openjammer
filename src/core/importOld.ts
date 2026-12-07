@@ -24,8 +24,9 @@ import { getNodeDefinition } from '../engine/registry';
 import type { NodeType, Position } from '../engine/types';
 import { blobName, printBlobRef, sha256Hex } from './coreLive';
 import { faceValues, facesForType, kindForFaceData, OLD_TYPES_AS_LIVE_KIND, OLD_TYPES_WITHOUT_KIND } from './faces';
-import { formatNumber, quoteText, type Kind, type KindPort } from './protocol';
 import { freeGroupKind, freePortName, portLine } from './coreGroups';
+import { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX } from './nodeKeys';
+import { formatNumber, quoteText, type Kind, type KindPort } from './protocol';
 
 /** One node of an old project, as either format writes it. */
 interface OldNode {
@@ -619,6 +620,14 @@ function leadInput(kind: Kind | undefined, wire: OldWire, project: OldProject): 
     return kind.in.find((p) => p.flow === 'event' && p.type === 'note') ?? kind.in.find((p) => p.flow === 'value' && p.type === 'number');
 }
 
+/** Numbers a hosted plugin node keeps in `data` that are not its parameters. */
+const PLUGIN_BOOKKEEPING: ReadonlySet<string> = new Set(['latency', 'latencySamples', 'tailSeconds', 'bypass', 'volume', 'width', 'height']);
+
+/** A parameter name as a port would have it: small letters, digits and `_`. */
+function portName(name: string): string {
+    return name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+}
+
 /** What a node becomes: a kind and its constants, or the reason it cannot be one. */
 type Planned = { kind: string; sets: Map<string, string>; lost: string[]; family?: 'audio' | 'control' } | { why: string };
 
@@ -666,16 +675,40 @@ async function planNode(node: OldNode, { kinds, blobs, options, arithmetic }: Pl
             const state = node.data.hostedPluginState;
             if (Array.isArray(state) && state.length && state.every((b) => typeof b === 'number')) {
                 await keep(kind, 'state', `${idBase(kind, sets)}-state.bin`, Uint8Array.from(state as number[]));
+            } else {
+                // No saved state: the parameters the old panel kept as `data[<param name>]`
+                // go to the inputs of the same name; the rest are said.
+                const unplaced: string[] = [];
+                for (const [key, value] of Object.entries(node.data)) {
+                    if (typeof value !== 'number' || !Number.isFinite(value) || PLUGIN_BOOKKEEPING.has(key)) continue;
+                    const port = kinds.get(kind)?.in.find((p) => p.flow === 'value' && p.type === 'number' && (p.name === key || portName(p.name) === portName(key)));
+                    if (port) set(kind, port.name, value, key);
+                    else unplaced.push(`${key}=${formatNumber(value)}`);
+                }
+                if (unplaced.length) lost.push(`the plugin's saved state was not in the file, and these values have no input of that name: ${unplaced.join(', ')}`);
             }
-            if (isRecord(node.data.params) && Object.keys(node.data.params).length) lost.push('the parameter values the old node kept beside the plugin\'s state; the state carries what the plugin saved');
             return plan(kind);
         }
         if (node.pluginId.startsWith('ai.')) return { why: 'a node the agent wrote in Faust; the core\'s kinds are written in Rust, and Faust is not on the core' };
-        if (node.pluginId.startsWith('core.')) {
-            // A node made on the core and written back by this app's projection: its kind is its id.
-            const kind = node.pluginId.slice('core.'.length);
-            return known(kind) ? plan(kind) : { why: `the engine has no kind ${kind}` };
+        if (node.pluginId.startsWith(CORE_PLUGIN_PREFIX)) {
+            // A node made on the core and written back by this app's projection
+            // (its generic face): its kind is its id, its inputs `data[<input>]`.
+            const kind = node.pluginId.slice(CORE_PLUGIN_PREFIX.length);
+            if (!known(kind)) return { why: `the engine has no kind ${kind}` };
+            const driven = isRecord(node.data[CORE_DRIVEN_KEY]) ? node.data[CORE_DRIVEN_KEY] : {};
+            for (const port of kinds.get(kind)!.in) {
+                const value = node.data[port.name];
+                if (port.name in driven || value === undefined || value === '') continue;
+                if (port.type === 'number' && typeof value === 'number' && Number.isFinite(value)) set(kind, port.name, value);
+                else if (port.type === 'text' && typeof value === 'string') sets.set(port.name, quoteText(value));
+                else if (port.type === 'bytes' && typeof value === 'string' && value.startsWith('blob:')) sets.set(port.name, value);
+            }
+            return plan(kind);
         }
+    }
+    // A projected node with a face of its own says its kind beside its old type.
+    if (!node.pluginId && typeof node.data[CORE_KIND_KEY] === 'string' && !known(node.data[CORE_KIND_KEY] as string)) {
+        return { why: `the engine has no kind ${String(node.data[CORE_KIND_KEY])}` };
     }
 
     const type = node.type as NodeType;
@@ -852,10 +885,16 @@ const OUTPUT_HINTS: ReadonlyArray<[RegExp, string]> = [
     [/knob|fader|cc/, 'control'],
 ];
 
-/** An old port's id and name in small letters, for the hints. */
+/**
+ * An old port's own id and name in small letters, for the hints. A port a
+ * panel carries out is named `<panel id>:<local id>`, and the panel id ends
+ * in random letters (`output-panel-…-abccdefgh:bundle-keys`), which could say
+ * `cc` or `mod` by chance: only the part after the last `:` counts.
+ */
 function portWords(node: OldNode | undefined, portId: string): string {
     const port = node?.ports.find((p) => p.id === portId);
-    return `${portId} ${port?.name ?? ''}`.toLowerCase();
+    const local = portId.slice(portId.lastIndexOf(':') + 1);
+    return `${local} ${port?.name ?? ''}`.toLowerCase();
 }
 
 function outputFor(kind: Kind | undefined, oldPort: string, signal: Signal): KindPort | undefined {

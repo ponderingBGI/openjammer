@@ -436,6 +436,31 @@ pub(crate) mod tests {
         }
     }
 
+    /// A shell script to stand in for the engine, ready to be started.
+    ///
+    /// Tests run on threads of one process, so another test's `fork` can hold
+    /// this file open for writing for a moment after it is written, and a
+    /// start in that moment fails with "Text file busy". Wait that out here,
+    /// so that no test sees it as a failed start.
+    #[cfg(unix)]
+    pub(crate) fn script(dir: &std::path::Path, name: &str, body: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let path = dir.join(name);
+        let text = format!("#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\n{body}");
+        std::fs::write(&path, text).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let until = Instant::now() + Duration::from_secs(10);
+        loop {
+            match std::process::Command::new(&path).arg("--probe").status() {
+                Ok(_) => return path,
+                Err(e) if e.raw_os_error() == Some(26) && Instant::now() < until => {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(e) => panic!("cannot start {}: {e}", path.display()),
+            }
+        }
+    }
+
     pub(crate) fn scratch(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("oj-tauri-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -574,12 +599,7 @@ pub(crate) mod tests {
     fn a_start_can_be_called_off() {
         // A program that never says it serves stands in for a slow first start.
         let dir = scratch("cancel");
-        let slow = dir.join("slow.sh");
-        std::fs::write(&slow, "#!/bin/sh\nexec sleep 30\n").unwrap();
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&slow, std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
+        let slow = script(&dir, "slow.sh", "exec sleep 30\n");
         let cancel = Arc::new(AtomicBool::new(false));
         let flag = cancel.clone();
         std::thread::spawn(move || {
@@ -627,16 +647,11 @@ pub(crate) mod tests {
     fn a_stop_that_cannot_be_said_still_ends_within_the_patience() {
         let dir = scratch("stuck");
         // A stand-in engine: it says it serves, writes its door and never stops.
-        let fake = dir.join("fake-oj.sh");
-        std::fs::write(
-            &fake,
-            "#!/bin/sh\nprintf 'ws://127.0.0.1:9 w0rd\\n' > \"$2.ws\"\necho serving it\nexec sleep 60\n",
-        )
-        .unwrap();
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
+        let fake = script(
+            &dir,
+            "fake-oj.sh",
+            "printf 'ws://127.0.0.1:9 w0rd\\n' > \"$2.ws\"\necho serving it\nexec sleep 60\n",
+        );
         let patch = dir.join("song.oj");
         std::fs::write(&patch, "").unwrap();
         let engine = Engine::start(&spec(fake, patch.clone()), &|| false).unwrap();

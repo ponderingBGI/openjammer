@@ -46,7 +46,10 @@ export async function collectProject(session: CoreSession, name = 'patch'): Prom
     const [patch, layout] = await Promise.all([session.request('patch'), session.request('layout')]);
     if (!patch.ok) throw new Error(patch.reasons.join('; ') || 'the engine did not give the patch');
     const patchLines = patch.lines.filter((l) => l.head === 'is').map((l) => l.rest);
-    const layoutLines = layout.ok ? layout.lines.filter((l) => l.head === 'at').map((l) => l.rest) : [];
+    // An absent layout is answered `ok` with no lines; a refusal or a lost
+    // connection is not an empty layout, and an export without it is not whole.
+    if (!layout.ok) throw new Error(layout.reasons.join('; ') || 'the engine did not give the layout');
+    const layoutLines = layout.lines.filter((l) => l.head === 'at').map((l) => l.rest);
     const files: ProjectFile[] = [{ path: `${name}.oj`, bytes: text(patchLines) }];
     if (layoutLines.length) files.push({ path: `${name}.oj.layout`, bytes: text(layoutLines) });
     const inner = await collectGroups(session, docFromLines(patchLines));
@@ -96,7 +99,8 @@ async function collectGroups(session: CoreSession, patch: CoreDoc): Promise<{ fi
     return { files, lines };
 }
 
-interface WritableDir {
+/** A folder the person picked, as the File System Access API hands it over (the parts an export uses). */
+export interface WritableDir {
     getDirectoryHandle(name: string, options?: { create?: boolean }): Promise<WritableDir>;
     getFileHandle(name: string, options?: { create?: boolean }): Promise<{ createWritable(): Promise<{ write(data: Uint8Array): Promise<void>; close(): Promise<void> }> }>;
 }
@@ -107,6 +111,25 @@ type DirectoryPicker = (options?: { mode?: 'readwrite'; id?: string }) => Promis
 export function folderPicker(): DirectoryPicker | null {
     const picker = (globalThis as { showDirectoryPicker?: DirectoryPicker }).showDirectoryPicker;
     return typeof picker === 'function' ? picker.bind(globalThis) : null;
+}
+
+/**
+ * A folder name inside `parent` that nothing has yet: `name`, else `name 2`,
+ * `name 3`, ... An export never writes over another one.
+ */
+export async function freeFolderName(parent: WritableDir, name: string): Promise<string> {
+    for (let n = 1; n < 1000; n++) {
+        const candidate = n === 1 ? name : `${name} ${n}`;
+        try {
+            await parent.getDirectoryHandle(candidate);
+        } catch (err) {
+            const why = (err as DOMException).name;
+            if (why === 'NotFoundError') return candidate;
+            // A file of that name is in the way as much as a folder.
+            if (why !== 'TypeMismatchError') throw err;
+        }
+    }
+    throw new Error(`the folder has no free name for ${name}`);
 }
 
 /** Write a project's files into a new folder `name` inside `parent`. */

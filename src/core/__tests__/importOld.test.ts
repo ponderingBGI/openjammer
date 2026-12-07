@@ -202,6 +202,49 @@ describe('everything the old app had', () => {
         expect(made.report.dropped.map((d) => d.why)).toEqual([expect.stringMatching(/Synth by Other is not among the plugins/), expect.stringMatching(/Faust/)]);
     });
 
+    it('a plugin without saved state keeps the parameter values that have an input', async () => {
+        const plugin: Kind = { id: 'clap.com.acme.verb', dir: null, in: [{ name: 'audio', flow: 'stream', type: 'audio' }, { name: 'mix', flow: 'value', type: 'number', min: 0, max: 1, default: 0.5 }, { name: 'state', flow: 'value', type: 'bytes' }], out: [{ name: 'audio', flow: 'stream', type: 'audio' }], plugin: { format: 'clap', id: 'com.acme.verb', name: 'Verb', vendor: 'Acme', instrument: false, installed: true } };
+        const kinds = new Map([...KINDS, [plugin.id, plugin]]);
+        const made = await importOldProject({
+            version: '1.1.0', name: 'P', connections: [],
+            nodes: [{ id: 'a', type: 'effect', category: 'effects', position: { x: 0, y: 0 }, pluginId: 'host.plugin.verb', ports: [], data: { hostedPluginDescriptor: { uid: 'com.acme.verb', format: 'clap', name: 'Verb', vendor: 'Acme' }, Mix: 0.9, 'Room Size': 0.3, pinnedParams: [1] } }],
+        }, kinds);
+        expect(docFromLines(made.patch).nodes.get('plugin')?.sets.get('mix')).toBe('0.9');
+        expect(made.report.lost.map((l) => l.what)).toEqual([expect.stringMatching(/no input of that name: Room Size=0\.3$/)]);
+    });
+
+    it('a node the core projection wrote keeps its kind and inputs, never another', async () => {
+        const n = (id: string, pluginId: string, data: Record<string, unknown>) => ({ id, type: 'effect', category: 'effects', position: { x: 0, y: 0 }, pluginId, data, ports: [] });
+        const made = await importOldProject({
+            version: '1.1.0', name: 'C', connections: [],
+            nodes: [n('t', 'core:ctl.pulse', { coreKind: 'ctl.pulse', coreDriven: {}, rate: 4 }), n('u', 'core:no.such.kind', {})],
+        }, KINDS);
+        expect(made.report.carried.map((c) => c.kind)).toEqual(['ctl.pulse']);
+        expect([...docFromLines(made.patch).nodes.values()][0]?.sets.get('rate')).toBe('4');
+        expect(made.report.dropped.map((d) => d.why)).toEqual([expect.stringMatching(/no kind no\.such\.kind/)]);
+    });
+
+    it('a panel id with random letters does not make notes into a control', async () => {
+        const made = await importOldProject({
+            version: '1.1.0', name: 'K',
+            nodes: [
+                { id: 'k', type: 'keyboard', category: 'input', position: { x: 0, y: 0 }, data: {}, ports: [{ id: 'output-panel-1796584134031-73-abccdefgh:bundle-keys', name: 'Keys', type: 'control', direction: 'output' }] },
+                { id: 'v', type: 'keys', category: 'instruments', position: { x: 300, y: 0 }, data: {}, ports: [{ id: 'notes-in', name: 'Notes', type: 'control', direction: 'input' }] },
+            ],
+            connections: [{ id: 'w', sourceNodeId: 'k', sourcePortId: 'output-panel-1796584134031-73-abccdefgh:bundle-keys', targetNodeId: 'v', targetPortId: 'notes-in', type: 'control' }],
+        }, KINDS);
+        const voice = made.report.carried.find((c) => c.type === 'keys')!.id;
+        expect(docFromLines(made.patch).wires.get(`${voice}.notes`)).toBe('keys.notes');
+    });
+
+    it('a workflow file says it cannot tell what was inside a container', async () => {
+        const made = await importOldProject(fixture('everything.workflow.json'), KINDS);
+        // The container comes as an empty group, and the report says what a workflow file cannot tell.
+        expect(made.report.dropped.find((d) => d.type === 'container')).toBeUndefined();
+        const group = made.report.groups.find((g) => g.members === 0)!;
+        expect(made.report.lost.find((l) => l.where === group.id)!.what).toMatch(/keeps no record of what was inside a container/);
+    });
+
     it('sounds that met at one input meet in a mixer', async () => {
         const n = (id: string, type: string, x: number) => ({ id, type, category: 'effects', position: { x, y: 0 }, data: {}, ports: [] });
         const w = (a: string, b: string) => ({ id: `${a}-${b}`, sourceNodeId: a, sourcePortId: 'audio-out', targetNodeId: b, targetPortId: 'audio-in', type: 'audio' });

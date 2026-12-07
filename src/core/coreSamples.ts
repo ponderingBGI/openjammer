@@ -117,6 +117,9 @@ export function shapeOf(wav: Wav, bars = 64): Shape {
     return { peaks, seconds: wav.rate > 0 ? wav.frames / wav.rate : 0 };
 }
 
+/** Kinds whose bytes inputs are WAV files: a file that is not one is converted first. */
+export const WAV_KINDS: ReadonlySet<string> = new Set(['audio.sample', 'audio.sampler', 'audio.convolution']);
+
 /** The bytes of a blob the engine holds (`fetch`), or null when it does not have them. */
 export async function fetchBlob(session: CoreSession, hash: string): Promise<Uint8Array | null> {
     const answer = await session.request(`fetch ${hash}`);

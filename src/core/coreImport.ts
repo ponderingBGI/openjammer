@@ -16,6 +16,7 @@ import { refreshMissing } from './coreLiveStore';
 import { asWav } from './coreSamples';
 import { importOldProject, type CoreImport, type ImportOptions, type ImportReport } from './importOld';
 import { positionOf } from './projection';
+import { useGraphStore } from '../store/graphStore';
 
 /** How far to the right of what a patch shows an import lands. */
 const GAP = 160;
@@ -32,7 +33,9 @@ export async function librarySample(sampleId: string): Promise<{ name: string; b
 export async function planImport(binding: CoreGraphBinding, json: unknown, sample: ImportOptions['sample'] = librarySample): Promise<CoreImport> {
     const model = binding.model();
     const taken = new Set([...model.patch.nodes.keys(), ...model.layout.nodes.keys()]);
-    const shown = [...model.patch.nodes.keys()].map((id) => positionOf(model, { positions: new Map(), sets: new Map(), ui: new Map(), auto: new Map() }, id));
+    // Where the canvas draws them: a node with no saved place stands where the page laid it out.
+    const drawn = useGraphStore.getState().nodes;
+    const shown = [...model.patch.nodes.keys()].map((id) => drawn.get(id)?.position ?? positionOf(model, { positions: new Map(), sets: new Map(), ui: new Map(), auto: new Map() }, id));
     const at = shown.length ? { x: Math.max(...shown.map((p) => p.x)) + 260 + GAP, y: Math.min(...shown.map((p) => p.y)) } : undefined;
     const made = await importOldProject(json, model.kinds, { taken, ...(at ? { at } : {}), sample });
     return { ...made, report: { ...made.report, beside: at !== undefined } };
@@ -46,7 +49,9 @@ export async function applyImport(binding: CoreGraphBinding, made: CoreImport): 
     // The groups after the nodes they are made of: each old container, innermost first.
     const lines = [...made.patch, ...made.layout.map((line) => `layout ${line}`), ...made.groups];
     const refused = await binding.applyEach(lines, `Import ${made.report.name}`);
-    const report: ImportReport = { ...made.report, refused: refused.map(({ line, why }) => ({ line, why })) };
+    // What came over is what the engine took: a node it refused is under Refused, not Carried.
+    const notMade = new Set(refused.map(({ line }) => /^node (\S+)/.exec(line)?.[1]).filter((id): id is string => id !== undefined));
+    const report: ImportReport = { ...made.report, carried: made.report.carried.filter((node) => !notMade.has(node.id)), refused: refused.map(({ line, why }) => ({ line, why })) };
     if (made.blobs.length) {
         const session = binding.session;
         const missing = await session.missingBlobs();
@@ -62,5 +67,20 @@ export async function applyImport(binding: CoreGraphBinding, made: CoreImport): 
 
 /** Read an old project and import it into the served patch. */
 export async function importIntoCore(binding: CoreGraphBinding, json: unknown): Promise<ImportReport> {
-    return applyImport(binding, await planImport(binding, json));
+    let made = await planImport(binding, json);
+    // Planning waits for library samples while the canvas stays editable: a
+    // node added meanwhile may have taken an id the plan names. Plan again
+    // then; once it is clear, `applyImport` reserves its ids at once.
+    for (let tries = 0; tries < 3 && idsTaken(binding, made); tries++) made = await planImport(binding, json);
+    if (idsTaken(binding, made)) throw new Error('the patch kept changing while the import was planned; import it again');
+    return applyImport(binding, made);
+}
+
+/** Whether a node the plan makes has an id the patch or its layout uses now. */
+function idsTaken(binding: CoreGraphBinding, made: CoreImport): boolean {
+    const { patch, layout } = binding.model();
+    return made.patch.some((line) => {
+        const id = /^node (\S+)/.exec(line)?.[1];
+        return id !== undefined && (patch.nodes.has(id) || layout.nodes.has(id));
+    });
 }

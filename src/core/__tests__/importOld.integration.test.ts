@@ -25,7 +25,7 @@ import { attachCoreGraph, type CoreGraphBinding } from '../coreGraph';
 import { CoreSession } from '../CoreSession';
 import { collectProject } from '../coreExport';
 import { applyImport, planImport } from '../coreImport';
-import { installRigOnCore, liveBinding, patchIsEmpty } from '../coreOnboarding';
+import { addFirstRig, installRigOnCore, liveBinding, patchIsEmpty } from '../coreOnboarding';
 import { readWav, writeWav } from '../coreSamples';
 import { sha256Hex } from '../coreLive';
 import { fileFor, relinkBlob } from '../coreRelink';
@@ -247,6 +247,9 @@ describe.skipIf(!OJ)('importing into a served patch', () => {
         const binding = await liveBinding(5_000);
         expect(binding).not.toBeNull();
         expect(patchIsEmpty(binding!)).toBe(false);
+        expect(session.hasSnapshot).toBe(true);
+        // A retry adds the rig only to a patch that is still empty.
+        expect(await addFirstRig('jam', 'pro', true)).toEqual({ notEmpty: true });
         const report = await installRigOnCore('beat', 'some');
         await binding!.idle();
         expect(report?.refused).toEqual([]);

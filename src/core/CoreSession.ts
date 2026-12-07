@@ -250,6 +250,7 @@ export class CoreSession {
     private readonly reconnect: boolean;
     private readonly maxBackoffMs: number;
     private readonly autoLoad: boolean;
+    private snapshots = 0;
     private socket: SocketLike | null = null;
     private waiting: Waiting[] = [];
     private greeting: ((ok: boolean, line: string) => void) | null = null;
@@ -312,8 +313,20 @@ export class CoreSession {
     }
 
     private setStatus(status: CoreStatus, detail?: string): void {
+        // Each connection reads the patch afresh: what was read over the last
+        // one may be out of date by the time this one is live.
+        if (status === 'connecting' || status === 'retrying') this.snapshots = 0;
         this.status = status;
         this.emit('status', status, detail);
+    }
+
+    /**
+     * Have I read what the engine serves? True once a snapshot has been
+     * loaded over this connection (a reconnect asks again). A session that does not load by itself (`autoLoad: false`)
+     * leaves that to its owner and says true: the owner knows.
+     */
+    get hasSnapshot(): boolean {
+        return this.snapshots > 0 || !this.autoLoad;
     }
 
     /**
@@ -735,6 +748,7 @@ export class CoreSession {
             if (kind) snapshot.kinds.set(kind.id, kind);
         }
         this.kinds = snapshot.kinds;
+        this.snapshots++;
         this.emit('loaded', snapshot);
         return snapshot;
     }

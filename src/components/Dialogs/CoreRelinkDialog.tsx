@@ -42,16 +42,24 @@ export function CoreRelinkDialog() {
 
     const relink = useCallback(async (pairs: Array<[MissingBlob, File]>) => {
         if (!binding) return;
-        const { relinkBlob } = await import('../../core/coreRelink');
         const refused: string[] = [];
-        for (const [blob, file] of pairs) {
-            setBusy(blob.hash);
-            const result = await relinkBlob(binding, blob, file);
-            if (result.how === 'refused') refused.push(`${file.name}: ${result.why}`);
-            else setFound((n) => n + 1);
+        try {
+            const { relinkBlob } = await import('../../core/coreRelink');
+            for (const [blob, file] of pairs) {
+                setBusy(blob.hash);
+                try {
+                    const result = await relinkBlob(binding, blob, file);
+                    if (result.how === 'refused') refused.push(`${file.name}: ${result.why}`);
+                    else setFound((n) => n + 1);
+                } catch (err) {
+                    // A file that cannot be read (a cut-off WAV) is said; the next one is still tried.
+                    refused.push(`${file.name}: ${err instanceof Error ? err.message : String(err)}`);
+                }
+            }
+        } finally {
+            setBusy(null);
+            setError(refused.length ? refused.join(' ') : null);
         }
-        setBusy(null);
-        setError(refused.length ? refused.join(' ') : null);
     }, [binding]);
 
     const pickFolder = useCallback(async (files: File[]) => {

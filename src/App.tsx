@@ -132,6 +132,8 @@ function PluginsPanelHost() {
 function useCoreFirstRun(unanswered: boolean): boolean {
   const [empty, setEmpty] = useState(false);
   useEffect(() => {
+    // A new unanswered period starts hidden: an earlier "empty" says nothing about the patch now.
+    setEmpty(false);
     if (!unanswered || !isCoreMode()) return;
     let live = true;
     void import('./core/coreOnboarding')
