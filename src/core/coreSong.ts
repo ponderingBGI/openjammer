@@ -523,7 +523,8 @@ export function attachCoreSong(session: CoreSession): () => void {
             if (!node) return;
             tempoSent = arr.tempoBpm;
             meterSent = (arr.timeSignature ?? [4, 4]).join('/');
-            if (store.getState().loopEnabled) loopTo(arr, node);
+            // The loop as it is now: it may have been moved while the edit was on its way.
+            if (store.getState().loopEnabled) loopTo(store.getState().arrangement ?? arr, node);
         });
         const node = transportNode();
         if (!node) return;

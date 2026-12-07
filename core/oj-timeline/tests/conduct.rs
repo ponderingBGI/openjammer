@@ -365,3 +365,24 @@ fn a_note_due_when_the_tempo_changes_is_played_on_the_first_frame_after() {
     assert_eq!(run.ons(), [(2_883, 62)]);
     assert_eq!(run.beats[1], 2_883);
 }
+
+#[test]
+fn notes_that_come_into_the_song_behind_the_playhead_are_not_played_late() {
+    // A muted track plays past two notes, one of them ended, one still due.
+    let text = song(&[(0, 480, 50), (960, 480, 55), (3840, 480, 60)]);
+    let muted = format!("{text}set t.mute 1\n");
+    let mut run = Run::new(&muted, settings(120.0));
+    run.play(60_000, 64);
+    assert!(run.ons().is_empty());
+    // Unmuted at beat 2.5: what is behind stays unplayed, what is ahead plays.
+    run.conductor
+        .set_song(Song::from_patch(&read("song", &text).unwrap()));
+    run.play(48_000, 64);
+    assert_eq!(run.ons(), [(96_000, 60)]);
+    // A note written in behind the playhead is not played either.
+    let more = format!("{text}node late note of=\"m\" at=1920 len=240 key=70\n");
+    run.conductor
+        .set_song(Song::from_patch(&read("song", &more).unwrap()));
+    run.play(6_400, 64);
+    assert_eq!(run.ons(), [(96_000, 60)]);
+}
