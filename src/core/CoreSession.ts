@@ -328,6 +328,18 @@ export class CoreSession {
     kinds = new Map<string, Kind>();
     /** The insides of kinds made of a patch this session read (`inside <kind>`), kept current by `inside` events. */
     readonly insides = new Map<string, CoreInside>();
+    /**
+     * When something was last told of a kind, as a number that only grows:
+     * `inside <kind>` for its patch inside (an `inside <kind>` line that is
+     * not of its layout), `ports <kind>` for its ports (`kinds changed`).
+     * A reconnect or a reload counts for every kind.
+     */
+    private readonly toldAt = new Map<string, number>();
+    private told = 0;
+    private toldToAll = 0;
+    private kindsToldToAll = 0;
+    /** {@link toldAt} as it was when the kinds held now were heard. */
+    private kindsHeard: { at: Map<string, number>; all: number; kindsAll: number } | null = null;
 
     constructor(options: CoreSessionOptions) {
         this.url = options.url;
@@ -471,6 +483,8 @@ export class CoreSession {
     }
 
     private async afterGreeting(): Promise<void> {
+        // Whatever was told before, more may have changed while away.
+        this.toldToAll = ++this.told;
         // Watches are per conversation: say them again after a reconnect.
         for (const ref of this.watched) void this.request(`watch ${ref}`);
         // What was read inside kinds may have changed while the engine was away.
@@ -601,6 +615,7 @@ export class CoreSession {
                 const kind = rest.slice(0, gap);
                 const line = rest.slice(gap + 1);
                 const held = this.insides.get(kind);
+                if (!line.startsWith('layout ')) this.toldAt.set(`inside ${kind}`, ++this.told);
                 if (held) {
                     const layout = line.startsWith('layout ');
                     const op = safeOp(layout ? line.slice('layout '.length) : line);
@@ -611,11 +626,17 @@ export class CoreSession {
             }
             case 'kinds':
                 // `kinds changed <kind>`: a group was made, or a port of one changed.
+                if (rest.startsWith('changed')) {
+                    const kind = rest.slice('changed'.length).trim();
+                    if (kind) this.toldAt.set(`ports ${kind}`, ++this.told);
+                    else this.kindsToldToAll = ++this.told;
+                }
                 if (rest.startsWith('changed') && this.autoLoad) void this.loadKinds();
                 return;
             case 'reloaded':
                 // The files changed on disk: what was read of the insides may be old.
                 this.insides.clear();
+                this.toldToAll = ++this.told;
                 this.emit('reloaded');
                 if (this.autoLoad) void this.load();
                 return;
@@ -796,8 +817,12 @@ export class CoreSession {
      * When the connection goes away part way, nothing can be taken back: the
      * answer is `unknown`, with the undo lines of what the engine said it took.
      * The same when the taking back itself is refused or goes unanswered.
+     *
+     * `taken` runs for each line the engine takes, the moment its answer is
+     * heard, with the lines that undo it: the patch then holds that line and
+     * nothing told after it.
      */
-    async edit(lines: readonly string[]): Promise<CoreEditResult> {
+    async edit(lines: readonly string[], taken?: (line: string, undo: string[]) => void): Promise<CoreEditResult> {
         // What the engine took, first to last, each with the lines that take it back.
         const steps: { line: string; undo: string[] }[] = [];
         const undoOf = (of: readonly { undo: string[] }[]) => of.slice().reverse().flatMap((step) => step.undo);
@@ -820,14 +845,17 @@ export class CoreSession {
             const whole = isWholeEditLine(line);
             const layout = !whole && line.startsWith('layout ');
             if (!whole && !isOpLine(layout ? line.slice('layout '.length) : line)) return refused([`not an op: ${line}`]);
-            const answer = await this.request(line);
+            const undoOfLine = (answer: CoreAnswer) => answer.lines.filter((l) => l.head === 'undo').map((l) => (layout ? `layout ${l.rest}` : l.rest));
+            const answer = await this.ask(line, (heard) => {
+                if (heard.ok) taken?.(line, undoOfLine(heard));
+            });
             if (answer.gone && (steps.length || !answer.unsent)) {
                 // Asked for, and gone before the answer: what was taken stays taken.
                 return { ok: false, undo: back(), reasons: ['the connection to the engine went away while the edit was being asked for'], gone: true, unknown: true, took: steps.map((step) => step.line) };
             }
             if (!answer.ok) return refused(answer.reasons.length ? answer.reasons : [`the engine refused: ${line}`], answer.gone);
             // The engine says them in the order to ask for them.
-            steps.push({ line, undo: answer.lines.filter((l) => l.head === 'undo').map((l) => (layout ? `layout ${l.rest}` : l.rest)) });
+            steps.push({ line, undo: undoOfLine(answer) });
         }
         return { ok: true, undo: back(), reasons: [] };
     }
@@ -858,7 +886,9 @@ export class CoreSession {
      */
     async load(): Promise<CoreSnapshot | null> {
         const [kinds, patch, layout] = await Promise.all([
-            this.request('kinds'),
+            this.ask('kinds', (answer) => {
+                if (answer.ok) this.heardKinds(answer);
+            }),
             this.ask('patch', (answer) => {
                 this.patch = docFromLines(answer.lines.filter((l) => l.head === 'is').map((l) => l.rest));
             }),
@@ -867,14 +897,10 @@ export class CoreSession {
             }),
         ]);
         if (kinds.gone || patch.gone || layout.gone) return null;
-        const snapshot: CoreSnapshot = { kinds: new Map(), patch: this.patch, layout: this.layout };
+        // The kinds were installed as their answer was heard; refused, there are none.
+        if (!kinds.ok) this.kinds = new Map();
+        const snapshot: CoreSnapshot = { kinds: this.kinds, patch: this.patch, layout: this.layout };
         if (!layout.ok) snapshot.layoutProblem = layout.reasons.join('; ') || 'the layout cannot be read';
-        for (const line of kinds.lines) {
-            if (line.head !== 'kind') continue;
-            const kind = parseKind(line.rest);
-            if (kind) snapshot.kinds.set(kind.id, kind);
-        }
-        this.kinds = snapshot.kinds;
         this.snapshots++;
         this.emit('loaded', snapshot);
         return snapshot;
@@ -897,8 +923,17 @@ export class CoreSession {
 
     /** Read the kinds again by themselves, and say so (`kinds`). */
     async loadKinds(): Promise<Map<string, Kind> | null> {
-        const answer = await this.request('kinds');
+        const answer = await this.ask('kinds', (heard) => {
+            if (heard.ok) this.heardKinds(heard);
+        });
         if (!answer.ok) return null;
+        const kinds = this.kinds;
+        this.emit('kinds', kinds);
+        return kinds;
+    }
+
+    /** The kinds, installed the moment their answer is heard, with what had been told of them by then. */
+    private heardKinds(answer: CoreAnswer): void {
         const kinds = new Map<string, Kind>();
         for (const line of answer.lines) {
             if (line.head !== 'kind') continue;
@@ -906,8 +941,29 @@ export class CoreSession {
             if (kind) kinds.set(kind.id, kind);
         }
         this.kinds = kinds;
-        this.emit('kinds', kinds);
-        return kinds;
+        this.kindsHeard = { at: new Map(this.toldAt), all: this.toldToAll, kindsAll: this.kindsToldToAll };
+    }
+
+    /**
+     * When something was last told of `what` (`inside <kind>` or
+     * `ports <kind>`): a number that only grows, the same while nothing
+     * more is told of it. For an undo that must know whether what it reads
+     * now was changed since it last looked.
+     */
+    toldOf(what: string): number {
+        return Math.max(this.toldAt.get(what) ?? 0, this.toldToAll, what.startsWith('ports ') ? this.kindsToldToAll : 0);
+    }
+
+    /**
+     * Up to what {@link toldOf} the kinds or the inside held now show
+     * `what`: the inside of a kind is kept current once read; the kinds are
+     * as they were when last heard. Undefined when not read.
+     */
+    readUpTo(what: string): number | undefined {
+        if (what.startsWith('inside ')) return this.insides.has(what.slice('inside '.length)) ? this.toldOf(what) : undefined;
+        const heard = this.kindsHeard;
+        if (!heard) return undefined;
+        return Math.max(heard.at.get(what) ?? 0, heard.all, heard.kindsAll);
     }
 
     /**

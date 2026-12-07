@@ -21,6 +21,8 @@ export class FakeEngine {
     readonly heard: Array<{ client: number; line: string }> = [];
     /** Refuse the next line this says yes to, with the reason it gives. */
     refuse: ((line: string) => string | null) | null = null;
+    /** Runs before each line is taken, with its client's number: to have another client's line taken first. */
+    before: ((client: number, line: string) => void) | null = null;
     private next = 0;
 
     constructor(patch = ['node lfo ctl.lfo rate=0.5']) {
@@ -35,6 +37,7 @@ export class FakeEngine {
     };
 
     hear(from: FakeSocket, line: string): void {
+        this.before?.(from.id, line);
         this.heard.push({ client: from.id, line });
         const answer = (lines: string[]) => from.say([...lines]);
         if (line.startsWith('hello ')) return answer(['ok oj 1']);
@@ -73,6 +76,12 @@ export class FakeEngine {
         const told = `${layout ? 'layout' : 'op'} ${printOp(op)}`;
         for (const client of this.clients) if (client.greeted) client.say([told]);
         answer([...undo.map((u) => `undo ${u}`), 'ok']);
+    }
+
+    /** Take a line as from the client numbered `client`, now. */
+    hearFrom(client: number, line: string): void {
+        const from = [...this.clients].find((c) => c.id === client);
+        if (from) this.hear(from, line);
     }
 
     leave(from: FakeSocket): void {

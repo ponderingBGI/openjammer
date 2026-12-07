@@ -4136,6 +4136,12 @@ impl Service {
             .collect();
         let line = format!("here {client} {said}");
         for other in others {
+            // Telling one that does not read lets it go, and its `gone` can
+            // let this client go too: then whoever hears on has heard `gone`
+            // of it, and must not hear it here again after that.
+            if !self.clients.contains_key(&client) {
+                break;
+            }
             self.tell(other, &line);
         }
         Ok(Vec::new())

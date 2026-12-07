@@ -16,7 +16,7 @@ import { attachCoreGraph, type CoreGraphBinding, type CoreNotice } from '../core
 import { CoreSession } from '../CoreSession';
 import { _resetCoreModeForTests } from '../coreSwitch';
 import { attachCorePresence, pageLink, parsePresence, presenceFields, PRESENCE_BYTES } from '../corePresence';
-import { createCorePresenceStore } from '../corePresenceStore';
+import { createCorePresenceStore, readOwnSettings } from '../corePresenceStore';
 import { docLines, FakeEngine } from './fakeEngine';
 
 const turn = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -236,6 +236,72 @@ describe('two pages on one engine', () => {
     });
 });
 
+describe('what an undo expects, noted as the engine answers', () => {
+    it('refuses to undo a drag when the other page changed the input before it was let go', async () => {
+        const { engine, b, binding: ab, notices } = await twoPages();
+        useGraphStore.getState().beginGesture();
+        expect(await ab.setInput('lfo', 'rate', '2', 'Turn')).toBe(true);
+        // B sets it while A still holds the knob: A left 2 there, not 7.
+        await b.edit(['set lfo.rate 7']);
+        await settle();
+        useGraphStore.getState().endGesture();
+        await settle();
+        expect(history().cursor).toBe(1);
+        undo();
+        await settle();
+        expect(rate(engine)).toBe('7');
+        expect(history().cursor).toBe(1);
+        expect(notices.at(-1)!.text).toContain('Not undone: lfo.rate was changed elsewhere');
+
+        // Set back to what A left, the drag is A's to undo.
+        await b.edit(['set lfo.rate 2']);
+        await settle();
+        undo();
+        await settle();
+        expect(rate(engine)).toBe('0.5');
+        expect(history().cursor).toBe(0);
+    });
+
+    it('refuses to undo an edit when the other page changed a line of it before the next line was taken', async () => {
+        const { engine, binding: ab, notices } = await twoPages();
+        // B's set is taken between A's two lines, as the engine takes lines from all clients in turn.
+        engine.before = (client, line) => {
+            // Page A is the engine's client 1, B its client 2.
+            if (client === 1 && line === 'node x ctl.lfo') {
+                engine.before = null;
+                engine.hearFrom(2, 'set lfo.rate 7');
+            }
+        };
+        expect((await ab.applyEdit(() => ['set lfo.rate 2', 'node x ctl.lfo'], 'Two')).ok).toBe(true);
+        await settle();
+        expect(rate(engine)).toBe('7');
+        undo();
+        await settle();
+        expect(rate(engine)).toBe('7');
+        expect(engine.patch.nodes.has('x')).toBe(true);
+        expect(notices.at(-1)!.text).toContain('Not undone: lfo.rate was changed elsewhere');
+    });
+
+    it('undoes an edit whose later lines change what its earlier ones made', async () => {
+        const { engine, binding: ab, notices } = await twoPages();
+        expect((await ab.applyEdit(() => ['node x ctl.lfo', 'wire x.value -> lfo.rate', 'set x.rate 4'], 'Three')).ok).toBe(true);
+        useGraphStore.getState().beginGesture();
+        await ab.setInput('x', 'rate', '5', 'Turn');
+        await ab.setInput('x', 'rate', '6', 'Turn');
+        useGraphStore.getState().endGesture();
+        await settle();
+        undo();
+        await settle();
+        expect(engine.patch.nodes.get('x')?.sets.get('rate')).toBe('4');
+        undo();
+        await settle();
+        expect(engine.patch.nodes.has('x')).toBe(false);
+        expect(engine.patch.wires.has('lfo.rate')).toBe(false);
+        expect(history().cursor).toBe(0);
+        expect(notices.filter((n) => n.level === 'conflict')).toEqual([]);
+    });
+});
+
 describe('presence on one engine', () => {
     it('shows each page the others, their names, pointers and choices, and lets them go', async () => {
         const engine = new FakeEngine();
@@ -294,6 +360,19 @@ describe('presence on one engine', () => {
         expect(said.length).toBeLessThanOrEqual(Math.ceil(took / 60) + 1);
         expect(said.at(-1)!.line).toContain('at=30,0');
         off();
+    });
+
+    it('makes up a name and a colour when what this browser kept is not settings', () => {
+        for (const kept of ['null', '42', '"Ann"', '[1]', '{"name":7,"color":"red"}', '{nope']) {
+            const written: string[] = [];
+            const storage = { getItem: () => kept, setItem: (_key: string, value: string) => written.push(value) };
+            const own = readOwnSettings(storage);
+            expect(own.name).toMatch(/^Player \d+$/);
+            expect(own.color).toMatch(/^#[0-9a-f]{6}$/);
+            expect(JSON.parse(written.at(-1)!)).toEqual(own);
+        }
+        const storage = { getItem: () => '{"name":"Ann","color":"#AABBCC"}', setItem: () => undefined };
+        expect(readOwnSettings(storage)).toEqual({ name: 'Ann', color: '#aabbcc' });
     });
 
     it('reads another page\'s presence as said by a stranger', () => {

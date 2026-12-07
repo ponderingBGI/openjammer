@@ -11,7 +11,7 @@
  */
 
 import { spawn, type ChildProcess } from 'node:child_process';
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -26,7 +26,11 @@ import { docFromLines, type CoreDoc } from '../protocol';
 import { NodeSocket } from './nodeSocket';
 
 const CORE = join(process.cwd(), 'core');
-const OJ = ['target/release/oj', 'target/debug/oj'].map((path) => join(CORE, path)).find((path) => existsSync(path));
+// The newest build: a release binary left from before must not stand in for the one just built.
+const OJ = ['target/debug/oj', 'target/release/oj']
+    .map((path) => join(CORE, path))
+    .filter((path) => existsSync(path))
+    .sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0];
 
 if (!OJ) {
     console.warn('[core integration] skipped: no oj binary. Build it with `cd core && cargo build -p oj`.');
@@ -155,6 +159,54 @@ describe.skipIf(!OJ)('two pages on one served patch', () => {
         await settle();
         expect(notices.at(-1)?.text).toContain('Not undone');
         expect(patch().nodes.has('osc')).toBe(true);
+    });
+
+    it('refuses to undo a group while the other page has changed what is inside it', async () => {
+        useGraphStore.setState({ selectedNodeIds: new Set(['osc', 'lp']), selectedConnectionIds: new Set() });
+        const id = await binding.groupSelected();
+        expect(id).toBeTruthy();
+        const kind = a.patch.nodes.get(id!)!.kind;
+        await until('A reads the inside of its group', () => a.insides.has(kind));
+        const was = a.insides.get(kind)!.patch.nodes.get('osc')!.sets.get('freq')!;
+        expect((await b.edit([`inside ${kind} set osc.freq 330`])).ok).toBe(true);
+        await until('A hears B inside the group', () => a.insides.get(kind)?.patch.nodes.get('osc')?.sets.get('freq') === '330');
+        history().undo();
+        await settle();
+        expect(notices.at(-1)?.text).toContain(`Not undone: what is inside ${kind} was changed elsewhere`);
+        expect(patch().nodes.has(id!)).toBe(true);
+        expect(patch().nodes.has('osc')).toBe(false);
+
+        // Put back as A left it, the group is A's to take back.
+        expect((await b.edit([`inside ${kind} set osc.freq ${was}`])).ok).toBe(true);
+        await until('A hears it put back', () => a.insides.get(kind)?.patch.nodes.get('osc')?.sets.get('freq') === was);
+        const refusals = notices.length;
+        history().undo();
+        await settle();
+        expect(notices.slice(refusals)).toEqual([]);
+        expect(patch().nodes.has(id!)).toBe(false);
+        expect(patch().nodes.get('osc')?.sets.get('freq')).toBe(was);
+        history().redo();
+        await settle();
+        expect(notices.slice(refusals)).toEqual([]);
+        expect(patch().nodes.get(id!)?.kind).toBe(kind);
+    });
+
+    it('refuses to undo a port of a group while the other page has changed that port', async () => {
+        let id = [...a.patch.nodes].find(([, node]) => node.kind.startsWith('group'))?.[0] ?? null;
+        if (!id) {
+            useGraphStore.setState({ selectedNodeIds: new Set(['osc', 'lp']), selectedConnectionIds: new Set() });
+            id = await binding.groupSelected();
+        }
+        const kind = a.patch.nodes.get(id!)!.kind;
+        const manifest = () => readFileSync(join(dir, 'kinds', kind, 'kind.oj'), 'utf8');
+        const lead = await binding.applyEdit(() => [`inside ${kind} out audio2 stream audio <- osc.audio`], 'Lead out');
+        expect(lead.ok).toBe(true);
+        expect((await b.edit([`inside ${kind} out audio2 stream audio <- lp.audio`])).ok).toBe(true);
+        await until('A reads the port as B left it', () => a.kinds.get(kind)?.out.find((p) => p.name === 'audio2')?.inside?.[0] === 'lp.audio');
+        history().undo();
+        await settle();
+        expect(notices.at(-1)?.text).toContain(`Not undone: the output audio2 of ${kind} was changed elsewhere`);
+        expect(manifest()).toMatch(/^out audio2 stream audio <- lp\.audio$/m);
     });
 
     it('deletes on one page and shows it gone on the other', async () => {

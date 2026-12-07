@@ -66,7 +66,9 @@ export function cleanColor(color: unknown): string | null {
 export function readOwnSettings(storage: Pick<Storage, 'getItem' | 'setItem'> | null = safeStorage()): { name: string; color: string } {
     let kept: { name?: unknown; color?: unknown } = {};
     try {
-        kept = JSON.parse(storage?.getItem(PRESENCE_SETTINGS_KEY) ?? '{}') as typeof kept;
+        const read: unknown = JSON.parse(storage?.getItem(PRESENCE_SETTINGS_KEY) ?? '{}');
+        // Anything but an object (`null`, a number) is as if nothing were kept.
+        if (typeof read === 'object' && read !== null) kept = read;
     } catch {
         kept = {};
     }
