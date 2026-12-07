@@ -17,6 +17,7 @@ struct Heard {
     frame: u64,
     on: bool,
     key: u8,
+    channel: u8,
 }
 
 /// Forwards the transport's spans to the conductor, as `oj` does.
@@ -49,8 +50,13 @@ struct Run {
     room: usize,
     /// Notes played into the track's input: frame of the run, key, on.
     input: Vec<(u64, u8, bool)>,
+    /// Other events played into it, on frames of the run.
+    raw: Vec<(u64, Event)>,
     /// Whether the track is armed.
     armed: bool,
+    /// Whether the track is armed as it runs, when that is other than its
+    /// transport was told: an arm wired from something its transport makes.
+    play_armed: Option<bool>,
     /// What the track's `audio` gave, left and right, frame by frame.
     sound: Vec<(f32, f32)>,
     /// Where passes began (true) and ended, by frame of the run.
@@ -81,13 +87,17 @@ impl Run {
             beats: Vec::new(),
             room: 64,
             input: Vec::new(),
+            raw: Vec::new(),
             armed: false,
+            play_armed: None,
             sound: Vec::new(),
             edges: Vec::new(),
         }
     }
 
     fn block(&mut self, frames: usize, events: &[(usize, Command)]) {
+        // As `oj` does: the track's arm is said before its transport runs.
+        self.conductor.arm("t", self.armed);
         let mut sink = Forward {
             conductor: &mut self.conductor,
             beats: Vec::new(),
@@ -101,13 +111,21 @@ impl Run {
         let (start, room) = (self.start, self.room);
         let mut given = 0;
         let heard = &mut self.heard;
-        let input: Vec<Event> = self
+        let mut input: Vec<(u64, Event)> = self
             .input
             .iter()
             .filter(|(f, _, _)| *f >= start && *f < start + frames as u64)
-            .map(|&(f, key, on)| live(f - start, key, on))
+            .map(|&(f, key, on)| (f, live(f - start, key, on)))
             .collect();
-        let armed = self.armed;
+        let raw = self.raw.iter();
+        let raw = raw.filter(|(f, _)| *f >= start && *f < start + frames as u64);
+        input.extend(raw.map(|&(f, mut e)| {
+            e.frame = (f - start) as u32;
+            (f, e)
+        }));
+        input.sort_by_key(|(f, _)| *f);
+        let input: Vec<Event> = input.into_iter().map(|(_, e)| e).collect();
+        let armed = self.play_armed.unwrap_or(self.armed);
         self.conductor
             .play("t", true, &input, armed, &mut |event: Event| {
                 if given == room {
@@ -120,11 +138,12 @@ impl Run {
                     frame: start + event.frame as u64,
                     on: status == 0x9,
                     key: (event.data[0] >> 8 & 0x7f) as u8,
+                    channel: (event.data[0] >> 16 & 0xf) as u8,
                 });
                 true
             });
         let edges = self.conductor.edges("t").iter();
-        (self.edges).extend(edges.map(|&(f, begins)| (start + f as u64, begins)));
+        (self.edges).extend(edges.map(|&(f, begins, _)| (start + f as u64, begins)));
         let (mut left, mut right) = (vec![0.0; frames], vec![0.0; frames]);
         self.conductor
             .sound("t", RATE as f32, &mut left, &mut right);
@@ -163,6 +182,13 @@ fn live(frame: u64, key: u8, on: bool) -> Event {
             0,
         ],
     }
+}
+
+/// A note event on a channel, counted from 0.
+fn on_channel(key: u8, on: bool, channel: u8) -> Event {
+    let mut event = live(0, key, on);
+    event.data[0] |= (channel as u32) << 16;
+    event
 }
 
 fn marks(run: &mut Run) -> Vec<Mark> {
@@ -410,7 +436,7 @@ fn an_armed_track_records_each_note_on_the_beat_of_its_frame() {
     assert_eq!(
         got,
         [
-            Mark::Begin { beat: 0.0 },
+            Mark::Begin { beat: 0.0, pass: 1 },
             Mark::On {
                 beat: beat(5),
                 key: 60,
@@ -466,7 +492,7 @@ fn a_punch_records_only_inside_it_and_the_track_plays_outside_it() {
     assert_eq!(
         got,
         [
-            Mark::Begin { beat: 1.5 },
+            Mark::Begin { beat: 1.5, pass: 1 },
             Mark::On {
                 beat: 2.0,
                 key: 62,
@@ -509,7 +535,7 @@ fn a_change_of_tempo_while_recording_keeps_one_pass() {
     run.play(24_000, 64);
     let got = marks(&mut run);
     assert!(
-        matches!(got[0], Mark::Begin { beat } if beat == 0.0),
+        matches!(got[0], Mark::Begin { beat, .. } if beat == 0.0),
         "{got:?}"
     );
     assert!(matches!(got[1], Mark::On { key: 60, .. }), "{got:?}");
@@ -535,7 +561,7 @@ fn a_loop_records_a_pass_each_time_round() {
     assert_eq!(
         got,
         [
-            Mark::Begin { beat: 0.0 },
+            Mark::Begin { beat: 0.0, pass: 1 },
             Mark::On {
                 beat: 0.5,
                 key: 60,
@@ -546,7 +572,7 @@ fn a_loop_records_a_pass_each_time_round() {
                 key: 60
             },
             Mark::End { beat: 2.0 },
-            Mark::Begin { beat: 0.0 },
+            Mark::Begin { beat: 0.0, pass: 2 },
             Mark::On {
                 beat: 0.5,
                 key: 62,
@@ -577,7 +603,10 @@ fn a_stop_ends_the_pass_where_it_stopped_and_the_recording() {
     run.block(64, &[(32, Command::Stop)]);
     let got = marks(&mut run);
     let to = (24_000.0 + 32.0) / 24_000.0;
-    assert_eq!(got, [Mark::Begin { beat: 0.0 }, Mark::End { beat: to }]);
+    assert_eq!(
+        got,
+        [Mark::Begin { beat: 0.0, pass: 1 }, Mark::End { beat: to }]
+    );
     assert!(run.conductor.stopped_recording());
     assert!(!run.conductor.recording().0);
     let _ = at;
@@ -758,4 +787,200 @@ fn an_audio_clip_that_comes_into_the_song_behind_the_playhead_plays_from_where_i
     assert_eq!(first, 30_000);
     assert_eq!(run.sound[30_000], (30_000.0, -30_000.0));
     assert_eq!(run.sound[30_500], (30_500.0, -30_500.0));
+}
+
+#[test]
+fn notes_played_in_on_two_channels_are_each_let_go() {
+    let mut run = Run::new("node t track\n", settings(120.0));
+    run.raw = vec![
+        (10, on_channel(60, true, 0)),
+        (20, on_channel(60, true, 1)),
+        (30, on_channel(60, false, 0)),
+        (40, on_channel(60, false, 1)),
+    ];
+    run.play(64, 64);
+    let heard: Vec<(u64, bool, u8)> = run
+        .heard
+        .iter()
+        .map(|h| (h.frame, h.on, h.channel))
+        .collect();
+    assert_eq!(
+        heard,
+        [(10, true, 0), (20, true, 1), (30, false, 0), (40, false, 1)]
+    );
+}
+
+#[test]
+fn a_note_played_in_and_let_go_on_one_frame_ends_after_it_begins() {
+    // An input that fell behind gives both on its first frame, in order.
+    let mut run = Run::new("node t track\n", settings(120.0));
+    run.input = vec![(5, 60, true), (5, 60, false)];
+    run.play(64, 64);
+    let heard: Vec<(u64, bool)> = run.heard.iter().map(|h| (h.frame, h.on)).collect();
+    assert_eq!(heard, [(5, true), (5, false)]);
+}
+
+#[test]
+fn a_note_played_in_and_still_held_is_let_go_by_a_host_that_takes_the_track_away() {
+    let mut run = Run::new("node t track\n", settings(120.0));
+    run.raw = vec![(10, on_channel(61, true, 3))];
+    run.play(64, 64);
+    let held = run.conductor.held("t");
+    assert_eq!(held.len(), 1);
+    assert_eq!(held[0].data[0] >> 20 & 0xf, 0x8);
+    assert_eq!(held[0].data[0] >> 16 & 0xf, 3);
+    assert_eq!(held[0].data[0] >> 8 & 0x7f, 61);
+    // Once let go, nothing is held.
+    run.raw = vec![(70, on_channel(61, false, 3))];
+    run.play(64, 64);
+    assert!(run.conductor.held("t").is_empty());
+}
+
+#[test]
+fn the_end_of_a_note_played_in_is_kept_when_its_output_is_full() {
+    let mut run = Run::new("node t track\n", settings(120.0));
+    run.input = vec![(0, 60, true)];
+    run.play(64, 64);
+    // The output takes nothing for a while, and much else is played in.
+    run.room = 0;
+    let bend = Event {
+        frame: 0,
+        data: [0x40e0_0000, 0x8000_0000, 0],
+    };
+    run.raw = (64..64 + 2_000).map(|f| (f, bend)).collect();
+    run.input = vec![(2_100, 60, false)];
+    run.play(2_200, 64);
+    run.room = 64;
+    run.play(64 * 40, 64);
+    let ends: Vec<u64> = (run.heard.iter())
+        .filter(|h| !h.on && h.key == 60)
+        .map(|h| h.frame)
+        .collect();
+    assert_eq!(ends.len(), 1);
+    assert!(run.conductor.held("t").is_empty());
+}
+
+#[test]
+fn a_track_taken_away_while_it_records_ends_its_pass() {
+    let mut run = Run::new("node t track\n", settings(120.0));
+    run.armed = true;
+    run.conductor.record(true, None);
+    run.play(24_000, 64);
+    run.conductor.prepare(&[]);
+    let marks = marks(&mut run);
+    assert_eq!(marks.first(), Some(&Mark::Begin { beat: 0.0, pass: 1 }));
+    assert_eq!(marks.last(), Some(&Mark::End { beat: 1.0 }));
+}
+
+#[test]
+fn the_first_block_a_track_is_armed_in_does_not_play_what_it_records_over() {
+    // The note at beat 1 falls on the first frame of the block that arms it.
+    let mut run = Run::new(&song(&[(960, 480, 50)]), settings(120.0));
+    run.conductor.record(true, None);
+    run.play(24_000, 64);
+    run.armed = true;
+    run.play(64, 64);
+    assert!(run.ons().is_empty());
+}
+
+#[test]
+fn a_punch_that_begins_inside_a_block_lets_go_on_its_frame() {
+    // A note from beat 0 runs on through beat 1, where the punch begins:
+    // with blocks of 70 frames, beat 1 (frame 24,000) is inside one.
+    let mut run = Run::new(&song(&[(0, 3840, 50)]), settings(120.0));
+    run.armed = true;
+    run.conductor.record(true, Some((1.0, 2.0)));
+    run.play(30_000, 70);
+    assert_eq!(run.ons(), [(0, 50)]);
+    assert_eq!(run.offs(), [(24_000, 50)]);
+}
+
+#[test]
+fn the_sound_under_a_punch_that_begins_and_ends_inside_a_block_gives_way_on_its_frames() {
+    let mut run = sound_run("at=0 len=3840", 48_000.0, settings(120.0));
+    run.armed = true;
+    run.conductor.record(true, Some((1.0, 2.0)));
+    run.play(72_000, 70);
+    assert_eq!(run.sound[23_999], (23_999.0, -23_999.0));
+    assert_eq!(run.sound[24_000], (0.0, 0.0));
+    assert_eq!(run.sound[47_999], (0.0, 0.0));
+    assert_eq!(run.sound[48_000], (48_000.0, -48_000.0));
+}
+
+#[test]
+fn a_stop_after_a_play_in_one_block_stops_the_recording() {
+    let mut s = settings(120.0);
+    s.autoplay = false;
+    let mut run = Run::new("node t track\n", s);
+    run.armed = true;
+    run.conductor.record(true, None);
+    run.block(64, &[(0, Command::Play), (32, Command::Stop)]);
+    assert!(!run.conductor.recording().0);
+    assert!(run.conductor.stopped_recording());
+}
+
+#[test]
+fn a_note_played_in_and_let_go_by_a_note_on_of_no_velocity_is_held_while_that_waits() {
+    let mut run = Run::new("node t track\n", settings(120.0));
+    run.raw = vec![(10, on_channel(61, true, 3))];
+    run.play(64, 64);
+    // Its end is a note-on of no velocity, which the full output refuses.
+    run.room = 0;
+    let mut end = on_channel(61, true, 3);
+    end.data[1] = 0;
+    run.raw = vec![(70, end)];
+    run.play(64, 64);
+    let held = run.conductor.held("t");
+    assert_eq!(held.len(), 1);
+    assert_eq!(held[0].data[0] >> 16 & 0xf, 3);
+    assert_eq!(held[0].data[0] >> 8 & 0x7f, 61);
+}
+
+#[test]
+fn a_note_that_begins_after_a_punch_that_ends_inside_its_block_ends_when_it_ends() {
+    // The punch is beat 1 to 1.002 (frames 24,000 to 24,048), inside one
+    // block of 100; the note goes from tick 962 (frame 24,050) to beat 2.
+    let mut run = Run::new(&song(&[(962, 958, 50)]), settings(120.0));
+    run.armed = true;
+    run.conductor.record(true, Some((1.0, 1.002)));
+    run.play(60_000, 100);
+    assert_eq!(run.ons(), [(24_050, 50)]);
+    assert_eq!(run.offs(), [(48_000, 50)]);
+}
+
+#[test]
+fn a_note_held_into_the_block_where_a_punch_begins_ends_at_the_punch() {
+    // The note runs from beat 0 to tick 961 (frame 24,025); the punch
+    // begins at beat 1 (frame 24,000), in the same block of 50 where the
+    // note would end.
+    let mut run = Run::new(&song(&[(0, 961, 50)]), settings(120.0));
+    run.armed = true;
+    run.conductor.record(true, Some((1.0, 2.0)));
+    run.play(48_000, 50);
+    assert_eq!(run.ons(), [(0, 50)]);
+    assert_eq!(run.offs(), [(24_000, 50)]);
+}
+
+#[test]
+fn a_track_whose_arm_comes_after_its_transport_ran_records_as_its_transport_played() {
+    // The note at beat 1 falls on the first frame of a block whose arm its
+    // transport read as off, and the track as on: it plays, and is not
+    // recorded over in that block.
+    let mut run = Run::new(&song(&[(960, 480, 50)]), settings(120.0));
+    run.conductor.record(true, None);
+    run.play(24_000, 64);
+    run.play_armed = Some(true);
+    run.play(64, 64);
+    assert_eq!(run.ons(), [(24_000, 50)]);
+    assert!(marks(&mut run).is_empty());
+    // From the next block both know: the pass begins, and the note gives way.
+    run.armed = true;
+    run.play_armed = None;
+    run.play(64, 64);
+    let got = marks(&mut run);
+    assert!(
+        matches!(got.first(), Some(Mark::Begin { beat, pass: 1 }) if (*beat - 24_064.0 / 24_000.0).abs() < 1e-9),
+        "{got:?}"
+    );
+    assert_eq!(run.offs(), [(24_064, 50)]);
 }

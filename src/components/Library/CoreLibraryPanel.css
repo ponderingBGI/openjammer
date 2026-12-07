@@ -7,6 +7,9 @@
     z-index: 40;
     width: min(560px, calc(100vw - 32px));
     height: min(520px, calc(100vh - 140px));
+    /* The node card's own minimums would push it past a narrow window. */
+    min-width: 0;
+    min-height: 0;
 }
 
 .oj-node.library-node.core-library.is-drop-target {

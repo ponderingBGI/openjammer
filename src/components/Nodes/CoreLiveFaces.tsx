@@ -26,7 +26,7 @@ import { pressKey, releaseKey, labelForKey, togglePlaying, toggleWebMidi, useCor
 import { useCoreLive } from '../../core/coreLiveStore';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { parseBlobRef } from '../../core/coreLive';
-import { BLOB_DRAG_TYPE } from '../../core/nodeKeys';
+import { BLOB_DRAG_TYPE, isBlobConstant } from '../../core/nodeKeys';
 import { loadSample, peaksOf, sampleProblem, type SampleLoad } from '../../core/coreSamples';
 import { useCoreRelink } from '../Dialogs/coreRelinkStore';
 import { noteName } from '../controls/noteNames';
@@ -279,7 +279,8 @@ export function SamplePanel({ node }: { node: GraphNode }) {
         // A row of the library: the input names its bytes, which are beside the patch already.
         const constant = event.dataTransfer.getData(BLOB_DRAG_TYPE);
         if (constant && binding) {
-            void binding.setInput(node.id, 'sample', constant, 'Load sample');
+            // A row that loads clears what a file that did not load left said.
+            if (isBlobConstant(constant)) void binding.setInput(node.id, 'sample', constant, 'Load sample').then((ok) => ok && setLoad(null));
             return;
         }
         take(event.dataTransfer.files[0]);

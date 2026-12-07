@@ -34,8 +34,11 @@ export function isMappedOutput(kind: string, output: string): boolean {
 export function readMap(text: string): Map<MappedOutput, string> {
     const map = new Map<MappedOutput, string>();
     for (const entry of text.split(/[\s,;]+/)) {
-        const [output, value] = entry.split('=');
-        if (!output || value === undefined || !MAPPED.has(output)) continue;
+        // Split at the first `=` as the engine does: `k1=74=bad` gives `74=bad`, which is no entry.
+        const at = entry.indexOf('=');
+        const output = at < 0 ? '' : entry.slice(0, at);
+        const value = entry.slice(at + 1);
+        if (!output || at < 0 || !MAPPED.has(output)) continue;
         const key = /^n(\d+)$/.exec(value);
         const number = key ? Number(key[1]) : /^\d+$/.test(value) ? Number(value) : NaN;
         if (!Number.isInteger(number) || number > 127) continue;

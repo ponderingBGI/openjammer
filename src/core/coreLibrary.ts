@@ -23,7 +23,8 @@ import type { CoreGraphBinding } from './coreGraph';
 import type { CoreSession } from './CoreSession';
 import { BLOB_MAX, blobName, sha256Hex, type StoredBlob } from './coreLive';
 import { asWav, shapeOf, type Shape } from './coreSamples';
-import { addNodeLines } from './projection';
+import { scopeOf, splitStoreId } from './coreGroups';
+import { isBlobConstant } from './nodeKeys';
 
 /** The library the core's blobs are items of, in `libraryStore`. */
 export const CORE_LIBRARY_ID = 'core-blobs';
@@ -173,7 +174,11 @@ export async function addToLibrary(session: CoreSession, files: readonly File[],
             results.push({ file: file.name, why: 'larger than a blob may be (256 MiB)' });
             continue;
         }
-        const made = await asWav(new Uint8Array(await file.arrayBuffer()), file.name);
+        // A file that cannot be read is said, and the others are still added.
+        const made = await file.arrayBuffer().then(
+            (bytes) => asWav(new Uint8Array(bytes), file.name),
+            (error: unknown) => `could not be read: ${error instanceof Error ? error.message : String(error)}`,
+        );
         if (typeof made === 'string') {
             results.push({ file: file.name, why: made });
             continue;
@@ -207,7 +212,9 @@ export function loadOnNode(binding: CoreGraphBinding, nodeId: string, port: stri
 
 /** The first `bytes` input of a node that a sample fits, by its kind (`sample`, a zone, an impulse). */
 export function sampleInputOf(binding: CoreGraphBinding, nodeId: string): string | null {
-    const node = binding.session.patch.nodes.get(nodeId);
+    // A node inside a group (`g/sample`) is looked up at its own level.
+    const { holder, local } = splitStoreId(nodeId);
+    const node = scopeOf(binding.model(), binding.session.insides, holder)?.model.patch.nodes.get(local);
     const kind = node ? binding.session.kinds.get(node.kind) : undefined;
     const port = kind?.in.find((p) => p.flow === 'value' && p.type === 'bytes' && p.name !== 'state');
     return port?.name ?? null;
@@ -215,11 +222,10 @@ export function sampleInputOf(binding: CoreGraphBinding, nodeId: string): string
 
 /**
  * Drop a row on the canvas: a new `audio.sample` that plays it, where it was
- * let go, as one step of undo. Resolves to its id, or null when refused.
+ * let go, at the level the canvas shows (inside a group too), as one step of
+ * undo. Resolves to its store id, or null when refused.
  */
 export async function dropOnCanvas(binding: CoreGraphBinding, constant: string, at: { x: number; y: number }): Promise<string | null> {
-    const { id, lines } = addNodeLines(binding.model(), 'audio.sample', at);
-    const [first, ...rest] = lines;
-    const refused = await binding.applyEach([`${first} sample=${constant}`, ...rest], 'Add sample');
-    return refused.length ? null : id;
+    if (!isBlobConstant(constant)) return null;
+    return binding.addKind('audio.sample', at, new Map(), new Map([['sample', constant]]));
 }

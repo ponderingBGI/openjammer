@@ -82,6 +82,8 @@ describe('the core library in the library store', () => {
 describe('a midi.in map', () => {
     it('reads as the engine does: the last entry for an output counts, the rest is left out', () => {
         expect([...readMap('k1=74, p1=n36;f4=17 k1=75 x=3 k2=200 k3= k4=n')]).toEqual([['k1', '75'], ['p1', 'n36'], ['f4', '17']]);
+        // Split at the first `=` as the engine does: an entry with a second one is left out.
+        expect([...readMap('k1=74=bad k2=71')]).toEqual([['k2', '71']]);
         expect(mapWith('p1=n36 k1=74', 'k3', '21')).toBe('k1=74 k3=21 p1=n36');
         expect(mapWith('k1=74 k3=21', 'k1', null)).toBe('k3=21');
         expect(readMap(MINILAB3_MAP).size).toBe(20);
