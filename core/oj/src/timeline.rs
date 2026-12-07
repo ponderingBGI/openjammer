@@ -54,7 +54,35 @@ pub type Changed = (crate::Turn, String, Patch, Vec<Op>);
 /// mended one op at a time; an op that makes a sound song wrong is refused.
 pub fn change(file: &Path, ops: &[Op]) -> Result<Changed, Vec<String>> {
     let turn = crate::turn(file).map_err(|e| vec![format!("{}: {e}", file.display())])?;
-    let (mut text, mut song) = read_file(file)?;
+    let (text, song) = read_file(file)?;
+    let (text, song, undo) = apply(file, text, song, ops)?;
+    Ok((turn, text, song, undo))
+}
+
+/// Apply the ops `build` makes of the song as it is in the file's turn, so
+/// that what they say (its ticks, its layers, what it has already) is the
+/// song they change: what [`commit`] made, or nothing when they are none.
+pub fn change_with(
+    file: &Path,
+    build: impl FnOnce(&Patch) -> Result<Vec<Op>, Vec<String>>,
+) -> Result<Option<Committed>, Vec<String>> {
+    let turn = crate::turn(file).map_err(|e| vec![format!("{}: {e}", file.display())])?;
+    let (text, song) = read_file(file)?;
+    let ops = build(&song)?;
+    if ops.is_empty() {
+        return Ok(None);
+    }
+    let (text, song, _) = apply(file, text, song, &ops)?;
+    Ok(Some((turn, text, song, ops)))
+}
+
+/// Apply ops to a song read from `file` and write it, in its turn.
+fn apply(
+    file: &Path,
+    mut text: String,
+    mut song: Patch,
+    ops: &[Op],
+) -> Result<(String, Patch, Vec<Op>), Vec<String>> {
     let was_wrong = check(&song).is_err();
     let mut undo = Vec::new();
     for op in ops {
@@ -70,7 +98,7 @@ pub fn change(file: &Path, ops: &[Op]) -> Result<Changed, Vec<String>> {
         crate::add_op(&mut text, op);
     }
     crate::replace(file, &text).map_err(|e| vec![format!("{}: {e}", file.display())])?;
-    Ok((turn, text, song, undo))
+    Ok((text, song, undo))
 }
 
 /// The `timeline.track` nodes of a program, each with the transport it
@@ -218,18 +246,24 @@ pub fn give_sounds(conductor: &mut Conductor, store: &mut crate::blobs::Store) -
 }
 
 /// Put the sound a recorder recorded for a pass into the song file, as
-/// [`commit`] does a pass's notes.
+/// [`commit`] does a pass's notes, once its bytes are in `blobs`: a song
+/// never names a sound that is not there. `oj blob gc` takes the song's
+/// turn too, so the bytes are not taken away between the look and the
+/// change.
 pub fn commit_sound(
     file: &Path,
+    blobs: &Path,
     pass: &oj_timeline::take::Pass,
     kept: &Kept,
 ) -> Result<Option<Committed>, Vec<String>> {
-    let (_, song) = read_file(file)?;
-    let ops = pass.sound_ops(&song, &take_name(&song), kept);
-    if ops.is_empty() {
-        return Ok(None);
-    }
-    change(file, &ops).map(|(turn, text, song, _)| Some((turn, text, song, ops)))
+    change_with(file, |song| {
+        let ops = pass.sound_ops(song, &take_name(song), kept);
+        let stored = blobs.join(crate::hash::hex(&kept.hash));
+        if !ops.is_empty() && !stored.is_file() {
+            return Err(vec![format!("its sound is not in {}", blobs.display())]);
+        }
+        Ok(ops)
+    })
 }
 
 /// What [`commit`] made: the file's turn, still held, the text and the
@@ -243,12 +277,7 @@ pub fn commit(
     file: &Path,
     pass: &oj_timeline::take::Pass,
 ) -> Result<Option<Committed>, Vec<String>> {
-    let (_, song) = read_file(file)?;
-    let ops = pass.ops(&song, &take_name(&song));
-    if ops.is_empty() {
-        return Ok(None);
-    }
-    change(file, &ops).map(|(turn, text, song, _)| Some((turn, text, song, ops)))
+    change_with(file, |song| Ok(pass.ops(song, &take_name(song))))
 }
 
 /// A unique start for the names of the passes recorded from now on.
@@ -259,16 +288,45 @@ pub fn take_prefix() -> String {
     format!("take{}{:03}", now.as_secs(), now.subsec_millis())
 }
 
+/// What [`recover`] did: what happened, in words, one line each, and
+/// whether the journal is gone. One that stays is for another try, and is
+/// kept until then.
+pub struct Recovered {
+    /// What happened.
+    pub said: Vec<String>,
+    /// Whether every pass it held is in the song, and it is gone.
+    pub done: bool,
+}
+
 /// Put the passes of a take that was still being recorded when the engine
 /// serving `patch` was killed into its song, from the journal it left, and
-/// remove the journal. What happened, in words, one line each.
-pub fn recover(patch: &Path) -> Vec<String> {
+/// remove the journal and what was kept beside it. Whatever cannot be put
+/// in the song leaves all of it for another try.
+pub fn recover(patch: &Path) -> Recovered {
     let journal = oj_timeline::journal::file(patch);
     let text = match std::fs::read_to_string(&journal) {
         Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Vec::new(),
-        Err(e) => return vec![format!("{}: {e}", journal.display())],
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Recovered {
+                said: Vec::new(),
+                done: true,
+            }
+        }
+        Err(e) => {
+            return Recovered {
+                said: vec![format!("{}: {e}", journal.display())],
+                done: false,
+            }
+        }
     };
+    let kept_for_later = |mut said: Vec<String>| {
+        said.push(format!(
+            "{} and what is kept beside it stay for another try",
+            journal.display()
+        ));
+        Recovered { said, done: false }
+    };
+    let blobs = crate::blobs::own_dir(patch);
     let song = file(patch);
     let mut said = Vec::new();
     let mut spills = Vec::new();
@@ -280,7 +338,7 @@ pub fn recover(patch: &Path) -> Vec<String> {
             let spill = oj_timeline::journal::spill_file(&journal, &pass.id);
             match recover_sound(patch, &spill, recorded) {
                 Ok(Some(kept)) => {
-                    let sound = commit_sound(&song, &pass, &kept);
+                    let sound = commit_sound(&song, &blobs, &pass, &kept);
                     committed = match (committed, sound) {
                         (Err(e), _) | (_, Err(e)) => Err(e),
                         (Ok(_), Ok(Some(_))) => Ok(Some(pass.sound_clip())),
@@ -288,10 +346,13 @@ pub fn recover(patch: &Path) -> Vec<String> {
                     };
                 }
                 Ok(None) => {}
-                Err(why) => said.push(format!(
-                    "the sound of a take on the track {} could not be recovered: {why}",
-                    pass.track
-                )),
+                Err(why) => {
+                    said.push(format!(
+                        "the sound of a take on the track {} could not be recovered: {why}",
+                        pass.track
+                    ));
+                    return kept_for_later(said);
+                }
             }
             spills.push(spill);
         }
@@ -302,19 +363,31 @@ pub fn recover(patch: &Path) -> Vec<String> {
             )),
             Ok(None) => {}
             Err(problems) => {
-                // The journal stays for another try.
                 said.extend(problems);
-                return said;
+                return kept_for_later(said);
             }
         }
     }
+    // The journal goes last: a spill without it is never read again, so
+    // one whose removal fails is said, and the journal kept for its sake.
     for spill in spills {
-        let _ = std::fs::remove_file(spill);
+        match std::fs::remove_file(&spill) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                said.push(format!("{}: {e}", spill.display()));
+                return kept_for_later(said);
+            }
+            _ => {}
+        }
     }
-    if let Err(e) = std::fs::remove_file(&journal) {
-        said.push(format!("{}: {e}", journal.display()));
-    }
-    said
+    let done = match std::fs::remove_file(&journal) {
+        Ok(()) => true,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
+        Err(e) => {
+            said.push(format!("{}: {e}", journal.display()));
+            false
+        }
+    };
+    Recovered { said, done }
 }
 
 /// The sound kept beside a journal for a pass, made a WAV file and kept

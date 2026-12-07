@@ -264,7 +264,10 @@ impl Takes {
         match words.as_slice() {
             ["begin", track, id, beat] => {
                 let beat = n(beat)?;
-                let ended = self.end(track, beat);
+                // A pass still open was cut short by a kill, in a run before
+                // this one: it ends at its last mark, not on this run's beat.
+                let last = self.open.get(*track).map(|o| o.last);
+                let ended = last.and_then(|last| self.end(track, last));
                 self.begin(track, id, beat);
                 ended
             }
@@ -300,7 +303,10 @@ impl Takes {
 /// was.
 pub fn recover(journal: &str) -> Vec<Pass> {
     let mut takes = Takes::default();
-    let mut passes: Vec<Pass> = journal.lines().filter_map(|l| takes.replay(l)).collect();
+    // A line is whole once its newline is written: what follows the last
+    // one is a line the engine was killed while writing, and is not read.
+    let whole = journal.rfind('\n').map_or("", |at| &journal[..=at]);
+    let mut passes: Vec<Pass> = whole.lines().filter_map(|l| takes.replay(l)).collect();
     passes.extend(takes.end_all());
     passes
 }
@@ -373,7 +379,7 @@ impl Pass {
                 ],
             ));
         }
-        let under = layer_under(song, &self.track, at, len);
+        let under = layer_under(song, &self.track, at, len, &self.sound_clip());
         let mut clip = vec![
             ("track", txt(&self.track)),
             ("source", txt(&self.id)),
@@ -459,7 +465,8 @@ impl Pass {
             ("len", num(len)),
             ("name", txt(name)),
         ];
-        if let Some(layer) = layer_under(song, &self.track, at, len) {
+        let own = format!("{}.clip", self.id);
+        if let Some(layer) = layer_under(song, &self.track, at, len, &own) {
             clip.push(("layer", num(layer + 1.0)));
         }
         ops.push(node(clip_id, "clip", clip));
@@ -468,11 +475,13 @@ impl Pass {
 }
 
 /// The highest layer of the clips of `track` that `at..at + len` (ticks)
-/// lies over, or none when it lies over nothing.
-fn layer_under(song: &Patch, track: &str, at: f64, len: f64) -> Option<f64> {
+/// lies over, or none when it lies over nothing, leaving out the clip
+/// `besides`: the other clip of the same pass, which goes on the same
+/// layer, so that a pass's sound and its notes do not hide each other.
+fn layer_under(song: &Patch, track: &str, at: f64, len: f64, besides: &str) -> Option<f64> {
     song.nodes
         .iter()
-        .filter(|n| n.kind == "clip" && text_of(song, &n.id, "track") == track)
+        .filter(|n| n.kind == "clip" && n.id != besides && text_of(song, &n.id, "track") == track)
         .filter(|n| {
             let from = number(song, &n.id, "at", 0.0);
             let to = from + number(song, &n.id, "len", 3840.0);
@@ -536,7 +545,7 @@ mod tests {
             ]
         );
         // The journal says the same, and reads back to the same pass.
-        assert_eq!(recover(&lines.join("\n")), passes);
+        assert_eq!(recover(&(lines.join("\n") + "\n")), passes);
     }
 
     #[test]
@@ -582,7 +591,7 @@ mod tests {
         assert_eq!(passes[1].notes, [(0.5, 1.25, 67, 1.0)]);
         // With a line that says how far it got, the pass and the key held
         // run to there.
-        let text = format!("{}\nat bass 1.875", lines.join("\n"));
+        let text = format!("{}\nat bass 1.875\n", lines.join("\n"));
         let passes = recover(&text);
         assert_eq!(passes[1].to, 1.875);
         assert_eq!(passes[1].notes[1], (1.5, 1.875, 69, 1.0));
@@ -658,7 +667,7 @@ node c2 clip track=\"keys\" source=\"m\" at=0 len=3840 layer=9",
         let pass = pass.unwrap();
         assert_eq!(pass.sound, Some(recorded));
         assert_eq!(
-            recover(&[begin, line, end].join("\n")),
+            recover(&([begin, line, end].join("\n") + "\n")),
             std::slice::from_ref(&pass)
         );
         let song = Patch::parse("node song song ppq=960\nnode bass track").unwrap();
@@ -697,6 +706,90 @@ node c2 clip track=\"keys\" source=\"m\" at=0 len=3840 layer=9",
         let ops = again.sound_ops(&there, "Take 2", &kept);
         assert_eq!(ops.len(), 1);
         assert!(ops[0].to_string().contains("layer=1"), "{}", ops[0]);
+    }
+
+    #[test]
+    fn a_line_cut_short_by_a_kill_is_not_read() {
+        let mut takes = Takes::new("t1");
+        let (begin, _) = takes.take("bass", Mark::Begin { beat: 0.0 });
+        let (on, _) = takes.take(
+            "bass",
+            Mark::On {
+                beat: 10.0,
+                key: 60,
+                velocity: 1.0,
+            },
+        );
+        let reached = takes.reached("bass", 11.0).unwrap();
+        // `end bass 12` was being written when the engine was killed.
+        let journal = format!("{begin}\n{on}\n{reached}\nend bass 1");
+        let passes = recover(&journal);
+        assert_eq!(passes.len(), 1);
+        assert_eq!(passes[0].to, 11.0);
+        assert_eq!(passes[0].notes.len(), 1);
+    }
+
+    #[test]
+    fn a_pass_with_notes_and_sound_puts_both_on_one_layer_and_both_are_heard() {
+        let song = Patch::parse(
+            "node song song ppq=960
+node bass track
+node m midi
+node c0 clip track=\"bass\" source=\"m\" at=0 len=7680",
+        )
+        .unwrap();
+        let pass = Pass {
+            track: "bass".into(),
+            id: "t1-1".into(),
+            from: 1.0,
+            to: 3.0,
+            notes: vec![(1.5, 2.0, 60, 0.5)],
+            sound: None,
+        };
+        let kept = Kept {
+            hash: [0x0f; 32],
+            file_name: "rec.wav".into(),
+            frames: 96_000,
+            rate: 48_000,
+            channels: 1,
+            peaks: "00".into(),
+        };
+        let mut there = song.clone();
+        for op in pass.ops(&song, "Take 1") {
+            there.apply(&op).unwrap();
+        }
+        let ops = pass.sound_ops(&there, "Take 1", &kept);
+        for op in &ops {
+            there.apply(op).unwrap();
+        }
+        let clip = ops.last().unwrap().to_string();
+        assert!(clip.contains("layer=1"), "{clip}");
+        // Put in the other way round, as a recovery may, the same.
+        let mut other = song.clone();
+        for op in pass.sound_ops(&song, "Take 1", &kept) {
+            other.apply(&op).unwrap();
+        }
+        let notes = pass.ops(&other, "Take 1");
+        assert!(notes.last().unwrap().to_string().contains("layer=1"));
+        let played = crate::song::Song::from_patch(&there);
+        let bass = &played.tracks["bass"];
+        assert_eq!(bass.notes.len(), 1, "{bass:?}");
+        assert_eq!(bass.audio.len(), 1, "{bass:?}");
+    }
+
+    #[test]
+    fn a_pass_cut_short_by_a_kill_ends_at_its_last_mark_when_another_run_follows() {
+        // A journal kept for another try holds the next run's passes too.
+        let journal =
+            "begin bass k-1 2\non bass 2.5 60 1\nat bass 3\nbegin bass j-1 0\nend bass 1\n";
+        let passes = recover(journal);
+        assert_eq!(passes.len(), 2);
+        assert_eq!(
+            (passes[0].id.as_str(), passes[0].from, passes[0].to),
+            ("k-1", 2.0, 3.0)
+        );
+        assert_eq!(passes[0].notes, [(2.5, 3.0, 60, 1.0)]);
+        assert_eq!((passes[1].id.as_str(), passes[1].to), ("j-1", 1.0));
     }
 
     #[test]

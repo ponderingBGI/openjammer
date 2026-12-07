@@ -50,6 +50,9 @@ pub struct Take {
     pub seconds: f32,
     /// Where it was kept beside the patch, or why it could not be.
     pub kept: Option<Result<(), String>>,
+    /// Which of its recorder's takes it is, counted from 1 as
+    /// [`Recorders::live`] counts them.
+    pub count: u64,
 }
 
 impl Take {
@@ -118,7 +121,7 @@ impl Recorder {
 struct Worker {
     /// Takes that ended, with their channels and rate, to be made into
     /// files in the order they ended.
-    ended: Sender<(Vec<f32>, usize, u32)>,
+    ended: Sender<(Vec<f32>, usize, u32, u64)>,
     /// The takes made, in that order, for whoever serves the patch.
     made: Receiver<Take>,
     /// Their bytes, for the node's `take` output on the audio clock.
@@ -134,21 +137,22 @@ impl Worker {
     /// Start the threads of the recorder `node`, or say why they could not
     /// be started.
     fn start(node: &str, live: &Live) -> Result<Worker, String> {
-        let (ended, takes) = mpsc::channel::<(Vec<f32>, usize, u32)>();
+        let (ended, takes) = mpsc::channel::<(Vec<f32>, usize, u32, u64)>();
         let (back, made) = mpsc::channel();
         let (give_bytes, bytes) = mpsc::channel();
         let (node, keep_in) = (node.to_string(), live.keep_in.clone());
         std::thread::Builder::new()
             .name("oj take".into())
             .spawn(move || {
-                for (samples, channels, rate) in takes {
-                    let take = make_take(
+                for (samples, channels, rate, count) in takes {
+                    let mut take = make_take(
                         node.clone(),
                         &samples,
                         channels as u16,
                         rate,
                         keep_in.clone(),
                     );
+                    take.count = count;
                     // The memory is let go here, off the audio clock.
                     drop(samples);
                     // A take that cannot be handed back is let go: nobody
@@ -208,8 +212,9 @@ pub struct Recorders {
     gone: Vec<Worker>,
     /// What went wrong, to say: a recorder that cannot record.
     pub problems: Vec<String>,
-    /// The takes that ended in the block being run, in memory made before.
-    ended: Vec<(Vec<f32>, usize)>,
+    /// The takes that ended in the block being run, in memory made
+    /// before, with their channels and counts.
+    ended: Vec<(Vec<f32>, usize, u64)>,
     /// Frames at the start that a take leaves out: in a render, the
     /// patch's latency, which the render leaves out of its sound too, so
     /// that a take lines up with the patch's own time. A recorder ends a
@@ -409,18 +414,24 @@ impl Recorders {
             }
         }
         recorder.ran += io.frames;
-        for (samples, channels) in finished.drain(..) {
+        for (samples, channels, count) in finished.drain(..) {
             let frames = samples.len() / channels;
             recorder.last = frames as f32 / rate;
             match &mut recorder.worker {
                 Some(worker) => {
                     // A take that cannot be sent is let go: its thread is gone.
-                    if worker.ended.send((samples, channels, rate as u32)).is_ok() {
+                    if worker
+                        .ended
+                        .send((samples, channels, rate as u32, count))
+                        .is_ok()
+                    {
                         worker.pending += 1;
                     }
                 }
                 None => {
-                    let made = make_take(node.into(), &samples, channels as u16, rate as u32, None);
+                    let mut made =
+                        make_take(node.into(), &samples, channels as u16, rate as u32, None);
+                    made.count = count;
                     if let Some(slot) = take {
                         io.set_blob(slot, made.bytes.clone());
                     }
@@ -451,13 +462,9 @@ impl Recorders {
             let recorder = &self.nodes[node];
             if recorder.recording && !recorder.buffer.is_empty() {
                 let channels = recorder.channels as u16;
-                made.push(make_take(
-                    node.clone(),
-                    &recorder.buffer,
-                    channels,
-                    rate,
-                    None,
-                ));
+                let mut take = make_take(node.clone(), &recorder.buffer, channels, rate, None);
+                take.count = recorder.begun;
+                made.push(take);
             }
         }
         for recorder in self.nodes.values_mut() {
@@ -533,16 +540,18 @@ fn set_up(node: &str, recorder: &mut Recorder, live: &Live, problems: &mut Vec<S
     }
 }
 
-/// End a take, and give what it recorded, with its channels, when it
-/// recorded anything. Memory that holds nothing is kept for the next take.
-fn end(recorder: &mut Recorder) -> Option<(Vec<f32>, usize)> {
+/// End a take, and give what it recorded, with its channels and count,
+/// when it recorded anything. Memory that holds nothing is kept for the
+/// next take.
+fn end(recorder: &mut Recorder) -> Option<(Vec<f32>, usize, u64)> {
     if !std::mem::take(&mut recorder.recording) {
         return None;
     }
     if recorder.buffer.is_empty() {
         return None;
     }
-    Some((std::mem::take(&mut recorder.buffer), recorder.channels))
+    let samples = std::mem::take(&mut recorder.buffer);
+    Some((samples, recorder.channels, recorder.begun))
 }
 
 /// The WAV file of a take, its hash, and where it was kept.
@@ -562,6 +571,7 @@ fn make_take(
         bytes: Blob::from(bytes),
         hash,
         kept,
+        count: 0,
     }
 }
 
@@ -907,6 +917,7 @@ mod tests {
             hash: [7; 32],
             seconds: 1.0,
             kept: None,
+            count: 1,
         };
         let word = take.constant().to_string();
         assert!(word.ends_with(":rec.wav"), "{word}");

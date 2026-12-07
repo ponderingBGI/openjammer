@@ -172,6 +172,34 @@ pub struct Turn(#[allow(dead_code)] std::fs::File);
 /// there is no home), because the file itself is replaced by every write and
 /// a lock on it would be a lock on the old copy.
 pub fn turn(path: &Path) -> std::io::Result<Turn> {
+    let file = lock_file(path)?;
+    file.lock()?;
+    Ok(Turn(file))
+}
+
+/// Take the turn at `path` if nobody holds it, without waiting: `None`
+/// when it is held. An engine serving a patch holds the one of
+/// [`serving`] for as long as it serves, and the system lets go of it when
+/// the engine ends, however it ends.
+pub fn try_turn(path: &Path) -> std::io::Result<Option<Turn>> {
+    let file = lock_file(path)?;
+    match file.try_lock() {
+        Ok(()) => Ok(Some(Turn(file))),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+        Err(std::fs::TryLockError::Error(e)) => Err(e),
+    }
+}
+
+/// What an engine serving the patch at `patch` holds the turn of: no file
+/// is made there, only its lock.
+pub fn serving(patch: &Path) -> PathBuf {
+    let mut name = patch.as_os_str().to_owned();
+    name.push(".serving");
+    PathBuf::from(name)
+}
+
+/// The file whose lock stands for `path`.
+fn lock_file(path: &Path) -> std::io::Result<std::fs::File> {
     let folder = path.parent().filter(|p| !p.as_os_str().is_empty());
     let folder = std::fs::canonicalize(folder.unwrap_or(Path::new(".")))?;
     let whole = folder.join(path.file_name().unwrap_or_default());
@@ -187,8 +215,7 @@ pub fn turn(path: &Path) -> std::io::Result<Turn> {
         .truncate(false)
         .write(true)
         .open(locks.join(format!("{}.lock", hash::hex(&name.finish()))))?;
-    file.lock()?;
-    Ok(Turn(file))
+    Ok(file)
 }
 
 /// Where the results of jobs are kept between runs: the folder in
