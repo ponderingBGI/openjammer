@@ -14,6 +14,7 @@ import type {
 } from './types';
 import { descriptorForLane, TRACK_GAIN_MAX_DB, TRACK_GAIN_MIN_DB } from './automation';
 import type { SpecConn, SpecNode } from './spec';
+import { sourceDelta } from './time';
 
 export interface NotePatch {
     tick?: number;
@@ -336,7 +337,7 @@ export function applyVerb(arr: Arrangement, verb: Verb): { next: Arrangement; in
         case 'trimClipStart': {
             const { clip } = locateClip(arr, verb.clipId);
             const delta = verb.startTick - clip.startTick;
-            const sourceStart = (clip.sourceStart ?? 0) + delta;
+            const sourceStart = (clip.sourceStart ?? 0) + sourceDelta(arr, clip.sourceId, clip.startTick, delta);
             const lengthTick = clip.lengthTick - delta;
             if (sourceStart < 0 || !(lengthTick > 0)) fail('invalid front trim');
             const envelope = clip.envelope?.filter((point) => point.tick >= delta).map((point) => ({ ...point, tick: point.tick - delta }));
@@ -369,7 +370,7 @@ export function applyVerb(arr: Arrangement, verb: Verb): { next: Arrangement; in
             const delta = verb.atTick - clip.startTick;
             const defaultFade = Math.max(1, Math.round((arr.ppq ?? 960) * arr.tempoBpm / 60_000));
             const left = { ...verb.left, sourceId: clip.sourceId, startTick: clip.startTick, lengthTick: delta, sourceStart: clip.sourceStart, fadeOut: verb.left.fadeOut ?? { lengthTick: Math.min(defaultFade, delta) } };
-            const right = { ...verb.right, sourceId: clip.sourceId, startTick: verb.atTick, lengthTick: clip.lengthTick - delta, sourceStart: (clip.sourceStart ?? 0) + delta, fadeIn: verb.right.fadeIn ?? { lengthTick: Math.min(defaultFade, clip.lengthTick - delta) } };
+            const right = { ...verb.right, sourceId: clip.sourceId, startTick: verb.atTick, lengthTick: clip.lengthTick - delta, sourceStart: (clip.sourceStart ?? 0) + sourceDelta(arr, clip.sourceId, clip.startTick, delta), fadeIn: verb.right.fadeIn ?? { lengthTick: Math.min(defaultFade, clip.lengthTick - delta) } };
             if (left.sourceStart === 0) delete left.sourceStart;
             let next = applyVerb(arr, { kind: 'removeClip', clipId: verb.clipId }).next;
             next = addClip(next, track.id!, left);
@@ -551,7 +552,7 @@ export function applyVerb(arr: Arrangement, verb: Verb): { next: Arrangement; in
                         while (existingIds.has(rightId)) rightId = `${clip.id}.split#${suffix++}`;
                         existingIds.add(rightId);
                         clips.push({ ...clip, lengthTick: leftLength });
-                        clips.push({ ...clip, id: rightId, startTick: verb.atTick + verb.durationTick, lengthTick: end - verb.atTick, sourceStart: (clip.sourceStart ?? 0) + leftLength });
+                        clips.push({ ...clip, id: rightId, startTick: verb.atTick + verb.durationTick, lengthTick: end - verb.atTick, sourceStart: (clip.sourceStart ?? 0) + sourceDelta(arr, clip.sourceId, clip.startTick, leftLength) });
                     } else clips.push(clip);
                 }
                 return { ...track, clips: sortedClips(clips) };
@@ -581,14 +582,14 @@ export function applyVerb(arr: Arrangement, verb: Verb): { next: Arrangement; in
                     else if (clip.startTick >= cutEnd) clips.push({ ...clip, startTick: clip.startTick - verb.durationTick });
                     else if (clip.startTick >= verb.atTick && end <= cutEnd) continue;
                     else if (clip.startTick < verb.atTick && end <= cutEnd) clips.push({ ...clip, lengthTick: verb.atTick - clip.startTick });
-                    else if (clip.startTick >= verb.atTick && end > cutEnd) clips.push({ ...clip, startTick: verb.atTick, lengthTick: end - cutEnd, sourceStart: (clip.sourceStart ?? 0) + (cutEnd - clip.startTick) });
+                    else if (clip.startTick >= verb.atTick && end > cutEnd) clips.push({ ...clip, startTick: verb.atTick, lengthTick: end - cutEnd, sourceStart: (clip.sourceStart ?? 0) + sourceDelta(arr, clip.sourceId, clip.startTick, cutEnd - clip.startTick) });
                     else {
                         let rightId = `${clip.id}.remove-right`;
                         let suffix = 2;
                         while (existingIds.has(rightId)) rightId = `${clip.id}.remove-right#${suffix++}`;
                         existingIds.add(rightId);
                         clips.push({ ...clip, lengthTick: verb.atTick - clip.startTick });
-                        clips.push({ ...clip, id: rightId, startTick: verb.atTick, lengthTick: end - cutEnd, sourceStart: (clip.sourceStart ?? 0) + (cutEnd - clip.startTick) });
+                        clips.push({ ...clip, id: rightId, startTick: verb.atTick, lengthTick: end - cutEnd, sourceStart: (clip.sourceStart ?? 0) + sourceDelta(arr, clip.sourceId, clip.startTick, cutEnd - clip.startTick) });
                     }
                 }
                 return { ...track, clips: sortedClips(clips) };
