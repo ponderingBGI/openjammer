@@ -611,7 +611,9 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
 
     // ---- copies -----------------------------------------------------------------
 
-    let clip: (CoreClip & { level: string | null }) | null = null;
+    // A copy keeps the kind whose patch it came from (null: the top), not the
+    // node it was seen in, which can be gone by the time it is pasted.
+    let clip: (CoreClip & { from: string | null }) | null = null;
     let pastes = 0;
     /**
      * Lines that place a node, preceded, when the layout holds no place yet for
@@ -622,7 +624,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         lines.some((line) => line.startsWith('layout node ')) ? [...moveLines(level.model, overlayOf(levelOf(level)), new Map()), ...lines] : lines;
 
     /** Make a copy again, moved, as one edit and one undo step; the copies are chosen. */
-    const again = (from: CoreClip & { level?: string | null }, holder: string | null, dx: number, dy: number, label: string) => {
+    const again = (from: CoreClip & { from?: string | null }, holder: string | null, dx: number, dy: number, label: string) => {
         let names = new Map<string, string>();
         let prefix = '';
         enqueue({
@@ -631,7 +633,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 if (!level) return [];
                 prefix = level.prefix;
                 // The same patch only where the copy came from, or inside another node of the same kind.
-                const sameLevel = from.level === undefined || (from.level === null ? level.kind === null : scope(from.level)?.kind === level.kind);
+                const sameLevel = from.from === undefined || from.from === level.kind;
                 const made = againLines(level.model, from, dx, dy, reservedOf(levelOf(level)), sameLevel);
                 names = made.names;
                 return scopedLines(level.kind, keepPlaces(level, made.lines));
@@ -809,9 +811,22 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             const level = isPanel(local) ? scope(holder) : null;
             const kind = level ? kindOfLevel(level) : undefined;
             if (!kind) return refuse('ports are named by their kind on the core');
-            const lines = renamePortLines(model(), session.insides, kind, local === PANEL_IN ? 'in' : 'out', portId, name);
-            if (!lines) return refuse(`'${name}' cannot name a port here: a port's name is one word of letters, digits, _ and -, not taken by another port`, nodeId);
-            enqueue({ build: () => lines, record: true, label: 'Rename port' });
+            const side = local === PANEL_IN ? 'in' : 'out';
+            const cannot = () => refuse(`'${name}' cannot name a port here: a port's name is one word of letters, digits, _ and -, not taken by another port`, nodeId);
+            if (!renamePortLines(model(), session.insides, kind, side, portId, name)) return cannot();
+            // Built when its turn comes: an edit queued before it (a value set
+            // on the port, a lead moved) is then in what the lines keep.
+            enqueue({
+                build: () => {
+                    const now = scope(holder);
+                    const still = now ? kindOfLevel(now) : undefined;
+                    const lines = still ? renamePortLines(model(), session.insides, still, side, portId, name) : null;
+                    if (!lines) cannot();
+                    return lines ?? [];
+                },
+                record: true,
+                label: 'Rename port',
+            });
         },
         updateNodeType: (nodeId: string, type: NodeType) => {
             const found = where(nodeId);
@@ -912,7 +927,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             const local = chosen.filter((id) => splitStoreId(id).holder === holder).map((id) => splitStoreId(id).local).filter((id) => !isPanel(id));
             const taken = takeCopy(level.model, overlayOf(levelOf(level)), local);
             if (!taken) return;
-            clip = { ...taken, level: holder };
+            clip = { ...taken, from: level.kind };
             pastes = 0;
         },
         pasteClipboard: (position, sourceClipboard) => {

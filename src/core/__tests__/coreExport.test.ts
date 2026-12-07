@@ -80,10 +80,26 @@ const answer = (ok: boolean, lines: string[] = []): CoreAnswer => ({
 
 const feeding = (lead: string): Kind => ({ id: 'group.1', dir: '/p/kinds/group.1', patch: true, in: [], out: [{ name: 'feed', flow: 'stream', type: 'audio', inside: [lead] }] });
 
-/** A session of a patch with one group, whose answers a test makes. */
-function served(say: (line: string, session: { kinds: Map<string, Kind> }) => CoreAnswer) {
-    const session = { kinds: new Map<string, Kind>([['group.1', feeding('a.audio')]]), request: async (line: string) => say(line, session) };
-    return session as unknown as CoreSession & { kinds: Map<string, Kind> };
+/** Kinds of the nodes inside: a saw with a sound out, an LFO with only a number out. */
+const BUILT_IN: Kind[] = [
+    { id: 'audio.saw', dir: null, in: [], out: [{ name: 'audio', flow: 'stream', type: 'audio' }] },
+    { id: 'audio.out', dir: null, in: [{ name: 'audio', flow: 'stream', type: 'audio' }], out: [] },
+    { id: 'ctl.lfo', dir: null, in: [], out: [{ name: 'value', flow: 'value', type: 'number' }] },
+];
+
+/**
+ * A session of a patch with one group, whose answers a test makes: `kinds`
+ * (what the session read last) and `engine` (what a `kinds` request answers
+ * now), the same until a test changes one.
+ */
+function served(say: (line: string, session: { kinds: Map<string, Kind>; engine: Map<string, Kind> }) => CoreAnswer) {
+    const kinds = new Map<string, Kind>([['group.1', feeding('a.audio')], ...BUILT_IN.map((kind) => [kind.id, kind] as const)]);
+    const session = {
+        kinds,
+        engine: new Map(kinds),
+        request: async (line: string) => (line === 'kinds' ? answer(true, [...session.engine.values()].map((kind) => `kind ${JSON.stringify(kind)}`)) : say(line, session)),
+    };
+    return session as unknown as CoreSession & { kinds: Map<string, Kind>; engine: Map<string, Kind> };
 }
 
 const root = (line: string): CoreAnswer | undefined =>
@@ -108,7 +124,7 @@ describe('exporting the groups a patch uses', () => {
             if (top) return top;
             if (line === 'inside group.1 layout') return answer(true);
             asked++;
-            s.kinds.set('group.1', feeding('b.audio'));
+            s.engine.set('group.1', feeding('b.audio'));
             return answer(true, ['is node b audio.saw']);
         });
         const project = await collectProject(session, 'p');
@@ -116,6 +132,24 @@ describe('exporting the groups a patch uses', () => {
         expect(file('kinds/group.1/kind.oj')).toContain('<- b.audio');
         expect(file('kinds/group.1/patch.oj')).toBe('node b audio.saw\n');
         expect(asked).toBeGreaterThanOrEqual(2);
+    });
+
+    it('reads the ports from the engine with the patch, not from what the session read last', async () => {
+        // Another client led the port to `b` and made `a` an LFO, which has no
+        // sound out; the session hears of it only after the export read the group.
+        const session = served((line, s) => {
+            s.engine.set('group.1', feeding('b.audio'));
+            return root(line) ?? (line === 'inside group.1 layout' ? answer(true) : answer(true, ['is node a ctl.lfo', 'is node b audio.saw']));
+        });
+        const project = await collectProject(session, 'p');
+        const file = (path: string) => new TextDecoder().decode(project.files.find((f) => f.path === path)!.bytes);
+        expect(file('kinds/group.1/kind.oj')).toContain('<- b.audio');
+        expect(file('kinds/group.1/kind.oj')).not.toContain('a.audio');
+    });
+
+    it('fails when a group\'s ports lead to a port its node does not have', async () => {
+        const session = served((line) => root(line) ?? (line === 'inside group.1 layout' ? answer(true) : answer(true, ['is node a ctl.lfo'])));
+        await expect(collectProject(session, 'p')).rejects.toThrow(/a\.audio/);
     });
 
     it('fails when a group\'s ports and its patch never agree', async () => {

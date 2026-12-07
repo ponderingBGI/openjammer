@@ -136,12 +136,17 @@ export function portLine(side: 'in' | 'out', name: string, like: KindPort, leads
     return words.join(' ');
 }
 
-/** A port name the kind's side does not have yet: the name, then `name2`, `name3`. */
+/**
+ * A port name the kind's side does not have yet: the name, then `name2`,
+ * `name3`. Taken as the engine takes it, which tells two ports of a kind
+ * apart only beyond case and punctuation (`Audio` is `audio`).
+ */
 export function freePortName(kind: Kind, side: 'in' | 'out', base: string): string {
-    const taken = new Set((side === 'in' ? kind.in : kind.out).map((port) => port.name));
+    const fold = (name: string) => name.toUpperCase().replace(/[^A-Z0-9]/g, '_');
+    const taken = new Set((side === 'in' ? kind.in : kind.out).map((port) => fold(port.name)));
     const clean = base.replace(/[^A-Za-z0-9_-]/g, '_') || 'port';
     let name = clean;
-    for (let n = 2; taken.has(name); n++) name = `${clean}${n}`;
+    for (let n = 2; taken.has(fold(name)); n++) name = `${clean}${n}`;
     return name;
 }
 

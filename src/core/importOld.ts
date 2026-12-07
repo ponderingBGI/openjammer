@@ -553,8 +553,8 @@ function throughContainers(project: OldProject, groups: ReadonlyMap<string, unkn
     return wires;
 }
 
-/** A port panelPorts made, by `<old container id>|<old port id>`: its name and what it carries. */
-type Exposed = Map<string, { name: string; spec: KindPort }>;
+/** A port panelPorts made, by `<old container id>|<old port id>`: its name, what it carries and the value it was written with. */
+type Exposed = Map<string, { name: string; spec: KindPort; written?: string }>;
 
 /** What panelPorts reads of the whole import. */
 interface PanelContext {
@@ -640,7 +640,7 @@ function panelPorts(container: OldNode, kind: string, ctx: PanelContext, report:
             const deeper = groups.get(wire.targetNodeId);
             const through = deeper ? exposed.get(`${wire.targetNodeId}|${wire.targetPortId}`) : undefined;
             if (deeper && through) {
-                leads.push({ ref: `${deeper.id}.${through.name}`, spec: through.spec });
+                leads.push({ ref: `${deeper.id}.${through.name}`, spec: through.spec, written: through.written });
                 continue;
             }
             const to = made.get(wire.targetNodeId);
@@ -656,7 +656,7 @@ function panelPorts(container: OldNode, kind: string, ctx: PanelContext, report:
         }
         const name = freePortName(named, 'in', label(port));
         named.in.push({ name, flow: first.spec.flow, type: first.spec.type });
-        exposed.set(`${container.id}|${id}`, { name, spec: first.spec });
+        exposed.set(`${container.id}|${id}`, { name, spec: first.spec, written: first.written });
         lines.push(`inside ${kind} ${portLine('in', name, first.spec, fit.map((lead) => lead.ref), first.written)}`);
     }
     for (const [id, port] of outputs) {

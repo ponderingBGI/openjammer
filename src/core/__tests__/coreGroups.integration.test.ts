@@ -191,6 +191,25 @@ describe.skipIf(!OJ)('groups on a served patch', () => {
         expect(patch().wires.has('group.pitch')).toBe(false);
     });
 
+    it('renames a port with the value set on it just before, not the one it had', async () => {
+        store().addConnection('group/:inputs', 'empty-in', 'group/osc', 'freq');
+        await settle();
+        await binding.setInput('group', 'freq', '200');
+        expect(patch().nodes.get('group')?.sets.get('freq')).toBe('200');
+
+        // The rename is asked before the engine has answered the set.
+        const set = binding.setInput('group', 'freq', '300');
+        store().renamePort('group/:inputs', 'freq', 'tone');
+        expect(await set).toBe(true);
+        await settle();
+        expect(manifest()).toMatch(/in tone value number .*-> osc\.freq/);
+        expect(patch().nodes.get('group')?.sets.get('tone')).toBe('300');
+
+        store().removeConnection('group/:inputs.tone>osc.freq');
+        await settle();
+        expect(manifest()).not.toMatch(/in tone /);
+    });
+
     it('takes an output from the inside to the Outputs panel\'s empty slot', async () => {
         store().addConnection('group/lfo', 'value', 'group/:outputs', 'empty-out');
         await settle();
