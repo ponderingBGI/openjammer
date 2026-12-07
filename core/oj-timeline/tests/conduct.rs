@@ -32,8 +32,8 @@ impl Sink for Forward<'_> {
         }
     }
     fn phase(&mut self, _: usize, _: f32) {}
-    fn ran(&mut self, at: usize, map: &Map, from: i64, frames: usize) {
-        self.conductor.ran("clock", at, map, from, frames);
+    fn ran(&mut self, at: usize, map: &Map, from: i64, frames: usize, moved: bool) {
+        self.conductor.ran("clock", at, map, from, frames, moved);
     }
 }
 
@@ -318,4 +318,50 @@ fn a_note_that_ends_where_another_of_its_key_begins_is_let_go_first() {
     let at: Vec<&Heard> = run.heard.iter().filter(|h| h.frame == 24_000).collect();
     assert_eq!(at.len(), 2);
     assert!(!at[0].on && at[1].on, "{at:?}");
+}
+
+#[test]
+fn a_note_of_a_key_another_still_holds_is_let_go_with_the_last() {
+    // Key 60 from beat 0 to 2 and again from beat 1 to 3: one voice, held
+    // to the end of the second.
+    let mut run = Run::new(&song(&[(0, 1920, 60), (960, 1920, 60)]), settings(120.0));
+    run.play(48_000 * 2, 64);
+    assert_eq!(run.ons(), [(0, 60), (24_000, 60)]);
+    assert_eq!(run.offs(), [(72_000, 60)]);
+    assert_eq!(run.conductor.sounding(), 0);
+    // Within one block too.
+    let mut run = Run::new(&song(&[(0, 20, 61), (10, 20, 61)]), settings(120.0));
+    run.play(48_000, 4096);
+    assert_eq!(run.ons(), [(0, 61), (250, 61)]);
+    assert_eq!(run.offs(), [(750, 61)]);
+}
+
+#[test]
+fn a_new_tempo_map_keeps_the_notes_that_are_on() {
+    // 64 frames at 120 BPM, then a constant 90: the playhead's beat reads
+    // a hair differently on the new map's whole frames, which is no jump.
+    let mut run = Run::new(&song(&[(0, 7680, 50)]), settings(120.0));
+    run.play(64, 64);
+    let text = "tempo 0 90";
+    run.settings.map = Some(Blob::from(text.as_bytes()));
+    run.play(48_000 * 6, 64);
+    let map = Map::parse(text, RATE).unwrap();
+    let here = map.frame_at(64.0 / 24_000.0);
+    assert_eq!(here, 85);
+    assert_eq!(run.ons(), [(0, 50)]);
+    assert_eq!(run.offs(), [((64 + map.frame_at(8.0) - here) as u64, 50)]);
+}
+
+#[test]
+fn a_note_due_when_the_tempo_changes_is_played_on_the_first_frame_after() {
+    // At 999 BPM beat 1 falls on frame 2883, where the first stretch ends:
+    // its note is still to come. At 10 BPM it falls behind the playhead,
+    // and is played at once, where the transport gives its beat.
+    let mut run = Run::new(&song(&[(960, 240, 62)]), settings(999.0));
+    run.play(2_883, 31);
+    assert!(run.ons().is_empty());
+    run.settings.bpm = 10.0;
+    run.play(64, 64);
+    assert_eq!(run.ons(), [(2_883, 62)]);
+    assert_eq!(run.beats[1], 2_883);
 }

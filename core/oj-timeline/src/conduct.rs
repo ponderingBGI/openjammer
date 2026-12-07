@@ -61,8 +61,18 @@ struct Player {
     sounding: Vec<Sounding>,
     queue: Vec<Queued>,
     seq: u32,
-    /// The beat at which the last stretch it played ended, while playing.
-    cursor: Option<f64>,
+    /// Whether it plays on from the stretch before: false until the
+    /// transport plays, and after it stops.
+    following: bool,
+    /// The beat of the last note start it came to while following: every
+    /// note at or before it was begun, or passed by where the playhead was
+    /// put. A change of tempo leaves it as it was, so a note still to come
+    /// is begun even when the new map puts it behind the playhead.
+    done: f64,
+    /// For each key, how many notes it began on the node's output that it
+    /// has not let go of. A note of a key another note still holds is let
+    /// go with the last of them, not cutting the other short.
+    voices: [u16; 128],
     /// The frame of this block where the last stretch it played ended.
     last_end: Option<usize>,
 }
@@ -75,7 +85,9 @@ impl Player {
             sounding: Vec::with_capacity(SOUNDING),
             queue: Vec::with_capacity(QUEUE),
             seq: 0,
-            cursor: None,
+            following: false,
+            done: f64::NEG_INFINITY,
+            voices: [0; 128],
             last_end: None,
         }
     }
@@ -134,8 +146,8 @@ pub struct Conductor {
     players: Vec<Player>,
 }
 
-/// Beats closer than this are the same place: a playhead that goes on from
-/// where it was has not jumped. Far below a frame at any tempo.
+/// Beats closer than this are the same place: a note moved by less is the
+/// note that was begun. Far below a frame at any tempo.
 const SAME: f64 = 1e-6;
 
 impl Conductor {
@@ -160,7 +172,7 @@ impl Conductor {
                 Some(player) => {
                     if player.transport != *transport {
                         player.release_all(0);
-                        player.cursor = None;
+                        player.following = false;
                     }
                     player.transport.clone_from(transport);
                 }
@@ -211,6 +223,7 @@ impl Conductor {
         };
         if !connected {
             player.queue.clear();
+            player.voices = [0; 128];
             return;
         }
         player
@@ -220,9 +233,22 @@ impl Conductor {
         for queued in &player.queue {
             let mut event = queued.event;
             event.frame = queued.frame;
+            let key = ((event.data[0] >> 8) & 0x7f) as usize;
+            let on = (event.data[0] >> 20) & 0xf == 0x9;
+            // An off while another note of its key is on lets go of
+            // nothing: the last off lets go of the key.
+            if !on && player.voices[key] > 1 {
+                player.voices[key] -= 1;
+                given += 1;
+                continue;
+            }
             if !emit(event) {
                 break;
             }
+            player.voices[key] = match on {
+                true => player.voices[key].saturating_add(1),
+                false => 0,
+            };
             given += 1;
         }
         player.queue.drain(..given);
@@ -264,20 +290,17 @@ impl Conductor {
 }
 
 impl Follower for Conductor {
-    fn ran(&mut self, node: &str, at: usize, map: &Map, from: i64, frames: usize) {
+    fn ran(&mut self, node: &str, at: usize, map: &Map, from: i64, frames: usize, moved: bool) {
         let to = from + frames as i64;
-        let b0 = map.beat_at(from as f64);
-        let b1 = map.beat_at(to as f64);
-        let low = map.beat_at(from as f64 - 1.0);
-        let high = map.beat_at(to as f64 + 1.0);
         let frame_of = |beat: f64| at as i64 + (map.frame_at(beat) - from).max(0);
         for player in &mut self.players {
             if player.transport.as_deref() != Some(node) {
                 continue;
             }
-            // A playhead that does not go on from where it was jumped: what
-            // was on is let go where it lands.
-            let jumped = player.cursor.is_none_or(|c| (c - b0).abs() > SAME);
+            // A playhead put elsewhere (a seek, a play, the end of a loop)
+            // jumped: what was on is let go where it lands. A change of
+            // tempo does not move it.
+            let jumped = moved || !player.following;
             if jumped {
                 player.release_all(at);
             }
@@ -298,13 +321,27 @@ impl Follower for Conductor {
                 .tracks
                 .get(&player.node)
                 .map_or(&[], |t| t.notes.as_slice());
-            let first = notes.partition_point(|n| n.on < low);
-            for note in notes[first..].iter().take_while(|n| n.on <= high) {
+            if jumped {
+                // Where it lands, the notes that fall before it are passed.
+                let passed = notes.partition_point(|n| map.frame_at(n.on) < from);
+                player.done = passed
+                    .checked_sub(1)
+                    .map_or(f64::NEG_INFINITY, |i| notes[i].on);
+            }
+            // Every note after the last one come to whose frame is before
+            // the stretch's end, on its frame or, put behind the playhead
+            // by a change of tempo, on the first.
+            let first = notes.partition_point(|n| n.on <= player.done);
+            for note in &notes[first..] {
                 let f = map.frame_at(note.on);
-                if f < from || f >= to || !player.can_start() {
+                if f >= to {
+                    break;
+                }
+                player.done = note.on;
+                if !player.can_start() {
                     continue;
                 }
-                let on_frame = (at as i64 + f - from) as usize;
+                let on_frame = (at as i64 + f.max(from) - from) as usize;
                 player.push(on_frame, 1, note_on(0, note.key, note.velocity));
                 let off = map.frame_at(note.off);
                 if off < to {
@@ -319,7 +356,7 @@ impl Follower for Conductor {
                     });
                 }
             }
-            player.cursor = Some(b1);
+            player.following = true;
             player.last_end = Some(at + frames);
         }
     }
@@ -332,7 +369,7 @@ impl Follower for Conductor {
             if !playing {
                 let frame = player.last_end.unwrap_or(0).min(frames.saturating_sub(1));
                 player.release_all(frame);
-                player.cursor = None;
+                player.following = false;
             }
             player.last_end = None;
         }
