@@ -19,6 +19,8 @@ fn main() {
     println!("cargo:rerun-if-env-changed=OJHOST_ENABLE_VST2");
     println!("cargo:rerun-if-env-changed=VST2_SDK_DIR");
     println!("cargo:rerun-if-env-changed=VST3_SDK_DIR");
+    println!("cargo:rerun-if-env-changed=OJHOST_JUCE_SOURCE_DIR");
+    println!("cargo:rerun-if-env-changed=OJHOST_JUCE_BUILD_DIR");
     // DEV/TEST crash-boundary harness: env-gated (NOT a cargo feature) so flipping
     // it reuses the existing `{juce}` build dir instead of forcing a second full
     // JUCE clone+rebuild. Declare the cfg name unconditionally so Rust 1.80+
@@ -85,8 +87,25 @@ fn build_juce() {
     if let Some(path) = vst2_sdk.as_deref() {
         cfg.define("OJHOST_VST2_SDK_DIR", path);
     }
-    if let Some(path) = vst3_sdk.as_deref() {
-        cfg.define("OJHOST_VST3_SDK_DIR", path);
+    // Always defined (empty when unset) so an SDK named once does not stay in
+    // CMake's cache: a local VST3 SDK replaces the MIT one JUCE bundles.
+    cfg.define(
+        "OJHOST_VST3_SDK_DIR",
+        vst3_sdk.as_deref().unwrap_or_default(),
+    );
+    // A JUCE checkout to build instead of fetching the pinned one. CMake still
+    // checks its version (8.0.12 or later, see `cpp/CMakeLists.txt`). Always
+    // defined, empty when unset, so that a checkout named once does not stay
+    // in CMake's cache after the variable is gone.
+    cfg.define(
+        "FETCHCONTENT_SOURCE_DIR_JUCE",
+        non_empty_env("OJHOST_JUCE_SOURCE_DIR").unwrap_or_default(),
+    );
+    // A build folder that outlives cargo's: CI caches it between runs so JUCE
+    // is neither fetched nor compiled again (`.github/workflows`). One folder
+    // per target triple; cargo's `OUT_DIR` is the default.
+    if let Some(path) = non_empty_env("OJHOST_JUCE_BUILD_DIR") {
+        cfg.out_dir(path);
     }
     // Bound the parallel C++ compile. cmake-rs derives its `--parallel` from cargo's
     // `NUM_JOBS` (= core count, often 16); a `/O2` Release build of JUCE's large TUs
@@ -189,6 +208,11 @@ fn discover_windows_cmake() -> Option<std::path::PathBuf> {
         }
     }
     None
+}
+
+#[cfg(feature = "juce")]
+fn non_empty_env(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|v| !v.trim().is_empty())
 }
 
 #[cfg(feature = "juce")]
