@@ -4638,6 +4638,7 @@ fn a_served_patch_groups_nodes_into_a_kind_goes_inside_it_and_takes_it_back() {
     assert!(layout.contains("at node half place x=240 y=40"), "{layout}");
 }
 
+#[cfg(unix)]
 #[test]
 fn a_kinds_folder_that_is_a_link_is_not_the_projects_own() {
     let scratch = Scratch::new("linked-kinds");
@@ -4794,6 +4795,18 @@ fn inside_a_kind_swap_that_drops_a_value_is_written_as_it_was_made() {
     let text = std::fs::read_to_string(scratch.0.join("kinds/group.1/patch.oj")).unwrap();
     let read = oj_core::Patch::parse(&text).unwrap();
     assert!(read.node("osc").unwrap().sets.is_empty(), "{text}");
+    let swap_undo = undo_lines(&ran.out);
+    // The file replays the same way for the next edit and for the undo.
+    let ran = oj(&["tell", &patch, "inside group.1 set osc.gain 0.5"]);
+    assert!(ran.ok, "{}", ran.out);
+    for line in undo_lines(&ran.out).iter().chain(&swap_undo) {
+        let ran = oj(&["tell", &patch, line]);
+        assert!(ran.ok, "{line}: {}", ran.out);
+    }
+    let inside = oj(&["tell", &patch, "inside group.1"]).out;
+    assert!(inside.contains("is node osc audio.saw"), "{inside}");
+    let text = std::fs::read_to_string(scratch.0.join("kinds/group.1/patch.oj")).unwrap();
+    assert!(oj_core::Patch::parse(&text).is_ok(), "{text}");
 }
 
 #[test]

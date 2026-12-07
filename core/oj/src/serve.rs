@@ -3804,11 +3804,14 @@ impl Service {
                 let (dropped, back) = patch
                     .apply_with(&op, &self.specs)
                     .map_err(|e| vec![e.to_string()])?;
-                crate::add_op(&mut new_inner, &op);
-                // What a kind swap dropped is written too, so the file reads
-                // back as the patch the edit made.
-                for drop in &dropped {
-                    crate::add_op(&mut new_inner, drop);
+                match dropped.is_empty() {
+                    true => crate::add_op(&mut new_inner, &op),
+                    // A kind swap that dropped values: the patch as it is now,
+                    // which reads back the same whether the kinds are known
+                    // (the swap drops them again) or not (it is not told).
+                    false => {
+                        new_inner = (patch.ops().iter()).map(|op| format!("{op}\n")).collect();
+                    }
                 }
                 undo.extend(back.iter().map(ToString::to_string));
                 told.push(op.to_string());

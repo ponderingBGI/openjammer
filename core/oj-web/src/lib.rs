@@ -723,6 +723,8 @@ mod tests {
             "clock own",
             "clock job",
             "latency 64",
+            // Said, though it says nothing late: a kind made of a patch says none.
+            "latency 0",
             "limit time 1",
             "needs net x",
         ]

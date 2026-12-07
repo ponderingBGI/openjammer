@@ -161,6 +161,9 @@ pub struct KindSpec {
     /// is only known once it runs, such as a plugin, has 0 here and its host
     /// tells the engine with [`crate::Engine::set_latency`].
     pub latency: u32,
+    /// `true` when the manifest has a `latency` line, `latency 0` too: a
+    /// kind made of a patch says none, whatever it says.
+    pub latency_said: bool,
     /// `true` when the program that runs patches runs the kind itself, from
     /// a `host` line: a sound card's input, a recorder. Such a kind may give
     /// a text, picture or bytes from a node on the audio clock, because its
@@ -198,7 +201,7 @@ impl KindSpec {
             && !self.host
             && self.needs.is_empty()
             && self.converts.is_none()
-            && self.latency == 0
+            && !self.latency_said
             && self.time_limit.is_none()
             && self.memory_limit.is_none()
     }
@@ -529,6 +532,7 @@ pub fn parse_kind(text: &str) -> Result<KindSpec, Vec<Error>> {
             patch: None,
             converts,
             latency,
+            latency_said: latency_line,
             host,
         }),
         _ => Err(errors),
