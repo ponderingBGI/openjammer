@@ -15,6 +15,7 @@
  */
 
 import type { NodeType } from '../engine/types';
+import { MINILAB3_MAP } from './coreControllers';
 
 /** One input of a kind bound to one field of a face's `data`. */
 export interface FaceBinding {
@@ -44,6 +45,8 @@ export interface FaceEntry {
     unbound?: string;
     /** Constants a node added from the menu starts with. */
     start?: Readonly<Record<string, number>>;
+    /** Text constants it starts with. */
+    startTexts?: Readonly<Record<string, string>>;
 }
 
 /**
@@ -112,10 +115,10 @@ export const FACE_TABLE: readonly FaceEntry[] = [
 export const OLD_TYPES_AS_LIVE_KIND: Readonly<Partial<Record<NodeType, LiveKind>>> = {
     keyboard: { kind: 'keys.in', lacks: 'the three rows and the pedal are one note output; per-row key maps are not built' },
     'keyboard-visual': { kind: 'keys.in', lacks: 'the three rows and the pedal are one note output; per-row key maps are not built' },
-    midi: { kind: 'midi.in', lacks: 'the device is chosen by its number in oj devices, not from a list' },
-    'midi-visual': { kind: 'midi.in', lacks: 'the device is chosen by its number in oj devices, not from a list' },
-    'minilab-3': { kind: 'midi.in', lacks: 'the MiniLab layout of pads and knobs is not drawn; its notes and controllers arrive as from any controller' },
-    'minilab3-visual': { kind: 'midi.in', lacks: 'the MiniLab layout of pads and knobs is not drawn; its notes and controllers arrive as from any controller' },
+    midi: { kind: 'midi.in', lacks: 'the controls are a row of knobs, faders and pads, not a picture of the device' },
+    'midi-visual': { kind: 'midi.in', lacks: 'the controls are a row of knobs, faders and pads, not a picture of the device' },
+    'minilab-3': { kind: 'midi.in', texts: { name: 'Minilab3', map: MINILAB3_MAP }, lacks: 'its knobs, faders and pads are drawn as a row, not as the hardware; its keys are one note output' },
+    'minilab3-visual': { kind: 'midi.in', texts: { name: 'Minilab3', map: MINILAB3_MAP }, lacks: 'its knobs, faders and pads are drawn as a row, not as the hardware; its keys are one note output' },
     sampler: { kind: 'audio.sampler', lacks: 'eight zones spread across the keyboard by their root notes; no library browser and no per-row key ranges' },
     'sampler-visual': { kind: 'audio.sampler', lacks: 'eight zones spread across the keyboard by their root notes; no library browser and no per-row key ranges' },
     instrument: { kind: 'audio.voice', lacks: 'the drawn voices of sixteen families; the sampled General MIDI catalogue is a SoundFont, which audio.soundfont plays' },
@@ -133,15 +136,25 @@ export interface LiveKind {
     kind: string;
     /** Constants the new node starts with (the old `strings` is a voice an octave down). */
     sets?: Readonly<Record<string, number>>;
+    /** Text constants it starts with (a MiniLab 3's name and map). */
+    texts?: Readonly<Record<string, string>>;
     lacks: string;
 }
+
+/**
+ * Old node types that are a panel of the page on the core rather than a node
+ * of the patch, each with where it is. Adding one opens the panel; an old
+ * project's node of the type is left out of the patch with this said.
+ */
+export const OLD_TYPES_AS_PANEL: Readonly<Partial<Record<NodeType, string>>> = {
+    library: 'the library is the project\'s samples, a panel of the page (View, Library), not a node of the patch; its tags and names stay on this computer',
+};
 
 /**
  * Old node types that have no core kind yet, each with what stands in the way.
  * Adding one of these with the core switch on is refused with this reason.
  */
 export const OLD_TYPES_WITHOUT_KIND: Readonly<Partial<Record<NodeType, string>>> = {
-    library: 'the core has no sample library to browse yet; load each sample on its sampler node',
     container: 'a container is a group on the core: a kind made of a patch (Add Empty Node, or Group selection), not a node of one kind',
     'canvas-input': 'what a node holds inside it is not a node on the core; a group\'s ports are its Inputs and Outputs panels',
     'canvas-output': 'what a node holds inside it is not a node on the core; a group\'s ports are its Inputs and Outputs panels',

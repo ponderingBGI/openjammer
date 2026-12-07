@@ -161,6 +161,9 @@ function App() {
   const showOnboarding = onboardingAnswers === null && (!isCoreMode() || coreFirstRun);
   // The core's banner comes with its lazy chunk (`core/coreMode.ts`); `null` off the core.
   const CoreStatusHost = coreParts()?.CoreStatusHost;
+  // On the core the engine opens the MIDI devices and keeps the samples: its own browser and library.
+  const CoreMIDIHost = coreParts()?.CoreMIDIHost;
+  const CoreLibraryHost = coreParts()?.CoreLibraryHost;
   const [toastTheme, setToastTheme] = useState<'light' | 'dark'>(() =>
     getSavedThemeId() === 'dark' ? 'dark' : 'light',
   );
@@ -699,7 +702,8 @@ function App() {
       {CoreStatusHost && <CoreStatusHost />}
 
       {/* MIDI Integration - device detection, browser, and node creation */}
-      <MIDIIntegration />
+      {CoreMIDIHost ? <CoreMIDIHost /> : <MIDIIntegration />}
+      {CoreLibraryHost && <CoreLibraryHost />}
 
       {/* Toast Notifications */}
       <Toaster

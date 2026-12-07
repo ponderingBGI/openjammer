@@ -44,7 +44,8 @@ import { attachCoreSong } from './coreSong';
 import { installCoreKeys, playedNode } from './coreKeys';
 import { CoreValueHub } from './coreValues';
 import type { CoreTarget } from './coreSwitch';
-import { OLD_TYPES_WITHOUT_KIND } from './faces';
+import { OLD_TYPES_AS_PANEL, OLD_TYPES_WITHOUT_KIND } from './faces';
+import { useCoreLibraryPanel } from './coreLibraryPanel';
 import { kindActions } from './kindActions';
 import {
     addNodeLines,
@@ -183,6 +184,13 @@ export interface CoreGraphBinding {
      * Resolves to the lines it refused, with its reasons.
      */
     applyEach(lines: readonly string[], label: string): Promise<Array<{ line: string; why: string }>>;
+    /**
+     * Bind the next controller moved or key pressed that a `midi.in` hears to
+     * one of its mapped outputs (`bind <node.output>`), or take the wait back.
+     * The engine writes the map; the binding it makes is one step of undo here.
+     * Resolves to whether the engine took the request.
+     */
+    bindControl(ref: string, on?: boolean): Promise<boolean>;
     /** Listen to notices: refusals, failures, problems, prints, stopped plugins and their notes. */
     onNotice(listener: (notice: CoreNotice) => void): () => void;
     /** Make the chosen nodes at the top of the patch into a group, as one edit. Resolves to the group's id, or null. */
@@ -223,6 +231,8 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     const original = Object.fromEntries(REPLACED.map((key) => [key, store.getState()[key]])) as unknown as Replaced;
     const registered: Array<() => void> = [];
     const noticeListeners = new Set<(notice: CoreNotice) => void>();
+    /** `midi.in` outputs this page asked to bind, whose `bound` is its step of undo. */
+    const bindsAsked = new Set<string>();
     const queue: Item[] = [];
     /** Names claimed by edits on their way, per level. */
     const reservedSets = new Map<string, Set<string>>();
@@ -430,6 +440,16 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         session.on('print', (node, text) => notice({ level: 'print', text, node })),
         session.on('stopped', (node, why) => notice({ level: 'stopped', text: why || 'its plugin host ended', node })),
         session.on('note', (text) => notice({ level: 'note', text })),
+        // A binding this page asked for is its step of undo: the map as the engine wrote it, and back.
+        session.on('bound', (ref, _entry, undo) => {
+            if (!bindsAsked.delete(ref) || !undo) return;
+            const node = ref.slice(0, ref.lastIndexOf('.'));
+            const map = session.patch.nodes.get(node)?.sets.get('map');
+            if (map) recordEntry([`set ${node}.map ${map}`], [undo], 'Bind control');
+        }),
+        session.on('unbound', (ref) => {
+            bindsAsked.delete(ref);
+        }),
         session.on('status', (status: CoreStatus, detail?: string) => {
             useCoreRuntime.setState({ status, detail });
             // On screen as the status banner (CoreStatusHost); the log keeps the history.
@@ -734,13 +754,18 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 enqueue({ build: () => [`group ${kind} ${id}`, `layout node ${id} place x=${Math.round(position.x)} y=${Math.round(position.y)}`], record: true, label: 'Add Empty Node' });
                 return id;
             }
+            if (OLD_TYPES_AS_PANEL[type]) {
+                // The library on the core is the project's, not a node of the patch: adding one opens it.
+                useCoreLibraryPanel.getState().show();
+                return '';
+            }
             const picked = kindForNewNode(type, initialData);
             if ('refused' in picked) {
                 refuse(OLD_TYPES_WITHOUT_KIND[type] ? `${getNodeDefinition(type).name}: ${OLD_TYPES_WITHOUT_KIND[type]}` : picked.refused);
                 return '';
             }
             const claimed = reservedOf(levelOf(level));
-            const { id, lines } = addNodeLines(level.model, picked.kind, position, new Map(Object.entries(picked.start ?? {})), claimed);
+            const { id, lines } = addNodeLines(level.model, picked.kind, position, new Map(Object.entries(picked.start ?? {})), claimed, new Map(Object.entries(picked.startTexts ?? {})));
             claimed.add(id);
             enqueue({ build: () => scopedLines(level.kind, keepPlaces(level, lines)), record: true, label: `Add ${getNodeDefinition(type).name}` });
             return `${level.prefix}${id}`;
@@ -1135,6 +1160,13 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                     },
                 });
             });
+        },
+        async bindControl(ref, on = true) {
+            const answer = await session.bind(ref, on);
+            if (on && answer.ok) bindsAsked.add(ref);
+            if (!on) bindsAsked.delete(ref);
+            if (!answer.ok) refuse(answer.reasons.join('; ') || `${ref} cannot be bound`);
+            return answer.ok;
         },
         onNotice(listener) {
             noticeListeners.add(listener);

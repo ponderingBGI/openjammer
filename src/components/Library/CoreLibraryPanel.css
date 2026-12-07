@@ -1,0 +1,51 @@
+/* The core's library: the library card, floating over the canvas at the right. */
+
+.oj-node.library-node.core-library {
+    position: fixed;
+    top: 96px;
+    right: 16px;
+    z-index: 40;
+    width: min(560px, calc(100vw - 32px));
+    height: min(520px, calc(100vh - 140px));
+}
+
+.oj-node.library-node.core-library.is-drop-target {
+    outline: 2px dashed var(--accent-primary);
+    outline-offset: -4px;
+}
+
+.core-library__tags {
+    overflow: hidden;
+}
+
+.core-library__actions {
+    display: flex;
+    align-items: center;
+    gap: var(--space-xs);
+}
+
+.core-library__adding {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.core-library__where {
+    margin-right: var(--space-xs);
+    padding: 0 4px;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    text-transform: uppercase;
+    color: var(--text-secondary);
+}
+
+.core-library__load {
+    padding-inline: 6px;
+}
+
+.core-library__input {
+    display: none;
+}

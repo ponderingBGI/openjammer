@@ -33,6 +33,7 @@ import { useImportReport } from '../Dialogs/importReportStore';
 import { ImportReportDialog } from '../Dialogs/ImportReportDialog';
 import { CoreRelinkDialog } from '../Dialogs/CoreRelinkDialog';
 import { useCoreRelink } from '../Dialogs/coreRelinkStore';
+import { useCoreLibraryPanel } from '../../core/coreLibraryPanel';
 import { useCoreLive } from '../../core/coreLiveStore';
 import { askDesktopProjectOrSay, newProjectInvoker, requestNewProject, useNewProjectDialog, type NewProjectIntent } from './newProjectDialog';
 import { isTauri } from '../../audio/executor';
@@ -747,6 +748,12 @@ export function AppMenuBar() {
     }, []);
 
     const viewMenuItems: MenuItemOrSeparator[] = [
+        // On the core the library is the project's samples, opened over the canvas.
+        ...(coreMode ? [{
+            id: 'core-library',
+            label: 'Library',
+            onClick: () => useCoreLibraryPanel.getState().toggle(),
+        }, { type: 'separator' as const }] : []),
         {
             id: 'zoom-in',
             label: 'Zoom In',

@@ -20,3 +20,6 @@ export const CORE_DRIVEN_KEY = 'coreDriven';
 
 /** What a Browser row carries when it is dragged onto the canvas on the core: the kind it adds. */
 export const KIND_DRAG_TYPE = 'application/x-openjammer-kind';
+
+/** What a library row carries when it is dragged on the core: its `blob:<hash>:<name>` constant. */
+export const BLOB_DRAG_TYPE = 'application/x-openjammer-blob';

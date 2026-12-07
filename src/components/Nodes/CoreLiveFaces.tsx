@@ -26,10 +26,12 @@ import { pressKey, releaseKey, labelForKey, togglePlaying, toggleWebMidi, useCor
 import { useCoreLive } from '../../core/coreLiveStore';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { parseBlobRef } from '../../core/coreLive';
+import { BLOB_DRAG_TYPE } from '../../core/nodeKeys';
 import { loadSample, peaksOf, sampleProblem, type SampleLoad } from '../../core/coreSamples';
 import { useCoreRelink } from '../Dialogs/coreRelinkStore';
 import { noteName } from '../controls/noteNames';
 import { useGraphStore } from '../../store/graphStore';
+import { ControllerPanel } from './CoreControllerPanel';
 import './SamplerNode.css';
 import './CoreLiveFaces.css';
 
@@ -125,6 +127,7 @@ export function PlayPanel({ node, kind }: { node: GraphNode; kind: string }) {
                 {live ? `Keys play · octave ${octave >= 0 ? '+' : ''}${octave}` : kind === 'keys.in' ? 'Choose it to play' : 'Plays its devices'}
             </output>
         </div>
+        {kind === 'midi.in' && <ControllerPanel node={node} />}
         <Piano node={node.id} />
         {midi && <p className="core-play__note">{midi.length ? `MIDI from ${midi.join(', ')}` : 'MIDI is on; no device is plugged in'}</p>}
         {midiProblem && <p className="core-play__note core-play__note--problem">{midiProblem}</p>}
@@ -273,6 +276,12 @@ export function SamplePanel({ node }: { node: GraphNode }) {
         event.preventDefault();
         event.stopPropagation();
         setOver(false);
+        // A row of the library: the input names its bytes, which are beside the patch already.
+        const constant = event.dataTransfer.getData(BLOB_DRAG_TYPE);
+        if (constant && binding) {
+            void binding.setInput(node.id, 'sample', constant, 'Load sample');
+            return;
+        }
         take(event.dataTransfer.files[0]);
     };
     const shown = ref && peaks?.hash === ref.hash ? peaks : null;
@@ -281,7 +290,7 @@ export function SamplePanel({ node }: { node: GraphNode }) {
         <div
             className={`sampler-slot${over ? ' is-drop-target' : ''}${shown && !missing ? ' has-sample' : ''}`}
             onDragOver={(event) => {
-                if (!event.dataTransfer.types.includes('Files')) return;
+                if (!event.dataTransfer.types.includes('Files') && !event.dataTransfer.types.includes(BLOB_DRAG_TYPE)) return;
                 event.preventDefault();
                 event.stopPropagation();
                 setOver(true);

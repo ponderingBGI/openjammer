@@ -1,7 +1,8 @@
 /**
  * Everything that runs only on the core (`?core=1`), as one chunk `main.tsx`
  * loads with `import()` when the switch is on: the session and its graph
- * binding, the interface parts only a served patch shows, and the top pill's
+ * binding, the interface parts only a served patch shows (its library, and
+ * the MIDI devices the engine opens), and the top pill's
  * hold on the patch's transport. A page without the switch never downloads
  * any of it.
  */
@@ -10,6 +11,9 @@ import { CoreStatusHost } from '../components/CoreStatus/CoreStatusHost';
 import { CoreDrivenList, CoreFace } from '../components/Nodes/CoreFace';
 import { CoreLivePanel } from '../components/Nodes/CoreLiveFaces';
 import { CoreOutputs } from '../components/Nodes/CoreOutputs';
+import { CoreLibraryHost } from '../components/Library/CoreLibraryPanel';
+import { CoreMIDIHost } from '../components/MIDI/CoreMIDIHost';
+import { dropOnCanvas } from './coreLibrary';
 import { toggleCoreTransport, usePillTransport } from './coreTransport';
 
 export { openCoreMode, startCoreMode } from './coreGraph';
@@ -20,6 +24,6 @@ export { tauriBridge } from './desktopBridge';
 const transport = { usePillTransport, toggleCoreTransport };
 
 /** The parts the always-loaded app shows on the core, handed over through `coreParts.ts`. */
-export const CORE_PARTS = { CoreStatusHost, CoreFace, CoreDrivenList, CoreLivePanel, CoreOutputs, transport };
+export const CORE_PARTS = { CoreStatusHost, CoreFace, CoreDrivenList, CoreLivePanel, CoreOutputs, CoreLibraryHost, CoreMIDIHost, dropOnCanvas, transport };
 
 export type CoreParts = typeof CORE_PARTS;

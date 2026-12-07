@@ -49,7 +49,7 @@ import { isCoreMode } from '../../core/coreSwitch';
 import { toggleCoreSound } from '../../core/coreLiveStore';
 import { coreParts } from '../../core/coreParts';
 import { useCoreRuntime } from '../../core/coreRuntime';
-import { KIND_DRAG_TYPE } from '../../core/nodeKeys';
+import { BLOB_DRAG_TYPE, KIND_DRAG_TYPE } from '../../core/nodeKeys';
 
 /**
  * Editing commands that must reach the canvas in EVERY mode, not just config
@@ -616,7 +616,7 @@ export function NodeCanvas() {
     // Handle drag over for library items
     const handleDragOver = useCallback((e: React.DragEvent) => {
         // Allow drop if it's a library item, or (on the core) a kind from the Browser
-        if (e.dataTransfer.types.includes('application/library-item') || (isCoreMode() && e.dataTransfer.types.includes(KIND_DRAG_TYPE))) {
+        if (e.dataTransfer.types.includes('application/library-item') || (isCoreMode() && (e.dataTransfer.types.includes(KIND_DRAG_TYPE) || e.dataTransfer.types.includes(BLOB_DRAG_TYPE)))) {
             e.preventDefault();
             e.dataTransfer.dropEffect = 'copy';
         }
@@ -631,6 +631,18 @@ export function NodeCanvas() {
             const binding = useCoreRuntime.getState().binding;
             const at = useCanvasStore.getState().screenToCanvas({ x: e.clientX - 100, y: e.clientY - 20 });
             const id = await binding?.addKind(kind, at);
+            if (id) useGraphStore.setState({ selectedNodeIds: new Set([id]), selectedConnectionIds: new Set() });
+            return;
+        }
+        // On the core: a sample from the library becomes an `audio.sample` that plays it.
+        const blob = isCoreMode() ? e.dataTransfer.getData(BLOB_DRAG_TYPE) : '';
+        if (blob) {
+            e.preventDefault();
+            const binding = useCoreRuntime.getState().binding;
+            const drop = coreParts()?.dropOnCanvas;
+            if (!binding || !drop) return;
+            const at = useCanvasStore.getState().screenToCanvas({ x: e.clientX - 120, y: e.clientY - 20 });
+            const id = await drop(binding, blob, at);
             if (id) useGraphStore.setState({ selectedNodeIds: new Set([id]), selectedConnectionIds: new Set() });
             return;
         }
