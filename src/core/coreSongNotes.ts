@@ -59,14 +59,20 @@ export function arrangementId(name: string): string {
  * The names of a song's nodes that {@link songId} would not write back as
  * they are, by the ids they read as. Two names never share an id: where a
  * name reads as an id another node has (`bass_1` beside `bass_5f1`), it
- * takes that id with `~2`, `~3` and so on.
+ * takes that id with `~2`, `~3` and so on. A name keeps the id `keep` gives
+ * it for as long as it is there, so that an id the page holds stays that
+ * node's when the node it once stood beside is gone.
  */
-export function songNames(names: Iterable<string>): Map<string, string> {
+export function songNames(names: Iterable<string>, keep?: SongNames): Map<string, string> {
     const all = [...names];
+    const there = new Set(all);
     const kept = new Map<string, string>();
+    for (const [id, name] of keep ?? []) if (there.has(name)) kept.set(id, name);
+    const held = new Set(kept.values());
     // The names songId writes read as their ids, whatever else is there.
-    const taken = new Set(all.map(arrangementId).filter((id, index) => encode(id) === all[index]));
+    const taken = new Set([...kept.keys(), ...all.map(arrangementId).filter((id, index) => encode(id) === all[index])]);
     for (const name of all) {
+        if (held.has(name)) continue;
         const read = arrangementId(name);
         if (encode(read) === name) continue;
         let id = read;
@@ -80,6 +86,11 @@ export function songNames(names: Iterable<string>): Map<string, string> {
 /** The arrangement id of each name {@link songNames} keeps, by name: the other way round. */
 export function songIds(names: SongNames): Map<string, string> {
     return new Map([...names].map(([id, name]) => [name, id]));
+}
+
+/** The names followed now (see {@link setSongNames}). */
+export function followedNames(): SongNames {
+    return new Map(following);
 }
 
 /** Follow the names of another song: {@link songId} keeps them from now on. */

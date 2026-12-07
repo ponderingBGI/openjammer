@@ -190,6 +190,18 @@ describe('the song on the core', () => {
         const renamed: Arrangement = { ...arr, tracks: arr.tracks.map((t) => ({ ...t, name: `${t.name}!` })) };
         const want = keepHidden(songFromArrangement(renamed, names, songHeader(had), hiddenNodes(had).keys()), had);
         expect(songOps(had, want).filter((line) => !line.startsWith('node song'))).toEqual(['set bass_5f1.name "Page!"', 'set bass_1.name "Hand!"']);
+        // With the first track gone, the second keeps its id and so its name in the song.
+        const alone: Arrangement = { ...arr, tracks: arr.tracks.slice(1) };
+        const after = keepHidden(songFromArrangement(alone, names, songHeader(had), hiddenNodes(had).keys()), had);
+        expect(after.nodes.has('bass_5f1')).toBe(false);
+        const still = songNames(after.nodes.keys(), names);
+        expect(still.get('bass_1~2')).toBe('bass_1');
+        const again: Arrangement = { ...alone, tracks: alone.tracks.map((t) => ({ ...t, name: 'Later' })) };
+        const next = keepHidden(songFromArrangement(again, still, songHeader(after), hiddenNodes(after).keys()), after);
+        expect(songOps(after, next)).toEqual(['set bass_1.name "Later"']);
+        // Read anew, the name reads as itself again.
+        expect(songNames(after.nodes.keys()).size).toBe(1);
+        expect(songNames(after.nodes.keys()).get('bass_1')).toBe('bass_1');
     });
 
     it('keeps the names a song written by hand gives its nodes', () => {

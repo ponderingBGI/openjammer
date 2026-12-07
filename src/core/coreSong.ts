@@ -30,7 +30,7 @@ import type { CoreSession } from './CoreSession';
 import { cloneDoc, emptyDoc, formatNumber, parseConst, quoteText, splitRef, type CoreConst, type CoreDoc, type CoreNode } from './protocol';
 import { firstTransport, isRolling, parseTransportLine, TRANSPORT_KIND, type CoreTransportStatus } from './coreTransport';
 import { useCoreRuntime } from './coreRuntime';
-import { arrangementId, CORE_SONG_LACKS, setSongNames, songId, songIds, songNames, type SongNames } from './coreSongNotes';
+import { arrangementId, CORE_SONG_LACKS, followedNames, setSongNames, songId, songIds, songNames, type SongNames } from './coreSongNotes';
 
 /** The host kind that plays one track of the song. */
 export const TRACK_KIND = 'timeline.track';
@@ -471,9 +471,10 @@ export function attachCoreSong(session: CoreSession): () => void {
     };
 
     /** The song the engine holds once what was sent is taken, and the names its nodes have. */
-    function follow(song: CoreDoc) {
+    /** Follow `song`: read anew from the engine, or (with `keep`) written from the arrangement, whose ids stay. */
+    function follow(song: CoreDoc, keep?: SongNames) {
         sent = song;
-        setSongNames(songNames(song.nodes.keys()));
+        setSongNames(songNames(song.nodes.keys(), keep));
     }
 
     const settle = () => {
@@ -508,10 +509,11 @@ export function attachCoreSong(session: CoreSession): () => void {
     /** Send what the arrangement changed: the song, new tracks' nodes, and the tempo, meter and loop. */
     const send = (arr: Arrangement) => {
         // What the arrangement does not show is kept as it is, not deleted.
-        const names = songNames(sent.nodes.keys());
+        // The ids the arrangement holds stay the names they were read from.
+        const names = songNames(sent.nodes.keys(), followedNames());
         const want = keepHidden(songFromArrangement(arr, names, songHeader(sent), hiddenNodes(sent).keys()), sent);
         const lines = songOps(sent, want);
-        follow(want);
+        follow(want, names);
         for (const line of lines) say(line);
         const made = trackPatchLines(arr, session.patch, asked, names);
         for (const id of made.tracks) asked.add(id);
