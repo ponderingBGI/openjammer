@@ -41,18 +41,10 @@
 .oj-fullscreen__brand {
     display: inline-flex;
     align-items: center;
-    gap: 8px;
     font-family: var(--font-sans);
     font-size: 15px;
     font-weight: 700;
     color: var(--text-secondary);
-}
-
-.oj-fullscreen__brand i {
-    width: 10px;
-    height: 10px;
-    border-radius: 50%;
-    background: var(--accent-primary);
 }
 
 .oj-fullscreen__title {

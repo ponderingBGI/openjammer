@@ -100,19 +100,11 @@ body.oj-onboarding-open .oj-transport-host {
 .ob-brand {
     display: inline-flex;
     align-items: center;
-    gap: 8px;
     font-family: var(--font-sans);
     font-size: 15px;
     font-weight: 700;
     letter-spacing: 0.01em;
     color: var(--text-primary);
-}
-
-.ob-brand i {
-    width: 10px;
-    height: 10px;
-    border-radius: 50%;
-    background: var(--accent-primary);
 }
 
 .ob-count {
@@ -424,24 +416,6 @@ body.oj-onboarding-open .oj-transport-host {
 .ob-back:focus-visible {
     outline: none;
     box-shadow: var(--focus-ring);
-}
-
-.ob-dots {
-    display: flex;
-    gap: 6px;
-}
-
-.ob-dots i {
-    width: 7px;
-    height: 7px;
-    border-radius: var(--radius-pill);
-    background: var(--border-strong);
-    transition: width var(--motion-fast), background-color var(--motion-fast);
-}
-
-.ob-dots i.is-on {
-    width: 20px;
-    background: var(--accent-primary);
 }
 
 /* Reduced motion: the staggered entrance becomes an arrival. */

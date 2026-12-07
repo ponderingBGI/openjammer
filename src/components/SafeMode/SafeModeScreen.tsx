@@ -60,10 +60,7 @@ export function SafeModeScreen({ api }: { api: SafeModeApi }) {
             }}
         >
             <div className="oj-fullscreen__card" ref={cardRef}>
-                <div className="oj-fullscreen__brand">
-                    <i aria-hidden="true" />
-                    OpenJammer
-                </div>
+                <div className="oj-fullscreen__brand">OpenJammer</div>
 
                 <h1 id="oj-safemode-title" className="oj-fullscreen__title">
                     Let&rsquo;s get you playing again

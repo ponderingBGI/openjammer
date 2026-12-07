@@ -118,10 +118,7 @@ export function Topbar({ onOpenSettings }: { onOpenSettings: () => void }) {
     return (
         <header className="oj-topbar" onClick={releaseChromeFocus}>
             <div className="oj-topbar__cluster oj-topbar__cluster--left">
-                <span className="oj-topbar__brand">
-                    <i className="oj-topbar__brand-dot" aria-hidden="true" />
-                    OpenJammer
-                </span>
+                <span className="oj-topbar__brand">OpenJammer</span>
                 <AppMenuBar />
                 <Breadcrumbs />
             </div>
