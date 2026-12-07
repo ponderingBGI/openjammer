@@ -1207,7 +1207,10 @@ mod tests {
         for pair in heard.spans.windows(2) {
             assert_eq!(pair[0].0 + pair[0].1 as u64, pair[1].0);
         }
-        assert!(heard.spans.iter().any(|s| s.0 == 299 * 64 + 17), "a cut at the seek");
+        assert!(
+            heard.spans.iter().any(|s| s.0 == 299 * 64 + 17),
+            "a cut at the seek"
+        );
     }
 
     #[test]

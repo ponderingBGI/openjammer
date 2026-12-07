@@ -14,9 +14,10 @@
 //!   plays one track. Its `notes` output is wired into an instrument, as a
 //!   `keys.in` is, so the patch keeps the routing and the song the music.
 //!
-//! The `oj` host runs it behind its `timeline` feature: built without it,
-//! `oj` has no `timeline.track` and no song requests, and the core is the
-//! same. That seam is what lets the timeline ship apart from the core.
+//! The `oj` host uses it from one module, `oj/src/timeline.rs`, and from
+//! nowhere else but the few lines that call that module. `oj-core` does not
+//! depend on it, so the timeline can change, or ship apart, without the
+//! core changing.
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 

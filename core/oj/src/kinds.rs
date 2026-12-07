@@ -38,6 +38,8 @@ const HOST_KINDS: &[&str] = &[
     include_str!("../host/midi.in/kind.oj"),
     // The transport: a patch's clock of beats, played from requests.
     crate::transport::KIND,
+    // A track of the timeline: the notes of a song, played on the transport.
+    crate::timeline::KIND,
 ];
 
 static HELPER: OnceLock<PathBuf> = OnceLock::new();

@@ -10,6 +10,9 @@ publish.workspace = true
 oj-core = { path = "../oj-core" }
 # The transport, `ctl.transport`, which a page runs too.
 oj-transport = { path = "../oj-transport" }
+# The timeline, a first-party plugin kept out of the core: songs beside
+# patches, and the tracks that play them (`timeline.track`).
+oj-timeline = { path = "../oj-timeline" }
 # The shared-memory wire to the plugin host, which holds the unsafe code of
 # the plugin path so that this crate keeps none.
 oj-wire = { path = "../oj-wire" }

@@ -116,9 +116,7 @@ pub fn check(song: &Patch) -> Result<(), Vec<String>> {
         problems.extend(errors.iter().map(|e| {
             let text = e.to_string();
             match text.contains("unknown kind") {
-                true => format!(
-                    "{text} (a song holds song, track, midi, note, clip and location)"
-                ),
+                true => format!("{text} (a song holds song, track, midi, note, clip and location)"),
                 false => text,
             }
         }));
@@ -291,7 +289,10 @@ mod tests {
             ("node n note at=-5", "at"),
             ("node t track depth=1", "depth"),
             ("node a song\nnode b song", "one node of kind song"),
-            ("node a track\nnode b track\nwire a.mute -> b.mute", "nothing in a song is wired"),
+            (
+                "node a track\nnode b track\nwire a.mute -> b.mute",
+                "nothing in a song is wired",
+            ),
         ] {
             let problems = read("s", bad).unwrap_err().join("\n");
             assert!(problems.contains(why), "{bad}: {problems}");
@@ -376,6 +377,9 @@ node m midi
 node a note of=\"m\" at=48 len=96
 node k clip track=\"t\" source=\"m\" len=960",
         );
-        assert_eq!((s.tracks["t"].notes[0].on, s.tracks["t"].notes[0].off), (0.5, 1.5));
+        assert_eq!(
+            (s.tracks["t"].notes[0].on, s.tracks["t"].notes[0].off),
+            (0.5, 1.5)
+        );
     }
 }

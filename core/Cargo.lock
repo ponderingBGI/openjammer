@@ -1168,6 +1168,7 @@ dependencies = [
  "libc",
  "midir",
  "oj-core",
+ "oj-timeline",
  "oj-transport",
  "oj-wire",
  "rtrb",

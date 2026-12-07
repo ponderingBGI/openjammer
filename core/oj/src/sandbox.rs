@@ -125,6 +125,9 @@ enum Target {
     Recorder,
     /// The host's `ctl.transport`: plays, and gives beats.
     Transport,
+    /// The timeline's `timeline.track`: gives a track's notes, and whether
+    /// its output leads anywhere.
+    Track(bool),
     /// A job run by the worker program with this index.
     Worker(usize),
     /// A node of a plugin kind, run by a plugin host process.
@@ -321,6 +324,9 @@ pub struct Sandbox {
     pub notes: crate::notes::Inbox,
     /// The transports of the patch, by node.
     pub transports: crate::transport::Transports,
+    /// The timeline's conductor: the song, and the notes of each
+    /// `timeline.track` node.
+    pub timeline: crate::timeline::Conductor,
     /// The nodes of plugin kinds and the processes that host them.
     pub plugins: crate::plugins::Hosts,
     /// The results of jobs.
@@ -378,6 +384,7 @@ impl Sandbox {
             faults: Vec::new(),
             notes: crate::notes::Inbox::default(),
             transports: crate::transport::Transports::default(),
+            timeline: crate::timeline::Conductor::new(),
             plugins: crate::plugins::Hosts::new(max_block),
             results: Results::default(),
             seen: HashMap::new(),
@@ -407,6 +414,7 @@ impl Sandbox {
                 (None, _) if id == "keys.in" => Target::Notes(crate::notes::Source::Keys),
                 (None, _) if id == "midi.in" => Target::Notes(crate::notes::Source::Midi),
                 (None, _) if id == "ctl.transport" => Target::Transport,
+                (None, _) if id == crate::timeline::TRACK_KIND => Target::Track(false),
                 (None, _) if found.plugin.is_some() => {
                     // A plugin is native code no sandbox holds. The cautious
                     // mode runs one only when the person allowed that very
@@ -536,6 +544,20 @@ impl Sandbox {
             transport.then(|| program.nodes[step.node as usize].as_str())
         });
         self.transports.prepare(transports);
+        let tracks = crate::timeline::tracks(
+            program,
+            &|kind| matches!(targets[kind as usize], Target::Track(_)),
+            &|kind| matches!(targets[kind as usize], Target::Transport),
+        );
+        for (node, _, connected) in &tracks {
+            if let Some(at) = program.nodes.iter().position(|n| n == node) {
+                if let Some(plan) = self.plan.get_mut(at) {
+                    plan.target = Target::Track(*connected);
+                }
+            }
+        }
+        let followed: Vec<_> = tracks.into_iter().map(|(n, t, _)| (n, t)).collect();
+        self.timeline.prepare(&followed);
         let plugged: Vec<_> = program
             .all_steps()
             .filter(|step| matches!(targets[step.kind as usize], Target::Plugin))
@@ -759,7 +781,16 @@ impl Runner for Sandbox {
             }
             Target::Transport => {
                 let node = &self.node_ids[step.node as usize];
-                return self.transports.run(node, step, io);
+                let timeline: &mut dyn crate::transport::Follower = &mut self.timeline;
+                return self.transports.run_with(node, step, io, Some(timeline));
+            }
+            Target::Track(_) if io.frames == 0 => return,
+            Target::Track(connected) => {
+                let node = &self.node_ids[step.node as usize];
+                let out = step.outs.first().copied();
+                let mut give = |event| out.is_some_and(|slot| io.emit(slot, event));
+                self.timeline.emit(node, connected, &mut give);
+                return;
             }
             Target::Worker(_) => return self.run_job(plan, step, io),
             Target::Plugin => {

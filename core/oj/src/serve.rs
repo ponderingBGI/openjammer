@@ -18,6 +18,11 @@
 //!   that pass each other these lines hold the same patch. The layout
 //!   beside the patch goes the same way, as `layout stamped <line>` and
 //!   `layout merge <line>`.
+//! - `song`: the song beside the patch (`<patch>.song`, see
+//!   [`crate::timeline`]) as `at <op>` lines. `song <op>` changes it, all or
+//!   nothing, and is answered like an op, with `undo <op>` lines; everyone
+//!   is then told `song <op>`, and the patch's `timeline.track` nodes play
+//!   the song as it is now from the next block on.
 //! - `audio`: the device the patch plays on and what it has played, or
 //!   `audio off` when it plays on none (with whether it records or rolls).
 //! - `missing`: a `missing blob:<hash>...` line for each blob the patch
@@ -37,7 +42,7 @@
 //! in order, `failed <reason>` when a node fails, `print <node> <text>` for
 //! a `ctl.print`, `missing <blob>` once for each blob the patch names whose
 //! bytes are not here, `reloaded` when the patch file was changed by something
-//! else and taken over, `problem <reason>` when a file on disk or the sound
+//! else and taken over, `song reloaded` when the song file was, `problem <reason>` when a file on disk or the sound
 //! device could not be used, and `underrun <times> <milliseconds>` at most
 //! once a second when the sound card was given silence because the engine
 //! was late. The patch that last compiled keeps running through all of it.
@@ -286,6 +291,8 @@ enum Said {
     Left(u64),
     /// The patch file holds this text now, and nobody here wrote it.
     File(String),
+    /// The song file holds this text now, and nobody here wrote it.
+    Song(String),
     /// The kinds on disk changed: the library read, the problems found,
     /// and when the reading began.
     Kinds(Box<Library>, Vec<String>, Instant),
@@ -336,6 +343,8 @@ struct Service {
     path: PathBuf,
     /// The text of the patch file as this service last read or wrote it.
     text: Arc<Mutex<String>>,
+    /// The same for the song file beside it.
+    song_text: Arc<Mutex<String>>,
     patch: Patch,
     library: Library,
     specs: Kinds,
@@ -545,6 +554,15 @@ pub fn serve(
         eprintln!("note: {line}");
         lacking.insert(hash, line);
     }
+    // The song beside the patch, which its `timeline.track` nodes play.
+    let song_file = crate::timeline::file(path);
+    let song_text = crate::timeline::read_file(&song_file).map_or(String::new(), |(t, _)| t);
+    let (song, problems) = crate::timeline::load(path);
+    for problem in problems {
+        eprintln!("note: {problem}");
+        gave_way.push(format!("problem {problem}"));
+    }
+    player.sandbox.timeline.set_song(song);
     player.prime();
     // The input starts once the slow work of starting is done, so that it
     // is not heard from a backlog, and before anything listens.
@@ -568,6 +586,7 @@ pub fn serve(
         .map_err(|e| vec![format!("{}: {e}", at.display())])?;
     let (tx, rx) = mpsc::channel();
     let text = Arc::new(Mutex::new(text));
+    let song_text = Arc::new(Mutex::new(song_text));
     greet_at(door, tx.clone(), secret.clone(), false);
     let web = web_door(path);
     if let Some(address) = &options.ws {
@@ -585,13 +604,14 @@ pub fn serve(
     look_at_files(
         path.clone(),
         options.kinds.clone(),
-        text.clone(),
+        [text.clone(), song_text.clone()],
         fingerprint(&kinds::roots(Some(path), &options.kinds)),
         tx.clone(),
     );
     let mut service = Service {
         path: path.clone(),
         text,
+        song_text,
         patch: loaded.patch,
         library: loaded.library,
         running: specs.clone(),
@@ -855,13 +875,14 @@ fn fingerprint(roots: &[PathBuf]) -> Vec<(PathBuf, u64, Option<SystemTime>)> {
 fn look_at_files(
     path: PathBuf,
     extra: Vec<PathBuf>,
-    known: Arc<Mutex<String>>,
+    [known, song_known]: [Arc<Mutex<String>>; 2],
     mut kinds_were: Vec<(PathBuf, u64, Option<SystemTime>)>,
     tx: Sender<Said>,
 ) {
     // The pins are looked at with the kinds: a kind that was refused for
     // not being the pinned version is taken once it is pinned again.
     let pins = crate::trust::pins_file(&path);
+    let song = crate::timeline::file(&path);
     let mut pins_were = std::fs::read(&pins).ok();
     std::thread::spawn(move || loop {
         std::thread::sleep(LOOK);
@@ -898,6 +919,17 @@ fn look_at_files(
             known.clone_from(&text);
             drop(known);
             if tx.send(Said::File(text)).is_err() {
+                return;
+            }
+        } else {
+            drop(known);
+        }
+        // The song beside the patch, the same way.
+        let mut known = song_known.lock().unwrap_or_else(|e| e.into_inner());
+        if let Ok(Some(text)) = saved(&song, &known) {
+            known.clone_from(&text);
+            drop(known);
+            if tx.send(Said::Song(text)).is_err() {
                 return;
             }
         }
@@ -2219,6 +2251,21 @@ impl Service {
                     }
                 }
             },
+            Said::Song(text) => {
+                let name = crate::timeline::file(&self.path).display().to_string();
+                match oj_timeline::song::read(&name, &text) {
+                    Ok(song) => {
+                        let song = crate::timeline::Song::from_patch(&song);
+                        self.player.sandbox.timeline.set_song(song);
+                        self.tell_all("song reloaded");
+                    }
+                    Err(problems) => {
+                        for problem in problems {
+                            self.tell_all(&format!("problem {problem}"));
+                        }
+                    }
+                }
+            }
             Said::Scanned(scanned) => self.scanned(scanned),
             // Read before the kinds were last read here (an `expose` right
             // after another, say), it would put back the ports from before.
@@ -2948,6 +2995,18 @@ impl Service {
                 let op = line.trim_start().trim_start_matches("layout");
                 self.layout_op(op)
             }
+            ["song"] => {
+                let file = crate::timeline::file(&self.path);
+                crate::timeline::read_file(&file).and_then(|(_, song)| {
+                    crate::timeline::check(&song)?;
+                    let ops = song.ops();
+                    Ok(ops.iter().map(|op| format!("at {op}")).collect())
+                })
+            }
+            ["song", ..] => {
+                let op = line.trim_start().trim_start_matches("song");
+                self.song_op(op)
+            }
             ["group", kind, id, members @ ..] => self.group(kind, id, members),
             ["group", ..] => Err(vec![
                 "expected: group <kind> <node> [<node> ...]".to_string(),
@@ -2970,7 +3029,7 @@ impl Service {
                 self.op(line)
             }
             [word, ..] => Err(vec![format!(
-                "unknown request '{word}' (an op, group, ungroup, inside, note, transport, watch, unwatch, pixels, patch, kinds, check, audio, devices, time, notes, layout, sync, merge, missing, fetch, blob, plugins, restart, save, editor-open, editor-close, learn, unlearn, expose, hide, params, scan, stop or bye)"
+                "unknown request '{word}' (an op, group, ungroup, inside, note, transport, watch, unwatch, pixels, patch, kinds, check, audio, devices, time, notes, layout, song, sync, merge, missing, fetch, blob, plugins, restart, save, editor-open, editor-close, learn, unlearn, expose, hide, params, scan, stop or bye)"
             )]),
         };
         match answer {
@@ -2997,6 +3056,26 @@ impl Service {
     /// that an op can mend a layout that is wrong.
     fn layout(&self) -> Result<(String, Patch), Vec<String>> {
         read_layout(&crate::layout::file(&self.path))
+    }
+
+    /// Apply one op from a client to the song file, play the song as it
+    /// is then, and tell everyone.
+    fn song_op(&mut self, line: &str) -> Result<Vec<String>, Vec<String>> {
+        let op = Op::parse(line)
+            .map_err(|e| vec![e.to_string()])?
+            .ok_or_else(|| vec!["empty op".to_string()])?;
+        let file = crate::timeline::file(&self.path);
+        // The text is held while the file is written, so that the thread
+        // that looks at files never takes this write for someone else's.
+        let song_text = self.song_text.clone();
+        let mut known = song_text.lock().unwrap_or_else(|e| e.into_inner());
+        let (_turn, text, song, undo) = crate::timeline::change(&file, std::slice::from_ref(&op))?;
+        *known = text;
+        drop(known);
+        let playing = crate::timeline::Song::from_patch(&song);
+        self.player.sandbox.timeline.set_song(playing);
+        self.tell_all(&format!("song {op}"));
+        Ok(undo.iter().map(|op| format!("undo {op}")).collect())
     }
 
     /// Apply one op from a client to the layout file and tell everyone.

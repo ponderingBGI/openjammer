@@ -133,7 +133,9 @@ fn sorted(mut list: Vec<(u64, u8)>) -> Vec<(u64, u8)> {
 fn song(notes: &[(u32, u32, u8)]) -> String {
     let mut text = String::from("node t track\nnode m midi len=16777216\nnode c clip track=\"t\" source=\"m\" len=16777216\n");
     for (i, (at, len, key)) in notes.iter().enumerate() {
-        text.push_str(&format!("node n{i} note of=\"m\" at={at} len={len} key={key}\n"));
+        text.push_str(&format!(
+            "node n{i} note of=\"m\" at={at} len={len} key={key}\n"
+        ));
     }
     text
 }
@@ -141,7 +143,10 @@ fn song(notes: &[(u32, u32, u8)]) -> String {
 #[test]
 fn notes_fall_on_the_frames_of_their_beats() {
     // 120 BPM at 48 kHz: a beat is 24,000 frames.
-    let mut run = Run::new(&song(&[(0, 480, 60), (960, 960, 62), (3360, 240, 64)]), settings(120.0));
+    let mut run = Run::new(
+        &song(&[(0, 480, 60), (960, 960, 62), (3360, 240, 64)]),
+        settings(120.0),
+    );
     run.play(48_000 * 3, 64);
     assert_eq!(run.ons(), [(0, 60), (24_000, 62), (84_000, 64)]);
     assert_eq!(run.offs(), [(12_000, 60), (48_000, 62), (90_000, 64)]);
@@ -151,7 +156,9 @@ fn notes_fall_on_the_frames_of_their_beats() {
 
 #[test]
 fn the_block_size_changes_nothing() {
-    let notes: Vec<(u32, u32, u8)> = (0..40).map(|i| (i * 317, 200 + i * 13, 40 + (i % 30) as u8)).collect();
+    let notes: Vec<(u32, u32, u8)> = (0..40)
+        .map(|i| (i * 317, 200 + i * 13, 40 + (i % 30) as u8))
+        .collect();
     let mut a = Run::new(&song(&notes), settings(133.33));
     a.play(48_000 * 8, 64);
     let mut b = Run::new(&song(&notes), settings(133.33));
@@ -166,7 +173,13 @@ fn notes_follow_tempo_changes_and_glides_in_a_map() {
     let mut s = settings(120.0);
     s.map = Some(Blob::from(text.as_bytes()));
     // Notes on beats 2, 6, 9.5 and 13, and one an odd tick into the glide.
-    let notes = [(1920, 100, 60), (5760, 100, 61), (9120, 100, 62), (12480, 100, 63), (10007, 100, 64)];
+    let notes = [
+        (1920, 100, 60),
+        (5760, 100, 61),
+        (9120, 100, 62),
+        (12480, 100, 63),
+        (10007, 100, 64),
+    ];
     let mut run = Run::new(&song(&notes), s);
     run.play(48_000 * 8, 64);
     let map = Map::parse(text, RATE).unwrap();
@@ -191,7 +204,10 @@ fn notes_follow_tempo_changes_and_glides_in_a_map() {
 #[test]
 fn a_seek_lets_go_of_what_is_on_and_plays_on_from_where_it_lands() {
     // A long note from beat 0 to 8, and short ones on beats 4 and 10.
-    let mut run = Run::new(&song(&[(0, 7680, 50), (3840, 240, 60), (9600, 240, 70)]), settings(120.0));
+    let mut run = Run::new(
+        &song(&[(0, 7680, 50), (3840, 240, 60), (9600, 240, 70)]),
+        settings(120.0),
+    );
     run.play(24_000, 64);
     // Seek to beat 9.5 on frame 10 of a block.
     let at = run.start;
@@ -232,7 +248,14 @@ fn a_loop_plays_its_notes_each_time_round_and_cuts_one_across_its_end() {
     // Three times round in three seconds: two beats are a second.
     assert_eq!(
         run.ons(),
-        [(12_000, 60), (36_000, 62), (60_000, 60), (84_000, 62), (108_000, 60), (132_000, 62)]
+        [
+            (12_000, 60),
+            (36_000, 62),
+            (60_000, 60),
+            (84_000, 62),
+            (108_000, 60),
+            (132_000, 62)
+        ]
     );
     // The long note is let go on the frame of the wrap.
     assert!(run.offs().contains(&(48_000, 62)), "{:?}", run.offs());
@@ -249,7 +272,8 @@ fn a_clip_taken_away_while_its_note_is_on_lets_it_go_at_once() {
     let at = run.start;
     // The clip goes: both notes are let go on the next block's first frame.
     let gone = format!("{text}del c\n");
-    run.conductor.set_song(Song::from_patch(&read("song", &gone).unwrap()));
+    run.conductor
+        .set_song(Song::from_patch(&read("song", &gone).unwrap()));
     run.play(64, 64);
     assert_eq!(sorted(run.offs()), [(at, 50), (at, 55)]);
     assert_eq!(run.conductor.sounding(), 0);
@@ -257,12 +281,14 @@ fn a_clip_taken_away_while_its_note_is_on_lets_it_go_at_once() {
     let mut run = Run::new(&text, settings(120.0));
     run.play(36_000, 64);
     let shorter = format!("{text}set n0.len 1920\nset t.mute 0\n");
-    run.conductor.set_song(Song::from_patch(&read("song", &shorter).unwrap()));
+    run.conductor
+        .set_song(Song::from_patch(&read("song", &shorter).unwrap()));
     run.play(48_000, 64);
     assert!(run.offs().contains(&(48_000, 50)), "{:?}", run.offs());
     let muted = format!("{text}set t.mute 1\n");
     let at = run.start;
-    run.conductor.set_song(Song::from_patch(&read("song", &muted).unwrap()));
+    run.conductor
+        .set_song(Song::from_patch(&read("song", &muted).unwrap()));
     run.play(64, 64);
     assert!(run.offs().contains(&(at, 55)), "{:?}", run.offs());
     assert_eq!(run.conductor.sounding(), 0);
