@@ -20,7 +20,7 @@ confined to this crate** (the JUCE backend); the rest stays Rust.
 |-------|---------|-------------|-------|
 | **default (scaffold)** | none | none | `scan` returns empty; `load` is `Unavailable`. Always builds + tests with no toolchain and no network. |
 | `--features clap-host` | CLAP | none (pure Rust) | Real CLAP hosting via [`clack`] (MIT). **Recommended path** in a CMake-less environment. |
-| `--features juce` | VST2 + VST3 (+ AU on macOS) | CMake + C++ + VST3 SDK + owner-provisioned VST2 SDK headers | Bundled C++ JUCE 8, built by `build.rs` via CMake FetchContent. With `clap-host` too, one build hosts both: CLAP through clack, the rest through JUCE (`oj-plughost --features juce` does this for the core). |
+| `--features juce` | VST3 (+ AU on macOS; + VST2 only with owner-provisioned SDK headers) | CMake + C++ (JUCE bundles the VST3 SDK) | JUCE 8.0.17 (tag `8.0.17-security`, commit `dabd5ad13cd869cba41046947fffc8e5ce5cd662`), fetched by `build.rs` via CMake FetchContent; a JUCE older than 8.0.12 fails the build. With `clap-host` too, one build hosts both: CLAP through clack, the rest through JUCE (`oj-plughost --features juce` does this for the core). **The desktop installers build it**; the default developer build and the PR checks do not. |
 
 The scaffold default is deliberate: the descriptor marshalling, scan cache,
 crash-blacklist, and the `HostedPlugin` handle are all fully present and
@@ -53,14 +53,22 @@ OOP without changing the cache/blacklist file formats.
 
 ## Licensing posture
 
-* **JUCE 8** — used under **AGPL-3.0**, which matches OpenJammer's own
-  AGPL-3.0-only license, so JUCE 8 is **free to use** here (no commercial JUCE
-  license required). Shipping a closed-source binary would require a commercial
-  JUCE license; OpenJammer is AGPL, so this is a non-issue.
-* **VST3 SDK** (Steinberg) — hosting VST3 needs the Steinberg VST3 SDK, which has
-  **its own license** (dual GPLv3 / proprietary). Under GPLv3 it is compatible
-  with AGPL distribution. The founder must accept Steinberg's terms and provide
-  the SDK (JUCE can fetch it, or point `VST3_SDK_DIR` at a local checkout).
+* **JUCE 8** — its modules are dual-licensed AGPLv3 or the commercial JUCE 8
+  licence (JUCE's `LICENSE.md`); OpenJammer takes them under **AGPLv3**, which
+  matches its own AGPL-3.0-only license, so no commercial JUCE seat is needed.
+  JUCE's AGPL code carries no plugin exception: OpenJammer's Plugin Exception
+  covers OpenJammer's code, not JUCE's (see `THIRD-PARTY-LICENSES.md`).
+* **VST3 SDK** (Steinberg) — JUCE bundles it
+  (`modules/juce_audio_processors_headless/format_types/VST3_SDK`). From JUCE
+  8.0.11 on, that copy is under the **MIT license** (its `LICENSE.txt`; its
+  README: "Licensing under GPLv3 and the Steinberg proprietary license is no
+  longer available"); before, it was Steinberg's proprietary licence or GPLv3.
+  That is why `cpp/CMakeLists.txt` pins JUCE 8.0.17 and refuses anything older
+  than 8.0.12, the owner's floor for shipping. MIT asks for its copyright and
+  permission notice in copies; using the "VST" name or logo is optional and, if
+  used, follows Steinberg's usage guidelines. `VST3_SDK_DIR` still puts a local
+  SDK ahead of the bundled one for a developer (with a CMake warning: its licence
+  is not checked); the installers never set it.
 * **VST2 SDK** (Steinberg, discontinued) — OpenJammer must **not vendor, mirror,
   or auto-download** VST2 headers. VST2 support is compiled only when an owner or
   local developer explicitly provides a legally obtained SDK/header checkout via
@@ -93,11 +101,14 @@ OOP without changing the cache/blacklist file formats.
    `cargo build -p oj-hosting --features juce` (in `core/`), or for the core's
    plugin host `cargo build -p oj-plughost --features juce`, which hosts CLAP
    beside VST3/AU (or for the old app: `cargo build -p oj-tauri --features ojhost/juce`).
-   The first build clones JUCE 8 via CMake FetchContent (a few hundred MB) and
-   compiles it — expect several minutes.
-3. **VST3**: accept the Steinberg VST3 SDK license. JUCE 8 can fetch it; if your
-   environment blocks that, point CMake at a local SDK and ensure
-   `JUCE_PLUGINHOST_VST3=1` (set in `cpp/CMakeLists.txt`).
+   The first build clones the pinned JUCE via CMake FetchContent (about 110 MB)
+   and compiles it — expect several minutes.
+3. **VST3**: nothing to provide: JUCE bundles the MIT VST3 SDK, and
+   `JUCE_PLUGINHOST_VST3=1` is set in `cpp/CMakeLists.txt`. To build against a
+   JUCE checkout you already have, set `OJHOST_JUCE_SOURCE_DIR=/path/to/JUCE`
+   (it must be 8.0.12 or later; the build says so otherwise). To keep the JUCE
+   build between clean cargo builds, set `OJHOST_JUCE_BUILD_DIR` to a folder of
+   its own per target, as the installer workflows do.
 4. **VST2**: provide a legally obtained VST2 SDK/header checkout outside the repo
    and set `OJHOST_ENABLE_VST2=1` plus `VST2_SDK_DIR=/path/to/sdk`. Do not commit
    the SDK or generated header copies.
@@ -115,17 +126,23 @@ OOP without changing the cache/blacklist file formats.
    * AU (macOS): `~/Library/Audio/Plug-Ins/Components`,
      `/Library/Audio/Plug-Ins/Components`.
 
-## What remains to ship the JUCE path end-to-end
+## The JUCE path in the installers
 
-The JUCE C ABI (`cpp/ojhost_juce.h`), the C++ implementation
-(`cpp/ojhost_juce.cpp`), the CMake wiring (`cpp/CMakeLists.txt`), the `build.rs`
-cmake driver, and the Rust FFI binding (`src/backend/juce.rs`) are all present
-and type-check. To finish enabling it in a real environment:
+The desktop installers (`.github/workflows/release.yml`, `build-installers.yml`)
+build it: the core's `oj-plughost` with `juce` (`OPENJAMMER_CORE_JUCE=1`) and the
+old app with `plugin-host-juce`. VST3 on Windows, macOS and Linux, AU on macOS.
+Both builds share one CMake build folder per target (`OJHOST_JUCE_BUILD_DIR`),
+which the workflows cache, so a warm run neither fetches nor compiles JUCE.
 
-* install CMake + toolchain (above) and run a `--features juce` build to compile
-  JUCE + the shim (cannot be verified in the scaffold sandbox: no CMake there);
-* confirm/extend the platform link libraries in `build.rs` for your OS;
-* exercise the JUCE path on provisioned release builders and keep its
-  params/state/note parity checked against the pure-Rust CLAP conformance suite.
+What is verified and what is not:
+
+* Linux: JUCE 8.0.17 compiles, and Dexed 0.9.8's and ChowKick 1.2.0's VST3
+  pass `juce_vst3_oss_scan_and_lifecycle_smoke`; Dexed plays as a core node
+  through `oj-plughost` (`a_real_vst3_instrument_is_a_node_like_any_other`).
+  The nightly `juce-vst3-parity` lane runs the same.
+* macOS and Windows: built only by the installer workflows, never run with a
+  plugin here; AU has not been run at all. The platform link libraries in
+  `build.rs` are the ones JUCE 8.0.4 needed; a newer JUCE that wants another
+  framework or library shows up there as a link error.
 
 [`clack`]: https://github.com/prokopyl/clack
