@@ -123,6 +123,16 @@ describe('the song on the core', () => {
         expect(songOps(had, songFromArrangement(edited)).filter((line) => line.startsWith('del '))).toHaveLength(5);
     });
 
+    it('gives the song node no id a node it does not show has', () => {
+        // A song with no header, and a mark the arrangement has no kind for, called `song`.
+        const had = docFromLines(['node t1 track name="Lead" order=0', 'node song location type="cue" at=960']);
+        const arr = arrangementFromSong(had, { patch: PATCH });
+        const want = keepHidden(songFromArrangement(arr, songNames(had.nodes.keys()), songHeader(had), hiddenNodes(had).keys()), had);
+        expect(want.nodes.get('song')?.kind).toBe('location');
+        expect(want.nodes.get('song-2')?.kind).toBe('song');
+        expect(songOps(had, want).some((line) => line.startsWith('del ') || line.startsWith('set song.'))).toBe(false);
+    });
+
     it('gives a new track a node, a voice, an output and a transport, once', () => {
         const none = docFromLines([]);
         const { lines, tracks } = trackPatchLines(SONG, none, new Set());

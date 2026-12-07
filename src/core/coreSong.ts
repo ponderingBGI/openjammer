@@ -84,9 +84,10 @@ export function songHeader(song: CoreDoc): string | undefined {
  *
  * `names` are the names the engine's song gives nodes otherwise than
  * {@link songId} would write them, and `header` the id of its `song` node:
- * both are kept. The `song` node takes an id no other node has.
+ * both are kept. The `song` node takes an id no other node has, nor any of
+ * `taken`: the ids of the nodes the arrangement does not show.
  */
-export function songFromArrangement(arr: Arrangement, names?: SongNames, header?: string): CoreDoc {
+export function songFromArrangement(arr: Arrangement, names?: SongNames, header?: string, taken?: Iterable<string>): CoreDoc {
     const doc = emptyDoc();
     const nameOf = (id: string) => songId(id, names);
     const midi = new Set<string>();
@@ -135,8 +136,10 @@ export function songFromArrangement(arr: Arrangement, names?: SongNames, header?
             ['name', location.name ? quoteText(location.name) : null],
         ]));
     });
-    let head = header && !doc.nodes.has(header) ? header : 'song';
-    for (let n = 2; doc.nodes.has(head); n++) head = `song-${n}`;
+    const used = new Set(taken ?? []);
+    const free = (id: string) => !doc.nodes.has(id) && !used.has(id);
+    let head = header && free(header) ? header : 'song';
+    for (let n = 2; !free(head); n++) head = `song-${n}`;
     const body = [...doc.nodes];
     doc.nodes = new Map([[head, node('song', [['name', quoteText(arr.name ?? '')], ['ppq', int(arr.ppq ?? PPQ)]])], ...body]);
     return doc;
@@ -503,7 +506,7 @@ export function attachCoreSong(session: CoreSession): () => void {
     const send = (arr: Arrangement) => {
         // What the arrangement does not show is kept as it is, not deleted.
         const names = songNames(sent.nodes.keys());
-        const want = keepHidden(songFromArrangement(arr, names, songHeader(sent)), sent);
+        const want = keepHidden(songFromArrangement(arr, names, songHeader(sent), hiddenNodes(sent).keys()), sent);
         const lines = songOps(sent, want);
         follow(want);
         for (const line of lines) say(line);
