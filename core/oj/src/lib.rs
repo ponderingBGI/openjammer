@@ -26,6 +26,7 @@ pub mod sandbox;
 pub mod serve;
 pub mod sound;
 pub mod sync;
+pub mod timeline;
 pub mod trust;
 pub mod wav;
 pub mod worker;
@@ -326,6 +327,10 @@ pub fn render_hearing(
     let mut player =
         play::Player::new(program, &loaded.library, sample_rate).map_err(|e| vec![e])?;
     player.sandbox.results.dir = results_dir();
+    // The song beside the patch, which its `timeline.track` nodes play.
+    let (song, problems) = timeline::load(&loaded.path);
+    notes.extend(problems);
+    player.sandbox.timeline.set_song(song);
     plugins::keep(&loaded.path, &loaded.patch, &loaded.library);
     let mut store = blobs::Store::beside(&loaded.path);
     let lacking = player

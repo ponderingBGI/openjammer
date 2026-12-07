@@ -12,8 +12,7 @@
  */
 
 import { Kbd, SegmentedControl } from '@openjammer/oj-ui';
-import { CORE_ARRANGEMENT_NOTE, useUiViewStore } from '../../store/uiViewStore';
-import { isCoreMode } from '../../core/coreSwitch';
+import { useUiViewStore } from '../../store/uiViewStore';
 import { keyComboToString, useKeybindingsStore } from '../../store/keybindingsStore';
 import './SurfaceSwitcher.css';
 
@@ -34,16 +33,6 @@ export function SurfaceSwitcher() {
 
     // The piano roll is a room inside the arrangement, not a third place.
     const value: SwitchValue = surface === 'canvas' ? 'canvas' : 'arrangement';
-
-    // On the core the canvas is the only surface (see `uiViewStore`): the switch says why.
-    if (isCoreMode()) {
-        return (
-            <div className="oj-surface-switcher" title={CORE_ARRANGEMENT_NOTE}>
-                <SegmentedControl aria-label="Editing surface" value="canvas" options={OPTIONS} onChange={() => {}} disabled />
-                <span className="sr-only">{CORE_ARRANGEMENT_NOTE}</span>
-            </div>
-        );
-    }
 
     return (
         <div className="oj-surface-switcher">

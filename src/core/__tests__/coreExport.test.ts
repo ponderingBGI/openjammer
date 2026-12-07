@@ -103,7 +103,7 @@ function served(say: (line: string, session: { kinds: Map<string, Kind>; engine:
 }
 
 const root = (line: string): CoreAnswer | undefined =>
-    line === 'patch' ? answer(true, ['is node g group.1', 'is node out audio.out', 'is wire g.feed -> out.audio']) : line === 'layout' ? answer(true) : undefined;
+    line === 'patch' ? answer(true, ['is node g group.1', 'is node out audio.out', 'is wire g.feed -> out.audio']) : line === 'layout' || line === 'song' ? answer(true) : undefined;
 
 describe('exporting the groups a patch uses', () => {
     it('fails when a group cannot be read, rather than leaving it out', async () => {

@@ -19,6 +19,8 @@ import { usePluginFaultCards } from '../../store/pluginFaultStore';
 import { InstrumentLoader } from '../../audio/instrumentCatalog';
 import { trackTint, trackTintHex, UNSET_SWATCH_HEX } from './trackTint';
 import { trackIsBound } from '../../song/bindTrack';
+import { isCoreMode } from '../../core/coreSwitch';
+import { CORE_SONG_LACKS, songId } from '../../core/coreSongNotes';
 import { getNodeDefinition } from '../../engine/registry';
 import type { NodeType } from '../../engine/types';
 
@@ -94,7 +96,7 @@ export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick,
     const voiceName = typeof instrument === 'string'
         ? instrument
         : voiceNode
-            ? nodeDisplayName(voiceNode.type, track.ref)
+            ? (isCoreMode() ? `${voiceNode.ref} (${voiceNode.type})` : nodeDisplayName(voiceNode.type, track.ref))
             : track.ref;
     /*
      * A track whose `ref` names nothing in the song's graph will be SILENT, and
@@ -105,6 +107,13 @@ export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick,
      * that already knows how to fix it.
      */
     const bound = trackIsBound(arrangement, track);
+    // On the core a track is played by the patch's `timeline.track` node of its
+    // id, and what that node is wired to is its instrument: chosen on the canvas.
+    const core = isCoreMode();
+    const showTrackNode = () => {
+        useGraphStore.getState().selectNode(songId(trackId));
+        useUiViewStore.getState().setSurface('canvas');
+    };
     const clips = track.clips.filter((clip) => (dragActive && clip.id !== undefined && activeClipDragIds.includes(clip.id)) || (clip.startTick + clip.lengthTick >= visibleStartTick && clip.startTick <= visibleEndTick));
     const inputLabel = trackRecordInput(arrangement, track);
     const recordKind = trackRecordKind(arrangement, track);
@@ -211,8 +220,8 @@ export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick,
                      */}
                     {bound && <LaneButton tone="mute" aria-label={`Mute ${track.name ?? track.ref}`} aria-pressed={track.mute === true} onClick={() => useArrangementStore.getState().apply({ kind: 'setTrackMute', trackId, mute: !track.mute })}>M</LaneButton>}
                     {bound && <LaneButton tone="solo" aria-label={`Solo ${track.name ?? track.ref}`} aria-pressed={track.solo === true} onClick={() => useArrangementStore.getState().apply({ kind: 'setTrackSolo', trackId, solo: !track.solo })}>S</LaneButton>}
-                    <LaneButton className={`arrangement-arm${isRecording && armed ? ' is-recording' : ''}`} aria-label={`${armed ? 'Disarm' : 'Arm'} ${track.name ?? track.ref} for ${recordKind === 'audio' ? 'audio' : 'MIDI'} recording`} aria-pressed={armed} title={`${recordKind === 'audio' ? 'Audio input' : 'MIDI input'}: ${inputLabel}`} onClick={() => useArrangementStore.getState().armTrack(trackId, !armed)}><span aria-hidden="true">●</span></LaneButton>
-                    {bound && <LaneButton aria-label={`${visibleAutomation ? 'Hide' : 'Show'} automation for ${track.name ?? track.ref}`} aria-pressed={Boolean(visibleAutomation)} onClick={() => {
+                    {!core && <LaneButton className={`arrangement-arm${isRecording && armed ? ' is-recording' : ''}`} aria-label={`${armed ? 'Disarm' : 'Arm'} ${track.name ?? track.ref} for ${recordKind === 'audio' ? 'audio' : 'MIDI'} recording`} aria-pressed={armed} title={`${recordKind === 'audio' ? 'Audio input' : 'MIDI input'}: ${inputLabel}`} onClick={() => useArrangementStore.getState().armTrack(trackId, !armed)}><span aria-hidden="true">●</span></LaneButton>}
+                    {bound && !core && <LaneButton aria-label={`${visibleAutomation ? 'Hide' : 'Show'} automation for ${track.name ?? track.ref}`} aria-pressed={Boolean(visibleAutomation)} onClick={() => {
                         const view = useTrackLaneViewStore.getState();
                         if (visibleAutomation) return view.showAutomationLane(trackId, null);
                         const existing = track.automation?.[0];
@@ -229,11 +238,12 @@ export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick,
                         // Unbound: the name is not a name, it is the missing
                         // choice — so it opens the picker rather than jumping to
                         // a canvas node that does not exist.
+                        if (!bound && core) return showTrackNode();
                         if (!bound) return window.dispatchEvent(new CustomEvent('openjammer:open-browser', { detail: { context: 'pick', trackId } }));
                         useGraphStore.getState().selectNode(track.ref);
                         useUiViewStore.getState().setSurface('canvas');
                     }}>{bound ? voiceName : 'No instrument yet'}</button>
-                    <button className="arrangement-instrument-chip__swap" type="button" aria-label={`Choose instrument for ${track.name ?? track.ref}`} onClick={(event) => { event.stopPropagation(); window.dispatchEvent(new CustomEvent('openjammer:open-browser', { detail: { context: 'pick', trackId } })); }}>⌄</button>
+                    {core ? <button className="arrangement-instrument-chip__swap" type="button" aria-label={`Choose instrument for ${track.name ?? track.ref} on the canvas`} title={CORE_SONG_LACKS.instrument} onClick={(event) => { event.stopPropagation(); showTrackNode(); }}>⌄</button> : <button className="arrangement-instrument-chip__swap" type="button" aria-label={`Choose instrument for ${track.name ?? track.ref}`} onClick={(event) => { event.stopPropagation(); window.dispatchEvent(new CustomEvent('openjammer:open-browser', { detail: { context: 'pick', trackId } })); }}>⌄</button>}
                     </span>
                 </div>}
                 {expandedClipId && <div className="arrangement-track__lane-menu">

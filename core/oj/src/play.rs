@@ -17,6 +17,14 @@ pub struct Player {
     pub sandbox: Sandbox,
     sample_rate: u32,
     beat: Beat,
+    /// The notes let go of by swaps since the last block, each on the
+    /// input of the instrument it is for: a swap that follows before the
+    /// block, rewiring that input, gives them again when the engine it
+    /// makes does not carry them.
+    releases: Vec<(String, usize, oj_core::Event)>,
+    /// Whether a block ran since: the releases were given, and are
+    /// forgotten at the next swap (not in the block, which frees nothing).
+    released: bool,
 }
 
 impl Player {
@@ -29,6 +37,8 @@ impl Player {
             engine: Engine::new(program, sample_rate as f32, BLOCK),
             sandbox,
             sample_rate,
+            releases: Vec::new(),
+            released: false,
         };
         player.start_plugins();
         Ok(player)
@@ -137,13 +147,40 @@ impl Player {
     ) -> Result<(), String> {
         if let Err(reason) = self.sandbox.prepare(&program, library) {
             // Getting ready may have stopped half way: put the old plan back.
-            let _ = self.sandbox.prepare(self.engine.program(), library);
+            let _ = self.sandbox.restore(self.engine.program(), library);
             return Err(reason);
         }
         let fresh = self.beat.swap(self.engine.program(), &program);
         let mut engine = Engine::new(program, self.sample_rate as f32, BLOCK);
         engine.carry(&self.engine);
         self.engine = engine;
+        // Notes a track taken away left on are let go of on the instrument,
+        // on the first frame of the next block. Those of a swap before this
+        // one that the new engine dropped, its input being wired anew, are
+        // given again: each as often as it was let go of.
+        if std::mem::take(&mut self.released) {
+            self.releases.clear();
+        }
+        self.releases.append(&mut self.sandbox.let_go);
+        for i in 0..self.releases.len() {
+            let (node, input, off) = &self.releases[i];
+            let program = self.engine.program();
+            let Some(at) = program.nodes.iter().position(|n| n == node) else {
+                continue;
+            };
+            let wanted = self.releases[..=i]
+                .iter()
+                .filter(|(n, k, e)| n == node && k == input && e == off)
+                .count();
+            let there = self
+                .engine
+                .due(at as u32, *input)
+                .filter(|e| e == off)
+                .count();
+            if there < wanted {
+                let _ = self.engine.give_event(at as u32, *input, *off);
+            }
+        }
         if let Some(store) = store {
             // What it lacks is said by whoever stocks it again.
             let _ = self.stock(store);
@@ -188,6 +225,7 @@ impl Player {
         self.sandbox.notes.begin(self.beat.done(), frames);
         self.sandbox.transports.begin(self.beat.done(), frames);
         self.engine.block(&mut self.sandbox, frames);
+        self.released = true;
         self.sandbox.notes.end();
         if !self.sandbox.plugins.latencies.is_empty() {
             self.line_up();

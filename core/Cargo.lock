@@ -1168,6 +1168,7 @@ dependencies = [
  "libc",
  "midir",
  "oj-core",
+ "oj-timeline",
  "oj-transport",
  "oj-wire",
  "rtrb",
@@ -1218,6 +1219,14 @@ dependencies = [
  "clack-extensions",
  "clack-plugin",
  "libc",
+]
+
+[[package]]
+name = "oj-timeline"
+version = "0.0.0"
+dependencies = [
+ "oj-core",
+ "oj-transport",
 ]
 
 [[package]]

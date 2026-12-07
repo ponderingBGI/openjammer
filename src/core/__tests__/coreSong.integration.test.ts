@@ -1,0 +1,215 @@
+/**
+ * The arrangement on a real engine: `oj serve` on a patch with a held
+ * transport, muted on the null device, with the graph store attached as the
+ * page attaches it. Edits made through the arrangement store's verbs reach
+ * the song file beside the patch and are undone through its history; a track
+ * gets its `timeline.track` node and a voice; another client's change comes
+ * back; play moves the playhead from the engine's transport; and the song
+ * is there again after the engine restarts.
+ *
+ * Needs the `oj` binary: `cd core && cargo build -p oj`. Skips without it.
+ */
+
+import { spawn, type ChildProcess } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { useArrangementStore } from '../../store/arrangementStore';
+import { useHistoryStore } from '../../store/historyStore';
+import type { Arrangement } from '../../song/types';
+import { attachCoreGraph, type CoreGraphBinding } from '../coreGraph';
+import { CoreSession } from '../CoreSession';
+import { _resetCoreModeForTests } from '../coreSwitch';
+import { docFromLines } from '../protocol';
+import { NodeSocket } from './nodeSocket';
+
+const CORE = join(process.cwd(), 'core');
+const OJ = ['target/release/oj', 'target/debug/oj'].map((path) => join(CORE, path)).find((path) => existsSync(path));
+
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+async function until<T>(what: string, read: () => T | undefined | false, ms = 30_000): Promise<T> {
+    const end = Date.now() + ms;
+    for (;;) {
+        const value = read();
+        if (value !== undefined && value !== false) return value;
+        if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+        await wait(20);
+    }
+}
+
+const SKETCH: Arrangement = {
+    name: 'Sketch',
+    tempoBpm: 120,
+    ppq: 960,
+    timeSignature: [4, 4],
+    graph: { nodes: [], connections: [] },
+    sources: {
+        'src:midi:m0': {
+            id: 'src:midi:m0',
+            kind: 'midi',
+            name: 'Riff',
+            lengthTick: 3840,
+            notes: [
+                { id: 'src:midi:m0.n0', tick: 0, durTick: 480, pitch: 48, vel: 100 },
+                { id: 'src:midi:m0.n1', tick: 960, durTick: 480, pitch: 52, vel: 100 },
+            ],
+        },
+    },
+    tracks: [{ id: 'track-1', name: 'Track 1', ref: 'track-1', clips: [{ id: 'clip-1', sourceId: 'src:midi:m0', startTick: 0, lengthTick: 3840 }] }],
+};
+
+describe.skipIf(!OJ)('the arrangement on a served patch', () => {
+    let dir = '';
+    let patchFile = '';
+    let engine: ChildProcess | null = null;
+    let page: CoreSession;
+    let other: CoreSession;
+    let binding: CoreGraphBinding;
+
+    const songFile = () => (existsSync(`${patchFile}.song`) ? docFromLines(readFileSync(`${patchFile}.song`, 'utf8').split('\n')) : null);
+    const patchNow = () => docFromLines(readFileSync(patchFile, 'utf8').split('\n'));
+
+    const serve = async () => {
+        rmSync(`${patchFile}.ws`, { force: true });
+        engine = spawn(OJ!, ['serve', patchFile, '--ws', '127.0.0.1:0', '--device', 'null', '--latency', '40', '--muted'], { cwd: dir, stdio: 'ignore' });
+        return until('the door', () => {
+            const text = existsSync(`${patchFile}.ws`) ? readFileSync(`${patchFile}.ws`, 'utf8').trim() : '';
+            return text.includes(' ') ? (text.split(/\s+/) as [string, string]) : undefined;
+        });
+    };
+
+    const open = async () => {
+        const [url, word] = await serve();
+        page = new CoreSession({ url, word, socket: (at) => new NodeSocket(at), reconnect: false });
+        binding = attachCoreGraph(page);
+        await page.connect();
+        await binding.idle();
+        other = new CoreSession({ url, word, socket: (at) => new NodeSocket(at), reconnect: false });
+        await other.connect();
+    };
+
+    const close = async () => {
+        if (page?.status === 'live') await page.request('stop');
+        other?.close();
+        page?.close();
+        binding?.detach();
+        engine?.kill();
+        await wait(200);
+    };
+
+    beforeAll(async () => {
+        _resetCoreModeForTests(true);
+        useArrangementStore.getState().setArrangement(null);
+        dir = mkdtempSync(join(tmpdir(), 'oj-song-'));
+        patchFile = join(dir, 'song.oj');
+        writeFileSync(patchFile, 'node clock ctl.transport bpm=120 autoplay=0\n');
+        await open();
+        useHistoryStore.getState().clear();
+    }, 90_000);
+
+    afterAll(async () => {
+        await close();
+        _resetCoreModeForTests(undefined);
+        if (dir) rmSync(dir, { recursive: true, force: true });
+    });
+
+    it('writes a new song beside the patch, and gives its track a node and a voice', async () => {
+        // No song file: no arrangement, and the empty page offers to start one.
+        await wait(300);
+        expect(useArrangementStore.getState().arrangement).toBeNull();
+        useArrangementStore.getState().setArrangement(SKETCH);
+        const song = await until('the song file', () => (songFile()?.nodes.get('clip-1') ? songFile()! : undefined));
+        expect(song.nodes.get('track-1')?.kind).toBe('track');
+        expect(song.nodes.get('src_3amidi_3am0.n1')?.sets.get('key')).toBe('52');
+        // The track is played by its own node, which follows the patch's one transport.
+        const patch = await until('the track node and its wires', () => {
+            const now = patchNow();
+            return now.nodes.get('track-1')?.kind === 'timeline.track' && now.wires.has('track-1-out.audio') ? now : undefined;
+        });
+        expect(patch.wires.get('track-1-voice.notes')).toBe('track-1.notes');
+        expect(patch.wires.get('track-1.clock')).toBe('clock.beat');
+        expect(patch.nodes.has('transport')).toBe(false);
+        // The lane knows its instrument once the patch has it.
+        await until('the track bound', () => useArrangementStore.getState().arrangement?.tracks[0]?.ref === 'track-1-voice');
+    });
+
+    it('moves a clip and edits a note through the store, each one step of undo', async () => {
+        const store = useArrangementStore.getState();
+        store.apply({ kind: 'moveClip', clipId: 'clip-1', startTick: 1920 });
+        await until('the clip moved in the file', () => songFile()?.nodes.get('clip-1')?.sets.get('at') === '1920');
+        store.apply({ kind: 'editNote', noteId: 'src:midi:m0.n0', patch: { pitch: 55 } });
+        await until('the note changed in the file', () => songFile()?.nodes.get('src_3amidi_3am0.n0')?.sets.get('key') === '55');
+        useArrangementStore.getState().undo();
+        await until('the note back', () => songFile()?.nodes.get('src_3amidi_3am0.n0')?.sets.get('key') === '48');
+        useArrangementStore.getState().undo();
+        await until('the clip back', () => songFile()?.nodes.get('clip-1')?.sets.get('at') === '0');
+        useArrangementStore.getState().redo();
+        await until('the clip moved again', () => songFile()?.nodes.get('clip-1')?.sets.get('at') === '1920');
+    });
+
+    it('takes in what another client changes, without an undo step of its own', async () => {
+        const before = useHistoryStore.getState().canUndo();
+        expect((await other.request('song set clip-1.len 1920')).ok).toBe(true);
+        await until('the clip shorter here', () => useArrangementStore.getState().arrangement?.tracks[0]?.clips[0]?.lengthTick === 1920);
+        expect(useHistoryStore.getState().canUndo()).toBe(before);
+        // And the next edit here starts from it.
+        useArrangementStore.getState().apply({ kind: 'setTrackName', trackId: 'track-1', name: 'Bass' });
+        await until('the name in the file', () => songFile()?.nodes.get('track-1')?.sets.get('name') === '"Bass"');
+        expect(songFile()?.nodes.get('clip-1')?.sets.get('len')).toBe('1920');
+    });
+
+    it('keeps the song nodes the arrangement does not show when it edits', async () => {
+        // Another client writes a clip on a track that is not there and a
+        // note of a source that is not there: the song takes them, the
+        // arrangement cannot show them.
+        expect((await other.request('song node lost-clip clip track="gone" source="src_3amidi_3am0" at=0 len=960')).ok).toBe(true);
+        expect((await other.request('song node stray note of="nowhere" at=0 len=480 key=50')).ok).toBe(true);
+        await until('both in the page\'s song', () => page.song.nodes.has('lost-clip') && page.song.nodes.has('stray'));
+        await wait(200);
+        useArrangementStore.getState().apply({ kind: 'setTrackName', trackId: 'track-1', name: 'Bass 2' });
+        await until('the name in the file', () => songFile()?.nodes.get('track-1')?.sets.get('name') === '"Bass 2"');
+        await wait(300);
+        const song = songFile()!;
+        expect(song.nodes.get('lost-clip')?.sets.get('track')).toBe('"gone"');
+        expect(song.nodes.get('stray')?.sets.get('of')).toBe('"nowhere"');
+        // Put the song back as the tests after this one expect it.
+        expect((await other.request('song del lost-clip')).ok).toBe(true);
+        expect((await other.request('song del stray')).ok).toBe(true);
+        useArrangementStore.getState().apply({ kind: 'setTrackName', trackId: 'track-1', name: 'Bass' });
+        await until('the name back', () => songFile()?.nodes.get('track-1')?.sets.get('name') === '"Bass"' && !songFile()?.nodes.has('stray'));
+    });
+
+    it('plays on the patch\'s transport, and the playhead follows it', async () => {
+        const store = useArrangementStore.getState();
+        store.seek(960);
+        for (let tries = 0; !(await other.transport('', 'clock')).lines[0]?.rest.includes('position=1.000000'); tries++) {
+            if (tries > 500) throw new Error('timed out waiting for the transport at beat 1');
+            await wait(20);
+        }
+        store.play();
+        await until('the transport plays', () => useArrangementStore.getState().transportPending === null && useArrangementStore.getState().isPlaying);
+        const first = useArrangementStore.getState().playheadTick;
+        await until('the playhead moves', () => useArrangementStore.getState().playheadTick > first + 240);
+        useArrangementStore.getState().stop();
+        await until('it pauses', () => !useArrangementStore.getState().isPlaying && useArrangementStore.getState().transportPending === null);
+        const status = (await other.transport('', 'clock')).lines[0]!.rest;
+        expect(status).toMatch(/^clock paused /);
+    });
+
+    it('says what is not on the core yet rather than doing nothing', () => {
+        const result = useArrangementStore.getState().armTrack('track-1', true);
+        expect(result.ok).toBe(false);
+        expect(result.message).toMatch(/not on the core yet/);
+    });
+
+    it('has the song again after the engine restarts', async () => {
+        await close();
+        useArrangementStore.getState().setArrangement(null);
+        await open();
+        const arr = await until('the song read again', () => useArrangementStore.getState().arrangement ?? undefined);
+        expect(arr.tracks.map((t) => [t.id, t.name, t.ref])).toEqual([['track-1', 'Bass', 'track-1-voice']]);
+        expect(arr.tracks[0]!.clips[0]).toMatchObject({ id: 'clip-1', startTick: 1920, lengthTick: 1920 });
+        expect((arr.sources!['src:midi:m0'] as { notes: unknown[] }).notes).toHaveLength(2);
+    }, 90_000);
+});

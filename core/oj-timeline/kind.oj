@@ -1,0 +1,3 @@
+kind timeline.track
+in  clock event trigger from=ctl.transport.beat
+out notes event note

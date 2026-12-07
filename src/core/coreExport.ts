@@ -1,7 +1,8 @@
 /**
  * The served patch, written out as a core project a person keeps: the patch
- * file, its layout and the stored bytes it names, in the folder layout `oj`
- * reads (`patch.oj`, `patch.oj.layout`, `patch.oj.blobs/<hash>`), and the
+ * file, its layout, its song and the stored bytes it names, in the folder
+ * layout `oj` reads (`patch.oj`, `patch.oj.layout`, `patch.oj.song`,
+ * `patch.oj.blobs/<hash>`), and the
  * groups the patch uses (`kinds/<kind>/`: a kind made of a patch, kept beside
  * the patch).
  *
@@ -41,9 +42,9 @@ export function blobHashes(lines: readonly string[]): string[] {
 
 const text = (lines: readonly string[]) => new TextEncoder().encode(lines.length ? `${lines.join('\n')}\n` : '');
 
-/** Ask the engine for the patch, its layout and every stored byte the patch names. */
+/** Ask the engine for the patch, its layout, its song and every stored byte the patch names. */
 export async function collectProject(session: CoreSession, name = 'patch'): Promise<CollectedProject> {
-    const [patch, layout] = await Promise.all([session.request('patch'), session.request('layout')]);
+    const [patch, layout, song] = await Promise.all([session.request('patch'), session.request('layout'), session.request('song')]);
     if (!patch.ok) throw new Error(patch.reasons.join('; ') || 'the engine did not give the patch');
     const patchLines = patch.lines.filter((l) => l.head === 'is').map((l) => l.rest);
     // An absent layout is answered `ok` with no lines; a refusal or a lost
@@ -52,6 +53,11 @@ export async function collectProject(session: CoreSession, name = 'patch'): Prom
     const layoutLines = layout.lines.filter((l) => l.head === 'at').map((l) => l.rest);
     const files: ProjectFile[] = [{ path: `${name}.oj`, bytes: text(patchLines) }];
     if (layoutLines.length) files.push({ path: `${name}.oj.layout`, bytes: text(layoutLines) });
+    // The song beside the patch, as the timeline keeps it. Like the layout, an
+    // absent song is answered with no lines, and a refusal is not an empty song.
+    if (!song.ok) throw new Error(song.reasons.join('; ') || 'the engine did not give the song');
+    const songLines = song.lines.filter((l) => l.head === 'at').map((l) => l.rest);
+    if (songLines.length) files.push({ path: `${name}.oj.song`, bytes: text(songLines) });
     const inner = await collectGroups(session, docFromLines(patchLines));
     files.push(...inner.files);
     const missing: string[] = [];

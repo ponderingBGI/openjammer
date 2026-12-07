@@ -125,6 +125,9 @@ enum Target {
     Recorder,
     /// The host's `ctl.transport`: plays, and gives beats.
     Transport,
+    /// The timeline's `timeline.track`: gives a track's notes, and whether
+    /// its output leads anywhere.
+    Track(bool),
     /// A job run by the worker program with this index.
     Worker(usize),
     /// A node of a plugin kind, run by a plugin host process.
@@ -321,6 +324,16 @@ pub struct Sandbox {
     pub notes: crate::notes::Inbox,
     /// The transports of the patch, by node.
     pub transports: crate::transport::Transports,
+    /// The timeline's conductor: the song, and the notes of each
+    /// `timeline.track` node.
+    pub timeline: crate::timeline::Conductor,
+    /// For each `timeline.track` node, the inputs its `notes` output leads
+    /// to: the node, its kind and the input.
+    track_feeds: HashMap<String, Vec<(String, String, usize)>>,
+    /// Notes that a track node or wire taken away left on, to let go of on
+    /// the instrument itself: the node, its input and the note off. Whoever
+    /// prepared the program gives them to its engine and empties this.
+    pub let_go: Vec<(String, usize, oj_core::Event)>,
     /// The nodes of plugin kinds and the processes that host them.
     pub plugins: crate::plugins::Hosts,
     /// The results of jobs.
@@ -378,6 +391,9 @@ impl Sandbox {
             faults: Vec::new(),
             notes: crate::notes::Inbox::default(),
             transports: crate::transport::Transports::default(),
+            timeline: crate::timeline::Conductor::new(),
+            track_feeds: HashMap::new(),
+            let_go: Vec::new(),
             plugins: crate::plugins::Hosts::new(max_block),
             results: Results::default(),
             seen: HashMap::new(),
@@ -391,7 +407,27 @@ impl Sandbox {
     /// Load the kinds `program` uses and give every node its state. A node
     /// that already has state keeps it, so editing a patch never resets what
     /// is playing.
+    ///
+    /// A note a `timeline.track` node holds on, on an instrument that stays,
+    /// is let go of when the node or its wire to the instrument goes: it is
+    /// put in [`Sandbox::let_go`] for the engine to give.
     pub fn prepare(&mut self, program: &Program, library: &Library) -> Result<(), String> {
+        self.prepare_tracks(program, library, true)
+    }
+
+    /// Put back the plan of a program that ran before, after
+    /// [`Sandbox::prepare`] failed half way: as that, but no note is let go,
+    /// since the program the engine runs did not change.
+    pub fn restore(&mut self, program: &Program, library: &Library) -> Result<(), String> {
+        self.prepare_tracks(program, library, false)
+    }
+
+    fn prepare_tracks(
+        &mut self,
+        program: &Program,
+        library: &Library,
+        settle: bool,
+    ) -> Result<(), String> {
         let mut targets = Vec::with_capacity(program.kinds.len());
         for id in &program.kinds {
             let found = library
@@ -407,6 +443,7 @@ impl Sandbox {
                 (None, _) if id == "keys.in" => Target::Notes(crate::notes::Source::Keys),
                 (None, _) if id == "midi.in" => Target::Notes(crate::notes::Source::Midi),
                 (None, _) if id == "ctl.transport" => Target::Transport,
+                (None, _) if id == crate::timeline::TRACK_KIND => Target::Track(false),
                 (None, _) if found.plugin.is_some() => {
                     // A plugin is native code no sandbox holds. The cautious
                     // mode runs one only when the person allowed that very
@@ -536,6 +573,28 @@ impl Sandbox {
             transport.then(|| program.nodes[step.node as usize].as_str())
         });
         self.transports.prepare(transports);
+        let tracks = crate::timeline::tracks(
+            program,
+            &|kind| matches!(targets[kind as usize], Target::Track(_)),
+            &|kind| matches!(targets[kind as usize], Target::Transport),
+        );
+        for (node, _, connected) in &tracks {
+            if let Some(at) = program.nodes.iter().position(|n| n == node) {
+                if let Some(plan) = self.plan.get_mut(at) {
+                    plan.target = Target::Track(*connected);
+                }
+            }
+        }
+        if settle {
+            let feeds: HashMap<_, _> = tracks
+                .iter()
+                .map(|(node, _, _)| (node.clone(), crate::timeline::feeds(program, node)))
+                .collect();
+            self.let_go_of_left(program, &feeds);
+            self.track_feeds = feeds;
+        }
+        let followed: Vec<_> = tracks.into_iter().map(|(n, t, _)| (n, t)).collect();
+        self.timeline.prepare(&followed);
         let plugged: Vec<_> = program
             .all_steps()
             .filter(|step| matches!(targets[step.kind as usize], Target::Plugin))
@@ -589,6 +648,41 @@ impl Sandbox {
             .find(|step| matches!(targets[step.kind as usize], Target::Out))
             .map(|step| step.node);
         Ok(())
+    }
+
+    /// Let go of the notes each track holds on the instruments it no longer
+    /// leads to, the track or the wire being gone, where the instrument
+    /// stays as the same kind. It runs before the conductor forgets a track
+    /// that is gone.
+    fn let_go_of_left(
+        &mut self,
+        program: &Program,
+        feeds: &HashMap<String, Vec<(String, String, usize)>>,
+    ) {
+        for (track, was) in &self.track_feeds {
+            let keys = self.timeline.held(track);
+            if keys.is_empty() {
+                continue;
+            }
+            let now = feeds.get(track);
+            for (node, kind, input) in was {
+                let fed = (node.clone(), kind.clone(), *input);
+                if now.is_some_and(|now| now.contains(&fed)) {
+                    continue;
+                }
+                let stays = program.all_steps().any(|step| {
+                    program.nodes[step.node as usize] == *node
+                        && program.kinds[step.kind as usize] == *kind
+                });
+                if !stays {
+                    continue;
+                }
+                for &key in &keys {
+                    let off = crate::timeline::Conductor::note_off(key);
+                    self.let_go.push((node.clone(), *input, off));
+                }
+            }
+        }
     }
 
     fn load(&mut self, id: &str, wasm: &[u8], spec: &KindSpec) -> Result<Loaded, String> {
@@ -759,7 +853,16 @@ impl Runner for Sandbox {
             }
             Target::Transport => {
                 let node = &self.node_ids[step.node as usize];
-                return self.transports.run(node, step, io);
+                let timeline: &mut dyn crate::transport::Follower = &mut self.timeline;
+                return self.transports.run_with(node, step, io, Some(timeline));
+            }
+            Target::Track(_) if io.frames == 0 => return,
+            Target::Track(connected) => {
+                let node = &self.node_ids[step.node as usize];
+                let out = step.outs.first().copied();
+                let mut give = |event| out.is_some_and(|slot| io.emit(slot, event));
+                self.timeline.emit(node, connected, &mut give);
+                return;
             }
             Target::Worker(_) => return self.run_job(plan, step, io),
             Target::Plugin => {

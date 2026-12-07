@@ -602,6 +602,19 @@ impl Engine {
     /// Returns `false` when the node is not on the audio clock, the input is
     /// not an event input, or the input already holds as many as it can.
     pub fn fire(&mut self, node: u32, input: usize, value: f32) -> bool {
+        let event = Event {
+            frame: 0,
+            data: [value.to_bits(), 0, 0],
+        };
+        self.give_event(node, input, event)
+    }
+
+    /// Give any event to an event input of a node on the audio clock, as
+    /// [`Engine::fire`] gives a trigger: on the first frame of the next
+    /// block, beside what the input reads, wired or not. A host uses it to
+    /// let go of notes a source it took away left on.
+    pub fn give_event(&mut self, node: u32, input: usize, mut event: Event) -> bool {
+        event.frame = 0;
         let Some(index) = self.program.steps.iter().position(|s| s.node == node) else {
             return false;
         };
@@ -611,10 +624,6 @@ impl Engine {
         if !matches!(slot, Slot::Event(_)) {
             return false;
         }
-        let event = Event {
-            frame: 0,
-            data: [value.to_bits(), 0, 0],
-        };
         let due = self.now + self.last as u64;
         let found = self
             .delays
@@ -654,6 +663,21 @@ impl Engine {
             },
         );
         true
+    }
+
+    /// The events an event input of a node on the audio clock holds for
+    /// the first frame of the next block, given with
+    /// [`Engine::give_event`] or late on a delay: a host that gives an
+    /// event again after [`Engine::carry`] sees whether it is still there.
+    pub fn due(&self, node: u32, input: usize) -> impl Iterator<Item = Event> + '_ {
+        let index = self.program.steps.iter().position(|s| s.node == node);
+        let due = self.now + self.last as u64;
+        self.delays
+            .iter()
+            .filter(move |d| Some(d.step) == index && d.input == input)
+            .flat_map(|d| d.waiting.iter())
+            .filter(move |(at, _)| *at <= due)
+            .map(|(_, event)| *event)
     }
 
     /// Fill the delayed inputs of the step at `index` of the audio clock.

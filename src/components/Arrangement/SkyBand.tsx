@@ -5,6 +5,8 @@ import { useEditingContextStore } from '../../store/editingContextStore';
 import { timebase } from '../../song/time';
 import { useTrackLaneViewStore } from '../../store/trackLaneViewStore';
 import { usePluginFaultCards } from '../../store/pluginFaultStore';
+import { isCoreMode } from '../../core/coreSwitch';
+import { CORE_SONG_LACKS } from '../../core/coreSongNotes';
 
 /**
  * A failure in the utility cluster.
@@ -98,6 +100,7 @@ export function SkyBand({ fieldWidth }: { fieldWidth: number; onOpenSettings?: (
         setRecordLive(`${state.isRecording ? 'Recording started' : 'Recording stopped'}${state.recordError ? `. ${state.recordError}` : ''}`);
     }), []);
     if (!arrangement) return <div className="arrangement-sky" aria-hidden="true" />;
+    const core = isCoreMode();
     const tb = timebase(arrangement);
     const visibleBars = Math.max(1, fieldWidth / (pxPerTick * tb.ticksPerBar));
     const punch = arrangement.locations?.find((location) => location.kind === 'punch' && location.endTick !== undefined);
@@ -116,9 +119,16 @@ export function SkyBand({ fieldWidth }: { fieldWidth: number; onOpenSettings?: (
                     <button type="button" aria-pressed={editMode === 'slide'} onClick={() => useEditingContextStore.getState().setEditMode('slide')}>Slide</button>
                     <button type="button" aria-pressed={editMode === 'ripple'} onClick={() => useEditingContextStore.getState().setEditMode('ripple')}>Ripple</button>
                 </div>
-                <Button aria-pressed={punchEnabled} title={punch ? `${punchEnabled ? 'Disable' : 'Enable'} punch range` : 'Punch range is not set'} onClick={() => useArrangementStore.getState().setPunchEnabled(!punchEnabled)}>P</Button>
-                <Button aria-pressed={mixerOpen} title={mixerOpen ? 'Close mixer' : 'Open mixer'} onClick={() => useTrackLaneViewStore.getState().toggleMixer()}>Mix</Button>
-                <Button title="Export song" disabled={isPlaying} onClick={() => window.dispatchEvent(new CustomEvent('openjammer:export-song'))}>Export</Button>
+                {/* On the core the song does not hold punch, the mix or a rendered export yet: the buttons say so rather than do nothing. */}
+                {core ? <>
+                    <Button disabled title={CORE_SONG_LACKS.punch}>P</Button>
+                    <Button disabled title={CORE_SONG_LACKS.mixer}>Mix</Button>
+                    <Button disabled title={CORE_SONG_LACKS.export}>Export</Button>
+                </> : <>
+                    <Button aria-pressed={punchEnabled} title={punch ? `${punchEnabled ? 'Disable' : 'Enable'} punch range` : 'Punch range is not set'} onClick={() => useArrangementStore.getState().setPunchEnabled(!punchEnabled)}>P</Button>
+                    <Button aria-pressed={mixerOpen} title={mixerOpen ? 'Close mixer' : 'Open mixer'} onClick={() => useTrackLaneViewStore.getState().toggleMixer()}>Mix</Button>
+                    <Button title="Export song" disabled={isPlaying} onClick={() => window.dispatchEvent(new CustomEvent('openjammer:export-song'))}>Export</Button>
+                </>}
                 <ValueScrubber
                     className="arrangement-zoom-scrubber"
                     value={visibleBars}

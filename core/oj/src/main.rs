@@ -382,7 +382,35 @@ fn read_layout(path: &Path) -> Result<Option<(String, Patch)>, Vec<String>> {
     }
 }
 
+/// A song file, read and checked, or nothing when there is none.
+fn read_song(path: &Path) -> Result<Option<Patch>, Vec<String>> {
+    let name = path.display().to_string();
+    match std::fs::read_to_string(path) {
+        Ok(text) => oj_timeline::song::read(&name, &text).map(Some),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(vec![format!("{name}: {e}")]),
+    }
+}
+
+/// What `oj check` says of a song that is sound.
+fn say_song(path: &Path, song: &Patch) {
+    let count = |kind: &str| song.nodes.iter().filter(|n| n.kind == kind).count();
+    println!(
+        "{}: ok ({} tracks, {} clips, {} notes)",
+        path.display(),
+        count("track"),
+        count("clip"),
+        count("note")
+    );
+}
+
 fn check(path: &Path, args: &Args) -> Outcome {
+    if path.extension().is_some_and(|e| e == "song") {
+        let song =
+            read_song(path)?.ok_or_else(|| vec![format!("{}: no such file", path.display())])?;
+        say_song(path, &song);
+        return Ok(());
+    }
     if oj::layout::is_layout(path) {
         let (_, layout) =
             read_layout(path)?.ok_or_else(|| vec![format!("{}: no such file", path.display())])?;
@@ -395,6 +423,15 @@ fn check(path: &Path, args: &Args) -> Outcome {
     let beside = oj::layout::file(path);
     let layout = match read_layout(&beside) {
         Ok(layout) => layout,
+        Err(more) => {
+            lines.extend(more);
+            None
+        }
+    };
+    // So is the song.
+    let song_file = oj::timeline::file(path);
+    let song = match read_song(&song_file) {
+        Ok(song) => song,
         Err(more) => {
             lines.extend(more);
             None
@@ -422,6 +459,29 @@ fn check(path: &Path, args: &Args) -> Outcome {
             println!(
                 "note: `{}` is a {} with the id of a node of the patch, so the node has no place; give the drawing another id",
                 drawing.id, drawing.kind
+            );
+        }
+    }
+    if let Some(song) = song {
+        say_song(&song_file, &song);
+        let unplayed: Vec<&str> = song
+            .nodes
+            .iter()
+            .filter(|n| n.kind == "track")
+            .filter(|n| {
+                !loaded
+                    .patch
+                    .nodes
+                    .iter()
+                    .any(|p| p.id == n.id && p.kind == oj::timeline::TRACK_KIND)
+            })
+            .map(|n| n.id.as_str())
+            .collect();
+        if !unplayed.is_empty() {
+            println!(
+                "note: no {} node of the patch plays {}: a track is played by the node with its id",
+                oj::timeline::TRACK_KIND,
+                unplayed.join(", ")
             );
         }
     }
