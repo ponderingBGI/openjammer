@@ -1152,7 +1152,11 @@ fn saved(path: &Path, known: &str) -> Result<Option<String>, String> {
         }
         text = again;
     }
-    Err("the patch file is being saved, try again".to_string())
+    match text {
+        // Still cut in a character after all that: it is not text.
+        None => Err("the patch file cannot be read (it is not UTF-8 text)".to_string()),
+        Some(_) => Err("the patch file is being saved, try again".to_string()),
+    }
 }
 
 /// The text of a file, or `None` when what it holds is not all UTF-8, as
