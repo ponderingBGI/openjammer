@@ -10,6 +10,7 @@
  *   core-bundle/bin/openjammer-oj-plughost-<target triple>[.exe] Tauri sidecar
  *   core-bundle/share/kinds/<kind>/...                            resources: core/kinds
  *   core-bundle/share/prebuilt/{index,<kind>.wasm}                resources: core/prebuilt
+ *   core-bundle/share/licenses/...                                resources: core/licenses
  *
  * `src-tauri/tauri.core.conf.json` adds the two programs as sidecars (Tauri puts
  * them beside the app's own program and signs them with it on macOS) and the
@@ -25,10 +26,16 @@
  * wiring). `OPENJAMMER_CORE_JUCE=1` builds `oj-plughost` with its JUCE backend
  * (VST3, and AU on macOS); the installer workflows (release, build-installers)
  * turn it on, and it is off for a local run that does not set it.
+ *
+ * `share/licenses/` carries this repository's `LICENSE`, `LICENSE-EXCEPTION.md`
+ * and `THIRD-PARTY-LICENSES.md`, and with JUCE the licence texts of the JUCE
+ * tree that was compiled (`scripts/core-bundle-licenses.ts`); the bundle fails
+ * if one of them cannot be found.
  */
 import { copyFileSync, cpSync, existsSync, mkdirSync, rmSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { hostingOutDir, readJuceRecord, stageLicenses, type JuceRecord } from './core-bundle-licenses.ts';
 
 const root = resolve(import.meta.dir, '..');
 const core = join(root, 'core');
@@ -46,10 +53,40 @@ function fail(message: string): never {
   process.exit(1);
 }
 
-function run(command: string, args: string[], what: string) {
-  console.log(`[core-bundle] ${command} ${args.join(' ')}`);
-  const ran = spawnSync(command, args, { cwd: core, stdio: 'inherit' });
+/**
+ * Run `cargo build` with JSON messages (diagnostics are still rendered on
+ * standard error) and return them: they name the programs built, wherever
+ * `CARGO_TARGET_DIR` puts them, and the build scripts' OUT_DIRs.
+ */
+function cargoBuild(args: string[], what: string): string {
+  const all = [...args, '--message-format=json-render-diagnostics'];
+  console.log(`[core-bundle] cargo ${all.join(' ')}`);
+  const ran = spawnSync('cargo', all, {
+    cwd: core,
+    stdio: ['inherit', 'pipe', 'inherit'],
+    encoding: 'utf8',
+    maxBuffer: 1 << 30,
+  });
   if (ran.status !== 0) fail(what);
+  return ran.stdout;
+}
+
+/** The executable cargo built for `name`, from its JSON messages. */
+function builtProgram(messages: string, name: string): string {
+  let found: string | undefined;
+  for (const line of messages.split(/\r?\n/)) {
+    if (!line.startsWith('{')) continue;
+    try {
+      const m = JSON.parse(line) as { reason?: string; target?: { name?: string; kind?: string[] }; executable?: string | null };
+      if (m.reason === 'compiler-artifact' && m.target?.name === name && m.target.kind?.includes('bin') && m.executable) {
+        found = m.executable;
+      }
+    } catch {
+      // not a message
+    }
+  }
+  if (!found || !existsSync(found)) fail(`cargo did not report a built ${name}`);
+  return found;
 }
 
 /** The target triple of the Rust compiler on this computer. */
@@ -63,18 +100,28 @@ function hostTriple(): string {
 const host = hostTriple();
 const triple = target ?? host;
 const exe = triple.includes('windows') ? '.exe' : '';
-const hostExe = host.includes('windows') ? '.exe' : '';
 
 const features = ['oj/cpal', 'oj/midir', ...(juce ? ['oj-plughost/juce'] : [])];
 const args = ['build', '-p', 'oj', '-p', 'oj-plughost', '--features', features.join(',')];
 if (!debug) args.push('--release');
 if (target) args.push('--target', target);
-run(
-  'cargo',
+const messages = cargoBuild(
   args,
   'the core did not build (on Linux the cpal and midir features need libasound2-dev; the juce feature needs CMake and a C++ compiler)',
 );
-const built = join(core, 'target', ...(target ? [target] : []), profile);
+
+// The JUCE tree that was compiled, whose licence texts the bundle carries.
+let juceRecord: JuceRecord | undefined;
+if (juce) {
+  const outDir = hostingOutDir(messages);
+  if (!outDir) fail('cargo did not report the oj-hosting build script, so the JUCE tree behind its licence texts is unknown');
+  try {
+    juceRecord = readJuceRecord(join(outDir, 'juce-source.txt'));
+  } catch (error) {
+    fail(`cannot tell which JUCE tree was compiled: ${(error as Error).message}`);
+  }
+  console.log(`[core-bundle] JUCE ${juceRecord.version} compiled from ${juceRecord.source}`);
+}
 
 rmSync(out, { recursive: true, force: true });
 mkdirSync(join(out, 'bin'), { recursive: true });
@@ -83,10 +130,8 @@ mkdirSync(join(out, 'bin'), { recursive: true });
 for (const [from, to] of [
   ['oj', 'openjammer-oj'],
   ['oj-plughost', 'openjammer-oj-plughost'],
-]) {
-  const file = join(built, `${from}${exe}`);
-  if (!existsSync(file)) fail(`${file} is missing after the build`);
-  copyFileSync(file, join(out, 'bin', `${to}-${triple}${exe}`));
+] as const) {
+  copyFileSync(builtProgram(messages, from), join(out, 'bin', `${to}-${triple}${exe}`));
 }
 
 // The shipped kinds, without what `oj` keeps beside them: its cache, and
@@ -99,12 +144,11 @@ cpSync(join(core, 'kinds'), join(share, 'kinds'), {
 
 // The kinds built ahead of time, by an `oj` that runs here: the one just built,
 // or one built for this computer when the programs were cross-built.
-let hostOj = join(built, `oj${hostExe}`);
+let hostOj = builtProgram(messages, 'oj');
 if (triple !== host) {
   const hostArgs = ['build', '-p', 'oj'];
   if (!debug) hostArgs.push('--release');
-  run('cargo', hostArgs, 'the oj that builds the kinds did not build');
-  hostOj = join(core, 'target', profile, `oj${hostExe}`);
+  hostOj = builtProgram(cargoBuild(hostArgs, 'the oj that builds the kinds did not build'), 'oj');
 }
 // The kinds are built from the copy that ships, so the keys in the index are
 // of exactly the source the app carries.
@@ -118,7 +162,15 @@ for (const word of ['build', 'check']) {
 // `oj` keeps a cache beside the kinds it builds; the app does not carry it.
 rmSync(join(share, 'kinds', '.cache'), { recursive: true, force: true });
 
+// The licences: this repository's, and with JUCE the texts of the tree compiled.
+try {
+  const staged = stageLicenses({ repoRoot: root, share, juce: juceRecord });
+  console.log(`[core-bundle] staged ${staged.length} licence texts in ${join(share, 'licenses')}`);
+} catch (error) {
+  fail((error as Error).message);
+}
+
 console.log(
   `[core-bundle] staged ${profile} openjammer-oj and openjammer-oj-plughost for ${triple}` +
-    `${juce ? ' (plugin host with JUCE)' : ''}, the shipped kinds and their prebuilt modules in ${out}`,
+    `${juce ? ' (plugin host with JUCE)' : ''}, the shipped kinds, their prebuilt modules and the licences in ${out}`,
 );

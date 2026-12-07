@@ -69,6 +69,16 @@ OOP without changing the cache/blacklist file formats.
   used, follows Steinberg's usage guidelines. `VST3_SDK_DIR` still puts a local
   SDK ahead of the bundled one for a developer (with a CMake warning: its licence
   is not checked); the installers never set it.
+* **The notices in the installers** — `bun run build:core-bundle` puts a
+  `licenses/` folder in the core bundle, which installs as the app's
+  `core/licenses/` resources: OpenJammer's `LICENSE`, `LICENSE-EXCEPTION.md` and
+  `THIRD-PARTY-LICENSES.md`, and, when it builds JUCE in, `JUCE/` with the
+  licence texts of the JUCE tree that was compiled: JUCE's `LICENSE.md`, the
+  VST3 SDK's MIT `LICENSE.txt`, and those of FLAC, Ogg Vorbis and libvorbis,
+  libpng, the IJG JPEG library, HarfBuzz, SheenBidi and zlib
+  (`scripts/core-bundle-licenses.ts`). CMake records which tree it compiled
+  (`ojhost-juce-source.txt`, which `build.rs` copies into its `OUT_DIR`), and the
+  bundle fails when one of those texts is not in it. There is no licence screen.
 * **VST2 SDK** (Steinberg, discontinued) — OpenJammer must **not vendor, mirror,
   or auto-download** VST2 headers. VST2 support is compiled only when an owner or
   local developer explicitly provides a legally obtained SDK/header checkout via
@@ -139,7 +149,11 @@ What is verified and what is not:
 * Linux: JUCE 8.0.17 compiles, and Dexed 0.9.8's and ChowKick 1.2.0's VST3
   pass `juce_vst3_oss_scan_and_lifecycle_smoke`; Dexed plays as a core node
   through `oj-plughost` (`a_real_vst3_instrument_is_a_node_like_any_other`).
-  The nightly `juce-vst3-parity` lane runs the same.
+  The nightly `juce-vst3-parity` lane runs the same, with the Dexed of
+  `tests/fixtures/realworld-plugins.toml`: from its cache, or, when the cache
+  is cold, downloaded from the manifest's URL by `scripts/ci/fetch-plugins.sh`.
+  If that download (or its checksum) fails, the job fails at that step, before
+  either check runs; the checks never skip.
 * macOS and Windows: built only by the installer workflows, never run with a
   plugin here; AU has not been run at all. The platform link libraries in
   `build.rs` are the ones JUCE 8.0.4 needed; a newer JUCE that wants another
