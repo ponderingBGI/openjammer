@@ -116,6 +116,8 @@ export interface AddNodeArgs {
     parentId?: string | null;
     /** Optional initial `data` overrides merged over the definition defaults. */
     initialData?: Record<string, unknown>;
+    /** On the core only: the new node's id, so later calls of one batch can wire it. */
+    id?: string;
 }
 
 /** Arguments for `remove_node`. */
@@ -293,6 +295,8 @@ export interface GetDiagnosticsArgs {
 export interface GetSignalArgs {
     /** The canvas node id to probe. */
     nodeId: string;
+    /** On the core only: the number output to read (else the node's level, or the meters of the audio.out it reaches). */
+    port?: string;
 }
 
 /** A node's output level above which we call it "producing sound" (below = silent). */

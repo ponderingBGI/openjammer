@@ -41,7 +41,10 @@ export type PlanErrorCode =
     | 'BAD_DIRECTION'
     | 'CANT_CONNECT'
     | 'CYCLE'
-    | 'NO_SOUND';
+    | 'NO_SOUND'
+    // On the core (`coreToolLines.ts`): an input wired twice, a value outside its range.
+    | 'INPUT_TAKEN'
+    | 'OUT_OF_RANGE';
 
 /** One structured validation failure: a code, a human message, and a `ref` when
  * the failure is local to a specific node/endpoint. */
