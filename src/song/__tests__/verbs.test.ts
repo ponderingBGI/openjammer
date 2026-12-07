@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { normalizeArrangement } from '../normalize';
 import { applyVerb, applyVerbs, type Verb } from '../verbs';
+import { deleteRange, slipClips, splitRange, trimClip } from '../ops';
 import type { Arrangement } from '../types';
 
 const arr: Arrangement = normalizeArrangement({
@@ -97,5 +98,48 @@ describe('v2 verbs', () => {
     it('applyVerbs reverses a batch in reverse order', () => {
         const result = applyVerbs(arr, [{ kind: 'setTempo', tempoBpm: 90 }, { kind: 'setTrackMute', trackId: 'keys-track', mute: true }]);
         expect(applyVerbs(result.next, result.inverse).next).toEqual(arr);
+    });
+});
+
+describe('the window of an audio clip in its sound', () => {
+    // 120 BPM: 960 ticks are half a second, 24000 frames of a 48 kHz sound.
+    const sound: Arrangement = normalizeArrangement({
+        name: 'sound', tempoBpm: 120, ppq: 960,
+        sources: {
+            'src:audio:ab': { id: 'src:audio:ab', kind: 'audio', name: 'take', assetId: 'ab', frames: 192000, sampleRate: 48000, channels: 1 },
+            'src:midi:m0': { id: 'src:midi:m0', kind: 'midi', name: 'Keys', lengthTick: 7680, notes: [] },
+        },
+        graph: { nodes: [{ ref: 'keys', type: 'keys' }], connections: [] },
+        tracks: [
+            { id: 'a', ref: 'keys', clips: [{ id: 'take', sourceId: 'src:audio:ab', startTick: 0, lengthTick: 3840, sourceStart: 1000 }] },
+            { id: 'm', ref: 'keys', clips: [{ id: 'riff', sourceId: 'src:midi:m0', startTick: 0, lengthTick: 3840 }] },
+        ],
+    });
+    const clip = (arr: Arrangement, id: string) => arr.tracks.flatMap((track) => track.clips).find((item) => item.id === id)!;
+    const edited = (verbs: Verb[]) => applyVerbs(sound, verbs).next;
+
+    it('moves by the sound\'s frames when a split, a trim or a cut moves its start', () => {
+        const split = edited([{ kind: 'splitClip', clipId: 'take', atTick: 960, left: { id: 'l', sourceId: 'src:audio:ab', startTick: 0, lengthTick: 960 }, right: { id: 'r', sourceId: 'src:audio:ab', startTick: 960, lengthTick: 2880 } }]);
+        expect(clip(split, 'r').sourceStart).toBe(25000);
+        expect(clip(edited([{ kind: 'trimClipStart', clipId: 'take', startTick: 960 }]), 'take').sourceStart).toBe(25000);
+        const cut = edited([{ kind: 'removeTime', atTick: 960, durationTick: 960, trackIds: ['a'], moveLocations: false }]);
+        expect(cut.tracks[0]!.clips.map((item) => item.sourceStart)).toEqual([1000, 49000]);
+        const inserted = edited([{ kind: 'insertTime', atTick: 960, durationTick: 960, trackIds: ['a'], moveLocations: false, splitIntersected: true }]);
+        expect(inserted.tracks[0]!.clips.map((item) => item.sourceStart)).toEqual([1000, 25000]);
+    });
+
+    it('moves by ticks for a MIDI clip', () => {
+        const split = edited([{ kind: 'splitClip', clipId: 'riff', atTick: 960, left: { id: 'l', sourceId: 'src:midi:m0', startTick: 0, lengthTick: 960 }, right: { id: 'r', sourceId: 'src:midi:m0', startTick: 960, lengthTick: 2880 } }]);
+        expect(clip(split, 'r').sourceStart).toBe(960);
+    });
+
+    it('moves by the sound\'s frames when the arrangement tools slip, trim or cut it', () => {
+        let n = 0;
+        const mint = (prefix: string) => `${prefix}-${++n}`;
+        const window = (verbs: Verb[]) => verbs.map((verb) => (verb.kind === 'setClipWindow' ? verb.sourceStart : verb.kind === 'addClip' ? verb.clip.sourceStart : undefined)).filter((value) => value !== undefined);
+        expect(window(slipClips(sound, ['take'], 960).verbs)).toEqual([25000]);
+        expect(window(trimClip(sound, ['take'], 'start', 960).verbs)).toEqual([25000]);
+        expect(window(deleteRange(sound, 960, 1920, ['a'], mint).verbs)).toEqual([1000, 49000]);
+        expect(window(splitRange(sound, 960, 1920, ['a'], mint).verbs)).toEqual([1000, 25000, 49000]);
     });
 });

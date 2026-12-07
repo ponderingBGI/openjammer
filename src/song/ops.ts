@@ -1,6 +1,7 @@
 import type { Arrangement, ArrangementClip, ArrangementNote, AutomationPoint, MidiSource } from './types';
 import type { Verb } from './verbs';
 import { descriptorForLane, evaluateAutomation, thinAutomationPoints } from './automation';
+import { sourceDelta } from './time';
 import type { CutBuffer } from '../store/clipboardStore';
 
 export interface OpResult { verbs: Verb[]; selectedClipIds?: string[]; selectedNoteIds?: string[]; skipped?: string[]; rejected?: string }
@@ -166,7 +167,7 @@ export function slipClips(arrangement: Arrangement, clipIds: readonly string[], 
     for (const id of clipIds) {
         const found = findClip(arrangement, id);
         if (!found || found.clip.locked) { skipped.push(id); continue; }
-        verbs.push({ kind: 'setClipWindow', clipId: id, sourceStart: Math.max(0, (found.clip.sourceStart ?? 0) + deltaTick) });
+        verbs.push({ kind: 'setClipWindow', clipId: id, sourceStart: Math.max(0, (found.clip.sourceStart ?? 0) + sourceDelta(arrangement, found.clip.sourceId, found.clip.startTick, deltaTick)) });
     }
     return { verbs, skipped };
 }
@@ -187,7 +188,7 @@ export function deleteRange(arrangement: Arrangement, fromTick: number, toTick: 
             if (end <= from || clip.startTick >= to) continue;
             verbs.push({ kind: 'removeClip', clipId: clip.id });
             if (clip.startTick < from) verbs.push({ kind: 'addClip', trackId, clip: { ...clip, id: mint('clip'), lengthTick: from - clip.startTick } });
-            if (end > to) verbs.push({ kind: 'addClip', trackId, clip: { ...clip, id: mint('clip'), startTick: to, lengthTick: end - to, sourceStart: (clip.sourceStart ?? 0) + (to - clip.startTick) } });
+            if (end > to) verbs.push({ kind: 'addClip', trackId, clip: { ...clip, id: mint('clip'), startTick: to, lengthTick: end - to, sourceStart: (clip.sourceStart ?? 0) + sourceDelta(arrangement, clip.sourceId, clip.startTick, to - clip.startTick) } });
         }
         for (const lane of track.automation ?? []) if (lane.id) for (const point of lane.points) if (point.tick >= from && point.tick < to) verbs.push({ kind: 'removeAutomationPoint', laneId: lane.id, tick: point.tick });
     }
@@ -214,7 +215,7 @@ export function splitRange(arrangement: Arrangement, fromTick: number, toTick: n
             for (let index = 0; index < boundaries.length - 1; index++) {
                 const startTick = boundaries[index]!;
                 const id = mint('clip');
-                verbs.push({ kind: 'addClip', trackId, clip: { ...clip, id, startTick, lengthTick: boundaries[index + 1]! - startTick, sourceStart: (clip.sourceStart ?? 0) + startTick - clip.startTick } });
+                verbs.push({ kind: 'addClip', trackId, clip: { ...clip, id, startTick, lengthTick: boundaries[index + 1]! - startTick, sourceStart: (clip.sourceStart ?? 0) + sourceDelta(arrangement, clip.sourceId, clip.startTick, startTick - clip.startTick) } });
                 selectedClipIds.push(id);
             }
         }
@@ -324,7 +325,7 @@ export function trimClip(arrangement: Arrangement, clipIds: readonly string[], e
             const end = clip.startTick + clip.lengthTick;
             const startTick = Math.max(0, Math.min(end - 1, atTick));
             const delta = startTick - clip.startTick;
-            const sourceStart = Math.max(0, (clip.sourceStart ?? 0) + delta);
+            const sourceStart = Math.max(0, (clip.sourceStart ?? 0) + sourceDelta(arrangement, clip.sourceId, clip.startTick, delta));
             verbs.push({ kind: 'setClipWindow', clipId: id, startTick, lengthTick: end - startTick, sourceStart });
         } else {
             const source = arrangement.sources?.[clip.sourceId];

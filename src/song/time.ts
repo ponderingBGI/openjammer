@@ -9,6 +9,7 @@ import { PPQ } from '@openjammer/oj-protocol';
 import {
     buildTempoMap,
     secondsToTick as mapSecondsToTick,
+    tickToSample,
     tickToSeconds as mapTickToSeconds,
 } from './tempoMap';
 
@@ -96,4 +97,18 @@ export function arrangementLengthTicks(arr: Arrangement): number {
     const tb = timebase(arr);
     // Round up to a whole bar so the ruler always ends on a bar line, min one bar.
     return Math.max(tb.ticksPerBar, Math.ceil(last / tb.ticksPerBar) * tb.ticksPerBar);
+}
+
+/**
+ * How far into its source a clip's window moves when the window's start
+ * moves `deltaTick` from `fromTick`, in the unit `sourceStart` holds: ticks
+ * for MIDI, the sound's own frames for audio (as the conductor and the core
+ * read it), through the tempo map between the two places.
+ */
+export function sourceDelta(arr: Arrangement, sourceId: string, fromTick: number, deltaTick: number): number {
+    const source = arr.sources?.[sourceId];
+    if (source?.kind !== 'audio' || deltaTick === 0) return deltaTick;
+    const map = buildTempoMap(arr);
+    const seconds = (tickToSample(map, fromTick + deltaTick) - tickToSample(map, fromTick)) / map.sample_rate;
+    return Math.round(seconds * source.sampleRate);
 }

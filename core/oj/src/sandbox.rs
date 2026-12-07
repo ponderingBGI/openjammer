@@ -330,6 +330,9 @@ pub struct Sandbox {
     /// For each `timeline.track` node, the inputs its `notes` output leads
     /// to: the node, its kind and the input.
     track_feeds: HashMap<String, Vec<(String, String, usize)>>,
+    /// Each `timeline.track` node with the transport it follows and its
+    /// `arm` input, said to the conductor before the transport runs.
+    track_arms: Vec<(String, String, Option<oj_core::Input>)>,
     /// Notes that a track node or wire taken away left on, to let go of on
     /// the instrument itself: the node, its input and the note off. Whoever
     /// prepared the program gives them to its engine and empties this.
@@ -393,6 +396,7 @@ impl Sandbox {
             transports: crate::transport::Transports::default(),
             timeline: crate::timeline::Conductor::new(),
             track_feeds: HashMap::new(),
+            track_arms: Vec::new(),
             let_go: Vec::new(),
             plugins: crate::plugins::Hosts::new(max_block),
             results: Results::default(),
@@ -593,6 +597,14 @@ impl Sandbox {
             self.let_go_of_left(program, &feeds);
             self.track_feeds = feeds;
         }
+        self.track_arms = (tracks.iter())
+            .filter_map(|(node, transport, _)| {
+                let step = program
+                    .all_steps()
+                    .find(|step| program.nodes[step.node as usize] == *node)?;
+                Some((node.clone(), transport.clone()?, step.ins.get(2).copied()))
+            })
+            .collect();
         let followed: Vec<_> = tracks.into_iter().map(|(n, t, _)| (n, t)).collect();
         self.timeline.prepare(&followed);
         let plugged: Vec<_> = program
@@ -660,8 +672,8 @@ impl Sandbox {
         feeds: &HashMap<String, Vec<(String, String, usize)>>,
     ) {
         for (track, was) in &self.track_feeds {
-            let keys = self.timeline.held(track);
-            if keys.is_empty() {
+            let offs = self.timeline.held(track);
+            if offs.is_empty() {
                 continue;
             }
             let now = feeds.get(track);
@@ -677,8 +689,7 @@ impl Sandbox {
                 if !stays {
                     continue;
                 }
-                for &key in &keys {
-                    let off = crate::timeline::Conductor::note_off(key);
+                for &off in &offs {
                     self.let_go.push((node.clone(), *input, off));
                 }
             }
@@ -853,6 +864,14 @@ impl Runner for Sandbox {
             }
             Target::Transport => {
                 let node = &self.node_ids[step.node as usize];
+                // Whether each of its tracks is armed in this block, before
+                // what it plays is worked out.
+                for (track, transport, arm) in &self.track_arms {
+                    if transport == node {
+                        let armed = arm.is_some_and(|i| io.value(&i) >= 0.5);
+                        self.timeline.arm(track, armed);
+                    }
+                }
                 let timeline: &mut dyn crate::transport::Follower = &mut self.timeline;
                 return self.transports.run_with(node, step, io, Some(timeline));
             }
@@ -875,14 +894,16 @@ impl Runner for Sandbox {
                 if let Some(slot @ Slot::Value(_)) = step.outs.get(1).copied() {
                     io.set_value(slot, self.timeline.capturing(node) as u8 as f32);
                 }
-                // Where a pass began and ended, for a recorder of sound.
+                // Where a pass began and ended, for a recorder of sound: a
+                // trigger of 1, which also carries the pass beside its
+                // number, so that a recorder's take is known for its pass.
                 let (start, stop) = (step.outs.get(2).copied(), step.outs.get(3).copied());
-                for &(frame, begins) in self.timeline.edges(node) {
+                for &(frame, begins, pass) in self.timeline.edges(node) {
                     let slot = if begins { start } else { stop };
                     if let Some(slot) = slot {
                         let event = oj_core::Event {
                             frame,
-                            data: [1.0f32.to_bits(), 0, 0],
+                            data: [1.0f32.to_bits(), pass, 0],
                         };
                         io.emit(slot, event);
                     }
