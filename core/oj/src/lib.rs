@@ -25,6 +25,7 @@ pub mod recorder;
 pub mod sandbox;
 pub mod serve;
 pub mod sound;
+pub mod sounds;
 pub mod sync;
 pub mod timeline;
 pub mod trust;
@@ -333,6 +334,11 @@ pub fn render_hearing(
     player.sandbox.timeline.set_song(song);
     plugins::keep(&loaded.path, &loaded.patch, &loaded.library);
     let mut store = blobs::Store::beside(&loaded.path);
+    // The sounds its audio clips play, decoded before the first block.
+    notes.extend(timeline::give_sounds(
+        &mut player.sandbox.timeline,
+        &mut store,
+    ));
     let lacking = player
         .stock(&mut store)
         .iter()

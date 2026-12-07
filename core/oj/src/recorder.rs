@@ -93,6 +93,8 @@ struct Recorder {
     worker: Option<Worker>,
     /// Its threads could not be started: it records nothing, and says so.
     broken: bool,
+    /// How many takes it began: which take is being recorded now.
+    begun: u64,
 }
 
 impl Recorder {
@@ -107,6 +109,7 @@ impl Recorder {
             ran: 0,
             worker,
             broken: false,
+            begun: 0,
         }
     }
 }
@@ -227,6 +230,14 @@ impl Recorders {
             set_up(node, recorder, &live, &mut self.problems);
         }
         self.live = Some(live);
+    }
+
+    /// The take the recorder `node` is recording now, read between blocks:
+    /// which take it is (counted from 1), what it holds so far (for each
+    /// frame one sample per channel) and its channels.
+    pub fn live(&self, node: &str) -> Option<(u64, &[f32], usize)> {
+        let recorder = self.nodes.get(node).filter(|r| r.recording)?;
+        Some((recorder.begun, &recorder.buffer, recorder.channels))
     }
 
     /// How many takes are being recorded now.
@@ -483,6 +494,7 @@ impl Recorders {
 /// in a render into memory made now, for the longest it may be.
 fn begin(recorder: &mut Recorder, channels: usize, seconds: f32, rate: f32) {
     recorder.recording = true;
+    recorder.begun += 1;
     recorder.channels = channels;
     memory(recorder, seconds, rate);
 }

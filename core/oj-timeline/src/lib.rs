@@ -7,20 +7,24 @@
 //!
 //! - [`song`]: the song file beside a patch (`<patch>.song`), in the
 //!   core's op lines, with kinds of its own (`song`, `track`, `midi`,
-//!   `note`, `clip`, `location`), checked by the core's compiler.
+//!   `audio`, `note`, `clip`, `location`), checked by the core's compiler.
 //! - [`conduct`]: the [`conduct::Conductor`], which follows the transport
-//!   and puts each track's notes on their exact frames.
+//!   and puts each track's notes, and its recorded sound, on their exact
+//!   frames.
 //! - [`KIND`]: the host kind `timeline.track`, the node of a patch that
 //!   plays one track. Its `notes` output is wired into an instrument, as a
 //!   `keys.in` is, so the patch keeps the routing and the song the music.
 //!   What is wired into its `input` (a `keys.in`, a `midi.in`) is played
 //!   through it, and recorded while the track is armed and the timeline
-//!   records.
+//!   records; its `start` and `stop` say where each pass begins and ends,
+//!   for an `audio.recorder` to record its sound, and its `audio` plays
+//!   the track's audio clips.
 //! - [`take`] and [`journal`]: what a recording put down, made into the
 //!   song pass by pass, and kept on disk as it comes so that a take
 //!   survives an engine that is killed.
 //!
-//! The `oj` host uses it from one module, `oj/src/timeline.rs`, and from
+//! The `oj` host uses it from two modules, `oj/src/timeline.rs` and
+//! `oj/src/sounds.rs` (the sounds of a served song), and from
 //! nowhere else but the few lines that call that module. `oj-core` does not
 //! depend on it, so the timeline can change, or ship apart, without the
 //! core changing.

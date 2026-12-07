@@ -23,14 +23,23 @@
 //! transport played that block with. A host reads the marks between blocks
 //! ([`Conductor::drain`]) and makes takes of them ([`crate::take`]).
 //!
+//! A track that plays recorded sound (clips of an `audio` source) gives it
+//! on its `audio` output, on the frames the transport played its clips at,
+//! from sounds the host decoded before ([`Conductor::give_sound`]). An armed
+//! track also says where each pass begins and ends, on its frames, so that
+//! an `audio.recorder` wired to its `start` and `stop` records each pass
+//! ([`Conductor::edges`]).
+//!
 //! A block allocates nothing: the queues, the lists of notes that sound,
-//! the beats of each frame and the marks of a take are made once, at their
-//! full size.
+//! the beats of each frame, the marks of a take and the stretches of sound
+//! to play are made once, at their full size, and a sound is only read.
 
 use crate::song::{Note, Song};
 use oj_core::Event;
 use oj_transport::tempo::Map;
 use oj_transport::Follower;
+use std::collections::BTreeMap;
+use std::sync::Arc;
 
 /// The most notes one track holds on at once. A note past these is not
 /// played.
@@ -47,6 +56,38 @@ pub const MARKS: usize = 16_384;
 /// The longest block whose frames a recording can tell the beats of. A
 /// longer block records nothing past this frame.
 pub const MOST_FRAMES: usize = 4096;
+
+/// The most stretches of sound a track plays in one block. Past these, a
+/// stretch is not heard.
+pub const SEGMENTS: usize = 64;
+
+/// The most times a track says a pass begins or ends in one block.
+pub const EDGES: usize = 16;
+
+/// A recorded sound, decoded, as a track plays it.
+#[derive(Debug, Clone)]
+pub struct Sound {
+    /// For each frame one sample per channel.
+    pub samples: Arc<[f32]>,
+    /// Samples a frame: 1 or 2.
+    pub channels: usize,
+    /// Frames a second.
+    pub rate: f32,
+}
+
+/// A stretch of sound to play in this block.
+#[derive(Debug, Clone, Copy)]
+struct Segment {
+    /// The frame of the block it starts on.
+    at: u32,
+    /// How many frames of the block it lasts.
+    frames: u32,
+    /// The frames of the patch from its clip's beginning to `at`.
+    offset: f64,
+    /// The frame of the sound heard at the clip's beginning.
+    start: f64,
+    sound: [u8; 32],
+}
 
 /// What a recording track put down, in beats from the start of the song.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -186,6 +227,13 @@ struct Player {
     marks: Vec<Mark>,
     /// Marks lost since the host last read them: there was no room.
     lost: usize,
+    /// The stretches of sound to play in this block.
+    segments: Vec<Segment>,
+    /// Where passes began (true) and ended in this block, by frame.
+    edges: Vec<(u32, bool)>,
+    /// A pass ended between blocks: its end is said on the next block's
+    /// first frame.
+    ended_between: bool,
 }
 
 impl Player {
@@ -205,6 +253,9 @@ impl Player {
             taken_to: None,
             marks: Vec::with_capacity(MARKS),
             lost: 0,
+            segments: Vec::with_capacity(SEGMENTS),
+            edges: Vec::with_capacity(EDGES),
+            ended_between: false,
         }
     }
 
@@ -227,6 +278,13 @@ impl Player {
         if self.capturing {
             self.capturing = false;
             self.mark(Mark::End { beat });
+        }
+    }
+
+    /// Say that a pass begins (true) or ends on `frame` of this block.
+    fn edge(&mut self, frame: usize, begins: bool) {
+        if self.edges.len() < EDGES {
+            self.edges.push((frame as u32, begins));
         }
     }
 
@@ -292,6 +350,8 @@ pub struct Conductor {
     /// A transport stopped while it recorded, so it stopped recording:
     /// for the host to say.
     stopped: bool,
+    /// The sounds the host decoded, by the hash of their bytes.
+    sounds: BTreeMap<[u8; 32], Sound>,
 }
 
 /// What a velocity on a note event is, from 0 to 1.
@@ -361,8 +421,88 @@ impl Conductor {
         if !on {
             for player in &mut self.players {
                 let at = player.taken_to.unwrap_or(0.0);
+                if player.capturing {
+                    player.ended_between = true;
+                }
                 player.end_pass(at);
                 player.taken_to = None;
+            }
+        }
+    }
+
+    /// The sounds its song plays that it was not given yet, for the host
+    /// to decode and give with [`Conductor::give_sound`].
+    pub fn sounds_wanted(&self) -> Vec<[u8; 32]> {
+        let all = self.song.sounds();
+        all.into_iter()
+            .filter(|hash| !self.sounds.contains_key(hash))
+            .collect()
+    }
+
+    /// A sound its song plays, decoded, by the hash of its bytes. Not
+    /// called while a block runs.
+    pub fn give_sound(&mut self, hash: [u8; 32], sound: Sound) {
+        self.sounds.insert(hash, sound);
+    }
+
+    /// Let go of the sounds its song no longer plays, and give them, so
+    /// that a host frees them where it likes. Not called while a block runs.
+    pub fn forget_sounds(&mut self) -> Vec<Sound> {
+        let used = self.song.sounds();
+        let gone: Vec<[u8; 32]> = (self.sounds.keys())
+            .filter(|hash| !used.contains(*hash))
+            .copied()
+            .collect();
+        gone.iter()
+            .filter_map(|hash| self.sounds.remove(hash))
+            .collect()
+    }
+
+    /// Where the passes of the track node `node` began (true) and ended in
+    /// the block that ran last, by frame, in order: for its `start` and
+    /// `stop` outputs.
+    pub fn edges(&self, node: &str) -> &[(u32, bool)] {
+        (self.players.iter().find(|p| p.node == node)).map_or(&[], |p| p.edges.as_slice())
+    }
+
+    /// Play the recorded sound of the track node `node` in this block into
+    /// `left` and `right`, the samples of the patch at `rate`, adding to
+    /// what they hold. A sound at another rate is played at its own speed.
+    /// Called once a block for each track, after its transport ran.
+    pub fn sound(&mut self, node: &str, rate: f32, left: &mut [f32], right: &mut [f32]) {
+        let Some(player) = self.players.iter_mut().find(|p| p.node == node) else {
+            return;
+        };
+        for segment in player.segments.drain(..) {
+            let Some(sound) = self.sounds.get(&segment.sound) else {
+                continue;
+            };
+            let channels = sound.channels.max(1);
+            let frames = sound.samples.len() / channels;
+            let ratio = sound.rate as f64 / rate.max(1.0) as f64;
+            for k in 0..segment.frames as usize {
+                let at = segment.at as usize + k;
+                let pos = segment.start + (segment.offset + k as f64) * ratio;
+                if pos < 0.0 {
+                    continue;
+                }
+                let i = pos as usize;
+                if i >= frames {
+                    break;
+                }
+                let next = (i + 1).min(frames - 1);
+                let frac = (pos - i as f64) as f32;
+                let read = |frame: usize, channel: usize| {
+                    sound.samples[frame * channels + channel.min(channels - 1)]
+                };
+                let l = read(i, 0) + (read(next, 0) - read(i, 0)) * frac;
+                let r = read(i, 1) + (read(next, 1) - read(i, 1)) * frac;
+                if let Some(out) = left.get_mut(at) {
+                    *out += l;
+                }
+                if let Some(out) = right.get_mut(at) {
+                    *out += r;
+                }
             }
         }
     }
@@ -466,6 +606,10 @@ impl Conductor {
             return;
         };
         player.armed = armed;
+        player.edges.clear();
+        if std::mem::take(&mut player.ended_between) {
+            player.edge(0, false);
+        }
         let clock = player
             .transport
             .as_deref()
@@ -474,6 +618,7 @@ impl Conductor {
             let punch = self.punch;
             let recording = clock.recording;
             let mut next = 0;
+            let mut last_played = None;
             for f in 0..clock.frames.min(MOST_FRAMES) {
                 let beat = clock.beats[f];
                 let playing = !beat.is_nan();
@@ -483,6 +628,7 @@ impl Conductor {
                     let to = player.taken_to.unwrap_or(beat);
                     let to = punch.map_or(to, |(_, end)| to.min(end));
                     player.end_pass(to);
+                    player.edge(f, false);
                 }
                 if wanted && !player.capturing {
                     // A punch that begins between two frames begins on its beat.
@@ -492,6 +638,7 @@ impl Conductor {
                     };
                     player.capturing = true;
                     player.mark(Mark::Begin { beat: begin });
+                    player.edge(f, true);
                 }
                 while next < input.len() && input[next].frame as usize <= f {
                     let event = input[next];
@@ -513,10 +660,15 @@ impl Conductor {
                     }
                 }
                 player.taken_to = playing.then(|| clock.after[f]);
+                if playing {
+                    last_played = Some(f);
+                }
             }
             if !clock.playing && player.capturing {
                 let to = player.taken_to.unwrap_or(0.0);
                 player.end_pass(to);
+                let frame = last_played.map_or(0, |f| f + 1);
+                player.edge(frame.min(clock.frames.saturating_sub(1)), false);
             }
         }
         // What it hears goes on to its instrument, in order with its notes.
@@ -685,6 +837,32 @@ impl Follower for Conductor {
                         off: note.off,
                     });
                 }
+            }
+            // The stretches of its sound that the playhead runs through,
+            // where its own sound is not replaced by what it records.
+            let sounds = self
+                .song
+                .tracks
+                .get(&player.node)
+                .map_or(&[][..], |t| t.audio.as_slice());
+            let replaced = Self::replaced(recording, punch, player.armed, map.beat_at(from as f64));
+            for audio in sounds.iter().filter(|_| !replaced) {
+                let on = map.frame_at(audio.on);
+                if on >= to {
+                    break;
+                }
+                let off = map.frame_at(audio.off);
+                if off <= from || player.segments.len() == SEGMENTS {
+                    continue;
+                }
+                let (first, last) = (on.max(from), off.min(to));
+                player.segments.push(Segment {
+                    at: (at as i64 + first - from) as u32,
+                    frames: (last - first) as u32,
+                    offset: (first - map.frame_at(audio.origin)) as f64,
+                    start: audio.start,
+                    sound: audio.sound,
+                });
             }
             player.following = true;
             player.last_end = Some(at + frames);

@@ -453,6 +453,12 @@ struct Service {
     journal_kept: bool,
     /// When the journal last said how far the passes had got.
     reached: Instant,
+    /// Reads the sounds the song plays, off the engine's thread.
+    decoder: Option<crate::sounds::Decoder>,
+    /// The song changed since its sounds were last looked at.
+    sounds_due: bool,
+    /// Passes recorded as sound, and the recorders' takes for them.
+    sound_takes: crate::sounds::Recording,
 }
 
 /// How long a service that stops waits for the takes still being made.
@@ -601,6 +607,16 @@ pub fn serve(
         gave_way.push(format!("problem {problem}"));
     }
     player.sandbox.timeline.set_song(song);
+    let decoder = match crate::sounds::Decoder::start(path) {
+        Ok(decoder) => Some(decoder),
+        Err(e) => {
+            eprintln!("note: {e}");
+            gave_way.push(format!(
+                "problem {e}: the song's recorded sound is not heard"
+            ));
+            None
+        }
+    };
     player.prime();
     // The input starts once the slow work of starting is done, so that it
     // is not heard from a backlog, and before anything listens.
@@ -688,6 +704,9 @@ pub fn serve(
         journal: oj_timeline::journal::Journal::new(oj_timeline::journal::file(path)),
         journal_kept: false,
         reached: Instant::now(),
+        decoder,
+        sounds_due: true,
+        sound_takes: crate::sounds::Recording::default(),
     };
     service.want_midi();
     // The ring is filled before the device starts, so that it starts with
@@ -714,6 +733,11 @@ pub fn serve(
     // into the song.
     service.player.sandbox.timeline.record(false, None);
     service.collect_takes();
+    // A recorder recording a pass's sound hears the pass end in one more
+    // block, and its take is made with the others below.
+    if service.player.sandbox.recorders.recording() > 0 && service.takes.busy() {
+        let _ = service.block();
+    }
     service.journal.sync();
     // A listing is not waited for: a client that asked one hears it
     // refused, and then what was said to it meanwhile, the `ok` to a `stop`
@@ -744,7 +768,25 @@ pub fn serve(
         for line in service.recorded(&take) {
             service.tell_all(&line);
         }
+        if crate::sounds::records_a_track(&service.patch, &take.node) {
+            service.sound_takes.made(take);
+        }
     }
+    // The sound of each pass that ended goes into the song now.
+    for (pass, kept) in service.sound_takes.pair_now() {
+        service.commit_sound(&pass, kept);
+    }
+    let patience = Instant::now() + TAKES_PATIENCE;
+    while service.sound_takes.reading() && Instant::now() < patience {
+        for (pass, kept) in service.sound_takes.read() {
+            service.commit_sound(&pass, kept);
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    if !service.takes.busy() && !service.sound_takes.waiting() && !service.journal_kept {
+        service.journal.clear();
+    }
+    service.journal.sync();
     if left > 0 {
         service.tell_all(&format!(
             "problem {left} takes were still being made when the service stopped, and are lost"
@@ -1659,8 +1701,12 @@ impl Service {
                 for line in lines {
                     self.tell_all(&line);
                 }
+                if crate::sounds::records_a_track(&self.patch, &take.node) {
+                    self.sound_takes.made(take);
+                }
             }
             self.collect_takes();
+            self.feed_sounds();
             let plugins = &mut self.player.sandbox.plugins;
             let stopped: Vec<String> = (plugins.stopped.drain(..))
                 .map(|(node, why)| format!("stopped {node} {}", Const::Text(why)))
@@ -2224,17 +2270,40 @@ impl Service {
         }
         // How far each pass has got, a few times a second: a take cut short
         // by a crash runs to there.
-        if self.takes.busy() && self.reached.elapsed() >= TAKE_PROGRESS {
+        let due = self.takes.busy() && self.reached.elapsed() >= TAKE_PROGRESS;
+        if due {
             self.reached = Instant::now();
             for (track, beat) in self.player.sandbox.timeline.progress() {
                 lines.extend(self.takes.reached(&track, beat));
             }
         }
+        // The sound each open pass's recorder holds so far, kept beside the
+        // journal as often.
+        let (said, spills) = self.sound_takes.keep(
+            &self.patch,
+            &mut self.takes,
+            &self.player.sandbox.recorders,
+            self.rate,
+            due,
+        );
+        lines.extend(said);
         self.journal.write(lines);
+        let journal = self.journal.path().to_path_buf();
+        for (pass, samples) in spills {
+            let file = oj_timeline::journal::spill_file(&journal, &pass);
+            self.journal.spill(file, &samples);
+        }
         for pass in passes {
+            if let Some(recorder) = crate::sounds::recorder_of(&self.patch, &pass.track) {
+                self.sound_takes.ended(&recorder, pass.clone());
+            }
             self.commit_pass(&pass);
         }
-        if !self.takes.busy() && !self.journal_kept {
+        self.sound_takes.pair();
+        for (pass, kept) in self.sound_takes.read() {
+            self.commit_sound(&pass, kept);
+        }
+        if !self.takes.busy() && !self.sound_takes.waiting() && !self.journal_kept {
             self.journal.clear();
         }
         for problem in self.journal.problems() {
@@ -2244,8 +2313,68 @@ impl Service {
         }
     }
 
+    /// Hand the conductor the sounds its song plays as they are decoded,
+    /// and ask for those it lacks, when the song changed or some are still
+    /// being decoded.
+    fn feed_sounds(&mut self) {
+        let Some(decoder) = &mut self.decoder else {
+            return;
+        };
+        if !std::mem::take(&mut self.sounds_due) && !decoder.busy() {
+            return;
+        }
+        let problems = decoder.feed(&mut self.player.sandbox.timeline);
+        for problem in problems {
+            self.tell_all(&format!("problem {problem}"));
+        }
+    }
+
     /// Put one pass into the song and play it, and tell everyone.
     fn commit_pass(&mut self, pass: &oj_timeline::take::Pass) {
+        let took = format!("took {} {}.clip {}", pass.track, pass.id, pass.id);
+        self.commit_with(pass, &took, |file| crate::timeline::commit(file, pass));
+    }
+
+    /// Put the sound a recorder recorded for a pass into the song and play
+    /// it, and tell everyone; let go of what was kept of it beside the
+    /// journal.
+    fn commit_sound(
+        &mut self,
+        pass: &oj_timeline::take::Pass,
+        kept: Result<oj_timeline::take::Kept, String>,
+    ) {
+        let kept = match kept {
+            Ok(kept) => kept,
+            Err(why) => {
+                self.journal_kept = true;
+                self.tell_all(&format!(
+                    "problem the sound of a take on {} could not be read, and stays beside the journal: {why}",
+                    pass.track
+                ));
+                return;
+            }
+        };
+        let source = oj_timeline::take::Pass::sound_source(&kept.hash);
+        let took = format!("took {} {} {source}", pass.track, pass.sound_clip());
+        let before = self.journal_kept;
+        self.commit_with(pass, &took, |file| {
+            crate::timeline::commit_sound(file, pass, &kept)
+        });
+        if self.journal_kept == before {
+            let journal = self.journal.path().to_path_buf();
+            let spill = oj_timeline::journal::spill_file(&journal, &pass.id);
+            self.journal.remove(spill);
+        }
+    }
+
+    /// Put a pass into the song with `commit`, as one change of the song
+    /// file, play it and tell everyone its ops and `took`.
+    fn commit_with(
+        &mut self,
+        pass: &oj_timeline::take::Pass,
+        took: &str,
+        commit: impl FnOnce(&Path) -> Result<Option<crate::timeline::Committed>, Vec<String>>,
+    ) {
         let file = crate::timeline::file(&self.path);
         let song_text = self.song_text.clone();
         let mut known = song_text.lock().unwrap_or_else(|e| e.into_inner());
@@ -2258,19 +2387,20 @@ impl Service {
                 why.replace("the patch file", "the song file")
             )]
         });
-        match unseen.and_then(|unseen| Ok((unseen, crate::timeline::commit(&file, pass)?))) {
+        match unseen.and_then(|unseen| Ok((unseen, commit(&file)?))) {
             Ok((unseen, Some((_turn, text, song, ops)))) => {
                 *known = text;
                 drop(known);
                 let playing = crate::timeline::Song::from_patch(&song);
                 self.player.sandbox.timeline.set_song(playing);
+                self.sounds_due = true;
                 if unseen.is_some() {
                     self.tell_all("song reloaded");
                 }
                 for op in &ops {
                     self.tell_all(&format!("song {op}"));
                 }
-                self.tell_all(&format!("took {} {}.clip {}", pass.track, pass.id, pass.id));
+                self.tell_all(took);
             }
             Ok((_, None)) => {}
             Err(problems) => {
@@ -2463,6 +2593,7 @@ impl Service {
                     Ok(song) => {
                         let song = crate::timeline::Song::from_patch(&song);
                         self.player.sandbox.timeline.set_song(song);
+                        self.sounds_due = true;
                         self.tell_all("song reloaded");
                     }
                     Err(problems) => {
@@ -3290,6 +3421,7 @@ impl Service {
         drop(known);
         let playing = crate::timeline::Song::from_patch(&song);
         self.player.sandbox.timeline.set_song(playing);
+        self.sounds_due = true;
         if unseen.is_some() {
             self.tell_all("song reloaded");
         }

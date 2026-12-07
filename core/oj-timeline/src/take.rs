@@ -13,6 +13,12 @@
 //! ends each pass that had not ended where its last mark was. A pass is
 //! named once, when it begins, and that name is the id of its nodes in the
 //! song, so a pass the song holds already is not made twice.
+//!
+//! A track whose `start` and `stop` lead to an `audio.recorder` records its
+//! sound too. The host says so in the journal (`sound` line) and keeps the
+//! sound beside it ([`crate::journal::spill_file`]); when the recorder's
+//! take is made, [`Pass::sound_ops`] puts it in the song: an `audio` source
+//! named by the hash of its bytes, and a clip of it where the pass lay.
 
 use crate::conduct::Mark;
 use oj_core::{Const, Op, Patch};
@@ -32,6 +38,61 @@ pub struct Pass {
     pub to: f64,
     /// Its notes: start and end in beats, key, velocity from 0 to 1.
     pub notes: Vec<(f64, f64, u8, f32)>,
+    /// The recorder that recorded its sound, if one did.
+    pub sound: Option<Recorded>,
+}
+
+/// The recorder of a pass's sound, as the journal says it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Recorded {
+    /// The `audio.recorder` node.
+    pub recorder: String,
+    /// Samples a frame.
+    pub channels: u16,
+    /// Frames a second.
+    pub rate: u32,
+}
+
+/// A recorded sound, kept: what the song says of it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Kept {
+    /// The SHA-256 of its bytes, a WAV file.
+    pub hash: [u8; 32],
+    /// The name the `blob:` constant gives it.
+    pub file_name: String,
+    /// How long it is, in frames.
+    pub frames: u64,
+    /// Frames a second.
+    pub rate: u32,
+    /// Samples a frame.
+    pub channels: u16,
+    /// Its picture: see [`peaks`].
+    pub peaks: String,
+}
+
+/// How many peaks [`peaks`] gives.
+pub const PEAKS: usize = 256;
+
+/// A picture of a sound, for a page to draw: for each of [`PEAKS`] equal
+/// parts of it, the loudest sample of any channel there, from 0 to 255, in
+/// two hex digits. A long sound is read a sample in a few.
+pub fn peaks(samples: &[f32], channels: usize) -> String {
+    let channels = channels.max(1);
+    let frames = samples.len() / channels;
+    let step = (frames / 1_000_000).max(1);
+    let mut out = String::with_capacity(PEAKS * 2);
+    for part in 0..PEAKS {
+        let (from, to) = (part * frames / PEAKS, (part + 1) * frames / PEAKS);
+        let mut most = 0.0f32;
+        for frame in (from..to.max(from + 1).min(frames)).step_by(step) {
+            for channel in 0..channels {
+                most = most.max(samples[frame * channels + channel].abs());
+            }
+        }
+        let byte = (most.clamp(0.0, 1.0) * 255.0).round() as u8;
+        out.push_str(&format!("{byte:02x}"));
+    }
+    out
 }
 
 /// A pass being recorded.
@@ -44,6 +105,7 @@ struct Open {
     notes: Vec<(f64, f64, u8, f32)>,
     /// The furthest beat a mark was put down at.
     last: f64,
+    sound: Option<Recorded>,
 }
 
 /// The passes being recorded, by track.
@@ -69,6 +131,23 @@ impl Takes {
     /// Whether a pass is being recorded.
     pub fn busy(&self) -> bool {
         !self.open.is_empty()
+    }
+
+    /// The name of the pass `track` is recording, if it is recording one.
+    pub fn open_id(&self, track: &str) -> Option<&str> {
+        self.open.get(track).map(|o| o.id.as_str())
+    }
+
+    /// The pass `track` is recording is recorded as sound by `recorder` too:
+    /// the line of the journal that says so.
+    pub fn sound(&mut self, track: &str, recorded: Recorded) -> Option<String> {
+        let open = self.open.get_mut(track)?;
+        let line = format!(
+            "sound {track} {} {} {}",
+            recorded.recorder, recorded.channels, recorded.rate
+        );
+        open.sound = Some(recorded);
+        Some(line)
     }
 
     /// Take a mark of `track`: the line of the journal it makes, and the
@@ -107,6 +186,7 @@ impl Takes {
             down: BTreeMap::new(),
             notes: Vec::new(),
             last: beat,
+            sound: None,
         };
         self.open.insert(track.to_string(), open);
     }
@@ -153,6 +233,7 @@ impl Takes {
             from: open.from,
             to,
             notes: open.notes,
+            sound: open.sound,
         })
     }
 
@@ -198,6 +279,15 @@ impl Takes {
             ["end", track, beat] => self.end(track, n(beat)?),
             ["at", track, beat] => {
                 self.reached(track, n(beat)?);
+                None
+            }
+            ["sound", track, recorder, channels, rate] => {
+                let recorded = Recorded {
+                    recorder: recorder.to_string(),
+                    channels: channels.parse().ok()?,
+                    rate: rate.parse().ok()?,
+                };
+                self.sound(track, recorded);
                 None
             }
             _ => None,
@@ -283,20 +373,7 @@ impl Pass {
                 ],
             ));
         }
-        // The highest layer of the track's clips this one lies over.
-        let under = song
-            .nodes
-            .iter()
-            .filter(|n| n.kind == "clip" && text_of(song, &n.id, "track") == self.track)
-            .filter(|n| {
-                let from = number(song, &n.id, "at", 0.0);
-                let to = from + number(song, &n.id, "len", 3840.0);
-                from < at + len && at < to
-            })
-            .map(|n| number(song, &n.id, "layer", 0.0))
-            .fold(None, |most: Option<f64>, l| {
-                Some(most.map_or(l, |m| m.max(l)))
-            });
+        let under = layer_under(song, &self.track, at, len);
         let mut clip = vec![
             ("track", txt(&self.track)),
             ("source", txt(&self.id)),
@@ -310,6 +387,101 @@ impl Pass {
         ops.push(node(format!("{}.clip", self.id), "clip", clip));
         ops
     }
+
+    /// The id of the clip of the pass's sound: its own id and `.sound`.
+    pub fn sound_clip(&self) -> String {
+        format!("{}.sound", self.id)
+    }
+
+    /// The id a song gives a recorded sound: as an arrangement reads it,
+    /// `src:audio:` and the hash of its bytes, written as a song's names
+    /// are (`:` as `_3a`). The same bytes are one source.
+    pub fn sound_source(hash: &[u8; 32]) -> String {
+        let hex: String = hash.iter().map(|b| format!("{b:02x}")).collect();
+        format!("src_3aaudio_3a{hex}")
+    }
+
+    /// The ops that put the sound `kept` recorded for this pass in `song`:
+    /// an `audio` source of it, unless the song has those bytes already,
+    /// and a clip of it on its track from where the pass began to where it
+    /// ended, called `name`, on the layer above what it lies over. Nothing
+    /// when it has no length or its clip is in the song already.
+    pub fn sound_ops(&self, song: &Patch, name: &str, kept: &Kept) -> Vec<Op> {
+        let clip_id = self.sound_clip();
+        if song.nodes.iter().any(|n| n.id == clip_id) {
+            return Vec::new();
+        }
+        let ppq = song
+            .nodes
+            .iter()
+            .find(|n| n.kind == "song")
+            .map_or(crate::song::PPQ, |n| {
+                number(song, &n.id, "ppq", crate::song::PPQ)
+            })
+            .max(1.0);
+        let tick = |beat: f64| (beat * ppq).round().clamp(0.0, crate::song::MAX_TICK);
+        let at = tick(self.from);
+        let len = tick(self.to) - at;
+        if len <= 0.0 {
+            return Vec::new();
+        }
+        let num = |v: f64| Const::Number(v as f32);
+        let txt = |v: &str| Const::Text(v.to_string());
+        let node = |id: String, kind: &str, sets: Vec<(&str, Const)>| Op::Node {
+            id,
+            kind: kind.to_string(),
+            sets: sets.into_iter().map(|(p, v)| (p.to_string(), v)).collect(),
+        };
+        let source = Self::sound_source(&kept.hash);
+        let mut ops = Vec::new();
+        if !song.nodes.iter().any(|n| n.id == source) {
+            let sound = Const::Blob {
+                hash: kept.hash,
+                name: kept.file_name.clone(),
+            };
+            ops.push(node(
+                source.clone(),
+                "audio",
+                vec![
+                    ("name", txt(name)),
+                    ("sound", sound),
+                    ("frames", num(kept.frames as f64)),
+                    ("rate", num(kept.rate as f64)),
+                    ("channels", num(kept.channels as f64)),
+                    ("peaks", txt(&kept.peaks)),
+                ],
+            ));
+        }
+        let mut clip = vec![
+            ("track", txt(&self.track)),
+            ("source", txt(&source)),
+            ("at", num(at)),
+            ("len", num(len)),
+            ("name", txt(name)),
+        ];
+        if let Some(layer) = layer_under(song, &self.track, at, len) {
+            clip.push(("layer", num(layer + 1.0)));
+        }
+        ops.push(node(clip_id, "clip", clip));
+        ops
+    }
+}
+
+/// The highest layer of the clips of `track` that `at..at + len` (ticks)
+/// lies over, or none when it lies over nothing.
+fn layer_under(song: &Patch, track: &str, at: f64, len: f64) -> Option<f64> {
+    song.nodes
+        .iter()
+        .filter(|n| n.kind == "clip" && text_of(song, &n.id, "track") == track)
+        .filter(|n| {
+            let from = number(song, &n.id, "at", 0.0);
+            let to = from + number(song, &n.id, "len", 3840.0);
+            from < at + len && at < to
+        })
+        .map(|n| number(song, &n.id, "layer", 0.0))
+        .fold(None, |most: Option<f64>, l| {
+            Some(most.map_or(l, |m| m.max(l)))
+        })
 }
 
 #[cfg(test)]
@@ -433,6 +605,7 @@ node c2 clip track=\"keys\" source=\"m\" at=0 len=3840 layer=9",
             from: 2.0,
             to: 5.0,
             notes: vec![(2.25, 3.0, 60, 0.5)],
+            sound: None,
         };
         let ops: Vec<String> = pass
             .ops(&song, "Take 1")
@@ -467,5 +640,75 @@ node c2 clip track=\"keys\" source=\"m\" at=0 len=3840 layer=9",
             ..pass
         };
         assert!(empty.ops(&song, "Take 3").is_empty());
+    }
+
+    #[test]
+    fn a_pass_with_sound_reads_back_and_puts_its_sound_in_the_song() {
+        let mut takes = Takes::new("t1");
+        let (begin, _) = takes.take("bass", Mark::Begin { beat: 1.0 });
+        assert_eq!(takes.open_id("bass"), Some("t1-1"));
+        let recorded = Recorded {
+            recorder: "rec".into(),
+            channels: 2,
+            rate: 48_000,
+        };
+        let line = takes.sound("bass", recorded.clone()).unwrap();
+        assert_eq!(line, "sound bass rec 2 48000");
+        let (end, pass) = takes.take("bass", Mark::End { beat: 3.0 });
+        let pass = pass.unwrap();
+        assert_eq!(pass.sound, Some(recorded));
+        assert_eq!(
+            recover(&[begin, line, end].join("\n")),
+            std::slice::from_ref(&pass)
+        );
+        let song = Patch::parse("node song song ppq=960\nnode bass track").unwrap();
+        let kept = Kept {
+            hash: [0x0f; 32],
+            file_name: "rec.wav".into(),
+            frames: 96_000,
+            rate: 48_000,
+            channels: 2,
+            peaks: "00ff".into(),
+        };
+        let ops: Vec<String> = pass
+            .sound_ops(&song, "Take 1", &kept)
+            .iter()
+            .map(|o| o.to_string())
+            .collect();
+        let source = format!("src_3aaudio_3a{}", "0f".repeat(32));
+        assert_eq!(
+            ops,
+            [
+                format!("node {source} audio name=\"Take 1\" sound=blob:{}:rec.wav frames=96000 rate=48000 channels=2 peaks=\"00ff\"", "0f".repeat(32)),
+                format!("node t1-1.sound clip track=\"bass\" source=\"{source}\" at=960 len=1920 name=\"Take 1\""),
+            ]
+        );
+        // The song reads them; the same bytes again make no second source.
+        let mut there = song.clone();
+        for op in pass.sound_ops(&song, "Take 1", &kept) {
+            there.apply(&op).unwrap();
+        }
+        crate::song::check(&there).unwrap();
+        assert!(pass.sound_ops(&there, "Take 1", &kept).is_empty());
+        let again = Pass {
+            id: "t1-2".into(),
+            ..pass
+        };
+        let ops = again.sound_ops(&there, "Take 2", &kept);
+        assert_eq!(ops.len(), 1);
+        assert!(ops[0].to_string().contains("layer=1"), "{}", ops[0]);
+    }
+
+    #[test]
+    fn peaks_picture_the_loudest_of_each_part() {
+        let mut samples = vec![0.0f32; 2 * 512];
+        samples[2 + 1] = -1.0;
+        samples[2 * 300] = 0.5;
+        let p = peaks(&samples, 2);
+        assert_eq!(p.len(), 2 * PEAKS);
+        assert_eq!(&p[0..2], "ff");
+        assert_eq!(&p[2..4], "00");
+        assert_eq!(&p[2 * 150..2 * 150 + 2], "80");
+        assert_eq!(peaks(&[], 1), "00".repeat(PEAKS));
     }
 }

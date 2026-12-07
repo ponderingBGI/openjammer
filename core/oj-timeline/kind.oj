@@ -4,3 +4,6 @@ in  input event note
 in  arm   value default=0 min=0 max=1
 out notes event note
 out recording value
+out start event trigger
+out stop  event trigger
+out audio stream formats=2

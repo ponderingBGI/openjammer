@@ -7,6 +7,7 @@
 //! knows what a song holds.
 
 use oj_core::{Op, Patch, Program, Slot, NO_EVENTS};
+use oj_timeline::take::Kept;
 use std::path::Path;
 
 pub use oj_timeline::song::{check, file};
@@ -142,20 +143,93 @@ pub fn feeds(program: &Program, track: &str) -> Vec<(String, String, usize)> {
     feeds
 }
 
-/// The name a pass gets in `song`: `Take <n>`, one more than the takes the
-/// song names already.
+/// The name a pass gets in `song`: `Take <n>`, one more than the highest
+/// take its sources and clips are named after.
 pub fn take_name(song: &Patch) -> String {
-    let takes = song
+    let most = song
         .nodes
         .iter()
-        .filter(|n| n.kind == "midi")
-        .filter(|n| {
-            n.sets.iter().any(|(port, value)| {
-                port == "name" && matches!(value, oj_core::Const::Text(t) if t.starts_with("Take "))
-            })
+        .filter(|n| matches!(n.kind.as_str(), "midi" | "audio" | "clip"))
+        .flat_map(|n| n.sets.iter())
+        .filter_map(|(port, value)| match value {
+            oj_core::Const::Text(t) if port == "name" => {
+                t.strip_prefix("Take ")?.parse::<u32>().ok()
+            }
+            _ => None,
         })
-        .count();
-    format!("Take {}", takes + 1)
+        .max()
+        .unwrap_or(0);
+    format!("Take {}", most + 1)
+}
+
+/// What the song says of a recorded sound: its bytes, a WAV file named by
+/// `hash`, read for their length, rate, channels and picture.
+pub fn kept(hash: [u8; 32], file_name: &str, bytes: &[u8]) -> Result<Kept, String> {
+    let sound = crate::wav::parse(bytes)?;
+    let channels = sound.channels.max(1);
+    Ok(Kept {
+        hash,
+        file_name: file_name.to_string(),
+        frames: (sound.samples.len() / channels) as u64,
+        rate: sound.rate,
+        channels: channels as u16,
+        peaks: oj_timeline::take::peaks(&sound.samples, channels),
+    })
+}
+
+/// A sound a song plays, decoded from its bytes for the conductor.
+pub fn decode(bytes: &[u8]) -> Result<oj_timeline::conduct::Sound, String> {
+    let sound = crate::wav::parse(bytes)?;
+    Ok(oj_timeline::conduct::Sound {
+        channels: sound.channels.clamp(1, 2),
+        samples: match sound.channels {
+            1 | 2 => sound.samples.into(),
+            // More than two channels: the first two are played.
+            n => (sound.samples.chunks(n))
+                .flat_map(|frame| [frame[0], frame[1]])
+                .collect::<Vec<f32>>()
+                .into(),
+        },
+        rate: sound.rate as f32,
+    })
+}
+
+/// Give the conductor the sounds its song plays that it lacks, read from
+/// `store`: what could not be read, in words.
+pub fn give_sounds(conductor: &mut Conductor, store: &mut crate::blobs::Store) -> Vec<String> {
+    let mut problems = Vec::new();
+    for hash in conductor.sounds_wanted() {
+        match store
+            .get(&hash)
+            .map_err(|lack| match lack {
+                crate::blobs::Lack::Missing => "its bytes are not here".to_string(),
+                crate::blobs::Lack::Damaged(file) => format!("{} is damaged", file.display()),
+            })
+            .and_then(|b| decode(&b))
+        {
+            Ok(sound) => conductor.give_sound(hash, sound),
+            Err(why) => problems.push(format!(
+                "the song plays blob:{}, which cannot be played: {why}",
+                crate::hash::hex(&hash)
+            )),
+        }
+    }
+    problems
+}
+
+/// Put the sound a recorder recorded for a pass into the song file, as
+/// [`commit`] does a pass's notes.
+pub fn commit_sound(
+    file: &Path,
+    pass: &oj_timeline::take::Pass,
+    kept: &Kept,
+) -> Result<Option<Committed>, Vec<String>> {
+    let (_, song) = read_file(file)?;
+    let ops = pass.sound_ops(&song, &take_name(&song), kept);
+    if ops.is_empty() {
+        return Ok(None);
+    }
+    change(file, &ops).map(|(turn, text, song, _)| Some((turn, text, song, ops)))
 }
 
 /// What [`commit`] made: the file's turn, still held, the text and the
@@ -197,11 +271,34 @@ pub fn recover(patch: &Path) -> Vec<String> {
     };
     let song = file(patch);
     let mut said = Vec::new();
+    let mut spills = Vec::new();
     for pass in oj_timeline::take::recover(&text) {
-        match commit(&song, &pass) {
-            Ok(Some(_)) => said.push(format!(
-                "a take on the track {} that was being recorded when the engine stopped was recovered into the song as {}.clip",
-                pass.track, pass.id
+        let mut committed =
+            commit(&song, &pass).map(|made| made.map(|_| format!("{}.clip", pass.id)));
+        // Its sound, from what was kept of it beside the journal.
+        if let Some(recorded) = &pass.sound {
+            let spill = oj_timeline::journal::spill_file(&journal, &pass.id);
+            match recover_sound(patch, &spill, recorded) {
+                Ok(Some(kept)) => {
+                    let sound = commit_sound(&song, &pass, &kept);
+                    committed = match (committed, sound) {
+                        (Err(e), _) | (_, Err(e)) => Err(e),
+                        (Ok(_), Ok(Some(_))) => Ok(Some(pass.sound_clip())),
+                        (made, Ok(None)) => made,
+                    };
+                }
+                Ok(None) => {}
+                Err(why) => said.push(format!(
+                    "the sound of a take on the track {} could not be recovered: {why}",
+                    pass.track
+                )),
+            }
+            spills.push(spill);
+        }
+        match committed {
+            Ok(Some(clip)) => said.push(format!(
+                "a take on the track {} that was being recorded when the engine stopped was recovered into the song as {clip}",
+                pass.track
             )),
             Ok(None) => {}
             Err(problems) => {
@@ -211,8 +308,38 @@ pub fn recover(patch: &Path) -> Vec<String> {
             }
         }
     }
+    for spill in spills {
+        let _ = std::fs::remove_file(spill);
+    }
     if let Err(e) = std::fs::remove_file(&journal) {
         said.push(format!("{}: {e}", journal.display()));
     }
     said
+}
+
+/// The sound kept beside a journal for a pass, made a WAV file and kept
+/// beside the patch: what the song says of it, or nothing when none was
+/// kept.
+fn recover_sound(
+    patch: &Path,
+    spill: &Path,
+    recorded: &oj_timeline::take::Recorded,
+) -> Result<Option<Kept>, String> {
+    let bytes = match std::fs::read(spill) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("{}: {e}", spill.display())),
+    };
+    let channels = recorded.channels.max(1);
+    let whole = bytes.len() / (4 * channels as usize) * channels as usize;
+    if whole == 0 {
+        return Ok(None);
+    }
+    let samples: Vec<f32> = (bytes.as_chunks::<4>().0.iter().take(whole))
+        .map(|b| f32::from_le_bytes(*b))
+        .collect();
+    let wav = crate::wav::bytes(&samples, channels, recorded.rate).map_err(|e| e.to_string())?;
+    let hash = crate::blobs::put_in(&crate::blobs::own_dir(patch), &wav)?;
+    let own = recorded.recorder.rsplit('/').next().unwrap_or_default();
+    kept(hash, &format!("{own}.wav"), &wav).map(Some)
 }

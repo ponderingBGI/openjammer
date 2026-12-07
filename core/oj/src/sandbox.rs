@@ -859,7 +859,8 @@ impl Runner for Sandbox {
             Target::Track(_) if io.frames == 0 => return,
             Target::Track(connected) => {
                 let node = &self.node_ids[step.node as usize];
-                // Inputs: clock, input, arm. Outputs: notes, recording.
+                // Inputs: clock, input, arm. Outputs: notes, recording, start,
+                // stop, audio.
                 let input = step.ins.get(1).map_or(&[][..], |i| io.events(i));
                 // Copied, so that the output can be written while it is read:
                 // at most one block's events, on the stack.
@@ -873,6 +874,30 @@ impl Runner for Sandbox {
                     .play(node, connected, &heard[..count], armed, &mut give);
                 if let Some(slot @ Slot::Value(_)) = step.outs.get(1).copied() {
                     io.set_value(slot, self.timeline.capturing(node) as u8 as f32);
+                }
+                // Where a pass began and ended, for a recorder of sound.
+                let (start, stop) = (step.outs.get(2).copied(), step.outs.get(3).copied());
+                for &(frame, begins) in self.timeline.edges(node) {
+                    let slot = if begins { start } else { stop };
+                    if let Some(slot) = slot {
+                        let event = oj_core::Event {
+                            frame,
+                            data: [1.0f32.to_bits(), 0, 0],
+                        };
+                        io.emit(slot, event);
+                    }
+                }
+                // Its recorded sound, on both sides of `audio`.
+                let rate = io.sample_rate;
+                let mut sides = [[0.0f32; oj_timeline::conduct::MOST_FRAMES]; 2];
+                let frames = io.frames.min(oj_timeline::conduct::MOST_FRAMES);
+                let [left, right] = &mut sides;
+                self.timeline
+                    .sound(node, rate, &mut left[..frames], &mut right[..frames]);
+                for (channel, side) in sides.iter().enumerate() {
+                    let out = io.channel_out(step, 4, channel);
+                    let n = out.len().min(frames);
+                    out[..n].copy_from_slice(&side[..n]);
                 }
                 return;
             }

@@ -213,12 +213,17 @@ pub fn listed(dir: &Path) -> Vec<[u8; 32]> {
     found
 }
 
-/// Every hash a patch and its merge log name. Content that only the log
+/// Every hash a patch, its song and its merge log name. Content that only the log
 /// names may still come back with a merge, so it counts as used. A log
 /// that is there but cannot be read is an error: what it names is not
 /// known, so nothing may be taken for unused.
 pub fn used(path: &Path, patch: &Patch) -> Result<BTreeSet<[u8; 32]>, String> {
     let mut all: BTreeSet<[u8; 32]> = named(patch).into_keys().collect();
+    // The sounds the song beside the patch plays are used too. A song that
+    // cannot be read stops it, as a log does.
+    let (_, song) =
+        crate::timeline::read_file(&crate::timeline::file(path)).map_err(|e| e.join("; "))?;
+    all.extend(named(&song).into_keys());
     let file = crate::sync::log_file(path);
     let log = match std::fs::read_to_string(&file) {
         Ok(log) => log,

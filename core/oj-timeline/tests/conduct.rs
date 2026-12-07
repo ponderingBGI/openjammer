@@ -3,6 +3,7 @@
 //! seeks, loops and stops, whatever the block size, and none is left on.
 
 use oj_core::{Blob, Event};
+use oj_timeline::conduct::Sound;
 use oj_timeline::song::{read, Song};
 use oj_timeline::{Conductor, Mark};
 use oj_transport::tempo::Map;
@@ -50,6 +51,10 @@ struct Run {
     input: Vec<(u64, u8, bool)>,
     /// Whether the track is armed.
     armed: bool,
+    /// What the track's `audio` gave, left and right, frame by frame.
+    sound: Vec<(f32, f32)>,
+    /// Where passes began (true) and ended, by frame of the run.
+    edges: Vec<(u64, bool)>,
 }
 
 fn settings(bpm: f32) -> Settings {
@@ -77,6 +82,8 @@ impl Run {
             room: 64,
             input: Vec::new(),
             armed: false,
+            sound: Vec::new(),
+            edges: Vec::new(),
         }
     }
 
@@ -116,6 +123,12 @@ impl Run {
                 });
                 true
             });
+        let edges = self.conductor.edges("t").iter();
+        (self.edges).extend(edges.map(|&(f, begins)| (start + f as u64, begins)));
+        let (mut left, mut right) = (vec![0.0; frames], vec![0.0; frames]);
+        self.conductor
+            .sound("t", RATE as f32, &mut left, &mut right);
+        self.sound.extend(left.into_iter().zip(right));
         self.start += frames as u64;
     }
 
@@ -618,4 +631,90 @@ fn a_note_due_when_the_tempo_changes_is_played_on_the_first_frame_after() {
     run.play(64, 64);
     assert_eq!(run.ons(), [(2_883, 62)]);
     assert_eq!(run.beats[1], 2_883);
+}
+
+/// A song of one audio clip of a sound whose frame `n` is `n` on the left
+/// and `-n` on the right, at `rate`.
+fn sound_run(clip: &str, rate: f32, settings: Settings) -> Run {
+    let hash = "cd".repeat(32);
+    let text = format!(
+        "node t track\nnode a audio sound=blob:{hash}:x.wav\nnode c clip track=\"t\" source=\"a\" {clip}"
+    );
+    let mut run = Run::new(&text, settings);
+    assert_eq!(run.conductor.sounds_wanted(), [[0xcd; 32]]);
+    let samples: Vec<f32> = (0..96_000).flat_map(|n| [n as f32, -(n as f32)]).collect();
+    let sound = Sound {
+        samples: samples.into(),
+        channels: 2,
+        rate,
+    };
+    run.conductor.give_sound([0xcd; 32], sound);
+    assert!(run.conductor.sounds_wanted().is_empty());
+    run
+}
+
+#[test]
+fn an_audio_clip_is_heard_on_the_frames_of_its_beats() {
+    // At 120 BPM a beat is 24,000 frames: the clip from beat 1 to 2 plays
+    // the sound from its frame 480 on.
+    let mut run = sound_run("at=960 len=960 start=480", 48_000.0, settings(120.0));
+    run.play(72_000, 64);
+    assert_eq!(run.sound[23_999], (0.0, 0.0));
+    assert_eq!(run.sound[24_000], (480.0, -480.0));
+    assert_eq!(run.sound[24_100], (580.0, -580.0));
+    assert_eq!(run.sound[47_999], (24_479.0, -24_479.0));
+    assert_eq!(run.sound[48_000], (0.0, 0.0));
+}
+
+#[test]
+fn a_sound_at_another_rate_plays_at_its_own_speed_and_a_seek_lands_in_it() {
+    // A sound at 24 kHz: half a frame of it to each frame of the patch.
+    let mut run = sound_run("at=0 len=3840", 24_000.0, settings(120.0));
+    run.play(100, 50);
+    assert_eq!(run.sound[2], (1.0, -1.0));
+    assert_eq!(run.sound[3], (1.5, -1.5));
+    // Put at beat 2, it plays the sound from 48,000 frames of the patch on.
+    run.block(10, &[(0, Command::Seek(2.0))]);
+    assert_eq!(run.sound[100], (24_000.0, -24_000.0));
+    // Stopped, it is silent.
+    run.block(64, &[(0, Command::Stop)]);
+    assert!(run.sound[110..].iter().all(|s| *s == (0.0, 0.0)));
+}
+
+#[test]
+fn a_pass_says_where_it_begins_and_ends_for_a_recorder() {
+    let mut s = settings(120.0);
+    s.looped = Some((0.0, 1.0));
+    let mut run = Run::new(&song(&[]), s);
+    run.armed = true;
+    run.conductor.record(true, None);
+    run.play(60_000, 64);
+    // A pass begins on the first frame; each wrap ends one and begins the
+    // next on the same frame, the end first.
+    assert_eq!(
+        run.edges,
+        [
+            (0, true),
+            (24_000, false),
+            (24_000, true),
+            (48_000, false),
+            (48_000, true)
+        ]
+    );
+    // Recording turned off between blocks ends the pass on the next frame.
+    run.conductor.record(false, None);
+    run.play(64, 64);
+    assert_eq!(run.edges.last(), Some(&(60_000, false)));
+    assert_eq!(run.edges.len(), 6);
+}
+
+#[test]
+fn a_take_being_recorded_replaces_the_sound_under_it() {
+    let mut run = sound_run("at=0 len=3840", 48_000.0, settings(120.0));
+    run.armed = true;
+    run.conductor.record(true, Some((1.0, 2.0)));
+    run.play(72_000, 64);
+    assert_eq!(run.sound[100], (100.0, -100.0));
+    assert_eq!(run.sound[30_000], (0.0, 0.0));
+    assert_eq!(run.sound[50_000], (50_000.0, -50_000.0));
 }

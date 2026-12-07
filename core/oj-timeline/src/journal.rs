@@ -8,6 +8,12 @@
 //! being recorded and every pass is in the song, the journal is removed.
 //! An engine that opens a patch and finds a journal makes the passes it
 //! holds into the song ([`crate::take::recover`]) and removes it.
+//!
+//! The sound an `audio.recorder` records for a pass is kept the same way,
+//! beside the journal in a file of its own ([`spill_file`]): its samples
+//! as 32-bit floats, little end first, one per channel for each frame,
+//! appended a few times a second by the same thread. Once the take is in
+//! the song, the file goes.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -20,7 +26,19 @@ pub fn file(patch: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
+/// Where the sound of the pass `pass` recorded is kept while it records,
+/// beside the journal `journal`.
+pub fn spill_file(journal: &Path, pass: &str) -> PathBuf {
+    let mut name = journal.as_os_str().to_owned();
+    name.push(format!(".{pass}.f32"));
+    PathBuf::from(name)
+}
+
 enum Message {
+    /// Bytes to add to the end of a file of sound.
+    Spill(PathBuf, Vec<u8>),
+    /// A file of sound is no longer needed.
+    Remove(PathBuf),
     /// Lines to add, flushed to the disk once written.
     Lines(Vec<String>),
     /// Every pass is in the song: the journal goes.
@@ -99,6 +117,20 @@ impl Journal {
         }
     }
 
+    /// Add samples to the end of the file of sound `file`.
+    pub fn spill(&mut self, file: PathBuf, samples: &[f32]) {
+        if samples.is_empty() {
+            return;
+        }
+        let bytes = samples.iter().flat_map(|s| s.to_le_bytes()).collect();
+        self.send(Message::Spill(file, bytes));
+    }
+
+    /// Remove the file of sound `file`, after what was written before.
+    pub fn remove(&mut self, file: PathBuf) {
+        self.send(Message::Remove(file));
+    }
+
     /// Wait until everything sent is on the disk.
     pub fn sync(&mut self) {
         if self.tx.is_none() {
@@ -124,6 +156,9 @@ impl Journal {
 fn write(file: &Path, rx: Receiver<Message>, say: Sender<String>) {
     let mut open: Option<std::fs::File> = None;
     let mut failed = false;
+    // The file of sound written last, kept open while it is written to.
+    let mut spilling: Option<(PathBuf, std::fs::File)> = None;
+    let mut spill_failed = false;
     while let Ok(message) = rx.recv() {
         // What waits behind it is written with it, and flushed once.
         let mut batch = vec![message];
@@ -172,10 +207,53 @@ fn write(file: &Path, rx: Receiver<Message>, say: Sender<String>) {
                     }
                 }
                 Message::Sync(done) => waiting.push(done),
+                Message::Spill(path, bytes) => {
+                    if spilling.as_ref().is_none_or(|(at, _)| *at != path) {
+                        if let Some((_, f)) = spilling.take() {
+                            let _ = f.sync_data();
+                        }
+                        let made = std::fs::OpenOptions::new()
+                            .create(true)
+                            .append(true)
+                            .open(&path);
+                        match made {
+                            Ok(f) => spilling = Some((path.clone(), f)),
+                            Err(e) if !spill_failed => {
+                                spill_failed = true;
+                                let _ = say.send(format!("{}: {e}", path.display()));
+                            }
+                            Err(_) => {}
+                        }
+                    }
+                    if let Some((at, f)) = &mut spilling {
+                        if let Err(e) = f.write_all(&bytes) {
+                            if !spill_failed {
+                                let _ = say.send(format!("{}: {e}", at.display()));
+                            }
+                            spill_failed = true;
+                        }
+                        wrote = true;
+                    }
+                }
+                Message::Remove(path) => {
+                    if spilling.as_ref().is_some_and(|(at, _)| *at == path) {
+                        spilling = None;
+                    }
+                    spill_failed = false;
+                    match std::fs::remove_file(&path) {
+                        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                            let _ = say.send(format!("{}: {e}", path.display()));
+                        }
+                        _ => {}
+                    }
+                }
             }
         }
         if wrote {
             if let Some(f) = &open {
+                let _ = f.sync_data();
+            }
+            if let Some((_, f)) = &spilling {
                 let _ = f.sync_data();
             }
         }
@@ -210,6 +288,21 @@ mod tests {
         journal.sync();
         assert_eq!(std::fs::read_to_string(&at).unwrap(), "begin t a-2 4\n");
         assert!(journal.problems().is_empty());
+        // Sound is appended to a file of its own, and removed when asked.
+        let sound = spill_file(&at, "a-2");
+        assert_eq!(sound, dir.join("set.oj.song.take.a-2.f32"));
+        journal.spill(sound.clone(), &[0.5, -0.25]);
+        journal.spill(sound.clone(), &[1.0]);
+        journal.sync();
+        let bytes = std::fs::read(&sound).unwrap();
+        let floats: Vec<f32> = bytes
+            .chunks(4)
+            .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
+            .collect();
+        assert_eq!(floats, [0.5, -0.25, 1.0]);
+        journal.remove(sound.clone());
+        journal.sync();
+        assert!(!sound.exists());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
