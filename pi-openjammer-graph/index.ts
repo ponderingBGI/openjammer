@@ -203,12 +203,16 @@ export default function register(pi: ExtensionAPI): void {
     registerGraphTool(pi, {
         name: 'add_node',
         label: 'Add OpenJammer Node',
-        description: 'Add a node of the given registry type to the OpenJammer canvas.',
+        description:
+            'Add a node of the given registry type to the OpenJammer canvas. On the core (the new engine) ' +
+            '`type` is a kind id from list_node_types (e.g. audio.lowpass), `initialData` sets its inputs by ' +
+            'name, and `id` chooses the node id so later calls of the same batch_apply can wire it.',
         promptSnippet: 'Add an OpenJammer canvas node by registry type',        parameters: Type.Object({
             type: Type.String({ description: 'OpenJammer registry node type, e.g. keyboard, instrument, effect, speaker.' }),
             position: Type.Optional(Position),
             parentId: Type.Optional(Type.Union([Type.String(), Type.Null()])),
             initialData: Type.Optional(JsonRecord),
+            id: Type.Optional(Type.String({ description: 'On the core: the new node id (a letter, then letters, digits, _ and -).' })),
         }),
     });
 
@@ -223,7 +227,7 @@ export default function register(pi: ExtensionAPI): void {
     registerGraphTool(pi, {
         name: 'update_node_data',
         label: 'Update OpenJammer Node Data',
-        description: 'Shallow-merge data into an existing OpenJammer node.',
+        description: 'Shallow-merge data into an existing OpenJammer node. On the core the keys are input names and null takes a value away.',
         promptSnippet: 'Update settings/data on an OpenJammer canvas node',
         parameters: Type.Object({ nodeId: Type.String(), data: JsonRecord }),
     });
@@ -243,7 +247,7 @@ export default function register(pi: ExtensionAPI): void {
     registerGraphTool(pi, {
         name: 'remove_connection',
         label: 'Remove OpenJammer Connection',
-        description: 'Remove a connection from the OpenJammer canvas by id.',
+        description: 'Remove a connection from the OpenJammer canvas by id. On the core its id is the input it leads to (node.port).',
         promptSnippet: 'Remove an OpenJammer canvas cable by id',
         parameters: Type.Object({ connectionId: Type.String() }),
     });
@@ -337,7 +341,10 @@ export default function register(pi: ExtensionAPI): void {
             'metered / audio is stopped. Side-effect-free. The one live read that catches ' +
             'a node which wires correctly yet outputs silence — if it reads ~0, probe again.',
         promptSnippet: "Probe a node's live output level to tell a wired-but-silent node from a working one",
-        parameters: Type.Object({ nodeId: Type.String() }),
+        parameters: Type.Object({
+            nodeId: Type.String(),
+            port: Type.Optional(Type.String({ description: 'On the core: the number output to read; else the node\'s level, or the audio.out its sound reaches.' })),
+        }),
     });
 
     registerGraphTool(pi, {
@@ -369,7 +376,10 @@ export default function register(pi: ExtensionAPI): void {
     registerGraphTool(pi, {
         name: 'update_settings',
         label: 'Update OpenJammer Settings',
-        description: 'Apply an allowlisted, reversible OpenJammer settings patch.',
+        description:
+            'Apply an allowlisted, reversible OpenJammer settings patch. On the core the engine is moved while it ' +
+            'plays: outputDevice (a name get_settings lists), sampleRate, latencyMs, themeId, defaultVelocity; ' +
+            'inputDevice may only be "off" (opening a microphone is the person\'s choice).',
         promptSnippet: 'Change safe OpenJammer settings to fix setup issues',
         parameters: Type.Object({ patch: JsonRecord }),
     });

@@ -27,6 +27,23 @@ import {
     type ExportSongArgs,
 } from './types';
 import { exportSongForAgent } from '../components/Export/agentExport';
+import { coreBinding, runCoreTool } from './coreTools';
+import type { AppliedToolResult } from './tools';
+
+/**
+ * What the agent hears of a tool run on the core: its data and one line of
+ * what happened, or, when it was refused, an error with the engine's reasons
+ * (and the data, so a batch says which call failed).
+ */
+export function bridgeAnswer(applied: AppliedToolResult): { ok: boolean; data?: unknown; error?: string } {
+    // A list stays a list, as the reads always gave it; an object gets the line of what happened.
+    const data = Array.isArray(applied.data)
+        ? applied.data
+        : applied.data !== undefined && applied.data !== null && typeof applied.data === 'object'
+          ? { summary: applied.summary, ...(applied.data as Record<string, unknown>) }
+          : { summary: applied.summary };
+    return applied.ok ? { ok: true, data } : { ok: false, error: `${applied.summary}${applied.data !== undefined ? `\n${JSON.stringify(applied.data)}` : ''}` };
+}
 
 /** Tools that only READ — safe to run here to return real state to Pi. */
 const READ_TOOLS = new Set<AgentToolName>([
@@ -73,6 +90,11 @@ export async function startBridgeListener(): Promise<(() => void) | null> {
                 result = { ok: true, data: { slug } };
             } else if (!isAgentToolName(payload.name)) {
                 throw new Error(`Unsupported OpenJammer bridge tool: ${payload.name}`);
+            } else if (coreBinding()) {
+                // On the core every tool, writes too, is answered here with what
+                // the engine said; the streamed call shares the one run.
+                const call = { name: payload.name, args: payload.args ?? {} } as AgentToolCall;
+                result = bridgeAnswer(await runCoreTool(call, 'bridge', coreBinding()!));
             } else if (payload.name === 'get_signal') {
                 // The one ASYNC read: a transient meter probe needs a poll tick to
                 // settle, so it is handled outside the synchronous applyToolCall.

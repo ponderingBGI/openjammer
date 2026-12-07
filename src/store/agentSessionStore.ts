@@ -72,6 +72,7 @@ import { createGraphStoreApi } from '../ai/graphAdapter';
 import { createPlanEnv } from '../ai/planAdapter';
 import { createEnvPort } from '../ai/envAdapter';
 import { createArrangementPort } from '../ai/arrangementAdapter';
+import { coreBinding, runCoreTool } from '../ai/coreTools';
 import type { Position } from '../engine/types';
 
 // ============================================================================
@@ -437,6 +438,19 @@ export const useAgentSessionStore = create<AgentSessionStore>()(
                                 set({ runtimeStatus: event.message });
                                 break;
                             case 'tool-call': {
+                                const core = coreBinding();
+                                if (core) {
+                                    // On the core the engine answers: the chip says so once it has.
+                                    const silent = SILENT_TOOLS.has(event.call.name);
+                                    const pending: ActionChip = { name: event.call.name, summary: 'asking the engine…', ok: true };
+                                    if (!silent) patch((a) => ({ ...a, actions: [...a.actions, pending] }));
+                                    void runCoreTool(event.call, 'stream', core).then((result) => {
+                                        if (silent) return;
+                                        const done: ActionChip = { name: event.call.name, summary: result.summary, ok: result.ok };
+                                        patch((a) => ({ ...a, actions: a.actions.map((c) => (c === pending ? done : c)) }));
+                                    });
+                                    break;
+                                }
                                 const chip = applyStreamedToolCall(event.call);
                                 if (!SILENT_TOOLS.has(event.call.name)) {
                                     patch((a) => ({ ...a, actions: [...a.actions, chip] }));
