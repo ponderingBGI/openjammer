@@ -70,6 +70,7 @@ use oj_core::{compile, diff, Clock, Const, Doc, Kinds, Op, Patch, Slot, Stamped}
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
@@ -311,8 +312,9 @@ enum Said {
     /// A line from a client, with the moment it arrived.
     Line(u64, String, Instant),
     Left(u64),
-    /// The patch file holds this text now, and nobody here wrote it.
-    File(String),
+    /// The patch file was saved by something else: the text it holds now
+    /// is the one known.
+    File,
     /// The song file was saved by something else: the text it holds now
     /// is the one known.
     Song,
@@ -366,6 +368,12 @@ struct Service {
     path: PathBuf,
     /// The text of the patch file as this service last read or wrote it.
     text: Arc<Mutex<String>>,
+    /// How many saves of the patch file the watcher has read into the known
+    /// text, counted while the text is held, and how many of them the patch
+    /// that runs has taken in. Between the two the known text is ahead of
+    /// the patch that runs.
+    saves: Arc<AtomicU64>,
+    saves_taken: u64,
     /// The same for the song file beside it.
     song_text: Arc<Mutex<String>>,
     patch: Patch,
@@ -700,6 +708,7 @@ pub fn serve(
     let (tx, rx) = mpsc::channel();
     let text = Arc::new(Mutex::new(text));
     let song_text = Arc::new(Mutex::new(song_text));
+    let saves = Arc::new(AtomicU64::new(0));
     greet_at(door, tx.clone(), secret.clone(), false);
     let web = web_door(path);
     if let Some(address) = &options.ws {
@@ -718,12 +727,15 @@ pub fn serve(
         path.clone(),
         options.kinds.clone(),
         [text.clone(), song_text.clone()],
+        saves.clone(),
         fingerprint(&kinds::roots(Some(path), &options.kinds)),
         tx.clone(),
     );
     let mut service = Service {
         path: path.clone(),
         text,
+        saves,
+        saves_taken: 0,
         song_text,
         patch: loaded.patch,
         library: loaded.library,
@@ -1041,6 +1053,7 @@ fn look_at_files(
     path: PathBuf,
     extra: Vec<PathBuf>,
     [known, song_known]: [Arc<Mutex<String>>; 2],
+    saves: Arc<AtomicU64>,
     mut kinds_were: Vec<(PathBuf, u64, Option<SystemTime>)>,
     tx: Sender<Said>,
 ) {
@@ -1082,8 +1095,11 @@ fn look_at_files(
         // A file that is still being saved is looked at again next time.
         if let Ok(Some(text)) = saved(&path, &known) {
             known.clone_from(&text);
+            // Counted while the text is held: an op that comes before the
+            // service hears of this save sees that its patch is behind.
+            saves.fetch_add(1, Ordering::SeqCst);
             drop(known);
-            if tx.send(Said::File(text)).is_err() {
+            if tx.send(Said::File).is_err() {
                 return;
             }
         } else {
@@ -3037,17 +3053,30 @@ impl Service {
                     self.end_listing(client, listed.clone());
                 }
             }
-            Said::File(text) => match self.reload(&text) {
-                Ok(()) => {
-                    self.tell_all("reloaded");
-                    self.stamp_edits();
-                }
-                Err(problems) => {
-                    for problem in problems {
-                        self.tell_all(&format!("problem {problem}"));
+            // The patch as it is known now: an op since the save was read
+            // took the save in first and is newer than it, so there is
+            // nothing left to take over and nothing older to go back to.
+            Said::File => {
+                let text = {
+                    let known = self.text.lock().unwrap_or_else(|e| e.into_inner());
+                    let saves = self.saves.load(Ordering::SeqCst);
+                    let behind = saves != self.saves_taken;
+                    self.saves_taken = saves;
+                    behind.then(|| known.clone())
+                };
+                match text.map(|text| self.reload(&text)) {
+                    Some(Ok(())) => {
+                        self.tell_all("reloaded");
+                        self.stamp_edits();
                     }
+                    Some(Err(problems)) => {
+                        for problem in problems {
+                            self.tell_all(&format!("problem {problem}"));
+                        }
+                    }
+                    None => {}
                 }
-            },
+            }
             // The song as it is known now: an op since the save was read
             // holds the save and is newer than it.
             Said::Song => {
@@ -4273,7 +4302,14 @@ impl Service {
             if let Some(text) = &text {
                 known.clone_from(text);
             }
-            text
+            // A save the watcher read and the service has not heard of yet
+            // is in the known text and not in the patch that runs: it is
+            // taken in here, and the word of it that comes later finds
+            // nothing left to do.
+            let saves = self.saves.load(Ordering::SeqCst);
+            let behind = saves != self.saves_taken;
+            self.saves_taken = saves;
+            text.or_else(|| behind.then(|| known.clone()))
         };
         let Some(text) = saved else { return Ok(()) };
         match self.reload(&text) {
