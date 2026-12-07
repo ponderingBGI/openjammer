@@ -162,6 +162,8 @@ impl Client {
                 no if no == "refused" => return (false, answer),
                 said if said.starts_with("played ") || said.starts_with("midi opened ") => {}
                 said if said.starts_with("midi closed ") => {}
+                said if said.starts_with("midi plugged ")
+                    || said.starts_with("midi unplugged ") => {}
                 said if said.starts_with("problem ") => {}
                 // Said to everyone at most once a second when the card was
                 // given silence: the test that cares asks `audio`.
@@ -1058,6 +1060,126 @@ fn bind_writes_the_next_control_into_the_map_as_an_op_that_undoes() {
     assert!(client.ask("note m on 41 0.5").0);
     let text = std::fs::read_to_string(&patch).unwrap();
     assert!(!text.contains("k4="), "{text}");
+    client.ask("stop");
+    served.join().unwrap();
+}
+
+#[test]
+fn notes_lists_the_inputs_before_a_midi_in_and_opens_none_until_one_wants_them() {
+    let scratch = Scratch::new("discover");
+    let patch = scratch.write("p.oj", "node s keys.in\n");
+    let devices = oj::midi::Virtual::default();
+    let served = serve_here(&patch, &devices);
+    let mut client = Client::new(&patch);
+    devices.plug("Alpha");
+    // Asking for the inputs starts looking for them, with no midi.in.
+    let (ok, said) = client.ask("notes");
+    assert!(ok, "{said:?}");
+    let came = (0..20)
+        .map(|_| client.next())
+        .find(|line| line.starts_with("midi plugged"));
+    assert_eq!(came.as_deref(), Some("midi plugged 1 \"Alpha\""));
+    let (ok, said) = client.ask("notes");
+    assert!(ok, "{said:?}");
+    assert_eq!(said[1..], ["midi 1 \"Alpha\""]);
+    std::thread::sleep(Duration::from_millis(600));
+    assert!(!devices.is_open("Alpha"), "listed, not opened");
+    devices.plug("Bravo");
+    devices.unplug("Alpha");
+    let mut told = (0..40)
+        .map(|_| client.next())
+        .filter(|line| line.starts_with("midi "))
+        .take(2)
+        .collect::<Vec<_>>();
+    told.sort();
+    assert_eq!(
+        told,
+        ["midi plugged 1 \"Bravo\"", "midi unplugged \"Alpha\""]
+    );
+    // A midi.in wants them: now they are opened.
+    assert!(client.ask("node m midi.in name=\"Bravo\"").0);
+    until("Bravo is opened", || devices.is_open("Bravo"));
+    client.ask("stop");
+    served.join().unwrap();
+}
+
+#[test]
+fn a_map_saved_while_a_control_is_bound_stays_in_the_map() {
+    let scratch = Scratch::new("bindsave");
+    let patch = scratch.write("p.oj", "node m midi.in map=\"k1=74\"\n");
+    let devices = oj::midi::Virtual::default();
+    let served = serve_here(&patch, &devices);
+    let mut client = Client::new(&patch);
+    let map_of = |text: &str| {
+        let line = text
+            .lines()
+            .rev()
+            .find(|l| l.starts_with("set m.map "))
+            .unwrap_or("");
+        line.trim_start_matches("set m.map ")
+            .trim_matches('"')
+            .to_string()
+    };
+    let mut map = "k1=74".to_string();
+    for round in 0..5 {
+        assert!(client.ask(&format!("bind m.k{}", round + 2)).0);
+        // Something else saves a map, and the control comes before the
+        // engine has looked at the file again.
+        map.push_str(&format!(" f{}=3{round}", round % 4 + 1));
+        let mut text = std::fs::read_to_string(&patch).unwrap();
+        text.push_str(&format!("set m.map \"{map}\"\n"));
+        std::fs::write(&patch, &text).unwrap();
+        let (ok, said) = client.ask(&format!("note m cc 2{round} 1"));
+        assert!(ok, "{said:?}");
+        let text = std::fs::read_to_string(&patch).unwrap();
+        map = map_of(&text);
+        assert!(
+            map.contains(&format!("f{}=3{round}", round % 4 + 1))
+                && map.contains(&format!("k{}=2{round}", round + 2)),
+            "round {round}: {text}"
+        );
+    }
+    client.ask("stop");
+    served.join().unwrap();
+}
+
+#[test]
+fn bind_hears_what_its_node_hears_and_every_wait_that_ends_is_said() {
+    let scratch = Scratch::new("bindends");
+    let patch = scratch.write(
+        "p.oj",
+        "node m midi.in channel=2\nnode w midi.in\nnode t text.join\nwire t.text -> w.map\n",
+    );
+    let devices = oj::midi::Virtual::default();
+    let served = serve_here(&patch, &devices);
+    let mut client = Client::new(&patch);
+    // A map a wire gives is not bound into.
+    let (ok, said) = client.ask("bind w.k1");
+    assert!(!ok && said.iter().any(|l| l.contains("wire")), "{said:?}");
+    // A control on a channel the node does not hear binds nothing.
+    assert!(client.ask("bind m.k1").0);
+    let (ok, said) = client.ask("note m cc 21 1 channel=1");
+    assert!(ok, "{said:?}");
+    assert!(!said.iter().any(|l| l.starts_with("bound ")), "{said:?}");
+    // Asking for another output ends the first wait, and says so.
+    assert_eq!(
+        client.ask("bind m.k2"),
+        (
+            true,
+            vec!["unbound m.k1".to_string(), "binding m.k2".to_string()]
+        )
+    );
+    // Taking back the old one leaves the new one waiting.
+    assert_eq!(
+        client.ask("bind m.k1 off"),
+        (true, vec!["binding m.k1 off".to_string()])
+    );
+    let (ok, said) = client.ask("note m cc 22 1 channel=2");
+    assert!(ok, "{said:?}");
+    assert!(
+        said.iter().any(|l| l.starts_with("bound m.k2 22 ")),
+        "{said:?}"
+    );
     client.ask("stop");
     served.join().unwrap();
 }

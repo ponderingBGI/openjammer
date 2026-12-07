@@ -2061,10 +2061,28 @@ impl Service {
     /// Start looking for MIDI devices once the patch has a `midi.in` node.
     fn want_midi(&mut self) {
         let program = self.player.engine().program();
-        if self.midi.is_none() && program.kinds.iter().any(|k| k == "midi.in") {
-            let make = self.midi_maker.clone();
-            self.midi = Some(Midi::start(make.unwrap_or_else(|| Arc::new(midi::system))));
+        if !program.kinds.iter().any(|k| k == "midi.in") {
+            return;
         }
+        match &self.midi {
+            Some(midi) => midi.open(),
+            None => self.midi = Some(Midi::start(self.midi_backend(), true)),
+        }
+    }
+
+    /// Start looking for MIDI inputs, for a client that asks for them
+    /// (`notes`) before the patch has a `midi.in`: they are listed, and
+    /// none is opened until a `midi.in` wants them.
+    fn list_midi(&mut self) {
+        if self.midi.is_none() {
+            self.midi = Some(Midi::start(self.midi_backend(), false));
+        }
+    }
+
+    /// The backend MIDI inputs come from: the system's, or a test's.
+    fn midi_backend(&self) -> midi::Maker {
+        let make = self.midi_maker.clone();
+        make.unwrap_or_else(|| Arc::new(midi::system))
     }
 
     /// Take in what the MIDI devices played and what changed among them.
@@ -2110,6 +2128,12 @@ impl Service {
                     let notes = &mut self.player.sandbox.notes;
                     notes.let_go(now, To::Device(device), Play::Release, true);
                     lines.push(format!("midi closed {}", Const::Text(name)));
+                }
+                Seen::Plugged(n, name) => {
+                    lines.push(format!("midi plugged {n} {}", Const::Text(name)));
+                }
+                Seen::Unplugged(name) => {
+                    lines.push(format!("midi unplugged {}", Const::Text(name)));
                 }
                 Seen::Problem(problem) => lines.push(format!("problem {problem}")),
             }
@@ -2248,13 +2272,35 @@ impl Service {
                 "'{output}' is no output a map gives: {outputs}"
             )]);
         }
-        // A node waits for one control at a time: the last asked counts.
-        let waited = self.binding.iter().position(|(n, _)| n == node);
-        let waited = waited.map(|at| self.binding.remove(at));
         if on {
+            // A map a wire gives is not the constant a binding writes.
+            let wired = self
+                .patch
+                .wires
+                .iter()
+                .any(|w| w.to.node == node && w.to.port == "map");
+            if wired {
+                return Err(vec![format!(
+                    "the map of '{node}' comes through a wire: unwire {node}.map to bind its controls"
+                )]);
+            }
+            // A node waits for one control at a time: the last asked counts,
+            // and every client stops showing the one it replaces.
+            let waited = self.binding.iter().position(|(n, _)| n == node);
+            let waited = waited.map(|at| self.binding.remove(at));
+            if let Some((node, was)) = waited.filter(|(_, was)| was != output) {
+                self.tell_all(&format!("unbound {node}.{was}"));
+            }
             self.binding.push((node.to_string(), output.to_string()));
             return Ok(vec![format!("binding {port}")]);
         }
+        // Only that output's wait is taken back: a later ask for another
+        // output of the node has replaced it already.
+        let waited = self
+            .binding
+            .iter()
+            .position(|(n, o)| n == node && o == output);
+        let waited = waited.map(|at| self.binding.remove(at));
         // Every client stops showing it waiting; nobody hears anything when
         // it was not.
         if let Some((node, output)) = waited {
@@ -2270,8 +2316,7 @@ impl Service {
             Some(Const::Number(n)) => n.round() as usize,
             _ => 0,
         };
-        let channel = number("channel");
-        if c.is_some_and(|c| channel != 0 && c as usize + 1 != channel) {
+        if !self.hears_channel(node, c) {
             return false;
         }
         let notes = &self.player.sandbox.notes;
@@ -2284,6 +2329,16 @@ impl Service {
                 n => notes.listed.get(n - 1) == Some(&device),
             },
         }
+    }
+
+    /// Whether a `midi.in` node hears channel `c` (0 to 15) by its `channel`
+    /// as the patch has it: 0, or none set, hears every channel.
+    fn hears_channel(&self, node: &str, c: Option<u8>) -> bool {
+        let channel = match self.constant(node, "channel") {
+            Some(Const::Number(n)) => n.round() as usize,
+            _ => 0,
+        };
+        !c.is_some_and(|c| channel != 0 && c as usize + 1 != channel)
     }
 
     /// A controller moved or a key pressed, on a device or sent to a node:
@@ -2301,19 +2356,26 @@ impl Service {
             .binding
             .iter()
             .position(|(node, _)| match (to, device) {
-                (Some(to), _) => to == node,
+                (Some(to), _) => to == node && self.hears_channel(node, Some(c)),
                 (None, Some(device)) => self.hears(node, device, Some(c)),
                 (None, None) => false,
             });
         let Some(at) = found else { return };
         let (node, output) = self.binding.remove(at);
-        let was = match self.constant(&node, "map") {
-            Some(Const::Text(text)) => text,
-            _ => String::new(),
-        };
-        let map = crate::notes::map_with(&was, &output, mapped);
-        let op = format!("set {node}.map {}", Const::Text(map));
-        match self.op(&op) {
+        // The map is read and written in one turn of the patch, after a save
+        // not seen yet is taken in: what that save mapped stays mapped.
+        let made = crate::turn(&self.path)
+            .map_err(|e| vec![format!("{}: {e}", self.path.display())])
+            .and_then(|_turn| {
+                self.catch_up("the control was not bound")?;
+                let was = match self.constant(&node, "map") {
+                    Some(Const::Text(text)) => text,
+                    _ => String::new(),
+                };
+                let map = crate::notes::map_with(&was, &output, mapped);
+                self.ops_in_turn(&[format!("set {node}.map {}", Const::Text(map))])
+            });
+        match made {
             Ok(undo) => {
                 let undo = undo
                     .first()
@@ -2322,10 +2384,14 @@ impl Service {
                 let undo = undo.to_string();
                 self.tell_all(&format!("bound {node}.{output} {} {undo}", mapped.word()));
             }
-            Err(why) => self.tell_all(&format!(
-                "problem {node}.{output} could not be bound: {}",
-                why.join("; ")
-            )),
+            Err(why) => {
+                self.tell_all(&format!(
+                    "problem {node}.{output} could not be bound: {}",
+                    why.join("; ")
+                ));
+                // The wait is over: nobody shows it any more.
+                self.tell_all(&format!("unbound {node}.{output}"));
+            }
         }
     }
 
@@ -3059,8 +3125,11 @@ impl Service {
             .filter(|hash| !self.lacking.contains_key(*hash))
             .map(|hash| format!("missing {}", crate::blobs::describe(hash, named.get(hash))))
             .collect();
+        // Bytes a client said it sends for the library (`keep`) are named by
+        // nothing, and keep coming whatever the edit was.
+        let keeping = &self.keeping;
         self.arriving
-            .retain(|(_, hash), _| lacking.contains_key(hash));
+            .retain(|key, _| lacking.contains_key(&key.1) || keeping.contains(key));
         self.lacking = lacking;
         self.unsaid.extend(new);
     }
@@ -3646,6 +3715,7 @@ impl Service {
                 self.rate
             )]),
             ["notes"] => {
+                self.list_midi();
                 let counts = self.player.sandbox.notes.counts();
                 let ms = counts.most_late as f64 * 1000.0 / self.rate as f64;
                 let mut lines = vec![format!(
@@ -3653,8 +3723,13 @@ impl Service {
                     counts.taken, counts.late, counts.waiting
                 )];
                 if let Some(midi) = &self.midi {
+                    let listing = !midi.opens();
                     for (n, device) in midi.listed.iter().enumerate() {
                         let name = midi.names.get(device).cloned();
+                        // Listed only, no input is open: each by its name.
+                        let name = name.or_else(|| {
+                            listing.then(|| midi.listed_names.get(n).cloned()).flatten()
+                        });
                         let name = name.unwrap_or_else(|| "(not open)".into());
                         lines.push(format!("midi {} {}", n + 1, Const::Text(name)));
                     }
