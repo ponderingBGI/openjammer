@@ -10,7 +10,7 @@
  *   requests were sent, so requests are matched first-in, first-out;
  * - events the engine says to every client at any time: `op`, `layout`,
  *   `value`, `failed`, `print`, `problem`, `reloaded`, `audio muted|unmuted`,
- *   `underrun`, `played`, `midi opened|closed`, `missing`, `recorded` (a
+ *   `underrun`, `played`, `midi opened|closed|plugged|unplugged`, `missing`, `recorded` (a
  *   recorder's take), `record on|off` and `took` (the timeline's recording), and for plugins `stopped`, `note`, `editor`, `edited`,
  *   `exposed`, `hidden`, `learned`, `unlearned`; `kept` (bytes kept for the library),
  *   `bound` and `unbound` (a `midi.in` control bound); `transport <node> ...` when a transport
@@ -618,10 +618,11 @@ export class CoreSession {
                 return;
             }
             case 'midi': {
-                // `midi opened <n> "<name>"` and `midi closed "<name>"` are news;
+                // `midi opened <n> "<name>"` and `midi closed "<name>"` are news, and
+                // `plugged` / `unplugged` the same while inputs are only listed;
                 // `midi <n> "<name>"` answers `notes`.
-                const opened = /^opened (\d+) (.*)$/.exec(rest);
-                const closed = /^closed (.*)$/.exec(rest);
+                const opened = /^(?:opened|plugged) (\d+) (.*)$/.exec(rest);
+                const closed = /^(?:closed|unplugged) (.*)$/.exec(rest);
                 if (opened) this.emit('midi', true, unquoteText(opened[2]!), Number(opened[1]));
                 else if (closed) this.emit('midi', false, unquoteText(closed[1]!));
                 else this.waiting[0]?.lines.push(said);
@@ -711,7 +712,7 @@ export class CoreSession {
                 return;
             case 'kept':
                 // Answers a `keep` whose bytes are there already, and is said to everyone once sent ones are.
-                if (this.waiting[0]?.line.startsWith('keep ')) this.waiting[0].lines.push(said);
+                if (rest && this.waiting[0]?.line.startsWith(`keep ${rest} `)) this.waiting[0].lines.push(said);
                 if (rest) this.emit('kept', rest);
                 return;
             case 'bound': {
@@ -1025,7 +1026,8 @@ export class CoreSession {
      */
     async keepBlob(hash: string, bytes: Uint8Array, progress?: (sent: number) => void): Promise<CoreAnswer> {
         const asked = await this.request(`keep ${hash} ${bytes.length}`);
-        if (!asked.ok || asked.lines.some((l) => l.head === 'kept')) return asked;
+        // Only a `kept` of this hash says its bytes are there: another's is someone else's upload.
+        if (!asked.ok || asked.lines.some((l) => l.head === 'kept' && l.rest.trim() === hash)) return asked;
         return this.sendBlob(hash, bytes, progress);
     }
 
@@ -1039,7 +1041,9 @@ export class CoreSession {
         const inputs: Array<{ n: number; name: string }> = [];
         for (const line of answer.lines) {
             const found = line.head === 'midi' ? /^(\d+) (.*)$/.exec(line.rest) : null;
-            if (found) inputs.push({ n: Number(found[1]), name: unquoteText(found[2]!) });
+            const name = found ? unquoteText(found[2]!) : '';
+            // An input there that could not be opened keeps its number, and is no input to choose.
+            if (found && name !== '(not open)') inputs.push({ n: Number(found[1]), name });
         }
         return inputs;
     }

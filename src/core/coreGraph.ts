@@ -163,9 +163,11 @@ export interface CoreGraphBinding {
     model(): CoreModel;
     /**
      * Add a node of any core kind, at a position or (without one) under
-     * everything. Resolves to its id, or null when refused.
+     * everything, at the level the canvas shows. `constants` are inputs set
+     * as written (`sample` to `blob:<hash>:kick.wav`). Resolves to its store
+     * id (`g/sample` inside a group), or null when refused.
      */
-    addKind(kind: string, position?: Position, sets?: ReadonlyMap<string, number>): Promise<string | null>;
+    addKind(kind: string, position?: Position, sets?: ReadonlyMap<string, number>, constants?: ReadonlyMap<string, string>): Promise<string | null>;
     /**
      * Put a node of a kind on a sound wire (named by the input it leads to),
      * between its two nodes, as one edit and one undo step: the wire goes, the
@@ -1020,7 +1022,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         model,
         hub,
         stats,
-        async addKind(kind, position, sets = new Map()) {
+        async addKind(kind, position, sets = new Map(), constants = new Map()) {
             if (!session.kinds.has(kind)) {
                 refuse(`the engine does not know the kind '${kind}'`);
                 return null;
@@ -1038,6 +1040,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             }
             const claimed = reservedOf(levelOf(level));
             const { id, lines } = addNodeLines(level.model, kind, position, sets, claimed);
+            for (const [port, constant] of constants) lines[0] += ` ${port}=${constant}`;
             claimed.add(id);
             enqueue({ build: () => scopedLines(level.kind, keepPlaces(level, lines)), record: true, label: `Add ${kind}` });
             await this.idle();

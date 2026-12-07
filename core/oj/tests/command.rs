@@ -52,7 +52,11 @@ impl Scratch {
     fn write(&self, path: &str, text: &str) -> String {
         let full = self.0.join(path);
         std::fs::create_dir_all(full.parent().unwrap()).unwrap();
-        std::fs::write(&full, text).unwrap();
+        // Written beside and moved in, as an editor saves: a served engine
+        // that looks at the file meanwhile never reads it half written.
+        let beside = full.with_extension("writing");
+        std::fs::write(&beside, text).unwrap();
+        std::fs::rename(&beside, &full).unwrap();
         full.display().to_string()
     }
 
@@ -4068,7 +4072,11 @@ fn blobs_lists_the_project_library_and_keep_adds_to_it_without_naming() {
         let mut said = Vec::new();
         loop {
             let mut answer = String::new();
-            read.read_line(&mut answer).unwrap();
+            let read_bytes = read.read_line(&mut answer).unwrap();
+            assert!(
+                read_bytes > 0,
+                "the server closed the connection before ok or refused"
+            );
             let answer = answer.trim_end().to_string();
             if answer == "ok" || answer == "refused" {
                 return (answer == "ok", said);
@@ -4105,6 +4113,54 @@ fn blobs_lists_the_project_library_and_keep_adds_to_it_without_naming() {
     assert!(oj(&["tell", &patch, "blobs"])
         .out
         .contains(&format!("stored {hat_hex} {} here", hat.len())));
+}
+
+#[test]
+fn an_edit_between_the_pieces_of_a_kept_blob_lets_none_of_them_go() {
+    use std::io::{BufRead, Write};
+    let scratch = Scratch::new("blob-keep-edit");
+    let patch = scratch.write("song.oj", SAMPLER);
+    let _serving = Serving::start_with(&[("OJ_BLOBS", "")], &patch, &[]);
+    until("it answers", || oj(&["tell", &patch, "check"]).ok);
+    let hat = wav_file(1, 48_000, false, &[0.125; 100]);
+    let hex = oj::hash::hex(&oj::hash::of(&hat));
+    let (read, mut write) = oj::serve::connect(Path::new(&patch)).unwrap();
+    let mut read = std::io::BufReader::new(read);
+    let mut ask = |line: &str| {
+        write.write_all(format!("{line}\n").as_bytes()).unwrap();
+        write.flush().unwrap();
+        let mut said = Vec::new();
+        loop {
+            let mut answer = String::new();
+            let read_bytes = read.read_line(&mut answer).unwrap();
+            assert!(
+                read_bytes > 0,
+                "the server closed the connection before ok or refused"
+            );
+            let answer = answer.trim_end().to_string();
+            if answer == "ok" || answer == "refused" {
+                return (answer == "ok", said);
+            }
+            said.push(answer);
+        }
+    };
+    assert!(ask(&format!("keep {hex} {}", hat.len())).0);
+    let half = hat.len() / 2;
+    let (ok, said) = ask(&format!(
+        "blob {hex} {} 0 {}",
+        hat.len(),
+        oj::ws::base64(&hat[..half])
+    ));
+    assert!(ok, "{said:?}");
+    // Someone edits the patch while the bytes are on their way.
+    assert!(oj(&["tell", &patch, "node more ctl.lfo"]).ok);
+    let (ok, said) = ask(&format!(
+        "blob {hex} {} {half} {}",
+        hat.len(),
+        oj::ws::base64(&hat[half..])
+    ));
+    assert!(ok && said.contains(&format!("kept {hex}")), "{said:?}");
+    assert_eq!(std::fs::read(format!("{patch}.blobs/{hex}")).unwrap(), hat);
 }
 
 #[test]

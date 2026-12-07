@@ -189,11 +189,24 @@ export function songTransportDriven(): boolean {
     return songTransport !== null;
 }
 
-/** When the song ends, played from `tick` at its tempo, with the slop the executor's end timer has. */
+/** When the core transport's count-in, asked with the last play, is over (on `visualNow`'s clock). */
+let countInUntilMs = 0;
+
+/** How long the core transport counts in before playing from `tick`: its bars of the meter there, at its tempo. */
+function countInMs(arr: Arrangement, tick: number, bars: number): number {
+    if (bars <= 0) return 0;
+    const map = buildTempoMap(arr);
+    const ppq = arr.ppq ?? 960;
+    const [perBar, unit] = arr.timeSignature ?? [4, 4];
+    const quarter = (tickToSample(map, tick + ppq) - tickToSample(map, tick)) / map.sample_rate;
+    return bars * perBar * (4 / unit) * quarter * 1000;
+}
+
+/** When the song ends, played from `tick` at its tempo after what is left of a count-in, with the slop the executor's end timer has. */
 function endsInMs(arr: Arrangement, tick: number): number {
     const map = buildTempoMap(arr);
     const left = tickToSample(map, arrangementLengthTicks(arr)) - tickToSample(map, tick);
-    return Math.max(0, left / map.sample_rate) * 1000 + 80;
+    return Math.max(0, left / map.sample_rate) * 1000 + Math.max(0, countInUntilMs - visualNow()) + 80;
 }
 
 function loopsNow(arr: Arrangement): boolean {
@@ -223,6 +236,7 @@ function startPreview(arr: Arrangement, playheadTick: number, onEnd: () => void,
     clearEndTimer();
     if (songTransport) {
         songTransport.play(arr, playheadTick);
+        countInUntilMs = visualNow() + countInMs(arr, playheadTick, useArrangementStore.getState().countInBars);
         if (!loopsNow(arr)) endTimer = setTimeout(onEnd, endsInMs(arr, playheadTick));
         return [];
     }
@@ -255,8 +269,9 @@ function startPreview(arr: Arrangement, playheadTick: number, onEnd: () => void,
 function republishPreview(arr: Arrangement, playheadTick: number, onEnd: () => void): void {
     clearEndTimer();
     // The engine plays the song as it is now from its next block: only the end moves.
+    // A take it records runs past the song's end until Stop, so it has none.
     if (songTransport) {
-        if (!loopsNow(arr)) endTimer = setTimeout(onEnd, endsInMs(arr, playheadTick));
+        if (!loopsNow(arr) && !useArrangementStore.getState().isRecording) endTimer = setTimeout(onEnd, endsInMs(arr, playheadTick));
         return;
     }
     try {
@@ -1023,8 +1038,11 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
                 }
                 // The punch is the song's punch range, taken when recording starts.
                 const arr = get().arrangement;
-                if (on && get().loopEnabled && arr) songTransport.loop(arr, false);
+                const unlooped = on && get().loopEnabled;
+                if (unlooped && arr) songTransport.loop(arr, false);
                 set({ punchEnabled: on, loopEnabled: on ? false : get().loopEnabled, loopOn: on ? false : get().loopOn });
+                // Playing on without its loop, the song ends where it ends.
+                if (unlooped && arr && get().isPlaying) republishPreview(arr, get().currentTick(), () => get().haltAtEnd());
                 return;
             }
             set({ punchEnabled: on, loopEnabled: on ? false : get().loopEnabled });
@@ -1108,7 +1126,10 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
                     return;
                 }
                 const arr = state.arrangement;
-                const startTick = state.currentTick();
+                // From where a seek not answered yet goes, as a play starts.
+                const startTick = state.transportPending === 'seek' && state.pendingSeekSample !== null
+                    ? sampleToTick(buildTempoMap(arr), state.pendingSeekSample)
+                    : state.currentTick();
                 const punch = state.punchEnabled
                     ? arr.locations?.find((location) => location.kind === 'punch' && location.endTick !== undefined)
                     : undefined;
@@ -1190,7 +1211,9 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
             const arr = state.arrangement;
             if (!arr) return;
             const map = buildTempoMap(arr);
-            const tick = Math.max(0, Math.min(sampleToTick(map, frame.sample), arrangementLengthTicks(arr)));
+            // A take on the core records past the song's end: its playhead goes there too.
+            const end = state.isRecording && songTransport ? Infinity : arrangementLengthTicks(arr);
+            const tick = Math.max(0, Math.min(sampleToTick(map, frame.sample), end));
             // This frame post-dates the command, so the send -> first-ack window
             // is over and the stale-frame guard has done its whole job. Left
             // armed it would go on dropping every later `motion: 0` at that
@@ -1222,7 +1245,7 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
             const elapsedSamples = Math.max(0, visualNow() - transportFrameAtMs) * map.sample_rate / 1000;
             return Math.min(
                 sampleToTick(map, state.transportSample + elapsedSamples),
-                arrangementLengthTicks(arrangement),
+                state.isRecording && songTransport ? Infinity : arrangementLengthTicks(arrangement),
             );
         },
     };

@@ -32,7 +32,7 @@
 import { setSongTransportDriver, songTransportDriven, useArrangementStore, type SongTransportDriver } from '../store/arrangementStore';
 import { buildTempoMap, tickToSample } from '../song/tempoMap';
 import type { Arrangement, ArrangementClip, ArrangementTrack, AudioSource, Location, LocationKind, MidiSource, Source } from '../song/types';
-import type { CoreSession } from './CoreSession';
+import type { CoreAnswer, CoreSession } from './CoreSession';
 import { cloneDoc, emptyDoc, formatNumber, parseConst, quoteText, splitRef, type CoreConst, type CoreDoc, type CoreNode } from './protocol';
 import { firstTransport, isRolling, parseTransportLine, TRANSPORT_KIND, type CoreTransportStatus } from './coreTransport';
 import { useCoreRuntime } from './coreRuntime';
@@ -151,7 +151,7 @@ export function songFromArrangement(arr: Arrangement, names?: SongNames, header?
                 ['start', clip.sourceStart ? int(clip.sourceStart) : null],
                 ['mute', clip.mute ? '1' : null],
                 ['name', clip.name ? quoteText(clip.name) : null],
-                ['layer', clip.layerIndex ? int(clip.layerIndex) : null],
+                ['layer', clip.layerIndex ? formatNumber(clip.layerIndex) : null],
             ]));
         });
     });
@@ -664,7 +664,9 @@ export function attachCoreSong(session: CoreSession): () => void {
     /** Track nodes asked for and not made yet, to arm once they are. */
     const armWhenMade = new Map<string, 'midi' | 'audio'>();
     /** Passes the engine recorded, waiting for their clip to be in the arrangement to get an undo step. */
-    let tookWaiting: Array<{ track: string; clip: string; source: string }> = [];
+    let tookWaiting: Array<{ track: string; clip: string; source: string; made: boolean }> = [];
+    /** Sound sources the engine made since its last `took`: a take made the one it names only if it is among them. */
+    const soundsMade = new Set<string>();
 
     const transportNode = (): string | null => firstTransport(session.patch);
 
@@ -719,11 +721,19 @@ export function attachCoreSong(session: CoreSession): () => void {
         });
     };
 
-    const patchEdit = (lines: string[], then?: () => void) => {
-        if (!lines.length) return;
+    /**
+     * Edit the patch after what is queued before. Ops made from the patch
+     * (`lines` as a function) are made when the edit's turn comes, from the
+     * patch as the edits before it left it: two arms asked at once make one
+     * input between them, not two.
+     */
+    const patchEdit = (lines: string[] | (() => string[]), then?: () => void) => {
+        if (Array.isArray(lines) && !lines.length) return;
         queue = queue.then(async () => {
             if (disposed) return;
-            const result = await session.edit(lines);
+            const ops = typeof lines === 'function' ? lines() : lines;
+            if (!ops.length) return;
+            const result = await session.edit(ops);
             if (disposed) return;
             if (!result.ok) useArrangementStore.setState({ transportError: `The patch refused: ${result.reasons.join('; ')}` });
             else then?.();
@@ -778,7 +788,7 @@ export function attachCoreSong(session: CoreSession): () => void {
         for (const [node, as] of [...armWhenMade]) {
             if (session.patch.nodes.get(node)?.kind !== TRACK_KIND) continue;
             armWhenMade.delete(node);
-            patchEdit(as === 'audio' ? armAudioLines(session.patch, node, true) : armLines(session.patch, node, true));
+            patchEdit(() => (as === 'audio' ? armAudioLines(session.patch, node, true) : armLines(session.patch, node, true)));
         }
         const state = store.getState();
         const armed = [...armedTracks(session.patch), ...[...armWhenMade.keys()].map(arrangementId)].sort();
@@ -804,8 +814,9 @@ export function attachCoreSong(session: CoreSession): () => void {
             const clip = track?.clips.find((item) => item.id === clipId);
             const source = arr.sources?.[sourceId];
             if (!track || !clip || !source) return true;
-            // A sound is one source however many takes recorded the same bytes: undo keeps it while another clip plays it.
-            const shared = arr.tracks.some((item) => item.clips.some((other) => other.sourceId === sourceId && other.id !== clipId));
+            // A sound is one source however many takes recorded the same bytes: undo keeps it while another clip
+            // plays it, and keeps one that was in the song before the take.
+            const shared = !take.made || arr.tracks.some((item) => item.clips.some((other) => other.sourceId === sourceId && other.id !== clipId));
             useHistoryStore.getState().record(
                 shared
                     ? [{ domain: 'arrangement', verb: { kind: 'addClip', trackId, clip } }]
@@ -877,6 +888,12 @@ export function attachCoreSong(session: CoreSession): () => void {
         }
         asked.clear();
         adopt();
+        // The first song read is a document opened, which arms nothing: the
+        // patch says what is armed.
+        syncRecording();
+        // Whether the engine records already (another client started it
+        // before this page came): its answer is told as any `record` line.
+        void session.request('record');
         // Where the transport is, now that there is a song to show it on.
         if (status) frame(status.position, isRolling(status.state));
     };
@@ -922,8 +939,10 @@ export function attachCoreSong(session: CoreSession): () => void {
                 return null;
             }
             // A track that records sound is armed for it: by its recorder, or as asked.
-            const audio = as === 'audio' || (as === undefined && trackRecorder(session.patch, node) !== null);
-            patchEdit(audio ? armAudioLines(session.patch, node, on) : armLines(session.patch, node, on));
+            patchEdit(() => {
+                const audio = as === 'audio' || (as === undefined && trackRecorder(session.patch, node) !== null);
+                return audio ? armAudioLines(session.patch, node, on) : armLines(session.patch, node, on);
+            });
             return null;
         },
         record: (arr, tick, punch) => {
@@ -931,18 +950,45 @@ export function attachCoreSong(session: CoreSession): () => void {
             if (!node) throw new Error('the patch has no ctl.transport: add one on the canvas, or add a track here and one is made');
             const ppq = arr.ppq ?? PPQ;
             const range = punch && punch.endTick > punch.startTick ? ` punch=${formatNumber(punch.startTick / ppq)}-${formatNumber(punch.endTick / ppq)}` : '';
+            // A pause (a Stop, another document opened) or a detach before it
+            // plays cancels it; recording the engine began for it is ended.
+            const generation = ++playGeneration;
+            const cancelled = () => disposed || generation !== playGeneration;
             queue = queue.then(async () => {
+                if (cancelled()) return;
                 const answer = await session.request(`record on${range}`);
                 if (!answer.ok) {
-                    useArrangementStore.setState({ isRecording: false, isPlaying: false, transportPending: null, recordError: `Recording could not start: ${answer.reasons.join('; ')}` });
+                    if (!cancelled()) useArrangementStore.setState({ isRecording: false, isPlaying: false, transportPending: null, recordError: `Recording could not start: ${answer.reasons.join('; ')}` });
                     return;
                 }
-                await session.transport(`seek ${formatNumber(tick / ppq)}`, node);
-                await session.transport('play', node);
+                // A seek or play refused (the transport went) ends the
+                // recording the engine began, and says why.
+                const refused = (why: CoreAnswer) => {
+                    if (!cancelled()) useArrangementStore.setState({ isRecording: false, isPlaying: false, transportPending: null, recordError: `Recording could not start: ${why.reasons.join('; ') || 'the transport refused'}` });
+                };
+                if (!cancelled()) {
+                    const seek = await session.transport(`seek ${formatNumber(tick / ppq)}`, node);
+                    if (!seek.ok) {
+                        refused(seek);
+                        await session.request('record off');
+                        return;
+                    }
+                }
+                if (cancelled()) {
+                    await session.request('record off');
+                    return;
+                }
+                const play = await session.transport('play', node);
+                if (!play.ok) {
+                    refused(play);
+                    await session.request('record off');
+                }
             });
         },
         stopRecording: () => {
             const node = transportNode();
+            // A start still waiting in the queue does not start.
+            playGeneration += 1;
             queue = queue.then(async () => {
                 await session.request('record off');
                 if (node) await session.transport('pause', node);
@@ -954,7 +1000,7 @@ export function attachCoreSong(session: CoreSession): () => void {
                 useArrangementStore.setState({ clickEnabled: false, transportError: 'The click follows a ctl.transport: add a track here, or a transport on the canvas.' });
                 return;
             }
-            patchEdit(clickLines(session.patch, node, on));
+            patchEdit(() => clickLines(session.patch, node, on));
         },
         countIn: (bars) => {
             const node = transportNode();
@@ -963,7 +1009,7 @@ export function attachCoreSong(session: CoreSession): () => void {
                 return;
             }
             // A count-in is heard even with the click off.
-            if (bars > 0) patchEdit(clickLines(session.patch, node, clickOn(session.patch, node)));
+            if (bars > 0) patchEdit(() => clickLines(session.patch, node, clickOn(session.patch, node)));
             void session.transport(`count ${bars}`, node);
         },
     };
@@ -991,7 +1037,8 @@ export function attachCoreSong(session: CoreSession): () => void {
         }),
         session.on('songReloaded', () => void read()),
         session.on('took', (track, clip, source) => {
-            tookWaiting.push({ track, clip, source });
+            tookWaiting.push({ track, clip, source, made: soundsMade.has(source) || !source.startsWith('src_3aaudio_3a') });
+            soundsMade.clear();
             settleTakes();
         }),
         session.on('record', (on) => {
@@ -1009,7 +1056,10 @@ export function attachCoreSong(session: CoreSession): () => void {
                 store.setState({ isRecording: true, recordStartTick: tick, recordingBindings: bindings });
             }
         }),
-        session.on('song', () => settle()),
+        session.on('song', (op) => {
+            if (op.op === 'node' && op.kind === 'audio') soundsMade.add(op.id);
+            settle();
+        }),
         session.on('op', (op) => {
             if (op.op === 'node' || op.op === 'del' || op.op === 'kind') followPosition();
             if (op.op === 'wire' || op.op === 'unwire' || op.op === 'del' || op.op === 'node' || op.op === 'kind') refreshBindings();

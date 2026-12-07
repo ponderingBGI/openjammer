@@ -22,6 +22,7 @@ import { CoreSession } from '../CoreSession';
 import { NodeSocket } from './nodeSocket';
 import { _resetCoreModeForTests } from '../coreSwitch';
 import { docFromLines, type CoreDoc } from '../protocol';
+import { dropOnCanvas, sampleInputOf } from '../coreLibrary';
 
 const CORE = join(process.cwd(), 'core');
 const OJ = ['target/debug/oj', 'target/release/oj'].map((path) => join(CORE, path)).find((path) => existsSync(path));
@@ -161,6 +162,14 @@ describe.skipIf(!OJ)('groups on a served patch', () => {
         expect(inner().nodes.get('lfo')?.kind).toBe('ctl.lfo');
         expect(read(kindFile('patch.oj.layout')).nodes.get('lfo')?.sets.get('y')).toBe('400');
         expect(patch().nodes.has('lfo')).toBe(true); // the one at the top is another node
+
+        // A sample from the library dropped here is made here too, not at the top.
+        const sample = await dropOnCanvas(binding, `blob:${'e'.repeat(64)}:pad.wav`, { x: 80, y: 500 });
+        await settle();
+        expect(sample).toBe('group/sample');
+        expect(inner().nodes.get('sample')?.kind).toBe('audio.sample');
+        expect(patch().nodes.has('sample')).toBe(false);
+        expect(sampleInputOf(binding, 'group/sample')).toBe('sample');
 
         store().moveNodes(new Map([['group/lfo', { x: 60, y: 420 }]]));
         await settle();
