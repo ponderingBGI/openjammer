@@ -54,6 +54,9 @@ struct Run {
     raw: Vec<(u64, Event)>,
     /// Whether the track is armed.
     armed: bool,
+    /// Whether the track is armed as it runs, when that is other than its
+    /// transport was told: an arm wired from something its transport makes.
+    play_armed: Option<bool>,
     /// What the track's `audio` gave, left and right, frame by frame.
     sound: Vec<(f32, f32)>,
     /// Where passes began (true) and ended, by frame of the run.
@@ -86,6 +89,7 @@ impl Run {
             input: Vec::new(),
             raw: Vec::new(),
             armed: false,
+            play_armed: None,
             sound: Vec::new(),
             edges: Vec::new(),
         }
@@ -121,7 +125,7 @@ impl Run {
         }));
         input.sort_by_key(|(f, _)| *f);
         let input: Vec<Event> = input.into_iter().map(|(_, e)| e).collect();
-        let armed = self.armed;
+        let armed = self.play_armed.unwrap_or(self.armed);
         self.conductor
             .play("t", true, &input, armed, &mut |event: Event| {
                 if given == room {
@@ -139,7 +143,7 @@ impl Run {
                 true
             });
         let edges = self.conductor.edges("t").iter();
-        (self.edges).extend(edges.map(|&(f, begins)| (start + f as u64, begins)));
+        (self.edges).extend(edges.map(|&(f, begins, _)| (start + f as u64, begins)));
         let (mut left, mut right) = (vec![0.0; frames], vec![0.0; frames]);
         self.conductor
             .sound("t", RATE as f32, &mut left, &mut right);
@@ -432,7 +436,7 @@ fn an_armed_track_records_each_note_on_the_beat_of_its_frame() {
     assert_eq!(
         got,
         [
-            Mark::Begin { beat: 0.0 },
+            Mark::Begin { beat: 0.0, pass: 1 },
             Mark::On {
                 beat: beat(5),
                 key: 60,
@@ -488,7 +492,7 @@ fn a_punch_records_only_inside_it_and_the_track_plays_outside_it() {
     assert_eq!(
         got,
         [
-            Mark::Begin { beat: 1.5 },
+            Mark::Begin { beat: 1.5, pass: 1 },
             Mark::On {
                 beat: 2.0,
                 key: 62,
@@ -531,7 +535,7 @@ fn a_change_of_tempo_while_recording_keeps_one_pass() {
     run.play(24_000, 64);
     let got = marks(&mut run);
     assert!(
-        matches!(got[0], Mark::Begin { beat } if beat == 0.0),
+        matches!(got[0], Mark::Begin { beat, .. } if beat == 0.0),
         "{got:?}"
     );
     assert!(matches!(got[1], Mark::On { key: 60, .. }), "{got:?}");
@@ -557,7 +561,7 @@ fn a_loop_records_a_pass_each_time_round() {
     assert_eq!(
         got,
         [
-            Mark::Begin { beat: 0.0 },
+            Mark::Begin { beat: 0.0, pass: 1 },
             Mark::On {
                 beat: 0.5,
                 key: 60,
@@ -568,7 +572,7 @@ fn a_loop_records_a_pass_each_time_round() {
                 key: 60
             },
             Mark::End { beat: 2.0 },
-            Mark::Begin { beat: 0.0 },
+            Mark::Begin { beat: 0.0, pass: 2 },
             Mark::On {
                 beat: 0.5,
                 key: 62,
@@ -599,7 +603,10 @@ fn a_stop_ends_the_pass_where_it_stopped_and_the_recording() {
     run.block(64, &[(32, Command::Stop)]);
     let got = marks(&mut run);
     let to = (24_000.0 + 32.0) / 24_000.0;
-    assert_eq!(got, [Mark::Begin { beat: 0.0 }, Mark::End { beat: to }]);
+    assert_eq!(
+        got,
+        [Mark::Begin { beat: 0.0, pass: 1 }, Mark::End { beat: to }]
+    );
     assert!(run.conductor.stopped_recording());
     assert!(!run.conductor.recording().0);
     let _ = at;
@@ -861,7 +868,7 @@ fn a_track_taken_away_while_it_records_ends_its_pass() {
     run.play(24_000, 64);
     run.conductor.prepare(&[]);
     let marks = marks(&mut run);
-    assert_eq!(marks.first(), Some(&Mark::Begin { beat: 0.0 }));
+    assert_eq!(marks.first(), Some(&Mark::Begin { beat: 0.0, pass: 1 }));
     assert_eq!(marks.last(), Some(&Mark::End { beat: 1.0 }));
 }
 
@@ -910,4 +917,57 @@ fn a_stop_after_a_play_in_one_block_stops_the_recording() {
     run.block(64, &[(0, Command::Play), (32, Command::Stop)]);
     assert!(!run.conductor.recording().0);
     assert!(run.conductor.stopped_recording());
+}
+
+#[test]
+fn a_note_played_in_and_let_go_by_a_note_on_of_no_velocity_is_held_while_that_waits() {
+    let mut run = Run::new("node t track\n", settings(120.0));
+    run.raw = vec![(10, on_channel(61, true, 3))];
+    run.play(64, 64);
+    // Its end is a note-on of no velocity, which the full output refuses.
+    run.room = 0;
+    let mut end = on_channel(61, true, 3);
+    end.data[1] = 0;
+    run.raw = vec![(70, end)];
+    run.play(64, 64);
+    let held = run.conductor.held("t");
+    assert_eq!(held.len(), 1);
+    assert_eq!(held[0].data[0] >> 16 & 0xf, 3);
+    assert_eq!(held[0].data[0] >> 8 & 0x7f, 61);
+}
+
+#[test]
+fn a_note_that_begins_after_a_punch_that_ends_inside_its_block_ends_when_it_ends() {
+    // The punch is beat 1 to 1.002 (frames 24,000 to 24,048), inside one
+    // block of 100; the note goes from tick 962 (frame 24,050) to beat 2.
+    let mut run = Run::new(&song(&[(962, 958, 50)]), settings(120.0));
+    run.armed = true;
+    run.conductor.record(true, Some((1.0, 1.002)));
+    run.play(60_000, 100);
+    assert_eq!(run.ons(), [(24_050, 50)]);
+    assert_eq!(run.offs(), [(48_000, 50)]);
+}
+
+#[test]
+fn a_track_whose_arm_comes_after_its_transport_ran_records_as_its_transport_played() {
+    // The note at beat 1 falls on the first frame of a block whose arm its
+    // transport read as off, and the track as on: it plays, and is not
+    // recorded over in that block.
+    let mut run = Run::new(&song(&[(960, 480, 50)]), settings(120.0));
+    run.conductor.record(true, None);
+    run.play(24_000, 64);
+    run.play_armed = Some(true);
+    run.play(64, 64);
+    assert_eq!(run.ons(), [(24_000, 50)]);
+    assert!(marks(&mut run).is_empty());
+    // From the next block both know: the pass begins, and the note gives way.
+    run.armed = true;
+    run.play_armed = None;
+    run.play(64, 64);
+    let got = marks(&mut run);
+    assert!(
+        matches!(got.first(), Some(Mark::Begin { beat, pass: 1 }) if (*beat - 24_064.0 / 24_000.0).abs() < 1e-9),
+        "{got:?}"
+    );
+    assert_eq!(run.offs(), [(24_064, 50)]);
 }

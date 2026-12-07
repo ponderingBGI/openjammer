@@ -62,11 +62,16 @@ pub fn change(file: &Path, ops: &[Op]) -> Result<Changed, Vec<String>> {
 /// Apply the ops `build` makes of the song as it is in the file's turn, so
 /// that what they say (its ticks, its layers, what it has already) is the
 /// song they change: what [`commit`] made, or nothing when they are none.
+/// The turn is `turn` when one is held already, or waited for.
 pub fn change_with(
     file: &Path,
+    turn: Option<crate::Turn>,
     build: impl FnOnce(&Patch) -> Result<Vec<Op>, Vec<String>>,
 ) -> Result<Option<Committed>, Vec<String>> {
-    let turn = crate::turn(file).map_err(|e| vec![format!("{}: {e}", file.display())])?;
+    let turn = match turn {
+        Some(turn) => turn,
+        None => crate::turn(file).map_err(|e| vec![format!("{}: {e}", file.display())])?,
+    };
     let (text, song) = read_file(file)?;
     let ops = build(&song)?;
     if ops.is_empty() {
@@ -248,19 +253,27 @@ pub fn give_sounds(conductor: &mut Conductor, store: &mut crate::blobs::Store) -
 /// Put the sound a recorder recorded for a pass into the song file, as
 /// [`commit`] does a pass's notes, once its bytes are in `blobs`: a song
 /// never names a sound that is not there. `oj blob gc` takes the song's
-/// turn too, so the bytes are not taken away between the look and the
-/// change.
+/// turn too, and may have taken away bytes kept before this turn that no
+/// song named yet: `bytes`, when given, are kept again here, in the turn
+/// that names them.
 pub fn commit_sound(
     file: &Path,
     blobs: &Path,
     pass: &oj_timeline::take::Pass,
     kept: &Kept,
+    bytes: Option<&[u8]>,
+    turn: Option<crate::Turn>,
 ) -> Result<Option<Committed>, Vec<String>> {
-    change_with(file, |song| {
+    change_with(file, turn, |song| {
         let ops = pass.sound_ops(song, &take_name(song), kept);
         let stored = blobs.join(crate::hash::hex(&kept.hash));
         if !ops.is_empty() && !stored.is_file() {
-            return Err(vec![format!("its sound is not in {}", blobs.display())]);
+            let put = bytes.map(|bytes| crate::blobs::put_in(blobs, bytes));
+            match put {
+                Some(Ok(hash)) if hash == kept.hash => {}
+                Some(Err(why)) => return Err(vec![why]),
+                _ => return Err(vec![format!("its sound is not in {}", blobs.display())]),
+            }
         }
         Ok(ops)
     })
@@ -276,8 +289,9 @@ pub type Committed = (crate::Turn, String, Patch, Vec<Op>);
 pub fn commit(
     file: &Path,
     pass: &oj_timeline::take::Pass,
+    turn: Option<crate::Turn>,
 ) -> Result<Option<Committed>, Vec<String>> {
-    change_with(file, |song| Ok(pass.ops(song, &take_name(song))))
+    change_with(file, turn, |song| Ok(pass.ops(song, &take_name(song))))
 }
 
 /// A unique start for the names of the passes recorded from now on.
@@ -319,7 +333,14 @@ pub fn recover(patch: &Path) -> Recovered {
             }
         }
     };
+    // What is put in the song now is said so in the journal when it stays,
+    // so that another try does not put it there again after someone took it
+    // away.
+    let in_song = std::cell::RefCell::new(Vec::new());
     let kept_for_later = |mut said: Vec<String>| {
+        if let Err(e) = oj_timeline::journal::add(&journal, &in_song.borrow()) {
+            said.push(format!("{}: {e}", journal.display()));
+        }
         said.push(format!(
             "{} and what is kept beside it stay for another try",
             journal.display()
@@ -331,14 +352,24 @@ pub fn recover(patch: &Path) -> Recovered {
     let mut said = Vec::new();
     let mut spills = Vec::new();
     for pass in oj_timeline::take::recover(&text) {
-        let mut committed =
-            commit(&song, &pass).map(|made| made.map(|_| format!("{}.clip", pass.id)));
+        let notes = commit(&song, &pass, None);
+        if notes.is_ok() {
+            in_song
+                .borrow_mut()
+                .push(oj_timeline::take::kept_line(&pass.id, false));
+        }
+        let mut committed = notes.map(|made| made.map(|_| format!("{}.clip", pass.id)));
         // Its sound, from what was kept of it beside the journal.
         if let Some(recorded) = &pass.sound {
             let spill = oj_timeline::journal::spill_file(&journal, &pass.id);
             match recover_sound(patch, &spill, recorded) {
-                Ok(Some(kept)) => {
-                    let sound = commit_sound(&song, &blobs, &pass, &kept);
+                Ok(Some((kept, wav))) => {
+                    let sound = commit_sound(&song, &blobs, &pass, &kept, Some(&wav), None);
+                    if sound.is_ok() {
+                        in_song
+                            .borrow_mut()
+                            .push(oj_timeline::take::kept_line(&pass.id, true));
+                    }
                     committed = match (committed, sound) {
                         (Err(e), _) | (_, Err(e)) => Err(e),
                         (Ok(_), Ok(Some(_))) => Ok(Some(pass.sound_clip())),
@@ -391,13 +422,13 @@ pub fn recover(patch: &Path) -> Recovered {
 }
 
 /// The sound kept beside a journal for a pass, made a WAV file and kept
-/// beside the patch: what the song says of it, or nothing when none was
-/// kept.
+/// beside the patch: what the song says of it and the WAV file's bytes, or
+/// nothing when none was kept.
 fn recover_sound(
     patch: &Path,
     spill: &Path,
     recorded: &oj_timeline::take::Recorded,
-) -> Result<Option<Kept>, String> {
+) -> Result<Option<(Kept, Vec<u8>)>, String> {
     let bytes = match std::fs::read(spill) {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -414,5 +445,6 @@ fn recover_sound(
     let wav = crate::wav::bytes(&samples, channels, recorded.rate).map_err(|e| e.to_string())?;
     let hash = crate::blobs::put_in(&crate::blobs::own_dir(patch), &wav)?;
     let own = recorded.recorder.rsplit('/').next().unwrap_or_default();
-    kept(hash, &format!("{own}.wav"), &wav).map(Some)
+    let kept = kept(hash, &format!("{own}.wav"), &wav)?;
+    Ok(Some((kept, wav)))
 }

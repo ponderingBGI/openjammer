@@ -178,9 +178,7 @@ pub fn turn(path: &Path) -> std::io::Result<Turn> {
 }
 
 /// Take the turn at `path` if nobody holds it, without waiting: `None`
-/// when it is held. An engine serving a patch holds the one of
-/// [`serving`] for as long as it serves, and the system lets go of it when
-/// the engine ends, however it ends.
+/// when it is held.
 pub fn try_turn(path: &Path) -> std::io::Result<Option<Turn>> {
     let file = lock_file(path)?;
     match file.try_lock() {
@@ -190,12 +188,49 @@ pub fn try_turn(path: &Path) -> std::io::Result<Option<Turn>> {
     }
 }
 
-/// What an engine serving the patch at `patch` holds the turn of: no file
-/// is made there, only its lock.
-pub fn serving(patch: &Path) -> PathBuf {
-    let mut name = patch.as_os_str().to_owned();
+/// The file an engine serving the patch at `patch` holds the lock of for
+/// as long as it serves: `<patch>.serving`, in the patch's folder as the
+/// system names it, so that every engine that opens the patch there finds
+/// the same file, whatever its `HOME` or working folder, and whatever
+/// link to the folder it came by. The file stays when the engine ends:
+/// taking it away could let two engines lock two files of one name.
+pub fn serving(patch: &Path) -> std::io::Result<PathBuf> {
+    let folder = patch.parent().filter(|p| !p.as_os_str().is_empty());
+    let folder = std::fs::canonicalize(folder.unwrap_or(Path::new(".")))?;
+    let mut name = patch.file_name().unwrap_or_default().to_owned();
     name.push(".serving");
-    PathBuf::from(name)
+    Ok(folder.join(name))
+}
+
+/// Take the turn at serving the patch at `patch` if no engine holds it,
+/// without waiting: `None` when one does. The system lets go of it when
+/// the engine ends, however it ends. In a folder where no file can be made
+/// it is a lock kept with the others ([`turn`]), which only engines that
+/// share a `HOME` share.
+pub fn try_serve(patch: &Path) -> std::io::Result<Option<Turn>> {
+    let at = serving(patch)?;
+    let beside = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&at);
+    let file = match beside {
+        Ok(file) => file,
+        Err(e)
+            if matches!(
+                e.kind(),
+                std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ReadOnlyFilesystem
+            ) =>
+        {
+            lock_file(&at)?
+        }
+        Err(e) => return Err(e),
+    };
+    match file.try_lock() {
+        Ok(()) => Ok(Some(Turn(file))),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+        Err(std::fs::TryLockError::Error(e)) => Err(e),
+    }
 }
 
 /// The file whose lock stands for `path`.

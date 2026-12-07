@@ -15,7 +15,8 @@
 //! appended a few times a second by the same thread. Once the take is in
 //! the song, the file goes.
 
-use std::io::Write;
+use std::collections::BTreeMap;
+use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 
@@ -136,7 +137,9 @@ impl Journal {
     }
 
     /// Wait until everything sent is on the disk: why it is not, when it
-    /// could not be flushed or did not get there in five seconds.
+    /// could not be flushed or did not get there in five seconds, or when
+    /// a file that was sent something could not be opened or written and
+    /// has been neither cleared nor removed since.
     pub fn sync(&mut self) -> Result<(), String> {
         if self.tx.is_none() {
             return Ok(());
@@ -173,7 +176,10 @@ fn write(file: &Path, rx: Receiver<Message>, say: Sender<String>) {
     let mut failed = false;
     // The file of sound written last, kept open while it is written to.
     let mut spilling: Option<(PathBuf, std::fs::File)> = None;
-    let mut spill_failed = false;
+    // Files that something sent to could not reach, and why: said once,
+    // and answered to every sync until the file is cleared or removed,
+    // so that nothing that was never written is said to be on the disk.
+    let mut lost: BTreeMap<PathBuf, String> = BTreeMap::new();
     // Files written to and not flushed yet: tried again until they are.
     let mut unflushed: Vec<(PathBuf, std::fs::File)> = Vec::new();
     // Why the last flush failed, while one has.
@@ -211,27 +217,43 @@ fn write(file: &Path, rx: Receiver<Message>, say: Sender<String>) {
                         if stale {
                             options.write(true).truncate(true);
                         } else {
-                            options.append(true);
+                            options.read(true).append(true);
                         }
-                        match options.open(file) {
+                        // A journal kept from an engine killed while it
+                        // wrote a line ends in part of one: that part goes,
+                        // so that the next line is not joined to it.
+                        let opened = options
+                            .open(file)
+                            .and_then(|mut f| whole_lines(&mut f, !stale).map(|()| f));
+                        match opened {
                             Ok(f) => {
                                 stale = false;
                                 open = Some(f)
                             }
                             Err(e) => {
                                 failed = true;
-                                let _ = say.send(format!("{}: {e}", file.display()));
+                                let why = format!("{}: {e}", file.display());
+                                let _ = say.send(why.clone());
+                                lost.insert(file.to_path_buf(), why);
                             }
                         }
+                    }
+                    if failed {
+                        // Lines that cannot follow what failed are lost too.
+                        lost.entry(file.to_path_buf()).or_insert_with(|| {
+                            format!("{}: lines were not written", file.display())
+                        });
                     }
                     if let Some(f) = &mut open {
                         let mut text = lines.join("\n");
                         text.push('\n');
                         if let Err(e) = f.write_all(text.as_bytes()) {
+                            let why = format!("{}: {e}", file.display());
                             if !failed {
-                                let _ = say.send(format!("{}: {e}", file.display()));
+                                let _ = say.send(why.clone());
                             }
                             failed = true;
+                            lost.entry(file.to_path_buf()).or_insert(why);
                         }
                         wrote = true;
                     }
@@ -240,6 +262,8 @@ fn write(file: &Path, rx: Receiver<Message>, say: Sender<String>) {
                     open = None;
                     unflushed.retain(|(at, _)| at != file);
                     failed = false;
+                    // What it lost is in the song.
+                    lost.remove(file);
                     match std::fs::remove_file(file) {
                         Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
                             if !stale {
@@ -265,21 +289,27 @@ fn write(file: &Path, rx: Receiver<Message>, say: Sender<String>) {
                             .open(&path);
                         match made {
                             Ok(f) => spilling = Some((path.clone(), f)),
-                            Err(e) if !spill_failed => {
-                                spill_failed = true;
-                                let _ = say.send(format!("{}: {e}", path.display()));
+                            Err(e) => {
+                                if !lost.contains_key(&path) {
+                                    let why = format!("{}: {e}", path.display());
+                                    let _ = say.send(why.clone());
+                                    lost.insert(path.clone(), why);
+                                }
                             }
-                            Err(_) => {}
                         }
                     }
-                    if let Some((at, f)) = &mut spilling {
-                        if let Err(e) = f.write_all(&bytes) {
-                            if !spill_failed {
-                                let _ = say.send(format!("{}: {e}", at.display()));
+                    match &mut spilling {
+                        Some((at, f)) if *at == path => {
+                            if let Err(e) = f.write_all(&bytes) {
+                                if !lost.contains_key(at) {
+                                    let why = format!("{}: {e}", at.display());
+                                    let _ = say.send(why.clone());
+                                    lost.insert(at.clone(), why);
+                                }
                             }
-                            spill_failed = true;
+                            wrote = true;
                         }
-                        wrote = true;
+                        _ => {}
                     }
                 }
                 Message::Remove(path) => {
@@ -287,7 +317,8 @@ fn write(file: &Path, rx: Receiver<Message>, say: Sender<String>) {
                         spilling = None;
                     }
                     unflushed.retain(|(at, _)| *at != path);
-                    spill_failed = false;
+                    // What it lost is in the song, or given up.
+                    lost.remove(&path);
                     match std::fs::remove_file(&path) {
                         Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
                             let _ = say.send(format!("{}: {e}", path.display()));
@@ -333,17 +364,55 @@ fn write(file: &Path, rx: Receiver<Message>, say: Sender<String>) {
             }
         }
         for done in waiting {
-            let answer = match (&unflushed_why, stale) {
-                (Some(why), _) => Err(why.clone()),
-                (None, true) => Err(format!(
+            let answer = match (&unflushed_why, lost.values().next(), stale) {
+                (Some(why), _, _) | (None, Some(why), _) => Err(why.clone()),
+                (None, None, true) => Err(format!(
                     "{}: holds only takes in the song, and could not be removed",
                     file.display()
                 )),
-                (None, false) => Ok(()),
+                (None, None, false) => Ok(()),
             };
             let _ = done.send(answer);
         }
     }
+}
+
+/// Add `lines` to the journal `file` that is there, at once and not by
+/// the thread of a [`Journal`]: after its last whole line, flushed to the
+/// disk.
+pub fn add(file: &Path, lines: &[String]) -> std::io::Result<()> {
+    if lines.is_empty() {
+        return Ok(());
+    }
+    let mut f = std::fs::OpenOptions::new()
+        .read(true)
+        .append(true)
+        .open(file)?;
+    whole_lines(&mut f, true)?;
+    let mut text = lines.join("\n");
+    text.push('\n');
+    f.write_all(text.as_bytes())?;
+    f.sync_data()
+}
+
+/// Cut a journal opened to be added to back to its last whole line, when
+/// `kept` (it was not just emptied): a line cut short by an engine that was
+/// killed while it wrote is not finished by the lines that come next.
+fn whole_lines(f: &mut std::fs::File, kept: bool) -> std::io::Result<()> {
+    if !kept {
+        return Ok(());
+    }
+    let mut bytes = Vec::new();
+    f.seek(std::io::SeekFrom::Start(0))?;
+    f.read_to_end(&mut bytes)?;
+    let whole = bytes
+        .iter()
+        .rposition(|&b| b == b'\n')
+        .map_or(0, |at| at + 1);
+    if whole < bytes.len() {
+        f.set_len(whole as u64)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -421,6 +490,60 @@ mod tests {
         journal.write(vec!["begin t a-2 4".into()]);
         journal.sync().unwrap();
         assert_eq!(std::fs::read_to_string(&at).unwrap(), "begin t a-2 4\n");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_line_a_killed_engine_left_cut_short_goes_before_the_next_is_added() {
+        let dir = std::env::temp_dir().join(format!("oj-journal-torn-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let at = dir.join("set.oj.song.take");
+        // Kept from an engine killed in the middle of `end bass 12`.
+        std::fs::write(&at, "begin bass a-1 0\non bass 0.5 60 1\nend bass 1").unwrap();
+        let mut journal = Journal::new(at.clone());
+        journal.write(vec!["begin keys b-1 8".into()]);
+        journal.sync().unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&at).unwrap(),
+            "begin bass a-1 0\non bass 0.5 60 1\nbegin keys b-1 8\n"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn what_could_not_be_written_is_not_said_to_be_on_the_disk() {
+        let dir = std::env::temp_dir().join(format!("oj-journal-lost-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let at = dir.join("set.oj.song.take");
+        let sound = spill_file(&at, "a-1");
+        // A folder where the sound goes: it cannot be opened as a file.
+        std::fs::create_dir_all(&sound).unwrap();
+        let mut journal = Journal::new(at.clone());
+        journal.write(vec!["begin t a-1 0".into()]);
+        journal.spill(sound.clone(), &[0.5]);
+        assert!(
+            journal.sync().is_err(),
+            "a sound never written is on the disk"
+        );
+        assert!(!journal.problems().is_empty());
+        // Still not, while nothing more is sent.
+        assert!(journal.sync().is_err());
+        // Once the pass is in the song, its sound is no longer needed.
+        std::fs::remove_dir(&sound).unwrap();
+        journal.remove(sound.clone());
+        journal.sync().unwrap();
+        // Lines the journal could not take are not on the disk either.
+        journal.clear();
+        journal.sync().unwrap();
+        std::fs::create_dir_all(&at).unwrap();
+        journal.write(vec!["begin t a-2 4".into()]);
+        assert!(
+            journal.sync().is_err(),
+            "lines never written are on the disk"
+        );
+        std::fs::remove_dir(&at).unwrap();
+        journal.clear();
+        journal.sync().unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

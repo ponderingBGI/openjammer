@@ -100,6 +100,10 @@ pub enum Mark {
     Begin {
         /// Where.
         beat: f64,
+        /// Which pass, counted from 1 by the conductor across its tracks
+        /// and never given twice: the number its track's `start` carries to
+        /// a recorder, so that the recorder's take is known for this pass.
+        pass: u32,
     },
     /// A key went down.
     On {
@@ -246,8 +250,14 @@ struct Player {
     lost: usize,
     /// The stretches of sound to play in this block.
     segments: Vec<Segment>,
-    /// Where passes began (true) and ended in this block, by frame.
-    edges: Vec<(u32, bool)>,
+    /// Where passes began (true) and ended in this block, by frame, each
+    /// with its pass.
+    edges: Vec<(u32, bool, u32)>,
+    /// The pass it records or recorded last.
+    pass: u32,
+    /// Its arm was said for this block before its transport ran: what
+    /// its transport played knows it, and what it records follows that.
+    arm_said: bool,
     /// A pass ended between blocks: its end is said on the next block's
     /// first frame.
     ended_between: bool,
@@ -274,6 +284,8 @@ impl Player {
             lost: 0,
             segments: Vec::with_capacity(SEGMENTS),
             edges: Vec::with_capacity(EDGES),
+            pass: 0,
+            arm_said: false,
             ended_between: false,
         }
     }
@@ -303,7 +315,7 @@ impl Player {
     /// Say that a pass begins (true) or ends on `frame` of this block.
     fn edge(&mut self, frame: usize, begins: bool) {
         if self.edges.len() < EDGES {
-            self.edges.push((frame as u32, begins));
+            self.edges.push((frame as u32, begins, self.pass));
         }
     }
 
@@ -410,6 +422,8 @@ pub struct Conductor {
     /// The marks of tracks that went while they recorded, their passes
     /// ended, for the host to read.
     orphans: Vec<(String, Mark)>,
+    /// The last pass begun by any of its tracks.
+    passes: u32,
 }
 
 /// What a velocity on a note event is, from 0 to 1.
@@ -529,9 +543,9 @@ impl Conductor {
     }
 
     /// Where the passes of the track node `node` began (true) and ended in
-    /// the block that ran last, by frame, in order: for its `start` and
-    /// `stop` outputs.
-    pub fn edges(&self, node: &str) -> &[(u32, bool)] {
+    /// the block that ran last, by frame, in order, each with its pass (see
+    /// [`Mark::Begin`]): for its `start` and `stop` outputs.
+    pub fn edges(&self, node: &str) -> &[(u32, bool, u32)] {
         (self.players.iter().find(|p| p.node == node)).map_or(&[], |p| p.edges.as_slice())
     }
 
@@ -620,6 +634,7 @@ impl Conductor {
     pub fn arm(&mut self, node: &str, armed: bool) {
         if let Some(player) = self.players.iter_mut().find(|p| p.node == node) {
             player.armed = armed;
+            player.arm_said = true;
         }
     }
 
@@ -705,7 +720,12 @@ impl Conductor {
         let Some(player) = self.players.iter_mut().find(|p| p.node == node) else {
             return;
         };
-        player.armed = armed;
+        // The arm its transport played by, when it was said, is the one it
+        // records by too: one value for the block.
+        if !std::mem::take(&mut player.arm_said) {
+            player.armed = armed;
+        }
+        let armed = player.armed;
         player.edges.clear();
         if std::mem::take(&mut player.ended_between) {
             player.edge(0, false);
@@ -737,7 +757,12 @@ impl Conductor {
                         _ => beat,
                     };
                     player.capturing = true;
-                    player.mark(Mark::Begin { beat: begin });
+                    self.passes = self.passes.checked_add(1).unwrap_or(1);
+                    player.pass = self.passes;
+                    player.mark(Mark::Begin {
+                        beat: begin,
+                        pass: player.pass,
+                    });
                     player.edge(f, true);
                 }
                 while next < input.len() && input[next].frame as usize <= f {
@@ -834,10 +859,15 @@ impl Conductor {
                 ((e.data[0] >> 8) & 0x7f) as u8,
             )
         };
+        // A note-on of no velocity lets go as an off does.
+        let lets_go = |e: &Event| {
+            let status = (e.data[0] >> 20) & 0xf;
+            status == 0x8 || (status == 0x9 && velocity_of(e) <= 0.0)
+        };
         let offs = player
             .queue
             .iter()
-            .filter(|q| (q.event.data[0] >> 20) & 0xf == 0x8)
+            .filter(|q| lets_go(&q.event))
             .map(|q| channel_key(&q.event));
         let mut held: Vec<(u8, u8)> = (player.sounding.iter().map(|s| (0, s.key)))
             .chain(player.live.iter().copied())
@@ -971,8 +1001,20 @@ impl Follower for Conductor {
                     });
                 }
             }
-            if let Some(cut) = cut {
-                player.release_all(cut);
+            // What is on where the take begins is let go there: what began
+            // before it, not what begins after a punch that ends in the
+            // stretch, which ends when it ends.
+            if let (Some(cut), Some((a, _))) = (cut, replaced) {
+                let mut i = 0;
+                while i < player.sounding.len() {
+                    let note = player.sounding[i];
+                    if map.frame_at(note.on) < a {
+                        player.sounding.swap_remove(i);
+                        player.push(cut, 0, note_off(0, note.key));
+                    } else {
+                        i += 1;
+                    }
+                }
             }
             // The stretches of its sound that the playhead runs through,
             // where its own sound is not replaced by what it records.

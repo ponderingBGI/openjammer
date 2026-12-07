@@ -466,6 +466,8 @@ struct Service {
     /// A save of the song this engine has not taken in yet, as last read,
     /// and since when it reads so.
     song_seen: Option<(String, Instant)>,
+    /// Since when the song file has read as no UTF-8 text, while it does.
+    song_unreadable: Option<Instant>,
     /// Held for as long as it serves: no other engine serves the patch,
     /// nor recovers its journal meanwhile.
     _serving: crate::Turn,
@@ -477,12 +479,26 @@ enum Commit {
     Sound(
         oj_timeline::take::Pass,
         Result<oj_timeline::take::Kept, String>,
+        Option<oj_core::Blob>,
     ),
 }
 
 /// How long a save of the song must read the same before a take is put in
 /// with it, when the engine has not taken it in yet: as `saved` waits.
 const SAVE_SETTLES: Duration = Duration::from_millis(15);
+
+/// How long a song file that reads as no UTF-8 text is taken for a save
+/// still being written, before a take is refused for it.
+const SAVE_GIVES_UP: Duration = Duration::from_secs(2);
+
+/// What a pass goes into the song with: the song's turn when it is held
+/// already, the song's text as this engine knows it, held, and whether the
+/// song file holds a save this engine has not taken in.
+struct Due<'a> {
+    turn: Option<crate::Turn>,
+    known: std::sync::MutexGuard<'a, String>,
+    unseen: Result<bool, String>,
+}
 
 /// How long a service that stops waits for the takes still being made.
 const TAKES_PATIENCE: Duration = Duration::from_secs(5);
@@ -618,8 +634,7 @@ pub fn serve(
     // One engine serves a patch: the turn is held before its journal is
     // read, so that no other engine takes a take still being recorded for
     // one that was killed.
-    let serving = crate::serving(path);
-    let serving = match crate::try_turn(&serving) {
+    let serving = match crate::try_serve(path) {
         Ok(Some(turn)) => turn,
         Ok(None) => {
             return Err(vec![format!(
@@ -627,7 +642,7 @@ pub fn serve(
                 path.display()
             )])
         }
-        Err(e) => return Err(vec![format!("{}: {e}", serving.display())]),
+        Err(e) => return Err(vec![format!("{}.serving: {e}", path.display())]),
     };
     // A take that was being recorded when the engine was killed goes into
     // the song first. One that cannot keeps its journal all this run.
@@ -747,6 +762,7 @@ pub fn serve(
         sound_takes: crate::sounds::Recording::default(),
         commits: std::collections::VecDeque::new(),
         song_seen: None,
+        song_unreadable: None,
         _serving: serving,
     };
     service.want_midi();
@@ -807,25 +823,26 @@ pub fn serve(
     // and said like any other.
     let recorders = &mut service.player.sandbox.recorders;
     let left = recorders.settle(Instant::now() + TAKES_PATIENCE);
+    for (_, pass) in std::mem::take(&mut recorders.unmade) {
+        service.sound_takes.unmade(pass);
+    }
     for take in std::mem::take(&mut recorders.made) {
         for line in service.recorded(&take) {
             service.tell_all(&line);
         }
-        if crate::sounds::records_a_track(&service.patch, &take.node) {
-            service.sound_takes.made(take);
-        }
+        service.sound_takes.made(take);
     }
     // The sound of each pass that ended goes into the song now, after
     // what is being read already: in the order the passes were recorded.
     let patience = Instant::now() + TAKES_PATIENCE;
     while service.sound_takes.reading() && Instant::now() < patience {
-        for (pass, kept) in service.sound_takes.read() {
-            service.commits.push_back(Commit::Sound(pass, kept));
+        for (pass, kept, bytes) in service.sound_takes.read() {
+            service.commits.push_back(Commit::Sound(pass, kept, bytes));
         }
         std::thread::sleep(Duration::from_millis(5));
     }
-    for (pass, kept) in service.sound_takes.pair_now() {
-        service.commits.push_back(Commit::Sound(pass, kept));
+    for (pass, kept, bytes) in service.sound_takes.pair_now() {
+        service.commits.push_back(Commit::Sound(pass, kept, bytes));
     }
     service.commit_due(true);
     if service.sound_takes.waiting() || !service.commits.is_empty() {
@@ -1112,7 +1129,9 @@ fn settled_save(
 /// changing is an error, since it is not known yet what was saved, and so
 /// is one that is there and cannot be read. A file that is gone is no save.
 fn saved(path: &Path, known: &str) -> Result<Option<String>, String> {
-    let read = || match std::fs::read_to_string(path) {
+    // A file cut in the middle of a character (`None` here) is being
+    // written, as one that reads differently each time is.
+    let read = || match read_text(path) {
         Ok(text) => Ok(Some(text)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(format!("the patch file cannot be read ({e})")),
@@ -1120,7 +1139,7 @@ fn saved(path: &Path, known: &str) -> Result<Option<String>, String> {
     let Some(mut text) = read()? else {
         return Ok(None);
     };
-    if text == known {
+    if text.as_deref() == Some(known) {
         return Ok(None);
     }
     for _ in 0..5 {
@@ -1128,12 +1147,19 @@ fn saved(path: &Path, known: &str) -> Result<Option<String>, String> {
         let Some(again) = read()? else {
             return Ok(None);
         };
-        if again == text {
-            return Ok((text != known).then_some(text));
+        if let Some(again) = again.as_ref().filter(|_| again == text) {
+            return Ok((again != known).then(|| again.clone()));
         }
         text = again;
     }
     Err("the patch file is being saved, try again".to_string())
+}
+
+/// The text of a file, or `None` when what it holds is not all UTF-8, as
+/// a file is while an editor that stopped in the middle of a character
+/// writes it.
+fn read_text(path: &Path) -> std::io::Result<Option<String>> {
+    std::fs::read(path).map(|bytes| String::from_utf8(bytes).ok())
 }
 
 /// A layout file as it holds it now: the one beside the patch, or the one
@@ -1776,14 +1802,15 @@ impl Service {
             for problem in problems {
                 self.tell_all(&format!("problem {problem}"));
             }
+            for (_, pass) in std::mem::take(&mut self.player.sandbox.recorders.unmade) {
+                self.sound_takes.unmade(pass);
+            }
             for take in std::mem::take(&mut self.player.sandbox.recorders.made) {
                 let lines = self.recorded(&take);
                 for line in lines {
                     self.tell_all(&line);
                 }
-                if crate::sounds::records_a_track(&self.patch, &take.node) {
-                    self.sound_takes.made(take);
-                }
+                self.sound_takes.made(take);
             }
             self.collect_takes();
             self.feed_sounds();
@@ -2347,6 +2374,12 @@ impl Service {
             let (line, pass) = self.takes.take(&track, mark);
             lines.push(line);
             passes.extend(pass);
+            // The number the track's `start` gave its recorder for it.
+            if let oj_timeline::Mark::Begin { pass: number, .. } = mark {
+                if let Some(id) = self.takes.open_id(&track) {
+                    self.sound_takes.begun(id, number);
+                }
+            }
         }
         // How far each pass has got, a few times a second: a take cut short
         // by a crash runs to there.
@@ -2374,14 +2407,15 @@ impl Service {
             self.journal.spill(file, &samples);
         }
         for pass in passes {
-            if let Some(recorder) = crate::sounds::recorder_of(&self.patch, &pass.track) {
-                self.sound_takes.ended(&recorder, pass.clone());
+            match crate::sounds::recorder_of(&self.patch, &pass.track) {
+                Some(recorder) => self.sound_takes.ended(&recorder, pass.clone()),
+                None => self.sound_takes.dropped(&pass.id),
             }
             self.commits.push_back(Commit::Notes(pass));
         }
         self.sound_takes.pair();
-        for (pass, kept) in self.sound_takes.read() {
-            self.commits.push_back(Commit::Sound(pass, kept));
+        for (pass, kept, bytes) in self.sound_takes.read() {
+            self.commits.push_back(Commit::Sound(pass, kept, bytes));
         }
         self.commit_due(false);
         let settled = !self.takes.busy() && !self.sound_takes.waiting() && self.commits.is_empty();
@@ -2415,46 +2449,85 @@ impl Service {
     /// waits while a save of the song is still being made, so that a block
     /// is never held up by it; with it (as a service stops), it is waited
     /// for as an op of the song waits.
+    ///
+    /// Without `wait`, nothing is waited for at all: while someone else
+    /// holds the song's turn (an `oj op`, an `oj blob gc`) or the thread that
+    /// looks at files holds the song's text, the passes stay queued for the
+    /// next block.
     fn commit_due(&mut self, wait: bool) {
         let file = crate::timeline::file(&self.path);
+        let song_text = self.song_text.clone();
         while !self.commits.is_empty() {
-            let unseen = if wait {
-                let known = self.song_text.lock().unwrap_or_else(|e| e.into_inner());
-                saved(&file, &known).map(|text| text.is_some())
+            let (turn, known, unseen) = if wait {
+                // In the order an op of the song takes them.
+                let known = song_text.lock().unwrap_or_else(|e| e.into_inner());
+                let unseen = saved(&file, &known).map(|text| text.is_some());
+                (None, known, unseen)
             } else {
-                match self.look_at_song(&file) {
-                    Some(unseen) => unseen,
+                let turn = match crate::try_turn(&file) {
+                    Ok(Some(turn)) => Some(turn),
+                    Ok(None) => return,
+                    // Said by the commit, which cannot take it either.
+                    Err(_) => None,
+                };
+                let known = match song_text.try_lock() {
+                    Ok(known) => known,
+                    Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
+                    Err(std::sync::TryLockError::WouldBlock) => return,
+                };
+                match self.look_at_song(&file, &known) {
+                    Some(unseen) => (turn, known, unseen),
                     None => return,
                 }
             };
             let unseen = unseen.map_err(|why| why.replace("the patch file", "the song file"));
-            match self.commits.pop_front() {
-                Some(Commit::Notes(pass)) => self.commit_pass(&pass, unseen),
-                Some(Commit::Sound(pass, kept)) => self.commit_sound(&pass, kept, unseen),
-                None => {}
+            let Some(due) = self.commits.pop_front() else {
+                return;
+            };
+            let at = Due {
+                turn,
+                known,
+                unseen,
+            };
+            match due {
+                Commit::Notes(pass) => self.commit_pass(&pass, at),
+                Commit::Sound(pass, kept, bytes) => self.commit_sound(&pass, kept, bytes, at),
             }
         }
     }
 
     /// Whether the song file holds a save this engine has not taken in
-    /// yet, without waiting: `None` while that save may still be being
-    /// written, until it has read the same for a while.
-    fn look_at_song(&mut self, file: &Path) -> Option<Result<bool, String>> {
-        let text = match std::fs::read_to_string(file) {
-            Ok(text) => Some(text),
+    /// yet, the engine knowing `known`, without waiting: `None` while that
+    /// save may still be being written, until it has read the same for a
+    /// while. A file that is not all UTF-8 is being written too, until it
+    /// has been for [`SAVE_GIVES_UP`]: then it cannot be read.
+    fn look_at_song(&mut self, file: &Path, known: &str) -> Option<Result<bool, String>> {
+        let now = Instant::now();
+        let text = match read_text(file) {
+            Ok(Some(text)) => Some(text),
+            Ok(None) => {
+                let since = *self.song_unreadable.get_or_insert(now);
+                if now.duration_since(since) < SAVE_GIVES_UP {
+                    return None;
+                }
+                self.song_unreadable = None;
+                return Some(Err(
+                    "the song file cannot be read (it is not UTF-8 text)".to_string()
+                ));
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
             Err(e) => return Some(Err(format!("the song file cannot be read ({e})"))),
         };
-        let known = self.song_text.lock().unwrap_or_else(|e| e.into_inner());
-        let seen = settled_save(text, &known, &mut self.song_seen, Instant::now());
+        self.song_unreadable = None;
+        let seen = settled_save(text, known, &mut self.song_seen, now);
         seen.map(Ok)
     }
 
     /// Put one pass into the song and play it, and tell everyone.
-    fn commit_pass(&mut self, pass: &oj_timeline::take::Pass, unseen: Result<bool, String>) {
+    fn commit_pass(&mut self, pass: &oj_timeline::take::Pass, at: Due<'_>) {
         let took = format!("took {} {}.clip {}", pass.track, pass.id, pass.id);
-        self.commit_with(pass, &took, unseen, |file| {
-            crate::timeline::commit(file, pass)
+        self.commit_with(pass, false, &took, at, |file, turn| {
+            crate::timeline::commit(file, pass, turn)
         });
     }
 
@@ -2465,7 +2538,8 @@ impl Service {
         &mut self,
         pass: &oj_timeline::take::Pass,
         kept: Result<oj_timeline::take::Kept, String>,
-        unseen: Result<bool, String>,
+        bytes: Option<oj_core::Blob>,
+        at: Due<'_>,
     ) {
         let kept = match kept {
             Ok(kept) => kept,
@@ -2481,8 +2555,8 @@ impl Service {
         let source = oj_timeline::take::Pass::sound_source(&kept.hash);
         let took = format!("took {} {} {source}", pass.track, pass.sound_clip());
         let blobs = crate::blobs::own_dir(&self.path);
-        let put = self.commit_with(pass, &took, unseen, |file| {
-            crate::timeline::commit_sound(file, &blobs, pass, &kept)
+        let put = self.commit_with(pass, true, &took, at, |file, turn| {
+            crate::timeline::commit_sound(file, &blobs, pass, &kept, bytes.as_deref(), turn)
         });
         if put {
             let journal = self.journal.path().to_path_buf();
@@ -2492,21 +2566,35 @@ impl Service {
     }
 
     /// Put a pass into the song with `commit`, as one change of the song
-    /// file, play it and tell everyone its ops and `took`. `unseen` says
-    /// whether the song file holds a save this engine has not taken in,
-    /// which is told as a save. Whether the pass is in the song now.
+    /// file in the turn `at` holds (or one it waits for), play it and tell
+    /// everyone its ops and `took`. What `at` says is unseen is a save
+    /// this engine has not taken in, which is told as a save. Whether the
+    /// pass (its `sound`, or its notes) is in the song now: the journal
+    /// says so, so that it is not recovered after someone took it away.
     fn commit_with(
         &mut self,
         pass: &oj_timeline::take::Pass,
+        sound: bool,
         took: &str,
-        unseen: Result<bool, String>,
-        commit: impl FnOnce(&Path) -> Result<Option<crate::timeline::Committed>, Vec<String>>,
+        at: Due<'_>,
+        commit: impl FnOnce(
+            &Path,
+            Option<crate::Turn>,
+        ) -> Result<Option<crate::timeline::Committed>, Vec<String>>,
     ) -> bool {
         let file = crate::timeline::file(&self.path);
-        let song_text = self.song_text.clone();
-        let mut known = song_text.lock().unwrap_or_else(|e| e.into_inner());
+        let Due {
+            turn,
+            mut known,
+            unseen,
+        } = at;
         let unseen = unseen.map_err(|why| vec![format!("{}: {why}", file.display())]);
-        match unseen.and_then(|unseen| Ok((unseen, commit(&file)?))) {
+        let made = unseen.and_then(|unseen| Ok((unseen, commit(&file, turn)?)));
+        if made.is_ok() {
+            self.journal
+                .write(vec![oj_timeline::take::kept_line(&pass.id, sound)]);
+        }
+        match made {
             Ok((unseen, Some((_turn, text, song, ops)))) => {
                 // A save can also land between that look and the read the
                 // commit makes in its turn, as for an op of the song.

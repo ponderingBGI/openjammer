@@ -894,14 +894,16 @@ impl Runner for Sandbox {
                 if let Some(slot @ Slot::Value(_)) = step.outs.get(1).copied() {
                     io.set_value(slot, self.timeline.capturing(node) as u8 as f32);
                 }
-                // Where a pass began and ended, for a recorder of sound.
+                // Where a pass began and ended, for a recorder of sound: a
+                // trigger of 1, which also carries the pass beside its
+                // number, so that a recorder's take is known for its pass.
                 let (start, stop) = (step.outs.get(2).copied(), step.outs.get(3).copied());
-                for &(frame, begins) in self.timeline.edges(node) {
+                for &(frame, begins, pass) in self.timeline.edges(node) {
                     let slot = if begins { start } else { stop };
                     if let Some(slot) = slot {
                         let event = oj_core::Event {
                             frame,
-                            data: [1.0f32.to_bits(), 0, 0],
+                            data: [1.0f32.to_bits(), pass, 0],
                         };
                         io.emit(slot, event);
                     }
