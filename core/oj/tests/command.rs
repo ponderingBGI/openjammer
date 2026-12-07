@@ -52,7 +52,11 @@ impl Scratch {
     fn write(&self, path: &str, text: &str) -> String {
         let full = self.0.join(path);
         std::fs::create_dir_all(full.parent().unwrap()).unwrap();
-        std::fs::write(&full, text).unwrap();
+        // Written beside and moved in, as an editor saves: a served engine
+        // that looks at the file meanwhile never reads it half written.
+        let beside = full.with_extension("writing");
+        std::fs::write(&beside, text).unwrap();
+        std::fs::rename(&beside, &full).unwrap();
         full.display().to_string()
     }
 
