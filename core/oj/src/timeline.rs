@@ -141,3 +141,78 @@ pub fn feeds(program: &Program, track: &str) -> Vec<(String, String, usize)> {
     }
     feeds
 }
+
+/// The name a pass gets in `song`: `Take <n>`, one more than the takes the
+/// song names already.
+pub fn take_name(song: &Patch) -> String {
+    let takes = song
+        .nodes
+        .iter()
+        .filter(|n| n.kind == "midi")
+        .filter(|n| {
+            n.sets.iter().any(|(port, value)| {
+                port == "name" && matches!(value, oj_core::Const::Text(t) if t.starts_with("Take "))
+            })
+        })
+        .count();
+    format!("Take {}", takes + 1)
+}
+
+/// What [`commit`] made: the file's turn, still held, the text and the
+/// song as written, and the ops that made the pass.
+pub type Committed = (crate::Turn, String, Patch, Vec<Op>);
+
+/// Put a pass that ended into the song file: the song as written then and
+/// the ops that did it, or nothing when the pass makes nothing (no note,
+/// or in the song already).
+pub fn commit(
+    file: &Path,
+    pass: &oj_timeline::take::Pass,
+) -> Result<Option<Committed>, Vec<String>> {
+    let (_, song) = read_file(file)?;
+    let ops = pass.ops(&song, &take_name(&song));
+    if ops.is_empty() {
+        return Ok(None);
+    }
+    change(file, &ops).map(|(turn, text, song, _)| Some((turn, text, song, ops)))
+}
+
+/// A unique start for the names of the passes recorded from now on.
+pub fn take_prefix() -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
+    format!("take{}{:03}", now.as_secs(), now.subsec_millis())
+}
+
+/// Put the passes of a take that was still being recorded when the engine
+/// serving `patch` was killed into its song, from the journal it left, and
+/// remove the journal. What happened, in words, one line each.
+pub fn recover(patch: &Path) -> Vec<String> {
+    let journal = oj_timeline::journal::file(patch);
+    let text = match std::fs::read_to_string(&journal) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Vec::new(),
+        Err(e) => return vec![format!("{}: {e}", journal.display())],
+    };
+    let song = file(patch);
+    let mut said = Vec::new();
+    for pass in oj_timeline::take::recover(&text) {
+        match commit(&song, &pass) {
+            Ok(Some(_)) => said.push(format!(
+                "a take on the track {} that was being recorded when the engine stopped was recovered into the song as {}.clip",
+                pass.track, pass.id
+            )),
+            Ok(None) => {}
+            Err(problems) => {
+                // The journal stays for another try.
+                said.extend(problems);
+                return said;
+            }
+        }
+    }
+    if let Err(e) = std::fs::remove_file(&journal) {
+        said.push(format!("{}: {e}", journal.display()));
+    }
+    said
+}

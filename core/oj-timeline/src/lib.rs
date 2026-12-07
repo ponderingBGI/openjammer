@@ -13,6 +13,12 @@
 //! - [`KIND`]: the host kind `timeline.track`, the node of a patch that
 //!   plays one track. Its `notes` output is wired into an instrument, as a
 //!   `keys.in` is, so the patch keeps the routing and the song the music.
+//!   What is wired into its `input` (a `keys.in`, a `midi.in`) is played
+//!   through it, and recorded while the track is armed and the timeline
+//!   records.
+//! - [`take`] and [`journal`]: what a recording put down, made into the
+//!   song pass by pass, and kept on disk as it comes so that a take
+//!   survives an engine that is killed.
 //!
 //! The `oj` host uses it from one module, `oj/src/timeline.rs`, and from
 //! nowhere else but the few lines that call that module. `oj-core` does not
@@ -22,9 +28,11 @@
 #![warn(missing_docs)]
 
 pub mod conduct;
+pub mod journal;
 pub mod song;
+pub mod take;
 
-pub use conduct::Conductor;
+pub use conduct::{Conductor, Mark};
 pub use song::Song;
 
 /// The manifest of `timeline.track`, the host kind that plays one track.

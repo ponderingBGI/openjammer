@@ -859,9 +859,21 @@ impl Runner for Sandbox {
             Target::Track(_) if io.frames == 0 => return,
             Target::Track(connected) => {
                 let node = &self.node_ids[step.node as usize];
+                // Inputs: clock, input, arm. Outputs: notes, recording.
+                let input = step.ins.get(1).map_or(&[][..], |i| io.events(i));
+                // Copied, so that the output can be written while it is read:
+                // at most one block's events, on the stack.
+                let mut heard = [oj_core::Event::default(); oj_core::EVENTS_PER_BLOCK];
+                let count = input.len().min(heard.len());
+                heard[..count].copy_from_slice(&input[..count]);
+                let armed = step.ins.get(2).is_some_and(|i| io.value(i) >= 0.5);
                 let out = step.outs.first().copied();
                 let mut give = |event| out.is_some_and(|slot| io.emit(slot, event));
-                self.timeline.emit(node, connected, &mut give);
+                self.timeline
+                    .play(node, connected, &heard[..count], armed, &mut give);
+                if let Some(slot @ Slot::Value(_)) = step.outs.get(1).copied() {
+                    io.set_value(slot, self.timeline.capturing(node) as u8 as f32);
+                }
                 return;
             }
             Target::Worker(_) => return self.run_job(plan, step, io),

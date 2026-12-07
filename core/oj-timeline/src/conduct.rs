@@ -15,8 +15,17 @@
 //! elsewhere), when the transport stops or pauses, and when the song is
 //! changed so that the note is gone or its track is no longer heard.
 //!
-//! A block allocates nothing: the queues and the lists of notes that sound
-//! are made once, at their full size.
+//! A track also hears what is played into its `input` and gives that on
+//! too, so the track's instrument is played through it. While the timeline
+//! records ([`Conductor::record`]) and a track is armed, what it hears
+//! while the transport plays is put down as [`Mark`]s in beats, each on the
+//! beat of its own frame, worked out from the very map and frames the
+//! transport played that block with. A host reads the marks between blocks
+//! ([`Conductor::drain`]) and makes takes of them ([`crate::take`]).
+//!
+//! A block allocates nothing: the queues, the lists of notes that sound,
+//! the beats of each frame and the marks of a take are made once, at their
+//! full size.
 
 use crate::song::{Note, Song};
 use oj_core::Event;
@@ -30,6 +39,91 @@ pub const SOUNDING: usize = 256;
 /// The most events a track keeps for its node, for this block and those
 /// that its output had no room for.
 pub const QUEUE: usize = 1024;
+
+/// The most marks a recording track keeps until the host reads them, which
+/// it does between blocks. Marks past these are lost, and counted.
+pub const MARKS: usize = 16_384;
+
+/// The longest block whose frames a recording can tell the beats of. A
+/// longer block records nothing past this frame.
+pub const MOST_FRAMES: usize = 4096;
+
+/// What a recording track put down, in beats from the start of the song.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Mark {
+    /// A pass begins: recording, the transport playing, inside the punch.
+    Begin {
+        /// Where.
+        beat: f64,
+    },
+    /// A key went down.
+    On {
+        /// Where.
+        beat: f64,
+        /// The MIDI key.
+        key: u8,
+        /// How hard, from 0 to 1.
+        velocity: f32,
+    },
+    /// A key came up.
+    Off {
+        /// Where.
+        beat: f64,
+        /// The MIDI key.
+        key: u8,
+    },
+    /// The pass ends: at a stop, a jump of the playhead (the wrap of a
+    /// loop), the end of the punch, or when recording stops.
+    End {
+        /// Where: the beat after its last frame.
+        beat: f64,
+    },
+}
+
+/// The beats each frame of the block played at, for one transport, while
+/// the timeline records.
+#[derive(Debug)]
+struct Clock {
+    node: String,
+    /// The beat of each frame, NaN where the playhead did not play.
+    beats: Vec<f64>,
+    /// The beat after each frame: where the playhead was once it had played it.
+    after: Vec<f64>,
+    /// Frames of the block.
+    frames: usize,
+    /// The block has ended: the next one starts the lists again.
+    done: bool,
+    /// Whether it played on into the block that ran last.
+    playing: bool,
+    /// Whether the timeline recorded when this block began.
+    recording: bool,
+}
+
+impl Clock {
+    fn new(node: &str, recording: bool) -> Clock {
+        Clock {
+            node: node.to_string(),
+            beats: vec![f64::NAN; MOST_FRAMES],
+            after: vec![f64::NAN; MOST_FRAMES],
+            frames: 0,
+            done: true,
+            playing: false,
+            recording,
+        }
+    }
+
+    /// The first word of a block about this transport: the lists start
+    /// again.
+    fn begin(&mut self, recording: bool) {
+        if self.done {
+            if self.recording || recording {
+                self.beats.fill(f64::NAN);
+            }
+            self.recording = recording;
+            self.done = false;
+        }
+    }
+}
 
 /// A note that is on.
 #[derive(Debug, Clone, Copy)]
@@ -65,6 +159,17 @@ struct Player {
     cursor: Option<f64>,
     /// The frame of this block where the last stretch it played ended.
     last_end: Option<usize>,
+    /// Whether its `arm` was up when it last ran.
+    armed: bool,
+    /// Whether a pass is being recorded.
+    capturing: bool,
+    /// Where the playhead was after the last frame it recorded, while it
+    /// records.
+    taken_to: Option<f64>,
+    /// What it recorded since the host last read it.
+    marks: Vec<Mark>,
+    /// Marks lost since the host last read them: there was no room.
+    lost: usize,
 }
 
 impl Player {
@@ -77,6 +182,33 @@ impl Player {
             seq: 0,
             cursor: None,
             last_end: None,
+            armed: false,
+            capturing: false,
+            taken_to: None,
+            marks: Vec::with_capacity(MARKS),
+            lost: 0,
+        }
+    }
+
+    /// Put down a mark. One is always kept for the end of a pass, so that
+    /// a pass that begun always ends.
+    fn mark(&mut self, mark: Mark) {
+        let room = match mark {
+            Mark::End { .. } => MARKS,
+            _ => MARKS - 1,
+        };
+        if self.marks.len() < room {
+            self.marks.push(mark);
+        } else {
+            self.lost += 1;
+        }
+    }
+
+    /// End the pass being recorded, at `beat`.
+    fn end_pass(&mut self, beat: f64) {
+        if self.capturing {
+            self.capturing = false;
+            self.mark(Mark::End { beat });
         }
     }
 
@@ -127,11 +259,26 @@ fn note_off(frame: usize, key: u8) -> Event {
     voice(frame, 0x8, key, 0.0)
 }
 
-/// Plays the song's tracks against the transports of a patch.
+/// Plays the song's tracks against the transports of a patch, and records
+/// what armed tracks hear.
 #[derive(Debug, Default)]
 pub struct Conductor {
     song: Song,
     players: Vec<Player>,
+    /// The beats of the frames of each transport the tracks follow.
+    clocks: Vec<Clock>,
+    /// Whether the timeline records.
+    recording: bool,
+    /// Where it records, in beats: from and to. `None` is everywhere.
+    punch: Option<(f64, f64)>,
+    /// A transport stopped while it recorded, so it stopped recording:
+    /// for the host to say.
+    stopped: bool,
+}
+
+/// What a velocity on a note event is, from 0 to 1.
+fn velocity_of(event: &Event) -> f32 {
+    (event.data[1] >> 16) as f32 / 65535.0
 }
 
 /// Beats closer than this are the same place: a playhead that goes on from
@@ -167,6 +314,82 @@ impl Conductor {
                 None => self.players.push(Player::new(node, transport.clone())),
             }
         }
+        let followed: Vec<&str> = self
+            .players
+            .iter()
+            .filter_map(|p| p.transport.as_deref())
+            .collect();
+        self.clocks.retain(|c| followed.contains(&c.node.as_str()));
+        for node in followed {
+            if !self.clocks.iter().any(|c| c.node == node) {
+                self.clocks.push(Clock::new(node, self.recording));
+            }
+        }
+    }
+
+    /// Record, or stop recording. While it records, each armed track puts
+    /// down what it hears while its transport plays, inside `punch` (from
+    /// and to, in beats) when one is given, and does not play its own notes
+    /// there: a take replaces what was there as it is recorded. A pass
+    /// under way ends where its playhead got to. A transport that stops or
+    /// pauses while it records stops the recording. Not called while a
+    /// block runs.
+    pub fn record(&mut self, on: bool, punch: Option<(f64, f64)>) {
+        self.recording = on;
+        self.punch = punch.filter(|(from, to)| to > from);
+        for clock in &mut self.clocks {
+            clock.recording = on;
+        }
+        if !on {
+            for player in &mut self.players {
+                let at = player.taken_to.unwrap_or(0.0);
+                player.end_pass(at);
+                player.taken_to = None;
+            }
+        }
+    }
+
+    /// Whether it records, and where.
+    pub fn recording(&self) -> (bool, Option<(f64, f64)>) {
+        (self.recording, self.punch)
+    }
+
+    /// Whether a transport stopped the recording since this was last asked.
+    pub fn stopped_recording(&mut self) -> bool {
+        std::mem::take(&mut self.stopped)
+    }
+
+    /// Whether the track node `node` is recording a pass now.
+    pub fn capturing(&self, node: &str) -> bool {
+        self.players.iter().any(|p| p.node == node && p.capturing)
+    }
+
+    /// How far each track that records a pass has got, in beats: the
+    /// beat after the last frame it recorded.
+    pub fn progress(&self) -> Vec<(String, f64)> {
+        (self.players.iter())
+            .filter(|p| p.capturing)
+            .filter_map(|p| Some((p.node.clone(), p.taken_to?)))
+            .collect()
+    }
+
+    /// Move what the tracks recorded since this was last called to `out`,
+    /// each mark with its track's node, in the order they were put down,
+    /// and give how many were lost for want of room. Not called while a
+    /// block runs: `out` grows.
+    pub fn drain(&mut self, out: &mut Vec<(String, Mark)>) -> usize {
+        let mut lost = 0;
+        for player in &mut self.players {
+            out.extend(player.marks.drain(..).map(|m| (player.node.clone(), m)));
+            lost += std::mem::take(&mut player.lost);
+        }
+        lost
+    }
+
+    /// Whether the playing of `player`'s own notes at `beat` gives way to
+    /// what it records.
+    fn replaced(recording: bool, punch: Option<(f64, f64)>, armed: bool, beat: f64) -> bool {
+        recording && armed && punch.is_none_or(|(from, to)| beat >= from && beat < to)
     }
 
     /// Play another song from the next block on. A note that is on and is
@@ -206,9 +429,84 @@ impl Conductor {
     /// `connected` is false when the node's output leads nowhere: what is
     /// due is then let go of.
     pub fn emit(&mut self, node: &str, connected: bool, emit: &mut dyn FnMut(Event) -> bool) {
+        self.play(node, connected, &[], false, emit);
+    }
+
+    /// As [`Conductor::emit`], for a track that hears `input` (notes on
+    /// frames of this block) and is `armed` or not: what it hears is given
+    /// on with its own notes, and recorded while the timeline records. It
+    /// runs after its transport in the block.
+    pub fn play(
+        &mut self,
+        node: &str,
+        connected: bool,
+        input: &[Event],
+        armed: bool,
+        emit: &mut dyn FnMut(Event) -> bool,
+    ) {
         let Some(player) = self.players.iter_mut().find(|p| p.node == node) else {
             return;
         };
+        player.armed = armed;
+        let clock = player
+            .transport
+            .as_deref()
+            .and_then(|t| self.clocks.iter().find(|c| c.node == t));
+        if let Some(clock) = clock.filter(|c| c.recording || player.capturing) {
+            let punch = self.punch;
+            let recording = clock.recording;
+            let mut next = 0;
+            for f in 0..clock.frames.min(MOST_FRAMES) {
+                let beat = clock.beats[f];
+                let playing = !beat.is_nan();
+                let jumped = playing && player.taken_to.is_some_and(|c| (c - beat).abs() > SAME);
+                let wanted = playing && Self::replaced(recording, punch, armed, beat);
+                if player.capturing && (!wanted || jumped) {
+                    let to = player.taken_to.unwrap_or(beat);
+                    let to = punch.map_or(to, |(_, end)| to.min(end));
+                    player.end_pass(to);
+                }
+                if wanted && !player.capturing {
+                    // A punch that begins between two frames begins on its beat.
+                    let begin = match punch {
+                        Some((from, _)) if beat - from < clock.after[f] - beat => from.min(beat),
+                        _ => beat,
+                    };
+                    player.capturing = true;
+                    player.mark(Mark::Begin { beat: begin });
+                }
+                while next < input.len() && input[next].frame as usize <= f {
+                    let event = input[next];
+                    next += 1;
+                    if !player.capturing {
+                        continue;
+                    }
+                    let status = (event.data[0] >> 20) & 0xf;
+                    let key = ((event.data[0] >> 8) & 0x7f) as u8;
+                    let velocity = velocity_of(&event);
+                    match status {
+                        0x9 if velocity > 0.0 => player.mark(Mark::On {
+                            beat,
+                            key,
+                            velocity,
+                        }),
+                        0x9 | 0x8 => player.mark(Mark::Off { beat, key }),
+                        _ => {}
+                    }
+                }
+                player.taken_to = playing.then(|| clock.after[f]);
+            }
+            if !clock.playing && player.capturing {
+                let to = player.taken_to.unwrap_or(0.0);
+                player.end_pass(to);
+            }
+        }
+        // What it hears goes on to its instrument, in order with its notes.
+        for event in input {
+            let status = (event.data[0] >> 20) & 0xf;
+            let rank = if status == 0x8 { 0 } else { 1 };
+            player.push(event.frame as usize, rank, *event);
+        }
         if !connected {
             player.queue.clear();
             return;
@@ -271,6 +569,22 @@ impl Follower for Conductor {
         let low = map.beat_at(from as f64 - 1.0);
         let high = map.beat_at(to as f64 + 1.0);
         let frame_of = |beat: f64| at as i64 + (map.frame_at(beat) - from).max(0);
+        let recording = self.recording;
+        if let Some(clock) = self.clocks.iter_mut().find(|c| c.node == node) {
+            clock.begin(recording);
+            if clock.recording {
+                let mut beat = b0;
+                for k in 0..frames {
+                    let after = map.beat_at((from + k as i64 + 1) as f64);
+                    if let Some(slot) = clock.beats.get_mut(at + k) {
+                        *slot = beat;
+                        clock.after[at + k] = after;
+                    }
+                    beat = after;
+                }
+            }
+        }
+        let punch = self.punch;
         for player in &mut self.players {
             if player.transport.as_deref() != Some(node) {
                 continue;
@@ -298,10 +612,17 @@ impl Follower for Conductor {
                 .tracks
                 .get(&player.node)
                 .map_or(&[], |t| t.notes.as_slice());
+            // What a take records over is not played while it records.
+            if Self::replaced(recording, punch, player.armed, b0) {
+                player.release_all(at);
+            }
             let first = notes.partition_point(|n| n.on < low);
             for note in notes[first..].iter().take_while(|n| n.on <= high) {
                 let f = map.frame_at(note.on);
                 if f < from || f >= to || !player.can_start() {
+                    continue;
+                }
+                if Self::replaced(recording, punch, player.armed, note.on) {
                     continue;
                 }
                 let on_frame = (at as i64 + f - from) as usize;
@@ -325,6 +646,20 @@ impl Follower for Conductor {
     }
 
     fn ended(&mut self, node: &str, frames: usize, playing: bool) {
+        let recording = self.recording;
+        if let Some(clock) = self.clocks.iter_mut().find(|c| c.node == node) {
+            clock.begin(recording);
+            clock.done = true;
+            clock.frames = frames;
+            // A transport that stops or pauses while recording stops the
+            // recording, from the next block on: this one is recorded to
+            // where it stopped.
+            if clock.playing && !playing && self.recording {
+                self.recording = false;
+                self.stopped = true;
+            }
+            clock.playing = playing;
+        }
         for player in &mut self.players {
             if player.transport.as_deref() != Some(node) {
                 continue;

@@ -23,6 +23,12 @@
 //! notes of its `source` from `start` on, for `len` ticks, from `at` on the
 //! timeline. Several clips may show the same source.
 //!
+//! Clips of a track that overlap all play, unless one has a higher `layer`:
+//! where it lies, the clips under it are not heard. A take recorded over
+//! what a track had is put on the layer above it, and loop recording puts
+//! each pass on the layer above the last, so the newest take is the one
+//! heard and the ones under it are kept.
+//!
 //! Nothing here belongs to the core: the kinds of a song are this
 //! plugin's, written as manifests and checked by the core's compiler as
 //! any manifest is.
@@ -65,7 +71,8 @@ in at value default=0 min=0 max=16777216 unit=ticks
 in len value default=3840 min=0 max=16777216 unit=ticks
 in start value default=0 min=-16777216 max=16777216 unit=ticks
 in mute value default=0 min=0 max=1
-in name value text",
+in name value text
+in layer value default=0 min=0 max=1000000",
     "kind location
 in type value text
 in at value default=0 min=0 max=16777216 unit=ticks
@@ -231,21 +238,40 @@ impl Song {
                 )
             })
             .collect();
-        for clip in song.nodes.iter().filter(|n| n.kind == "clip") {
+        // The clips each track plays, with where they lie and their layer.
+        let clips: Vec<&Node> = song
+            .nodes
+            .iter()
+            .filter(|n| n.kind == "clip")
+            .filter(|clip| {
+                tracks.get(text(clip, "track")).is_some_and(|t| t.audible)
+                    && number(clip, "mute", 0.0) < 0.5
+                    && number(clip, "len", 3840.0) > 0.0
+                    && sources.contains_key(text(clip, "source"))
+            })
+            .collect();
+        let layer = |clip: &Node| number(clip, "layer", 0.0);
+        for clip in &clips {
             let Some(track) = tracks.get_mut(text(clip, "track")) else {
                 continue;
             };
             let source = text(clip, "source");
             let len = number(clip, "len", 3840.0);
-            if !track.audible || number(clip, "mute", 0.0) >= 0.5 || len <= 0.0 {
-                continue;
-            }
-            if !sources.contains_key(source) {
-                continue;
-            }
             let at = number(clip, "at", 0.0);
             let start = number(clip, "start", 0.0);
             let window_end = start + len;
+            // Where clips of a higher layer on the same track lie: this one
+            // is not heard there.
+            let over: Vec<(f64, f64)> = clips
+                .iter()
+                .filter(|other| {
+                    text(other, "track") == text(clip, "track") && layer(other) > layer(clip)
+                })
+                .map(|other| {
+                    let from = number(other, "at", 0.0);
+                    (from, from + number(other, "len", 3840.0))
+                })
+                .collect();
             for note in notes_of.get(source).into_iter().flatten() {
                 let tick = number(note, "at", 0.0);
                 let end = tick + number(note, "len", 240.0).max(1.0);
@@ -253,7 +279,16 @@ impl Song {
                     continue;
                 }
                 let on = at + (tick - start).max(0.0);
-                let off = at + len.min(end - start);
+                let mut off = at + len.min(end - start);
+                if over.iter().any(|(from, to)| on >= *from && on < *to) {
+                    continue;
+                }
+                // A note that runs under a higher layer stops where it begins.
+                for (from, _) in &over {
+                    if *from > on && *from < off {
+                        off = *from;
+                    }
+                }
                 if off <= on {
                     continue;
                 }
@@ -366,6 +401,52 @@ node c5 clip track=\"nobody\" source=\"m\"";
         assert_eq!(s.tracks["t2"].notes.len(), 1);
         let s = song(&format!("{base}\nset t1.mute 1"));
         assert!(s.tracks["t1"].notes.is_empty());
+    }
+
+    #[test]
+    fn a_higher_layer_is_heard_where_it_lies() {
+        // Two takes over beats 0 to 4, the second on the layer above, and a
+        // first clip that runs on past them.
+        let s = song(
+            "node t track
+node m midi
+node a note of=\"m\" at=0 len=960 key=60
+node b note of=\"m\" at=1920 len=3840 key=61
+node w midi
+node x note of=\"w\" at=960 len=960 key=70
+node c0 clip track=\"t\" source=\"m\" at=0 len=7680
+node c1 clip track=\"t\" source=\"w\" at=1920 len=1920 layer=1
+node o clip track=\"u\" source=\"w\" at=1920 len=1920 layer=1
+node u track",
+        );
+        let notes: Vec<(f64, f64, u8)> = s.tracks["t"]
+            .notes
+            .iter()
+            .map(|n| (n.on, n.off, n.key))
+            .collect();
+        // Key 61 starts under the higher layer: not heard. Key 60 is before
+        // it. The take's note sounds; a clip on another track does not cover.
+        assert_eq!(notes, [(0.0, 1.0, 60), (3.0, 4.0, 70)]);
+        // A note that runs into a higher layer stops where it begins.
+        let s = song(
+            "node t track
+node m midi
+node a note of=\"m\" at=0 len=3840 key=60
+node w midi
+node c0 clip track=\"t\" source=\"m\" at=0 len=7680
+node c1 clip track=\"t\" source=\"w\" at=1920 len=1920 layer=2",
+        );
+        assert_eq!(s.tracks["t"].notes[0].off, 2.0);
+        // A muted take does not cover what is under it.
+        let s = song(
+            "node t track
+node m midi
+node a note of=\"m\" at=1920 len=960 key=60
+node w midi
+node c0 clip track=\"t\" source=\"m\" at=0 len=7680
+node c1 clip track=\"t\" source=\"w\" at=1920 len=1920 layer=1 mute=1",
+        );
+        assert_eq!(s.tracks["t"].notes.len(), 1);
     }
 
     #[test]

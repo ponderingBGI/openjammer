@@ -23,6 +23,15 @@
 //!   nothing, and is answered like an op, with `undo <op>` lines; everyone
 //!   is then told `song <op>`, and the patch's `timeline.track` nodes play
 //!   the song as it is now from the next block on.
+//! - `record on [punch=<from>-<to>]`, `record off`, `record`: the
+//!   timeline records what its armed `timeline.track` nodes hear while
+//!   their transport plays (see [`crate::timeline`]). Each pass that ends
+//!   goes into the song: everyone is told its `song <op>` lines and then
+//!   `took <track> <clip> <source>`. A recording that starts or stops is
+//!   told as `record on|off ...`. What is recorded is kept in a journal
+//!   beside the song as it comes, and a take that was still being recorded
+//!   when the engine was killed goes into the song when the patch is next
+//!   served.
 //! - `audio`: the device the patch plays on and what it has played, or
 //!   `audio off` when it plays on none (with whether it records or rolls).
 //! - `missing`: a `missing blob:<hash>...` line for each blob the patch
@@ -64,6 +73,19 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
+
+/// What the `record` request and the news of a recording say:
+/// `record on|off [punch=<from>-<to>]`.
+fn record_line((on, punch): (bool, Option<(f64, f64)>)) -> String {
+    match (on, punch) {
+        (false, _) => "record off".to_string(),
+        (true, None) => "record on".to_string(),
+        (true, Some((from, to))) => format!("record on punch={from}-{to}"),
+    }
+}
+
+/// How often the journal of a take says how far it has got.
+const TAKE_PROGRESS: Duration = Duration::from_millis(100);
 
 /// How often a watched port is reported at most, in Hz.
 pub const WATCH_RATE: f64 = 30.0;
@@ -421,6 +443,15 @@ struct Service {
     /// It is under way until the sound system answers, also after the
     /// clients that waited for it were given up on.
     discovering: Option<u64>,
+    /// The passes being recorded on the timeline's tracks.
+    takes: oj_timeline::take::Takes,
+    /// Their journal beside the song.
+    journal: oj_timeline::journal::Journal,
+    /// A pass could not be put in the song: the journal stays, for the
+    /// next open to try again.
+    journal_kept: bool,
+    /// When the journal last said how far the passes had got.
+    reached: Instant,
 }
 
 /// How long a service that stops waits for the takes still being made.
@@ -554,6 +585,12 @@ pub fn serve(
         eprintln!("note: {line}");
         lacking.insert(hash, line);
     }
+    // A take that was being recorded when the engine was killed goes into
+    // the song first.
+    for line in crate::timeline::recover(path) {
+        eprintln!("note: {line}");
+        gave_way.push(format!("problem {line}"));
+    }
     // The song beside the patch, which its `timeline.track` nodes play.
     let song_file = crate::timeline::file(path);
     let song_text = crate::timeline::read_file(&song_file).map_or(String::new(), |(t, _)| t);
@@ -646,6 +683,10 @@ pub fn serve(
         gave_way,
         listings: 0,
         discovering: None,
+        takes: oj_timeline::take::Takes::new(&crate::timeline::take_prefix()),
+        journal: oj_timeline::journal::Journal::new(oj_timeline::journal::file(path)),
+        journal_kept: false,
+        reached: Instant::now(),
     };
     service.want_midi();
     // The ring is filled before the device starts, so that it starts with
@@ -668,6 +709,11 @@ pub fn serve(
     ready(&at.display().to_string(), playing.as_deref());
     service.started = Instant::now();
     service.run(&rx);
+    // A take being recorded when the service stops ends there, and goes
+    // into the song.
+    service.player.sandbox.timeline.record(false, None);
+    service.collect_takes();
+    service.journal.sync();
     // A listing is not waited for: a client that asked one hears it
     // refused, and then what was said to it meanwhile, the `ok` to a `stop`
     // among it.
@@ -1613,6 +1659,7 @@ impl Service {
                     self.tell_all(&line);
                 }
             }
+            self.collect_takes();
             let plugins = &mut self.player.sandbox.plugins;
             let stopped: Vec<String> = (plugins.stopped.drain(..))
                 .map(|(node, why)| format!("stopped {node} {}", Const::Text(why)))
@@ -2111,6 +2158,119 @@ impl Service {
             }
         };
         self.ops(&ops)
+    }
+
+    /// The `record` request: `record` says whether the timeline records,
+    /// `record on [punch=<from>-<to>]` records from now on (inside the
+    /// punch, in beats, when one is given), `record off` stops. The armed
+    /// tracks record while their transport plays; a transport that stops
+    /// stops the recording. Not an edit: nothing is written but the takes.
+    fn record(&mut self, words: &[&str]) -> Result<Vec<String>, Vec<String>> {
+        const USAGE: &str = "record [on [punch=<from>-<to>]|off]";
+        let timeline = &mut self.player.sandbox.timeline;
+        match words {
+            [] => return Ok(vec![record_line(timeline.recording())]),
+            ["off"] => timeline.record(false, None),
+            ["on", rest @ ..] => {
+                let mut punch = None;
+                for word in rest {
+                    let range = word.strip_prefix("punch=").and_then(|r| r.split_once('-'));
+                    let read =
+                        |w: &str| w.parse::<f64>().ok().filter(|v| v.is_finite() && *v >= 0.0);
+                    match range.and_then(|(a, b)| Some((read(a)?, read(b)?))) {
+                        Some((from, to)) if to > from => punch = Some((from, to)),
+                        _ => {
+                            return Err(vec![format!(
+                                "a punch is punch=<from>-<to> in beats, from before to: not '{word}'; expected {USAGE}"
+                            )])
+                        }
+                    }
+                }
+                timeline.record(true, punch);
+            }
+            _ => return Err(vec![format!("expected {USAGE}, not '{}'", words.join(" "))]),
+        }
+        let line = record_line(self.player.sandbox.timeline.recording());
+        self.tell_all(&line);
+        // A pass that `off` ended goes into the song now.
+        self.collect_takes();
+        Ok(Vec::new())
+    }
+
+    /// Read what the armed tracks recorded since the last time: write it to
+    /// the journal, and put each pass that ended into the song, telling
+    /// everyone its ops and `took <track> <clip> <source>`.
+    fn collect_takes(&mut self) {
+        let mut marks = Vec::new();
+        let timeline = &mut self.player.sandbox.timeline;
+        let lost = timeline.drain(&mut marks);
+        let stopped = timeline.stopped_recording();
+        if stopped {
+            let line = record_line(timeline.recording());
+            self.tell_all(&line);
+        }
+        if lost > 0 {
+            self.tell_all(&format!(
+                "problem {lost} notes played while recording came faster than they could be kept, and are not in the take"
+            ));
+        }
+        let mut lines = Vec::with_capacity(marks.len());
+        let mut passes = Vec::new();
+        for (track, mark) in marks {
+            let (line, pass) = self.takes.take(&track, mark);
+            lines.push(line);
+            passes.extend(pass);
+        }
+        // How far each pass has got, a few times a second: a take cut short
+        // by a crash runs to there.
+        if self.takes.busy() && self.reached.elapsed() >= TAKE_PROGRESS {
+            self.reached = Instant::now();
+            for (track, beat) in self.player.sandbox.timeline.progress() {
+                lines.extend(self.takes.reached(&track, beat));
+            }
+        }
+        self.journal.write(lines);
+        for pass in passes {
+            self.commit_pass(&pass);
+        }
+        if !self.takes.busy() && !self.journal_kept {
+            self.journal.clear();
+        }
+        for problem in self.journal.problems() {
+            self.tell_all(&format!(
+                "problem the take journal could not be written, so a take is lost if the engine is killed while it records: {problem}"
+            ));
+        }
+    }
+
+    /// Put one pass into the song and play it, and tell everyone.
+    fn commit_pass(&mut self, pass: &oj_timeline::take::Pass) {
+        let file = crate::timeline::file(&self.path);
+        let song_text = self.song_text.clone();
+        let mut known = song_text.lock().unwrap_or_else(|e| e.into_inner());
+        match crate::timeline::commit(&file, pass) {
+            Ok(Some((_turn, text, song, ops))) => {
+                *known = text;
+                drop(known);
+                let playing = crate::timeline::Song::from_patch(&song);
+                self.player.sandbox.timeline.set_song(playing);
+                for op in &ops {
+                    self.tell_all(&format!("song {op}"));
+                }
+                self.tell_all(&format!("took {} {}.clip {}", pass.track, pass.id, pass.id));
+            }
+            Ok(None) => {}
+            Err(problems) => {
+                drop(known);
+                self.journal_kept = true;
+                for problem in problems {
+                    self.tell_all(&format!(
+                        "problem a take on {} could not be put in the song, and stays in the journal: {problem}",
+                        pass.track
+                    ));
+                }
+            }
+        }
     }
 
     /// A client left: the keys it holds down are let go now.
@@ -2842,6 +3002,7 @@ impl Service {
             ["bye"] => return self.drop_client(client),
             ["note", rest @ ..] => self.note(client, rest, at),
             ["transport", rest @ ..] => self.transport(rest),
+            ["record", rest @ ..] => self.record(rest),
             ["fire", port] => self.fire(port, "1"),
             ["fire", port, value] => self.fire(port, value),
             ["time"] => Ok(vec![format!(
@@ -3055,7 +3216,7 @@ impl Service {
                 self.op(line)
             }
             [word, ..] => Err(vec![format!(
-                "unknown request '{word}' (an op, group, ungroup, inside, note, transport, watch, unwatch, pixels, patch, kinds, check, audio, devices, time, notes, layout, song, sync, merge, missing, fetch, blob, plugins, restart, save, editor-open, editor-close, learn, unlearn, expose, hide, params, scan, stop or bye)"
+                "unknown request '{word}' (an op, group, ungroup, inside, note, transport, record, watch, unwatch, pixels, patch, kinds, check, audio, devices, time, notes, layout, song, sync, merge, missing, fetch, blob, plugins, restart, save, editor-open, editor-close, learn, unlearn, expose, hide, params, scan, stop or bye)"
             )]),
         };
         match answer {
