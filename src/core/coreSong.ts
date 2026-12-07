@@ -30,7 +30,7 @@ import type { CoreSession } from './CoreSession';
 import { cloneDoc, emptyDoc, formatNumber, parseConst, quoteText, splitRef, type CoreConst, type CoreDoc, type CoreNode } from './protocol';
 import { firstTransport, isRolling, parseTransportLine, TRANSPORT_KIND, type CoreTransportStatus } from './coreTransport';
 import { useCoreRuntime } from './coreRuntime';
-import { arrangementId, CORE_SONG_LACKS, setSongNames, songId, songNames, type SongNames } from './coreSongNotes';
+import { arrangementId, CORE_SONG_LACKS, setSongNames, songId, songIds, songNames, type SongNames } from './coreSongNotes';
 
 /** The host kind that plays one track of the song. */
 export const TRACK_KIND = 'timeline.track';
@@ -189,22 +189,25 @@ export function arrangementFromSong(song: CoreDoc, context: SongContext): Arrang
     const of = (kind: string) => [...song.nodes].filter(([, n]) => n.kind === kind);
     const head = of('song')[0]?.[1];
     const names = songNames(song.nodes.keys());
+    // A name the song gives a node otherwise than songId would reads as the id kept for it.
+    const ids = songIds(names);
+    const idOf = (name: string) => ids.get(name) ?? arrangementId(name);
     // By the song's own names: a name such as `toString` is no source.
     const sources = new Map<string, MidiSource>();
     for (const [id, n] of of('midi')) {
         const name = text(n, 'name');
-        sources.set(id, { id: arrangementId(id), kind: 'midi', name: name || arrangementId(id), notes: [], lengthTick: num(n, 'len', 3840) });
+        sources.set(id, { id: idOf(id), kind: 'midi', name: name || idOf(id), notes: [], lengthTick: num(n, 'len', 3840) });
     }
     const notes = of('note').map(([id, n]) => ({ id, n, of: text(n, 'of'), at: num(n, 'at', 0), key: num(n, 'key', 60) }));
     notes.sort((a, b) => a.at - b.at || a.key - b.key || (a.id < b.id ? -1 : 1));
     for (const note of notes) {
         const source = sources.get(note.of);
         if (!source) continue;
-        source.notes.push({ id: arrangementId(note.id), tick: note.at, durTick: num(note.n, 'len', 240), pitch: note.key, vel: num(note.n, 'vel', 100) });
+        source.notes.push({ id: idOf(note.id), tick: note.at, durTick: num(note.n, 'len', 240), pitch: note.key, vel: num(note.n, 'vel', 100) });
     }
     const instruments = new Set<string>();
     const tracks: Array<ArrangementTrack & { order: number }> = of('track').map(([id, n]) => {
-        const trackId = arrangementId(id);
+        const trackId = idOf(id);
         const instrument = trackInstrument(context.patch, trackId, names);
         if (instrument) instruments.add(instrument);
         const track: ArrangementTrack & { order: number } = { id: trackId, ref: instrument ?? trackId, clips: [], order: num(n, 'order', 0) };
@@ -223,7 +226,7 @@ export function arrangementFromSong(song: CoreDoc, context: SongContext): Arrang
         const source = sources.get(text(n, 'source'));
         if (!track || !source) continue;
         const sourceId = source.id;
-        const clip: ArrangementClip = { id: arrangementId(id), sourceId, startTick: num(n, 'at', 0), lengthTick: num(n, 'len', 3840) };
+        const clip: ArrangementClip = { id: idOf(id), sourceId, startTick: num(n, 'at', 0), lengthTick: num(n, 'len', 3840) };
         const start = num(n, 'start', 0);
         if (start) clip.sourceStart = start;
         if (num(n, 'mute', 0) >= 0.5) clip.mute = true;
@@ -234,7 +237,7 @@ export function arrangementFromSong(song: CoreDoc, context: SongContext): Arrang
     for (const track of tracks) track.clips.sort((a, b) => a.startTick - b.startTick || (a.id! < b.id! ? -1 : 1));
     const locations: Location[] = of('location').filter(([, n]) => LOCATION_KINDS.has(text(n, 'type') as LocationKind)).map(([id, n]) => {
         const kind = text(n, 'type') as LocationKind;
-        const location: Location = { id: arrangementId(id), name: text(n, 'name'), kind, startTick: num(n, 'at', 0) };
+        const location: Location = { id: idOf(id), name: text(n, 'name'), kind, startTick: num(n, 'at', 0) };
         const end = num(n, 'end', -1);
         if (end >= 0) location.endTick = end;
         return location;

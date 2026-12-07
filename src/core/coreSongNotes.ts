@@ -55,14 +55,31 @@ export function arrangementId(name: string): string {
     });
 }
 
-/** The names of a song's nodes that {@link songId} would not write back as they are, by the ids they read as. */
+/**
+ * The names of a song's nodes that {@link songId} would not write back as
+ * they are, by the ids they read as. Two names never share an id: where a
+ * name reads as an id another node has (`bass_1` beside `bass_5f1`), it
+ * takes that id with `~2`, `~3` and so on.
+ */
 export function songNames(names: Iterable<string>): Map<string, string> {
+    const all = [...names];
     const kept = new Map<string, string>();
-    for (const name of names) {
-        const id = arrangementId(name);
-        if (encode(id) !== name) kept.set(id, name);
+    // The names songId writes read as their ids, whatever else is there.
+    const taken = new Set(all.map(arrangementId).filter((id, index) => encode(id) === all[index]));
+    for (const name of all) {
+        const read = arrangementId(name);
+        if (encode(read) === name) continue;
+        let id = read;
+        for (let n = 2; taken.has(id); n++) id = `${read}~${n}`;
+        taken.add(id);
+        kept.set(id, name);
     }
     return kept;
+}
+
+/** The arrangement id of each name {@link songNames} keeps, by name: the other way round. */
+export function songIds(names: SongNames): Map<string, string> {
+    return new Map([...names].map(([id, name]) => [name, id]));
 }
 
 /** Follow the names of another song: {@link songId} keeps them from now on. */

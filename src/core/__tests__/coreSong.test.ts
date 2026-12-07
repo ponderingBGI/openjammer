@@ -171,6 +171,27 @@ describe('the song on the core', () => {
         expect(lines).toContain('node transport timeline.track');
     });
 
+    it('keeps two nodes apart whose names read as one id', () => {
+        // `bass_5f1` is what the page writes for `bass_1`; `bass_1` was written by hand beside it.
+        const had = docFromLines([
+            'node bass_5f1 track name="Page" order=0',
+            'node bass_1 track name="Hand" order=1',
+            'node m midi name="Riff" len=3840',
+            'node c-page clip track="bass_5f1" source="m" at=0 len=3840',
+            'node c-hand clip track="bass_1" source="m" at=3840 len=3840',
+        ]);
+        const patch = docFromLines([]);
+        const arr = arrangementFromSong(had, { patch });
+        expect(arr.tracks.map((t) => [t.id, t.name, t.clips.map((c) => c.id)])).toEqual([
+            ['bass_1', 'Page', ['c-page']],
+            ['bass_1~2', 'Hand', ['c-hand']],
+        ]);
+        const names = songNames(had.nodes.keys());
+        const renamed: Arrangement = { ...arr, tracks: arr.tracks.map((t) => ({ ...t, name: `${t.name}!` })) };
+        const want = keepHidden(songFromArrangement(renamed, names, songHeader(had), hiddenNodes(had).keys()), had);
+        expect(songOps(had, want).filter((line) => !line.startsWith('node song'))).toEqual(['set bass_5f1.name "Page!"', 'set bass_1.name "Hand!"']);
+    });
+
     it('keeps the names a song written by hand gives its nodes', () => {
         const had = docFromLines([
             'node header song name="Hand" ppq=480',
