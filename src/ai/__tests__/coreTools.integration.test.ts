@@ -57,6 +57,28 @@ describe.skipIf(!OJ)('the agent\'s tools on a served patch', () => {
     const tool = (call: AgentToolCall | { name: string; args: unknown }, side: 'stream' | 'bridge' = 'stream') => runCoreTool(call as AgentToolCall, side, binding);
     const history = () => useHistoryStore.getState();
 
+    /**
+     * What a test needs in the patch, whatever ran before it: each `node`
+     * line that is not there, each `set` that differs and each `wire` that is
+     * not so are asked for, out of the history, which is then cleared.
+     */
+    const given = async (lines: string[]) => {
+        await binding.applyEdit((model) => lines.flatMap((line) => {
+            const node = line.match(/^node (\S+) /);
+            if (node) return model.patch.nodes.has(node[1]!) ? [] : [line];
+            const set = line.match(/^set (\S+)\.(\S+) (\S+)$/);
+            if (set) return model.patch.nodes.get(set[1]!)?.sets.get(set[2]!) === set[3] ? [] : [line];
+            const wire = line.match(/^wire (\S+) -> (\S+)$/);
+            if (wire) {
+                const was = model.patch.wires.get(wire[2]!);
+                return was === wire[1] ? [] : was ? [`unwire ${wire[2]}`, line] : [line];
+            }
+            return [line];
+        }), 'test fixture', { record: false });
+        await binding.idle();
+        history().clear();
+    };
+
     beforeAll(async () => {
         _resetCoreModeForTests(true);
         useArrangementStore.getState().setArrangement(null);
@@ -118,6 +140,7 @@ describe.skipIf(!OJ)('the agent\'s tools on a served patch', () => {
     }, 30_000);
 
     it('applies a batch whole, as one step of undo, and shows it on the canvas', async () => {
+        await given(['node lp audio.lowpass', 'set osc.freq 220']);
         const result = await tool({
             name: 'batch_apply',
             args: {
@@ -186,6 +209,7 @@ describe.skipIf(!OJ)('the agent\'s tools on a served patch', () => {
     });
 
     it('builds a plan under its refs as one step, and validates one by the engine\'s rules first', async () => {
+        await given(['node lp audio.lowpass']);
         const plan = {
             nodes: [{ ref: 'wob', type: 'ctl.lfo', params: { rate: 3 } }, { ref: 'tone', type: 'audio.saw' }, { ref: 'mon', type: 'audio.out' }],
             // `lp` is a node of the patch already.
@@ -204,6 +228,7 @@ describe.skipIf(!OJ)('the agent\'s tools on a served patch', () => {
     });
 
     it('sets and takes away a value, unwires and removes, each one step', async () => {
+        await given(['node lp audio.lowpass', 'set lp.cutoff 700', 'node tone audio.saw', 'wire tone.audio -> lp.audio']);
         expect((await tool({ name: 'update_node_data', args: { nodeId: 'lp', data: { cutoff: null } } })).ok).toBe(true);
         expect(patchNow().nodes.get('lp')?.sets.has('cutoff')).toBe(false);
         expect((await tool({ name: 'remove_connection', args: { connectionId: 'lp.audio' } })).summary).toBe('Unwired lp.audio.');
@@ -242,6 +267,7 @@ describe.skipIf(!OJ)('the agent\'s tools on a served patch', () => {
     });
 
     it('reads a live level with watch: the sound out\'s meters, and those a node\'s sound reaches', async () => {
+        await given(['node wob ctl.lfo rate=3']);
         // The meters say what the last thirtieth of a second held: read until the sine is heard.
         let signal = await tool({ name: 'get_signal', args: { nodeId: 'out' } });
         const end = Date.now() + 10_000;
@@ -261,6 +287,7 @@ describe.skipIf(!OJ)('the agent\'s tools on a served patch', () => {
     }, 30_000);
 
     it('diagnoses the engine and a node from what the engine says', async () => {
+        await given(['node wob ctl.lfo rate=3']);
         const all = await tool({ name: 'get_diagnostics', args: {} });
         expect(all.data).toMatchObject({ engine: 'core', filesInUse: true, missingBlobs: [] });
         expect((all.data as { audio: string }).audio).toContain('device="null"');
@@ -281,6 +308,10 @@ describe.skipIf(!OJ)('the agent\'s tools on a served patch', () => {
         expect(moved.ok).toBe(false);
         expect(moved.data).toMatchObject({ applied: ['latencyMs'], settings: { latencyMs: 80 } });
         expect(moved.summary).toContain('opening a sound input is the person\'s own choice');
+        // Not an edit of the patch: the answer says Ctrl+Z does not take it back, and the history holds nothing.
+        expect(moved.summary).toContain('not in the undo history');
+        expect(moved.data).toMatchObject({ undoable: false });
+        expect(history().entries).toHaveLength(0);
         const hint = await tool({ name: 'update_settings', args: { patch: { latencyHint: 'balanced' } } });
         expect(hint.data).toMatchObject({ applied: ['latencyMs'], settings: { latencyMs: 40 } });
     });
@@ -293,8 +324,16 @@ describe.skipIf(!OJ)('the agent\'s tools on a served patch', () => {
     it('edits the song beside the patch through the timeline, one step of undo, and reads it back', async () => {
         const empty = await tool({ name: 'describe_arrangement', args: {} });
         expect(empty.summary).toBe('No song is open on the timeline yet.');
+        // The person's own edit before it stays in the history: starting the song does not clear it.
+        await tool({ name: 'update_node_data', args: { nodeId: 'osc', data: { level: 0.4 } } });
+        expect(history().entries.map((e) => e.label)).toEqual(['Agent: set osc']);
+        // What the core's song does not hold is refused before anything changes.
+        const gain = await tool({ name: 'edit_timeline', args: { verbs: [{ kind: 'compound', verbs: [{ kind: 'setTrackGain', trackId: 'x', gainDb: -6 }] }] } });
+        expect(gain.ok).toBe(false);
+        expect(useArrangementStore.getState().arrangement).toBeNull();
         const edited = await tool({ name: 'edit_timeline', args: { verbs: [{ kind: 'addTrack', track: { name: 'Bass', clips: [] } }] } });
         expect(edited.ok).toBe(true);
+        expect(history().entries.map((e) => e.label)).toEqual(['Agent: set osc', 'Agent: edit timeline']);
         const song = await until('the track in the song file', () => {
             const s = songFile();
             return s && [...s.nodes.values()].some((n) => n.kind === 'track' && n.sets.get('name') === '"Bass"') ? s : undefined;

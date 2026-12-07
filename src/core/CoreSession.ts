@@ -74,6 +74,8 @@ export interface CoreAnswer {
     reasons: string[];
     /** True when the connection went away before the answer came. */
     gone?: boolean;
+    /** With `gone`: the request was never sent (there was no connection), so nothing of it was done. */
+    unsent?: boolean;
 }
 
 /** What an edit did: the ops that undo it, last first, or why it was refused. */
@@ -82,6 +84,13 @@ export interface CoreEditResult {
     undo: string[];
     reasons: string[];
     gone?: boolean;
+    /**
+     * With `gone`: the connection went away while the lines were being asked
+     * for, so the engine may have taken some of them. `undo` then takes back
+     * those it said it took, and `took` holds them.
+     */
+    unknown?: boolean;
+    took?: string[];
 }
 
 /** The patch, its layout and the kinds, as one consistent read. */
@@ -746,7 +755,7 @@ export class CoreSession {
         return new Promise((done) => {
             const socket = this.socket;
             if (!socket || socket.readyState !== OPEN || this.status !== 'live') {
-                done({ ok: false, lines: [], reasons: ['not connected to the engine'], gone: true });
+                done({ ok: false, lines: [], reasons: ['not connected to the engine'], gone: true, unsent: true });
                 return;
             }
             if (line.includes('\n')) {
@@ -764,9 +773,12 @@ export class CoreSession {
      * those before it are taken back, so a refused edit leaves the patch as it
      * was (`run` in `canvas.js`). The answer's undo lines are prefixed the same
      * way and ordered last first, ready to be asked for as an edit of their own.
+     * When the connection goes away part way, nothing can be taken back: the
+     * answer is `unknown`, with the undo lines of what the engine said it took.
      */
     async edit(lines: readonly string[]): Promise<CoreEditResult> {
         let back: string[] = [];
+        const took: string[] = [];
         for (const line of lines) {
             const whole = isWholeEditLine(line);
             const layout = !whole && line.startsWith('layout ');
@@ -775,12 +787,17 @@ export class CoreSession {
                 return { ok: false, undo: [], reasons: [`not an op: ${line}`] };
             }
             const answer = await this.request(line);
+            if (answer.gone && (took.length || !answer.unsent)) {
+                // Asked for, and gone before the answer: what was taken stays taken.
+                return { ok: false, undo: back, reasons: ['the connection to the engine went away while the edit was being asked for'], gone: true, unknown: true, took };
+            }
             if (!answer.ok) {
                 if (!answer.gone) await this.takeBack(back);
                 return { ok: false, undo: [], reasons: answer.reasons.length ? answer.reasons : [`the engine refused: ${line}`], gone: answer.gone };
             }
             const undo = answer.lines.filter((l) => l.head === 'undo').map((l) => (layout ? `layout ${l.rest}` : l.rest));
             back = [...undo, ...back];
+            took.push(line);
         }
         return { ok: true, undo: back, reasons: [] };
     }

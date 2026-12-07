@@ -21,11 +21,13 @@
  */
 
 import { useArrangementStore } from '../store/arrangementStore';
+import { useHistoryStore } from '../store/historyStore';
 import { useAudioStore } from '../store/audioStore';
 import { useLogStore } from '../store/logStore';
 import { applyTheme, getSavedThemeId, getThemeById, saveThemeId } from '@openjammer/oj-tokens';
 import { useCoreRuntime } from '../core/coreRuntime';
 import type { CoreGraphBinding } from '../core/coreGraph';
+import type { CoreModel } from '../core/projection';
 import { BUFFER_MS, changeAudio, ENGINE_LATENCY_MS, LOW_LATENCY_MS, listDevices, useCoreAudioSettings } from '../core/coreAudioSettings';
 import { CORE_SONG_LACKS } from '../core/coreSongNotes';
 import { splitRef } from '../core/protocol';
@@ -45,7 +47,8 @@ import {
     SINK_KIND,
     validateCorePlan,
 } from './coreToolLines';
-import { SIGNAL_SILENCE_FLOOR, type AgentToolCall, type SettingsPatch } from './types';
+import { SIGNAL_SILENCE_FLOOR, type AgentToolCall, type EditTimelineArgs, type SettingsPatch } from './types';
+import type { Verb } from '../song/verbs';
 import type { WorkflowPlan } from './plan';
 import type { Arrangement } from '../song/types';
 
@@ -160,18 +163,23 @@ function labelOf(call: AgentToolCall): string {
     }
 }
 
+/** The calls of an edit, or how to make them when its turn comes (against the patch then, and the names claimed then). */
+type Calls = readonly AgentToolCall[] | ((model: CoreModel, claimed: ReadonlySet<string>) => readonly AgentToolCall[]);
+
 /**
  * Build the calls into lines when the edit's turn comes and ask for them as
  * one edit: all or nothing, one step of undo.
  */
-async function edit(binding: CoreGraphBinding, calls: readonly AgentToolCall[], label: string, batch: boolean): Promise<AppliedToolResult> {
+async function edit(binding: CoreGraphBinding, asked: Calls, label: string, batch: boolean): Promise<AppliedToolResult> {
     let built: ReturnType<typeof buildBatch> | null = null;
+    let calls: readonly AgentToolCall[] = typeof asked === 'function' ? [] : asked;
     const result = await binding.applyEdit((model, claimed) => {
+        if (typeof asked === 'function') calls = asked(model, claimed);
         built = buildBatch(model, claimed, calls);
         return built.lines;
     }, label);
     const made = built as ReturnType<typeof buildBatch> | null;
-    const name = batch ? 'batch_apply' : calls[0]!.name;
+    const name = batch ? 'batch_apply' : (calls[0]?.name ?? 'edit');
     if (!made) return { ok: false, summary: `${name}: ${result.reasons.join('; ') || 'the edit was not asked for'}`, undo: NO_OP };
     if (!made.lines) {
         const failed = made.status[made.status.length - 1]!;
@@ -180,6 +188,15 @@ async function edit(binding: CoreGraphBinding, calls: readonly AgentToolCall[], 
             summary: batch ? `batch_apply: call ${failed.index} (${failed.name}) cannot be done, so nothing was applied: ${failed.summary}` : failed.summary,
             undo: NO_OP,
             data: batch ? { status: made.status } : undefined,
+        };
+    }
+    if (!result.ok && result.unknown) {
+        // Lost on its way: some of it may be in the patch, so it is not "nothing was applied".
+        return {
+            ok: false,
+            summary: `${name}: ${result.reasons.join('; ') || 'the connection to the engine went away'}, so some or all of it may have been applied; read get_graph before trying again.`,
+            undo: NO_OP,
+            data: { status: made.status, unknown: true, ops: result.lines, undo: result.undo },
         };
     }
     if (!result.ok) {
@@ -204,15 +221,23 @@ async function edit(binding: CoreGraphBinding, calls: readonly AgentToolCall[], 
 }
 
 async function emitPlan(binding: CoreGraphBinding, plan: WorkflowPlan): Promise<AppliedToolResult> {
-    const model = binding.model();
-    const validatorErrors = validateCorePlan(model, plan);
-    const { calls, ids } = planCalls(model, plan);
-    if (!calls.length) return { ok: true, summary: 'emit_plan: the plan is empty.', undo: NO_OP, data: { status: [], validatorErrors, divergence: false, ids } };
-    const applied = await edit(binding, calls, `Agent: plan of ${(plan.nodes ?? []).length} node(s)`, true);
+    const validatorErrors = validateCorePlan(binding.model(), plan);
+    if (!(plan.nodes ?? []).length && !(plan.wires ?? []).length) {
+        return { ok: true, summary: 'emit_plan: the plan is empty.', undo: NO_OP, data: { status: [], validatorErrors, divergence: false, ids: {} } };
+    }
+    // The ids are chosen when the edit's turn comes, beside the names edits on their way have claimed.
+    let ids: Record<string, string> = {};
+    let steps = 0;
+    const applied = await edit(binding, (model, claimed) => {
+        const made = planCalls(model, plan, claimed);
+        ids = made.ids;
+        steps = made.calls.length;
+        return made.calls;
+    }, `Agent: plan of ${(plan.nodes ?? []).length} node(s)`, true);
     const data = { ...(applied.data as Record<string, unknown> | undefined), validatorErrors, ids, divergence: applied.ok === validatorErrors.length > 0 };
     return {
         ok: applied.ok,
-        summary: applied.ok ? `emit_plan applied ${calls.length} step(s) for ${(plan.nodes ?? []).length} node(s) as one edit (one Ctrl+Z).` : applied.summary.replace(/^batch_apply/, 'emit_plan'),
+        summary: applied.ok ? `emit_plan applied ${steps} step(s) for ${(plan.nodes ?? []).length} node(s) as one edit (one Ctrl+Z).` : applied.summary.replace(/^batch_apply/, 'emit_plan'),
         undo: NO_OP,
         data,
     };
@@ -222,9 +247,15 @@ async function emitPlan(binding: CoreGraphBinding, plan: WorkflowPlan): Promise<
 
 const PROBLEM_LOGS = 20;
 
+/** Whether a text names a node: its id as a whole word (`lp`, `lp.cutoff`, `'lp'`), not inside another (`help`, `lpf`). */
+function namesNode(text: string, id: string): boolean {
+    const escaped = id.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
+    return new RegExp(`(^|[^A-Za-z0-9_-])${escaped}(?![A-Za-z0-9_-])`).test(text);
+}
+
 /** The engine's recent lines a person should know of: refusals, failures, problems, prints. */
 function coreLogs(mentioning?: string) {
-    const entries = useLogStore.getState().entries.filter((e) => e.scope === 'core' && (!mentioning || e.message.includes(mentioning) || JSON.stringify(e.fields ?? {}).includes(mentioning)));
+    const entries = useLogStore.getState().entries.filter((e) => e.scope === 'core' && (!mentioning || namesNode(e.message, mentioning) || Object.values(e.fields ?? {}).some((v) => typeof v === 'string' && namesNode(v, mentioning))));
     return entries.slice(-PROBLEM_LOGS).reverse().map((e) => ({ ts: e.ts, level: e.level, message: e.message }));
 }
 
@@ -316,7 +347,8 @@ async function readValue(binding: CoreGraphBinding, ref: string): Promise<string
     // A face watches it already: read what it holds, and leave its watch alone.
     if (session.watched.has(ref)) return session.values.get(ref) ?? null;
     const answer = await session.request(`watch ${ref}`);
-    void session.request(`unwatch ${ref}`);
+    // A face may have started watching it meanwhile: its watch is the same, so it stays.
+    if (!session.watched.has(ref)) void session.request(`unwatch ${ref}`);
     if (!answer.ok) throw new Error(answer.reasons.join('; ') || `${ref} cannot be watched`);
     const line = answer.lines.find((l) => l.head === 'value' && l.rest.startsWith(`${ref} `));
     return line ? line.rest.slice(ref.length + 1) : null;
@@ -357,7 +389,8 @@ async function signal(binding: CoreGraphBinding, args: Record<string, unknown>):
         }
     }
     const read = await Promise.all(refs.map((ref) => readValue(binding, ref)));
-    const numbers = read.map(Number).filter((n) => Number.isFinite(n));
+    // No reading is no number, not a zero.
+    const numbers = read.filter((v): v is string => v !== null && v.trim() !== '').map(Number).filter((n) => Number.isFinite(n));
     const peak = numbers.length ? Math.max(0, ...numbers.map(Math.abs)) : null;
     const hasSignal = peak !== null && peak > SIGNAL_SILENCE_FLOOR;
     const at = via ? ` (at ${via}, the ${SINK_KIND} it reaches)` : '';
@@ -416,7 +449,8 @@ async function updateSettings(binding: CoreGraphBinding, patch: CoreSettingsPatc
     const applied: string[] = [];
     const refused: string[] = [];
     const audio = await session.audio();
-    const device = patch.outputDevice ?? patch.outputDeviceId ?? undefined;
+    // The old key's null is the system's default device.
+    const device = patch.outputDevice ?? ('outputDeviceId' in patch ? (patch.outputDeviceId ?? 'default') : undefined);
     const input = patch.inputDevice ?? patch.inputDeviceId ?? undefined;
     let latency = patch.latencyMs;
     if (latency === undefined && patch.lowLatencyMode !== undefined) latency = patch.lowLatencyMode ? LOW_LATENCY_MS : ENGINE_LATENCY_MS;
@@ -446,10 +480,11 @@ async function updateSettings(binding: CoreGraphBinding, patch: CoreSettingsPatc
         applied.push('defaultVelocity');
     }
     const data = { applied, refused, settings: await settingsData(binding) };
+    // Settings are not edits of the patch: Ctrl+Z does not take them back, so the answer says so.
     const summary = applied.length || refused.length
-        ? [applied.length ? `Changed ${applied.join(', ')}.` : '', refused.length ? `Not changed: ${refused.join('; ')}.` : ''].filter(Boolean).join(' ')
+        ? [applied.length ? `Changed ${applied.join(', ')} (not in the undo history: change it back with update_settings).` : '', refused.length ? `Not changed: ${refused.join('; ')}.` : ''].filter(Boolean).join(' ')
         : 'update_settings: nothing to change.';
-    return { ok: refused.length === 0, summary, undo: NO_OP, data };
+    return { ok: refused.length === 0, summary, undo: NO_OP, data: { ...data, undoable: false } };
 }
 
 // ---- the timeline --------------------------------------------------------------
@@ -463,17 +498,83 @@ const EMPTY_SONG: Arrangement = { name: 'Untitled song', tempoBpm: 120, ppq: 960
  * hold on the core is said with every read.
  */
 function timeline(call: AgentToolCall, binding: CoreGraphBinding): AppliedToolResult {
-    if (call.name === 'edit_timeline' && !useArrangementStore.getState().arrangement) {
+    if (call.name === 'edit_timeline') {
+        const refused = notOnTheCore(call.args as EditTimelineArgs);
+        if (refused) return { ok: false, summary: `edit_timeline: nothing was applied: ${refused}`, undo: NO_OP, data: { notOnTheCore: CORE_SONG_LACKS } };
+    }
+    const starting = call.name === 'edit_timeline' && !useArrangementStore.getState().arrangement;
+    // Inside a step someone else holds open, the song joins that step instead.
+    const ownStep = starting && !useHistoryStore.getState().open;
+    if (starting) {
         // At the transport's tempo: a song at another would move the transport.
         const transport = firstTransport(binding.session.patch);
         const bpm = Number(transport ? binding.session.patch.nodes.get(transport)?.sets.get('bpm') : undefined);
-        useArrangementStore.getState().setArrangement({ ...EMPTY_SONG, tempoBpm: Number.isFinite(bpm) && bpm > 0 ? bpm : EMPTY_SONG.tempoBpm });
+        // The person's history stays: the new song and the edit are one step of it, which Ctrl+Z takes back whole.
+        if (ownStep) useHistoryStore.getState().begin('Agent: edit timeline', 'arrangement');
+        useArrangementStore.getState().setArrangement({ ...EMPTY_SONG, tempoBpm: Number.isFinite(bpm) && bpm > 0 ? bpm : EMPTY_SONG.tempoBpm }, { preserveHistory: true });
     }
-    const result = applyToolCall(call, null as never, registrarUnused, undefined, undefined, createArrangementPort());
+    let result: AppliedToolResult | null = null;
+    try {
+        result = applyToolCall(call, null as never, registrarUnused, undefined, undefined, createArrangementPort());
+    } finally {
+        // An edit that did not apply takes the new song away again.
+        if (ownStep) {
+            if (result?.ok) useHistoryStore.getState().commit();
+            else useHistoryStore.getState().abort();
+        }
+    }
     if (call.name === 'describe_arrangement' && result.data && typeof result.data === 'object') {
         result.data = { ...(result.data as object), core: { notOnTheCore: CORE_SONG_LACKS } };
     }
     return result;
+}
+
+/** Timeline verbs and operations the song on the core does not hold: they would answer ok and change nothing that plays. */
+const VERBS_NOT_ON_CORE: Record<string, string> = {
+    setTrackGain: CORE_SONG_LACKS.mixer,
+    setTrackPan: CORE_SONG_LACKS.mixer,
+    setClipGain: 'Clip gain is not on the core yet.',
+    setClipEnvelope: 'Clip envelopes are not on the core yet.',
+    setClipFade: 'Clip fades are not on the core yet.',
+    setClipFades: 'Clip fades are not on the core yet.',
+    addAutomationLane: CORE_SONG_LACKS.automation,
+    removeAutomationLane: CORE_SONG_LACKS.automation,
+    setAutomationPoint: CORE_SONG_LACKS.automation,
+    removeAutomationPoint: CORE_SONG_LACKS.automation,
+    setAutomationRange: CORE_SONG_LACKS.automation,
+    setAutomationLaneState: CORE_SONG_LACKS.automation,
+    setAutomationLaneTarget: CORE_SONG_LACKS.automation,
+    setAutomationLaneInterp: CORE_SONG_LACKS.automation,
+};
+const OPS_NOT_ON_CORE: Record<string, string> = {
+    setTrackGain: CORE_SONG_LACKS.mixer,
+    setTrackPan: CORE_SONG_LACKS.mixer,
+    setAutomationPoints: CORE_SONG_LACKS.automation,
+    moveAutomationPoints: CORE_SONG_LACKS.automation,
+    setAutomationRange: CORE_SONG_LACKS.automation,
+    thinAutomation: CORE_SONG_LACKS.automation,
+    addAutomationPoint: CORE_SONG_LACKS.automation,
+    addAutomationPoints: CORE_SONG_LACKS.automation,
+    setLaneState: CORE_SONG_LACKS.automation,
+};
+
+/** Why an edit_timeline cannot be done on the core, for its first verb or op the song does not hold (inside a compound too), else null. */
+function notOnTheCore(args: EditTimelineArgs | undefined): string | null {
+    const verb = (verbs: readonly Verb[] | undefined): string | null => {
+        for (const v of verbs ?? []) {
+            if (v?.kind === 'compound') {
+                const inner = verb(v.verbs);
+                if (inner) return inner;
+            } else if (v && Object.hasOwn(VERBS_NOT_ON_CORE, v.kind)) return `${v.kind}: ${VERBS_NOT_ON_CORE[v.kind]}`;
+        }
+        return null;
+    };
+    const fromVerbs = verb(args?.verbs);
+    if (fromVerbs) return fromVerbs;
+    for (const op of args?.ops ?? []) {
+        if (op && Object.hasOwn(OPS_NOT_ON_CORE, op.op)) return `${op.op}: ${OPS_NOT_ON_CORE[op.op]}`;
+    }
+    return null;
 }
 
 // ---- one run for the two ways a call arrives -----------------------------------
@@ -482,11 +583,14 @@ function timeline(call: AgentToolCall, binding: CoreGraphBinding): AppliedToolRe
  * In the desktop app a tool call reaches the page twice: streamed (the
  * transcript) and through the host bridge (whose answer the agent reads). On
  * the core both are answered by ONE run: whichever comes first starts it and
- * the other takes its result, in order, call for call, so an edit is never
- * applied twice and the agent hears what the engine said.
+ * the other takes its result, so an edit is never applied twice and the agent
+ * hears what the engine said. Both ways carry the call's id when Pi gave one,
+ * and then only the run of that id answers; without an id on both sides, runs
+ * pair by the call's content, in order, call for call.
  */
 interface Run {
     key: string;
+    id?: string;
     result: Promise<AppliedToolResult>;
     taken: Set<'stream' | 'bridge'>;
     at: number;
@@ -508,17 +612,22 @@ function stable(value: unknown): string {
     return JSON.stringify(value) ?? 'null';
 }
 
-/** Answer a tool call that came `side`'s way: with the run the other way started, or a new one. */
-export function runCoreTool(call: AgentToolCall, side: 'stream' | 'bridge', binding: CoreGraphBinding, now = Date.now()): Promise<AppliedToolResult> {
+/**
+ * Answer a tool call that came `side`'s way: with the run the other way
+ * started, or a new one. `id` is the call's id (Pi's `toolCallId`) when known.
+ */
+export function runCoreTool(call: AgentToolCall, side: 'stream' | 'bridge', binding: CoreGraphBinding, now = Date.now(), id?: string): Promise<AppliedToolResult> {
     while (runs.length && now - runs[0]!.at > RUN_KEPT_MS) runs.shift();
     const key = keyOf(call);
-    const waiting = runs.find((run) => run.key === key && !run.taken.has(side));
+    // Two ids that differ are two calls, however alike: a call Pi aborted after
+    // it was streamed leaves a run no bridge request takes, and it answers no other.
+    const waiting = runs.find((run) => run.key === key && !run.taken.has(side) && (!id || !run.id || run.id === id));
     if (waiting) {
         waiting.taken.add(side);
         if (waiting.taken.size === 2) runs.splice(runs.indexOf(waiting), 1);
         return waiting.result;
     }
-    const run: Run = { key, result: applyCoreToolCall(call, binding), taken: new Set([side]), at: now };
+    const run: Run = { key, ...(id ? { id } : {}), result: applyCoreToolCall(call, binding), taken: new Set([side]), at: now };
     runs.push(run);
     return run.result;
 }

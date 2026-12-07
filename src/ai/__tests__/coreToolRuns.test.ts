@@ -10,9 +10,13 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import shipped from '../../core/__tests__/fixtures/kinds.json';
 import { docFromLines, type Kind } from '../../core/protocol';
 import type { CoreGraphBinding } from '../../core/coreGraph';
+import type { CoreEditResult } from '../../core/CoreSession';
+import { useArrangementStore } from '../../store/arrangementStore';
+import { useHistoryStore } from '../../store/historyStore';
+import { useLogStore } from '../../store/logStore';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { _resetCoreToolRuns, runCoreTool } from '../coreTools';
-import { bridgeAnswer } from '../bridgeListener';
+import { BRIDGE_CALL_ID, bridgeAnswer, splitCallId } from '../bridgeListener';
 import { MockAgentBackend } from '../MockAgentBackend';
 import { useAgentSessionStore, _resetAgentSessionForTests, type AssistantEntry } from '../../store/agentSessionStore';
 import { useGraphStore } from '../../store/graphStore';
@@ -20,16 +24,17 @@ import type { AgentToolCall } from '../types';
 
 const KINDS = new Map((shipped as Kind[]).map((kind) => [kind.id, kind]));
 
-/** A binding whose engine takes every edit and keeps the lines it was asked for. */
-function fakeBinding() {
+/** A binding whose engine takes every edit (or answers `answer`) and keeps the lines it was asked for. */
+function fakeBinding(answer?: (lines: string[]) => CoreEditResult) {
     const patch = docFromLines(['node out audio.out']);
     const asked: string[][] = [];
     const binding = {
         model: () => ({ kinds: KINDS, patch, layout: docFromLines([]) }),
+        session: { patch },
         applyEdit: async (build: (model: unknown, claimed: ReadonlySet<string>) => string[] | null) => {
             const lines = build(binding.model(), new Set()) ?? [];
             asked.push(lines);
-            return { ok: true, undo: lines.map(() => 'del x'), reasons: [], lines };
+            return { ...(answer ? answer(lines) : { ok: true, undo: lines.map(() => 'del x'), reasons: [] }), lines };
         },
     };
     return { binding: binding as unknown as CoreGraphBinding, asked };
@@ -67,6 +72,22 @@ describe('one run for the two ways a call arrives', () => {
         expect(b).toBe(a);
     });
 
+    it('answers a bridge request only with the run of its own call id', async () => {
+        const { binding, asked } = fakeBinding();
+        // Streamed, then aborted by Pi: no bridge request ever comes for c1.
+        const aborted = runCoreTool(ADD, 'stream', binding, Date.now(), 'c1');
+        // The same call again, a new id: its bridge request is not c1's answer.
+        const bridge = runCoreTool(ADD, 'bridge', binding, Date.now(), 'c2');
+        expect(bridge).not.toBe(aborted);
+        expect(runCoreTool(ADD, 'stream', binding, Date.now(), 'c2')).toBe(bridge);
+        await Promise.all([aborted, bridge]);
+        expect(asked).toHaveLength(2);
+        // Without an id on one side, the call's content pairs them as before.
+        _resetCoreToolRuns();
+        const streamed = runCoreTool(ADD, 'stream', binding, Date.now(), 'c3');
+        expect(runCoreTool(ADD, 'bridge', binding)).toBe(streamed);
+    });
+
     it('lets go of a run the other way never took', async () => {
         const { binding, asked } = fakeBinding();
         const early = runCoreTool(ADD, 'stream', binding, 0);
@@ -75,6 +96,92 @@ describe('one run for the two ways a call arrives', () => {
         expect(late).not.toBe(early);
         await Promise.all([early, late]);
         expect(asked).toHaveLength(2);
+    });
+});
+
+describe('an edit lost on its way', () => {
+    beforeEach(() => _resetCoreToolRuns());
+
+    it('does not say nothing was applied when the connection went part way', async () => {
+        const { binding } = fakeBinding(() => ({ ok: false, undo: ['del lowpass'], reasons: ['the connection to the engine went away while the edit was being asked for'], gone: true, unknown: true }));
+        const result = await runCoreTool(ADD, 'bridge', binding);
+        expect(result.ok).toBe(false);
+        expect(result.summary).not.toContain('nothing was applied');
+        expect(result.summary).toContain('some or all of it may have been applied');
+        expect(result.data).toMatchObject({ unknown: true, undo: ['del lowpass'] });
+    });
+});
+
+describe('a node\'s engine lines on the core', () => {
+    beforeEach(() => {
+        _resetCoreToolRuns();
+        useLogStore.getState().clear();
+    });
+
+    it('are the lines that name the node as a whole word, not those that hold its id inside another', async () => {
+        const { binding } = fakeBinding();
+        const log = useLogStore.getState();
+        log.append({ level: 'Warn', source: 'Engine', scope: 'core', message: 'the plugin host hit a timeout: no output, without sound' });
+        log.append({ level: 'Warn', source: 'Engine', scope: 'core', message: 'problem out.audio stopped' });
+        const result = await runCoreTool({ name: 'get_diagnostics', args: { nodeId: 'out' } }, 'stream', binding);
+        expect((result.data as { recentLogs: Array<{ message: string }> }).recentLogs.map((l) => l.message)).toEqual(['problem out.audio stopped']);
+        log.clear();
+        _resetCoreToolRuns();
+        log.append({ level: 'Warn', source: 'Engine', scope: 'core', message: 'the plugin host hit a timeout: no output, without sound' });
+        const quiet = await runCoreTool({ name: 'get_diagnostics', args: { nodeId: 'out' } }, 'bridge', binding);
+        expect(quiet.data).toMatchObject({ failed: false, recentLogs: [] });
+    });
+});
+
+describe('the bridge request\'s call id', () => {
+    it('is taken out of the args before the tool sees them', () => {
+        expect(splitCallId({ type: 'audio.lowpass', [BRIDGE_CALL_ID]: 'c1' })).toEqual({ args: { type: 'audio.lowpass' }, id: 'c1' });
+        expect(splitCallId({ type: 'audio.lowpass' })).toEqual({ args: { type: 'audio.lowpass' } });
+        expect(splitCallId(undefined)).toEqual({ args: {} });
+    });
+});
+
+describe('the timeline on the core', () => {
+    beforeEach(() => {
+        _resetCoreToolRuns();
+        useArrangementStore.getState().setArrangement(null);
+        useHistoryStore.getState().clear();
+        useHistoryStore.getState().record([{ domain: 'core', verb: { lines: ['set out.gain 0.5'] } }], [{ domain: 'core', verb: { lines: ['unset out.gain'] } }], 'Set value', 'graph');
+    });
+    afterEach(() => useArrangementStore.getState().setArrangement(null));
+
+    it('starts the first song without clearing the person\'s history, as one step with the edit', async () => {
+        const { binding } = fakeBinding();
+        const result = await runCoreTool({ name: 'edit_timeline', args: { verbs: [{ kind: 'addTrack', index: 0, track: { name: 'Bass', clips: [] } }] } } as never, 'stream', binding);
+        expect(result.ok).toBe(true);
+        expect(useArrangementStore.getState().arrangement?.tracks.map((t) => t.name)).toEqual(['Bass']);
+        expect(useHistoryStore.getState().entries.map((e) => e.label)).toEqual(['Set value', 'Agent: edit timeline']);
+        useHistoryStore.getState().undo();
+        expect(useArrangementStore.getState().arrangement).toBeNull();
+        expect(useHistoryStore.getState().cursor).toBe(1);
+    });
+
+    it('takes the new song away again when the edit fails, and keeps the history', async () => {
+        const { binding } = fakeBinding();
+        const result = await runCoreTool({ name: 'edit_timeline', args: { verbs: [{ kind: 'removeTrack', trackId: 'nope' }] } } as never, 'stream', binding);
+        expect(result.ok).toBe(false);
+        expect(useArrangementStore.getState().arrangement).toBeNull();
+        expect(useHistoryStore.getState().entries.map((e) => e.label)).toEqual(['Set value']);
+        expect(useHistoryStore.getState().open).toBeNull();
+    });
+
+    it('refuses what the core\'s song cannot hold, inside a compound too, before anything changes', async () => {
+        const { binding } = fakeBinding();
+        const gain = await runCoreTool({ name: 'edit_timeline', args: { verbs: [{ kind: 'addTrack', index: 0, track: { name: 'A', clips: [] } }, { kind: 'compound', verbs: [{ kind: 'setTrackGain', trackId: 't', gainDb: -3 }] }] } } as never, 'stream', binding);
+        expect(gain).toMatchObject({ ok: false });
+        expect(gain.summary).toContain('setTrackGain');
+        expect(gain.summary).toContain('nothing was applied');
+        const lane = await runCoreTool({ name: 'edit_timeline', args: { ops: [{ op: 'setTrackPan', trackId: 't', pan: 0.5 }] } } as never, 'stream', binding);
+        expect(lane.summary).toContain('setTrackPan');
+        const auto = await runCoreTool({ name: 'edit_timeline', args: { verbs: [{ kind: 'addAutomationLane', trackId: 't', index: 0, lane: {} }] } } as never, 'stream', binding);
+        expect(auto).toMatchObject({ ok: false });
+        expect(useArrangementStore.getState().arrangement).toBeNull();
+        expect(useHistoryStore.getState().entries).toHaveLength(1);
     });
 });
 

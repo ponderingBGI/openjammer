@@ -485,21 +485,40 @@ export function buildBatch(model: CoreModel, claimed: ReadonlySet<string>, calls
 
 // ---- plans ------------------------------------------------------------------------
 
+/** The kind a plan's node makes: a kind id, or an old type resolved with its params (as `add_node` resolves it). */
+function planKind(kinds: ReadonlyMap<string, Kind>, node: { type: string; params?: Record<string, unknown> }): { kind: Kind | undefined; face: FaceEntry | null } {
+    if (kinds.has(node.type)) return { kind: kinds.get(node.type), face: null };
+    const face = oldTypeKind(node.type, node.params ?? {});
+    return { kind: face ? kinds.get(face.kind) : undefined, face };
+}
+
+/**
+ * The id each node of a plan gets: its `ref` when that is free and a fit id,
+ * else a free one. `claimed` are names edits on their way hold already.
+ */
+function planIds(model: CoreModel, plan: WorkflowPlan, claimed: ReadonlySet<string> = new Set()): Map<string, string> {
+    const ids = new Map<string, string>();
+    const taken = new Set(claimed);
+    for (const node of plan.nodes ?? []) {
+        const free = AGENT_ID.test(node.ref) && !model.patch.nodes.has(node.ref) && !model.layout.nodes.has(node.ref) && !taken.has(node.ref);
+        const kind = planKind(model.kinds, node).kind?.id ?? node.type;
+        const id = free ? node.ref : freeId(model, kind, new Set([...taken, ...(plan.nodes ?? []).map((n) => n.ref)]));
+        taken.add(id);
+        ids.set(node.ref, id);
+    }
+    return ids;
+}
+
 /**
  * A plan's calls: each node added under its `ref` as its id when that is free
  * and a fit id (else a free one), its `params` as its inputs, then each wire.
  * A wire's `ref` may also name a node that is in the patch already.
  */
-export function planCalls(model: CoreModel, plan: WorkflowPlan): { calls: AgentToolCall[]; ids: Record<string, string> } {
-    const ids: Record<string, string> = {};
-    const claimed = new Set<string>();
+export function planCalls(model: CoreModel, plan: WorkflowPlan, claimed: ReadonlySet<string> = new Set()): { calls: AgentToolCall[]; ids: Record<string, string> } {
+    const ids = planIds(model, plan, claimed);
     const calls: AgentToolCall[] = [];
     for (const node of plan.nodes ?? []) {
-        const free = AGENT_ID.test(node.ref) && !model.patch.nodes.has(node.ref) && !model.layout.nodes.has(node.ref) && !claimed.has(node.ref);
-        const kind = model.kinds.has(node.type) ? node.type : (oldTypeKind(node.type, {})?.kind ?? node.type);
-        const id = free ? node.ref : freeId(model, kind, new Set([...claimed, ...(plan.nodes ?? []).map((n) => n.ref)]));
-        claimed.add(id);
-        ids[node.ref] = id;
+        const id = ids.get(node.ref)!;
         calls.push({
             name: 'add_node',
             args: { type: node.type as NodeType, id, ...(node.position ? { position: node.position } : {}), ...(node.params ? { initialData: { ...node.params } } : {}) } as never,
@@ -509,14 +528,14 @@ export function planCalls(model: CoreModel, plan: WorkflowPlan): { calls: AgentT
         calls.push({
             name: 'add_connection',
             args: {
-                sourceNodeId: ids[wire.from.ref] ?? wire.from.ref,
+                sourceNodeId: ids.get(wire.from.ref) ?? wire.from.ref,
                 sourcePortId: wire.from.port,
-                targetNodeId: ids[wire.to.ref] ?? wire.to.ref,
+                targetNodeId: ids.get(wire.to.ref) ?? wire.to.ref,
                 targetPortId: wire.to.port,
             },
         });
     }
-    return { calls, ids };
+    return { calls, ids: Object.fromEntries(ids) };
 }
 
 /**
@@ -533,15 +552,18 @@ export function validateCorePlan(model: CoreModel, plan: WorkflowPlan): PlanErro
     const wires = plan.wires ?? [];
     const kindOfRef = new Map<string, Kind | undefined>();
     for (const node of nodes) {
-        const kind = model.kinds.get(node.type) ?? model.kinds.get(oldTypeKind(node.type, {})?.kind ?? '');
+        const { kind, face } = planKind(model.kinds, node);
         kindOfRef.set(node.ref, kind);
         if (!kind) {
             errors.push({ code: 'UNKNOWN_TYPE', ref: node.ref, message: `node "${node.ref}" has kind "${node.type}", which the engine does not know; list_node_types lists the kinds` });
             continue;
         }
+        // An old type's own fields (`effectType`) choose its kind, as in add_node: they are not inputs.
+        const owned = face ? ownedKeys(face) : new Set<string>();
         for (const [name, value] of Object.entries(node.params ?? {})) {
             const port = kind.in.find((p) => p.name === name);
             if (!port) {
+                if (owned.has(name)) continue;
                 errors.push({ code: 'UNKNOWN_PORT', ref: node.ref, message: `node "${node.ref}" (${kind.id}) has no input "${name}" — inputs: ${inputList(kind)}` });
                 continue;
             }
@@ -550,6 +572,11 @@ export function validateCorePlan(model: CoreModel, plan: WorkflowPlan): PlanErro
         }
     }
     const planned = new Set(nodes.map((n) => n.ref));
+    // The ids the nodes will have: a ref that names a node of the patch is
+    // given another id, and the patch's own wires stay that node's.
+    const ids = planIds(model, plan);
+    const idOf = (ref: string) => ids.get(ref) ?? ref;
+    const kindOfId = new Map(nodes.map((n) => [idOf(n.ref), kindOfRef.get(n.ref)]));
     const kindOf = (ref: string): Kind | undefined => (planned.has(ref) ? kindOfRef.get(ref) : model.kinds.get(model.patch.nodes.get(ref)?.kind ?? ''));
     const known = (ref: string) => planned.has(ref) || model.patch.nodes.has(ref);
     const edges: Array<[string, string]> = [];
@@ -586,13 +613,13 @@ export function validateCorePlan(model: CoreModel, plan: WorkflowPlan): PlanErro
             errors.push({ code: 'CANT_CONNECT', ref: wire.to.ref, message: `${wire.from.ref}.${output.name} gives a ${output.flow} ${output.type} and ${wire.to.ref}.${input.name} takes a ${input.flow} ${input.type}: put a converter kind between them` });
             continue;
         }
-        const ref = `${wire.to.ref}.${input.name}`;
+        const ref = `${idOf(wire.to.ref)}.${input.name}`;
         if (taken.has(ref)) {
-            errors.push({ code: 'INPUT_TAKEN', ref: wire.to.ref, message: `${ref} is wired twice in the plan (from ${taken.get(ref)} and ${wire.from.ref}.${output.name}): an input takes one wire, so add a mix node` });
+            errors.push({ code: 'INPUT_TAKEN', ref: wire.to.ref, message: `${wire.to.ref}.${input.name} is wired twice in the plan (from ${taken.get(ref)} and ${wire.from.ref}.${output.name}): an input takes one wire, so add a mix node` });
             continue;
         }
         taken.set(ref, `${wire.from.ref}.${output.name}`);
-        edges.push([wire.from.ref, wire.to.ref]);
+        edges.push([idOf(wire.from.ref), idOf(wire.to.ref)]);
     }
     // The patch's own wires count too, except into inputs the plan wires anew.
     for (const [to, from] of model.patch.wires) {
@@ -602,7 +629,8 @@ export function validateCorePlan(model: CoreModel, plan: WorkflowPlan): PlanErro
     if (hasLoop(edges)) {
         errors.push({ code: 'CYCLE', message: 'the plan makes a feedback loop, and the core allows none: break the loop' });
     }
-    if (nodes.length > 0 && !reachesSink(nodes.map((n) => n.ref), edges, (ref) => kindOf(ref)?.id === SINK_KIND)) {
+    const kindOfAt = (id: string) => (kindOfId.has(id) ? kindOfId.get(id) : model.kinds.get(model.patch.nodes.get(id)?.kind ?? ''));
+    if (nodes.length > 0 && !reachesSink(nodes.map((n) => idOf(n.ref)), edges, (id) => kindOfAt(id)?.id === SINK_KIND)) {
         errors.push({ code: 'NO_SOUND', message: `the plan makes no sound: no node of it reaches an ${SINK_KIND} — add one (or wire into the one the patch has) and wire the sound into it` });
     }
     return errors;
