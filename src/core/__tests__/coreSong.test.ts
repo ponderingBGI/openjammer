@@ -76,6 +76,17 @@ describe('the song on the core', () => {
         expect(sameSong(songFromArrangement(back), song)).toBe(true);
     });
 
+    it('writes back a clip layer between two whole ones as it is', () => {
+        const song = docFromLines([
+            'node song song name="S" ppq=960',
+            'node t track name="T" order=0',
+            'node m midi name="M" len=3840',
+            'node c clip track="t" source="m" at=0 len=3840 layer=0.25',
+        ]);
+        const back = songFromArrangement(arrangementFromSong(song, { patch: PATCH }));
+        expect(back.nodes.get('c')?.sets.get('layer')).toBe('0.25');
+    });
+
     it('finds the ops between two songs, and they make the one into the other', () => {
         const before = songFromArrangement(SONG);
         const moved: Arrangement = {

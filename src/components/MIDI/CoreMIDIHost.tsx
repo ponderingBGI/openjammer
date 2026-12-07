@@ -4,7 +4,9 @@
  *
  * On the core the engine opens the computer's MIDI inputs itself: `notes`
  * lists them (`midi <n> "<name>"`), and `midi opened` / `midi closed` say when
- * one comes or goes. They fill the same `midiStore` slice the old integration
+ * one comes or goes. Before the patch has a `midi.in`, asking `notes` makes the
+ * engine list the inputs without opening any, and `midi plugged` / `midi
+ * unplugged` say when one comes or goes; a `midi.in` added opens them. They fill the same `midiStore` slice the old integration
  * fills (`inputs`, `pendingDevices`), so `MIDIDeviceBrowser`, `MIDIDeviceCard`
  * and `useMIDIConnectionToast` draw them unchanged.
  *
@@ -19,7 +21,7 @@ import { useMIDIStore } from '../../store/midiStore';
 import { getPresetRegistry } from '../../midi';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { CORE_PRESETS } from '../../core/coreControllers';
-import { addMidiIn, chooseDevice, coreDeviceId, deviceInfo, nameOfDeviceId, nodesHearing } from '../../core/coreMidiDevices';
+import { addMidiIn, chooseDevice, coreDeviceId, deviceInfo, isMidiIn, nameOfDeviceId, nodesHearing } from '../../core/coreMidiDevices';
 import { useMIDIConnectionToast } from './useMIDIConnectionToast';
 import { MIDIDeviceBrowser } from './MIDIDeviceBrowser';
 
@@ -35,7 +37,7 @@ export function CoreMIDIHost() {
         const refresh = async () => {
             const list = await session.midiInputs();
             if (!alive || !list) return;
-            useMIDIStore.setState({ inputs: new Map(list.map(({ name }) => [coreDeviceId(name), deviceInfo(name)])) });
+            useMIDIStore.setState({ inputs: new Map(list.map(({ n, name }) => [coreDeviceId(name), deviceInfo(name, n)])) });
         };
         void refresh();
         const off = session.on('midi', (opened, name) => {
@@ -69,7 +71,8 @@ export function CoreMIDIHost() {
         // The device is chosen: its toast has done its job.
         if (deviceId) useMIDIStore.getState().removePendingDevice(deviceId);
         const target = useMIDIStore.getState().browserTargetNodeId;
-        if (target && binding.session.patch.nodes.get(target)?.kind === 'midi.in') {
+        // The node that opened the browser, at the top or inside a group.
+        if (target && isMidiIn(binding, target)) {
             void chooseDevice(binding, target, name, presetId);
             return true;
         }

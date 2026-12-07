@@ -1555,6 +1555,11 @@ fn blob_gc(path: &Path) -> Outcome {
     // In the patch's turn: an edit that names a blob is either in what is
     // read here, or made after the collection.
     let _turn = oj::turn(path).map_err(|e| vec![format!("{}: {e}", path.display())])?;
+    // And in the song's: a recorded sound is put in the song only once its
+    // bytes are there, in that turn, so it is either named in what is read
+    // here or put in after the collection, which then says it is gone.
+    let song = oj::timeline::file(path);
+    let _song_turn = oj::turn(&song).map_err(|e| vec![format!("{}: {e}", song.display())])?;
     let patch = read_patch(path)?;
     let own = oj::blobs::own_dir(path);
     // A log that cannot be read stops it: what only the log names would

@@ -105,7 +105,7 @@ export function CoreLibraryPanel() {
         soon(0);
         const session = binding.session;
         const later = () => soon();
-        const offs = [session.on('op', later), session.on('kept', later), session.on('missing', later), session.on('reloaded', later), session.on('recorded', later)];
+        const offs = [session.on('op', later), session.on('kept', later), session.on('missing', later), session.on('reloaded', later), session.on('recorded', later), session.on('song', later), session.on('songReloaded', later)];
         return () => {
             if (timer) clearTimeout(timer);
             for (const off of offs) off();
@@ -137,8 +137,12 @@ export function CoreLibraryPanel() {
 
     const add = async (files: readonly File[]) => {
         if (!binding || !files.length) return;
-        const results = await addToLibrary(binding.session, files, setAdding);
-        setAdding(null);
+        let results: Awaited<ReturnType<typeof addToLibrary>>;
+        try {
+            results = await addToLibrary(binding.session, files, setAdding);
+        } finally {
+            setAdding(null);
+        }
         await refresh();
         const kept = results.filter((r) => 'hash' in r).length;
         const refused = results.filter((r): r is { file: string; why: string } => 'why' in r);
@@ -215,10 +219,18 @@ export function CoreLibraryPanel() {
             onClick={() => !isEditing && setCurrent(item.id)}
             onKeyDown={(event) => {
                 if (isEditing) return;
-                if ((event.key === 'Delete' || event.key === 'Backspace') && !trashed) {
+                if (event.key === 'Enter' || event.key === ' ') {
+                    // A button in the row (Load, Restore, a tag's remove) takes its own key.
+                    if (event.target !== event.currentTarget) return;
                     event.preventDefault();
-                    recordLibraryEdit('Move sample to trash', () => useLibraryStore.getState().trashItem(item.id));
+                    setCurrent(item.id);
+                    return;
                 }
+                if (event.key !== 'Delete' && event.key !== 'Backspace') return;
+                // The row's key, not the canvas's: it must not delete the chosen nodes too.
+                event.preventDefault();
+                event.stopPropagation();
+                if (!trashed) recordLibraryEdit('Move sample to trash', () => useLibraryStore.getState().trashItem(item.id));
             }}
             draggable={!trashed && !isEditing && !isMissing}
             onDragStart={(event: DragEvent) => {

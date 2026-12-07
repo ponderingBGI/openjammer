@@ -213,6 +213,37 @@ describe('CoreSession', () => {
         expect(seen).toEqual([`kept ${hash}`, 'bound m.k3 21 [set m.map "k1=74 k2=71"]', 'unbound m.p1']);
     });
 
+    it('sends the bytes of a keep when the kept said meanwhile is of another hash', async () => {
+        const engine = new FakeEngine();
+        const other = 'a'.repeat(64);
+        const hash = 'd'.repeat(64);
+        const answer = engine.answer.bind(engine);
+        // Another client's upload of `other` ends while this one asks to keep `hash`.
+        engine.answer = (line) => (line.startsWith(`keep ${hash} `) ? [`kept ${other}`, `keeping ${hash}`, 'ok'] : answer(line));
+        const session = new CoreSession({ url: 'ws://x', word: 'secret', socket: engine.open });
+        await session.connect();
+        const door = engine.doors[0]!;
+        const kept: string[] = [];
+        session.on('kept', (h) => kept.push(h));
+        expect((await session.keepBlob(hash, new Uint8Array(4))).ok).toBe(true);
+        expect(door.heard.filter((line) => line.startsWith(`blob ${hash} `))).toHaveLength(1);
+        expect(kept).toEqual([other]);
+    });
+
+    it('hears inputs plugged and unplugged while only listed, and leaves out one that could not be opened', async () => {
+        const engine = new FakeEngine();
+        const answer = engine.answer.bind(engine);
+        engine.answer = (line) => (line === 'notes' ? ['notes taken=0 late=0 most_late_ms=0 waiting=0', 'midi 1 "(not open)"', 'midi 2 "Keys"', 'ok'] : answer(line));
+        const session = new CoreSession({ url: 'ws://x', word: 'secret', socket: engine.open });
+        await session.connect();
+        expect(await session.midiInputs()).toEqual([{ n: 2, name: 'Keys' }]);
+        const seen: string[] = [];
+        session.on('midi', (opened, name, n) => seen.push(`${opened} ${name} ${n}`));
+        engine.doors[0]!.say('midi plugged 1 "Keys"');
+        engine.doors[0]!.say('midi unplugged "Keys"');
+        expect(seen).toEqual(['true Keys 1', 'false Keys undefined']);
+    });
+
     it('keeps the transport lines said to everyone out of other answers, and gives them to a transport request', async () => {
         const engine = new FakeEngine();
         const session = new CoreSession({ url: 'ws://x', word: 'secret', socket: engine.open });
