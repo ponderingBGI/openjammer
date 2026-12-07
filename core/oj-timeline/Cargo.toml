@@ -1,0 +1,13 @@
+[package]
+name = "oj-timeline"
+description = "The timeline, a first-party plugin on the core: the song file beside a patch and the host kind timeline.track, which plays its clips against the patch's transport."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+oj-core = { path = "../oj-core" }
+# The transport the timeline plays against: its tempo map and where its
+# playhead runs in each block (`Follower`).
+oj-transport = { path = "../oj-transport" }

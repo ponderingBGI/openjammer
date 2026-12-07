@@ -2,7 +2,7 @@
 # core's whole dependency budget, and nothing here depends on the app.
 [workspace]
 resolver = "2"
-members = ["oj-core", "oj", "oj-transport", "oj-web", "oj-wire", "oj-hosting", "oj-hosting-probes", "oj-plughost", "oj-plugtest"]
+members = ["oj-core", "oj", "oj-transport", "oj-timeline", "oj-web", "oj-wire", "oj-hosting", "oj-hosting-probes", "oj-plughost", "oj-plugtest"]
 
 [workspace.package]
 edition = "2021"

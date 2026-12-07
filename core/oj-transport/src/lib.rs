@@ -190,6 +190,33 @@ pub trait Sink {
     fn trigger(&mut self, out: usize, frame: usize, value: f32);
     /// The phase of the beat on one frame.
     fn phase(&mut self, frame: usize, phase: f32);
+    /// The playhead played `frames` frames of the block from frame `at` on,
+    /// from frame `from` of the axis of `map` on: frame `at + k` of the
+    /// block plays frame `from + k` of the map, so a beat `b` with
+    /// `map.frame_at(b)` in `from..from + frames` falls on frame
+    /// `at + map.frame_at(b) - from` of the block, the frame its beat
+    /// trigger is given on. Said only while playing, never while counting
+    /// in or standing still, and before the playhead goes back at the end
+    /// of a loop. A block that plays on through a seek, a stop or the end
+    /// of a loop says one span for each stretch.
+    fn ran(&mut self, at: usize, map: &Map, from: i64, frames: usize) {
+        let _ = (at, map, from, frames);
+    }
+}
+
+/// Something that plays against a transport's playhead, such as a
+/// timeline: told where the playhead ran in each block, as the transport
+/// runs it, with the map that was in use for that stretch. It is the one
+/// way into the transport for code outside it; nothing here knows what
+/// follows it.
+pub trait Follower {
+    /// The transport `node` played frames `at..at + frames` of the block,
+    /// from frame `from` of the axis of `map` on (see [`Sink::ran`]).
+    fn ran(&mut self, node: &str, at: usize, map: &Map, from: i64, frames: usize);
+    /// The transport `node` ran a block of `frames` frames, and plays on
+    /// into the next one when `playing`: a follower lets go of what it
+    /// holds when it does not.
+    fn ended(&mut self, node: &str, frames: usize, playing: bool);
 }
 
 /// One transport.
@@ -736,6 +763,9 @@ impl Transport {
             tick = self.map.after(tick, 1);
         }
         self.next = Some(tick);
+        if stop > t {
+            sink.ran(t, &self.map, self.frame, stop - t);
+        }
         for (i, frame) in (t..stop).enumerate() {
             let beat = self.map.beat_at((self.frame + i as i64) as f64);
             sink.phase(frame, self.map.place(beat).phase as f32);
@@ -866,6 +896,17 @@ impl Transports {
 
     /// Run one `ctl.transport` node for a block.
     pub fn run(&mut self, node: &str, step: &Step, io: &mut Io<'_>) {
+        self.run_with(node, step, io, None);
+    }
+
+    /// [`Transports::run`], telling `follower` where the playhead ran.
+    pub fn run_with(
+        &mut self,
+        node: &str,
+        step: &Step,
+        io: &mut Io<'_>,
+        follower: Option<&mut dyn Follower>,
+    ) {
         let Some(transport) = self.nodes.get_mut(node) else {
             return;
         };
@@ -906,9 +947,15 @@ impl Transports {
             bar: out(OUT_BAR),
             click: out(OUT_CLICK),
             phase: out(OUT_PHASE),
+            node,
+            follower,
         };
-        transport.block(settings, events, sink.io.frames, &mut sink);
-        let io = sink.io;
+        let frames = sink.io.frames;
+        transport.block(settings, events, frames, &mut sink);
+        let IoSink { io, follower, .. } = sink;
+        if let Some(follower) = follower {
+            follower.ended(node, frames, transport.motion() == Motion::Playing);
+        }
         // The values hold for the block's first frame, as its triggers
         // and phase say what falls on each of its frames.
         let head = transport.head();
@@ -986,16 +1033,18 @@ fn commands(lists: [&[Event]; 4], out: &mut [(usize, Command); COMMANDS]) -> (us
     }
 }
 
-/// A block's outputs in the engine's buffers.
-struct IoSink<'a, 'b> {
+/// A block's outputs in the engine's buffers, and who follows the playhead.
+struct IoSink<'a, 'b, 'c, 'd> {
     io: &'a mut Io<'b>,
     beat: Option<Slot>,
     bar: Option<Slot>,
     click: Option<Slot>,
     phase: Option<Slot>,
+    node: &'c str,
+    follower: Option<&'d mut dyn Follower>,
 }
 
-impl Sink for IoSink<'_, '_> {
+impl Sink for IoSink<'_, '_, '_, '_> {
     fn trigger(&mut self, out: usize, frame: usize, value: f32) {
         let slot = match out {
             OUT_BEAT => self.beat,
@@ -1018,6 +1067,12 @@ impl Sink for IoSink<'_, '_> {
             if let Some(sample) = self.io.stream_out(slot).get_mut(frame) {
                 *sample = phase;
             }
+        }
+    }
+
+    fn ran(&mut self, at: usize, map: &Map, from: i64, frames: usize) {
+        if let Some(follower) = self.follower.as_deref_mut() {
+            follower.ran(self.node, at, map, from, frames);
         }
     }
 }
@@ -1084,6 +1139,75 @@ mod tests {
             d *= 2;
         }
         (m as i128, d)
+    }
+
+    /// The spans a follower is told, as frames of the whole run, and the
+    /// whole beats each puts on a frame, worked out as a follower would.
+    #[derive(Default)]
+    struct Spans {
+        start: u64,
+        beats: Vec<(u64, f32)>,
+        spans: Vec<(u64, usize)>,
+        found: Vec<u64>,
+    }
+
+    impl Sink for Spans {
+        fn trigger(&mut self, out: usize, frame: usize, value: f32) {
+            if out == OUT_BEAT {
+                self.beats.push((self.start + frame as u64, value));
+            }
+        }
+        fn phase(&mut self, _: usize, _: f32) {}
+        fn ran(&mut self, at: usize, map: &Map, from: i64, frames: usize) {
+            self.spans.push((self.start + at as u64, frames));
+            let first = map.beat_at(from as f64 - 1.0).floor().max(0.0) as i64;
+            let last = map.beat_at((from + frames as i64) as f64 + 1.0).ceil() as i64;
+            for beat in first..=last {
+                let f = map.frame_at(beat as f64);
+                if f >= from && f < from + frames as i64 {
+                    self.found.push(self.start + (at as i64 + f - from) as u64);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_follower_finds_each_beat_on_the_frame_of_its_trigger() {
+        // A glide, a seek in the middle of a block and a loop: the spans
+        // tile the frames played, and a beat worked out from a span falls
+        // where the transport gives its trigger.
+        let mut t = Transport::new(RATE);
+        let mut s = settings(97.0);
+        s.ramp = 0.0;
+        let mut heard = Spans::default();
+        let mut blocks = 0;
+        while heard.start < 48_000 * 20 {
+            blocks += 1;
+            if blocks == 200 {
+                s.bpm = 151.3;
+                s.ramp = 6.0;
+            }
+            if blocks == 400 {
+                s.looped = Some((3.0, 9.5));
+            }
+            let events: &[(usize, Command)] = match blocks {
+                300 => &[(17, Command::Seek(41.25))],
+                _ => &[],
+            };
+            t.block(s.clone(), events, 64, &mut heard);
+            heard.start += 64;
+        }
+        // Whole beats, in 4/4: every beat trigger is one.
+        let triggers: Vec<u64> = heard.beats.iter().map(|b| b.0).collect();
+        assert!(triggers.len() > 40, "{}", triggers.len());
+        assert_eq!(heard.found, triggers);
+        // The spans tile the run, with a cut at the seek and at each wrap.
+        let played: usize = heard.spans.iter().map(|s| s.1).sum();
+        assert_eq!(played as u64, 48_000 * 20);
+        for pair in heard.spans.windows(2) {
+            assert_eq!(pair[0].0 + pair[0].1 as u64, pair[1].0);
+        }
+        assert!(heard.spans.iter().any(|s| s.0 == 299 * 64 + 17), "a cut at the seek");
     }
 
     #[test]

@@ -1221,6 +1221,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "oj-timeline"
+version = "0.0.0"
+dependencies = [
+ "oj-core",
+ "oj-transport",
+]
+
+[[package]]
 name = "oj-transport"
 version = "0.0.0"
 dependencies = [
