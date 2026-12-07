@@ -10,7 +10,6 @@ import { useCanvasStore } from '../store/canvasStore';
 import { useGraphStore } from '../store/graphStore';
 import { CORE_PRESETS, nameMatches } from './coreControllers';
 import type { CoreGraphBinding } from './coreGraph';
-import { addNodeLines } from './projection';
 import { parseConst, quoteText } from './protocol';
 
 /** The id a device of the engine has in `midiStore`: its name, which is what a node chooses. */
@@ -57,11 +56,11 @@ function canvasCenter(): { x: number; y: number } {
 export async function addMidiIn(binding: CoreGraphBinding, name: string, presetId: string, at = canvasCenter()): Promise<string | null> {
     const preset = CORE_PRESETS[presetId];
     const texts = new Map<string, string>();
-    if (name) texts.set('name', name);
-    if (preset) texts.set('map', preset.map);
-    const { id, lines } = addNodeLines(binding.model(), 'midi.in', at, new Map(), new Set(), texts);
-    const refused = await binding.applyEach(lines, `Add ${name || 'MIDI in'}`);
-    if (refused.length) return null;
+    if (name) texts.set('name', quoteText(name));
+    if (preset) texts.set('map', quoteText(preset.map));
+    // Through the binding, which hands each add a free id though another is on its way.
+    const id = await binding.addKind('midi.in', at, new Map(), texts);
+    if (!id) return null;
     useGraphStore.setState({ selectedNodeIds: new Set([id]), selectedConnectionIds: new Set() });
     return id;
 }

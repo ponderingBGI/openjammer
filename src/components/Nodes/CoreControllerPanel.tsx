@@ -73,15 +73,18 @@ export function ControllerPanel({ node }: { node: GraphNode }) {
     const given = useMemo(() => readMap(map), [map]);
     const [waiting, setWaiting] = useState<MappedOutput | null>(null);
 
-    // The wait ends when the engine binds it or anyone takes it back.
+    // The wait ends when the engine binds it, anyone takes it back, or the engine goes.
     useEffect(() => {
         if (!binding || !waiting) return undefined;
         const ref = `${node.id}.${waiting}`;
         const offBound = binding.session.on('bound', (bound) => bound === ref && setWaiting(null));
         const offUnbound = binding.session.on('unbound', (unbound) => unbound === ref && setWaiting(null));
+        // An engine that went away waits for nothing this page asked.
+        const offStatus = binding.session.on('status', (now) => now !== 'live' && setWaiting(null));
         return () => {
             offBound();
             offUnbound();
+            offStatus();
         };
     }, [binding, node.id, waiting]);
 
@@ -95,6 +98,11 @@ export function ControllerPanel({ node }: { node: GraphNode }) {
     const pick = (output: MappedOutput, forget: boolean) => {
         if (!binding) return;
         if (forget) {
+            // Its wait goes with it, or the next control touched would map it again.
+            if (waiting === output) {
+                setWaiting(null);
+                void binding.bindControl(`${node.id}.${output}`, false);
+            }
             if (!given.has(output)) return;
             void binding.setInput(node.id, 'map', quoteText(mapWith(map, output, null)), 'Unbind control');
             return;
