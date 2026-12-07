@@ -409,6 +409,22 @@ fn serve_here(patch: &str, devices: &oj::midi::Virtual) -> std::thread::JoinHand
     served
 }
 
+/// Wait until a port's value is `want`, as the engine's blocks catch up.
+fn settles(client: &mut Client, port: &str, want: f32, what: &str) {
+    let started = Instant::now();
+    loop {
+        let value = client.value(port);
+        if (value - want).abs() < 1e-6 {
+            return;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "{what}: {port} is {value}, not {want}"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 fn until(what: &str, done: impl Fn() -> bool) {
     let started = Instant::now();
     while !done() {
@@ -939,4 +955,109 @@ fn a_voice_is_one_key_on_one_channel_and_a_stolen_one_starts_quiet() {
     let tail = &patch.heard[patch.heard.len() - 2 * oj::BLOCK..];
     let peak = tail.iter().fold(0.0f32, |m, s| m.max(s.abs()));
     assert!(peak > 0.0 && peak < 0.05, "the stolen voice is at {peak}");
+}
+
+#[test]
+fn a_device_chosen_by_name_stays_chosen_when_the_list_moves_and_a_map_gives_controls() {
+    let scratch = Scratch::new("named");
+    let patch = scratch.write(
+        "p.oj",
+        "node b midi.in name=\"bravo\" map=\"k1=74 f4=17 p1=n36\"\nnode none midi.in name=\"Zulu\"\n",
+    );
+    let devices = oj::midi::Virtual::default();
+    let served = serve_here(&patch, &devices);
+    let mut client = Client::new(&patch);
+    devices.plug("Alpha");
+    devices.plug("Bravo");
+    until("both are opened", || {
+        devices.is_open("Alpha") && devices.is_open("Bravo")
+    });
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(devices.send("Alpha", &[0xb0, 74, 127]));
+    assert!(devices.send("Bravo", &[0xb0, 74, 64]));
+    assert!(devices.send("Bravo", &[0xb0, 17, 127]));
+    assert!(devices.send("Bravo", &[0x99, 36, 127]));
+    settles(&mut client, "b.k1", 64.0 / 127.0, "Bravo's, not Alpha's");
+    settles(&mut client, "b.f4", 1.0, "a fader");
+    settles(&mut client, "b.p1", 1.0, "a pad is its key's velocity");
+    assert_eq!(client.value("b.k2"), 0.0, "an output the map does not give");
+    assert_eq!(client.value("none.control"), 0.0, "no device has that name");
+    assert!(devices.send("Bravo", &[0x89, 36, 0]));
+    settles(&mut client, "b.p1", 0.0, "the pad came up");
+    // Alpha goes: Bravo is listed first now, and the node still hears it.
+    devices.unplug("Alpha");
+    until("Alpha is let go", || !devices.is_open("Alpha"));
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(devices.send("Bravo", &[0xb0, 74, 127]));
+    settles(&mut client, "b.k1", 1.0, "Bravo is still heard");
+    client.ask("stop");
+    served.join().unwrap();
+}
+
+#[test]
+fn bind_writes_the_next_control_into_the_map_as_an_op_that_undoes() {
+    let scratch = Scratch::new("bind");
+    let patch = scratch.write(
+        "p.oj",
+        "node m midi.in device=1 map=\"k1=74\"\nnode s keys.in\n",
+    );
+    let devices = oj::midi::Virtual::default();
+    let served = serve_here(&patch, &devices);
+    let mut client = Client::new(&patch);
+    devices.plug("Alpha");
+    devices.plug("Bravo");
+    until("both are opened", || {
+        devices.is_open("Alpha") && devices.is_open("Bravo")
+    });
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(!client.ask("bind s.k3").0, "only a midi.in binds");
+    assert!(
+        !client.ask("bind m.control").0,
+        "only an output a map gives"
+    );
+    assert_eq!(
+        client.ask("bind m.k3"),
+        (true, vec!["binding m.k3".to_string()])
+    );
+    // A device the node does not hear binds nothing; one it hears does.
+    assert!(devices.send("Bravo", &[0xb0, 20, 127]));
+    std::thread::sleep(Duration::from_millis(150));
+    assert!(devices.send("Alpha", &[0xb0, 21, 127]));
+    let said = (0..20)
+        .map(|_| client.next())
+        .find(|line| line.starts_with("bound "));
+    assert_eq!(said.as_deref(), Some("bound m.k3 21 set m.map \"k1=74\""));
+    let text = std::fs::read_to_string(&patch).unwrap();
+    assert!(text.contains("set m.map \"k1=74 k3=21\""), "{text}");
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(devices.send("Alpha", &[0xb0, 21, 127]));
+    settles(&mut client, "m.k3", 1.0, "the bound control is heard");
+    // A key sent to the node binds a pad, and a wait taken back binds nothing.
+    assert!(client.ask("bind m.p2").0);
+    // Told to everyone before the note is answered, as the op is.
+    let (ok, said) = client.ask("note m on 40 0.5");
+    assert!(ok, "{said:?}");
+    assert!(
+        said.contains(&"bound m.p2 n40 set m.map \"k1=74 k3=21\"".to_string()),
+        "{said:?}"
+    );
+    assert!(client.ask("bind m.k4").0);
+    assert_eq!(
+        client.ask("bind m.k4 off"),
+        (
+            true,
+            vec!["unbound m.k4".to_string(), "binding m.k4 off".to_string()]
+        )
+    );
+    assert_eq!(
+        client.ask("bind m.k4 off"),
+        (true, vec!["binding m.k4 off".to_string()]),
+        "nobody hears of a wait that was not"
+    );
+    assert!(client.ask("note m off 40").0);
+    assert!(client.ask("note m on 41 0.5").0);
+    let text = std::fs::read_to_string(&patch).unwrap();
+    assert!(!text.contains("k4="), "{text}");
+    client.ask("stop");
+    served.join().unwrap();
 }

@@ -387,6 +387,9 @@ struct Service {
     editing: HashMap<(String, crate::plugins::Param), Editing>,
     /// Plugin nodes whose next touched control with no port gets one.
     learning: std::collections::HashSet<String>,
+    /// Outputs of `midi.in` nodes (node and output) that the next
+    /// controller moved or key pressed on them is bound to, in its `map`.
+    binding: Vec<(String, String)>,
     /// Where a thread of the service gives back what it did: a scan.
     said: Sender<Said>,
     /// Whether a scan for plugins is running.
@@ -677,6 +680,7 @@ pub fn serve(
         shown: HashMap::new(),
         editing: HashMap::new(),
         learning: Default::default(),
+        binding: Vec::new(),
         said: tx,
         scanning: false,
         kinds_read: None,
@@ -1906,7 +1910,17 @@ impl Service {
     fn take_midi(&mut self) {
         let Some(midi) = &mut self.midi else { return };
         let seen = midi.changes();
-        self.player.sandbox.notes.listed.clone_from(&midi.listed);
+        let notes = &mut self.player.sandbox.notes;
+        if !seen.is_empty() || notes.listed != midi.listed {
+            // The names a `midi.in` node's `name` is looked for in, in the
+            // order the inputs are listed.
+            let open = midi
+                .listed
+                .iter()
+                .filter_map(|d| Some((*d, midi.names.get(d)?.clone())));
+            notes.names = open.collect();
+        }
+        notes.listed.clone_from(&midi.listed);
         let mut taken = std::mem::take(&mut self.taken);
         let lost = midi.take(&mut taken);
         // Mostly nothing came: then nothing is made.
@@ -1939,11 +1953,15 @@ impl Service {
                 Seen::Problem(problem) => lines.push(format!("problem {problem}")),
             }
         }
+        let mut caught = Vec::new();
         for (at, message) in taken.drain(..) {
             let bytes = &message.bytes[..message.len as usize];
             let Some(play) = Play::from_midi(bytes) else {
                 continue;
             };
+            if !self.binding.is_empty() {
+                caught.push((message.device, play));
+            }
             let frame = self.due(at);
             if self
                 .player
@@ -1961,6 +1979,9 @@ impl Service {
             }
         }
         self.taken = taken;
+        for (device, play) in caught {
+            self.catch_binding(None, Some(device), play);
+        }
         for (device, name) in lost {
             // Its ring was full and messages were lost, a note-off maybe:
             // the keys it holds are let go after what did come.
@@ -2013,6 +2034,9 @@ impl Service {
             When::At(_) => inbox.put(frame, to, play),
         }
         .map_err(|e| vec![e])?;
+        if !self.binding.is_empty() {
+            self.catch_binding(Some(&node), None, play);
+        }
         // A page that is closed with a key down lets it go. Another client,
         // such as `oj tell`, may leave and have its note sound on.
         if let Some(found) = self.clients.get_mut(&client).filter(|c| c.page) {
@@ -2039,6 +2063,109 @@ impl Service {
             }
         }
         Ok(Vec::new())
+    }
+
+    /// A `bind` request: the next controller moved or key pressed on a
+    /// `midi.in` node is written into its `map` for one of the outputs the
+    /// map gives (`bind keys.k3`), or that wait is taken back (`off`).
+    fn bind(&mut self, port: &str, on: bool) -> Result<Vec<String>, Vec<String>> {
+        let (node, output) = port
+            .rsplit_once('.')
+            .ok_or_else(|| vec![format!("expected <node>.<output>, found '{port}'")])?;
+        match self.kind_of(node) {
+            Some("midi.in") => {}
+            Some(kind) => {
+                return Err(vec![format!(
+                    "node '{node}' is of the kind '{kind}': controllers are bound on a midi.in"
+                )])
+            }
+            None => return Err(vec![format!("there is no node '{node}'")]),
+        }
+        if !crate::notes::MAPPED.contains(&output) {
+            let outputs = crate::notes::MAPPED.join(", ");
+            return Err(vec![format!(
+                "'{output}' is no output a map gives: {outputs}"
+            )]);
+        }
+        // A node waits for one control at a time: the last asked counts.
+        let waited = self.binding.iter().position(|(n, _)| n == node);
+        let waited = waited.map(|at| self.binding.remove(at));
+        if on {
+            self.binding.push((node.to_string(), output.to_string()));
+            return Ok(vec![format!("binding {port}")]);
+        }
+        // Every client stops showing it waiting; nobody hears anything when
+        // it was not.
+        if let Some((node, output)) = waited {
+            self.tell_all(&format!("unbound {node}.{output}"));
+        }
+        Ok(vec![format!("binding {port} off")])
+    }
+
+    /// Whether a `midi.in` node hears a message of `device` on channel `c`,
+    /// by its `name`, `device` and `channel` as the patch has them.
+    fn hears(&self, node: &str, device: u16, c: Option<u8>) -> bool {
+        let number = |port: &str| match self.constant(node, port) {
+            Some(Const::Number(n)) => n.round() as usize,
+            _ => 0,
+        };
+        let channel = number("channel");
+        if c.is_some_and(|c| channel != 0 && c as usize + 1 != channel) {
+            return false;
+        }
+        let notes = &self.player.sandbox.notes;
+        match self.constant(node, "name") {
+            Some(Const::Text(name)) if !name.trim().is_empty() => {
+                crate::notes::named(&notes.names, name.as_bytes()) == Some(device)
+            }
+            _ => match number("device") {
+                0 => true,
+                n => notes.listed.get(n - 1) == Some(&device),
+            },
+        }
+    }
+
+    /// A controller moved or a key pressed, on a device or sent to a node:
+    /// a `midi.in` node waiting to bind that hears it has it written into
+    /// its `map`, as an op that is undone like any other, and every client
+    /// hears `bound <node>.<output> <entry> <undo op>`.
+    fn catch_binding(&mut self, to: Option<&str>, device: Option<u16>, play: Play) {
+        // Controllers 120 to 127 are the channel's modes, not a control.
+        let (c, mapped) = match play {
+            Play::Control(c, n, _) if n < 120 => (c, crate::notes::Mapped::Control(n)),
+            Play::On(c, key, _) => (c, crate::notes::Mapped::Key(key)),
+            _ => return,
+        };
+        let found = self
+            .binding
+            .iter()
+            .position(|(node, _)| match (to, device) {
+                (Some(to), _) => to == node,
+                (None, Some(device)) => self.hears(node, device, Some(c)),
+                (None, None) => false,
+            });
+        let Some(at) = found else { return };
+        let (node, output) = self.binding.remove(at);
+        let was = match self.constant(&node, "map") {
+            Some(Const::Text(text)) => text,
+            _ => String::new(),
+        };
+        let map = crate::notes::map_with(&was, &output, mapped);
+        let op = format!("set {node}.map {}", Const::Text(map));
+        match self.op(&op) {
+            Ok(undo) => {
+                let undo = undo
+                    .first()
+                    .and_then(|u| u.strip_prefix("undo "))
+                    .unwrap_or("");
+                let undo = undo.to_string();
+                self.tell_all(&format!("bound {node}.{output} {} {undo}", mapped.word()));
+            }
+            Err(why) => self.tell_all(&format!(
+                "problem {node}.{output} could not be bound: {}",
+                why.join("; ")
+            )),
+        }
     }
 
     /// A `fire` request: give a trigger to an event input, on the first
@@ -3273,6 +3400,8 @@ impl Service {
                 }
                 Err(e) => Err(vec![e]),
             },
+            ["bind", port] => self.bind(port, true),
+            ["bind", port, "off"] => self.bind(port, false),
             ["learn", node] => match self.player.sandbox.plugins.plugin_of(node) {
                 Some(_) => {
                     self.learning.insert(node.to_string());
