@@ -378,10 +378,20 @@ button, summary { font: inherit; color: inherit; }
   pointer-events: none;
 }
 #foot > * { pointer-events: auto; }
-#link { display: flex; align-items: center; gap: 7px; white-space: nowrap; }
-#link::before { content: ""; width: 11px; height: 11px; border: 2px solid var(--ink); border-radius: 50%; background: var(--ochre); }
-#link[data-state="live"]::before { background: var(--pine); }
-#link[data-state="gone"]::before { background: var(--clay); }
+/* A state is its own words in a pill tinted by it, never a dot beside them.
+   One rule for every state the page shows; `data-state` picks the tone. */
+.pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--tone, var(--ink-soft)) 20%, var(--paper));
+  color: color-mix(in srgb, var(--tone, var(--ink-soft)) 60%, var(--ink));
+  white-space: nowrap;
+}
+.pill[data-state="opening"] { --tone: var(--ochre); }
+.pill[data-state="live"] { --tone: var(--pine); }
+.pill[data-state="gone"] { --tone: var(--clay); }
 #said { flex: 1; min-width: 0; overflow: hidden; color: var(--ink); font: 14px/1.5 var(--font-sans); text-overflow: ellipsis; white-space: nowrap; }
 #said.refused { color: #8a3d3d; }
 #zoom { color: var(--ink-soft); font: 13px/1.6 var(--font-mono); }
