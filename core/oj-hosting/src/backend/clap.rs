@@ -152,6 +152,8 @@ impl clack_extensions::timer::HostTimerImpl for OjMainThread {
     }
 }
 
+// File descriptors to wait on are a Unix thing: clack has no `posix_fd` elsewhere.
+#[cfg(unix)]
 impl clack_extensions::posix_fd::HostPosixFdImpl for OjMainThread {
     fn register_fd(
         &mut self,
@@ -274,6 +276,7 @@ impl HostHandlers for OjClapHost {
         builder.register::<clack_extensions::tail::HostTail>();
         builder.register::<clack_extensions::gui::HostGui>();
         builder.register::<clack_extensions::timer::HostTimer>();
+        #[cfg(unix)]
         builder.register::<clack_extensions::posix_fd::HostPosixFd>();
     }
 }
@@ -1236,6 +1239,10 @@ impl HostedBackend for ClapBackend {
         (waits.fds.clone(), waits.timers.clone())
     }
 
+    #[cfg(not(unix))]
+    fn on_fd(&mut self, _fd: i32, _flags: u32) {}
+
+    #[cfg(unix)]
     fn on_fd(&mut self, fd: i32, flags: u32) {
         use clack_extensions::posix_fd::{FdFlags, PluginPosixFd};
         let mut guard = self.instance.borrow_mut();
