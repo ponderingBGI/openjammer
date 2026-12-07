@@ -71,17 +71,11 @@
 
 /* The built-in voice failed to load. Never a toast, never a modal: a held note
    beats a glitch, so the node keeps playing whatever it has and says this
-   quietly until the player chooses to act. */
+   quietly until the player chooses to act: two words in a danger StatusPill
+   (oj-ui owns the tint and the ink), not a round "!" badge. */
 .instrument-node .inst-voice-error {
-    flex: 0 0 auto;
-    width: 18px;
-    height: 18px;
     margin-left: 2px;
-    border-radius: 50%;
-    background: color-mix(in oklab, var(--accent-danger) 14%, var(--bg-tertiary));
-    color: var(--danger-ink);
-    font: 700 12px/18px var(--font-sans);
-    text-align: center;
+    font-size: var(--text-xs);
 }
 
 /* ============================================

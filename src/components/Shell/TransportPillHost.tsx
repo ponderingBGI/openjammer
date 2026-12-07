@@ -239,10 +239,10 @@ export function TransportPillHost({ onRequestAudio }: { onRequestAudio: () => vo
      * else — a surface the player is not looking at while they press Play, on the
      * canvas, on the roll (HA-03). The pill is documented as the one place a
      * performer is told about the transport, so the reason rides the pill: a
-     * `--warning-ink` dot on the button that is waiting, the sentence in the
+     * `--warning-ink` ring round the button that is waiting, the sentence in the
      * PLAY BUTTON's `title`, and the same sentence as that button's accessible
      * description (`TransportPill`'s `faultReason`). On the group they were
-     * unreachable: hovering the button that wears the dot showed "Play (space)",
+     * unreachable: hovering the button that wears the ring showed "Play (space)",
      * and a keyboard user landing on it heard "Play, button" and nothing else.
      *
      * The sky band still mirrors it — a second view of one truth, not a second
@@ -256,7 +256,7 @@ export function TransportPillHost({ onRequestAudio }: { onRequestAudio: () => vo
     /*
      * The sentence the button carries, plus the way out of the state it is
      * reporting. Escape is the only gesture that always means stop while a start
-     * is unconfirmed, so the tooltip that explains the dot also names it — a
+     * is unconfirmed, so the tooltip that explains the ring also names it — a
      * hidden gesture with no visible twin is a secret.
      */
     // A transport keeps time without a card, so it does not make this untrue.

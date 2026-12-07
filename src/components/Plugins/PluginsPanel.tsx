@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { Button, Callout, Chip, CodeBlock, Input, List, ListRow, Modal, PanelHeader, ProgressBar, SegmentedControl, Spinner, StatusDot } from '@openjammer/oj-ui';
+import { Button, Callout, Chip, CodeBlock, Input, List, ListRow, Modal, PanelHeader, ProgressBar, SegmentedControl, Spinner, StatusPill } from '@openjammer/oj-ui';
 import { getInvoke, isTauri } from '../../ai/tauri';
 import { getExecutor } from '../../audio/executor';
 import {
@@ -412,16 +412,14 @@ export function PluginsPanel({ initiallyOpen = false, context = 'browse', trackI
                                                 decoration in a state colour is exactly what the
                                                 Signal-Not-Brand rule forbids. */}
                                             {item.benched && (
-                                                <span className="plugin-browser__status-text">
-                                                    <StatusDot status="warn" />
+                                                <StatusPill status="warn" className="plugin-browser__status-text">
                                                     {item.reliability ?? 'Sat out after a crash'}
-                                                </span>
+                                                </StatusPill>
                                             )}
                                             {!item.benched && item.reliability && (
-                                                <span className="plugin-browser__status-text">
-                                                    <StatusDot status="warn" />
+                                                <StatusPill status="warn" className="plugin-browser__status-text">
                                                     {item.reliability}
-                                                </span>
+                                                </StatusPill>
                                             )}
                                         </span>
                                     </span>
@@ -453,10 +451,9 @@ export function PluginsPanel({ initiallyOpen = false, context = 'browse', trackI
                                     actions={<Button variant="ghost" disabled={isScanning} onClick={() => retry(entry.path)}>Try again</Button>}
                                 >
                                     <span className="plugin-browser__quarantine-name">{entry.path.split(/[\\/]/).pop()}</span>
-                                    <span className="plugin-browser__quarantine-reason">
-                                        <StatusDot status="bad" />
+                                    <StatusPill status="bad" className="plugin-browser__quarantine-reason">
                                         {entry.reason}
-                                    </span>
+                                    </StatusPill>
                                 </ListRow>
                             ))}
                         </List>

@@ -196,7 +196,6 @@ export function CoreLibraryPanel() {
             title={pinned ? 'Unpin tag' : 'Pin tag'}
         />}
     >
-        <span className="library-tag__dot" aria-hidden="true" />
         <span className="library-tag__name">{name}</span>
     </ListRow>;
 

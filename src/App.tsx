@@ -31,7 +31,7 @@ import { CommandBarHost } from './components/CommandBar/CommandBarHost';
 import { DevLogPanel } from './components/DevLog/DevLogPanel';
 import { IssueReporter } from './components/IssueReporter/IssueReporter';
 import { AudioHealthPanel } from './components/AudioHealth/AudioHealthPanel';
-import { useEngineHealthToast } from './components/EngineHealthDot/useEngineHealthToast';
+import { useEngineHealthToast } from './components/EngineHealth/useEngineHealthToast';
 import { PwaUpdatePrompt } from './components/PwaUpdatePrompt';
 import { NativeUpdaterRunner } from './components/NativeUpdaterRunner';
 import { Bench } from './components/Bench/Bench';

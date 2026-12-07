@@ -15,7 +15,7 @@
  */
 
 import { memo, useEffect, useMemo, useState } from 'react';
-import { Button } from '@openjammer/oj-ui';
+import { Button, StatusPill } from '@openjammer/oj-ui';
 import type { GraphNode } from '../../engine/types';
 import { useMIDIStore } from '../../store/midiStore';
 import { useCoreRuntime } from '../../core/coreRuntime';
@@ -134,7 +134,9 @@ export function ControllerPanel({ node }: { node: GraphNode }) {
     return <div className="core-controller" data-core-controller={miniLab ? 'minilab-3' : 'generic'}>
         <div className="core-controller__device">
             <span className="core-controller__name" title={name ? `Hears the device named ${name}` : undefined}>{what}</span>
-            <output className={`core-controller__state${plugged ? ' is-on' : ''}`} aria-live="polite">{state}</output>
+            <output className="core-controller__state" aria-live="polite">
+                <StatusPill status={plugged ? 'ok' : 'idle'}>{state}</StatusPill>
+            </output>
             <Button
                 variant="ghost"
                 className="core-controller__choose"

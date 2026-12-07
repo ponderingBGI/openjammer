@@ -77,7 +77,7 @@ OOP without changing the cache/blacklist file formats.
   VST3 SDK's MIT `LICENSE.txt`, and those of FLAC, Ogg Vorbis and libvorbis,
   libpng, the IJG JPEG library, HarfBuzz, SheenBidi and zlib
   (`scripts/core-bundle-licenses.ts`). CMake records which tree it compiled
-  (`ojhost-juce-source.txt`, which `build.rs` copies into its `OUT_DIR`), and the
+  (`ojhost-juce-source.txt`, which `build.rs` copies into its `OUT_DIR` as `juce-source.txt`), and the
   bundle fails when one of those texts is not in it. There is no licence screen.
 * **VST2 SDK** (Steinberg, discontinued) — OpenJammer must **not vendor, mirror,
   or auto-download** VST2 headers. VST2 support is compiled only when an owner or

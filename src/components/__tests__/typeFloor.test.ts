@@ -97,7 +97,6 @@ const NOT_TEXT: ReadonlyMap<string, string> = new Map([
     ['src/components/MIDI/MIDIDeviceCard.css', 'a 26px device EMOJI, and a status chip in the micro voice'],
     ['src/components/Nodes/MiniLab3Visual.css', 'legends printed on a DEPICTION of an Arturia MiniLab — a picture of hardware, not app chrome'],
     ['src/components/Nodes/KeyboardVisualNode.css', 'key legends on a DRAWN keyboard; the same depiction rule'],
-    ['src/components/EngineHealthDot/EngineHealthDot.css', 'a single status GLYPH inside an 8px dot'],
     ['src/components/Shell/HintBubble.css', '13.5px is ABOVE the floor — it is off the scale, not under it'],
     ['src/components/Shell/SurfaceSwitcher.css', '10.5px keycap hint; a keycap, like the transport pill s'],
     ['src/components/CommandBar/CommandBar.css', 'the two off-scale values are RELATIVE (0.9em / 0.92em) inside markdown output'],
@@ -140,7 +139,7 @@ const KNOWN_FLOOR_DEBT: ReadonlyMap<string, readonly string[]> = new Map([
         '.command-bar-ai-slash-main span, .command-bar-ai-slash-source',
         '.command-bar-auth-configured span:last-child',
     ]],
-    ['src/components/Export/ExportDialog.css', ['.export-stats__cell span']],
+    ['src/components/Export/ExportDialog.css', ['.export-stats__cell > span:not(.oj-status-pill)']],
     ['src/components/Guides/Guide.css', ['.guide-latency-label']],
     ['src/components/MIDI/MIDIDeviceBrowser.css', ['.midi-browser-section h3', '.midi-browser-footer']],
     ['src/components/MIDI/MIDIDeviceCard.css', ['.midi-device-card-status']],
@@ -155,7 +154,6 @@ const KNOWN_FLOOR_DEBT: ReadonlyMap<string, readonly string[]> = new Map([
     ['packages/oj-ui/src/components/TransportPill/TransportPill.css', ['.oj-transport__hint']],
     ['src/components/Nodes/KeyboardVisualNode.css', ['.keyboard-visual-node .keyboard-visual-key']],
     ['src/components/Nodes/MiniLab3Visual.css', ['.minilab3-arturia']],
-    ['src/components/EngineHealthDot/EngineHealthDot.css', ['.engine-health-dot__glyph']],
 ]);
 
 describe.each(SHEETS)('%s', (path) => {

@@ -40,22 +40,11 @@
     outline-offset: 1px;
 }
 
-/* The dot keeps the 8px it has always stood at: 4px of margin plus the body's
-   4px gap in a flex body, and the full 8px in a plain-text one (below). */
-.oj-list-row.is-current .oj-list-row__body::before {
-    content: '';
-    display: inline-block;
-    flex: none;
-    width: 6px;
-    height: 6px;
-    margin-right: var(--space-xs);
-    border-radius: var(--radius-pill);
-    background: var(--accent-ink);
-    vertical-align: middle;
-}
-
-.oj-list-row.is-current .oj-list-row__body:not(:has(*))::before {
-    margin-right: var(--space-sm);
+/* The row that is live now is its label in the accent INK, set semibold —
+   never a dot before it. Nothing moves, nothing is added to the row. */
+.oj-list-row.is-current {
+    color: var(--accent-ink);
+    font-weight: 600;
 }
 
 .oj-list-row.is-disabled {
@@ -69,7 +58,7 @@
  *
  * The body used to declare only `flex: 1; min-width: 0`. As a flex item of the
  * row it was blockified, so anything a consumer put inside it stayed INLINE: an
- * empty `<span>` sized in px painted nothing (the Library's 8px tag dot
+ * empty `<span>` sized in px painted nothing (the Library's 8px tag marker
  * measured 0×0 on screen — W5-P7b F2) and a sibling's ellipsis never fired.
  * Six consumers had each re-declared the same three lines to work around it
  * (`.ah-row`, `.collab-peer`, `.devlog-row`, `.plugin-browser__quarantine-row`,

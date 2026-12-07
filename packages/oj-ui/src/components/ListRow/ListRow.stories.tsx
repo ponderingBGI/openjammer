@@ -8,7 +8,7 @@ export const States: Story = () => (
         <List aria-label="Models">
             <ListRow tabIndex={0}>Resting row</ListRow>
             <ListRow tabIndex={0} selected>Selected (inset fill + focus outline)</ListRow>
-            <ListRow tabIndex={0} current>Current (accent dot)</ListRow>
+            <ListRow tabIndex={0} current>Current (accent ink label)</ListRow>
             <ListRow tabIndex={0} selected current>
                 Selected + current
             </ListRow>

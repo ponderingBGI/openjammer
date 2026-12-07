@@ -38,6 +38,7 @@ import {
     NodeFrame,
     NodeShell,
     PortRow,
+    StatusPill,
     ValueScrubber,
 } from '@openjammer/oj-ui';
 import { NOTE_NAMES } from '../controls/noteNames';
@@ -512,13 +513,14 @@ export const InstrumentNode = memo(function InstrumentNode({
                     nodeType={node.type}
                     headerAction={
                         data.voiceLoadError ? (
-                            <span
+                            <StatusPill
+                                status="bad"
                                 className="inst-voice-error"
                                 title="This instrument's built-in voice could not be loaded. Reselect it or reload to retry."
                                 aria-label="Voice failed to load"
                             >
-                                !
-                            </span>
+                                No voice
+                            </StatusPill>
                         ) : undefined
                     }
                     selected={!!isSelected}

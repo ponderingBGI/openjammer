@@ -39,8 +39,8 @@ export type { ChipProps, ChipTone } from './components/Chip/Chip';
 export { Kbd } from './components/Kbd/Kbd';
 export type { KbdProps } from './components/Kbd/Kbd';
 
-export { StatusDot } from './components/StatusDot/StatusDot';
-export type { StatusDotProps, StatusDotStatus } from './components/StatusDot/StatusDot';
+export { StatusPill } from './components/StatusPill/StatusPill';
+export type { StatusPillProps, StatusPillStatus } from './components/StatusPill/StatusPill';
 
 export { Spinner } from './components/Spinner/Spinner';
 export type { SpinnerProps } from './components/Spinner/Spinner';

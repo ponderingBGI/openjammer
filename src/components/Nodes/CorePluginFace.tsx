@@ -19,7 +19,7 @@
  */
 
 import { useEffect, useState, type KeyboardEvent } from 'react';
-import { Button, Callout, Input, Toggle } from '@openjammer/oj-ui';
+import { Button, Callout, Input, StatusPill, Toggle } from '@openjammer/oj-ui';
 import type { GraphNode, NodeData } from '../../engine/types';
 import type { Kind } from '../../core/protocol';
 import { useCoreLive } from '../../core/coreLiveStore';
@@ -211,7 +211,11 @@ export function CorePluginFace({ node, kind, driven }: { node: GraphNode; kind: 
                 {plugin?.latency ? <span title="The engine delays the paths beside it to match">+{plugin.latency} smp aligned</span> : <span>{kind.plugin?.format.toUpperCase()}</span>}
                 {plugin && running && !plugin.confined && <span className="core-plugin-face__unconfined" title="This plugin's host runs without confinement"> · unconfined</span>}
             </span>
-            <i className={unsaved ? 'is-dirty' : ''} title={unsaved ? 'The plugin may hold settings not saved yet: Ctrl+S keeps them with the patch' : 'Its settings are kept with the patch'} aria-label={unsaved ? 'Unsaved plugin settings' : undefined} />
+            {unsaved && (
+                <StatusPill status="warn" className="plugin-node-footer__unsaved" title="The plugin may hold settings not saved yet: Ctrl+S keeps them with the patch">
+                    Unsaved
+                </StatusPill>
+            )}
         </footer>
     </div>;
 }

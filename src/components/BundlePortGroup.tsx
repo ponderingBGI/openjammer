@@ -228,15 +228,6 @@ export const BundlePortGroup = memo(function BundlePortGroup({
                             </>
                         )}
 
-                        {/* Channel port marker (visual only in expanded view) */}
-                        <div
-                            className={`bundle-channel-marker ${port.type}-port`}
-                            data-channel-id={channel.id}
-                            role="button"
-                            tabIndex={0}
-                            aria-label={`${channel.label} channel`}
-                        />
-
                         {labelPosition === 'right' && (
                             <>
                                 <span className="bundle-channel-label" title={channel.label}>

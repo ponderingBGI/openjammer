@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Button, Callout, Chip, Field, Input, Modal, PanelHeader, ProgressBar, SegmentedControl, StatusDot, ValueScrubber } from '@openjammer/oj-ui';
+import { Button, Callout, Chip, Field, Input, Modal, PanelHeader, ProgressBar, SegmentedControl, StatusPill, ValueScrubber } from '@openjammer/oj-ui';
 import { toast } from 'sonner';
 import { isTauri } from '../../ai/tauri';
 import { useModalKeymap } from '../../keymap/useKeymap';
@@ -295,17 +295,21 @@ export function ExportDialog({ open, arrangement, onClose }: Props) {
                             </div>
                             <div className="export-stats__cell">
                                 <span>Peak (dBFS proxy)</span>
-                                <strong className="export-dialog__mono">
-                                    <StatusDot status={peakWarning(stats.maxSamplePeakDbfs) ? 'warn' : 'ok'} />
+                                <StatusPill
+                                    status={peakWarning(stats.maxSamplePeakDbfs) ? 'warn' : 'ok'}
+                                    className="export-dialog__mono export-stats__value"
+                                >
                                     {displayPeak(stats.maxSamplePeakDbfs)}
-                                </strong>
+                                </StatusPill>
                             </div>
                             <div className="export-stats__cell">
                                 <span>Clipped samples</span>
-                                <strong className="export-dialog__mono">
-                                    <StatusDot status={clipWarning(stats.clippedSampleCount) ? 'bad' : 'ok'} />
+                                <StatusPill
+                                    status={clipWarning(stats.clippedSampleCount) ? 'bad' : 'ok'}
+                                    className="export-dialog__mono export-stats__value"
+                                >
                                     {stats.clippedSampleCount.toLocaleString()}
-                                </strong>
+                                </StatusPill>
                             </div>
                         </div>
                         {clipWarning(stats.clippedSampleCount) && <p className="export-stats__hint">A few samples hit the ceiling. Lower the master fader and try once more.</p>}

@@ -221,10 +221,7 @@ export function Onboarding({ onFinish }: OnboardingProps) {
         <div className="ob" role="dialog" aria-modal="true" aria-labelledby="ob-question" onKeyDown={trapTab}>
             <div className="ob-card" ref={cardRef} key={index}>
                 <div className="ob-top">
-                    <span className="ob-brand">
-                        <i aria-hidden="true" />
-                        OpenJammer
-                    </span>
+                    <span className="ob-brand">OpenJammer</span>
                     <span className="ob-count">{counter}</span>
                 </div>
 
@@ -303,11 +300,6 @@ export function Onboarding({ onFinish }: OnboardingProps) {
                     ) : (
                         <span />
                     )}
-                    <div className="ob-dots" aria-hidden="true">
-                        {Array.from({ length: TOTAL_STEPS }, (_, n) => (
-                            <i key={n} className={n <= index ? 'is-on' : ''} />
-                        ))}
-                    </div>
                 </div>
             </div>
 

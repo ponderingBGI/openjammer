@@ -863,15 +863,19 @@ chrome.
   tinted body wash.**
 - **Chip** (`.oj-chip`) — a pill on the inset, **13px/600** (`--text-sm`; the trailing
   `count` slot stays 11px mono), tones recolouring the **text**
-  only. **No dot inside a chip** — the component actively strips a `●`-style glyph or a
-  nested `StatusDot`. Pressed lifts to `--bg-node` + `--shadow-raised`.
-- **StatusDot** — an 8px pill, borderless, ink-coloured by status. It stands alone next to
-  a label; it never lives inside a chip.
+  only. **No dot inside a chip** — the component actively strips a `●`-style glyph.
+  Pressed lifts to `--bg-node` + `--shadow-raised`.
+- **StatusPill** (`.oj-status-pill`) — **no status dots**: a status is shown with a tinted
+  pill around the label. The words sit on a faint wash of the state colour and are written
+  in its `*-ink` (`ok` / `warn` / `bad` / `idle` / `info`); the pill inherits the size and
+  face of the run it sits in. No decorative or status dot anywhere — not beside a brand,
+  not before a list item, not as a "live" light. A state colour always rides on words,
+  and a calm idle state can simply be its plain words.
 - **Kbd** (`.oj-kbd`) — an 11px mono keycap on the inset with a hairline and a 5px radius.
   `--custom` recolours it `--accent-ink` when the binding has been remapped, so a rebound
   key is never advertised wrong.
 - **ListRow** (`.oj-list-row`) — hover `--bg-tertiary`; selected is `--bg-tertiary` with an
-  `--accent-ink` label; the current item takes a 6px `--accent-ink` dot before its body.
+  `--accent-ink` label; the current item sets its label in `--accent-ink`, semibold — no dot.
 - **ProgressBar / Spinner** — a 6px pill track with a **solid** fill (never a gradient);
   the spinner is a 1px ring with an `--accent-primary` top edge. Under reduced motion the
   bar goes full-width at 40% and the spinner simply stops, still readable.
@@ -904,7 +908,7 @@ do not restate them here.
 
 - **Topbar** — a 46px `--bg-node-header` band closed by one hairline: left = where you
   are (brand, File/Edit/View, breadcrumbs), centre = which surface (a segmented control),
-  right = how things are (undo/redo, engine dot, latency chip, project/offline chips,
+  right = how things are (undo/redo, engine health pill, latency chip, project/offline chips,
   collab, theme, settings). Chrome, and it behaves like chrome: it releases focus after a
   pointer activation and keeps it after a keyboard one.
 - **One transport pill** (`.oj-transport`) — 44px, `--radius-pill`, `--bg-node`,
@@ -956,8 +960,8 @@ Both are documented in full in **[docs/shell.md](docs/shell.md)**.
 - **Don't** draw a **side stripe**. The only sanctioned left edge in the system is a
   timeline clip's track-colour identity, because that stripe is data. Callouts, banners,
   list rows, menu items and panels get none.
-- **Don't** put a **dot inside a chip**. A chip's tone recolours its text; `StatusDot`
-  stands beside a label, never inside a pill.
+- **Don't** draw a **status dot** — not inside a chip, not beside a label, not beside the
+  brand. A chip's tone recolours its text; a state is its words in a `StatusPill`.
 - **Don't** express selection as a **fill drench**. Selection is an accent edge (plus, at
   most, an inset ring or an ink label). A saturated wash over a card destroys the contrast
   of everything on it.

@@ -5,14 +5,14 @@
  *
  * Policy (deliberately strict, so a fault storm never becomes a toast storm):
  *   • A toast fires ONLY on a transition INTO DEAD — the one state where the
- *     performer truly cannot make sound. DEGRADED stays ambient (the dot only);
+ *     performer truly cannot make sound. DEGRADED stays ambient (the pill only);
  *     a held note beats a glitch, so a recoverable degrade never grabs focus.
  *   • It is DEDUPED + RATE-LIMITED: re-entering DEAD while already dead, or a
  *     burst of DEAD-causing faults, yields at most ONE toast per cooldown
  *     window. The drain already coalesces faults; this is the second guard so
  *     even a mis-wired firehose cannot storm the surface.
  *   • Recovery (DEAD → IDLE/DEGRADED) is silent — we never celebrate, we just
- *     dismiss. The dot already shows the new calm state.
+ *     dismiss. The pill already shows the new calm state.
  *
  * It renders nothing; it is a behavioural subscriber mounted once near the
  * Toaster. The toast itself is calm: a single line, no action that steals focus,
@@ -45,7 +45,7 @@ export function useEngineHealthToast(): void {
             // Only a fresh entry into DEAD is allowed to surface a toast. Leaving
             // DEAD (recovered to IDLE/DEGRADED) is silent — but we DISMISS the stale
             // dead toast so a "Sound stopped" line can't linger after sound is back
-            // (the dot already shows the new calm state; we never celebrate recovery).
+            // (the pill already shows the new calm state; we never celebrate recovery).
             if (next !== 'DEAD') {
                 toast.dismiss(DEAD_TOAST_ID);
                 return;

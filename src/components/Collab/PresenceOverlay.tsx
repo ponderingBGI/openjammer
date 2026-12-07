@@ -78,15 +78,10 @@ export function PresenceOverlay() {
                                 strokeWidth="1"
                             />
                         </svg>
-                        {/* The label is a surface chip with a peer-coloured dot:
+                        {/* The label is a surface chip edged in the peer's colour:
                             a peer picks an arbitrary colour, so text ON it has
                             unknowable contrast. Text on the surface does not. */}
-                        <span className="presence-cursor-label">
-                            <span
-                                className="presence-cursor-dot"
-                                style={{ background: peer.color }}
-                                aria-hidden="true"
-                            />
+                        <span className="presence-cursor-label" style={{ borderColor: peer.color }}>
                             {peer.name}
                         </span>
                     </div>

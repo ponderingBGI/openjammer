@@ -24,23 +24,13 @@
     font-weight: 600;
 }
 
+/* Whether the device is plugged in: its words in a StatusPill, ok when it is. */
 .core-controller__state {
+    display: flex;
     flex: 1 1 0;
     min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    color: var(--text-secondary);
     font-family: var(--font-mono);
     font-size: var(--text-xs);
-    white-space: nowrap;
-}
-
-.core-controller__state.is-on {
-    flex: 0 1 auto;
-    padding: 0 var(--space-xs);
-    border-radius: var(--radius-pill);
-    background: color-mix(in srgb, var(--success-ink) 14%, transparent);
-    color: var(--success-ink);
 }
 
 .core-controller__choose {

@@ -13,9 +13,7 @@
         --oj-boot-ink: #1D1C18;
         --oj-boot-muted: #5A5850;
         --oj-boot-node: #FFFFFF;
-        --oj-boot-accent: oklch(0.66 0.19 40);
         --oj-boot-line: #E3E1DA;
-        --oj-boot-line-strong: #C8C5BB;
       }
 
       html,
@@ -81,31 +79,6 @@
         font-size: 14px;
       }
 
-      .oj-boot-steps li {
-        display: flex;
-        align-items: center;
-        gap: 10px;
-      }
-
-      .oj-boot-steps li::before {
-        content: "";
-        width: 10px;
-        height: 10px;
-        flex: 0 0 auto;
-        border: 1px solid var(--oj-boot-line-strong);
-        border-radius: 50%;
-        background: var(--oj-boot-accent);
-        animation: oj-boot-pulse 1.2s ease-in-out infinite;
-      }
-
-      .oj-boot-steps li:nth-child(2)::before {
-        animation-delay: 0.18s;
-      }
-
-      .oj-boot-steps li:nth-child(3)::before {
-        animation-delay: 0.36s;
-      }
-
       .oj-boot-hint {
         margin-top: 18px;
         padding-top: 14px;
@@ -115,24 +88,9 @@
         line-height: 1.45;
       }
 
-      @keyframes oj-boot-pulse {
-        0%,
-        100% {
-          transform: translateY(0);
-        }
-        50% {
-          transform: translateY(-2px);
-        }
-      }
-
-      @media (prefers-reduced-motion: reduce) {
-        .oj-boot-steps li::before {
-          animation: none;
-        }
-      }
     </style>
     <script>
-      try{if(localStorage['openjammer-theme']==='dark'){let s=document.documentElement.style;s.setProperty('--oj-boot-paper','#161510');s.setProperty('--oj-boot-panel','#242219');s.setProperty('--oj-boot-ink','#F1EFE8');s.setProperty('--oj-boot-muted','#ABA89C');s.setProperty('--oj-boot-node','#201F19');s.setProperty('--oj-boot-accent','oklch(0.72 0.19 40)');s.setProperty('--oj-boot-line','#33312A');s.setProperty('--oj-boot-line-strong','#4B473D');s.setProperty('--bg-canvas','#161510')}}catch{}
+      try{if(localStorage['openjammer-theme']==='dark'){let s=document.documentElement.style;s.setProperty('--oj-boot-paper','#161510');s.setProperty('--oj-boot-panel','#242219');s.setProperty('--oj-boot-ink','#F1EFE8');s.setProperty('--oj-boot-muted','#ABA89C');s.setProperty('--oj-boot-node','#201F19');s.setProperty('--oj-boot-line','#33312A');s.setProperty('--bg-canvas','#161510')}}catch{}
     </script>
   </head>
   <body>

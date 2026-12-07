@@ -1192,17 +1192,6 @@ button.command-bar-ai-welcome-chip {
     color: var(--text-secondary);
 }
 
-.command-bar-ai-memory[data-on='true']::before {
-    content: '';
-    display: inline-block;
-    width: 6px;
-    height: 6px;
-    margin-right: 4px;
-    border-radius: var(--radius-pill);
-    background: var(--accent-primary);
-    vertical-align: middle;
-}
-
 /* The single reasoning control. It is the live indicator AND its own button —
    click (or ⇧⇥) to cycle. State is shown exactly once, at its point of control. */
 .command-bar-ai-thinking {

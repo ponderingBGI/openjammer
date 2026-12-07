@@ -15,7 +15,7 @@ import {
     ProgressBar,
     SegmentedControl,
     Spinner,
-    StatusDot,
+    StatusPill,
     Surface,
     Toggle,
 } from '@openjammer/oj-ui';
@@ -277,12 +277,16 @@ export function UpdatesPanel() {
             >
                 <div className="oj-upd-hero-main">
                     <div className="oj-upd-hero-state">
-                        {checking ? (
-                            <Spinner size={18} />
+                        {checking && <Spinner size={18} />}
+                        {/* A state worth a colour is its own words in a StatusPill;
+                            the calm idle and checking headlines stay plain text. */}
+                        {checking || heroStatus === 'idle' ? (
+                            <span className="oj-upd-hero-head">{headline}</span>
                         ) : (
-                            <StatusDot status={heroStatus} />
+                            <StatusPill status={heroStatus} className="oj-upd-hero-head" title={headline}>
+                                {headline}
+                            </StatusPill>
                         )}
-                        <span className="oj-upd-hero-head">{headline}</span>
                     </div>
                     <div className="oj-upd-hero-meta">
                         <code className="oj-upd-ver">{currentVersion}</code>

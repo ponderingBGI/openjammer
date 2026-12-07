@@ -23,7 +23,7 @@ import { LatencyChip } from './LatencyChip';
 import { CoreAudioChip } from '../CoreStatus/CoreAudioChip';
 import { isCoreMode } from '../../core/coreSwitch';
 import { releaseChromeFocus } from './chromeFocus';
-import { EngineHealthDot } from '../EngineHealthDot/EngineHealthDot';
+import { EngineHealthPill } from '../EngineHealth/EngineHealthPill';
 import { CollabControl } from '../Collab/CollabControl';
 import { useHistoryStore } from '../../store/historyStore';
 import { useGraphStore } from '../../store/graphStore';
@@ -118,10 +118,7 @@ export function Topbar({ onOpenSettings }: { onOpenSettings: () => void }) {
     return (
         <header className="oj-topbar" onClick={releaseChromeFocus}>
             <div className="oj-topbar__cluster oj-topbar__cluster--left">
-                <span className="oj-topbar__brand">
-                    <i className="oj-topbar__brand-dot" aria-hidden="true" />
-                    OpenJammer
-                </span>
+                <span className="oj-topbar__brand">OpenJammer</span>
                 <AppMenuBar />
                 <Breadcrumbs />
             </div>
@@ -152,7 +149,7 @@ export function Topbar({ onOpenSettings }: { onOpenSettings: () => void }) {
                     <CoreAudioChip />
                 ) : (
                     <>
-                        <EngineHealthDot />
+                        <EngineHealthPill />
                         <LatencyChip onOpenSettings={onOpenSettings} />
                     </>
                 )}
