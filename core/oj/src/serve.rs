@@ -2389,12 +2389,19 @@ impl Service {
         });
         match unseen.and_then(|unseen| Ok((unseen, commit(&file)?))) {
             Ok((unseen, Some((_turn, text, song, ops)))) => {
+                // A save can also land between that look and the read the
+                // commit makes in its turn, as for an op of the song.
+                let mut ours = known.clone();
+                for op in &ops {
+                    crate::add_op(&mut ours, op);
+                }
+                let unseen = unseen.is_some() || ours != text;
                 *known = text;
                 drop(known);
                 let playing = crate::timeline::Song::from_patch(&song);
                 self.player.sandbox.timeline.set_song(playing);
                 self.sounds_due = true;
-                if unseen.is_some() {
+                if unseen {
                     self.tell_all("song reloaded");
                 }
                 for op in &ops {
@@ -3417,12 +3424,18 @@ impl Service {
             )]
         })?;
         let (_turn, text, song, undo) = crate::timeline::change(&file, std::slice::from_ref(&op))?;
+        // A save can also land between that look and the read the change
+        // makes in its turn: the text it wrote is then not the known text
+        // with this op, and that is a save to tell as well.
+        let mut ours = known.clone();
+        crate::add_op(&mut ours, &op);
+        let unseen = unseen.is_some() || ours != text;
         *known = text;
         drop(known);
         let playing = crate::timeline::Song::from_patch(&song);
         self.player.sandbox.timeline.set_song(playing);
         self.sounds_due = true;
-        if unseen.is_some() {
+        if unseen {
             self.tell_all("song reloaded");
         }
         self.tell_all(&format!("song {op}"));

@@ -210,6 +210,10 @@ struct Player {
     /// put. A change of tempo leaves it as it was, so a note still to come
     /// is begun even when the new map puts it behind the playhead.
     done: f64,
+    /// Whether the song was changed since the last stretch: its notes
+    /// behind the playhead are then passed, not due (a track unmuted, a
+    /// note written in behind).
+    changed: bool,
     /// For each key, how many notes it began on the node's output that it
     /// has not let go of. A note of a key another note still holds is let
     /// go with the last of them, not cutting the other short.
@@ -246,6 +250,7 @@ impl Player {
             seq: 0,
             following: false,
             done: f64::NEG_INFINITY,
+            changed: false,
             voices: [0; 128],
             last_end: None,
             armed: false,
@@ -577,6 +582,7 @@ impl Conductor {
                     }
                 }
             }
+            player.changed = true;
         }
         self.song = song;
     }
@@ -800,12 +806,19 @@ impl Follower for Conductor {
             if Self::replaced(recording, punch, player.armed, map.beat_at(from as f64)) {
                 player.release_all(at);
             }
-            if jumped {
-                // Where it lands, the notes that fall before it are passed.
+            if jumped || player.changed {
+                // Where it lands, the notes that fall before it are passed,
+                // and so are those a change of the song put behind it.
                 let passed = notes.partition_point(|n| map.frame_at(n.on) < from);
-                player.done = passed
+                let behind = passed
                     .checked_sub(1)
                     .map_or(f64::NEG_INFINITY, |i| notes[i].on);
+                player.done = if jumped {
+                    behind
+                } else {
+                    player.done.max(behind)
+                };
+                player.changed = false;
             }
             // Every note after the last one come to whose frame is before
             // the stretch's end, on its frame or, put behind the playhead

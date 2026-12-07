@@ -36,7 +36,7 @@ import type { CoreSession } from './CoreSession';
 import { cloneDoc, emptyDoc, formatNumber, parseConst, quoteText, splitRef, type CoreConst, type CoreDoc, type CoreNode } from './protocol';
 import { firstTransport, isRolling, parseTransportLine, TRANSPORT_KIND, type CoreTransportStatus } from './coreTransport';
 import { useCoreRuntime } from './coreRuntime';
-import { arrangementId, CORE_SONG_LACKS, setSongNames, songId, songNames, type SongNames } from './coreSongNotes';
+import { arrangementId, CORE_SONG_LACKS, followedNames, idOfName, setSongNames, songId, songIds, songNames, type SongNames } from './coreSongNotes';
 import { useHistoryStore } from '../store/historyStore';
 import { trackRecordKind } from '../song/recording';
 
@@ -98,9 +98,10 @@ export function songHeader(song: CoreDoc): string | undefined {
  *
  * `names` are the names the engine's song gives nodes otherwise than
  * {@link songId} would write them, and `header` the id of its `song` node:
- * both are kept. The `song` node takes an id no other node has.
+ * both are kept. The `song` node takes an id no other node has, nor any of
+ * `taken`: the ids of the nodes the arrangement does not show.
  */
-export function songFromArrangement(arr: Arrangement, names?: SongNames, header?: string): CoreDoc {
+export function songFromArrangement(arr: Arrangement, names?: SongNames, header?: string, taken?: Iterable<string>): CoreDoc {
     const doc = emptyDoc();
     const nameOf = (id: string) => songId(id, names);
     const midi = new Set<string>();
@@ -162,8 +163,10 @@ export function songFromArrangement(arr: Arrangement, names?: SongNames, header?
             ['name', location.name ? quoteText(location.name) : null],
         ]));
     });
-    let head = header && !doc.nodes.has(header) ? header : 'song';
-    for (let n = 2; doc.nodes.has(head); n++) head = `song-${n}`;
+    const used = new Set(taken ?? []);
+    const free = (id: string) => !doc.nodes.has(id) && !used.has(id);
+    let head = header && free(header) ? header : 'song';
+    for (let n = 2; !free(head); n++) head = `song-${n}`;
     const body = [...doc.nodes];
     doc.nodes = new Map([[head, node('song', [['name', quoteText(arr.name ?? '')], ['ppq', int(arr.ppq ?? PPQ)]])], ...body]);
     return doc;
@@ -213,20 +216,23 @@ export function arrangementFromSong(song: CoreDoc, context: SongContext): Arrang
     const of = (kind: string) => [...song.nodes].filter(([, n]) => n.kind === kind);
     const head = of('song')[0]?.[1];
     const names = songNames(song.nodes.keys());
+    // A name the song gives a node otherwise than songId would reads as the id kept for it.
+    const ids = songIds(names);
+    const idOf = (name: string) => ids.get(name) ?? arrangementId(name);
     // By the song's own names: a name such as `toString` is no source.
     const sources = new Map<string, MidiSource>();
     for (const [id, n] of of('midi')) {
         const name = text(n, 'name');
-        sources.set(id, { id: arrangementId(id), kind: 'midi', name: name || arrangementId(id), notes: [], lengthTick: num(n, 'len', 3840) });
+        sources.set(id, { id: idOf(id), kind: 'midi', name: name || idOf(id), notes: [], lengthTick: num(n, 'len', 3840) });
     }
     const sounds = new Map<string, AudioSource>();
     for (const [id, n] of of('audio')) {
         const sound = read(n, 'sound');
         if (sound?.type !== 'blob') continue;
         const source: AudioSource = {
-            id: arrangementId(id),
+            id: idOf(id),
             kind: 'audio',
-            name: text(n, 'name') || sound.name || arrangementId(id),
+            name: text(n, 'name') || sound.name || idOf(id),
             assetId: sound.hash,
             frames: num(n, 'frames', 0),
             sampleRate: num(n, 'rate', 48000),
@@ -242,13 +248,13 @@ export function arrangementFromSong(song: CoreDoc, context: SongContext): Arrang
     for (const note of notes) {
         const source = sources.get(note.of);
         if (!source) continue;
-        source.notes.push({ id: arrangementId(note.id), tick: note.at, durTick: num(note.n, 'len', 240), pitch: note.key, vel: num(note.n, 'vel', 100) });
+        source.notes.push({ id: idOf(note.id), tick: note.at, durTick: num(note.n, 'len', 240), pitch: note.key, vel: num(note.n, 'vel', 100) });
     }
     const instruments = new Set<string>();
     const tracks: Array<ArrangementTrack & { order: number }> = of('track').map(([id, n]) => {
-        const trackId = arrangementId(id);
+        const trackId = idOf(id);
         // A track that records sound shows its recorder: it is an audio track.
-        const instrument = trackRecorder(context.patch, songId(trackId, names)) ?? trackInstrument(context.patch, trackId, names);
+        const instrument = trackRecorder(context.patch, id) ?? trackInstrument(context.patch, trackId, names);
         if (instrument) instruments.add(instrument);
         const track: ArrangementTrack & { order: number } = { id: trackId, ref: instrument ?? trackId, clips: [], order: num(n, 'order', 0) };
         const name = text(n, 'name');
@@ -266,7 +272,7 @@ export function arrangementFromSong(song: CoreDoc, context: SongContext): Arrang
         const source = sources.get(text(n, 'source')) ?? sounds.get(text(n, 'source'));
         if (!track || !source) continue;
         const sourceId = source.id;
-        const clip: ArrangementClip = { id: arrangementId(id), sourceId, startTick: num(n, 'at', 0), lengthTick: num(n, 'len', 3840) };
+        const clip: ArrangementClip = { id: idOf(id), sourceId, startTick: num(n, 'at', 0), lengthTick: num(n, 'len', 3840) };
         const start = num(n, 'start', 0);
         if (start) clip.sourceStart = start;
         if (num(n, 'mute', 0) >= 0.5) clip.mute = true;
@@ -279,7 +285,7 @@ export function arrangementFromSong(song: CoreDoc, context: SongContext): Arrang
     for (const track of tracks) track.clips.sort((a, b) => a.startTick - b.startTick || (a.id! < b.id! ? -1 : 1));
     const locations: Location[] = of('location').filter(([, n]) => LOCATION_KINDS.has(text(n, 'type') as LocationKind)).map(([id, n]) => {
         const kind = text(n, 'type') as LocationKind;
-        const location: Location = { id: arrangementId(id), name: text(n, 'name'), kind, startTick: num(n, 'at', 0) };
+        const location: Location = { id: idOf(id), name: text(n, 'name'), kind, startTick: num(n, 'at', 0) };
         const end = num(n, 'end', -1);
         if (end >= 0) location.endTick = end;
         return location;
@@ -468,7 +474,7 @@ export function armedTracks(patch: CoreDoc): string[] {
     for (const [id, n] of patch.nodes) {
         if (n.kind !== TRACK_KIND) continue;
         const value = read(n, 'arm');
-        if (value?.type === 'number' && value.value >= 0.5) armed.push(arrangementId(id));
+        if (value?.type === 'number' && value.value >= 0.5) armed.push(idOfName(id));
     }
     return armed.sort();
 }
@@ -688,9 +694,10 @@ export function attachCoreSong(session: CoreSession): () => void {
     };
 
     /** The song the engine holds once what was sent is taken, and the names its nodes have. */
-    function follow(song: CoreDoc) {
+    /** Follow `song`: read anew from the engine, or (with `keep`) written from the arrangement, whose ids stay. */
+    function follow(song: CoreDoc, keep?: SongNames) {
         sent = song;
-        setSongNames(songNames(song.nodes.keys()));
+        setSongNames(songNames(song.nodes.keys(), keep));
     }
 
     const settle = () => {
@@ -725,10 +732,11 @@ export function attachCoreSong(session: CoreSession): () => void {
     /** Send what the arrangement changed: the song, new tracks' nodes, and the tempo, meter and loop. */
     const send = (arr: Arrangement) => {
         // What the arrangement does not show is kept as it is, not deleted.
-        const names = songNames(sent.nodes.keys());
-        const want = keepHidden(songFromArrangement(arr, names, songHeader(sent)), sent);
+        // The ids the arrangement holds stay the names they were read from.
+        const names = songNames(sent.nodes.keys(), followedNames());
+        const want = keepHidden(songFromArrangement(arr, names, songHeader(sent), hiddenNodes(sent).keys()), sent);
         const lines = songOps(sent, want);
-        follow(want);
+        follow(want, names);
         for (const line of lines) say(line);
         const made = trackPatchLines(arr, session.patch, asked, names);
         for (const id of made.tracks) asked.add(id);
@@ -738,7 +746,8 @@ export function attachCoreSong(session: CoreSession): () => void {
             if (!node) return;
             tempoSent = arr.tempoBpm;
             meterSent = (arr.timeSignature ?? [4, 4]).join('/');
-            if (store.getState().loopEnabled) loopTo(arr, node);
+            // The loop as it is now: it may have been moved while the edit was on its way.
+            if (store.getState().loopEnabled) loopTo(store.getState().arrangement ?? arr, node);
         });
         const node = transportNode();
         if (!node) return;
@@ -787,9 +796,9 @@ export function attachCoreSong(session: CoreSession): () => void {
         const arr = store.getState().arrangement;
         if (!arr || !tookWaiting.length) return;
         tookWaiting = tookWaiting.filter((take) => {
-            const trackId = arrangementId(take.track);
-            const clipId = arrangementId(take.clip);
-            const sourceId = arrangementId(take.source);
+            const trackId = idOfName(take.track);
+            const clipId = idOfName(take.clip);
+            const sourceId = idOfName(take.source);
             const track = arr.tracks.find((item) => (item.id ?? item.ref) === trackId);
             const clip = track?.clips.find((item) => item.id === clipId);
             const source = arr.sources?.[sourceId];
