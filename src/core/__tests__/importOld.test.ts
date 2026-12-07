@@ -178,6 +178,95 @@ describe('everything the old app had', () => {
         ]);
     });
 
+    it('ports nothing outside used are made through containers in containers too', async () => {
+        const node = (id: string, type: string, x: number, parentId?: string, extra: Record<string, unknown> = {}) => ({ id, type, position: { x, y: 0 }, data: {}, ports: [], ...(parentId ? { parentId } : {}), ...extra });
+        const box = (id: string, name: string, x: number, parentId?: string) => node(id, 'container', x, parentId, {
+            data: { displayName: name },
+            ports: [
+                { id: `${id}-in:port-1`, name: 'Sound in', type: 'universal', direction: 'input' },
+                { id: `${id}-in:port-2`, name: 'Spare', type: 'universal', direction: 'input' },
+                { id: `${id}-out:port-1`, name: 'Out', type: 'universal', direction: 'output' },
+            ],
+        });
+        const wire = (sourceNodeId: string, sourcePortId: string, targetNodeId: string, targetPortId: string) => ({ sourceNodeId, sourcePortId, targetNodeId, targetPortId, type: 'audio' });
+        // The nested boxes, with nothing plugged in outside: no microphone, no speaker.
+        const made = await importOldProject({
+            name: 'Boxes', graph: {
+                nodes: [
+                    box('outer', 'Effects', 300),
+                    node('outer-in', 'input-panel', 0, 'outer'), node('outer-out', 'output-panel', 900, 'outer'),
+                    box('inner', 'Tone', 300, 'outer'),
+                    node('inner-in', 'input-panel', 0, 'inner'), node('inner-out', 'output-panel', 900, 'inner'),
+                    node('fx', 'effect', 300, 'inner', { data: { effectType: 'distortion', params: { amount: 0.8 } } }),
+                    node('gain', 'effect', 600, 'inner', { data: { effectType: 'filter' } }),
+                ],
+                edges: [
+                    wire('outer-in', 'port-1', 'inner', 'inner-in:port-1'),
+                    wire('inner-in', 'port-1', 'fx', 'audio-in'),
+                    wire('inner-in', 'port-2', 'gain', 'audio-in'),
+                    wire('fx', 'audio-out', 'inner-out', 'port-1'),
+                    wire('inner', 'inner-out:port-1', 'outer-out', 'port-1'),
+                ],
+            },
+        }, KINDS);
+        expect(made.groups.filter((line) => line.startsWith('inside') || line.startsWith('group '))).toEqual([
+            'group group.2 group2 distortion filter',
+            'inside group.2 in Sound_in stream audio -> distortion.audio',
+            'inside group.2 in Spare stream audio -> filter.audio',
+            'inside group.2 out Out stream audio <- distortion.audio',
+            'group group.1 group group2',
+            'inside group.1 in Sound_in stream audio -> group2.Sound_in',
+            'inside group.1 out Out stream audio <- group2.Out',
+        ]);
+    });
+
+    it('a port nothing outside used is not named like one the group makes from a wire', async () => {
+        const node = (id: string, type: string, x: number, parentId?: string, extra: Record<string, unknown> = {}) => ({ id, type, position: { x, y: 0 }, data: {}, ports: [], ...(parentId ? { parentId } : {}), ...extra });
+        const wire = (sourceNodeId: string, sourcePortId: string, targetNodeId: string, targetPortId: string) => ({ sourceNodeId, sourcePortId, targetNodeId, targetPortId, type: 'audio' });
+        const made = await importOldProject({
+            name: 'Box', graph: {
+                nodes: [
+                    node('mic', 'microphone', 0),
+                    node('box', 'container', 300, undefined, {
+                        data: { displayName: 'Box' },
+                        ports: [
+                            { id: 'box-in:port-1', name: 'Mic', type: 'universal', direction: 'input' },
+                            { id: 'box-in:port-2', name: 'audio', type: 'universal', direction: 'input' },
+                        ],
+                    }),
+                    node('box-in', 'input-panel', 0, 'box'),
+                    node('fx', 'effect', 300, 'box', { data: { effectType: 'distortion' } }),
+                    node('gain', 'effect', 600, 'box', { data: { effectType: 'filter' } }),
+                ],
+                edges: [
+                    wire('mic', 'audio-out', 'box', 'box-in:port-1'),
+                    wire('box-in', 'port-1', 'fx', 'audio-in'),
+                    wire('box-in', 'port-2', 'gain', 'audio-in'),
+                ],
+            },
+        }, KINDS);
+        // The wire from the microphone makes the port `audio` (after distortion.audio); the spare one is another.
+        expect(docFromLines(made.patch).wires.get('distortion.audio')).toBe('mic.audio');
+        const spare = made.groups.find((line) => line.startsWith('inside group.1 in '));
+        expect(spare).toBe('inside group.1 in audio2 stream audio -> filter.audio');
+    });
+
+    it('a port nothing outside used leads to the socket its wire went to', async () => {
+        const node = (id: string, type: string, x: number, parentId?: string, extra: Record<string, unknown> = {}) => ({ id, type, position: { x, y: 0 }, data: {}, ports: [], ...(parentId ? { parentId } : {}), ...extra });
+        const wire = (sourceNodeId: string, sourcePortId: string, targetNodeId: string, targetPortId: string) => ({ sourceNodeId, sourcePortId, targetNodeId, targetPortId, type: 'audio' });
+        const made = await importOldProject({
+            name: 'Box', graph: {
+                nodes: [
+                    node('box', 'container', 300, undefined, { data: { displayName: 'Box' }, ports: [{ id: 'box-in:port-1', name: 'Minus', type: 'universal', direction: 'input' }] }),
+                    node('box-in', 'input-panel', 0, 'box'),
+                    node('sub', 'subtract', 300, 'box'),
+                ],
+                edges: [wire('box-in', 'port-1', 'sub', 'in-2')],
+            },
+        }, KINDS);
+        expect(made.groups.find((line) => line.startsWith('inside group.1 in '))).toMatch(/-> subtract\.b$/);
+    });
+
     it('a sample this computer still has comes as a blob the sampler names', async () => {
         const bytes = new Uint8Array([82, 73, 70, 70]);
         const made = await importOldProject(fixture('everything.workflow.json'), KINDS, { sample: async (id) => (id === 'lib-item-kick' ? { name: 'kick.wav', bytes } : null) });

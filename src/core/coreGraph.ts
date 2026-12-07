@@ -397,6 +397,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             () => useAudioStore.getState().defaultVelocity,
         ),
         session.on('loaded', (snapshot) => {
+            for (const kind of [...reservedKinds]) if (session.kinds.has(kind)) reservedKinds.delete(kind);
             registerKinds();
             readGroups();
             const shown = viewed();
@@ -413,6 +414,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             schedule();
         }),
         session.on('kinds', () => {
+            for (const kind of [...reservedKinds]) if (session.kinds.has(kind)) reservedKinds.delete(kind);
             registerKinds();
             readGroups();
             schedule();
@@ -465,7 +467,8 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 for (const line of asked) {
                     const made = line.match(/^(?:inside (\S+) )?node (\S+)/) ?? line.match(/^group (\S+) (\S+)/);
                     if (made?.[0].startsWith('group ')) {
-                        reservedKinds.delete(made[1]!);
+                        // A kind made stays claimed until the kinds read again hold it.
+                        if (!result.ok || session.kinds.has(made[1]!)) reservedKinds.delete(made[1]!);
                         reserved.delete(made[2]!);
                     } else if (made) reservedOf(made[1] ?? '').delete(made[2]!);
                 }
@@ -619,7 +622,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         lines.some((line) => line.startsWith('layout node ')) ? [...moveLines(level.model, overlayOf(levelOf(level)), new Map()), ...lines] : lines;
 
     /** Make a copy again, moved, as one edit and one undo step; the copies are chosen. */
-    const again = (from: CoreClip, holder: string | null, dx: number, dy: number, label: string) => {
+    const again = (from: CoreClip & { level?: string | null }, holder: string | null, dx: number, dy: number, label: string) => {
         let names = new Map<string, string>();
         let prefix = '';
         enqueue({
@@ -627,7 +630,9 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 const level = scope(holder);
                 if (!level) return [];
                 prefix = level.prefix;
-                const made = againLines(level.model, from, dx, dy, reservedOf(levelOf(level)));
+                // The same patch only where the copy came from, or inside another node of the same kind.
+                const sameLevel = from.level === undefined || (from.level === null ? level.kind === null : scope(from.level)?.kind === level.kind);
+                const made = againLines(level.model, from, dx, dy, reservedOf(levelOf(level)), sameLevel);
                 names = made.names;
                 return scopedLines(level.kind, keepPlaces(level, made.lines));
             },
@@ -857,7 +862,13 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                         refuse(lines.refused, targetNodeId);
                         return [];
                     }
-                    return [...before, ...lines];
+                    // A wire inside whose end was moved onto a panel: it goes, after the lead is made.
+                    const after: string[] = [];
+                    if (replacingConnectionId && !replaced) {
+                        const local = replacingConnectionId.slice(prefix.length);
+                        if (local !== to && level.model.patch.wires.has(local)) after.push(`inside ${kind.id} unwire ${local}`);
+                    }
+                    return [...before, ...lines, ...after];
                 }
                 const lines = connectLines(level.model, `${source.local}.${output}`, to);
                 if (replacingConnectionId && !replaced) {
@@ -973,41 +984,55 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             return !detached && scope(holder)?.model.patch.nodes.has(id) ? `${level.prefix}${id}` : null;
         },
         async insertKind(kind, wire, position) {
+            // A wire at the level it is on: `g/lp.audio` is the wire into lp.audio inside g.
+            const lead = parseLeadConnection(wire);
+            const { holder, local } = splitStoreId(wire);
+            const level = lead ? null : scope(holder);
             const spec = session.kinds.get(kind);
-            const from = session.patch.wires.get(wire);
+            const from = level?.model.patch.wires.get(local);
             const input = spec?.in.find((port) => port.flow === 'stream');
             const output = spec?.out.find((port) => port.flow === 'stream');
-            if (!spec || !from || !input || !output) {
-                refuse(!spec ? `the engine does not know the kind '${kind}'` : !from ? `there is no wire into ${wire} at the top of the patch` : `${kind} has no sound input and output to put on a wire`);
+            if (!spec || !level || !from || !input || !output) {
+                refuse(!spec ? `the engine does not know the kind '${kind}'`
+                    : lead ? 'a node is not put on a cable from or to a group\'s panel: put it on a wire between two nodes'
+                    : !level ? 'the inside of this group is not read yet: try again in a moment'
+                    : !from ? `there is no wire into ${wire}`
+                    : `${kind} has no sound input and output to put on a wire`);
+                return null;
+            }
+            if (level.kind === kind) {
+                refuse(`a group cannot hold a node of itself (${kind})`);
                 return null;
             }
             // Halfway between the wire's two nodes, unless a place was asked for.
             const [source] = splitRef(from);
-            const [target] = splitRef(wire);
-            const at = (id: string) => store.getState().nodes.get(id)?.position;
+            const [target] = splitRef(local);
+            const at = (id: string) => store.getState().nodes.get(`${level.prefix}${id}`)?.position;
             const a = at(source);
             const b = at(target);
             const place = position ?? (a && b ? { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 + 40 } : undefined);
-            const { id, lines } = addNodeLines(model(), kind, place, new Map(), reserved);
-            reserved.add(id);
+            const claimed = reservedOf(levelOf(level));
+            const { id, lines } = addNodeLines(level.model, kind, place, new Map(), claimed);
+            claimed.add(id);
             enqueue({
                 // The wire's source as it is when this edit is made: an insert
                 // queued before it may have put a node on the wire already, and
                 // this one then goes after that node, not around it.
                 build: () => {
-                    const now = session.patch.wires.get(wire);
-                    if (!now) {
-                        reserved.delete(id);
+                    const now = scope(holder);
+                    const was = now?.model.patch.wires.get(local);
+                    if (!now || !was) {
+                        claimed.delete(id);
                         refuse(`there is no wire into ${wire} any more`);
                         return [];
                     }
-                    return keepPlaces(scope(null)!, [...lines, `unwire ${wire}`, `wire ${now} -> ${id}.${input.name}`, `wire ${id}.${output.name} -> ${wire}`]);
+                    return scopedLines(now.kind, keepPlaces(now, [...lines, `unwire ${local}`, `wire ${was} -> ${id}.${input.name}`, `wire ${id}.${output.name} -> ${local}`]));
                 },
                 record: true,
                 label: `Insert ${kind}`,
             });
             await this.idle();
-            return !detached && session.patch.nodes.has(id) ? id : null;
+            return !detached && scope(holder)?.model.patch.nodes.has(id) ? `${level.prefix}${id}` : null;
         },
         idle() {
             return new Promise((resolve) => {
@@ -1018,7 +1043,18 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         setInput(nodeId, port, constant, label = 'Set input') {
             const { holder, local } = splitStoreId(nodeId);
             return new Promise<boolean>((resolve) => {
-                enqueue({ build: () => scopedLines(scope(holder)?.kind ?? null, [`set ${local}.${port} ${constant}`]), record: true, label, after: resolve });
+                // Inside a group only when that inside is there: never the root's node of that name.
+                let lost = false;
+                const build = () => {
+                    const level = scope(holder);
+                    if (!level) {
+                        lost = true;
+                        refuse('the inside of this group is not read yet: try again in a moment', nodeId);
+                        return [];
+                    }
+                    return scopedLines(level.kind, [`set ${local}.${port} ${constant}`]);
+                };
+                enqueue({ build, record: true, label, after: (ok) => resolve(ok && !lost) });
             });
         },
         async groupSelected() {

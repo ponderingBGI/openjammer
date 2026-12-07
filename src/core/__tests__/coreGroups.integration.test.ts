@@ -24,7 +24,7 @@ import { _resetCoreModeForTests } from '../coreSwitch';
 import { docFromLines, type CoreDoc } from '../protocol';
 
 const CORE = join(process.cwd(), 'core');
-const OJ = ['target/release/oj', 'target/debug/oj'].map((path) => join(CORE, path)).find((path) => existsSync(path));
+const OJ = ['target/debug/oj', 'target/release/oj'].map((path) => join(CORE, path)).find((path) => existsSync(path));
 
 if (!OJ) {
     console.warn('[core integration] skipped: no oj binary. Build it with `cd core && cargo build -p oj`.');
@@ -260,7 +260,8 @@ describe.skipIf(!OJ)('groups on a served patch', () => {
         store().addConnection('group/saw', 'audio', 'group/:outputs', 'empty-out');
         await settle();
         expect(readFileSync(join(dir(), 'kinds', 'group.2', 'kind.oj'), 'utf8')).toContain('out audio stream audio <- saw.audio');
-        expect(store().nodes.get('group')?.ports.map((p) => p.id)).toEqual(['audio']);
+        // The kinds read again after the port is made may come after the edit's answer.
+        expect(await until('the new port on the card', () => (store().nodes.get('group')?.ports.length ? store().nodes.get('group')!.ports.map((p) => p.id) : undefined))).toEqual(['audio']);
         expect(notices.filter((n) => n.level === 'refused')).toEqual([]);
     });
 });
@@ -302,6 +303,32 @@ describe.skipIf(!OJ)('leads of groups, and groups inside groups', () => {
         await settle();
         expect(manifest('group.1')).toMatch(/^out audio stream audio <- lp\.audio$/m);
         expect(patch().wires.get('out.audio')).toBe('group.audio');
+        expect(refused()).toEqual([]);
+    });
+
+    it('moves a wire inside onto the Outputs panel, the wire going', async () => {
+        store().reconnectConnection('group/lp.audio', 'group/osc', 'audio', 'group/:outputs', 'empty-out');
+        await settle();
+        expect(manifest('group.1')).toMatch(/^out audio2 stream audio <- osc\.audio$/m);
+        expect(served2.inner('group.1').wires.has('lp.audio')).toBe(false);
+        expect(refused()).toEqual([]);
+        useHistoryStore.getState().undo();
+        await settle();
+        expect(manifest('group.1')).not.toMatch(/^out audio2 /m);
+        expect(served2.inner('group.1').wires.get('lp.audio')).toBe('osc.audio');
+    });
+
+    it('inserts a kind on a wire inside a group', async () => {
+        const id = await binding().insertKind('audio.gain', 'group/lp.audio');
+        await settle();
+        expect(id?.startsWith('group/')).toBe(true);
+        const local = id!.slice('group/'.length);
+        expect(served2.inner('group.1').wires.get(`${local}.audio`)).toBe('osc.audio');
+        expect(served2.inner('group.1').wires.get('lp.audio')).toBe(`${local}.audio`);
+        expect(patch().nodes.has(local)).toBe(false);
+        useHistoryStore.getState().undo();
+        await settle();
+        expect(served2.inner('group.1').wires.get('lp.audio')).toBe('osc.audio');
         expect(refused()).toEqual([]);
     });
 

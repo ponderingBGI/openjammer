@@ -15,7 +15,7 @@
 import type { CoreSession } from './CoreSession';
 import { fetchBlob } from './coreSamples';
 import { isGroupKind, patchKindsIn, portLine } from './coreGroups';
-import { docFromLines, type CoreDoc, type Kind } from './protocol';
+import { docFromLines, splitRef, type CoreDoc, type Kind } from './protocol';
 
 /** One file of an exported project, at its path inside the project folder. */
 export interface ProjectFile {
@@ -80,13 +80,9 @@ async function collectGroups(session: CoreSession, patch: CoreDoc): Promise<{ fi
     while (open.length) {
         const doc = open.pop()!;
         for (const id of patchKindsIn(doc, session.kinds)) {
-            const kind = session.kinds.get(id)!;
-            if (seen.has(id) || !isGroupKind(kind)) continue;
+            if (seen.has(id) || !isGroupKind(session.kinds.get(id))) continue;
             seen.add(id);
-            const [inside, layout] = await Promise.all([session.request(`inside ${id}`), session.request(`inside ${id} layout`)]);
-            if (!inside.ok) continue;
-            const patchLines = inside.lines.filter((l) => l.head === 'is').map((l) => l.rest);
-            const layoutLines = layout.ok ? layout.lines.filter((l) => l.head === 'at').map((l) => l.rest) : [];
+            const { kind, patchLines, layoutLines } = await readGroup(session, id);
             files.push({ path: `kinds/${id}/kind.oj`, bytes: new TextEncoder().encode(groupManifest(kind)) });
             files.push({ path: `kinds/${id}/patch.oj`, bytes: text(patchLines) });
             // A kind folder holds a README; the engine's own is not asked for, so a short one says what this is.
@@ -97,6 +93,34 @@ async function collectGroups(session: CoreSession, patch: CoreDoc): Promise<{ fi
         }
     }
     return { files, lines };
+}
+
+/** How often a group is read again when it changed while it was read. */
+const TRIES = 3;
+
+/**
+ * A group's ports, patch and places from one version of it. The ports come
+ * from `kinds` and the patch from `inside`, two answers another client can
+ * change between: read again until the ports did not change meanwhile and
+ * every one of them leads to a node the patch holds. A group that cannot be
+ * read, or never agrees, fails the export: an export without it is not whole.
+ */
+async function readGroup(session: CoreSession, id: string): Promise<{ kind: Kind; patchLines: string[]; layoutLines: string[] }> {
+    let lost: string[] = [];
+    for (let tries = 0; tries < TRIES; tries++) {
+        const kind = session.kinds.get(id);
+        if (!kind) throw new Error(`the group ${id} is not known to the engine any more`);
+        const [inside, layout] = await Promise.all([session.request(`inside ${id}`), session.request(`inside ${id} layout`)]);
+        if (!inside.ok) throw new Error(`the group ${id} could not be read: ${inside.reasons.join('; ') || 'no answer'}`);
+        if (!layout.ok) throw new Error(`the places inside the group ${id} could not be read: ${layout.reasons.join('; ') || 'no answer'}`);
+        const patchLines = inside.lines.filter((l) => l.head === 'is').map((l) => l.rest);
+        const layoutLines = layout.lines.filter((l) => l.head === 'at').map((l) => l.rest);
+        const now = session.kinds.get(id);
+        const doc = docFromLines(patchLines);
+        lost = now ? [...now.in, ...now.out].flatMap((port) => port.inside ?? []).filter((lead) => !doc.nodes.has(splitRef(lead)[0])) : [id];
+        if (now && JSON.stringify(now) === JSON.stringify(kind) && !lost.length) return { kind: now, patchLines, layoutLines };
+    }
+    throw new Error(`the group ${id} kept changing while it was exported: its ports lead to ${lost.join(', ')}, which its patch does not hold`);
 }
 
 /** A folder the person picked, as the File System Access API hands it over (the parts an export uses). */

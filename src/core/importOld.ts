@@ -26,7 +26,7 @@ import { blobName, printBlobRef, sha256Hex } from './coreLive';
 import { faceValues, facesForType, kindForFaceData, OLD_TYPES_AS_LIVE_KIND, OLD_TYPES_WITHOUT_KIND } from './faces';
 import { freeGroupKind, freePortName, portLine } from './coreGroups';
 import { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX } from './nodeKeys';
-import { formatNumber, quoteText, type Kind, type KindPort } from './protocol';
+import { formatNumber, quoteText, splitRef, type Kind, type KindPort } from './protocol';
 
 /** One node of an old project, as either format writes it. */
 interface OldNode {
@@ -470,6 +470,9 @@ export async function importOldProject(json: unknown, kinds: ReadonlyMap<string,
     const lines: string[] = [];
     const done = new Set<string>();
     const newId = (old: string) => made.get(old)?.id ?? groups.get(old)?.id;
+    // The ports panelPorts made, by container and old port: a container
+    // outside leads to the one inside it through them.
+    const exposed: Exposed = new Map();
     const make = (old: string, seen: Set<string>) => {
         const group = groups.get(old)!;
         if (done.has(old) || seen.has(old)) return;
@@ -483,7 +486,7 @@ export async function importOldProject(json: unknown, kinds: ReadonlyMap<string,
         const text = name && name !== 'Untitled' ? ` text=${quoteText(name)}` : '';
         if (members.length) lines.push(`layout set ${group.id}.x ${formatNumber(Math.round(at.x))}`, `layout set ${group.id}.y ${formatNumber(Math.round(at.y))}`, ...(text ? [`layout set ${group.id}.text ${quoteText(name)}`] : []));
         else lines.push(`layout node ${group.id} place ${place(at)}${text}`);
-        lines.push(...panelPorts(group.node, group.kind, project, made, wires, kinds, report));
+        lines.push(...panelPorts(group.node, group.kind, { project, made, groups, wires, kinds, exposed }, report));
         report.groups.push({ old, id: group.id, kind: group.kind, name: name || 'Untitled', members: members.length });
         if (project.format === 'workflow' && !members.length) {
             report.lost.push({ where: group.id, what: 'a workflow file keeps no record of what was inside a container: it comes as an empty group, and what was in it, if anything, is at the top' });
@@ -550,34 +553,96 @@ function throughContainers(project: OldProject, groups: ReadonlyMap<string, unkn
     return wires;
 }
 
+/** A port panelPorts made, by `<old container id>|<old port id>`: its name and what it carries. */
+type Exposed = Map<string, { name: string; spec: KindPort }>;
+
+/** What panelPorts reads of the whole import. */
+interface PanelContext {
+    project: OldProject;
+    made: ReadonlyMap<string, NewNode>;
+    groups: ReadonlyMap<string, { node: OldNode; id: string; kind: string; members: string[] }>;
+    wires: ReadonlyMap<string, string>;
+    kinds: ReadonlyMap<string, Kind>;
+    exposed: Exposed;
+}
+
 /**
- * The ports of an old container that no wire from outside went through: the
- * group makes a port of each wire that crossed it, but a port the old panel
- * had with nothing plugged in outside is made here, named by its label, when
- * it led to a node that came along.
+ * Whether something from outside a container reaches a port of it, through
+ * the panels of the containers around it: a wire into an input from a node
+ * that came along (or out of a container whose output something inside
+ * gives), and from an output to such a node (or into a container whose
+ * input leads somewhere). Only then does the group make that port of a wire.
  */
-function panelPorts(
-    container: OldNode,
-    kind: string,
-    project: OldProject,
-    made: ReadonlyMap<string, NewNode>,
-    wires: ReadonlyMap<string, string>,
-    kinds: ReadonlyMap<string, Kind>,
-    report: ImportReport,
-): string[] {
+function reaches(ctx: PanelContext, container: string, port: string, side: 'in' | 'out', depth = 0): boolean {
+    if (depth > 16) return false;
+    const { project, made, groups } = ctx;
+    const owner = (panel: string) => project.nodes.find((n) => n.type === 'container' && n.ports.some((p) => p.id.startsWith(`${panel}:`)))?.id;
+    if (side === 'in') {
+        return project.wires.some((w) => {
+            if (w.targetNodeId !== container || w.targetPortId !== port) return false;
+            if (made.has(w.sourceNodeId)) return true;
+            if (groups.has(w.sourceNodeId)) return project.wires.some((inner) => inner.targetPortId === w.sourcePortId.slice(w.sourcePortId.indexOf(':') + 1) && inner.targetNodeId === w.sourcePortId.slice(0, w.sourcePortId.indexOf(':')));
+            const around = owner(w.sourceNodeId);
+            return around !== undefined && reaches(ctx, around, `${w.sourceNodeId}:${w.sourcePortId}`, 'in', depth + 1);
+        });
+    }
+    return project.wires.some((w) => {
+        if (w.sourceNodeId !== container || w.sourcePortId !== port) return false;
+        if (made.has(w.targetNodeId)) return true;
+        if (groups.has(w.targetNodeId)) return project.wires.some((inner) => inner.sourcePortId === w.targetPortId.slice(w.targetPortId.indexOf(':') + 1) && inner.sourceNodeId === w.targetPortId.slice(0, w.targetPortId.indexOf(':')));
+        const around = owner(w.targetNodeId);
+        return around !== undefined && reaches(ctx, around, `${w.targetNodeId}:${w.targetPortId}`, 'out', depth + 1);
+    });
+}
+
+/** The new ids of the nodes that came along inside an old container, however deep. */
+function madeInside(ctx: PanelContext, container: string, depth = 0): Set<string> {
+    const found = new Set<string>();
+    for (const member of ctx.groups.get(container)?.members ?? []) {
+        const node = ctx.made.get(member);
+        if (node) found.add(node.id);
+        else if (depth < 16) for (const id of madeInside(ctx, member, depth + 1)) found.add(id);
+    }
+    return found;
+}
+
+/**
+ * The ports of an old container that nothing outside reached: the group makes
+ * a port of each wire that crossed it, but a port the old panel had with
+ * nothing plugged in outside is made here, named by its label, when it led to
+ * a node that came along, or to such a port of a container inside it.
+ */
+function panelPorts(container: OldNode, kind: string, ctx: PanelContext, report: ImportReport): string[] {
+    const { project, made, groups, wires, kinds, exposed } = ctx;
     const lines: string[] = [];
     const { inputs, outputs } = panelsOf(container);
-    const used = (port: string, side: 'in' | 'out') =>
-        project.wires.some((w) => (side === 'in' ? w.targetNodeId === container.id && w.targetPortId === port : w.sourceNodeId === container.id && w.sourcePortId === port));
-    // Names taken by this kind's ports so far (the group's own are named by what they lead to).
+    // Names taken by this kind's ports so far: those the group makes of the
+    // wires that cross it, after what they lead to (`audio`, `<node>_audio`),
+    // are kept from the ports made here, which would take their place.
     const named: Kind = { id: kind, dir: null, in: [], out: [] };
+    const inside = madeInside(ctx, container.id);
+    for (const [target, source] of wires) {
+        const [to, input] = splitRef(target);
+        const [from, output] = splitRef(source);
+        const reserve = (side: KindPort[], node: string, port: string) => {
+            for (const name of [port, `${node}_${port}`]) side.push({ name: name.replace(/\./g, '_'), flow: 'value', type: 'number' });
+        };
+        if (inside.has(to) && !inside.has(from)) reserve(named.in, to, input);
+        if (inside.has(from) && !inside.has(to)) reserve(named.out, from, output);
+    }
     const label = (port: OldNode['ports'][number]) => port.name?.trim() || 'port';
     for (const [id, port] of inputs) {
-        if (used(id, 'in')) continue;
+        if (reaches(ctx, container.id, id, 'in')) continue;
         const [panel, inner] = [id.slice(0, id.indexOf(':')), id.slice(id.indexOf(':') + 1)];
         const leads: Array<{ ref: string; spec: KindPort; written?: string }> = [];
         for (const wire of project.wires) {
             if (wire.sourceNodeId !== panel || wire.sourcePortId !== inner) continue;
+            const deeper = groups.get(wire.targetNodeId);
+            const through = deeper ? exposed.get(`${wire.targetNodeId}|${wire.targetPortId}`) : undefined;
+            if (deeper && through) {
+                leads.push({ ref: `${deeper.id}.${through.name}`, spec: through.spec });
+                continue;
+            }
             const to = made.get(wire.targetNodeId);
             const spec = to ? leadInput(kinds.get(to.kind), wire, project) : undefined;
             if (!to || !spec || wires.has(`${to.id}.${spec.name}`)) continue;
@@ -591,19 +656,29 @@ function panelPorts(
         }
         const name = freePortName(named, 'in', label(port));
         named.in.push({ name, flow: first.spec.flow, type: first.spec.type });
+        exposed.set(`${container.id}|${id}`, { name, spec: first.spec });
         lines.push(`inside ${kind} ${portLine('in', name, first.spec, fit.map((lead) => lead.ref), first.written)}`);
     }
     for (const [id, port] of outputs) {
-        if (used(id, 'out')) continue;
+        if (reaches(ctx, container.id, id, 'out')) continue;
         const [panel, inner] = [id.slice(0, id.indexOf(':')), id.slice(id.indexOf(':') + 1)];
         const wire = project.wires.find((w) => w.targetNodeId === panel && w.targetPortId === inner);
-        const from = wire ? made.get(wire.sourceNodeId) : undefined;
-        const said = wire ? [wire.type, from?.old.ports.find((p) => p.id === wire.sourcePortId)?.type].find((t) => t === 'audio' || t === 'control') : undefined;
-        const spec = from && wire ? outputFor(kinds.get(from.kind), portWords(from.old, wire.sourcePortId), (said as Signal | undefined) ?? from.family ?? 'audio') : undefined;
-        if (!from || !spec) continue;
+        const deeper = wire ? groups.get(wire.sourceNodeId) : undefined;
+        const through = deeper && wire ? exposed.get(`${wire.sourceNodeId}|${wire.sourcePortId}`) : undefined;
+        let lead: { ref: string; spec: KindPort } | undefined;
+        if (deeper && through) {
+            lead = { ref: `${deeper.id}.${through.name}`, spec: through.spec };
+        } else {
+            const from = wire ? made.get(wire.sourceNodeId) : undefined;
+            const said = wire ? [wire.type, from?.old.ports.find((p) => p.id === wire.sourcePortId)?.type].find((t) => t === 'audio' || t === 'control') : undefined;
+            const spec = from && wire ? outputFor(kinds.get(from.kind), portWords(from.old, wire.sourcePortId), (said as Signal | undefined) ?? from.family ?? 'audio') : undefined;
+            if (from && spec) lead = { ref: `${from.id}.${spec.name}`, spec };
+        }
+        if (!lead) continue;
         const name = freePortName(named, 'out', label(port));
-        named.out.push({ name, flow: spec.flow, type: spec.type });
-        lines.push(`inside ${kind} ${portLine('out', name, spec, [`${from.id}.${spec.name}`])}`);
+        named.out.push({ name, flow: lead.spec.flow, type: lead.spec.type });
+        exposed.set(`${container.id}|${id}`, { name, spec: lead.spec });
+        lines.push(`inside ${kind} ${portLine('out', name, lead.spec, [lead.ref])}`);
     }
     return lines;
 }
@@ -613,11 +688,19 @@ function leadInput(kind: Kind | undefined, wire: OldWire, project: OldProject): 
     if (!kind) return undefined;
     const toOld = project.nodes.find((n) => n.id === wire.targetNodeId);
     const said = [wire.type, portType(toOld, wire.targetPortId)].find((t) => t === 'audio' || t === 'control');
+    // The socket it went to among those of its family: the second input of an
+    // old Add or Subtract is `b`, as for an ordinary wire (`inputFor`).
+    const socket = (fits: (p: KindPort) => boolean) => {
+        const candidates = kind.in.filter(fits);
+        if (wire.targetPortId === 'in-2') return candidates.find((p) => p.name === 'b') ?? candidates[1] ?? candidates[0];
+        if (wire.targetPortId === 'in-1') return candidates.find((p) => p.name === 'a') ?? candidates[0];
+        return candidates[0];
+    };
     if (said !== 'control') {
-        const sound = kind.in.find((p) => p.flow === 'stream');
+        const sound = socket((p) => p.flow === 'stream');
         if (sound || said === 'audio') return sound;
     }
-    return kind.in.find((p) => p.flow === 'event' && p.type === 'note') ?? kind.in.find((p) => p.flow === 'value' && p.type === 'number');
+    return socket((p) => p.flow === 'event' && p.type === 'note') ?? socket((p) => p.flow === 'value' && p.type === 'number');
 }
 
 /** Numbers a hosted plugin node keeps in `data` that are not its parameters. */

@@ -4,7 +4,9 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { blobHashes, freeFolderName, writeProjectFolder } from '../coreExport';
+import { blobHashes, collectProject, freeFolderName, writeProjectFolder } from '../coreExport';
+import type { CoreAnswer, CoreSession } from '../CoreSession';
+import type { Kind } from '../protocol';
 import { oneAtATime } from '../oneAtATime';
 
 const A = 'a'.repeat(64);
@@ -66,5 +68,58 @@ describe('exporting a patch folder', () => {
         const failing = oneAtATime(async () => { throw new Error('no'); });
         await expect(failing()).rejects.toThrow('no');
         await expect(failing()).rejects.toThrow('no');
+    });
+});
+
+/** An answer as the session hands it over, from the lines the engine said. */
+const answer = (ok: boolean, lines: string[] = []): CoreAnswer => ({
+    ok,
+    lines: lines.map((line) => ({ head: line.slice(0, line.indexOf(' ')), rest: line.slice(line.indexOf(' ') + 1) })),
+    reasons: ok ? [] : ['the connection went away'],
+});
+
+const feeding = (lead: string): Kind => ({ id: 'group.1', dir: '/p/kinds/group.1', patch: true, in: [], out: [{ name: 'feed', flow: 'stream', type: 'audio', inside: [lead] }] });
+
+/** A session of a patch with one group, whose answers a test makes. */
+function served(say: (line: string, session: { kinds: Map<string, Kind> }) => CoreAnswer) {
+    const session = { kinds: new Map<string, Kind>([['group.1', feeding('a.audio')]]), request: async (line: string) => say(line, session) };
+    return session as unknown as CoreSession & { kinds: Map<string, Kind> };
+}
+
+const root = (line: string): CoreAnswer | undefined =>
+    line === 'patch' ? answer(true, ['is node g group.1', 'is node out audio.out', 'is wire g.feed -> out.audio']) : line === 'layout' ? answer(true) : undefined;
+
+describe('exporting the groups a patch uses', () => {
+    it('fails when a group cannot be read, rather than leaving it out', async () => {
+        const session = served((line) => root(line) ?? (line === 'inside group.1 layout' ? answer(true) : answer(false)));
+        await expect(collectProject(session, 'p')).rejects.toThrow(/group\.1/);
+    });
+
+    it('fails when a group\'s places cannot be read, rather than leaving them out', async () => {
+        const session = served((line) => root(line) ?? (line === 'inside group.1' ? answer(true, ['is node a audio.saw']) : answer(false)));
+        await expect(collectProject(session, 'p')).rejects.toThrow(/group\.1/);
+    });
+
+    it('writes a group\'s ports and its patch from one version of it', async () => {
+        let asked = 0;
+        // Between the snapshot and the answer, another client led the port to `b` and took `a` away.
+        const session = served((line, s) => {
+            const top = root(line);
+            if (top) return top;
+            if (line === 'inside group.1 layout') return answer(true);
+            asked++;
+            s.kinds.set('group.1', feeding('b.audio'));
+            return answer(true, ['is node b audio.saw']);
+        });
+        const project = await collectProject(session, 'p');
+        const file = (path: string) => new TextDecoder().decode(project.files.find((f) => f.path === path)!.bytes);
+        expect(file('kinds/group.1/kind.oj')).toContain('<- b.audio');
+        expect(file('kinds/group.1/patch.oj')).toBe('node b audio.saw\n');
+        expect(asked).toBeGreaterThanOrEqual(2);
+    });
+
+    it('fails when a group\'s ports and its patch never agree', async () => {
+        const session = served((line) => root(line) ?? (line === 'inside group.1 layout' ? answer(true) : answer(true, ['is node b audio.saw'])));
+        await expect(collectProject(session, 'p')).rejects.toThrow(/a\.audio/);
     });
 });

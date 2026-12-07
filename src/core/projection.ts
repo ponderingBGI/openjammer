@@ -586,7 +586,8 @@ export function takeCopy(model: CoreModel, overlay: CoreOverlay, ids: Iterable<s
  * name (its own name without trailing digits, then the next free number), its
  * place, and the wires into it. A wire between two copies joins the copies; a
  * wire from outside comes from the same node as the original's, if that node is
- * still there (`again()` in `canvas.js`).
+ * still there (`again()` in `canvas.js`), and only when `sameLevel`: pasted into
+ * another level, a node of that name there is another node.
  */
 export function againLines(
     model: CoreModel,
@@ -594,6 +595,7 @@ export function againLines(
     dx: number,
     dy: number,
     reserved: ReadonlySet<string> = new Set(),
+    sameLevel = true,
 ): { lines: string[]; names: Map<string, string> } {
     const names = new Map<string, string>();
     const claimed = new Set(reserved);
@@ -608,7 +610,9 @@ export function againLines(
     for (const wire of clip.wires) {
         const [source, output] = splitRef(wire.from);
         const [target, input] = splitRef(wire.to);
-        if (!names.has(source) && !model.patch.nodes.has(source)) continue;
+        // A wire from a node left behind is kept only on the level it was
+        // copied from: on another, a node of that name is another node.
+        if (!names.has(source) && (!sameLevel || !model.patch.nodes.has(source))) continue;
         lines.push(`wire ${names.get(source) ?? source}.${output} -> ${names.get(target)}.${input}`);
     }
     return { lines, names };
