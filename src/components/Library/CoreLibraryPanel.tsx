@@ -221,6 +221,8 @@ export function CoreLibraryPanel() {
             onKeyDown={(event) => {
                 if (isEditing) return;
                 if (event.key === 'Enter' || event.key === ' ') {
+                    // A button in the row (Load, Restore, a tag's remove) takes its own key.
+                    if (event.target !== event.currentTarget) return;
                     event.preventDefault();
                     setCurrent(item.id);
                     return;

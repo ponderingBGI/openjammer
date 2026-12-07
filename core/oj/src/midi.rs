@@ -76,8 +76,9 @@ pub enum Change {
     /// An input went away.
     Closed(u16),
     /// The inputs in the order `oj devices` lists them, by number, and
-    /// their names in the same order.
-    Listed(Vec<u16>, Vec<String>),
+    /// their names in the same order; and whether they were being opened
+    /// when they were listed, or only listed.
+    Listed(Vec<u16>, Vec<String>, bool),
     /// The MIDI system could not be used.
     Problem(String),
 }
@@ -92,7 +93,7 @@ pub enum Seen {
     /// While no input is opened, an input came: its place in the list
     /// (from 1) and its name.
     Plugged(usize, String),
-    /// While no input is opened, an input went away: its name.
+    /// An input that was not open went away: its name.
     Unplugged(String),
     /// The MIDI system or an input could not be used.
     Problem(String),
@@ -170,23 +171,30 @@ impl Midi {
                     let name = self.names.remove(&device).unwrap_or_default();
                     seen.push(Seen::Closed(device, name));
                 }
-                Change::Listed(listed, names) => {
-                    // Opened inputs are told as they open and close; while
-                    // none is, what came and went is told from the list.
-                    if !self.opens() {
-                        let mut was = self.listed_names.clone();
-                        let mut new = Vec::new();
-                        for (n, name) in names.iter().enumerate() {
-                            match was.iter().position(|w| w == name) {
-                                Some(at) => {
-                                    was.remove(at);
-                                }
-                                None => new.push(Seen::Plugged(n + 1, name.clone())),
+                Change::Listed(listed, names, opening) => {
+                    // Opened inputs are told as they open and close. What
+                    // was only listed is told from the list: one that came
+                    // while they were only listed, and one that went while
+                    // it was not open, though opening began since.
+                    let mut was: Vec<(u16, &String)> = self
+                        .listed
+                        .iter()
+                        .copied()
+                        .zip(&self.listed_names)
+                        .collect();
+                    let mut new = Vec::new();
+                    for (n, name) in names.iter().enumerate() {
+                        match was.iter().position(|(_, w)| *w == name) {
+                            Some(at) => {
+                                was.remove(at);
                             }
+                            None if !opening => new.push(Seen::Plugged(n + 1, name.clone())),
+                            None => {}
                         }
-                        seen.extend(was.into_iter().map(Seen::Unplugged));
-                        seen.extend(new);
                     }
+                    let gone = was.into_iter().filter(|(device, _)| *device == UNOPENED);
+                    seen.extend(gone.map(|(_, name)| Seen::Unplugged(name.clone())));
+                    seen.extend(new);
                     self.listed = listed;
                     self.listed_names = names;
                 }
@@ -283,7 +291,7 @@ fn look(
                 let names: Vec<String> = inputs.iter().map(|input| input.name.clone()).collect();
                 if (&now, &names) != (&listed.0, &listed.1) {
                     listed = (now.clone(), names.clone());
-                    if tell.send(Change::Listed(now, names)).is_err() {
+                    if tell.send(Change::Listed(now, names, opens)).is_err() {
                         return;
                     }
                 }
@@ -575,7 +583,7 @@ mod tests {
         let mut changes = Vec::new();
         let listed = loop {
             match told.recv_timeout(Duration::from_secs(10)).expect("told") {
-                Change::Listed(listed, _) => break listed,
+                Change::Listed(listed, ..) => break listed,
                 other => changes.push(other),
             }
         };
@@ -600,5 +608,41 @@ mod tests {
         assert!(!opened.contains(&listed[0]));
         assert_eq!(opened.len(), 3, "{opened:?}");
         assert_eq!(listed[1..], opened[..]);
+    }
+
+    #[test]
+    fn an_input_only_listed_that_went_is_told_though_opening_began() {
+        let (tell, changes) = mpsc::channel();
+        let mut midi = Midi {
+            changes,
+            rings: Vec::new(),
+            names: BTreeMap::new(),
+            listed: Vec::new(),
+            listed_names: Vec::new(),
+            epoch: Instant::now(),
+            stop: Arc::new(AtomicBool::new(false)),
+            opening: Arc::new(AtomicBool::new(false)),
+        };
+        let list = |listed: Vec<u16>, names: &[&str], opening: bool| {
+            let names = names.iter().map(ToString::to_string).collect();
+            tell.send(Change::Listed(listed, names, opening)).unwrap();
+        };
+        list(vec![UNOPENED], &["Alpha"], false);
+        assert_eq!(midi.changes(), [Seen::Plugged(1, "Alpha".into())]);
+        // Alpha goes and Bravo comes, and a midi.in asks for the inputs to
+        // be opened before that list is read: both are still told.
+        list(vec![UNOPENED], &["Bravo"], false);
+        midi.open();
+        assert_eq!(
+            midi.changes(),
+            [
+                Seen::Unplugged("Alpha".into()),
+                Seen::Plugged(1, "Bravo".into())
+            ]
+        );
+        // An input opened is told as it opens and closes, not from the list.
+        list(vec![0], &["Bravo"], true);
+        list(Vec::new(), &[], true);
+        assert_eq!(midi.changes(), []);
     }
 }

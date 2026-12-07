@@ -70,6 +70,7 @@ use oj_core::{compile, diff, Clock, Const, Doc, Kinds, Op, Patch, Slot, Stamped}
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
@@ -311,8 +312,9 @@ enum Said {
     /// A line from a client, with the moment it arrived.
     Line(u64, String, Instant),
     Left(u64),
-    /// The patch file holds this text now, and nobody here wrote it.
-    File(String),
+    /// The patch file was saved by something else: the text it holds now
+    /// is the one known.
+    File,
     /// The song file was saved by something else: the text it holds now
     /// is the one known.
     Song,
@@ -366,6 +368,12 @@ struct Service {
     path: PathBuf,
     /// The text of the patch file as this service last read or wrote it.
     text: Arc<Mutex<String>>,
+    /// How many saves of the patch file the watcher has read into the known
+    /// text, counted while the text is held, and how many of them the patch
+    /// that runs has taken in. Between the two the known text is ahead of
+    /// the patch that runs.
+    saves: Arc<AtomicU64>,
+    saves_taken: u64,
     /// The same for the song file beside it.
     song_text: Arc<Mutex<String>>,
     patch: Patch,
@@ -389,7 +397,8 @@ struct Service {
     learning: std::collections::HashSet<String>,
     /// Outputs of `midi.in` nodes (node and output) that the next
     /// controller moved or key pressed on them is bound to, in its `map`.
-    binding: Vec<(String, String)>,
+    /// And the client that asked: a page that leaves takes its waits along.
+    binding: Vec<(String, String, u64)>,
     /// Where a thread of the service gives back what it did: a scan.
     said: Sender<Said>,
     /// Whether a scan for plugins is running.
@@ -700,6 +709,7 @@ pub fn serve(
     let (tx, rx) = mpsc::channel();
     let text = Arc::new(Mutex::new(text));
     let song_text = Arc::new(Mutex::new(song_text));
+    let saves = Arc::new(AtomicU64::new(0));
     greet_at(door, tx.clone(), secret.clone(), false);
     let web = web_door(path);
     if let Some(address) = &options.ws {
@@ -718,12 +728,15 @@ pub fn serve(
         path.clone(),
         options.kinds.clone(),
         [text.clone(), song_text.clone()],
+        saves.clone(),
         fingerprint(&kinds::roots(Some(path), &options.kinds)),
         tx.clone(),
     );
     let mut service = Service {
         path: path.clone(),
         text,
+        saves,
+        saves_taken: 0,
         song_text,
         patch: loaded.patch,
         library: loaded.library,
@@ -1041,6 +1054,7 @@ fn look_at_files(
     path: PathBuf,
     extra: Vec<PathBuf>,
     [known, song_known]: [Arc<Mutex<String>>; 2],
+    saves: Arc<AtomicU64>,
     mut kinds_were: Vec<(PathBuf, u64, Option<SystemTime>)>,
     tx: Sender<Said>,
 ) {
@@ -1082,8 +1096,11 @@ fn look_at_files(
         // A file that is still being saved is looked at again next time.
         if let Ok(Some(text)) = saved(&path, &known) {
             known.clone_from(&text);
+            // Counted while the text is held: an op that comes before the
+            // service hears of this save sees that its patch is behind.
+            saves.fetch_add(1, Ordering::SeqCst);
             drop(known);
-            if tx.send(Said::File(text)).is_err() {
+            if tx.send(Said::File).is_err() {
                 return;
             }
         } else {
@@ -2250,14 +2267,85 @@ impl Service {
         Ok(Vec::new())
     }
 
+    /// Where a node of the patch that runs is written: the kind made of a
+    /// patch that holds it (none at the top), that patch, and its name
+    /// there. A node inside a group is `g/m`, as the engine names the nodes
+    /// it runs: `m` in the patch inside the kind of `g`, however deep.
+    fn written<'a>(&'a self, node: &'a str) -> Option<(Option<&'a str>, &'a Patch, &'a str)> {
+        let mut names = node.split('/');
+        let mut local = names.next()?;
+        let mut patch = &self.patch;
+        let mut kind = None;
+        for next in names {
+            let holder = patch.node(local)?;
+            patch = self.specs.get(&holder.kind)?.patch.as_ref()?;
+            kind = Some(holder.kind.as_str());
+            local = next;
+        }
+        Some((kind, patch, local))
+    }
+
+    /// The constant a node's input has where the node is written, for a
+    /// node inside a group too.
+    fn written_constant(&self, node: &str, port: &str) -> Option<Const> {
+        let (_, patch, local) = self.written(node)?;
+        let found = patch.node(local)?;
+        found
+            .sets
+            .iter()
+            .find(|(p, _)| p == port)
+            .map(|(_, v)| v.clone())
+    }
+
+    /// What a node's input takes its value from when it is not its
+    /// constant: a wire, or a port of the group it is inside that leads to
+    /// it. `None` when it is its constant.
+    fn fed(&self, node: &str, port: &str) -> Option<&'static str> {
+        let (kind, patch, local) = self.written(node)?;
+        let to = |p: &oj_core::PortRef| p.node == local && p.port == port;
+        if patch.wires.iter().any(|w| to(&w.to)) {
+            return Some("a wire");
+        }
+        let spec = kind.and_then(|kind| self.specs.get(kind))?;
+        let led = spec.ins.iter().any(|p| p.inner.iter().any(to));
+        led.then_some("a port of its group")
+    }
+
+    /// Why a `midi.in` node cannot be bound into now, if it cannot: its map
+    /// is not the constant a binding writes, or its channel is not the
+    /// constant a binding reads to know what the node hears.
+    fn unbindable(&self, node: &str) -> Result<(), Vec<String>> {
+        if let Some(how) = self.fed(node, "map") {
+            let what = match how {
+                "a wire" => format!("unwire {node}.map"),
+                _ => "set its map inside the group".to_string(),
+            };
+            return Err(vec![format!(
+                "the map of '{node}' comes through {how}: {what} to bind its controls"
+            )]);
+        }
+        if let Some(how) = self.fed(node, "channel") {
+            return Err(vec![format!(
+                "the channel of '{node}' comes through {how}: give {node}.channel a number to bind its controls"
+            )]);
+        }
+        Ok(())
+    }
+
     /// A `bind` request: the next controller moved or key pressed on a
     /// `midi.in` node is written into its `map` for one of the outputs the
-    /// map gives (`bind keys.k3`), or that wait is taken back (`off`).
-    fn bind(&mut self, port: &str, on: bool) -> Result<Vec<String>, Vec<String>> {
+    /// map gives (`bind keys.k3`), or that wait is taken back (`off`). A
+    /// node inside a group (`g/keys.k3`) has its map written inside the
+    /// group's kind, as `inside` writes it.
+    fn bind(&mut self, client: u64, port: &str, on: bool) -> Result<Vec<String>, Vec<String>> {
         let (node, output) = port
             .rsplit_once('.')
             .ok_or_else(|| vec![format!("expected <node>.<output>, found '{port}'")])?;
-        match self.kind_of(node) {
+        let kind = self
+            .written(node)
+            .and_then(|(_, patch, local)| patch.node(local))
+            .map(|found| found.kind.as_str());
+        match kind {
             Some("midi.in") => {}
             Some(kind) => {
                 return Err(vec![format!(
@@ -2273,25 +2361,23 @@ impl Service {
             )]);
         }
         if on {
-            // A map a wire gives is not the constant a binding writes.
-            let wired = self
-                .patch
-                .wires
-                .iter()
-                .any(|w| w.to.node == node && w.to.port == "map");
-            if wired {
-                return Err(vec![format!(
-                    "the map of '{node}' comes through a wire: unwire {node}.map to bind its controls"
-                )]);
+            self.unbindable(node)?;
+            // Inside a group the map is written in its kind: one that this
+            // project may change, as `inside` asks.
+            if let Some((Some(kind), ..)) = self.written(node) {
+                let kind = kind.to_string();
+                crate::trust::may_change_kinds()?;
+                self.own_kind(&kind)?;
             }
             // A node waits for one control at a time: the last asked counts,
             // and every client stops showing the one it replaces.
-            let waited = self.binding.iter().position(|(n, _)| n == node);
+            let waited = self.binding.iter().position(|(n, ..)| n == node);
             let waited = waited.map(|at| self.binding.remove(at));
-            if let Some((node, was)) = waited.filter(|(_, was)| was != output) {
+            if let Some((node, was, _)) = waited.filter(|(_, was, _)| was != output) {
                 self.tell_all(&format!("unbound {node}.{was}"));
             }
-            self.binding.push((node.to_string(), output.to_string()));
+            self.binding
+                .push((node.to_string(), output.to_string(), client));
             return Ok(vec![format!("binding {port}")]);
         }
         // Only that output's wait is taken back: a later ask for another
@@ -2299,11 +2385,11 @@ impl Service {
         let waited = self
             .binding
             .iter()
-            .position(|(n, o)| n == node && o == output);
+            .position(|(n, o, _)| n == node && o == output);
         let waited = waited.map(|at| self.binding.remove(at));
         // Every client stops showing it waiting; nobody hears anything when
         // it was not.
-        if let Some((node, output)) = waited {
+        if let Some((node, output, _)) = waited {
             self.tell_all(&format!("unbound {node}.{output}"));
         }
         Ok(vec![format!("binding {port} off")])
@@ -2312,7 +2398,7 @@ impl Service {
     /// Whether a `midi.in` node hears a message of `device` on channel `c`,
     /// by its `name`, `device` and `channel` as the patch has them.
     fn hears(&self, node: &str, device: u16, c: Option<u8>) -> bool {
-        let number = |port: &str| match self.constant(node, port) {
+        let number = |port: &str| match self.written_constant(node, port) {
             Some(Const::Number(n)) => n.round() as usize,
             _ => 0,
         };
@@ -2320,7 +2406,7 @@ impl Service {
             return false;
         }
         let notes = &self.player.sandbox.notes;
-        match self.constant(node, "name") {
+        match self.written_constant(node, "name") {
             Some(Const::Text(name)) if !name.trim().is_empty() => {
                 crate::notes::named(&notes.names, name.as_bytes()) == Some(device)
             }
@@ -2334,7 +2420,7 @@ impl Service {
     /// Whether a `midi.in` node hears channel `c` (0 to 15) by its `channel`
     /// as the patch has it: 0, or none set, hears every channel.
     fn hears_channel(&self, node: &str, c: Option<u8>) -> bool {
-        let channel = match self.constant(node, "channel") {
+        let channel = match self.written_constant(node, "channel") {
             Some(Const::Number(n)) => n.round() as usize,
             _ => 0,
         };
@@ -2355,25 +2441,36 @@ impl Service {
         let found = self
             .binding
             .iter()
-            .position(|(node, _)| match (to, device) {
+            .position(|(node, ..)| match (to, device) {
                 (Some(to), _) => to == node && self.hears_channel(node, Some(c)),
                 (None, Some(device)) => self.hears(node, device, Some(c)),
                 (None, None) => false,
             });
         let Some(at) = found else { return };
-        let (node, output) = self.binding.remove(at);
+        let (node, output, _) = self.binding.remove(at);
         // The map is read and written in one turn of the patch, after a save
         // not seen yet is taken in: what that save mapped stays mapped.
         let made = crate::turn(&self.path)
             .map_err(|e| vec![format!("{}: {e}", self.path.display())])
             .and_then(|_turn| {
                 self.catch_up("the control was not bound")?;
-                let was = match self.constant(&node, "map") {
+                // A wire made while it waited is not bound into either.
+                self.unbindable(&node)?;
+                let was = match self.written_constant(&node, "map") {
                     Some(Const::Text(text)) => text,
                     _ => String::new(),
                 };
-                let map = crate::notes::map_with(&was, &output, mapped);
-                self.ops_in_turn(&[format!("set {node}.map {}", Const::Text(map))])
+                let map = Const::Text(crate::notes::map_with(&was, &output, mapped));
+                let inside = self.written(&node).and_then(|(kind, _, local)| {
+                    kind.map(|kind| (kind.to_string(), local.to_string()))
+                });
+                match inside {
+                    // Inside a group, in its kind, under the turn held here.
+                    Some((kind, local)) => {
+                        self.inside_with(&kind, &format!("set {local}.map {map}"), true)
+                    }
+                    None => self.ops_in_turn(&[format!("set {node}.map {map}")]),
+                }
             });
         match made {
             Ok(undo) => {
@@ -2903,6 +3000,18 @@ impl Service {
         self.keeping.retain(|(from, _)| *from != client);
         if let Some(left) = self.clients.remove(&client) {
             self.let_go(left.down);
+            // A page that leaves no longer shows what it waits to bind, so
+            // the engine stops waiting too, and every client hears it. A
+            // client such as `oj tell` asks and leaves: its wait stays.
+            if left.page {
+                let (gone, kept) = std::mem::take(&mut self.binding)
+                    .into_iter()
+                    .partition(|(.., from)| *from == client);
+                self.binding = kept;
+                for (node, output, _) in gone {
+                    self.tell_all(&format!("unbound {node}.{output}"));
+                }
+            }
         }
     }
 
@@ -3037,17 +3146,30 @@ impl Service {
                     self.end_listing(client, listed.clone());
                 }
             }
-            Said::File(text) => match self.reload(&text) {
-                Ok(()) => {
-                    self.tell_all("reloaded");
-                    self.stamp_edits();
-                }
-                Err(problems) => {
-                    for problem in problems {
-                        self.tell_all(&format!("problem {problem}"));
+            // The patch as it is known now: an op since the save was read
+            // took the save in first and is newer than it, so there is
+            // nothing left to take over and nothing older to go back to.
+            Said::File => {
+                let text = {
+                    let known = self.text.lock().unwrap_or_else(|e| e.into_inner());
+                    let saves = self.saves.load(Ordering::SeqCst);
+                    let behind = saves != self.saves_taken;
+                    self.saves_taken = saves;
+                    behind.then(|| known.clone())
+                };
+                match text.map(|text| self.reload(&text)) {
+                    Some(Ok(())) => {
+                        self.tell_all("reloaded");
+                        self.stamp_edits();
                     }
+                    Some(Err(problems)) => {
+                        for problem in problems {
+                            self.tell_all(&format!("problem {problem}"));
+                        }
+                    }
+                    None => {}
                 }
-            },
+            }
             // The song as it is known now: an op since the save was read
             // holds the save and is newer than it.
             Said::Song => {
@@ -3824,8 +3946,8 @@ impl Service {
                 }
                 Err(e) => Err(vec![e]),
             },
-            ["bind", port] => self.bind(port, true),
-            ["bind", port, "off"] => self.bind(port, false),
+            ["bind", port] => self.bind(client, port, true),
+            ["bind", port, "off"] => self.bind(client, port, false),
             ["learn", node] => match self.player.sandbox.plugins.plugin_of(node) {
                 Some(_) => {
                     self.learning.insert(node.to_string());
@@ -4273,7 +4395,14 @@ impl Service {
             if let Some(text) = &text {
                 known.clone_from(text);
             }
-            text
+            // A save the watcher read and the service has not heard of yet
+            // is in the known text and not in the patch that runs: it is
+            // taken in here, and the word of it that comes later finds
+            // nothing left to do.
+            let saves = self.saves.load(Ordering::SeqCst);
+            let behind = saves != self.saves_taken;
+            self.saves_taken = saves;
+            text.or_else(|| behind.then(|| known.clone()))
         };
         let Some(text) = saved else { return Ok(()) };
         match self.reload(&text) {
@@ -4655,6 +4784,16 @@ impl Service {
     /// `inside <kind> ...`. A change of ports is also told as `kinds
     /// changed <kind>`.
     fn inside(&mut self, kind: &str, rest: &str) -> Result<Vec<String>, Vec<String>> {
+        self.inside_with(kind, rest, false)
+    }
+
+    /// [`Service::inside`], with the patch's turn already held when `held`.
+    fn inside_with(
+        &mut self,
+        kind: &str,
+        rest: &str,
+        held: bool,
+    ) -> Result<Vec<String>, Vec<String>> {
         let found = self
             .library
             .kinds
@@ -4691,8 +4830,13 @@ impl Service {
                 .map(|op| format!("undo inside {kind} layout {op}"))
                 .collect());
         }
-        let _turn =
-            crate::turn(&self.path).map_err(|e| vec![format!("{}: {e}", self.path.display())])?;
+        let _turn = match held {
+            true => None,
+            false => Some(
+                crate::turn(&self.path)
+                    .map_err(|e| vec![format!("{}: {e}", self.path.display())])?,
+            ),
+        };
         // The patch inside is a patch file of its own, which `oj op` writes
         // under its turn: held from reading it to replacing it.
         let inner_file = dir.join("patch.oj");

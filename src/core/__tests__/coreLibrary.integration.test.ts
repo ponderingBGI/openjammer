@@ -21,7 +21,7 @@ import { _resetCoreModeForTests } from '../coreSwitch';
 import { sha256Hex } from '../coreLive';
 import { writeWav } from '../coreSamples';
 import { addToLibrary, dropOnCanvas, itemIdOf, libraryRows, constantOf, loadOnNode, sampleInputOf, syncCoreLibrary } from '../coreLibrary';
-import { addMidiIn, chooseDevice } from '../coreMidiDevices';
+import { addMidiIn, chooseDevice, isMidiIn } from '../coreMidiDevices';
 import { MINILAB3_MAP } from '../coreControllers';
 import { NodeSocket } from './nodeSocket';
 
@@ -195,5 +195,33 @@ describe.skipIf(!OJ)('the library and the controls on a served patch', () => {
         const outputs = (node: string) => useGraphStore.getState().nodes.get(node)!.ports.filter((p) => p.direction === 'output').map((p) => p.id);
         expect(outputs(id!)).toHaveLength(25);
         expect(outputs('m')).toEqual(['notes', 'bend', 'wheel', 'sustain', 'control', 'k1']);
+    });
+
+    it('chooses a device for a midi.in inside a group, and binds its controls there', async () => {
+        expect((await session.request('group group.1 g m')).ok).toBe(true);
+        await until('the inside is read', () => (isMidiIn(binding, 'g/m') ? true : undefined));
+        const nodes = () => [...session.patch.nodes.keys()].sort();
+        const before = nodes();
+        const inner = () => readFileSync(join(dir, 'kinds', 'group.1', 'patch.oj'), 'utf8');
+        // The node inside is changed, and no other node is added.
+        expect(await chooseDevice(binding, 'g/m', 'Bravo', 'generic')).toBe(true);
+        await binding.idle();
+        expect(inner()).toContain('set m.name "Bravo"');
+        expect(nodes()).toEqual(before);
+        // Its controls bind inside the kind, as one step of undo here.
+        const bound: string[] = [];
+        const off = session.on('bound', (ref) => bound.push(ref));
+        expect(await binding.bindControl('g/m.k2')).toBe(true);
+        const cursor = useHistoryStore.getState().cursor;
+        expect((await session.request('note g/m cc 21 1')).ok).toBe(true);
+        await until('bound', () => (bound.length === 1 ? true : undefined));
+        off();
+        expect(bound).toEqual(['g/m.k2']);
+        expect(inner()).toContain('k2=21');
+        await until('the step of undo', () => (useHistoryStore.getState().cursor === cursor + 1 ? true : undefined));
+        expect(useHistoryStore.getState().entries[cursor]?.label).toBe('Bind control');
+        useGraphStore.getState().undo();
+        await binding.idle();
+        await until('undone', () => (inner().includes('k2=21') ? undefined : true));
     });
 });

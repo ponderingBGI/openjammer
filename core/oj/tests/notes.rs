@@ -1084,18 +1084,17 @@ fn notes_lists_the_inputs_before_a_midi_in_and_opens_none_until_one_wants_them()
     assert_eq!(said[1..], ["midi 1 \"Alpha\""]);
     std::thread::sleep(Duration::from_millis(600));
     assert!(!devices.is_open("Alpha"), "listed, not opened");
-    devices.plug("Bravo");
+    // One at a time, so that no look finds both there and Bravo second.
     devices.unplug("Alpha");
-    let mut told = (0..40)
+    let came = (0..20)
         .map(|_| client.next())
-        .filter(|line| line.starts_with("midi "))
-        .take(2)
-        .collect::<Vec<_>>();
-    told.sort();
-    assert_eq!(
-        told,
-        ["midi plugged 1 \"Bravo\"", "midi unplugged \"Alpha\""]
-    );
+        .find(|line| line.starts_with("midi "));
+    assert_eq!(came.as_deref(), Some("midi unplugged \"Alpha\""));
+    devices.plug("Bravo");
+    let came = (0..20)
+        .map(|_| client.next())
+        .find(|line| line.starts_with("midi "));
+    assert_eq!(came.as_deref(), Some("midi plugged 1 \"Bravo\""));
     // A midi.in wants them: now they are opened.
     assert!(client.ask("node m midi.in name=\"Bravo\"").0);
     until("Bravo is opened", || devices.is_open("Bravo"));
@@ -1180,6 +1179,121 @@ fn bind_hears_what_its_node_hears_and_every_wait_that_ends_is_said() {
         said.iter().any(|l| l.starts_with("bound m.k2 22 ")),
         "{said:?}"
     );
+    client.ask("stop");
+    served.join().unwrap();
+}
+
+#[test]
+fn bind_writes_a_node_inside_a_group_into_its_kind() {
+    let scratch = Scratch::new("bindgroup");
+    let patch = scratch.write("p.oj", "node m midi.in map=\"k1=74\"\nnode r midi.in\n");
+    let devices = oj::midi::Virtual::default();
+    let served = serve_here(&patch, &devices);
+    let mut client = Client::new(&patch);
+    let (ok, said) = client.ask("group group.1 g m");
+    assert!(ok, "{said:?}");
+    assert!(!client.ask("bind m.k3").0, "m is inside g now");
+    assert_eq!(
+        client.ask("bind g/m.k3"),
+        (true, vec!["binding g/m.k3".to_string()])
+    );
+    // Its channel is the one inside: a control on any channel binds.
+    let (ok, said) = client.ask("note g/m cc 21 1 channel=3");
+    assert!(ok, "{said:?}");
+    assert!(
+        said.contains(&"bound g/m.k3 21 inside group.1 set m.map \"k1=74\"".to_string()),
+        "{said:?}"
+    );
+    let inner = std::fs::read_to_string(scratch.path("kinds/group.1/patch.oj")).unwrap();
+    assert!(inner.contains("set m.map \"k1=74 k3=21\""), "{inner}");
+    settles(&mut client, "g/m.k3", 1.0, "the bound control is heard");
+    // A node at the top still binds into the patch.
+    assert!(client.ask("bind r.k1").0);
+    let (ok, said) = client.ask("note r cc 22 1");
+    assert!(ok, "{said:?}");
+    assert!(
+        said.iter().any(|l| l == "bound r.k1 22 unset r.map"),
+        "{said:?}"
+    );
+    let text = std::fs::read_to_string(&patch).unwrap();
+    assert!(text.contains("set r.map \"k1=22\""), "{text}");
+    client.ask("stop");
+    served.join().unwrap();
+}
+
+#[test]
+fn bind_refuses_a_map_or_a_channel_that_comes_another_way_even_while_it_waits() {
+    let scratch = Scratch::new("bindwired");
+    let patch = scratch.write(
+        "p.oj",
+        "node m midi.in\nnode c ctl.lfo\nwire c.value -> m.channel\nnode t text.join\nnode n midi.in\n",
+    );
+    let devices = oj::midi::Virtual::default();
+    let served = serve_here(&patch, &devices);
+    let mut client = Client::new(&patch);
+    // The channel the node hears is not a constant the engine can read.
+    let (ok, said) = client.ask("bind m.k1");
+    assert!(
+        !ok && said.iter().any(|l| l.contains("channel")),
+        "{said:?}"
+    );
+    // A wire to the map made while it waits: the control binds nothing,
+    // and the wait ends.
+    assert!(client.ask("bind n.k1").0);
+    assert!(client.ask("wire t.text -> n.map").0);
+    let (ok, said) = client.ask("note n cc 21 1");
+    assert!(ok, "{said:?}");
+    // The problem that says why is left out of what `ask` keeps.
+    assert!(said.contains(&"unbound n.k1".to_string()), "{said:?}");
+    assert!(!said.iter().any(|l| l.starts_with("bound ")), "{said:?}");
+    client.ask("stop");
+    served.join().unwrap();
+}
+
+#[test]
+fn a_page_that_leaves_takes_its_wait_to_bind_along() {
+    let scratch = Scratch::new("bindpage");
+    let patch = scratch.write("p.oj", "node m midi.in\nnode n midi.in\n");
+    let devices = oj::midi::Virtual::default();
+    let options = oj::serve::Options {
+        patch: PathBuf::from(&patch),
+        kinds: Vec::new(),
+        sample_rate: RATE as u32,
+        tcp: None,
+        ws: Some("127.0.0.1:0".to_string()),
+        sound: None,
+        input: None,
+        midi: Some(devices.maker()),
+        or_default: false,
+    };
+    let (said, listening) = mpsc::channel();
+    let served = std::thread::spawn(move || {
+        oj::serve::serve(&options, &mut |_, _| {
+            let _ = said.send(());
+        })
+        .unwrap();
+    });
+    wait_for(&listening);
+    let mut client = Client::new(&patch);
+    let mut page = Page::open(&patch);
+    assert_eq!(page.ask("bind m.k1"), ["binding m.k1"]);
+    // A client that is not a page asks and leaves: its wait stays.
+    let (ok, told) = oj(&["tell", &patch, "bind n.k2"]);
+    assert!(ok, "{told}");
+    drop(page);
+    let came = (0..20)
+        .map(|_| client.next())
+        .find(|line| line.starts_with("unbound "));
+    assert_eq!(came.as_deref(), Some("unbound m.k1"));
+    let (ok, said) = client.ask("note n cc 23 1");
+    assert!(ok, "{said:?}");
+    assert!(
+        said.iter().any(|l| l.starts_with("bound n.k2 23 ")),
+        "{said:?}"
+    );
+    let (ok, said) = client.ask("note m cc 24 1");
+    assert!(ok, "{said:?}");
+    assert!(!said.iter().any(|l| l.starts_with("bound ")), "{said:?}");
     client.ask("stop");
     served.join().unwrap();
 }

@@ -14,20 +14,6 @@
     font-size: var(--text-sm);
 }
 
-.core-controller__dot {
-    flex: none;
-    width: 8px;
-    height: 8px;
-    border-radius: var(--radius-pill);
-    border: 1px solid var(--border-control);
-    background: transparent;
-}
-
-.core-controller__dot.is-on {
-    border-color: var(--success-ink);
-    background: var(--success-ink);
-}
-
 .core-controller__name {
     flex: 0 1 auto;
     min-width: 4em;
@@ -47,6 +33,14 @@
     font-family: var(--font-mono);
     font-size: var(--text-xs);
     white-space: nowrap;
+}
+
+.core-controller__state.is-on {
+    flex: 0 1 auto;
+    padding: 0 var(--space-xs);
+    border-radius: var(--radius-pill);
+    background: color-mix(in srgb, var(--success-ink) 14%, transparent);
+    color: var(--success-ink);
 }
 
 .core-controller__choose {

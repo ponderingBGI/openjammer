@@ -462,15 +462,20 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         // A binding this page asked for is its step of undo: the map as the engine wrote it, and back.
         session.on('bound', (ref, _entry, undo) => {
             if (!bindsAsked.delete(ref) || !undo) return;
-            const node = ref.slice(0, ref.lastIndexOf('.'));
-            const map = session.patch.nodes.get(node)?.sets.get('map');
-            if (map) recordEntry([`set ${node}.map ${map}`], [undo], 'Bind control');
+            // A node inside a group has its map written inside its kind.
+            const { holder, local } = splitStoreId(ref.slice(0, ref.lastIndexOf('.')));
+            const level = scope(holder);
+            const map = level?.model.patch.nodes.get(local)?.sets.get('map');
+            if (level && map) recordEntry(scopedLines(level.kind, [`set ${local}.map ${map}`]), [undo], 'Bind control');
         }),
         session.on('unbound', (ref) => {
             bindsAsked.delete(ref);
         }),
         session.on('status', (status: CoreStatus, detail?: string) => {
             useCoreRuntime.setState({ status, detail });
+            // A wait asked over a connection that ended is not this page's any more:
+            // another client's binding after it must not become an undo step here.
+            if (status !== 'live') bindsAsked.clear();
             // On screen as the status banner (CoreStatusHost); the log keeps the history.
             if (status === 'refused' || status === 'retrying') log.warn(`engine ${status}: ${detail ?? ''}`);
         }),
