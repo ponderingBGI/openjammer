@@ -164,7 +164,8 @@ jobs:
         env:
           OJ_PLUGIN_IDS: dexed
         run: scripts/ci/fetch-plugins.sh
-      # Rust cache includes Cargo's pinned JUCE 8.0.4/CMake build tree.
+      # JUCE is the one pinned in core/oj-hosting/cpp/CMakeLists.txt. The Rust
+      # cache drops workspace crates' build output, JUCE's CMake tree with it.
       - name: JUCE scan + instantiate + activate + process + destroy VST3 smoke
         # Honest gap: clap-juce-extensions creates CLAP plugins but explicitly
         # does not implement JUCE CLAP hosting. A JUCE-wrapped VST3 probe is not

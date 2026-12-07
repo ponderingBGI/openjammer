@@ -76,7 +76,10 @@ char* dupString (const String& s) {
 struct Host {
     ScopedJuceInitialiser_GUI gui;
     AudioPluginFormatManager formats;
-    Host() { formats.addDefaultFormats(); }
+    // The formats this build hosts (VST3, AU on macOS, VST2 when provisioned),
+    // as JUCE_PLUGINHOST_* in CMakeLists.txt turn them on. A later JUCE 8 than
+    // 8.0.4 moved this out of the manager (its BREAKING_CHANGES.md).
+    Host() { addDefaultFormatsToManager (formats); }
 };
 
 // JUCE's message thread, kept when the host is made on it. JUCE's own
@@ -900,7 +903,7 @@ int32_t ojhost_param_text (OjPlugin* plugin, uint32_t index, float value, char* 
     if (index >= (uint32_t) params.size()) return 0;
     const auto text = params[(int) index]->getText (jlimit (0.0f, 1.0f, value), 128).toStdString();
     if (text.empty()) return 0;
-    const size_t n = std::min (cap - 1, text.size());
+    const size_t n = std::min<size_t> (cap - 1, text.size());
     std::memcpy (buf, text.data(), n);
     buf[n] = 0;
     return 1;
