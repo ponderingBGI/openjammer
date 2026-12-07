@@ -18,9 +18,15 @@
  * go to the patch's transport (`SongTransportDriver`), whose status moves
  * the playhead.
  *
+ * Recording is the engine's: arming a track sets `arm` on its node (and
+ * wires a `keys.in` or `midi.in` into its `input` when nothing is), Record
+ * asks `record on` (with the punch range when punch is on) and plays, and
+ * each pass the engine puts into the song comes back as song ops and a
+ * `took` line, which gets one undo step here. The click and the count-in are
+ * the transport's, heard through `audio.click` nodes this page makes once.
+ *
  * What the song does not hold yet is not offered on the core (the mixer,
- * automation, audio clips, recording, punch, click and count-in): see
- * `CORE_SONG_LACKS`.
+ * automation, audio clips): see `CORE_SONG_LACKS`.
  */
 
 import { setSongTransportDriver, songTransportDriven, useArrangementStore, type SongTransportDriver } from '../store/arrangementStore';
@@ -31,6 +37,7 @@ import { cloneDoc, emptyDoc, formatNumber, parseConst, quoteText, splitRef, type
 import { firstTransport, isRolling, parseTransportLine, TRANSPORT_KIND, type CoreTransportStatus } from './coreTransport';
 import { useCoreRuntime } from './coreRuntime';
 import { arrangementId, CORE_SONG_LACKS, songId } from './coreSongNotes';
+import { useHistoryStore } from '../store/historyStore';
 
 /** The host kind that plays one track of the song. */
 export const TRACK_KIND = 'timeline.track';
@@ -111,6 +118,7 @@ export function songFromArrangement(arr: Arrangement): CoreDoc {
                 ['start', clip.sourceStart ? int(clip.sourceStart) : null],
                 ['mute', clip.mute ? '1' : null],
                 ['name', clip.name ? quoteText(clip.name) : null],
+                ['layer', clip.layerIndex ? int(clip.layerIndex) : null],
             ]));
         });
     });
@@ -206,6 +214,8 @@ export function arrangementFromSong(song: CoreDoc, context: SongContext): Arrang
         if (num(n, 'mute', 0) >= 0.5) clip.mute = true;
         const name = text(n, 'name');
         if (name) clip.name = name;
+        const layer = num(n, 'layer', 0);
+        if (layer > 0) clip.layerIndex = layer;
         track.clips.push(clip);
     }
     for (const track of tracks) track.clips.sort((a, b) => a.startTick - b.startTick || (a.id! < b.id! ? -1 : 1));
@@ -379,6 +389,124 @@ export function trackPatchLines(arr: Arrangement, patch: CoreDoc, asked: Readonl
     return { lines, tracks };
 }
 
+// ---- recording ----------------------------------------------------------------------
+
+/** The kinds a track hears live through its `input`, the hardware's first. */
+const INPUT_KINDS = ['midi.in', 'keys.in'] as const;
+
+/** The tracks of the arrangement whose `timeline.track` node is armed, by arrangement id. */
+export function armedTracks(patch: CoreDoc): string[] {
+    const armed: string[] = [];
+    for (const [id, n] of patch.nodes) {
+        if (n.kind !== TRACK_KIND) continue;
+        const value = read(n, 'arm');
+        if (value?.type === 'number' && value.value >= 0.5) armed.push(arrangementId(id));
+    }
+    return armed.sort();
+}
+
+/**
+ * The patch ops that arm the track node `node` or disarm it. Armed, a track
+ * hears what is wired into its `input`; when nothing is, the patch's first
+ * `midi.in`, else its first `keys.in`, is wired there, and when it has
+ * neither a `keys.in` is made for it, which the page's keys and piano play.
+ */
+export function armLines(patch: CoreDoc, node: string, on: boolean): string[] {
+    if (!on) return [`set ${node}.arm 0`];
+    const lines: string[] = [];
+    if (!patch.wires.has(`${node}.input`)) {
+        let source: string | undefined;
+        for (const kind of INPUT_KINDS) {
+            source = [...patch.nodes].find(([, n]) => n.kind === kind)?.[0];
+            if (source) break;
+        }
+        if (!source) {
+            source = freeId(patch, 'keys', new Set());
+            lines.push(`node ${source} keys.in`);
+        }
+        lines.push(`wire ${source}.notes -> ${node}.input`);
+    }
+    lines.push(`set ${node}.arm 1`);
+    return lines;
+}
+
+/** The node a track hears live, if one is wired into its `input`. */
+export function trackInputNode(patch: CoreDoc, node: string): string | null {
+    const from = patch.wires.get(`${node}.input`);
+    return from ? splitRef(from)[0] : null;
+}
+
+/** The click's nodes, as the page makes them: a click that follows the transport, and one heard only while counting in. */
+export interface ClickNodes {
+    click?: string;
+    clickOut?: string;
+    count?: string;
+    countOut?: string;
+}
+
+/** The nodes the page's click and count-in use, found by what they are wired to. */
+export function clickNodes(patch: CoreDoc, transport: string | null): ClickNodes {
+    const found: ClickNodes = {};
+    const outOf = (node: string) => {
+        for (const [to, from] of patch.wires) if (from === `${node}.audio` && patch.nodes.get(splitRef(to)[0])?.kind === TRACK_OUT_KIND) return splitRef(to)[0];
+        return undefined;
+    };
+    for (const [id, n] of patch.nodes) {
+        if (n.kind !== 'audio.click') continue;
+        const level = patch.wires.get(`${id}.level`);
+        if (transport && level === `${transport}.counting`) {
+            if (!found.count) Object.assign(found, { count: id, countOut: outOf(id) });
+        } else if (!level && !patch.wires.has(`${id}.click`) && !found.click) {
+            Object.assign(found, { click: id, clickOut: outOf(id) });
+        }
+    }
+    return found;
+}
+
+function muted(patch: CoreDoc, node: string | undefined): boolean {
+    const value = node ? read(patch.nodes.get(node) ?? { kind: '', sets: new Map() }, 'mute') : undefined;
+    return value?.type === 'number' && value.value >= 0.5;
+}
+
+/** Whether the page's click is heard while playing. */
+export function clickOn(patch: CoreDoc, transport: string | null): boolean {
+    const nodes = clickNodes(patch, transport);
+    return Boolean(nodes.click && nodes.clickOut && !muted(patch, nodes.clickOut));
+}
+
+/**
+ * The patch ops that turn the click on or off, making its nodes the first
+ * time: an `audio.click` that follows the transport, into an `audio.out` of
+ * its own, muted when the click is off; and an `audio.click` whose level is
+ * the transport's `counting`, into another output, heard only while the
+ * transport counts in and the click is off, so a count-in is always heard
+ * and never twice.
+ */
+export function clickLines(patch: CoreDoc, transport: string, on: boolean): string[] {
+    const lines: string[] = [];
+    const taken = new Set<string>();
+    const nodes = clickNodes(patch, transport);
+    let { click, clickOut, count, countOut } = nodes;
+    if (!click) {
+        click = freeId(patch, 'click', taken);
+        lines.push(`node ${click} audio.click`);
+    }
+    if (!clickOut) {
+        clickOut = freeId(patch, `${click}-out`, taken);
+        lines.push(`node ${clickOut} ${TRACK_OUT_KIND}`, `wire ${click}.audio -> ${clickOut}.audio`);
+    }
+    if (!count) {
+        count = freeId(patch, 'count-in', taken);
+        lines.push(`node ${count} audio.click`, `wire ${transport}.counting -> ${count}.level`);
+    }
+    if (!countOut) {
+        countOut = freeId(patch, `${count}-out`, taken);
+        lines.push(`node ${countOut} ${TRACK_OUT_KIND}`, `wire ${count}.audio -> ${countOut}.audio`);
+    }
+    lines.push(`set ${clickOut}.mute ${on ? 0 : 1}`, `set ${countOut}.mute ${on ? 1 : 0}`);
+    return lines;
+}
+
 // ---- following the engine ------------------------------------------------------------
 
 /** A transport's position in beats as the sample the arrangement's own tempo map puts it on. */
@@ -409,6 +537,10 @@ export function attachCoreSong(session: CoreSession): () => void {
     let meterSent: string | null = null;
     let loopSent: string | null = null;
     let queue: Promise<void> = Promise.resolve();
+    /** Track nodes asked for and not made yet, to arm once they are. */
+    const armWhenMade = new Set<string>();
+    /** Passes the engine recorded, waiting for their clip to be in the arrangement to get an undo step. */
+    let tookWaiting: Array<{ track: string; clip: string; source: string }> = [];
 
     const transportNode = (): string | null => firstTransport(session.patch);
 
@@ -436,6 +568,7 @@ export function attachCoreSong(session: CoreSession): () => void {
         } finally {
             adopting = false;
         }
+        if (!waiting) settleTakes();
     };
 
     const settle = () => {
@@ -493,6 +626,47 @@ export function attachCoreSong(session: CoreSession): () => void {
         if (words === loopSent) return;
         loopSent = words;
         void session.transport(words, node);
+    };
+
+    /** What the patch says of recording: the armed tracks and the click. */
+    const syncRecording = () => {
+        for (const node of [...armWhenMade]) {
+            if (session.patch.nodes.get(node)?.kind !== TRACK_KIND) continue;
+            armWhenMade.delete(node);
+            patchEdit(armLines(session.patch, node, true));
+        }
+        const state = store.getState();
+        const armed = [...armedTracks(session.patch), ...[...armWhenMade].map(arrangementId)].sort();
+        const click = clickOn(session.patch, transportNode());
+        const next: Partial<ReturnType<typeof store.getState>> = {};
+        if (armed.join('\n') !== [...state.armedTrackIds].sort().join('\n')) next.armedTrackIds = armed;
+        if (click !== state.clickEnabled) next.clickEnabled = click;
+        if (Object.keys(next).length) store.setState(next);
+    };
+
+    /**
+     * A pass the engine recorded is in the arrangement: one undo step takes
+     * it out (and redo puts it back), as if it had been drawn here.
+     */
+    const settleTakes = () => {
+        const arr = store.getState().arrangement;
+        if (!arr || !tookWaiting.length) return;
+        tookWaiting = tookWaiting.filter((take) => {
+            const trackId = arrangementId(take.track);
+            const clipId = arrangementId(take.clip);
+            const sourceId = arrangementId(take.source);
+            const track = arr.tracks.find((item) => (item.id ?? item.ref) === trackId);
+            const clip = track?.clips.find((item) => item.id === clipId);
+            const source = arr.sources?.[sourceId];
+            if (!track || !clip || !source) return true;
+            useHistoryStore.getState().record(
+                [{ domain: 'arrangement', verb: { kind: 'addSource', source } }, { domain: 'arrangement', verb: { kind: 'addClip', trackId, clip } }],
+                [{ domain: 'arrangement', verb: { kind: 'removeClip', clipId } }, { domain: 'arrangement', verb: { kind: 'removeSource', sourceId } }],
+                `Record ${clip.name ?? 'take'}`,
+                'arrangement',
+            );
+            return false;
+        });
     };
 
     /** The patch changed: the tracks' instruments may have, and a track's node may be there now. */
@@ -580,6 +754,60 @@ export function attachCoreSong(session: CoreSession): () => void {
             }
         },
         lacks: (feature) => CORE_SONG_LACKS[feature],
+        arm: (_arr, trackId, on) => {
+            const node = songId(trackId);
+            const there = session.patch.nodes.get(node);
+            if (there && there.kind !== TRACK_KIND) return `The node ${node} is not this track's timeline.track, so this track cannot record. ${CORE_SONG_LACKS.instrument}`;
+            // A track just added has its node on the way: it is armed once the node is there.
+            if (!there) {
+                if (!asked.has(node)) return `This track has no timeline.track node yet. ${CORE_SONG_LACKS.instrument}`;
+                if (on) armWhenMade.add(node);
+                else armWhenMade.delete(node);
+                return null;
+            }
+            patchEdit(armLines(session.patch, node, on));
+            return null;
+        },
+        record: (arr, tick, punch) => {
+            const node = transportNode();
+            if (!node) throw new Error('the patch has no ctl.transport: add one on the canvas, or add a track here and one is made');
+            const ppq = arr.ppq ?? PPQ;
+            const range = punch && punch.endTick > punch.startTick ? ` punch=${formatNumber(punch.startTick / ppq)}-${formatNumber(punch.endTick / ppq)}` : '';
+            queue = queue.then(async () => {
+                const answer = await session.request(`record on${range}`);
+                if (!answer.ok) {
+                    useArrangementStore.setState({ isRecording: false, isPlaying: false, transportPending: null, recordError: `Recording could not start: ${answer.reasons.join('; ')}` });
+                    return;
+                }
+                await session.transport(`seek ${formatNumber(tick / ppq)}`, node);
+                await session.transport('play', node);
+            });
+        },
+        stopRecording: () => {
+            const node = transportNode();
+            queue = queue.then(async () => {
+                await session.request('record off');
+                if (node) await session.transport('pause', node);
+            });
+        },
+        click: (on) => {
+            const node = transportNode();
+            if (!node) {
+                useArrangementStore.setState({ clickEnabled: false, transportError: 'The click follows a ctl.transport: add a track here, or a transport on the canvas.' });
+                return;
+            }
+            patchEdit(clickLines(session.patch, node, on));
+        },
+        countIn: (bars) => {
+            const node = transportNode();
+            if (!node) {
+                useArrangementStore.setState({ countInBars: 0, transportError: 'Count-in is the transport\'s: add a track here, or a transport on the canvas.' });
+                return;
+            }
+            // A count-in is heard even with the click off.
+            if (bars > 0) patchEdit(clickLines(session.patch, node, clickOn(session.patch, node)));
+            void session.transport(`count ${bars}`, node);
+        },
     };
     setSongTransportDriver(driver);
 
@@ -600,9 +828,25 @@ export function attachCoreSong(session: CoreSession): () => void {
     const offs = [
         session.on('loaded', () => {
             followPosition();
+            syncRecording();
             void read();
         }),
         session.on('songReloaded', () => void read()),
+        session.on('took', (track, clip, source) => {
+            tookWaiting.push({ track, clip, source });
+            settleTakes();
+        }),
+        session.on('record', (on) => {
+            const state = store.getState();
+            if (!on && state.isRecording) {
+                // The transport stopped, here or elsewhere: the take is the engine's to finish.
+                store.setState({ isRecording: false, recordStartTick: null, ghostNotes: [], recordingBindings: [] });
+            } else if (on && !state.isRecording && state.arrangement) {
+                const tick = state.currentTick();
+                const bindings = state.armedTrackIds.map((trackId) => ({ trackId, ref: trackId, node: -1, kind: 'midi' as const, inputLabel: 'MIDI' }));
+                store.setState({ isRecording: true, recordStartTick: tick, recordingBindings: bindings });
+            }
+        }),
         session.on('song', () => {
             if (inflight > 0) inflight -= 1;
             settle();
@@ -610,6 +854,7 @@ export function attachCoreSong(session: CoreSession): () => void {
         session.on('op', (op) => {
             if (op.op === 'node' || op.op === 'del' || op.op === 'kind') followPosition();
             if (op.op === 'wire' || op.op === 'unwire' || op.op === 'del' || op.op === 'node' || op.op === 'kind') refreshBindings();
+            syncRecording();
         }),
         session.on('transport', (node, rest) => {
             if (node !== transportNode()) return;
@@ -617,6 +862,11 @@ export function attachCoreSong(session: CoreSession): () => void {
             if (!next) return;
             const tempoMoved = status && (status.bpm !== next.bpm || status.meter.join('/') !== next.meter.join('/'));
             status = next;
+            const count = /\bcount=(\d+)/.exec(rest);
+            if (count) {
+                const bars = Math.min(2, Number(count[1])) as 0 | 1 | 2;
+                if (store.getState().countInBars !== bars) store.setState({ countInBars: bars });
+            }
             if (tempoMoved || (loaded && store.getState().arrangement?.tempoBpm !== next.bpm)) {
                 const arr = store.getState().arrangement;
                 if (arr && !adopting) {
@@ -647,6 +897,7 @@ export function attachCoreSong(session: CoreSession): () => void {
     ];
     if (session.status === 'live') {
         followPosition();
+        syncRecording();
         void read();
     }
     return () => {

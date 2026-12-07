@@ -4,12 +4,16 @@
  * it without pulling in the core's session (`coreSong.ts` holds the rest).
  */
 
-/** What the arrangement offers off the core and the song does not hold yet, in words for the player. */
+/**
+ * What the arrangement offers off the core and the song does not hold yet, in
+ * words for the player. Recording, punch, the click and count-in are on the
+ * core: their texts are said only by an engine that lacks them.
+ */
 export const CORE_SONG_LACKS = {
-    record: 'Recording is not on the core yet: draw the notes in with the piano roll for now.',
-    punch: 'Punch in and out is not on the core yet.',
-    click: 'The click is not on the core yet: add an audio.click on the canvas, it follows the transport.',
-    'count-in': 'Count-in is not on the core yet.',
+    record: 'This engine does not record: update it, or draw the notes in with the piano roll.',
+    punch: 'This engine does not punch in and out: update it.',
+    click: 'This engine has no click here: add an audio.click on the canvas, it follows the transport.',
+    'count-in': 'This engine does not count in: update it.',
     mixer: 'The mixer is not on the core yet: each track has its own audio.out on the canvas, with its volume.',
     automation: 'Automation is not on the core yet.',
     audio: 'Audio clips are not on the core yet: the song holds MIDI clips only.',

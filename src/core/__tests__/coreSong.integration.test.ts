@@ -197,10 +197,90 @@ describe.skipIf(!OJ)('the arrangement on a served patch', () => {
         expect(status).toMatch(/^clock paused /);
     });
 
-    it('says what is not on the core yet rather than doing nothing', () => {
-        const result = useArrangementStore.getState().armTrack('track-1', true);
-        expect(result.ok).toBe(false);
-        expect(result.message).toMatch(/not on the core yet/);
+    it('records what is played into an armed track as a take, one step of undo', async () => {
+        const store = useArrangementStore.getState();
+        expect(store.armTrack('track-1', true)).toEqual({ ok: true });
+        // Armed on its node, with a keys.in made and wired into its input.
+        const patch = await until('the track armed and wired', () => {
+            const now = patchNow();
+            return now.nodes.get('track-1')?.sets.get('arm') === '1' && now.wires.has('track-1.input') ? now : undefined;
+        });
+        const keys = patch.wires.get('track-1.input')!.split('.')[0]!;
+        expect(patch.nodes.get(keys)?.kind).toBe('keys.in');
+        await until('armed here', () => useArrangementStore.getState().armedTrackIds.includes('track-1'));
+        store.seek(0);
+        for (let tries = 0; !(await other.transport('', 'clock')).lines[0]?.rest.includes('position=0.000000'); tries++) {
+            if (tries > 500) throw new Error('timed out waiting for the transport at beat 0');
+            await wait(20);
+        }
+        const tookLines: string[] = [];
+        const offTook = other.on('took', (track, clip) => tookLines.push(`${track} ${clip}`));
+        await useArrangementStore.getState().record();
+        expect(useArrangementStore.getState().isRecording).toBe(true);
+        for (let tries = 0; !(await other.transport('', 'clock')).lines[0]?.rest.startsWith('clock playing'); tries++) {
+            if (tries > 500) throw new Error('timed out waiting for the transport to play');
+            await wait(20);
+        }
+        // Played by another client, as the page's keys or a controller would.
+        expect((await other.note(`note ${keys} on 60 1`)).ok).toBe(true);
+        await wait(300);
+        expect((await other.note(`note ${keys} off 60`)).ok).toBe(true);
+        await wait(200);
+        useArrangementStore.getState().stop();
+        expect(useArrangementStore.getState().isRecording).toBe(false);
+        const take = await until('the take in the arrangement', () => {
+            const clips = useArrangementStore.getState().arrangement?.tracks[0]?.clips ?? [];
+            return clips.find((clip) => clip.name === 'Take 1');
+        });
+        offTook();
+        expect(tookLines).toHaveLength(1);
+        expect(take.startTick).toBe(0);
+        const source = useArrangementStore.getState().arrangement!.sources![take.sourceId] as { notes: Array<{ pitch: number; durTick: number }> };
+        expect(source.notes.map((note) => note.pitch)).toEqual([60]);
+        expect(source.notes[0]!.durTick).toBeGreaterThan(300);
+        // It lies over no other clip (the riff starts at beat 2): no layer.
+        expect(take.layerIndex).toBeUndefined();
+        // One undo takes the take out of the song, and redo puts it back.
+        const clipNode = [...songFile()!.nodes].find(([, n]) => n.kind === 'clip' && n.sets.get('name') === '"Take 1"')![0];
+        useArrangementStore.getState().undo();
+        await until('the take gone from the file', () => !songFile()?.nodes.has(clipNode));
+        useArrangementStore.getState().redo();
+        await until('the take back in the file', () => songFile()?.nodes.has(clipNode));
+        useArrangementStore.getState().undo();
+        await until('the take gone again', () => !songFile()?.nodes.has(clipNode));
+        // Disarmed, the track's node says so.
+        expect(useArrangementStore.getState().armTrack('track-1', false).ok).toBe(true);
+        await until('disarmed', () => patchNow().nodes.get('track-1')?.sets.get('arm') === '0');
+    });
+
+    it('turns the click and the count-in on through the transport', async () => {
+        const store = useArrangementStore.getState();
+        store.setClick(true);
+        // A click that follows the transport, and one heard only while it counts in;
+        // with the click on, only the count-in's own output is muted.
+        const mutedOuts = (doc: ReturnType<typeof patchNow>) => [...doc.nodes.entries()].filter(([, n]) => n.kind === 'audio.out' && n.sets.get('mute') === '1').map(([id]) => id);
+        const patch = await until('the click made', () => {
+            const now = patchNow();
+            const counted = [...now.wires].some(([to, from]) => from === 'clock.counting' && to.endsWith('.level'));
+            const clicks = [...now.nodes.values()].filter((n) => n.kind === 'audio.click').length;
+            return counted && clicks === 2 && mutedOuts(now).length === 1 ? now : undefined;
+        });
+        const countOut = [...patch.wires].filter(([to, from]) => from === 'count-in.audio' && to.endsWith('.audio')).map(([to]) => to.split('.')[0]);
+        expect(mutedOuts(patch)).toEqual(countOut);
+        await until('the click on here', () => useArrangementStore.getState().clickEnabled);
+        store.setCountIn(1);
+        for (let tries = 0; !(await other.transport('', 'clock')).lines[0]?.rest.includes('count=1'); tries++) {
+            if (tries > 500) throw new Error('timed out waiting for the count-in');
+            await wait(20);
+        }
+        await until('the count-in here', () => useArrangementStore.getState().countInBars === 1);
+        store.setCountIn(0);
+        store.setClick(false);
+        await until('the click off here', () => !useArrangementStore.getState().clickEnabled);
+        for (let tries = 0; !(await other.transport('', 'clock')).lines[0]?.rest.includes('count=0'); tries++) {
+            if (tries > 500) throw new Error('timed out waiting for no count-in');
+            await wait(20);
+        }
     });
 
     it('has the song again after the engine restarts', async () => {

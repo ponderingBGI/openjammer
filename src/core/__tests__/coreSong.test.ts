@@ -7,7 +7,7 @@
 import { describe, expect, it } from 'vitest';
 import { normalizeArrangement } from '../../song/normalize';
 import type { Arrangement } from '../../song/types';
-import { arrangementFromSong, arrangementId, hiddenNodes, keepHidden, sameSong, songFromArrangement, songId, songOps, trackInstrument, trackPatchLines } from '../coreSong';
+import { armedTracks, armLines, arrangementFromSong, arrangementId, clickLines, clickNodes, clickOn, hiddenNodes, keepHidden, sameSong, songFromArrangement, songId, songOps, trackInputNode, trackInstrument, trackPatchLines } from '../coreSong';
 import { applyOp, cloneDoc, docFromLines, parseOp } from '../protocol';
 
 const SONG: Arrangement = normalizeArrangement({
@@ -142,5 +142,54 @@ describe('the song on the core', () => {
         const made = cloneDoc(none);
         for (const line of lines) applyOp(made, parseOp(line)!);
         expect(trackInstrument(made, 'bass_1')).toBe('bass_5f1-voice');
+    });
+    it('keeps a take\'s layer through the song', () => {
+        const layered: Arrangement = { ...SONG, tracks: SONG.tracks.map((t, i) => (i === 0 ? { ...t, clips: t.clips.map((c) => ({ ...c, layerIndex: 2 })) } : t)) };
+        const song = songFromArrangement(layered);
+        expect(song.nodes.get('clip-7')?.sets.get('layer')).toBe('2');
+        expect(arrangementFromSong(song, { patch: PATCH }).tracks[0]!.clips[0]!.layerIndex).toBe(2);
+        // A clip on no layer writes none.
+        expect(songFromArrangement(SONG).nodes.get('clip-7')?.sets.has('layer')).toBe(false);
+    });
+});
+
+describe('arming and the click on the core', () => {
+    const apply = (doc: ReturnType<typeof docFromLines>, lines: string[]) => {
+        const next = cloneDoc(doc);
+        for (const line of lines) applyOp(next, parseOp(line)!);
+        return next;
+    };
+
+    it('arms a track from the keys, making them only when nothing plays into it', () => {
+        const lines = armLines(PATCH, 'bass_5f1', true);
+        expect(lines).toEqual(['node keys keys.in', 'wire keys.notes -> bass_5f1.input', 'set bass_5f1.arm 1']);
+        const armed = apply(PATCH, lines);
+        expect(armedTracks(armed)).toEqual(['bass_1']);
+        expect(trackInputNode(armed, 'bass_5f1')).toBe('keys');
+        // Armed again, the input is kept; off only disarms, the input stays.
+        expect(armLines(armed, 'bass_5f1', true)).toEqual(['set bass_5f1.arm 1']);
+        const off = apply(armed, armLines(armed, 'bass_5f1', false));
+        expect(armedTracks(off)).toEqual([]);
+        expect(trackInputNode(off, 'bass_5f1')).toBe('keys');
+    });
+
+    it('arms a track from a MIDI input before the computer keys', () => {
+        const withMidi = apply(PATCH, ['node pads midi.in', 'node keys keys.in']);
+        expect(armLines(withMidi, 'bass_5f1', true)).toEqual(['wire pads.notes -> bass_5f1.input', 'set bass_5f1.arm 1']);
+    });
+
+    it('makes the click and the count-in once, and turns the click on and off by its output', () => {
+        const lines = clickLines(PATCH, 'transport', true);
+        const on = apply(PATCH, lines);
+        const nodes = clickNodes(on, 'transport');
+        expect(nodes).toEqual({ click: 'click', clickOut: 'click-out', count: 'count-in', countOut: 'count-in-out' });
+        expect(on.wires.get('count-in.level')).toBe('transport.counting');
+        expect(clickOn(on, 'transport')).toBe(true);
+        // Off: the same nodes, the click muted and the count-in heard.
+        const offLines = clickLines(on, 'transport', false);
+        expect(offLines).toEqual(['set click-out.mute 1', 'set count-in-out.mute 0']);
+        const off = apply(on, offLines);
+        expect(clickOn(off, 'transport')).toBe(false);
+        expect(clickOn(PATCH, 'transport')).toBe(false);
     });
 });

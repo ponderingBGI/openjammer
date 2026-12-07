@@ -119,9 +119,9 @@ export function SkyBand({ fieldWidth }: { fieldWidth: number; onOpenSettings?: (
                     <button type="button" aria-pressed={editMode === 'slide'} onClick={() => useEditingContextStore.getState().setEditMode('slide')}>Slide</button>
                     <button type="button" aria-pressed={editMode === 'ripple'} onClick={() => useEditingContextStore.getState().setEditMode('ripple')}>Ripple</button>
                 </div>
-                {/* On the core the song does not hold punch, the mix or a rendered export yet: the buttons say so rather than do nothing. */}
+                {/* On the core the song does not hold the mix or a rendered export yet: the buttons say so rather than do nothing. */}
                 {core ? <>
-                    <Button disabled title={CORE_SONG_LACKS.punch}>P</Button>
+                    <Button aria-pressed={punchEnabled} title={punch ? `${punchEnabled ? 'Disable' : 'Enable'} punch range` : 'Punch range is not set'} onClick={() => useArrangementStore.getState().setPunchEnabled(!punchEnabled)}>P</Button>
                     <Button disabled title={CORE_SONG_LACKS.mixer}>Mix</Button>
                     <Button disabled title={CORE_SONG_LACKS.export}>Export</Button>
                 </> : <>
