@@ -7,15 +7,6 @@ name: Build installers (on demand)
 
 on:
   workflow_dispatch:
-    inputs:
-      core_plughost_juce:
-        # The one switch for VST3/AU in the core's plugin host (oj-plughost
-        # with its `juce` feature) in these installers. Off until the owner
-        # decides the JUCE licensing question.
-        description: "Build the core's plugin host with JUCE (VST3/AU)"
-        required: false
-        type: boolean
-        default: false
 
 concurrency:
   group: build-installers-${{ github.ref }}
@@ -38,6 +29,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # JUCE (VST3) needs CMake and a C++ compiler: the macOS and Windows
+      # images carry both (Xcode, Visual Studio with CMake); Linux installs
+      # them here with the libraries JUCE's host links.
       - name: Linux desktop + JUCE build deps
         if: matrix.platform == 'ubuntu-latest'
         run: |
@@ -73,12 +67,34 @@ jobs:
             . -> target
             core -> target
 
+      # JUCE's CMake build tree (the pinned JUCE source and its compiled
+      # objects), shared by the two builds below that link it: the core's
+      # plugin host and the app. Cargo's own cache drops the build output of
+      # workspace crates, so without this JUCE is fetched and compiled on every
+      # run. Keyed on the runner image too: a newer compiler or Visual Studio
+      # in the image makes CMake refuse an old tree.
+      - name: JUCE build cache key
+        id: juce-key
+        shell: bash
+        run: |
+          echo "dir=${RUNNER_TEMP}/ojhost-juce/${{ matrix.piTarget }}" >> "$GITHUB_OUTPUT"
+          echo "prefix=ojhost-juce-${ImageOS:-$RUNNER_OS}-${ImageVersion:-0}-${{ matrix.piTarget }}-" >> "$GITHUB_OUTPUT"
+      - name: JUCE build cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.juce-key.outputs.dir }}
+          key: ${{ steps.juce-key.outputs.prefix }}${{ hashFiles('core/oj-hosting/cpp/**', 'core/oj-hosting/build.rs') }}
+          restore-keys: ${{ steps.juce-key.outputs.prefix }}
+
       - name: Install frontend deps
         run: bun install --frozen-lockfile
 
       - name: Stage the core (oj, plugin host, kinds built ahead of time)
         env:
-          OPENJAMMER_CORE_JUCE: ${{ inputs.core_plughost_juce && '1' || '0' }}
+          # The core's plugin host hosts VST3 (and AU on macOS) through JUCE
+          # beside CLAP: oj-plughost with its `juce` feature.
+          OPENJAMMER_CORE_JUCE: "1"
+          OJHOST_JUCE_BUILD_DIR: ${{ steps.juce-key.outputs.dir }}
         run: bun run build:core-bundle --target ${{ matrix.piTarget }}
 
       - name: Build the native app + installers
@@ -88,7 +104,9 @@ jobs:
           # provision both values to produce VST2-enabled private/public builds.
           OJHOST_ENABLE_VST2: ${{ secrets.OJHOST_ENABLE_VST2 }}
           VST2_SDK_DIR: ${{ secrets.VST2_SDK_DIR }}
-          VST3_SDK_DIR: ${{ secrets.VST3_SDK_DIR }}
+          # No VST3_SDK_DIR: the installers ship the MIT VST3 SDK that the
+          # pinned JUCE bundles, never a local one with another licence.
+          OJHOST_JUCE_BUILD_DIR: ${{ steps.juce-key.outputs.dir }}
         run: bun run tauri build --features plugin-host-juce --config src-tauri/tauri.core.conf.json
 
       - name: Upload installers

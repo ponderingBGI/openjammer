@@ -23,7 +23,8 @@
  * on an arm64 runner); the kinds are WebAssembly and are built by an `oj` for
  * this computer. `--debug` builds the debug profile (faster, for trying the
  * wiring). `OPENJAMMER_CORE_JUCE=1` builds `oj-plughost` with its JUCE backend
- * (VST3, and AU on macOS); it is off unless the release workflow turns it on.
+ * (VST3, and AU on macOS); the installer workflows (release, build-installers)
+ * turn it on, and it is off for a local run that does not set it.
  */
 import { copyFileSync, cpSync, existsSync, mkdirSync, rmSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
