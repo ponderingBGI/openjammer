@@ -168,10 +168,8 @@ impl Session {
                 let patch = Patch::parse(body).map_err(|errors| texts(&errors))?;
                 // A kind with no ports at all may be made of a patch too: a group
                 // that takes nothing in and gives nothing out.
-                let made = |spec: &&mut KindSpec| {
-                    spec.is_patch()
-                        || (spec.ins.is_empty() && spec.outs.is_empty() && spec.worker.is_empty())
-                };
+                let made =
+                    |spec: &&mut KindSpec| spec.is_patch() || spec.may_be_a_portless_patch();
                 let known = self.kinds.get_mut(*kind).filter(made);
                 let spec = known.ok_or_else(|| {
                     vec![format!(
@@ -712,6 +710,37 @@ mod tests {
         assert_eq!(s.say("kind\nkind t.box", 0), "ok");
         assert_eq!(s.say("inside t.box\nnode a t.one", 0), "ok");
         assert_eq!(s.say("load\nnode b t.box", 0), "ok");
+    }
+
+    #[test]
+    fn a_kind_with_no_ports_and_a_line_of_its_own_is_not_made_of_a_patch() {
+        let mut s = Session::new();
+        assert_eq!(
+            s.say("kind\nkind t.one\nin a value\nout value value", 0),
+            "ok"
+        );
+        for (n, line) in [
+            "clock own",
+            "clock job",
+            "latency 64",
+            "limit time 1",
+            "needs net x",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let id = format!("t.box{n}");
+            assert_eq!(
+                s.say(&format!("kind\nkind {id}\n{line}"), 0),
+                "ok",
+                "{line}"
+            );
+            let said = s.say(&format!("inside {id}\nnode a t.one"), 0);
+            assert!(
+                said.contains("is not a kind whose ports lead inside"),
+                "{line}: {said}"
+            );
+        }
     }
 
     #[test]

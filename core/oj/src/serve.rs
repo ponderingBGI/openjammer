@@ -837,7 +837,7 @@ fn fingerprint(roots: &[PathBuf]) -> Vec<(PathBuf, u64, Option<SystemTime>)> {
                 // Build output and editors' leftovers are not the kind.
                 // Nor is the layout inside a kind made of a patch, which
                 // the engine never runs.
-                if name.starts_with('.') || name.ends_with('~') || name.ends_with(".layout") {
+                if name.starts_with('.') || name.ends_with('~') || name == "patch.oj.layout" {
                     continue;
                 }
                 if let Ok(meta) = file.metadata() {
@@ -956,6 +956,9 @@ fn read_layout(file: &Path) -> Result<(String, Patch), Vec<String>> {
 /// problems a layout that was wrong before still has.
 type Changed = (crate::Turn, String, Patch, Vec<Op>, Vec<String>);
 
+/// [`Changed`] without the turn, for a caller that holds it.
+type ChangedInTurn = (String, Patch, Vec<Op>, Vec<String>);
+
 /// Apply ops to a layout file in its turn, all or none, and write it. A
 /// layout that a merge left wrong takes any op that applies, so that it can
 /// be mended one op at a time; an op that makes a sound layout wrong is
@@ -964,7 +967,15 @@ fn change_layout(file: &Path, ops: &[Op]) -> Result<Changed, Vec<String>> {
     // Read, checked and replaced in one turn: `oj op` and `oj layout`
     // write the same file from other processes.
     let turn = crate::turn(file).map_err(|e| vec![format!("{}: {e}", file.display())])?;
-    let (mut text, mut layout) = read_layout(file)?;
+    let (text, layout, undo, still) = change_layout_in_turn(file, ops)?;
+    Ok((turn, text, layout, undo, still))
+}
+
+/// What ops make of a layout: the layout after them, the ops that undo
+/// them, and what is still wrong with it when it was wrong before. Refused
+/// when it was right and they make it wrong.
+fn layout_after(layout: &Patch, ops: &[Op]) -> Result<(Patch, Vec<Op>, Vec<String>), Vec<String>> {
+    let mut layout = layout.clone();
     let was_wrong = crate::layout::check(&layout).is_err();
     let mut undo = Vec::new();
     for op in ops {
@@ -976,11 +987,18 @@ fn change_layout(file: &Path, ops: &[Op]) -> Result<Changed, Vec<String>> {
         Err(problems) if was_wrong => problems,
         Err(problems) => return Err(problems),
     };
+    Ok((layout, undo, still))
+}
+
+/// [`change_layout`] for a caller that holds the layout's turn already.
+fn change_layout_in_turn(file: &Path, ops: &[Op]) -> Result<ChangedInTurn, Vec<String>> {
+    let (mut text, layout) = read_layout(file)?;
+    let (layout, undo, still) = layout_after(&layout, ops)?;
     for op in ops {
         crate::add_op(&mut text, op);
     }
     crate::replace(file, &text).map_err(|e| vec![format!("{}: {e}", file.display())])?;
-    Ok((turn, text, layout, undo, still))
+    Ok((text, layout, undo, still))
 }
 
 /// A patch with its nodes, their constants and its wires in one order, so
@@ -994,6 +1012,14 @@ fn same_nodes(mut patch: Patch) -> Patch {
     patch.nodes.sort_by(|a, b| a.id.cmp(&b.id));
     patch.wires.sort_by_key(|wire| wire.to.to_string());
     patch
+}
+
+/// Each problem said as part of `what`.
+fn prefixed(what: &str, problems: Vec<String>) -> Vec<String> {
+    problems
+        .into_iter()
+        .map(|p| format!("{what}: {p}"))
+        .collect()
 }
 
 /// A path as the kinds folders name it, which are read through their real
@@ -3013,7 +3039,14 @@ impl Service {
     /// them, last first.
     fn layout_ops(&mut self, ops: &[Op]) -> Result<Vec<Op>, Vec<String>> {
         let file = crate::layout::file(&self.path);
-        let (_turn, mut text, mut layout, undo, still) = change_layout(&file, ops)?;
+        let _turn = crate::turn(&file).map_err(|e| vec![format!("{}: {e}", file.display())])?;
+        self.layout_ops_in_turn(ops)
+    }
+
+    /// [`Self::layout_ops`] for a caller that holds the layout's turn.
+    fn layout_ops_in_turn(&mut self, ops: &[Op]) -> Result<Vec<Op>, Vec<String>> {
+        let file = crate::layout::file(&self.path);
+        let (mut text, mut layout, undo, still) = change_layout_in_turn(&file, ops)?;
         for op in ops {
             self.tell_all(&format!("layout {op}"));
         }
@@ -3368,15 +3401,32 @@ impl Service {
         Ok(undo.iter().map(|op| format!("undo {op}")).collect())
     }
 
-    /// The folder of this project's own kinds: `kinds` beside the patch.
-    fn own_kinds(&self) -> PathBuf {
+    /// The folder of this project's own kinds: `kinds` beside the patch, in
+    /// the project's real folder. A `kinds` that is a link (or anything but
+    /// a folder) is refused: what is written through it would land outside
+    /// the project, in kinds other projects share. It may not exist yet.
+    fn own_kinds(&self) -> Result<PathBuf, Vec<String>> {
         let dir = self.path.parent().filter(|p| !p.as_os_str().is_empty());
-        real(&dir.unwrap_or(Path::new(".")).join("kinds"))
+        let dir = dir.unwrap_or(Path::new("."));
+        let project = dir
+            .canonicalize()
+            .map_err(|e| vec![format!("{}: {e}", dir.display())])?;
+        let kinds = project.join("kinds");
+        match std::fs::symlink_metadata(&kinds) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(kinds),
+            Err(e) => Err(vec![format!("{}: {e}", kinds.display())]),
+            Ok(meta) if meta.is_dir() && real(&kinds) == kinds => Ok(kinds),
+            Ok(_) => Err(vec![format!(
+                "{} is not a folder of this project (it is a link, or not a folder): the engine changes no kind through it",
+                kinds.display()
+            )]),
+        }
     }
 
     /// The folder of a kind made of a patch that this project holds, which
-    /// the engine may change. A kind found anywhere else (shipped, shared,
-    /// frozen with the patch) is refused, with why.
+    /// the engine may change: in the project's own kinds folder, itself a
+    /// folder there and not a link. A kind found anywhere else (shipped,
+    /// shared, frozen with the patch) is refused, with why.
     fn own_kind(&self, kind: &str) -> Result<PathBuf, Vec<String>> {
         let found = self
             .library
@@ -3386,9 +3436,12 @@ impl Service {
         if found.spec.patch.is_none() {
             return Err(vec![format!("'{kind}' is not a kind made of a patch")]);
         }
-        let own = self.own_kinds().join(kind);
+        let own = self.own_kinds()?.join(kind);
+        let linked = std::fs::symlink_metadata(&own).map_or(true, |m| !m.is_dir());
         match &found.dir {
-            Some(dir) if !found.frozen() && real(dir) == own => Ok(own),
+            Some(dir) if !found.frozen() && !linked && real(dir) == own && real(&own) == own => {
+                Ok(own)
+            }
             _ => Err(vec![format!(
                 "'{kind}' is not a kind of this project: only a kind in the kinds folder beside the patch is changed from here (copy its folder there to change it)"
             )]),
@@ -3401,21 +3454,38 @@ impl Service {
     /// answer is the ops that undo it: the node goes and the members come
     /// back with their wires and places. The kind's folder stays, so the
     /// same group made again (a redo) finds it as it was and takes it.
+    ///
+    /// The patch and its layout change together: the layout's turn is held
+    /// from reading it to writing it, its new state is checked before
+    /// anything is written, and the patch is taken back if the layout
+    /// cannot be written after all.
     fn group(
         &mut self,
         kind: &str,
         id: &str,
         members: &[&str],
     ) -> Result<Vec<String>, Vec<String>> {
+        crate::trust::may_change_kinds()?;
         let _turn =
             crate::turn(&self.path).map_err(|e| vec![format!("{}: {e}", self.path.display())])?;
         self.catch_up("the group was not made")?;
+        let layout_file = crate::layout::file(&self.path);
+        let _layout_turn = crate::turn(&layout_file)
+            .map_err(|e| vec![format!("{}: {e}", layout_file.display())])?;
         let (_, layout) = self.layout()?;
         let made = crate::group::group(&self.patch, &layout, &self.specs, kind, id, members)?;
-        let folder = self.own_kinds().join(kind);
+        layout_after(&layout, &made.layout_ops)
+            .map_err(|why| prefixed("the places of the group cannot be written", why))?;
+        let folder = self.own_kinds()?.join(kind);
+        let made_layout = Patch::parse(&made.inner_layout).ok().map(same_nodes);
         let same = |found: &kinds::Found| {
             let spec = oj_core::parse_kind(&made.manifest).ok();
             let inner = Patch::parse(&made.inner).ok();
+            // Absent and empty are one layout.
+            let layout = match folder.join("patch.oj.layout") {
+                file if file.is_file() => read_layout(&file).ok().map(|(_, l)| same_nodes(l)),
+                _ => Some(same_nodes(Patch::default())),
+            };
             found.dir.as_deref().map(real) == Some(folder.clone())
                 && spec.is_some_and(|s| s.ins == found.spec.ins && s.outs == found.spec.outs)
                 && inner.is_some()
@@ -3424,9 +3494,12 @@ impl Service {
                         .inner()
                         .and_then(|text| Patch::parse(text).ok())
                         .map(same_nodes)
+                && made_layout.is_some()
+                && layout == made_layout
         };
+        let exists = std::fs::symlink_metadata(&folder).is_ok();
         let fresh = match self.library.kinds.get(kind) {
-            None if !folder.exists() => true,
+            None if !exists => true,
             Some(found) if same(found) => false,
             _ => {
                 return Err(vec![format!(
@@ -3434,6 +3507,16 @@ impl Service {
                 )])
             }
         };
+        if !fresh {
+            // Taken as it is on disk, and pinned again below: only when it is
+            // what was pinned (or may be pinned here at all).
+            let read = |file: &str| {
+                let path = folder.join(file);
+                std::fs::read_to_string(&path).map_err(|e| vec![format!("{}: {e}", path.display())])
+            };
+            let identity = kinds::patch_identity(&read("kind.oj")?, &read("patch.oj")?);
+            crate::trust::may_change(&self.path, kind, &identity)?;
+        }
         if fresh {
             let patch_name = self.path.file_name().unwrap_or_default().to_string_lossy();
             let mut files = vec![
@@ -3444,11 +3527,23 @@ impl Service {
             if !made.inner_layout.is_empty() {
                 files.push(("patch.oj.layout", made.inner_layout.clone()));
             }
-            let written = std::fs::create_dir_all(&folder).and_then(|()| {
-                files
-                    .iter()
-                    .try_for_each(|(file, text)| crate::replace(&folder.join(file), text))
-            });
+            // The kinds folder may be made; the kind's own folder is made
+            // here and nowhere else, or the kind is someone else's.
+            let root = folder.parent().unwrap_or(&folder).to_path_buf();
+            std::fs::create_dir_all(&root).map_err(|e| vec![format!("{}: {e}", root.display())])?;
+            self.own_kinds()?;
+            match std::fs::create_dir(&folder) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    return Err(vec![format!(
+                        "there is a kind '{kind}' already: give the group another kind"
+                    )])
+                }
+                Err(e) => return Err(vec![format!("{}: {e}", folder.display())]),
+            }
+            let written = files
+                .iter()
+                .try_for_each(|(file, text)| crate::replace(&folder.join(file), text));
             if let Err(e) = written {
                 let _ = std::fs::remove_dir_all(&folder);
                 return Err(vec![format!("{}: {e}", folder.display())]);
@@ -3457,15 +3552,22 @@ impl Service {
         // Taken back when the edit is not made: the folder made now, the
         // pin written now, and the kinds as they were.
         let take_back = |service: &mut Service, pinned: Option<Option<String>>| {
+            let mut why = Vec::new();
             if let Some(before) = pinned {
-                crate::trust::unpin(&service.path, before);
+                why.extend(crate::trust::unpin(&service.path, before).err());
             }
             if fresh {
-                let _ = std::fs::remove_dir_all(&folder);
+                if let Err(e) = std::fs::remove_dir_all(&folder) {
+                    why.push(format!(
+                        "{}: the new kind's folder could not be taken away: {e}",
+                        folder.display()
+                    ));
+                }
             }
             service.find_kinds();
             let _ = service.rebuild();
             service.tell_all(&format!("kinds changed {kind}"));
+            why
         };
         self.find_kinds();
         if !self.library.kinds.contains_key(kind) {
@@ -3474,13 +3576,13 @@ impl Service {
                 .cloned()
                 .collect();
             why.push(format!("the kind '{kind}' could not be read"));
-            take_back(self, None);
+            why.extend(take_back(self, None));
             return Err(why);
         }
         let pinned = match crate::trust::repin(&self.path, kind, &self.library) {
             Ok(pinned) => pinned,
-            Err(why) => {
-                take_back(self, None);
+            Err(mut why) => {
+                why.extend(take_back(self, None));
                 return Err(why);
             }
         };
@@ -3489,33 +3591,50 @@ impl Service {
         let lines: Vec<String> = made.ops.iter().map(ToString::to_string).collect();
         let mut answer = match self.ops_in_turn(&lines) {
             Ok(undo) => undo,
-            Err(why) => {
-                take_back(self, pinned);
+            Err(mut why) => {
+                why.extend(take_back(self, pinned));
                 return Err(why);
             }
         };
         if !made.layout_ops.is_empty() {
-            match self.layout_ops(&made.layout_ops) {
+            match self.layout_ops_in_turn(&made.layout_ops) {
                 Ok(undo) => answer.extend(undo.iter().map(|op| format!("undo layout {op}"))),
-                Err(problems) => {
-                    for problem in problems {
-                        self.tell_all(&format!(
-                            "problem the places of the group were not written: {problem}"
-                        ));
-                    }
+                Err(why) => {
+                    let mut why = prefixed("the places of the group were not written", why);
+                    why.extend(self.take_ops_back(&answer));
+                    why.extend(take_back(self, pinned));
+                    return Err(why);
                 }
             }
         }
         Ok(answer)
     }
 
+    /// Take back ops this service just made, from the `undo <op>` lines
+    /// they were answered with. What could not be taken back is said.
+    fn take_ops_back(&mut self, answer: &[String]) -> Vec<String> {
+        let undo: Vec<String> = (answer.iter())
+            .filter_map(|line| line.strip_prefix("undo "))
+            .filter(|line| !line.starts_with("layout "))
+            .map(ToString::to_string)
+            .collect();
+        match self.ops_in_turn(&undo) {
+            Ok(_) => Vec::new(),
+            Err(why) => prefixed("the patch could not be taken back", why),
+        }
+    }
+
     /// `ungroup <node>`: make a node of a kind made of a patch into the
     /// nodes inside it, as one edit (see [`crate::group::ungroup`]). The
-    /// kind stays where it is.
+    /// kind stays where it is. The patch and the layout change together,
+    /// as for [`Self::group`].
     fn ungroup(&mut self, id: &str) -> Result<Vec<String>, Vec<String>> {
         let _turn =
             crate::turn(&self.path).map_err(|e| vec![format!("{}: {e}", self.path.display())])?;
         self.catch_up("the node was not ungrouped")?;
+        let layout_file = crate::layout::file(&self.path);
+        let _layout_turn = crate::turn(&layout_file)
+            .map_err(|e| vec![format!("{}: {e}", layout_file.display())])?;
         let (_, layout) = self.layout()?;
         let kind = self
             .kind_of(id)
@@ -3529,17 +3648,17 @@ impl Service {
         };
         let out =
             crate::group::ungroup(&self.patch, &layout, &self.specs, id, inner_layout.as_ref())?;
+        layout_after(&layout, &out.layout_ops)
+            .map_err(|why| prefixed("the places of the nodes cannot be written", why))?;
         let lines: Vec<String> = out.ops.iter().map(ToString::to_string).collect();
         let mut answer = self.ops_in_turn(&lines)?;
         if !out.layout_ops.is_empty() {
-            match self.layout_ops(&out.layout_ops) {
+            match self.layout_ops_in_turn(&out.layout_ops) {
                 Ok(undo) => answer.extend(undo.iter().map(|op| format!("undo layout {op}"))),
-                Err(problems) => {
-                    for problem in problems {
-                        self.tell_all(&format!(
-                            "problem the places of the nodes were not written: {problem}"
-                        ));
-                    }
+                Err(why) => {
+                    let mut why = prefixed("the places of the nodes were not written", why);
+                    why.extend(self.take_ops_back(&answer));
+                    return Err(why);
                 }
             }
         }
@@ -3556,11 +3675,13 @@ impl Service {
     ///   put in place of the port of that name.
     /// - `remove in <name>`, `remove out <name>`: a port taken away.
     ///
-    /// A change is made only to a kind of this project and only when the
-    /// patch inside still compiles and the patch that runs does too; it is
-    /// answered like an op, with `undo inside <kind> ...` lines, and told to
-    /// everyone as `inside <kind> ...`. A change of ports is also told as
-    /// `kinds changed <kind>`.
+    /// A change is made only to a kind of this project, never in locked
+    /// mode, only when the kind's files are what the patch pinned (when it
+    /// pins it), and only when the kind still reads and compiles, alone and
+    /// as a node, and the patch that runs does too; it is answered like an
+    /// op, with `undo inside <kind> ...` lines, and told to everyone as
+    /// `inside <kind> ...`. A change of ports is also told as `kinds
+    /// changed <kind>`.
     fn inside(&mut self, kind: &str, rest: &str) -> Result<Vec<String>, Vec<String>> {
         let found = self
             .library
@@ -3581,6 +3702,7 @@ impl Service {
             let (_, layout) = read_layout(&file)?;
             return Ok(layout.ops().iter().map(|op| format!("at {op}")).collect());
         }
+        crate::trust::may_change_kinds()?;
         let dir = self.own_kind(kind)?;
         if let Some(line) = rest.strip_prefix("layout ") {
             let op = Op::parse(line)
@@ -3599,11 +3721,19 @@ impl Service {
         }
         let _turn =
             crate::turn(&self.path).map_err(|e| vec![format!("{}: {e}", self.path.display())])?;
+        // The patch inside is a patch file of its own, which `oj op` writes
+        // under its turn: held from reading it to replacing it.
+        let inner_file = dir.join("patch.oj");
+        let _inner_turn =
+            crate::turn(&inner_file).map_err(|e| vec![format!("{}: {e}", inner_file.display())])?;
         let read = |file: &str| {
             let path = dir.join(file);
             std::fs::read_to_string(&path).map_err(|e| vec![format!("{}: {e}", path.display())])
         };
         let (manifest, inner) = (read("kind.oj")?, read("patch.oj")?);
+        // What is changed is what was looked at: files changed from outside
+        // since the patch pinned the kind are not changed, nor pinned, here.
+        crate::trust::may_change(&self.path, kind, &kinds::patch_identity(&manifest, &inner))?;
         let words: Vec<&str> = rest.split_whitespace().collect();
         let line_of = |side: &str, name: &str| {
             manifest.lines().position(|line| {
@@ -3675,59 +3805,107 @@ impl Service {
                     .apply_with(&op, &self.specs)
                     .map_err(|e| vec![e.to_string()])?;
                 crate::add_op(&mut new_inner, &op);
+                // What a kind swap dropped is written too, so the file reads
+                // back as the patch the edit made.
+                for drop in &dropped {
+                    crate::add_op(&mut new_inner, drop);
+                }
                 undo.extend(back.iter().map(ToString::to_string));
                 told.push(op.to_string());
                 told.extend(dropped.iter().map(ToString::to_string));
             }
         }
-        // Written, read and checked; put back as it was when any of it fails.
-        let write = |manifest: &str, inner: &str| -> Result<(), Vec<String>> {
-            for (file, text) in [("kind.oj", manifest), ("patch.oj", inner)] {
+        // Only the files that change are written: a change of ports leaves
+        // the patch inside as it is.
+        let changed: Vec<(&str, &str, &str)> = [
+            ("kind.oj", manifest.as_str(), new_manifest.as_str()),
+            ("patch.oj", inner.as_str(), new_inner.as_str()),
+        ]
+        .into_iter()
+        .filter(|(_, old, new)| old != new)
+        .collect();
+        let write = |texts: &[(&str, &str)]| -> Result<(), Vec<String>> {
+            for (file, text) in texts {
                 crate::replace(&dir.join(file), text)
                     .map_err(|e| vec![format!("{}: {e}", dir.join(file).display())])?;
             }
             Ok(())
         };
-        let put_back = |service: &mut Service, pinned: Option<Option<String>>| {
+        // The kind as the service knew it, kept until the edit is made:
+        // refused, the files are put back and this is what runs, whether or
+        // not the files could be put back.
+        let known = self.library.kinds.get(kind).cloned();
+        let put_back = |service: &mut Service, pinned: Option<Option<String>>| -> Vec<String> {
+            let mut why = Vec::new();
             if let Some(before) = pinned {
-                crate::trust::unpin(&service.path, before);
+                why.extend(crate::trust::unpin(&service.path, before).err());
             }
-            let _ = write(&manifest, &inner);
-            let _ = service.library.reread(kind);
+            let old: Vec<(&str, &str)> = changed.iter().map(|(f, old, _)| (*f, *old)).collect();
+            if let Err(problems) = write(&old) {
+                why.extend(prefixed(
+                    &format!("the files of '{kind}' could not be put back as they were, and hold the refused change"),
+                    problems,
+                ));
+            }
+            if let Some(known) = known.clone() {
+                service.library.kinds.insert(kind.to_string(), known);
+            }
             service.specs = service.library.specs();
             let _ = service.rebuild();
+            why
         };
-        if let Err(why) = write(&new_manifest, &new_inner) {
-            put_back(self, None);
+        let new: Vec<(&str, &str)> = changed.iter().map(|(f, _, new)| (*f, *new)).collect();
+        if let Err(mut why) = write(&new) {
+            why.extend(put_back(self, None));
             return Err(why);
         }
         self.kinds_read = Some(Instant::now());
         if let Err(why) = self.library.reread(kind) {
-            put_back(self, None);
-            return Err(vec![why]);
+            let mut why = vec![why];
+            why.extend(put_back(self, None));
+            return Err(why);
         }
         self.specs = self.library.specs();
         // The patch inside compiles by itself, whether or not a node of the
-        // kind is in the patch that runs.
+        // kind is in the patch that runs; and as a node, its ports leading
+        // where they say, whether or not the patch has one.
         let inner_patch = (self.library.kinds.get(kind))
             .and_then(|f| f.spec.patch.clone())
             .unwrap_or_default();
-        if let Err(errors) = compile(&inner_patch, &self.specs) {
-            put_back(self, None);
-            return Err(errors
-                .iter()
-                .map(|e| format!("inside {kind}: {e}"))
-                .collect());
+        let mut as_node = Patch::default();
+        as_node.nodes.push(oj_core::Node {
+            id: "node".to_string(),
+            kind: kind.to_string(),
+            sets: Vec::new(),
+        });
+        let compiled = compile(&inner_patch, &self.specs)
+            .map_err(|errors| {
+                errors
+                    .iter()
+                    .map(|e| format!("inside {kind}: {e}"))
+                    .collect()
+            })
+            .and_then(|_| {
+                compile(&as_node, &self.specs).map_err(|errors| {
+                    errors
+                        .iter()
+                        .map(|e| format!("{kind}: {e}"))
+                        .collect::<Vec<String>>()
+                })
+            });
+        if let Err(mut why) = compiled {
+            why.extend(put_back(self, None));
+            return Err(why);
         }
         let pinned = match crate::trust::repin(&self.path, kind, &self.library) {
             Ok(pinned) => pinned,
-            Err(why) => {
-                put_back(self, None);
+            Err(mut why) => {
+                why.extend(put_back(self, None));
                 return Err(why);
             }
         };
-        if let Err(why) = self.rebuild() {
-            put_back(self, pinned);
+        if let Err(mut why) = self.rebuild() {
+            why.extend(put_back(self, pinned));
             return Err(why);
         }
         for line in told {
@@ -4027,6 +4205,28 @@ mod tests {
             latency_ms: 40.0,
             ..sound::Settings::default()
         }
+    }
+
+    #[test]
+    fn a_kinds_own_files_ending_in_layout_are_watched_but_not_a_patchs_layout() {
+        let root = std::env::temp_dir().join(format!("oj-fingerprint-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("w.k")).unwrap();
+        for file in [
+            "kind.oj",
+            "settings.layout",
+            "patch.oj.layout",
+            ".hidden",
+            "x~",
+        ] {
+            std::fs::write(root.join("w.k").join(file), "x").unwrap();
+        }
+        let seen: Vec<String> = fingerprint(std::slice::from_ref(&root))
+            .iter()
+            .map(|(path, _, _)| path.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(seen, ["kind.oj", "settings.layout"]);
     }
 
     #[test]

@@ -18,6 +18,18 @@ use std::time::{Duration, Instant};
 /// The source every kind is built with. Changing it rebuilds every kind.
 pub const PRELUDE: &str = include_str!("kind_prelude.rs");
 
+/// The identity of a kind made of a patch, kept in a folder and not frozen,
+/// from the texts of its `kind.oj` and `patch.oj`: what [`Library::identity`]
+/// gives for it, so files read from disk can be held to a pin before they
+/// are read as a kind.
+pub fn patch_identity(manifest: &str, inner: &str) -> [u8; 32] {
+    let mut hash = crate::hash::Sha256::default();
+    hash.piece(PRELUDE.as_bytes());
+    hash.piece(manifest.as_bytes());
+    hash.piece(inner.as_bytes());
+    hash.finish()
+}
+
 /// Kinds the host provides itself, because they touch the outside world.
 const HOST_KINDS: &[&str] = &[
     // Where a patch is heard. Its manifest and README lie in `oj/host`.
@@ -297,6 +309,7 @@ fn toolchain() -> Option<&'static PathBuf> {
 }
 
 /// A kind and where it came from.
+#[derive(Clone)]
 pub struct Found {
     /// Its ports.
     pub spec: KindSpec,
@@ -636,6 +649,11 @@ impl Library {
         if let Some(dir) = &found.dir {
             if found.spec.patch.is_none() && found.spec.worker.is_empty() {
                 return Ok(version(found, &read(&dir.join("kind.rs"))?));
+            }
+        }
+        if let (Some(_), Some(text), false) = (&found.dir, &found.inner, found.frozen) {
+            if found.spec.patch.is_some() {
+                return Ok(patch_identity(&found.manifest, text));
             }
         }
         let mut hash = crate::hash::Sha256::default();
@@ -1175,8 +1193,7 @@ fn read(dir: &Path) -> Result<Found, String> {
 
 /// Whether a kind with no ports is made of the patch beside it.
 fn portless_patch(spec: &KindSpec, dir: &Path) -> bool {
-    spec.ins.is_empty()
-        && spec.outs.is_empty()
+    spec.may_be_a_portless_patch()
         && dir.join("patch.oj").is_file()
         && !dir.join("kind.rs").is_file()
 }

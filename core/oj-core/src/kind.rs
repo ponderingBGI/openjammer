@@ -186,6 +186,23 @@ impl KindSpec {
             .any(|p| !p.inner.is_empty())
     }
 
+    /// Whether a kind with no ports may be made of a patch: it says none of
+    /// the lines a kind made of a patch takes not (clock, converts, latency,
+    /// limit, needs, worker, host), for the nodes inside have their own.
+    pub fn may_be_a_portless_patch(&self) -> bool {
+        self.ins.is_empty()
+            && self.outs.is_empty()
+            && self.worker.is_empty()
+            && !self.own_clock
+            && !self.job
+            && !self.host
+            && self.needs.is_empty()
+            && self.converts.is_none()
+            && self.latency == 0
+            && self.time_limit.is_none()
+            && self.memory_limit.is_none()
+    }
+
     /// `true` when a port of this kind carries a blob. Such a kind with
     /// value ports only never runs on the audio clock, where new memory is
     /// not made; one with a stream or an event port may only take blobs in.
