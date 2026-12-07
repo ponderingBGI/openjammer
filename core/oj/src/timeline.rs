@@ -112,3 +112,32 @@ pub fn tracks(
         })
         .collect()
 }
+
+/// The inputs that the `notes` output of the track node `track` leads to,
+/// each as the node, its kind and the input's place among its kind's
+/// inputs. Empty when the node is not there or leads nowhere.
+pub fn feeds(program: &Program, track: &str) -> Vec<(String, String, usize)> {
+    let Some(out) = program
+        .all_steps()
+        .find(|step| program.nodes[step.node as usize] == track)
+        .and_then(|step| step.outs.first().copied())
+    else {
+        return Vec::new();
+    };
+    if out == Slot::Event(NO_EVENTS) {
+        return Vec::new();
+    }
+    let mut feeds = Vec::new();
+    for step in program.all_steps() {
+        for (at, input) in step.ins.iter().enumerate() {
+            if input.slot == out {
+                feeds.push((
+                    program.nodes[step.node as usize].clone(),
+                    program.kinds[step.kind as usize].clone(),
+                    at,
+                ));
+            }
+        }
+    }
+    feeds
+}

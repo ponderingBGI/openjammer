@@ -232,6 +232,30 @@ impl Conductor {
         }
     }
 
+    /// The keys the track node `node` holds on, or will let go of in a
+    /// block to come: what an instrument it led to still sounds. A host
+    /// that takes the node or its wire away lets go of these on the
+    /// instrument itself, with [`Conductor::note_off`].
+    pub fn held(&self, node: &str) -> Vec<u8> {
+        let Some(player) = self.players.iter().find(|p| p.node == node) else {
+            return Vec::new();
+        };
+        let offs = player
+            .queue
+            .iter()
+            .filter(|q| (q.event.data[0] >> 20) & 0xf == 0x8)
+            .map(|q| ((q.event.data[0] >> 8) & 0x7f) as u8);
+        let mut keys: Vec<u8> = player.sounding.iter().map(|s| s.key).chain(offs).collect();
+        keys.sort_unstable();
+        keys.dedup();
+        keys
+    }
+
+    /// The event that lets go of `key`, as a track gives it, on frame 0.
+    pub fn note_off(key: u8) -> Event {
+        note_off(0, key)
+    }
+
     /// Whether any track holds a note on: a test's way to see that none is
     /// left sounding.
     pub fn sounding(&self) -> usize {

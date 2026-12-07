@@ -106,6 +106,96 @@ fn a_render_plays_the_notes_of_a_song_on_their_beats() {
     );
 }
 
+/// A song whose one note on `bass` is held from beat 0 for eight beats.
+const HELD: &str = "node song song name=\"Held\" ppq=960\n\
+     node bass track name=\"Bass\"\n\
+     node m0 midi len=7680\n\
+     node m0.n0 note of=\"m0\" at=0 len=7680 key=60\n\
+     node c0 clip track=\"bass\" source=\"m0\" at=0 start=0 len=7680\n";
+
+/// Plays [`PATCH`] with the song [`HELD`] for a beat, then runs the patch
+/// `then` while the note still sounds, and gives what the next beat sounded.
+fn hold_then(name: &str, then: &str) -> Vec<f32> {
+    let scratch = Scratch::new(name);
+    let path = scratch.write("p.oj", PATCH);
+    let compile = |text: &str| {
+        let loaded = oj::parse(&path, text, &[]).unwrap();
+        let program = oj_core::compile(&loaded.patch, &loaded.library.specs()).unwrap();
+        (program, loaded.library)
+    };
+    let song = oj::timeline::Song::from_patch(&oj_core::Patch::parse(HELD).unwrap());
+    let (program, library) = compile(PATCH);
+    let mut player = oj::play::Player::new(program, &library, RATE).unwrap();
+    player.sandbox.timeline.set_song(song);
+    player.prime();
+    while player.done() < 24_000 {
+        player.advance(oj::BLOCK, &mut |_, _| {});
+    }
+    let tail = player.sandbox.output.len().saturating_sub(4_000);
+    assert!(
+        player.sandbox.output[tail..].iter().any(|s| *s != 0.0),
+        "the held note sounds before the change"
+    );
+    let (program, library) = compile(then);
+    player.swap(program, &library).unwrap();
+    player.sandbox.output.clear();
+    while player.done() < 48_000 {
+        player.advance(oj::BLOCK, &mut |_, _| {});
+    }
+    assert!(
+        player.sandbox.faults.is_empty(),
+        "{:?}",
+        player.sandbox.faults
+    );
+    std::mem::take(&mut player.sandbox.output)
+}
+
+#[test]
+fn a_note_is_let_go_when_its_track_node_is_deleted() {
+    let gone = PATCH
+        .replace("node bass timeline.track\n", "")
+        .replace("wire bass.notes -> synth.notes\n", "");
+    let after = hold_then("deleted", &gone);
+    // The voice is let go of on the first frame after the change and its
+    // release is a millisecond: all of the beat after the first few
+    // thousand frames is silent.
+    assert!(after.len() >= 24_000);
+    assert!(
+        after[4_000..].iter().all(|s| *s == 0.0),
+        "the note stays on after its track went"
+    );
+}
+
+#[test]
+fn a_note_is_let_go_when_its_notes_wire_is_removed() {
+    let unwired = PATCH.replace("wire bass.notes -> synth.notes\n", "");
+    let after = hold_then("unwired", &unwired);
+    assert!(after.len() >= 24_000);
+    assert!(
+        after[4_000..].iter().all(|s| *s == 0.0),
+        "the note stays on after its wire went"
+    );
+}
+
+#[test]
+fn a_note_goes_on_when_its_track_and_wire_stay() {
+    // The same patch run again: the note is not cut by a rebuild.
+    let after = hold_then("kept", PATCH);
+    assert!(after[20_000..].iter().any(|s| *s != 0.0));
+}
+
+#[test]
+fn a_track_node_with_no_track_in_the_song_is_silent() {
+    let scratch = Scratch::new("ghost");
+    let path = scratch.write("p.oj", &PATCH.replace("bass", "ghost"));
+    scratch.write("p.oj.song", SONG);
+    let loaded = oj::load(&path, &[]).unwrap();
+    let done = oj::render(&loaded, 3.0, RATE).unwrap();
+    assert!(done.faults.is_empty(), "{:?}", done.faults);
+    assert!(done.notes.is_empty(), "{:?}", done.notes);
+    assert!(done.samples.iter().all(|s| *s == 0.0));
+}
+
 #[test]
 fn oj_check_reads_the_song_beside_the_patch() {
     let scratch = Scratch::new("check");

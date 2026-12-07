@@ -137,13 +137,21 @@ impl Player {
     ) -> Result<(), String> {
         if let Err(reason) = self.sandbox.prepare(&program, library) {
             // Getting ready may have stopped half way: put the old plan back.
-            let _ = self.sandbox.prepare(self.engine.program(), library);
+            let _ = self.sandbox.restore(self.engine.program(), library);
             return Err(reason);
         }
         let fresh = self.beat.swap(self.engine.program(), &program);
         let mut engine = Engine::new(program, self.sample_rate as f32, BLOCK);
         engine.carry(&self.engine);
         self.engine = engine;
+        // Notes a track taken away left on are let go of on the instrument,
+        // on the first frame of the next block.
+        for (node, input, off) in std::mem::take(&mut self.sandbox.let_go) {
+            let program = self.engine.program();
+            if let Some(at) = program.nodes.iter().position(|n| *n == node) {
+                let _ = self.engine.give_event(at as u32, input, off);
+            }
+        }
         if let Some(store) = store {
             // What it lacks is said by whoever stocks it again.
             let _ = self.stock(store);
