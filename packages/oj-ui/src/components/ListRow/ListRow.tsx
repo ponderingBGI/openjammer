@@ -27,7 +27,7 @@ export function List({ role = 'list', className, children, ...rest }: ListProps)
 export interface ListRowProps extends HTMLAttributes<HTMLDivElement> {
     /** Chosen/active in a multi-pick sense — draws the accent ring + faint fill. */
     selected?: boolean;
-    /** The row that is live now; shown with a compact dot before its label. */
+    /** The row that is live now; its label turns the accent ink, semibold. */
     current?: boolean;
     /** Dims and blocks pointer interaction; sets `aria-disabled` for assistive tech. */
     disabled?: boolean;
@@ -40,7 +40,7 @@ export interface ListRowProps extends HTMLAttributes<HTMLDivElement> {
  * One row in a {@link List}. Owns the single selected / hover / current ruleset
  * shared by every list surface (DESIGN.md §4 No-Surprise: feedback is color and
  * border only). Hover fills with `--bg-tertiary`; `selected` adds an accent
- * outline on keyboard focus; `current` adds a six-pixel dot before the label.
+ * outline on keyboard focus; `current` sets the label in the accent ink.
  */
 export function ListRow({
     selected = false,

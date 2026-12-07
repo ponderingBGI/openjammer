@@ -1,8 +1,8 @@
 /*
  * Plugins / Browser.
  *
- * Rows are oj-ui ListRows, badges are Chips, the state is a StatusDot beside
- * its own words, the empty states are Callouts and the scan progress is a
+ * Rows are oj-ui ListRows, badges are Chips, a state is its own words in a
+ * StatusPill, the empty states are Callouts and the scan progress is a
  * ProgressBar. This file lays the panel out and draws the one thing there is no
  * part for: the hatch that marks a benched plugin.
  *
@@ -161,13 +161,9 @@
     white-space: nowrap;
 }
 
-/* The dot never rides alone — the word next to it carries the same meaning. */
+/* A state is its own words in a warn StatusPill; the row sets only the size. */
 .plugin-browser__status-text {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-xs);
     font-size: var(--text-xs);
-    color: var(--text-muted);
 }
 
 .plugin-browser__detail {
@@ -222,15 +218,8 @@
 }
 
 .plugin-browser__quarantine-reason {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-xs);
     min-width: 0;
-    overflow: hidden;
     font-size: var(--text-sm);
-    color: var(--text-secondary);
-    text-overflow: ellipsis;
-    white-space: nowrap;
 }
 
 /* ── Status footer ─────────────────────────────────────────────────────── */

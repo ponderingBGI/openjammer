@@ -2,7 +2,7 @@
  * DevLogPanel (L4) — the in-app developer log.
  *
  * Everything with a state (the overlay, the header strip, the filter Chips, the
- * search Input, the buttons, the level dots, the rows) is an oj-ui part. This
+ * search Input, the buttons, the level pills, the rows) is an oj-ui part. This
  * file owns the fixed-height panel body, the facets strip, the correlation
  * strip, and the dense mono table the panel exists to render — including the
  * absolute placement the windowing needs.
@@ -170,28 +170,14 @@
     font-variant-numeric: tabular-nums;
 }
 
-.devlog-cell-level {
-    flex: 0 0 46px;
-    font-weight: 600;
+/* The level word in its StatusPill (oj-ui owns the tint and the ink). A fixed
+   width keeps the columns after it aligned whatever the word. */
+.oj-status-pill.devlog-cell-level {
+    flex: 0 0 60px;
+    justify-content: center;
+    padding: 1px 6px;
     letter-spacing: var(--tracking-micro);
     text-transform: uppercase;
-}
-
-.devlog-cell-level[data-level='Trace'],
-.devlog-cell-level[data-level='Debug'] {
-    color: var(--text-muted);
-}
-
-.devlog-cell-level[data-level='Info'] {
-    color: var(--audio-ink);
-}
-
-.devlog-cell-level[data-level='Warn'] {
-    color: var(--warning-ink);
-}
-
-.devlog-cell-level[data-level='Error'] {
-    color: var(--danger-ink);
 }
 
 .devlog-cell-scope {

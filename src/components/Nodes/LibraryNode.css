@@ -7,8 +7,9 @@
  * a per-tag identity hue.
  *
  * **The tag hue rule.** `--tag-color` arrives inline (the store hashes a tag
- * name to a hue) and is spent on ONE thing: an 8px dot. It is never a ground
- * under a word. W5-P7 also washed the chips with it and four of four seeded tags
+ * name to a hue) and is spent on ONE thing: the hairline of the pill around a
+ * tag's name in the left panel. It is never a ground under a word, and never a
+ * dot. W5-P7 also washed the chips with it and four of four seeded tags
  * fell to 3.46-4.33:1 in dark — the hue comes from arbitrary user text, so no
  * mix percentage can be proven AA for every possible tag name. Every WORD on
  * this card is a theme token, so a tag can be any colour in the wheel and still
@@ -142,29 +143,25 @@
 
 /* The local `.library-tag .oj-list-row__body` restatement is GONE (06fa8c7). It
    existed because `ListRow`'s body span declared only `flex: 1; min-width: 0`,
-   so an inline box swallowed the 8px dot below and killed the name's ellipsis.
+   so an inline box swallowed the tag marker and killed the name's ellipsis.
    `ListRow.css` now ships `display: flex; align-items: center;
    gap: var(--space-xs); flex: 1; min-width: 0` on `.oj-list-row__body` itself,
    which is this rule verbatim except for the gap — 4px (`--space-xs`) where the
-   copy said 6px. The token wins: a tag row's dot-to-name gap is the same
+   copy said 6px. The token wins: a tag row's in-row gap is the same
    in-row gap every other list row in the app spends, and one consumer holding a
    private 6px is exactly the drift the component landing was meant to end.
    (The file-row rule below is NOT redundant — it overrides `flex` and the
    120px filename floor — so it stays.) */
 
-/* The hue, spent on eight pixels. */
-.library-tag__dot {
-    flex: 0 0 auto;
-    width: 8px;
-    height: 8px;
-    border-radius: var(--radius-pill);
-    background: var(--tag-color);
-    box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--text-primary) 14%, transparent);
-}
-
+/* The hue, spent on a hairline: the tag's name sits in a pill edged in its
+   own colour. The ground stays transparent, so the word keeps its theme token
+   and its contrast whatever hue the name hashed to. */
 .library-tag__name {
-    flex: 1;
+    flex: 0 1 auto;
     min-width: 0;
+    padding: 1px 8px;
+    border: 1.5px solid var(--tag-color);
+    border-radius: var(--radius-pill);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -246,7 +243,8 @@
 /* The active filter chip. It carries NO tag-hue wash for the same reason the
    file-row chips do not (see `.library-file-row__tag` below): `--tag-color` is a
    hue hashed out of the tag's own text, so a wash under a fixed text token gives
-   a contrast ratio that changes with the tag's NAME. Identity rides on the dot;
+   a contrast ratio that changes with the tag's NAME. Identity rides on the
+   hairline round the name in the left panel;
    the words keep the ground every other chip in the app sits on. */
 .library-filter-chip {
     cursor: pointer;
@@ -443,7 +441,8 @@
    The wash is gone. The chip now sits on `--bg-tertiary` like every other chip
    in the app (4.57 light / 4.50 dark, guaranteed for any tag name), and the
    tag's identity stays where it already measures 12.81 / 14.17 — the
-   `--tag-color` dot and the tag name in the left panel (`.library-tag__dot`).
+   `--tag-color` hairline round the tag name in the left panel
+   (`.library-tag__name`).
 
    The chip is the part that yields when a long filename needs the room (see
    `.library-file-row .oj-list-row__body` above) — but it yields by ELLIPSIS, not

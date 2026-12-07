@@ -27,10 +27,10 @@ describe('List', () => {
 });
 
 describe('ListRow', () => {
-    it('pins the shared 8px menu-row radius and contrast-safe current dot', () => {
+    it('pins the shared 8px menu-row radius and the contrast-safe current label', () => {
         expect(listRowCss).toMatch(/\.oj-list-row\s*\{[\s\S]*?border-radius:\s*8px;/);
-        expect(listRowCss).toMatch(/\.is-current[\s\S]*?background:\s*var\(--accent-ink\)/);
-        expect(listRowCss).not.toMatch(/\.is-current[\s\S]*?background:\s*var\(--accent-secondary\)/);
+        expect(listRowCss).toMatch(/\.oj-list-row\.is-current\s*\{[^}]*color:\s*var\(--accent-ink\)/);
+        expect(listRowCss).not.toMatch(/\.is-current[\s\S]*?var\(--accent-secondary\)/);
     });
 
     /*
@@ -61,14 +61,12 @@ describe('ListRow', () => {
         expect(listRowCss, 'a lone wrapper still fills the body the way a block box did').toMatch(/\.oj-list-row__body\s*>\s*:only-child\s*\{[^}]*flex:\s*1;/s);
     });
 
-    it('paints the current dot as a real box in both body shapes', () => {
+    it('marks the current row by its label alone, never with a dot', () => {
         const { container } = render(<ListRow current><span>Row</span></ListRow>);
         const body = container.querySelector('.oj-list-row__body')!;
-        expect(body.querySelector('span')).not.toBeNull();
-        // 4px of margin + the body's 4px gap in a flex body; the full 8px when
-        // the body is plain text and there is no gap to add.
-        expect(listRowCss).toMatch(/\.oj-list-row\.is-current \.oj-list-row__body::before\s*\{[^}]*margin-right:\s*var\(--space-xs\);/s);
-        expect(listRowCss).toMatch(/\.oj-list-row\.is-current \.oj-list-row__body:not\(:has\(\*\)\)::before\s*\{[^}]*margin-right:\s*var\(--space-sm\);/s);
+        expect(body.textContent).toBe('Row');
+        expect(listRowCss).toMatch(/\.oj-list-row\.is-current\s*\{[^}]*font-weight:\s*600;/s);
+        expect(listRowCss).not.toMatch(/\.is-current[^{]*::before/);
     });
 
     it('renders the base class and wraps children in the body slot', () => {

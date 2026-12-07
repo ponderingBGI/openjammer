@@ -1,9 +1,9 @@
 /*
  * AudioHealthPanel (§4) — inner-content layout only.
  *
- * The overlay chrome, the header strip, the verdict Callout, the status dots,
+ * The overlay chrome, the header strip, the verdict Callout, the status pills,
  * the rows and the action buttons are all oj-ui primitives (Modal / PanelHeader
- * / Callout / StatusDot / List / ListRow / Button), which own their tokens.
+ * / Callout / StatusPill / List / ListRow / Button), which own their tokens.
  * This file is the verdict slot, the rows readout, and the footer row.
  */
 
@@ -42,12 +42,12 @@
     color: var(--text-primary);
 }
 
-/* An exact reading: mono, tabular, quiet. */
+/* An exact reading: mono and tabular, in a StatusPill whose tint says how
+   healthy it is (oj-ui owns the tint and the ink). */
 .ah-value {
     font-family: var(--font-mono);
     font-size: var(--text-xs);
     font-variant-numeric: tabular-nums;
-    color: var(--text-secondary);
     text-align: right;
 }
 

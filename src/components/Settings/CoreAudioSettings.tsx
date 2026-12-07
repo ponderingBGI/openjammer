@@ -30,11 +30,11 @@ import {
     Select,
     Slider,
     Spinner,
-    StatusDot,
+    StatusPill,
     Surface,
     Toggle,
 } from '@openjammer/oj-ui';
-import type { StatusDotStatus } from '@openjammer/oj-ui';
+import type { StatusPillStatus } from '@openjammer/oj-ui';
 import { useAudioStore, type LatencyClassification } from '../../store/audioStore';
 import { classifyLatency } from '../../audio/executor/latency';
 import { detectLowLatencyDevice } from '../../utils/audioDeviceDetection';
@@ -63,7 +63,8 @@ const LATENCY_VERDICT: Record<LatencyClassification, string> = {
     bad: 'Too much delay for live playing',
 };
 
-function latencyDot(c: LatencyClassification): StatusDotStatus {
+/** Classification → the verdict's status pill, as on the browser engine's Audio tab. */
+function latencyStatus(c: LatencyClassification): StatusPillStatus {
     if (c === 'excellent' || c === 'good') return 'ok';
     if (c === 'acceptable') return 'warn';
     return 'bad';
@@ -246,7 +247,6 @@ export function CoreAudioSettings() {
                 {!live ? (
                     <div className="oj-aud-hero-main">
                         <div className="oj-aud-hero-state">
-                            <StatusDot status="idle" />
                             <span className="oj-aud-verdict">Not connected to the engine</span>
                         </div>
                         <span className="oj-set-row__desc">The sound settings appear once the engine answers.</span>
@@ -259,7 +259,6 @@ export function CoreAudioSettings() {
                 ) : !audio ? (
                     <div className="oj-aud-hero-main">
                         <div className="oj-aud-hero-state">
-                            <StatusDot status="idle" />
                             <span className="oj-aud-verdict">The engine plays no sound</span>
                         </div>
                         <span className="oj-set-row__desc">
@@ -269,13 +268,15 @@ export function CoreAudioSettings() {
                 ) : (
                     <div className="oj-aud-hero-main">
                         <div className="oj-aud-hero-state">
-                            <StatusDot status={audio.device === NULL ? 'idle' : latencyDot(classification)} />
                             <span className="oj-aud-ms">
                                 <span className="oj-aud-ms-num">{Math.round(headline)}</span> ms
                             </span>
-                            <span className="oj-aud-verdict">
+                            <StatusPill
+                                status={audio.device === NULL ? 'idle' : latencyStatus(classification)}
+                                className="oj-aud-verdict"
+                            >
                                 {audio.device === NULL ? 'Playing on no sound card' : LATENCY_VERDICT[classification]}
-                            </span>
+                            </StatusPill>
                         </div>
                         <div className="oj-aud-hero-meta">
                             <Chip>Core engine</Chip>

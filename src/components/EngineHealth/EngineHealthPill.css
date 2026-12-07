@@ -1,0 +1,45 @@
+/* The control is a raised pill in the chrome; the state is the status pill
+   inside it, set 3px off the edge so the two share one centre (the same
+   construction as the served patch's CoreAudioChip in this slot). */
+.engine-health {
+    display: inline-flex;
+    align-items: center;
+    padding: 3px;
+    font-family: var(--font-sans);
+    font-size: var(--text-sm);
+    color: var(--text-primary);
+    background: var(--bg-node);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-pill);
+
+    box-shadow: var(--shadow-raised);
+    cursor: pointer;
+
+    transition: transform 80ms ease, box-shadow 80ms ease;
+}
+
+.engine-health:hover {
+    transform: translateY(-1px);
+    box-shadow: var(--shadow-raised);
+}
+
+.engine-health:active {
+    transform: translateY(1px);
+    box-shadow: var(--shadow-raised);
+}
+
+.engine-health:focus-visible {
+    outline: 2px solid var(--accent-primary);
+    outline-offset: 2px;
+}
+
+/* Honour reduced-motion: drop the lift/press transform entirely (the tinted
+   label still carries the full signal). */
+@media (prefers-reduced-motion: reduce) {
+    .engine-health,
+    .engine-health:hover,
+    .engine-health:active {
+        transition: none;
+        transform: none;
+    }
+}

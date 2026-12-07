@@ -14,20 +14,6 @@
     font-size: var(--text-sm);
 }
 
-.core-controller__dot {
-    flex: none;
-    width: 8px;
-    height: 8px;
-    border-radius: var(--radius-pill);
-    border: 1px solid var(--border-control);
-    background: transparent;
-}
-
-.core-controller__dot.is-on {
-    border-color: var(--success-ink);
-    background: var(--success-ink);
-}
-
 .core-controller__name {
     flex: 0 1 auto;
     min-width: 4em;
@@ -38,15 +24,13 @@
     font-weight: 600;
 }
 
+/* Whether the device is plugged in: its words in a StatusPill, ok when it is. */
 .core-controller__state {
+    display: flex;
     flex: 1 1 0;
     min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    color: var(--text-secondary);
     font-family: var(--font-mono);
     font-size: var(--text-xs);
-    white-space: nowrap;
 }
 
 .core-controller__choose {

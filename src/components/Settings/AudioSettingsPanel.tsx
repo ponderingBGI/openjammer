@@ -31,11 +31,11 @@ import {
     Select,
     Slider,
     Spinner,
-    StatusDot,
+    StatusPill,
     Surface,
     Toggle,
 } from '@openjammer/oj-ui';
-import type { StatusDotStatus } from '@openjammer/oj-ui';
+import type { StatusPillStatus } from '@openjammer/oj-ui';
 import { isCoreMode } from '../../core/coreSwitch';
 import { CoreAudioSettings } from './CoreAudioSettings';
 import './AudioSettingsPanel.css';
@@ -83,9 +83,9 @@ const LATENCY_VERDICT: Record<LatencyClassification, string> = {
     bad: 'Too much delay for live playing',
 };
 
-// Classification → the health dot, mirroring AudioHealthPanel so the two surfaces
-// never tell different stories about the same number.
-function latencyDot(c: LatencyClassification): StatusDotStatus {
+// Classification → the verdict's status pill, mirroring AudioHealthPanel so the
+// two surfaces never tell different stories about the same number.
+function latencyStatus(c: LatencyClassification): StatusPillStatus {
     if (c === 'excellent' || c === 'good') return 'ok';
     if (c === 'acceptable') return 'warn';
     return 'bad';
@@ -277,16 +277,15 @@ function PageAudioSettings() {
                 {measured ? (
                     <div className="oj-aud-hero-main">
                         <div className="oj-aud-hero-state">
-                            <StatusDot status={latencyDot(audioMetrics.classification)} />
                             <span className="oj-aud-ms">
                                 <span className="oj-aud-ms-num">
                                     {Math.round(audioMetrics.estimatedRoundTrip)}
                                 </span>{' '}
                                 ms
                             </span>
-                            <span className="oj-aud-verdict">
+                            <StatusPill status={latencyStatus(audioMetrics.classification)} className="oj-aud-verdict">
                                 {LATENCY_VERDICT[audioMetrics.classification]}
-                            </span>
+                            </StatusPill>
                         </div>
                         <div className="oj-aud-hero-meta">
                             <Chip>{audioMetrics.source === 'native' ? 'Native engine' : 'Browser'}</Chip>
@@ -302,7 +301,6 @@ function PageAudioSettings() {
                 ) : (
                     <div className="oj-aud-hero-main">
                         <div className="oj-aud-hero-state">
-                            <StatusDot status="idle" />
                             <span className="oj-aud-verdict">Start audio to measure latency</span>
                         </div>
                         <span className="oj-set-row__desc">

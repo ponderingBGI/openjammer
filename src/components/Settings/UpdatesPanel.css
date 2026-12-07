@@ -52,7 +52,16 @@
     font-size: var(--text-lg);
     font-weight: 600;
     line-height: 1.2;
+}
+
+.oj-upd-hero-head:not(.oj-status-pill) {
     color: var(--text-primary);
+}
+
+/* A headline with a state is its words in a StatusPill (oj-ui owns the tint
+   and the ink); the hero size wants a little more room around them. */
+.oj-status-pill.oj-upd-hero-head {
+    padding: 3px 10px;
 }
 
 .oj-upd-hero-meta {

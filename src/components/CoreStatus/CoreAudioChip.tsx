@@ -4,11 +4,12 @@
  * and how often the card was given silence. All of it is what `audio`
  * answered, read again every two seconds and on every `underrun`.
  *
- * Quiet by default: an idle dot while the engine plays nothing, an ok dot
- * while it plays, a warning dot (and the count in words) once it underran.
+ * Quiet by default: the device name sits in an idle pill while the engine
+ * plays nothing, an ok pill while it plays, a warning pill (and the count in
+ * words) once it underran.
  */
 
-import { StatusDot, type StatusDotStatus } from '@openjammer/oj-ui';
+import { StatusPill, type StatusPillStatus } from '@openjammer/oj-ui';
 import { useCoreLive } from '../../core/coreLiveStore';
 import { describeAudio, formatRate } from '../../core/coreLive';
 import './CoreAudioChip.css';
@@ -22,19 +23,21 @@ export function CoreAudioChip() {
         const why = 'The engine plays nothing: it was started without a sound card (oj serve --play).';
         return (
             <span className="oj-core-audio" title={why} aria-label={why} data-state="off">
-                <StatusDot status="idle" aria-hidden="true" />
-                <span className="oj-core-audio__label">No sound card</span>
+                <StatusPill status="idle" className="oj-core-audio__label">
+                    No sound card
+                </StatusPill>
             </span>
         );
     }
 
-    const status: StatusDotStatus = audio.underruns > 0 ? 'warn' : audio.muted ? 'idle' : 'ok';
+    const status: StatusPillStatus = audio.underruns > 0 ? 'warn' : audio.muted ? 'idle' : 'ok';
     const sentence = describeAudio(audio);
     const device = audio.device === 'null' ? 'Null device' : audio.device;
     return (
         <span className="oj-core-audio" title={sentence} aria-label={sentence} data-state={status} data-testid="core-audio">
-            <StatusDot status={status} aria-hidden="true" />
-            <span className="oj-core-audio__label">{device}</span>
+            <StatusPill status={status} className="oj-core-audio__label">
+                {device}
+            </StatusPill>
             <span className="oj-core-audio__figures">
                 {formatRate(audio.rate)} · {audio.latencyMs.toFixed(0)} ms
             </span>

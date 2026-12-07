@@ -363,10 +363,10 @@
       "figmaUrl": "https://www.figma.com/design/ayHEMsJL1BPhvTYWi1CFJs/OpenJammer-oj-ui-Library?node-id=6-8"
     },
     {
-      "name": "StatusDot",
-      "codePath": "packages/oj-ui/src/components/StatusDot/StatusDot.tsx",
-      "githubUrl": "https://github.com/ponderingBGI/openjammer/blob/canari/packages/oj-ui/src/components/StatusDot/StatusDot.tsx",
-      "ladleStoryId": "primitives--statusdot--statuses",
+      "name": "StatusPill",
+      "codePath": "packages/oj-ui/src/components/StatusPill/StatusPill.tsx",
+      "githubUrl": "https://github.com/ponderingBGI/openjammer/blob/canari/packages/oj-ui/src/components/StatusPill/StatusPill.tsx",
+      "ladleStoryId": "primitives--statuspill--statuses",
       "figmaNodeId": "6:6",
       "figmaUrl": "https://www.figma.com/design/ayHEMsJL1BPhvTYWi1CFJs/OpenJammer-oj-ui-Library?node-id=6-6"
     },

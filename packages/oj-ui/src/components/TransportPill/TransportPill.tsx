@@ -112,7 +112,7 @@ export interface TransportPillProps extends Omit<HTMLAttributes<HTMLDivElement>,
     /**
      * Why the transport is not doing what it was told — the engine's silence, a
      * track with no instrument. It belongs to the PLAY BUTTON, not to the group:
-     * the button is what wears the warning dot, so it is what a pointer hovers
+     * the button is what wears the warning ring, so it is what a pointer hovers
      * and what a keyboard lands on, and a description hung on the surrounding
      * `role="group"` is read on entry and never again. Composed into the
      * button's own `title` and named by its `aria-describedby`.

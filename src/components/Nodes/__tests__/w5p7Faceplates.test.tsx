@@ -1059,8 +1059,12 @@ describe('P7b — M1: a tag hue is identity, never a contrast ground', () => {
         }
     });
 
-    it('the hue is still spent where it costs nothing: the left-panel dot', async () => {
-        expect(await css()).toMatch(/\.library-tag__dot[\s\S]*?background:\s*var\(--tag-color\)/);
+    it('the hue is still spent where it costs nothing: the hairline round the left-panel name', async () => {
+        const name = blocks(await css()).find((rule) => rule.selector === '.library-tag__name');
+        expect(name, 'the tag name rule is missing').toBeTruthy();
+        expect(name!.body).toMatch(/border:[^;]*var\(--tag-color\)/);
+        expect(name!.body).not.toMatch(/background[^;]*--tag-color/);
+        expect(await css()).not.toContain('.library-tag__dot');
     });
 });
 
@@ -1298,7 +1302,7 @@ async function injectSheet(name: string) {
     return () => style.remove();
 }
 
-describe('P7c — F2: the tag identity dot actually renders', () => {
+describe('P7c — F2: the tag identity hairline actually renders', () => {
     let drop: (() => void) | null = null;
     afterEach(() => { drop?.(); drop = null; });
 
@@ -1319,7 +1323,7 @@ describe('P7c — F2: the tag identity dot actually renders', () => {
      * would pass on the pre-deletion file and fail on this one, which is
      * exactly backwards — it would pin the duplication in place.
      */
-    it('inherits ListRow\'s flex body — no local copy — and the 8px dot still measures', async () => {
+    it('inherits ListRow\'s flex body — no local copy — and the tag name pill sits in it, with no dot', async () => {
         const dropRow = await injectSheet(
             '../../../packages/oj-ui/src/components/ListRow/ListRow.css',
         );
@@ -1330,14 +1334,14 @@ describe('P7c — F2: the tag identity dot actually renders', () => {
         useGraphStore.getState().updateNodeData(id, { libraryId: 'lib' });
         const { container } = render(<LibraryNode {...faceProps(id)} />);
 
-        const dot = container.querySelector<HTMLElement>('.library-tag__dot');
-        expect(dot, 'the seeded tag row did not render').toBeTruthy();
-        const body = dot!.closest('.oj-list-row__body') as HTMLElement;
+        const name = container.querySelector<HTMLElement>('.library-tag__name');
+        expect(name, 'the seeded tag row did not render').toBeTruthy();
+        expect(container.querySelector('.library-tag__dot')).toBeNull();
+        const body = name!.closest('.oj-list-row__body') as HTMLElement;
         expect(getComputedStyle(body).display).toBe('flex');
         expect(getComputedStyle(body).alignItems).toBe('center');
-        expect(getComputedStyle(dot!).width).toBe('8px');
-        expect(getComputedStyle(dot!).height).toBe('8px');
-        // The one measured delta the deletion accepts: the dot-to-name gap is
+        expect(getComputedStyle(name!).borderRadius).toBe('var(--radius-pill)');
+        // The one measured delta the deletion accepts: the in-row gap is
         // the component's `--space-xs` (4px) where the local copy hard-coded
         // 6px. The token wins — a tag row's in-row gap is the same gap every
         // other list row in the app spends.

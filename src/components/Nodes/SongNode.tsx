@@ -19,7 +19,7 @@ import { useArrangementStore } from '../../store/arrangementStore';
 import { useUiViewStore } from '../../store/uiViewStore';
 import { useIsAgentPending } from '../../store/agentSessionStore';
 import { arrangementLengthTicks, timebase } from '../../song/time';
-import { Button, Chip, Kbd, NodeShell, StatusDot } from '@openjammer/oj-ui';
+import { Button, Kbd, NodeShell, StatusPill } from '@openjammer/oj-ui';
 import { NodeFeedback } from './NodeFeedback';
 import { useNodeRefusal } from './nodeControls';
 import './SongNode.css';
@@ -75,10 +75,9 @@ export function SongNode({
                         {barCount === 1 ? 'bar' : 'bars'} · {arrangement.tempoBpm} BPM
                     </p>
                     <div className="oj-node__meta">
-                        <Chip tone={isPlaying ? 'success' : 'neutral'}>
-                            <StatusDot status={isPlaying ? 'ok' : 'idle'} />
+                        <StatusPill status={isPlaying ? 'ok' : 'idle'}>
                             {isPlaying ? 'playing' : 'stopped'}
-                        </Chip>
+                        </StatusPill>
                     </div>
                 </>
             ) : (

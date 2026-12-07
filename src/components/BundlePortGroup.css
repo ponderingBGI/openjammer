@@ -148,25 +148,6 @@
     flex: 1;
 }
 
-/* Channel marker (visual only — the channels inside a bundle are not separate
-   connection targets). A small solid core, not a socket: nothing plugs in here,
-   so it must not look like a well. */
-.bundle-channel-marker {
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background-color: var(--text-muted);
-    flex-shrink: 0;
-}
-
-.bundle-channel-marker.control-port {
-    background-color: var(--control-connection);
-}
-
-.bundle-channel-marker.audio-port {
-    background-color: var(--audio-connection);
-}
-
 /* Animation for expansion */
 .bundle-port-group.expanded .bundle-channels {
     animation: slideDown 150ms ease-out;

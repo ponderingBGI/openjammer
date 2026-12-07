@@ -1,18 +1,18 @@
 /**
- * EngineHealthDot (Phase 2) — the calm tri-state mapping + the ambient render.
+ * EngineHealthPill — the calm tri-state mapping + the ambient render.
  *
  * Two layers:
  *   • The PURE {@link presentHealth} mapping — the single source of truth the
- *     dot AND the toast policy read. IDLE must NEVER be an alarm; DEGRADED →
+ *     pill AND the toast policy read. IDLE must NEVER be an alarm; DEGRADED →
  *     ochre/warn; DEAD → clay/bad and the only alarm.
- *   • The component wiring — it always shows a label next to the dot (never a
- *     naked colour), carries the honest latency tier in its tooltip, and opens
+ *   • The component wiring — the state is a label inside a tinted status pill
+ *     (never a naked colour, never a dot), carries the honest latency tier in its tooltip, and opens
  *     the existing Audio-health readout on click (no second dashboard).
  */
 
 import { describe, it, expect, afterEach, beforeEach } from 'vitest';
 import { render, screen, fireEvent, cleanup, act } from '@testing-library/react';
-import { EngineHealthDot } from '../EngineHealthDot';
+import { EngineHealthPill } from '../EngineHealthPill';
 import {
     presentHealth,
     latencyTierLabel,
@@ -64,26 +64,31 @@ describe('presentHealth (pure mapping)', () => {
     });
 });
 
-describe('EngineHealthDot (component)', () => {
+describe('EngineHealthPill (component)', () => {
     beforeEach(() => {
         useEngineHealthStore.setState({ health: 'IDLE', reason: '' });
     });
 
-    it('renders a label next to the dot (a colour never travels naked)', () => {
-        render(<EngineHealthDot />);
-        expect(screen.getByText('Sound ready')).toBeTruthy();
+    it('says the state in words inside a status pill, with no dot or glyph', () => {
+        const { container } = render(<EngineHealthPill />);
+        const pill = screen.getByText('Sound ready');
+        expect(pill.classList.contains('oj-status-pill')).toBe(true);
+        expect(pill.getAttribute('data-status')).toBe('idle');
+        expect(container.querySelector('.oj-status-dot')).toBeNull();
+        expect(container.textContent).toBe('Sound ready');
     });
 
     it('reflects the live store state', () => {
-        render(<EngineHealthDot />);
+        render(<EngineHealthPill />);
         act(() => {
             useEngineHealthStore.setState({ health: 'DEAD', reason: 'stream down' });
         });
-        expect(screen.getByText('Sound stopped')).toBeTruthy();
+        const pill = screen.getByText('Sound stopped');
+        expect(pill.getAttribute('data-status')).toBe('bad');
     });
 
     it('carries the honest latency tier in its tooltip and never says sub-5 ms', () => {
-        render(<EngineHealthDot />);
+        render(<EngineHealthPill />);
         const btn = screen.getByRole('button');
         const tip = btn.getAttribute('title') ?? '';
         expect(tip).toMatch(/15.?25 ms|10 ms/);
@@ -91,7 +96,7 @@ describe('EngineHealthDot (component)', () => {
     });
 
     it('opens the existing Audio-health readout on click (no second dashboard)', () => {
-        render(<EngineHealthDot />);
+        render(<EngineHealthPill />);
         let opened = false;
         const onOpen = () => {
             opened = true;

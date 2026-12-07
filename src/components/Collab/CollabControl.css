@@ -3,11 +3,12 @@
  *
  * Was 25 literal colours, a fixed-position island, and a hard-coded green halo
  * on the connected dot. All three are gone: the control sits in the topbar's
- * right cluster, every colour is a token, and the connected state is a
- * StatusDot beside a word (nothing glows but signal).
+ * right cluster, every colour is a token, and the connected state is the
+ * session's own words in a StatusPill (nothing glows but signal, and no dot).
  *
- * The ONE colour still passed inline is `peer.color`, which is data — each peer
- * picks their own — and it only ever fills an 8px dot beside a name.
+ * The ONE colour still passed inline is `peer.color` (as `--peer-color`), which
+ * is data — each peer picks their own — and it only ever tints the pill around
+ * a name and draws its hairline; the name itself stays in a text token.
  */
 
 .collab-control {
@@ -47,8 +48,9 @@
     box-shadow: var(--focus-ring);
 }
 
+/* Connected: the StatusPill inside is the state, so the trigger hugs it. */
 .collab-toggle.is-connected {
-    background: var(--bg-tertiary);
+    padding: 3px;
 }
 
 /* An exact head-count, so mono. */
@@ -157,16 +159,15 @@
     min-width: 0;
 }
 
-/* The peer's own colour. 8px, flat, no ring, no halo. */
-.collab-peer-dot {
-    flex: none;
-    width: var(--space-sm);
-    height: var(--space-sm);
-    border-radius: var(--radius-pill);
-}
-
+/* The peer's own colour, as a faint pill around their name with a hairline in
+   the full colour. The text stays a token, legible whatever colour they chose. */
 .collab-peer-name {
     min-width: 0;
+    padding: 2px 8px;
+    border: 1px solid var(--peer-color, var(--border-strong));
+    border-radius: var(--radius-pill);
+    background: color-mix(in oklab, var(--peer-color, var(--bg-tertiary)) 16%, var(--bg-node));
+    color: var(--text-primary);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;

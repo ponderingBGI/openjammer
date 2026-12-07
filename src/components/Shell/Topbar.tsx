@@ -23,7 +23,7 @@ import { LatencyChip } from './LatencyChip';
 import { CoreAudioChip } from '../CoreStatus/CoreAudioChip';
 import { isCoreMode } from '../../core/coreSwitch';
 import { releaseChromeFocus } from './chromeFocus';
-import { EngineHealthDot } from '../EngineHealthDot/EngineHealthDot';
+import { EngineHealthPill } from '../EngineHealth/EngineHealthPill';
 import { CollabControl } from '../Collab/CollabControl';
 import { useHistoryStore } from '../../store/historyStore';
 import { useGraphStore } from '../../store/graphStore';
@@ -149,7 +149,7 @@ export function Topbar({ onOpenSettings }: { onOpenSettings: () => void }) {
                     <CoreAudioChip />
                 ) : (
                     <>
-                        <EngineHealthDot />
+                        <EngineHealthPill />
                         <LatencyChip onOpenSettings={onOpenSettings} />
                     </>
                 )}

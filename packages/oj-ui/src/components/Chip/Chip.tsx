@@ -1,6 +1,4 @@
-import { isValidElement } from 'react';
 import type { HTMLAttributes, ReactNode } from 'react';
-import { StatusDot } from '../StatusDot/StatusDot';
 import './Chip.css';
 
 export type ChipTone = 'neutral' | 'success' | 'warning' | 'danger';
@@ -12,8 +10,9 @@ export interface ChipProps extends HTMLAttributes<HTMLSpanElement> {
      */
     tone?: ChipTone;
     /**
-     * Leading non-dot glyph/icon. @deprecated for status dots: dot strings and
-     * `StatusDot` elements remain accepted but intentionally render nothing.
+     * Leading non-dot glyph/icon. A dot character (`●`, `•`, `·` …) is
+     * accepted but intentionally renders nothing: the instrument shows no
+     * status dots, and a chip's tone already recolours its label.
      */
     glyph?: ReactNode;
     /** Trailing exact count, set in mono (Mono-Means-Exact) — e.g. a tag tally. */
@@ -39,8 +38,7 @@ export function Chip({
     ...rest
 }: ChipProps) {
     const isDotString = typeof glyph === 'string' && /^[●•·∙◉○]$/.test(glyph.trim());
-    const isStatusDot = isValidElement(glyph) && glyph.type === StatusDot;
-    const visibleGlyph = isDotString || isStatusDot ? null : glyph;
+    const visibleGlyph = isDotString ? null : glyph;
     const classes = [
         'oj-chip',
         tone !== 'neutral' && `oj-chip--${tone}`,

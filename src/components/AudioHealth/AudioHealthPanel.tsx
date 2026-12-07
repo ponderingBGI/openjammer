@@ -12,25 +12,32 @@
  * of {@link import('../../ai/envAdapter').createEnvPort}'s diagnostics so the
  * panel and the agent never tell the player two different stories. The overlay
  * chrome (portal, scrim, Escape, focus-trap, click-outside) is the oj-ui Modal;
- * the header, status dots, and actions are oj-ui primitives.
+ * the header, status pills, and actions are oj-ui primitives.
  */
 
 import { useEffect, useMemo, useState } from 'react';
-import { Modal, PanelHeader, Button, Callout, List, ListRow, StatusDot } from '@openjammer/oj-ui';
-import type { CalloutVariant, StatusDotStatus } from '@openjammer/oj-ui';
+import { Modal, PanelHeader, Button, Callout, List, ListRow, StatusPill } from '@openjammer/oj-ui';
+import type { CalloutVariant, StatusPillStatus } from '@openjammer/oj-ui';
 import { useAudioStore } from '../../store/audioStore';
 import { isTauri } from '../../audio/executor';
 import { gatherDiagnostics } from '../../utils/diagnostics';
 import './AudioHealthPanel.css';
 import { useBindingSet, useModalKeymap } from '../../keymap/useKeymap';
 
-type Status = StatusDotStatus;
+type Status = StatusPillStatus;
 
-/** One readout row: a dot, the thing, and its exact value in mono. */
+/** One readout row: the thing, and its exact value in mono inside a pill tinted by how healthy it is. */
 function Row({ label, value, status, hint }: { label: string; value: string; status: Status; hint?: string }) {
     return (
-        <ListRow className="ah-row" title={hint} actions={<span className="ah-value">{value}</span>}>
-            <StatusDot status={status} />
+        <ListRow
+            className="ah-row"
+            title={hint}
+            actions={
+                <StatusPill status={status} className="ah-value">
+                    {value}
+                </StatusPill>
+            }
+        >
             <span className="ah-label">{label}</span>
         </ListRow>
     );

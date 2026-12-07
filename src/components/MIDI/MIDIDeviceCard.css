@@ -83,13 +83,9 @@
     color: var(--text-secondary);
 }
 
-/* Status: a dot beside its own word, in the contrast-safe success ink. */
+/* Status: the word itself in a success StatusPill (oj-ui owns the tint and
+   the ink); the card only sets the micro size it has always used here. */
 .midi-device-card-status {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-xs);
     font-family: var(--font-sans);
     font-size: var(--text-xs);
-    font-weight: 600;
-    color: var(--success-ink);
 }

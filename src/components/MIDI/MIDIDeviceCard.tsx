@@ -3,12 +3,12 @@
  *
  * A real button (so Tab, Enter and Space all work for free) wearing the New DNA
  * card physics: surface fill, one hairline, sh1, a 2px hover lift and a spring
- * press. "Connected" is a StatusDot beside the word `Connected` in success ink —
- * never a pulsing halo. Nothing glows here; only signal glows.
+ * press. "Connected" is the word `Connected` in a success StatusPill — never a
+ * dot, never a pulsing halo. Nothing glows here; only signal glows.
  */
 
 import { useMemo } from 'react';
-import { StatusDot } from '@openjammer/oj-ui';
+import { StatusPill } from '@openjammer/oj-ui';
 import { getPresetRegistry } from '../../midi';
 import './MIDIDeviceCard.css';
 
@@ -61,10 +61,9 @@ export function MIDIDeviceCard({
             </span>
 
             {isConnected && (
-                <span className="midi-device-card-status">
-                    <StatusDot status="ok" />
+                <StatusPill status="ok" className="midi-device-card-status">
                     Connected
-                </span>
+                </StatusPill>
             )}
         </button>
     );

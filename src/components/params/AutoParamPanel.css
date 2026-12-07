@@ -163,16 +163,8 @@
     color: var(--warning-ink);
 }
 
-/* Unsaved plugin state. A hollow bead that fills — the same "there is something
-   here" idiom the rest of the app uses, at the smallest size it survives. */
-.plugin-node-footer i {
-    width: 6px;
-    height: 6px;
-    border: 1px solid var(--border-strong);
-    border-radius: var(--radius-pill);
-}
-
-.plugin-node-footer i.is-dirty {
-    background: var(--accent-warning);
-    border-color: var(--accent-warning);
+/* Unsaved plugin state: the word in a warn StatusPill, shown only while it is
+   true. A footer is 24px, so the pill sits a little tighter than elsewhere. */
+.oj-status-pill.plugin-node-footer__unsaved {
+    padding: 1px 6px;
 }

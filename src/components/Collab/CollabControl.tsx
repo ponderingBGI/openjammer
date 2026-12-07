@@ -15,14 +15,14 @@
  * collaborative STATE plane only.
  *
  * Shape: a chip-sized trigger in the topbar's right cluster and a popover
- * Surface below it, built from oj-ui Fields, ListRows and StatusDots. The peer
- * colour is DATA (each peer picks one), so it is the only inline colour here and
- * it only ever paints an 8px dot beside a name — never text or a fill whose
- * contrast we cannot vouch for.
+ * Surface below it, built from oj-ui Fields, ListRows and a StatusPill. The
+ * peer colour is DATA (each peer picks one), so it is the only inline colour
+ * here: it tints the pill around a name and draws that pill's hairline — never
+ * the text, whose contrast we could not vouch for.
  */
 
-import { useEffect, useRef, useState } from 'react';
-import { Button, Callout, Chip, Field, Input, List, ListRow, Select, StatusDot, Surface } from '@openjammer/oj-ui';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { Button, Callout, Chip, Field, Input, List, ListRow, Select, StatusPill, Surface } from '@openjammer/oj-ui';
 import { useCollabStore, type TransportKind } from '../../store/collabStore';
 import { WebRTCSignaling } from './WebRTCSignaling';
 import './CollabControl.css';
@@ -110,8 +110,7 @@ export function CollabControl() {
                 title={connected ? `In session ${sessionCode}` : 'Share / Join a jam session'}
                 onClick={() => setOpen((o) => !o)}
             >
-                <StatusDot status={connected ? 'ok' : 'idle'} />
-                {connected ? `Jam ${sessionCode}` : 'Collaborate'}
+                {connected ? <StatusPill status="ok">Jam {sessionCode}</StatusPill> : 'Collaborate'}
                 {connected && peers.length > 0 && (
                     <span className="collab-peer-count">{peers.length + 1}</span>
                 )}
@@ -192,22 +191,22 @@ export function CollabControl() {
                                 {self && (
                                     <ListRow className="collab-peer">
                                         <span
-                                            className="collab-peer-dot"
-                                            style={{ background: self.color }}
-                                            aria-hidden="true"
-                                        />
-                                        <span className="collab-peer-name">{self.name}</span>
+                                            className="collab-peer-name"
+                                            style={{ '--peer-color': self.color } as CSSProperties}
+                                        >
+                                            {self.name}
+                                        </span>
                                         <Chip>you</Chip>
                                     </ListRow>
                                 )}
                                 {peers.map((p) => (
                                     <ListRow className="collab-peer" key={p.peerId}>
                                         <span
-                                            className="collab-peer-dot"
-                                            style={{ background: p.color }}
-                                            aria-hidden="true"
-                                        />
-                                        <span className="collab-peer-name">{p.name}</span>
+                                            className="collab-peer-name"
+                                            style={{ '--peer-color': p.color } as CSSProperties}
+                                        >
+                                            {p.name}
+                                        </span>
                                     </ListRow>
                                 ))}
                                 {peers.length === 0 && (

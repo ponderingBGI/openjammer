@@ -31,14 +31,16 @@ const GLYPHS: Record<string, string> = {
 };
 
 export function ActionChip({ chip }: { chip: ActionChipData }) {
-    const glyph = GLYPHS[chip.name] ?? (chip.self ? '❀' : '•');
+    // A tool with no glyph of its own gets none: a bullet would say nothing the
+    // summary does not, and the instrument draws no dots.
+    const glyph = GLYPHS[chip.name] ?? (chip.self ? '❀' : null);
     return (
         <Chip
             className="command-bar-chip"
             tone={chip.ok ? 'neutral' : 'danger'}
             data-ok={chip.ok}
             data-self={chip.self || undefined}
-            glyph={<span className="command-bar-chip-glyph">{glyph}</span>}
+            glyph={glyph === null ? undefined : <span className="command-bar-chip-glyph">{glyph}</span>}
         >
             {chip.summary || chip.name}
         </Chip>

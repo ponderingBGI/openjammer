@@ -1208,8 +1208,9 @@ export const LibraryNode = memo(function LibraryNode({
 
   /**
    * One tag. A pill you can filter with, pin by dragging, and drop files onto.
-   * The hue is the tag's identity and is spent ONLY on the dot and a faint
-   * wash - the word itself is a theme token, so any hue still reads (D5).
+   * The hue is the tag's identity and is spent ONLY on the hairline round its
+   * name and a faint wash - the word itself is a theme token, so any hue still
+   * reads (D5).
    */
   const renderTag = (tagName: string, isPinned: boolean, index?: number) => {
     const isActive = activeFilterTag === tagName;
@@ -1272,7 +1273,6 @@ export const LibraryNode = memo(function LibraryNode({
           />
         }
       >
-        <span className="library-tag__dot" aria-hidden="true" />
         <span className="library-tag__name">{tagName}</span>
       </ListRow>
     );

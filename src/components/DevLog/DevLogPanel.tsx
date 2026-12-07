@@ -34,9 +34,9 @@ import {
     Chip,
     List,
     ListRow,
-    StatusDot,
+    StatusPill,
     type ChipTone,
-    type StatusDotStatus,
+    type StatusPillStatus,
 } from '@openjammer/oj-ui';
 import {
     useLogStore,
@@ -52,11 +52,10 @@ import './DevLogPanel.css';
 const LEVELS: readonly Severity[] = ['Trace', 'Debug', 'Info', 'Warn', 'Error'];
 
 /**
- * The level → StatusDot status mapping. The dot lives on the ROW, beside the
- * level word — never inside the filter chip (a chip is a quiet token; a dot in
- * it reads as a second, competing signal).
+ * The level → StatusPill status mapping. On the ROW the level word itself sits
+ * in a pill tinted by its severity; the filter chips stay quiet tokens.
  */
-const LEVEL_DOT: Readonly<Record<Severity, StatusDotStatus>> = {
+const LEVEL_STATUS: Readonly<Record<Severity, StatusPillStatus>> = {
     Trace: 'idle',
     Debug: 'idle',
     Info: 'info',
@@ -346,8 +345,7 @@ function DevLogPanelInner() {
                 {/* Active correlation strip (click-to-correlate). */}
                 {activeCorr !== null && (
                     <div className="devlog-corr-banner" role="status">
-                        <StatusDot status="info" />
-                        <span>Showing correlation #{activeCorr}</span>
+                        <StatusPill status="info">Showing correlation #{activeCorr}</StatusPill>
                         <Button variant="link" onClick={() => setActiveCorr(null)}>
                             clear
                         </Button>
@@ -438,13 +436,12 @@ function LogList({
                                 clickable ? <span className="devlog-cell-corr">#{entry.corr}</span> : undefined
                             }
                         >
-                            {/* The level indicator is a dot BESIDE the word, so the
-                                state never rides on colour alone. */}
-                            <StatusDot status={LEVEL_DOT[entry.level]} />
                             <span className="devlog-cell-ts">{formatTime(entry.ts)}</span>
-                            <span className="devlog-cell-level" data-level={entry.level}>
+                            {/* The level is its own word in a pill tinted by its
+                                severity, so the state never rides on colour alone. */}
+                            <StatusPill status={LEVEL_STATUS[entry.level]} className="devlog-cell-level" data-level={entry.level}>
                                 {entry.level}
-                            </span>
+                            </StatusPill>
                             <span className="devlog-cell-scope">{entry.scope}</span>
                             <span className="devlog-cell-msg">
                                 {entry.message}

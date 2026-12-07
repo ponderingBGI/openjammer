@@ -116,7 +116,7 @@ Dev $25; Ent Full $90 / Dev $35; View seats free. Pricing changes periodically �
 
 Primitives: Button (variant: node/primary/secondary/success/danger/ghost/link · iconOnly · active),
 IconButton, Input, Textarea, Select, Field, Slider, Toggle, **Knob**, ProgressBar, Spinner,
-StatusDot, Chip, Kbd, Callout, Banner, Surface, Swatch, Marquee, OffscreenPointer,
+StatusPill, Chip, Kbd, Callout, Banner, Surface, Swatch, Marquee, OffscreenPointer,
 SegmentedControl, Tabs, List, ListRow, CodeBlock, ValueScrubber, ParamRow, + 12 Icons
 (Apple/Bolt/Check/ChevronDown/ChevronRight/Close/Download/Linux/Mute/Speaker/Warning/Windows).
 

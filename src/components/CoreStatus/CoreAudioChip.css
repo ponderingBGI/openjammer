@@ -2,7 +2,9 @@
     display: inline-flex;
     align-items: center;
     gap: var(--space-xs);
-    padding: var(--space-xs) var(--space-sm);
+    /* The status pill inside sits 3px off the outer edge, so the two pills
+       share one centre instead of reading as a pill dropped into a pill. */
+    padding: 3px var(--space-sm) 3px 3px;
     font-family: var(--font-sans);
     font-size: var(--text-sm);
     color: var(--text-primary);
@@ -12,10 +14,8 @@
     white-space: nowrap;
 }
 
-.oj-core-audio__label {
+.oj-status-pill.oj-core-audio__label {
     max-width: 14ch;
-    overflow: hidden;
-    text-overflow: ellipsis;
 }
 
 /* Figures that change while the page is watched: tabular, so they do not jitter. */
@@ -31,8 +31,9 @@
     color: var(--warning-ink);
 }
 
+/* On narrow chrome the figures go; the status pill stays, because it is the
+   state. The title/aria-label keep the full sentence reachable. */
 @media (max-width: 768px) {
-    .oj-core-audio__label,
     .oj-core-audio__figures {
         display: none;
     }

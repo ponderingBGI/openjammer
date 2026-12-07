@@ -37,11 +37,6 @@
     flex-wrap: wrap;
 }
 
-/* The dot sits on the type baseline of the number beside it. */
-.oj-aud-hero-state .oj-status-dot {
-    align-self: center;
-}
-
 .oj-aud-ms {
     font-family: var(--font-mono);
     font-size: var(--text-sm);
@@ -62,7 +57,16 @@
     font-size: var(--text-lg);
     font-weight: 600;
     line-height: 1.2;
+}
+
+.oj-aud-verdict:not(.oj-status-pill) {
     color: var(--text-primary);
+}
+
+/* The measured verdict is the state: its words sit in a StatusPill, which owns
+   the tint and the ink. */
+.oj-status-pill.oj-aud-verdict {
+    padding: 3px 10px;
 }
 
 .oj-aud-hero-meta {

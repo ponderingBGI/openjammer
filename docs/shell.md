@@ -24,7 +24,7 @@ inside a node.
 are editing* is a document-scope choice, not a fact about time.
 
 **Right — how things are.** Undo / redo (the UNIFIED history: graph and timeline alike),
-the engine-health dot, the latency chip, the project and offline chips, the collaboration
+the engine-health pill, the latency chip, the project and offline chips, the collaboration
 control, the theme toggle, settings.
 
 Every shortcut keycap in the menus and on the switcher is read from the LIVE keymap, so a

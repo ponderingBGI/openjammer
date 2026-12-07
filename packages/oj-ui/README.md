@@ -66,7 +66,7 @@ Marquee, OffscreenPointer.
 Waveform, WaveformView, WaveformCanvas.
 
 **Surfaces & feedback** — Surface, Modal, Menu (+ MenuItem, MenuCategory,
-MenuSeparator), PanelHeader, Callout, Banner, Chip, StatusDot, Kbd, Spinner,
+MenuSeparator), PanelHeader, Callout, Banner, Chip, StatusPill, Kbd, Spinner,
 ProgressBar, List, ListRow, CodeBlock, DeviceSelect, EditableLabel.
 
 **Icons** — Apple, Bolt, Check, ChevronDown, ChevronRight, Close, Download,

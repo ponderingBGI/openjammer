@@ -56,17 +56,10 @@
     flex-shrink: 0;
 }
 
-/* Unsaved state is a dot AND a word — never the dot alone. */
+/* Unsaved state is the word in a warn StatusPill — never a dot. */
 .plugin-window-dirty {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-xs);
     margin-right: var(--space-xs);
-}
-
-.plugin-window-dirty-label {
     font-size: var(--text-sm);
-    color: var(--warning-ink);
 }
 
 .plugin-window-menu {
