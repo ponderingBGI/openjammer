@@ -11,18 +11,28 @@
  * cursors line up regardless of pan/zoom. It also filters peers to the canvas
  * level the local user is currently viewing.
  *
+ * On the core the peers are the people of the other pages connected to the
+ * same engine (`core/corePresence.ts`); otherwise those of the Loro session.
+ *
  * If there is no active session this renders nothing — zero impact on the
  * single-user experience.
  */
 
+import type { CSSProperties } from 'react';
+import type { Position } from '../../engine/types';
 import { useCollabStore } from '../../store/collabStore';
+import { useCorePresence } from '../../core/corePresenceStore';
 import { useGraphStore, getNodeDimensions } from '../../store/graphStore';
 import { useCanvasNavigationStore } from '../../store/canvasNavigationStore';
 import './PresenceOverlay.css';
 
 export function PresenceOverlay() {
-    const status = useCollabStore((s) => s.status);
-    const peers = useCollabStore((s) => s.peers);
+    const oldStatus = useCollabStore((s) => s.status);
+    const oldPeers = useCollabStore((s) => s.peers);
+    const coreActive = useCorePresence((s) => s.active);
+    const corePeers = useCorePresence((s) => s.peers);
+    const status = coreActive ? 'connected' : oldStatus;
+    const peers = coreActive ? corePeers : oldPeers;
     const currentViewNodeId = useCanvasNavigationStore((s) => s.currentViewNodeId);
     const nodes = useGraphStore((s) => s.nodes);
 
@@ -36,10 +46,12 @@ export function PresenceOverlay() {
             {/* Selection rings around nodes other peers have selected. */}
             {visiblePeers.flatMap((peer) =>
                 peer.selection
-                    .map((nodeId) => {
-                        const node = nodes.get(nodeId);
-                        if (!node) return null;
-                        const dims = getNodeDimensions(node);
+                    .filter((nodeId) => nodes.has(nodeId))
+                    .map((nodeId, index) => {
+                        const node = nodes.get(nodeId)!;
+                        const dims = renderedSize(nodeId) ?? getNodeDimensions(node);
+                        // Their name once, on the first thing they chose, unless their pointer is on it already.
+                        const named = index === 0 && !pointsAt(peer.cursor, node.position, dims);
                         return (
                             <div
                                 key={`${peer.peerId}-sel-${nodeId}`}
@@ -52,11 +64,14 @@ export function PresenceOverlay() {
                                     // The peer's colour is data; the ring geometry
                                     // is CSS. One 1.5px dashed edge, no halo.
                                     borderColor: peer.color,
-                                }}
-                            />
+                                    '--peer-color': peer.color,
+                                } as CSSProperties}
+                            >
+                                {/* Whose choice it is, when their pointer is elsewhere. */}
+                                {named && <span className="presence-name presence-selection-label">{peer.name}</span>}
+                            </div>
                         );
-                    })
-                    .filter(Boolean),
+                    }),
             )}
 
             {/* Live cursors. */}
@@ -78,10 +93,11 @@ export function PresenceOverlay() {
                                 strokeWidth="1"
                             />
                         </svg>
-                        {/* The label is a surface chip edged in the peer's colour:
-                            a peer picks an arbitrary colour, so text ON it has
-                            unknowable contrast. Text on the surface does not. */}
-                        <span className="presence-cursor-label" style={{ borderColor: peer.color }}>
+                        {/* The label is the peer's name pill: a faint tint of
+                            their colour over the surface, edged in the full
+                            colour. Text stays a token, so it is legible
+                            whatever colour they picked. */}
+                        <span className="presence-name presence-cursor-label" style={{ '--peer-color': peer.color } as CSSProperties}>
                             {peer.name}
                         </span>
                     </div>
@@ -89,4 +105,20 @@ export function PresenceOverlay() {
             )}
         </div>
     );
+}
+
+/**
+ * The size a node's card is drawn at, in canvas units (the overlay sits inside
+ * the same transform), so an outline hugs the card; null before it is drawn.
+ */
+function renderedSize(nodeId: string): { width: number; height: number } | null {
+    if (typeof document === 'undefined') return null;
+    const card = document.querySelector(`[data-canvas-node-root="${CSS.escape(nodeId)}"]`);
+    return card instanceof HTMLElement && card.offsetWidth > 0 ? { width: card.offsetWidth, height: card.offsetHeight } : null;
+}
+
+/** Whether a pointer is on a card, or just beside it. */
+function pointsAt(cursor: Position | null, at: Position, size: { width: number; height: number }): boolean {
+    const near = 48;
+    return cursor !== null && cursor.x >= at.x - near && cursor.x <= at.x + size.width + near && cursor.y >= at.y - near && cursor.y <= at.y + size.height + near;
 }

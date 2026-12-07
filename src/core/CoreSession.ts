@@ -15,7 +15,8 @@
  *   `exposed`, `hidden`, `learned`, `unlearned`; `kept` (bytes kept for the library),
  *   `bound` and `unbound` (a `midi.in` control bound); `transport <node> ...` when a transport
  *   moves; after `sync`, `stamped` / `layout stamped`; for groups, `inside <kind> ...`
- *   (an edit of the patch inside a kind) and `kinds changed <kind>`.
+ *   (an edit of the patch inside a kind) and `kinds changed <kind>`; `here` and
+ *   `gone` for the other clients on the engine (presence, never an edit).
  *
  * It keeps no truth of its own beyond what the engine said, and it has no UI
  * dependency: the graph store's projection (`coreGraph.ts`) and the protocol
@@ -188,6 +189,13 @@ export interface CoreSessionEvents {
     inside: (kind: string, rest: string) => void;
     /** The kinds were read again after `kinds changed <kind>` (a group was made, a port changed). */
     kinds: (kinds: Map<string, Kind>) => void;
+    /**
+     * Another client on the engine said what it shows of itself
+     * (`here <client> <fields>`), or `who` listed one. Never this session's own.
+     */
+    here: (client: string, fields: string) => void;
+    /** A client that had said `here` left the engine (`gone <client>`). */
+    gone: (client: string) => void;
 }
 
 /** The patch inside a kind made of a patch, and its own layout. */
@@ -264,6 +272,8 @@ const ANSWER_HEADS = new Set([
     'output',
     // `blobs` answers a `stored` line a blob, `keep` with `keeping`, `bind` with `binding`.
     'stored', 'keeping', 'binding',
+    // `who` answers with this client's number first.
+    'you',
 ]);
 
 interface Waiting {
@@ -296,7 +306,7 @@ export class CoreSession {
         played: new Set(), midi: new Set(), missing: new Set(), recorded: new Set(), record: new Set(), took: new Set(), stopped: new Set(),
         note: new Set(), editor: new Set(), edited: new Set(), ports: new Set(), transport: new Set(),
         scanned: new Set(), unlearned: new Set(), inside: new Set(), kinds: new Set(),
-        kept: new Set(), bound: new Set(), unbound: new Set(),
+        kept: new Set(), bound: new Set(), unbound: new Set(), here: new Set(), gone: new Set(),
     };
     /** `left-out` lines heard since the last `scanned`. */
     private leftOut: Array<{ file: string; why: string }> = [];
@@ -733,6 +743,16 @@ export class CoreSession {
             case 'unbound':
                 if (rest) this.emit('unbound', rest);
                 return;
+            case 'here': {
+                // Said to everyone else when a client shows itself, and in answer to `who`.
+                if (this.waiting[0]?.line === 'who') this.waiting[0].lines.push(said);
+                const gap = rest.indexOf(' ');
+                if (gap > 0) this.emit('here', rest.slice(0, gap), rest.slice(gap + 1));
+                return;
+            }
+            case 'gone':
+                if (rest) this.emit('gone', rest);
+                return;
             default:
                 if (ANSWER_HEADS.has(head)) this.waiting[0]?.lines.push(said);
                 // Anything else is a line this client does not know yet: ignored,
@@ -1134,6 +1154,35 @@ export class CoreSession {
         const answer = await this.request('audio');
         const line = answer.lines.find((l) => l.head === 'input');
         return answer.ok && line ? parseInputLine(line.rest) : null;
+    }
+
+    /**
+     * Show this client to the others on the engine (`here <fields>`): not an
+     * edit, nothing is written. The engine takes at most 20 a second and 1024
+     * bytes; more is refused and nobody hears it.
+     */
+    here(fields: string): Promise<CoreAnswer> {
+        return this.request(`here ${fields}`);
+    }
+
+    /**
+     * Who else is on the engine (`who`): this client's number, and what each
+     * other client last said of itself. The `here` lines are also said as
+     * `here` events. `null` when the engine did not answer.
+     */
+    async who(): Promise<{ you: string; here: Array<{ client: string; fields: string }> } | null> {
+        const answer = await this.request('who');
+        if (!answer.ok) return null;
+        const you = answer.lines.find((l) => l.head === 'you')?.rest ?? '';
+        const here = answer.lines
+            .filter((l) => l.head === 'here' && l.rest.includes(' '))
+            .map((l) => ({ client: l.rest.slice(0, l.rest.indexOf(' ')), fields: l.rest.slice(l.rest.indexOf(' ') + 1) }));
+        return { you, here };
+    }
+
+    /** The door this session talks to and its word: what another page on this computer needs to join. */
+    door(): { url: string; word: string } {
+        return { url: this.url, word: this.word };
     }
 
     /** Whether the files on disk are what runs (`check`). */

@@ -53,19 +53,6 @@
     padding: 3px;
 }
 
-/* An exact head-count, so mono. */
-.collab-peer-count {
-    min-width: 18px;
-    padding: 1px 5px;
-    border-radius: var(--radius-pill);
-    background: var(--accent-primary);
-    color: var(--text-on-accent);
-    font-family: var(--font-mono);
-    font-size: var(--text-xs);
-    font-variant-numeric: tabular-nums;
-    text-align: center;
-}
-
 /* ── Popover ───────────────────────────────────────────────────────────── */
 
 .collab-panel {
@@ -132,6 +119,14 @@
     gap: var(--space-sm);
 }
 
+.collab-link-input {
+    flex: 1;
+    min-width: 0;
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    text-overflow: ellipsis;
+}
+
 .collab-code-input {
     flex: 1;
     min-width: 0;
@@ -160,7 +155,8 @@
 }
 
 /* The peer's own colour, as a faint pill around their name with a hairline in
-   the full colour. The text stays a token, legible whatever colour they chose. */
+   the full colour. The text stays a token, legible whatever colour they chose.
+   The pill hugs the name, also when it is alone in its row. */
 .collab-peer-name {
     min-width: 0;
     padding: 2px 8px;
@@ -171,6 +167,10 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+.collab-peer .oj-list-row__body > .collab-peer-name {
+    flex: 0 1 auto;
 }
 
 .collab-peer-empty {

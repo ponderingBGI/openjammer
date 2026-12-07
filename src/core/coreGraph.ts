@@ -32,7 +32,7 @@ import type { NodeType, Position } from '../engine/types';
 import { useGraphStore } from '../store/graphStore';
 import { useCanvasNavigationStore } from '../store/canvasNavigationStore';
 import { useAudioStore } from '../store/audioStore';
-import { registerHistoryDriver, useHistoryStore, type EditVerb } from '../store/historyStore';
+import { registerHistoryDriver, useHistoryStore, type EditVerb, type HistoryEntry } from '../store/historyStore';
 import { useUIFeedbackStore } from '../store/uiFeedbackStore';
 import { logger } from '../utils/log';
 import { CoreSession, type CoreEditResult, type CoreStatus } from './CoreSession';
@@ -43,7 +43,8 @@ import { attachCoreTransport } from './coreTransport';
 import { attachCoreSong } from './coreSong';
 import { installCoreKeys, playedNode } from './coreKeys';
 import { CoreValueHub } from './coreValues';
-import type { CoreTarget } from './coreSwitch';
+import { inDesktopCore, type CoreTarget } from './coreSwitch';
+import { attachCorePresence, pageLink } from './corePresence';
 import { OLD_TYPES_AS_PANEL, OLD_TYPES_WITHOUT_KIND } from './faces';
 import { useCoreLibraryPanel } from './coreLibraryPanel';
 import { kindActions } from './kindActions';
@@ -70,6 +71,7 @@ import {
     type CoreOverlay,
 } from './projection';
 import { parseOp, quoteText, splitRef } from './protocol';
+import { changedSince, describeThing, noteHolds, touchedBy, type GuardModel } from './coreUndoGuard';
 import {
     dropLeadLines,
     freeGroupKind,
@@ -148,11 +150,14 @@ interface Item {
     taken?: string[];
     /** Called with the engine's whole answer and the lines asked for, once it has answered (or the binding went away). */
     answered?: (result: CoreEditResult, lines: string[]) => void;
+    /** An undo or redo being applied: the next one waits for its answer. */
+    history?: boolean;
 }
 
 /** Something the engine or this binding said a person should know. */
 export interface CoreNotice {
-    level: 'refused' | 'failed' | 'problem' | 'print' | 'stopped' | 'note';
+    /** `conflict`: an undo or redo this page held back, because what it would take back was changed elsewhere since. */
+    level: 'refused' | 'conflict' | 'failed' | 'problem' | 'print' | 'stopped' | 'note';
     text: string;
     node?: string;
 }
@@ -490,9 +495,25 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         recordEntry(lastPerInput(b.doLines), lastPerInput(b.undoLines), 'Edit patch');
     };
 
+    /*
+     * Each page undoes only its own edits, and only while what they touched
+     * still holds what this page left there: see `coreUndoGuard.ts`. What a
+     * step expects is noted when the edit is recorded (for its undo) and each
+     * time it is undone or redone (for the step back).
+     */
+    const expected = new WeakMap<object, Map<string, string>>();
+    const guardModel = (): GuardModel => ({ patch: session.patch, layout: session.layout, insides: session.insides });
+    const coreVerbs = (verbs: readonly EditVerb[]) => verbs.flatMap((item) => (item.domain === 'core' ? [item.verb] : []));
+    const thingsOf = (entry: Pick<HistoryEntry, 'verbs' | 'inverse'>) => touchedBy([...coreVerbs(entry.verbs), ...coreVerbs(entry.inverse)].flatMap((verb) => verb.lines));
+    const noteExpected = (verbs: readonly EditVerb[], entry: Pick<HistoryEntry, 'verbs' | 'inverse'>) => {
+        const noted = noteHolds(guardModel(), thingsOf(entry));
+        for (const verb of coreVerbs(verbs)) expected.set(verb, noted);
+    };
+
     const recordEntry = (doLines: string[], undoLines: string[], label: string) => {
         const verbs: EditVerb[] = [{ domain: 'core', verb: { lines: doLines } }];
         const inverse: EditVerb[] = [{ domain: 'core', verb: { lines: undoLines } }];
+        noteExpected(inverse, { verbs, inverse });
         useHistoryStore.getState().record(verbs, inverse, label, 'graph');
     };
 
@@ -612,9 +633,52 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
      */
     const historyActions = { undo: useHistoryStore.getState().undo, redo: useHistoryStore.getState().redo };
     const waitingMoves: Array<'undo' | 'redo'> = [];
-    const recordPending = () => batch !== null || queue.some((item) => item.record);
+    // An undo or redo also waits for the one before it to be answered: it is
+    // checked against the patch that one leaves.
+    const recordPending = () => batch !== null || queue.some((item) => item.record || item.history);
+    /** The step being handed to the history's drivers, so the driver knows which entry it applies. */
+    let moving: { entry: HistoryEntry; move: 'undo' | 'redo' } | null = null;
     const moveHistoryWhenRecorded = () => {
-        while (waitingMoves.length && !recordPending()) historyActions[waitingMoves.shift()!]();
+        while (waitingMoves.length && !recordPending()) {
+            const move = waitingMoves.shift()!;
+            const history = useHistoryStore.getState();
+            const entry = history.open ? undefined : history.entries[move === 'undo' ? history.cursor - 1 : history.cursor];
+            const verbs = entry ? coreVerbs(move === 'undo' ? entry.inverse : entry.verbs) : [];
+            for (const verb of verbs) {
+                const noted = expected.get(verb);
+                const changed = noted ? changedSince(guardModel(), noted) : null;
+                if (!changed) continue;
+                // Refused, and the presses queued behind it with it: the history stays where it is.
+                waitingMoves.length = 0;
+                notice({
+                    level: 'conflict',
+                    text: `${move === 'undo' ? 'Not undone' : 'Not redone'}: ${describeThing(changed)} was changed elsewhere since (another page, an agent or the file). ${move === 'undo' ? 'Undo' : 'Redo'} stops here so that change stays.`,
+                });
+                return;
+            }
+            moving = entry ? { entry, move } : null;
+            try {
+                historyActions[move]();
+            } finally {
+                moving = null;
+            }
+        }
+    };
+    /** An undo or redo was answered: what the step back expects is noted, or a refused one leaves the history as it was. */
+    const moved = (step: { entry: HistoryEntry; move: 'undo' | 'redo' } | null, result: CoreEditResult) => {
+        if (!step || detached) return;
+        const { entry, move } = step;
+        if (result.ok) {
+            noteExpected(move === 'undo' ? entry.verbs : entry.inverse, entry);
+            return;
+        }
+        // The connection went away part way: nobody can say what the patch holds.
+        if (result.unknown) return;
+        const history = useHistoryStore.getState();
+        const at = history.entries.indexOf(entry);
+        if (at < 0) return;
+        if (move === 'undo' && history.cursor === at) useHistoryStore.setState({ cursor: at + 1 });
+        if (move === 'redo' && history.cursor === at + 1) useHistoryStore.setState({ cursor: at });
     };
     const moveHistory = (move: 'undo' | 'redo') => {
         if (detached) return;
@@ -624,10 +688,11 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     useHistoryStore.setState({ undo: () => moveHistory('undo'), redo: () => moveHistory('redo') });
 
     const unregisterDriver = registerHistoryDriver((verbs) => {
+        const step = moving;
         for (const item of verbs) {
             if (item.domain !== 'core') continue;
             const lines = item.verb.lines;
-            enqueue({ build: () => lines, record: false, label: 'Undo' });
+            enqueue({ build: () => lines, record: false, history: true, label: step?.move === 'redo' ? 'Redo' : 'Undo', answered: (result) => moved(step, result) });
         }
     });
 
@@ -1260,6 +1325,15 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
 export function openCoreMode(target: CoreTarget): { binding: CoreGraphBinding; connected: Promise<void> } {
     const session = new CoreSession({ url: target.url, word: target.word });
     const binding = attachCoreGraph(session);
+    // Who else is on this engine: shown on the canvas and in the collaboration control.
+    const leavePresence = attachCorePresence(session, {
+        link: (on) => pageLink(on, typeof window === 'undefined' ? null : window.location, inDesktopCore()),
+    });
+    const detachGraph = binding.detach.bind(binding);
+    binding.detach = () => {
+        leavePresence();
+        detachGraph();
+    };
     if (typeof navigator !== 'undefined' && navigator.webdriver) {
         (window as unknown as { __ojCore?: CoreGraphBinding }).__ojCore = binding;
     }

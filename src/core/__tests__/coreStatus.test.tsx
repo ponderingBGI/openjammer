@@ -37,6 +37,8 @@ describe('what the screen says', () => {
 
     it('makes a toast of a refusal, a failing node and a problem, one slot per reason', () => {
         expect(noticeToast({ level: 'refused', text: 'lfo.value is a number', node: 'lp' })).toEqual({ kind: 'error', id: 'core-refused:lfo.value is a number', title: 'The engine refused that edit (lp)', description: 'Lfo.value is a number' });
+        // An undo this page held back is not the engine's refusal.
+        expect(noticeToast({ level: 'conflict', text: 'Not undone: osc.freq was changed elsewhere since' })).toEqual({ kind: 'warning', id: 'core-conflict:Not undone: osc.freq was changed elsewhere since', title: 'Changed elsewhere since', description: 'Not undone: osc.freq was changed elsewhere since' });
         expect(noticeToast({ level: 'failed', text: 'ran out of time', node: 'osc' })?.id).toBe('core-failed:osc');
         expect(noticeToast({ level: 'print', text: 'hi' })).toBeNull();
         // The Bench says it, with Restart: not a toast as well.

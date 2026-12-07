@@ -158,6 +158,9 @@ export function noticeToast(notice: CoreNotice): { kind: 'error' | 'warning'; id
         case 'refused':
             // One slot per reason: the same refusal again does not stack.
             return { kind: 'error', id: `core-refused:${notice.text}`, title: `The engine refused that edit${where}`, description: capital(notice.text) };
+        case 'conflict':
+            // This page held its own undo back: nothing was asked of the engine.
+            return { kind: 'warning', id: `core-conflict:${notice.text}`, title: `Changed elsewhere since${where}`, description: capital(notice.text) };
         case 'failed':
             return { kind: 'warning', id: `core-failed:${notice.node ?? notice.text}`, title: `A node is failing${where}`, description: capital(notice.text) };
         case 'problem':

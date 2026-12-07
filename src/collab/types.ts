@@ -121,6 +121,12 @@ export function fromCrdtConnection(conn: CrdtConnection): Connection {
 // ============================================================================
 
 /** Live presence for a single peer. Lives in Loro's EphemeralStore. */
+/** The colours a person is given on the canvas, as the tint of their name pill and their pointer. */
+export const PEER_COLORS: readonly string[] = [
+    '#ef4444', '#f97316', '#eab308', '#22c55e',
+    '#06b6d4', '#3b82f6', '#8b5cf6', '#ec4899',
+];
+
 export interface PeerPresence {
     /** Stable per-tab peer id (matches the Loro doc peer id when known). */
     peerId: string;
