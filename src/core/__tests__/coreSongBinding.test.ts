@@ -80,6 +80,11 @@ class HeldSession {
         for (const listener of this.listeners.get('op') ?? []) listener(parsed, line);
     }
 
+    /** The engine tells everyone `event`. */
+    emit(event: string, ...args: unknown[]): void {
+        for (const listener of this.listeners.get(event) ?? []) listener(...args);
+    }
+
     /** The engine takes a song op and tells everyone. */
     tell(op: string): void {
         const parsed = parseOp(op)!;
@@ -275,6 +280,86 @@ describe('recording on a core session', () => {
         session.transports[0]!.answer(OK);
         await flush();
         expect(session.transports.map((t) => t.words)).toEqual(['seek 0', 'play']);
+    });
+
+    it('does not start a recording stopped while it waited behind an edit', async () => {
+        const session = armed();
+        await opened(session);
+        const store = useArrangementStore.getState();
+        store.apply({ kind: 'setTrackName', trackId: 't', name: 'One' });
+        await flush();
+        expect(session.requests.map((r) => r.line)).toEqual(['song set t.name "One"']);
+        await useArrangementStore.getState().record();
+        useArrangementStore.getState().stop();
+        session.requests[0]!.answer(OK);
+        await flush();
+        expect(session.requests.map((r) => r.line)).not.toContain('record on');
+        expect(session.transports.map((t) => t.words)).not.toContain('play');
+    });
+
+    it('ends a recording whose seek the transport refused, and says so', async () => {
+        const session = armed();
+        await opened(session);
+        await useArrangementStore.getState().record();
+        await flush();
+        session.requests.at(-1)!.answer(OK);
+        await flush();
+        session.transports[0]!.answer({ ok: false, lines: [], reasons: ['no transport clock'] });
+        await flush();
+        expect(session.transports.map((t) => t.words)).toEqual(['seek 0']);
+        expect(session.requests.at(-1)?.line).toBe('record off');
+        expect(useArrangementStore.getState().isRecording).toBe(false);
+        expect(useArrangementStore.getState().recordError).toContain('no transport clock');
+    });
+
+    it('ends a recording whose play the transport refused, and says so', async () => {
+        const session = armed();
+        await opened(session);
+        await useArrangementStore.getState().record();
+        await flush();
+        session.requests.at(-1)!.answer(OK);
+        await flush();
+        session.transports[0]!.answer(OK);
+        await flush();
+        session.transports[1]!.answer({ ok: false, lines: [], reasons: ['gone'] });
+        await flush();
+        expect(session.requests.at(-1)?.line).toBe('record off');
+        expect(useArrangementStore.getState().recordError).toContain('gone');
+    });
+
+    it('keeps a sound that was in the song before a take of the same bytes when the take is undone', async () => {
+        const session = armed();
+        const hex = 'ab'.repeat(32);
+        const sound = `src_3aaudio_3a${hex}`;
+        const blob = `blob:${hex}:rec.wav`;
+        attach(session);
+        session.giveSong([...SONG, `node ${sound} audio name="Old" sound=${blob} frames=4800 rate=48000 channels=1`]);
+        await flush();
+        // The engine puts in only a clip: the song has those bytes already.
+        session.tell(`node take.sound clip track="t" source="${sound}" at=0 len=960`);
+        session.emit('took', 't', 'take.sound', sound);
+        await flush();
+        expect(useArrangementStore.getState().arrangement?.tracks[0]?.clips.some((c) => c.id === 'take.sound')).toBe(true);
+        useArrangementStore.getState().undo();
+        const arr = useArrangementStore.getState().arrangement!;
+        expect(arr.tracks[0]?.clips.some((c) => c.id === 'take.sound')).toBe(false);
+        expect(Object.keys(arr.sources ?? {}).some((id) => id.startsWith('src:audio:'))).toBe(true);
+    });
+
+    it('takes away the sound a take made when the take is undone', async () => {
+        const session = armed();
+        const hex = 'cd'.repeat(32);
+        const sound = `src_3aaudio_3a${hex}`;
+        attach(session);
+        session.giveSong(SONG);
+        await flush();
+        session.tell(`node ${sound} audio name="New" sound=blob:${hex}:rec.wav frames=4800 rate=48000 channels=1`);
+        session.tell(`node take.sound clip track="t" source="${sound}" at=0 len=960`);
+        session.emit('took', 't', 'take.sound', sound);
+        await flush();
+        useArrangementStore.getState().undo();
+        const arr = useArrangementStore.getState().arrangement!;
+        expect(Object.keys(arr.sources ?? {}).some((id) => id.startsWith('src:audio:'))).toBe(false);
     });
 
     it('makes one input for two tracks armed before the patch tells the first', async () => {
