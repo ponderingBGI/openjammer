@@ -434,6 +434,9 @@ struct Service {
     /// The bytes of blobs that are arriving in pieces, by the client that
     /// sends them: two linked peers may send the same at once.
     arriving: HashMap<(u64, [u8; 32]), Vec<u8>>,
+    /// Blobs a client said it will send to be kept beside the patch though
+    /// no input names them (`keep`): a sample added to the library.
+    keeping: std::collections::HashSet<(u64, [u8; 32])>,
     /// Where a thread that worked for a client off the engine's thread
     /// hands its answer back.
     back: Sender<Said>,
@@ -699,6 +702,7 @@ pub fn serve(
         store,
         lacking,
         arriving: HashMap::new(),
+        keeping: Default::default(),
         unsaid: Vec::new(),
         back,
         gave_way,
@@ -2567,6 +2571,7 @@ impl Service {
     /// Let a client go, and the keys it holds down.
     fn drop_client(&mut self, client: u64) {
         self.arriving.retain(|(from, _), _| *from != client);
+        self.keeping.retain(|(from, _)| *from != client);
         if let Some(left) = self.clients.remove(&client) {
             self.let_go(left.down);
         }
@@ -2829,7 +2834,77 @@ impl Service {
         lines.collect()
     }
 
-    /// The bytes of a blob the patch names, as `blob` lines.
+    /// A `stored` line for each blob the patch or its song names, wherever
+    /// its bytes lie, and for each file in the patch's own folder: the
+    /// library of the project. The shared folder's other files are not
+    /// listed: they are other projects' bytes.
+    fn blobs(&self) -> Vec<String> {
+        let mut named = crate::blobs::named(&self.patch);
+        let text = self
+            .song_text
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let file = crate::timeline::file(&self.path).display().to_string();
+        if let Ok(song) = oj_timeline::song::read(&file, &text) {
+            for (hash, of) in crate::blobs::named(&song) {
+                // A song's sound is read by the song, not by an input.
+                named.entry(hash).or_default().names.extend(of.names);
+            }
+        }
+        let mut all: std::collections::BTreeSet<[u8; 32]> = named.keys().copied().collect();
+        all.extend(crate::blobs::listed(&self.store.own));
+        let lines = all.into_iter().map(|hash| {
+            let (size, lies) = match self.store.locate(&hash) {
+                Some((file, shared)) => {
+                    let size = std::fs::metadata(&file).map_or(0, |m| m.len());
+                    (size, if shared { "shared" } else { "here" })
+                }
+                None => (0, "missing"),
+            };
+            let of = named.get(&hash);
+            let name = of
+                .and_then(|n| n.names.iter().next())
+                .cloned()
+                .unwrap_or_default();
+            let readers = of.map_or_else(String::new, |n| n.ports.join(","));
+            let readers = if readers.is_empty() {
+                "-".to_string()
+            } else {
+                readers
+            };
+            let hex = crate::hash::hex(&hash);
+            format!("stored {hex} {size} {lies} {} {readers}", Const::Text(name))
+        });
+        lines.collect()
+    }
+
+    /// A `keep` request: the client will send the bytes of `hash` with
+    /// `blob` lines to be kept beside the patch though no input names them.
+    /// Bytes that are beside it already are not sent again.
+    fn keep(&mut self, client: u64, hex: &str, size: &str) -> Result<Vec<String>, Vec<String>> {
+        let hash = crate::hash::parse_hex(hex)
+            .ok_or_else(|| vec![format!("'{hex}' is not a hash: 64 small hex digits")])?;
+        let size = size
+            .parse::<usize>()
+            .map_err(|_| vec!["the size is a whole number".to_string()])?;
+        if size > oj_core::abi::MAX_BLOB {
+            return Err(vec![format!(
+                "{size} bytes is more than a blob may hold ({} bytes)",
+                oj_core::abi::MAX_BLOB
+            )]);
+        }
+        let file = self.store.own.join(hex);
+        if std::fs::read(&file).is_ok_and(|was| crate::hash::of(&was) == hash) {
+            return Ok(vec![format!("kept {hex}")]);
+        }
+        self.keeping.insert((client, hash));
+        Ok(vec![format!("keeping {hex}")])
+    }
+
+    /// The bytes of a blob the patch names, as `blob` lines. A file beside
+    /// the patch that it does not name is listed by `blobs` but not given:
+    /// a page sees the bytes of what the patch uses, and no more.
     fn fetch(&mut self, hex: &str) -> Result<Vec<String>, Vec<String>> {
         let hash = crate::hash::parse_hex(hex)
             .ok_or_else(|| vec![format!("'{hex}' is not a hash: 64 small hex digits")])?;
@@ -2875,9 +2950,10 @@ impl Service {
         let (Ok(size), Ok(offset)) = (size.parse::<usize>(), offset.parse::<usize>()) else {
             return Err(vec!["the size and the offset are whole numbers".to_string()]);
         };
-        if !self.lacking.contains_key(&hash) {
-            // Only bytes the patch asks for are taken, so that nobody can
-            // fill this computer's disk with what no patch names.
+        let kept = self.keeping.contains(&(client, hash));
+        if !self.lacking.contains_key(&hash) && !kept {
+            // Only bytes the patch asks for, or a client said it will send
+            // for the library, are taken.
             return Err(vec![format!("the patch does not lack blob {hex}")]);
         }
         if size > MAX_BLOB {
@@ -2901,10 +2977,20 @@ impl Service {
         }
         let bytes = self.arriving.remove(&(client, hash)).unwrap_or_default();
         if crate::hash::of(&bytes) != hash {
+            self.keeping.remove(&(client, hash));
             return Err(vec![format!(
                 "blob {hex}: the bytes that came are not the ones its hash names, so they are let go"
             )]);
         }
+        if !self.lacking.contains_key(&hash) {
+            // Kept for the library: written beside the patch, not held in
+            // memory, since no input reads it.
+            self.keeping.remove(&(client, hash));
+            crate::blobs::put_in(&self.store.own, &bytes).map_err(|e| vec![e])?;
+            self.tell_all(&format!("kept {hex}"));
+            return Ok(Vec::new());
+        }
+        self.keeping.remove(&(client, hash));
         self.store.put(&bytes).map_err(|e| vec![e])?;
         self.restock();
         Ok(Vec::new())
@@ -3433,6 +3519,8 @@ impl Service {
                 self.scan(Some(file.to_string()))
             }
             ["fetch", hash] => self.fetch(hash),
+            ["blobs"] => Ok(self.blobs()),
+            ["keep", hash, size] => self.keep(client, hash, size),
             ["blob", rest @ ..] => self.take_piece(client, rest),
             ["sync"] => self.start_sync_in_turn().map(|()| {
                 // A layout that cannot be read does not keep the patch from
