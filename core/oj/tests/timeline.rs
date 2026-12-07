@@ -116,6 +116,11 @@ const HELD: &str = "node song song name=\"Held\" ppq=960\n\
 /// Plays [`PATCH`] with the song [`HELD`] for a beat, then runs the patch
 /// `then` while the note still sounds, and gives what the next beat sounded.
 fn hold_then(name: &str, then: &str) -> Vec<f32> {
+    hold_then_all(name, &[then])
+}
+
+/// [`hold_then`], running each patch of `then` in turn between two blocks.
+fn hold_then_all(name: &str, then: &[&str]) -> Vec<f32> {
     let scratch = Scratch::new(name);
     let path = scratch.write("p.oj", PATCH);
     let compile = |text: &str| {
@@ -136,8 +141,10 @@ fn hold_then(name: &str, then: &str) -> Vec<f32> {
         player.sandbox.output[tail..].iter().any(|s| *s != 0.0),
         "the held note sounds before the change"
     );
-    let (program, library) = compile(then);
-    player.swap(program, &library).unwrap();
+    for text in then {
+        let (program, library) = compile(text);
+        player.swap(program, &library).unwrap();
+    }
     player.sandbox.output.clear();
     while player.done() < 48_000 {
         player.advance(oj::BLOCK, &mut |_, _| {});
@@ -174,6 +181,20 @@ fn a_note_is_let_go_when_its_notes_wire_is_removed() {
     assert!(
         after[4_000..].iter().all(|s| *s == 0.0),
         "the note stays on after its wire went"
+    );
+}
+
+#[test]
+fn a_note_is_let_go_when_its_input_is_wired_again_before_the_next_block() {
+    // The wire goes, and a silent track is wired to the same input before
+    // the instrument has run: the release still reaches it.
+    let unwired = PATCH.replace("wire bass.notes -> synth.notes\n", "");
+    let rewired = format!("{unwired}node lead timeline.track\nwire lead.notes -> synth.notes\n");
+    let after = hold_then_all("rewired", &[&unwired, &rewired]);
+    assert!(after.len() >= 24_000);
+    assert!(
+        after[4_000..].iter().all(|s| *s == 0.0),
+        "the note stays on after a second edit rewired its input"
     );
 }
 
@@ -338,6 +359,17 @@ fn clients_read_and_change_the_song_and_all_hear_it() {
     let (lines, _) = one.ask("song");
     let at = lines.iter().filter(|l| l.starts_with("at ")).count();
     assert_eq!(at, 8, "{lines:?}");
+    // A save not seen yet when an op comes is taken with the op, and told.
+    std::fs::write(&file, format!("{SONG}node lead track name=\"Lead\"\n")).unwrap();
+    let (lines, ok) = one.ask("song set bass.name \"B\"");
+    assert!(ok, "{lines:?}");
+    other.until("song reloaded");
+    let (lines, _) = one.ask("song");
+    assert!(
+        lines.iter().any(|l| l.starts_with("at node lead track")),
+        "{lines:?}"
+    );
+    assert!(lines.iter().any(|l| l.contains("name=\"B\"")), "{lines:?}");
     // The transport plays it and stops, with the song in place.
     assert!(one.ask("transport play").1);
     std::thread::sleep(Duration::from_millis(300));

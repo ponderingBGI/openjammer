@@ -665,6 +665,21 @@ impl Engine {
         true
     }
 
+    /// The events an event input of a node on the audio clock holds for
+    /// the first frame of the next block, given with
+    /// [`Engine::give_event`] or late on a delay: a host that gives an
+    /// event again after [`Engine::carry`] sees whether it is still there.
+    pub fn due(&self, node: u32, input: usize) -> impl Iterator<Item = Event> + '_ {
+        let index = self.program.steps.iter().position(|s| s.node == node);
+        let due = self.now + self.last as u64;
+        self.delays
+            .iter()
+            .filter(move |d| Some(d.step) == index && d.input == input)
+            .flat_map(|d| d.waiting.iter())
+            .filter(move |(at, _)| *at <= due)
+            .map(|(_, event)| *event)
+    }
+
     /// Fill the delayed inputs of the step at `index` of the audio clock.
     fn fill(&mut self, index: usize, frames: usize) {
         let first = self.delays.partition_point(|d| d.step < index);
