@@ -161,6 +161,9 @@ pub struct KindSpec {
     /// is only known once it runs, such as a plugin, has 0 here and its host
     /// tells the engine with [`crate::Engine::set_latency`].
     pub latency: u32,
+    /// `true` when the manifest has a `latency` line, `latency 0` too: a
+    /// kind made of a patch says none, whatever it says.
+    pub latency_said: bool,
     /// `true` when the program that runs patches runs the kind itself, from
     /// a `host` line: a sound card's input, a recorder. Such a kind may give
     /// a text, picture or bytes from a node on the audio clock, because its
@@ -184,6 +187,23 @@ impl KindSpec {
             .iter()
             .chain(&self.outs)
             .any(|p| !p.inner.is_empty())
+    }
+
+    /// Whether a kind with no ports may be made of a patch: it says none of
+    /// the lines a kind made of a patch takes not (clock, converts, latency,
+    /// limit, needs, worker, host), for the nodes inside have their own.
+    pub fn may_be_a_portless_patch(&self) -> bool {
+        self.ins.is_empty()
+            && self.outs.is_empty()
+            && self.worker.is_empty()
+            && !self.own_clock
+            && !self.job
+            && !self.host
+            && self.needs.is_empty()
+            && self.converts.is_none()
+            && !self.latency_said
+            && self.time_limit.is_none()
+            && self.memory_limit.is_none()
     }
 
     /// `true` when a port of this kind carries a blob. Such a kind with
@@ -512,6 +532,7 @@ pub fn parse_kind(text: &str) -> Result<KindSpec, Vec<Error>> {
             patch: None,
             converts,
             latency,
+            latency_said: latency_line,
             host,
         }),
         _ => Err(errors),

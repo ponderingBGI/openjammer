@@ -35,7 +35,7 @@ import { docFromLines, type CoreDoc, type Kind } from '../protocol';
 import { NodeSocket } from './nodeSocket';
 
 const CORE = join(process.cwd(), 'core');
-const OJ = ['target/release/oj', 'target/debug/oj'].map((path) => join(CORE, path)).find((path) => existsSync(path));
+const OJ = ['target/debug/oj', 'target/release/oj'].map((path) => join(CORE, path)).find((path) => existsSync(path));
 
 if (!OJ) {
     console.warn('[import integration] skipped: no oj binary. Build it with `cd core && cargo build -p oj`.');

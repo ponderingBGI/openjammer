@@ -13,7 +13,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { useGraphStore } from '../../store/graphStore';
 import { useHistoryStore } from '../../store/historyStore';
 import { useCanvasNavigationStore } from '../../store/canvasNavigationStore';
@@ -24,7 +24,7 @@ import { _resetCoreModeForTests } from '../coreSwitch';
 import { docFromLines, type CoreDoc } from '../protocol';
 
 const CORE = join(process.cwd(), 'core');
-const OJ = ['target/release/oj', 'target/debug/oj'].map((path) => join(CORE, path)).find((path) => existsSync(path));
+const OJ = ['target/debug/oj', 'target/release/oj'].map((path) => join(CORE, path)).find((path) => existsSync(path));
 
 if (!OJ) {
     console.warn('[core integration] skipped: no oj binary. Build it with `cd core && cargo build -p oj`.');
@@ -42,55 +42,73 @@ async function until<T>(what: string, read: () => T | undefined, ms = 60_000): P
     }
 }
 
-describe.skipIf(!OJ)('groups on a served patch', () => {
-    let dir = '';
-    let patchFile = '';
-    let engine: ChildProcess | null = null;
-    let session: CoreSession;
-    let binding: CoreGraphBinding;
+/** A served copy of wobble.oj with the graph store attached, started before and stopped after a describe. */
+function served() {
+    const at = { dir: '', patchFile: '', engine: null as ChildProcess | null, session: null as unknown as CoreSession, binding: null as unknown as CoreGraphBinding };
     const notices: CoreNotice[] = [];
-
     const read = (file: string): CoreDoc => (existsSync(file) ? docFromLines(readFileSync(file, 'utf8').split('\n')) : docFromLines([]));
-    const patch = () => read(patchFile);
-    const layout = () => read(`${patchFile}.layout`);
-    const kindFile = (name: string) => join(dir, 'kinds', 'group.1', name);
-    const manifest = () => (existsSync(kindFile('kind.oj')) ? readFileSync(kindFile('kind.oj'), 'utf8') : '');
-    const inner = () => read(kindFile('patch.oj'));
-    const store = () => useGraphStore.getState();
+    const kindFile = (kind: string, name: string) => join(at.dir, 'kinds', kind, name);
     const settle = async () => {
-        await binding.idle();
+        await at.binding.idle();
         // An `inside` or `kinds changed` read may follow the answer.
         await wait(150);
-        await binding.idle();
+        await at.binding.idle();
     };
 
     beforeAll(async () => {
         _resetCoreModeForTests(true);
-        dir = mkdtempSync(join(tmpdir(), 'oj-groups-'));
-        patchFile = join(dir, 'wobble.oj');
-        copyFileSync(join(CORE, 'examples/wobble.oj'), patchFile);
-        engine = spawn(OJ!, ['serve', patchFile, '--ws', '127.0.0.1:0'], { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] });
+        at.dir = mkdtempSync(join(tmpdir(), 'oj-groups-'));
+        at.patchFile = join(at.dir, 'wobble.oj');
+        copyFileSync(join(CORE, 'examples/wobble.oj'), at.patchFile);
+        at.engine = spawn(OJ!, ['serve', at.patchFile, '--ws', '127.0.0.1:0'], { cwd: at.dir, stdio: ['ignore', 'pipe', 'pipe'] });
         const door = await until('the WebSocket door file', () => {
-            const text = existsSync(`${patchFile}.ws`) ? readFileSync(`${patchFile}.ws`, 'utf8').trim() : '';
+            const text = existsSync(`${at.patchFile}.ws`) ? readFileSync(`${at.patchFile}.ws`, 'utf8').trim() : '';
             return text.includes(' ') ? text : undefined;
         });
         const [url, word] = door.split(/\s+/) as [string, string];
-        session = new CoreSession({ url, word, socket: (at) => new NodeSocket(at), reconnect: false });
-        binding = attachCoreGraph(session);
-        binding.onNotice((notice) => notices.push(notice));
+        at.session = new CoreSession({ url, word, socket: (to) => new NodeSocket(to), reconnect: false });
+        at.binding = attachCoreGraph(at.session);
+        at.binding.onNotice((notice) => notices.push(notice));
         useHistoryStore.getState().clear();
         useCanvasNavigationStore.setState({ currentViewNodeId: null });
-        await session.connect();
+        await at.session.connect();
         await settle();
     }, 90_000);
 
     afterAll(async () => {
-        if (session?.status === 'live') await session.request('stop');
-        session?.close();
-        binding?.detach();
-        engine?.kill();
+        if (at.session?.status === 'live') await at.session.request('stop');
+        at.session?.close();
+        at.binding?.detach();
+        at.engine?.kill();
         _resetCoreModeForTests(undefined);
-        if (dir) rmSync(dir, { recursive: true, force: true });
+        if (at.dir) rmSync(at.dir, { recursive: true, force: true });
+    });
+
+    return {
+        at,
+        notices,
+        read,
+        settle,
+        patch: () => read(at.patchFile),
+        layout: () => read(`${at.patchFile}.layout`),
+        manifest: (kind: string) => (existsSync(kindFile(kind, 'kind.oj')) ? readFileSync(kindFile(kind, 'kind.oj'), 'utf8') : ''),
+        inner: (kind: string) => read(kindFile(kind, 'patch.oj')),
+        kindFile,
+    };
+}
+
+const store = () => useGraphStore.getState();
+
+describe.skipIf(!OJ)('groups on a served patch', () => {
+    const served1 = served();
+    const { notices, read, settle, patch, layout } = served1;
+    const manifest = () => served1.manifest('group.1');
+    const inner = () => served1.inner('group.1');
+    const kindFile = (name: string) => served1.kindFile('group.1', name);
+    const dir = () => served1.at.dir;
+    let binding: CoreGraphBinding;
+    beforeAll(() => {
+        binding = served1.at.binding;
     });
 
     it('groups chosen nodes into a kind of the project, shown as a container card', async () => {
@@ -173,6 +191,25 @@ describe.skipIf(!OJ)('groups on a served patch', () => {
         expect(patch().wires.has('group.pitch')).toBe(false);
     });
 
+    it('renames a port with the value set on it just before, not the one it had', async () => {
+        store().addConnection('group/:inputs', 'empty-in', 'group/osc', 'freq');
+        await settle();
+        await binding.setInput('group', 'freq', '200');
+        expect(patch().nodes.get('group')?.sets.get('freq')).toBe('200');
+
+        // The rename is asked before the engine has answered the set.
+        const set = binding.setInput('group', 'freq', '300');
+        store().renamePort('group/:inputs', 'freq', 'tone');
+        expect(await set).toBe(true);
+        await settle();
+        expect(manifest()).toMatch(/in tone value number .*-> osc\.freq/);
+        expect(patch().nodes.get('group')?.sets.get('tone')).toBe('300');
+
+        store().removeConnection('group/:inputs.tone>osc.freq');
+        await settle();
+        expect(manifest()).not.toMatch(/in tone /);
+    });
+
     it('takes an output from the inside to the Outputs panel\'s empty slot', async () => {
         store().addConnection('group/lfo', 'value', 'group/:outputs', 'empty-out');
         await settle();
@@ -241,8 +278,147 @@ describe.skipIf(!OJ)('groups on a served patch', () => {
         expect(made).toBe('group/saw');
         store().addConnection('group/saw', 'audio', 'group/:outputs', 'empty-out');
         await settle();
-        expect(readFileSync(join(dir, 'kinds', 'group.2', 'kind.oj'), 'utf8')).toContain('out audio stream audio <- saw.audio');
-        expect(store().nodes.get('group')?.ports.map((p) => p.id)).toEqual(['audio']);
+        expect(readFileSync(join(dir(), 'kinds', 'group.2', 'kind.oj'), 'utf8')).toContain('out audio stream audio <- saw.audio');
+        // The kinds read again after the port is made may come after the edit's answer.
+        expect(await until('the new port on the card', () => (store().nodes.get('group')?.ports.length ? store().nodes.get('group')!.ports.map((p) => p.id) : undefined))).toEqual(['audio']);
         expect(notices.filter((n) => n.level === 'refused')).toEqual([]);
+    });
+});
+
+describe.skipIf(!OJ)('leads of groups, and groups inside groups', () => {
+    const served2 = served();
+    const { notices, settle, patch, manifest } = served2;
+    const binding = () => served2.at.binding;
+    const refused = () => notices.filter((n) => n.level === 'refused').map((n) => n.text);
+
+    it('moves an input\'s lead from one input inside to another, keeping what holds the port outside', async () => {
+        store().selectNodes(['osc', 'lp']);
+        expect(await binding().groupSelected()).toBe('group');
+        await settle();
+        expect(patch().wires.get('group.cutoff')).toBe('sweep.value');
+
+        store().reconnectConnection('group/:inputs.cutoff>lp.cutoff', 'group/:inputs', 'cutoff', 'group/osc', 'freq');
+        await settle();
+        expect(manifest('group.1')).toMatch(/^in cutoff value number .*-> osc\.freq$/m);
+        expect(manifest('group.1')).not.toContain('lp.cutoff');
+        expect(patch().wires.get('group.cutoff')).toBe('sweep.value');
+        expect(store().connections.has('group/:inputs.cutoff>osc.freq')).toBe(true);
+        expect(store().connections.has('group/:inputs.cutoff>lp.cutoff')).toBe(false);
+
+        store().reconnectConnection('group/:inputs.cutoff>osc.freq', 'group/:inputs', 'cutoff', 'group/lp', 'cutoff');
+        await settle();
+        expect(manifest('group.1')).toMatch(/^in cutoff value number .*-> lp\.cutoff$/m);
+        expect(patch().wires.get('group.cutoff')).toBe('sweep.value');
+        expect(refused()).toEqual([]);
+    });
+
+    it('moves an output\'s lead to another output inside, keeping the wires from it outside', async () => {
+        store().reconnectConnection('group/:outputs.audio', 'group/osc', 'audio', 'group/:outputs', 'audio');
+        await settle();
+        expect(manifest('group.1')).toMatch(/^out audio stream audio <- osc\.audio$/m);
+        expect(patch().wires.get('out.audio')).toBe('group.audio');
+
+        store().reconnectConnection('group/:outputs.audio', 'group/lp', 'audio', 'group/:outputs', 'audio');
+        await settle();
+        expect(manifest('group.1')).toMatch(/^out audio stream audio <- lp\.audio$/m);
+        expect(patch().wires.get('out.audio')).toBe('group.audio');
+        expect(refused()).toEqual([]);
+    });
+
+    it('moves a wire inside onto the Outputs panel, the wire going', async () => {
+        store().reconnectConnection('group/lp.audio', 'group/osc', 'audio', 'group/:outputs', 'empty-out');
+        await settle();
+        expect(manifest('group.1')).toMatch(/^out audio2 stream audio <- osc\.audio$/m);
+        expect(served2.inner('group.1').wires.has('lp.audio')).toBe(false);
+        expect(refused()).toEqual([]);
+        useHistoryStore.getState().undo();
+        await settle();
+        expect(manifest('group.1')).not.toMatch(/^out audio2 /m);
+        expect(served2.inner('group.1').wires.get('lp.audio')).toBe('osc.audio');
+    });
+
+    it('inserts a kind on a wire inside a group', async () => {
+        const id = await binding().insertKind('audio.gain', 'group/lp.audio');
+        await settle();
+        expect(id?.startsWith('group/')).toBe(true);
+        const local = id!.slice('group/'.length);
+        expect(served2.inner('group.1').wires.get(`${local}.audio`)).toBe('osc.audio');
+        expect(served2.inner('group.1').wires.get('lp.audio')).toBe(`${local}.audio`);
+        expect(patch().nodes.has(local)).toBe(false);
+        useHistoryStore.getState().undo();
+        await settle();
+        expect(served2.inner('group.1').wires.get('lp.audio')).toBe('osc.audio');
+        expect(refused()).toEqual([]);
+    });
+
+    it('renames the ports of a group inside a group, the enclosing group\'s ports leading to the new names', async () => {
+        store().selectNodes(['group']);
+        const outer = await binding().groupSelected();
+        await settle();
+        expect(outer).toBeTruthy();
+        expect(patch().nodes.get(outer!)?.kind).toBe('group.2');
+        expect(manifest('group.2')).toMatch(/^in cutoff .*-> group\.cutoff$/m);
+        expect(manifest('group.2')).toMatch(/^out audio stream audio <- group\.audio$/m);
+        await until('the panels of the group inside', () => store().nodes.get(`${outer}/group/:inputs`)?.ports.some((p) => p.id === 'cutoff') || undefined);
+
+        store().renamePort(`${outer}/group/:inputs`, 'cutoff', 'cut');
+        await settle();
+        expect(manifest('group.1')).toMatch(/^in cut value number .*-> lp\.cutoff$/m);
+        expect(manifest('group.2')).toMatch(/^in cutoff .*-> group\.cut$/m);
+        expect(patch().wires.get(`${outer}.cutoff`)).toBe('sweep.value');
+
+        store().renamePort(`${outer}/group/:outputs`, 'audio', 'sound');
+        await settle();
+        expect(manifest('group.1')).toMatch(/^out sound stream audio <- lp\.audio$/m);
+        expect(manifest('group.2')).toMatch(/^out audio stream audio <- group\.sound$/m);
+        expect(patch().wires.get('out.audio')).toBe(`${outer}.audio`);
+        expect(refused()).toEqual([]);
+    });
+
+    it('takes away a port of a group inside a group, and the enclosing port that led only to it', async () => {
+        const outer = [...patch().nodes].find(([, node]) => node.kind === 'group.2')![0];
+        store().removeConnection(`${outer}/group/:inputs.cut>lp.cutoff`);
+        await settle();
+        expect(manifest('group.1')).not.toMatch(/^in cut /m);
+        expect(manifest('group.2')).not.toMatch(/^in cutoff /m);
+        expect(patch().wires.has(`${outer}.cutoff`)).toBe(false);
+        expect(refused()).toEqual([]);
+    });
+
+    it('plays a keys.in inside a group with the keys of the computer', async () => {
+        const outer = [...patch().nodes].find(([, node]) => node.kind === 'group.2')![0];
+        useCanvasNavigationStore.getState().enterNode(outer);
+        await settle();
+        const keys = await binding().addKind('keys.in', { x: 0, y: 0 });
+        await settle();
+        expect(keys?.startsWith(`${outer}/`)).toBe(true);
+        const sent: string[] = [];
+        const note = served2.at.session.note.bind(served2.at.session);
+        const spy = vi.spyOn(served2.at.session, 'note').mockImplementation((line: string) => {
+            sent.push(line);
+            return note(line);
+        });
+        try {
+            store().selectNodes([keys!]);
+            window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyZ', bubbles: true, cancelable: true }));
+            window.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyZ', bubbles: true, cancelable: true }));
+            expect(sent).toEqual([expect.stringMatching(new RegExp(`^note ${keys} on 48 `)), `note ${keys} off 48`]);
+            const answers = await Promise.all(spy.mock.results.map((r) => r.value as ReturnType<CoreSession['note']>));
+            expect(answers.map((a) => a.ok)).toEqual([true, true]);
+        } finally {
+            spy.mockRestore();
+            useCanvasNavigationStore.setState({ currentViewNodeId: null });
+        }
+    });
+
+    it('undoes it all, the nested renames too, back to the patch before the groups', async () => {
+        const steps = useHistoryStore.getState().entries.length;
+        for (let i = 0; i < steps; i++) useHistoryStore.getState().undo();
+        await settle();
+        await until('the patch as it was', () => (patch().nodes.has('osc') && !patch().nodes.has('group') ? true : undefined));
+        expect([...patch().nodes.keys()].sort()).toEqual(['lfo', 'lp', 'osc', 'out', 'sweep']);
+        expect(patch().wires.get('lp.cutoff')).toBe('sweep.value');
+        expect(patch().wires.get('out.audio')).toBe('lp.audio');
+        expect(refused()).toEqual([]);
     });
 });

@@ -76,11 +76,12 @@ export async function importIntoCore(binding: CoreGraphBinding, json: unknown): 
     return applyImport(binding, made);
 }
 
-/** Whether a node the plan makes has an id the patch or its layout uses now. */
+/** Whether a node or group the plan makes has an id the patch or its layout uses now, or a group a kind that is there now. */
 function idsTaken(binding: CoreGraphBinding, made: CoreImport): boolean {
-    const { patch, layout } = binding.model();
-    return made.patch.some((line) => {
-        const id = /^node (\S+)/.exec(line)?.[1];
-        return id !== undefined && (patch.nodes.has(id) || layout.nodes.has(id));
+    const { patch, layout, kinds } = binding.model();
+    return [...made.patch, ...made.groups].some((line) => {
+        const group = /^group (\S+) (\S+)/.exec(line);
+        const id = group?.[2] ?? /^node (\S+)/.exec(line)?.[1];
+        return (id !== undefined && (patch.nodes.has(id) || layout.nodes.has(id))) || (group !== null && kinds.has(group[1]!));
     });
 }
