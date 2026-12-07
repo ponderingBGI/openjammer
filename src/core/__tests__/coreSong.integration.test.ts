@@ -159,6 +159,27 @@ describe.skipIf(!OJ)('the arrangement on a served patch', () => {
         expect(songFile()?.nodes.get('clip-1')?.sets.get('len')).toBe('1920');
     });
 
+    it('keeps the song nodes the arrangement does not show when it edits', async () => {
+        // Another client writes a clip on a track that is not there and a
+        // note of a source that is not there: the song takes them, the
+        // arrangement cannot show them.
+        expect((await other.request('song node lost-clip clip track="gone" source="src_3amidi_3am0" at=0 len=960')).ok).toBe(true);
+        expect((await other.request('song node stray note of="nowhere" at=0 len=480 key=50')).ok).toBe(true);
+        await until('both in the page\'s song', () => page.song.nodes.has('lost-clip') && page.song.nodes.has('stray'));
+        await wait(200);
+        useArrangementStore.getState().apply({ kind: 'setTrackName', trackId: 'track-1', name: 'Bass 2' });
+        await until('the name in the file', () => songFile()?.nodes.get('track-1')?.sets.get('name') === '"Bass 2"');
+        await wait(300);
+        const song = songFile()!;
+        expect(song.nodes.get('lost-clip')?.sets.get('track')).toBe('"gone"');
+        expect(song.nodes.get('stray')?.sets.get('of')).toBe('"nowhere"');
+        // Put the song back as the tests after this one expect it.
+        expect((await other.request('song del lost-clip')).ok).toBe(true);
+        expect((await other.request('song del stray')).ok).toBe(true);
+        useArrangementStore.getState().apply({ kind: 'setTrackName', trackId: 'track-1', name: 'Bass' });
+        await until('the name back', () => songFile()?.nodes.get('track-1')?.sets.get('name') === '"Bass"' && !songFile()?.nodes.has('stray'));
+    });
+
     it('plays on the patch\'s transport, and the playhead follows it', async () => {
         const store = useArrangementStore.getState();
         store.seek(960);

@@ -7,7 +7,7 @@
 import { describe, expect, it } from 'vitest';
 import { normalizeArrangement } from '../../song/normalize';
 import type { Arrangement } from '../../song/types';
-import { arrangementFromSong, arrangementId, sameSong, songFromArrangement, songId, songOps, trackInstrument, trackPatchLines } from '../coreSong';
+import { arrangementFromSong, arrangementId, hiddenNodes, keepHidden, sameSong, songFromArrangement, songId, songOps, trackInstrument, trackPatchLines } from '../coreSong';
 import { applyOp, cloneDoc, docFromLines, parseOp } from '../protocol';
 
 const SONG: Arrangement = normalizeArrangement({
@@ -90,6 +90,37 @@ describe('the song on the core', () => {
         const other = cloneDoc(after);
         other.nodes.get('clip-7')!.sets.set('at', '3840.0');
         expect(sameSong(other, after)).toBe(true);
+    });
+
+    it('keeps the song nodes it does not show when the arrangement is edited', () => {
+        const shown = songFromArrangement(SONG);
+        const had = cloneDoc(shown);
+        const extra = docFromLines([
+            // A clip whose track is not there, one whose source is not, a note
+            // of no source, a location of a type with no mark, and a kind the
+            // arrangement does not know.
+            'node lost-clip clip track="gone" source="src_3amidi_3am0" at=0 len=960',
+            'node lost-source clip track="bass_5f1" source="nowhere" at=0 len=960',
+            'node stray note of="nowhere" at=0 len=480 key=50',
+            'node cue location type="cue" at=960',
+            'node lane automation target="bass_5f1" at=0',
+        ]);
+        for (const [id, n] of extra.nodes) had.nodes.set(id, n);
+        expect([...hiddenNodes(had).keys()].sort()).toEqual(['cue', 'lane', 'lost-clip', 'lost-source', 'stray']);
+        expect(hiddenNodes(shown).size).toBe(0);
+        // The arrangement does not show them.
+        const arr = arrangementFromSong(had, { patch: PATCH });
+        expect(arr.tracks.flatMap((t) => t.clips.map((c) => c.id))).toEqual(['clip-7']);
+        expect(arr.locations?.map((l) => l.id)).toEqual(['loop#2']);
+        // An edit sends only what it changed: nothing hidden is deleted or changed.
+        const edited: Arrangement = { ...arr, tracks: arr.tracks.map((t) => ({ ...t, name: `${t.name ?? ''}!` })) };
+        const ops = songOps(had, keepHidden(songFromArrangement(edited), had));
+        expect(ops).toEqual(['set bass_5f1.name "Bass!"', 'set t1.name "Lead!"']);
+        // Deleting what it showed still deletes it, and only that.
+        const emptied: Arrangement = { ...arr, tracks: arr.tracks.map((t) => ({ ...t, clips: [] })) };
+        expect(songOps(had, keepHidden(songFromArrangement(emptied), had))).toEqual(['del clip-7']);
+        // Without keeping them, the same edit would have deleted all five.
+        expect(songOps(had, songFromArrangement(edited)).filter((line) => line.startsWith('del '))).toHaveLength(5);
     });
 
     it('gives a new track a node, a voice, an output and a transport, once', () => {

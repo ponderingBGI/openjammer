@@ -209,9 +209,9 @@ export function arrangementFromSong(song: CoreDoc, context: SongContext): Arrang
         track.clips.push(clip);
     }
     for (const track of tracks) track.clips.sort((a, b) => a.startTick - b.startTick || (a.id! < b.id! ? -1 : 1));
-    const locations: Location[] = of('location').map(([id, n]) => {
+    const locations: Location[] = of('location').filter(([, n]) => LOCATION_KINDS.has(text(n, 'type') as LocationKind)).map(([id, n]) => {
         const kind = text(n, 'type') as LocationKind;
-        const location: Location = { id: arrangementId(id), name: text(n, 'name'), kind: LOCATION_KINDS.has(kind) ? kind : 'mark', startTick: num(n, 'at', 0) };
+        const location: Location = { id: arrangementId(id), name: text(n, 'name'), kind, startTick: num(n, 'at', 0) };
         const end = num(n, 'end', -1);
         if (end >= 0) location.endTick = end;
         return location;
@@ -230,6 +230,57 @@ export function arrangementFromSong(song: CoreDoc, context: SongContext): Arrang
     if (Object.keys(sources).length) arr.sources = sources;
     if (locations.length) arr.locations = locations;
     return arr;
+}
+
+// ---- what the arrangement does not show -------------------------------------------
+
+/**
+ * The nodes of a song that the arrangement does not show, by id: a kind it
+ * does not know, a note whose `of` names no `midi` node, a clip whose track
+ * or source is not there, and a location of a type it has no mark for. They
+ * are not the page's to change: an edit from the arrangement keeps them as
+ * they are (see `keepHidden`).
+ */
+export function hiddenNodes(song: CoreDoc): Map<string, CoreNode> {
+    const hidden = new Map<string, CoreNode>();
+    const is = (id: string, kind: string) => song.nodes.get(id)?.kind === kind;
+    for (const [id, n] of song.nodes) {
+        let shown: boolean;
+        switch (n.kind) {
+            case 'song':
+            case 'track':
+            case 'midi':
+                shown = true;
+                break;
+            case 'note':
+                shown = is(text(n, 'of'), 'midi');
+                break;
+            case 'clip':
+                shown = is(text(n, 'track'), 'track') && is(text(n, 'source'), 'midi');
+                break;
+            case 'location':
+                shown = LOCATION_KINDS.has(text(n, 'type') as LocationKind);
+                break;
+            default:
+                shown = false;
+        }
+        if (!shown) hidden.set(id, n);
+    }
+    return hidden;
+}
+
+/**
+ * The song `want` (written from the arrangement) with the nodes of `had`
+ * that the arrangement did not show added back as they were, so that the
+ * difference sent removes and changes only what the page wrote or showed.
+ * A node the arrangement writes under the same id is the arrangement's.
+ */
+export function keepHidden(want: CoreDoc, had: CoreDoc): CoreDoc {
+    const hidden = hiddenNodes(had);
+    if (!hidden.size) return want;
+    const kept = cloneDoc(want);
+    for (const [id, n] of hidden) if (!kept.nodes.has(id)) kept.nodes.set(id, { kind: n.kind, sets: new Map(n.sets) });
+    return kept;
 }
 
 // ---- differences --------------------------------------------------------------
@@ -413,7 +464,8 @@ export function attachCoreSong(session: CoreSession): () => void {
 
     /** Send what the arrangement changed: the song, new tracks' nodes, and the tempo, meter and loop. */
     const send = (arr: Arrangement) => {
-        const want = songFromArrangement(arr);
+        // What the arrangement does not show is kept as it is, not deleted.
+        const want = keepHidden(songFromArrangement(arr), sent);
         const lines = songOps(sent, want);
         sent = want;
         for (const line of lines) say(line);

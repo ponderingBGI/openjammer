@@ -17,7 +17,10 @@ transport plays it. What this page says below about the mixer, automation, recor
 punch, the click, count-in, audio clips and exporting a finished file is not on the core
 yet: those controls are hidden or disabled there and say so. A track added on the core
 gets a `timeline.track` node, an `audio.poly` voice and an `audio.out` in the patch; its
-instrument is changed on the canvas. Tempo and meter are the transport's.
+instrument is changed on the canvas. Tempo and meter are the transport's. Song nodes the
+arrangement cannot show (a clip whose track or source is missing, a note whose source is
+missing, a location type it has no mark for, a kind it does not know) are left as they are:
+an edit here changes and deletes only what the arrangement wrote or shows.
 
 ## Entering and leaving the DAW
 
