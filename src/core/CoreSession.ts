@@ -10,9 +10,10 @@
  *   requests were sent, so requests are matched first-in, first-out;
  * - events the engine says to every client at any time: `op`, `layout`,
  *   `value`, `failed`, `print`, `problem`, `reloaded`, `audio muted|unmuted`,
- *   `underrun`, `played`, `midi opened|closed`, `missing`, `recorded` (a
+ *   `underrun`, `played`, `midi opened|closed|plugged|unplugged`, `missing`, `recorded` (a
  *   recorder's take), `record on|off` and `took` (the timeline's recording), and for plugins `stopped`, `note`, `editor`, `edited`,
- *   `exposed`, `hidden`, `learned`, `unlearned`; `transport <node> ...` when a transport
+ *   `exposed`, `hidden`, `learned`, `unlearned`; `kept` (bytes kept for the library),
+ *   `bound` and `unbound` (a `midi.in` control bound); `transport <node> ...` when a transport
  *   moves; after `sync`, `stamped` / `layout stamped`; for groups, `inside <kind> ...`
  *   (an edit of the patch inside a kind) and `kinds changed <kind>`.
  *
@@ -47,6 +48,7 @@ import {
     quoteDevice,
     parseMissingLine,
     parsePluginLine,
+    parseStoredLine,
     parseTimeLine,
     type CoreAudio,
     type CoreDevice,
@@ -54,6 +56,7 @@ import {
     type CorePlugin,
     type CoreTime,
     type MissingBlob,
+    type StoredBlob,
 } from './coreLive';
 
 /** The version of the conversation, as said in `hello oj 1`. */
@@ -146,6 +149,15 @@ export interface CoreSessionEvents {
     ports: (what: 'exposed' | 'hidden' | 'learned', ref: string) => void;
     /** A client took a node's `learn` back (`unlearn`): the node waits for no control any more. */
     unlearned: (node: string) => void;
+    /** Bytes sent with `keep` are beside the patch now (`kept <hash>`): the library has one more. */
+    kept: (hash: string) => void;
+    /**
+     * A control was bound to a `midi.in` output (`bound <node.output> <entry> <undo op>`):
+     * the node's `map` was set by the engine, and `undo` is the op that takes it back.
+     */
+    bound: (ref: string, entry: string, undo: string) => void;
+    /** A `bind` wait was taken back (`unbound <node.output>`). */
+    unbound: (ref: string) => void;
     /**
      * A transport's status line, `transport <node> playing|paused|stopped|counting
      * position=... bar=... beat=... bpm=... meter=... frame=...`: said to every
@@ -241,6 +253,8 @@ const ANSWER_HEADS = new Set([
     'input', 'plugin', 'latency', 'param', 'learning', 'scanning',
     // `devices` answers an `output` line for each device and an `input` line for each input.
     'output',
+    // `blobs` answers a `stored` line a blob, `keep` with `keeping`, `bind` with `binding`.
+    'stored', 'keeping', 'binding',
 ]);
 
 interface Waiting {
@@ -273,6 +287,7 @@ export class CoreSession {
         played: new Set(), midi: new Set(), missing: new Set(), recorded: new Set(), record: new Set(), took: new Set(), stopped: new Set(),
         note: new Set(), editor: new Set(), edited: new Set(), ports: new Set(), transport: new Set(),
         scanned: new Set(), unlearned: new Set(), inside: new Set(), kinds: new Set(),
+        kept: new Set(), bound: new Set(), unbound: new Set(),
     };
     /** `left-out` lines heard since the last `scanned`. */
     private leftOut: Array<{ file: string; why: string }> = [];
@@ -603,10 +618,11 @@ export class CoreSession {
                 return;
             }
             case 'midi': {
-                // `midi opened <n> "<name>"` and `midi closed "<name>"` are news;
+                // `midi opened <n> "<name>"` and `midi closed "<name>"` are news, and
+                // `plugged` / `unplugged` the same while inputs are only listed;
                 // `midi <n> "<name>"` answers `notes`.
-                const opened = /^opened (\d+) (.*)$/.exec(rest);
-                const closed = /^closed (.*)$/.exec(rest);
+                const opened = /^(?:opened|plugged) (\d+) (.*)$/.exec(rest);
+                const closed = /^(?:closed|unplugged) (.*)$/.exec(rest);
                 if (opened) this.emit('midi', true, unquoteText(opened[2]!), Number(opened[1]));
                 else if (closed) this.emit('midi', false, unquoteText(closed[1]!));
                 else this.waiting[0]?.lines.push(said);
@@ -693,6 +709,20 @@ export class CoreSession {
                 return;
             case 'unlearned':
                 if (rest) this.emit('unlearned', rest);
+                return;
+            case 'kept':
+                // Answers a `keep` whose bytes are there already, and is said to everyone once sent ones are.
+                if (rest && this.waiting[0]?.line.startsWith(`keep ${rest} `)) this.waiting[0].lines.push(said);
+                if (rest) this.emit('kept', rest);
+                return;
+            case 'bound': {
+                const [ref, entry] = rest.split(' ');
+                const undo = rest.split(' ').slice(2).join(' ');
+                if (ref && entry) this.emit('bound', ref, entry, undo);
+                return;
+            }
+            case 'unbound':
+                if (rest) this.emit('unbound', rest);
                 return;
             default:
                 if (ANSWER_HEADS.has(head)) this.waiting[0]?.lines.push(said);
@@ -973,6 +1003,58 @@ export class CoreSession {
             progress?.(sent);
         }
         return last;
+    }
+
+    /**
+     * The project's library (`blobs`): every blob the patch or its song names,
+     * wherever its bytes lie, and every file beside the patch. `null` when the
+     * engine did not answer.
+     */
+    async blobs(): Promise<StoredBlob[] | null> {
+        const answer = await this.request('blobs');
+        if (!answer.ok) return null;
+        return answer.lines
+            .filter((l) => l.head === 'stored')
+            .map((l) => parseStoredLine(l.rest))
+            .filter((b): b is StoredBlob => b !== null);
+    }
+
+    /**
+     * Keep bytes beside the patch although no input names them (`keep`, then
+     * `blob` pieces): a sample added to the library. Bytes that are there
+     * already are not sent. Resolves with the first refusal, or ok once kept.
+     */
+    async keepBlob(hash: string, bytes: Uint8Array, progress?: (sent: number) => void): Promise<CoreAnswer> {
+        const asked = await this.request(`keep ${hash} ${bytes.length}`);
+        // Only a `kept` of this hash says its bytes are there: another's is someone else's upload.
+        if (!asked.ok || asked.lines.some((l) => l.head === 'kept' && l.rest.trim() === hash)) return asked;
+        return this.sendBlob(hash, bytes, progress);
+    }
+
+    /**
+     * The MIDI inputs of the computer the engine has open (`notes`), by the
+     * number `device` takes and their names. `null` when it did not answer.
+     */
+    async midiInputs(): Promise<Array<{ n: number; name: string }> | null> {
+        const answer = await this.request('notes');
+        if (!answer.ok) return null;
+        const inputs: Array<{ n: number; name: string }> = [];
+        for (const line of answer.lines) {
+            const found = line.head === 'midi' ? /^(\d+) (.*)$/.exec(line.rest) : null;
+            const name = found ? unquoteText(found[2]!) : '';
+            // An input there that could not be opened keeps its number, and is no input to choose.
+            if (found && name !== '(not open)') inputs.push({ n: Number(found[1]), name });
+        }
+        return inputs;
+    }
+
+    /**
+     * Bind the next controller moved or key pressed that a `midi.in` node
+     * hears to one of its mapped outputs (`bind <node.output>`), or take the
+     * wait back (`on` false). The binding itself comes as a `bound` event.
+     */
+    bind(ref: string, on = true): Promise<CoreAnswer> {
+        return this.request(on ? `bind ${ref}` : `bind ${ref} off`);
     }
 
     /** Each node of a plugin kind and how it runs (`plugins`), and the patch's latency in frames. */

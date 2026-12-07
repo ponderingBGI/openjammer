@@ -7,6 +7,8 @@
  * one reading of each line.
  */
 
+import { unquoteText, words } from './protocol';
+
 /** What `audio` says of the device a patch plays on. */
 export interface CoreAudio {
     device: string;
@@ -393,4 +395,35 @@ export function blobLines(hash: string, bytes: Uint8Array): string[] {
         lines.push(`blob ${hash} ${bytes.length} ${offset} ${toBase64(piece)}`);
     }
     return lines;
+}
+
+/** Where the bytes of a stored blob lie: beside the patch, in the shared folder, or nowhere here. */
+export type StoredWhere = 'here' | 'shared' | 'missing';
+
+/** One blob of the project's library, as `blobs` lists it. */
+export interface StoredBlob {
+    hash: string;
+    /** Bytes of its file; 0 when it is missing. */
+    size: number;
+    where: StoredWhere;
+    /** The name the patch gives it (`kick.wav`), or `''` when nothing names it. */
+    name: string;
+    /** The inputs that read it, as `node.port`. */
+    readers: string[];
+}
+
+/** Read a `stored <hash> <size> here|shared|missing "<name>" <readers|->` line (after `stored `). */
+export function parseStoredLine(rest: string): StoredBlob | null {
+    const [hash, size, where, name, readers] = words(rest);
+    if (!hash || !/^[0-9a-f]{64}$/.test(hash) || !name) return null;
+    if (where !== 'here' && where !== 'shared' && where !== 'missing') return null;
+    const bytes = Number(size);
+    if (!Number.isFinite(bytes) || bytes < 0) return null;
+    return {
+        hash,
+        size: bytes,
+        where,
+        name: unquoteText(name),
+        readers: !readers || readers === '-' ? [] : readers.split(',').filter(Boolean),
+    };
 }

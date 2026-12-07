@@ -20,3 +20,13 @@ export const CORE_DRIVEN_KEY = 'coreDriven';
 
 /** What a Browser row carries when it is dragged onto the canvas on the core: the kind it adds. */
 export const KIND_DRAG_TYPE = 'application/x-openjammer-kind';
+
+/** What a library row carries when it is dragged on the core: its `blob:<hash>:<name>` constant. */
+export const BLOB_DRAG_TYPE = 'application/x-openjammer-blob';
+
+/**
+ * Whether a dragged text is a blob constant as the library writes one
+ * (`blob:<hash>` or `blob:<hash>:<name>`): what a drag carries is any page's to
+ * set, so nothing else is put in an op line.
+ */
+export const isBlobConstant = (text: string): boolean => /^blob:[0-9a-f]{64}(:[A-Za-z0-9._-]+)?$/.test(text);

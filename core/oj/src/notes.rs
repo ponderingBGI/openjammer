@@ -25,6 +25,116 @@ const SUSTAIN: usize = 64;
 const SOUND_OFF: usize = 120;
 const NOTES_OFF: usize = 123;
 
+/// The outputs of `midi.in` that its `map` gives a controller or a key to,
+/// in the order of its manifest: eight knobs, four faders and eight pads.
+pub const MAPPED: [&str; 20] = [
+    "k1", "k2", "k3", "k4", "k5", "k6", "k7", "k8", "f1", "f2", "f3", "f4", "p1", "p2", "p3", "p4",
+    "p5", "p6", "p7", "p8",
+];
+
+/// What a `map` gives one output: nothing, controller `n` (0 to 127), or
+/// the velocity of key `n` while it is down.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mapped {
+    /// The output holds 0.
+    Nothing,
+    /// The value of this controller, 0 to 1.
+    Control(u8),
+    /// The velocity of this key while it is down, else 0.
+    Key(u8),
+}
+
+/// The longest `map` a node keeps a copy of to see whether it changed.
+const MAP_TEXT: usize = 512;
+
+impl Mapped {
+    /// The entry as a `map` writes it: `74` for a controller, `n36` for a key.
+    pub fn word(self) -> String {
+        match self {
+            Mapped::Nothing => String::new(),
+            Mapped::Control(n) => n.to_string(),
+            Mapped::Key(n) => format!("n{n}"),
+        }
+    }
+
+    fn read(word: &str) -> Option<Mapped> {
+        let (key, digits) = match word.strip_prefix('n') {
+            Some(rest) => (true, rest),
+            None => (false, word),
+        };
+        if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let n: u8 = digits.parse().ok().filter(|n| *n < 128)?;
+        Some(if key {
+            Mapped::Key(n)
+        } else {
+            Mapped::Control(n)
+        })
+    }
+}
+
+/// Read a `midi.in` node's `map`: `<output>=<controller>` or
+/// `<output>=n<key>` entries, split by spaces, commas or semicolons, such as
+/// `k1=74 k2=71 p1=n36`. An entry that is not understood is left out; of two
+/// entries for one output the last counts. Makes no memory.
+pub fn read_map(text: &[u8]) -> [Mapped; 20] {
+    let mut map = [Mapped::Nothing; 20];
+    let Ok(text) = std::str::from_utf8(text) else {
+        return map;
+    };
+    let split = |c: char| c.is_ascii_whitespace() || c == ',' || c == ';';
+    for entry in text.split(split).filter(|e| !e.is_empty()) {
+        let Some((out, source)) = entry.split_once('=') else {
+            continue;
+        };
+        let (Some(at), Some(mapped)) = (
+            MAPPED.iter().position(|name| *name == out.trim()),
+            Mapped::read(source.trim()),
+        ) else {
+            continue;
+        };
+        map[at] = mapped;
+    }
+    map
+}
+
+/// A `map` with `output` given `to` in place of what it had: the entries of
+/// the other outputs stay, in the order of [`MAPPED`].
+pub fn map_with(text: &str, output: &str, to: Mapped) -> String {
+    let mut map = read_map(text.as_bytes());
+    if let Some(at) = MAPPED.iter().position(|name| *name == output) {
+        map[at] = to;
+    }
+    let entries = MAPPED
+        .iter()
+        .zip(map)
+        .filter(|(_, m)| *m != Mapped::Nothing);
+    let words: Vec<String> = entries
+        .map(|(name, m)| format!("{name}={}", m.word()))
+        .collect();
+    words.join(" ")
+}
+
+/// The open input a `midi.in` node's `name` chooses: the one with that
+/// name, letters' case aside, else the first listed whose name holds it.
+/// Makes no memory, so it can run in a block.
+pub fn named(names: &[(u16, String)], want: &[u8]) -> Option<u16> {
+    let want = want.trim_ascii();
+    let same = |name: &str| name.as_bytes().eq_ignore_ascii_case(want);
+    let holds = |name: &str| {
+        let name = name.as_bytes();
+        want.len() <= name.len()
+            && name
+                .windows(want.len())
+                .any(|part| part.eq_ignore_ascii_case(want))
+    };
+    let found = names.iter().find(|(_, name)| same(name));
+    found
+        .or_else(|| names.iter().find(|(_, name)| holds(name)))
+        .map(|(device, _)| *device)
+}
+
 /// One thing played: a MIDI channel voice message, read into numbers.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Play {
@@ -207,6 +317,14 @@ struct Held {
     from: Vec<(u16, [u128; 16])>,
     bend: f32,
     controls: [f32; 128],
+    /// The velocity of each key while it is down on any channel, else 0.
+    velocity: [f32; 128],
+    /// Its `map` read, and a copy of the text it was read from, so that it
+    /// is read again only when the text changed. A copy and not the text
+    /// itself, which the block would then have to let go of.
+    map: [Mapped; 20],
+    map_text: [u8; MAP_TEXT],
+    map_len: usize,
     /// What it took but could not give in the block it was due: its
     /// `notes` output was full. It goes first in the next block.
     carry: Vec<Waiting>,
@@ -223,6 +341,10 @@ impl Default for Held {
             from: Vec::new(),
             bend: 0.0,
             controls: [0.0; 128],
+            velocity: [0.0; 128],
+            map: [Mapped::Nothing; 20],
+            map_text: [0; MAP_TEXT],
+            map_len: usize::MAX,
             carry: Vec::new(),
             midi: false,
             pedal: None,
@@ -326,6 +448,9 @@ pub struct Inbox {
     held: HashMap<String, Held>,
     /// The devices in the order `oj devices` lists them, by their numbers.
     pub listed: Vec<u16>,
+    /// The open devices' names, by their numbers, in the order listed: what
+    /// a `midi.in` node's `name` is looked for in.
+    pub names: Vec<(u16, String)>,
     counts: Counts,
 }
 
@@ -479,19 +604,27 @@ impl Inbox {
     /// Run one note source node: give the notes due for it on their frames,
     /// and its controllers' values on its value outputs.
     ///
-    /// Inputs: `midi.in` has `device`, `channel` and `cc`; `keys.in` has
-    /// `channel` and `cc`. Outputs: `notes`, `bend`, `wheel`, `sustain` and
-    /// `control`.
+    /// Inputs: `midi.in` has `device`, `channel`, `cc`, `name` and `map`;
+    /// `keys.in` has `channel` and `cc`. Outputs: `notes`, `bend`, `wheel`,
+    /// `sustain` and `control`, and on `midi.in` the [`MAPPED`] outputs.
     pub fn run(&mut self, node: &str, source: Source, step: &Step, io: &mut Io<'_>) {
         let skip = (source == Source::Midi) as usize;
         let value = |i: usize| step.ins.get(i).map_or(0.0, |input| io.value(input));
-        let device = match source {
+        let text = |i: usize| step.ins.get(i).map_or(&[][..], |input| &io.blob(input)[..]);
+        let number = match source {
             Source::Midi => value(0).round() as usize,
             Source::Keys => 0,
         };
         let channel = value(skip).round() as u8;
         let cc = (value(skip + 1).round() as usize).min(127);
-        let device = match device {
+        // A name chooses the device whatever number it has now; with none
+        // the number does, and 0 takes every device.
+        let name = match source {
+            Source::Midi => text(3),
+            Source::Keys => &[][..],
+        };
+        let device = match number {
+            _ if !name.trim_ascii().is_empty() => Some(named(&self.names, name)),
             0 => None,
             n => Some(self.listed.get(n - 1).copied()),
         };
@@ -499,6 +632,17 @@ impl Inbox {
             return;
         };
         held.midi = source == Source::Midi;
+        if source == Source::Midi {
+            let map = text(4);
+            // A text longer than the copy is read every block.
+            let same = held.map_len == map.len() && held.map_text.get(..map.len()) == Some(map);
+            if !same {
+                held.map = read_map(map);
+                let kept = map.len().min(MAP_TEXT);
+                held.map_text[..kept].copy_from_slice(&map[..kept]);
+                held.map_len = if kept == map.len() { kept } else { usize::MAX };
+            }
+        }
         let notes = step.outs.first().copied();
         let mut give = Give {
             held,
@@ -549,6 +693,16 @@ impl Inbox {
         for (slot, value) in outs.iter().skip(1).zip(values) {
             io.set_value(*slot, value);
         }
+        if source == Source::Midi {
+            for (slot, mapped) in outs.iter().skip(5).zip(held.map) {
+                let value = match mapped {
+                    Mapped::Nothing => 0.0,
+                    Mapped::Control(n) => held.controls[n as usize],
+                    Mapped::Key(n) => held.velocity[n as usize],
+                };
+                io.set_value(*slot, value);
+            }
+        }
     }
 
     /// What the inbox has done so far.
@@ -598,11 +752,13 @@ impl Give<'_> {
             Play::On(c, key, velocity) => {
                 self.room -= 1;
                 held.down(from, c, key);
+                held.velocity[key as usize] = velocity;
                 emit(voice(frame, 0x9, c, key, velocity));
             }
             Play::Off(c, key) => {
                 self.room -= 1;
                 held.up(c, 1 << key);
+                held.velocity[key as usize] = 0.0;
                 emit(voice(frame, 0x8, c, key, 0.0));
             }
             Play::Bend(_, amount) => held.bend = amount,
@@ -648,6 +804,7 @@ impl Give<'_> {
                 }
                 self.room -= 1;
                 held.up(c, 1 << key);
+                held.velocity[key as usize] = 0.0;
                 emit(voice(frame, 0x8, c, key, 0.0));
             }
         }
@@ -824,5 +981,37 @@ mod tests {
         assert_eq!(inbox.due.iter().map(|w| w.frame).collect::<Vec<_>>(), [200]);
         inbox.end();
         assert_eq!(inbox.counts().waiting, 0);
+    }
+
+    #[test]
+    fn a_map_gives_outputs_controllers_and_keys_and_leaves_out_what_it_does_not_understand() {
+        let map = read_map(b"k1=74 k2=71,f4=17; p1=n36 p2=n128 k9=3 x k3=-1 k1=75");
+        assert_eq!(map[0], Mapped::Control(75), "the last entry for k1 counts");
+        assert_eq!(map[1], Mapped::Control(71));
+        assert_eq!(map[11], Mapped::Control(17));
+        assert_eq!(map[12], Mapped::Key(36));
+        assert_eq!(map[13], Mapped::Nothing, "there is no key 128");
+        assert_eq!(map[2], Mapped::Nothing);
+        assert_eq!(read_map(b"\xff\xfe"), [Mapped::Nothing; 20]);
+        assert_eq!(
+            map_with("p1=n36 k1=74", "k3", Mapped::Control(20)),
+            "k1=74 k3=20 p1=n36"
+        );
+        assert_eq!(map_with("k1=74", "k1", Mapped::Key(40)), "k1=n40");
+    }
+
+    #[test]
+    fn a_name_finds_its_device_whole_first_then_by_a_part() {
+        let names = [
+            (3, "Arturia MiniLab 3 MIDI".to_string()),
+            (5, "MiniLab".to_string()),
+        ];
+        assert_eq!(named(&names, b"minilab"), Some(5), "the whole name first");
+        assert_eq!(
+            named(&names, b"  MINILAB 3 "),
+            Some(3),
+            "else a part, case aside"
+        );
+        assert_eq!(named(&names, b"Keystep"), None);
     }
 }

@@ -1,0 +1,154 @@
+/**
+ * The device and the controls of a `midi.in` on the core.
+ *
+ * The device row says which input the node hears (by its `name`, its number,
+ * or every one) and whether it is plugged in now, and opens the device
+ * browser to choose another. Below it the node's map is drawn as a
+ * controller: eight knobs, four faders and eight pads, each lit by what its
+ * output holds. A control the map gives shows its controller; one it does not
+ * is dim. Clicking a control waits for the next one the person touches on the
+ * device and binds it (`bind`); clicking again stops waiting; Alt-click takes
+ * it out of the map. Each binding is one step of undo.
+ *
+ * A MiniLab 3 (by its name, or the map its preset gives) is labelled as one:
+ * its preset map is the device-tested one the old MiniLab face read.
+ */
+
+import { memo, useEffect, useMemo, useState } from 'react';
+import { Button } from '@openjammer/oj-ui';
+import type { GraphNode } from '../../engine/types';
+import { useMIDIStore } from '../../store/midiStore';
+import { useCoreRuntime } from '../../core/coreRuntime';
+import { useCoreValue } from '../../core/useCoreValue';
+import { entryLabel, isMiniLab, mapWith, MAPPED_OUTPUTS, MINILAB3_MAP, nameMatches, readMap, type MappedOutput } from '../../core/coreControllers';
+import { quoteText } from '../../core/protocol';
+import './CoreControllerPanel.css';
+
+const KNOBS = MAPPED_OUTPUTS.slice(0, 8);
+const FADERS = MAPPED_OUTPUTS.slice(8, 12);
+const PADS = MAPPED_OUTPUTS.slice(12);
+
+const LABELS: Readonly<Record<string, string>> = { k: 'Knob', f: 'Fader', p: 'Pad' };
+
+/** One control: lit by its output's value while the map gives it. */
+const Control = memo(function Control({ node, output, entry, waiting, onPick }: {
+    node: string;
+    output: MappedOutput;
+    entry: string | undefined;
+    waiting: boolean;
+    onPick: (output: MappedOutput, forget: boolean) => void;
+}) {
+    // Only a given output is watched: the others hold nothing.
+    const raw = useCoreValue(entry ? `${node}.${output}` : null);
+    const value = entry ? Math.max(0, Math.min(1, Number(raw) || 0)) : 0;
+    const name = `${LABELS[output[0]!]} ${output.slice(1)}`;
+    const title = waiting
+        ? `${name}: touch a control on the device to bind it, or click to stop waiting`
+        : entry
+            ? `${name} (${output}) plays ${entryLabel(entry)}. Click to bind another control, Alt-click to take it out`
+            : `${name} (${output}) is not mapped. Click, then touch a control on the device to bind it`;
+    return <button
+        type="button"
+        className={`core-control core-control--${output[0]}${entry ? ' is-mapped' : ''}${waiting ? ' is-waiting' : ''}`}
+        style={{ '--core-control-value': value } as React.CSSProperties}
+        aria-label={title}
+        aria-pressed={waiting}
+        title={title}
+        data-core-control={output}
+        onClick={(event) => onPick(output, event.altKey)}
+    >
+        <span className="core-control__fill" aria-hidden="true" />
+        <span className="core-control__name">{output}</span>
+    </button>;
+});
+
+/** Which device a `midi.in` hears, and its controls. */
+export function ControllerPanel({ node }: { node: GraphNode }) {
+    const binding = useCoreRuntime((state) => state.binding);
+    const inputs = useMIDIStore((state) => state.inputs);
+    const data = node.data as Record<string, unknown>;
+    const name = typeof data.name === 'string' ? data.name : '';
+    const map = typeof data.map === 'string' ? data.map : '';
+    const device = typeof data.device === 'number' ? Math.round(data.device) : 0;
+    const given = useMemo(() => readMap(map), [map]);
+    const [waiting, setWaiting] = useState<MappedOutput | null>(null);
+
+    // The wait ends when the engine binds it, anyone takes it back, or the engine goes.
+    useEffect(() => {
+        if (!binding || !waiting) return undefined;
+        const ref = `${node.id}.${waiting}`;
+        const offBound = binding.session.on('bound', (bound) => bound === ref && setWaiting(null));
+        const offUnbound = binding.session.on('unbound', (unbound) => unbound === ref && setWaiting(null));
+        // An engine that went away waits for nothing this page asked.
+        const offStatus = binding.session.on('status', (now) => now !== 'live' && setWaiting(null));
+        return () => {
+            offBound();
+            offUnbound();
+            offStatus();
+        };
+    }, [binding, node.id, waiting]);
+
+    const names = useMemo(() => [...inputs.values()].map((input) => input.name), [inputs]);
+    // A number is the engine's own: an input before it that could not be opened is not listed here, and keeps its number.
+    const numbered = device > 0 ? [...inputs.values()].find((input) => input.number === device)?.name : undefined;
+    const heard = name ? names.find((n) => n.toLowerCase() === name.trim().toLowerCase()) ?? names.find((n) => nameMatches(name, n)) : numbered;
+    const plugged = name || device > 0 ? Boolean(heard) : names.length > 0;
+    const what = name ? name : device > 0 ? `Input ${device}` : 'Every device';
+    const state = plugged ? (heard && heard !== name ? `hears ${heard}` : 'plugged in') : name || device > 0 ? 'not plugged in' : 'no device plugged in';
+    const miniLab = isMiniLab(name) || map === MINILAB3_MAP;
+
+    const pick = (output: MappedOutput, forget: boolean) => {
+        if (!binding) return;
+        if (forget) {
+            // Its wait goes with it, or the next control touched would map it again.
+            if (waiting === output) {
+                setWaiting(null);
+                void binding.bindControl(`${node.id}.${output}`, false);
+            }
+            if (!given.has(output)) return;
+            void binding.setInput(node.id, 'map', quoteText(mapWith(map, output, null)), 'Unbind control');
+            return;
+        }
+        if (waiting === output) {
+            setWaiting(null);
+            void binding.bindControl(`${node.id}.${output}`, false);
+            return;
+        }
+        setWaiting(output);
+        void binding.bindControl(`${node.id}.${output}`).then((ok) => {
+            if (!ok) setWaiting(null);
+        });
+    };
+
+    const row = (outputs: readonly MappedOutput[], className: string) => <div className={`core-controls__row ${className}`}>
+        {outputs.map((output) => <Control
+            key={output}
+            node={node.id}
+            output={output}
+            entry={given.get(output)}
+            waiting={waiting === output}
+            onPick={pick}
+        />)}
+    </div>;
+
+    return <div className="core-controller" data-core-controller={miniLab ? 'minilab-3' : 'generic'}>
+        <div className="core-controller__device">
+            <span className="core-controller__name" title={name ? `Hears the device named ${name}` : undefined}>{what}</span>
+            <output className={`core-controller__state${plugged ? ' is-on' : ''}`} aria-live="polite">{state}</output>
+            <Button
+                variant="ghost"
+                className="core-controller__choose"
+                title="Choose the device this node hears"
+                onClick={() => useMIDIStore.getState().openBrowser(node.id)}
+            >
+                Choose…
+            </Button>
+        </div>
+        <div className="core-controls" role="group" aria-label={miniLab ? 'MiniLab 3 controls' : `${node.id} controls`}>
+            <span className="core-controls__label">{miniLab ? 'MiniLab 3' : 'Controls'}{waiting ? ' · touch a control' : ''}</span>
+            {row(KNOBS, 'core-controls__row--knobs')}
+            {row(FADERS, 'core-controls__row--faders')}
+            {row(PADS, 'core-controls__row--pads')}
+        </div>
+    </div>;
+}

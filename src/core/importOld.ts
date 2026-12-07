@@ -23,9 +23,10 @@ import { resolveVoiceFamily, type VoiceFamily } from '../audio/voiceSynth';
 import { getNodeDefinition } from '../engine/registry';
 import type { NodeType, Position } from '../engine/types';
 import { blobName, printBlobRef, sha256Hex } from './coreLive';
-import { faceValues, facesForType, kindForFaceData, OLD_TYPES_AS_LIVE_KIND, OLD_TYPES_WITHOUT_KIND } from './faces';
+import { faceValues, facesForType, kindForFaceData, OLD_TYPES_AS_LIVE_KIND, OLD_TYPES_AS_PANEL, OLD_TYPES_WITHOUT_KIND } from './faces';
 import { freeGroupKind, freePortName, portLine } from './coreGroups';
 import { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX } from './nodeKeys';
+import { MINILAB3_MAP } from './coreControllers';
 import { formatNumber, quoteText, splitRef, type Kind, type KindPort } from './protocol';
 
 /** One node of an old project, as either format writes it. */
@@ -407,7 +408,7 @@ export async function importOldProject(json: unknown, kinds: ReadonlyMap<string,
             continue;
         }
         const signal = signalOf(wire, from, to, fromOld, toOld);
-        const output = outputFor(kinds.get(from.kind), portWords(fromOld, wire.sourcePortId), signal);
+        const output = outputFor(kinds.get(from.kind), portWords(fromOld, wire.sourcePortId), signal, from.sets.has('map'));
         const toKind = kinds.get(to.kind);
         const input = output ? inputFor(toKind, wire.targetPortId, portWords(toOld, wire.targetPortId), output) : undefined;
         if (!output || !input) {
@@ -671,7 +672,7 @@ function panelPorts(container: OldNode, kind: string, ctx: PanelContext, report:
         } else {
             const from = wire ? made.get(wire.sourceNodeId) : undefined;
             const said = wire ? [wire.type, from?.old.ports.find((p) => p.id === wire.sourcePortId)?.type].find((t) => t === 'audio' || t === 'control') : undefined;
-            const spec = from && wire ? outputFor(kinds.get(from.kind), portWords(from.old, wire.sourcePortId), (said as Signal | undefined) ?? from.family ?? 'audio') : undefined;
+            const spec = from && wire ? outputFor(kinds.get(from.kind), portWords(from.old, wire.sourcePortId), (said as Signal | undefined) ?? from.family ?? 'audio', from.sets.has('map')) : undefined;
             if (from && spec) lead = { ref: `${from.id}.${spec.name}`, spec };
         }
         if (!lead) continue;
@@ -808,9 +809,15 @@ async function planNode(node: OldNode, { kinds, blobs, options, arithmetic }: Pl
         case 'minilab3-visual': {
             const channel = num(data.activeChannel);
             if (channel !== undefined && channel > 0) set('midi.in', 'channel', channel);
-            if (typeof data.deviceId === 'string' && data.deviceId) lost.push('the MIDI device; the engine plays its first input until the device input names another');
-            if (isRecord(data.learnedMappings) && Object.keys(data.learnedMappings).length) lost.push('the learned controls');
-            if (type.startsWith('minilab')) lost.push('the drawn MiniLab layout of pads and knobs');
+            if (type.startsWith('minilab')) {
+                // The MiniLab preset: heard by its name, its knobs, faders and pads by its map.
+                sets.set('name', quoteText('Minilab3'));
+                sets.set('map', quoteText(MINILAB3_MAP));
+                lost.push('the MiniLab is drawn as a row of knobs, faders and pads, not as the hardware');
+            } else if (typeof data.deviceId === 'string' && data.deviceId) {
+                lost.push('the MIDI device: the browser\'s id for it means nothing to the engine, so the node hears every input until a device is chosen on it');
+            }
+            if (isRecord(data.learnedMappings) && Object.keys(data.learnedMappings).length) lost.push('the learned controls: bind them again on the node');
             return plan('midi.in');
         }
         case 'instrument':
@@ -915,7 +922,7 @@ async function planNode(node: OldNode, { kinds, blobs, options, arithmetic }: Pl
             return plan(kind, family);
         }
         default: {
-            const reason = OLD_TYPES_WITHOUT_KIND[type];
+            const reason = OLD_TYPES_WITHOUT_KIND[type] ?? OLD_TYPES_AS_PANEL[type];
             if (reason) return { why: reason };
             return { why: `the old app's ${node.type} node has no core kind` };
         }
@@ -980,9 +987,15 @@ function portWords(node: OldNode | undefined, portId: string): string {
     return `${local} ${port?.name ?? ''}`.toLowerCase();
 }
 
-function outputFor(kind: Kind | undefined, oldPort: string, signal: Signal): KindPort | undefined {
+function outputFor(kind: Kind | undefined, oldPort: string, signal: Signal, mapped = false): KindPort | undefined {
     if (!kind) return undefined;
     if (signal === 'audio') return kind.out.find((p) => p.flow === 'stream');
+    // A MiniLab's knob, fader or pad is the output its map gives (`knob-3` -> `k3`).
+    const control = mapped ? /\b(knob|fader|pad)-(\d)\b/.exec(oldPort) : null;
+    if (control) {
+        const port = kind.out.find((p) => p.name === `${control[1]![0]}${control[2]}`);
+        if (port) return port;
+    }
     const hint = OUTPUT_HINTS.find(([re]) => re.test(oldPort))?.[1];
     if (hint) {
         const port = kind.out.find((p) => p.name === hint);

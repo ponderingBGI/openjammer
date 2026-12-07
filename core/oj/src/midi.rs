@@ -75,8 +75,10 @@ pub enum Change {
     Opened(u16, String, rtrb::Consumer<Message>, Arc<AtomicBool>),
     /// An input went away.
     Closed(u16),
-    /// The inputs in the order `oj devices` lists them, by number.
-    Listed(Vec<u16>),
+    /// The inputs in the order `oj devices` lists them, by number, and
+    /// their names in the same order; and whether they were being opened
+    /// when they were listed, or only listed.
+    Listed(Vec<u16>, Vec<String>, bool),
     /// The MIDI system could not be used.
     Problem(String),
 }
@@ -88,6 +90,11 @@ pub enum Seen {
     Opened(u16, String),
     /// An input went away.
     Closed(u16, String),
+    /// While no input is opened, an input came: its place in the list
+    /// (from 1) and its name.
+    Plugged(usize, String),
+    /// An input that was not open went away: its name.
+    Unplugged(String),
     /// The MIDI system or an input could not be used.
     Problem(String),
 }
@@ -101,30 +108,51 @@ pub struct Midi {
     pub names: BTreeMap<u16, String>,
     /// The inputs in the order `oj devices` lists them.
     pub listed: Vec<u16>,
+    /// The names of the inputs in [`Midi::listed`], in its order, whether
+    /// they are open or not.
+    pub listed_names: Vec<String>,
     /// The moment the times of messages are counted from.
     pub epoch: Instant,
     stop: Arc<AtomicBool>,
+    /// Whether the inputs are opened, or only listed.
+    opening: Arc<AtomicBool>,
 }
 
 impl Midi {
-    /// Start looking for inputs with the backend `make` makes.
-    pub fn start(make: Maker) -> Midi {
+    /// Start looking for inputs with the backend `make` makes: opening
+    /// them, or (`open` false) only listing them until [`Midi::open`].
+    pub fn start(make: Maker, open: bool) -> Midi {
         let (tell, changes) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
+        let opening = Arc::new(AtomicBool::new(open));
         let epoch = Instant::now();
         let stopped = stop.clone();
+        let opens = opening.clone();
         std::thread::Builder::new()
             .name("oj midi".into())
-            .spawn(move || look(make(), epoch, &tell, &stopped))
+            .spawn(move || look(make(), epoch, &tell, &stopped, &opens))
             .ok();
         Midi {
             changes,
             rings: Vec::new(),
             names: BTreeMap::new(),
             listed: Vec::new(),
+            listed_names: Vec::new(),
             epoch,
             stop,
+            opening,
         }
+    }
+
+    /// Open the inputs from now on, those listed already and those that
+    /// come: a `midi.in` wants them.
+    pub fn open(&self) {
+        self.opening.store(true, Ordering::Relaxed);
+    }
+
+    /// Whether the inputs are opened, or only listed.
+    pub fn opens(&self) -> bool {
+        self.opening.load(Ordering::Relaxed)
     }
 
     /// What changed since this was last asked. The engine's view of the
@@ -143,7 +171,33 @@ impl Midi {
                     let name = self.names.remove(&device).unwrap_or_default();
                     seen.push(Seen::Closed(device, name));
                 }
-                Change::Listed(listed) => self.listed = listed,
+                Change::Listed(listed, names, opening) => {
+                    // Opened inputs are told as they open and close. What
+                    // was only listed is told from the list: one that came
+                    // while they were only listed, and one that went while
+                    // it was not open, though opening began since.
+                    let mut was: Vec<(u16, &String)> = self
+                        .listed
+                        .iter()
+                        .copied()
+                        .zip(&self.listed_names)
+                        .collect();
+                    let mut new = Vec::new();
+                    for (n, name) in names.iter().enumerate() {
+                        match was.iter().position(|(_, w)| *w == name) {
+                            Some(at) => {
+                                was.remove(at);
+                            }
+                            None if !opening => new.push(Seen::Plugged(n + 1, name.clone())),
+                            None => {}
+                        }
+                    }
+                    let gone = was.into_iter().filter(|(device, _)| *device == UNOPENED);
+                    seen.extend(gone.map(|(_, name)| Seen::Unplugged(name.clone())));
+                    seen.extend(new);
+                    self.listed = listed;
+                    self.listed_names = names;
+                }
                 Change::Problem(problem) => seen.push(Seen::Problem(problem)),
             }
         }
@@ -175,11 +229,17 @@ impl Drop for Midi {
 }
 
 /// The looking thread: open what was plugged in, let go of what went away.
-fn look(mut backend: Box<dyn Backend>, epoch: Instant, tell: &Sender<Change>, stop: &AtomicBool) {
+fn look(
+    mut backend: Box<dyn Backend>,
+    epoch: Instant,
+    tell: &Sender<Change>,
+    stop: &AtomicBool,
+    opening: &AtomicBool,
+) {
     // The open inputs by id: the number each was given, and its connection.
     let mut open: BTreeMap<String, (u16, Connection)> = BTreeMap::new();
     let mut next = 0u16;
-    let mut listed = Vec::new();
+    let mut listed = (Vec::new(), Vec::new());
     // Problems already said, so that each is said once and not every time
     // the inputs are looked at.
     let mut said = std::collections::BTreeSet::new();
@@ -200,8 +260,10 @@ fn look(mut backend: Box<dyn Backend>, epoch: Instant, tell: &Sender<Change>, st
                     stays
                 });
                 let mut opened = Vec::new();
+                // Until a node wants them, inputs are listed and none is opened.
+                let opens = opening.load(Ordering::Relaxed);
                 for input in &inputs {
-                    if open.contains_key(&input.id) {
+                    if !opens || open.contains_key(&input.id) {
                         continue;
                     }
                     let (ring, reader) = rtrb::RingBuffer::new(RING);
@@ -226,9 +288,10 @@ fn look(mut backend: Box<dyn Backend>, epoch: Instant, tell: &Sender<Change>, st
                     .iter()
                     .map(|input| open.get(&input.id).map_or(UNOPENED, |(device, _)| *device))
                     .collect();
-                if now != listed {
-                    listed.clone_from(&now);
-                    if tell.send(Change::Listed(now)).is_err() {
+                let names: Vec<String> = inputs.iter().map(|input| input.name.clone()).collect();
+                if (&now, &names) != (&listed.0, &listed.1) {
+                    listed = (now.clone(), names.clone());
+                    if tell.send(Change::Listed(now, names, opens)).is_err() {
                         return;
                     }
                 }
@@ -483,7 +546,7 @@ mod tests {
     #[test]
     fn a_full_ring_is_said_once_its_messages_are_taken() {
         let devices = Virtual::default();
-        let mut midi = Midi::start(devices.maker());
+        let mut midi = Midi::start(devices.maker(), true);
         devices.plug("Alpha");
         let started = Instant::now();
         while !devices.is_open("Alpha") || midi.names.is_empty() {
@@ -513,12 +576,14 @@ mod tests {
         let (tell, told) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
         let stopped = stop.clone();
-        let looking =
-            std::thread::spawn(move || look(Box::new(Fake), Instant::now(), &tell, &stopped));
+        let looking = std::thread::spawn(move || {
+            let opening = AtomicBool::new(true);
+            look(Box::new(Fake), Instant::now(), &tell, &stopped, &opening)
+        });
         let mut changes = Vec::new();
         let listed = loop {
             match told.recv_timeout(Duration::from_secs(10)).expect("told") {
-                Change::Listed(listed) => break listed,
+                Change::Listed(listed, ..) => break listed,
                 other => changes.push(other),
             }
         };
@@ -543,5 +608,41 @@ mod tests {
         assert!(!opened.contains(&listed[0]));
         assert_eq!(opened.len(), 3, "{opened:?}");
         assert_eq!(listed[1..], opened[..]);
+    }
+
+    #[test]
+    fn an_input_only_listed_that_went_is_told_though_opening_began() {
+        let (tell, changes) = mpsc::channel();
+        let mut midi = Midi {
+            changes,
+            rings: Vec::new(),
+            names: BTreeMap::new(),
+            listed: Vec::new(),
+            listed_names: Vec::new(),
+            epoch: Instant::now(),
+            stop: Arc::new(AtomicBool::new(false)),
+            opening: Arc::new(AtomicBool::new(false)),
+        };
+        let list = |listed: Vec<u16>, names: &[&str], opening: bool| {
+            let names = names.iter().map(ToString::to_string).collect();
+            tell.send(Change::Listed(listed, names, opening)).unwrap();
+        };
+        list(vec![UNOPENED], &["Alpha"], false);
+        assert_eq!(midi.changes(), [Seen::Plugged(1, "Alpha".into())]);
+        // Alpha goes and Bravo comes, and a midi.in asks for the inputs to
+        // be opened before that list is read: both are still told.
+        list(vec![UNOPENED], &["Bravo"], false);
+        midi.open();
+        assert_eq!(
+            midi.changes(),
+            [
+                Seen::Unplugged("Alpha".into()),
+                Seen::Plugged(1, "Bravo".into())
+            ]
+        );
+        // An input opened is told as it opens and closes, not from the list.
+        list(vec![0], &["Bravo"], true);
+        list(Vec::new(), &[], true);
+        assert_eq!(midi.changes(), []);
     }
 }

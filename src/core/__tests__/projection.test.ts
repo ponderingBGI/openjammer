@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { KNOWN_PLUGIN_IDS } from '../../engine/types';
-import { FACE_TABLE, OLD_TYPES_AS_LIVE_KIND, OLD_TYPES_WITHOUT_KIND, faceForKind } from '../faces';
+import { FACE_TABLE, OLD_TYPES_AS_LIVE_KIND, OLD_TYPES_AS_PANEL, OLD_TYPES_WITHOUT_KIND, faceForKind } from '../faces';
+import { isMappedOutput, MINILAB3_MAP } from '../coreControllers';
 import { LIVE_FACES } from '../liveFaces';
 import { lastPerInput } from '../coreGraph';
 import {
@@ -66,8 +67,16 @@ describe('the face table', () => {
             const faced = FACE_TABLE.some((entry) => entry.type === type);
             const live = type in OLD_TYPES_AS_LIVE_KIND;
             const listed = type in OLD_TYPES_WITHOUT_KIND;
-            expect([faced, live, listed].filter(Boolean), `${type}: faced=${faced} live=${live} listed=${listed}`).toHaveLength(1);
+            const panel = type in OLD_TYPES_AS_PANEL;
+            expect([faced, live, listed, panel].filter(Boolean), `${type}: faced=${faced} live=${live} listed=${listed} panel=${panel}`).toHaveLength(1);
         }
+        for (const entry of Object.values(OLD_TYPES_AS_LIVE_KIND)) {
+            for (const port of Object.keys(entry!.texts ?? {})) {
+                expect(KINDS.get(entry!.kind)!.in.find((p) => p.name === port), `${entry!.kind}.${port}`).toMatchObject({ flow: 'value', type: 'text' });
+            }
+        }
+        // A MiniLab 3 is a midi.in that hears it by its name, with its preset map.
+        expect(kindForNewNode('minilab-3')).toMatchObject({ kind: 'midi.in', startTexts: { name: 'Minilab3', map: MINILAB3_MAP } });
         for (const entry of Object.values(OLD_TYPES_AS_LIVE_KIND)) {
             expect(KINDS.has(entry!.kind), entry!.kind).toBe(true);
             for (const [port, value] of Object.entries(entry!.sets ?? {})) {
@@ -87,6 +96,21 @@ describe('the face table', () => {
         expect(kindForNewNode('subtract')).toMatchObject({ kind: 'audio.subtract' });
     });
 
+    it('shows the knob, fader and pad outputs of a midi.in that its map gives or a wire reads, and no others', () => {
+        const slice = projectGraph(model([
+            'node m midi.in map="k1=74 p2=n37"',
+            'node plain midi.in',
+            'node g ctl.lfo',
+            'wire plain.f3 -> g.rate',
+        ]), emptyOverlay());
+        const outputs = (id: string) => slice.nodes.get(id)!.ports.filter((p) => p.direction === 'output').map((p) => corePortName(p.id));
+        expect(outputs('m')).toEqual(['notes', 'bend', 'wheel', 'sustain', 'control', 'k1', 'p2']);
+        expect(outputs('plain')).toEqual(['notes', 'bend', 'wheel', 'sustain', 'control', 'f3']);
+        // The MiniLab preset gives all twenty.
+        const mini = projectGraph(model([`node mini midi.in name="Minilab3" map="${MINILAB3_MAP}"`]), emptyOverlay());
+        expect(mini.nodes.get('mini')!.ports.filter((p) => p.direction === 'output')).toHaveLength(25);
+    });
+
     it('draws every kind the engine has as a usable node: a face of its own or the generic face from its manifest', () => {
         const ids = [...KINDS.keys()];
         // The new instruments, sound in, recording and looping are among them.
@@ -98,7 +122,8 @@ describe('the face table', () => {
             const kind = KINDS.get(id)!;
             expect(node.data.pluginLoadError, id).toBeUndefined();
             // Every port, in order, under a socket id unique on the node that names its core port.
-            expect(node.ports.map((p) => corePortName(p.id)), id).toEqual([...kind.in, ...kind.out].map((p) => p.name));
+            // A midi.in's knob, fader and pad outputs show only as its map gives them (below).
+            expect(node.ports.map((p) => corePortName(p.id)), id).toEqual([...kind.in, ...kind.out.filter((p) => !isMappedOutput(id, p.name))].map((p) => p.name));
             expect(new Set(node.ports.map((p) => p.id)).size, id).toBe(node.ports.length);
             if (faceForKind(id)) expect(node.pluginId, id).toBeUndefined();
             else expect(node.pluginId, id).toBe(`core:${id}`);

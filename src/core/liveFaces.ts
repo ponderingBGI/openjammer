@@ -18,7 +18,7 @@ export interface LiveFace {
 
 export const LIVE_FACES: Readonly<Record<string, LiveFace>> = {
     'keys.in': { extraHeight: 150, width: 300 },
-    'midi.in': { extraHeight: 172, width: 300 },
+    'midi.in': { extraHeight: 300, width: 300 },
     'audio.poly': { extraHeight: 40 },
     'audio.voice': { extraHeight: 80 },
     'audio.sampler': { extraHeight: 40 },

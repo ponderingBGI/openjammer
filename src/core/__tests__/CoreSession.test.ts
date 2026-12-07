@@ -58,6 +58,11 @@ class FakeEngine {
         if (line === 'transport' || line === 'transport clock') return ['transport clock playing position=4 frame=96000', 'ok'];
         if (line === 'sync') return ['stamped 1.0@p ... node lfo ctl.lfo', 'layout stamped 1.0@p ... node lfo place', 'ok'];
         if (this.refuse.has(line)) return [`why ${line} is not allowed`, 'refused'];
+        if (line === 'blobs') return [`stored ${'a'.repeat(64)} 1200 here "kick.wav" s.sample,t.sample`, `stored ${'b'.repeat(64)} 0 missing "" -`, 'ok'];
+        if (line === 'notes') return ['notes taken=0 late=0 most_late_ms=0 waiting=0', 'midi 1 "Minilab3 MIDI"', 'midi 2 "Launch \\"key\\""', 'ok'];
+        if (line.startsWith('keep ')) return [line.endsWith(' 3') ? `kept ${line.split(' ')[1]}` : `keeping ${line.split(' ')[1]}`, 'ok'];
+        if (line.startsWith('bind ')) return [`binding ${line.slice(5)}`, 'ok'];
+        if (line.startsWith('blob ')) return ['ok'];
         if (line.startsWith('set ')) {
             const [, ref] = line.split(' ');
             return [`op ${line}`, `undo unset ${ref}`, 'ok'];
@@ -176,6 +181,67 @@ describe('CoreSession', () => {
         ]);
         expect(session.values.get('lfo.value')).toBe('0.5');
         expect(session.layout.nodes.get('lfo')!.kind).toBe('place');
+    });
+
+    it('lists the library, keeps bytes, binds controls and lists the MIDI inputs, and hands on their news', async () => {
+        const engine = new FakeEngine();
+        const session = new CoreSession({ url: 'ws://x', word: 'secret', socket: engine.open });
+        await session.connect();
+        const door = engine.doors[0]!;
+        expect(await session.blobs()).toEqual([
+            { hash: 'a'.repeat(64), size: 1200, where: 'here', name: 'kick.wav', readers: ['s.sample', 't.sample'] },
+            { hash: 'b'.repeat(64), size: 0, where: 'missing', name: '', readers: [] },
+        ]);
+        expect(await session.midiInputs()).toEqual([{ n: 1, name: 'Minilab3 MIDI' }, { n: 2, name: 'Launch "key"' }]);
+        // Bytes the engine has already are not sent again; others follow in pieces.
+        const hash = 'c'.repeat(64);
+        expect((await session.keepBlob(hash, new Uint8Array(3))).ok).toBe(true);
+        expect(door.heard.filter((line) => line.startsWith('blob '))).toEqual([]);
+        expect((await session.keepBlob(hash, new Uint8Array(4))).ok).toBe(true);
+        expect(door.heard.filter((line) => line.startsWith('blob '))).toHaveLength(1);
+        expect((await session.bind('m.k3')).lines).toEqual([{ head: 'binding', rest: 'm.k3' }]);
+        expect(door.heard.at(-1)).toBe('bind m.k3');
+        await session.bind('m.k3', false);
+        expect(door.heard.at(-1)).toBe('bind m.k3 off');
+        const seen: string[] = [];
+        session.on('kept', (h) => seen.push(`kept ${h}`));
+        session.on('bound', (ref, entry, undo) => seen.push(`bound ${ref} ${entry} [${undo}]`));
+        session.on('unbound', (ref) => seen.push(`unbound ${ref}`));
+        door.say(`kept ${hash}`);
+        door.say('bound m.k3 21 set m.map "k1=74 k2=71"');
+        door.say('unbound m.p1');
+        expect(seen).toEqual([`kept ${hash}`, 'bound m.k3 21 [set m.map "k1=74 k2=71"]', 'unbound m.p1']);
+    });
+
+    it('sends the bytes of a keep when the kept said meanwhile is of another hash', async () => {
+        const engine = new FakeEngine();
+        const other = 'a'.repeat(64);
+        const hash = 'd'.repeat(64);
+        const answer = engine.answer.bind(engine);
+        // Another client's upload of `other` ends while this one asks to keep `hash`.
+        engine.answer = (line) => (line.startsWith(`keep ${hash} `) ? [`kept ${other}`, `keeping ${hash}`, 'ok'] : answer(line));
+        const session = new CoreSession({ url: 'ws://x', word: 'secret', socket: engine.open });
+        await session.connect();
+        const door = engine.doors[0]!;
+        const kept: string[] = [];
+        session.on('kept', (h) => kept.push(h));
+        expect((await session.keepBlob(hash, new Uint8Array(4))).ok).toBe(true);
+        expect(door.heard.filter((line) => line.startsWith(`blob ${hash} `))).toHaveLength(1);
+        expect(kept).toEqual([other]);
+    });
+
+    it('hears inputs plugged and unplugged while only listed, and leaves out one that could not be opened', async () => {
+        const engine = new FakeEngine();
+        const answer = engine.answer.bind(engine);
+        engine.answer = (line) => (line === 'notes' ? ['notes taken=0 late=0 most_late_ms=0 waiting=0', 'midi 1 "(not open)"', 'midi 2 "Keys"', 'ok'] : answer(line));
+        const session = new CoreSession({ url: 'ws://x', word: 'secret', socket: engine.open });
+        await session.connect();
+        expect(await session.midiInputs()).toEqual([{ n: 2, name: 'Keys' }]);
+        const seen: string[] = [];
+        session.on('midi', (opened, name, n) => seen.push(`${opened} ${name} ${n}`));
+        engine.doors[0]!.say('midi plugged 1 "Keys"');
+        engine.doors[0]!.say('midi unplugged "Keys"');
+        expect(seen).toEqual(['true Keys 1', 'false Keys undefined']);
     });
 
     it('keeps the transport lines said to everyone out of other answers, and gives them to a transport request', async () => {

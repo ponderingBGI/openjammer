@@ -4019,6 +4019,151 @@ fn two_clients_that_send_the_same_bytes_at_once_do_not_spoil_each_other() {
 }
 
 #[test]
+fn blobs_lists_the_project_library_and_keep_adds_to_it_without_naming() {
+    use std::io::{BufRead, Write};
+    let scratch = Scratch::new("blob-library");
+    let kick = wav_file(1, 48_000, false, &[0.5; 100]);
+    let snare = wav_file(1, 48_000, false, &[0.25; 100]);
+    let (kick_hex, snare_hex) = (
+        oj::hash::hex(&oj::hash::of(&kick)),
+        oj::hash::hex(&oj::hash::of(&snare)),
+    );
+    let lost = "1".repeat(64);
+    let shared_only = oj::hash::hex(&oj::hash::of(b"another project's"));
+    let patch = scratch.write(
+        "song.oj",
+        &format!("{SAMPLER}set s.sample blob:{kick_hex}:kick.wav\nnode t audio.sample sample=blob:{lost}:gone.wav\n"),
+    );
+    std::fs::create_dir_all(format!("{patch}.blobs")).unwrap();
+    std::fs::write(format!("{patch}.blobs/{kick_hex}"), &kick).unwrap();
+    std::fs::write(format!("{patch}.blobs/{snare_hex}"), &snare).unwrap();
+    let shared = scratch.0.join("shared");
+    std::fs::create_dir_all(&shared).unwrap();
+    std::fs::write(shared.join(&shared_only), b"another project's").unwrap();
+    let _serving = Serving::start_with(&[("OJ_BLOBS", &shared.display().to_string())], &patch, &[]);
+    until("it answers", || oj(&["tell", &patch, "check"]).ok);
+
+    // What the patch names, wherever it lies, and every file beside it; not
+    // the shared folder's other files.
+    let ran = oj(&["tell", &patch, "blobs"]);
+    assert!(ran.ok, "{}", ran.out);
+    let mut expected = vec![
+        format!(
+            "stored {kick_hex} {} here \"kick.wav\" s.sample",
+            kick.len()
+        ),
+        format!("stored {snare_hex} {} here \"\" -", snare.len()),
+        format!("stored {lost} 0 missing \"gone.wav\" t.sample"),
+    ];
+    expected.sort_by(|a, b| a.split(' ').nth(1).cmp(&b.split(' ').nth(1)));
+    expected.push("ok".to_string());
+    assert_eq!(ran.out.lines().collect::<Vec<_>>(), expected);
+    // A file the patch does not name is listed and not handed out.
+    assert!(!oj(&["tell", &patch, &format!("fetch {snare_hex}")]).ok);
+
+    // `keep` takes bytes no input names, from the client that said it.
+    let hat = wav_file(1, 48_000, false, &[0.125; 100]);
+    let hat_hex = oj::hash::hex(&oj::hash::of(&hat));
+    let (read, mut write) = oj::serve::connect(Path::new(&patch)).unwrap();
+    let mut read = std::io::BufReader::new(read);
+    let mut ask = |line: &str| {
+        write.write_all(format!("{line}\n").as_bytes()).unwrap();
+        write.flush().unwrap();
+        let mut said = Vec::new();
+        loop {
+            let mut answer = String::new();
+            let read_bytes = read.read_line(&mut answer).unwrap();
+            assert!(
+                read_bytes > 0,
+                "the server closed the connection before ok or refused"
+            );
+            let answer = answer.trim_end().to_string();
+            if answer == "ok" || answer == "refused" {
+                return (answer == "ok", said);
+            }
+            said.push(answer);
+        }
+    };
+    let piece = format!("blob {hat_hex} {} 0 {}", hat.len(), oj::ws::base64(&hat));
+    let (ok, said) = ask(&piece);
+    assert!(
+        !ok && said.iter().any(|l| l.contains("does not lack")),
+        "{said:?}"
+    );
+    assert!(!ask(&format!("keep {hat_hex} 300000000")).0, "too large");
+    assert_eq!(
+        ask(&format!("keep {hat_hex} {}", hat.len())),
+        (true, vec![format!("keeping {hat_hex}")])
+    );
+    assert_eq!(ask(&piece), (true, vec![format!("kept {hat_hex}")]));
+    assert_eq!(
+        std::fs::read(format!("{patch}.blobs/{hat_hex}")).unwrap(),
+        hat
+    );
+    assert_eq!(
+        ask(&format!("keep {hat_hex} {}", hat.len())),
+        (true, vec![format!("kept {hat_hex}")]),
+        "it is there"
+    );
+    // Other bytes than the hash names are let go, and the wait with them.
+    let other = oj::hash::hex(&oj::hash::of(b"wanted"));
+    assert!(ask(&format!("keep {other} 4")).0);
+    assert!(!ask(&format!("blob {other} 4 0 AAAAAA==")).0);
+    assert!(!ask(&format!("blob {other} 6 0 {}", oj::ws::base64(b"wanted"))).0);
+    assert!(oj(&["tell", &patch, "blobs"])
+        .out
+        .contains(&format!("stored {hat_hex} {} here", hat.len())));
+}
+
+#[test]
+fn an_edit_between_the_pieces_of_a_kept_blob_lets_none_of_them_go() {
+    use std::io::{BufRead, Write};
+    let scratch = Scratch::new("blob-keep-edit");
+    let patch = scratch.write("song.oj", SAMPLER);
+    let _serving = Serving::start_with(&[("OJ_BLOBS", "")], &patch, &[]);
+    until("it answers", || oj(&["tell", &patch, "check"]).ok);
+    let hat = wav_file(1, 48_000, false, &[0.125; 100]);
+    let hex = oj::hash::hex(&oj::hash::of(&hat));
+    let (read, mut write) = oj::serve::connect(Path::new(&patch)).unwrap();
+    let mut read = std::io::BufReader::new(read);
+    let mut ask = |line: &str| {
+        write.write_all(format!("{line}\n").as_bytes()).unwrap();
+        write.flush().unwrap();
+        let mut said = Vec::new();
+        loop {
+            let mut answer = String::new();
+            let read_bytes = read.read_line(&mut answer).unwrap();
+            assert!(
+                read_bytes > 0,
+                "the server closed the connection before ok or refused"
+            );
+            let answer = answer.trim_end().to_string();
+            if answer == "ok" || answer == "refused" {
+                return (answer == "ok", said);
+            }
+            said.push(answer);
+        }
+    };
+    assert!(ask(&format!("keep {hex} {}", hat.len())).0);
+    let half = hat.len() / 2;
+    let (ok, said) = ask(&format!(
+        "blob {hex} {} 0 {}",
+        hat.len(),
+        oj::ws::base64(&hat[..half])
+    ));
+    assert!(ok, "{said:?}");
+    // Someone edits the patch while the bytes are on their way.
+    assert!(oj(&["tell", &patch, "node more ctl.lfo"]).ok);
+    let (ok, said) = ask(&format!(
+        "blob {hex} {} {half} {}",
+        hat.len(),
+        oj::ws::base64(&hat[half..])
+    ));
+    assert!(ok && said.contains(&format!("kept {hex}")), "{said:?}");
+    assert_eq!(std::fs::read(format!("{patch}.blobs/{hex}")).unwrap(), hat);
+}
+
+#[test]
 fn a_blob_set_on_one_side_is_fetched_from_the_other_that_has_its_bytes() {
     let scratch = Scratch::new("blob-order");
     let bytes = wav_file(1, 48_000, false, &[0.5; 100]);

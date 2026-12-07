@@ -18,6 +18,7 @@
  */
 
 import { liveFaceOf } from './liveFaces';
+import { hiddenOutputCount, shownOutputs } from './coreControllers';
 import type { Connection, ConnectionType, GraphNode, NodeCategory, NodeDefinition, NodeType, PortDefinition, Position } from '../engine/types';
 import type { ParamDecl } from '../engine/manifest';
 import { AI_MANIFEST_PARAMS_KEY } from '../engine/dynamicRegistry';
@@ -185,12 +186,14 @@ export function portsOf(model: CoreModel, id: string): PortDefinition[] {
     const kind = node ? model.kinds.get(node.kind) : undefined;
     if (kind) {
         const inputs = new Set(kind.in.map((port) => port.name));
+        // A `midi.in` shows the knob, fader and pad outputs its map gives or a wire reads.
+        const outputs = shownOutputs(kind.id, kind.out, writtenText(model, id, 'map'), (output) => readsOutput(model, `${id}.${output}`));
         return [
             ...kind.in.map((port): PortDefinition => {
                 const follows = followedOutput(model, id, port);
                 return { id: port.name, name: title(port.name), type: connectionTypeOf(port), direction: 'input', ...(follows ? { follows } : {}) };
             }),
-            ...kind.out.map((port): PortDefinition => ({ id: outputSocketId(port.name, inputs), name: title(port.name), type: connectionTypeOf(port), direction: 'output' })),
+            ...outputs.map((port): PortDefinition => ({ id: outputSocketId(port.name, inputs), name: title(port.name), type: connectionTypeOf(port), direction: 'output' })),
         ];
     }
     const ins = new Set<string>();
@@ -203,6 +206,24 @@ export function portsOf(model: CoreModel, id: string): PortDefinition[] {
         ...[...ins].map((name): PortDefinition => ({ id: name, name: title(name), type: 'universal', direction: 'input' })),
         ...[...outs].map((name): PortDefinition => ({ id: outputSocketId(name, ins), name: title(name), type: 'universal', direction: 'output' })),
     ];
+}
+
+/** The text a text input of the patch holds, unquoted, or `''`. */
+function writtenText(model: CoreModel, id: string, port: string): string {
+    const written = model.patch.nodes.get(id)?.sets.get(port);
+    if (!written) return '';
+    try {
+        const value = parseConst(written);
+        return value.type === 'text' ? value.value : '';
+    } catch {
+        return '';
+    }
+}
+
+/** Whether a wire reads an output (`node.output`). */
+function readsOutput(model: CoreModel, ref: string): boolean {
+    for (const from of model.patch.wires.values()) if (from === ref) return true;
+    return false;
 }
 
 /** The constant text an input holds now: the overlay's, then the patch's. */
@@ -301,7 +322,7 @@ const MANY_DIALS = 24;
 
 /** The height of the live outputs list under a face (`CoreOutputs`). */
 function outputsHeight(kind: Kind | undefined): number {
-    const shown = kind?.out.filter((port) => port.flow === 'value').length ?? 0;
+    const shown = (kind?.out.filter((port) => port.flow === 'value').length ?? 0) - (kind ? hiddenOutputCount(kind) : 0);
     return shown ? 14 + 22 * shown : 0;
 }
 
@@ -316,7 +337,7 @@ function genericHeight(kind: Kind): number {
     const rows = kind.in.filter((port) => isTextInput(port) || isColourInput(port) || isBytesInput(port)).length;
     // Trigger buttons wrap, about four to a row of a 200 px card.
     const triggers = Math.ceil(triggerInputs(kind).length / 4);
-    return 40 + 32 * Math.max(1, kind.in.length, kind.out.length) + 95 * Math.ceil(dials / 3) + 36 * rows + 32 * triggers + outputsHeight(kind) + 24;
+    return 40 + 32 * Math.max(1, kind.in.length, kind.out.length - hiddenOutputCount(kind)) + 95 * Math.ceil(dials / 3) + 36 * rows + 32 * triggers + outputsHeight(kind) + 24;
 }
 
 function sizeOf(model: CoreModel, id: string): { width: number; height: number } {
@@ -638,10 +659,14 @@ export function addNodeLines(
     position: Position | undefined,
     sets: ReadonlyMap<string, number> = new Map(),
     reserved: ReadonlySet<string> = new Set(),
+    texts: ReadonlyMap<string, string> = new Map(),
 ): { id: string; lines: string[] } {
     const id = freeId(model, kind, reserved);
     const spec = model.kinds.get(kind);
-    const words = [...sets].map(([port, value]) => `${port}=${formatNumber(clampToPort(spec, port, value))}`);
+    const words = [
+        ...[...sets].map(([port, value]) => `${port}=${formatNumber(clampToPort(spec, port, value))}`),
+        ...[...texts].map(([port, text]) => `${port}=${quoteText(text)}`),
+    ];
     return {
         id,
         lines: [
@@ -655,7 +680,7 @@ export function addNodeLines(
 export function kindForNewNode(type: NodeType, initialData: Readonly<Record<string, unknown>> = {}): FaceEntry | Refusal {
     const rows = facesForType(type);
     const live = OLD_TYPES_AS_LIVE_KIND[type];
-    if (!rows.length && live) return { kind: live.kind, type, bind: [], unbound: live.lacks, ...(live.sets ? { start: live.sets } : {}) };
+    if (!rows.length && live) return { kind: live.kind, type, bind: [], unbound: live.lacks, ...(live.sets ? { start: live.sets } : {}), ...(live.texts ? { startTexts: live.texts } : {}) };
     if (!rows.length) return { refused: `${getNodeDefinition(type).name} has no core kind yet` };
     const first = rows[0]!;
     if (!first.identity) return first;
