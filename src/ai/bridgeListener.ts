@@ -45,6 +45,20 @@ export function bridgeAnswer(applied: AppliedToolResult): { ok: boolean; data?: 
     return applied.ok ? { ok: true, data } : { ok: false, error: `${applied.summary}${applied.data !== undefined ? `\n${JSON.stringify(applied.data)}` : ''}` };
 }
 
+/**
+ * The key under which `pi-openjammer-graph` puts Pi's id for the call into its
+ * args (the host passes args through as they are). Taken out before the tool
+ * sees them; on the core it pairs the bridge request with its streamed call.
+ */
+export const BRIDGE_CALL_ID = '__ojCallId';
+
+/** A bridge request's args without the call id, and the id. */
+export function splitCallId(args: Record<string, unknown> | undefined): { args: Record<string, unknown>; id?: string } {
+    if (!args || !Object.hasOwn(args, BRIDGE_CALL_ID)) return { args: args ?? {} };
+    const { [BRIDGE_CALL_ID]: id, ...rest } = args;
+    return typeof id === 'string' && id ? { args: rest, id } : { args: rest };
+}
+
 /** Tools that only READ — safe to run here to return real state to Pi. */
 const READ_TOOLS = new Set<AgentToolName>([
     'get_graph',
@@ -76,11 +90,14 @@ interface BridgeCall {
  * browser). Safe to call once at app root for the session.
  */
 export async function startBridgeListener(): Promise<(() => void) | null> {
-    return listen<BridgeCall>('oj-bridge-call', async (payload) => {
+    return listen<BridgeCall>('oj-bridge-call', async (asked) => {
         const invoke = getInvoke();
         if (!invoke) return;
 
         let result: { ok: boolean; data?: unknown; error?: string };
+        // The call's id is not an argument of the tool.
+        const { args: toolArgs, id: callId } = splitCallId(asked.args);
+        const payload: BridgeCall = { ...asked, args: toolArgs };
         try {
             if (payload.name === 'save_self_package') {
                 // SHAPE-SELF: host-mediated self-modification, NOT a graph tool (so it
@@ -94,7 +111,7 @@ export async function startBridgeListener(): Promise<(() => void) | null> {
                 // On the core every tool, writes too, is answered here with what
                 // the engine said; the streamed call shares the one run.
                 const call = { name: payload.name, args: payload.args ?? {} } as AgentToolCall;
-                result = bridgeAnswer(await runCoreTool(call, 'bridge', coreBinding()!));
+                result = bridgeAnswer(await runCoreTool(call, 'bridge', coreBinding()!, Date.now(), callId));
             } else if (payload.name === 'get_signal') {
                 // The one ASYNC read: a transient meter probe needs a poll tick to
                 // settle, so it is handled outside the synchronous applyToolCall.

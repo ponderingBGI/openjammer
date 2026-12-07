@@ -178,4 +178,35 @@ describe('the graph binding', () => {
         await turn();
         expect(useHistoryStore.getState().entries).toEqual([]);
     });
+
+    it('says an edit on its way when a detach came may have been taken, and one not yet asked for was not', async () => {
+        const { engine, binding: b } = await attach();
+        engine.held = true;
+        const asked = b.applyEdit(() => ['set lfo.rate 4'], 'Agent: asked');
+        const queued = b.applyEdit(() => ['set lfo.rate 5'], 'Agent: queued');
+        await turn();
+        b.detach();
+        expect(await asked).toMatchObject({ ok: false, unknown: true, lines: ['set lfo.rate 4'] });
+        const never = await queued;
+        expect(never).toMatchObject({ ok: false, lines: [] });
+        expect(never.unknown).toBeUndefined();
+    });
+
+    it('keeps what an edit had taken when the connection goes part way, as one step of undo', async () => {
+        const { engine, binding: b } = await attach();
+        const send = engine.send.bind(engine);
+        // The second line is never answered: the connection goes first.
+        engine.send = (line: string) => {
+            if (line === 'set lfo.rate 3') engine.held = true;
+            send(line);
+        };
+        const asking = b.applyEdit(() => ['set lfo.rate 2', 'set lfo.rate 3'], 'Agent: two');
+        while (!engine.sent.includes('set lfo.rate 3')) await turn();
+        engine.readyState = 3;
+        engine.onclose?.({});
+        expect(await asking).toMatchObject({ ok: false, unknown: true, undo: ['set lfo.rate 0.5'] });
+        const history = useHistoryStore.getState();
+        expect(history.entries).toHaveLength(1);
+        expect(history.entries[0]).toMatchObject({ label: 'Agent: two', verbs: [{ domain: 'core', verb: { lines: ['set lfo.rate 2'] } }], inverse: [{ domain: 'core', verb: { lines: ['set lfo.rate 0.5'] } }] });
+    });
 });

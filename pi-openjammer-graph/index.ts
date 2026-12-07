@@ -24,7 +24,15 @@ const JsonRecord = Type.Object({}, { additionalProperties: true });
 const EmptyArgs = Type.Object({});
 const PlanObject = Type.Object({}, { additionalProperties: true });
 
-async function forward(name: string, args: JsonObject): Promise<unknown> {
+/**
+ * The key the call's id rides under in the args (`BRIDGE_CALL_ID` in
+ * `src/ai/bridgeListener.ts`, which takes it out again): the host passes only
+ * name and args through, and on the core the page pairs the bridge request
+ * with the streamed call of the same id.
+ */
+const CALL_ID_KEY = '__ojCallId';
+
+async function forward(name: string, args: JsonObject, callId?: string): Promise<unknown> {
     const env = (globalThis as any).process?.env ?? {};
     const addr: string | undefined = env.OJ_BRIDGE_ADDR;
     const token: string = env.OJ_BRIDGE_TOKEN ?? '';
@@ -45,7 +53,8 @@ async function forward(name: string, args: JsonObject): Promise<unknown> {
 
     return await new Promise((resolve, reject) => {
         const sock = net.connect({ host, port }, () => {
-            sock.write(JSON.stringify({ token, name, args }) + '\n');
+            const sent = callId ? { ...args, [CALL_ID_KEY]: callId } : args;
+            sock.write(JSON.stringify({ token, name, args: sent }) + '\n');
         });
 
         let settled = false;
@@ -131,8 +140,8 @@ function registerGraphTool(
         promptSnippet: opts.promptSnippet,
         promptGuidelines: opts.promptGuidelines,
         parameters: opts.parameters as never,
-        async execute(_toolCallId: string, params: JsonObject) {
-            const data = await forward(opts.name, params ?? {});
+        async execute(toolCallId: string, params: JsonObject) {
+            const data = await forward(opts.name, params ?? {}, toolCallId);
             return {
                 content: [{ type: 'text', text: toolResultText(data) }],
                 details: { data },
@@ -379,7 +388,8 @@ export default function register(pi: ExtensionAPI): void {
         description:
             'Apply an allowlisted, reversible OpenJammer settings patch. On the core the engine is moved while it ' +
             'plays: outputDevice (a name get_settings lists), sampleRate, latencyMs, themeId, defaultVelocity; ' +
-            'inputDevice may only be "off" (opening a microphone is the person\'s choice).',
+            'inputDevice may only be "off" (opening a microphone is the person\'s choice). On the core a settings ' +
+            'change is NOT in the undo history: Ctrl+Z does not take it back; change it back with update_settings.',
         promptSnippet: 'Change safe OpenJammer settings to fix setup issues',
         parameters: Type.Object({ patch: JsonRecord }),
     });
@@ -433,7 +443,8 @@ export default function register(pi: ExtensionAPI): void {
             'index, section:{name, startBar}}; {kind:"addAutomationLane", trackId, index, ' +
             'lane:{ref, param, points:[{tick,value}]}}; {kind:"setAutomationPoint", ' +
             'laneId, point:{tick,value}}; {kind:"setTrackGain",trackId,gainDb}; ' +
-            '{kind:"setTrackPan",trackId,pan}; {kind:"setAutomationLaneState",laneId,state:"Off"|"Play"}. Ids for ADDED entities are minted for you — omit them.',
+            '{kind:"setTrackPan",trackId,pan}; {kind:"setAutomationLaneState",laneId,state:"Off"|"Play"}. Ids for ADDED entities are minted for you — omit them. ' +
+            'On the core (the new engine) track gain and pan, clip gain, envelopes and fades, and automation are refused: its song does not hold them yet.',
         promptSnippet:
             'Author the OpenJammer song timeline with reversible verbs (read describe_arrangement first)',
         parameters: Type.Object({

@@ -221,6 +221,32 @@ describe('plans on the core', () => {
         expect(errors.map((e) => e.code).sort()).toEqual(['BAD_DIRECTION', 'CANT_CONNECT', 'CYCLE', 'NO_SOUND', 'OUT_OF_RANGE', 'UNKNOWN_PORT', 'UNKNOWN_PORT', 'UNKNOWN_TYPE', 'WIRE_REF'].sort());
     });
 
+    it('resolves an old type by its params, as add_node does, and does not take its own fields for inputs', () => {
+        // An old type's own field is a text, which a plan's params type does not say.
+        const fx = { nodes: [{ ref: 'fx', type: 'effect', params: { effectType: 'reverb' } }], wires: [{ from: { ref: 'fx', port: 'audio' }, to: { ref: 'out', port: 'audio' } }] } as unknown as WorkflowPlan;
+        expect(validateCorePlan(model(), fx)).toEqual([]);
+        const built = buildBatch(model(), new Set(), planCalls(model(), fx).calls);
+        expect(built.lines?.[0]).toMatch(/^node fx audio\.reverb\b/);
+    });
+
+    it('wires a node of the patch whose id is an object\'s own word by that id', () => {
+        const patch = model(['node constructor audio.sine', 'node out audio.out']);
+        const { calls, ids } = planCalls(patch, { nodes: [{ ref: 'lp', type: 'audio.lowpass' }], wires: [{ from: { ref: 'constructor', port: 'audio' }, to: { ref: 'lp', port: 'audio' } }] });
+        expect(calls[1]!.args).toMatchObject({ sourceNodeId: 'constructor', targetNodeId: 'lp' });
+        expect(ids).toEqual({ lp: 'lp' });
+    });
+
+    it('keeps a node of the patch apart from a planned node of the same ref', () => {
+        // The patch's osc reaches out; the plan's osc becomes another node that reaches nothing.
+        const errors = validateCorePlan(model(), { nodes: [{ ref: 'osc', type: 'audio.sine' }], wires: [] });
+        expect(errors.map((e) => e.code)).toEqual(['NO_SOUND']);
+    });
+
+    it('chooses plan ids past the names edits on their way claimed', () => {
+        const { ids } = planCalls(model(), { nodes: [{ ref: 'saw', type: 'audio.saw' }], wires: [] }, new Set(['saw']));
+        expect(ids.saw).not.toBe('saw');
+    });
+
     it('refuses an input wired twice', () => {
         const errors = validateCorePlan(model(), {
             nodes: [{ ref: 'a', type: 'audio.saw' }, { ref: 'b', type: 'audio.saw' }],
