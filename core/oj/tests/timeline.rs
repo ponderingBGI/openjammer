@@ -378,3 +378,1024 @@ fn clients_read_and_change_the_song_and_all_hear_it() {
     one.ask("stop");
     served.join().unwrap();
 }
+
+/// A patch whose track `bass` hears a `keys.in` and plays a voice, with a
+/// transport at 120 BPM that waits for play.
+const RECORDING: &str = "node t ctl.transport bpm=120 autoplay=0\n\
+     node keys keys.in\n\
+     node bass timeline.track arm=1\n\
+     node synth audio.poly\n\
+     node out audio.out\n\
+     wire keys.notes -> bass.input\n\
+     wire bass.notes -> synth.notes\n\
+     wire synth.audio -> out.audio\n";
+
+/// The frame and beat of a `transport <node> playing position=<beats> ...
+/// frame=<n>` line.
+fn played_at(line: &str) -> (u64, f64) {
+    let word = |name: &str| {
+        line.split_whitespace()
+            .find_map(|w| w.strip_prefix(name))
+            .unwrap_or_else(|| panic!("no {name} in {line}"))
+            .to_string()
+    };
+    (
+        word("frame=").parse().unwrap(),
+        word("position=").parse().unwrap(),
+    )
+}
+
+/// A number set on a node of a song file's text.
+fn set_on(text: &str, node: &str, port: &str) -> Option<f64> {
+    let line = text
+        .lines()
+        .find(|l| l.split_whitespace().nth(1) == Some(node))?;
+    line.split_whitespace()
+        .find_map(|w| w.strip_prefix(&format!("{port}=")))
+        .and_then(|v| v.parse().ok())
+}
+
+#[test]
+fn an_armed_track_records_what_is_played_into_a_clip_on_its_beats() {
+    let scratch = Scratch::new("record");
+    let path = scratch.write("p.oj", RECORDING);
+    scratch.write(
+        "p.oj.song",
+        "node song song ppq=960\nnode bass track name=\"Bass\"\n",
+    );
+    let options = oj::serve::Options {
+        patch: path.clone(),
+        kinds: Vec::new(),
+        sample_rate: RATE,
+        tcp: None,
+        ws: None,
+        sound: None,
+        input: None,
+        midi: None,
+        or_default: false,
+    };
+    let (listening, heard) = mpsc::channel();
+    let served = std::thread::spawn(move || {
+        oj::serve::serve(&options, &mut |_, _| {
+            let _ = listening.send(());
+        })
+        .unwrap();
+    });
+    heard.recv_timeout(Duration::from_secs(60)).unwrap();
+    let mut one = Client::new(&path);
+    let other = Client::new(&path);
+    let (lines, ok) = one.ask("record");
+    assert!(ok && lines == ["record off"], "{lines:?}");
+    assert!(!one.ask("record on punch=4-2").1);
+    assert!(one.ask("record on").1);
+    assert_eq!(other.until("record "), "record on");
+    assert!(one.ask("transport play").1);
+    let (frame, beat) = played_at(&other.until("transport t playing"));
+    // Notes on frames of their own, half a second ahead and more: their
+    // beats are known to the frame.
+    let at = |beats: f64| frame + (beats * 24_000.0) as u64;
+    for (when, words) in [
+        (at(1.0), "on 60 1"),
+        (at(1.5) + 7, "off 60"),
+        (at(2.25), "on 64 0.5"),
+        (at(3.0), "off 64"),
+    ] {
+        let (lines, ok) = one.ask(&format!("note keys {words} at={when}"));
+        assert!(ok, "{lines:?}");
+    }
+    // Played on: the notes go into the take as they come.
+    let journal = scratch.0.join("p.oj.song.take");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !std::fs::read_to_string(&journal).is_ok_and(|t| t.contains("off bass")) {
+        assert!(Instant::now() < deadline, "the journal has the notes");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let text = std::fs::read_to_string(&journal).unwrap();
+    assert!(
+        text.lines().filter(|l| l.starts_with("off bass")).count() >= 1,
+        "{text}"
+    );
+    while !std::fs::read_to_string(&journal).is_ok_and(|t| t.matches("off bass").count() == 2) {
+        assert!(Instant::now() < deadline, "the journal has every note");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // A stop ends the pass and the recording; the take goes into the song.
+    assert!(one.ask("transport stop").1);
+    assert_eq!(other.until("record "), "record off");
+    let took = other.until("took ");
+    let words: Vec<&str> = took.split_whitespace().collect();
+    assert_eq!(words[1], "bass");
+    let (clip, source) = (words[2], words[3]);
+    let song = std::fs::read_to_string(scratch.0.join("p.oj.song")).unwrap();
+    let clip_at = set_on(&song, clip, "at").unwrap();
+    // The pass begins where play began.
+    assert_eq!(clip_at, 0.0, "{song}");
+    let notes: Vec<(f64, f64, f64, f64)> = song
+        .lines()
+        .filter(|l| l.contains(&format!("of=\"{source}\"")))
+        .map(|l| {
+            let id = l.split_whitespace().nth(1).unwrap();
+            let n = |p| set_on(&song, id, p).unwrap();
+            (n("at"), n("len"), n("key"), n("vel"))
+        })
+        .collect();
+    // Each note on the tick of its frame: a beat is 24,000 frames and 960
+    // ticks, and the playhead was at `beat` on `frame`.
+    let tick = |beats: f64| ((beat + beats) * 960.0).round();
+    let off = |a: f64, b: f64| ((beat + b) * 960.0).round() - ((beat + a) * 960.0).round();
+    assert_eq!(
+        notes,
+        [
+            (tick(1.0), off(1.0, 1.5 + 7.0 / 24_000.0), 60.0, 127.0),
+            (tick(2.25), off(2.25, 3.0), 64.0, 64.0)
+        ],
+        "{song}"
+    );
+    assert!(song.contains("name=\"Take 1\""), "{song}");
+    // Every pass is in the song: the journal goes.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while journal.exists() {
+        assert!(Instant::now() < deadline, "the journal is removed");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // Played back, the take sounds; recording is off, so nothing is added.
+    assert!(one.ask("transport play").1);
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(one.ask("transport stop").1);
+    let (lines, _) = one.ask("song");
+    assert_eq!(
+        lines.iter().filter(|l| l.contains(" clip ")).count(),
+        1,
+        "{lines:?}"
+    );
+    one.ask("stop");
+    served.join().unwrap();
+}
+
+/// An `oj serve` process, killed when the test is done with it.
+struct Serving(std::process::Child);
+
+impl Serving {
+    fn start(patch: &Path) -> Serving {
+        let child = std::process::Command::new(env!("CARGO_BIN_EXE_oj"))
+            .arg("serve")
+            .arg(patch)
+            .env("OJ_STORE", "")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("oj serve starts");
+        let sock = oj::serve::meeting_point(patch);
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while !sock.exists() {
+            assert!(Instant::now() < deadline, "the engine listens");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        Serving(child)
+    }
+}
+
+impl Drop for Serving {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// Kill an engine as a crash would, and take away the socket it leaves,
+/// so the next one is waited for.
+fn kill(serving: Serving, patch: &Path) {
+    drop(serving);
+    let _ = std::fs::remove_file(oj::serve::meeting_point(patch));
+}
+
+#[test]
+fn a_take_being_recorded_when_the_engine_is_killed_is_recovered() {
+    let scratch = Scratch::new("killed");
+    let path = scratch.write("p.oj", RECORDING);
+    let before = "node song song ppq=960\nnode bass track\nnode m midi len=1920\nnode c clip track=\"bass\" source=\"m\" at=0 len=1920\n";
+    scratch.write("p.oj.song", before);
+    let serving = Serving::start(&path);
+    let mut one = Client::new(&path);
+    let other = Client::new(&path);
+    assert!(one.ask("record on").1);
+    assert_eq!(other.until("record "), "record on");
+    // Played from the start, with no loop: one pass, open until the kill.
+    assert!(one.ask("transport play").1);
+    let (frame, _) = played_at(&other.until("transport t playing"));
+    let now = frame + 24_000;
+    for (when, words) in [
+        (now, "on 62 1"),
+        (now + 2_400, "off 62"),
+        (now + 4_800, "on 65 1"),
+    ] {
+        assert!(one.ask(&format!("note keys {words} at={when}")).1);
+    }
+    let journal = scratch.0.join("p.oj.song.take");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    // The key is down, and the journal says the pass got past it.
+    let past = |t: &str| {
+        t.find(" 65 ")
+            .is_some_and(|at| t[at..].contains("\nat bass"))
+    };
+    while !std::fs::read_to_string(&journal).is_ok_and(|t| past(&t)) {
+        assert!(Instant::now() < deadline, "the journal has the notes");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // Killed in the middle of the pass, with a key down.
+    drop(one);
+    kill(serving, &path);
+    let song = std::fs::read_to_string(scratch.0.join("p.oj.song")).unwrap();
+    assert_eq!(song, before, "nothing was in the song yet");
+    // Served again, the take is in the song and the journal is gone.
+    let serving = Serving::start(&path);
+    let mut one = Client::new(&path);
+    let (lines, ok) = one.ask("song");
+    assert!(ok);
+    let song = lines.join("\n");
+    assert!(!journal.exists());
+    let clips: Vec<&String> = lines.iter().filter(|l| l.contains(" clip ")).collect();
+    assert_eq!(clips.len(), 2, "{song}");
+    // It went on the layer above the clip it was recorded over.
+    assert!(clips[1].contains("layer=1"), "{song}");
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.contains(" note ") && l.contains("key=62")),
+        "{song}"
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.contains(" note ") && l.contains("key=65")),
+        "{song}"
+    );
+    kill(serving, &path);
+    // Served a third time, it is not made twice.
+    let _serving = Serving::start(&path);
+    let mut one = Client::new(&path);
+    let (lines, _) = one.ask("song");
+    assert_eq!(lines.iter().filter(|l| l.contains(" clip ")).count(), 2);
+}
+
+/// A patch whose track `bass` records the sound of a sine through an
+/// `audio.recorder` on its passes, and plays its recorded sound out.
+const SOUND: &str = "node t ctl.transport bpm=120 autoplay=0\n\
+     node osc audio.sine freq=441 level=0.5\n\
+     node bass timeline.track arm=1\n\
+     node rec audio.recorder\n\
+     node out audio.out\n\
+     wire osc.audio -> rec.audio\n\
+     wire bass.start -> rec.start\n\
+     wire bass.stop -> rec.stop\n\
+     wire bass.audio -> out.audio\n";
+
+#[test]
+fn a_render_plays_an_audio_clip_on_its_beats_at_the_sounds_own_speed() {
+    let scratch = Scratch::new("audio-render");
+    let path = scratch.write(
+        "p.oj",
+        "node t ctl.transport bpm=120\nnode bass timeline.track\nnode out audio.out\nwire bass.audio -> out.audio\n",
+    );
+    // A sound of a second at 48 kHz, frame n of it n / 48000.
+    let samples: Vec<f32> = (0..48_000).map(|n| n as f32 / 48_000.0).collect();
+    let wav = oj::wav::bytes(&samples, 1, RATE).unwrap();
+    let hash = oj::blobs::put_in(&oj::blobs::own_dir(&path), &wav).unwrap();
+    let hex = oj::hash::hex(&hash);
+    // At 120 BPM: from beat 1 for half a beat, from frame 4,800 of it on.
+    scratch.write(
+        "p.oj.song",
+        &format!(
+            "node song song ppq=960\nnode bass track\n\
+             node a audio sound=blob:{hex}:x.wav frames=48000 rate=48000 channels=1\n\
+             node c clip track=\"bass\" source=\"a\" at=960 len=480 start=4800\n"
+        ),
+    );
+    let loaded = oj::load(&path, &[]).unwrap();
+    let done = oj::render(&loaded, 1.0, RATE).unwrap();
+    assert!(done.notes.is_empty(), "{:?}", done.notes);
+    let left: Vec<f32> = done
+        .samples
+        .iter()
+        .step_by(done.channels)
+        .copied()
+        .collect();
+    assert_eq!(left[23_999], 0.0);
+    assert!((left[24_000] - 0.1).abs() < 1e-6, "{}", left[24_000]);
+    assert!((left[30_000] - 10_800.0 / 48_000.0).abs() < 1e-6);
+    assert!((left[35_999] - 16_799.0 / 48_000.0).abs() < 1e-6);
+    assert_eq!(left[36_000], 0.0);
+}
+
+#[test]
+fn an_armed_track_records_its_sound_into_an_audio_clip_that_plays() {
+    let scratch = Scratch::new("audio-record");
+    let path = scratch.write("p.oj", SOUND);
+    scratch.write("p.oj.song", "node song song ppq=960\nnode bass track\n");
+    let options = oj::serve::Options {
+        patch: path.clone(),
+        kinds: Vec::new(),
+        sample_rate: RATE,
+        tcp: None,
+        ws: None,
+        sound: None,
+        input: None,
+        midi: None,
+        or_default: false,
+    };
+    let (listening, heard) = mpsc::channel();
+    let served = std::thread::spawn(move || {
+        oj::serve::serve(&options, &mut |_, _| {
+            let _ = listening.send(());
+        })
+        .unwrap();
+    });
+    heard.recv_timeout(Duration::from_secs(60)).unwrap();
+    let mut one = Client::new(&path);
+    let other = Client::new(&path);
+    assert!(one.ask("record on").1);
+    assert!(one.ask("transport play").1);
+    other.until("transport t playing");
+    // While it records, its sound so far is kept beside the journal.
+    let journal = scratch.0.join("p.oj.song.take");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let spilled = || {
+        let text = std::fs::read_to_string(&journal).unwrap_or_default();
+        let id = text.lines().find_map(|l| l.strip_prefix("begin bass "))?;
+        let id = id.split_whitespace().next()?.to_string();
+        let spill = scratch.0.join(format!("p.oj.song.take.{id}.f32"));
+        let size = std::fs::metadata(&spill).map_or(0, |m| m.len());
+        (text.contains("sound bass rec 1 48000") && size >= 4 * 9_600).then_some(spill)
+    };
+    let spill = loop {
+        if let Some(spill) = spilled() {
+            break spill;
+        }
+        assert!(Instant::now() < deadline, "the sound is kept as it records");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert!(one.ask("transport stop").1);
+    let took = other.until("took bass ");
+    let words: Vec<&str> = took.split_whitespace().collect();
+    let (clip, source) = (words[2].to_string(), words[3].to_string());
+    assert!(clip.ends_with(".sound"), "{took}");
+    assert!(source.starts_with("src_3aaudio_3a"), "{took}");
+    let song = std::fs::read_to_string(scratch.0.join("p.oj.song")).unwrap();
+    let audio = song
+        .lines()
+        .find(|l| l.contains(" audio "))
+        .expect("a sound");
+    assert!(audio.contains("rate=48000 channels=1"), "{audio}");
+    let frames = set_on(&song, &source, "frames").unwrap();
+    // The clip lies where the pass lay, as long as the sound, to a block.
+    assert_eq!(set_on(&song, &clip, "at"), Some(0.0), "{song}");
+    let len = set_on(&song, &clip, "len").unwrap();
+    assert!(
+        (frames / 24_000.0 * 960.0 - len).abs() <= 3.0,
+        "{frames} frames, {len} ticks"
+    );
+    // Its bytes are kept beside the patch, under the hash the song names.
+    let hex = &source["src_3aaudio_3a".len()..];
+    assert!(
+        audio.contains(&format!("sound=blob:{hex}:rec.wav")),
+        "{audio}"
+    );
+    let kept = std::fs::read(scratch.0.join("p.oj.blobs").join(hex)).unwrap();
+    assert_eq!(kept.len() as f64, 44.0 + 4.0 * frames);
+    // The sound is in the song: the journal and what was kept beside it go.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while journal.exists() || spill.exists() {
+        assert!(Instant::now() < deadline, "the journal is removed");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // Played back, the track's sound is heard: the output's peak rises to
+    // the sine's level while the clip plays.
+    assert!(one.ask("transport seek 0").1);
+    assert!(one.ask("watch out.peak_left").1);
+    assert!(one.ask("transport play").1);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let line = one.until("value out.peak_left");
+        if line
+            .split_whitespace()
+            .last()
+            .and_then(|v| v.parse::<f32>().ok())
+            .is_some_and(|v| v > 0.4)
+        {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the take is heard: {line}");
+    }
+    one.ask("stop");
+    served.join().unwrap();
+}
+
+#[test]
+fn the_sound_of_a_take_being_recorded_when_the_engine_is_killed_is_recovered() {
+    let scratch = Scratch::new("audio-killed");
+    let path = scratch.write("p.oj", SOUND);
+    scratch.write("p.oj.song", "node song song ppq=960\nnode bass track\n");
+    let serving = Serving::start(&path);
+    let mut one = Client::new(&path);
+    assert!(one.ask("record on").1);
+    assert!(one.ask("transport play").1);
+    // Killed once a fifth of a second of sound is kept, and the journal
+    // says how far the pass got.
+    let journal = scratch.0.join("p.oj.song.take");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let kept = || {
+        let text = std::fs::read_to_string(&journal).unwrap_or_default();
+        let id = text.lines().find_map(|l| l.strip_prefix("begin bass "))?;
+        let id = id.split_whitespace().next()?.to_string();
+        let spill = scratch.0.join(format!("p.oj.song.take.{id}.f32"));
+        let size = std::fs::metadata(&spill).map_or(0, |m| m.len());
+        let ready =
+            text.contains("sound bass rec") && text.contains("\nat bass") && size >= 4 * 9_600;
+        ready.then_some(spill)
+    };
+    let spill = loop {
+        if let Some(spill) = kept() {
+            break spill;
+        }
+        assert!(Instant::now() < deadline, "the sound is kept as it records");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    drop(one);
+    kill(serving, &path);
+    let song = std::fs::read_to_string(scratch.0.join("p.oj.song")).unwrap();
+    assert!(
+        !song.contains(" audio "),
+        "nothing was in the song yet: {song}"
+    );
+    let spilled = std::fs::metadata(&spill).unwrap().len() / 4;
+    // Served again, the take's sound is in the song, its bytes beside the
+    // patch, and the journal and its sound are gone.
+    let serving = Serving::start(&path);
+    let mut one = Client::new(&path);
+    let (lines, ok) = one.ask("song");
+    assert!(ok, "{lines:?}");
+    let song = std::fs::read_to_string(scratch.0.join("p.oj.song")).unwrap();
+    let lines: Vec<String> = song.lines().map(str::to_string).collect();
+    assert!(!journal.exists() && !spill.exists());
+    let audio = lines
+        .iter()
+        .find(|l| l.contains(" audio "))
+        .expect("the sound");
+    let source = audio.split_whitespace().nth(1).unwrap().to_string();
+    let frames = set_on(&song, &source, "frames").unwrap();
+    assert!(
+        frames >= spilled as f64,
+        "{frames} frames of {spilled} kept"
+    );
+    let hex = &source["src_3aaudio_3a".len()..];
+    assert!(scratch.0.join("p.oj.blobs").join(hex).exists());
+    let clips: Vec<&String> = lines.iter().filter(|l| l.contains(" clip ")).collect();
+    assert_eq!(clips.len(), 1, "{song}");
+    assert!(clips[0].contains(&format!("source=\"{source}\"")), "{song}");
+    assert!(clips[0].contains("at=0"), "{song}");
+    kill(serving, &path);
+    // Served a third time, it is not made twice.
+    let _serving = Serving::start(&path);
+    let mut one = Client::new(&path);
+    let (lines, _) = one.ask("song");
+    assert_eq!(lines.iter().filter(|l| l.contains(" clip ")).count(), 1);
+}
+
+#[test]
+fn blob_gc_keeps_the_sounds_the_song_plays() {
+    let scratch = Scratch::new("audio-gc");
+    let path = scratch.write("p.oj", "node t ctl.transport\n");
+    let own = oj::blobs::own_dir(&path);
+    let played = oj::blobs::put_in(&own, b"played").unwrap();
+    let unused = oj::blobs::put_in(&own, b"unused").unwrap();
+    scratch.write(
+        "p.oj.song",
+        &format!(
+            "node song song\nnode a audio sound=blob:{}:a.wav\n",
+            oj::hash::hex(&played)
+        ),
+    );
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_oj"))
+        .args(["blob", "gc"])
+        .arg(&path)
+        .env("OJ_STORE", "")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(own.join(oj::hash::hex(&played)).exists());
+    assert!(!own.join(oj::hash::hex(&unused)).exists());
+}
+
+/// Serve `path` in this process, as the tests that stop a service do: the
+/// thread it serves on.
+fn serve_here(path: &Path) -> std::thread::JoinHandle<()> {
+    let options = oj::serve::Options {
+        patch: path.to_path_buf(),
+        kinds: Vec::new(),
+        sample_rate: RATE,
+        tcp: None,
+        ws: None,
+        sound: None,
+        input: None,
+        midi: None,
+        or_default: false,
+    };
+    let (listening, heard) = mpsc::channel();
+    let served = std::thread::spawn(move || {
+        oj::serve::serve(&options, &mut |_, _| {
+            let _ = listening.send(());
+        })
+        .unwrap();
+    });
+    heard.recv_timeout(Duration::from_secs(60)).unwrap();
+    served
+}
+
+/// Wait until the journal beside `scratch`'s patch says a pass of `bass`
+/// records sound, and a fifth of a second of it is kept: its spill.
+fn spilling(scratch: &Scratch) -> PathBuf {
+    let journal = scratch.0.join("p.oj.song.take");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let text = std::fs::read_to_string(&journal).unwrap_or_default();
+        let found = text.lines().find_map(|l| l.strip_prefix("begin bass "));
+        if let Some(id) = found.and_then(|id| id.split_whitespace().next()) {
+            let spill = scratch.0.join(format!("p.oj.song.take.{id}.f32"));
+            let size = std::fs::metadata(&spill).map_or(0, |m| m.len());
+            if text.contains("sound bass rec") && size >= 4 * 9_600 {
+                return spill;
+            }
+        }
+        assert!(Instant::now() < deadline, "the sound is kept as it records");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn a_sound_that_cannot_be_recovered_stays_for_another_try() {
+    let scratch = Scratch::new("audio-retry");
+    let path = scratch.write("p.oj", RECORDING);
+    scratch.write("p.oj.song", "node song song ppq=960\nnode bass track\n");
+    let journal = scratch.0.join("p.oj.song.take");
+    std::fs::write(
+        &journal,
+        "begin bass k-1 0\nsound bass rec 1 48000\nat bass 1\n",
+    )
+    .unwrap();
+    let spill = scratch.0.join("p.oj.song.take.k-1.f32");
+    let samples: Vec<u8> = (0..24_000u32)
+        .flat_map(|n| (n as f32 / 24_000.0).to_le_bytes())
+        .collect();
+    std::fs::write(&spill, &samples).unwrap();
+    // Its bytes cannot be kept: where they go is a file.
+    let blobs = scratch.0.join("p.oj.blobs");
+    std::fs::write(&blobs, "").unwrap();
+    let serving = Serving::start(&path);
+    let mut one = Client::new(&path);
+    let other = Client::new(&path);
+    assert!(journal.exists() && spill.exists());
+    // A pass recorded meanwhile goes into the song; the journal stays.
+    assert!(one.ask("record on").1);
+    assert_eq!(other.until("record "), "record on");
+    assert!(one.ask("transport play").1);
+    let (frame, _) = played_at(&other.until("transport t playing"));
+    for (when, words) in [(frame + 4_800, "on 60 1"), (frame + 9_600, "off 60")] {
+        assert!(one.ask(&format!("note keys {words} at={when}")).1);
+    }
+    std::thread::sleep(Duration::from_millis(400));
+    assert!(one.ask("transport stop").1);
+    let took = other.until("took bass ");
+    let (lines, _) = one.ask("song");
+    assert!(lines.iter().any(|l| l.contains("key=60")), "{lines:?}");
+    let text = std::fs::read_to_string(&journal).unwrap();
+    assert!(text.contains("begin bass k-1"), "{text}");
+    assert!(spill.exists());
+    // The pass recorded meanwhile is taken out of the song again, as an
+    // undo does: its clip, and its source with its notes.
+    let words: Vec<&str> = took.split_whitespace().collect();
+    let (clip, source) = (words[2], words[3]);
+    let (lines, _) = one.ask("song");
+    let notes = lines
+        .iter()
+        .filter(|l| l.contains(&format!("of=\"{source}\"")));
+    let notes: Vec<String> = notes
+        .map(|l| l.split_whitespace().nth(2).unwrap().into())
+        .collect();
+    assert!(!notes.is_empty(), "{lines:?}");
+    for id in notes.iter().map(String::as_str).chain([clip, source]) {
+        assert!(one.ask(&format!("song del {id}")).1, "{id}");
+    }
+    let (lines, _) = one.ask("song");
+    assert!(!lines.iter().any(|l| l.contains("key=60")), "{lines:?}");
+    drop((one, other));
+    kill(serving, &path);
+    // Where the bytes go is mended: served again, the sound is in the song,
+    // and the pass taken out of it stays out.
+    std::fs::remove_file(&blobs).unwrap();
+    let _serving = Serving::start(&path);
+    let mut one = Client::new(&path);
+    let (lines, ok) = one.ask("song");
+    assert!(ok);
+    assert!(lines.iter().any(|l| l.contains("k-1.sound")), "{lines:?}");
+    assert!(!lines.iter().any(|l| l.contains("key=60")), "{lines:?}");
+    assert!(!lines.iter().any(|l| l.contains(clip)), "{lines:?}");
+    assert!(!journal.exists() && !spill.exists());
+}
+
+/// Record one note on the bass of a served [`RECORDING`] and stop: the
+/// line the other client heard the transport stop with.
+fn record_a_note(one: &mut Client, other: &Client) {
+    assert!(one.ask("record on").1);
+    assert_eq!(other.until("record "), "record on");
+    assert!(one.ask("transport play").1);
+    let (frame, _) = played_at(&other.until("transport t playing"));
+    for (when, words) in [(frame + 4_800, "on 60 1"), (frame + 9_600, "off 60")] {
+        assert!(one.ask(&format!("note keys {words} at={when}")).1);
+    }
+    std::thread::sleep(Duration::from_millis(400));
+    assert!(one.ask("transport stop").1);
+}
+
+#[test]
+fn a_take_that_ends_while_someone_else_changes_the_song_waits_and_the_engine_does_not() {
+    let scratch = Scratch::new("turn-held");
+    let path = scratch.write("p.oj", RECORDING);
+    let song = scratch.write("p.oj.song", "node song song ppq=960\nnode bass track\n");
+    let _serving = Serving::start(&path);
+    let mut one = Client::new(&path);
+    let other = Client::new(&path);
+    // An `oj blob gc` (or `oj op`) holds the song's turn for a while.
+    let turn = oj::turn(&song).unwrap();
+    let held = Instant::now();
+    record_a_note(&mut one, &other);
+    // The take waits; the engine answers meanwhile.
+    std::thread::sleep(Duration::from_millis(300));
+    let asked = Instant::now();
+    let (lines, ok) = one.ask("song");
+    assert!(ok);
+    assert!(
+        asked.elapsed() < Duration::from_millis(500),
+        "the engine waited {:?} for the song's turn",
+        asked.elapsed()
+    );
+    assert!(!lines.iter().any(|l| l.contains("key=60")), "{lines:?}");
+    // Once the turn is let go, the take goes in.
+    std::thread::sleep(Duration::from_secs(1).saturating_sub(held.elapsed()));
+    drop(turn);
+    other.until("took bass ");
+    let (lines, _) = one.ask("song");
+    assert!(lines.iter().any(|l| l.contains("key=60")), "{lines:?}");
+}
+
+#[test]
+fn a_take_that_ends_while_an_editor_is_half_way_through_a_character_waits_for_the_save() {
+    let scratch = Scratch::new("half-character");
+    let path = scratch.write("p.oj", RECORDING);
+    let was = "node song song ppq=960\nnode bass track\n";
+    let song = scratch.write("p.oj.song", was);
+    let _serving = Serving::start(&path);
+    let mut one = Client::new(&path);
+    let other = Client::new(&path);
+    // An editor saves a name with an é, and stops after its first byte.
+    let saved = format!("{was}node lead track name=\"Café\"\n");
+    let bytes = saved.as_bytes();
+    let cut = bytes.len() - 3;
+    assert!(std::str::from_utf8(&bytes[..cut]).is_err());
+    std::fs::write(&song, &bytes[..cut]).unwrap();
+    record_a_note(&mut one, &other);
+    std::thread::sleep(Duration::from_millis(300));
+    // It finishes the save; the take goes in after it, with nothing lost.
+    std::fs::write(&song, bytes).unwrap();
+    let took = other.until("took bass ");
+    assert!(!took.is_empty());
+    let text = std::fs::read_to_string(&song).unwrap();
+    assert!(text.contains("name=\"Café\""), "{text}");
+    assert!(text.contains("key=60"), "{text}");
+    let journal = scratch.0.join("p.oj.song.take");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while journal.exists() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(!journal.exists(), "the take stays in the journal");
+}
+
+#[test]
+fn a_take_whose_recorder_is_unwired_after_it_recorded_still_goes_into_the_song() {
+    let scratch = Scratch::new("audio-unwired");
+    let path = scratch.write(
+        "p.oj",
+        &SOUND.replace("rec audio.recorder", "rec audio.recorder seconds=0.2"),
+    );
+    scratch.write("p.oj.song", "node song song ppq=960\nnode bass track\n");
+    let _serving = Serving::start(&path);
+    let mut one = Client::new(&path);
+    let other = Client::new(&path);
+    assert!(one.ask("record on").1);
+    assert!(one.ask("transport play").1);
+    other.until("transport t playing");
+    // The recorder reaches its length while the pass records on.
+    other.until("recorded rec ");
+    // Then it is wired away from the track, and the pass ends.
+    assert!(one.ask("unwire rec.start").1);
+    assert!(one.ask("unwire rec.stop").1);
+    assert!(one.ask("transport stop").1);
+    other.until("took bass ");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let (lines, _) = one.ask("song");
+        if lines.iter().any(|l| l.contains(".sound clip ")) {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the take's sound is not in the song: {lines:?}"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn a_second_engine_neither_serves_nor_recovers_a_patch_being_served() {
+    let scratch = Scratch::new("second-engine");
+    let path = scratch.write("p.oj", RECORDING);
+    let song = "node song song ppq=960\nnode bass track\n";
+    scratch.write("p.oj.song", song);
+    let _serving = Serving::start(&path);
+    // The engine serving it is recording a pass, as its journal says.
+    let journal = scratch.0.join("p.oj.song.take");
+    let open = "begin bass z-1 0\non bass 0.5 60 1\nat bass 1\n";
+    std::fs::write(&journal, open).unwrap();
+    // Nor one with another home, nor one that comes by a link to the
+    // patch's folder, from another working folder.
+    let home = scratch.0.join("other-home");
+    std::fs::create_dir_all(&home).unwrap();
+    #[cfg_attr(not(unix), allow(unused_mut))]
+    let mut ways = vec![
+        (
+            path.clone(),
+            std::env::var_os("HOME").unwrap_or_default(),
+            scratch.0.clone(),
+        ),
+        (
+            path.clone(),
+            home.clone().into_os_string(),
+            scratch.0.clone(),
+        ),
+    ];
+    // A link to the folder is made only where links are plain to make.
+    #[cfg(unix)]
+    let link = {
+        let link = scratch.0.with_extension("link");
+        let _ = std::fs::remove_file(&link);
+        std::os::unix::fs::symlink(&scratch.0, &link).unwrap();
+        ways.push((PathBuf::from("p.oj"), home.into_os_string(), link.clone()));
+        link
+    };
+    for (patch, home, dir) in ways {
+        let second = std::process::Command::new(env!("CARGO_BIN_EXE_oj"))
+            .arg("serve")
+            .arg(&patch)
+            .current_dir(&dir)
+            .env("HOME", home)
+            .env("OJ_STORE", "")
+            .output()
+            .unwrap();
+        assert!(!second.status.success(), "{}", patch.display());
+        let said = String::from_utf8_lossy(&second.stderr);
+        assert!(said.contains("already serving"), "{said}");
+        assert_eq!(std::fs::read_to_string(&journal).unwrap(), open);
+        assert_eq!(
+            std::fs::read_to_string(scratch.0.join("p.oj.song")).unwrap(),
+            song
+        );
+    }
+    #[cfg(unix)]
+    std::fs::remove_file(&link).unwrap();
+}
+
+#[test]
+fn a_service_that_stops_while_a_pass_records_sound_alone_puts_it_in_the_song() {
+    let scratch = Scratch::new("audio-stop");
+    let path = scratch.write("p.oj", SOUND);
+    scratch.write("p.oj.song", "node song song ppq=960\nnode bass track\n");
+    let served = serve_here(&path);
+    let mut one = Client::new(&path);
+    let other = Client::new(&path);
+    assert!(one.ask("record on").1);
+    assert!(one.ask("transport play").1);
+    other.until("transport t playing");
+    let spill = spilling(&scratch);
+    // Stopped while the pass, with no note in it, records.
+    one.ask("stop");
+    served.join().unwrap();
+    let song = std::fs::read_to_string(scratch.0.join("p.oj.song")).unwrap();
+    assert!(song.contains(".sound clip "), "{song}");
+    assert!(song.contains(" audio "), "{song}");
+    assert!(!scratch.0.join("p.oj.song.take").exists());
+    assert!(!spill.exists());
+}
+
+#[test]
+fn a_take_whose_sound_could_not_be_kept_is_not_put_in_the_song() {
+    let scratch = Scratch::new("audio-unkept");
+    let path = scratch.write("p.oj", SOUND);
+    scratch.write("p.oj.song", "node song song ppq=960\nnode bass track\n");
+    // Where its bytes go is a file: the recorder cannot keep them.
+    std::fs::write(scratch.0.join("p.oj.blobs"), "").unwrap();
+    let _serving = Serving::start(&path);
+    let mut one = Client::new(&path);
+    let other = Client::new(&path);
+    assert!(one.ask("record on").1);
+    assert!(one.ask("transport play").1);
+    other.until("transport t playing");
+    let spill = spilling(&scratch);
+    assert!(one.ask("transport stop").1);
+    let said = other.until("problem the sound of a take on bass");
+    assert!(said.contains("stays beside the journal"), "{said}");
+    let song = std::fs::read_to_string(scratch.0.join("p.oj.song")).unwrap();
+    assert!(!song.contains(" audio "), "{song}");
+    // What was kept of it stays, for the next start.
+    assert!(spill.exists());
+    assert!(scratch.0.join("p.oj.song.take").exists());
+}
+
+#[test]
+fn a_song_never_names_a_sound_whose_bytes_are_not_there() {
+    let scratch = Scratch::new("audio-unstored");
+    let patch = scratch.write("p.oj", SOUND);
+    let song = "node song song ppq=960\nnode bass track\n";
+    let file = scratch.write("p.oj.song", song);
+    let pass = oj_timeline::take::Pass {
+        track: "bass".into(),
+        id: "p-1".into(),
+        from: 0.0,
+        to: 1.0,
+        notes: Vec::new(),
+        sound: None,
+    };
+    let wav = oj::wav::bytes(&[0.5; 4_800], 1, 48_000).unwrap();
+    let kept = oj::timeline::kept(oj_core::hash::of(&wav), "rec.wav", &wav).unwrap();
+    let blobs = oj::blobs::own_dir(&patch);
+    // Not there (a `blob gc` took it away before the take was put in), and
+    // its bytes not at hand: the song is left as it was.
+    let refused = oj::timeline::commit_sound(&file, &blobs, &pass, &kept, None, None);
+    assert!(refused.is_err());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), song);
+    // Bytes that are not its own are not kept for it.
+    let other = oj::wav::bytes(&[0.25; 4_800], 1, 48_000).unwrap();
+    let refused = oj::timeline::commit_sound(&file, &blobs, &pass, &kept, Some(&other), None);
+    assert!(refused.is_err());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), song);
+    // There: it is named.
+    oj::blobs::put_in(&blobs, &wav).unwrap();
+    let made = oj::timeline::commit_sound(&file, &blobs, &pass, &kept, None, None).unwrap();
+    assert!(made.is_some());
+    assert!(std::fs::read_to_string(&file)
+        .unwrap()
+        .contains("p-1.sound"));
+}
+
+#[test]
+fn a_take_whose_sound_a_blob_gc_took_away_before_it_was_named_is_kept_again_with_it() {
+    let scratch = Scratch::new("audio-gc-between");
+    let patch = scratch.write("p.oj", SOUND);
+    let song = "node song song ppq=960\nnode bass track\n";
+    let file = scratch.write("p.oj.song", song);
+    let pass = oj_timeline::take::Pass {
+        track: "bass".into(),
+        id: "p-1".into(),
+        from: 0.0,
+        to: 1.0,
+        notes: Vec::new(),
+        sound: None,
+    };
+    let wav = oj::wav::bytes(&[0.5; 4_800], 1, 48_000).unwrap();
+    let blobs = oj::blobs::own_dir(&patch);
+    // The recorder kept the take; a `blob gc` found no song naming it yet.
+    let hash = oj::blobs::put_in(&blobs, &wav).unwrap();
+    let kept = oj::timeline::kept(hash, "rec.wav", &wav).unwrap();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_oj"))
+        .args(["blob", "gc"])
+        .arg(&patch)
+        .env("OJ_STORE", "")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stored = blobs.join(oj_core::hash::hex(&hash));
+    assert!(!stored.exists());
+    // The take goes into the song with its bytes, kept again in its turn.
+    let made = oj::timeline::commit_sound(&file, &blobs, &pass, &kept, Some(&wav), None).unwrap();
+    assert!(made.is_some());
+    assert_eq!(std::fs::read(&stored).unwrap(), wav);
+    assert!(std::fs::read_to_string(&file)
+        .unwrap()
+        .contains("p-1.sound"));
+}
+
+#[test]
+fn a_short_punch_gets_its_own_sound_and_not_a_take_its_recorder_made_on_its_own() {
+    let scratch = Scratch::new("audio-short-punch");
+    let path = scratch.write("p.oj", SOUND);
+    scratch.write("p.oj.song", "node song song ppq=960\nnode bass track\n");
+    let _serving = Serving::start(&path);
+    let mut one = Client::new(&path);
+    let other = Client::new(&path);
+    // A take of the recorder's own, of a fifth of a second.
+    assert!(one.ask("fire rec.start").1);
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(one.ask("fire rec.stop").1);
+    other.until("recorded rec ");
+    // A punch of 24 frames, whose two ends fall in one block.
+    assert!(one.ask("record on punch=1-1.001").1);
+    assert!(one.ask("transport play").1);
+    let took = other.until("took bass ");
+    let source = took.split_whitespace().nth(3).unwrap().to_string();
+    assert!(one.ask("transport stop").1);
+    let song = std::fs::read_to_string(scratch.0.join("p.oj.song")).unwrap();
+    let frames = set_on(&song, &source, "frames").unwrap();
+    assert!(frames <= 128.0, "{frames} frames: {song}");
+}
+
+#[test]
+fn a_take_whose_sound_waits_for_the_song_when_the_engine_is_killed_is_recovered_whole() {
+    let scratch = Scratch::new("audio-wait-killed");
+    let path = scratch.write("p.oj", SOUND);
+    let song = scratch.write("p.oj.song", "node song song ppq=960\nnode bass track\n");
+    let serving = Serving::start(&path);
+    let mut one = Client::new(&path);
+    let other = Client::new(&path);
+    // Someone holds the song while a punch of 24 frames is recorded: too
+    // short for anything of it to be kept beside the journal as it records.
+    let turn = oj::turn(&song).unwrap();
+    assert!(one.ask("record on punch=1-1.001").1);
+    assert!(one.ask("transport play").1);
+    let recorded = other.until("recorded rec ");
+    let journal = scratch.0.join("p.oj.song.take");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !std::fs::read_to_string(&journal)
+        .unwrap_or_default()
+        .contains("\nwav ")
+    {
+        assert!(
+            Instant::now() < deadline,
+            "the take's file is not in the journal"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // The engine is killed while the take waits for the song.
+    drop((one, other));
+    kill(serving, &path);
+    drop(turn);
+    assert!(!std::fs::read_to_string(&song).unwrap().contains(".sound"));
+    // Its next start puts the whole take in the song.
+    let _serving = Serving::start(&path);
+    let mut one = Client::new(&path);
+    let (lines, _) = one.ask("song");
+    let hash = recorded.split_whitespace().nth(2).unwrap();
+    let hash = hash.trim_start_matches("blob:").split(':').next().unwrap();
+    assert!(
+        lines.iter().any(|l| l.contains(".sound clip ")),
+        "{lines:?}"
+    );
+    assert!(
+        lines.iter().any(|l| l.contains(hash)),
+        "{recorded} {lines:?}"
+    );
+    assert!(!journal.exists());
+}
+
+#[test]
+fn a_track_armed_by_its_transport_playing_does_not_play_what_it_records_over() {
+    // The arm follows the transport's `playing`, which the transport
+    // makes after it ran: no block plays a song note while it records.
+    let scratch = Scratch::new("arm-wired");
+    let text = "node clock ctl.transport bpm=120 autoplay=0\n\
+                node t timeline.track\n\
+                wire clock.playing -> t.arm\n";
+    let path = scratch.write("p.oj", text);
+    let loaded = oj::parse(&path, text, &[]).unwrap();
+    let program = oj_core::compile(&loaded.patch, &loaded.library.specs()).unwrap();
+    let song = "node song song ppq=960\nnode t track\nnode m midi len=7680\n\
+                node m.n0 note of=\"m\" at=0 len=3840 key=60\n\
+                node c clip track=\"t\" source=\"m\" at=0 len=7680\n";
+    let song = oj::timeline::Song::from_patch(&oj_core::Patch::parse(song).unwrap());
+    let mut player = oj::play::Player::new(program, &loaded.library, RATE).unwrap();
+    player.sandbox.timeline.set_song(song);
+    player.sandbox.timeline.record(true, None);
+    player.prime();
+    player.advance(oj::BLOCK, &mut |_, _| {});
+    assert!(player.fire("clock", 0, 1.0));
+    for _ in 0..8 {
+        player.advance(oj::BLOCK, &mut |_, _| {});
+        let timeline = &player.sandbox.timeline;
+        assert!(
+            !(timeline.capturing("t") && timeline.sounding() > 0),
+            "a song note sounds while the track records over it"
+        );
+    }
+    assert!(player.sandbox.timeline.capturing("t"));
+}

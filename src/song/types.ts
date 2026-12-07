@@ -31,6 +31,10 @@ export interface AudioSource {
     channels: number;
     naturalBpm?: number;
     derivedFrom?: SourceAncestry;
+    /** On the core: the song's `blob:<hash>:<name>` constant that names the bytes. */
+    blob?: string;
+    /** On the core: a picture of the sound, 256 bytes in hex, the loudest of each part. */
+    peaks?: string;
 }
 
 export interface MidiSource {

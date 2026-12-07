@@ -4,15 +4,19 @@
  * it without pulling in the core's session (`coreSong.ts` holds the rest).
  */
 
-/** What the arrangement offers off the core and the song does not hold yet, in words for the player. */
+/**
+ * What the arrangement offers off the core and the song does not hold yet, in
+ * words for the player. Recording, punch, the click and count-in are on the
+ * core: their texts are said only by an engine that lacks them.
+ */
 export const CORE_SONG_LACKS = {
-    record: 'Recording is not on the core yet: draw the notes in with the piano roll for now.',
-    punch: 'Punch in and out is not on the core yet.',
-    click: 'The click is not on the core yet: add an audio.click on the canvas, it follows the transport.',
-    'count-in': 'Count-in is not on the core yet.',
+    record: 'This engine does not record: update it, or draw the notes in with the piano roll.',
+    punch: 'This engine does not punch in and out: update it.',
+    click: 'This engine has no click here: add an audio.click on the canvas, it follows the transport.',
+    'count-in': 'This engine does not count in: update it.',
     mixer: 'The mixer is not on the core yet: each track has its own audio.out on the canvas, with its volume.',
     automation: 'Automation is not on the core yet.',
-    audio: 'Audio clips are not on the core yet: the song holds MIDI clips only.',
+    audio: 'Audio files cannot be put in the song on the core yet: record a track armed for audio instead.',
     export: 'Exporting the song as sound is not on the core yet: File, Export keeps the patch and its song.',
     instrument: 'Choose this track\'s instrument on the canvas: wire the notes of its timeline.track node to one.',
 } as const;
@@ -86,6 +90,12 @@ export function songNames(names: Iterable<string>, keep?: SongNames): Map<string
 /** The arrangement id of each name {@link songNames} keeps, by name: the other way round. */
 export function songIds(names: SongNames): Map<string, string> {
     return new Map([...names].map(([id, name]) => [name, id]));
+}
+
+/** The arrangement id the song node `name` reads as, by `names` (by default the song followed now). */
+export function idOfName(name: string, names: SongNames = following): string {
+    for (const [id, kept] of names) if (kept === name) return id;
+    return arrangementId(name);
 }
 
 /** The names followed now (see {@link setSongNames}). */

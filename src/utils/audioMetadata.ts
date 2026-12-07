@@ -418,3 +418,28 @@ export function formatSampleRate(rate: number): string {
   }
   return `${rate} Hz`;
 }
+
+/**
+ * The picture of a recorded sound on the core (the song's `peaks`: one byte
+ * in two hex digits for each equal part of the sound, its loudest sample)
+ * for the window a clip shows: from frame `start` for `frames` frames of a
+ * sound `total` frames long, as `[min, max]` pairs for a waveform. Past the
+ * end of the sound the window is silent.
+ */
+export function hexPeaksWindow(hex: string, total: number, start: number, frames: number): Float32Array {
+  const parts = Math.floor(hex.length / 2);
+  const levels = new Float32Array(parts);
+  for (let i = 0; i < parts; i++) levels[i] = (parseInt(hex.slice(i * 2, i * 2 + 2), 16) || 0) / 255;
+  const count = Math.max(1, Math.min(parts, Math.round(parts * (total > 0 ? frames / total : 1))));
+  const out = new Float32Array(count * 2);
+  if (!parts || total <= 0 || frames <= 0) return out;
+  for (let i = 0; i < count; i++) {
+    const from = start + (i / count) * frames;
+    const to = start + ((i + 1) / count) * frames;
+    let most = 0;
+    for (let part = Math.max(0, Math.floor((from / total) * parts)); part < Math.min(parts, Math.ceil((to / total) * parts)); part++) most = Math.max(most, levels[part]!);
+    out[i * 2] = -most;
+    out[i * 2 + 1] = most;
+  }
+  return out;
+}

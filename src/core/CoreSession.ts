@@ -11,7 +11,7 @@
  * - events the engine says to every client at any time: `op`, `layout`,
  *   `value`, `failed`, `print`, `problem`, `reloaded`, `audio muted|unmuted`,
  *   `underrun`, `played`, `midi opened|closed`, `missing`, `recorded` (a
- *   recorder's take), and for plugins `stopped`, `note`, `editor`, `edited`,
+ *   recorder's take), `record on|off` and `took` (the timeline's recording), and for plugins `stopped`, `note`, `editor`, `edited`,
  *   `exposed`, `hidden`, `learned`, `unlearned`; `transport <node> ...` when a transport
  *   moves; after `sync`, `stamped` / `layout stamped`; for groups, `inside <kind> ...`
  *   (an edit of the patch inside a kind) and `kinds changed <kind>`.
@@ -127,6 +127,10 @@ export interface CoreSessionEvents {
     missing: (rest: string) => void;
     /** A recorder kept a take beside the patch: `recorded <node> blob:<hash>:<name>.wav <seconds>`. */
     recorded: (node: string, constant: string, seconds: number) => void;
+    /** The timeline started or stopped recording: `record on [punch=<from>-<to>]` or `record off`. */
+    record: (on: boolean, punch: [from: number, to: number] | null) => void;
+    /** A pass the timeline recorded went into the song, after its `song` ops: `took <track> <clip> <source>`. */
+    took: (track: string, clip: string, source: string) => void;
     /** A plugin node stopped (its host crashed or hung): `stopped <node> "<why>"`. */
     stopped: (node: string, why: string) => void;
     /** What a plugin node has to say once: a plugin that is missing, native code that runs. */
@@ -266,7 +270,7 @@ export class CoreSession {
         status: new Set(), loaded: new Set(), op: new Set(), layout: new Set(), song: new Set(), songReloaded: new Set(), value: new Set(),
         failed: new Set(), print: new Set(), problem: new Set(), reloaded: new Set(),
         stamped: new Set(), layoutStamped: new Set(), muted: new Set(), audioChanged: new Set(), underrun: new Set(),
-        played: new Set(), midi: new Set(), missing: new Set(), recorded: new Set(), stopped: new Set(),
+        played: new Set(), midi: new Set(), missing: new Set(), recorded: new Set(), record: new Set(), took: new Set(), stopped: new Set(),
         note: new Set(), editor: new Set(), edited: new Set(), ports: new Set(), transport: new Set(),
         scanned: new Set(), unlearned: new Set(), inside: new Set(), kinds: new Set(),
     };
@@ -617,6 +621,19 @@ export class CoreSession {
             case 'recorded': {
                 const [node, constant, seconds] = rest.split(' ');
                 if (node && constant) this.emit('recorded', node, constant, Number(seconds) || 0);
+                return;
+            }
+            case 'record': {
+                // Also the answer to a `record` request: kept for it.
+                if (this.waiting[0]?.line.startsWith('record')) this.waiting[0].lines.push(said);
+                const [state, punch] = rest.split(' ');
+                const range = /^punch=([0-9.e+-]+)-([0-9.e+-]+)$/.exec(punch ?? '');
+                if (state === 'on' || state === 'off') this.emit('record', state === 'on', range ? [Number(range[1]), Number(range[2])] : null);
+                return;
+            }
+            case 'took': {
+                const [track, clip, source] = rest.split(' ');
+                if (track && clip && source) this.emit('took', track, clip, source);
                 return;
             }
             case 'stopped': {

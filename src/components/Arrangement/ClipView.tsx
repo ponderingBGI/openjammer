@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ArrangementClip, Source } from '../../song/types';
 import { getWaveform } from '../../store/libraryStore';
-import { base64ToPeaks } from '../../utils/audioMetadata';
+import { base64ToPeaks, hexPeaksWindow } from '../../utils/audioMetadata';
 import type { PitchRange } from '../../store/trackLaneViewStore';
 import { clipBarSpan, clipGeometry } from './geometry';
 import { paintClipCanvas } from './clipPaint';
@@ -44,9 +44,15 @@ export function ClipView({
     const geometry = clipGeometry(clip.startTick, clip.lengthTick, 0, pxPerTick);
     const height = laneHeight - 8;
     const gesture = useClipGesture(clip, trackId, pxPerTick, geometry.width, height, onSelect);
+    // A sound recorded on the core carries its own picture in the song.
+    const corePeaks = useMemo(() => {
+        if (source.kind !== 'audio' || !source.peaks) return null;
+        const seconds = (clip.lengthTick / (timebase.ppq || 960)) * (60 / (timebase.tempoBpm || 120));
+        return hexPeaksWindow(source.peaks, source.frames, clip.sourceStart ?? 0, seconds * source.sampleRate);
+    }, [source, clip.lengthTick, clip.sourceStart, timebase.ppq, timebase.tempoBpm]);
     useEffect(() => {
         let live = true;
-        if (source.kind === 'audio') {
+        if (source.kind === 'audio' && !source.peaks) {
             void getWaveform(source.assetId).then((encoded) => {
                 if (live && encoded) {
                     const legacy = base64ToPeaks(encoded);
@@ -79,7 +85,7 @@ export function ClipView({
         >
             {geometry.width >= 36 && laneHeight >= 30 && <span className="arrangement-clip__name">{faulted && <i className="arrangement-clip__fault" aria-hidden="true">⚠</i>}<span>{clip.name ?? source.name}</span></span>}
             {takeCount > 1 && <span className="arrangement-clip__take" aria-label={`${takeCount} stacked takes`}>×{takeCount}</span>}
-            {source.kind === 'midi' ? <canvas ref={canvasRef} className="arrangement-clip__canvas" role="img" aria-label={`midi content for ${clip.name ?? source.name}`} /> : <WaveformCanvas peaks={peaks} width={geometry.width} height={Math.max(1, height - (geometry.width >= 36 && laneHeight >= 30 ? 18 : 0))} gain={clip.gain} className="arrangement-clip__waveform" label={`audio content for ${clip.name ?? source.name}`} />}
+            {source.kind === 'midi' ? <canvas ref={canvasRef} className="arrangement-clip__canvas" role="img" aria-label={`midi content for ${clip.name ?? source.name}`} /> : <WaveformCanvas peaks={corePeaks ?? peaks} width={geometry.width} height={Math.max(1, height - (geometry.width >= 36 && laneHeight >= 30 ? 18 : 0))} gain={clip.gain} className="arrangement-clip__waveform" label={`audio content for ${clip.name ?? source.name}`} />}
             {selected && <><span className="arrangement-clip__handle is-left" /><span className="arrangement-clip__handle is-right" /></>}
         </button>
     );

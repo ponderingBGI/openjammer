@@ -13,9 +13,11 @@ For the agent's callable contract, see [agent-tools.md](agent-tools.md).
 
 On the core the arrangement and the piano roll edit the song the engine keeps beside the
 served patch (`<patch>.song`, see "The timeline" in `core/README.md`), and the patch's
-transport plays it. What this page says below about the mixer, automation, recording,
-punch, the click, count-in, audio clips and exporting a finished file is not on the core
-yet: those controls are hidden or disabled there and say so. A track added on the core
+transport plays it. Recording MIDI and audio, loop takes, punch in and out, the click and
+count-in work on the core (see "Recording" below), and recorded audio clips play and are
+drawn with their waveform. What this page says about the mixer, automation, bringing audio
+files into the song, and exporting a finished file is not on the core yet:
+those controls are hidden or disabled there and say so. A track added on the core
 gets a `timeline.track` node, an `audio.poly` voice and an `audio.out` in the patch; its
 instrument is changed on the canvas. Tempo and meter are the transport's. Song nodes the
 arrangement cannot show (a clip whose track or source is missing, a note whose source is
@@ -510,6 +512,37 @@ Tracks can be armed for MIDI on both executors and for audio on native. Count-in
 belong to the transport timeline. A recording pass commits clips and sources through the
 same reversible arrangement verbs as manual editing. Loop recording stacks takes with
 increasing `layerIndex`; the highest layer is the current take.
+
+**On the core.** Arming a track sets its `timeline.track` node's `arm` to 1 and, when
+nothing plays into it, wires the first `midi.in` (else a `keys.in`, made if there is none)
+into its `input`. What comes into `input` is always played on to the track's instrument.
+Record sends `record on` (with `punch=a-b` when punch is on) and plays; the engine notes
+each note on the beat of its own frame, through the transport's tempo map, and makes each
+pass (to stop, pause, `record off`, the punch end, or a loop wrap) a `Take N`: a MIDI
+source and a clip, which arrives as `took <track> <clip> <source>` and is one step of
+undo here. A pass over earlier clips gets the next `layer`, and the highest layer is the
+one heard where it lies. While recording, an armed track does not play its own notes
+inside the punch. Every note is also a line of a journal beside the song
+(`<patch>.song.take`), flushed to the disk off the audio thread, so a take survives the
+engine being killed: the next start makes it into the song and says so. The click is an
+`audio.click` into its own `audio.out`, muted when the click is off; count-in is the
+transport's (`transport count N`) and is heard through a second `audio.click` whose level
+is the transport's `counting`. Recording from a pad or a key binding is not on the core yet.
+
+**Audio on the core.** **Record audio** on an empty song arms its track for sound: the
+page adds an `audio.in`, an `audio.recorder` (`<track>-rec`, `seconds=600`) whose `start`
+and `stop` come from the track's `start` and `stop` triggers, and an `audio.out`
+(`<track>-sound`) for the track's `audio` output; the track then shows the recorder as its
+ref. Each pass starts and stops the recorder on its exact frames, and the take becomes an
+`audio` source in the song (its bytes a blob beside the patch, its id from its content, its
+waveform peaks in the song) and a clip placed where the pass began, one step of undo like a
+MIDI take. The track's `audio` output plays the audio clips through the transport's tempo
+map, at the sound's own speed; sounds are read and decoded off the audio thread. While a
+pass records, what the recorder holds is kept beside the journal
+(`<patch>.song.take.<pass>.f32`), so a killed engine's take is recovered on the next start.
+There is no input latency compensation, no fades, and no input chooser per track yet (the
+first `audio.in` is used); taking the recorder away on the canvas makes it a MIDI track
+again.
 
 The compact `×N` layer badge is not a comp editor. **Take-lane expansion and comping UI are
 still pending**; the stored layers and clip verbs are the seam that future UI will use.

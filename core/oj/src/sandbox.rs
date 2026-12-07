@@ -330,6 +330,9 @@ pub struct Sandbox {
     /// For each `timeline.track` node, the inputs its `notes` output leads
     /// to: the node, its kind and the input.
     track_feeds: HashMap<String, Vec<(String, String, usize)>>,
+    /// Each `timeline.track` node with the transport it follows and its
+    /// `arm` input, said to the conductor before the transport runs.
+    track_arms: Vec<(String, String, Option<oj_core::Input>)>,
     /// Notes that a track node or wire taken away left on, to let go of on
     /// the instrument itself: the node, its input and the note off. Whoever
     /// prepared the program gives them to its engine and empties this.
@@ -393,6 +396,7 @@ impl Sandbox {
             transports: crate::transport::Transports::default(),
             timeline: crate::timeline::Conductor::new(),
             track_feeds: HashMap::new(),
+            track_arms: Vec::new(),
             let_go: Vec::new(),
             plugins: crate::plugins::Hosts::new(max_block),
             results: Results::default(),
@@ -593,6 +597,14 @@ impl Sandbox {
             self.let_go_of_left(program, &feeds);
             self.track_feeds = feeds;
         }
+        self.track_arms = (tracks.iter())
+            .filter_map(|(node, transport, _)| {
+                let step = program
+                    .all_steps()
+                    .find(|step| program.nodes[step.node as usize] == *node)?;
+                Some((node.clone(), transport.clone()?, step.ins.get(2).copied()))
+            })
+            .collect();
         let followed: Vec<_> = tracks.into_iter().map(|(n, t, _)| (n, t)).collect();
         self.timeline.prepare(&followed);
         let plugged: Vec<_> = program
@@ -660,8 +672,8 @@ impl Sandbox {
         feeds: &HashMap<String, Vec<(String, String, usize)>>,
     ) {
         for (track, was) in &self.track_feeds {
-            let keys = self.timeline.held(track);
-            if keys.is_empty() {
+            let offs = self.timeline.held(track);
+            if offs.is_empty() {
                 continue;
             }
             let now = feeds.get(track);
@@ -677,8 +689,7 @@ impl Sandbox {
                 if !stays {
                     continue;
                 }
-                for &key in &keys {
-                    let off = crate::timeline::Conductor::note_off(key);
+                for &off in &offs {
                     self.let_go.push((node.clone(), *input, off));
                 }
             }
@@ -853,15 +864,62 @@ impl Runner for Sandbox {
             }
             Target::Transport => {
                 let node = &self.node_ids[step.node as usize];
+                // Whether each of its tracks is armed in this block, before
+                // what it plays is worked out.
+                for (track, transport, arm) in &self.track_arms {
+                    if transport == node {
+                        let armed = arm.is_some_and(|i| io.value(&i) >= 0.5);
+                        self.timeline.arm(track, armed);
+                    }
+                }
                 let timeline: &mut dyn crate::transport::Follower = &mut self.timeline;
                 return self.transports.run_with(node, step, io, Some(timeline));
             }
             Target::Track(_) if io.frames == 0 => return,
             Target::Track(connected) => {
                 let node = &self.node_ids[step.node as usize];
+                // Inputs: clock, input, arm. Outputs: notes, recording, start,
+                // stop, audio.
+                let input = step.ins.get(1).map_or(&[][..], |i| io.events(i));
+                // Copied, so that the output can be written while it is read:
+                // at most one block's events, on the stack.
+                let mut heard = [oj_core::Event::default(); oj_core::EVENTS_PER_BLOCK];
+                let count = input.len().min(heard.len());
+                heard[..count].copy_from_slice(&input[..count]);
+                let armed = step.ins.get(2).is_some_and(|i| io.value(i) >= 0.5);
                 let out = step.outs.first().copied();
                 let mut give = |event| out.is_some_and(|slot| io.emit(slot, event));
-                self.timeline.emit(node, connected, &mut give);
+                self.timeline
+                    .play(node, connected, &heard[..count], armed, &mut give);
+                if let Some(slot @ Slot::Value(_)) = step.outs.get(1).copied() {
+                    io.set_value(slot, self.timeline.capturing(node) as u8 as f32);
+                }
+                // Where a pass began and ended, for a recorder of sound: a
+                // trigger of 1, which also carries the pass beside its
+                // number, so that a recorder's take is known for its pass.
+                let (start, stop) = (step.outs.get(2).copied(), step.outs.get(3).copied());
+                for &(frame, begins, pass) in self.timeline.edges(node) {
+                    let slot = if begins { start } else { stop };
+                    if let Some(slot) = slot {
+                        let event = oj_core::Event {
+                            frame,
+                            data: [1.0f32.to_bits(), pass, 0],
+                        };
+                        io.emit(slot, event);
+                    }
+                }
+                // Its recorded sound, on both sides of `audio`.
+                let rate = io.sample_rate;
+                let mut sides = [[0.0f32; oj_timeline::conduct::MOST_FRAMES]; 2];
+                let frames = io.frames.min(oj_timeline::conduct::MOST_FRAMES);
+                let [left, right] = &mut sides;
+                self.timeline
+                    .sound(node, rate, &mut left[..frames], &mut right[..frames]);
+                for (channel, side) in sides.iter().enumerate() {
+                    let out = io.channel_out(step, 4, channel);
+                    let n = out.len().min(frames);
+                    out[..n].copy_from_slice(&side[..n]);
+                }
                 return;
             }
             Target::Worker(_) => return self.run_job(plan, step, io),

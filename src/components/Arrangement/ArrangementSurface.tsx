@@ -296,12 +296,17 @@ export function ArrangementSurface({ active, visible = active, transition, songN
                         <div className="arrangement-empty-starters">
                             <Button variant="primary" onClick={() => useArrangementStore.getState().setArrangement({ ...buildPaperSketch(), codeNodes: undefined })}>Start from 'Paper Sketch'</Button>
                             <Button onClick={() => useArrangementStore.getState().setArrangement(buildFirstLight())}>Start from 'First Light'</Button>
-                            {/* Recording is not on the core yet (`CORE_SONG_LACKS.record`). */}
-                            {!isCoreMode() && <Button onClick={() => {
+                            {<Button onClick={() => {
                                 const store = useArrangementStore.getState();
                                 store.setArrangement(EMPTY_TRACK_ARRANGEMENT);
                                 store.armTrack(EMPTY_TRACK_ARRANGEMENT.tracks[0]!.id, true);
                             }}>Record something</Button>}
+                            {isCoreMode() && <Button onClick={() => {
+                                // On the core a track records sound through a recorder of its own, fed by the sound card's input.
+                                const store = useArrangementStore.getState();
+                                store.setArrangement(EMPTY_TRACK_ARRANGEMENT);
+                                store.armTrack(EMPTY_TRACK_ARRANGEMENT.tracks[0]!.id, true, 'audio');
+                            }}>Record audio</Button>}
                             <Button onClick={() => {
                                 useArrangementStore.getState().setArrangement(EMPTY_TRACK_ARRANGEMENT);
                                 useEditingContextStore.getState().setViewport('arrangement', { tool: 'draw' });

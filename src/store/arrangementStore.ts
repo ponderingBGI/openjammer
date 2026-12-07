@@ -159,6 +159,22 @@ export interface SongTransportDriver {
     loop: (arr: Arrangement, on: boolean) => void;
     /** Why a feature the executor has is not on this transport yet, for the player to read. */
     lacks: (feature: 'record' | 'punch' | 'click' | 'count-in') => string;
+    /**
+     * Arm a track for recording, or disarm it. Returns why it cannot be,
+     * in words for the player, or `null`. Absent: this transport records nothing.
+     */
+    arm?: (arr: Arrangement, trackId: string, on: boolean, as?: 'midi' | 'audio') => string | null;
+    /**
+     * Record the armed tracks from `tick`, inside `punch` (ticks) when one is
+     * given: recording starts, then play. Throws with words for the player.
+     */
+    record?: (arr: Arrangement, tick: number, punch?: { startTick: number; endTick: number }) => void;
+    /** Stop recording and the transport. What was recorded goes into the song on its own. */
+    stopRecording?: () => void;
+    /** Turn the click on or off. Absent: this transport has none. */
+    click?: (on: boolean) => void;
+    /** Count in this many bars before playing. Absent: this transport does not. */
+    countIn?: (bars: 0 | 1 | 2) => void;
 }
 
 let songTransport: SongTransportDriver | null = null;
@@ -173,11 +189,24 @@ export function songTransportDriven(): boolean {
     return songTransport !== null;
 }
 
-/** When the song ends, played from `tick` at its tempo, with the slop the executor's end timer has. */
+/** When the core transport's count-in, asked with the last play, is over (on `visualNow`'s clock). */
+let countInUntilMs = 0;
+
+/** How long the core transport counts in before playing from `tick`: its bars of the meter there, at its tempo. */
+function countInMs(arr: Arrangement, tick: number, bars: number): number {
+    if (bars <= 0) return 0;
+    const map = buildTempoMap(arr);
+    const ppq = arr.ppq ?? 960;
+    const [perBar, unit] = arr.timeSignature ?? [4, 4];
+    const quarter = (tickToSample(map, tick + ppq) - tickToSample(map, tick)) / map.sample_rate;
+    return bars * perBar * (4 / unit) * quarter * 1000;
+}
+
+/** When the song ends, played from `tick` at its tempo after what is left of a count-in, with the slop the executor's end timer has. */
 function endsInMs(arr: Arrangement, tick: number): number {
     const map = buildTempoMap(arr);
     const left = tickToSample(map, arrangementLengthTicks(arr)) - tickToSample(map, tick);
-    return Math.max(0, left / map.sample_rate) * 1000 + 80;
+    return Math.max(0, left / map.sample_rate) * 1000 + Math.max(0, countInUntilMs - visualNow()) + 80;
 }
 
 function loopsNow(arr: Arrangement): boolean {
@@ -207,6 +236,7 @@ function startPreview(arr: Arrangement, playheadTick: number, onEnd: () => void,
     clearEndTimer();
     if (songTransport) {
         songTransport.play(arr, playheadTick);
+        countInUntilMs = visualNow() + countInMs(arr, playheadTick, useArrangementStore.getState().countInBars);
         if (!loopsNow(arr)) endTimer = setTimeout(onEnd, endsInMs(arr, playheadTick));
         return [];
     }
@@ -239,8 +269,9 @@ function startPreview(arr: Arrangement, playheadTick: number, onEnd: () => void,
 function republishPreview(arr: Arrangement, playheadTick: number, onEnd: () => void): void {
     clearEndTimer();
     // The engine plays the song as it is now from its next block: only the end moves.
+    // A take it records runs past the song's end until Stop, so it has none.
     if (songTransport) {
-        if (!loopsNow(arr)) endTimer = setTimeout(onEnd, endsInMs(arr, playheadTick));
+        if (!loopsNow(arr) && !useArrangementStore.getState().isRecording) endTimer = setTimeout(onEnd, endsInMs(arr, playheadTick));
         return;
     }
     try {
@@ -442,7 +473,8 @@ export interface ArrangementStore {
     setPunchEnabled: (on: boolean) => void;
     setClick: (on: boolean) => void;
     setCountIn: (bars: 0 | 1 | 2) => void;
-    armTrack: (trackId: string, on: boolean) => { ok: boolean; message?: string };
+    /** Arm a track or disarm it; `as` asks for MIDI or sound where the track could record either. */
+    armTrack: (trackId: string, on: boolean, as?: 'midi' | 'audio') => { ok: boolean; message?: string };
     record: () => Promise<void>;
     receiveTransportFrame: (frame: TransportFrame) => void;
     /** Visual interpolation from the last complete engine snapshot. */
@@ -523,6 +555,22 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
     const finishRecording = async (): Promise<void> => {
         const state = get();
         if (!state.isRecording || !state.arrangement || state.recordStartTick === null) return;
+        if (songTransport) {
+            // The engine ends the take where the transport stops and puts it in
+            // the song itself; it comes back as an edit with its own undo step.
+            clearEndTimer();
+            const generation = ++transportGeneration;
+            playCommandSample = -1;
+            set({ isRecording: false, isPlaying: false, recordStartTick: null, ghostNotes: [], recordingBindings: [], transportPending: 'stop', pendingSeekSample: null, returnToOriginArmed: true });
+            try {
+                songTransport.stopRecording?.();
+            } catch (error) {
+                set({ recordError: `Recording could not be stopped: ${error instanceof Error ? error.message : String(error)}`, transportPending: null });
+                return;
+            }
+            armPendingTransportTimeout(generation, 'stop');
+            return;
+        }
         const captureDocumentGeneration = documentGeneration;
         const captureSessionGeneration = recordSessionGeneration;
         const endTick = Math.max(state.recordStartTick, state.currentTick());
@@ -984,7 +1032,17 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
 
         setPunchEnabled: (on) => {
             if (songTransport) {
-                if (on) set({ transportError: songTransport.lacks('punch') });
+                if (!songTransport.record) {
+                    if (on) set({ transportError: songTransport.lacks('punch') });
+                    return;
+                }
+                // The punch is the song's punch range, taken when recording starts.
+                const arr = get().arrangement;
+                const unlooped = on && get().loopEnabled;
+                if (unlooped && arr) songTransport.loop(arr, false);
+                set({ punchEnabled: on, loopEnabled: on ? false : get().loopEnabled, loopOn: on ? false : get().loopOn });
+                // Playing on without its loop, the song ends where it ends.
+                if (unlooped && arr && get().isPlaying) republishPreview(arr, get().currentTick(), () => get().haltAtEnd());
                 return;
             }
             set({ punchEnabled: on, loopEnabled: on ? false : get().loopEnabled });
@@ -996,7 +1054,12 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
 
         setClick: (on) => {
             if (songTransport) {
-                if (on) set({ transportError: songTransport.lacks('click') });
+                if (!songTransport.click) {
+                    if (on) set({ transportError: songTransport.lacks('click') });
+                    return;
+                }
+                set({ clickEnabled: on });
+                songTransport.click(on);
                 return;
             }
             set({ clickEnabled: on });
@@ -1004,25 +1067,36 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
         },
 
         setCountIn: (bars) => {
+            const safe = bars === 1 || bars === 2 ? bars : 0;
             if (songTransport) {
-                if (bars) set({ transportError: songTransport.lacks('count-in') });
+                if (!songTransport.countIn) {
+                    if (bars) set({ transportError: songTransport.lacks('count-in') });
+                    return;
+                }
+                set({ countInBars: safe });
+                songTransport.countIn(safe);
                 return;
             }
-            const safe = bars === 1 || bars === 2 ? bars : 0;
             set({ countInBars: safe });
             getExecutor().setArrangementCountIn(safe > 0);
             const arr = get().arrangement;
             if (arr && get().isPlaying) republishPreview(arr, get().currentTick(), () => get().stop());
         },
 
-        armTrack: (trackId, on) => {
+        armTrack: (trackId, on, as) => {
             const arr = get().arrangement;
             const track = arr?.tracks.find((item) => (item.id ?? item.ref) === trackId);
             if (!arr || !track) return { ok: false, message: `Track ${trackId} was not found.` };
-            if (songTransport && on) {
-                const message = songTransport.lacks('record');
-                set({ recordError: message });
-                return { ok: false, message };
+            if (songTransport) {
+                const refused = songTransport.arm ? songTransport.arm(arr, trackId, on, as) : songTransport.lacks('record');
+                if (refused) {
+                    set({ recordError: refused });
+                    return { ok: false, message: refused };
+                }
+                const armed = new Set(get().armedTrackIds);
+                if (on) armed.add(trackId); else armed.delete(trackId);
+                set({ armedTrackIds: [...armed], recordError: null });
+                return { ok: true };
             }
             if (on && trackRecordKind(arr, track) === 'audio' && getExecutor().getTimelineBackend() === 'wasm') {
                 const message = 'Audio recording is native-only for now. MIDI recording remains available in the browser.';
@@ -1043,7 +1117,36 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
             }
             const state = get();
             if (songTransport) {
-                set({ recordError: songTransport.lacks('record') });
+                if (!songTransport.record) {
+                    set({ recordError: songTransport.lacks('record') });
+                    return;
+                }
+                if (!state.arrangement || state.armedTrackIds.length === 0) {
+                    set({ recordError: 'Arm at least one track before recording.' });
+                    return;
+                }
+                const arr = state.arrangement;
+                // From where a seek not answered yet goes, as a play starts.
+                const startTick = state.transportPending === 'seek' && state.pendingSeekSample !== null
+                    ? sampleToTick(buildTempoMap(arr), state.pendingSeekSample)
+                    : state.currentTick();
+                const punch = state.punchEnabled
+                    ? arr.locations?.find((location) => location.kind === 'punch' && location.endTick !== undefined)
+                    : undefined;
+                try {
+                    clearEndTimer();
+                    songTransport.record(arr, startTick, punch ? { startTick: punch.startTick, endTick: punch.endTick! } : undefined);
+                } catch (error) {
+                    set({ recordError: `Recording could not start: ${error instanceof Error ? error.message : String(error)}` });
+                    return;
+                }
+                recordSessionGeneration += 1;
+                const generation = ++transportGeneration;
+                playCommandSample = tickToSample(buildTempoMap(arr), startTick);
+                // What the ghost of the take is drawn on: each armed track.
+                const bindings: RecordTrackBinding[] = state.armedTrackIds.map((trackId) => ({ trackId, ref: arr.tracks.find((track) => (track.id ?? track.ref) === trackId)?.ref ?? trackId, node: -1, kind: 'midi', inputLabel: 'MIDI' }));
+                set({ isPlaying: true, isRecording: true, playOriginTick: startTick, recordStartTick: punch ? Math.max(startTick, punch.startTick) : startTick, ghostNotes: [], recordingBindings: bindings, recordError: null, transportError: null, transportAwaitedCommand: null, transportPending: 'play', returnToOriginArmed: false });
+                armPendingTransportTimeout(generation, 'record');
                 return;
             }
             if (!state.arrangement || state.armedTrackIds.length === 0) {
@@ -1108,7 +1211,9 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
             const arr = state.arrangement;
             if (!arr) return;
             const map = buildTempoMap(arr);
-            const tick = Math.max(0, Math.min(sampleToTick(map, frame.sample), arrangementLengthTicks(arr)));
+            // A take on the core records past the song's end: its playhead goes there too.
+            const end = state.isRecording && songTransport ? Infinity : arrangementLengthTicks(arr);
+            const tick = Math.max(0, Math.min(sampleToTick(map, frame.sample), end));
             // This frame post-dates the command, so the send -> first-ack window
             // is over and the stale-frame guard has done its whole job. Left
             // armed it would go on dropping every later `motion: 0` at that
@@ -1140,7 +1245,7 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
             const elapsedSamples = Math.max(0, visualNow() - transportFrameAtMs) * map.sample_rate / 1000;
             return Math.min(
                 sampleToTick(map, state.transportSample + elapsedSamples),
-                arrangementLengthTicks(arrangement),
+                state.isRecording && songTransport ? Infinity : arrangementLengthTicks(arrangement),
             );
         },
     };

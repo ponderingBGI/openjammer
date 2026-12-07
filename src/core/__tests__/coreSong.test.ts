@@ -7,8 +7,11 @@
 import { describe, expect, it } from 'vitest';
 import { normalizeArrangement } from '../../song/normalize';
 import type { Arrangement } from '../../song/types';
-import { arrangementFromSong, arrangementId, hiddenNodes, keepHidden, sameSong, songFromArrangement, songHeader, songId, songNames, songOps, trackInstrument, trackPatchLines } from '../coreSong';
+import { armAudioLines, armedTracks, armLines, arrangementFromSong, arrangementId, clickLines, clickNodes, clickOn, hiddenNodes, keepHidden, sameSong, songFromArrangement, songHeader, songId, songNames, songOps, trackInputNode, trackInstrument, trackPatchLines, trackRecorder } from '../coreSong';
 import { applyOp, cloneDoc, docFromLines, parseOp } from '../protocol';
+import { trackRecordKind, trackRecordInput } from '../../song/recording';
+import { idOfName, setSongNames } from '../coreSongNotes';
+import { hexPeaksWindow } from '../../utils/audioMetadata';
 
 const SONG: Arrangement = normalizeArrangement({
     name: 'First "light"',
@@ -71,6 +74,17 @@ describe('the song on the core', () => {
         const strip = (arr: Arrangement) => ({ ...normalizeArrangement(arr), graph: undefined, tempoBpm: undefined, timeSignature: undefined, idCounter: undefined, tracks: arr.tracks.map((t) => ({ ...t, ref: undefined })) });
         expect(strip(back)).toEqual(strip(SONG));
         expect(sameSong(songFromArrangement(back), song)).toBe(true);
+    });
+
+    it('writes back a clip layer between two whole ones as it is', () => {
+        const song = docFromLines([
+            'node song song name="S" ppq=960',
+            'node t track name="T" order=0',
+            'node m midi name="M" len=3840',
+            'node c clip track="t" source="m" at=0 len=3840 layer=0.25',
+        ]);
+        const back = songFromArrangement(arrangementFromSong(song, { patch: PATCH }));
+        expect(back.nodes.get('c')?.sets.get('layer')).toBe('0.25');
     });
 
     it('finds the ops between two songs, and they make the one into the other', () => {
@@ -154,6 +168,15 @@ describe('the song on the core', () => {
         expect(trackInstrument(made, 'bass_1')).toBe('bass_5f1-voice');
     });
 
+    it('keeps a take\'s layer through the song', () => {
+        const layered: Arrangement = { ...SONG, tracks: SONG.tracks.map((t, i) => (i === 0 ? { ...t, clips: t.clips.map((c) => ({ ...c, layerIndex: 2 })) } : t)) };
+        const song = songFromArrangement(layered);
+        expect(song.nodes.get('clip-7')?.sets.get('layer')).toBe('2');
+        expect(arrangementFromSong(song, { patch: PATCH }).tracks[0]!.clips[0]!.layerIndex).toBe(2);
+        // A clip on no layer writes none.
+        expect(songFromArrangement(SONG).nodes.get('clip-7')?.sets.has('layer')).toBe(false);
+    });
+
     it('starts a transport it makes at the song\'s tempo and meter', () => {
         const slow: Arrangement = { ...SONG, tempoBpm: 84, timeSignature: [3, 4] };
         const { lines } = trackPatchLines(slow, docFromLines([]), new Set());
@@ -204,6 +227,31 @@ describe('the song on the core', () => {
         expect(songNames(after.nodes.keys()).get('bass_1')).toBe('bass_1');
     });
 
+    it('reads recorded sound and armed tracks by the ids two colliding names were given', () => {
+        const hex = 'ab'.repeat(32);
+        const had = docFromLines([
+            'node bass_5f1 track name="Page" order=0',
+            'node bass_1 track name="Hand" order=1',
+            `node a_5f1 audio name="Page take" sound=blob:${hex}:a.wav frames=48000 rate=48000 channels=1`,
+            `node a_1 audio name="Hand take" sound=blob:${hex}:b.wav frames=48000 rate=48000 channels=1`,
+            'node c_1.sound clip track="bass_1" source="a_1" at=0 len=1920',
+        ]);
+        const arr = arrangementFromSong(had, { patch: docFromLines([]) });
+        expect(Object.keys(arr.sources ?? {}).sort()).toEqual(['a_1', 'a_1~2']);
+        expect(arr.tracks[1]!.clips.map((c) => [c.id, c.sourceId])).toEqual([['c_1.sound', 'a_1~2']]);
+        try {
+            setSongNames(songNames(had.nodes.keys()));
+            // A take the engine tells of, and an armed track, read as the page holds them.
+            expect(idOfName('bass_1')).toBe('bass_1~2');
+            expect(idOfName('a_1')).toBe('a_1~2');
+            expect(idOfName('bass_5f1')).toBe('bass_1');
+            const patch = docFromLines(['node bass_5f1 timeline.track', 'node bass_1 timeline.track', 'set bass_1.arm 1']);
+            expect(armedTracks(patch)).toEqual(['bass_1~2']);
+        } finally {
+            setSongNames(new Map());
+        }
+    });
+
     it('keeps the names a song written by hand gives its nodes', () => {
         const had = docFromLines([
             'node header song name="Hand" ppq=480',
@@ -248,5 +296,119 @@ describe('the song on the core', () => {
         const arr = arrangementFromSong(odd, { patch: docFromLines([]) });
         expect(arr.sources).toBeUndefined();
         expect(arr.tracks[0]!.clips).toEqual([]);
+    });
+});
+
+describe('arming and the click on the core', () => {
+    const apply = (doc: ReturnType<typeof docFromLines>, lines: string[]) => {
+        const next = cloneDoc(doc);
+        for (const line of lines) applyOp(next, parseOp(line)!);
+        return next;
+    };
+
+    it('arms a track from the keys, making them only when nothing plays into it', () => {
+        const lines = armLines(PATCH, 'bass_5f1', true);
+        expect(lines).toEqual(['node keys keys.in', 'wire keys.notes -> bass_5f1.input', 'set bass_5f1.arm 1']);
+        const armed = apply(PATCH, lines);
+        expect(armedTracks(armed)).toEqual(['bass_1']);
+        expect(trackInputNode(armed, 'bass_5f1')).toBe('keys');
+        // Armed again, the input is kept; off only disarms, the input stays.
+        expect(armLines(armed, 'bass_5f1', true)).toEqual(['set bass_5f1.arm 1']);
+        const off = apply(armed, armLines(armed, 'bass_5f1', false));
+        expect(armedTracks(off)).toEqual([]);
+        expect(trackInputNode(off, 'bass_5f1')).toBe('keys');
+    });
+
+    it('arms a track from a MIDI input before the computer keys', () => {
+        const withMidi = apply(PATCH, ['node pads midi.in', 'node keys keys.in']);
+        expect(armLines(withMidi, 'bass_5f1', true)).toEqual(['wire pads.notes -> bass_5f1.input', 'set bass_5f1.arm 1']);
+    });
+
+    it('makes the click and the count-in once, and turns the click on and off by its output', () => {
+        const lines = clickLines(PATCH, 'transport', true);
+        const on = apply(PATCH, lines);
+        const nodes = clickNodes(on, 'transport');
+        expect(nodes).toEqual({ click: 'click', clickOut: 'click-out', count: 'count-in', countOut: 'count-in-out' });
+        expect(on.wires.get('count-in.level')).toBe('transport.counting');
+        expect(clickOn(on, 'transport')).toBe(true);
+        // Off: the same nodes, the click muted and the count-in heard.
+        const offLines = clickLines(on, 'transport', false);
+        expect(offLines).toEqual(['set click-out.mute 1', 'set count-in-out.mute 0']);
+        const off = apply(on, offLines);
+        expect(clickOn(off, 'transport')).toBe(false);
+        expect(clickOn(PATCH, 'transport')).toBe(false);
+    });
+});
+
+describe('recorded sound on the core', () => {
+    const HEX = 'ab'.repeat(32);
+    const SOURCE = `src_3aaudio_3a${HEX}`;
+    const SOUNDED = docFromLines([
+        'node song song name="Sound" ppq=960',
+        'node bass_5f1 track name="Bass" order=0',
+        `node ${SOURCE} audio name="Take 1" sound=blob:${HEX}:rec.wav frames=96000 rate=48000 channels=1 peaks="00ff"`,
+        `node t1.sound clip track="bass_5f1" source="${SOURCE}" at=960 len=1920 start=4800 name="Take 1" layer=1`,
+    ]);
+    const apply = (doc: ReturnType<typeof docFromLines>, lines: string[]) => {
+        const next = cloneDoc(doc);
+        for (const line of lines) applyOp(next, parseOp(line)!);
+        return next;
+    };
+
+    it('reads a recorded sound as an audio source by its content, and writes it back the same', () => {
+        const arr = arrangementFromSong(SOUNDED, { patch: PATCH });
+        const source = arr.sources![`src:audio:${HEX}`];
+        expect(source).toEqual({ id: `src:audio:${HEX}`, kind: 'audio', name: 'Take 1', assetId: HEX, frames: 96000, sampleRate: 48000, channels: 1, blob: `blob:${HEX}:rec.wav`, peaks: '00ff' });
+        expect(arr.tracks[0]!.clips).toEqual([{ id: 't1.sound', sourceId: `src:audio:${HEX}`, startTick: 960, lengthTick: 1920, sourceStart: 4800, name: 'Take 1', layerIndex: 1 }]);
+        expect(hiddenNodes(SOUNDED).size).toBe(0);
+        expect(songOps(SOUNDED, keepHidden(songFromArrangement(arr, undefined, 'song'), SOUNDED))).toEqual([]);
+        // Moved, only the clip changes; deleted, the clip goes and the sound stays for undo.
+        const moved = { ...arr, tracks: arr.tracks.map((t) => ({ ...t, clips: t.clips.map((c) => ({ ...c, startTick: 3840 })) })) };
+        expect(songOps(SOUNDED, keepHidden(songFromArrangement(moved, undefined, 'song'), SOUNDED))).toEqual(['set t1.sound.at 3840']);
+    });
+
+    it('keeps an audio node with no sound, and its clip, as they are', () => {
+        const bare = docFromLines(['node song song', 'node t track', 'node a audio name="x"', 'node c clip track="t" source="a"']);
+        expect([...hiddenNodes(bare).keys()]).toEqual(['a', 'c']);
+        expect(arrangementFromSong(bare, { patch: docFromLines([]) }).sources).toBeUndefined();
+    });
+
+    it('arms a track for sound with a recorder fed by the input, and its own output', () => {
+        const lines = armAudioLines(PATCH, 'bass_5f1', true);
+        expect(lines).toEqual([
+            'node mic audio.in',
+            'node bass_5f1-rec audio.recorder seconds=600',
+            'wire mic.audio -> bass_5f1-rec.audio',
+            'wire bass_5f1.start -> bass_5f1-rec.start',
+            'wire bass_5f1.stop -> bass_5f1-rec.stop',
+            'node bass_5f1-sound audio.out',
+            'wire bass_5f1.audio -> bass_5f1-sound.audio',
+            'set bass_5f1.arm 1',
+        ]);
+        const armed = apply(PATCH, lines);
+        expect(trackRecorder(armed, 'bass_5f1')).toBe('bass_5f1-rec');
+        expect(armedTracks(armed)).toEqual(['bass_1']);
+        // Armed again: only armed. Off: only disarmed.
+        expect(armAudioLines(armed, 'bass_5f1', true)).toEqual(['set bass_5f1.arm 1']);
+        expect(armAudioLines(armed, 'bass_5f1', false)).toEqual(['set bass_5f1.arm 0']);
+        // An input there already is the one heard.
+        const withIn = apply(PATCH, ['node room audio.in']);
+        expect(armAudioLines(withIn, 'bass_5f1', true)[1]).toBe('wire room.audio -> bass_5f1-rec.audio');
+    });
+
+    it('shows a track that records sound as an audio track, whatever it plays', () => {
+        const patch = apply(PATCH, armAudioLines(PATCH, 'bass_5f1', true));
+        const arr = arrangementFromSong(SOUNDED, { patch });
+        const track = arr.tracks[0]!;
+        expect(track.ref).toBe('bass_5f1-rec');
+        expect(trackRecordKind(arr, track)).toBe('audio');
+        expect(trackRecordInput(arr, track)).toBe('Audio input');
+    });
+
+    it('draws the part of a sound a clip shows', () => {
+        // Four parts, the second loud: the first half of the sound is parts 0 and 1.
+        expect([...hexPeaksWindow('00ff0000', 100, 0, 50)]).toEqual([-0, 0, -1, 1]);
+        // Past its end it is silent.
+        expect([...hexPeaksWindow('ffffffff', 100, 100, 100)].every((v) => v === 0)).toBe(true);
     });
 });

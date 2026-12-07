@@ -23,6 +23,18 @@
 //! notes of its `source` from `start` on, for `len` ticks, from `at` on the
 //! timeline. Several clips may show the same source.
 //!
+//! An `audio` node is a recorded sound, named by the hash of its bytes
+//! (`sound=blob:<hash>:<name>.wav`), with its frames, rate and channels and
+//! a picture of it (`peaks`) for a page to draw. A clip of an audio source
+//! plays the sound as it was recorded, whatever the tempo: from `start`
+//! (in frames of the sound, not ticks) at `at` on, until `len` ticks end it.
+//!
+//! Clips of a track that overlap all play, unless one has a higher `layer`:
+//! where it lies, the clips under it are not heard. A take recorded over
+//! what a track had is put on the layer above it, and loop recording puts
+//! each pass on the layer above the last, so the newest take is the one
+//! heard and the ones under it are kept.
+//!
 //! Nothing here belongs to the core: the kinds of a song are this
 //! plugin's, written as manifests and checked by the core's compiler as
 //! any manifest is.
@@ -39,7 +51,7 @@ pub const PPQ: f64 = 960.0;
 pub const MAX_TICK: f64 = 16_777_216.0;
 
 /// The manifests of the kinds a song is made of.
-pub const SONG_KINDS: [&str; 6] = [
+pub const SONG_KINDS: [&str; 7] = [
     "kind song
 in ppq value default=960 min=1 max=100000
 in name value text",
@@ -52,6 +64,13 @@ in solo value default=0 min=0 max=1",
     "kind midi
 in name value text
 in len value default=3840 min=0 max=16777216 unit=ticks",
+    "kind audio
+in name value text
+in sound value bytes
+in frames value default=0 min=0 max=1000000000
+in rate value default=48000 min=1 max=1000000
+in channels value default=1 min=1 max=2
+in peaks value text",
     "kind note
 in of value text
 in at value default=0 min=0 max=16777216 unit=ticks
@@ -65,7 +84,8 @@ in at value default=0 min=0 max=16777216 unit=ticks
 in len value default=3840 min=0 max=16777216 unit=ticks
 in start value default=0 min=-16777216 max=16777216 unit=ticks
 in mute value default=0 min=0 max=1
-in name value text",
+in name value text
+in layer value default=0 min=0 max=1000000",
     "kind location
 in type value text
 in at value default=0 min=0 max=16777216 unit=ticks
@@ -139,7 +159,9 @@ pub fn check(song: &Patch) -> Result<(), Vec<String>> {
         problems.extend(errors.iter().map(|e| {
             let text = e.to_string();
             match text.contains("unknown kind") {
-                true => format!("{text} (a song holds song, track, midi, note, clip and location)"),
+                true => format!(
+                    "{text} (a song holds song, track, midi, audio, note, clip and location)"
+                ),
                 false => text,
             }
         }));
@@ -176,6 +198,22 @@ pub struct Note {
     pub velocity: f32,
 }
 
+/// A stretch of a recorded sound as a track plays it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Audio {
+    /// Where it is heard from, in beats.
+    pub on: f64,
+    /// Where it stops being heard, after `on`.
+    pub off: f64,
+    /// Where its clip begins, in beats: the sound's frame `start` is heard
+    /// there, and the sound plays on at its own rate from it.
+    pub origin: f64,
+    /// The frame of the sound heard at `origin`.
+    pub start: f64,
+    /// The hash of the sound's bytes.
+    pub sound: [u8; 32],
+}
+
 /// What one track plays.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Track {
@@ -184,6 +222,9 @@ pub struct Track {
     /// Its notes in the order they start, by key where two start together.
     /// Empty when it is not heard.
     pub notes: Vec<Note>,
+    /// The stretches of sound it plays, in the order they start. Empty
+    /// when it is not heard.
+    pub audio: Vec<Audio>,
 }
 
 /// A song as the timeline plays it: each track's notes in beats, worked
@@ -212,14 +253,46 @@ fn text<'a>(node: &'a Node, port: &str) -> &'a str {
     }
 }
 
+fn blob(node: &Node, port: &str) -> Option<[u8; 32]> {
+    let set = node.sets.iter().rev().find(|(name, _)| name == port);
+    match set {
+        Some((_, Const::Blob { hash, .. })) => Some(*hash),
+        _ => None,
+    }
+}
+
+/// What is left of `from..to` once each of `over` is taken out of it.
+fn uncovered(from: f64, to: f64, over: &[(f64, f64)]) -> Vec<(f64, f64)> {
+    let mut left = vec![(from, to)];
+    for (a, b) in over {
+        left = left
+            .into_iter()
+            .flat_map(|(x, y)| {
+                let before = (x, y.min(*a));
+                let after = (x.max(*b), y);
+                [before, after]
+            })
+            .filter(|(x, y)| y > x)
+            .collect();
+    }
+    left
+}
+
 impl Song {
+    /// The sounds the song's tracks play, by the hash of their bytes.
+    pub fn sounds(&self) -> std::collections::BTreeSet<[u8; 32]> {
+        let all = self.tracks.values().flat_map(|t| t.audio.iter());
+        all.map(|a| a.sound).collect()
+    }
+
     /// The song a checked song file holds, as tracks of notes.
     ///
     /// A clip plays the notes of its source that sound inside its window,
     /// from `start` for `len` ticks: a note that began before the window is
     /// played from the clip's start, and one that runs past its end is cut
-    /// there, as the old timeline did. A muted clip, a clip of no length
-    /// and a clip whose source is missing play nothing.
+    /// there, as the old timeline did. A clip of an audio source plays its
+    /// sound where no clip of a higher layer lies. A muted clip, a clip of
+    /// no length and a clip whose source is missing play nothing.
     pub fn from_patch(song: &Patch) -> Song {
         let head = song.nodes.iter().find(|n| n.kind == "song");
         let ppq = head.map_or(PPQ, |n| number(n, "ppq", PPQ)).max(1.0);
@@ -234,7 +307,7 @@ impl Song {
         let sources: BTreeMap<&str, &Node> = song
             .nodes
             .iter()
-            .filter(|n| n.kind == "midi")
+            .filter(|n| n.kind == "midi" || (n.kind == "audio" && blob(n, "sound").is_some()))
             .map(|n| (n.id.as_str(), n))
             .collect();
         let mut tracks: BTreeMap<String, Track> = song
@@ -250,25 +323,57 @@ impl Song {
                     Track {
                         audible,
                         notes: Vec::new(),
+                        audio: Vec::new(),
                     },
                 )
             })
             .collect();
-        for clip in song.nodes.iter().filter(|n| n.kind == "clip") {
+        // The clips each track plays, with where they lie and their layer.
+        let clips: Vec<&Node> = song
+            .nodes
+            .iter()
+            .filter(|n| n.kind == "clip")
+            .filter(|clip| {
+                tracks.get(text(clip, "track")).is_some_and(|t| t.audible)
+                    && number(clip, "mute", 0.0) < 0.5
+                    && number(clip, "len", 3840.0) > 0.0
+                    && sources.contains_key(text(clip, "source"))
+            })
+            .collect();
+        let layer = |clip: &Node| number(clip, "layer", 0.0);
+        for clip in &clips {
             let Some(track) = tracks.get_mut(text(clip, "track")) else {
                 continue;
             };
             let source = text(clip, "source");
             let len = number(clip, "len", 3840.0);
-            if !track.audible || number(clip, "mute", 0.0) >= 0.5 || len <= 0.0 {
-                continue;
-            }
-            if !sources.contains_key(source) {
-                continue;
-            }
             let at = number(clip, "at", 0.0);
             let start = number(clip, "start", 0.0);
             let window_end = start + len;
+            // Where clips of a higher layer on the same track lie: this one
+            // is not heard there.
+            let over: Vec<(f64, f64)> = clips
+                .iter()
+                .filter(|other| {
+                    text(other, "track") == text(clip, "track") && layer(other) > layer(clip)
+                })
+                .map(|other| {
+                    let from = number(other, "at", 0.0);
+                    (from, from + number(other, "len", 3840.0))
+                })
+                .collect();
+            if let Some(sound) = sources.get(source).and_then(|n| blob(n, "sound")) {
+                for (on, off) in uncovered(at, at + len, &over) {
+                    track.audio.push(Audio {
+                        on: on / ppq,
+                        off: off / ppq,
+                        origin: at / ppq,
+                        start: start.max(0.0),
+                        sound,
+                    });
+                }
+                continue;
+            }
             for note in notes_of.get(source).into_iter().flatten() {
                 let tick = number(note, "at", 0.0);
                 let end = tick + number(note, "len", 240.0).max(1.0);
@@ -276,7 +381,16 @@ impl Song {
                     continue;
                 }
                 let on = at + (tick - start).max(0.0);
-                let off = at + len.min(end - start);
+                let mut off = at + len.min(end - start);
+                if over.iter().any(|(from, to)| on >= *from && on < *to) {
+                    continue;
+                }
+                // A note that runs under a higher layer stops where it begins.
+                for (from, _) in &over {
+                    if *from > on && *from < off {
+                        off = *from;
+                    }
+                }
                 if off <= on {
                     continue;
                 }
@@ -293,6 +407,7 @@ impl Song {
             track
                 .notes
                 .sort_by(|a, b| a.on.total_cmp(&b.on).then(a.key.cmp(&b.key)));
+            track.audio.sort_by(|a, b| a.on.total_cmp(&b.on));
         }
         Song { ppq, tracks }
     }
@@ -400,6 +515,77 @@ node c5 clip track=\"nobody\" source=\"m\"";
         assert_eq!(s.tracks["t2"].notes.len(), 1);
         let s = song(&format!("{base}\nset t1.mute 1"));
         assert!(s.tracks["t1"].notes.is_empty());
+    }
+
+    #[test]
+    fn a_higher_layer_is_heard_where_it_lies() {
+        // Two takes over beats 0 to 4, the second on the layer above, and a
+        // first clip that runs on past them.
+        let s = song(
+            "node t track
+node m midi
+node a note of=\"m\" at=0 len=960 key=60
+node b note of=\"m\" at=1920 len=3840 key=61
+node w midi
+node x note of=\"w\" at=960 len=960 key=70
+node c0 clip track=\"t\" source=\"m\" at=0 len=7680
+node c1 clip track=\"t\" source=\"w\" at=1920 len=1920 layer=1
+node o clip track=\"u\" source=\"w\" at=1920 len=1920 layer=1
+node u track",
+        );
+        let notes: Vec<(f64, f64, u8)> = s.tracks["t"]
+            .notes
+            .iter()
+            .map(|n| (n.on, n.off, n.key))
+            .collect();
+        // Key 61 starts under the higher layer: not heard. Key 60 is before
+        // it. The take's note sounds; a clip on another track does not cover.
+        assert_eq!(notes, [(0.0, 1.0, 60), (3.0, 4.0, 70)]);
+        // A note that runs into a higher layer stops where it begins.
+        let s = song(
+            "node t track
+node m midi
+node a note of=\"m\" at=0 len=3840 key=60
+node w midi
+node c0 clip track=\"t\" source=\"m\" at=0 len=7680
+node c1 clip track=\"t\" source=\"w\" at=1920 len=1920 layer=2",
+        );
+        assert_eq!(s.tracks["t"].notes[0].off, 2.0);
+        // A muted take does not cover what is under it.
+        let s = song(
+            "node t track
+node m midi
+node a note of=\"m\" at=1920 len=960 key=60
+node w midi
+node c0 clip track=\"t\" source=\"m\" at=0 len=7680
+node c1 clip track=\"t\" source=\"w\" at=1920 len=1920 layer=1 mute=1",
+        );
+        assert_eq!(s.tracks["t"].notes.len(), 1);
+    }
+
+    #[test]
+    fn an_audio_clip_plays_its_sound_where_no_higher_layer_lies() {
+        let hash = "ab".repeat(32);
+        let s = song(&format!(
+            "node t track
+node a audio name=\"Take 1\" sound=blob:{hash}:rec.wav frames=96000 rate=48000 channels=1
+node m midi
+node c0 clip track=\"t\" source=\"a\" at=960 len=3840 start=480
+node c1 clip track=\"t\" source=\"m\" at=1920 len=960 layer=1
+node c2 clip track=\"t\" source=\"a\" at=7680 len=960 mute=1"
+        ));
+        let audio = &s.tracks["t"].audio;
+        let pieces: Vec<(f64, f64, f64, f64)> = audio
+            .iter()
+            .map(|a| (a.on, a.off, a.origin, a.start))
+            .collect();
+        assert_eq!(pieces, [(1.0, 2.0, 1.0, 480.0), (3.0, 5.0, 1.0, 480.0)]);
+        assert_eq!(audio[0].sound, [0xab; 32]);
+        assert_eq!(s.sounds().len(), 1);
+        assert!(s.tracks["t"].notes.is_empty());
+        // An audio node without a sound is no source.
+        let s = song("node t track\nnode a audio\nnode c clip track=\"t\" source=\"a\"");
+        assert!(s.tracks["t"].audio.is_empty());
     }
 
     #[test]
