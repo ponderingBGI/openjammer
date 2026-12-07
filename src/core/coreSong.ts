@@ -719,11 +719,19 @@ export function attachCoreSong(session: CoreSession): () => void {
         });
     };
 
-    const patchEdit = (lines: string[], then?: () => void) => {
-        if (!lines.length) return;
+    /**
+     * Edit the patch after what is queued before. Ops made from the patch
+     * (`lines` as a function) are made when the edit's turn comes, from the
+     * patch as the edits before it left it: two arms asked at once make one
+     * input between them, not two.
+     */
+    const patchEdit = (lines: string[] | (() => string[]), then?: () => void) => {
+        if (Array.isArray(lines) && !lines.length) return;
         queue = queue.then(async () => {
             if (disposed) return;
-            const result = await session.edit(lines);
+            const ops = typeof lines === 'function' ? lines() : lines;
+            if (!ops.length) return;
+            const result = await session.edit(ops);
             if (disposed) return;
             if (!result.ok) useArrangementStore.setState({ transportError: `The patch refused: ${result.reasons.join('; ')}` });
             else then?.();
@@ -778,7 +786,7 @@ export function attachCoreSong(session: CoreSession): () => void {
         for (const [node, as] of [...armWhenMade]) {
             if (session.patch.nodes.get(node)?.kind !== TRACK_KIND) continue;
             armWhenMade.delete(node);
-            patchEdit(as === 'audio' ? armAudioLines(session.patch, node, true) : armLines(session.patch, node, true));
+            patchEdit(() => (as === 'audio' ? armAudioLines(session.patch, node, true) : armLines(session.patch, node, true)));
         }
         const state = store.getState();
         const armed = [...armedTracks(session.patch), ...[...armWhenMade.keys()].map(arrangementId)].sort();
@@ -877,6 +885,12 @@ export function attachCoreSong(session: CoreSession): () => void {
         }
         asked.clear();
         adopt();
+        // The first song read is a document opened, which arms nothing: the
+        // patch says what is armed.
+        syncRecording();
+        // Whether the engine records already (another client started it
+        // before this page came): its answer is told as any `record` line.
+        void session.request('record');
         // Where the transport is, now that there is a song to show it on.
         if (status) frame(status.position, isRolling(status.state));
     };
@@ -922,8 +936,10 @@ export function attachCoreSong(session: CoreSession): () => void {
                 return null;
             }
             // A track that records sound is armed for it: by its recorder, or as asked.
-            const audio = as === 'audio' || (as === undefined && trackRecorder(session.patch, node) !== null);
-            patchEdit(audio ? armAudioLines(session.patch, node, on) : armLines(session.patch, node, on));
+            patchEdit(() => {
+                const audio = as === 'audio' || (as === undefined && trackRecorder(session.patch, node) !== null);
+                return audio ? armAudioLines(session.patch, node, on) : armLines(session.patch, node, on);
+            });
             return null;
         },
         record: (arr, tick, punch) => {
@@ -931,13 +947,22 @@ export function attachCoreSong(session: CoreSession): () => void {
             if (!node) throw new Error('the patch has no ctl.transport: add one on the canvas, or add a track here and one is made');
             const ppq = arr.ppq ?? PPQ;
             const range = punch && punch.endTick > punch.startTick ? ` punch=${formatNumber(punch.startTick / ppq)}-${formatNumber(punch.endTick / ppq)}` : '';
+            // A pause (a Stop, another document opened) or a detach before it
+            // plays cancels it; recording the engine began for it is ended.
+            const generation = ++playGeneration;
+            const cancelled = () => disposed || generation !== playGeneration;
             queue = queue.then(async () => {
+                if (cancelled()) return;
                 const answer = await session.request(`record on${range}`);
                 if (!answer.ok) {
-                    useArrangementStore.setState({ isRecording: false, isPlaying: false, transportPending: null, recordError: `Recording could not start: ${answer.reasons.join('; ')}` });
+                    if (!cancelled()) useArrangementStore.setState({ isRecording: false, isPlaying: false, transportPending: null, recordError: `Recording could not start: ${answer.reasons.join('; ')}` });
                     return;
                 }
-                await session.transport(`seek ${formatNumber(tick / ppq)}`, node);
+                if (!cancelled()) await session.transport(`seek ${formatNumber(tick / ppq)}`, node);
+                if (cancelled()) {
+                    await session.request('record off');
+                    return;
+                }
                 await session.transport('play', node);
             });
         },
@@ -954,7 +979,7 @@ export function attachCoreSong(session: CoreSession): () => void {
                 useArrangementStore.setState({ clickEnabled: false, transportError: 'The click follows a ctl.transport: add a track here, or a transport on the canvas.' });
                 return;
             }
-            patchEdit(clickLines(session.patch, node, on));
+            patchEdit(() => clickLines(session.patch, node, on));
         },
         countIn: (bars) => {
             const node = transportNode();
@@ -963,7 +988,7 @@ export function attachCoreSong(session: CoreSession): () => void {
                 return;
             }
             // A count-in is heard even with the click off.
-            if (bars > 0) patchEdit(clickLines(session.patch, node, clickOn(session.patch, node)));
+            if (bars > 0) patchEdit(() => clickLines(session.patch, node, clickOn(session.patch, node)));
             void session.transport(`count ${bars}`, node);
         },
     };

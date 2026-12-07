@@ -47,12 +47,26 @@ class HeldSession {
         this.songs.shift()?.(this.song);
     }
 
+    /** How many times the page asked whether the engine records: answered at once, as nothing records. */
+    recordAsked = 0;
+
     request(line: string): Promise<CoreAnswer> {
+        if (line === 'record') {
+            this.recordAsked += 1;
+            return Promise.resolve(OK);
+        }
         return new Promise((answer) => this.requests.push({ line, answer }));
     }
 
-    edit(): Promise<{ ok: boolean; undo: string[]; reasons: string[] }> {
-        return Promise.resolve({ ok: true, undo: [], reasons: [] });
+    /** Patch edits asked, each as its ops. */
+    edits: string[][] = [];
+
+    /** The engine takes each op of the edit, and tells everyone, before it answers. */
+    async edit(lines: string[]): Promise<{ ok: boolean; undo: string[]; reasons: string[] }> {
+        this.edits.push([...lines]);
+        await Promise.resolve();
+        for (const line of lines) this.patchOp(line);
+        return { ok: true, undo: [], reasons: [] };
     }
 
     transport(words: string): Promise<CoreAnswer> {
@@ -184,6 +198,99 @@ describe('the arrangement following a core session', () => {
         session.transports[0]!.answer(OK);
         await flush();
         expect(session.transports.map((t) => t.words)).toEqual(['seek 0', 'pause']);
+    });
+});
+
+describe('recording on a core session', () => {
+    const armed = () => {
+        const session = new HeldSession();
+        session.patch = docFromLines(['node clock ctl.transport autoplay=0', 'node t timeline.track arm=1']);
+        return session;
+    };
+
+    const opened = async (session: HeldSession) => {
+        attach(session);
+        session.giveSong(SONG);
+        await flush();
+    };
+
+    it('shows the tracks the patch has armed once the song is read, and asks whether the engine records', async () => {
+        const session = armed();
+        await opened(session);
+        expect(session.recordAsked).toBe(1);
+        expect(useArrangementStore.getState().armedTrackIds).toEqual(['t']);
+    });
+
+    it('does not play a recording whose binding went away before the engine began it', async () => {
+        const session = armed();
+        await opened(session);
+        await useArrangementStore.getState().record();
+        await flush();
+        const asked = session.requests.at(-1)!;
+        expect(asked.line).toBe('record on');
+        detach!();
+        detach = null;
+        useArrangementStore.setState({ recordError: null });
+        asked.answer(OK);
+        await flush();
+        expect(session.transports.map((t) => t.words)).toEqual([]);
+        // What the engine began for it is ended.
+        expect(session.requests.at(-1)?.line).toBe('record off');
+    });
+
+    it('leaves the store alone when a recording asked before a detach is refused', async () => {
+        const session = armed();
+        await opened(session);
+        await useArrangementStore.getState().record();
+        await flush();
+        detach!();
+        detach = null;
+        useArrangementStore.setState({ recordError: null });
+        session.requests.at(-1)!.answer({ ok: false, lines: [], reasons: ['no'] });
+        await flush();
+        expect(useArrangementStore.getState().recordError).toBeNull();
+    });
+
+    it('does not play a recording of a document closed before the engine began it', async () => {
+        const session = armed();
+        await opened(session);
+        await useArrangementStore.getState().record();
+        await flush();
+        const asked = session.requests.at(-1)!;
+        useArrangementStore.getState().setArrangement(null);
+        asked.answer(OK);
+        await flush();
+        expect(session.transports.map((t) => t.words)).toEqual(['pause']);
+        expect(session.requests.at(-1)?.line).toBe('record off');
+    });
+
+    it('plays a recording nobody cancelled from where it was asked', async () => {
+        const session = armed();
+        await opened(session);
+        await useArrangementStore.getState().record();
+        await flush();
+        session.requests.at(-1)!.answer(OK);
+        await flush();
+        expect(session.transports.map((t) => t.words)).toEqual(['seek 0']);
+        session.transports[0]!.answer(OK);
+        await flush();
+        expect(session.transports.map((t) => t.words)).toEqual(['seek 0', 'play']);
+    });
+
+    it('makes one input for two tracks armed before the patch tells the first', async () => {
+        const session = new HeldSession();
+        session.patch = docFromLines(['node clock ctl.transport autoplay=0', 'node t timeline.track', 'node u timeline.track']);
+        attach(session);
+        session.giveSong([...SONG, 'node u track name="U" order=1']);
+        await flush();
+        const store = useArrangementStore.getState();
+        expect(store.armTrack('t', true).ok).toBe(true);
+        expect(store.armTrack('u', true).ok).toBe(true);
+        await flush();
+        await flush();
+        const made = session.edits.flat().filter((line) => / keys\.in$/.test(line));
+        expect(made).toEqual(['node keys keys.in']);
+        expect(session.patch.wires.get('u.input')).toBe('keys.notes');
     });
 });
 
