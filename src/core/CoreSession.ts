@@ -775,35 +775,58 @@ export class CoreSession {
      * way and ordered last first, ready to be asked for as an edit of their own.
      * When the connection goes away part way, nothing can be taken back: the
      * answer is `unknown`, with the undo lines of what the engine said it took.
+     * The same when the taking back itself is refused or goes unanswered.
      */
     async edit(lines: readonly string[]): Promise<CoreEditResult> {
-        let back: string[] = [];
-        const took: string[] = [];
+        // What the engine took, first to last, each with the lines that take it back.
+        const steps: { line: string; undo: string[] }[] = [];
+        const undoOf = (of: readonly { undo: string[] }[]) => of.slice().reverse().flatMap((step) => step.undo);
+        const back = () => undoOf(steps);
+        const refused = async (reasons: string[], gone?: boolean): Promise<CoreEditResult> => {
+            if (gone) return { ok: false, undo: [], reasons, gone };
+            const { left, gone: lost } = await this.takeBack(steps);
+            if (!left.length) return { ok: false, undo: [], reasons };
+            // The taking back did not finish: what is left of the edit stays in the patch.
+            return {
+                ok: false,
+                undo: undoOf(left),
+                reasons: [...reasons, 'what was already taken could not all be taken back'],
+                gone: lost,
+                unknown: true,
+                took: left.map((step) => step.line),
+            };
+        };
         for (const line of lines) {
             const whole = isWholeEditLine(line);
             const layout = !whole && line.startsWith('layout ');
-            if (!whole && !isOpLine(layout ? line.slice('layout '.length) : line)) {
-                await this.takeBack(back);
-                return { ok: false, undo: [], reasons: [`not an op: ${line}`] };
-            }
+            if (!whole && !isOpLine(layout ? line.slice('layout '.length) : line)) return refused([`not an op: ${line}`]);
             const answer = await this.request(line);
-            if (answer.gone && (took.length || !answer.unsent)) {
+            if (answer.gone && (steps.length || !answer.unsent)) {
                 // Asked for, and gone before the answer: what was taken stays taken.
-                return { ok: false, undo: back, reasons: ['the connection to the engine went away while the edit was being asked for'], gone: true, unknown: true, took };
+                return { ok: false, undo: back(), reasons: ['the connection to the engine went away while the edit was being asked for'], gone: true, unknown: true, took: steps.map((step) => step.line) };
             }
-            if (!answer.ok) {
-                if (!answer.gone) await this.takeBack(back);
-                return { ok: false, undo: [], reasons: answer.reasons.length ? answer.reasons : [`the engine refused: ${line}`], gone: answer.gone };
-            }
-            const undo = answer.lines.filter((l) => l.head === 'undo').map((l) => (layout ? `layout ${l.rest}` : l.rest));
-            back = [...undo, ...back];
-            took.push(line);
+            if (!answer.ok) return refused(answer.reasons.length ? answer.reasons : [`the engine refused: ${line}`], answer.gone);
+            // The engine says them in the order to ask for them.
+            steps.push({ line, undo: answer.lines.filter((l) => l.head === 'undo').map((l) => (layout ? `layout ${l.rest}` : l.rest)) });
         }
-        return { ok: true, undo: back, reasons: [] };
+        return { ok: true, undo: back(), reasons: [] };
     }
 
-    private async takeBack(back: readonly string[]): Promise<void> {
-        for (const line of back) await this.request(line);
+    /**
+     * Take steps back, last first. Answers the steps still in the patch: none
+     * when all went back, and from the first request the engine refused or never
+     * answered on, that step (with the undo lines not yet asked for) and those
+     * before it.
+     */
+    private async takeBack(steps: readonly { line: string; undo: string[] }[]): Promise<{ left: { line: string; undo: string[] }[]; gone?: boolean }> {
+        for (let at = steps.length - 1; at >= 0; at--) {
+            const step = steps[at]!;
+            for (let i = 0; i < step.undo.length; i++) {
+                const answer = await this.request(step.undo[i]!);
+                if (!answer.ok) return { left: [...steps.slice(0, at), { line: step.line, undo: step.undo.slice(i) }], gone: answer.gone };
+            }
+        }
+        return { left: [] };
     }
 
     /**

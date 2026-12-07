@@ -131,6 +131,17 @@ describe('a node\'s engine lines on the core', () => {
         const quiet = await runCoreTool({ name: 'get_diagnostics', args: { nodeId: 'out' } }, 'bridge', binding);
         expect(quiet.data).toMatchObject({ failed: false, recentLogs: [] });
     });
+
+    it('go by the node a line says it is about, before its words', async () => {
+        const { binding } = fakeBinding();
+        const log = useLogStore.getState();
+        log.append({ level: 'Error', source: 'Engine', scope: 'core', message: 'stopped: timed out', fields: { node: 'synth' } });
+        const other = await runCoreTool({ name: 'get_diagnostics', args: { nodeId: 'out' } }, 'stream', binding);
+        expect((other.data as { recentLogs: unknown[] }).recentLogs).toEqual([]);
+        _resetCoreToolRuns();
+        const own = await runCoreTool({ name: 'get_diagnostics', args: { nodeId: 'synth' } }, 'stream', binding);
+        expect((own.data as { recentLogs: Array<{ message: string }> }).recentLogs.map((l) => l.message)).toEqual(['stopped: timed out']);
+    });
 });
 
 describe('the bridge request\'s call id', () => {

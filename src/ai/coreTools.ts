@@ -255,7 +255,13 @@ function namesNode(text: string, id: string): boolean {
 
 /** The engine's recent lines a person should know of: refusals, failures, problems, prints. */
 function coreLogs(mentioning?: string) {
-    const entries = useLogStore.getState().entries.filter((e) => e.scope === 'core' && (!mentioning || namesNode(e.message, mentioning) || Object.values(e.fields ?? {}).some((v) => typeof v === 'string' && namesNode(v, mentioning))));
+    const about = (e: { message: string; fields?: Record<string, unknown> }, id: string) => {
+        // A line that says which node it is about is about that node only: `stopped: timed out` on `synth` is not about `out`.
+        const node = e.fields?.node;
+        if (typeof node === 'string' && node) return node === id || node.startsWith(`${id}.`) || node.startsWith(`${id}/`);
+        return namesNode(e.message, id) || Object.values(e.fields ?? {}).some((v) => typeof v === 'string' && namesNode(v, id));
+    };
+    const entries = useLogStore.getState().entries.filter((e) => e.scope === 'core' && (!mentioning || about(e, mentioning)));
     return entries.slice(-PROBLEM_LOGS).reverse().map((e) => ({ ts: e.ts, level: e.level, message: e.message }));
 }
 
