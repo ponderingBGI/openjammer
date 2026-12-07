@@ -89,7 +89,9 @@ export function ControllerPanel({ node }: { node: GraphNode }) {
     }, [binding, node.id, waiting]);
 
     const names = useMemo(() => [...inputs.values()].map((input) => input.name), [inputs]);
-    const heard = name ? names.find((n) => n.toLowerCase() === name.trim().toLowerCase()) ?? names.find((n) => nameMatches(name, n)) : device > 0 ? names[device - 1] : undefined;
+    // A number is the engine's own: an input before it that could not be opened is not listed here, and keeps its number.
+    const numbered = device > 0 ? [...inputs.values()].find((input) => input.number === device)?.name : undefined;
+    const heard = name ? names.find((n) => n.toLowerCase() === name.trim().toLowerCase()) ?? names.find((n) => nameMatches(name, n)) : numbered;
     const plugged = name || device > 0 ? Boolean(heard) : names.length > 0;
     const what = name ? name : device > 0 ? `Input ${device}` : 'Every device';
     const state = plugged ? (heard && heard !== name ? `hears ${heard}` : 'plugged in') : name || device > 0 ? 'not plugged in' : 'no device plugged in';
@@ -131,9 +133,8 @@ export function ControllerPanel({ node }: { node: GraphNode }) {
 
     return <div className="core-controller" data-core-controller={miniLab ? 'minilab-3' : 'generic'}>
         <div className="core-controller__device">
-            <span className={`core-controller__dot${plugged ? ' is-on' : ''}`} aria-hidden="true" />
             <span className="core-controller__name" title={name ? `Hears the device named ${name}` : undefined}>{what}</span>
-            <output className="core-controller__state" aria-live="polite">{state}</output>
+            <output className={`core-controller__state${plugged ? ' is-on' : ''}`} aria-live="polite">{state}</output>
             <Button
                 variant="ghost"
                 className="core-controller__choose"

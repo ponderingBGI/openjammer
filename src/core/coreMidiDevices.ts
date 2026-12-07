@@ -10,7 +10,8 @@ import { useCanvasStore } from '../store/canvasStore';
 import { useGraphStore } from '../store/graphStore';
 import { CORE_PRESETS, nameMatches } from './coreControllers';
 import type { CoreGraphBinding } from './coreGraph';
-import { parseConst, quoteText } from './protocol';
+import { scopeOf, scopedLines, splitStoreId } from './coreGroups';
+import { parseConst, quoteText, type CoreDoc } from './protocol';
 
 /** The id a device of the engine has in `midiStore`: its name, which is what a node chooses. */
 export const coreDeviceId = (name: string) => `core:${name}`;
@@ -18,14 +19,28 @@ export const coreDeviceId = (name: string) => `core:${name}`;
 /** The name a `midiStore` id of the engine's stands for. */
 export const nameOfDeviceId = (id: string) => (id.startsWith('core:') ? id.slice('core:'.length) : id);
 
-/** A device of the engine as `midiStore` keeps one: always connected, since the engine lists only open ones. */
-export function deviceInfo(name: string): MIDIDeviceInfo {
-    return { id: coreDeviceId(name), name, manufacturer: '', state: 'connected', type: 'input' };
+/**
+ * A device of the engine as `midiStore` keeps one: always connected, since the
+ * engine lists only open ones, with the number `device` takes when it is known.
+ */
+export function deviceInfo(name: string, number?: number): MIDIDeviceInfo {
+    return { id: coreDeviceId(name), name, manufacturer: '', state: 'connected', type: 'input', ...(number === undefined ? {} : { number }) };
+}
+
+/** A node by its store id, at the top or inside a group (`g/m`), when that inside is read. */
+function nodeOf(binding: CoreGraphBinding, id: string) {
+    const { holder, local } = splitStoreId(id);
+    return scopeOf(binding.model(), binding.session.insides, holder)?.model.patch.nodes.get(local);
+}
+
+/** Whether a store id is a `midi.in`, at the top or inside a group. */
+export function isMidiIn(binding: CoreGraphBinding, id: string): boolean {
+    return nodeOf(binding, id)?.kind === 'midi.in';
 }
 
 /** The text a node's input holds, unquoted, or `''`. */
 function textInput(binding: CoreGraphBinding, node: string, port: string): string {
-    const written = binding.session.patch.nodes.get(node)?.sets.get(port);
+    const written = nodeOf(binding, node)?.sets.get(port);
     if (!written) return '';
     try {
         const value = parseConst(written);
@@ -35,12 +50,21 @@ function textInput(binding: CoreGraphBinding, node: string, port: string): strin
     }
 }
 
-/** The `midi.in` nodes whose `name` hears a device. */
+/** How deep groups inside groups are looked into for a `midi.in`. */
+const MOST_DEPTH = 8;
+
+/** The `midi.in` nodes whose `name` hears a device, inside the groups that are read too. */
 export function nodesHearing(binding: CoreGraphBinding, device: string): string[] {
     const found: string[] = [];
-    for (const [id, node] of binding.session.patch.nodes) {
-        if (node.kind === 'midi.in' && nameMatches(textInput(binding, id, 'name'), device)) found.push(id);
-    }
+    const look = (doc: CoreDoc, prefix: string, depth: number) => {
+        for (const [local, node] of doc.nodes) {
+            const id = `${prefix}${local}`;
+            if (node.kind === 'midi.in' && nameMatches(textInput(binding, id, 'name'), device)) found.push(id);
+            const inside = binding.session.insides.get(node.kind);
+            if (inside && depth < MOST_DEPTH) look(inside.patch, `${id}/`, depth + 1);
+        }
+    };
+    look(binding.session.patch, '', 0);
     return found;
 }
 
@@ -65,11 +89,18 @@ export async function addMidiIn(binding: CoreGraphBinding, name: string, presetI
     return id;
 }
 
-/** Choose a device for a `midi.in` by its name, and give it a preset's map when it has none, as one step of undo. */
+/**
+ * Choose a device for a `midi.in` by its name, and give it a preset's map when
+ * it has none, as one step of undo. A node inside a group (`g/m`) is changed
+ * inside its kind. Resolves to false when refused, or when that inside is not read.
+ */
 export async function chooseDevice(binding: CoreGraphBinding, node: string, name: string, presetId: string): Promise<boolean> {
+    const { holder, local } = splitStoreId(node);
+    const level = scopeOf(binding.model(), binding.session.insides, holder);
+    if (!level) return false;
     const preset = CORE_PRESETS[presetId];
-    const lines = [`set ${node}.name ${quoteText(name)}`];
-    if (preset && !textInput(binding, node, 'map')) lines.push(`set ${node}.map ${quoteText(preset.map)}`);
-    const refused = await binding.applyEach(lines, `Choose ${name || 'a device'}`);
+    const lines = [`set ${local}.name ${quoteText(name)}`];
+    if (preset && !textInput(binding, node, 'map')) lines.push(`set ${local}.map ${quoteText(preset.map)}`);
+    const refused = await binding.applyEach(scopedLines(level.kind, lines), `Choose ${name || 'a device'}`);
     return refused.length === 0;
 }
