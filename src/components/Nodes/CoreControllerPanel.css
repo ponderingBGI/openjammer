@@ -29,7 +29,8 @@
 }
 
 .core-controller__name {
-    min-width: 0;
+    flex: 0 1 auto;
+    min-width: 4em;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -38,6 +39,10 @@
 }
 
 .core-controller__state {
+    flex: 1 1 0;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
     color: var(--text-secondary);
     font-family: var(--font-mono);
     font-size: var(--text-xs);

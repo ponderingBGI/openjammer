@@ -458,8 +458,8 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
         const core = coreKind ? coreParts() : null;
         if (!coreKind || !core) return renderFace();
         const { CoreDrivenList, CoreFace, CoreLivePanel, CoreOutputs } = core;
-        // The knob, fader and pad outputs a `midi.in` map does not give are not projected as ports: not listed either.
-        const outputs = coreKind.out.filter((port) => !isMappedOutput(coreKind.id, port.name) || node.ports.some((p) => p.direction === 'output' && p.id === port.name));
+        // A `midi.in`'s knob, fader and pad outputs are drawn lit on its controls, not listed again.
+        const outputs = coreKind.out.filter((port) => !isMappedOutput(coreKind.id, port.name));
         // A core kind with no face of its own: the generic core face.
         const dynamic = node.pluginId?.startsWith(CORE_PLUGIN_PREFIX) ? getDynamicPlugin(node.pluginId) : undefined;
         if (dynamic && node.pluginId) {

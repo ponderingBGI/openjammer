@@ -57,6 +57,7 @@ export function CoreMIDIHost() {
 
     const handleAdd = useCallback((deviceId: string, presetId: string): boolean => {
         if (!binding) return false;
+        useMIDIStore.getState().removePendingDevice(deviceId);
         void addMidiIn(binding, nameOfDeviceId(deviceId), presetId);
         return true;
     }, [binding]);
@@ -65,6 +66,8 @@ export function CoreMIDIHost() {
         if (!binding) return false;
         // A preset with no device plugged in hears the name the preset gives.
         const name = deviceId ? nameOfDeviceId(deviceId) : (CORE_PRESETS[presetId]?.name ?? '');
+        // The device is chosen: its toast has done its job.
+        if (deviceId) useMIDIStore.getState().removePendingDevice(deviceId);
         const target = useMIDIStore.getState().browserTargetNodeId;
         if (target && binding.session.patch.nodes.get(target)?.kind === 'midi.in') {
             void chooseDevice(binding, target, name, presetId);

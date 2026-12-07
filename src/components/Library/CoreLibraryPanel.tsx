@@ -38,7 +38,6 @@ import {
     addedShape,
     addToLibrary,
     constantOf,
-    CORE_LIBRARY_ID,
     libraryRows,
     loadOnNode,
     renameCoreItem,
@@ -115,12 +114,9 @@ export function CoreLibraryPanel() {
 
     const rows = useMemo(() => libraryRows(list, items, query, tag), [list, items, query, tag]);
     const missing = useMemo(() => list.filter((blob) => blob.where === 'missing').length, [list]);
-    // Tags of the core's items, pinned ones first as the person ordered them.
-    const tags = useMemo(() => {
-        const all = new Set<string>();
-        for (const item of Object.values(items)) if (item.libraryId === CORE_LIBRARY_ID) for (const t of item.tags) if (t !== 'trash') all.add(t);
-        return [...all].filter((t) => !pinnedTags.includes(t)).sort();
-    }, [items, pinnedTags]);
+    // Every tag the person has (the same tags as the old card's), pinned ones above.
+    const allTags = useLibraryStore((state) => state.allTags);
+    const tags = useMemo(() => allTags.filter((t) => t !== 'trash' && !pinnedTags.includes(t)), [allTags, pinnedTags]);
     const currentRow = rows.find((row) => row.item.id === current) ?? null;
     const chosenPort = binding && chosen ? sampleInputOf(binding, chosen) : null;
 
