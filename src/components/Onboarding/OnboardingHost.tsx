@@ -13,6 +13,11 @@
  *   4. RIG last, through the same reversible verbs the player and the agent use
  *      — one history entry, `Ctrl+Z` removes it.
  *
+ * On the core (`?core=1`) there is no AudioContext to unlock: the engine plays.
+ * The rig is added to the served patch through the old-project importer
+ * (`core/coreOnboarding.ts`), still one history entry. A rig's song has no
+ * place on the core yet, so the beat rig's report says so instead of looping.
+ *
  * A rig with a Song (the beat rig) also has to START. It waits for the engine to
  * report LIVE rather than guessing at a delay: the transport can only roll once
  * the executor has accepted a graph, and asking earlier just produces a
@@ -27,12 +32,49 @@ import { useArrangementStore } from '../../store/arrangementStore';
 import { useEngineHealthStore } from '../../store/engineHealthStore';
 import { focusRig, installRigFor } from '../../rigs';
 import { logger } from '../../utils/log';
+import { isCoreMode } from '../../core/coreSwitch';
+import { reportLostNodes, useImportReport } from '../Dialogs/importReportStore';
+import { toast } from 'sonner';
 import { Onboarding } from './Onboarding';
 
 const log = logger('onboarding');
 
 /** How long to wait for the engine before starting a rig that must loop. */
 const ENGINE_WAIT_MS = 4000;
+
+/**
+ * The first run's rig on the core, said when it fails: a toast that stays,
+ * with Try again. The answers are kept either way; a retry adds the rig only
+ * to a patch that is still empty, so a rig never comes in twice.
+ */
+async function firstRigOnCore(chosen: OnboardingAnswers, retry: boolean): Promise<void> {
+    const again = { label: 'Try again', onClick: () => { void firstRigOnCore(chosen, true); } };
+    let outcome: Awaited<ReturnType<typeof import('../../core/coreOnboarding').addFirstRig>>;
+    try {
+        // The importer is loaded on demand: a load that fails (the network, a
+        // new build) is said like any other failure, not lost.
+        const { addFirstRig } = await import('../../core/coreOnboarding');
+        outcome = await addFirstRig(chosen.goal, chosen.exp, retry);
+    } catch (error) {
+        log.warn('the rig could not be added on the core', { error });
+        toast.error('Your rig could not be added', { description: 'The part of the app that adds it did not load.', action: again, duration: Infinity });
+        return;
+    }
+    if ('added' in outcome) {
+        if (reportLostNodes(outcome.added)) useImportReport.getState().show(outcome.added);
+        return;
+    }
+    if ('notEmpty' in outcome) {
+        toast.info('The rig was not added again', {
+            description: 'The patch has nodes in it now, perhaps part of the rig. Ctrl+Z takes back what came, then try again.',
+            action: again,
+            duration: Infinity,
+        });
+        return;
+    }
+    log.warn('the rig could not be added on the core', { why: outcome.failed });
+    toast.error('Your rig could not be added', { description: `${outcome.failed[0]?.toUpperCase() ?? ''}${outcome.failed.slice(1)}.`, action: again, duration: Infinity });
+}
 
 export function OnboardingHost({ onActivate }: { onActivate: () => void }) {
     const answers = useOnboardingStore((state) => state.answers);
@@ -46,6 +88,15 @@ export function OnboardingHost({ onActivate }: { onActivate: () => void }) {
             if (theme) {
                 applyTheme(theme);
                 saveThemeId(chosen.theme);
+            }
+
+            // On the core the engine plays: no AudioContext to unlock, and the
+            // rig is added to the served patch as an import (one undo step; what
+            // the core cannot carry, such as the beat rig's song, is said).
+            if (isCoreMode()) {
+                useOnboardingStore.getState().complete(chosen);
+                void firstRigOnCore(chosen, false);
+                return;
             }
 
             // 2 — audio, on this stack. Do NOT await: the AudioContext is

@@ -210,7 +210,7 @@ describe.skipIf(!OJ)('the graph store on a served patch', () => {
         expect(docFromLines(readFileSync(patchFile, 'utf8').split('\n'))).toEqual(docFromLines(before.split('\n')));
 
         store().addNode('song', { x: 0, y: 0 });
-        expect(notices.at(-1)!.text).toMatch(/Song: the timeline is a plugin outside the core/);
+        expect(notices.at(-1)!.text).toMatch(/Song: the song timeline is not built for the core yet/);
     });
 
     it('deletes what is chosen, place and all, and follows an edit made by someone else', async () => {

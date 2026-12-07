@@ -23,7 +23,7 @@ import type { PluginManifest } from '../../engine/manifest';
 import { CORE_DRIVEN_KEY, isBytesInput, isColourInput, isTextInput } from '../../core/projection';
 import { parseBlobRef } from '../../core/coreLive';
 import { useCoreLive } from '../../core/coreLiveStore';
-import { loadBlob, type SampleLoad } from '../../core/coreSamples';
+import { loadBlob, WAV_KINDS, type SampleLoad } from '../../core/coreSamples';
 import { splitRef, type Kind, type KindPort } from '../../core/protocol';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { readout } from '../../core/readout';
@@ -97,9 +97,6 @@ function ColourRow({ node, port, value }: { node: GraphNode; port: KindPort; val
         />
     </label>;
 }
-
-/** Kinds whose bytes inputs are WAV files: a file that is not one is converted first. */
-const WAV_KINDS = new Set(['audio.sample', 'audio.sampler', 'audio.convolution']);
 
 /** Number inputs a live panel above the face sets itself: a voice's family by name, a recorder's gate by its button. */
 const PANEL_NUMBERS: Readonly<Record<string, readonly string[]>> = { 'audio.voice': ['family'], 'audio.recorder': ['gate'] };

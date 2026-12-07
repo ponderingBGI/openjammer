@@ -154,7 +154,165 @@ impl CoreState {
 fn remember_served(file: Option<&Path>, status: &EngineStatus) {
     if let (Some(file), EngineStatus::Running { patch, .. }) = (file, status) {
         remember(file, Path::new(patch));
+        remember_recent(&recent_file(file), Path::new(patch));
     }
+}
+
+/// How many projects File ▸ Recent Projects lists.
+const RECENT: usize = 10;
+
+/// The list of recent projects lives beside the file that remembers the last.
+fn recent_file(last: &Path) -> PathBuf {
+    last.with_file_name("core-recent-projects")
+}
+
+/// The projects served lately, the last first: one patch a line, those that
+/// are still there.
+fn recent(file: &Path) -> Vec<PathBuf> {
+    let text = std::fs::read_to_string(file).unwrap_or_default();
+    let mut seen = Vec::<PathBuf>::new();
+    for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        let patch = PathBuf::from(line);
+        if patch.is_file() && !seen.contains(&patch) {
+            seen.push(patch);
+        }
+    }
+    seen
+}
+
+fn remember_recent(file: &Path, patch: &Path) {
+    let mut list = vec![patch.to_path_buf()];
+    list.extend(recent(file).into_iter().filter(|p| p != patch));
+    list.truncate(RECENT);
+    if recent(file) == list {
+        return;
+    }
+    let text: Vec<String> = list.iter().map(|p| p.display().to_string()).collect();
+    if let Some(dir) = file.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Err(e) = std::fs::write(file, text.join("\n") + "\n") {
+        tracing::warn!(target: "core", "cannot remember the recent projects: {e}");
+    }
+}
+
+/// The files of a served project an export copies: every file and folder
+/// beside the patch whose name starts with the patch's own (its layout, logs,
+/// pins, stored bytes, plugin copies, frozen kinds) but its two doors (`.ws`
+/// and `.sock`: where a running engine listens, with the word that lets a
+/// client in), and the `kinds/` folder beside it.
+fn project_parts(patch: &Path) -> Result<Vec<PathBuf>, String> {
+    let dir = patch.parent().ok_or("the patch has no folder")?;
+    let name = patch
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or("the patch has no name")?;
+    let doors = [format!("{name}.ws"), format!("{name}.sock")];
+    let mut parts: Vec<PathBuf> = std::fs::read_dir(dir)
+        .map_err(|e| format!("cannot read {}: {e}", dir.display()))?
+        .filter_map(Result::ok)
+        .filter(|entry| {
+            let file = entry.file_name();
+            let file = file.to_string_lossy();
+            (file == name || file.starts_with(&format!("{name}.")))
+                && !doors.iter().any(|door| file == *door)
+        })
+        .map(|entry| entry.path())
+        .collect();
+    let kinds = dir.join("kinds");
+    if kinds.is_dir() {
+        parts.push(kinds);
+    }
+    parts.sort();
+    Ok(parts)
+}
+
+fn copy_all(from: &Path, to: &Path) -> Result<(), String> {
+    if from.is_dir() {
+        std::fs::create_dir_all(to).map_err(|e| format!("cannot make {}: {e}", to.display()))?;
+        for entry in std::fs::read_dir(from)
+            .map_err(|e| format!("cannot read {}: {e}", from.display()))?
+            .filter_map(Result::ok)
+        {
+            copy_all(&entry.path(), &to.join(entry.file_name()))?;
+        }
+        Ok(())
+    } else if from.is_file() {
+        std::fs::copy(from, to)
+            .map(|_| ())
+            .map_err(|e| format!("cannot copy {}: {e}", from.display()))
+    } else {
+        // A socket or a pipe is nothing an export can carry.
+        Ok(())
+    }
+}
+
+/// Copy a served project into a new folder inside `into`, named after the
+/// patch (`<name>`, else `<name> 2`, ...): never over anything. Returns the
+/// new folder; the patch in it is `<name>.oj`, so it opens as a project.
+fn export_project(patch: &Path, into: &Path) -> Result<PathBuf, String> {
+    let stem = patch
+        .file_stem()
+        .and_then(|n| n.to_str())
+        .ok_or("the patch has no name")?;
+    let parts = project_parts(patch)?;
+    // A folder the export copies cannot hold the copy: it would copy itself
+    // into itself until the disk is full.
+    let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let inside = real(into);
+    if let Some(part) = parts
+        .iter()
+        .filter(|part| part.is_dir())
+        .find(|part| inside.starts_with(real(part)))
+    {
+        return Err(format!(
+            "{} is inside {}, which the export copies: choose a folder outside the project's own folders",
+            into.display(),
+            part.display()
+        ));
+    }
+    // Each name is taken by making it (`create_dir` fails on one that is
+    // there), so two exports at once never share a folder.
+    let mut folder = None;
+    for n in 1..1000 {
+        let candidate = if n == 1 {
+            into.join(stem)
+        } else {
+            into.join(format!("{stem} {n}"))
+        };
+        match std::fs::create_dir(&candidate) {
+            Ok(()) => {
+                folder = Some(candidate);
+                break;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("cannot make {}: {e}", candidate.display())),
+        }
+    }
+    let folder =
+        folder.ok_or_else(|| format!("{} has no free folder name for {stem}", into.display()))?;
+    let made = folder
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(stem)
+        .to_string();
+    let name = patch
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default();
+    for part in parts {
+        let file = part
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default();
+        // `song.oj.layout` in a folder `song 2` is `song 2.oj.layout`.
+        let target = match file.strip_prefix(name) {
+            Some(rest) => format!("{made}.oj{rest}"),
+            None => file.to_string(),
+        };
+        copy_all(&part, &folder.join(target))?;
+    }
+    Ok(folder)
 }
 
 /// Bring core mode up during `setup`: find the core, choose the patch, and
@@ -359,6 +517,118 @@ pub fn core_engine_status(state: tauri::State<'_, CoreState>) -> Stamped {
 #[tauri::command]
 pub fn core_engine_restart(state: tauri::State<'_, CoreState>) -> Result<(), String> {
     state.restart()
+}
+
+/// A project the app served before.
+#[derive(Debug, Clone, serde::Serialize, PartialEq, Eq)]
+pub struct RecentProject {
+    /// The patch's name, without `.oj`.
+    pub name: String,
+    /// The patch file.
+    pub patch: String,
+}
+
+/// What the File menu shows of projects: the recent ones and the default one.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct Projects {
+    /// The projects served lately, the last first.
+    pub recent: Vec<RecentProject>,
+    /// The default project's patch, which Close goes back to.
+    pub default: String,
+}
+
+impl CoreState {
+    fn recent(&self) -> Vec<PathBuf> {
+        self.remember
+            .as_deref()
+            .map(|file| recent(&recent_file(file)))
+            .unwrap_or_default()
+    }
+
+    fn projects(&self) -> Projects {
+        let folder = locate::default_project(&self.documents);
+        let default = locate::patch_in(&folder, false)
+            .unwrap_or_else(|_| folder.join(format!("{}.oj", locate::folder_name(&folder))));
+        Projects {
+            recent: self
+                .recent()
+                .into_iter()
+                .map(|patch| RecentProject {
+                    name: patch
+                        .file_stem()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default(),
+                    patch: patch.display().to_string(),
+                })
+                .collect(),
+            default: default.display().to_string(),
+        }
+    }
+
+    /// Serve a project from the recent list again; a path the app did not
+    /// list is refused, so the page never names a file of its own.
+    fn open_recent(&self, patch: &str) -> Result<String, String> {
+        let asked = PathBuf::from(patch);
+        if !self.recent().contains(&asked) {
+            return Err(format!("{patch} is not among the recent projects"));
+        }
+        self.switch(locate::patch_in(&asked, false)?)
+    }
+
+    /// The patch served now, if any.
+    fn served(&self) -> Option<PathBuf> {
+        let patch = match self.status().status {
+            EngineStatus::Starting { patch, .. }
+            | EngineStatus::Running { patch, .. }
+            | EngineStatus::Restarting { patch, .. }
+            | EngineStatus::GaveUp { patch, .. }
+            | EngineStatus::Stopped { patch } => patch,
+        };
+        Some(PathBuf::from(patch)).filter(|p| p.is_file())
+    }
+}
+
+/// The projects File ▸ Recent Projects lists, and the default project.
+#[tauri::command]
+pub fn core_projects(state: tauri::State<'_, CoreState>) -> Projects {
+    state.projects()
+}
+
+/// Serve a project from the recent list.
+#[tauri::command]
+pub fn core_open_recent(
+    state: tauri::State<'_, CoreState>,
+    patch: String,
+) -> Result<String, String> {
+    state.open_recent(&patch)
+}
+
+/// Copy the served project into a new folder inside one the person picks in
+/// the system's chooser. The answer is that folder, or `None` when the person
+/// cancelled.
+#[tauri::command]
+pub async fn core_export_project(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    let state = app
+        .try_state::<CoreState>()
+        .ok_or("the app is not in core mode")?;
+    let patch = state.served().ok_or("no project is served")?;
+    let start = state.documents.clone();
+    let ask = app.clone();
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        use tauri_plugin_dialog::DialogExt;
+        ask.dialog()
+            .file()
+            .set_title("Choose where to export the project")
+            .set_directory(start)
+            .blocking_pick_folder()
+            .and_then(|picked| picked.into_path().ok())
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    let Some(into) = picked else {
+        return Ok(None);
+    };
+    export_project(&patch, &into).map(|folder| Some(folder.display().to_string()))
 }
 
 /// Which project to serve next, as the page asks for it.
@@ -613,6 +883,131 @@ mod tests {
         let served = wait_for(&state, |s| matches!(s, EngineStatus::Running { .. }));
         assert!(matches!(served, EngineStatus::Running { .. }), "{served:?}");
         state.stop();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn recent_projects_are_the_last_first_and_only_those_still_there() {
+        let dir = process::tests::scratch("recent");
+        let file = dir.join("config/core-recent-projects");
+        let patches: Vec<PathBuf> = (0..12)
+            .map(|n| a_patch(&dir, &format!("p{n}"), ""))
+            .collect();
+        for patch in &patches {
+            remember_recent(&file, patch);
+        }
+        // Served again: to the front, not twice.
+        remember_recent(&file, &patches[5]);
+        let listed = recent(&file);
+        assert_eq!(listed.len(), RECENT);
+        assert_eq!(listed[0], patches[5]);
+        assert_eq!(listed[1], patches[11]);
+        assert_eq!(listed.iter().filter(|p| **p == patches[5]).count(), 1);
+        // One deleted since is not listed.
+        std::fs::remove_file(&patches[11]).unwrap();
+        assert!(!recent(&file).contains(&patches[11]));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_recent_project_opens_from_the_list_only() {
+        let dir = process::tests::scratch("open-recent");
+        let Some(state) = state_on_real_core(&dir, None) else {
+            return;
+        };
+        let first = a_patch(&dir, "first", "");
+        let second = a_patch(&dir, "second", "");
+        assert!(
+            state.open_recent(&first.display().to_string()).is_err(),
+            "not served yet, so not listed"
+        );
+        state.serve(first.clone()).unwrap();
+        wait_for(
+            &state,
+            |s| matches!(s, EngineStatus::Running { patch, .. } if Path::new(patch) == first),
+        );
+        state.switch(second.clone()).unwrap();
+        wait_for(
+            &state,
+            |s| matches!(s, EngineStatus::Running { patch, .. } if Path::new(patch) == second),
+        );
+        let projects = state.projects();
+        let names: Vec<&str> = projects.recent.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["second", "first"]);
+        assert_eq!(
+            PathBuf::from(&projects.default),
+            dir.join("Documents/OpenJammer/Untitled/Untitled.oj")
+        );
+        assert!(state.open_recent("/etc/passwd").is_err());
+        assert_eq!(
+            state.open_recent(&first.display().to_string()),
+            Ok(first.display().to_string())
+        );
+        let back = wait_for(
+            &state,
+            |s| matches!(s, EngineStatus::Running { patch, .. } if Path::new(patch) == first),
+        );
+        assert!(matches!(back, EngineStatus::Running { .. }), "{back:?}");
+        assert_eq!(state.served(), Some(first));
+        state.stop();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn an_export_copies_the_project_into_a_new_folder_never_over_one() {
+        let dir = process::tests::scratch("export");
+        let patch = a_patch(&dir, "set", "node out audio.out\n");
+        let home = patch.parent().unwrap();
+        std::fs::write(home.join("set.oj.layout"), "node out place x=1 y=2\n").unwrap();
+        std::fs::write(home.join("set.oj.ws"), "ws://127.0.0.1:1 secret\n").unwrap();
+        std::fs::write(home.join("set.oj.sock"), "127.0.0.1:1 secret\n").unwrap();
+        std::fs::create_dir_all(home.join("set.oj.blobs")).unwrap();
+        std::fs::write(home.join("set.oj.blobs/abc"), [1u8, 2, 3]).unwrap();
+        std::fs::create_dir_all(home.join("kinds/my.kind")).unwrap();
+        std::fs::write(home.join("kinds/my.kind/kind.toml"), "").unwrap();
+        std::fs::write(home.join("other.txt"), "not the project's").unwrap();
+        let into = dir.join("out");
+        std::fs::create_dir_all(&into).unwrap();
+
+        let made = export_project(&patch, &into).unwrap();
+        assert_eq!(made, into.join("set"));
+        assert_eq!(
+            std::fs::read_to_string(made.join("set.oj")).unwrap(),
+            "node out audio.out\n"
+        );
+        assert!(made.join("set.oj.layout").is_file());
+        assert_eq!(
+            std::fs::read(made.join("set.oj.blobs/abc")).unwrap(),
+            [1, 2, 3]
+        );
+        assert!(made.join("kinds/my.kind/kind.toml").is_file());
+        assert!(
+            !made.join("set.oj.ws").exists(),
+            "the door's word stays home"
+        );
+        assert!(!made.join("set.oj.sock").exists());
+        assert!(!made.join("other.txt").exists());
+        assert_eq!(locate::patch_in(&made, false).unwrap(), made.join("set.oj"));
+
+        // Never into a folder the export copies.
+        let refused = export_project(&patch, &home.join("set.oj.blobs")).unwrap_err();
+        assert!(refused.contains("inside"), "{refused}");
+        assert!(!home.join("set.oj.blobs/set").exists());
+        assert!(export_project(&patch, &home.join("kinds/my.kind")).is_err());
+
+        // Again: a second folder, whose patch carries its name.
+        let again = export_project(&patch, &into).unwrap();
+        assert_eq!(again, into.join("set 2"));
+        assert!(again.join("set 2.oj").is_file());
+        assert!(again.join("set 2.oj.blobs/abc").is_file());
+        assert_eq!(
+            locate::patch_in(&again, false).unwrap(),
+            again.join("set 2.oj")
+        );
+        assert_eq!(
+            std::fs::read_to_string(made.join("set.oj")).unwrap(),
+            "node out audio.out\n"
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 

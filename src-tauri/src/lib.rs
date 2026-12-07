@@ -1237,6 +1237,9 @@ pub fn run() {
             core_engine::core_engine_status,
             core_engine::core_engine_restart,
             core_engine::core_project,
+            core_engine::core_projects,
+            core_engine::core_open_recent,
+            core_engine::core_export_project,
             core_engine::core_audio_choice,
             core_engine::core_audio_remember
         ])

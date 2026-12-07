@@ -27,6 +27,7 @@ import { useCoreLive } from '../../core/coreLiveStore';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { parseBlobRef } from '../../core/coreLive';
 import { loadSample, peaksOf, sampleProblem, type SampleLoad } from '../../core/coreSamples';
+import { useCoreRelink } from '../Dialogs/coreRelinkStore';
 import { noteName } from '../controls/noteNames';
 import { useGraphStore } from '../../store/graphStore';
 import './SamplerNode.css';
@@ -333,6 +334,9 @@ export function SamplePanel({ node }: { node: GraphNode }) {
         {missing && (
             <Callout variant="warning" title="Sample missing" aria-label={`${node.id} sample missing`}>
                 {sampleProblem(missing)}
+                <Button variant="secondary" className="core-sample__relink" onClick={() => useCoreRelink.getState().show()}>
+                    Find missing samples…
+                </Button>
             </Callout>
         )}
         {sending && <p className="core-sample__progress" role="status">Sending {Math.round((100 * sending.sent) / Math.max(1, sending.size))}%</p>}

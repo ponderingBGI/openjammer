@@ -159,3 +159,8 @@
     border-radius: var(--radius-pill);
     background: linear-gradient(to right, var(--text-secondary) calc(var(--core-looper-at) * 100%), var(--border-subtle) 0);
 }
+
+/* The way to every missing sample at once, under the one this node lacks. */
+.core-sample__relink {
+  margin-top: var(--space-xs);
+}

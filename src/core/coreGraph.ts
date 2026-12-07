@@ -103,6 +103,13 @@ interface Item {
     started?: boolean;
     /** Called once the engine has answered the item. */
     after?: (ok: boolean) => void;
+    /**
+     * Ask for each line on its own and keep every one the engine takes, still
+     * as one step of undo; the lines it refused are put here with its reason.
+     */
+    each?: Array<{ line: string; why: string }>;
+    /** With `each`: the lines the engine took, shared with whoever enqueued the item. */
+    taken?: string[];
 }
 
 /** Something the engine or this binding said a person should know. */
@@ -135,6 +142,12 @@ export interface CoreGraphBinding {
      * step of undo. Resolves to whether the engine took it.
      */
     setInput(nodeId: string, port: string, constant: string, label?: string): Promise<boolean>;
+    /**
+     * Ask for ops (patch lines, and layout lines prefixed `layout `) one at a
+     * time, keeping each the engine takes, as ONE step of undo: an import.
+     * Resolves to the lines it refused, with its reasons.
+     */
+    applyEach(lines: readonly string[], label: string): Promise<Array<{ line: string; why: string }>>;
     /** Listen to notices: refusals, failures, problems, prints, stopped plugins and their notes. */
     onNotice(listener: (notice: CoreNotice) => void): () => void;
     /** Live output values for faces. */
@@ -274,12 +287,14 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             while (queue.length) {
                 const item = queue[0]!;
                 item.started = true;
-                const lines = item.build();
-                item.lines = lines;
-                const result = lines.length ? await session.edit(lines) : { ok: true, undo: [], reasons: [] };
+                const asked = item.build();
+                item.lines = asked;
+                const result = item.each ? await editEach(item, asked, item.each) : asked.length ? await session.edit(asked) : { ok: true, undo: [], reasons: [] };
                 if (detached) return;
+                // An import keeps the lines the engine took.
+                const lines = item.lines ?? asked;
                 queue.shift();
-                for (const line of lines) {
+                for (const line of asked) {
                     const id = line.match(/^node (\S+)/)?.[1];
                     if (id) reserved.delete(id);
                 }
@@ -309,6 +324,28 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             running = false;
             schedule();
         }
+    };
+
+    /** One line at a time: what the engine takes is kept, what it refuses is said. */
+    const editEach = async (item: Item, lines: string[], refused: NonNullable<Item['each']>) => {
+        const applied: string[] = [];
+        let undo: string[] = [];
+        for (const [index, line] of lines.entries()) {
+            const answer = await session.edit([line]);
+            if (detached) break;
+            if (answer.ok) {
+                applied.push(line);
+                undo = [...answer.undo, ...undo];
+            } else if (answer.gone) {
+                for (const rest of lines.slice(index)) refused.push({ line: rest, why: 'the connection to the engine went away' });
+                break;
+            } else {
+                refused.push({ line, why: answer.reasons.join('; ') || 'the engine refused it' });
+            }
+        }
+        item.lines = applied;
+        item.taken?.push(...applied);
+        return { ok: true, undo, reasons: [] as string[] };
     };
 
     const enqueue = (item: Omit<Item, 'batch'> & { batch?: Batch | null }) => {
@@ -603,6 +640,28 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         setInput(nodeId, port, constant, label = 'Set input') {
             return new Promise<boolean>((resolve) => {
                 enqueue({ build: () => [`set ${nodeId}.${port} ${constant}`], record: true, label, after: resolve });
+            });
+        },
+        applyEach(lines, label) {
+            const refused: Array<{ line: string; why: string }> = [];
+            for (const line of lines) {
+                const id = line.match(/^node (\S+)/)?.[1];
+                if (id) reserved.add(id);
+            }
+            return new Promise((resolve) => {
+                const taken: string[] = [];
+                enqueue({
+                    build: () => [...lines], record: true, batch: null, label, each: refused, taken,
+                    after: (ok) => {
+                        // Cancelled (the binding went away before or while it ran):
+                        // every line neither taken nor refused was never asked for.
+                        if (!ok || detached) {
+                            const answered = new Set([...taken, ...refused.map((r) => r.line)]);
+                            for (const line of lines) if (!answered.has(line)) refused.push({ line, why: 'not applied: the patch was let go before it was asked for' });
+                        }
+                        resolve(refused);
+                    },
+                });
             });
         },
         onNotice(listener) {

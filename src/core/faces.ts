@@ -141,13 +141,13 @@ export interface LiveKind {
  * Adding one of these with the core switch on is refused with this reason.
  */
 export const OLD_TYPES_WITHOUT_KIND: Readonly<Partial<Record<NodeType, string>>> = {
-    library: 'a browser of stored samples: blobs exist, but nothing lists the shared blob folder to a page yet',
+    library: 'the core has no sample library to browse yet; load each sample on its sampler node',
     container: 'a container is a kind made of a patch; going inside is not built',
     'canvas-input': 'a container is a kind made of a patch; going inside is not built',
     'canvas-output': 'a container is a kind made of a patch; going inside is not built',
     'input-panel': 'a container is a kind made of a patch; going inside is not built',
     'output-panel': 'a container is a kind made of a patch; going inside is not built',
-    song: 'the timeline is a plugin outside the core (owner decision); it is not built for the core yet',
+    song: 'the song timeline is not built for the core yet; its tracks and clips stay in the old file',
 };
 
 const BY_KIND = new Map(FACE_TABLE.map((entry) => [entry.kind, entry]));

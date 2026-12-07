@@ -461,6 +461,8 @@ fn failed(
 mod tests {
     #[cfg(unix)]
     use super::super::process::tests::alive;
+    #[cfg(unix)]
+    use super::super::process::tests::script;
     use super::super::process::tests::{real_oj, scratch, spec};
     use super::*;
 
@@ -693,11 +695,7 @@ mod tests {
     /// A program that never says it serves: a first start that takes long.
     #[cfg(unix)]
     fn never_serves(dir: &std::path::Path) -> PathBuf {
-        use std::os::unix::fs::PermissionsExt;
-        let slow = dir.join("slow.sh");
-        std::fs::write(&slow, "#!/bin/sh\nexec sleep 30\n").unwrap();
-        std::fs::set_permissions(&slow, std::fs::Permissions::from_mode(0o755)).unwrap();
-        slow
+        script(dir, "slow.sh", "exec sleep 30\n")
     }
 
     #[cfg(unix)]
