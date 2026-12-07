@@ -414,6 +414,16 @@ describe('intents become ops', () => {
         expect(takeCopy(m, emptyOverlay(), ['nobody'])).toBeNull();
     });
 
+    it('pastes into another level without wires from nodes left behind, which are not there', () => {
+        const m = model([...WOBBLE], ['node osc place x=10 y=20', 'node lp place x=300 y=40']);
+        const clip = takeCopy(m, emptyOverlay(), ['lp'])!;
+        // Another level that has a node named like the one that drove the copy: not that node.
+        const inside = model(['node sweep ctl.lfo']);
+        const { lines } = againLines(inside, clip, 0, 0, new Set(), false);
+        expect(lines.filter((line) => line.startsWith('wire '))).toEqual([]);
+        expect(againLines(m, clip, 0, 0).lines).toContain('wire sweep.value -> lp2.cutoff');
+    });
+
     it('says which inputs a wire drives, and gives text and colour inputs to the generic face', () => {
         const m = model([...WOBBLE, 'node join text.join a="hi there"', 'node plasma picture.plasma low=1,0,0']);
         const slice = projectGraph(m, emptyOverlay());

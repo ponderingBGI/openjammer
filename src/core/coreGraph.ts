@@ -16,6 +16,11 @@
  *   the engine answered. A gesture (drag, turn) is one entry, one `Ctrl+Z`;
  * - the old store's own actions are put back when it detaches.
  *
+ * - a group (a kind made of a patch in the kinds folder beside the patch) is
+ *   a container card, gone into as the old app went into one: what is inside
+ *   is in the store under the node's id (`coreGroups.ts`), and edits there are
+ *   asked for as `inside <kind> <op>`.
+ *
  * Nothing here touches the old engine: the App does not start the executor on
  * this path (see `App.tsx`), so the patch is seen and edited, not heard yet.
  */
@@ -25,6 +30,7 @@ import { registerDynamicPlugin } from '../engine/dynamicRegistry';
 import { registerAll } from '../store/commandRegistry';
 import type { NodeType, Position } from '../engine/types';
 import { useGraphStore } from '../store/graphStore';
+import { useCanvasNavigationStore } from '../store/canvasNavigationStore';
 import { useAudioStore } from '../store/audioStore';
 import { registerHistoryDriver, useHistoryStore, type EditVerb } from '../store/historyStore';
 import { useUIFeedbackStore } from '../store/uiFeedbackStore';
@@ -48,18 +54,39 @@ import {
     dataLines,
     deleteLines,
     emptyOverlay,
+    freeName,
     genericDefinition,
+    hasPlace,
+    positionOf,
     keepUnchanged,
     kindForNewNode,
     moveLines,
-    projectGraph,
     takeCopy,
     typeSwapLines,
     type CoreClip,
     type CoreModel,
     type CoreOverlay,
 } from './projection';
-import { parseOp, splitRef } from './protocol';
+import { parseOp, quoteText, splitRef } from './protocol';
+import {
+    dropLeadLines,
+    freeGroupKind,
+    isGroupKind,
+    leadConnectionId,
+    leadInLines,
+    leadOutLines,
+    PANEL_IN,
+    PANEL_OUT,
+    parseLeadConnection,
+    patchKindsIn,
+    projectAll,
+    renamePortLines,
+    scopedLines,
+    scopeOf,
+    splitStoreId,
+    type GroupView,
+    type Scope,
+} from './coreGroups';
 
 const log = logger('core');
 
@@ -70,6 +97,13 @@ const REPLACED = [
     'reconnectConnection', 'removeConnection', 'deleteSelected', 'clearGraph', 'loadGraph', 'copySelected',
     'pasteClipboard', 'duplicateSelected', 'beginGesture', 'endGesture',
 ] as const;
+
+/** An overlay entry's key: the level (`''` at the root, else the kind) and the id there. */
+const entry = (level: string, id: string) => `${level}\u0000${id}`;
+const fromEntry = (key: string): [string, string] => {
+    const at = key.indexOf('\u0000');
+    return [key.slice(0, at), key.slice(at + 1)];
+};
 
 type GraphState = ReturnType<typeof useGraphStore.getState>;
 type Replaced = Pick<GraphState, (typeof REPLACED)[number]>;
@@ -150,6 +184,10 @@ export interface CoreGraphBinding {
     applyEach(lines: readonly string[], label: string): Promise<Array<{ line: string; why: string }>>;
     /** Listen to notices: refusals, failures, problems, prints, stopped plugins and their notes. */
     onNotice(listener: (notice: CoreNotice) => void): () => void;
+    /** Make the chosen nodes at the top of the patch into a group, as one edit. Resolves to the group's id, or null. */
+    groupSelected(): Promise<string | null>;
+    /** Take a chosen group apart into the nodes inside it, as one edit. */
+    ungroupSelected(): Promise<boolean>;
     /** Live output values for faces. */
     readonly hub: CoreValueHub;
     /** How often and how long the store was projected again, for the cost to be measured. */
@@ -166,11 +204,35 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     const store = useGraphStore;
     const model = (): CoreModel => ({ kinds: session.kinds, patch: session.patch, layout: session.layout });
     const overlay: CoreOverlay = emptyOverlay();
+    /** The overlay of each level: `''` is the root's, a kind's id the one inside it. */
+    const overlays = new Map<string, CoreOverlay>([['', overlay]]);
+    const overlayOf = (level: string): CoreOverlay => {
+        let found = overlays.get(level);
+        if (!found) overlays.set(level, (found = emptyOverlay()));
+        return found;
+    };
+    /** Where panels were put on this screen: they are not written anywhere. */
+    const panels = new Map<string, Position>();
+    const view: GroupView = { insides: session.insides, overlay: overlayOf, panels };
+    /** The level inside a holder (a store id; null for the root), when it is read. */
+    const scope = (holder: string | null): Scope | null => scopeOf(model(), session.insides, holder);
+    const levelOf = (level: Scope) => level.kind ?? '';
+    /** The holder the canvas shows now. */
+    const viewed = (): string | null => useCanvasNavigationStore.getState().currentViewNodeId;
     const original = Object.fromEntries(REPLACED.map((key) => [key, store.getState()[key]])) as unknown as Replaced;
     const registered: Array<() => void> = [];
     const noticeListeners = new Set<(notice: CoreNotice) => void>();
     const queue: Item[] = [];
-    const reserved = new Set<string>();
+    /** Names claimed by edits on their way, per level. */
+    const reservedSets = new Map<string, Set<string>>();
+    const reservedOf = (level: string): Set<string> => {
+        let found = reservedSets.get(level);
+        if (!found) reservedSets.set(level, (found = new Set()));
+        return found;
+    };
+    const reserved = reservedOf('');
+    /** Group kinds asked for and not answered yet. */
+    const reservedKinds = new Set<string>();
     let running = false;
     let batch: Batch | null = null;
     let depth = 0;
@@ -194,7 +256,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         if (detached) return;
         const started = performance.now();
         const state = store.getState();
-        const slice = keepUnchanged(state, projectGraph(model(), overlay));
+        const slice = keepUnchanged(state, projectAll(model(), view));
         const changed = slice.nodes !== state.nodes || slice.connections !== state.connections || slice.rootNodeIds !== state.rootNodeIds;
         if (changed) {
             const keep = <T,>(set: Set<T>, has: (item: T) => boolean) => ([...set].every(has) ? set : new Set([...set].filter(has)));
@@ -210,6 +272,11 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         stats.reprojects++;
         stats.reprojectMs += took;
         stats.maxReprojectMs = Math.max(stats.maxReprojectMs, took);
+        // A group gone (deleted, ungrouped, undone) is no level to look at.
+        const shown = viewed();
+        if (shown !== null && !store.getState().nodes.has(shown) && session.status === 'live' && !running && queue.length === 0) {
+            useCanvasNavigationStore.setState({ currentViewNodeId: null });
+        }
         if (!running && queue.length === 0) {
             const waiters = idleWaiters;
             idleWaiters = [];
@@ -227,6 +294,85 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         for (const kind of session.kinds.values()) registered.push(registerDynamicPlugin(`${CORE_PLUGIN_PREFIX}${kind.id}`, genericDefinition(kind)));
         // The add-node menu and the palette: one action per kind.
         registered.push(registerAll(kindActions(session.kinds.values(), (kind, ctx) => void addAndChoose(kind, ctx?.point))));
+        registered.push(registerAll(groupActions()));
+    };
+    /** The old menu's Empty Node, and grouping what is chosen and taking it apart. */
+    const groupActions = () => [
+        {
+            id: 'node.add.core.group',
+            title: 'Add Empty Node',
+            group: 'Groups',
+            path: ['Groups'],
+            keywords: ['group', 'container', 'empty', 'node', 'add', 'create'],
+            targets: ['global', 'canvasPoint', 'selection'] as const,
+            surfaces: ['palette', 'menu'] as const,
+            run: (ctx?: { point?: Position }) => {
+                const id = replacement.addNode('container', ctx?.point ?? { x: 200, y: 200 }, viewed());
+                if (id) void binding.idle().then(() => {
+                    if (!detached && store.getState().nodes.has(id)) store.setState({ selectedNodeIds: new Set([id]), selectedConnectionIds: new Set() });
+                });
+            },
+        },
+        {
+            id: 'node.group.core',
+            title: 'Group selection',
+            group: 'Groups',
+            path: ['Groups'],
+            keywords: ['group', 'container', 'make', 'kind', 'wrap'],
+            targets: ['selection'] as const,
+            surfaces: ['palette', 'menu'] as const,
+            enabled: (ctx: { selectedIds: readonly string[] }) => ctx.selectedIds.length > 0,
+            run: () => void binding.groupSelected(),
+        },
+        {
+            id: 'node.ungroup.core',
+            title: 'Ungroup',
+            group: 'Groups',
+            path: ['Groups'],
+            keywords: ['ungroup', 'group', 'container', 'apart', 'explode'],
+            targets: ['node'] as const,
+            surfaces: ['palette', 'menu'] as const,
+            enabled: (ctx: { node?: { id: string } }) => Boolean(ctx.node && session.kinds.get(session.patch.nodes.get(ctx.node.id)?.kind ?? '')?.patch),
+            run: () => void binding.ungroupSelected(),
+        },
+    ];
+
+    // ---- what is inside groups ---------------------------------------------------
+
+    const reading = new Set<string>();
+    /** Read the inside of a kind once; what is inside it is looked at next. */
+    const readInside = async (kind: string): Promise<boolean> => {
+        if (session.insides.has(kind)) return true;
+        if (reading.has(kind) || session.status !== 'live') return false;
+        reading.add(kind);
+        try {
+            const inside = await session.readInside(kind);
+            if (inside && !detached) {
+                readGroups();
+                schedule();
+            }
+            return inside !== null;
+        } finally {
+            reading.delete(kind);
+        }
+    };
+    /** Read the insides of the group kinds the patch uses, however deep: a card counts what is inside it. */
+    const readGroups = () => {
+        const docs = [session.patch, ...[...session.insides.values()].map((inside) => inside.patch)];
+        for (const doc of docs) {
+            for (const kind of patchKindsIn(doc, session.kinds)) {
+                if (isGroupKind(session.kinds.get(kind)) && !session.insides.has(kind)) void readInside(kind);
+            }
+        }
+    };
+    /** Read every level down to a holder (any kind made of a patch, not only groups). */
+    const readDownTo = async (holder: string): Promise<void> => {
+        const names = holder.split('/');
+        for (let at = 1; at <= names.length; at++) {
+            const above = scope(at === 1 ? null : names.slice(0, at - 1).join('/'));
+            const kind = above?.model.patch.nodes.get(names[at - 1]!)?.kind;
+            if (!kind || !(await readInside(kind))) return;
+        }
     };
     const addAndChoose = async (kind: string, position?: Position) => {
         const id = await binding.addKind(kind, position);
@@ -240,18 +386,42 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         attachCoreTransport(session),
         installCoreKeys(
             session,
-            () => playedNode(store.getState().selectedNodeIds, (id) => session.patch.nodes.get(id)?.kind),
+            // Inside a group too: a keys.in there is `<holder>/<name>`, as the engine runs it.
+            () => playedNode(store.getState().selectedNodeIds, (id) => {
+                const { holder, local } = splitStoreId(id);
+                return scope(holder)?.model.patch.nodes.get(local)?.kind;
+            }),
             (listener) => store.subscribe((state, before) => {
                 if (state.selectedNodeIds !== before.selectedNodeIds) listener();
             }),
             () => useAudioStore.getState().defaultVelocity,
         ),
         session.on('loaded', (snapshot) => {
+            for (const kind of [...reservedKinds]) if (session.kinds.has(kind)) reservedKinds.delete(kind);
             registerKinds();
+            readGroups();
+            const shown = viewed();
+            if (shown) void readDownTo(shown);
             if (snapshot.layoutProblem) notice({ level: 'problem', text: `the layout cannot be read: ${snapshot.layoutProblem}` });
             schedule();
         }),
-        session.on('op', schedule),
+        session.on('op', (op) => {
+            if (op.op === 'node' || op.op === 'kind') readGroups();
+            schedule();
+        }),
+        session.on('inside', (_kind, line) => {
+            if (/^(node|kind) /.test(line)) readGroups();
+            schedule();
+        }),
+        session.on('kinds', () => {
+            for (const kind of [...reservedKinds]) if (session.kinds.has(kind)) reservedKinds.delete(kind);
+            registerKinds();
+            readGroups();
+            schedule();
+        }),
+        useCanvasNavigationStore.subscribe((state, before) => {
+            if (state.currentViewNodeId !== before.currentViewNodeId && state.currentViewNodeId) void readDownTo(state.currentViewNodeId);
+        }),
         session.on('layout', schedule),
         session.on('failed', (text) => notice({ level: 'failed', text, node: text.split(/[\s:']/).find((word) => session.patch.nodes.has(word)) })),
         session.on('problem', (text) => notice({ level: 'problem', text })),
@@ -295,8 +465,12 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 const lines = item.lines ?? asked;
                 queue.shift();
                 for (const line of asked) {
-                    const id = line.match(/^node (\S+)/)?.[1];
-                    if (id) reserved.delete(id);
+                    const made = line.match(/^(?:inside (\S+) )?node (\S+)/) ?? line.match(/^group (\S+) (\S+)/);
+                    if (made?.[0].startsWith('group ')) {
+                        // A kind made stays claimed until the kinds read again hold it.
+                        if (!result.ok || session.kinds.has(made[1]!)) reservedKinds.delete(made[1]!);
+                        reserved.delete(made[2]!);
+                    } else if (made) reservedOf(made[1] ?? '').delete(made[2]!);
                 }
                 if (result.ok) {
                     if (item.record && item.batch) {
@@ -315,8 +489,14 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                     finishBatch(item.batch);
                 }
                 // What was shown ahead of the engine is now either its answer or refused.
-                for (const id of item.positions ?? []) if (!queue.some((q) => q.positions?.includes(id))) overlay.positions.delete(id);
-                for (const ref of item.sets ?? []) if (!queue.some((q) => q.sets?.includes(ref))) overlay.sets.delete(ref);
+                for (const key of item.positions ?? []) {
+                    const [level, id] = fromEntry(key);
+                    if (!queue.some((q) => q.positions?.includes(key))) overlayOf(level).positions.delete(id);
+                }
+                for (const key of item.sets ?? []) {
+                    const [level, ref] = fromEntry(key);
+                    if (!queue.some((q) => q.sets?.includes(key))) overlayOf(level).sets.delete(ref);
+                }
                 moveHistoryWhenRecorded();
                 schedule();
             }
@@ -402,145 +582,352 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
 
     // ---- the store's intents ---------------------------------------------------
 
-    const showSets = (lines: string[], id: string) => {
-        const refs: string[] = [];
+    /** Constants a level's lines set on one node, shown ahead of the engine. */
+    const showSets = (level: string, lines: string[], id: string) => {
+        const keys: string[] = [];
         for (const line of lines) {
             const op = safeOp(line);
             if (op?.op === 'set' && splitRef(op.ref)[0] === id) {
-                overlay.sets.set(op.ref, op.value);
-                refs.push(op.ref);
+                overlayOf(level).sets.set(op.ref, op.value);
+                keys.push(entry(level, op.ref));
             }
         }
-        return refs;
+        return keys;
     };
+
+    /** The level a store id lives at and its own name there, or a refusal said already. */
+    const where = (id: string): { level: Scope; local: string } | null => {
+        const { holder, local } = splitStoreId(id);
+        const level = scope(holder);
+        if (!level) {
+            refuse('the inside of this group is not read yet: try again in a moment');
+            return null;
+        }
+        return { level, local };
+    };
+    const isPanel = (local: string) => local === PANEL_IN || local === PANEL_OUT;
+    /** The kind whose inside a level is. */
+    const kindOfLevel = (level: Scope) => (level.kind ? session.kinds.get(level.kind) : undefined);
 
     // ---- copies -----------------------------------------------------------------
 
-    let clip: CoreClip | null = null;
+    // A copy keeps the kind whose patch it came from (null: the top), not the
+    // node it was seen in, which can be gone by the time it is pasted.
+    let clip: (CoreClip & { from: string | null }) | null = null;
     let pastes = 0;
-    /** Make a copy again, moved, as one edit and one undo step; the copies are chosen. */
     /**
      * Lines that place a node, preceded, when the layout holds no place yet for
      * some nodes, by a place for each of those where it is seen: the first place
      * written must not let the page lay the rest out again (`moveTo` in canvas.js).
      */
-    const keepPlaces = (lines: string[]): string[] =>
-        lines.some((line) => line.startsWith('layout node ')) ? [...moveLines(model(), overlay, new Map()), ...lines] : lines;
+    const keepPlaces = (level: Scope, lines: string[]): string[] =>
+        lines.some((line) => line.startsWith('layout node ')) ? [...moveLines(level.model, overlayOf(levelOf(level)), new Map()), ...lines] : lines;
 
-    const again = (from: CoreClip, dx: number, dy: number, label: string) => {
+    /** Make a copy again, moved, as one edit and one undo step; the copies are chosen. */
+    const again = (from: CoreClip & { from?: string | null }, holder: string | null, dx: number, dy: number, label: string) => {
         let names = new Map<string, string>();
+        let prefix = '';
         enqueue({
             build: () => {
-                const made = againLines(model(), from, dx, dy, reserved);
+                const level = scope(holder);
+                if (!level) return [];
+                prefix = level.prefix;
+                // The same patch only where the copy came from, or inside another node of the same kind.
+                const sameLevel = from.from === undefined || from.from === level.kind;
+                const made = againLines(level.model, from, dx, dy, reservedOf(levelOf(level)), sameLevel);
                 names = made.names;
-                return keepPlaces(made.lines);
+                return scopedLines(level.kind, keepPlaces(level, made.lines));
             },
             record: true,
             label,
             after: (ok) => {
-                if (ok) store.setState({ selectedNodeIds: new Set(names.values()), selectedConnectionIds: new Set() });
+                if (ok) store.setState({ selectedNodeIds: new Set([...names.values()].map((name) => `${prefix}${name}`)), selectedConnectionIds: new Set() });
             },
         });
     };
     const STEP = 24;
 
     const moveNodes = (positions: Map<string, Position>) => {
-        const wanted = new Map([...positions].map(([id, at]) => [id, { ...at }]));
-        for (const [id, at] of wanted) overlay.positions.set(id, at);
-        enqueue({ build: () => moveLines(model(), overlay, wanted), record: true, key: `move:${[...positions.keys()].sort().join(',')}`, positions: [...positions.keys()], label: 'Move' });
+        const byLevel = new Map<string, { level: Scope; wanted: Map<string, Position> }>();
+        let panelMoved = false;
+        for (const [id, at] of positions) {
+            const { holder, local } = splitStoreId(id);
+            if (isPanel(local)) {
+                panels.set(id, { ...at });
+                panelMoved = true;
+                continue;
+            }
+            const level = scope(holder);
+            if (!level) continue;
+            const key = levelOf(level);
+            let found = byLevel.get(key);
+            if (!found) byLevel.set(key, (found = { level, wanted: new Map() }));
+            found.wanted.set(local, { ...at });
+        }
+        if (panelMoved) schedule();
+        for (const [key, { level, wanted }] of byLevel) {
+            const shown = overlayOf(key);
+            for (const [id, at] of wanted) shown.positions.set(id, at);
+            const kind = level.kind;
+            enqueue({
+                build: () => {
+                    const now = scope(level.holder);
+                    return now ? scopedLines(kind, moveLines(now.model, shown, wanted)) : [];
+                },
+                record: true,
+                key: `move:${key}:${[...wanted.keys()].sort().join(',')}`,
+                positions: [...wanted.keys()].map((id) => entry(key, id)),
+                label: 'Move',
+            });
+        }
+    };
+
+    /** Lines that delete nodes and cables at one level, the ports leading to them let go of first. */
+    const deleteAt = (holder: string | null, nodeIds: string[], cables: string[]): string[] => {
+        const level = scope(holder);
+        if (!level) return [];
+        const nodes = nodeIds.filter((id) => !isPanel(id));
+        const leads = cables.map(parseLeadConnection).filter((lead) => lead !== null);
+        const wires = cables.filter((id) => !parseLeadConnection(id));
+        const kind = kindOfLevel(level);
+        const lines: string[] = [];
+        if (kind) {
+            const gone = new Set(nodes);
+            lines.push(...dropLeadLines(model(), session.insides, kind, (side, port, lead) =>
+                gone.has(splitRef(lead)[0]) || leads.some((l) => l.side === side && l.port === port && (side === 'out' || l.lead === lead))));
+        }
+        return [...lines, ...scopedLines(level.kind, deleteLines(level.model, nodes, wires))];
+    };
+
+    /** Store ids grouped by the holder they are inside. */
+    const byHolder = (ids: Iterable<string>) => {
+        const found = new Map<string | null, string[]>();
+        for (const id of ids) {
+            const lead = parseLeadConnection(id);
+            const { holder, local } = lead ? { holder: lead.holder, local: id.slice(lead.holder.length + 1) } : splitStoreId(id);
+            const list = found.get(holder) ?? [];
+            list.push(lead ? id : local);
+            found.set(holder, list);
+        }
+        return found;
     };
 
     const replacement: Replaced = {
         addNode: (type: NodeType, position: Position, parentId: string | null = null, initialData: Record<string, unknown> = {}) => {
-            if (parentId) {
-                refuse('going inside a node is not built on the core yet');
+            const level = scope(parentId);
+            if (!level) {
+                refuse('the inside of this group is not read yet: try again in a moment');
                 return '';
+            }
+            if (type === 'container') {
+                // The old Empty Node: an empty group, made a kind of its own.
+                if (level.kind !== null) {
+                    refuse('a new group is made at the top of the patch: inside a group, add one that exists from the Groups menu');
+                    return '';
+                }
+                const kind = freeGroupKind(session.kinds, reservedKinds);
+                const id = freeName(level.model, 'group', reserved);
+                reservedKinds.add(kind);
+                reserved.add(id);
+                enqueue({ build: () => [`group ${kind} ${id}`, `layout node ${id} place x=${Math.round(position.x)} y=${Math.round(position.y)}`], record: true, label: 'Add Empty Node' });
+                return id;
             }
             const picked = kindForNewNode(type, initialData);
             if ('refused' in picked) {
                 refuse(OLD_TYPES_WITHOUT_KIND[type] ? `${getNodeDefinition(type).name}: ${OLD_TYPES_WITHOUT_KIND[type]}` : picked.refused);
                 return '';
             }
-            const { id, lines } = addNodeLines(model(), picked.kind, position, new Map(Object.entries(picked.start ?? {})), reserved);
-            reserved.add(id);
-            enqueue({ build: () => keepPlaces(lines), record: true, label: `Add ${getNodeDefinition(type).name}` });
-            return id;
+            const claimed = reservedOf(levelOf(level));
+            const { id, lines } = addNodeLines(level.model, picked.kind, position, new Map(Object.entries(picked.start ?? {})), claimed);
+            claimed.add(id);
+            enqueue({ build: () => scopedLines(level.kind, keepPlaces(level, lines)), record: true, label: `Add ${getNodeDefinition(type).name}` });
+            return `${level.prefix}${id}`;
         },
         removeNode: (nodeId: string) => {
-            enqueue({ build: () => deleteLines(model(), [nodeId]), record: true, label: 'Delete' });
+            const { holder, local } = splitStoreId(nodeId);
+            if (isPanel(local)) return refuse(`This ${local === PANEL_IN ? 'inputs' : 'outputs'} panel cannot be removed.`, nodeId);
+            enqueue({ build: () => deleteAt(holder, [local], []), record: true, label: 'Delete' });
         },
         updateNodePosition: (nodeId: string, position: Position) => moveNodes(new Map([[nodeId, position]])),
         moveNodes,
         updateNodeData: (nodeId, data, options) => {
-            const asked = dataLines(model(), overlay, nodeId, data as Record<string, unknown>);
+            const found = where(nodeId);
+            if (!found) return;
+            const { level, local } = found;
+            if (isPanel(local)) return;
+            const key = levelOf(level);
+            const fields = { ...(data as Record<string, unknown>) };
+            const node = level.model.patch.nodes.get(local);
+            // A group's name is the text of its place.
+            if (typeof fields.displayName === 'string' && node && isGroupKind(session.kinds.get(node.kind))) {
+                const text = fields.displayName.trim();
+                delete fields.displayName;
+                enqueue({
+                    build: () => {
+                        const now = scope(level.holder);
+                        if (!now) return [];
+                        const quoted = quoteText(text);
+                        if (hasPlace(now.model, local)) return scopedLines(now.kind, [`layout set ${local}.text ${quoted}`]);
+                        const at = positionOf(now.model, overlayOf(key), local);
+                        return scopedLines(now.kind, keepPlaces(now, [`layout node ${local} place x=${Math.round(at.x)} y=${Math.round(at.y)} text=${quoted}`]));
+                    },
+                    record: options?.record !== false,
+                    label: 'Rename',
+                });
+                if (!Object.keys(fields).length) return;
+            }
+            const shown = overlayOf(key);
+            const asked = dataLines(level.model, shown, local, fields);
             if ('refused' in asked) {
                 refuse(asked.refused, nodeId);
                 return;
             }
             if (Object.keys(asked.ui).length) {
-                overlay.ui.set(nodeId, { ...overlay.ui.get(nodeId), ...asked.ui });
+                shown.ui.set(local, { ...shown.ui.get(local), ...asked.ui });
                 schedule();
             }
             if (!asked.lines.length) return;
-            const sets = showSets(asked.lines, nodeId);
+            const sets = showSets(key, asked.lines, local);
             const swap = asked.lines.some((line) => line.startsWith('kind '));
             // Made again when its turn comes, against the patch without what this
             // screen shows ahead of the engine, so nothing is skipped as "unchanged".
             const build = () => {
-                const now = dataLines(model(), { ...overlay, sets: new Map() }, nodeId, data as Record<string, unknown>);
-                return 'refused' in now ? [] : now.lines;
+                const now = scope(level.holder);
+                if (!now) return [];
+                const lines = dataLines(now.model, { ...shown, sets: new Map() }, local, fields);
+                return 'refused' in lines ? [] : scopedLines(now.kind, lines.lines);
             };
             enqueue({
                 build,
                 record: options?.record !== false,
-                ...(swap ? {} : { key: `set:${nodeId}:${sets.sort().join(',')}` }),
+                ...(swap ? {} : { key: `set:${key}:${local}:${sets.sort().join(',')}` }),
                 sets,
                 label: swap ? 'Change node' : 'Set value',
             });
         },
         updateNodePorts: () => refuse('ports are fixed by a kind on the core'),
-        renamePort: () => refuse('ports are named by their kind on the core'),
+        renamePort: (nodeId: string, portId: string, name: string) => {
+            const { holder, local } = splitStoreId(nodeId);
+            const level = isPanel(local) ? scope(holder) : null;
+            const kind = level ? kindOfLevel(level) : undefined;
+            if (!kind) return refuse('ports are named by their kind on the core');
+            const side = local === PANEL_IN ? 'in' : 'out';
+            const cannot = () => refuse(`'${name}' cannot name a port here: a port's name is one word of letters, digits, _ and -, not taken by another port`, nodeId);
+            if (!renamePortLines(model(), session.insides, kind, side, portId, name)) return cannot();
+            // Built when its turn comes: an edit queued before it (a value set
+            // on the port, a lead moved) is then in what the lines keep.
+            enqueue({
+                build: () => {
+                    const now = scope(holder);
+                    const still = now ? kindOfLevel(now) : undefined;
+                    const lines = still ? renamePortLines(model(), session.insides, still, side, portId, name) : null;
+                    if (!lines) cannot();
+                    return lines ?? [];
+                },
+                record: true,
+                label: 'Rename port',
+            });
+        },
         updateNodeType: (nodeId: string, type: NodeType) => {
-            const lines = typeSwapLines(model(), nodeId, type);
+            const found = where(nodeId);
+            if (!found) return;
+            const lines = typeSwapLines(found.level.model, found.local, type);
             if ('refused' in lines) return refuse(lines.refused, nodeId);
-            enqueue({ build: () => lines, record: true, label: 'Change node' });
+            enqueue({ build: () => scopedLines(found.level.kind, lines), record: true, label: 'Change node' });
         },
         setNodePluginId: () => refuse('a node is its kind on the core'),
         updateInstrumentRow: () => refuse('instrument rows are not on the core: audio.voice plays one family, audio.soundfont one preset'),
         updateKeyGain: () => refuse('per-key gains are not on the core: a voice\'s loudness is its velocity'),
         updateSamplerRow: () => refuse('sampler rows are not on the core: audio.sampler spreads eight zones by their root notes'),
         addConnection: (sourceNodeId, sourcePortId, targetNodeId, targetPortId, replacingConnectionId) => {
-            const to = `${targetNodeId}.${targetPortId}`;
+            const source = splitStoreId(sourceNodeId);
+            const target = splitStoreId(targetNodeId);
+            if (source.holder !== target.holder) {
+                refuse('a cable joins two nodes at one level');
+                return null;
+            }
+            const holder = source.holder;
+            const output = corePortName(sourcePortId);
+            const to = `${target.local}.${targetPortId}`;
+            const prefix = holder === null ? '' : `${holder}/`;
+            if (target.local === PANEL_IN || source.local === PANEL_OUT) {
+                refuse('the Inputs panel hands signals in, the Outputs panel takes them out: drag from Inputs, or to Outputs');
+                return null;
+            }
             const build = () => {
-                // The canvas names an output by its socket id; the engine by the kind's port name.
-                const lines = connectLines(model(), `${sourceNodeId}.${corePortName(sourcePortId)}`, to);
-                if (replacingConnectionId && replacingConnectionId !== to && session.patch.wires.has(replacingConnectionId)) {
-                    lines.unshift(`unwire ${replacingConnectionId}`);
+                const level = scope(holder);
+                if (!level) return [];
+                const kind = kindOfLevel(level);
+                const before: string[] = [];
+                const replaced = replacingConnectionId ? parseLeadConnection(replacingConnectionId) : null;
+                // A lead's end moved and the port kept: the port is written again
+                // in place, so nothing outside lets go of it.
+                const samePort = replaced
+                    && ((replaced.side === 'in' && source.local === PANEL_IN && sourcePortId === replaced.port)
+                        || (replaced.side === 'out' && target.local === PANEL_OUT && targetPortId === replaced.port));
+                if (replacingConnectionId && kind && replaced && !samePort) {
+                    before.push(...dropLeadLines(model(), session.insides, kind, (side, port, lead) => side === replaced.side && port === replaced.port && (side === 'out' || lead === replaced.lead)));
                 }
-                return lines;
+                if (source.local === PANEL_IN || target.local === PANEL_OUT) {
+                    if (!kind) return [];
+                    const lines = source.local === PANEL_IN
+                        ? leadInLines(level, kind, sourcePortId, to, samePort ? replaced.lead : undefined)
+                        : leadOutLines(level, kind, targetPortId, `${source.local}.${output}`);
+                    if ('refused' in lines) {
+                        refuse(lines.refused, targetNodeId);
+                        return [];
+                    }
+                    // A wire inside whose end was moved onto a panel: it goes, after the lead is made.
+                    const after: string[] = [];
+                    if (replacingConnectionId && !replaced) {
+                        const local = replacingConnectionId.slice(prefix.length);
+                        if (local !== to && level.model.patch.wires.has(local)) after.push(`inside ${kind.id} unwire ${local}`);
+                    }
+                    return [...before, ...lines, ...after];
+                }
+                const lines = connectLines(level.model, `${source.local}.${output}`, to);
+                if (replacingConnectionId && !replaced) {
+                    const local = holder === null ? replacingConnectionId : replacingConnectionId.slice(prefix.length);
+                    if (local !== to && level.model.patch.wires.has(local)) lines.unshift(`unwire ${local}`);
+                }
+                // An input listens to one thing: a port of the group leading to it lets go of it.
+                if (kind) before.push(...dropLeadLines(model(), session.insides, kind, (side, _port, lead) => side === 'in' && lead === to));
+                return [...before, ...scopedLines(level.kind, lines)];
             };
             enqueue({ build, record: true, label: 'Connect' });
-            return to;
+            if (source.local === PANEL_IN) return leadConnectionId(prefix, 'in', sourcePortId, to);
+            if (target.local === PANEL_OUT) return leadConnectionId(prefix, 'out', targetPortId);
+            return `${prefix}${to}`;
         },
         reconnectConnection: (connectionId, sourceNodeId, sourcePortId, targetNodeId, targetPortId) => {
             return replacement.addConnection(sourceNodeId, sourcePortId, targetNodeId, targetPortId, connectionId);
         },
         removeConnection: (connectionId: string) => {
-            enqueue({ build: () => (session.patch.wires.has(connectionId) ? [`unwire ${connectionId}`] : []), record: true, label: 'Disconnect' });
+            for (const [holder, cables] of byHolder([connectionId])) enqueue({ build: () => deleteAt(holder, [], cables), record: true, label: 'Disconnect' });
         },
         deleteSelected: () => {
             const state = store.getState();
             const nodes = [...state.selectedNodeIds];
             const inputs = [...state.selectedConnectionIds];
+            const panel = nodes.find((id) => isPanel(splitStoreId(id).local));
+            if (panel) refuse(`This ${splitStoreId(panel).local === PANEL_IN ? 'inputs' : 'outputs'} panel cannot be removed.`, panel);
             store.setState({ selectedNodeIds: new Set(), selectedConnectionIds: new Set() });
-            enqueue({ build: () => deleteLines(model(), nodes, inputs), record: true, label: 'Delete' });
+            const nodesBy = byHolder(nodes);
+            const cablesBy = byHolder(inputs);
+            const holders = new Set([...nodesBy.keys(), ...cablesBy.keys()]);
+            enqueue({ build: () => [...holders].flatMap((holder) => deleteAt(holder, nodesBy.get(holder) ?? [], cablesBy.get(holder) ?? [])), record: true, label: 'Delete' });
         },
         clearGraph: () => refuse('clearing the whole patch from here is not offered on the core: delete what is chosen'),
         loadGraph: () => refuse('the patch is the file the engine serves: an old project cannot be loaded into it'),
         copySelected: () => {
-            const taken = takeCopy(model(), overlay, store.getState().selectedNodeIds);
+            const chosen = [...store.getState().selectedNodeIds];
+            const holder = chosen.length ? splitStoreId(chosen[0]!).holder : null;
+            const level = scope(holder);
+            if (!level) return;
+            const local = chosen.filter((id) => splitStoreId(id).holder === holder).map((id) => splitStoreId(id).local).filter((id) => !isPanel(id));
+            const taken = takeCopy(level.model, overlayOf(levelOf(level)), local);
             if (!taken) return;
-            clip = taken;
+            clip = { ...taken, from: level.kind };
             pastes = 0;
         },
         pasteClipboard: (position, sourceClipboard) => {
@@ -549,11 +936,16 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             // At the point asked for, by the copy's top left; else a step further each time.
             pastes++;
             const [dx, dy] = position ? [position.x - clip.corner.x, position.y - clip.corner.y] : [STEP * pastes, STEP * pastes];
-            again(clip, dx, dy, 'Paste');
+            again(clip, viewed(), dx, dy, 'Paste');
         },
         duplicateSelected: () => {
-            const taken = takeCopy(model(), overlay, store.getState().selectedNodeIds);
-            if (taken) again(taken, STEP, STEP, 'Duplicate');
+            const chosen = [...store.getState().selectedNodeIds];
+            const holder = chosen.length ? splitStoreId(chosen[0]!).holder : null;
+            const level = scope(holder);
+            if (!level) return;
+            const local = chosen.filter((id) => splitStoreId(id).holder === holder).map((id) => splitStoreId(id).local).filter((id) => !isPanel(id));
+            const taken = takeCopy(level.model, overlayOf(levelOf(level)), local);
+            if (taken) again(taken, holder, STEP, STEP, 'Duplicate');
         },
         beginGesture: () => {
             depth++;
@@ -587,49 +979,75 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 refuse(`the engine does not know the kind '${kind}'`);
                 return null;
             }
-            const { id, lines } = addNodeLines(model(), kind, position, sets, reserved);
-            reserved.add(id);
-            enqueue({ build: () => keepPlaces(lines), record: true, label: `Add ${kind}` });
+            // At the level the canvas shows.
+            const holder = viewed();
+            const level = scope(holder);
+            if (!level) {
+                refuse('the inside of this group is not read yet: try again in a moment');
+                return null;
+            }
+            if (level.kind === kind) {
+                refuse(`a group cannot hold a node of itself (${kind})`);
+                return null;
+            }
+            const claimed = reservedOf(levelOf(level));
+            const { id, lines } = addNodeLines(level.model, kind, position, sets, claimed);
+            claimed.add(id);
+            enqueue({ build: () => scopedLines(level.kind, keepPlaces(level, lines)), record: true, label: `Add ${kind}` });
             await this.idle();
             // A detach lets go of everyone waiting: what they waited for is no longer this binding's to hand out.
-            return !detached && session.patch.nodes.has(id) ? id : null;
+            return !detached && scope(holder)?.model.patch.nodes.has(id) ? `${level.prefix}${id}` : null;
         },
         async insertKind(kind, wire, position) {
+            // A wire at the level it is on: `g/lp.audio` is the wire into lp.audio inside g.
+            const lead = parseLeadConnection(wire);
+            const { holder, local } = splitStoreId(wire);
+            const level = lead ? null : scope(holder);
             const spec = session.kinds.get(kind);
-            const from = session.patch.wires.get(wire);
+            const from = level?.model.patch.wires.get(local);
             const input = spec?.in.find((port) => port.flow === 'stream');
             const output = spec?.out.find((port) => port.flow === 'stream');
-            if (!spec || !from || !input || !output) {
-                refuse(!spec ? `the engine does not know the kind '${kind}'` : !from ? `there is no wire into ${wire}` : `${kind} has no sound input and output to put on a wire`);
+            if (!spec || !level || !from || !input || !output) {
+                refuse(!spec ? `the engine does not know the kind '${kind}'`
+                    : lead ? 'a node is not put on a cable from or to a group\'s panel: put it on a wire between two nodes'
+                    : !level ? 'the inside of this group is not read yet: try again in a moment'
+                    : !from ? `there is no wire into ${wire}`
+                    : `${kind} has no sound input and output to put on a wire`);
+                return null;
+            }
+            if (level.kind === kind) {
+                refuse(`a group cannot hold a node of itself (${kind})`);
                 return null;
             }
             // Halfway between the wire's two nodes, unless a place was asked for.
             const [source] = splitRef(from);
-            const [target] = splitRef(wire);
-            const at = (id: string) => store.getState().nodes.get(id)?.position;
+            const [target] = splitRef(local);
+            const at = (id: string) => store.getState().nodes.get(`${level.prefix}${id}`)?.position;
             const a = at(source);
             const b = at(target);
             const place = position ?? (a && b ? { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 + 40 } : undefined);
-            const { id, lines } = addNodeLines(model(), kind, place, new Map(), reserved);
-            reserved.add(id);
+            const claimed = reservedOf(levelOf(level));
+            const { id, lines } = addNodeLines(level.model, kind, place, new Map(), claimed);
+            claimed.add(id);
             enqueue({
                 // The wire's source as it is when this edit is made: an insert
                 // queued before it may have put a node on the wire already, and
                 // this one then goes after that node, not around it.
                 build: () => {
-                    const now = session.patch.wires.get(wire);
-                    if (!now) {
-                        reserved.delete(id);
+                    const now = scope(holder);
+                    const was = now?.model.patch.wires.get(local);
+                    if (!now || !was) {
+                        claimed.delete(id);
                         refuse(`there is no wire into ${wire} any more`);
                         return [];
                     }
-                    return keepPlaces([...lines, `unwire ${wire}`, `wire ${now} -> ${id}.${input.name}`, `wire ${id}.${output.name} -> ${wire}`]);
+                    return scopedLines(now.kind, keepPlaces(now, [...lines, `unwire ${local}`, `wire ${was} -> ${id}.${input.name}`, `wire ${id}.${output.name} -> ${local}`]));
                 },
                 record: true,
                 label: `Insert ${kind}`,
             });
             await this.idle();
-            return !detached && session.patch.nodes.has(id) ? id : null;
+            return !detached && scope(holder)?.model.patch.nodes.has(id) ? `${level.prefix}${id}` : null;
         },
         idle() {
             return new Promise((resolve) => {
@@ -638,15 +1056,67 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             });
         },
         setInput(nodeId, port, constant, label = 'Set input') {
+            const { holder, local } = splitStoreId(nodeId);
             return new Promise<boolean>((resolve) => {
-                enqueue({ build: () => [`set ${nodeId}.${port} ${constant}`], record: true, label, after: resolve });
+                // Inside a group only when that inside is there: never the root's node of that name.
+                let lost = false;
+                const build = () => {
+                    const level = scope(holder);
+                    if (!level) {
+                        lost = true;
+                        refuse('the inside of this group is not read yet: try again in a moment', nodeId);
+                        return [];
+                    }
+                    return scopedLines(level.kind, [`set ${local}.${port} ${constant}`]);
+                };
+                enqueue({ build, record: true, label, after: (ok) => resolve(ok && !lost) });
             });
+        },
+        async groupSelected() {
+            const chosen = [...store.getState().selectedNodeIds].filter((id) => !isPanel(splitStoreId(id).local));
+            if (!chosen.length) return null;
+            if (chosen.some((id) => splitStoreId(id).holder !== null)) {
+                refuse('nodes inside a group are not grouped from here yet: group them at the top of the patch');
+                return null;
+            }
+            const kind = freeGroupKind(session.kinds, reservedKinds);
+            const id = freeName(model(), 'group', reserved);
+            reservedKinds.add(kind);
+            reserved.add(id);
+            let made = false;
+            enqueue({
+                // Each member keeps where it is seen: the group's places come from theirs.
+                build: () => [...moveLines(model(), overlay, new Map()), `group ${kind} ${id} ${chosen.join(' ')}`],
+                record: true,
+                label: 'Group',
+                after: (ok) => {
+                    made = ok;
+                },
+            });
+            await this.idle();
+            if (detached || !made || !session.patch.nodes.has(id)) return null;
+            store.setState({ selectedNodeIds: new Set([id]), selectedConnectionIds: new Set() });
+            return id;
+        },
+        async ungroupSelected() {
+            const chosen = [...store.getState().selectedNodeIds];
+            const id = chosen.length === 1 ? chosen[0]! : undefined;
+            if (!id || splitStoreId(id).holder !== null || !session.kinds.get(session.patch.nodes.get(id)?.kind ?? '')?.patch) {
+                refuse('choose one group at the top of the patch to ungroup');
+                return false;
+            }
+            let done = false;
+            enqueue({ build: () => [`ungroup ${id}`], record: true, label: 'Ungroup', after: (ok) => (done = ok) });
+            await this.idle();
+            return !detached && done;
         },
         applyEach(lines, label) {
             const refused: Array<{ line: string; why: string }> = [];
             for (const line of lines) {
-                const id = line.match(/^node (\S+)/)?.[1];
-                if (id) reserved.add(id);
+                const made = line.match(/^node (\S+)/) ?? line.match(/^group \S+ (\S+)/);
+                if (made) reserved.add(made[1]!);
+                const kind = line.match(/^group (\S+)/)?.[1];
+                if (kind) reservedKinds.add(kind);
             }
             return new Promise((resolve) => {
                 const taken: string[] = [];
@@ -687,6 +1157,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 selectedConnectionIds: new Set(),
             });
             hub.detach();
+            useCanvasNavigationStore.setState({ currentViewNodeId: null });
             const waiters = idleWaiters;
             idleWaiters = [];
             for (const done of waiters) done();

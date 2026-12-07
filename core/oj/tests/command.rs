@@ -4437,3 +4437,421 @@ fn shipped_kinds_run_from_their_prebuilt_modules_with_no_compiler() {
     let ran = render(&named);
     assert!(ran.ok, "{}", ran.err);
 }
+
+/// The undo lines of an answer, in the order to ask for them.
+fn undo_lines(out: &str) -> Vec<String> {
+    out.lines()
+        .filter_map(|l| l.strip_prefix("undo "))
+        .map(ToString::to_string)
+        .collect()
+}
+
+#[test]
+fn a_group_taken_back_and_made_again_finds_its_kind_whatever_order_its_members_came_back_in() {
+    let scratch = Scratch::new("regroup");
+    let patch = scratch.write(
+        "live.oj",
+        "node lfo ctl.lfo rate=2\nnode a ctl.scale high=0.5\nnode b ctl.scale high=2\nwire lfo.value -> a.value\nwire a.value -> b.value\n",
+    );
+    let _serving = Serving::start(&patch, &[]);
+    let ran = oj(&["tell", &patch, "group group.1 g a b"]);
+    assert!(ran.ok, "{}", ran.out);
+    // The undo puts the members back last first: b before a.
+    for line in undo_lines(&ran.out) {
+        let back = oj(&["tell", &patch, &line]);
+        assert!(back.ok, "{line}: {}", back.out);
+    }
+    let now = oj(&["tell", &patch, "patch"]).out;
+    assert!(
+        now.find("node b ").unwrap() < now.find("node a ").unwrap(),
+        "{now}"
+    );
+    let again = oj(&["tell", &patch, "group group.1 g a b"]);
+    assert!(again.ok, "{}", again.out);
+}
+
+#[test]
+fn a_served_patch_groups_nodes_into_a_kind_goes_inside_it_and_takes_it_back() {
+    let scratch = Scratch::new("group");
+    let patch = scratch.write(
+        "live.oj",
+        "node lfo ctl.lfo rate=2\nnode half ctl.scale high=0.5\nnode more ctl.scale high=2\nwire lfo.value -> half.value\nwire half.value -> more.value\n",
+    );
+    scratch.write(
+        "live.oj.layout",
+        "node lfo place x=0 y=0\nnode half place x=240 y=40\nnode more place x=480 y=0\n",
+    );
+    let _serving = Serving::start(&patch, &[]);
+    let before = oj(&["tell", &patch, "patch"]).out;
+
+    // The node and its wires go inside a kind kept beside the patch; the
+    // wires that crossed are its ports, and one node of it stands in place.
+    let ran = oj(&["tell", &patch, "group group.1 g half"]);
+    assert!(ran.ok, "{}", ran.out);
+    assert!(ran.out.contains("kinds changed group.1\n"), "{}", ran.out);
+    let grouping = undo_lines(&ran.out);
+    let kind = scratch.0.join("kinds/group.1");
+    assert_eq!(
+        std::fs::read_to_string(kind.join("kind.oj")).unwrap(),
+        "kind group.1\nin value value number default=0 min=0 max=1 -> half.value\nout value value number <- half.value\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(kind.join("patch.oj")).unwrap(),
+        "node half ctl.scale high=0.5\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(kind.join("patch.oj.layout")).unwrap(),
+        "node half place x=240 y=40\n"
+    );
+    assert!(kind.join("README.md").is_file());
+    let now = oj(&["tell", &patch, "patch"]).out;
+    for line in [
+        "is node g group.1",
+        "is wire lfo.value -> g.value",
+        "is wire g.value -> more.value",
+    ] {
+        assert!(now.contains(line), "{line}: {now}");
+    }
+    assert!(!now.contains("half"), "{now}");
+    let layout = oj(&["tell", &patch, "layout"]).out;
+    assert!(layout.contains("at node g place x=240 y=40"), "{layout}");
+    until("the group runs", || watched(&patch, "more.value") > 0.0);
+
+    // Inside: its patch, its places, and ops on them, answered like ops.
+    let ran = oj(&["tell", &patch, "inside group.1"]);
+    assert_eq!(ran.out, "is node half ctl.scale high=0.5\nok\n");
+    let ran = oj(&["tell", &patch, "inside group.1 layout"]);
+    assert_eq!(ran.out, "at node half place x=240 y=40\nok\n");
+    let ran = oj(&["tell", &patch, "inside group.1 set half.high 0.25"]);
+    assert!(ran.ok, "{}", ran.out);
+    assert!(
+        ran.out.contains("inside group.1 set half.high 0.25\n"),
+        "{}",
+        ran.out
+    );
+    let inside_undo = undo_lines(&ran.out);
+    assert_eq!(inside_undo, ["inside group.1 set half.high 0.5"]);
+    assert!(std::fs::read_to_string(kind.join("patch.oj"))
+        .unwrap()
+        .ends_with("set half.high 0.25\n"));
+    let ran = oj(&["tell", &patch, "inside group.1 layout set half.x 300"]);
+    assert!(ran.ok, "{}", ran.out);
+    let layout_undo = undo_lines(&ran.out);
+    assert_eq!(layout_undo, ["inside group.1 layout set half.x 240"]);
+    // An edit that breaks the patch that runs is refused and changes nothing.
+    let ran = oj(&["tell", &patch, "inside group.1 remove out value"]);
+    assert!(!ran.ok, "{}", ran.out);
+    assert!(std::fs::read_to_string(kind.join("kind.oj"))
+        .unwrap()
+        .contains("out value"));
+    // A port is changed by its line, and taken back by the line it had.
+    let ran = oj(&[
+        "tell",
+        &patch,
+        "inside group.1 in value value number default=0.5 min=0 max=1 -> half.value",
+    ]);
+    assert!(ran.ok, "{}", ran.out);
+    assert_eq!(
+        undo_lines(&ran.out),
+        ["inside group.1 in value value number default=0 min=0 max=1 -> half.value"]
+    );
+    for line in undo_lines(&ran.out) {
+        assert!(oj(&["tell", &patch, &line]).ok, "{line}");
+    }
+    // A kind that is not the project's own is shown but not changed.
+    assert!(oj(&["tell", &patch, "inside audio.sweep"]).ok);
+    let ran = oj(&["tell", &patch, "inside audio.sweep set lfo.rate 1"]);
+    assert!(
+        !ran.ok && ran.out.contains("not a kind of this project"),
+        "{}",
+        ran.out
+    );
+
+    // Undone in order, the patch is as it was; the kind stays.
+    for line in layout_undo.iter().chain(&inside_undo).chain(&grouping) {
+        let ran = oj(&["tell", &patch, line]);
+        assert!(ran.ok, "{line}: {}", ran.out);
+    }
+    let sorted = |text: &str| {
+        let mut lines: Vec<&str> = text.lines().collect();
+        lines.sort_unstable();
+        lines.join("\n")
+    };
+    assert_eq!(sorted(&oj(&["tell", &patch, "patch"]).out), sorted(&before));
+    let layout = oj(&["tell", &patch, "layout"]).out;
+    assert!(
+        layout.contains("at node half place x=240 y=40") && !layout.contains("node g "),
+        "{layout}"
+    );
+    assert!(kind.join("kind.oj").is_file());
+
+    // Made again with the places inside not as the kind keeps them, the
+    // kind is not taken: it is not this group, and is not written over.
+    let ran = oj(&["tell", &patch, "inside group.1 layout set half.x 999"]);
+    assert!(ran.ok, "{}", ran.out);
+    let moved_back = undo_lines(&ran.out);
+    let ran = oj(&["tell", &patch, "group group.1 g half"]);
+    assert!(
+        !ran.ok && ran.out.contains("there is a kind 'group.1' already"),
+        "{}",
+        ran.out
+    );
+    for line in &moved_back {
+        assert!(oj(&["tell", &patch, line]).ok, "{line}");
+    }
+
+    // Made again (a redo), it takes the kind as it is.
+    let ran = oj(&["tell", &patch, "group group.1 g half"]);
+    assert!(ran.ok, "{}", ran.out);
+    // Another group of that kind but other nodes is refused.
+    let ran = oj(&["tell", &patch, "group group.1 h lfo"]);
+    assert!(
+        !ran.ok && ran.out.contains("there is a kind 'group.1' already"),
+        "{}",
+        ran.out
+    );
+
+    // An empty group takes nothing in and gives nothing out, and holds
+    // what is put inside it.
+    let ran = oj(&["tell", &patch, "group group.2 box"]);
+    assert!(ran.ok, "{}", ran.out);
+    assert_eq!(
+        std::fs::read_to_string(scratch.0.join("kinds/group.2/kind.oj")).unwrap(),
+        "kind group.2\n"
+    );
+    let ran = oj(&["tell", &patch, "inside group.2 node beat ctl.lfo"]);
+    assert!(ran.ok, "{}", ran.out);
+    assert_eq!(undo_lines(&ran.out), ["inside group.2 del beat"]);
+
+    // Ungrouped, the nodes come out where the group stood.
+    let ran = oj(&["tell", &patch, "ungroup g"]);
+    assert!(ran.ok, "{}", ran.out);
+    let now = oj(&["tell", &patch, "patch"]).out;
+    for line in [
+        "is wire lfo.value -> half.value",
+        "is wire half.value -> more.value",
+    ] {
+        assert!(now.contains(line), "{line}: {now}");
+    }
+    assert!(!now.contains("group.1"), "{now}");
+    let layout = oj(&["tell", &patch, "layout"]).out;
+    assert!(layout.contains("at node half place x=240 y=40"), "{layout}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_kinds_folder_that_is_a_link_is_not_the_projects_own() {
+    let scratch = Scratch::new("linked-kinds");
+    let shared = Scratch::new("shared-kinds");
+    let manifest = "kind group.1\nin value value number default=0 min=0 max=1 -> half.value\nout value value number <- half.value\n";
+    shared.write("group.1/kind.oj", manifest);
+    shared.write("group.1/patch.oj", "node half ctl.scale high=0.5\n");
+    shared.write("group.1/README.md", "A shared group.\n");
+    std::os::unix::fs::symlink(&shared.0, scratch.0.join("kinds")).unwrap();
+    let patch = scratch.write(
+        "live.oj",
+        "node lfo ctl.lfo\nnode g group.1\nnode more ctl.scale\nwire lfo.value -> g.value\nwire g.value -> more.value\n",
+    );
+    let _serving = Serving::start(&patch, &[]);
+    // Read through the link, it runs and is shown; it is not changed.
+    assert!(oj(&["tell", &patch, "inside group.1"]).ok);
+    let ran = oj(&["tell", &patch, "inside group.1 set half.high 0.25"]);
+    assert!(
+        !ran.ok && ran.out.contains("is not a folder of this project"),
+        "{}",
+        ran.out
+    );
+    let ran = oj(&["tell", &patch, "inside group.1 layout set half.x 5"]);
+    assert!(!ran.ok, "{}", ran.out);
+    assert!(!shared.0.join("group.1/patch.oj.layout").exists());
+    assert_eq!(
+        std::fs::read_to_string(shared.0.join("group.1/patch.oj")).unwrap(),
+        "node half ctl.scale high=0.5\n"
+    );
+    // No group is made into it either.
+    let ran = oj(&["tell", &patch, "group group.2 h lfo"]);
+    assert!(
+        !ran.ok && ran.out.contains("is not a folder of this project"),
+        "{}",
+        ran.out
+    );
+    assert!(!shared.0.join("group.2").exists());
+
+    // A kinds folder of its own with one kind's folder a link: that kind
+    // is not the project's either.
+    let other = Scratch::new("linked-kind");
+    other.write("kinds/.keep", "");
+    std::os::unix::fs::symlink(shared.0.join("group.1"), other.0.join("kinds/group.1")).unwrap();
+    let patch = other.write(
+        "live.oj",
+        "node lfo ctl.lfo\nnode g group.1\nwire lfo.value -> g.value\n",
+    );
+    let _serving = Serving::start(&patch, &[]);
+    let ran = oj(&["tell", &patch, "inside group.1 set half.high 0.25"]);
+    assert!(
+        !ran.ok && ran.out.contains("not a kind of this project"),
+        "{}",
+        ran.out
+    );
+}
+
+#[test]
+fn an_inside_edit_never_pins_a_kind_changed_from_outside() {
+    let scratch = Scratch::new("pinned-group");
+    let patch = scratch.write(
+        "live.oj",
+        "node lfo ctl.lfo rate=2\nnode half ctl.scale high=0.5\nnode more ctl.scale high=2\nwire lfo.value -> half.value\nwire half.value -> more.value\n",
+    );
+    let _serving = Serving::start(&patch, &[]);
+    assert!(oj(&["tell", &patch, "group group.1 g half"]).ok);
+    assert!(oj(&["pin", &patch]).ok);
+    let pins = format!("{patch}.pins");
+    let pinned = std::fs::read_to_string(&pins).unwrap();
+    // An edit made here, from the version pinned, is pinned with it.
+    let ran = oj(&["tell", &patch, "inside group.1 set half.high 0.25"]);
+    assert!(ran.ok, "{}", ran.out);
+    let repinned = std::fs::read_to_string(&pins).unwrap();
+    assert_ne!(repinned, pinned);
+    assert!(oj(&["check", &patch]).ok);
+
+    // Changed from outside: the pin refuses it, and an edit here neither
+    // writes over the change nor pins it.
+    let inner = scratch.0.join("kinds/group.1/patch.oj");
+    std::fs::write(&inner, "node half ctl.scale high=0.9\n").unwrap();
+    let ran = oj(&["tell", &patch, "inside group.1 set half.high 0.3"]);
+    assert!(
+        !ran.ok && ran.out.contains("not the version this patch was pinned to"),
+        "{}",
+        ran.out
+    );
+    assert_eq!(std::fs::read_to_string(&pins).unwrap(), repinned);
+    assert_eq!(
+        std::fs::read_to_string(&inner).unwrap(),
+        "node half ctl.scale high=0.9\n"
+    );
+    let ran = oj(&[
+        "tell",
+        &patch,
+        "inside group.1 in value value number default=0.5 min=0 max=1 -> half.value",
+    ]);
+    assert!(!ran.ok, "{}", ran.out);
+    assert_eq!(std::fs::read_to_string(&pins).unwrap(), repinned);
+    // Made again, the changed kind is not taken and pinned either.
+    let ran = oj(&["tell", &patch, "ungroup g"]);
+    assert!(ran.ok, "{}", ran.out);
+    let ran = oj(&["tell", &patch, "group group.1 g half"]);
+    assert!(!ran.ok, "{}", ran.out);
+    assert_eq!(std::fs::read_to_string(&pins).unwrap(), repinned);
+}
+
+#[test]
+fn a_locked_computer_changes_no_kind_and_writes_nothing() {
+    let scratch = Scratch::new("locked-group");
+    scratch.write(
+        "kinds/group.1/kind.oj",
+        "kind group.1\nout value value number <- half.value\n",
+    );
+    scratch.write("kinds/group.1/patch.oj", "node half ctl.scale high=0.5\n");
+    scratch.write("kinds/group.1/README.md", "A group.\n");
+    let patch = scratch.write(
+        "live.oj",
+        "node lfo ctl.lfo\nnode g group.1\nwire g.value -> lfo.rate\n",
+    );
+    // Looked at and pinned elsewhere: the pins come with the patch.
+    assert!(oj_with(&[("OJ_TRUST", "open")], &["pin", &patch]).ok);
+    let _serving = Serving::start_with(&[("OJ_TRUST", "locked")], &patch, &[]);
+    assert!(oj(&["tell", &patch, "inside group.1"]).ok);
+    assert!(oj(&["tell", &patch, "inside group.1 layout"]).ok);
+    let ran = oj(&[
+        "tell",
+        &patch,
+        "inside group.1 layout node half place x=5 y=5",
+    ]);
+    assert!(!ran.ok && ran.out.contains("locked"), "{}", ran.out);
+    assert!(!scratch.0.join("kinds/group.1/patch.oj.layout").exists());
+    let ran = oj(&["tell", &patch, "inside group.1 set half.high 0.25"]);
+    assert!(!ran.ok && ran.out.contains("locked"), "{}", ran.out);
+    let ran = oj(&["tell", &patch, "group group.2 h lfo"]);
+    assert!(!ran.ok && ran.out.contains("locked"), "{}", ran.out);
+    assert!(!scratch.0.join("kinds/group.2").exists());
+}
+
+#[test]
+fn inside_a_kind_swap_that_drops_a_value_is_written_as_it_was_made() {
+    let scratch = Scratch::new("swap-inside");
+    let patch = scratch.write(
+        "live.oj",
+        "node osc audio.saw freq=110\nnode o audio.out\nwire osc.audio -> o.audio\n",
+    );
+    let _serving = Serving::start(&patch, &[]);
+    assert!(oj(&["tell", &patch, "group group.1 g osc"]).ok);
+    let ran = oj(&["tell", &patch, "inside group.1 kind osc audio.gain"]);
+    assert!(ran.ok, "{}", ran.out);
+    let inside = oj(&["tell", &patch, "inside group.1"]).out;
+    assert!(
+        inside.contains("is node osc audio.gain") && !inside.contains("freq"),
+        "{inside}"
+    );
+    let text = std::fs::read_to_string(scratch.0.join("kinds/group.1/patch.oj")).unwrap();
+    let read = oj_core::Patch::parse(&text).unwrap();
+    assert!(read.node("osc").unwrap().sets.is_empty(), "{text}");
+    let swap_undo = undo_lines(&ran.out);
+    // The file replays the same way for the next edit and for the undo.
+    let ran = oj(&["tell", &patch, "inside group.1 set osc.gain 0.5"]);
+    assert!(ran.ok, "{}", ran.out);
+    for line in undo_lines(&ran.out).iter().chain(&swap_undo) {
+        let ran = oj(&["tell", &patch, line]);
+        assert!(ran.ok, "{line}: {}", ran.out);
+    }
+    let inside = oj(&["tell", &patch, "inside group.1"]).out;
+    assert!(inside.contains("is node osc audio.saw"), "{inside}");
+    let text = std::fs::read_to_string(scratch.0.join("kinds/group.1/patch.oj")).unwrap();
+    assert!(oj_core::Patch::parse(&text).is_ok(), "{text}");
+}
+
+#[test]
+fn a_port_of_an_unused_group_that_leads_nowhere_is_refused() {
+    let scratch = Scratch::new("unused-group");
+    let patch = scratch.write("live.oj", "node lfo ctl.lfo\n");
+    let _serving = Serving::start(&patch, &[]);
+    assert!(oj(&["tell", &patch, "group group.1 e"]).ok);
+    assert!(oj(&["tell", &patch, "del e"]).ok);
+    assert!(oj(&["tell", &patch, "inside group.1 node osc audio.saw"]).ok);
+    let manifest = std::fs::read_to_string(scratch.0.join("kinds/group.1/kind.oj")).unwrap();
+    let ran = oj(&[
+        "tell",
+        &patch,
+        "inside group.1 in x value number default=0 -> missing.freq",
+    ]);
+    assert!(!ran.ok, "{}", ran.out);
+    assert_eq!(
+        std::fs::read_to_string(scratch.0.join("kinds/group.1/kind.oj")).unwrap(),
+        manifest
+    );
+    let ran = oj(&[
+        "tell",
+        &patch,
+        "inside group.1 in x value number default=220 -> osc.freq",
+    ]);
+    assert!(ran.ok, "{}", ran.out);
+}
+
+#[test]
+fn an_ungroup_whose_places_cannot_be_written_changes_nothing() {
+    let scratch = Scratch::new("ungroup-places");
+    let patch = scratch.write("live.oj", "node a ctl.lfo\nnode b ctl.lfo\n");
+    scratch.write(
+        "live.oj.layout",
+        "node a place x=0 y=0\nnode b place x=900000 y=0\n",
+    );
+    let _serving = Serving::start(&patch, &[]);
+    assert!(oj(&["tell", &patch, "group group.1 g a b"]).ok);
+    assert!(oj(&["tell", &patch, "layout set g.x 200000"]).ok);
+    let before = oj(&["tell", &patch, "patch"]).out;
+    let ran = oj(&["tell", &patch, "ungroup g"]);
+    assert!(!ran.ok && ran.out.contains("places"), "{}", ran.out);
+    assert_eq!(oj(&["tell", &patch, "patch"]).out, before);
+    assert!(oj(&["tell", &patch, "layout"])
+        .out
+        .contains("at node g place"));
+}

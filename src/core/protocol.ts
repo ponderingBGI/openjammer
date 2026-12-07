@@ -72,6 +72,11 @@ export interface KindPort {
      */
     from?: string;
     fail?: 'zero' | 'hold' | 'bypass';
+    /**
+     * Of a kind made of a patch: where the port leads inside it, as
+     * `node.port` of the patch inside (an input may lead to several).
+     */
+    inside?: string[];
 }
 
 /** A kind, as one `kind <json>` line describes it. */

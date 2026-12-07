@@ -18,6 +18,18 @@ use std::time::{Duration, Instant};
 /// The source every kind is built with. Changing it rebuilds every kind.
 pub const PRELUDE: &str = include_str!("kind_prelude.rs");
 
+/// The identity of a kind made of a patch, kept in a folder and not frozen,
+/// from the texts of its `kind.oj` and `patch.oj`: what [`Library::identity`]
+/// gives for it, so files read from disk can be held to a pin before they
+/// are read as a kind.
+pub fn patch_identity(manifest: &str, inner: &str) -> [u8; 32] {
+    let mut hash = crate::hash::Sha256::default();
+    hash.piece(PRELUDE.as_bytes());
+    hash.piece(manifest.as_bytes());
+    hash.piece(inner.as_bytes());
+    hash.finish()
+}
+
 /// Kinds the host provides itself, because they touch the outside world.
 const HOST_KINDS: &[&str] = &[
     // Where a patch is heard. Its manifest and README lie in `oj/host`.
@@ -297,6 +309,7 @@ fn toolchain() -> Option<&'static PathBuf> {
 }
 
 /// A kind and where it came from.
+#[derive(Clone)]
 pub struct Found {
     /// Its ports.
     pub spec: KindSpec,
@@ -638,6 +651,11 @@ impl Library {
                 return Ok(version(found, &read(&dir.join("kind.rs"))?));
             }
         }
+        if let (Some(_), Some(text), false) = (&found.dir, &found.inner, found.frozen) {
+            if found.spec.patch.is_some() {
+                return Ok(patch_identity(&found.manifest, text));
+            }
+        }
         let mut hash = crate::hash::Sha256::default();
         // A frozen kind made of a patch is its manifest and that patch: it
         // does not change with the host that runs it.
@@ -657,6 +675,28 @@ impl Library {
             Some(dir) => hash_folder(dir, &mut hash)?,
         }
         Ok(hash.finish())
+    }
+
+    /// Read one kind made of a patch again from its folder, after its
+    /// `kind.oj` or `patch.oj` was changed here: cheaper than finding every
+    /// kind again, and the same for that kind. A kind that is not made of a
+    /// patch, or not of a folder, is refused, and so is a folder that no
+    /// longer reads: the kind is then as it was.
+    pub fn reread(&mut self, id: &str) -> Result<(), String> {
+        let found = self
+            .kinds
+            .get(id)
+            .ok_or_else(|| format!("unknown kind '{id}'"))?;
+        let dir = match (&found.dir, &found.spec.patch, found.frozen) {
+            (Some(dir), Some(_), false) => dir.clone(),
+            _ => return Err(format!("'{id}' is not a kind made of a patch in a folder")),
+        };
+        let again = read(&dir)?;
+        if again.spec.id != id || again.spec.patch.is_none() {
+            return Err(format!("'{id}' is no longer a kind made of a patch"));
+        }
+        self.kinds.insert(id.to_string(), again);
+        Ok(())
     }
 
     /// Whether the person has allowed this exact version of a kind to run
@@ -975,6 +1015,11 @@ impl Library {
                         if let Some((kind, port)) = &p.shared {
                             let _ = write!(s, ",\"from\":{}", quote(&format!("{kind}.{port}")));
                         }
+                        if !p.inner.is_empty() {
+                            let leads: Vec<String> =
+                                p.inner.iter().map(|r| quote(&r.to_string())).collect();
+                            let _ = write!(s, ",\"inside\":[{}]", leads.join(","));
+                        }
                         if is_out {
                             let _ = write!(
                                 s,
@@ -1095,8 +1140,11 @@ fn read(dir: &Path) -> Result<Found, String> {
     crate::worker::Allowed::from_needs(&spec.needs).map_err(|e| format!("kind.oj: {e}"))?;
     let mut inner = None;
     let body = match spec.worker.first() {
-        // A kind whose ports lead inside is made of a patch.
-        None if spec.is_patch() => {
+        // A kind whose ports lead inside is made of a patch, and so is a
+        // kind with no ports at all whose folder holds a patch.oj and no
+        // kind.rs: a group of nodes that takes nothing in and gives nothing
+        // out, such as a synth with its own sound out.
+        None if spec.is_patch() || portless_patch(&spec, dir) => {
             let text = std::fs::read_to_string(dir.join("patch.oj"))
                 .map_err(|e| format!("patch.oj: {e} (the ports in kind.oj lead into it)"))?;
             inner = Some(text.clone());
@@ -1141,6 +1189,13 @@ fn read(dir: &Path) -> Result<Found, String> {
         frozen: false,
         plugin: None,
     })
+}
+
+/// Whether a kind with no ports is made of the patch beside it.
+fn portless_patch(spec: &KindSpec, dir: &Path) -> bool {
+    spec.may_be_a_portless_patch()
+        && dir.join("patch.oj").is_file()
+        && !dir.join("kind.rs").is_file()
 }
 
 /// Give a kind found among frozen ones its built module. A kind made of a

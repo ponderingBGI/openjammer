@@ -84,7 +84,10 @@ describe('everything the old app had', () => {
             'effect audio.filter', 'effect audio.distortion', 'multiplier audio.gain', 'multiplier audio.multiply', 'add audio.mix',
             'looper audio.looper', 'microphone audio.in', 'recorder audio.recorder', 'speaker audio.out',
         ]));
-        expect(made.report.dropped.map((d) => d.type)).toEqual(['library', 'song', 'container']);
+        expect(made.report.dropped.map((d) => d.type)).toEqual(['library', 'song']);
+        // The container is a group: a kind made of a patch, made by a request after the ops.
+        expect(made.report.groups).toEqual([expect.objectContaining({ kind: 'group.1', name: 'Untitled' })]);
+        expect(made.groups[0]).toMatch(/^group group\.1 group\b/);
         for (const dropped of made.report.dropped) expect(dropped.why.length).toBeGreaterThan(10);
         // The old app's own panels and drawn keys go with their parents, said as a count.
         expect(made.report.folded).toBeGreaterThan(30);
@@ -107,10 +110,213 @@ describe('everything the old app had', () => {
         ]));
     });
 
-    it('a container in a project folder says what was inside it', async () => {
+    it('a container in a project folder is a group with what was inside it', async () => {
         const made = await importOldProject(fixture('everything.project.openjammer'), KINDS);
-        expect(made.report.dropped.find((d) => d.type === 'container')!.why).toMatch(/the 1 node inside it is not carried over either/);
-        expect(made.report.carried.some((c) => c.type === 'pan')).toBe(false);
+        const pan = made.report.carried.find((c) => c.type === 'pan')!;
+        expect(pan).toMatchObject({ kind: 'audio.pan', group: 'group' });
+        expect(made.report.groups).toEqual([{ old: '1796584134065-71k7qqo5y', id: 'group', kind: 'group.1', name: 'Untitled', members: 1 }]);
+        // The pan comes into the patch, then goes inside the group, which goes where the container stood.
+        expect(docFromLines(made.patch).nodes.get(pan.id)?.kind).toBe('audio.pan');
+        expect(made.groups).toEqual([`group group.1 group ${pan.id}`, expect.stringMatching(/^layout set group\.x \d+$/), expect.stringMatching(/^layout set group\.y \d+$/)]);
+        expect(made.report.dropped.some((d) => d.type === 'container')).toBe(false);
+    });
+
+    it('a workflow file\'s container is an empty group, and says why', async () => {
+        const made = await importOldProject(fixture('everything.workflow.json'), KINDS);
+        expect(made.report.groups).toEqual([expect.objectContaining({ members: 0 })]);
+        expect(made.groups[0]).toBe('group group.1 group');
+        expect(made.report.lost.some((l) => l.where === 'group' && /keeps no record of what was inside/.test(l.what))).toBe(true);
+    });
+
+    it('wires through a container\'s panels, and containers in containers, become groups with ports', async () => {
+        const node = (id: string, type: string, x: number, parentId?: string, extra: Record<string, unknown> = {}) => ({ id, type, position: { x, y: 0 }, data: {}, ports: [], ...(parentId ? { parentId } : {}), ...extra });
+        const box = (id: string, name: string, x: number, parentId?: string) => node(id, 'container', x, parentId, {
+            data: { displayName: name },
+            ports: [
+                { id: `${id}-in:port-1`, name: 'Sound in', type: 'universal', direction: 'input' },
+                { id: `${id}-in:port-2`, name: 'Spare', type: 'universal', direction: 'input' },
+                { id: `${id}-in:empty-1`, name: '', type: 'control', direction: 'input' },
+                { id: `${id}-out:port-1`, name: 'Out', type: 'universal', direction: 'output' },
+            ],
+        });
+        const wire = (sourceNodeId: string, sourcePortId: string, targetNodeId: string, targetPortId: string) => ({ sourceNodeId, sourcePortId, targetNodeId, targetPortId, type: 'audio' });
+        const made = await importOldProject({
+            name: 'Boxes', graph: {
+                nodes: [
+                    node('mic', 'microphone', 0),
+                    box('outer', 'Effects', 300),
+                    node('outer-in', 'input-panel', 0, 'outer'), node('outer-out', 'output-panel', 900, 'outer'),
+                    box('inner', 'Tone', 300, 'outer'),
+                    node('inner-in', 'input-panel', 0, 'inner'), node('inner-out', 'output-panel', 900, 'inner'),
+                    node('fx', 'effect', 300, 'inner', { data: { effectType: 'distortion', params: { amount: 0.8 } } }),
+                    node('gain', 'effect', 600, 'inner', { data: { effectType: 'filter' } }),
+                    node('speaker', 'speaker', 1200),
+                ],
+                edges: [
+                    wire('mic', 'audio-out', 'outer', 'outer-in:port-1'),
+                    wire('outer-in', 'port-1', 'inner', 'inner-in:port-1'),
+                    wire('inner-in', 'port-1', 'fx', 'audio-in'),
+                    wire('inner-in', 'port-2', 'gain', 'audio-in'),
+                    wire('fx', 'audio-out', 'inner-out', 'port-1'),
+                    wire('inner', 'inner-out:port-1', 'outer-out', 'port-1'),
+                    wire('outer', 'outer-out:port-1', 'speaker', 'audio-in'),
+                ],
+            },
+        }, KINDS);
+        const patch = docFromLines(made.patch);
+        // Flat, the wires go straight through: the same sound with nothing grouped.
+        expect(patch.wires.get('distortion.audio')).toBe('mic.audio');
+        expect(patch.wires.get('out.audio')).toBe('distortion.audio');
+        expect(made.report.groups.map((g) => [g.id, g.kind, g.name, g.members])).toEqual([['group2', 'group.2', 'Tone', 2], ['group', 'group.1', 'Effects', 1]]);
+        // The inner one first, then the outer one holding it; a port nothing outside used is made by its label.
+        expect(made.groups).toEqual([
+            'group group.2 group2 distortion filter',
+            expect.stringMatching(/^layout set group2\.x /), expect.stringMatching(/^layout set group2\.y /), 'layout set group2.text "Tone"',
+            'inside group.2 in Spare stream audio -> filter.audio',
+            'group group.1 group group2',
+            expect.stringMatching(/^layout set group\.x /), expect.stringMatching(/^layout set group\.y /), 'layout set group.text "Effects"',
+        ]);
+    });
+
+    it('ports nothing outside used are made through containers in containers too', async () => {
+        const node = (id: string, type: string, x: number, parentId?: string, extra: Record<string, unknown> = {}) => ({ id, type, position: { x, y: 0 }, data: {}, ports: [], ...(parentId ? { parentId } : {}), ...extra });
+        const box = (id: string, name: string, x: number, parentId?: string) => node(id, 'container', x, parentId, {
+            data: { displayName: name },
+            ports: [
+                { id: `${id}-in:port-1`, name: 'Sound in', type: 'universal', direction: 'input' },
+                { id: `${id}-in:port-2`, name: 'Spare', type: 'universal', direction: 'input' },
+                { id: `${id}-out:port-1`, name: 'Out', type: 'universal', direction: 'output' },
+            ],
+        });
+        const wire = (sourceNodeId: string, sourcePortId: string, targetNodeId: string, targetPortId: string) => ({ sourceNodeId, sourcePortId, targetNodeId, targetPortId, type: 'audio' });
+        // The nested boxes, with nothing plugged in outside: no microphone, no speaker.
+        const made = await importOldProject({
+            name: 'Boxes', graph: {
+                nodes: [
+                    box('outer', 'Effects', 300),
+                    node('outer-in', 'input-panel', 0, 'outer'), node('outer-out', 'output-panel', 900, 'outer'),
+                    box('inner', 'Tone', 300, 'outer'),
+                    node('inner-in', 'input-panel', 0, 'inner'), node('inner-out', 'output-panel', 900, 'inner'),
+                    node('fx', 'effect', 300, 'inner', { data: { effectType: 'distortion', params: { amount: 0.8 } } }),
+                    node('gain', 'effect', 600, 'inner', { data: { effectType: 'filter' } }),
+                ],
+                edges: [
+                    wire('outer-in', 'port-1', 'inner', 'inner-in:port-1'),
+                    wire('inner-in', 'port-1', 'fx', 'audio-in'),
+                    wire('inner-in', 'port-2', 'gain', 'audio-in'),
+                    wire('fx', 'audio-out', 'inner-out', 'port-1'),
+                    wire('inner', 'inner-out:port-1', 'outer-out', 'port-1'),
+                ],
+            },
+        }, KINDS);
+        expect(made.groups.filter((line) => line.startsWith('inside') || line.startsWith('group '))).toEqual([
+            'group group.2 group2 distortion filter',
+            'inside group.2 in Sound_in stream audio -> distortion.audio',
+            'inside group.2 in Spare stream audio -> filter.audio',
+            'inside group.2 out Out stream audio <- distortion.audio',
+            'group group.1 group group2',
+            'inside group.1 in Sound_in stream audio -> group2.Sound_in',
+            'inside group.1 out Out stream audio <- group2.Out',
+        ]);
+    });
+
+    it('a saved value keeps through a port nothing outside used, in containers in containers', async () => {
+        const plugin: Kind = { id: 'clap.com.acme.verb', dir: null, in: [{ name: 'audio', flow: 'stream', type: 'audio' }, { name: 'mix', flow: 'value', type: 'number', min: 0, max: 1, default: 0.5 }, { name: 'state', flow: 'value', type: 'bytes' }], out: [{ name: 'audio', flow: 'stream', type: 'audio' }], plugin: { format: 'clap', id: 'com.acme.verb', name: 'Verb', vendor: 'Acme', instrument: false, installed: true } };
+        const kinds = new Map([...KINDS, [plugin.id, plugin]]);
+        const node = (id: string, type: string, x: number, parentId?: string, extra: Record<string, unknown> = {}) => ({ id, type, position: { x, y: 0 }, data: {}, ports: [], ...(parentId ? { parentId } : {}), ...extra });
+        const box = (id: string, x: number, parentId?: string) => node(id, 'container', x, parentId, { data: { displayName: id }, ports: [{ id: `${id}-in:port-1`, name: 'Mix', type: 'universal', direction: 'input' }] });
+        const wire = (sourceNodeId: string, sourcePortId: string, targetNodeId: string, targetPortId: string) => ({ sourceNodeId, sourcePortId, targetNodeId, targetPortId, type: 'control' });
+        const made = await importOldProject({
+            name: 'Boxes', graph: {
+                nodes: [
+                    box('outer', 300), node('outer-in', 'input-panel', 0, 'outer'),
+                    box('inner', 300, 'outer'), node('inner-in', 'input-panel', 0, 'inner'),
+                    node('verb', 'effect', 300, 'inner', { category: 'effects', pluginId: 'host.plugin.verb', data: { hostedPluginDescriptor: { uid: 'com.acme.verb', format: 'clap', name: 'Verb', vendor: 'Acme' }, Mix: 0.9 } }),
+                ],
+                edges: [wire('outer-in', 'port-1', 'inner', 'inner-in:port-1'), wire('inner-in', 'port-1', 'verb', 'mix')],
+            },
+        }, kinds);
+        const ports = made.groups.filter((line) => line.startsWith('inside'));
+        expect(ports).toHaveLength(2);
+        // The outer port's default is what the plugin had, not its kind's 0.5,
+        // which the engine would give the plugin through both ports.
+        for (const line of ports) expect(line).toMatch(/ default=0\.9 /);
+    });
+
+    it('a port nothing outside used is not named like one the group makes from a wire', async () => {
+        const node = (id: string, type: string, x: number, parentId?: string, extra: Record<string, unknown> = {}) => ({ id, type, position: { x, y: 0 }, data: {}, ports: [], ...(parentId ? { parentId } : {}), ...extra });
+        const wire = (sourceNodeId: string, sourcePortId: string, targetNodeId: string, targetPortId: string) => ({ sourceNodeId, sourcePortId, targetNodeId, targetPortId, type: 'audio' });
+        const made = await importOldProject({
+            name: 'Box', graph: {
+                nodes: [
+                    node('mic', 'microphone', 0),
+                    node('box', 'container', 300, undefined, {
+                        data: { displayName: 'Box' },
+                        ports: [
+                            { id: 'box-in:port-1', name: 'Mic', type: 'universal', direction: 'input' },
+                            { id: 'box-in:port-2', name: 'audio', type: 'universal', direction: 'input' },
+                        ],
+                    }),
+                    node('box-in', 'input-panel', 0, 'box'),
+                    node('fx', 'effect', 300, 'box', { data: { effectType: 'distortion' } }),
+                    node('gain', 'effect', 600, 'box', { data: { effectType: 'filter' } }),
+                ],
+                edges: [
+                    wire('mic', 'audio-out', 'box', 'box-in:port-1'),
+                    wire('box-in', 'port-1', 'fx', 'audio-in'),
+                    wire('box-in', 'port-2', 'gain', 'audio-in'),
+                ],
+            },
+        }, KINDS);
+        // The wire from the microphone makes the port `audio` (after distortion.audio); the spare one is another.
+        expect(docFromLines(made.patch).wires.get('distortion.audio')).toBe('mic.audio');
+        const spare = made.groups.find((line) => line.startsWith('inside group.1 in '));
+        expect(spare).toBe('inside group.1 in audio2 stream audio -> filter.audio');
+    });
+
+    it('a port nothing outside used is not named like one the group makes, whatever its case', async () => {
+        const node = (id: string, type: string, x: number, parentId?: string, extra: Record<string, unknown> = {}) => ({ id, type, position: { x, y: 0 }, data: {}, ports: [], ...(parentId ? { parentId } : {}), ...extra });
+        const wire = (sourceNodeId: string, sourcePortId: string, targetNodeId: string, targetPortId: string) => ({ sourceNodeId, sourcePortId, targetNodeId, targetPortId, type: 'audio' });
+        const made = await importOldProject({
+            name: 'Box', graph: {
+                nodes: [
+                    node('mic', 'microphone', 0),
+                    node('box', 'container', 300, undefined, {
+                        data: { displayName: 'Box' },
+                        ports: [
+                            { id: 'box-in:port-1', name: 'Mic', type: 'universal', direction: 'input' },
+                            { id: 'box-in:port-2', name: 'Audio', type: 'universal', direction: 'input' },
+                        ],
+                    }),
+                    node('box-in', 'input-panel', 0, 'box'),
+                    node('fx', 'effect', 300, 'box', { data: { effectType: 'distortion' } }),
+                    node('gain', 'effect', 600, 'box', { data: { effectType: 'filter' } }),
+                ],
+                edges: [
+                    wire('mic', 'audio-out', 'box', 'box-in:port-1'),
+                    wire('box-in', 'port-1', 'fx', 'audio-in'),
+                    wire('box-in', 'port-2', 'gain', 'audio-in'),
+                ],
+            },
+        }, KINDS);
+        // The engine takes `Audio` for the `audio` the wire from the microphone makes.
+        expect(made.groups.find((line) => line.startsWith('inside group.1 in '))).toBe('inside group.1 in Audio2 stream audio -> filter.audio');
+    });
+
+    it('a port nothing outside used leads to the socket its wire went to', async () => {
+        const node = (id: string, type: string, x: number, parentId?: string, extra: Record<string, unknown> = {}) => ({ id, type, position: { x, y: 0 }, data: {}, ports: [], ...(parentId ? { parentId } : {}), ...extra });
+        const wire = (sourceNodeId: string, sourcePortId: string, targetNodeId: string, targetPortId: string) => ({ sourceNodeId, sourcePortId, targetNodeId, targetPortId, type: 'audio' });
+        const made = await importOldProject({
+            name: 'Box', graph: {
+                nodes: [
+                    node('box', 'container', 300, undefined, { data: { displayName: 'Box' }, ports: [{ id: 'box-in:port-1', name: 'Minus', type: 'universal', direction: 'input' }] }),
+                    node('box-in', 'input-panel', 0, 'box'),
+                    node('sub', 'subtract', 300, 'box'),
+                ],
+                edges: [wire('box-in', 'port-1', 'sub', 'in-2')],
+            },
+        }, KINDS);
+        expect(made.groups.find((line) => line.startsWith('inside group.1 in '))).toMatch(/-> subtract\.b$/);
     });
 
     it('a sample this computer still has comes as a blob the sampler names', async () => {
@@ -174,7 +380,10 @@ describe('everything the old app had', () => {
 
     it('a workflow file says it cannot tell what was inside a container', async () => {
         const made = await importOldProject(fixture('everything.workflow.json'), KINDS);
-        expect(made.report.dropped.find((d) => d.type === 'container')!.why).toMatch(/does not say which nodes were inside it/);
+        // The container comes as an empty group, and the report says what a workflow file cannot tell.
+        expect(made.report.dropped.find((d) => d.type === 'container')).toBeUndefined();
+        const group = made.report.groups.find((g) => g.members === 0)!;
+        expect(made.report.lost.find((l) => l.where === group.id)!.what).toMatch(/keeps no record of what was inside a container/);
     });
 
     it('sounds that met at one input meet in a mixer', async () => {

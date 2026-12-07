@@ -155,6 +155,15 @@ describe('the graph binding', () => {
         expect(useGraphStore.getState().nodes.size).toBe(0);
     });
 
+    it('sends nothing for an input inside a group whose inside is not there, and says it was not set', async () => {
+        const { engine, binding: b } = await attach();
+        // `g` is not a node here: its inside cannot be read, and the root's `lfo` is another node.
+        expect(await b.setInput('g/lfo', 'rate', '2', 'nested')).toBe(false);
+        expect(engine.sent.filter((line) => line.startsWith('set '))).toEqual([]);
+        expect(engine.sets.get('lfo.rate')).toBe('0.5');
+        expect(useHistoryStore.getState().entries).toEqual([]);
+    });
+
     it('tells whoever waits on an edit that a detach cut it off', async () => {
         const { engine, binding: b } = await attach();
         engine.held = true;

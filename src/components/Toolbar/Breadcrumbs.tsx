@@ -7,6 +7,7 @@
 
 import { useCallback } from 'react';
 import { useCanvasNavigationStore } from '../../store/canvasNavigationStore';
+import { useGraphStore } from '../../store/graphStore';
 import { getNodeDefinition } from '../../engine/registry';
 import type { GraphNode } from '../../engine/types';
 import { Button } from '@openjammer/oj-ui';
@@ -16,6 +17,10 @@ import './Breadcrumbs.css';
  * Get display name for a node
  */
 function getNodeDisplayName(node: GraphNode): string {
+    // A container's own name, as its card shows it.
+    const own = node.data?.displayName;
+    if (typeof own === 'string' && own) return own;
+    if (node.type === 'container') return 'Untitled';
     const definition = getNodeDefinition(node.type);
     return definition?.name || node.type;
 }
@@ -26,7 +31,21 @@ export function Breadcrumbs() {
     const exitToRoot = useCanvasNavigationStore((s) => s.exitToRoot);
     const enterNode = useCanvasNavigationStore((s) => s.enterNode);
 
-    // Get the navigation path
+    // The names on the path as the graph store has them now: a group renamed
+    // by another client changes them without a step of this page's history.
+    const names = useGraphStore((s) => {
+        const said: unknown[] = [];
+        let at = currentViewNodeId;
+        for (let depth = 0; at !== null && depth < 32; depth++) {
+            const node = s.nodes.get(at);
+            said.push(node?.data?.displayName);
+            at = node?.parentId ?? null;
+        }
+        return said.join('\u0000');
+    });
+
+    // Get the navigation path (read again whenever `names` changes)
+    void names;
     const path = getCurrentPath();
     const isAtRoot = currentViewNodeId === null;
 

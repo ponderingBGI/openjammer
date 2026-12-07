@@ -10,6 +10,7 @@ pub mod blobs;
 pub mod canvas;
 pub mod confine;
 pub mod freeze;
+pub mod group;
 pub mod hash;
 pub mod input;
 pub mod kinds;

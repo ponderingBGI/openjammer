@@ -8,7 +8,9 @@
  *
  * Old node types become core kinds through the adapter's face table
  * (`faces.ts`): the kind a face draws, and which field of the face's `data` is
- * which input. A node type with no kind is never dropped silently: it, every
+ * which input. An old container becomes a group (`coreGroups.ts`): what was in
+ * it comes as nodes of the patch, and the requests in `groups` make them a
+ * kind made of a patch beside the patch, its panels' ports the kind's ports. A node type with no kind is never dropped silently: it, every
  * wire that led to or from it, and every setting a kind has no input for are
  * written into the {@link ImportReport}, which the person sees.
  *
@@ -22,8 +24,9 @@ import { getNodeDefinition } from '../engine/registry';
 import type { NodeType, Position } from '../engine/types';
 import { blobName, printBlobRef, sha256Hex } from './coreLive';
 import { faceValues, facesForType, kindForFaceData, OLD_TYPES_AS_LIVE_KIND, OLD_TYPES_WITHOUT_KIND } from './faces';
+import { freeGroupKind, freePortName, portLine } from './coreGroups';
 import { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX } from './nodeKeys';
-import { formatNumber, quoteText, type Kind, type KindPort } from './protocol';
+import { formatNumber, quoteText, splitRef, type Kind, type KindPort } from './protocol';
 
 /** One node of an old project, as either format writes it. */
 interface OldNode {
@@ -81,7 +84,13 @@ export interface ImportReport {
     format: OldProject['format'];
     version: string;
     /** Old node → new node, for every node carried over. */
-    carried: Array<{ old: string; type: string; id: string; kind: string }>;
+    carried: Array<{ old: string; type: string; id: string; kind: string; group?: string }>;
+    /**
+     * Old containers, each a group: its node, the kind made of a patch it
+     * becomes, its name, and how many nodes go inside it. A node carried into
+     * one says so in `carried` (`group`).
+     */
+    groups: Array<{ old: string; id: string; kind: string; name: string; members: number }>;
     dropped: DroppedNode[];
     lost: LostPart[];
     /** Nodes the import made that the old project did not have (a mixer where several sounds met one input). */
@@ -109,6 +118,13 @@ export interface CoreImport {
     patch: string[];
     /** The ops of the layout. */
     layout: string[];
+    /**
+     * Requests asked for after the patch and the layout, on a served patch:
+     * `group` for each old container, innermost first, with the ports its
+     * panels had that no wire from outside made, and its place and name.
+     * The patch and layout alone are the same sound with nothing grouped.
+     */
+    groups: string[];
     blobs: ImportBlob[];
     report: ImportReport;
 }
@@ -290,7 +306,7 @@ function spread(nodes: Array<{ kind: string; at: Position }>, kinds: ReadonlyMap
 /** Make a core project from an old one. `kinds` are the engine's. */
 export async function importOldProject(json: unknown, kinds: ReadonlyMap<string, Kind>, options: ImportOptions = {}): Promise<CoreImport> {
     const project = readOldProject(json);
-    const report: ImportReport = { name: project.name, format: project.format, version: project.version, carried: [], dropped: [], lost: [], added: [], folded: 0, merged: 0, refused: [] };
+    const report: ImportReport = { name: project.name, format: project.format, version: project.version, carried: [], groups: [], dropped: [], lost: [], added: [], folded: 0, merged: 0, refused: [] };
     const blobs = new Map<string, ImportBlob>();
     const byOldId = new Map(project.nodes.map((node) => [node.id, node]));
     const taken = new Set(options.taken ?? []);
@@ -304,18 +320,6 @@ export async function importOldProject(json: unknown, kinds: ReadonlyMap<string,
 
     // ---- which nodes are the old app's own structure ----------------------------
     const parentType = (node: OldNode) => (node.parentId ? byOldId.get(node.parentId)?.type : undefined);
-    /** A node inside a container (directly or deeper): what a person put there. */
-    const insideContainer = (node: OldNode): OldNode | undefined => {
-        let at: OldNode | undefined = node;
-        const seen = new Set<string>();
-        while (at?.parentId && !seen.has(at.id)) {
-            seen.add(at.id);
-            const parent = byOldId.get(at.parentId);
-            if (parent?.type === 'container') return parent;
-            at = parent;
-        }
-        return undefined;
-    };
     const panelIds = new Set(project.nodes.filter((n) => n.type === 'output-panel').map((n) => n.id));
     const isStructure = (node: OldNode): boolean => {
         if (node.parentId) return parentType(node) !== 'container';
@@ -331,16 +335,21 @@ export async function importOldProject(json: unknown, kinds: ReadonlyMap<string,
 
     // ---- nodes -----------------------------------------------------------------
     const made = new Map<string, NewNode>();
-    const containers = new Map<string, number>();
     const drop = (node: OldNode, why: string) => report.dropped.push({ old: node.id, type: node.type, name: oldName(node), why });
+    /** The container a node stands in directly, if any. */
+    const containerOf = (node: OldNode): OldNode | undefined => (node.parentId && parentType(node) === 'container' ? byOldId.get(node.parentId) : undefined);
+    /** Old containers, each a group to be: its id, its kind, and what goes in it (old ids). */
+    const groups = new Map<string, { node: OldNode; id: string; kind: string; members: string[] }>();
+    const groupKinds = new Set<string>();
 
     for (const node of project.nodes) {
-        const container = node.parentId ? insideContainer(node) : undefined;
-        if (container) {
-            if (!STRUCTURE_TYPES.has(node.type)) containers.set(container.id, (containers.get(container.id) ?? 0) + 1);
+        if (node.type === 'container') {
+            const kind = freeGroupKind(kinds, groupKinds);
+            groupKinds.add(kind);
+            groups.set(node.id, { node, id: claim('group'), kind, members: [] });
             continue;
         }
-        if (isStructure(node)) {
+        if (isStructure(node) || (containerOf(node) && STRUCTURE_TYPES.has(node.type))) {
             report.folded++;
             continue;
         }
@@ -354,12 +363,15 @@ export async function importOldProject(json: unknown, kinds: ReadonlyMap<string,
         report.carried.push({ old: node.id, type: node.type, id, kind: planned.kind });
         for (const what of planned.lost) report.lost.push({ where: id, what });
     }
-    for (const dropped of report.dropped) {
-        const inside = containers.get(dropped.old);
-        if (inside) dropped.why += `; the ${inside} node${inside === 1 ? '' : 's'} inside it ${inside === 1 ? 'is' : 'are'} not carried over either`;
-        // A workflow file keeps no parents, so it cannot say what was inside:
-        // every node in it was carried as if it stood outside, and that is said.
-        else if (dropped.type === 'container' && project.format === 'workflow') dropped.why += '; a workflow file does not say which nodes were inside it, so every node in the file was carried as if it stood outside';
+    // What goes inside each group: the nodes carried that stood in its container, and the containers in it.
+    for (const node of project.nodes) {
+        const container = containerOf(node);
+        const group = container ? groups.get(container.id) : undefined;
+        if (group && (made.has(node.id) || groups.has(node.id))) group.members.push(node.id);
+    }
+    for (const carried of report.carried) {
+        const container = containerOf(byOldId.get(carried.old)!);
+        if (container && groups.has(container.id)) carried.group = groups.get(container.id)!.id;
     }
     if (project.hasArrangement) {
         report.lost.push({ where: 'the song', what: 'the timeline (tracks, clips and notes) is not on the core yet; the file keeps it, and the old app still opens it' });
@@ -375,19 +387,19 @@ export async function importOldProject(json: unknown, kinds: ReadonlyMap<string,
     const nodeById = new Map<string, NewNode>();
     for (const node of made.values()) nodeById.set(node.id, node);
 
-    for (const wire of project.wires) {
+    for (const wire of throughContainers(project, groups)) {
         const from = made.get(wire.sourceNodeId);
         const to = made.get(wire.targetNodeId);
         const fromOld = byOldId.get(wire.sourceNodeId);
         const toOld = byOldId.get(wire.targetNodeId);
         if (!from || !to) {
             // Inside the old app's own structure on both sides: its own wiring.
-            const structural = (old: OldNode | undefined) => !old || isStructure(old) || insideContainer(old) !== undefined;
+            const structural = (old: OldNode | undefined) => !old || isStructure(old) || old.type === 'container' || (STRUCTURE_TYPES.has(old.type) && containerOf(old) !== undefined);
             if (structural(fromOld) && structural(toOld)) continue;
             // One end was carried and the other was not: say which wire went.
             if (from || to) {
                 const gone = !from ? fromOld : toOld;
-                const goneNode = gone && insideContainer(gone) ? insideContainer(gone)! : gone;
+                const goneNode = gone;
                 if ((goneNode && report.dropped.some((d) => d.old === goneNode.id)) || (gone && isStructure(gone))) {
                     report.lost.push({ where: describeWire(wire), what: `the wire ${from ? 'to' : 'from'} ${goneNode ? oldName(goneNode) : 'a node'} that was not carried over` });
                 }
@@ -432,18 +444,263 @@ export async function importOldProject(json: unknown, kinds: ReadonlyMap<string,
 
     // ---- the ops ---------------------------------------------------------------
     const all = [...made.values(), ...extra];
-    spread(all, kinds);
-    if (options.at && all.length) {
-        const dx = options.at.x - Math.min(...all.map((node) => node.at.x));
-        const dy = options.at.y - Math.min(...all.map((node) => node.at.y));
-        for (const node of all) node.at = { x: node.at.x + dx, y: node.at.y + dy };
+    // Each level is laid out by itself: the top, and inside each group what
+    // stood in its container, at the places it had there.
+    const levelOf = (old: OldNode) => containerOf(old)?.id ?? '';
+    const boxes = new Map([...groups.values()].map((group) => [group.node.id, { kind: 'group', at: { ...group.node.position } }]));
+    const levels = new Map<string, Array<{ kind: string; at: Position }>>();
+    const onLevel = (level: string, item: { kind: string; at: Position }) => levels.set(level, [...(levels.get(level) ?? []), item]);
+    for (const node of all) onLevel(groups.has(levelOf(node.old)) && made.get(node.old.id) === node ? levelOf(node.old) : '', node);
+    for (const group of groups.values()) onLevel(groups.has(levelOf(group.node)) ? levelOf(group.node) : '', boxes.get(group.node.id)!);
+    for (const items of levels.values()) spread(items, kinds);
+    const top = levels.get('') ?? [];
+    if (options.at && top.length) {
+        const dx = options.at.x - Math.min(...top.map((node) => node.at.x));
+        const dy = options.at.y - Math.min(...top.map((node) => node.at.y));
+        for (const node of top) node.at = { x: node.at.x + dx, y: node.at.y + dy };
     }
+    const place = (at: Position) => `x=${formatNumber(Math.round(at.x))} y=${formatNumber(Math.round(at.y))}`;
     const patch = [
         ...all.map((node) => [`node ${node.id} ${node.kind}`, ...[...node.sets].map(([port, value]) => `${port}=${value}`)].join(' ')),
         ...[...wires].map(([target, source]) => `wire ${source} -> ${target}`),
     ];
-    const layout = all.map((node) => `node ${node.id} place x=${formatNumber(Math.round(node.at.x))} y=${formatNumber(Math.round(node.at.y))}`);
-    return { patch, layout, blobs: [...blobs.values()], report };
+    const layout = all.map((node) => `node ${node.id} place ${place(node.at)}`);
+
+    // ---- the groups, innermost first --------------------------------------------
+    const lines: string[] = [];
+    const done = new Set<string>();
+    const newId = (old: string) => made.get(old)?.id ?? groups.get(old)?.id;
+    // The ports panelPorts made, by container and old port: a container
+    // outside leads to the one inside it through them.
+    const exposed: Exposed = new Map();
+    const make = (old: string, seen: Set<string>) => {
+        const group = groups.get(old)!;
+        if (done.has(old) || seen.has(old)) return;
+        seen.add(old);
+        for (const member of group.members) if (groups.has(member)) make(member, seen);
+        done.add(old);
+        const members = group.members.map(newId).filter((id): id is string => id !== undefined);
+        const name = typeof group.node.data.displayName === 'string' ? group.node.data.displayName.trim() : '';
+        lines.push([`group ${group.kind} ${group.id}`, ...members].join(' '));
+        const at = boxes.get(old)!.at;
+        const text = name && name !== 'Untitled' ? ` text=${quoteText(name)}` : '';
+        if (members.length) lines.push(`layout set ${group.id}.x ${formatNumber(Math.round(at.x))}`, `layout set ${group.id}.y ${formatNumber(Math.round(at.y))}`, ...(text ? [`layout set ${group.id}.text ${quoteText(name)}`] : []));
+        else lines.push(`layout node ${group.id} place ${place(at)}${text}`);
+        lines.push(...panelPorts(group.node, group.kind, { project, made, groups, wires, kinds, exposed }, report));
+        report.groups.push({ old, id: group.id, kind: group.kind, name: name || 'Untitled', members: members.length });
+        if (project.format === 'workflow' && !members.length) {
+            report.lost.push({ where: group.id, what: 'a workflow file keeps no record of what was inside a container: it comes as an empty group, and what was in it, if anything, is at the top' });
+        }
+    };
+    for (const old of groups.keys()) make(old, new Set());
+    return { patch, layout, groups: lines, blobs: [...blobs.values()], report };
+}
+
+/** The panels of an old container whose ports a group's patch inside leads from. */
+function panelsOf(container: OldNode): { inputs: Map<string, OldNode['ports'][number]>; outputs: Map<string, OldNode['ports'][number]> } {
+    const inputs = new Map<string, OldNode['ports'][number]>();
+    const outputs = new Map<string, OldNode['ports'][number]>();
+    for (const port of container.ports) {
+        const at = port.id.indexOf(':');
+        if (at < 0 || port.id.slice(at + 1).startsWith('empty-')) continue;
+        (port.direction === 'output' ? outputs : inputs).set(port.id, port);
+    }
+    return { inputs, outputs };
+}
+
+/**
+ * The wires of an old project, each one that went through a container's
+ * port made one wire from where it came to where it went inside (or out):
+ * a group made of those nodes then finds the wires crossing its edge, and
+ * makes them its ports.
+ */
+function throughContainers(project: OldProject, groups: ReadonlyMap<string, unknown>): OldWire[] {
+    const isPanelOf = new Map<string, string>();
+    for (const node of project.nodes) {
+        if (node.type !== 'container') continue;
+        for (const port of node.ports) {
+            const at = port.id.indexOf(':');
+            if (at > 0) isPanelOf.set(port.id.slice(0, at), node.id);
+        }
+    }
+    const into = (port: string, depth: number): Array<{ node: string; port: string }> => {
+        const at = port.indexOf(':');
+        if (at < 0 || depth > 16) return [];
+        const [panel, inner] = [port.slice(0, at), port.slice(at + 1)];
+        return project.wires
+            .filter((w) => w.sourceNodeId === panel && w.sourcePortId === inner)
+            .flatMap((w) => (groups.has(w.targetNodeId) ? into(w.targetPortId, depth + 1) : [{ node: w.targetNodeId, port: w.targetPortId }]));
+    };
+    const outOf = (port: string, depth: number): Array<{ node: string; port: string }> => {
+        const at = port.indexOf(':');
+        if (at < 0 || depth > 16) return [];
+        const [panel, inner] = [port.slice(0, at), port.slice(at + 1)];
+        return project.wires
+            .filter((w) => w.targetNodeId === panel && w.targetPortId === inner)
+            .flatMap((w) => (groups.has(w.sourceNodeId) ? outOf(w.sourcePortId, depth + 1) : [{ node: w.sourceNodeId, port: w.sourcePortId }]));
+    };
+    const wires: OldWire[] = [];
+    for (const wire of project.wires) {
+        // A wire from a container's Inputs panel or into its Outputs panel is
+        // the inside half of a wire through it, made whole below.
+        if (isPanelOf.has(wire.sourceNodeId) || isPanelOf.has(wire.targetNodeId)) continue;
+        const froms = groups.has(wire.sourceNodeId) ? outOf(wire.sourcePortId, 0) : [{ node: wire.sourceNodeId, port: wire.sourcePortId }];
+        const tos = groups.has(wire.targetNodeId) ? into(wire.targetPortId, 0) : [{ node: wire.targetNodeId, port: wire.targetPortId }];
+        for (const from of froms) {
+            for (const to of tos) wires.push({ ...wire, sourceNodeId: from.node, sourcePortId: from.port, targetNodeId: to.node, targetPortId: to.port });
+        }
+    }
+    return wires;
+}
+
+/** A port panelPorts made, by `<old container id>|<old port id>`: its name, what it carries and the value it was written with. */
+type Exposed = Map<string, { name: string; spec: KindPort; written?: string }>;
+
+/** What panelPorts reads of the whole import. */
+interface PanelContext {
+    project: OldProject;
+    made: ReadonlyMap<string, NewNode>;
+    groups: ReadonlyMap<string, { node: OldNode; id: string; kind: string; members: string[] }>;
+    wires: ReadonlyMap<string, string>;
+    kinds: ReadonlyMap<string, Kind>;
+    exposed: Exposed;
+}
+
+/**
+ * Whether something from outside a container reaches a port of it, through
+ * the panels of the containers around it: a wire into an input from a node
+ * that came along (or out of a container whose output something inside
+ * gives), and from an output to such a node (or into a container whose
+ * input leads somewhere). Only then does the group make that port of a wire.
+ */
+function reaches(ctx: PanelContext, container: string, port: string, side: 'in' | 'out', depth = 0): boolean {
+    if (depth > 16) return false;
+    const { project, made, groups } = ctx;
+    const owner = (panel: string) => project.nodes.find((n) => n.type === 'container' && n.ports.some((p) => p.id.startsWith(`${panel}:`)))?.id;
+    if (side === 'in') {
+        return project.wires.some((w) => {
+            if (w.targetNodeId !== container || w.targetPortId !== port) return false;
+            if (made.has(w.sourceNodeId)) return true;
+            if (groups.has(w.sourceNodeId)) return project.wires.some((inner) => inner.targetPortId === w.sourcePortId.slice(w.sourcePortId.indexOf(':') + 1) && inner.targetNodeId === w.sourcePortId.slice(0, w.sourcePortId.indexOf(':')));
+            const around = owner(w.sourceNodeId);
+            return around !== undefined && reaches(ctx, around, `${w.sourceNodeId}:${w.sourcePortId}`, 'in', depth + 1);
+        });
+    }
+    return project.wires.some((w) => {
+        if (w.sourceNodeId !== container || w.sourcePortId !== port) return false;
+        if (made.has(w.targetNodeId)) return true;
+        if (groups.has(w.targetNodeId)) return project.wires.some((inner) => inner.sourcePortId === w.targetPortId.slice(w.targetPortId.indexOf(':') + 1) && inner.sourceNodeId === w.targetPortId.slice(0, w.targetPortId.indexOf(':')));
+        const around = owner(w.targetNodeId);
+        return around !== undefined && reaches(ctx, around, `${w.targetNodeId}:${w.targetPortId}`, 'out', depth + 1);
+    });
+}
+
+/** The new ids of the nodes that came along inside an old container, however deep. */
+function madeInside(ctx: PanelContext, container: string, depth = 0): Set<string> {
+    const found = new Set<string>();
+    for (const member of ctx.groups.get(container)?.members ?? []) {
+        const node = ctx.made.get(member);
+        if (node) found.add(node.id);
+        else if (depth < 16) for (const id of madeInside(ctx, member, depth + 1)) found.add(id);
+    }
+    return found;
+}
+
+/**
+ * The ports of an old container that nothing outside reached: the group makes
+ * a port of each wire that crossed it, but a port the old panel had with
+ * nothing plugged in outside is made here, named by its label, when it led to
+ * a node that came along, or to such a port of a container inside it.
+ */
+function panelPorts(container: OldNode, kind: string, ctx: PanelContext, report: ImportReport): string[] {
+    const { project, made, groups, wires, kinds, exposed } = ctx;
+    const lines: string[] = [];
+    const { inputs, outputs } = panelsOf(container);
+    // Names taken by this kind's ports so far: those the group makes of the
+    // wires that cross it, after what they lead to (`audio`, `<node>_audio`),
+    // are kept from the ports made here, which would take their place.
+    const named: Kind = { id: kind, dir: null, in: [], out: [] };
+    const inside = madeInside(ctx, container.id);
+    for (const [target, source] of wires) {
+        const [to, input] = splitRef(target);
+        const [from, output] = splitRef(source);
+        const reserve = (side: KindPort[], node: string, port: string) => {
+            for (const name of [port, `${node}_${port}`]) side.push({ name: name.replace(/\./g, '_'), flow: 'value', type: 'number' });
+        };
+        if (inside.has(to) && !inside.has(from)) reserve(named.in, to, input);
+        if (inside.has(from) && !inside.has(to)) reserve(named.out, from, output);
+    }
+    const label = (port: OldNode['ports'][number]) => port.name?.trim() || 'port';
+    for (const [id, port] of inputs) {
+        if (reaches(ctx, container.id, id, 'in')) continue;
+        const [panel, inner] = [id.slice(0, id.indexOf(':')), id.slice(id.indexOf(':') + 1)];
+        const leads: Array<{ ref: string; spec: KindPort; written?: string }> = [];
+        for (const wire of project.wires) {
+            if (wire.sourceNodeId !== panel || wire.sourcePortId !== inner) continue;
+            const deeper = groups.get(wire.targetNodeId);
+            const through = deeper ? exposed.get(`${wire.targetNodeId}|${wire.targetPortId}`) : undefined;
+            if (deeper && through) {
+                leads.push({ ref: `${deeper.id}.${through.name}`, spec: through.spec, written: through.written });
+                continue;
+            }
+            const to = made.get(wire.targetNodeId);
+            const spec = to ? leadInput(kinds.get(to.kind), wire, project) : undefined;
+            if (!to || !spec || wires.has(`${to.id}.${spec.name}`)) continue;
+            leads.push({ ref: `${to.id}.${spec.name}`, spec, written: to.sets.get(spec.name) });
+        }
+        const first = leads[0];
+        const fit = leads.filter((lead) => first && lead.spec.flow === first.spec.flow && lead.spec.type === first.spec.type);
+        if (!first) {
+            if (project.wires.some((w) => w.sourceNodeId === panel && w.sourcePortId === inner)) report.lost.push({ where: `${oldName(container)} ${label(port)}`, what: 'the input led to nothing that came along, so the group has no such port' });
+            continue;
+        }
+        const name = freePortName(named, 'in', label(port));
+        named.in.push({ name, flow: first.spec.flow, type: first.spec.type });
+        exposed.set(`${container.id}|${id}`, { name, spec: first.spec, written: first.written });
+        lines.push(`inside ${kind} ${portLine('in', name, first.spec, fit.map((lead) => lead.ref), first.written)}`);
+    }
+    for (const [id, port] of outputs) {
+        if (reaches(ctx, container.id, id, 'out')) continue;
+        const [panel, inner] = [id.slice(0, id.indexOf(':')), id.slice(id.indexOf(':') + 1)];
+        const wire = project.wires.find((w) => w.targetNodeId === panel && w.targetPortId === inner);
+        const deeper = wire ? groups.get(wire.sourceNodeId) : undefined;
+        const through = deeper && wire ? exposed.get(`${wire.sourceNodeId}|${wire.sourcePortId}`) : undefined;
+        let lead: { ref: string; spec: KindPort } | undefined;
+        if (deeper && through) {
+            lead = { ref: `${deeper.id}.${through.name}`, spec: through.spec };
+        } else {
+            const from = wire ? made.get(wire.sourceNodeId) : undefined;
+            const said = wire ? [wire.type, from?.old.ports.find((p) => p.id === wire.sourcePortId)?.type].find((t) => t === 'audio' || t === 'control') : undefined;
+            const spec = from && wire ? outputFor(kinds.get(from.kind), portWords(from.old, wire.sourcePortId), (said as Signal | undefined) ?? from.family ?? 'audio') : undefined;
+            if (from && spec) lead = { ref: `${from.id}.${spec.name}`, spec };
+        }
+        if (!lead) continue;
+        const name = freePortName(named, 'out', label(port));
+        named.out.push({ name, flow: lead.spec.flow, type: lead.spec.type });
+        exposed.set(`${container.id}|${id}`, { name, spec: lead.spec });
+        lines.push(`inside ${kind} ${portLine('out', name, lead.spec, [lead.ref])}`);
+    }
+    return lines;
+}
+
+/** The input a wire from a container's Inputs panel led to: sound to a sound input, else notes, else a number. */
+function leadInput(kind: Kind | undefined, wire: OldWire, project: OldProject): KindPort | undefined {
+    if (!kind) return undefined;
+    const toOld = project.nodes.find((n) => n.id === wire.targetNodeId);
+    const said = [wire.type, portType(toOld, wire.targetPortId)].find((t) => t === 'audio' || t === 'control');
+    // The socket it went to among those of its family: the second input of an
+    // old Add or Subtract is `b`, as for an ordinary wire (`inputFor`).
+    const socket = (fits: (p: KindPort) => boolean) => {
+        const candidates = kind.in.filter(fits);
+        if (wire.targetPortId === 'in-2') return candidates.find((p) => p.name === 'b') ?? candidates[1] ?? candidates[0];
+        if (wire.targetPortId === 'in-1') return candidates.find((p) => p.name === 'a') ?? candidates[0];
+        return candidates[0];
+    };
+    if (said !== 'control') {
+        const sound = socket((p) => p.flow === 'stream');
+        if (sound || said === 'audio') return sound;
+    }
+    return socket((p) => p.flow === 'event' && p.type === 'note') ?? socket((p) => p.flow === 'value' && p.type === 'number');
 }
 
 /** Numbers a hosted plugin node keeps in `data` that are not its parameters. */

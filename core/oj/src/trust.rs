@@ -172,6 +172,123 @@ pub fn pin(
     Ok(said)
 }
 
+/// Keep the pin of a kind that the service wrote itself (a group made of
+/// nodes, an edit inside a kind made of a patch) with what it is now, so
+/// that the patch's own edit is not refused as a kind that changed. A pin
+/// is written only where one is kept or wanted: when the patch pins that
+/// kind, or when the trust mode is cautious, which wants every kind of a
+/// patch's own pinned. A locked computer decides nothing itself, so there
+/// such an edit is refused.
+///
+/// Returns `None` when the pins file was left alone, and otherwise its text
+/// before (`None` when there was none), to put back when the edit is not
+/// made after all.
+pub fn repin(
+    path: &Path,
+    id: &str,
+    library: &Library,
+) -> Result<Option<Option<String>>, Vec<String>> {
+    let mode = mode().map_err(|e| vec![e])?;
+    if mode == Mode::Locked {
+        return Err(vec![LOCKED.to_string()]);
+    }
+    let file = pins_file(path);
+    let pins = read(&file)?;
+    let pinned = pins.as_ref().is_some_and(|pins| pins.contains_key(id));
+    if !pinned && mode != Mode::Cautious {
+        return Ok(None);
+    }
+    let before = match std::fs::read_to_string(&file) {
+        Ok(text) => Some(text),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(vec![format!("{}: {e}", file.display())]),
+    };
+    let hash = crate::hash::hex(&library.identity(id).map_err(|e| vec![e])?);
+    let line = format!("pin {id} {hash}");
+    let mut text = String::new();
+    let mut put = false;
+    for old in before.as_deref().unwrap_or("").lines() {
+        let words: Vec<&str> = old
+            .split('#')
+            .next()
+            .unwrap_or("")
+            .split_whitespace()
+            .collect();
+        if matches!(words.as_slice(), ["pin", kind, _] if *kind == id) {
+            if !put {
+                text.push_str(&line);
+                text.push('\n');
+                put = true;
+            }
+            continue;
+        }
+        text.push_str(old);
+        text.push('\n');
+    }
+    if !put {
+        text.push_str(&line);
+        text.push('\n');
+    }
+    crate::replace(&file, &text).map_err(|e| vec![format!("{}: {e}", file.display())])?;
+    Ok(Some(before))
+}
+
+/// Put a pins file back as [`repin`] found it. An error says the pins file
+/// could not be put back, and so may pin what was refused.
+pub fn unpin(path: &Path, before: Option<String>) -> Result<(), String> {
+    let file = pins_file(path);
+    match before {
+        Some(text) => crate::replace(&file, &text),
+        None => match std::fs::remove_file(&file) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        },
+    }
+    .map_err(|e| {
+        format!(
+            "{}: the pins file could not be put back, and may pin the change that was refused: {e}",
+            file.display()
+        )
+    })
+}
+
+/// Whether the service may change a kind of the patch at `path` whose files
+/// are now `identity` (see [`kinds::patch_identity`]), and pin the change it
+/// makes ([`repin`]). It may only when the change starts from what was looked
+/// at: a kind the patch pins must still be the version pinned, so a change
+/// made to its files from outside is never pinned by an edit made here; and
+/// in cautious mode, where every kind of a patch's own is pinned, a kind
+/// with no pin is refused too. Locked mode changes no kind.
+pub fn may_change(path: &Path, id: &str, identity: &[u8; 32]) -> Result<(), Vec<String>> {
+    let mode = mode().map_err(|e| vec![e])?;
+    if mode == Mode::Locked {
+        return Err(vec![LOCKED.to_string()]);
+    }
+    let pins = read(&pins_file(path))?;
+    match (pins.as_ref().and_then(|pins| pins.get(id)), mode) {
+        (Some(pinned), _) if *pinned == crate::hash::hex(identity) => Ok(()),
+        (Some(_), _) => Err(vec![format!(
+            "kind '{id}' is not the version this patch was pinned to, so it is not changed or pinned from here. Look at what changed, then pin it again with: oj pin {}",
+            path.display()
+        )]),
+        (None, Mode::Cautious) => Err(vec![format!(
+            "kind '{id}' is not pinned, and the trust mode is cautious: it is not changed or pinned from here. Look at it, then pin it with: oj pin {}",
+            path.display()
+        )]),
+        (None, _) => Ok(()),
+    }
+}
+
+/// Whether this computer changes kinds at all: not in locked mode.
+pub fn may_change_kinds() -> Result<(), Vec<String>> {
+    match mode().map_err(|e| vec![e])? {
+        Mode::Locked => Err(vec![LOCKED.to_string()]),
+        _ => Ok(()),
+    }
+}
+
+const LOCKED: &str = "in locked mode this computer changes no kind: its kinds and pins come with the patch, from someone who looked at them";
+
 /// What stops the patch at `path` from running under the trust mode and its
 /// pins. Empty when nothing does.
 pub fn problems(path: &Path, patch: &Patch, library: &Library) -> Vec<String> {
