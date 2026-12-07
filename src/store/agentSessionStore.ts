@@ -444,7 +444,7 @@ export const useAgentSessionStore = create<AgentSessionStore>()(
                                     const silent = SILENT_TOOLS.has(event.call.name);
                                     const pending: ActionChip = { name: event.call.name, summary: 'asking the engine…', ok: true };
                                     if (!silent) patch((a) => ({ ...a, actions: [...a.actions, pending] }));
-                                    void runCoreTool(event.call, 'stream', core).then((result) => {
+                                    void runCoreTool(event.call, 'stream', core, Date.now(), event.id || undefined).then((result) => {
                                         if (silent) return;
                                         const done: ActionChip = { name: event.call.name, summary: result.summary, ok: result.ok };
                                         patch((a) => ({ ...a, actions: a.actions.map((c) => (c === pending ? done : c)) }));

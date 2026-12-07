@@ -178,7 +178,8 @@ whole frame reverts and the divergence is reported, never swallowed.
 When the app runs on the engine, the same tool names reach the engine
 (`src/ai/coreTools.ts`, lines built in `src/ai/coreToolLines.ts`). The streamed
 call and the host bridge share one run, so an edit is applied once and both hear
-the engine's answer. What changes shape:
+the engine's answer. Pi's call id rides with both, so a bridge request is only
+answered by the run of its own call. What changes shape:
 
 - **Kinds, not old types.** `list_node_types` lists the engine's kinds with their
   inputs and outputs (flow, type, default, range, unit). `type` in `add_node` and
@@ -188,11 +189,16 @@ the engine's answer. What changes shape:
   case-insensitive match of the canvas name also resolves). A connection's id is
   the input it leads to (`node.port`), and a wire into a taken input replaces the
   old wire and says so. `get_graph` returns `{ engine: "core", nodes, connections }`.
-- **One edit, one undo step.** Every write tool call, `batch_apply` and
-  `emit_plan` is one edit to the engine and one entry in the person's own history,
-  labelled `Agent: …`. The engine takes it whole or not at all: a refusal returns
-  `ok: false` with the engine's reasons and leaves nothing behind. Results carry
-  the `ops` sent and their `undo` lines.
+- **One edit, one undo step (graph edits).** Every graph write (`add_node`,
+  `remove_node`, `update_node_data`, `add_connection`, `remove_connection`),
+  `batch_apply` and `emit_plan` is one edit to the engine and one entry in the
+  person's own history, labelled `Agent: …`. The engine takes it whole or not at
+  all: a refusal returns `ok: false` with the engine's reasons and leaves nothing
+  behind. Results carry the `ops` sent and their `undo` lines. The page asks for
+  an edit's ops one request at a time, so when the connection goes away part way
+  the answer is `ok: false` with `unknown: true`: some of it may be in the patch,
+  the `undo` lines of what the engine said it took are given and kept as one
+  step of history, and the agent should read `get_graph` before trying again.
 - **`validate_plan` mirrors the compiler.** Codes: `UNKNOWN_TYPE`, `UNKNOWN_PORT`,
   `OUT_OF_RANGE`, `WIRE_REF`, `BAD_DIRECTION`, `CANT_CONNECT`, `INPUT_TAKEN`,
   `CYCLE` (no feedback at all) and `NO_SOUND` (nothing reaches an `audio.out`).
@@ -203,11 +209,22 @@ the engine's answer. What changes shape:
   sound. `get_signal` reads levels by watching (`port` names an output); `get_logs`
   holds the engine's lines under scope `core`.
 - **Settings.** `get_settings` / `update_settings` read and change the engine's
-  audio: `outputDevice`, `inputDevice`, `latencyMs` (old keys map onto these).
-  Opening an input from the agent is refused; only `"off"` is accepted.
+  audio: `outputDevice`, `inputDevice`, `latencyMs` (old keys map onto these;
+  `outputDeviceId: null` is the default device). Opening an input from the agent
+  is refused; only `"off"` is accepted. A settings change is not an edit of the
+  patch and is **not in the undo history**: Ctrl+Z does not take it back, and the
+  answer says so (`undoable: false`); change it back with `update_settings`.
 - **Timeline.** `describe_arrangement` and `edit_timeline` work on the engine's
-  song file, in the shared history. `describe_arrangement` lists what the core's
-  song does not have yet.
+  song file, in the shared history, but not as one engine edit with the
+  engine's answer: `edit_timeline` answers once the page's song has changed, the
+  song is then sent to the engine, and a refusal there shows on the timeline
+  (`transportError`), not in the tool's answer. Its history entry is the
+  timeline's own, not labelled `Agent: …`, except when it starts the first song
+  of a patch: the new song and the edit are one step `Agent: edit timeline`, and
+  the person's earlier history stays. Verbs and operations the core's song does
+  not hold (track gain and pan, clip gain, envelopes and fades, automation) are
+  refused before anything changes, also inside a `compound`.
+  `describe_arrangement` lists what the core's song does not have yet.
 - **Not offered on the core.** `author_code_node`, `author_dsp_node` and
   `export_song` return `ok: false` with the reason: no request lets a page write
   kind files, and no page route renders a song to a file.

@@ -505,7 +505,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 item.started = true;
                 const asked = item.build();
                 item.lines = asked;
-                const result = item.each ? await editEach(item, asked, item.each) : asked.length ? await session.edit(asked) : { ok: true, undo: [], reasons: [] };
+                const result: CoreEditResult = item.each ? await editEach(item, asked, item.each) : asked.length ? await session.edit(asked) : { ok: true, undo: [], reasons: [] };
                 if (detached) return;
                 // An import keeps the lines the engine took.
                 const lines = item.lines ?? asked;
@@ -518,14 +518,17 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                         reserved.delete(made[2]!);
                     } else if (made) reservedOf(made[1] ?? '').delete(made[2]!);
                 }
-                if (result.ok) {
+                // Lost part way: what the engine said it took is kept, and is one step of undo.
+                const kept = result.ok ? lines : result.unknown && result.undo.length ? (result.took ?? []) : null;
+                if (kept) {
                     if (item.record && item.batch) {
-                        item.batch.doLines.push(...lines);
+                        item.batch.doLines.push(...kept);
                         item.batch.undoLines = [...result.undo, ...item.batch.undoLines];
                     } else if (item.record && result.undo.length) {
-                        recordEntry(lines, result.undo, item.label);
+                        recordEntry(kept, result.undo, item.label);
                     }
-                } else {
+                }
+                if (!result.ok) {
                     const node = nodeOf(lines);
                     notice({ level: 'refused', text: result.reasons.join('; ') || 'the engine refused the edit', ...(node ? { node } : {}) });
                 }
@@ -1220,7 +1223,13 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             // Whoever waits on an edit that will now never be answered hears that it did not happen.
             for (const item of queue.splice(0)) {
                 item.after?.(false);
-                item.answered?.({ ok: false, undo: [], reasons: ['the patch was let go before the edit was asked for'], gone: true }, []);
+                // One on its way may have been taken, in part or whole: nobody can say now.
+                item.answered?.(
+                    item.started
+                        ? { ok: false, undo: [], reasons: ['the patch was let go while the edit was being asked for'], gone: true, unknown: true }
+                        : { ok: false, undo: [], reasons: ['the patch was let go before the edit was asked for'], gone: true },
+                    item.started ? (item.lines ?? []) : [],
+                );
             }
             store.setState({
                 ...(original as Partial<GraphState>),

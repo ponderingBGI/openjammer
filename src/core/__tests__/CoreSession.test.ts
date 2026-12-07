@@ -420,4 +420,35 @@ describe('CoreSession', () => {
         const session = new CoreSession({ url: 'ws://x', word: 'w', socket: new FakeEngine().open });
         expect(await session.request('patch')).toMatchObject({ ok: false, gone: true });
     });
+
+    it('keeps what an edit had taken when the connection goes part way, and says the rest is not known', async () => {
+        const engine = new FakeEngine();
+        const session = new CoreSession({ url: 'ws://x', word: 'secret', socket: engine.open, reconnect: false });
+        await session.connect();
+        const answer = engine.answer.bind(engine);
+        // The second line is never answered: the connection goes first.
+        engine.answer = (line) => (line === 'set lfo.rate 3' ? [] : answer(line));
+        const pending = session.edit(['set lfo.rate 2', 'set lfo.rate 3']);
+        await vi.waitFor(() => expect(engine.doors[0]!.heard).toContain('set lfo.rate 3'));
+        engine.doors[0]!.close();
+        const result = await pending;
+        expect(result).toMatchObject({ ok: false, gone: true, unknown: true, undo: ['unset lfo.rate'], took: ['set lfo.rate 2'] });
+        // Never sent at all: nothing of it was done.
+        expect(await session.edit(['set lfo.rate 4'])).toMatchObject({ ok: false, gone: true, undo: [] });
+        expect((await session.edit(['set lfo.rate 4'])).unknown).toBeUndefined();
+    });
+
+    it('says what is left in the patch when the connection goes while a refused edit is taken back', async () => {
+        const engine = new FakeEngine();
+        const session = new CoreSession({ url: 'ws://x', word: 'secret', socket: engine.open, reconnect: false });
+        await session.connect();
+        const answer = engine.answer.bind(engine);
+        // The second line is refused, and the taking back of the first is never answered.
+        engine.refuse.add('set lfo.rate 3');
+        engine.answer = (line) => (line === 'unset lfo.rate' ? [] : answer(line));
+        const pending = session.edit(['set lfo.rate 2', 'set lfo.rate 3']);
+        await vi.waitFor(() => expect(engine.doors[0]!.heard).toContain('unset lfo.rate'));
+        engine.doors[0]!.close();
+        expect(await pending).toMatchObject({ ok: false, gone: true, unknown: true, undo: ['unset lfo.rate'], took: ['set lfo.rate 2'] });
+    });
 });
