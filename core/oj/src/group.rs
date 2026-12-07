@@ -141,7 +141,8 @@ pub fn group(
     members: &[&str],
 ) -> Result<Grouped, Vec<String>> {
     let mut problems = Vec::new();
-    if !is_name(kind) || !kind.contains('.') {
+    // Each part between dots has something in it: `..` and `.x` name folders, not kinds.
+    if !is_name(kind) || !kind.contains('.') || kind.split('.').any(str::is_empty) {
         problems.push(format!(
             "'{kind}' cannot be a kind's id: a kind of a project is named with a dot, such as group.1"
         ));
@@ -623,6 +624,18 @@ wire lp.audio -> out.audio
                 "wire g_osc.audio -> o.audio"
             ]
         );
+    }
+
+    #[test]
+    fn a_kind_named_like_a_folder_is_refused() {
+        let patch = Patch::parse("").unwrap();
+        for kind in ["..", ".", "group.", ".group", "group..1"] {
+            let said = group(&patch, &patch, &kinds(), kind, "g", &[]).unwrap_err();
+            assert!(
+                said[0].contains("cannot be a kind's id"),
+                "{kind}: {said:?}"
+            );
+        }
     }
 
     #[test]
