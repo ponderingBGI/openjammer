@@ -211,11 +211,13 @@ export function trackInstrument(patch: CoreDoc, trackId: string, names?: SongNam
  * `ref` is the instrument its `timeline.track` node is wired to, and the
  * arrangement's graph lists those instruments, so a track with none shows as
  * having no instrument, as before. The tempo and meter are the transport's.
+ * A node's id is the one `keep` gives its name while the name is there (see
+ * {@link songNames}), so that the ids the page holds read the same.
  */
-export function arrangementFromSong(song: CoreDoc, context: SongContext): Arrangement {
+export function arrangementFromSong(song: CoreDoc, context: SongContext, keep?: SongNames): Arrangement {
     const of = (kind: string) => [...song.nodes].filter(([, n]) => n.kind === kind);
     const head = of('song')[0]?.[1];
-    const names = songNames(song.nodes.keys());
+    const names = songNames(song.nodes.keys(), keep);
     // A name the song gives a node otherwise than songId would reads as the id kept for it.
     const ids = songIds(names);
     const idOf = (name: string) => ids.get(name) ?? arrangementId(name);
@@ -693,7 +695,6 @@ export function attachCoreSong(session: CoreSession): () => void {
         if (!waiting) settleTakes();
     };
 
-    /** The song the engine holds once what was sent is taken, and the names its nodes have. */
     /** Follow `song`: read anew from the engine, or (with `keep`) written from the arrangement, whose ids stay. */
     function follow(song: CoreDoc, keep?: SongNames) {
         sent = song;
@@ -823,7 +824,8 @@ export function attachCoreSong(session: CoreSession): () => void {
     const refreshBindings = () => {
         const arr = store.getState().arrangement;
         if (!arr || !loaded) return;
-        const next = arrangementFromSong(sent, context());
+        // By the ids the page holds: a node that once stood beside another keeps its own.
+        const next = arrangementFromSong(sent, context(), followedNames());
         const refs = new Map(next.tracks.map((track) => [track.id, track.ref]));
         const changed = arr.tracks.some((track) => refs.has(track.id) && refs.get(track.id) !== track.ref)
             || next.graph.nodes.map((n) => `${n.ref}:${n.type}`).join() !== arr.graph.nodes.map((n) => `${n.ref}:${n.type}`).join();

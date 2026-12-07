@@ -59,6 +59,13 @@ class HeldSession {
         return new Promise((answer) => this.transports.push({ words, answer }));
     }
 
+    /** The engine takes a patch op and tells everyone. */
+    patchOp(line: string): void {
+        const parsed = parseOp(line)!;
+        applyOp(this.patch, parsed);
+        for (const listener of this.listeners.get('op') ?? []) listener(parsed, line);
+    }
+
     /** The engine takes a song op and tells everyone. */
     tell(op: string): void {
         const parsed = parseOp(op)!;
@@ -131,6 +138,39 @@ describe('the arrangement following a core session', () => {
         const arr = useArrangementStore.getState().arrangement!;
         expect(arr.tracks.map((t) => t.id).sort()).toEqual(['lead', 't']);
         expect(arr.tracks.find((t) => t.id === 't')?.clips[0]?.startTick).toBe(1920);
+    });
+
+    it('rewires the instrument of a track whose name once read as another\'s id', async () => {
+        // `bass_5f1` is what the page writes for `bass_1`; `bass_1` was written beside it, and is `bass_1~2` here.
+        const session = new HeldSession();
+        session.patch = docFromLines([
+            'node clock ctl.transport autoplay=0',
+            'node bass_5f1 timeline.track',
+            'node bass_1 timeline.track',
+            'node one audio.poly',
+            'node two audio.poly',
+            'node three audio.poly',
+            'wire bass_5f1.notes -> one.notes',
+            'wire bass_1.notes -> two.notes',
+        ]);
+        attach(session);
+        session.giveSong(['node song song name="S" ppq=960', 'node bass_5f1 track name="Page" order=0', 'node bass_1 track name="Hand" order=1']);
+        await flush();
+        const store = useArrangementStore.getState();
+        expect(store.arrangement?.tracks.map((t) => [t.id, t.ref])).toEqual([['bass_1', 'one'], ['bass_1~2', 'two']]);
+        // The first track is deleted here; the second keeps its id.
+        store.apply({ kind: 'removeTrack', trackId: 'bass_1' });
+        await flush();
+        expect(session.requests.map((r) => r.line)).toEqual(['song del bass_5f1']);
+        session.tell('del bass_5f1');
+        session.requests[0]!.answer(OK);
+        await flush();
+        expect(useArrangementStore.getState().arrangement?.tracks.map((t) => t.id)).toEqual(['bass_1~2']);
+        // Its instrument changed on the canvas reaches it.
+        session.patchOp('unwire two.notes');
+        session.patchOp('wire bass_1.notes -> three.notes');
+        await flush();
+        expect(useArrangementStore.getState().arrangement?.tracks.map((t) => [t.id, t.ref])).toEqual([['bass_1~2', 'three']]);
     });
 
     it('does not play when paused before the seek of a play is answered', async () => {
