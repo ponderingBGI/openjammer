@@ -24,7 +24,15 @@ const JsonRecord = Type.Object({}, { additionalProperties: true });
 const EmptyArgs = Type.Object({});
 const PlanObject = Type.Object({}, { additionalProperties: true });
 
-async function forward(name: string, args: JsonObject): Promise<unknown> {
+/**
+ * The key the call's id rides under in the args (`BRIDGE_CALL_ID` in
+ * `src/ai/bridgeListener.ts`, which takes it out again): the host passes only
+ * name and args through, and on the core the page pairs the bridge request
+ * with the streamed call of the same id.
+ */
+const CALL_ID_KEY = '__ojCallId';
+
+async function forward(name: string, args: JsonObject, callId?: string): Promise<unknown> {
     const env = (globalThis as any).process?.env ?? {};
     const addr: string | undefined = env.OJ_BRIDGE_ADDR;
     const token: string = env.OJ_BRIDGE_TOKEN ?? '';
@@ -45,7 +53,8 @@ async function forward(name: string, args: JsonObject): Promise<unknown> {
 
     return await new Promise((resolve, reject) => {
         const sock = net.connect({ host, port }, () => {
-            sock.write(JSON.stringify({ token, name, args }) + '\n');
+            const sent = callId ? { ...args, [CALL_ID_KEY]: callId } : args;
+            sock.write(JSON.stringify({ token, name, args: sent }) + '\n');
         });
 
         let settled = false;
@@ -131,8 +140,8 @@ function registerGraphTool(
         promptSnippet: opts.promptSnippet,
         promptGuidelines: opts.promptGuidelines,
         parameters: opts.parameters as never,
-        async execute(_toolCallId: string, params: JsonObject) {
-            const data = await forward(opts.name, params ?? {});
+        async execute(toolCallId: string, params: JsonObject) {
+            const data = await forward(opts.name, params ?? {}, toolCallId);
             return {
                 content: [{ type: 'text', text: toolResultText(data) }],
                 details: { data },
@@ -203,12 +212,16 @@ export default function register(pi: ExtensionAPI): void {
     registerGraphTool(pi, {
         name: 'add_node',
         label: 'Add OpenJammer Node',
-        description: 'Add a node of the given registry type to the OpenJammer canvas.',
+        description:
+            'Add a node of the given registry type to the OpenJammer canvas. On the core (the new engine) ' +
+            '`type` is a kind id from list_node_types (e.g. audio.lowpass), `initialData` sets its inputs by ' +
+            'name, and `id` chooses the node id so later calls of the same batch_apply can wire it.',
         promptSnippet: 'Add an OpenJammer canvas node by registry type',        parameters: Type.Object({
             type: Type.String({ description: 'OpenJammer registry node type, e.g. keyboard, instrument, effect, speaker.' }),
             position: Type.Optional(Position),
             parentId: Type.Optional(Type.Union([Type.String(), Type.Null()])),
             initialData: Type.Optional(JsonRecord),
+            id: Type.Optional(Type.String({ description: 'On the core: the new node id (a letter, then letters, digits, _ and -).' })),
         }),
     });
 
@@ -223,7 +236,7 @@ export default function register(pi: ExtensionAPI): void {
     registerGraphTool(pi, {
         name: 'update_node_data',
         label: 'Update OpenJammer Node Data',
-        description: 'Shallow-merge data into an existing OpenJammer node.',
+        description: 'Shallow-merge data into an existing OpenJammer node. On the core the keys are input names and null takes a value away.',
         promptSnippet: 'Update settings/data on an OpenJammer canvas node',
         parameters: Type.Object({ nodeId: Type.String(), data: JsonRecord }),
     });
@@ -243,7 +256,7 @@ export default function register(pi: ExtensionAPI): void {
     registerGraphTool(pi, {
         name: 'remove_connection',
         label: 'Remove OpenJammer Connection',
-        description: 'Remove a connection from the OpenJammer canvas by id.',
+        description: 'Remove a connection from the OpenJammer canvas by id. On the core its id is the input it leads to (node.port).',
         promptSnippet: 'Remove an OpenJammer canvas cable by id',
         parameters: Type.Object({ connectionId: Type.String() }),
     });
@@ -337,7 +350,10 @@ export default function register(pi: ExtensionAPI): void {
             'metered / audio is stopped. Side-effect-free. The one live read that catches ' +
             'a node which wires correctly yet outputs silence — if it reads ~0, probe again.',
         promptSnippet: "Probe a node's live output level to tell a wired-but-silent node from a working one",
-        parameters: Type.Object({ nodeId: Type.String() }),
+        parameters: Type.Object({
+            nodeId: Type.String(),
+            port: Type.Optional(Type.String({ description: 'On the core: the number output to read; else the node\'s level, or the audio.out its sound reaches.' })),
+        }),
     });
 
     registerGraphTool(pi, {
@@ -369,7 +385,11 @@ export default function register(pi: ExtensionAPI): void {
     registerGraphTool(pi, {
         name: 'update_settings',
         label: 'Update OpenJammer Settings',
-        description: 'Apply an allowlisted, reversible OpenJammer settings patch.',
+        description:
+            'Apply an allowlisted, reversible OpenJammer settings patch. On the core the engine is moved while it ' +
+            'plays: outputDevice (a name get_settings lists), sampleRate, latencyMs, themeId, defaultVelocity; ' +
+            'inputDevice may only be "off" (opening a microphone is the person\'s choice). On the core a settings ' +
+            'change is NOT in the undo history: Ctrl+Z does not take it back; change it back with update_settings.',
         promptSnippet: 'Change safe OpenJammer settings to fix setup issues',
         parameters: Type.Object({ patch: JsonRecord }),
     });
@@ -423,7 +443,8 @@ export default function register(pi: ExtensionAPI): void {
             'index, section:{name, startBar}}; {kind:"addAutomationLane", trackId, index, ' +
             'lane:{ref, param, points:[{tick,value}]}}; {kind:"setAutomationPoint", ' +
             'laneId, point:{tick,value}}; {kind:"setTrackGain",trackId,gainDb}; ' +
-            '{kind:"setTrackPan",trackId,pan}; {kind:"setAutomationLaneState",laneId,state:"Off"|"Play"}. Ids for ADDED entities are minted for you — omit them.',
+            '{kind:"setTrackPan",trackId,pan}; {kind:"setAutomationLaneState",laneId,state:"Off"|"Play"}. Ids for ADDED entities are minted for you — omit them. ' +
+            'On the core (the new engine) track gain and pan, clip gain, envelopes and fades, and automation are refused: its song does not hold them yet.',
         promptSnippet:
             'Author the OpenJammer song timeline with reversible verbs (read describe_arrangement first)',
         parameters: Type.Object({

@@ -35,7 +35,7 @@ import { useAudioStore } from '../store/audioStore';
 import { registerHistoryDriver, useHistoryStore, type EditVerb } from '../store/historyStore';
 import { useUIFeedbackStore } from '../store/uiFeedbackStore';
 import { logger } from '../utils/log';
-import { CoreSession, type CoreStatus } from './CoreSession';
+import { CoreSession, type CoreEditResult, type CoreStatus } from './CoreSession';
 import { useCoreRuntime } from './coreRuntime';
 import { attachCoreLive } from './coreLiveStore';
 import { attachCorePlugins } from './corePlugins';
@@ -146,6 +146,8 @@ interface Item {
     each?: Array<{ line: string; why: string }>;
     /** With `each`: the lines the engine took, shared with whoever enqueued the item. */
     taken?: string[];
+    /** Called with the engine's whole answer and the lines asked for, once it has answered (or the binding went away). */
+    answered?: (result: CoreEditResult, lines: string[]) => void;
 }
 
 /** Something the engine or this binding said a person should know. */
@@ -186,6 +188,21 @@ export interface CoreGraphBinding {
      * Resolves to the lines it refused, with its reasons.
      */
     applyEach(lines: readonly string[], label: string): Promise<Array<{ line: string; why: string }>>;
+    /**
+     * Ask for ops at the top of the patch (patch lines, and layout lines
+     * prefixed `layout `) as ONE edit: all of them or none, and one step of
+     * undo in the person's history. `build` makes the lines when the edit's
+     * turn comes, against the patch as the engine has answered everything
+     * before it, with the names that edits on their way have claimed; it
+     * returns null to ask for nothing. With `record: false` the edit is not
+     * put in the history (an undo being applied). Resolves to the engine's
+     * answer and the lines that were asked for.
+     */
+    applyEdit(
+        build: (model: CoreModel, claimed: ReadonlySet<string>) => string[] | null,
+        label: string,
+        options?: { record?: boolean },
+    ): Promise<CoreEditResult & { lines: string[] }>;
     /**
      * Bind the next controller moved or key pressed that a `midi.in` hears to
      * one of its mapped outputs (`bind <node.output>`), or take the wait back.
@@ -488,7 +505,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 item.started = true;
                 const asked = item.build();
                 item.lines = asked;
-                const result = item.each ? await editEach(item, asked, item.each) : asked.length ? await session.edit(asked) : { ok: true, undo: [], reasons: [] };
+                const result: CoreEditResult = item.each ? await editEach(item, asked, item.each) : asked.length ? await session.edit(asked) : { ok: true, undo: [], reasons: [] };
                 if (detached) return;
                 // An import keeps the lines the engine took.
                 const lines = item.lines ?? asked;
@@ -501,18 +518,22 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                         reserved.delete(made[2]!);
                     } else if (made) reservedOf(made[1] ?? '').delete(made[2]!);
                 }
-                if (result.ok) {
+                // Lost part way: what the engine said it took is kept, and is one step of undo.
+                const kept = result.ok ? lines : result.unknown && result.undo.length ? (result.took ?? []) : null;
+                if (kept) {
                     if (item.record && item.batch) {
-                        item.batch.doLines.push(...lines);
+                        item.batch.doLines.push(...kept);
                         item.batch.undoLines = [...result.undo, ...item.batch.undoLines];
                     } else if (item.record && result.undo.length) {
-                        recordEntry(lines, result.undo, item.label);
+                        recordEntry(kept, result.undo, item.label);
                     }
-                } else {
+                }
+                if (!result.ok) {
                     const node = nodeOf(lines);
                     notice({ level: 'refused', text: result.reasons.join('; ') || 'the engine refused the edit', ...(node ? { node } : {}) });
                 }
                 item.after?.(result.ok);
+                item.answered?.(result, lines);
                 if (item.batch) {
                     item.batch.pending--;
                     finishBatch(item.batch);
@@ -560,6 +581,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     const enqueue = (item: Omit<Item, 'batch'> & { batch?: Batch | null }) => {
         if (detached) {
             item.after?.(false);
+            item.answered?.({ ok: false, undo: [], reasons: ['the patch was let go before the edit was asked for'], gone: true }, []);
             return;
         }
         const owner = item.record ? (item.batch !== undefined ? item.batch : batch) : null;
@@ -1169,6 +1191,17 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 });
             });
         },
+        applyEdit(build, label, options) {
+            return new Promise((resolve) => {
+                enqueue({
+                    build: () => build(model(), reserved) ?? [],
+                    record: options?.record !== false,
+                    batch: null,
+                    label,
+                    answered: (result, lines) => resolve({ ...result, lines }),
+                });
+            });
+        },
         async bindControl(ref, on = true) {
             const answer = await session.bind(ref, on);
             if (on && answer.ok) bindsAsked.add(ref);
@@ -1188,7 +1221,16 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             unregisterDriver();
             for (const unregister of registered.splice(0)) unregister();
             // Whoever waits on an edit that will now never be answered hears that it did not happen.
-            for (const item of queue.splice(0)) item.after?.(false);
+            for (const item of queue.splice(0)) {
+                item.after?.(false);
+                // One on its way may have been taken, in part or whole: nobody can say now.
+                item.answered?.(
+                    item.started
+                        ? { ok: false, undo: [], reasons: ['the patch was let go while the edit was being asked for'], gone: true, unknown: true }
+                        : { ok: false, undo: [], reasons: ['the patch was let go before the edit was asked for'], gone: true },
+                    item.started ? (item.lines ?? []) : [],
+                );
+            }
             store.setState({
                 ...(original as Partial<GraphState>),
                 nodes: new Map(),

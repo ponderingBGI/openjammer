@@ -1,0 +1,644 @@
+/**
+ * The agent's tools on the core (`?core=1`): the same tool names the agent
+ * calls everywhere, answered against the engine that serves the patch.
+ *
+ * - Graph edits are op lines (`coreToolLines.ts`) asked for through the graph
+ *   binding as ONE edit each: a tool call or a whole batch is taken by the
+ *   engine whole or refused whole, and is one step of the person's undo
+ *   history, next to their own edits (Ctrl+Z takes back the agent's last
+ *   edit as it takes back theirs). The engine's refusal comes back to the
+ *   agent with the engine's reasons.
+ * - Reads (`get_graph`, `list_node_types`, `find_nodes`) give the patch, the
+ *   kinds and their ports as the engine said them.
+ * - Diagnostics read the engine: `audio`, `notes`, `plugins`, `check`,
+ *   `missing`, its `problem`, `failed` and `print` lines (kept in the log
+ *   under the scope `core`), and `watch` for a live value.
+ * - The timeline tools go on through the arrangement store, which
+ *   `coreSong.ts` keeps in step with the engine's song.
+ * - `author_code_node` and `export_song` say why they are not offered here.
+ *
+ * Every tool call is async here: the engine answers over a socket.
+ */
+
+import { useArrangementStore } from '../store/arrangementStore';
+import { useHistoryStore } from '../store/historyStore';
+import { useAudioStore } from '../store/audioStore';
+import { useLogStore } from '../store/logStore';
+import { applyTheme, getSavedThemeId, getThemeById, saveThemeId } from '@openjammer/oj-tokens';
+import { useCoreRuntime } from '../core/coreRuntime';
+import type { CoreGraphBinding } from '../core/coreGraph';
+import type { CoreModel } from '../core/projection';
+import { BUFFER_MS, changeAudio, ENGINE_LATENCY_MS, LOW_LATENCY_MS, listDevices, useCoreAudioSettings } from '../core/coreAudioSettings';
+import { CORE_SONG_LACKS } from '../core/coreSongNotes';
+import { splitRef } from '../core/protocol';
+import { firstTransport } from '../core/coreTransport';
+import { gatherDiagnostics } from '../utils/diagnostics';
+import { applyToolCall, type AppliedToolResult, type DspNodeRegistrar } from './tools';
+import { createEnvPort } from './envAdapter';
+import { createArrangementPort } from './arrangementAdapter';
+import {
+    buildBatch,
+    CORE_EDIT_TOOLS,
+    findNodes,
+    graphOf,
+    listKinds,
+    nodeInfo,
+    planCalls,
+    SINK_KIND,
+    validateCorePlan,
+} from './coreToolLines';
+import { SIGNAL_SILENCE_FLOOR, type AgentToolCall, type EditTimelineArgs, type SettingsPatch } from './types';
+import type { Verb } from '../song/verbs';
+import type { WorkflowPlan } from './plan';
+import type { Arrangement } from '../song/types';
+
+const NO_OP = (): void => {};
+
+/** The graph binding when the page runs on the core, else null. */
+export function coreBinding(): CoreGraphBinding | null {
+    return useCoreRuntime.getState().binding;
+}
+
+/** Why authoring a node is not offered on the core yet (N33 / AI6). */
+export const AUTHOR_ON_CORE =
+    'Authoring a node is not offered on the core yet. On the core a new node is a kind: a folder kinds/<id>/ beside the patch with kind.oj, kind.rs and README.md, which oj builds and sandboxes and swaps in while the patch plays. ' +
+    'The engine offers a page no way to write a kind.rs (a page may only edit the patch, its layout, its song and the patch inside a group), and letting one would let a page put code on the computer that then runs, so that is left for the owner to decide. ' +
+    'Build what is asked from the kinds that exist (list_node_types); if none can do it, tell the person what kind is missing and that they can write it with `oj` (core/SKILL.md, "Writing a kind").';
+
+/** Why exporting the song as sound is not offered on the core yet (L18). */
+export const EXPORT_ON_CORE =
+    'Exporting the song as sound is not offered on the core yet. The engine renders a patch and its song offline with `oj render <patch> --seconds <n> --rate <hz> --out <file>.wav` (WAV only), but neither the page nor the desktop app can ask for that today. ' +
+    'File, Export keeps the patch and its song; tell the person that, or that they can run oj render themselves.';
+
+const registrarUnused: DspNodeRegistrar = { registerDspNode: () => NO_OP, registerCodeNode: () => NO_OP };
+
+/**
+ * Apply one tool call on the core. Never throws: what cannot be done comes
+ * back as `ok: false` with why.
+ */
+export async function applyCoreToolCall(call: AgentToolCall, binding: CoreGraphBinding): Promise<AppliedToolResult> {
+    try {
+        return await apply(call, binding);
+    } catch (error) {
+        return { ok: false, summary: `${call.name} failed: ${error instanceof Error ? error.message : String(error)}`, undo: NO_OP };
+    }
+}
+
+async function apply(call: AgentToolCall, binding: CoreGraphBinding): Promise<AppliedToolResult> {
+    const args = (call.args ?? {}) as Record<string, unknown>;
+    switch (call.name) {
+        case 'get_graph': {
+            const data = graphOf(binding.model());
+            return { ok: true, summary: `Read the patch: ${data.nodes.length} node(s), ${data.connections.length} wire(s).`, undo: NO_OP, data };
+        }
+        case 'list_node_types': {
+            const data = listKinds(binding.model().kinds);
+            return { ok: true, summary: `Listed ${data.length} kind(s) the engine knows.`, undo: NO_OP, data };
+        }
+        case 'find_nodes': {
+            const type = typeof args.type === 'string' && args.type ? args.type : undefined;
+            const data = findNodes(binding.model(), type);
+            return { ok: true, summary: `Found ${data.length} node(s) of ${type ? `"${type}"` : 'any kind'}.`, undo: NO_OP, data };
+        }
+        case 'add_node':
+        case 'remove_node':
+        case 'update_node_data':
+        case 'add_connection':
+        case 'remove_connection':
+            return edit(binding, [call], labelOf(call), false);
+        case 'batch_apply': {
+            const calls = Array.isArray(args.calls) ? (args.calls as AgentToolCall[]) : [];
+            if (!calls.length) return { ok: true, summary: 'batch_apply: nothing to apply.', undo: NO_OP, data: { status: [] } };
+            const nested = calls.findIndex((c) => !CORE_EDIT_TOOLS.has(c?.name));
+            if (nested >= 0) {
+                return { ok: false, summary: `batch_apply: call ${nested} (${calls[nested]?.name}) cannot be in a batch; a batch holds add_node, remove_node, update_node_data, add_connection and remove_connection.`, undo: NO_OP };
+            }
+            return edit(binding, calls, `Agent: ${calls.length} edits`, true);
+        }
+        case 'validate_plan': {
+            const errors = validateCorePlan(binding.model(), args as unknown as WorkflowPlan);
+            return { ok: true, summary: errors.length ? `validate_plan: ${errors.length} issue(s) found.` : 'validate_plan: the plan is sound by the engine\'s rules.', undo: NO_OP, data: errors };
+        }
+        case 'emit_plan':
+            return emitPlan(binding, args as unknown as WorkflowPlan);
+        case 'author_code_node':
+        case 'author_dsp_node':
+            return { ok: false, summary: AUTHOR_ON_CORE, undo: NO_OP };
+        case 'export_song':
+            return { ok: false, summary: EXPORT_ON_CORE, undo: NO_OP };
+        case 'get_logs':
+            // The engine's lines are in the same log, under the scope `core`.
+            return applyToolCall(call, null as never, registrarUnused, undefined, createEnvPort());
+        case 'get_diagnostics':
+            return typeof args.nodeId === 'string' && args.nodeId ? nodeDiagnostics(binding, args.nodeId) : diagnostics(binding);
+        case 'get_signal':
+            return signal(binding, args);
+        case 'get_settings':
+            return settings(binding);
+        case 'update_settings':
+            return updateSettings(binding, (args.patch ?? {}) as CoreSettingsPatch);
+        case 'describe_arrangement':
+        case 'edit_timeline':
+            return timeline(call, binding);
+        default:
+            return { ok: false, summary: `Ignored unsupported AI tool "${String((call as { name?: unknown }).name)}".`, undo: NO_OP };
+    }
+}
+
+function labelOf(call: AgentToolCall): string {
+    const a = call.args as Record<string, unknown>;
+    switch (call.name) {
+        case 'add_node':
+            return `Agent: add ${String(a.type ?? a.kind ?? 'node')}`;
+        case 'remove_node':
+            return `Agent: delete ${String(a.nodeId)}`;
+        case 'update_node_data':
+            return `Agent: set ${String(a.nodeId)}`;
+        case 'add_connection':
+            return 'Agent: connect';
+        case 'remove_connection':
+            return 'Agent: disconnect';
+        default:
+            return `Agent: ${call.name}`;
+    }
+}
+
+/** The calls of an edit, or how to make them when its turn comes (against the patch then, and the names claimed then). */
+type Calls = readonly AgentToolCall[] | ((model: CoreModel, claimed: ReadonlySet<string>) => readonly AgentToolCall[]);
+
+/**
+ * Build the calls into lines when the edit's turn comes and ask for them as
+ * one edit: all or nothing, one step of undo.
+ */
+async function edit(binding: CoreGraphBinding, asked: Calls, label: string, batch: boolean): Promise<AppliedToolResult> {
+    let built: ReturnType<typeof buildBatch> | null = null;
+    let calls: readonly AgentToolCall[] = typeof asked === 'function' ? [] : asked;
+    const result = await binding.applyEdit((model, claimed) => {
+        if (typeof asked === 'function') calls = asked(model, claimed);
+        built = buildBatch(model, claimed, calls);
+        return built.lines;
+    }, label);
+    const made = built as ReturnType<typeof buildBatch> | null;
+    const name = batch ? 'batch_apply' : (calls[0]?.name ?? 'edit');
+    if (!made) return { ok: false, summary: `${name}: ${result.reasons.join('; ') || 'the edit was not asked for'}`, undo: NO_OP };
+    if (!made.lines) {
+        const failed = made.status[made.status.length - 1]!;
+        return {
+            ok: false,
+            summary: batch ? `batch_apply: call ${failed.index} (${failed.name}) cannot be done, so nothing was applied: ${failed.summary}` : failed.summary,
+            undo: NO_OP,
+            data: batch ? { status: made.status } : undefined,
+        };
+    }
+    if (!result.ok && result.unknown) {
+        // Lost on its way: some of it may be in the patch, so it is not "nothing was applied".
+        return {
+            ok: false,
+            summary: `${name}: ${result.reasons.join('; ') || 'the connection to the engine went away'}, so some or all of it may have been applied; read get_graph before trying again.`,
+            undo: NO_OP,
+            data: { status: made.status, unknown: true, ops: result.lines, undo: result.undo },
+        };
+    }
+    if (!result.ok) {
+        const why = result.reasons.join('; ') || 'the engine refused the edit';
+        return {
+            ok: false,
+            summary: `${name}: the engine refused it, so nothing was applied: ${why}`,
+            undo: NO_OP,
+            data: { status: made.status, refused: result.reasons, ops: result.lines },
+        };
+    }
+    const summary = batch ? `batch_apply applied ${calls.length} call(s) as one edit (one Ctrl+Z).` : made.status[0]!.summary;
+    const data: Record<string, unknown> = { ops: result.lines, undo: result.undo };
+    if (batch) {
+        data.status = made.status;
+        data.postState = graphOf(binding.model());
+    }
+    if (made.nodeIds.length) data.nodeIds = made.nodeIds;
+    const out: AppliedToolResult = { ok: true, summary, undo: NO_OP, data };
+    if (!batch && made.nodeIds[0]) out.nodeId = made.nodeIds[0];
+    return out;
+}
+
+async function emitPlan(binding: CoreGraphBinding, plan: WorkflowPlan): Promise<AppliedToolResult> {
+    const validatorErrors = validateCorePlan(binding.model(), plan);
+    if (!(plan.nodes ?? []).length && !(plan.wires ?? []).length) {
+        return { ok: true, summary: 'emit_plan: the plan is empty.', undo: NO_OP, data: { status: [], validatorErrors, divergence: false, ids: {} } };
+    }
+    // The ids are chosen when the edit's turn comes, beside the names edits on their way have claimed.
+    let ids: Record<string, string> = {};
+    let steps = 0;
+    const applied = await edit(binding, (model, claimed) => {
+        const made = planCalls(model, plan, claimed);
+        ids = made.ids;
+        steps = made.calls.length;
+        return made.calls;
+    }, `Agent: plan of ${(plan.nodes ?? []).length} node(s)`, true);
+    const data = { ...(applied.data as Record<string, unknown> | undefined), validatorErrors, ids, divergence: applied.ok === validatorErrors.length > 0 };
+    return {
+        ok: applied.ok,
+        summary: applied.ok ? `emit_plan applied ${steps} step(s) for ${(plan.nodes ?? []).length} node(s) as one edit (one Ctrl+Z).` : applied.summary.replace(/^batch_apply/, 'emit_plan'),
+        undo: NO_OP,
+        data,
+    };
+}
+
+// ---- diagnostics ---------------------------------------------------------------
+
+const PROBLEM_LOGS = 20;
+
+/** Whether a text names a node: its id as a whole word (`lp`, `lp.cutoff`, `'lp'`), not inside another (`help`, `lpf`). */
+function namesNode(text: string, id: string): boolean {
+    const escaped = id.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
+    return new RegExp(`(^|[^A-Za-z0-9_-])${escaped}(?![A-Za-z0-9_-])`).test(text);
+}
+
+/** The engine's recent lines a person should know of: refusals, failures, problems, prints. */
+function coreLogs(mentioning?: string) {
+    const about = (e: { message: string; fields?: Record<string, unknown> }, id: string) => {
+        // A line that says which node it is about is about that node only: `stopped: timed out` on `synth` is not about `out`.
+        const node = e.fields?.node;
+        if (typeof node === 'string' && node) return node === id || node.startsWith(`${id}.`) || node.startsWith(`${id}/`);
+        return namesNode(e.message, id) || Object.values(e.fields ?? {}).some((v) => typeof v === 'string' && namesNode(v, id));
+    };
+    const entries = useLogStore.getState().entries.filter((e) => e.scope === 'core' && (!mentioning || about(e, mentioning)));
+    return entries.slice(-PROBLEM_LOGS).reverse().map((e) => ({ ts: e.ts, level: e.level, message: e.message }));
+}
+
+async function diagnostics(binding: CoreGraphBinding): Promise<AppliedToolResult> {
+    const session = binding.session;
+    const env = gatherDiagnostics();
+    const [audio, notes, plugins, check, missing] = await Promise.all([
+        session.request('audio'),
+        session.request('notes'),
+        session.plugins(),
+        session.check(),
+        session.missingBlobs(),
+    ]);
+    const audioLine = audio.lines.find((l) => l.head === 'audio')?.rest ?? null;
+    const inputLine = audio.lines.find((l) => l.head === 'input')?.rest ?? null;
+    const notesLine = notes.lines.find((l) => l.head === 'notes')?.rest ?? null;
+    const midi = notes.lines.filter((l) => l.head === 'midi').map((l) => l.rest);
+    const model = binding.model();
+    const data = {
+        engine: 'core',
+        status: useCoreRuntime.getState().status,
+        version: env.version,
+        channel: env.channel,
+        platform: env.platform,
+        // The device the patch plays on, as the engine says it (`audio off ...` when it plays on none).
+        audio: audioLine,
+        input: inputLine,
+        notes: notesLine,
+        midiInputs: midi,
+        plugins: plugins?.plugins ?? null,
+        latencyFrames: plugins?.latency ?? null,
+        // `ok` when the patch file and the kinds on disk are what runs.
+        filesInUse: check.ok,
+        filesProblems: check.reasons,
+        missingBlobs: missing?.map((m) => `${m.hash}${m.name ? `:${m.name}` : ''}`) ?? null,
+        nodes: model.patch.nodes.size,
+        unknownKinds: [...new Set([...model.patch.nodes.values()].map((n) => n.kind).filter((k) => !model.kinds.has(k)))],
+        recentEngineLines: coreLogs(),
+    };
+    const sound = audioLine === null ? 'the engine did not say how it plays' : audioLine.startsWith('off') ? 'it plays on no sound card' : `it plays: ${audioLine.split(' played=')[0]}`;
+    return { ok: true, summary: `OpenJammer ${env.version} on the core (${data.status}); ${sound}${check.ok ? '' : '; the files on disk are not what runs'}.`, undo: NO_OP, data };
+}
+
+async function nodeDiagnostics(binding: CoreGraphBinding, nodeId: string): Promise<AppliedToolResult> {
+    const model = binding.model();
+    const info = nodeInfo(model, nodeId);
+    const recentLogs = coreLogs(nodeId);
+    if (!info) return { ok: true, summary: `No node ${nodeId} is in the patch.`, undo: NO_OP, data: { nodeId, found: false, recentLogs } };
+    const wiredIn: Record<string, string> = {};
+    const wiredOut: string[] = [];
+    for (const [to, from] of model.patch.wires) {
+        if (splitRef(to)[0] === nodeId) wiredIn[splitRef(to)[1]] = from;
+        if (splitRef(from)[0] === nodeId) wiredOut.push(`${splitRef(from)[1]} -> ${to}`);
+    }
+    const plugins = model.kinds.get(info.kind)?.plugin ? await binding.session.plugins() : null;
+    const plugin = plugins?.plugins.find((p) => p.node === nodeId) ?? null;
+    const failed = recentLogs.some((l) => /fail|stopped|silenced|crash/i.test(l.message));
+    const reachesOut = reaches(model.patch.wires, nodeId, (id) => model.patch.nodes.get(id)?.kind === SINK_KIND);
+    const data = { nodeId, found: true, ...info, wiredIn, wiredOut, reachesSoundOut: reachesOut, plugin, failed, recentLogs };
+    const notes = [failed ? 'the engine reported it failing' : '', reachesOut || info.kind === SINK_KIND ? '' : `nothing it gives reaches an ${SINK_KIND}`].filter(Boolean);
+    return { ok: true, summary: `Diagnosed ${nodeId} (${info.kind})${notes.length ? `: ${notes.join('; ')}` : ''}.`, undo: NO_OP, data };
+}
+
+function reaches(wires: ReadonlyMap<string, string>, from: string, found: (id: string) => boolean): boolean {
+    const seen = new Set<string>();
+    const stack = [from];
+    while (stack.length) {
+        const at = stack.pop()!;
+        if (seen.has(at)) continue;
+        seen.add(at);
+        for (const [to, source] of wires) {
+            if (splitRef(source)[0] !== at) continue;
+            const next = splitRef(to)[0];
+            if (found(next)) return true;
+            stack.push(next);
+        }
+    }
+    return false;
+}
+
+/** The meters an `audio.out` has, loudest first. */
+const OUT_METERS = ['peak_left', 'peak_right'];
+/** Value outputs that say how loud something is, in the order they are looked for. */
+const LEVEL_OUTPUTS = ['peak', 'level', 'rms', 'value'];
+
+/** Read a value output once: what a watch already holds, else a `watch` and an `unwatch`. */
+async function readValue(binding: CoreGraphBinding, ref: string): Promise<string | null> {
+    const session = binding.session;
+    // A face watches it already: read what it holds, and leave its watch alone.
+    if (session.watched.has(ref)) return session.values.get(ref) ?? null;
+    const answer = await session.request(`watch ${ref}`);
+    // A face may have started watching it meanwhile: its watch is the same, so it stays.
+    if (!session.watched.has(ref)) void session.request(`unwatch ${ref}`);
+    if (!answer.ok) throw new Error(answer.reasons.join('; ') || `${ref} cannot be watched`);
+    const line = answer.lines.find((l) => l.head === 'value' && l.rest.startsWith(`${ref} `));
+    return line ? line.rest.slice(ref.length + 1) : null;
+}
+
+/**
+ * `get_signal` on the core: a value output read with `watch`. An `audio.out`
+ * gives its peak meters; another node a level output of its own, or the
+ * meters of the `audio.out` its sound reaches (`via`). `port` (new) names the
+ * output to read.
+ */
+async function signal(binding: CoreGraphBinding, args: Record<string, unknown>): Promise<AppliedToolResult> {
+    const nodeId = typeof args.nodeId === 'string' ? args.nodeId : '';
+    const model = binding.model();
+    const node = model.patch.nodes.get(nodeId);
+    const kind = node ? model.kinds.get(node.kind) : undefined;
+    if (!node || !kind) return { ok: true, summary: `No node ${nodeId} is in the patch.`, undo: NO_OP, data: { nodeId, peak: null, hasSignal: false } };
+    const asked = typeof args.port === 'string' ? args.port : undefined;
+    let refs: string[];
+    let via: string | undefined;
+    if (asked) {
+        const port = kind.out.find((p) => p.name === asked);
+        if (!port || port.flow !== 'value' || port.type !== 'number') {
+            return { ok: false, summary: `get_signal: ${nodeId} has no number output '${asked}' to read (value outputs: ${kind.out.filter((p) => p.flow === 'value').map((p) => p.name).join(', ') || 'none'})`, undo: NO_OP };
+        }
+        refs = [`${nodeId}.${asked}`];
+    } else if (node.kind === SINK_KIND) {
+        refs = OUT_METERS.map((m) => `${nodeId}.${m}`);
+    } else {
+        const own = LEVEL_OUTPUTS.find((name) => kind.out.some((p) => p.name === name && p.flow === 'value' && p.type === 'number'));
+        const out = own ? undefined : [...model.patch.nodes].find(([id, n]) => n.kind === SINK_KIND && reaches(model.patch.wires, nodeId, (at) => at === id))?.[0];
+        if (own) refs = [`${nodeId}.${own}`];
+        else if (out) {
+            via = out;
+            refs = OUT_METERS.map((m) => `${out}.${m}`);
+        } else {
+            return { ok: true, summary: `${nodeId} has no level output and reaches no ${SINK_KIND}, so there is nothing to measure: wire its sound to one.`, undo: NO_OP, data: { nodeId, peak: null, hasSignal: false } };
+        }
+    }
+    const read = await Promise.all(refs.map((ref) => readValue(binding, ref)));
+    // No reading is no number, not a zero.
+    const numbers = read.filter((v): v is string => v !== null && v.trim() !== '').map(Number).filter((n) => Number.isFinite(n));
+    const peak = numbers.length ? Math.max(0, ...numbers.map(Math.abs)) : null;
+    const hasSignal = peak !== null && peak > SIGNAL_SILENCE_FLOOR;
+    const at = via ? ` (at ${via}, the ${SINK_KIND} it reaches)` : '';
+    const summary = peak === null
+        ? `No reading from ${refs.join(', ')}.`
+        : hasSignal
+          ? `${nodeId} reads ${peak.toFixed(3)}${at}: it is making sound.`
+          : `${nodeId} reads ~0${at} right now: silent, or between notes; probe again.`;
+    return { ok: true, summary, undo: NO_OP, data: { nodeId, peak, hasSignal, read: Object.fromEntries(refs.map((ref, i) => [ref, read[i]])), ...(via ? { via } : {}) } };
+}
+
+/** The settings an agent may read and change on the core. */
+export interface CoreSettingsPatch extends SettingsPatch {
+    /** The output to play on, by a name from `outputs` (`default`, `null`). */
+    outputDevice?: string;
+    /** `off` only: opening a sound input is the person's own choice. */
+    inputDevice?: string;
+    /** How far the engine runs ahead of the card, in ms (3 to 2000). */
+    latencyMs?: number;
+}
+
+async function settingsData(binding: CoreGraphBinding) {
+    const session = binding.session;
+    const [audio, input] = await Promise.all([session.audio(), session.input()]);
+    await listDevices(session);
+    const devices = useCoreAudioSettings.getState();
+    return {
+        engine: 'core',
+        outputDevice: audio?.device ?? null,
+        sampleRate: audio?.rate ?? null,
+        latencyMs: audio?.askedMs ?? audio?.latencyMs ?? null,
+        muted: audio?.muted ?? null,
+        inputDevice: input?.device ?? null,
+        outputs: devices.outputs.map((d) => d.name),
+        inputs: devices.inputs.map((d) => d.name),
+        themeId: getSavedThemeId(),
+        defaultVelocity: useAudioStore.getState().defaultVelocity,
+    };
+}
+
+async function settings(binding: CoreGraphBinding): Promise<AppliedToolResult> {
+    const data = await settingsData(binding);
+    const plays = data.outputDevice ? `plays on "${data.outputDevice}" at ${data.sampleRate} Hz, ${data.latencyMs} ms ahead` : 'plays on no sound card';
+    return { ok: true, summary: `Settings: the engine ${plays}; theme "${data.themeId}".`, undo: NO_OP, data };
+}
+
+/**
+ * `update_settings` on the core: the device, rate and latency the engine
+ * plays at (moved while it runs, as the Settings panel moves it), the theme
+ * and the default velocity. The old names still work: `outputDeviceId` is a
+ * device name here, `latencyHint` and `lowLatencyMode` pick a latency.
+ * Opening a sound input is refused: the microphone is the person's to open.
+ */
+async function updateSettings(binding: CoreGraphBinding, patch: CoreSettingsPatch): Promise<AppliedToolResult> {
+    const session = binding.session;
+    const applied: string[] = [];
+    const refused: string[] = [];
+    const audio = await session.audio();
+    // The old key's null is the system's default device.
+    const device = patch.outputDevice ?? ('outputDeviceId' in patch ? (patch.outputDeviceId ?? 'default') : undefined);
+    const input = patch.inputDevice ?? patch.inputDeviceId ?? undefined;
+    let latency = patch.latencyMs;
+    if (latency === undefined && patch.lowLatencyMode !== undefined) latency = patch.lowLatencyMode ? LOW_LATENCY_MS : ENGINE_LATENCY_MS;
+    if (latency === undefined && typeof patch.latencyHint === 'string' && patch.latencyHint in BUFFER_MS) latency = BUFFER_MS[patch.latencyHint as keyof typeof BUFFER_MS];
+    if (latency === undefined && typeof patch.latencyHint === 'number') latency = Math.round(patch.latencyHint * 1000);
+    const move = async (what: 'device' | 'input' | 'rate' | 'latency', value: string | number, key: string) => {
+        if (await changeAudio(session, what, value)) applied.push(key);
+        else refused.push(`${key}: ${useCoreAudioSettings.getState().refused ?? 'the engine refused it'}`);
+    };
+    if (device !== undefined && device !== null && device !== audio?.device) await move('device', device, 'outputDevice');
+    if (input !== undefined && input !== null) {
+        if (input === 'off') await move('input', 'off', 'inputDevice');
+        else refused.push('inputDevice: opening a sound input is the person\'s own choice (Settings, Audio); the agent may only turn it off');
+    }
+    if (patch.sampleRate !== undefined && patch.sampleRate !== audio?.rate) await move('rate', patch.sampleRate, 'sampleRate');
+    if (latency !== undefined && latency !== (audio?.askedMs ?? audio?.latencyMs)) await move('latency', latency, 'latencyMs');
+    if (patch.themeId !== undefined && patch.themeId !== getSavedThemeId()) {
+        const theme = getThemeById(patch.themeId);
+        if (theme) {
+            applyTheme(theme);
+            saveThemeId(theme.id);
+            applied.push('themeId');
+        } else refused.push(`themeId: there is no theme '${patch.themeId}'`);
+    }
+    if (typeof patch.defaultVelocity === 'number' && patch.defaultVelocity !== useAudioStore.getState().defaultVelocity) {
+        useAudioStore.getState().setDefaultVelocity(patch.defaultVelocity);
+        applied.push('defaultVelocity');
+    }
+    const data = { applied, refused, settings: await settingsData(binding) };
+    // Settings are not edits of the patch: Ctrl+Z does not take them back, so the answer says so.
+    const summary = applied.length || refused.length
+        ? [applied.length ? `Changed ${applied.join(', ')} (not in the undo history: change it back with update_settings).` : '', refused.length ? `Not changed: ${refused.join('; ')}.` : ''].filter(Boolean).join(' ')
+        : 'update_settings: nothing to change.';
+    return { ok: refused.length === 0, summary, undo: NO_OP, data: { ...data, undoable: false } };
+}
+
+// ---- the timeline --------------------------------------------------------------
+
+const EMPTY_SONG: Arrangement = { name: 'Untitled song', tempoBpm: 120, ppq: 960, timeSignature: [4, 4], graph: { nodes: [], connections: [] }, tracks: [] };
+
+/**
+ * The timeline tools through the arrangement store, which follows the
+ * engine's song. On the core a page with no song yet starts an empty one for
+ * an edit, as the timeline's own "add a track" does; what the song cannot
+ * hold on the core is said with every read.
+ */
+function timeline(call: AgentToolCall, binding: CoreGraphBinding): AppliedToolResult {
+    if (call.name === 'edit_timeline') {
+        const refused = notOnTheCore(call.args as EditTimelineArgs);
+        if (refused) return { ok: false, summary: `edit_timeline: nothing was applied: ${refused}`, undo: NO_OP, data: { notOnTheCore: CORE_SONG_LACKS } };
+    }
+    const starting = call.name === 'edit_timeline' && !useArrangementStore.getState().arrangement;
+    // Inside a step someone else holds open, the song joins that step instead.
+    const ownStep = starting && !useHistoryStore.getState().open;
+    if (starting) {
+        // At the transport's tempo: a song at another would move the transport.
+        const transport = firstTransport(binding.session.patch);
+        const bpm = Number(transport ? binding.session.patch.nodes.get(transport)?.sets.get('bpm') : undefined);
+        // The person's history stays: the new song and the edit are one step of it, which Ctrl+Z takes back whole.
+        if (ownStep) useHistoryStore.getState().begin('Agent: edit timeline', 'arrangement');
+        useArrangementStore.getState().setArrangement({ ...EMPTY_SONG, tempoBpm: Number.isFinite(bpm) && bpm > 0 ? bpm : EMPTY_SONG.tempoBpm }, { preserveHistory: true });
+    }
+    let result: AppliedToolResult | null = null;
+    try {
+        result = applyToolCall(call, null as never, registrarUnused, undefined, undefined, createArrangementPort());
+    } finally {
+        // An edit that did not apply takes the new song away again.
+        if (ownStep) {
+            if (result?.ok) useHistoryStore.getState().commit();
+            else useHistoryStore.getState().abort();
+        }
+    }
+    if (call.name === 'describe_arrangement' && result.data && typeof result.data === 'object') {
+        result.data = { ...(result.data as object), core: { notOnTheCore: CORE_SONG_LACKS } };
+    }
+    return result;
+}
+
+/** Timeline verbs and operations the song on the core does not hold: they would answer ok and change nothing that plays. */
+const VERBS_NOT_ON_CORE: Record<string, string> = {
+    setTrackGain: CORE_SONG_LACKS.mixer,
+    setTrackPan: CORE_SONG_LACKS.mixer,
+    setClipGain: 'Clip gain is not on the core yet.',
+    setClipEnvelope: 'Clip envelopes are not on the core yet.',
+    setClipFade: 'Clip fades are not on the core yet.',
+    setClipFades: 'Clip fades are not on the core yet.',
+    addAutomationLane: CORE_SONG_LACKS.automation,
+    removeAutomationLane: CORE_SONG_LACKS.automation,
+    setAutomationPoint: CORE_SONG_LACKS.automation,
+    removeAutomationPoint: CORE_SONG_LACKS.automation,
+    setAutomationRange: CORE_SONG_LACKS.automation,
+    setAutomationLaneState: CORE_SONG_LACKS.automation,
+    setAutomationLaneTarget: CORE_SONG_LACKS.automation,
+    setAutomationLaneInterp: CORE_SONG_LACKS.automation,
+};
+const OPS_NOT_ON_CORE: Record<string, string> = {
+    setTrackGain: CORE_SONG_LACKS.mixer,
+    setTrackPan: CORE_SONG_LACKS.mixer,
+    setAutomationPoints: CORE_SONG_LACKS.automation,
+    moveAutomationPoints: CORE_SONG_LACKS.automation,
+    setAutomationRange: CORE_SONG_LACKS.automation,
+    thinAutomation: CORE_SONG_LACKS.automation,
+    addAutomationPoint: CORE_SONG_LACKS.automation,
+    addAutomationPoints: CORE_SONG_LACKS.automation,
+    setLaneState: CORE_SONG_LACKS.automation,
+};
+
+/** Why an edit_timeline cannot be done on the core, for its first verb or op the song does not hold (inside a compound too), else null. */
+function notOnTheCore(args: EditTimelineArgs | undefined): string | null {
+    const verb = (verbs: readonly Verb[] | undefined): string | null => {
+        for (const v of verbs ?? []) {
+            if (v?.kind === 'compound') {
+                const inner = verb(v.verbs);
+                if (inner) return inner;
+            } else if (v && Object.hasOwn(VERBS_NOT_ON_CORE, v.kind)) return `${v.kind}: ${VERBS_NOT_ON_CORE[v.kind]}`;
+        }
+        return null;
+    };
+    const fromVerbs = verb(args?.verbs);
+    if (fromVerbs) return fromVerbs;
+    for (const op of args?.ops ?? []) {
+        if (op && Object.hasOwn(OPS_NOT_ON_CORE, op.op)) return `${op.op}: ${OPS_NOT_ON_CORE[op.op]}`;
+    }
+    return null;
+}
+
+// ---- one run for the two ways a call arrives -----------------------------------
+
+/**
+ * In the desktop app a tool call reaches the page twice: streamed (the
+ * transcript) and through the host bridge (whose answer the agent reads). On
+ * the core both are answered by ONE run: whichever comes first starts it and
+ * the other takes its result, so an edit is never applied twice and the agent
+ * hears what the engine said. Both ways carry the call's id when Pi gave one,
+ * and then only the run of that id answers; without an id on both sides, runs
+ * pair by the call's content, in order, call for call.
+ */
+interface Run {
+    key: string;
+    id?: string;
+    result: Promise<AppliedToolResult>;
+    taken: Set<'stream' | 'bridge'>;
+    at: number;
+}
+
+const runs: Run[] = [];
+/** A run nobody took within this long is let go of (the other way never came). */
+const RUN_KEPT_MS = 120_000;
+
+function keyOf(call: AgentToolCall): string {
+    return `${call.name}\u0000${stable(call.args ?? {})}`;
+}
+
+function stable(value: unknown): string {
+    if (Array.isArray(value)) return `[${value.map(stable).join(',')}]`;
+    if (value && typeof value === 'object') {
+        return `{${Object.keys(value).sort().map((k) => `${JSON.stringify(k)}:${stable((value as Record<string, unknown>)[k])}`).join(',')}}`;
+    }
+    return JSON.stringify(value) ?? 'null';
+}
+
+/**
+ * Answer a tool call that came `side`'s way: with the run the other way
+ * started, or a new one. `id` is the call's id (Pi's `toolCallId`) when known.
+ */
+export function runCoreTool(call: AgentToolCall, side: 'stream' | 'bridge', binding: CoreGraphBinding, now = Date.now(), id?: string): Promise<AppliedToolResult> {
+    while (runs.length && now - runs[0]!.at > RUN_KEPT_MS) runs.shift();
+    const key = keyOf(call);
+    // Two ids that differ are two calls, however alike: a call Pi aborted after
+    // it was streamed leaves a run no bridge request takes, and it answers no other.
+    const waiting = runs.find((run) => run.key === key && !run.taken.has(side) && (!id || !run.id || run.id === id));
+    if (waiting) {
+        waiting.taken.add(side);
+        if (waiting.taken.size === 2) runs.splice(runs.indexOf(waiting), 1);
+        return waiting.result;
+    }
+    const run: Run = { key, ...(id ? { id } : {}), result: applyCoreToolCall(call, binding), taken: new Set([side]), at: now };
+    runs.push(run);
+    return run.result;
+}
+
+/** For tests: forget the runs. */
+export function _resetCoreToolRuns(): void {
+    runs.length = 0;
+}
