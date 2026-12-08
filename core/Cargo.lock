@@ -152,15 +152,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "clack-common"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0ca905d78f46117492bce49e64a765f8b3f5c71794486a1369242721860e2640"
+dependencies = [
+ "bitflags",
+ "clap-sys",
+]
+
+[[package]]
 name = "clack-extensions"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6d97d8b4cab1975314c053b9ec35575c5cccd8c7b3db37b21cbe435be6174416"
 dependencies = [
  "bitflags",
- "clack-common",
- "clack-host",
- "clack-plugin",
+ "clack-common 0.1.1",
+ "clack-host 0.1.1",
+ "clack-plugin 0.1.1",
  "clap-sys",
 ]
 
@@ -170,8 +180,18 @@ version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0f0d9f10d8ea9b1b79863aefb41fb8eae144db8491557cc58f91e16c8be32e55"
 dependencies = [
- "clack-common",
- "clack-plugin",
+ "clack-common 0.1.1",
+ "clap-sys",
+]
+
+[[package]]
+name = "clack-host"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "103a00f784a6477d82dc4580ea125e875074729c2703ccb29e5e9fb40bea5308"
+dependencies = [
+ "clack-common 0.2.0",
+ "clack-plugin 0.2.0",
  "clap-sys",
  "libloading",
  "objc2-foundation",
@@ -183,7 +203,17 @@ version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2fa04a5185c367bfd5566e616c9c20cec2abaee9bf8a6060a3f6e44b505d5f32"
 dependencies = [
- "clack-common",
+ "clack-common 0.1.1",
+ "clap-sys",
+]
+
+[[package]]
+name = "clack-plugin"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d36954ed91d485b42f8329b12618e6ec398cc806a8e1f5ae8a50ccaba1d9b94f"
+dependencies = [
+ "clack-common 0.2.0",
  "clap-sys",
 ]
 
@@ -1185,8 +1215,8 @@ name = "oj-hosting"
 version = "0.0.0"
 dependencies = [
  "clack-extensions",
- "clack-host",
- "clack-plugin",
+ "clack-host 0.2.0",
+ "clack-plugin 0.1.1",
  "cmake",
  "libloading",
  "serde",
@@ -1200,7 +1230,7 @@ name = "oj-hosting-probes"
 version = "0.0.0"
 dependencies = [
  "clack-extensions",
- "clack-plugin",
+ "clack-plugin 0.1.1",
 ]
 
 [[package]]
@@ -1217,7 +1247,7 @@ name = "oj-plugtest"
 version = "0.0.0"
 dependencies = [
  "clack-extensions",
- "clack-plugin",
+ "clack-plugin 0.1.1",
  "libc",
 ]
 
