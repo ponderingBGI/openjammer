@@ -12,7 +12,7 @@ import { recoverFromStaleBundle } from './utils/staleBundleGuard'
 import './components/AppErrorBoundary.css'
 import { installE2EBridge } from './test/e2eBridge'
 import { PluginWindowShell } from './components/Plugins/PluginWindowShell'
-import { isCoreMode, isDesktopCore, readCoreTarget, type CoreTarget } from './core/coreSwitch'
+import { isCoreMode, isDesktopCore, isWebCore, readCoreTarget, type CoreTarget } from './core/coreSwitch'
 import { provideCoreParts } from './core/coreParts'
 import { useCoreRuntime } from './core/coreRuntime'
 
@@ -57,7 +57,7 @@ function mount() {
 
 /** Say why in the console and on screen too (CoreStatusHost). */
 function coreUnreachable(error: unknown) {
-  console.error('[core] the switch is on but the engine cannot be reached:', error)
+  console.error(isWebCore(window.location) ? '[core] the engine in this page did not start:' : '[core] the switch is on but the engine cannot be reached:', error)
   useCoreRuntime.setState({ status: 'closed', detail: error instanceof Error ? error.message : String(error) })
 }
 
@@ -73,6 +73,15 @@ if (isCoreMode() && isDesktopCore(window.location)) {
       core.followDesktopEngine(bridge, { open: (target) => core.openCoreMode(target).binding }).catch(coreUnreachable)
     })
     .catch(coreUnreachable)
+    .then(mount)
+} else if (isCoreMode() && isWebCore(window.location)) {
+  // The engine runs in this page (`?core=web`): nothing on the computer.
+  // Mounting does not wait for it; a failure to start it is said.
+  void import('./core/coreMode')
+    .then((core) => {
+      provideCoreParts(core.CORE_PARTS)
+      core.startWebCoreMode().catch(coreUnreachable)
+    }, coreUnreachable)
     .then(mount)
 } else if (isCoreMode()) {
   let target: CoreTarget | null = null

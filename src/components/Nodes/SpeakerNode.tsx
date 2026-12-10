@@ -46,6 +46,7 @@ import {
     type MeterHandle,
 } from '@openjammer/oj-ui';
 import { useGestureBracket } from './nodeControls';
+import { inWebCore } from '../../core/coreSwitch';
 import './SpeakerNode.css';
 
 interface SpeakerNodeProps {
@@ -172,6 +173,7 @@ export const SpeakerNode = memo(function SpeakerNode({
     const currentDevice = devices.find((d) => d.deviceId === currentDeviceId);
     const currentLabel = currentDevice?.label || 'Default Output';
     const isCurrentLowLatency = currentDevice?.isLowLatency || detectLowLatencyDevice(currentLabel);
+    const page = inWebCore();
 
     /**
      * The list the picker shows: the OS default first, then every enumerated
@@ -297,7 +299,8 @@ export const SpeakerNode = memo(function SpeakerNode({
             {/* The route, and what it costs. Facts, not controls — the quiet voice. */}
             <div ref={deviceSelectorRef} className="speaker-route">
                 <div className="speaker-route__row">
-                    <DeviceSelect
+                    {/* The engine in a page plays where the browser plays: there is no output to choose. */}
+                    {!page && <DeviceSelect
                         items={deviceItems}
                         value={currentDeviceId}
                         open={showDevices}
@@ -305,7 +308,7 @@ export const SpeakerNode = memo(function SpeakerNode({
                         onSelect={handleDeviceSelect}
                         ariaLabel="Speaker output device"
                         placeholder="Default Output"
-                    />
+                    />}
                     <IconButton
                         className="speaker-mute"
                         variant="node"
@@ -315,7 +318,7 @@ export const SpeakerNode = memo(function SpeakerNode({
                         icon={isMuted ? <IconMute size={18} /> : <IconSpeaker size={18} />}
                     />
                 </div>
-                {isCurrentLowLatency && (
+                {!page && isCurrentLowLatency && (
                     <div className="oj-node__meta">
                         <Chip tone="success">
                             <IconBolt size={12} aria-hidden="true" />
@@ -323,7 +326,7 @@ export const SpeakerNode = memo(function SpeakerNode({
                         </Chip>
                     </div>
                 )}
-                {!supportsSinkId && currentDeviceId !== 'default' && (
+                {!page && !supportsSinkId && currentDeviceId !== 'default' && (
                     <Callout variant="warning" title="Route not applied">
                         This browser plays to the system default only.
                     </Callout>

@@ -38,6 +38,7 @@ import {
 } from '@openjammer/oj-ui';
 import type { StatusPillStatus } from '@openjammer/oj-ui';
 import { useAudioStore, type LatencyClassification } from '../../store/audioStore';
+import { inWebCore } from '../../core/coreSwitch';
 import { classifyLatency } from '../../audio/executor/latency';
 import { detectLowLatencyDevice } from '../../utils/audioDeviceDetection';
 import { useCoreLive } from '../../core/coreLiveStore';
@@ -162,7 +163,8 @@ export function CoreAudioSettings() {
     // (another client, or a card that was lost and came back).
     const deviceInUse = `${audio?.device ?? ''}|${input?.device ?? ''}`;
     useEffect(() => {
-        if (live) void listDevices(session);
+        // A page has no devices to list: the browser's sound is its sound.
+        if (live && !inWebCore()) void listDevices(session);
     }, [live, session, deviceInUse]);
     useEffect(() => {
         void loadRemembered();
@@ -242,6 +244,48 @@ export function CoreAudioSettings() {
     const otherThanRemembered = remembered?.device && audio && audio.device !== remembered.device
         ? remembered.device
         : null;
+
+    // In a page the browser's sound is the sound: no device, buffer or rate to choose.
+    if (inWebCore()) {
+        return (
+            <div className="oj-set oj-aud">
+                <Surface className="oj-aud-hero" elevation="raised" radius="lg" role="status" aria-live="polite">
+                    {audio ? (
+                        <div className="oj-aud-hero-main">
+                            <div className="oj-aud-hero-state">
+                                <span className="oj-aud-ms">
+                                    <span className="oj-aud-ms-num">{Math.round(headline)}</span> ms
+                                </span>
+                                <StatusPill status={latencyStatus(classification)} className="oj-aud-verdict">
+                                    {LATENCY_VERDICT[classification]}
+                                </StatusPill>
+                            </div>
+                            <div className="oj-aud-hero-meta">
+                                <Chip hint={HINTS.pageOutput}>This browser</Chip>
+                                <Chip>{formatRate(audio.rate)}</Chip>
+                                {audio.muted && <Chip>Held</Chip>}
+                            </div>
+                        </div>
+                    ) : (
+                        <div className="oj-aud-hero-state">
+                            <Spinner size={18} />
+                        </div>
+                    )}
+                </Surface>
+                <section className="oj-set-section">
+                    <div className="oj-set-row">
+                        <div className="oj-set-row__text">
+                            <span className="oj-set-row__label">Key velocity</span>
+                        </div>
+                        <div className="oj-set-row__control oj-aud-slider">
+                            <Slider aria-label="Key velocity" min={0.05} max={1} step={0.05} value={velocity} onChange={setVelocity} />
+                            <output className="oj-set-value">{Math.round(velocity * 100)}%</output>
+                        </div>
+                    </div>
+                </section>
+            </div>
+        );
+    }
 
     return (
         <div className="oj-set oj-aud">

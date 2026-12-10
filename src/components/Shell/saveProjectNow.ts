@@ -10,7 +10,7 @@
  */
 
 import { toast } from 'sonner';
-import { isCoreMode } from '../../core/coreSwitch';
+import { inWebCore, isCoreMode } from '../../core/coreSwitch';
 import { savePluginStates } from '../../core/corePlugins';
 import { collectSaveData } from '../../persistence/collectSaveData';
 import { useProjectStore } from '../../store/projectStore';
@@ -24,6 +24,8 @@ import { requestNewProject } from './newProjectDialog';
  */
 export function engineKeepsThePatch(): boolean {
     if (!isCoreMode()) return false;
+    // The engine in the page keeps every edit and its versions by itself: there is nothing to save, and nothing to say.
+    if (inWebCore()) return true;
     void savePluginStates().then(({ saved, failed, unreachable }) => {
         if (unreachable) {
             toast.warning('Not saved: the engine is not connected', { id: 'core-save', description: 'Each edit it took is in the patch already. Plugin settings are kept once it is back: save again then.' });

@@ -26,6 +26,7 @@ import { useCoreLive } from '../../core/coreLiveStore';
 import { loadBlob, WAV_KINDS, type SampleLoad } from '../../core/coreSamples';
 import { splitRef, type Kind, type KindPort } from '../../core/protocol';
 import { useCoreRuntime } from '../../core/coreRuntime';
+import { inWebCore } from '../../core/coreSwitch';
 import { readout } from '../../core/readout';
 import { triggerInputs, triggerValue } from '../../core/projection';
 import { useCoreValue } from '../../core/useCoreValue';
@@ -97,6 +98,21 @@ function ColourRow({ node, port, value }: { node: GraphNode; port: KindPort; val
             }}
         />
     </label>;
+}
+
+/**
+ * The inputs that choose a device of the computer: no control for them on the
+ * engine in a page, which opens none (the browser's MIDI reaches a node from
+ * its MIDI button, and a page hears no input).
+ */
+const DEVICE_INPUTS: Readonly<Record<string, readonly string[]>> = {
+    'midi.in': ['device', 'name'],
+    'audio.in': ['channel'],
+};
+
+/** Whether an input of a kind has no control here: one that chooses a device, in a page. */
+function deviceInput(kind: string, name: string): boolean {
+    return inWebCore() && (DEVICE_INPUTS[kind]?.includes(name) ?? false);
 }
 
 /** What a file input offers for a kind's bytes. */
@@ -247,14 +263,14 @@ export function CoreFace({ node, manifest, kind }: { node: GraphNode; manifest: 
     const shown = useMemo<PluginManifest>(
         () => {
             const face = new Set(faceKey.split(','));
-            const hide = (name: string) => name in driven || panelDraws(kind.id, name) || folded(kind.id, name) || (kind.plugin && (PLUGIN_OWN.has(name) || !face.has(name)));
+            const hide = (name: string) => name in driven || panelDraws(kind.id, name) || folded(kind.id, name) || deviceInput(kind.id, name) || (kind.plugin && (PLUGIN_OWN.has(name) || !face.has(name)));
             return { ...manifest, params: manifest.params.map((param) => (hide(param.name) ? { ...param, hidden: true } : param)) };
         },
         // eslint-disable-next-line react-hooks/exhaustive-deps -- drivenKey is the content of `driven`
         [manifest, drivenKey, kind.id, faceKey],
     );
-    const more = kind.in.filter((port) => folded(kind.id, port.name) && !(port.name in driven));
-    const rows = kind.in.filter((port) => (isTextInput(port) || isColourInput(port)) && !(port.name in driven) && !(kind.plugin && PLUGIN_OWN.has(port.name)));
+    const more = kind.in.filter((port) => folded(kind.id, port.name) && !(port.name in driven) && !deviceInput(kind.id, port.name));
+    const rows = kind.in.filter((port) => (isTextInput(port) || isColourInput(port)) && !(port.name in driven) && !deviceInput(kind.id, port.name) && !(kind.plugin && PLUGIN_OWN.has(port.name)));
     // A plugin's state is saved from its panel, not loaded from a file.
     const blobs = kind.in.filter((port) => isBytesInput(port) && !(port.name in driven) && !panelDraws(kind.id, port.name) && !(kind.plugin && port.name === 'state'));
     return <div className="core-face">

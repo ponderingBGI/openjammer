@@ -17,6 +17,7 @@ import { dropOnCanvas } from './coreLibrary';
 import { toggleCoreTransport, usePillTransport } from './coreTransport';
 
 export { openCoreMode, startCoreMode } from './coreGraph';
+export { startWebCoreMode } from './web/webCoreMode';
 export { followDesktopEngine } from './desktopEngine';
 export { tauriBridge } from './desktopBridge';
 

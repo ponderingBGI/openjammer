@@ -16,8 +16,9 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
-import { Hint, IconButton, Kbd, setExplainMode, useHintState, useModalOpen } from '@openjammer/oj-ui';
+import { Chip, Hint, IconButton, Kbd, setExplainMode, useHintState, useModalOpen } from '@openjammer/oj-ui';
 import { HINTS } from '../../hints';
+import { inWebCore } from '../../core/coreSwitch';
 import { useAudioStore } from '../../store/audioStore';
 import { useOnboardingStore } from '../../store/onboardingStore';
 import './HelpPanel.css';
@@ -118,7 +119,9 @@ export function HelpPanel() {
 
     // The thing under the pointer, unless it is this panel's own close button.
     // A control that left the page (the "?" that opened this) explains nothing.
-    const pointed = target && target.element.isConnected && !target.element.closest('.oj-help') ? target : null;
+    // The page chip in the head is the exception: its words are what it is for.
+    const own = (element: HTMLElement) => element.closest('.oj-help') && !element.closest('.oj-help__page');
+    const pointed = target && target.element.isConnected && !own(target.element) ? target : null;
 
     return (
         <aside
@@ -179,6 +182,17 @@ export function HelpPanel() {
                         </ul>
                     )}
                 </>
+            )}
+
+            {/* Last, where the card is anchored: pointing at it changes the card above it, never where it is. */}
+            {inWebCore() && (
+                <div className="oj-help__foot">
+                    <Hint {...HINTS.pageCannot}>
+                        <span className="oj-help__page" data-testid="help-page-cannot" tabIndex={0}>
+                            <Chip>In a browser</Chip>
+                        </span>
+                    </Hint>
+                </div>
             )}
         </aside>
     );

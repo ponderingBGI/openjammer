@@ -35,7 +35,7 @@ import { useAudioStore } from '../store/audioStore';
 import { registerHistoryDriver, useHistoryStore, type EditVerb, type HistoryEntry } from '../store/historyStore';
 import { useUIFeedbackStore } from '../store/uiFeedbackStore';
 import { logger } from '../utils/log';
-import { CoreSession, type CoreEditResult, type CoreStatus } from './CoreSession';
+import { CoreSession, type CoreEditResult, type CoreStatus, type SocketFactory } from './CoreSession';
 import { useCoreRuntime } from './coreRuntime';
 import { attachCoreLive } from './coreLiveStore';
 import { attachCorePlugins } from './corePlugins';
@@ -1409,15 +1409,18 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
  * is there at once, so a newer door can retarget it before the first
  * conversation got anywhere; `connected` settles when that one does.
  */
-export function openCoreMode(target: CoreTarget): { binding: CoreGraphBinding; connected: Promise<void> } {
-    const session = new CoreSession({ url: target.url, word: target.word });
+export function openCoreMode(target: CoreTarget, socket?: SocketFactory): { binding: CoreGraphBinding; connected: Promise<void> } {
+    // An engine in this page (`socket` given) is this page's alone: it never
+    // reconnects to another door, and no other page can join it.
+    const inPage = socket !== undefined;
+    const session = new CoreSession({ url: target.url, word: target.word, ...(inPage ? { socket, reconnect: false } : {}) });
     const binding = attachCoreGraph(session);
     // Who else is on this engine: shown on the canvas and in the collaboration control.
     const leavePresence = attachCorePresence(session, {
-        link: (on) => pageLink(on, typeof window === 'undefined' ? null : window.location, inDesktopCore()),
+        link: (on) => (inPage ? null : pageLink(on, typeof window === 'undefined' ? null : window.location, inDesktopCore())),
     });
     // A page on another computer linked to this patch (`coreRemote.ts`): only when the person asks.
-    const leaveRemote = attachCoreRemote(session);
+    const leaveRemote = inPage ? () => {} : attachCoreRemote(session);
     const detachGraph = binding.detach.bind(binding);
     binding.detach = () => {
         leaveRemote();

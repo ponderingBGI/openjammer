@@ -17,7 +17,8 @@ pub mod input;
 pub mod kinds;
 pub mod layout;
 pub mod midi;
-pub mod notes;
+/// Notes played live (`keys.in`, `midi.in`): shared with the core in a page.
+pub use oj_notes as notes;
 pub mod play;
 pub mod plugins;
 pub mod png;

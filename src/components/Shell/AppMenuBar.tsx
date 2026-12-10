@@ -25,7 +25,8 @@ import { keyComboToString, useKeybindingsStore } from '../../store/keybindingsSt
 import { Button, Callout, Input } from '@openjammer/oj-ui';
 import { useConfirmFocus } from './confirmFocus';
 import { engineKeepsThePatch } from './saveProjectNow';
-import { inDesktopCore, isCoreMode } from '../../core/coreSwitch';
+import { inDesktopCore, inWebCore, isCoreMode } from '../../core/coreSwitch';
+import { useWebProject } from '../../core/web/webProjectStore';
 import { oneAtATime } from '../../core/oneAtATime';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { desktopProjects, exportDesktopProject, openRecentDesktopProject, type DesktopProjects } from '../../core/desktopBridge';
@@ -220,6 +221,12 @@ export function AppMenuBar() {
     // The desktop app on the core (`?core=1&desktop=1`): a project is a folder
     // the app serves with `oj serve`, chosen in the system's folder chooser.
     const desktopCore = inDesktopCore();
+    // The engine in the page (`?core=web`): its projects are the page's own, saved as they are edited.
+    const webCore = inWebCore();
+    const webActions = useWebProject((s) => s.actions);
+    const webRecent = useWebProject((s) => s.recent);
+    const webOldSong = useWebProject((s) => s.oldSong);
+    const webExamples = useWebProject((s) => s.examples);
     const askProject = askDesktopProjectOrSay;
     // On the core (browser or desktop) the File menu imports old projects into
     // the served patch and exports the patch as a core project folder.
@@ -622,8 +629,52 @@ export function AppMenuBar() {
     // Close is offered while the app serves anything but the default project.
     const desktopCanClose = desktopCore && !!servedPatch && !!desktopList && servedPatch !== desktopList.default;
 
+    const webRecentItems: MenuItemOrSeparator[] = webRecent.length > 0
+        ? webRecent.map((project) => ({
+            id: `recent-${project.id}`,
+            label: project.name,
+            onClick: () => { void webActions?.open(project.id).catch((err: unknown) => console.warn(`[core] ${project.name} did not open:`, err)); },
+        }))
+        : [{ id: 'no-recent', label: '(No recent projects)', disabled: true, onClick: () => {} }];
+
     // Menu definitions
-    const fileMenuItems: MenuItemOrSeparator[] = [
+    const fileMenuItems: MenuItemOrSeparator[] = webCore ? [
+        // The engine in the page: no folders and no Save; every edit is kept as it is made.
+        ...(webActions ? [
+            {
+                id: 'new-project',
+                label: 'New Project',
+                shortcut: `${cmdKey}+Shift+N`,
+                onClick: handleNewProject,
+            },
+            ...(webExamples.length ? [{
+                id: 'new-from-example',
+                label: 'New from Example',
+                submenu: webExamples.map((name) => ({
+                    id: `example-${name}`,
+                    label: name[0]!.toUpperCase() + name.slice(1),
+                    onClick: () => { void webActions.createFrom(name).catch((err: unknown) => console.warn(`[core] the example ${name} did not open:`, err)); },
+                })),
+            }] : []),
+            { type: 'separator' as const },
+            {
+                id: 'recent-projects',
+                label: 'Recent Projects',
+                submenu: webRecentItems,
+            },
+            ...(webOldSong ? [{
+                id: 'import-old-song',
+                label: 'Import Old Song',
+                onClick: () => { void webActions.importOld().catch((err: unknown) => console.warn('[core] the old song was not brought in:', err)); },
+            }] : []),
+            { type: 'separator' as const },
+        ] as MenuItemOrSeparator[] : []),
+        {
+            id: 'export',
+            label: 'Export Patch Folder...',
+            onClick: handleExportCore,
+        },
+    ] : [
         // Desktop on the core: the app serves a project folder.
         ...(desktopCore ? [
             {

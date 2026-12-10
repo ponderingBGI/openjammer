@@ -14,6 +14,7 @@
 import { classifyLatency, type LatencyClassification } from '../audio/executor/latency';
 import { detectLowLatencyDevice } from '../utils/audioDeviceDetection';
 import { PROTOCOL_VERSION, type CoreSession, type CoreStatus } from './CoreSession';
+import { inWebCore } from './coreSwitch';
 import { formatRate, parseAudioLine, parseInputLine, type CoreAudio, type CoreInput, type CorePlugin } from './coreLive';
 import type { DesktopEngineStatus } from './desktopEngine';
 import { unquoteText, type Kind } from './protocol';
@@ -263,7 +264,10 @@ export function coreHealthView(facts: CoreFacts, version: string): { verdict: He
                 variant: 'danger',
                 title: `${Math.round(heard)} ms is too much to play against`,
                 subtitle: 'Running, but the delay is audible.',
-                detail: 'Turn on Low latency in Settings → Audio, use wired headphones, and prefer a USB interface.',
+                // A page has no low latency setting and no card to choose: the browser sets its delay.
+                detail: inWebCore()
+                    ? 'The browser sets this delay. The desktop app plays tighter.'
+                    : 'Turn on Low latency in Settings → Audio, use wired headphones, and prefer a USB interface.',
             };
         }
         if (safe) {
@@ -287,9 +291,13 @@ export function coreHealthView(facts: CoreFacts, version: string): { verdict: He
                 variant: 'warning',
                 title: 'Playable, with room to improve',
                 subtitle: 'Everything works; one thing is slower than it could be.',
-                detail: audio.underruns > 0
-                    ? 'The card was given silence a few times because the engine was late. A longer buffer in Settings → Audio avoids it.'
-                    : 'The latency is usable but not tight. Settings → Audio has the fastest path.',
+                detail: inWebCore()
+                    ? audio.underruns > 0
+                        ? 'The browser was late a few times. Fewer open tabs, or the desktop app, avoid it.'
+                        : 'The latency is usable but not tight. The desktop app has the fastest path.'
+                    : audio.underruns > 0
+                        ? 'The card was given silence a few times because the engine was late. A longer buffer in Settings → Audio avoids it.'
+                        : 'The latency is usable but not tight. Settings → Audio has the fastest path.',
             };
         }
         return {
@@ -309,5 +317,7 @@ export function coreAboutLines(facts: Pick<CoreFacts, 'status' | 'kinds' | 'engi
     const kinds = facts.kinds
         ? `${facts.kinds.shipped} shipped, ${facts.kinds.plugins} ${facts.kinds.plugins === 1 ? 'plugin' : 'plugins'}, ${facts.kinds.other} of your own`
         : null;
-    return { engine: `Core, protocol ${PROTOCOL_VERSION}, ${state}${safe}`, kinds };
+    // The engine in a page runs in this tab, not as a program of its own.
+    const where = inWebCore() ? 'Core in this page' : 'Core';
+    return { engine: `${where}, protocol ${PROTOCOL_VERSION}, ${state}${safe}`, kinds };
 }

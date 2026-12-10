@@ -1,0 +1,232 @@
+/**
+ * The engine in a page, on the audio thread (plan step A13): `oj-web` and the
+ * kinds' modules run here, block by block, and every client of the page
+ * talks to them over a `MessagePort` in the lines of `oj serve`'s door
+ * (`webDoor.ts`).
+ *
+ * This scope has no `fetch`, no `importScripts` and no sockets: the engine
+ * can reach nothing outside the page. The bytes it runs come from the main
+ * thread (`webCore.ts`), which fetched them from the page's own origin and
+ * checked each against its hash. They come as bytes, not compiled modules:
+ * Chromium drops a message holding a `WebAssembly.Module` on its way into a
+ * worklet when the page is cross-origin isolated, without a word.
+ *
+ * Messages on the node's port, from the main thread:
+ *   { type: 'boot', engine, kinds, start, peer, readOnly, word, latencyMs }
+ *   { type: 'connect', port }    a client's port; its lines go through a door
+ *   { type: 'sound', running, latencyMs }
+ *   { type: 'snapshot', ask }    the patch and layout now, for a version
+ *   { type: 'restore', ask, patch, layout }    go back to a version, as an edit
+ *   { type: 'give', hash, bytes }    a blob's bytes the patch names, from the project's files
+ *   { type: 'answered', ask, answer }    the answer to an `aside` request
+ * and to it:
+ *   { type: 'booted', problems, stamped } | { type: 'failed', reasons }
+ *                                `failed` also comes later, once, if the engine stops (a trap):
+ *                                from then on every block is silence, every request is refused
+ *                                with why, and every question asked of it is answered with `why`
+ *   { type: 'keep', stamped }    an edit's stamped lines, to append to the project's log
+ *   { type: 'snapshot', ask, patch, layout }    the answer to `snapshot`; with
+ *                                no `ask`, the project just before a destructive edit
+ *   { type: 'restored', ask, why }    the answer to `restore`; `why` is null when it was done
+ *   { type: 'snapshot', ask, why }    `snapshot` asked of an engine that is not up or stopped
+ *   { type: 'aside', ask, line, context }    a request about blobs, for the main thread to answer
+ *   { type: 'lacking', hashes }    the patch names blobs the engine lacks; `booted` says them too
+ */
+
+import { bootProject, type ProjectStart } from './webBoot';
+import { WebHub, lackingOf, servePort, snapshotOf } from './webDoor';
+import type { BlobAnswer } from './webBlobs';
+import { BLOCK, GuardedEngine, WebEngine, type WebKind } from './webEngine';
+
+/**
+ * The AudioWorklet's own globals, read from the scope rather than declared
+ * globally, so that this file needs no declarations of another worklet's.
+ */
+interface WorkletScope {
+    AudioWorkletProcessor: new () => { readonly port: MessagePort };
+    registerProcessor(name: string, processor: new () => unknown): void;
+    sampleRate: number;
+}
+const scope = globalThis as unknown as WorkletScope;
+
+interface Boot {
+    type: 'boot';
+    engine: ArrayBuffer;
+    kinds: WebKind[];
+    start: ProjectStart;
+    peer: string;
+    readOnly: boolean;
+    word: string;
+    latencyMs: number;
+}
+
+type Message =
+    | Boot
+    | { type: 'connect'; port: MessagePort }
+    | { type: 'sound'; running: boolean; latencyMs: number }
+    | { type: 'snapshot'; ask: number }
+    | { type: 'restore'; ask: number; patch: string; layout: string }
+    | { type: 'give'; hash: string; bytes: Uint8Array }
+    | { type: 'answered'; ask: number; answer: BlobAnswer };
+
+/** A destructive edit keeps the project from before it at most this often, so one delete of many nodes is one version. */
+const BEFORE_EVERY_MS = 5_000;
+
+/** What a stopped engine gives: made once, since `process` makes nothing. */
+const NOTHING = new Float32Array(0);
+
+class OjWebProcessor extends scope.AudioWorkletProcessor {
+    private engine: GuardedEngine | null = null;
+    /** Why the engine stopped or did not start, once it did. */
+    private why: string | null = null;
+    private hub: WebHub | null = null;
+    private played = 0;
+    private running = false;
+    private latencyMs = 0;
+    /** Requests about blobs sent to the main thread, waiting for their answer. */
+    private asked = new Map<number, (answer: BlobAnswer) => void>();
+    private asks = 0;
+    /** Clients that connected before the engine was up: they are let in once it is. */
+    private waiting: MessagePort[] = [];
+
+    constructor() {
+        super();
+        this.port.onmessage = (event: MessageEvent<Message>) => {
+            try {
+                this.message(event.data);
+            } catch (error) {
+                // Nothing here throws but the engine; a message that finds it broken stops it.
+                if (this.engine) this.engine.stop(error);
+                else this.stopped(error instanceof Error ? error.message : String(error));
+            }
+        };
+    }
+
+    /** The engine stopped, or never started: say it once, and answer everyone who waits. */
+    private stopped(why: string): void {
+        if (this.why !== null) return;
+        this.why = why;
+        this.port.postMessage({ type: 'failed', reasons: [why] });
+        for (const resolve of this.asked.values()) resolve({ text: `why ${why}\nrefused` });
+        this.asked.clear();
+        for (const port of this.waiting) port.close();
+        this.waiting = [];
+    }
+
+    private message(data: Message): void {
+        if (data.type === 'boot') this.boot(data);
+        else if (data.type === 'connect') this.connect(data.port);
+        else if (data.type === 'sound') {
+            const changed = this.running !== data.running;
+            this.running = data.running;
+            this.latencyMs = data.latencyMs;
+            if (changed) this.hub?.soundChanged();
+        } else if (data.type === 'snapshot') {
+            // Taken first, then checked: a snapshot of an engine that stopped while saying it is no snapshot.
+            const taken = this.engine && this.why === null ? snapshotOf(this.engine) : null;
+            if (taken && this.why === null) this.port.postMessage({ type: 'snapshot', ask: data.ask, ...taken });
+            else this.port.postMessage({ type: 'snapshot', ask: data.ask, why: this.why ?? 'the engine is not up' });
+        } else if (data.type === 'give') {
+            const said = this.engine?.give(data.hash, data.bytes) ?? 'refused';
+            if (said !== 'ok') this.port.postMessage({ type: 'problem', text: `blob ${data.hash}: ${said.replace(/\nrefused$/, '')}` });
+        } else if (data.type === 'answered') {
+            this.asked.get(data.ask)?.(data.answer);
+            this.asked.delete(data.ask);
+        } else if (data.type === 'restore') {
+            const why = this.why ?? (this.hub ? this.hub.restore(data.patch, data.layout) : 'the engine is not up');
+            this.port.postMessage({ type: 'restored', ask: data.ask, why });
+        }
+    }
+
+    private boot(boot: Boot): void {
+        try {
+            const raw = new WebEngine(boot.engine);
+            const problems = raw.loadKinds(boot.kinds);
+            const booted = bootProject(raw, boot.start, boot.peer, scope.sampleRate);
+            // From here on the engine is asked only through its guard: a trap stops it for good, and says so.
+            const engine = new GuardedEngine(raw, (why) => this.stopped(why));
+            problems.push(...booted.problems);
+            let running = booted.running;
+            let before = -Infinity;
+            this.engine = engine;
+            this.latencyMs = boot.latencyMs;
+            this.hub = new WebHub(
+                engine,
+                boot.word,
+                () => ({ rate: scope.sampleRate, running: this.running, latencyMs: this.latencyMs, played: this.played }),
+                {
+                    readOnly: boot.readOnly,
+                    keep: (stamped) => this.port.postMessage({ type: 'keep', stamped }),
+                    // A patch that did not compile runs once an edit mends it.
+                    edited: () => {
+                        if (!running) running = engine.say(`run ${scope.sampleRate}`).endsWith('ok');
+                    },
+                    aside: (line, context) =>
+                        new Promise<BlobAnswer>((resolve) => {
+                            const ask = ++this.asks;
+                            this.asked.set(ask, resolve);
+                            this.port.postMessage({ type: 'aside', ask, line, context });
+                        }),
+                    lacking: (hashes) => this.port.postMessage({ type: 'lacking', hashes }),
+                    before: () => {
+                        const now = Date.now();
+                        if (now - before < BEFORE_EVERY_MS) return;
+                        before = now;
+                        // As for `snapshot`: one taken while the engine stopped is not posted.
+                        const taken = snapshotOf(engine);
+                        if (this.why === null) this.port.postMessage({ type: 'snapshot', ...taken });
+                    },
+                },
+            );
+            this.port.postMessage({ type: 'booted', problems, stamped: booted.stamped, lacking: lackingOf(engine) });
+            for (const port of this.waiting) this.connect(port);
+            this.waiting = [];
+        } catch (error) {
+            this.engine = null;
+            this.hub = null;
+            this.stopped(error instanceof Error ? error.message : String(error));
+        }
+    }
+
+    private connect(port: MessagePort): void {
+        const hub = this.hub;
+        if (this.why !== null) {
+            // No engine to talk to: the client hears its channel close.
+            port.close();
+            return;
+        }
+        if (!hub) {
+            this.waiting.push(port);
+            return;
+        }
+        servePort(hub, port);
+    }
+
+    process(_inputs: Float32Array[][], outputs: Float32Array[][]): boolean {
+        const engine = this.engine;
+        const out = outputs[0];
+        if (!engine || !out?.length) return true;
+        const frames = Math.min(out[0]!.length, BLOCK);
+        // Null once the engine stopped: silence, and the page was told.
+        const heard = engine.block(frames);
+        const samples = heard?.samples ?? NOTHING;
+        const channels = heard?.channels ?? 0;
+        // Held (`audio mute`): the patch runs on, the page hears silence.
+        const silent = !channels || this.hub!.muted;
+        for (let c = 0; c < out.length; c++) {
+            const channel = out[c]!;
+            if (silent) {
+                channel.fill(0);
+                continue;
+            }
+            // A mono patch is heard on both sides; more channels than the page has are left out.
+            const from = Math.min(c, channels - 1);
+            for (let f = 0; f < frames; f++) channel[f] = samples[f * channels + from]!;
+        }
+        this.played += frames;
+        this.hub?.tick(frames, scope.sampleRate);
+        return true;
+    }
+}
+
+scope.registerProcessor('oj-web', OjWebProcessor);

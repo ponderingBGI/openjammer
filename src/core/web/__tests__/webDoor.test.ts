@@ -1,0 +1,298 @@
+/**
+ * The door of the engine in a page, with a stand-in engine: what it passes
+ * through, what it tells every client, what it refuses.
+ */
+
+import { describe, expect, it } from 'vitest';
+import { READ_ONLY, TOLD_HZ, WATCH_HZ, WebHub, snapshotOf, type Engine, type WebSound } from '../webDoor';
+import type { BlobAnswer, BlobContext } from '../webBlobs';
+import type { Stamped } from '../webLog';
+
+/** An engine that answers from a table and remembers what it was asked. */
+function engine(answers: Record<string, string | (() => string)>): Engine & { asked: string[] } {
+    const asked: string[] = [];
+    return {
+        asked,
+        say(text) {
+            asked.push(text);
+            const answer = answers[text] ?? answers[text.split(/\s/)[0]!];
+            if (answer === undefined) return `why not in the table: ${text}\nrefused`;
+            return typeof answer === 'function' ? answer() : answer;
+        },
+    };
+}
+
+const SOUND: WebSound = { rate: 48000, running: true, latencyMs: 12.3, played: 4800 };
+
+/** A client of a hub: what it heard, line by line. */
+function client(hub: WebHub, word = 'w') {
+    const heard: string[] = [];
+    let closed = false;
+    const door = hub.connect(
+        (text) => heard.push(...text.split('\n')),
+        () => (closed = true),
+    );
+    door.hear(`hello oj 1 ${word}`);
+    return { heard, door, closed: () => closed, say: (line: string) => door.hear(line) };
+}
+
+describe('WebHub', () => {
+    it('greets a client with the word and turns away one without it', () => {
+        const hub = new WebHub(engine({}), 'w', () => SOUND);
+        const good = client(hub);
+        expect(good.heard).toEqual(['ok oj 1']);
+        const bad = client(hub, 'guess');
+        expect(bad.heard).toEqual(['refused']);
+        expect(bad.closed()).toBe(true);
+    });
+
+    it('tells every client an op the engine took, and answers the asker with its undo', () => {
+        const hub = new WebHub(engine({ set: 'undo set osc.level 0.4\nstamped x\nok' }), 'w', () => SOUND);
+        const a = client(hub);
+        const b = client(hub);
+        a.say('set osc.level 0');
+        expect(a.heard.slice(1)).toEqual(['op set osc.level 0', 'undo set osc.level 0.4', 'ok']);
+        expect(b.heard.slice(1)).toEqual(['op set osc.level 0']);
+    });
+
+    it('tells a layout op as a layout line, and what a swap dropped as ops of their own', () => {
+        const hub = new WebHub(
+            engine({ 'layout node osc place x=1 y=2': 'undo del osc\nok', 'kind osc audio.sine': 'undo kind osc audio.saw\nop unset osc.cutoff\nok' }),
+            'w',
+            () => SOUND,
+        );
+        const a = client(hub);
+        a.say('layout node osc place x=1 y=2');
+        a.say('kind osc audio.sine');
+        expect(a.heard.slice(1)).toEqual([
+            'layout node osc place x=1 y=2',
+            'undo del osc',
+            'ok',
+            'op kind osc audio.sine',
+            'op unset osc.cutoff',
+            'undo kind osc audio.saw',
+            'ok',
+        ]);
+    });
+
+    it('tells no one of an op the engine refused', () => {
+        const hub = new WebHub(engine({ del: 'why no node x\nrefused' }), 'w', () => SOUND);
+        const a = client(hub);
+        const b = client(hub);
+        a.say('del x');
+        expect(a.heard.slice(1)).toEqual(['why no node x', 'refused']);
+        expect(b.heard.slice(1)).toEqual([]);
+    });
+
+    it('marks every kind as shipped: a page holds only the kinds that came with it', () => {
+        const hub = new WebHub(engine({ kinds: 'kind {"id":"audio.out","dir":null,"in":[],"out":[]}\nok' }), 'w', () => SOUND);
+        const a = client(hub);
+        a.say('kinds');
+        expect(a.heard.slice(1)).toEqual(['kind {"id":"audio.out","dir":null,"in":[],"out":[],"shipped":true}', 'ok']);
+    });
+
+    it('refuses what it does not do, with a reason, and asks the engine nothing', () => {
+        const fake = engine({});
+        const hub = new WebHub(fake, 'w', () => SOUND);
+        const a = client(hub);
+        for (const line of ['song', 'devices', 'render 1 out.wav', 'sync', 'audio device "USB"', 'patch extra']) a.say(line);
+        const refused = a.heard.filter((l) => l === 'refused');
+        expect(refused).toHaveLength(6);
+        expect(a.heard.filter((l) => l.startsWith('why ')).length).toBe(6);
+        expect(fake.asked).toEqual([]);
+    });
+
+    it('says the page’s sound for audio, held while the page has not started it', () => {
+        let sound = { ...SOUND, running: false };
+        const hub = new WebHub(engine({}), 'w', () => sound);
+        const a = client(hub);
+        a.say('audio');
+        expect(a.heard[1]).toMatch(/^audio device="This browser" rate=48000 .*latency_ms=12.3 played=4800 .*muted=yes$/);
+        sound = SOUND;
+        a.say('audio');
+        expect(a.heard[3]).toMatch(/^audio device="This browser" .*muted=no$/);
+    });
+
+    it('mutes and unmutes the page, telling everyone', () => {
+        const hub = new WebHub(engine({}), 'w', () => SOUND);
+        const a = client(hub);
+        const b = client(hub);
+        a.say('audio mute');
+        expect(hub.muted).toBe(true);
+        expect(a.heard.slice(1)).toEqual(['audio muted', 'ok']);
+        expect(b.heard.slice(1)).toEqual(['audio muted']);
+        a.say('audio');
+        expect(a.heard.at(-2)).toMatch(/muted=yes$/);
+        a.say('audio unmute');
+        expect(hub.muted).toBe(false);
+        expect(b.heard.at(-1)).toBe('audio unmuted');
+    });
+
+    it('reads watched outputs again as time passes and tells only a change', () => {
+        let value = '0.5';
+        const hub = new WebHub(engine({ 'watch lfo.value': () => `value lfo.value ${value}\nok` }), 'w', () => SOUND);
+        const a = client(hub);
+        a.say('watch lfo.value');
+        expect(a.heard.slice(1)).toEqual(['value lfo.value 0.5', 'ok']);
+        hub.tick(48000 / WATCH_HZ, 48000);
+        expect(a.heard).toHaveLength(3);
+        value = '0.75';
+        hub.tick(48000 / WATCH_HZ, 48000);
+        expect(a.heard.at(-1)).toBe('value lfo.value 0.75');
+        a.say('unwatch lfo.value');
+        value = '1';
+        hub.tick(48000 / WATCH_HZ, 48000);
+        expect(a.heard.at(-1)).toBe('ok');
+    });
+
+    it('passes on what the running patch said', () => {
+        const hub = new WebHub(engine({ told: 'print p hello\nfailed node x was silenced\nok' }), 'w', () => SOUND);
+        const a = client(hub);
+        hub.tick(48000 / TOLD_HZ, 48000);
+        expect(a.heard.slice(1)).toEqual(['print p hello', 'failed node x was silenced']);
+    });
+
+    it('lets a client go on bye, and tells it nothing after', () => {
+        const hub = new WebHub(engine({ set: 'undo unset a.b\nok' }), 'w', () => SOUND);
+        const a = client(hub);
+        const b = client(hub);
+        a.say('bye');
+        expect(a.closed()).toBe(true);
+        b.say('set a.b 1');
+        expect(a.heard).toEqual(['ok oj 1']);
+    });
+
+    it('gives the stamps of each edit to be kept, and none of them to a client', () => {
+        const kept: Stamped[] = [];
+        let edited = 0;
+        const hub = new WebHub(engine({ set: 'undo set osc.level 0.4\nstamped 1@p set osc.level 0\nok', layout: 'undo layout del osc\nlayout stamped 2@p node osc place x=1 y=2\nok' }), 'w', () => SOUND, {
+            keep: (stamped) => kept.push(stamped),
+            edited: () => edited++,
+        });
+        const a = client(hub);
+        a.say('set osc.level 0');
+        a.say('layout node osc place x=1 y=2');
+        expect(a.heard.join('\n')).not.toMatch(/stamped/);
+        expect(kept).toEqual([
+            { patch: ['1@p set osc.level 0'], layout: [] },
+            { patch: [], layout: ['2@p node osc place x=1 y=2'] },
+        ]);
+        expect(edited).toBe(2);
+    });
+
+    it('refuses every edit of a project open in another tab, and asks the engine nothing', () => {
+        const table = engine({ set: 'undo set osc.level 0.4\nok', patch: 'is node osc audio.saw\nok' });
+        const hub = new WebHub(table, 'w', () => SOUND, { readOnly: true });
+        const a = client(hub);
+        a.say('set osc.level 0');
+        a.say('layout tidy');
+        a.say('patch');
+        expect(a.heard.slice(1)).toEqual([`why ${READ_ONLY}`, 'refused', `why ${READ_ONLY}`, 'refused', 'is node osc audio.saw', 'ok']);
+        expect(table.asked).toEqual(['patch']);
+        expect(hub.restore('node a audio.saw\n', '')).toBe(READ_ONLY);
+    });
+
+    it('lets the project be kept from before an edit that takes something away', () => {
+        const order: string[] = [];
+        const table = engine({ del: () => (order.push('del'), 'undo node osc audio.saw\nok'), set: () => (order.push('set'), 'ok') });
+        const hub = new WebHub(table, 'w', () => SOUND, { before: () => order.push('before') });
+        const a = client(hub);
+        a.say('set osc.level 0');
+        a.say('del osc');
+        a.say('layout del osc');
+        expect(order).toEqual(['set', 'before', 'del']);
+    });
+
+    it('lays out what has no place as an edit, told to everyone', () => {
+        const kept: Stamped[] = [];
+        const hub = new WebHub(engine({ 'layout tidy': 'layout node osc place x=0 y=0\nlayout stamped 1@p node osc place x=0 y=0\nok' }), 'w', () => SOUND, { keep: (s) => kept.push(s) });
+        const a = client(hub);
+        const b = client(hub);
+        a.say('layout tidy');
+        expect(a.heard.slice(1)).toEqual(['layout node osc place x=0 y=0', 'ok']);
+        expect(b.heard.slice(1)).toEqual(['layout node osc place x=0 y=0']);
+        expect(kept).toEqual([{ patch: [], layout: ['1@p node osc place x=0 y=0'] }]);
+    });
+
+    it('goes back to a snapshot as an edit, and tells everyone to read the patch again', () => {
+        const kept: Stamped[] = [];
+        const table = engine({ load: 'stamped 1@p set osc.level 0.4\nok', layout: 'layout stamped 2@p node osc place x=0 y=0\nok' });
+        const hub = new WebHub(table, 'w', () => SOUND, { keep: (s) => kept.push(s) });
+        const a = client(hub);
+        expect(hub.restore('node osc audio.saw level=0.4\n', 'node osc place x=0 y=0\n')).toBeNull();
+        expect(table.asked).toEqual(['load\nnode osc audio.saw level=0.4\n', 'layout load\nnode osc place x=0 y=0\n']);
+        expect(a.heard.slice(1)).toEqual(['reloaded']);
+        expect(kept).toEqual([{ patch: ['1@p set osc.level 0.4'], layout: ['2@p node osc place x=0 y=0'] }]);
+    });
+
+    it('says why a snapshot was not taken back, and keeps nothing', () => {
+        const kept: Stamped[] = [];
+        const hub = new WebHub(engine({ load: 'why unknown kind audio.gone\nrefused' }), 'w', () => SOUND, { keep: (s) => kept.push(s) });
+        expect(hub.restore('node a audio.gone\n', '')).toBe('unknown kind audio.gone');
+        expect(kept).toEqual([]);
+    });
+
+    it('reads a snapshot as text the engine loads', () => {
+        const table = engine({ patch: 'is node osc audio.saw\nis set osc.level 0.4\nok', layout: 'at node osc place x=1 y=2\nok' });
+        expect(snapshotOf(table)).toEqual({ patch: 'node osc audio.saw\nset osc.level 0.4\n', layout: 'node osc place x=1 y=2\n' });
+    });
+
+    it('answers blob requests aside, in order with what the client says after them', async () => {
+        let release: (answer: BlobAnswer) => void = () => {};
+        const contexts: BlobContext[] = [];
+        const table = engine({ patch: 'is node s audio.sample\nok', layout: 'ok', missing: `missing blob:${'a'.repeat(64)} s.sample\nok`, set: 'undo set s.level 1\nok' });
+        const hub = new WebHub(table, 'w', () => SOUND, {
+            aside: (_line, context) => (contexts.push(context), new Promise((done) => (release = done))),
+        });
+        const a = client(hub);
+        a.say('blobs');
+        a.say('set s.level 0');
+        expect(a.heard.slice(1)).toEqual([]);
+        release({ text: 'stored x\nok' });
+        await new Promise((done) => setTimeout(done, 0));
+        expect(a.heard.slice(1)).toEqual(['stored x', 'ok', 'op set s.level 0', 'undo set s.level 1', 'ok']);
+        expect(contexts).toEqual([{ patch: 'node s audio.sample\n', lacking: ['a'.repeat(64)] }]);
+    });
+
+    it('gives the engine the bytes an aside answer brings, tells everyone, and says when the engine refused them', async () => {
+        const given: string[] = [];
+        const table: Engine = { ...engine({ patch: 'ok', layout: 'ok', missing: 'ok' }), give: (hash) => (given.push(hash), hash === 'b' ? 'why not those bytes\nrefused' : 'ok') };
+        const answers: BlobAnswer[] = [
+            { text: 'ok', give: { hash: 'a', bytes: new Uint8Array(1) }, tell: ['kept a'] },
+            { text: 'ok', give: { hash: 'b', bytes: new Uint8Array(1) } },
+        ];
+        const hub = new WebHub(table, 'w', () => SOUND, { aside: async () => answers.shift()! });
+        const a = client(hub);
+        const b = client(hub);
+        a.say('blob a 1 0 AA==');
+        await new Promise((done) => setTimeout(done, 0));
+        a.say('blob b 1 0 AA==');
+        await new Promise((done) => setTimeout(done, 0));
+        expect(given).toEqual(['a', 'b']);
+        expect(a.heard.slice(1)).toEqual(['kept a', 'ok', 'why not those bytes', 'refused']);
+        expect(b.heard.slice(1)).toEqual(['kept a']);
+    });
+
+    it('passes a note to the engine, in a tab that only reads too, and tells no one of an edit', () => {
+        const table = engine({ note: 'ok' });
+        const hub = new WebHub(table, 'w', () => SOUND, { readOnly: true });
+        const a = client(hub);
+        const b = client(hub);
+        a.say('note m midi b0 4a 7f');
+        expect(a.heard.slice(1)).toEqual(['ok']);
+        expect(b.heard.slice(1)).toEqual([]);
+        expect(table.asked).toEqual(['note m midi b0 4a 7f']);
+    });
+
+    it('says which bytes the engine lacks after an edit that names a blob', () => {
+        const lacking: string[][] = [];
+        const hash = 'd'.repeat(64);
+        const table = engine({ set: 'undo unset s.sample\nok', missing: `missing blob:${hash} s.sample\nmissing blob:${hash} t.sample\nok` });
+        const hub = new WebHub(table, 'w', () => SOUND, { lacking: (h) => lacking.push(h) });
+        const a = client(hub);
+        a.say('set s.level 0');
+        expect(lacking).toEqual([]);
+        a.say(`set s.sample blob:${hash}:kick.wav`);
+        expect(lacking).toEqual([[hash]]);
+    });
+});
