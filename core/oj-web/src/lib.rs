@@ -20,7 +20,7 @@
 //! | `patch` | the patch as `is <op>` lines |
 //! | `check` | `ok` when the patch compiles |
 //! | `peer <name>` | ops are stamped from now on; what is loaded is stamped as `stamped <line>` and `layout stamped <line>` lines |
-//! | `merge` with stamped ops as its body | `op <op>` for each change to the patch, `problem <reason>` if it does not compile now |
+//! | `merge` with stamped ops as its body | `op <op>` for each change to the patch, `problem <reason>` if it does not compile now; a `layout stamped` line is refused |
 //! | `log` | every stamped op as a `stamped <line>` |
 //! | `layout` and then any of the above but `kind` and `peer` | the same for the layout, which lists as `at <op>` lines |
 //! | `layout tidy` | a place for every node that has none, as `layout <op>` lines |
@@ -426,7 +426,18 @@ impl Session {
         let mut errors = Vec::new();
         let mut taken = Vec::new();
         for (i, line) in body.lines().enumerate() {
-            let line = line.strip_prefix("layout ").unwrap_or(line);
+            // A line marked as the layout's is never merged into the patch.
+            let line = match line.strip_prefix("layout ") {
+                Some(_) if !layout => {
+                    errors.push(format!(
+                        "line {}: a line of the layout, not the patch",
+                        i + 1
+                    ));
+                    continue;
+                }
+                Some(rest) => rest,
+                None => line,
+            };
             let line = line.strip_prefix("stamped ").unwrap_or(line);
             match Stamped::parse(line) {
                 Ok(Some(stamped)) => taken.push(stamped),
@@ -645,6 +656,28 @@ mod tests {
             .ends_with("ok"));
         assert_eq!(again.say("patch", 8), first.say("patch", 8));
         assert_eq!(again.say("layout", 8), "at node osc place x=10 y=20\nok");
+    }
+
+    #[test]
+    fn a_merge_of_the_patch_refuses_a_line_of_the_layout_and_changes_nothing() {
+        let mut s = session();
+        assert_eq!(s.say("peer two", 0), "ok");
+        let answer = s.say(
+            "merge\nstamped 2.0@one node osc audio.saw\nlayout stamped 3.0@one node osc place x=10 y=20",
+            1,
+        );
+        assert!(answer.ends_with("refused"), "{answer}");
+        assert!(answer.contains("line 2: a line of the layout"), "{answer}");
+        assert_eq!(s.say("patch", 2), "ok");
+        assert_eq!(s.say("layout", 2), "ok");
+        // The layout's own merge takes it, marked or not.
+        assert!(s
+            .say(
+                "layout merge\nlayout stamped 3.0@one node osc place x=10 y=20",
+                3
+            )
+            .ends_with("ok"));
+        assert_eq!(s.say("layout", 4), "at node osc place x=10 y=20\nok");
     }
 
     #[test]
