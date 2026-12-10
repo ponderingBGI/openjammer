@@ -50,7 +50,7 @@ Projects kept in the page, as above: one folder per project, written edit by edi
 
 **The desktop app and the same history.** Today `oj serve` writes the patch file on every op (beside it, then renamed into place) and, once a client says `sync`, keeps `<patch>.log`; there is no version history and no autosave beyond that. To give it the same history from the same code: the app's page makes a `VersionKeeper` whose `snapshot` asks the served engine `patch` and `layout` (and the log's length, a new `log size` request or the file's size), whose `restore` sends `load` and `layout load` (a request `oj serve` would need to accept, with `reloaded` told to everyone as it already is for a file changed on disk), whose `persist` writes `<patch>.versions.json` beside the patch through the desktop bridge, and whose `before` comes from the engine telling `before <snapshot>` ahead of a `del` or `kind`. About 400 lines: two requests in `oj serve`, the bridge call, and the keeper wired where `webCore.ts` wires it.
 
-## The third step (this pull request)
+## The third step
 
 **Sounds.** A project's stored bytes are files in its folder, `blobs/<hash>`, named by the SHA-256 of their bytes and nothing else: the page picks every path, and a name a patch gives a sample is only shown. The door answers `blobs`, `keep`, `blob` pieces and `fetch` on the main thread (`webBlobs.ts`), with `oj serve`'s rules: it takes only bytes the patch names and lacks, or bytes a client said it will `keep` (the library, kept in `library.json`); pieces must follow each other; the whole must hash to its name; `fetch` gives only blobs the patch names. Bytes taken are written, then given to the engine (`give`, which checks the hash again). On open, and before a step back to a version, every blob the engine lacks is given from the folder before anyone connects, so a reload shows no sample missing. A blob is deleted only when no kept version's patch, the current patch or the library names it, and only one that was there when the tab opened. `song sound` and `song` stay refused: the page has no song yet (step 6).
 
@@ -58,14 +58,22 @@ Projects kept in the page, as above: one folder per project, written edit by edi
 
 **Delivery.** `.github/workflows/deploy-web.yml` builds `public/core-web` and the site from one commit after CI passed on `main` (production) or `canari` (preview), checks the staged files against `index.json` (`bun run check:core-web`, also in the CI job App on the core, which stages it for the page's integration tests and `e2e/core-web.spec.ts`), and deploys with `vercel deploy --prebuilt`. It does nothing until the secret `VERCEL_TOKEN` and the ids `VERCEL_ORG_ID` and `VERCEL_PROJECT_ID` (variables or secrets) are set; until then Vercel's own Git deploys go on, without the engine, and the page shows `No engine`. Once it deploys, Vercel's own deploys of these branches are turned off so that nothing deploys twice.
 
-Not in this step: the `sampler` and `soundfont` examples, a sound file dropped on a track (no song), precaching `core-web/` for offline use.
+Not in this step: a sound file dropped on a track (no song).
+
+## The fourth step (this pull request)
+
+**Offline, one build.** The service worker precaches `core-web/` (the engine, every kind, the examples and their bytes) with the page, when it is staged. A production build also inlines the SHA-256 of the `index.json` it was built with, and the page refuses an index of any other build: the pill then says `Reload` (hover: the page and its engine are of different builds). So a page never runs an engine of another deploy, whatever a cache or a worker holds. A waiting worker serves its own build's page and engine until it is activated, and the activated one serves the new build's. The dev server pins nothing.
+
+**Examples.** `wobble`, `sampler` and `soundfont` are staged with the bytes they name (`examples/<name>.blobs/<hash>`, listed and checked like every file). File ▸ New from Example makes a project of one, its bytes in the project's folder; it plays with no network.
+
+**Browsers.** Only Chromium is installed here, so the spec has not run in Firefox or WebKit. Writes fall back to writing in place where `FileSystemHandle.move` is missing (tested in Chromium with it removed). A browser without `createWritable` on the page's files plays the example unsaved, with the `Not saved` pill.
 
 ## Steps, each a pull request that leaves `canari` working
 
 1. **The engine in the page** (done): `?core=web`, the door, the staging script, `kinds` in `oj-web`.
 2. **Projects in OPFS** (done): projects, autosave and versions, as above.
-3. **Blobs and samples** (this one): the project's stored bytes in OPFS through the door, the old browser autosave imported once, the prebuilt deploy (inert until its token is set).
-4. **Offline** (about 300): precache `core-web/`, the `sampler` and `soundfont` examples, the J5 offline journey on the core.
+3. **Blobs and samples** (done): the project's stored bytes in OPFS through the door, the old browser autosave imported once, the prebuilt deploy (inert until its token is set).
+4. **Offline** (this one): precache `core-web/` pinned to the build, the `sampler` and `soundfont` examples, the J5 offline journey on the core.
 5. **Faces that ask the computer** (about 600): hide the device picker and other device controls on the page engine, Web MIDI into `midi.in` with `note`, an explicit list of what the page cannot do in the help.
 6. **The song in the page** (about 2,000, may split): the timeline and transport requests in `oj-web` or the door, arrangement and piano roll on the page engine.
 7. **Render to a download** (about 600): `render` answered with bytes the page saves, so export works in the browser on the core (plan L17).

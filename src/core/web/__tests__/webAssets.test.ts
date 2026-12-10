@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { PortSocket } from '../portSocket';
 import { decodeUtf8Plain, encodeUtf8Plain } from '../utf8';
-import { loadBundle, readIndex, type Fetcher } from '../webAssets';
+import { OTHER_BUILD, loadBundle, loadExample, readIndex, type Fetcher } from '../webAssets';
 
 const text = (s: string) => new TextEncoder().encode(s).buffer as ArrayBuffer;
 const hash = (s: string) => createHash('sha256').update(s).digest('hex');
@@ -79,6 +79,34 @@ describe('the engine’s files', () => {
 
     it('names an example it does not have', async () => {
         await expect(loadBundle('base/', 'nope', folder({ ...FILES, 'index.json': index() }))).rejects.toThrow(/no example patch 'nope'/);
+    });
+
+    it('loads an example with the bytes it names, each under its hash', async () => {
+        const kick = 'RIFF kick';
+        const examples = [
+            { name: 'wobble', patch: { file: 'examples/wobble.oj', sha256: hash('node out audio.out') } },
+            { name: 'sampler', patch: { file: 'examples/sampler.oj', sha256: hash('node smp audio.sampler') }, blobs: [{ file: `examples/sampler.blobs/${hash(kick)}`, sha256: hash(kick) }] },
+        ];
+        const files = { ...FILES, 'examples/sampler.oj': 'node smp audio.sampler', [`examples/sampler.blobs/${hash(kick)}`]: kick, 'index.json': index({ examples }) };
+        const bundle = await loadBundle('base/', 'wobble', folder(files));
+        expect(bundle.examples).toEqual(['wobble', 'sampler']);
+        expect(bundle.blobs).toEqual([]);
+        const sampler = await loadExample('base/', 'sampler', folder(files));
+        expect(sampler.patch).toBe('node smp audio.sampler');
+        expect(sampler.blobs.map((b) => [b.hash, new TextDecoder().decode(b.bytes)])).toEqual([[hash(kick), kick]]);
+        // Stored bytes under another name, or bytes that are not the ones named, are refused.
+        const misnamed = [{ ...examples[1]!, blobs: [{ file: `examples/sampler.blobs/${hash('other')}`, sha256: hash(kick) }] }];
+        expect(() => readIndex(index({ examples: misnamed }))).toThrow(/not named by its hash/);
+        const elsewhere = [{ ...examples[1]!, blobs: [{ file: `examples/wobble.blobs/${hash(kick)}`, sha256: hash(kick) }] }];
+        expect(() => readIndex(index({ examples: elsewhere }))).toThrow(/not named by its hash/);
+        await expect(loadExample('base/', 'sampler', folder({ ...files, [`examples/sampler.blobs/${hash(kick)}`]: 'not the kick' }))).rejects.toThrow(/hash differs/);
+    });
+
+    it('runs only the engine of its own build when it was built with one', async () => {
+        const files = { ...FILES, 'index.json': index() };
+        await expect(loadBundle('base/', 'wobble', folder(files), hash(index()))).resolves.toBeDefined();
+        await expect(loadBundle('base/', 'wobble', folder(files), hash('another build'))).rejects.toThrow(OTHER_BUILD);
+        await expect(loadExample('base/', 'wobble', folder(files), hash('another build'))).rejects.toThrow(OTHER_BUILD);
     });
 });
 

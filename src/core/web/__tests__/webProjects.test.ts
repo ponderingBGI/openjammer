@@ -6,7 +6,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { logText, readLog, stampsOf } from '../webLog';
-import { ProjectWriter, byteLength, chooseProject, readStart, startText, type ChooseOptions, type SaveState } from '../webProjects';
+import { ProjectWriter, byteLength, chooseProject, exampleProjectName, projectFromExample, readStart, startText, type ChooseOptions, type SaveState } from '../webProjects';
 import { cleanName, isProjectId, newProjectId, type ProjectStorage } from '../webStorage';
 import { memory } from './memoryStorage';
 
@@ -80,6 +80,19 @@ describe('chooseProject', () => {
         const again = await chooseProject(options(storage, { remembered: () => a.id }));
         expect(again.start).toEqual({ log: { patch: ['1@x node out audio.out'], layout: [] } });
         expect(again.firstSummary).toBeUndefined();
+    });
+
+    it('makes a project of an example that starts from its patch, with the bytes it names', async () => {
+        const { storage, blobsOf } = memory();
+        await storage.create('Sampler');
+        const bytes = new Uint8Array([1, 2, 3]);
+        const meta = await projectFromExample(storage, { name: 'sampler', patch: 'node smp audio.sampler\n', blobs: [{ hash: 'a'.repeat(64), bytes }] });
+        expect(meta.name).toBe('Sampler 2');
+        expect(blobsOf(meta.id).get('a'.repeat(64))).toEqual(bytes);
+        const choice = await chooseProject(options(storage, { remembered: () => meta.id }));
+        expect(choice.start).toEqual({ patch: 'node smp audio.sampler\n', layout: '', lenient: true });
+        expect(choice.firstSummary).toBe('New');
+        expect(exampleProjectName('soundfont', [])).toBe('Soundfont');
     });
 
     it('reads no start note that is not one', () => {

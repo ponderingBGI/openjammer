@@ -14,7 +14,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
-import { loadBundle, readIndex, type Fetcher } from '../src/core/web/webAssets';
+import { loadBundle, loadExample, readIndex, type Fetcher } from '../src/core/web/webAssets';
 
 const out = resolve(import.meta.dir, '..', 'public', 'core-web');
 
@@ -42,7 +42,7 @@ try {
   fail(`index.json: ${error instanceof Error ? error.message : String(error)}`);
 }
 
-const listed = [index.engine, ...index.kinds.flatMap((k) => [k.manifest, k.inside, k.module]), ...index.examples.map((e) => e.patch)].filter((f) => f !== undefined);
+const listed = [index.engine, ...index.kinds.flatMap((k) => [k.manifest, k.inside, k.module]), ...index.examples.flatMap((e) => [e.patch, ...(e.blobs ?? [])])].filter((f) => f !== undefined);
 const named = new Set(listed.map((f) => f.file));
 
 // Every file listed is there, and its bytes are the ones listed.
@@ -69,7 +69,9 @@ if (!first) fail('index.json lists no example for a page to start with');
 try {
   const bundle = await loadBundle('', first, files);
   await WebAssembly.compile(bundle.engine);
-  console.log(`[core-web] ${listed.length} files match index.json; ${bundle.kinds.length} kinds and the example '${first}' load as a page loads them`);
+  // Every example, with the bytes it names.
+  for (const name of bundle.examples.slice(1)) await loadExample('', name, files);
+  console.log(`[core-web] ${listed.length} files match index.json; ${bundle.kinds.length} kinds and ${bundle.examples.length} examples load as a page loads them`);
 } catch (error) {
   fail(`the page would not load it: ${error instanceof Error ? error.message : String(error)}`);
 }

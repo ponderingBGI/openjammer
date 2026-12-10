@@ -126,6 +126,28 @@ export function startText(note: StartNote): string {
     return JSON.stringify({ v: 1, ...note });
 }
 
+/** An example's name as a project's: `sampler` is `Sampler`, then `Sampler 2`, ... while one is taken. */
+export function exampleProjectName(example: string, all: readonly ProjectMeta[]): string {
+    const base = example ? example[0]!.toUpperCase() + example.slice(1) : 'Song';
+    const taken = new Set(all.map((p) => p.name));
+    if (!taken.has(base)) return base;
+    let n = 2;
+    while (taken.has(`${base} ${n}`)) n++;
+    return `${base} ${n}`;
+}
+
+/**
+ * A new project that starts from an example: the bytes it names in the
+ * project's folder (under their hashes, which the caller checked), its patch
+ * as the start (`start.json`). The caller opens it.
+ */
+export async function projectFromExample(storage: ProjectStorage, example: { name: string; patch: string; blobs: ReadonlyArray<{ hash: string; bytes: Uint8Array }> }): Promise<ProjectMeta> {
+    const meta = await storage.create(exampleProjectName(example.name, await storage.list()));
+    for (const blob of example.blobs) await storage.writeBlob(meta.id, blob.hash, blob.bytes);
+    await storage.writeNote(meta.id, 'start.json', startText({ patch: example.patch, layout: '', summary: 'New' }));
+    return meta;
+}
+
 /** Read `start.json`; null when there is none or it cannot be read. */
 export function readStart(text: string): StartNote | null {
     if (!text) return null;

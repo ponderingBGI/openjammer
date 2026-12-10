@@ -228,6 +228,7 @@ export function AppMenuBar() {
     const webActions = useWebProject((s) => s.actions);
     const webRecent = useWebProject((s) => s.recent);
     const webOldSong = useWebProject((s) => s.oldSong);
+    const webExamples = useWebProject((s) => s.examples);
     const askProject = askDesktopProjectOrSay;
     // On the core (browser or desktop) the File menu imports old projects into
     // the served patch and exports the patch as a core project folder.
@@ -648,6 +649,15 @@ export function AppMenuBar() {
                 shortcut: `${cmdKey}+Shift+N`,
                 onClick: handleNewProject,
             },
+            ...(webExamples.length ? [{
+                id: 'new-from-example',
+                label: 'New from Example',
+                submenu: webExamples.map((name) => ({
+                    id: `example-${name}`,
+                    label: name[0]!.toUpperCase() + name.slice(1),
+                    onClick: () => { void webActions.createFrom(name).catch((err: unknown) => console.warn(`[core] the example ${name} did not open:`, err)); },
+                })),
+            }] : []),
             { type: 'separator' as const },
             {
                 id: 'recent-projects',

@@ -9,7 +9,8 @@ import { VitePWA } from 'vite-plugin-pwa'
 import wasm from 'vite-plugin-wasm'
 import topLevelAwait from 'vite-plugin-top-level-await'
 import { createSocket, type RemoteInfo } from 'node:dgram'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 
 // Browserslist staleness: we pin `caniuse-lite` as a direct dependency and refresh
@@ -143,11 +144,33 @@ function serveE2ELoopbackStun(): Plugin {
   }
 }
 
+/**
+ * The engine for a page (`?core=web`) is pinned to the build: a production
+ * build inlines the SHA-256 of the `public/core-web/index.json` it copies, and
+ * the page refuses an index of another build (`src/core/web/webAssets.ts`). A
+ * page is therefore never run with an engine from another deploy, whatever a
+ * cache or an updated service worker holds. The dev server pins nothing, so
+ * `bun run build:core-web` while it runs is picked up.
+ */
+const CORE_WEB_INDEX = fileURLToPath(new URL('./public/core-web/index.json', import.meta.url))
+const CORE_WEB_STAGED = existsSync(CORE_WEB_INDEX)
+
+function pinCoreWeb(): Plugin {
+  return {
+    name: 'openjammer-pin-core-web',
+    config(_config, { command }) {
+      const pin = command === 'build' && CORE_WEB_STAGED ? createHash('sha256').update(readFileSync(CORE_WEB_INDEX)).digest('hex') : null
+      return { define: { __OJ_CORE_WEB_PIN__: JSON.stringify(pin) } }
+    },
+  }
+}
+
 export default defineConfig({
   define: {
     __APP_VERSION__: JSON.stringify(pkgVersion),
   },
   plugins: [
+    pinCoreWeb(),
     serveE2ELoopbackStun(),
     simulateE2EOriginOutage(),
     serveDownloadPage(),
@@ -195,7 +218,12 @@ export default defineConfig({
         // The application entry imports the CRDT and audio-engine wasm modules.
         // Caching only JS/CSS leaves the offline shell stranded before React can
         // mount, even though the navigation itself is served successfully.
-        globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2,wasm}'],
+        // `core-web/` is the engine for a page with its kinds, examples and
+        // their bytes: precached with the page that was built with it, so the
+        // page runs offline and an installed worker serves one build's page
+        // and engine together (the page also checks the index's hash).
+        // Only when it is staged: a pattern that matches nothing is a build warning.
+        globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2,wasm}', ...(CORE_WEB_STAGED ? ['core-web/index.json', 'core-web/**/*.oj', 'core-web/examples/*.blobs/*'] : [])],
         // Allow larger files (audio samples can be big)
         maximumFileSizeToCacheInBytes: 50 * 1024 * 1024, // 50MB
         // The static /download page is NOT the SPA. Without this, the SW's

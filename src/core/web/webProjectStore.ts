@@ -36,6 +36,8 @@ export interface WebProjectActions {
     back(id: string): Promise<void>;
     /** Bring the song this browser kept before into a new project, and open it. */
     importOld(): Promise<void>;
+    /** A new project that starts from one of the page's examples, opened in this tab. */
+    createFrom(example: string): Promise<void>;
 }
 
 export interface WebProjectState {
@@ -52,6 +54,8 @@ export interface WebProjectState {
     actions: WebProjectActions | null;
     /** This browser kept a song before the core, not brought in yet. */
     oldSong: boolean;
+    /** The examples a new project can start from. */
+    examples: string[];
 }
 
-export const useWebProject = create<WebProjectState>(() => ({ name: null, save: null, recent: [], versions: [], actions: null, oldSong: false }));
+export const useWebProject = create<WebProjectState>(() => ({ name: null, save: null, recent: [], versions: [], actions: null, oldSong: false, examples: [] }));

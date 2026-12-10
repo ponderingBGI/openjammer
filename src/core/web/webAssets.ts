@@ -24,7 +24,14 @@ export interface WebIndex {
     version: 1;
     engine: Listed;
     kinds: Array<{ id: string; manifest: Listed; inside?: Listed; module?: Listed }>;
-    examples: Array<{ name: string; patch: Listed }>;
+    examples: Array<{ name: string; patch: Listed; blobs?: Listed[] }>;
+}
+
+/** An example a project can start from: its patch and the bytes it names, checked. */
+export interface WebExample {
+    name: string;
+    patch: string;
+    blobs: Array<{ hash: string; bytes: Uint8Array }>;
 }
 
 /** Everything the engine needs to start: its module, the kinds and a patch. */
@@ -33,10 +40,15 @@ export interface WebBundle {
     kinds: WebKind[];
     patch: string;
     example: string;
+    /** The bytes the example names. */
+    blobs: Array<{ hash: string; bytes: Uint8Array }>;
+    /** Every example a project can start from. */
+    examples: string[];
 }
 
 /** The shapes a listed file may have: nothing outside the folder, no other kind of file. */
-const SHAPE = /^(oj_web\.wasm|kinds\/[a-z0-9][a-z0-9._-]*\.(oj|wasm|patch\.oj)|examples\/[a-z0-9][a-z0-9_-]*\.oj)$/;
+const SHAPE = /^(oj_web\.wasm|kinds\/[a-z0-9][a-z0-9._-]*\.(oj|wasm|patch\.oj)|examples\/[a-z0-9][a-z0-9_-]*\.oj|examples\/[a-z0-9][a-z0-9_-]*\.blobs\/[0-9a-f]{64})$/;
+const EXAMPLE = /^[a-z0-9][a-z0-9_-]*$/;
 const HASH = /^[0-9a-f]{64}$/;
 const KIND_ID = /^[a-z0-9][a-z0-9._-]*$/;
 
@@ -80,47 +92,85 @@ export function readIndex(text: string): WebIndex {
         if (kind.inside && listed(kind.inside, kind.id).file !== `kinds/${kind.id}.patch.oj`) throw new Error(`${kind.id}: its patch is not where a kind's is`);
         if (kind.module && listed(kind.module, kind.id).file !== `kinds/${kind.id}.wasm`) throw new Error(`${kind.id}: its module is not where a kind's is`);
     }
-    for (const example of index.examples ?? []) listed(example.patch, example.name);
+    for (const example of index.examples ?? []) {
+        if (typeof example.name !== 'string' || !EXAMPLE.test(example.name)) throw new Error(`the engine's index names an example badly: ${String(example.name)}`);
+        if (listed(example.patch, example.name).file !== `examples/${example.name}.oj`) throw new Error(`${example.name}: its patch is not where an example's is`);
+        for (const blob of example.blobs ?? []) {
+            // A stored file is named by the hash of its bytes, and is where its example's are.
+            if (listed(blob, example.name).file !== `examples/${example.name}.blobs/${blob.sha256}`) throw new Error(`${example.name}: a stored file is not named by its hash`);
+        }
+    }
     return index;
+}
+
+/** Why a page will not run an engine of another build than its own. */
+export const OTHER_BUILD = 'this page and the engine it found are of different builds: reload the page';
+
+/**
+ * Fetch and check the index. With `pin` (the hash of the index the page was
+ * built with), an index of another build is refused: a page never runs an
+ * engine that was not built with it.
+ */
+async function fetchIndex(base: string, fetcher: Fetcher, pin: string | null): Promise<WebIndex> {
+    const missing = (why: string) => new Error(`the engine for this page is not here (${why}): stage it with bun run build:core-web`);
+    let bytes: ArrayBuffer;
+    try {
+        bytes = await fetcher.get(`${base}index.json`);
+    } catch (error) {
+        throw missing(error instanceof Error ? error.message : String(error));
+    }
+    const text = new TextDecoder().decode(bytes);
+    // A server that answers every address with the app's page has no index to give.
+    if (!text.trimStart().startsWith('{')) throw missing('no index.json');
+    if (pin && (await fetcher.sha256(bytes)) !== pin) throw new Error(OTHER_BUILD);
+    return readIndex(text);
+}
+
+/** A listed file's bytes, refused when they are not the ones listed. */
+async function checked(base: string, fetcher: Fetcher, listed: Listed): Promise<ArrayBuffer> {
+    const bytes = await fetcher.get(`${base}${listed.file}`);
+    const hash = await fetcher.sha256(bytes);
+    if (hash !== listed.sha256) throw new Error(`${listed.file} is not the file the engine’s index lists (its hash differs): it was not loaded`);
+    return bytes;
+}
+
+const decode = (bytes: ArrayBuffer) => new TextDecoder().decode(bytes);
+
+async function exampleOf(base: string, fetcher: Fetcher, index: WebIndex, name: string): Promise<WebExample> {
+    const chosen = index.examples.find((e) => e.name === name);
+    if (!chosen) throw new Error(`the engine for this page has no example patch '${name}'`);
+    const [patch, blobs] = await Promise.all([
+        checked(base, fetcher, chosen.patch).then(decode),
+        Promise.all((chosen.blobs ?? []).map(async (blob) => ({ hash: blob.sha256, bytes: new Uint8Array(await checked(base, fetcher, blob)) }))),
+    ]);
+    return { name, patch, blobs };
 }
 
 /**
  * Fetch and check everything the engine needs, with `example` as the patch.
- * `base` is the folder's address on the page's origin, ending in `/`.
+ * `base` is the folder's address on the page's origin, ending in `/`; `pin`
+ * the hash of the index this page was built with, when it was.
  */
-export async function loadBundle(base: string, example: string, fetcher: Fetcher = pageFetcher()): Promise<WebBundle> {
-    const decode = (bytes: ArrayBuffer) => new TextDecoder().decode(bytes);
-    const missing = (why: string) => new Error(`the engine for this page is not here (${why}): stage it with bun run build:core-web`);
-    let indexText: string;
-    try {
-        indexText = decode(await fetcher.get(`${base}index.json`));
-    } catch (error) {
-        throw missing(error instanceof Error ? error.message : String(error));
-    }
-    // A server that answers every address with the app's page has no index to give.
-    if (!indexText.trimStart().startsWith('{')) throw missing('no index.json');
-    const index = readIndex(indexText);
-    const checked = async (listed: Listed): Promise<ArrayBuffer> => {
-        const bytes = await fetcher.get(`${base}${listed.file}`);
-        const hash = await fetcher.sha256(bytes);
-        if (hash !== listed.sha256) throw new Error(`${listed.file} is not the file the engine’s index lists (its hash differs): it was not loaded`);
-        return bytes;
-    };
-    const chosen = index.examples.find((e) => e.name === example);
-    if (!chosen) throw new Error(`the engine for this page has no example patch '${example}'`);
-    const [engine, patch, kinds] = await Promise.all([
-        checked(index.engine),
-        checked(chosen.patch).then(decode),
+export async function loadBundle(base: string, example: string, fetcher: Fetcher = pageFetcher(), pin: string | null = null): Promise<WebBundle> {
+    const index = await fetchIndex(base, fetcher, pin);
+    const [engine, chosen, kinds] = await Promise.all([
+        checked(base, fetcher, index.engine),
+        exampleOf(base, fetcher, index, example),
         Promise.all(
             index.kinds.map(async (kind): Promise<WebKind> => {
                 const [manifest, inside, module] = await Promise.all([
-                    checked(kind.manifest).then(decode),
-                    kind.inside ? checked(kind.inside).then(decode) : Promise.resolve(undefined),
-                    kind.module ? checked(kind.module) : Promise.resolve(undefined),
+                    checked(base, fetcher, kind.manifest).then(decode),
+                    kind.inside ? checked(base, fetcher, kind.inside).then(decode) : Promise.resolve(undefined),
+                    kind.module ? checked(base, fetcher, kind.module) : Promise.resolve(undefined),
                 ]);
                 return { id: kind.id, manifest, ...(inside !== undefined ? { inside } : {}), ...(module ? { module } : {}) };
             }),
         ),
     ]);
-    return { engine, kinds, patch, example };
+    return { engine, kinds, patch: chosen.patch, example, blobs: chosen.blobs, examples: index.examples.map((e) => e.name) };
+}
+
+/** One example, to start a new project from: its patch and its bytes, checked like the rest. */
+export async function loadExample(base: string, name: string, fetcher: Fetcher = pageFetcher(), pin: string | null = null): Promise<WebExample> {
+    return exampleOf(base, fetcher, await fetchIndex(base, fetcher, pin), name);
 }

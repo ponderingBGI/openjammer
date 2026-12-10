@@ -12,11 +12,11 @@
  */
 
 import processorUrl from './ojWebProcessor.ts?worker&url';
-import { loadBundle, type WebBundle } from './webAssets';
+import { loadBundle, loadExample, type WebBundle } from './webAssets';
 import { portSocketFactory } from './portSocket';
 import type { SocketFactory } from '../CoreSession';
 import type { Stamped } from './webLog';
-import { ProjectWriter, chooseProject, lockProject, rememberProject, rememberedProject, spillProject, spilledProject, unspillProject, type ProjectChoice } from './webProjects';
+import { ProjectWriter, chooseProject, lockProject, projectFromExample, rememberProject, rememberedProject, spillProject, spilledProject, unspillProject, type ProjectChoice } from './webProjects';
 import { useWebProject } from './webProjectStore';
 import { opfsStorage, type ProjectMeta } from './webStorage';
 import { importOldSong, oldSongWaiting } from './webImportOld';
@@ -53,6 +53,11 @@ function makeWord(): string {
     return [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
+/** The hash of the engine's index this page was built with, when it was (`vite.config.ts`). */
+function corePin(): string | null {
+    return typeof __OJ_CORE_WEB_PIN__ === 'string' ? __OJ_CORE_WEB_PIN__ : null;
+}
+
 /** The folder of the engine's files on this page's origin. */
 function folder(): string {
     const base = new URL(import.meta.env.BASE_URL ?? '/', window.location.href);
@@ -61,7 +66,7 @@ function folder(): string {
 }
 
 export async function startWebCore(example = FIRST_EXAMPLE): Promise<WebCore> {
-    const bundle: WebBundle = await loadBundle(folder(), example);
+    const bundle: WebBundle = await loadBundle(folder(), example, undefined, corePin());
     const context = new AudioContext({ latencyHint: 'interactive' });
     await context.audioWorklet.addModule(processorUrl);
     const node = new AudioWorkletNode(context, 'oj-web', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] });
@@ -106,7 +111,7 @@ export async function startWebCore(example = FIRST_EXAMPLE): Promise<WebCore> {
     // Going back gives the engine the sounds the version names first, so it never lacks them.
     const keeper = writer && project.storage && project.meta ? makeKeeper(project.storage, project.meta.id, project.versions, writer, ask, (patch) => give(namedBlobs(patch).keys())) : null;
     const shownVersions = keeper ? null : readVersions(project.versions);
-    showProject(project, writer, keeper, shownVersions);
+    showProject(project, writer, keeper, shownVersions, bundle.examples);
     // A page that goes cannot wait for a write: what is not on disk yet is kept for the next tab.
     const spill = () => {
         if (writer && project.meta) spillProject(project.meta.id, writer.unwritten());
@@ -284,7 +289,7 @@ function newName(all: readonly ProjectMeta[]): string {
 }
 
 /** Show the project, and give the File menu and the version list what they can do. */
-function showProject(project: ProjectChoice, writer: ProjectWriter | null, keeper: VersionKeeper | null, versions: Version[] | null): void {
+function showProject(project: ProjectChoice, writer: ProjectWriter | null, keeper: VersionKeeper | null, versions: Version[] | null, examples: string[]): void {
     const { storage } = project;
     let meta = project.meta;
     // Another project is opened by a reload, once this one's edits are written.
@@ -310,6 +315,7 @@ function showProject(project: ProjectChoice, writer: ProjectWriter | null, keepe
                   },
                   nameVersion: (id, name) => (keeper ? keeper.name(id, name) : readOnly()),
                   back: (id) => (keeper ? keeper.back(id) : readOnly()),
+                  createFrom: async (name) => go((await projectFromExample(storage, await loadExample(folder(), name, undefined, corePin()))).id),
                   importOld: async () => {
                       const kinds = useCoreRuntime.getState().binding?.session.kinds;
                       if (!kinds?.size) throw new Error('the engine has not said its kinds yet');
@@ -318,6 +324,7 @@ function showProject(project: ProjectChoice, writer: ProjectWriter | null, keepe
               }
             : null,
         oldSong: !!storage && oldSongWaiting(),
+        examples,
     });
     if (project.unsaved) setSave('unsaved', project.unsaved);
     else if (project.readOnly) setSave('readonly');

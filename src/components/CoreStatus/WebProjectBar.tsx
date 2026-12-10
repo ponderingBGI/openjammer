@@ -13,6 +13,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Button, Chip, IconButton, Input, List, ListRow, StatusPill, Surface } from '@openjammer/oj-ui';
 import { inWebCore } from '../../core/coreSwitch';
 import { useCoreRuntime } from '../../core/coreRuntime';
+import { OTHER_BUILD } from '../../core/web/webAssets';
 import { useWebProject } from '../../core/web/webProjectStore';
 import { versionLabel, versionTime } from '../../core/web/versionWords';
 import './WebProjectBar.css';
@@ -159,7 +160,16 @@ function Versions() {
 /** The engine in the page did not start: two words; why is said in the console, for whoever runs the site. */
 function EnginePill() {
     const status = useCoreRuntime((s) => s.status);
+    const detail = useCoreRuntime((s) => s.detail);
     if (status !== 'closed' && status !== 'refused') return null;
+    // A page whose engine is of a newer deploy: a reload brings both of the same build.
+    if (detail === OTHER_BUILD) {
+        return (
+            <button type="button" className="oj-web-project__name oj-web-project__old" title="This page and its engine are of different builds" data-testid="web-engine-reload" onClick={() => window.location.reload()}>
+                <StatusPill status="warn">Reload</StatusPill>
+            </button>
+        );
+    }
     return (
         <StatusPill status="bad" title="The engine did not start" data-testid="web-engine-pill">
             No engine

@@ -314,3 +314,103 @@ test('the song this browser kept before comes in once as a project of its own, t
     expect(await page.evaluate(() => localStorage.getItem('openjammer-graph-v2'))).toBe(kept);
     expect(errors).toEqual([]);
 });
+
+/** Open File ▸ New from Example ▸ `label`. */
+async function newFromExample(page: Page, label: string) {
+    await page.locator('.oj-topbar').getByText('File', { exact: true }).click();
+    await page.getByText('New from Example').hover();
+    await page.getByRole('menuitem', { name: label }).click();
+}
+
+const missingNow = (page: Page) => page.evaluate(() => (window as unknown as { __ojCore?: { session: Session } }).__ojCore?.session.missingBlobs() ?? null);
+
+test('a project made from the sampler example plays its samples, and keeps them', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    await page.goto('/?core=web');
+    await opened(page);
+    await newFromExample(page, 'Sampler');
+    await expect(page.getByTestId('web-project-name')).toHaveText('Sampler', { timeout: 30_000 });
+    await expect(node(page, 'smp')).toBeVisible({ timeout: 30_000 });
+    await expect.poll(() => missingNow(page)).toEqual([]);
+    await page.locator('body').click({ position: { x: 700, y: 700 } });
+    await expect.poll(() => loudness(page), { timeout: 10_000 }).toBeGreaterThan(0.005);
+    expect(await keptBlobs(page)).toHaveLength(2);
+    await page.reload();
+    await expect(node(page, 'smp')).toBeVisible({ timeout: 30_000 });
+    await expect.poll(() => missingNow(page)).toEqual([]);
+    expect(errors).toEqual([]);
+});
+
+test('@journey J5 offline on the page engine: the installed page plays, keeps edits and starts an example with no network', async ({ page, context }) => {
+    test.setTimeout(180_000);
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    await page.goto('/?core=web');
+    await opened(page);
+    await expect.poll(() => page.evaluate(async () => {
+        if (!('serviceWorker' in navigator)) return false;
+        await navigator.serviceWorker.ready;
+        return true;
+    }), { timeout: 30_000 }).toBe(true);
+    // The first load installs the worker; the second is served by it.
+    await page.reload();
+    await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
+    await opened(page);
+
+    // The origin answers 503 to everything this context asks from now on (as in J5).
+    await context.addCookies([{ name: 'oj_e2e_origin_outage', value: '1', url: page.url(), httpOnly: true, sameSite: 'Strict' }]);
+    const probe = await context.request.get(page.url(), { failOnStatusCode: false });
+    expect(probe.status()).toBe(503);
+
+    await page.reload();
+    await opened(page);
+    await page.locator('body').click({ position: { x: 700, y: 700 } });
+    await expect.poll(() => loudness(page), { timeout: 10_000 }).toBeGreaterThan(0.01);
+    await quieten(page);
+    await page.reload();
+    await opened(page);
+    expect(await levelOf(page)).toBe('0');
+
+    // An example's samples come from the worker too.
+    await newFromExample(page, 'Sampler');
+    await expect(page.getByTestId('web-project-name')).toHaveText('Sampler', { timeout: 30_000 });
+    await expect(node(page, 'smp')).toBeVisible({ timeout: 30_000 });
+    await expect.poll(() => missingNow(page)).toEqual([]);
+    await expect(page.getByTestId('web-engine-pill')).toHaveCount(0);
+    expect(errors).toEqual([]);
+});
+
+test('a page refuses an engine of another build, and offers a reload', async ({ page }) => {
+    // The index as another deploy would have it: same files, other bytes.
+    await page.route('**/core-web/index.json', async (route) => {
+        const answer = await route.fetch();
+        await route.fulfill({ response: answer, body: `${await answer.text()}\n` });
+    });
+    await page.goto('/?core=web');
+    const reload = page.getByTestId('web-engine-reload');
+    await expect(reload).toBeVisible({ timeout: 30_000 });
+    await expect(reload).toHaveText('Reload');
+    await expect(page.locator('[data-canvas-node-root="osc"]')).toHaveCount(0);
+});
+
+test('in a browser that cannot move a file, a sample is still kept whole', async ({ page }) => {
+    // As in browsers without FileSystemHandle.move: the blob is written in place.
+    await page.addInitScript(() => {
+        delete (FileSystemHandle.prototype as unknown as { move?: unknown }).move;
+        delete (FileSystemFileHandle.prototype as unknown as { move?: unknown }).move;
+    });
+    await page.goto('/?core=web');
+    await opened(page);
+    expect(await page.evaluate(() => typeof (FileSystemFileHandle.prototype as unknown as { move?: unknown }).move)).toBe('undefined');
+    await page.evaluate(() => (window as unknown as { __ojCore: { session: Session } }).__ojCore.session.edit(['node smp audio.sample', 'layout node smp place x=40 y=460']));
+    await page.locator('[data-core-sample-input="smp"]').setInputFiles({ name: 'tone.wav', mimeType: 'audio/wav', buffer: toneWav() });
+    await expect(node(page, 'smp').locator('.sampler-clip')).toBeVisible();
+    await expect.poll(() => missingNow(page)).toEqual([]);
+    const [hash] = await keptBlobs(page);
+    expect(hash).toMatch(/^[0-9a-f]{64}$/);
+    await page.reload();
+    await opened(page);
+    await expect.poll(() => missingNow(page)).toEqual([]);
+    await expect(node(page, 'smp').locator('[data-sample-state]')).toHaveAttribute('data-sample-state', 'loaded');
+});

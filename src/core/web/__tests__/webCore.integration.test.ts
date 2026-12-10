@@ -15,7 +15,7 @@ import { sha256Hex } from '../../coreLive';
 import { fetchBlob, writeWav } from '../../coreSamples';
 import { skipWithoutOj } from '../../__tests__/ojBinary';
 import { PortSocket } from '../portSocket';
-import { loadBundle, type Fetcher } from '../webAssets';
+import { loadBundle, loadExample, type Fetcher } from '../webAssets';
 import { bootProject, type ProjectStart } from '../webBoot';
 import { BlobDesk } from '../webBlobs';
 import { WebHub, lackingOf, servePort, snapshotOf, type HubOptions, type WebSound } from '../webDoor';
@@ -322,5 +322,20 @@ describe.skipIf(skip)('the sounds of a project in a page', () => {
         await desk.open();
         for (const lacking of lackingOf(engine)) expect(engine.give(lacking, (await desk.bytes(lacking))!)).toBe('ok');
         expect(lackingOf(engine)).toEqual([]);
+    });
+});
+
+describe.skipIf(skip)('the examples a project can start from', () => {
+    it.each(['sampler', 'soundfont'])('%s plays on the page engine with the bytes it came with', async (name) => {
+        const example = await loadExample('staged:/', name, files);
+        expect(example.blobs.length).toBeGreaterThan(0);
+        const { engine, booted } = await bootEngine({ patch: example.patch }, 'page-g');
+        expect(booted.problems).toEqual([]);
+        expect(booted.running).toBe(true);
+        expect(lackingOf(engine).sort()).toEqual(example.blobs.map((b) => b.hash).sort());
+        for (const blob of example.blobs) expect(engine.give(blob.hash, blob.bytes)).toBe('ok');
+        expect(lackingOf(engine)).toEqual([]);
+        // A second of the step line: notes are played, and heard.
+        expect(loudest(engine, Math.ceil(RATE / BLOCK))).toBeGreaterThan(0.01);
     });
 });

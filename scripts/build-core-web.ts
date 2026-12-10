@@ -15,6 +15,7 @@
  *   public/core-web/kinds/<id>.wasm       a built kind's module
  *   public/core-web/kinds/<id>.patch.oj   the patch a kind made of a patch holds
  *   public/core-web/examples/<name>.oj    a patch the page can start with
+ *   public/core-web/examples/<name>.blobs/<hash>   the bytes it names
  *
  * Only kinds shipped with Openjammer are staged: plugins, kinds run by a
  * worker program and kinds of this computer's own folders are left out, and
@@ -35,8 +36,8 @@ const root = resolve(import.meta.dir, '..');
 const core = join(root, 'core');
 const out = join(root, 'public', 'core-web');
 const debug = process.argv.slice(2).includes('--debug');
-/** The patches a page can start with: small, and with no stored bytes. */
-const EXAMPLES = ['wobble'];
+/** The patches a page can start a project from, the first the one a first project is; with the bytes they name. */
+const EXAMPLES = ['wobble', 'sampler', 'soundfont'];
 
 function fail(message: string): never {
   console.error(`[core-web] ${message}`);
@@ -104,7 +105,23 @@ const kinds = ids.map((id) => {
   if (existsSync(join(built, `${id}.wasm`))) entry.module = put(join(built, `${id}.wasm`), `kinds/${id}.wasm`);
   return entry;
 });
-const examples = EXAMPLES.map((name) => ({ name, patch: put(join(core, 'examples', `${name}.oj`), `examples/${name}.oj`) }));
+const examples = EXAMPLES.map((name) => {
+  const entry: Record<string, unknown> = { name, patch: put(join(core, 'examples', `${name}.oj`), `examples/${name}.oj`) };
+  // The bytes the example names, under their hash: checked here, and again by the page.
+  const stored = join(core, 'examples', `${name}.oj.blobs`);
+  if (existsSync(stored)) {
+    mkdirSync(join(out, 'examples', `${name}.blobs`), { recursive: true });
+    entry.blobs = readdirSync(stored)
+      .sort()
+      .map((hash) => {
+        if (!/^[0-9a-f]{64}$/.test(hash)) fail(`${stored}/${hash} is not named by a hash`);
+        const listed = put(join(stored, hash), `examples/${name}.blobs/${hash}`);
+        if (listed.sha256 !== hash) fail(`${stored}/${hash}: its bytes are not the ones its name says`);
+        return listed;
+      });
+  }
+  return entry;
+});
 const index = { version: 1, engine: put(engine, 'oj_web.wasm'), kinds, examples };
 writeFileSync(join(out, 'index.json'), `${JSON.stringify(index, null, 2)}\n`);
 rmSync(home, { recursive: true, force: true });
