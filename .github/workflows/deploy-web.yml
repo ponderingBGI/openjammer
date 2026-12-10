@@ -131,18 +131,23 @@ jobs:
         run: bun run build:core-web
       - name: Check the staged core against its index
         run: bun run check:core-web
+      # The token reaches the CLI as VERCEL_TOKEN in its environment, never on a
+      # command line, where a process list would show it (Vercel CLI docs,
+      # Global Options, "Token"). Only `pull` and `deploy` are given it.
       - name: Vercel project settings
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           TARGET: ${{ needs.ready.outputs.production == 'true' && 'production' || 'preview' }}
-        run: bunx "$VERCEL_CLI" pull --yes --environment="$TARGET" --token="$VERCEL_TOKEN"
+        run: bunx "$VERCEL_CLI" pull --yes --environment="$TARGET"
       # Runs the project's build (`bun run build`) here, so public/core-web
       # staged above goes into the output with the page built from the same commit.
+      # No token: the build runs every build tool and dependency, and needs only
+      # the settings `pull` left in .vercel (checked with vercel@66.5.0: it
+      # builds with no token and no login).
       - name: Build
         env:
-          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           PROD: ${{ needs.ready.outputs.production == 'true' && '--prod' || '' }}
-        run: bunx "$VERCEL_CLI" build $PROD --token="$VERCEL_TOKEN"
+        run: bunx "$VERCEL_CLI" build $PROD
       - name: The output holds the checked core
         run: |
           test -f .vercel/output/static/core-web/index.json
@@ -152,6 +157,6 @@ jobs:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           PROD: ${{ needs.ready.outputs.production == 'true' && '--prod' || '' }}
         run: |
-          url="$(bunx "$VERCEL_CLI" deploy --prebuilt $PROD --token="$VERCEL_TOKEN")"
+          url="$(bunx "$VERCEL_CLI" deploy --prebuilt $PROD)"
           echo "Deployed: $url"
           echo "Deployed: $url" >> "$GITHUB_STEP_SUMMARY"
