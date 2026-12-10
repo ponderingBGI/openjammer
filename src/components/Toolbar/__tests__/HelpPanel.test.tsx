@@ -46,8 +46,18 @@ describe('explain mode', () => {
         expect(panel.textContent).toContain('Ctrl+Z');
         expect(document.querySelector('.oj-hint')).toBeNull();
 
+        // Only that control's words: the general list of keys is not there.
+        expect(screen.queryByRole('list', { name: 'Keys' })).toBeNull();
+        expect(screen.queryByRole('button', { name: 'Shortcuts' })).toBeNull();
+
         fireEvent.pointerLeave(screen.getByRole('button', { name: 'Back' }));
         expect(panel.textContent).toContain('Point at anything.');
+        // Pointing at nothing, the keys are one folded row away.
+        const fold = screen.getByRole('button', { name: 'Shortcuts' });
+        expect(fold.getAttribute('aria-expanded')).toBe('false');
+        expect(screen.queryByRole('list', { name: 'Keys' })).toBeNull();
+        fireEvent.click(fold);
+        expect(screen.getByRole('list', { name: 'Keys' }).textContent).toContain('Undo');
     });
 
     it('closing it turns explain mode off, so hover bubbles come back', () => {

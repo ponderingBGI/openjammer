@@ -68,6 +68,8 @@ export function HelpPanel() {
      */
     const isVisible = choice ?? persona === 'first';
     const { target } = useHintState();
+    // The general list is folded away: one row opens it.
+    const [keysOpen, setKeysOpen] = useState(false);
 
     // The open panel IS explain mode: the bubbles step aside while it speaks.
     useEffect(() => {
@@ -112,7 +114,8 @@ export function HelpPanel() {
     const shortcuts = persona === 'first' ? SHORTCUTS.slice(0, BEGINNER_COUNT) : SHORTCUTS;
 
     // The thing under the pointer, unless it is this panel's own close button.
-    const pointed = target && !target.element.closest('.oj-help') ? target : null;
+    // A control that left the page (the "?" that opened this) explains nothing.
+    const pointed = target && target.element.isConnected && !target.element.closest('.oj-help') ? target : null;
 
     return (
         <aside
@@ -138,22 +141,42 @@ export function HelpPanel() {
                 </p>
             )}
 
-            <p className={`oj-help__explain${pointed ? '' : ' is-idle'}`}>
-                {pointed ? pointed.explain ?? pointed.hint : 'Point at anything.'}
-            </p>
+            {/* A hint with nothing more to say is said once, as the title. */}
+            {(!pointed || (pointed.explain && pointed.explain !== pointed.hint)) && (
+                <p className={`oj-help__explain${pointed ? '' : ' is-idle'}`}>
+                    {pointed ? pointed.explain : 'Point at anything.'}
+                </p>
+            )}
 
-            <ul className="oj-help__list" aria-label="Keys">
-                {shortcuts.map((row) => (
-                    <li key={row.label}>
-                        <span className="oj-help__keys">
-                            {row.keys.map((key) => (
-                                <Kbd key={key}>{key}</Kbd>
+            {/* Something pointed at: only its words. Nothing: the keys, folded. */}
+            {!pointed && (
+                <>
+                    <button
+                        type="button"
+                        className="oj-help__fold"
+                        aria-expanded={keysOpen}
+                        aria-controls="oj-help-keys"
+                        onClick={() => setKeysOpen((open) => !open)}
+                    >
+                        Shortcuts
+                        <span className="oj-help__fold-mark" aria-hidden="true">{keysOpen ? '−' : '+'}</span>
+                    </button>
+                    {keysOpen && (
+                        <ul id="oj-help-keys" className="oj-help__list" aria-label="Keys">
+                            {shortcuts.map((row) => (
+                                <li key={row.label}>
+                                    <span className="oj-help__keys">
+                                        {row.keys.map((key) => (
+                                            <Kbd key={key}>{key}</Kbd>
+                                        ))}
+                                    </span>
+                                    <span className="oj-help__label">{row.label}</span>
+                                </li>
                             ))}
-                        </span>
-                        <span className="oj-help__label">{row.label}</span>
-                    </li>
-                ))}
-            </ul>
+                        </ul>
+                    )}
+                </>
+            )}
         </aside>
     );
 }
