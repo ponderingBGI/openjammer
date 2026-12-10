@@ -185,4 +185,11 @@ describe('UTF-8 without the platform', () => {
             expect(decodeUtf8Plain(b)).toBe(new TextDecoder().decode(b));
         }
     });
+
+    it('drops a byte order mark at the start only, as the platform does', () => {
+        for (const bytes of [[0xef, 0xbb, 0xbf, 0x61], [0x61, 0xef, 0xbb, 0xbf], [0xef, 0xbb, 0xbf, 0xef, 0xbb, 0xbf]]) {
+            const b = Uint8Array.from(bytes);
+            expect(decodeUtf8Plain(b)).toBe(new TextDecoder().decode(b));
+        }
+    });
 });

@@ -96,5 +96,6 @@ export function decodeUtf8Plain(bytes: Uint8Array): string {
         }
     }
     if (needed) out += '\ufffd';
-    return out;
+    // A byte order mark at the start is not text, as `TextDecoder` reads it.
+    return out.startsWith('\ufeff') ? out.slice(1) : out;
 }
