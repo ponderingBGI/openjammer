@@ -189,6 +189,7 @@ export function readOldSong(raw: unknown, song: CoreDoc | undefined, at: Positio
     const speakers = new Map<string, Record<string, unknown>>();
     const standIns = new Map<string, { track: string; wires: SongOldWire[] }>();
     const nodes: SongOldNode[] = [];
+    const unbound = new Set<string>();
     const ports = new Map<string, SongOldNode['ports']>();
     arr.graph.nodes.forEach((spec, index) => {
         let definition: ReturnType<typeof getNodeDefinition> | undefined;
@@ -204,7 +205,13 @@ export function readOldSong(raw: unknown, song: CoreDoc | undefined, at: Positio
             speakers.set(spec.ref, data);
             return;
         }
-        if (spec.type === 'microphone' && trackOf.has(spec.ref)) {
+        // A microphone no track records through is left out: an import never opens an input on its own.
+        if (spec.type === 'microphone' && !trackOf.has(spec.ref)) {
+            unbound.add(spec.ref);
+            lost.push({ where: `song: ${spec.ref}`, what: 'a microphone no track records through: left out, so no input is opened' });
+            return;
+        }
+        if (spec.type === 'microphone') {
             standIns.set(spec.ref, { track: trackOf.get(spec.ref)!, wires: [] });
             lost.push({ where: `song: ${spec.ref}`, what: 'the microphone a sound track played through: on the core the track\'s recorded sound comes from its timeline.track node, and a track records through an audio.recorder made when it is armed for sound, so the input is not left open to the speakers' });
             return;
@@ -216,6 +223,8 @@ export function readOldSong(raw: unknown, song: CoreDoc | undefined, at: Positio
     for (const conn of arr.graph.connections ?? []) {
         const from = endpoint(conn.from, refs, ports, 'output');
         const to = endpoint(conn.to, refs, ports, 'input');
+        // A wire of a microphone left out goes with it, said once with it.
+        if ((typeof from !== 'string' && unbound.has(from.ref)) || (typeof to !== 'string' && unbound.has(to.ref))) continue;
         if (typeof from === 'string' || typeof to === 'string') {
             lost.push({ where: `song: ${conn.from} → ${conn.to}`, what: typeof from === 'string' ? from : (to as string) });
             continue;

@@ -311,6 +311,19 @@ describe('what a song cannot hold is said', () => {
         expect(made.report.lost.filter((l) => /gain takes that in/.test(l.what))).toEqual([]);
     });
 
+    it('a microphone no track records through is left out, not opened to the speaker', async () => {
+        const made = await importOldProject(withSong({
+            sources: { 'src:midi:a': riff('a') },
+            graph: { nodes: [{ ref: 'a-voice', type: 'keys' }, { ref: 'mic', type: 'microphone', data: { isMuted: true } }, { ref: 'out', type: 'speaker' }], connections: [{ from: 'a-voice', to: 'out' }, { from: 'mic', to: 'out' }] },
+            tracks: [voiced('a')],
+        }), KINDS);
+        const patch = docFromLines(made.patch);
+        expect([...patch.nodes.values()].filter((n) => n.kind === 'audio.in')).toEqual([]);
+        expect(made.report.lost).toEqual(expect.arrayContaining([{ where: 'song: mic', what: 'a microphone no track records through: left out, so no input is opened' }]));
+        // The track it sat beside still comes, with its strip.
+        expect(patch.wires.get('a-out.volume')).toBe('a.gain');
+    });
+
     it('notes, clips and tracks the song file cannot hold as they were', async () => {
         const made = await importOldProject(withSong({
             futureField: 1,
