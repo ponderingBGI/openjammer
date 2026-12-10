@@ -50,8 +50,8 @@ describe('the import report', () => {
         );
         render(<ImportReportDialog />);
         const section = screen.getByRole('region', { name: 'The song' });
-        expect(section.textContent).toMatch(/Two takes is the timeline beside the patch now, not a node on it\. Tab opens it\./);
-        expect(section.textContent).toMatch(/Its tracks hold 3 clips, 8 notes, 1 sound, 2 locations, 2 automation lanes\. It plays at 92 BPM in 3\/4 on transport, a transport made for it\./);
+        expect(section.textContent).toMatch(/Two takes: now the timeline, Tab opens it\./);
+        expect(section.textContent).toMatch(/3 clips, 8 notes, 1 sound, 2 locations, 2 automation lanes\. 92 BPM in 3\/4 on transport \(new\)\./);
         const tracks = within(section).getByRole('list', { name: 'Tracks' });
         expect(tracks.textContent).toMatch(/Keys.*track node keys, plays keys-voice/);
         expect(tracks.textContent).toMatch(/Vox.*track node vox, its own sound/);
@@ -77,7 +77,8 @@ describe('the import report', () => {
         );
         render(<ImportReportDialog />);
         const section = screen.getByRole('region', { name: 'The song' });
-        expect(section.textContent).toMatch(/Beat joined the song this patch already had, after its tracks\. Its tracks hold 1 clip, 1 note\. It plays at 96 BPM in 4\/4 on clock, the patch's transport\./);
+        expect(section.textContent).toMatch(/Beat: added after the tracks here\. 1 clip, 1 note\. 96 BPM in 4\/4 on clock\./);
+        expect(section.textContent).not.toMatch(/\(new\)/);
     });
 
     it('has no song section when the file had no song', () => {

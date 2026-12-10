@@ -1,4 +1,5 @@
 import type { HTMLAttributes, ReactNode } from 'react';
+import { Hint } from '../Hint/Hint';
 import './ListRow.css';
 
 export interface ListProps extends HTMLAttributes<HTMLDivElement> {
@@ -49,6 +50,7 @@ export function ListRow({
     actions,
     className,
     children,
+    title,
     ...rest
 }: ListRowProps) {
     const classes = [
@@ -61,16 +63,19 @@ export function ListRow({
         .filter(Boolean)
         .join(' ');
 
+    // A `title` is said through the one hint system, never as a native tooltip.
     return (
-        <div
-            className={classes}
-            aria-disabled={disabled || undefined}
-            aria-selected={selected || undefined}
-            aria-current={current || undefined}
-            {...rest}
-        >
-            <span className="oj-list-row__body">{children}</span>
-            {actions != null && <span className="oj-list-row__actions">{actions}</span>}
-        </div>
+        <Hint hint={title}>
+            <div
+                className={classes}
+                aria-disabled={disabled || undefined}
+                aria-selected={selected || undefined}
+                aria-current={current || undefined}
+                {...rest}
+            >
+                <span className="oj-list-row__body">{children}</span>
+                {actions != null && <span className="oj-list-row__actions">{actions}</span>}
+            </div>
+        </Hint>
     );
 }

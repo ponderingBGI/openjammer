@@ -1,5 +1,6 @@
 import { Button, Chip } from '@openjammer/oj-ui';
 import { HINTS } from '../../hints';
+import { RowLabel } from './RowLabel';
 import { isCoreMode } from '../../core/coreSwitch';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { coreAboutLines, countKinds } from '../../core/coreHealth';
@@ -22,8 +23,8 @@ function CoreEngineSection() {
             </div>
             <div className="oj-set-row">
                 <div className="oj-set-row__text">
-                    <span className="oj-set-row__label">Kinds</span>
-                    <span className="oj-set-row__desc" title="The building blocks you can add to the canvas.">
+                    <RowLabel words={HINTS.aboutKinds}>Kinds</RowLabel>
+                    <span className="oj-set-row__desc">
                         {lines.kinds ?? '—'}
                     </span>
                 </div>

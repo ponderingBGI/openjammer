@@ -1,3 +1,5 @@
+import { fireEvent } from '@testing-library/react';
+import { getHintState } from '@openjammer/oj-ui';
 /**
  * W6-Z T2 — the degraded-plugin badge: right voice, right sheet.
  *
@@ -32,6 +34,13 @@ import { NodeWrapper } from '../NodeWrapper';
 import { useGraphStore } from '../../../store/graphStore';
 import { useHistoryStore } from '../../../store/historyStore';
 import type { NodeData } from '../../../engine/types';
+
+/** What a control says on hover, through the one hint system: its hint, then its explain words. */
+function hoverHint(element: Element): string {
+    fireEvent.pointerEnter(element, { pointerType: 'mouse' });
+    const target = getHintState().target;
+    return [target?.hint, target?.explain].filter(Boolean).join(' ');
+}
 
 const SHARED_SHEET = 'src/components/Nodes/SchematicBase.css';
 const FACEPLATE_SHEET = 'src/components/Nodes/SamplerNode.css';
@@ -83,7 +92,7 @@ describe('the degraded-plugin badge renders from the engine flag', () => {
         expect(badges[0]!.getAttribute('aria-label')).toBe('Plugin missing or crashed');
         expect(badges[0]!.hasAttribute('tabindex')).toBe(false);
         // The hover explanation stays.
-        expect(badges[0]!.getAttribute('title')).toMatch(/missing or crashed/);
+        expect(hoverHint(badges[0]!)).toMatch(/missing or crashed/);
         // A word in a warning-tinted pill, not a glyph in a round mark.
         expect(badges[0]!.textContent!.trim()).toBe('Error');
         expect(badges[0]!.classList.contains('oj-status-pill')).toBe(true);

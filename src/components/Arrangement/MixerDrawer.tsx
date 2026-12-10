@@ -3,6 +3,7 @@ import { LaneButton, Slider, ValueScrubber, Hint } from '@openjammer/oj-ui';
 import type { ArrangementTrack } from '../../song/types';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { ownPointerGesture } from './pointerGestureLifetime';
+import { HINTS } from '../../hints';
 import { registerTimelineLevelWriter } from './timelineSignalLevels';
 import { meterScale } from '../Shell/masterSignal';
 
@@ -123,7 +124,7 @@ export function MixerDrawer() {
             </div>
             <section className="mixer-strip mixer-strip--master" aria-label="Master mixer strip">
                 <div className="mixer-strip__name">Master</div>
-                <div className="mixer-master-meter" title="The loudest output's peak. Outputs that play together can add up louder."><Meter levelId="__master__" active={isPlaying} /></div>
+                <Hint {...HINTS.mixerMasterPeak} describe={false}><div className="mixer-master-meter"><Meter levelId="__master__" active={isPlaying} /></div></Hint>
                 <span className="mixer-strip__readout">0.0 dB</span>
             </section>
         </div>

@@ -257,3 +257,36 @@ Checked and kept: the other dialog subtitles say something their title does not
 (the audio-health verdict, the waveform editor's gestures, the issue reporter's
 privacy line, the low-latency guide, which is decision 8). Audio rows name a
 thing ("Microphone") beside an action ("Capture mic"), which is not a repeat.
+
+## After canari 9d66ecd (clips, mixer, automation, importer, cards, panels)
+
+The same rules, applied to what PRs 219 to 227 and the panels branch added.
+Behaviour is unchanged; only words and where explanations live moved.
+
+- **Native tooltips:** `ListRow`, `WaveformView` and `ValueScrubber` in oj-ui
+  now say a `title` through `Hint`, as `Button`, `Chip` and `StatusPill`
+  already did. That covers every caller (library rows, recorder takes, audio
+  health rows, sampler clips, root notes, looper length). Raw elements with a
+  `title` became `Hint`s: clip gain and fade handles (the value is the hint,
+  the gestures are the explain text), the master meter, the engine banner, the
+  audio input route and its delay chip, sampler zone names, keymap keys and
+  empty slot, the voice picker button, About's Kinds row.
+- **Import report:** the summary is "3 nodes imported. Ctrl+Z undoes it." plus
+  "Gaps below." when there are any (was up to 40 words). The song line is
+  "Name: now the timeline, Tab opens it. 3 clips, 8 notes. 92 BPM in 3/4 on
+  transport (new)." The note on inner parts and merged wires is two short
+  clauses. Each dropped, lost or refused item keeps its visible reason.
+- **Audio health:** the header subtitle repeated the verdict under it; it is
+  now read to a screen reader only. The verdict title and what to do stay
+  visible.
+- **Sampler library:** "No samples yet" keeps its "how to add" sentence for a
+  screen reader; the loading dots are a named status.
+
+Left as they are:
+- Long hints from the merged PRs (some plugin-face and recorder hints run to
+  15 to 20 words). They are in the hint layer already; trimming each is a
+  wording pass of its own.
+- `IssueReporter`'s redaction line ("read it through before you send it"):
+  a warning, so it stays visible.
+- The audio-health verdict detail lines: they say what to do.
+- `NodeShell`/`PanelHeader`/`Callout` `title`s are headings, not tooltips.

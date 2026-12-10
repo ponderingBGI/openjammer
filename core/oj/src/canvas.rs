@@ -104,7 +104,13 @@ mod tests {
 
     #[test]
     fn the_page_is_its_own_files_and_nothing_else() {
-        for path in ["/", "/index.html", "/canvas.js?v=2", "/hints.js", "/canvas.css"] {
+        for path in [
+            "/",
+            "/index.html",
+            "/canvas.js?v=2",
+            "/hints.js",
+            "/canvas.css",
+        ] {
             assert!(file(path).is_some(), "{path}");
         }
         for path in ["", "/../Cargo.toml", "/canvas.js/..", "//", "/song.oj"] {

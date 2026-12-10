@@ -1,3 +1,4 @@
+import { getHintState } from '@openjammer/oj-ui';
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildPaperSketch } from '../../../song/songs/paperSketch';
@@ -10,6 +11,13 @@ import { coreTrackParams } from '../../../core/coreAutomation';
 import { setTrackParamSource, trackParamsChanged } from '../../../song/automation';
 import { normalizeArrangement } from '../../../song/normalize';
 import type { Arrangement, AutomationLane } from '../../../song/types';
+
+/** What a control says on hover, through the one hint system: its hint, then its explain words. */
+function hoverHint(element: Element): string {
+    fireEvent.pointerEnter(element, { pointerType: 'mouse' });
+    const target = getHintState().target;
+    return [target?.hint, target?.explain].filter(Boolean).join(' ');
+}
 
 beforeAll(() => {
     class TestPointerEvent extends MouseEvent {
@@ -134,7 +142,7 @@ describe('AutomationLaneView on the core', () => {
         const view = renderLane({ id: 'vol', ref: 'lead-out.volume', param: 0, state: 'Play', points: [{ tick: 0, value: 0.5 }] });
         const pill = view.container.querySelector('.arrangement-automation__status')!;
         expect(pill.textContent).toBe('Wired');
-        expect(pill.getAttribute('title')).toBe('Wired: the wire wins, so this lane is not heard');
+        expect(hoverHint(pill)).toBe('Wired: the wire wins, so this lane is not heard');
         // In the header, which stays in view however far the song scrolls; not on the lane's field.
         expect(pill.closest('.arrangement-automation__header')).not.toBeNull();
         expect(view.container.querySelector('.arrangement-automation__field .arrangement-automation__status')).toBeNull();
