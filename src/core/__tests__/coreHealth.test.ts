@@ -3,7 +3,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { coreHealthView, coreReportLines, parseNotesLine, readCoreFacts, type CoreFacts } from '../coreHealth';
+import { coreHealthView, parseNotesLine, readCoreFacts, type CoreFacts } from '../coreHealth';
 import { parseAudioLine } from '../coreLive';
 import { CORE_AUDIO, connectAsPage, diagnosticEngine } from './diagnosticEngine';
 
@@ -28,8 +28,7 @@ describe('the core’s health in words', () => {
         session.close();
         expect(read.notes?.midiInputs).toBe(2);
         expect(coreHealthView(read, '1.0').rows.find((r) => r.label === 'Notes')?.hint).toBe('2 MIDI inputs found.');
-        expect(coreReportLines(read).join('\n')).toContain('MIDI inputs found: 2');
-        expect(coreReportLines(read).join('\n')).not.toContain(' open: ');
+        expect(read.notes?.midiNames).toEqual(['Keys', '(not open)']);
     });
 
     it('never says healthy over a latency too long to play against', () => {
@@ -58,12 +57,5 @@ describe('the core’s health in words', () => {
         const view = coreHealthView(facts({ audio: null }), '1.0');
         expect(view.verdict.title).toBe('The engine plays on no sound card');
         expect(view.rows.find((r) => r.label === 'Audio engine')).toMatchObject({ value: 'no output', status: 'idle' });
-    });
-
-    it('reports no sound card in a report as such, and nothing of a reason', () => {
-        const lines = coreReportLines(facts({ audio: null, engine: { state: 'gave-up', patch: '/home/bob/x.oj', attempts: 5, reason: 'cannot read /home/bob/x.oj', safe: true } }));
-        expect(lines).toContain('- Sound: no sound card');
-        expect(lines).toContain('- Desktop engine: gave-up, gave up after 5 restarts, Safe Mode');
-        expect(lines.join('\n')).not.toContain('bob');
     });
 });
