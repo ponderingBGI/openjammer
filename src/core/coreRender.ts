@@ -121,7 +121,14 @@ export function renderSong(session: CoreSession, ask: RenderAsk, follow: RenderF
         });
         void session.request(renderLine(ask)).then((answer: CoreAnswer) => {
             if (!answer.ok) {
-                return end(answer.gone ? { status: 'gone', reasons: answer.reasons } : { status: 'refused', reasons: answer.reasons.length ? answer.reasons : ['the engine refused the render'] });
+                if (answer.gone) {
+                    // Sent and not answered, the render may have started; never sent, it did not.
+                    const lost = answer.unsent
+                        ? 'not connected to the engine'
+                        : 'the connection to the engine went away before it answered; a render may have started beside the patch';
+                    return end({ status: 'gone', reasons: answer.reasons.length ? answer.reasons : [lost] });
+                }
+                return end({ status: 'refused', reasons: answer.reasons.length ? answer.reasons : ['the engine refused the render'] });
             }
             const started = answer.lines.find((l) => l.head === 'rendering');
             const n = Number(started?.rest.split(' ')[0]);

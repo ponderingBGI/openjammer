@@ -11,6 +11,7 @@ import type { CoreGraphBinding } from '../../core/coreGraph';
 import { FakeEngine } from '../../core/__tests__/fakeEngine';
 import { useArrangementStore } from '../../store/arrangementStore';
 import type { Arrangement } from '../../song/types';
+import { setSongQueue } from '../../core/coreSongQueue';
 import { applyCoreToolCall, EXPORT_PATH_ON_CORE } from '../coreTools';
 import type { AgentToolCall } from '../types';
 
@@ -19,6 +20,7 @@ const PATH = `/home/me/songs/p.oj.blobs/${HASH}`;
 const sessions: CoreSession[] = [];
 
 afterEach(() => {
+    setSongQueue(null);
     for (const session of sessions.splice(0)) session.close();
     useArrangementStore.setState({ arrangement: null });
 });
@@ -63,5 +65,26 @@ describe('export_song on the core', () => {
         const wrong = await applyCoreToolCall(call({ sampleRate: 48000, bitDepth: '32f', format: 'flac', tail: { mode: 'auto' } }), binding);
         expect(wrong).toMatchObject({ ok: false, summary: 'export_song: FLAC holds 16 or 24 bits, not 32-bit floats.' });
         expect(engine.heard.length).toBe(before);
+    });
+
+    it('waits for the song edits on their way before it asks for the render, and renders nothing when one was refused', async () => {
+        const { engine, binding } = await onEngine(() => [
+            `rendered 1 blob:${HASH}:song.wav "${PATH}" seconds=2.000000 main=2.000000 frames=96000 rate=48000 channels=1 bits=16 format=wav bytes=192044 peak=0.5 peak_db=-6.02 clipped=0`,
+        ]);
+        let release: (refused: string[]) => void = () => {};
+        setSongQueue(() => new Promise((resolve) => { release = resolve; }));
+        const asked = applyCoreToolCall(call({ sampleRate: 48000, bitDepth: '16', format: 'wav', tail: { mode: 'auto' } }), binding);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(engine.heard.some((h) => h.line.startsWith('render '))).toBe(false);
+        release([]);
+        expect((await asked).ok).toBe(true);
+        expect(engine.heard.filter((h) => h.line.startsWith('render ')).length).toBe(1);
+
+        setSongQueue(() => Promise.resolve(['The song refused an edit: there is no track \'x\'']));
+        const refused = await applyCoreToolCall(call({ sampleRate: 48000, bitDepth: '16', format: 'wav', tail: { mode: 'auto' } }), binding);
+        expect(refused.ok).toBe(false);
+        expect(refused.summary).toContain('does not hold the song shown');
+        expect(refused.summary).toContain("there is no track 'x'");
+        expect(engine.heard.filter((h) => h.line.startsWith('render ')).length).toBe(1);
     });
 });

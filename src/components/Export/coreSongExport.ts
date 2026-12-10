@@ -9,6 +9,7 @@
 
 import type { CoreSession } from '../../core/CoreSession';
 import { fetchRender, renderSong, type RenderAsk, type Rendered, type RenderFollow, type RenderOutcome } from '../../core/coreRender';
+import { songEditsSent } from '../../core/coreSongQueue';
 import { extensionFor } from './exportSpec';
 import type { BounceSpec, ExportStats } from './types';
 
@@ -35,6 +36,28 @@ export function statsOf(rendered: Rendered, path: string): ExportStats {
         sampleRate: rendered.rate,
         channels: rendered.channels,
     };
+}
+
+/** What an export needs of the page's line to the engine: the session, and (the graph binding's) wait for edits asked. */
+export interface ExportLine {
+    session: CoreSession;
+    /** Resolves once every graph edit asked so far is answered. */
+    idle?: () => Promise<void>;
+}
+
+/**
+ * Render the song as the page shows it: first wait until the graph edits and
+ * the song edits already asked for have reached the engine (the engine renders
+ * the song it holds when asked), then ask for the render. When the engine
+ * refused one of those edits the song it holds is not the one shown, so
+ * nothing is rendered and the outcome says why.
+ */
+export async function renderCurrentSong(line: ExportLine, ask: RenderAsk, follow?: RenderFollow): Promise<RenderOutcome> {
+    const [, refused] = await Promise.all([line.idle?.(), songEditsSent()]);
+    if (refused.length) {
+        return { status: 'failed', why: `The song was not exported: the engine refused an edit that was on its way, so it does not hold the song shown. ${refused.join(' ')}`, notes: [] };
+    }
+    return renderSong(line.session, ask, follow);
 }
 
 /** Download a render in a browser. Resolves to null once it is downloaded, or why not. */
@@ -69,12 +92,12 @@ export function whyNot(outcome: Exclude<RenderOutcome, { status: 'rendered' }>):
  * else). Resolves to the report with the engine's path and notes, or throws why not.
  */
 export async function exportForAgentOnCore(
-    session: CoreSession,
+    line: ExportLine,
     spec: BounceSpec,
     name: string,
     follow?: RenderFollow,
 ): Promise<ExportStats & { constant: string; notes: string[] }> {
-    const outcome = await renderSong(session, renderAskOf(spec, name), follow);
+    const outcome = await renderCurrentSong(line, renderAskOf(spec, name), follow);
     if (outcome.status !== 'rendered') throw new Error(whyNot(outcome));
     return { ...statsOf(outcome.rendered, outcome.rendered.path), constant: outcome.rendered.constant, notes: outcome.notes };
 }

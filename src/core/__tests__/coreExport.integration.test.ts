@@ -19,6 +19,9 @@ import { CoreSession } from '../CoreSession';
 import { cancelRender, fetchRender, renderSong, type RenderOutcome } from '../coreRender';
 import { exportForAgentOnCore, renderAskOf } from '../../components/Export/coreSongExport';
 import { NodeSocket } from './nodeSocket';
+import { attachCoreGraph } from '../coreGraph';
+import { _resetCoreModeForTests } from '../coreSwitch';
+import { useArrangementStore } from '../../store/arrangementStore';
 import { OJ, skipWithoutOj } from './ojBinary';
 import './kindsRun';
 
@@ -120,7 +123,7 @@ describe.skipIf(SKIP)('a song exported by a served engine', () => {
     }, 120_000);
 
     it('writes FLAC, and the agent\'s export_song leaves it beside the patch', async () => {
-        const data = await exportForAgentOnCore(session, { sampleRate: 44_100, bitDepth: '24', format: 'flac', tail: { mode: 'auto' } }, 'Test song');
+        const data = await exportForAgentOnCore({ session }, { sampleRate: 44_100, bitDepth: '24', format: 'flac', tail: { mode: 'auto' } }, 'Test song');
         expect(data).toMatchObject({ sampleRate: 44_100, clippedSampleCount: 0 });
         expect(dirname(data.path)).toBe(`${patchFile}.blobs`);
         expect(data.constant).toMatch(/^blob:[0-9a-f]{64}:Test_song\.flac$/);
@@ -150,5 +153,25 @@ describe.skipIf(SKIP)('a song exported by a served engine', () => {
         expect((refused as Extract<RenderOutcome, { status: 'refused' }>).reasons.join(' ')).toContain(`render ${started} is under way`);
         expect((await cancelRender(session)).ok).toBe(true);
         expect(await long).toMatchObject({ status: 'cancelled' });
+    }, 120_000);
+    it('waits for the song edits on their way, so an export right after an edit renders the edited song', async () => {
+        _resetCoreModeForTests(true);
+        // The page's binding on the second page: its song binding sends the arrangement's edits one at a time.
+        const binding = attachCoreGraph(other);
+        try {
+            await binding.idle();
+            await until('the song in the arrangement', () => useArrangementStore.getState().arrangement?.tracks.some((t) => t.clips.some((c) => c.id === 'c0')));
+            // The clip moves a bar later, and the export is asked for at once, while the move is still queued.
+            useArrangementStore.getState().apply({ kind: 'moveClip', clipId: 'c0', startTick: 960 + 3840 });
+            const data = await exportForAgentOnCore({ session: other, idle: () => binding.idle() }, { sampleRate: 48_000, bitDepth: '16', format: 'wav', tail: { mode: 'fixed', seconds: 0 } }, 'Moved');
+            // The song now ends on beat 8: four seconds, not the two before the move.
+            expect(data.frames).toBe(4 * 48_000);
+            const song = readFileSync(`${patchFile}.song`, 'utf8');
+            expect(song).toMatch(/node c0 clip .*at=4800|set c0\.at 4800/);
+        } finally {
+            binding.detach();
+            useArrangementStore.getState().setArrangement(null);
+            _resetCoreModeForTests(undefined);
+        }
     }, 120_000);
 });

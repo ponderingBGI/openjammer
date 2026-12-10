@@ -708,8 +708,47 @@ pub async fn core_save_render(
     let Some(to) = picked else {
         return Ok(None);
     };
-    std::fs::copy(&from, &to).map_err(|e| format!("could not copy to {}: {e}", to.display()))?;
+    copy_render(&from, &to)?;
     Ok(Some(to.display().to_string()))
+}
+
+/// Whether `to` names the file `from` is: the same path once resolved (for a
+/// file not made yet, its folder resolved and its name joined), or on Unix the
+/// same file under another name (a hard link).
+fn same_file(from: &Path, to: &Path) -> bool {
+    let resolved = std::fs::canonicalize(to).ok().or_else(|| {
+        let folder = to
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        Some(std::fs::canonicalize(folder).ok()?.join(to.file_name()?))
+    });
+    let from_resolved = std::fs::canonicalize(from).unwrap_or_else(|_| from.to_path_buf());
+    if resolved.as_deref() == Some(from_resolved.as_path()) {
+        return true;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if let (Ok(a), Ok(b)) = (std::fs::metadata(from), std::fs::metadata(to)) {
+            return a.dev() == b.dev() && a.ino() == b.ino();
+        }
+    }
+    false
+}
+
+/// Copy a render to where the person chose. Copying a file onto itself would
+/// empty it (the copy truncates the place it writes to before it reads), and
+/// the render with it, so that is refused.
+fn copy_render(from: &Path, to: &Path) -> Result<(), String> {
+    if same_file(from, to) {
+        return Err(format!(
+            "{} is the rendered file itself: choose another place to save it",
+            to.display()
+        ));
+    }
+    std::fs::copy(from, to).map_err(|e| format!("could not copy to {}: {e}", to.display()))?;
+    Ok(())
 }
 
 /// Which project to serve next, as the page asks for it.
@@ -802,6 +841,38 @@ mod tests {
         assert!(rendered_file(&patch, &out).is_err());
         assert!(rendered_file(&patch, &dir.join("song.oj.blobs")).is_err());
         assert!(rendered_file(&dir.join("other.oj"), &kept).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_render_is_never_copied_onto_itself() {
+        let dir = std::env::temp_dir().join(format!("oj-copy-render-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("song.oj.blobs")).unwrap();
+        let from = dir.join("song.oj.blobs").join("b".repeat(64));
+        std::fs::write(&from, b"RIFF....WAVE").unwrap();
+        // The file itself, by another spelling of its path, and a hard link to it: refused, and kept whole.
+        let again = dir
+            .join("song.oj.blobs")
+            .join("..")
+            .join("song.oj.blobs")
+            .join("b".repeat(64));
+        assert!(copy_render(&from, &from).is_err());
+        assert!(copy_render(&from, &again).is_err());
+        #[cfg(unix)]
+        {
+            let link = dir.join("linked.wav");
+            std::fs::hard_link(&from, &link).unwrap();
+            assert!(copy_render(&from, &link).is_err());
+        }
+        assert_eq!(std::fs::read(&from).unwrap(), b"RIFF....WAVE");
+        // Anywhere else, new or there already, it is copied.
+        let out = dir.join("First light.wav");
+        copy_render(&from, &out).unwrap();
+        assert_eq!(std::fs::read(&out).unwrap(), b"RIFF....WAVE");
+        std::fs::write(&out, b"old").unwrap();
+        copy_render(&from, &out).unwrap();
+        assert_eq!(std::fs::read(&out).unwrap(), b"RIFF....WAVE");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

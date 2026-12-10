@@ -222,6 +222,32 @@ describe('Export on the core, in the desktop app', () => {
     });
 });
 
+describe('Export on the core, a save asked for again', () => {
+    it('holds the dialog while it runs, so a newer export cannot start under it', async () => {
+        await onEngine('/?core=1&desktop=1');
+        native = true;
+        let answer: (to: string | null) => void = () => {};
+        const invoke = vi.fn((command: string) => (command === 'core_save_render' ? new Promise((resolve) => { answer = resolve; }) : Promise.resolve(null)));
+        (window as unknown as { __TAURI__: unknown }).__TAURI__ = { core: { invoke }, event: { listen: async () => () => {} } };
+        open();
+        await exportNow();
+        await say(rendered());
+        await act(async () => { answer(null); await new Promise((resolve) => setTimeout(resolve, 0)); });
+        await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Save as…' })).toBeEnabled());
+        await act(async () => {
+            fireEvent.click(screen.getByRole('button', { name: 'Save as…' }));
+            await new Promise((resolve) => setTimeout(resolve, 0));
+        });
+        // The save dialog is open: no second save, and no new export.
+        expect(screen.getByRole('button', { name: 'Save as…' })).toBeDisabled();
+        expect(screen.getByText('Exporting…').closest('button')).toBeDisabled();
+        await act(async () => { answer('/home/me/Music/late.wav'); await new Promise((resolve) => setTimeout(resolve, 0)); });
+        expect(screen.getByText('/home/me/Music/late.wav')).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Export song' })).toBeEnabled();
+        expect(invoke).toHaveBeenCalledTimes(2);
+    });
+});
+
 describe('Export host on the core', () => {
     it('opens the dialog in the desktop app and while the song plays, and a render another page started pops nothing', async () => {
         await onEngine('/?core=1&desktop=1');

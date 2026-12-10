@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Button, Callout, Chip, Field, Input, Modal, PanelHeader, ProgressBar, SegmentedControl, StatusPill, ValueScrubber } from '@openjammer/oj-ui';
 import { toast } from 'sonner';
 import { isTauri } from '../../ai/tauri';
@@ -8,11 +8,11 @@ import { useProjectStore } from '../../store/projectStore';
 import { assembleExportArgs, clipWarning, extensionFor, joinExportPath, peakWarning, safeExportFilename } from './exportSpec';
 import { exportBrowser } from './browserExport';
 import { exportNative, revealExport } from './nativeExport';
-import { downloadRender, renderAskOf, statsOf, whyNot } from './coreSongExport';
+import { downloadRender, renderAskOf, renderCurrentSong, statsOf, whyNot } from './coreSongExport';
 import { inDesktopCore, isCoreMode } from '../../core/coreSwitch';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { tauriBridge } from '../../core/desktopBridge';
-import { cancelRender, renderSong, saveRenderOnDesktop, type Rendered } from '../../core/coreRender';
+import { cancelRender, saveRenderOnDesktop, type Rendered } from '../../core/coreRender';
 import type { BounceSpec, ExportBitDepth, ExportFormat, ExportProgress, ExportSampleRate, ExportStats } from './types';
 import { arrangementLengthTicks, tickToSeconds, timebase } from '../../song/time';
 import './ExportDialog.css';
@@ -131,7 +131,11 @@ export function ExportDialog({ open, arrangement, onClose }: Props) {
     }, [arrangement, sampleRate, spec.bitDepth, tailMode, tailSeconds]);
 
     /** While a render is in flight every control is frozen — the file is being written. */
-    const busy = status === 'exporting';
+    // A save the person asked for again is part of the export it saves: nothing else starts meanwhile.
+    const [saving, setSaving] = useState(false);
+    /** Which export the dialog shows: a save of an earlier one that ends late changes nothing. */
+    const exportRun = useRef(0);
+    const busy = status === 'exporting' || saving;
 
     const close = () => {
         if (!busy) onClose();
@@ -155,7 +159,7 @@ export function ExportDialog({ open, arrangement, onClose }: Props) {
         }
     };
 
-    const saveOnDesktop = async (made: Rendered, fileName: string) => {
+    const saveOnDesktop = async (made: Rendered, fileName: string, run = exportRun.current) => {
         const bridge = tauriBridge();
         if (!bridge) {
             setSaved(false);
@@ -164,11 +168,13 @@ export function ExportDialog({ open, arrangement, onClose }: Props) {
         }
         try {
             const to = await saveRenderOnDesktop(bridge.invoke, made, fileName);
+            if (run !== exportRun.current) return;
             setStats(statsOf(made, to ?? made.path));
             setSaved(to !== null);
             setDelivery('');
             if (to) toast.success('Your song found its way onto the page.', { description: to });
         } catch (caught) {
+            if (run !== exportRun.current) return;
             setStats(statsOf(made, made.path));
             setSaved(false);
             setDelivery(caught instanceof Error ? caught.message : String(caught));
@@ -176,7 +182,9 @@ export function ExportDialog({ open, arrangement, onClose }: Props) {
     };
 
     const startOnCore = async (cleanName: string) => {
-        const session = useCoreRuntime.getState().binding?.session;
+        const binding = useCoreRuntime.getState().binding;
+        const session = binding?.session;
+        const run = ++exportRun.current;
         setError('');
         setStats(null);
         setNotes([]);
@@ -193,7 +201,8 @@ export function ExportDialog({ open, arrangement, onClose }: Props) {
         setStatus('exporting');
         setProgressText('Export started');
         const fileName = `${cleanName}.${extensionFor(spec)}`;
-        const outcome = await renderSong(session, renderAskOf(spec, cleanName), {
+        // The edits already asked for reach the engine first: it renders the song it holds.
+        const outcome = await renderCurrentSong({ session, idle: binding?.idle ? () => binding.idle() : undefined }, renderAskOf(spec, cleanName), {
             onStarted: setRenderId,
             onProgress: (fraction, seconds) => {
                 const percent = Math.round(fraction * 100);
@@ -218,7 +227,7 @@ export function ExportDialog({ open, arrangement, onClose }: Props) {
         if (desktopCore) {
             setProgressText('Choose where to save the file');
             setStats(statsOf(made, made.path));
-            await saveOnDesktop(made, fileName);
+            await saveOnDesktop(made, fileName, run);
         } else {
             setProgressText('Downloading the file');
             const why = await downloadRender(session, made, fileName);
@@ -454,7 +463,15 @@ export function ExportDialog({ open, arrangement, onClose }: Props) {
                         <div className="export-stats__actions">
                             {native && !onCore && <Button onClick={() => void revealExport(stats.path)}>Reveal file</Button>}
                             {desktopCore && saved === false && rendered && (
-                                <Button onClick={() => void saveOnDesktop(rendered, `${safeExportFilename(filename)}.${rendered.format === 'flac' ? 'flac' : 'wav'}`)}>Save as…</Button>
+                                <Button
+                                    disabled={saving}
+                                    onClick={() => {
+                                        setSaving(true);
+                                        void saveOnDesktop(rendered, `${safeExportFilename(filename)}.${rendered.format === 'flac' ? 'flac' : 'wav'}`).finally(() => setSaving(false));
+                                    }}
+                                >
+                                    Save as…
+                                </Button>
                             )}
                             <Button variant="ghost" onClick={() => setStats(null)}>Dismiss results</Button>
                         </div>

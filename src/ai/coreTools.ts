@@ -97,7 +97,7 @@ async function exportSong(binding: CoreGraphBinding, args: Record<string, unknow
     };
     const name = safeExportFilename(useArrangementStore.getState().arrangement?.name);
     try {
-        const data = await exportForAgentOnCore(binding.session, spec, name);
+        const data = await exportForAgentOnCore({ session: binding.session, idle: binding.idle ? () => binding.idle() : undefined }, spec, name);
         const notes = data.notes.length ? ` The engine said: ${data.notes.join(' ')}` : '';
         const peak = Number.isFinite(data.maxSamplePeakDbfs) ? `${data.maxSamplePeakDbfs.toFixed(2)} dBFS` : 'silence';
         return {

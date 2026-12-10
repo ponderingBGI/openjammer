@@ -36,6 +36,7 @@ import type { CoreAnswer, CoreSession } from './CoreSession';
 import { cloneDoc, emptyDoc, formatNumber, parseConst, quoteText, splitRef, type CoreConst, type CoreDoc, type CoreNode } from './protocol';
 import { firstTransport, isRolling, parseTransportLine, TRANSPORT_KIND, type CoreTransportStatus } from './coreTransport';
 import { useCoreRuntime } from './coreRuntime';
+import { setSongQueue } from './coreSongQueue';
 import { arrangementId, CORE_SONG_LACKS, followedNames, idOfName, setSongNames, songId, songIds, songNames, type SongNames } from './coreSongNotes';
 import { useHistoryStore } from '../store/historyStore';
 import { trackRecordKind } from '../song/recording';
@@ -661,6 +662,10 @@ export function attachCoreSong(session: CoreSession): () => void {
     let meterSent: string | null = null;
     let loopSent: string | null = null;
     let queue: Promise<void> = Promise.resolve();
+    /** Edits queued and answered so far, counted, and the engine's refusals among them by their number. */
+    let queued = 0;
+    let answered = 0;
+    let refusals: Array<{ at: number; why: string }> = [];
     /** Track nodes asked for and not made yet, to arm once they are. */
     const armWhenMade = new Map<string, 'midi' | 'audio'>();
     /** Passes the engine recorded, waiting for their clip to be in the arrangement to get an undo step. */
@@ -711,12 +716,18 @@ export function attachCoreSong(session: CoreSession): () => void {
     // told while ours wait, answers none of ours.
     const say = (line: string) => {
         inflight += 1;
+        const at = ++queued;
         queue = queue.then(async () => {
             if (disposed) return;
             const answer = await session.request(`song ${line}`);
             inflight = Math.max(0, inflight - 1);
+            answered = at;
             if (disposed) return;
-            if (!answer.ok) useArrangementStore.setState({ transportError: `The song refused an edit: ${answer.reasons.join('; ') || line}` });
+            if (!answer.ok) {
+                const why = `The song refused an edit: ${answer.reasons.join('; ') || line}`;
+                refusals.push({ at, why });
+                useArrangementStore.setState({ transportError: why });
+            }
             settle();
         });
     };
@@ -729,14 +740,22 @@ export function attachCoreSong(session: CoreSession): () => void {
      */
     const patchEdit = (lines: string[] | (() => string[]), then?: () => void) => {
         if (Array.isArray(lines) && !lines.length) return;
+        const at = ++queued;
         queue = queue.then(async () => {
             if (disposed) return;
             const ops = typeof lines === 'function' ? lines() : lines;
-            if (!ops.length) return;
+            if (!ops.length) {
+                answered = at;
+                return;
+            }
             const result = await session.edit(ops);
+            answered = at;
             if (disposed) return;
-            if (!result.ok) useArrangementStore.setState({ transportError: `The patch refused: ${result.reasons.join('; ')}` });
-            else then?.();
+            if (!result.ok) {
+                const why = `The patch refused: ${result.reasons.join('; ')}`;
+                refusals.push({ at, why });
+                useArrangementStore.setState({ transportError: why });
+            } else then?.();
         });
     };
 
@@ -1104,6 +1123,16 @@ export function attachCoreSong(session: CoreSession): () => void {
             }
         }),
     ];
+    // An export waits for what is queued: the refusals among those edits, not older ones.
+    const drainQueue = async () => {
+        const from = answered;
+        const to = queued;
+        await queue;
+        const said = refusals.filter((r) => r.at > from && r.at <= to).map((r) => r.why);
+        refusals = refusals.filter((r) => r.at > answered);
+        return said;
+    };
+    setSongQueue(drainQueue);
     if (session.status === 'live') {
         followPosition();
         syncRecording();
@@ -1111,6 +1140,7 @@ export function attachCoreSong(session: CoreSession): () => void {
     }
     return () => {
         disposed = true;
+        setSongQueue(null, drainQueue);
         for (const off of offs) off();
         positionOff?.();
         setSongNames(new Map());

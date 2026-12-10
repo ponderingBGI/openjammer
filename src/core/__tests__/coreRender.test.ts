@@ -177,6 +177,23 @@ describe('renderSong', () => {
     });
 });
 
+describe('renderSong when the connection goes before the answer', () => {
+    it('says why, and that a render may have started', async () => {
+        const engine = new FakeEngine();
+        const session = await page(engine);
+        // The engine hears the request and the connection goes before it answers.
+        engine.before = (_client, line) => {
+            if (line.startsWith('render ')) for (const c of [...engine.clients]) engine.leave(c);
+        };
+        expect(await renderSong(session, { length: 'song' })).toEqual({
+            status: 'gone',
+            reasons: ['the connection to the engine went away before it answered; a render may have started beside the patch'],
+        });
+        // Not connected at all: nothing was sent.
+        expect(await renderSong(session, { length: 'song' })).toMatchObject({ status: 'gone', reasons: ['not connected to the engine'] });
+    });
+});
+
 describe('fetchRender', () => {
     it('fetches the bytes of a render through fetch, and says plainly when the file is too large for a page', async () => {
         const engine = new FakeEngine();
