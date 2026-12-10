@@ -110,8 +110,14 @@ const LISTING_PATIENCE: Duration = Duration::from_secs(3);
 /// Lines to a client that may wait behind its `devices` or `fetch` answers:
 /// past that the answers not made yet are given up, and they are said.
 const LISTING_HOLDS: usize = 1024;
-/// How many `fetch` answers one client may wait for at once.
-const FETCHES: usize = 256;
+/// How many `fetch` answers one client may wait for at once: what each
+/// costs while it waits is a few words, its bytes are read when its turn
+/// comes ([`FETCH_BYTES`]).
+const FETCHES: usize = 1 << 16;
+/// The bytes of the blobs the fetching thread is given at once, with the
+/// answers it made that wait to be said: past that the next fetch waits
+/// for room (one is always given, however large).
+const FETCH_BYTES: usize = oj_core::abi::MAX_BLOB;
 /// The longest presence a client may say with `here`, in bytes.
 const HERE_BYTES: usize = 1024;
 /// How many `here` lines a client may say a second, on average and at once:
@@ -379,8 +385,41 @@ struct RenderDone {
 /// The render under way.
 struct Rendering {
     id: u64,
-    cancel: Arc<std::sync::atomic::AtomicBool>,
+    fate: Arc<Fate>,
     thread: std::thread::JoinHandle<()>,
+}
+
+/// Whether a render goes on, was cancelled or is being kept. Cancelling and
+/// keeping shut each other out: a render a client was told is cancelled is
+/// never kept, and one being kept is not said to be cancelled.
+#[derive(Default)]
+struct Fate {
+    /// Set when it is cancelled: the render stops between two blocks.
+    cancel: std::sync::atomic::AtomicBool,
+    /// Set when its file starts being kept.
+    kept: Mutex<bool>,
+}
+
+impl Fate {
+    /// Cancel it, unless its file is being kept: whether it was cancelled.
+    fn cancel(&self) -> bool {
+        let kept = self.kept.lock().unwrap_or_else(|e| e.into_inner());
+        if !*kept {
+            self.cancel.store(true, Ordering::SeqCst);
+        }
+        !*kept
+    }
+
+    /// Start keeping its file, unless it was cancelled: whether it may be.
+    fn keep(&self) -> bool {
+        let mut kept = self.kept.lock().unwrap_or_else(|e| e.into_inner());
+        *kept = !self.cancel.load(Ordering::SeqCst);
+        *kept
+    }
+
+    fn cancelled(&self) -> bool {
+        self.cancel.load(Ordering::SeqCst)
+    }
 }
 
 /// How often a render says how far it has got, at most.
@@ -390,6 +429,9 @@ const RENDER_PROGRESS: Duration = Duration::from_millis(200);
 /// `devices` listing, a `fetch`), and what was said to it since it asked.
 struct Waiting {
     what: Wait,
+    /// For a fetch, cleared when its answer is no longer waited for (the
+    /// client left, or it was given up), so its bytes are not read.
+    wanted: Option<Arc<std::sync::atomic::AtomicBool>>,
     since: Instant,
     /// The answer, once made: said when the answers asked for before it
     /// have been.
@@ -398,6 +440,20 @@ struct Waiting {
     /// answer so that answers keep their order. The requests are heard at
     /// once: a note off never waits for the sound system or the disk.
     held: Vec<String>,
+}
+
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        self.unwanted();
+    }
+}
+
+impl Waiting {
+    fn unwanted(&self) {
+        if let Some(wanted) = &self.wanted {
+            wanted.store(false, Ordering::SeqCst);
+        }
+    }
 }
 
 /// What a client waits for: which listing or fetch, so that a late answer
@@ -415,6 +471,49 @@ struct Fetch {
     hex: String,
     hash: [u8; 32],
     bytes: Fetched,
+    /// How many bytes it reads, as far as is known when it is asked for.
+    cost: usize,
+    /// Cleared when nobody waits for its answer any more.
+    wanted: Arc<std::sync::atomic::AtomicBool>,
+}
+
+/// The fetches asked for that the fetching thread has not been given, in
+/// the order they were asked for, and the bytes of those it was given
+/// whose answers have not been said yet.
+#[derive(Default)]
+struct FetchQueue {
+    waiting: std::collections::VecDeque<Fetch>,
+    given: HashMap<u64, usize>,
+    bytes: usize,
+}
+
+impl FetchQueue {
+    /// The next fetch to give the fetching thread, while the bytes it was
+    /// given leave room for it, or when it was given none. One nobody
+    /// waits for any more is passed over.
+    fn next(&mut self) -> Option<Fetch> {
+        loop {
+            let front = self.waiting.front()?;
+            if !front.wanted.load(Ordering::SeqCst) {
+                self.waiting.pop_front();
+                continue;
+            }
+            if self.bytes > 0 && self.bytes + front.cost > FETCH_BYTES {
+                return None;
+            }
+            let fetch = self.waiting.pop_front()?;
+            self.bytes += fetch.cost;
+            self.given.insert(fetch.id, fetch.cost);
+            return Some(fetch);
+        }
+    }
+
+    /// A fetch given out is done with: its answer was said, or dropped.
+    fn done(&mut self, id: u64) {
+        if let Some(cost) = self.given.remove(&id) {
+            self.bytes -= cost;
+        }
+    }
 }
 
 /// Where the bytes of a fetch are.
@@ -546,6 +645,8 @@ struct Service {
     listings: u64,
     /// Fetches asked for so far.
     fetches: u64,
+    /// The fetches that wait for their turn on the fetching thread.
+    fetch_queue: FetchQueue,
     /// Where fetches go to the thread that reads and writes out their
     /// bytes, once one was asked for.
     fetcher: Option<Sender<Fetch>>,
@@ -876,6 +977,7 @@ pub fn serve(
         gave_way,
         listings: 0,
         fetches: 0,
+        fetch_queue: FetchQueue::default(),
         fetcher: None,
         discovering: None,
         takes: oj_timeline::take::Takes::new(&crate::timeline::take_prefix()),
@@ -917,7 +1019,7 @@ pub fn serve(
     // A render under way is cancelled, and waited for a while, so that the
     // plugin hosts it started end with it.
     if let Some(rendering) = service.rendering.take() {
-        rendering.cancel.store(true, Ordering::SeqCst);
+        rendering.fate.cancel();
         let patience = Instant::now() + Duration::from_secs(5);
         while !rendering.thread.is_finished() && Instant::now() < patience {
             std::thread::sleep(Duration::from_millis(5));
@@ -1015,17 +1117,17 @@ pub fn serve(
 /// A render's name for people as a request gives it: a file name, never a
 /// path, since the render is kept beside the patch whatever it is named.
 fn render_name(name: &str) -> Result<String, Vec<String>> {
+    // What the name of a `blob:` constant may be, so that the one the
+    // `rendered` line gives can be written in a patch as it is.
     let plain = !name.is_empty()
         && name.len() <= 255
         && !name.starts_with('.')
-        && !name
-            .chars()
-            .any(|c| c.is_control() || matches!(c, '/' | '\\' | ':' | '"'));
+        && (name.chars()).all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'));
     if plain {
         Ok(name.to_string())
     } else {
         Err(vec![format!(
-            "name={name} is not a file name: a render is kept beside the patch, and its name is for people only (no folders, no ':', not starting with '.')"
+            "name={name} is not a file name a render takes: letters, digits, '.', '_' and '-', not starting with '.' (a render is kept beside the patch, and its name is for people only)"
         )])
     }
 }
@@ -1039,7 +1141,7 @@ fn render_off_the_engine(
     settings: crate::render::Settings,
     song: &str,
     name: String,
-    cancel: &std::sync::atomic::AtomicBool,
+    fate: &Fate,
     said: &Sender<Said>,
     id: u64,
 ) -> RenderNews {
@@ -1053,18 +1155,21 @@ fn render_off_the_engine(
         }
     };
     let mut watch = crate::Watch {
-        cancel: Some(cancel),
+        cancel: Some(&fate.cancel),
         progress: Some(&mut progress),
     };
     let done = match crate::render_as(loaded, &settings, None, Some(song), &mut watch) {
         Ok(done) => done,
-        Err(_) if cancel.load(Ordering::SeqCst) => return RenderNews::Cancelled,
+        Err(_) if fate.cancelled() => return RenderNews::Cancelled,
         Err(why) => return RenderNews::Failed(why),
     };
-    if cancel.load(Ordering::SeqCst) {
+    if fate.cancelled() {
         return RenderNews::Cancelled;
     }
-    if done.samples.is_empty() && done.frames > 0 {
+    if done.frames == 0 {
+        return RenderNews::Failed(vec!["the render is no frame long".to_string()]);
+    }
+    if done.samples.is_empty() {
         return RenderNews::Failed(vec![
             "nothing reached an audio.out node, so there is no sound to write".to_string(),
         ]);
@@ -1073,6 +1178,10 @@ fn render_off_the_engine(
         Ok(bytes) => bytes,
         Err(why) => return RenderNews::Failed(vec![why]),
     };
+    // From here on it is kept, or it was cancelled first and is not.
+    if !fate.keep() {
+        return RenderNews::Cancelled;
+    }
     let dir = crate::blobs::own_dir(&loaded.path);
     let hash = match crate::blobs::put_render_in(&dir, &bytes) {
         Ok(hash) => hash,
@@ -2036,35 +2145,37 @@ impl Service {
             ]);
         }
         let extension = settings.format.word();
+        // By default the patch's name, in the letters a name may hold.
         let name = name.unwrap_or_else(|| {
-            let stem = self
-                .path
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or("render");
-            stem.to_string()
+            let stem = self.path.file_stem().unwrap_or_default();
+            let stem = crate::blobs::readable(Path::new(stem));
+            match stem.trim_start_matches('.') {
+                "" => "render".to_string(),
+                stem => stem.to_string(),
+            }
         });
         let name = match Path::new(&name).extension() {
             Some(_) => name,
             None => format!("{name}.{extension}"),
         };
         // A snapshot of the patch as it stands: the thread holds nothing
-        // the engine needs.
+        // the engine needs. The sources of the kinds it runs are read now,
+        // so that a kind.rs saved while the render starts is not what it
+        // builds.
+        let mut library = self.library.clone();
+        let running = &self.player.engine().program().kinds;
+        library.hold_sources(running.iter().map(String::as_str));
         let loaded = crate::Loaded {
             patch: self.patch.clone(),
-            library: self.library.clone(),
+            library,
             path: self.path.clone(),
         };
-        let song = self
-            .song_text
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone();
+        let song = song_now(&self.song_text).map_err(|why| vec![why])?;
         self.renders += 1;
         let id = self.renders;
-        let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let fate = Arc::new(Fate::default());
         let said = self.said.clone();
-        let stop = cancel.clone();
+        let stop = fate.clone();
         let asked = settings.request();
         let thread = std::thread::Builder::new()
             .name(format!("oj-render-{id}"))
@@ -2073,19 +2184,25 @@ impl Service {
                 let _ = said.send(Said::Render(id, Box::new(news)));
             })
             .map_err(|e| vec![format!("the render could not start: {e}")])?;
-        self.rendering = Some(Rendering { id, cancel, thread });
+        self.rendering = Some(Rendering { id, fate, thread });
         let asked = asked.trim_start_matches("render ");
         Ok(vec![format!("rendering {id} {asked}")])
     }
 
     /// `render cancel`: the render under way stops between two blocks, and
-    /// every client hears `render <n> cancelled`.
+    /// every client hears `render <n> cancelled`. One whose file is being
+    /// kept already is not cancelled: its `rendered` line comes.
     fn cancel_render(&mut self) -> Result<Vec<String>, Vec<String>> {
         let rendering = self
             .rendering
             .as_ref()
             .ok_or_else(|| vec!["no render is under way".to_string()])?;
-        rendering.cancel.store(true, Ordering::SeqCst);
+        if !rendering.fate.cancel() {
+            return Err(vec![format!(
+                "render {} is done and its file is being kept: it is no longer cancelled",
+                rendering.id
+            )]);
+        }
         Ok(vec![format!("cancelling {}", rendering.id)])
     }
 
@@ -3365,7 +3482,15 @@ impl Service {
     fn drop_client(&mut self, client: u64) {
         self.arriving.retain(|(from, _), _| *from != client);
         self.keeping.retain(|(from, _)| *from != client);
-        if let Some(left) = self.clients.remove(&client) {
+        if let Some(mut left) = self.clients.remove(&client) {
+            // Its fetches are not read any more (the waits clear that as
+            // they go), and those already read give their room back.
+            for wait in std::mem::take(&mut left.waiting) {
+                if let (Wait::Fetch(id), Some(_)) = (wait.what, &wait.answer) {
+                    self.fetch_queue.done(id);
+                }
+            }
+            self.give_fetches();
             self.let_go(left.down);
             // Whoever showed itself is gone for everyone who sees it.
             if left.here.is_some() {
@@ -3409,27 +3534,37 @@ impl Service {
     /// `is` picks) with `lines`, and say every answer that no earlier one
     /// holds up any more, each followed by what was said after it was
     /// asked. An answer to a wait that was given up is dropped.
-    fn answer_wait(&mut self, client: u64, is: impl Fn(&Wait) -> bool, lines: Vec<String>) {
+    fn answer_wait(&mut self, client: u64, is: impl Fn(&Wait) -> bool, lines: Vec<String>) -> bool {
         let Some(found) = self.clients.get_mut(&client) else {
-            return;
+            return false;
         };
         let open = |w: &&mut Waiting| w.answer.is_none() && is(&w.what);
         let Some(wait) = found.waiting.iter_mut().find(open) else {
-            return;
+            return false;
         };
         wait.answer = Some(lines);
         let mut said = Vec::new();
+        let mut fetched = Vec::new();
         while found.waiting.front().is_some_and(|w| w.answer.is_some()) {
-            let Some(done) = found.waiting.pop_front() else {
+            let Some(mut done) = found.waiting.pop_front() else {
                 break;
             };
-            said.extend(done.answer.into_iter().flatten());
-            said.extend(done.held);
+            if let Wait::Fetch(id) = done.what {
+                fetched.push(id);
+            }
+            said.extend(done.answer.take().into_iter().flatten());
+            said.append(&mut done.held);
         }
         // Moved, not copied: a fetch's lines are its whole file.
         for line in said {
             self.send_owned(client, line);
         }
+        // Said: the room their bytes took is free for the fetches after.
+        for id in fetched {
+            self.fetch_queue.done(id);
+        }
+        self.give_fetches();
+        true
     }
 
     /// Refuse, with `why`, everything a client waits for that has no answer
@@ -3442,6 +3577,9 @@ impl Service {
             .filter(|w| w.answer.is_none())
             .map(|w| w.what)
             .collect();
+        for wait in (found.waiting.iter()).filter(|w| w.answer.is_none()) {
+            wait.unwanted();
+        }
         for what in open {
             let lines = match what {
                 Wait::Devices(_) => Self::listed_lines(None, None, Err(why.to_string())),
@@ -3451,6 +3589,49 @@ impl Service {
                 ],
             };
             self.answer_wait(client, |w| *w == what, lines);
+        }
+    }
+
+    /// Give the fetching thread the fetches whose turn it is, while there is
+    /// room for their bytes; start it first if it is not running.
+    fn give_fetches(&mut self) {
+        while let Some(fetch) = self.fetch_queue.next() {
+            let fetch = match &self.fetcher {
+                Some(to) => to.send(fetch).err().map(|mpsc::SendError(fetch)| fetch),
+                None => Some(fetch),
+            };
+            let Some(fetch) = fetch else {
+                continue;
+            };
+            // The thread starts with the first fetch, or again if it ended.
+            let (to, from) = mpsc::channel::<Fetch>();
+            let back = self.back.clone();
+            let started = std::thread::Builder::new()
+                .name("oj fetch".into())
+                .spawn(move || {
+                    for fetch in from {
+                        let answer = fetched(&fetch);
+                        if back
+                            .send(Said::Fetched(fetch.client, fetch.id, answer))
+                            .is_err()
+                        {
+                            return;
+                        }
+                    }
+                });
+            match started {
+                Ok(_) => {
+                    let _ = to.send(fetch);
+                    self.fetcher = Some(to);
+                }
+                Err(e) => {
+                    let why = vec![format!("the bytes could not be read: {e}")];
+                    self.fetch_queue.done(fetch.id);
+                    let id = fetch.id;
+                    self.answer_wait(fetch.client, |w| *w == Wait::Fetch(id), refusal(why));
+                    return;
+                }
+            }
         }
     }
 
@@ -3642,7 +3823,12 @@ impl Service {
                     }
                     Err(reasons) => refusal(reasons),
                 };
-                self.answer_wait(client, |w| *w == Wait::Fetch(id), lines);
+                // Nobody waits for it any more: it is dropped, and its room
+                // given to the fetches after it.
+                if !self.answer_wait(client, |w| *w == Wait::Fetch(id), lines) {
+                    self.fetch_queue.done(id);
+                    self.give_fetches();
+                }
             }
             Said::Render(id, news) => self.render_news(id, *news),
             // Read before the kinds were last read here (an `expose` right
@@ -3842,9 +4028,16 @@ impl Service {
         }
         let lacking = || vec![format!("the bytes of blob {hex} are not here either")];
         // Bytes a node holds already are not read again.
-        let bytes = match self.store.held(&hash) {
-            Some(blob) => Fetched::Read(blob),
-            None => Fetched::File(self.store.locate(&hash).ok_or_else(lacking)?.0),
+        let (bytes, cost) = match self.store.held(&hash) {
+            Some(blob) => {
+                let cost = blob.len();
+                (Fetched::Read(blob), cost)
+            }
+            None => {
+                let file = self.store.locate(&hash).ok_or_else(lacking)?.0;
+                let cost = std::fs::metadata(&file).map_or(0, |m| m.len() as usize);
+                (Fetched::File(file), cost)
+            }
         };
         let found = self.clients.get(&client).ok_or_else(Vec::new)?;
         let fetching = found
@@ -3858,46 +4051,26 @@ impl Service {
         }
         self.fetches += 1;
         let id = self.fetches;
-        let fetch = Fetch {
-            client,
-            id,
-            hex: hex.to_string(),
-            hash,
-            bytes,
-        };
-        let fetch = match &self.fetcher {
-            Some(to) => to.send(fetch).err().map(|mpsc::SendError(fetch)| fetch),
-            None => Some(fetch),
-        };
-        // The thread starts with the first fetch, or again if it ended.
-        if let Some(fetch) = fetch {
-            let (to, from) = mpsc::channel::<Fetch>();
-            let back = self.back.clone();
-            std::thread::Builder::new()
-                .name("oj fetch".into())
-                .spawn(move || {
-                    for fetch in from {
-                        let answer = fetched(&fetch);
-                        if back
-                            .send(Said::Fetched(fetch.client, fetch.id, answer))
-                            .is_err()
-                        {
-                            return;
-                        }
-                    }
-                })
-                .map_err(|e| vec![format!("the bytes could not be read: {e}")])?;
-            let _ = to.send(fetch);
-            self.fetcher = Some(to);
-        }
+        let wanted = Arc::new(std::sync::atomic::AtomicBool::new(true));
         if let Some(found) = self.clients.get_mut(&client) {
             found.waiting.push_back(Waiting {
                 what: Wait::Fetch(id),
+                wanted: Some(wanted.clone()),
                 since: Instant::now(),
                 answer: None,
                 held: Vec::new(),
             });
         }
+        self.fetch_queue.waiting.push_back(Fetch {
+            client,
+            id,
+            hex: hex.to_string(),
+            hash,
+            bytes,
+            cost,
+            wanted,
+        });
+        self.give_fetches();
         Ok(())
     }
 
@@ -4041,6 +4214,7 @@ impl Service {
         };
         found.waiting.push_back(Waiting {
             what: Wait::Devices(id),
+            wanted: None,
             since: Instant::now(),
             answer: None,
             held: Vec::new(),
@@ -5906,6 +6080,21 @@ impl Service {
     }
 }
 
+/// The song's text as the engine knows it, for a render to take, without
+/// waiting: the thread that looks at files holds it while it reads a save
+/// that may still be being written, sleeping between reads, and the engine
+/// never waits on that. A render asked for meanwhile is refused.
+fn song_now(known: &Mutex<String>) -> Result<String, String> {
+    match known.try_lock() {
+        Ok(text) => Ok(text.clone()),
+        Err(std::sync::TryLockError::Poisoned(e)) => Ok(e.into_inner().clone()),
+        Err(std::sync::TryLockError::WouldBlock) => Err(
+            "the song file is being saved and read again: ask for the render again in a moment"
+                .to_string(),
+        ),
+    }
+}
+
 /// A refusal as it is said: a `why` line for each line of each reason, and
 /// `refused`.
 fn refusal(reasons: Vec<String>) -> Vec<String> {
@@ -5922,6 +6111,11 @@ fn refusal(reasons: Vec<String>) -> Vec<String> {
 /// [`crate::blobs::PIECE`] bytes each.
 fn fetched(fetch: &Fetch) -> Result<Vec<String>, Vec<String>> {
     let hex = &fetch.hex;
+    // Nobody waits for it any more: nothing is read.
+    let unwanted = || vec![format!("nobody waits for blob {hex} any more")];
+    if !fetch.wanted.load(Ordering::SeqCst) {
+        return Err(unwanted());
+    }
     let read;
     let blob: &[u8] = match &fetch.bytes {
         Fetched::Read(blob) => blob,
@@ -5932,6 +6126,9 @@ fn fetched(fetch: &Fetch) -> Result<Vec<String>, Vec<String>> {
                 return Err(lacking());
             }
             read = std::fs::read(file).map_err(|_| lacking())?;
+            if !fetch.wanted.load(Ordering::SeqCst) {
+                return Err(unwanted());
+            }
             if crate::hash::of(&read) != fetch.hash {
                 return Err(lacking());
             }
@@ -5953,6 +6150,92 @@ fn fetched(fetch: &Fetch) -> Result<Vec<String>, Vec<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_fetching_thread_is_given_as_many_bytes_as_there_is_room_for() {
+        let mut queue = FetchQueue::default();
+        let mut wanted = Vec::new();
+        for (id, cost) in [(1, 200 << 20), (2, 40 << 20), (3, 300 << 20), (4, 1)] {
+            let flag = Arc::new(std::sync::atomic::AtomicBool::new(true));
+            wanted.push(flag.clone());
+            queue.waiting.push_back(Fetch {
+                client: 7,
+                id,
+                hex: String::new(),
+                hash: [0; 32],
+                bytes: Fetched::Read(oj_core::Blob::from(Vec::new())),
+                cost,
+                wanted: flag,
+            });
+        }
+        let given = |queue: &mut FetchQueue| {
+            std::iter::from_fn(|| queue.next())
+                .map(|f| f.id)
+                .collect::<Vec<_>>()
+        };
+        // 240 MiB fit; the 300 MiB after them waits, and so does the one
+        // after it, in its turn.
+        assert_eq!(given(&mut queue), [1, 2]);
+        queue.done(1);
+        assert_eq!(given(&mut queue), Vec::<u64>::new());
+        // Alone, a fetch larger than the room is given all the same.
+        queue.done(2);
+        assert_eq!(given(&mut queue), [3]);
+        // One nobody waits for any more is passed over and costs nothing.
+        wanted[3].store(false, Ordering::SeqCst);
+        queue.done(3);
+        assert_eq!(given(&mut queue), Vec::<u64>::new());
+        assert_eq!((queue.bytes, queue.waiting.len()), (0, 0));
+        // Done twice is done once.
+        queue.done(3);
+        assert_eq!(queue.bytes, 0);
+    }
+
+    #[test]
+    fn a_render_is_either_cancelled_or_kept_never_both() {
+        // Cancelled first: it is not kept, and saying so again is no harm.
+        let fate = Fate::default();
+        assert!(fate.cancel());
+        assert!(!fate.keep());
+        assert!(fate.cancel());
+        assert!(fate.cancelled());
+        // Kept first: a cancel that comes after is refused.
+        let fate = Fate::default();
+        assert!(fate.keep());
+        assert!(!fate.cancel());
+        assert!(!fate.cancelled());
+        // From two threads at once, many times: one or the other wins.
+        for _ in 0..200 {
+            let fate = Arc::new(Fate::default());
+            let other = fate.clone();
+            let keeper = std::thread::spawn(move || other.keep());
+            let cancelled = fate.cancel();
+            let kept = keeper.join().unwrap();
+            assert!(cancelled != kept, "cancelled {cancelled}, kept {kept}");
+        }
+    }
+
+    #[test]
+    fn a_render_takes_the_song_without_waiting_for_a_save_being_read() {
+        let known = Arc::new(Mutex::new("node song song\n".to_string()));
+        assert_eq!(song_now(&known).unwrap(), "node song song\n");
+        // The thread that looks at files holds it while it reads a save.
+        let held = known.clone();
+        let (holding, wait) = mpsc::channel();
+        let (release, released) = mpsc::channel::<()>();
+        let looker = std::thread::spawn(move || {
+            let _text = held.lock().unwrap();
+            holding.send(()).unwrap();
+            let _ = released.recv();
+        });
+        wait.recv().unwrap();
+        // Not waited for: refused at once, while it is still held.
+        let refused = song_now(&known).unwrap_err();
+        assert!(refused.contains("being saved"), "{refused}");
+        release.send(()).unwrap();
+        looker.join().unwrap();
+        assert!(song_now(&known).is_ok());
+    }
 
     #[test]
     fn a_save_of_the_song_not_taken_in_is_waited_for_without_waiting() {
