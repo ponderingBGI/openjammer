@@ -1025,7 +1025,7 @@ fn an_audio_clip_plays_at_its_gain_through_its_fades_on_their_frames() {
     // Then the clip's gain, exactly.
     assert!(left[36_000..48_000].iter().all(|s| *s == 0.5));
     // The fade out, played backwards: its last frame is silent.
-    let quarter = |x: f32| 0.5 * (x * std::f32::consts::FRAC_PI_2).sin();
+    let quarter = |x: f32| 0.5 * libm::sinf(x * std::f32::consts::FRAC_PI_2);
     assert!(close(left[48_000], quarter(23_999.0 / 24_000.0)));
     assert!(close(left[59_999], quarter(0.5)), "{}", left[59_999]);
     assert_eq!(left[71_999], 0.0);

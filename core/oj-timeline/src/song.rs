@@ -268,10 +268,10 @@ impl Curve {
         let x = x.clamp(0.0, 1.0);
         match self {
             Curve::Linear => x,
-            Curve::ConstantPower => (x * std::f32::consts::FRAC_PI_2).sin(),
+            Curve::ConstantPower => libm::sinf(x * std::f32::consts::FRAC_PI_2),
             Curve::Fast => 1.0 - (1.0 - x) * (1.0 - x),
             Curve::Slow => x * x,
-            Curve::Symmetric => 0.5 - 0.5 * (x * std::f32::consts::PI).cos(),
+            Curve::Symmetric => 0.5 - 0.5 * libm::cosf(x * std::f32::consts::PI),
         }
     }
 }

@@ -1401,6 +1401,7 @@ fn a_track_armed_by_its_transport_playing_does_not_play_what_it_records_over() {
 }
 
 #[test]
+#[allow(clippy::disallowed_methods)] // A cosine to check the curve against, not to make sound.
 fn a_render_plays_an_audio_clip_at_its_gain_through_its_fades() {
     let scratch = Scratch::new("audio-fades");
     let path = scratch.write(
