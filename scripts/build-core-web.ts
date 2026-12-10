@@ -52,7 +52,8 @@ function run(command: string, args: string[], env: NodeJS.ProcessEnv = process.e
   return ran.stdout;
 }
 
-const targetDir = process.env.CARGO_TARGET_DIR ? resolve(process.env.CARGO_TARGET_DIR) : join(core, 'target');
+// Cargo runs in core/, so a relative target folder is core/'s.
+const targetDir = process.env.CARGO_TARGET_DIR ? resolve(core, process.env.CARGO_TARGET_DIR) : join(core, 'target');
 run('cargo', ['build', '--release', '-p', 'oj-web', '--target', 'wasm32-unknown-unknown']);
 run('cargo', ['build', '-p', 'oj', ...(debug ? [] : ['--release'])]);
 const engine = join(targetDir, 'wasm32-unknown-unknown', 'release', 'oj_web.wasm');
