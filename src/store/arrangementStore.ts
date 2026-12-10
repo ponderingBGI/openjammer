@@ -200,18 +200,35 @@ export function songTakesSounds(): boolean {
     return Boolean(songTransport?.bringSound);
 }
 
+/** Resolves once no gesture holds the timeline, so an edit applies at once instead of queueing behind it. */
+async function gestureOver(): Promise<void> {
+    while (useArrangementStore.getState().isGestureOpen()) await new Promise((resolve) => setTimeout(resolve, 50));
+}
+
 /**
  * Drop a sound on a track at `tick`: it becomes a source of the song (unless
  * the song has those bytes already) and a clip of it, as long as the sound,
  * at the tempo there: one step of undo. Resolves to the clip made and the
- * tick it ends on, or why it could not be, in words for the player.
+ * tick it ends on, or why it could not be, in words for the player, or null
+ * when it was let go without a word: another song was opened meanwhile, or
+ * the edit was refused and the store says why.
  */
-export async function dropSoundOnTrack(trackId: string, tick: number, what: { blob: string; name?: string } | { file: File }): Promise<{ clipId: string; endTick: number } | string> {
+export async function dropSoundOnTrack(trackId: string, tick: number, what: { blob: string; name?: string } | { file: File }): Promise<{ clipId: string; endTick: number } | string | null> {
     const driver = songTransport;
+    const generation = documentGeneration;
     if (!driver?.bringSound) return 'Sounds are dropped into the song on the core.';
-    const source = await driver.bringSound(what);
     const label = 'file' in what ? what.file.name : what.name ?? 'the sound';
+    let source: AudioSource | string;
+    try {
+        source = await driver.bringSound(what);
+    } catch (error) {
+        source = error instanceof Error ? error.message : String(error);
+    }
     if (typeof source === 'string') return `${label} could not go into the song: ${source}`;
+    // A drag held meanwhile: the clip goes in once it is let go, against the song as it is then.
+    await gestureOver();
+    // Brought in for a song that is no longer open: it is not put in the one that is.
+    if (driver !== songTransport || generation !== documentGeneration) return null;
     const store = useArrangementStore.getState();
     const arr = store.arrangement;
     if (!arr || !arr.tracks.some((item) => (item.id ?? item.ref) === trackId)) return 'That track is gone.';
@@ -230,7 +247,8 @@ export async function dropSoundOnTrack(trackId: string, tick: number, what: { bl
     } finally {
         useHistoryStore.getState().commit();
     }
-    return { clipId, endTick: startTick + lengthTick };
+    const made = useArrangementStore.getState().arrangement?.tracks.some((track) => track.clips.some((clip) => clip.id === clipId));
+    return made ? { clipId, endTick: startTick + lengthTick } : null;
 }
 
 /** When the core transport's count-in, asked with the last play, is over (on `visualNow`'s clock). */
