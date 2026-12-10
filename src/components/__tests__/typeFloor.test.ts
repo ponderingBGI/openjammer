@@ -107,7 +107,6 @@ const NOT_TEXT: ReadonlyMap<string, string> = new Map([
     ['packages/oj-ui/src/components/ParamRow/ParamRow.css', '12px on a mono numeric readout'],
     ['packages/oj-ui/src/components/OffscreenPointer/OffscreenPointer.css', '12px on an off-canvas pointer chip; listed as floor DEBT below, and its size is off the scale for the same reason'],
     ['packages/oj-ui/src/components/ValueScrubber/ValueScrubber.css', '12px inside a scrubber INPUT; same run as the debt entry below'],
-    ['src/components/Collab/CollabControl.css', '12px on the collab field label; same run as the debt entry below'],
 ]);
 
 /**
@@ -131,7 +130,7 @@ const KNOWN_FLOOR_DEBT: ReadonlyMap<string, readonly string[]> = new Map([
     ['src/components/BundlePortGroup.css', ['.bundle-expand-button', '.bundle-channel-row']],
     ['src/components/Clips/AudioClipVisual.css', ['.audio-clip-name']],
     ['src/components/Clips/ClipDragLayer.css', ['.clip-drag-hint']],
-    ['src/components/Collab/CollabControl.css', ['.collab-transport', '.collab-divider', '.collab-field > span']],
+    ['src/components/Collab/CollabControl.css', ['.collab-divider']],
     ['src/components/CommandBar/CommandBar.css', [
         '.command-bar-item__hint', '.command-bar-footer', '.command-bar-ask', '.command-bar-md table',
         '.command-bar-chip', '.command-bar-ai-runtime, .command-bar-ai-notice', '.command-bar-ai-slash-desc',
