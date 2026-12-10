@@ -14,6 +14,7 @@ import { _resetCoreModeForTests } from '../../../core/coreSwitch';
 import { useCoreRuntime } from '../../../core/coreRuntime';
 import { getHintState, resetHints } from '@openjammer/oj-ui';
 import { readFileSync } from 'node:fs';
+import { HINTS } from '../../../hints';
 
 beforeEach(() => _resetCoreModeForTests(true));
 afterEach(() => {
@@ -165,6 +166,14 @@ describe('the low-latency guide on the core', () => {
         expect(shown.textContent).not.toMatch(/beep|ASIO|Focusrite|buffer/i);
         expect(dialog.textContent).not.toMatch(/ASIO|Focusrite/);
         session.close();
+    });
+
+    it('says in its hints only what the checks establish', () => {
+        // Interface is a guess from the device's name, not a confirmed type.
+        expect(`${HINTS.llgInterface.hint} ${HINTS.llgInterface.explain}`).toMatch(/name/i);
+        // Latency is an estimate, and on the desktop it includes an open input.
+        expect(HINTS.llgLatency.hint).toMatch(/estimate/i);
+        expect(HINTS.llgLatency.explain).toMatch(/input/i);
     });
 
     it('opens the docs section for this computer’s system', async () => {

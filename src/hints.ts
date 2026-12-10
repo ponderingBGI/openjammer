@@ -179,10 +179,10 @@ export const HINTS = {
     jamLeave: { hint: 'Leave', explain: 'Leaves the session. Your patch stays as it is.' },
 
     // ── Low latency: what each check means ──────────────────────────────────
-    llgInterface: { hint: 'A USB audio interface', explain: 'The first one found. A USB interface is the biggest step to low latency.' },
+    llgInterface: { hint: 'An interface, by its name', explain: 'The first device whose name suggests an audio interface. One is the biggest step to low latency.' },
     llgSound: { hint: 'The engine plays on a card', explain: 'Whether the engine has a sound card to play on.' },
     llgSoundBrowser: { hint: 'Plays a short beep', explain: 'Checked when you press Check again: it plays a short beep.' },
-    llgLatency: { hint: 'Under 10 ms is tight', explain: 'From a note you play to the sound. Under 10 ms you will not feel it; over 20 ms you will.' },
+    llgLatency: { hint: 'Estimated delay', explain: 'The engine’s or browser’s estimate, with the input’s share when one is open. Under 10 ms you will not feel it; from 20 ms you will.' },
     llgCheck: { hint: 'Run the checks again' },
     llgCheckBrowser: { hint: 'Run again, with a beep', explain: 'Asks for the microphone to name the devices, and plays a short beep.' },
     llgDocs: { hint: 'Opens the docs', explain: 'Drivers, buffer sizes and system settings for your computer, in the OpenJammer docs.' },
