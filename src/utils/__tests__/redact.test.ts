@@ -5,7 +5,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { redactText, redactValue, SECRET_ENV_VARS } from '../redact';
+import { redactText, redactValue, SECRET_ENV_VARS, setKnownHome } from '../redact';
 
 const MASK = '«redacted»';
 
@@ -159,5 +159,87 @@ describe('redactValue — recursive scrub of structured fields', () => {
         // Non-string scalars pass through unchanged.
         expect((out.list as unknown[])[2]).toBe(42);
         expect((out.list as unknown[])[3]).toBe(true);
+    });
+});
+
+describe('redactText — what a review found', () => {
+    // Each hostile string, and what must not survive it.
+    const leaks: Array<[name: string, raw: string, gone: string]> = [
+        ['a space in the user folder', 'C:\\Users\\John Smith\\Music\\x.wav', 'Smith'],
+        ['a space in a macOS user folder', '/Users/john smith/x', 'smith'],
+        ['an apostrophe in the user folder', "/home/o'brien/x.wav", 'brien'],
+        ['an escaped Windows path', 'escaped C:\\\\Users\\\\alice\\\\AppData', 'alice'],
+        ['a lower-case Windows path', 'c:\\users\\alice\\x', 'alice'],
+        ['a URL-encoded Unix path', 'url %2Fhome%2Falice%2Fx', 'alice'],
+        ['a URL-encoded Windows path', 'C%3A%5CUsers%5Calice', 'alice'],
+        ['a file URL', 'file:///home/alice/x.wav', 'alice'],
+        ['a Windows file URL', 'file:///C:/Users/alice/x.wav', 'alice'],
+        ['a long Windows path', '\\\\?\\C:\\Users\\alice\\x', 'alice'],
+        ['Documents and Settings', 'home C:\\Documents and Settings\\alice\\x', 'alice'],
+        ['query keys', 'https://api.x.com/v1?access_token=abcdef1234567890&client_secret=zzzz9999yyyy', 'abcdef1234567890'],
+        ['a second query key', 'https://api.x.com/v1?access_token=abcdef1234567890&client_secret=zzzz9999yyyy', 'zzzz9999yyyy'],
+        ['a bare key in a query', 'GET /x?key=AbCdEf0123456789xyz', 'AbCdEf0123456789xyz'],
+        ['NAME_API_KEY=', 'ANTHROPIC_API_KEY=abc123def456ghi', 'abc123def456ghi'],
+        ['NAME_TOKEN=', 'GITHUB_TOKEN=abc123def456ghi', 'abc123def456ghi'],
+        ['NAME_PASSWORD=', 'MY_PASSWORD=hunter2hunter2', 'hunter2hunter2'],
+        ['Basic auth', 'Authorization: Basic dXNlcjpwYXNzd29yZA==', 'dXNlcjpwYXNzd29yZA'],
+        ['user:pass@host', 'https://bob:hunter2@example.com/x', 'hunter2'],
+        ['the user of user:pass@host', 'https://bob:hunter2@example.com/x', 'bob'],
+        ['a JSON field named like a key', '{"apiKey":"abcdef1234567890"}', 'abcdef1234567890'],
+        ['a quoted value with a space', 'token: "abc def"', 'abc def'],
+        ['a long hex run', 'hex 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08', '9f86d081884c7d659a2feaa0c55ad015'],
+        ['a long base64 run', 'b64 QWxhZGRpbjpvcGVuIHNlc2FtZQQWxhZGRpbjpvcGVuIHNlc2FtZQ==', 'QWxhZGRpbjpvcGVu'],
+        ['a link-local IPv6', 'peer fe80::1ff:fe23:4567:890a joined', 'fe80::1ff'],
+        ['a global IPv6', 'peer 2001:db8::1 joined', '2001:db8'],
+        ['the engine door word', 'ws://127.0.0.1:9000/?word=s3cr3tw0rd', 's3cr3tw0rd'],
+        ['a JWT', 'jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abc123', 'eyJhbGciOiJIUzI1NiJ9'],
+        ['sk_live_', 'sk_live_abcdef1234567890', 'abcdef1234567890'],
+        ['rk_test_', 'restricted rk_test_abcdef1234567890', 'abcdef1234567890'],
+    ];
+    for (const [name, raw, gone] of leaks) {
+        it(`scrubs: ${name}`, () => {
+            expect(redactText(raw)).not.toContain(gone);
+            expect(redactText(raw, { home: 'tilde' })).not.toContain(gone);
+        });
+    }
+
+    it('writes every shape of a home folder from ~ when asked', () => {
+        expect(redactText('C:\\Users\\John Smith\\Music\\x.wav', { home: 'tilde' })).toBe('~\\Music\\x.wav');
+        expect(redactText('file:///C:/Users/alice/x.wav', { home: 'tilde' })).toBe('file:///~/x.wav');
+        expect(redactText('/root/x', { home: 'tilde' })).toBe('~/x');
+        expect(redactText('/srv/users/x and /tmp/home/y')).toBe('/srv/users/x and /tmp/home/y');
+    });
+
+    it('takes out the real home folder and the user’s name once known', () => {
+        setKnownHome('/var/lib/people/zoe-marie');
+        try {
+            expect(redactText('open /var/lib/people/zoe-marie/x.wav by zoe-marie', { home: 'tilde' })).toBe('open ~/x.wav by «redacted»');
+        } finally {
+            setKnownHome(null);
+        }
+    });
+
+    it('keeps what makes a report useful: build ids, commits, hashes, kinds, times, musical keys', () => {
+        for (const safe of [
+            'build 023813f6d8',
+            'commit 5549a18e0d6b1b2f0c3a4d5e6f708192a3b4c5d6',
+            'blob:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08:kick.wav',
+            'kind clap.org.openjammer.test.gain',
+            '17:47:10.539 Warn core: oj::engine std::vector',
+            'key=C minor',
+            '~/Music/Loops2024/BassLineTakesForTheNewSongOfTheYear/x.wav',
+            'peer ::1 loopback',
+        ]) {
+            expect(redactText(safe)).toBe(safe);
+        }
+    });
+
+    it('masks a field whose key name says it is a secret, whatever its value', () => {
+        const out = redactValue({ apiKey: 'plainvalue', password: 12345, nested: { client_secret: 'x' }, keyCount: 3, path: 'C:\\Users\\alice\\x' }, { home: 'tilde' }) as Record<string, unknown>;
+        expect(out.apiKey).toBe(MASK);
+        expect(out.password).toBe(MASK);
+        expect((out.nested as Record<string, unknown>).client_secret).toBe(MASK);
+        expect(out.keyCount).toBe(3);
+        expect(out.path).toBe('~\\x');
     });
 });

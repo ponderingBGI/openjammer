@@ -20,6 +20,7 @@
 
 import { BLOB_MAX, BLOB_PIECE, blobLines, parseBlobRef, sha256Hex } from '../coreLive';
 import { quoteText } from '../protocol';
+import { READ_ONLY } from './webDoor';
 import { isBlobHash, type ProjectStorage } from './webStorage';
 import type { DecodedSound } from './webEngine';
 
@@ -70,6 +71,8 @@ export function namedBlobs(patch: string): Map<string, { names: Set<string>; rea
 const refuse = (...why: string[]): BlobAnswer => ({ text: [...why.map((w) => `why ${w}`), 'refused'].join('\n') });
 const ok = (...lines: string[]): BlobAnswer => ({ text: [...lines, 'ok'].join('\n') });
 
+const UNREAD_LIBRARY = 'the library’s list could not be read, so it is not written over';
+
 function unbase64(text: string): Uint8Array | null {
     try {
         return Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
@@ -99,17 +102,96 @@ export class BlobDesk {
     private readonly arriving = new Map<string, { size: number; parts: Uint8Array[]; had: number }>();
     /** What the project held when it was opened: only these are ever let go, so a sound added since never is. */
     private readonly found = new Set<string>();
-    /** Called when a blob could not be written: why. */
+    /** Blobs held in memory because their write failed: tried again by {@link retry}. */
+    private readonly unwritten = new Set<string>();
+    /** Whether the library's list was read (or there is none): until it is, no sound is let go. */
+    private libraryRead = false;
+    /** Whether the library's list failed to be written since it last changed. */
+    private libraryUnwritten = false;
+    /** The collection under way, or done: requests wait for it. */
+    private collecting: Promise<unknown> = Promise.resolve();
+    /** The {@link retry} under way. */
+    private retrying: Promise<boolean> | null = null;
+    /** Whether a failure was said and its catching up was not yet. */
+    private owed = false;
+    /** Called when a blob or the library could not be written: why. */
     private readonly failed: (why: string) => void;
+    /** Called once everything that had failed was written. */
+    private readonly caughtUp: () => void;
     /** Decodes a sound of the song off the audio thread; without one the engine reads the bytes itself. */
     private readonly decode: SoundDecoder | null;
 
-    constructor(storage: ProjectStorage | null, id: string | null, writes: boolean, failed: (why: string) => void = () => {}, decode: SoundDecoder | null = null) {
+    constructor(
+        storage: ProjectStorage | null,
+        id: string | null,
+        writes: boolean,
+        failed: (why: string) => void = () => {},
+        caughtUp: () => void = () => {},
+        decode: SoundDecoder | null = null,
+    ) {
         this.storage = storage;
         this.id = id;
         this.writes = writes;
         this.failed = failed;
+        this.caughtUp = caughtUp;
         this.decode = decode;
+    }
+
+    /** Whether a blob or the library's list failed to be written and was not written since. */
+    get behind(): boolean {
+        return this.unwritten.size > 0 || this.libraryUnwritten;
+    }
+
+    /**
+     * Write again what failed to be written: each held blob, then the
+     * library's list. Stops at the first that fails again (said with why);
+     * resolves true once nothing is behind. One at a time.
+     */
+    retry(): Promise<boolean> {
+        if (!this.behind) {
+            this.settle();
+            return Promise.resolve(true);
+        }
+        this.retrying ??= this.writeBehind().finally(() => (this.retrying = null));
+        return this.retrying;
+    }
+
+    private async writeBehind(): Promise<boolean> {
+        if (!this.storage || !this.id || !this.writes) return false;
+        try {
+            for (const hash of [...this.unwritten]) {
+                const bytes = this.held.get(hash);
+                if (bytes) {
+                    await this.storage.writeBlob(this.id, hash, bytes);
+                    this.stored.set(hash, bytes.length);
+                    this.held.delete(hash);
+                }
+                this.unwritten.delete(hash);
+            }
+            if (this.libraryUnwritten) {
+                if (!this.libraryRead) throw new Error(UNREAD_LIBRARY);
+                await this.storage.writeNote(this.id, 'library.json', JSON.stringify([...this.library].sort()));
+                this.libraryUnwritten = false;
+            }
+        } catch (error) {
+            this.fail(error);
+            return false;
+        }
+        // A write that failed while these went waits for the next try.
+        this.settle();
+        return !this.behind;
+    }
+
+    private fail(error: unknown): void {
+        this.owed = true;
+        this.failed(error instanceof Error ? error.message : String(error));
+    }
+
+    /** Say it once nothing that failed is behind any more. */
+    private settle(): void {
+        if (!this.owed || this.behind) return;
+        this.owed = false;
+        this.caughtUp();
     }
 
     /** Read what the project holds. */
@@ -121,9 +203,11 @@ export class BlobDesk {
         }
         try {
             const kept = JSON.parse((await this.storage.readNote(this.id, 'library.json')) || '[]') as unknown;
-            if (Array.isArray(kept)) for (const hash of kept) if (typeof hash === 'string' && isBlobHash(hash)) this.library.add(hash);
+            if (!Array.isArray(kept)) return;
+            for (const hash of kept) if (typeof hash === 'string' && isBlobHash(hash)) this.library.add(hash);
+            this.libraryRead = true;
         } catch {
-            // A library that cannot be read keeps nothing from being collected that a version names.
+            // A library that cannot be read could name any sound: none is let go this time.
         }
     }
 
@@ -152,7 +236,8 @@ export class BlobDesk {
                 this.stored.set(hash, bytes.length);
                 return;
             } catch (error) {
-                this.failed(error instanceof Error ? error.message : String(error));
+                this.unwritten.add(hash);
+                this.fail(error);
             }
         }
         this.held.set(hash, bytes);
@@ -163,14 +248,21 @@ export class BlobDesk {
      * version names, nor the library: `names` is every kept version's patch,
      * the newest of which is the patch as it opened.
      */
-    async collect(names: readonly string[]): Promise<string[]> {
-        if (!this.storage || !this.id || !this.writes) return [];
+    collect(names: readonly string[]): Promise<string[]> {
+        const run = this.letGo(names);
+        // Requests about blobs wait for it: a sound kept while one is being let go would be said kept, then gone.
+        this.collecting = run.catch(() => undefined);
+        return run;
+    }
+
+    private async letGo(names: readonly string[]): Promise<string[]> {
+        if (!this.storage || !this.id || !this.writes || !this.libraryRead) return [];
         await this.storage.tidyBlobs(this.id).catch(() => undefined);
         const wanted = new Set<string>(this.library);
         for (const text of names) for (const hash of namedBlobs(text).keys()) wanted.add(hash);
         const gone: string[] = [];
         for (const hash of [...this.found]) {
-            if (wanted.has(hash) || !this.stored.has(hash)) continue;
+            if (wanted.has(hash) || this.library.has(hash) || this.keeping.has(hash) || !this.stored.has(hash)) continue;
             await this.storage.deleteBlob(this.id, hash);
             this.stored.delete(hash);
             this.found.delete(hash);
@@ -181,6 +273,7 @@ export class BlobDesk {
 
     /** Answer a request about blobs, or null when it is not one. */
     async answer(line: string, context: BlobContext): Promise<BlobAnswer | null> {
+        await this.collecting;
         const words = line.split(/\s+/);
         switch (words[0]) {
             case 'blobs':
@@ -218,6 +311,8 @@ export class BlobDesk {
         const bytes = Number(size);
         if (!/^\d+$/.test(size)) return refuse('the size is a whole number');
         if (bytes > BLOB_MAX) return refuse(`${bytes} bytes is more than a blob may hold (${BLOB_MAX} bytes)`);
+        // The library is the project's: a tab that does not hold it adds nothing (with no storage, all is memory).
+        if (this.storage && this.id && !this.writes) return refuse(READ_ONLY);
         if (this.has(hash)) {
             await this.remember(hash);
             return ok(`kept ${hash}`);
@@ -260,12 +355,10 @@ export class BlobDesk {
             return refuse(`blob ${hash}: the bytes that came are not the ones its hash names, so they are let go`);
         }
         await this.put(hash, bytes);
-        if (!lacking) {
-            this.keeping.delete(hash);
-            await this.remember(hash);
-            return { ...ok(), tell: [`kept ${hash}`] };
-        }
-        this.keeping.delete(hash);
+        // A client that said `keep` asked for the library, whether or not the patch lacks it too.
+        const kept = this.keeping.delete(hash);
+        if (kept) await this.remember(hash);
+        if (!lacking) return { ...ok(), tell: [`kept ${hash}`] };
         return { ...ok(), give: { hash, bytes } };
     }
 
@@ -294,15 +387,19 @@ export class BlobDesk {
         return { ...ok(decoded.line), sound: { hash, sound: decoded.sound } };
     }
 
-    /** Keep a blob for the library from now on. */
+    /** Keep a blob for the library from now on; a list whose write failed is written again. */
     private async remember(hash: string): Promise<void> {
-        if (this.library.has(hash)) return;
+        if (this.library.has(hash) && !this.libraryUnwritten) return;
         this.library.add(hash);
         if (!this.storage || !this.id || !this.writes) return;
         try {
+            if (!this.libraryRead) throw new Error(UNREAD_LIBRARY);
             await this.storage.writeNote(this.id, 'library.json', JSON.stringify([...this.library].sort()));
+            this.libraryUnwritten = false;
+            this.settle();
         } catch (error) {
-            this.failed(error instanceof Error ? error.message : String(error));
+            this.libraryUnwritten = true;
+            this.fail(error);
         }
     }
 }

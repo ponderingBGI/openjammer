@@ -95,6 +95,31 @@ const placeOf = (page: Page) =>
         return sets ? `${sets.get('x')},${sets.get('y')}` : null;
     });
 
+/**
+ * Where the saw stands once the drag is over: a drag sends its place more
+ * than once, and the last may come after the first is seen, so the place is
+ * read until it has not changed for half a second.
+ */
+async function settledPlace(page: Page): Promise<string> {
+    let last: string | null = null;
+    let since = 0;
+    await expect
+        .poll(
+            async () => {
+                const now = await placeOf(page);
+                if (now === null || now !== last) {
+                    last = now;
+                    since = Date.now();
+                    return false;
+                }
+                return Date.now() - since >= 500;
+            },
+            { intervals: [100], timeout: 10_000 },
+        )
+        .toBe(true);
+    return last!;
+}
+
 async function opened(page: Page) {
     for (const id of ['lfo', 'sweep', 'osc', 'lp', 'out']) await expect(node(page, id)).toBeVisible({ timeout: 30_000 });
 }
@@ -125,8 +150,7 @@ test('the project is kept as it is edited: a reload brings the value and the lay
 
     await quieten(page);
     await moveSaw(page, 120, 80);
-    await expect.poll(() => placeOf(page)).not.toBeNull();
-    const place = await placeOf(page);
+    const place = await settledPlace(page);
 
     await page.reload();
     await opened(page);
@@ -579,5 +603,27 @@ test('a song in a page is exported as sound in a worker of its own, and download
     // The engine that plays is still there, and nothing went anywhere.
     expect((await asked(page, 'song')).length).toBeGreaterThan(0);
     expect(away).toEqual([]);
+    expect(errors).toEqual([]);
+});
+
+test('an engine that stops is said as No engine and plays silence', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    const said: string[] = [];
+    page.on('console', (message) => said.push(message.text()));
+    await page.goto('/?core=web');
+    await opened(page);
+    await page.locator('body').click({ position: { x: 700, y: 700 } });
+    await expect.poll(() => loudness(page), { timeout: 10_000 }).toBeGreaterThan(0.01);
+
+    // The engine throws on its audio thread (bytes that are not bytes stand in for a trap): it stops for good.
+    await page.evaluate(() => (window as unknown as { __ojWebCore: { node: AudioWorkletNode } }).__ojWebCore.node.port.postMessage({ type: 'give', hash: 'x', bytes: null }));
+    await expect(page.getByTestId('web-engine-pill')).toHaveText('No engine');
+    await expect.poll(() => loudness(page), { timeout: 10_000 }).toBeLessThan(0.0001);
+    expect(said.some((line) => line.includes('[core] the engine in this page stopped'))).toBe(true);
+
+    // Naming a version asks nothing of the engine: the page still works around it.
+    await page.getByRole('button', { name: 'Versions' }).click();
+    await expect(page.getByTestId('web-version').first()).toBeVisible();
     expect(errors).toEqual([]);
 });

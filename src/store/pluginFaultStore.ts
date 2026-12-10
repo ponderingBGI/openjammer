@@ -31,6 +31,8 @@ export function reportPluginFault(input: Omit<PluginFaultCard, 'id' | 'count'>):
 }
 export function dismissPluginFault(id: string): void { if (cards.delete(id)) emit(); }
 export function clearPluginFaultsForTests(): void { cards.clear(); crashCounts.clear(); nonFiniteWindows.clear(); emit(); }
+/** The fault cards now, outside React (the issue report reads them). */
+export function pluginFaultCards(): readonly PluginFaultCard[] { return snapshot; }
 export function usePluginFaultCards(): PluginFaultCard[] {
     return useSyncExternalStore((listener) => { listeners.add(listener); return () => listeners.delete(listener); }, () => snapshot, () => snapshot);
 }

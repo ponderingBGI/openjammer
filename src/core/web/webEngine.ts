@@ -67,13 +67,18 @@ function instantiate(bytes: ArrayBuffer): WebAssembly.Instance {
 
 export class WebEngine {
     private readonly wasm: OjWebExports;
-    /** The kinds' exports, by the number the engine gave each module. */
-    private readonly kinds: KindExports[] = [];
+    /** The kinds' modules, by the number the engine gave each. */
+    private readonly kinds: LoadedKind[] = [];
+    /** The views into the engine's memory, and the answer of a block: made once, not per block. */
+    private mine: Views;
+    private readonly heard: Heard;
 
     constructor(engine: ArrayBuffer | OjWebExports) {
         // Told apart by what they are, not their class: bytes may come from another realm (a worklet, a test).
         const exports = engine as Partial<OjWebExports>;
         this.wasm = typeof exports.oj_say === 'function' ? (engine as OjWebExports) : (instantiate(engine as ArrayBuffer).exports as unknown as OjWebExports);
+        this.mine = viewsOf(this.wasm.memory.buffer);
+        this.heard = { samples: new Float32Array(this.wasm.memory.buffer, 0, 0), channels: 0 };
     }
 
     /** Say one request (a first line and maybe a body) and read the answer. */
@@ -183,20 +188,26 @@ export class WebEngine {
         const answer = this.say(`module ${id} ${exports.memory.buffer.byteLength} ${exports.oj_state_bytes()}`);
         const number = /^module (\d+)$/m.exec(answer);
         if (!answer.endsWith('ok') || !number) throw new Error(reasons(answer).join('; ') || answer);
-        this.kinds[Number(number[1])] = exports;
+        this.kinds[Number(number[1])] = new LoadedKind(exports);
     }
 
     /**
      * Run one block of at most {@link BLOCK} frames and answer what the
      * `audio.out` nodes were given: for each frame one sample per channel.
-     * The view is into the engine's memory and good until the next call.
+     * The answer and its view are the engine's, and good until the next call.
+     *
+     * This runs on the audio thread, so it makes nothing: the views into each
+     * memory are made once and again only when that memory grew (a grown
+     * memory has a new buffer), and the answer is one object, filled in.
      */
-    block(frames: number): { samples: Float32Array; channels: number } {
+    block(frames: number): Heard {
         const wasm = this.wasm;
         wasm.oj_run(frames);
         for (let at = wasm.oj_next(); at; at = wasm.oj_next()) {
-            const words = new Uint32Array(wasm.memory.buffer, at, 5);
-            const what = words[0]!, k = words[1]!, a = words[2]!, b = words[3]!, len = words[4]!;
+            // A todo is six aligned words (`run.rs`); the sixth of a call is the rate as an `f32`.
+            const mine = this.engineViews();
+            const word = at >>> 2;
+            const what = mine.words[word]!, k = mine.words[word + 1]!, a = mine.words[word + 2]!, b = mine.words[word + 3]!, len = mine.words[word + 4]!;
             const kind = this.kinds[k];
             if (!kind) {
                 wasm.oj_failed(1);
@@ -204,36 +215,164 @@ export class WebEngine {
             }
             try {
                 if (what === CALL) {
-                    const rate = new Float32Array(wasm.memory.buffer, at + 20, 1)[0]!;
-                    kind.oj_process(a, b, len, rate);
+                    kind.exports.oj_process(a, b, len, mine.floats[word + 5]!);
                     continue;
                 }
-                const short = a + len - kind.memory.buffer.byteLength;
+                const short = a + len - kind.exports.memory.buffer.byteLength;
                 if (short > 0 && what === READ) {
                     wasm.oj_failed(3);
                     continue;
                 }
-                if (short > 0) kind.memory.grow(Math.ceil(short / 65536));
-                const theirs = new Uint8Array(kind.memory.buffer, a, len);
-                if (what === ZERO) {
-                    theirs.fill(0);
-                    continue;
-                }
-                const mine = new Uint8Array(wasm.memory.buffer, b, len);
-                if (what === WRITE) theirs.set(mine);
-                else mine.set(theirs);
+                if (short > 0) kind.exports.memory.grow(Math.ceil(short / 65536));
+                const theirs = kind.views();
+                if (what === ZERO) theirs.bytes.fill(0, a, a + len);
+                else if (what === WRITE) copy(mine, b, theirs, a, len);
+                else copy(theirs, a, mine, b, len);
             } catch {
                 // The kind failed while it ran, or its memory would not grow.
                 wasm.oj_failed(what === CALL ? 1 : 2);
             }
         }
         const length = wasm.oj_heard_len();
-        const samples = new Float32Array(wasm.memory.buffer, wasm.oj_heard(), length);
-        return { samples, channels: frames > 0 ? Math.floor(length / frames) : 0 };
+        const from = wasm.oj_heard();
+        const heard = this.heard;
+        if (heard.samples.buffer !== wasm.memory.buffer || heard.samples.byteOffset !== from || heard.samples.length !== length) {
+            heard.samples = new Float32Array(wasm.memory.buffer, from, length);
+        }
+        heard.channels = frames > 0 ? Math.floor(length / frames) : 0;
+        return heard;
     }
+
+    /** The engine's memory, seen as bytes and as words; made again once it grew. */
+    private engineViews(): Views {
+        const buffer = this.wasm.memory.buffer;
+        if (this.mine.bytes.buffer !== buffer) this.mine = viewsOf(buffer);
+        return this.mine;
+    }
+}
+
+/** What a block gave the `audio.out` nodes: for each frame one sample per channel. */
+export interface Heard {
+    samples: Float32Array;
+    channels: number;
+}
+
+/** One memory seen as bytes, as words and as floats, over the buffer it has now. */
+interface Views {
+    bytes: Uint8Array;
+    words: Uint32Array;
+    floats: Float32Array;
+}
+
+function viewsOf(buffer: ArrayBuffer): Views {
+    const words = buffer.byteLength >>> 2;
+    return { bytes: new Uint8Array(buffer), words: new Uint32Array(buffer, 0, words), floats: new Float32Array(buffer, 0, words) };
+}
+
+/** A kind's exports, and the views into its memory, made again once it grew. */
+class LoadedKind {
+    readonly exports: KindExports;
+    private seen: Views;
+
+    constructor(exports: KindExports) {
+        this.exports = exports;
+        this.seen = viewsOf(exports.memory.buffer);
+    }
+
+    views(): Views {
+        const buffer = this.exports.memory.buffer;
+        if (this.seen.bytes.buffer !== buffer) this.seen = viewsOf(buffer);
+        return this.seen;
+    }
+}
+
+/**
+ * Copy `len` bytes between two memories with no view made for it: word by
+ * word when both places and the length are whole words (a node's ports and
+ * outputs are), else byte by byte.
+ */
+function copy(from: Views, at: number, to: Views, into: number, len: number): void {
+    // As a view out of a memory would: a place out of it is a failed copy, not a short one.
+    if (at + len > from.bytes.length || into + len > to.bytes.length) throw new RangeError('out of the memory');
+    if (((at | into | len) & 3) === 0) {
+        const source = from.words, target = to.words;
+        const a = at >>> 2, b = into >>> 2, n = len >>> 2;
+        for (let i = 0; i < n; i++) target[b + i] = source[a + i]!;
+        return;
+    }
+    const source = from.bytes, target = to.bytes;
+    for (let i = 0; i < len; i++) target[into + i] = source[at + i]!;
 }
 
 /** The `why` lines of an answer. */
 export function reasons(answer: string): string[] {
     return answer.split('\n').filter((line) => line.startsWith('why ')).map((line) => line.slice(4));
+}
+
+/** What a {@link GuardedEngine} runs: a {@link WebEngine}, or a stand-in in tests. */
+export interface RunsBlocks {
+    say(text: string): string;
+    give(hash: string, bytes: Uint8Array): string;
+    block(frames: number): Heard;
+}
+
+/**
+ * An engine that stops for good the first time it throws. A WebAssembly
+ * trap (a panic in `oj-web`, built with `panic = "abort"`) leaves the
+ * module's state half done, so nothing more is asked of it: every request
+ * after that is refused with why, every block is silence, and `stopped` says
+ * so once, for the page to show `No engine` and answer whoever waits.
+ */
+export class GuardedEngine {
+    /** Why the engine stopped, once it did. */
+    why: string | null = null;
+    private readonly engine: RunsBlocks;
+    private readonly stopped: (why: string) => void;
+
+    constructor(engine: RunsBlocks, stopped: (why: string) => void) {
+        this.engine = engine;
+        this.stopped = stopped;
+    }
+
+    say(text: string): string {
+        return this.guard(() => this.engine.say(text));
+    }
+
+    give(hash: string, bytes: Uint8Array): string {
+        return this.guard(() => this.engine.give(hash, bytes));
+    }
+
+    /** One block, or null once the engine stopped (the page plays silence). */
+    block(frames: number): Heard | null {
+        if (this.why !== null) return null;
+        try {
+            return this.engine.block(frames);
+        } catch (error) {
+            this.stop(error);
+            return null;
+        }
+    }
+
+    /** Stop for good, with why. Said once. */
+    stop(error: unknown): void {
+        if (this.why !== null) return;
+        this.why = `the engine in this page stopped: ${error instanceof Error ? error.message : String(error)}`;
+        try {
+            this.stopped(this.why);
+        } catch (failed) {
+            // The answer stays why the engine stopped; a listener that failed is said apart.
+            console.error('the engine in this page stopped, and saying so failed:', failed);
+        }
+    }
+
+    private guard(run: () => string): string {
+        if (this.why === null) {
+            try {
+                return run();
+            } catch (error) {
+                this.stop(error);
+            }
+        }
+        return `why ${this.why}\nrefused`;
+    }
 }

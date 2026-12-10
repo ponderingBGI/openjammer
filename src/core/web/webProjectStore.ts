@@ -56,6 +56,8 @@ export interface WebProjectState {
     oldSong: boolean;
     /** The examples a new project can start from. */
     examples: string[];
+    /** Whether the page's own sound runs: a page that plays is not reloaded by an update. */
+    sounding: boolean;
 }
 
-export const useWebProject = create<WebProjectState>(() => ({ name: null, save: null, recent: [], versions: [], actions: null, oldSong: false, examples: [] }));
+export const useWebProject = create<WebProjectState>(() => ({ name: null, save: null, recent: [], versions: [], actions: null, oldSong: false, examples: [], sounding: false }));

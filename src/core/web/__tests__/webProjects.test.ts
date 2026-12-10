@@ -6,7 +6,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { logText, readLog, stampsOf } from '../webLog';
-import { ProjectWriter, byteLength, chooseProject, exampleProjectName, projectFromExample, readStart, startText, type ChooseOptions, type SaveState } from '../webProjects';
+import { ProjectSaving, ProjectWriter, byteLength, chooseProject, exampleProjectName, projectFromExample, readStart, startText, type ChooseOptions, type SaveState } from '../webProjects';
 import { cleanName, isProjectId, newProjectId, type ProjectStorage } from '../webStorage';
 import { memory } from './memoryStorage';
 
@@ -216,5 +216,30 @@ describe('ProjectWriter', () => {
         await writer.drained();
         expect(logs.get(meta.id)).toBe('p 1@p set a.b 1\np 2@p set a.b 2\n');
         expect(said[said.length - 1]).toBe('saved');
+    });
+});
+
+describe('the save state of a project', () => {
+    it('stays unsaved while a part whose write failed is not written, whatever the other parts do', () => {
+        const said: Array<[SaveState, string | undefined]> = [];
+        const saving = new ProjectSaving((state, why) => said.push([state, why]));
+        saving.set('blobs', 'unsaved', 'the disk is full');
+        saving.set('log', 'saving');
+        saving.set('log', 'saved');
+        saving.set('versions', 'saved');
+        expect(said).toEqual([
+            ['unsaved', 'the disk is full'],
+            ['unsaved', 'the disk is full'],
+            ['unsaved', 'the disk is full'],
+            ['unsaved', 'the disk is full'],
+        ]);
+        saving.set('log', 'saving');
+        saving.set('blobs', 'saved');
+        expect(said[said.length - 1]).toEqual(['saving', undefined]);
+        saving.set('log', 'saved');
+        expect(said[said.length - 1]).toEqual(['saved', undefined]);
+        saving.set('versions', 'unsaved', 'no room for versions');
+        saving.set('log', 'saved');
+        expect(said[said.length - 1]).toEqual(['unsaved', 'no room for versions']);
     });
 });

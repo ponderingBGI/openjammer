@@ -412,7 +412,9 @@ jobs:
     name: Web (control plane)
     needs: changes
     if: needs.changes.outputs.web == 'true'
-    runs-on: ubuntu-latest
+    # 24.04, not latest: `playwright install --with-deps` asks for font packages
+    # the 26.04 image no longer has (fonts-unifont, fonts-freefont-ttf, ...).
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Setup web (Bun + install)

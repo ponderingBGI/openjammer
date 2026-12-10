@@ -236,6 +236,12 @@ const DELAYED_EVENTS: usize = 1024;
 /// block more, so that it never grows on the audio thread.
 const DELAYED_ROOM: usize = DELAYED_EVENTS + EVENTS_PER_BLOCK;
 
+/// Sorts delays by the step that reads them, keeping equal ones in order:
+/// one sort for both places that need it, so the page's engine holds one.
+fn by_step(delays: &mut [Delay]) {
+    delays.sort_by_key(|d| d.step);
+}
+
 /// One input of a step on the audio clock that is read late, so that what
 /// reaches the step from a path with less latency lines up with the path
 /// that has the most. The step reads a buffer of its own, which this fills
@@ -591,7 +597,7 @@ impl Engine {
                 ..was
             });
         }
-        self.delays.sort_by_key(|d| d.step);
+        by_step(&mut self.delays);
     }
 
     /// Give a trigger to an event input of a node on the audio clock, as if
@@ -897,7 +903,7 @@ impl Engine {
             }
         }
         if added {
-            self.delays.sort_by_key(|d| d.step);
+            by_step(&mut self.delays);
         }
     }
 
