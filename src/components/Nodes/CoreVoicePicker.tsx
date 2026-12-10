@@ -24,7 +24,7 @@ const numberIn = (data: Record<string, unknown>, port: string) => (typeof data[p
 /** What the picker lists, said in its hover hint. */
 const ABOUT = {
     'audio.voice': 'Sixteen drawn voices; an instrument plays the one it is nearest to.',
-    'audio.soundfont': 'General MIDI names; a font of its own may name its presets otherwise.',
+    'audio.soundfont': 'General MIDI names; a font of its own may keep other presets, set by number in More.',
 } as const;
 
 /** The picker of a voice or a SoundFont node. */
@@ -40,10 +40,23 @@ export function VoicePicker({ node, kind }: { node: GraphNode; kind: 'audio.voic
     const [query, setQuery] = useState('');
     const searchRef = useRef<HTMLInputElement>(null);
     const listRef = useRef<HTMLDivElement>(null);
+    const rootRef = useRef<HTMLDivElement>(null);
     // While the list is open it owns the keyboard: no canvas letter (a note in play mode) fires.
     useModalKeymap(`voice-picker-${node.id}`, open);
     useEffect(() => {
         if (open) searchRef.current?.focus();
+    }, [open]);
+    // A press anywhere else closes it, so the canvas and its shortcuts are the player's again.
+    useEffect(() => {
+        if (!open) return undefined;
+        const away = (event: PointerEvent) => {
+            if (!(event.target instanceof Node) || !rootRef.current?.contains(event.target)) {
+                setOpen(false);
+                setQuery('');
+            }
+        };
+        document.addEventListener('pointerdown', away, true);
+        return () => document.removeEventListener('pointerdown', away, true);
     }, [open]);
     const groups: PickerGroup[] = useMemo(() => (kind === 'audio.voice' ? voiceRows(query) : soundfontRows(query)), [kind, query]);
     const close = () => {
@@ -64,7 +77,10 @@ export function VoicePicker({ node, kind }: { node: GraphNode; kind: 'audio.voic
             listRef.current?.querySelector<HTMLElement>('.oj-menu-item:not([aria-disabled="true"])')?.focus();
         }
     };
-    return <div className="core-voice-picker" onMouseDown={(event) => event.stopPropagation()} onKeyDown={(event) => {
+    return <div ref={rootRef} className="core-voice-picker" onMouseDown={(event) => event.stopPropagation()} onBlur={(event) => {
+        // Focus that moves out of the picker (Tab, or a click on something focusable) closes it too.
+        if (open && event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) close();
+    }} onKeyDown={(event) => {
         // Space and Enter press what has focus here; they are not the canvas's.
         if (event.key === ' ' || event.key === 'Enter') event.stopPropagation();
     }}>

@@ -27,6 +27,7 @@ import { useCoreRuntime } from '../coreRuntime';
 import { CoreSession } from '../CoreSession';
 import { _resetCoreModeForTests } from '../coreSwitch';
 import { CoreValueHub } from '../coreValues';
+import { getBindingSets } from '../../keymap/registry';
 import { panelShows } from '../liveFaces';
 import { CORE_PLUGIN_PREFIX, genericDefinition } from '../projection';
 import { printConst, type Kind } from '../protocol';
@@ -235,6 +236,46 @@ describe('the voice picker', () => {
         await settle();
         expect([set(engine, 'sf.bank'), set(engine, 'sf.preset')]).toEqual(['128', '0']);
         expect(useHistoryStore.getState().cursor).toBe(2);
+    });
+
+    it('gives the canvas its keys back once a press or the focus goes elsewhere', async () => {
+        await served(['node v audio.voice']);
+        const modal = () => getBindingSets().filter((set) => set.scope === 'modal').length;
+        render(<><CoreLivePanel kind="audio.voice" node={node('v')} /><button type="button">elsewhere</button></>);
+        const picker = () => screen.getByRole('button', { name: /^v plays / });
+        // A press on the canvas: closed, and no modal set keeps undo and the transport from their keys.
+        fireEvent.click(picker());
+        expect(picker().getAttribute('aria-expanded')).toBe('true');
+        expect(modal()).toBe(1);
+        fireEvent.pointerDown(document.body);
+        expect(picker().getAttribute('aria-expanded')).toBe('false');
+        expect(modal()).toBe(0);
+        // A press inside it keeps it open.
+        fireEvent.click(picker());
+        fireEvent.pointerDown(screen.getByRole('textbox', { name: 'Search instruments' }));
+        expect(picker().getAttribute('aria-expanded')).toBe('true');
+        // Focus that leaves it closes it too.
+        const search = screen.getByRole('textbox', { name: 'Search instruments' });
+        fireEvent.blur(search, { relatedTarget: screen.getByRole('button', { name: 'elsewhere' }) });
+        expect(picker().getAttribute('aria-expanded')).toBe('false');
+        expect(modal()).toBe(0);
+    });
+
+    it('keeps any bank and preset of a font of its own reachable by number under More, and names them on the button', async () => {
+        await served(['node sf audio.soundfont bank=3 preset=7']);
+        render(<CoreLivePanel kind="audio.soundfont" node={node('sf')} />);
+        // Not a row of the picker: the button says the numbers.
+        expect(screen.getByRole('button', { name: /^sf plays Bank 3, preset 7/ })).toBeTruthy();
+        cleanup();
+        const kind = kindOf('audio.soundfont');
+        render(<CoreFace node={node('sf')} manifest={manifestForDynamic(`${CORE_PLUGIN_PREFIX}${kind.id}`, genericDefinition(kind))} kind={kind} />);
+        const names = () => screen.queryAllByRole('slider').map((slider) => slider.getAttribute('aria-label') ?? slider.textContent ?? '');
+        expect(names().some((name) => /bank|preset/.test(name))).toBe(false);
+        const more = screen.getByRole('button', { name: /More · 2 changed/ });
+        expect(more.getAttribute('title')).toMatch(/General MIDI/);
+        fireEvent.click(more);
+        expect(names().some((name) => name.includes('bank'))).toBe(true);
+        expect(names().some((name) => name.includes('preset'))).toBe(true);
     });
 });
 

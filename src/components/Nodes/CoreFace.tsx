@@ -29,7 +29,7 @@ import { useCoreRuntime } from '../../core/coreRuntime';
 import { readout } from '../../core/readout';
 import { triggerInputs, triggerValue } from '../../core/projection';
 import { useCoreValue } from '../../core/useCoreValue';
-import { folded, panelDraws } from '../../core/liveFaces';
+import { FOLD_HINTS, folded, panelDraws } from '../../core/liveFaces';
 import { useGraphStore } from '../../store/graphStore';
 import { AutoParamPanel } from '../params/AutoParamPanel';
 import { PLUGIN_OWN, pluginFaceParams, useCorePlugins } from '../../core/corePlugins';
@@ -207,7 +207,7 @@ function TriggerRow({ node, kind, driven }: { node: GraphNode; kind: Kind; drive
  * The dials a kind keeps behind More (`FOLDED_INPUTS`), closed at first. The
  * button counts those not at their default, so a changed one is found.
  */
-function MoreFold({ node, manifest, ports }: { node: GraphNode; manifest: PluginManifest; ports: readonly KindPort[] }) {
+function MoreFold({ node, manifest, ports, hint }: { node: GraphNode; manifest: PluginManifest; ports: readonly KindPort[]; hint?: string }) {
     const [open, setOpen] = useState(false);
     const data = node.data as Record<string, unknown>;
     const names = new Set(ports.map((port) => port.name));
@@ -222,7 +222,7 @@ function MoreFold({ node, manifest, ports }: { node: GraphNode; manifest: Plugin
             variant="ghost"
             className="core-face__more-toggle"
             aria-expanded={open}
-            title={`${ports.map((port) => port.name).join(', ')}${changed ? `: ${changed} not at ${changed === 1 ? 'its' : 'their'} default` : ''}`}
+            title={`${hint ?? ports.map((port) => port.name).join(', ')}${changed ? `; ${changed} not at ${changed === 1 ? 'its' : 'their'} default` : ''}`}
             onMouseDown={(event) => event.stopPropagation()}
             onClick={() => setOpen((was) => !was)}
         >
@@ -260,7 +260,7 @@ export function CoreFace({ node, manifest, kind }: { node: GraphNode; manifest: 
     return <div className="core-face">
         <TriggerRow node={node} kind={kind} driven={driven} />
         {shown.params.some((param) => !param.hidden) && <AutoParamPanel node={node} manifest={shown} />}
-        {more.length > 0 && <MoreFold node={node} manifest={manifest} ports={more} />}
+        {more.length > 0 && <MoreFold node={node} manifest={manifest} ports={more} hint={FOLD_HINTS[kind.id]} />}
         {rows.length > 0 && <div className="core-face__rows">
             {rows.map((port) => (isTextInput(port)
                 ? <TextRow key={port.name} node={node} port={port} value={typeof data[port.name] === 'string' ? data[port.name] as string : ''} />
