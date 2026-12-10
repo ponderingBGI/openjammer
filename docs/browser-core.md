@@ -4,11 +4,12 @@ Plan step A13: Openjammer keeps playing in a browser with no desktop app, on the
 
 ## What `oj-web` can do today
 
-`core/oj-web` is the core as one WebAssembly module with no imports: 721 KB built at step 1 (`cargo build --release -p oj-web --target wasm32-unknown-unknown`), 261 KB gzipped; with the song (step 6, on the reviewed steps 1 to 5) 993,583 bytes, 365 KB gzipped, under the 1 MB that `oj/tests/web.rs` allows. It holds kinds, a patch and its layout, and answers requests in the lines of `oj serve`'s door:
+`core/oj-web` is the core as one WebAssembly module with no imports: 721 KB built at step 1 (`cargo build --release -p oj-web --target wasm32-unknown-unknown`), 261 KB gzipped; with the song (step 6, on the reviewed steps 1 to 5) 993,583 bytes, 365 KB gzipped; with notes let go when a track's wire goes and sounds decoded off the audio thread (step 6's review) 1,004,017 bytes, 368 KB gzipped. `oj/tests/web.rs` allows 1,500,000 bytes and 500,000 gzipped. It holds kinds, a patch and its layout, and answers requests in the lines of `oj serve`'s door:
 
 - ops of the patch and the layout, answered with `undo` lines (so undo works as on a served engine), `patch`, `layout`, `check`, `layout tidy`, `kinds` (added in this step: the same `kind <json>` lines as `oj serve`);
 - running: `run <rate>`, then `oj_run`/`oj_next` per block of at most 128 frames, with the page calling each kind's module; `watch`, `told`, `pixels`, `blob <hash>` (checked against the hash), `missing`;
-- merging: `peer`, `merge`, `log`, stamped ops.
+- merging: `peer`, `merge`, `log`, stamped ops;
+- off the audio thread, in a second module: `sound <hash>` decodes a sound file.
 
 What a served engine does and `oj-web` does not: write files (patch, layout, log, song, recorder takes, blobs), sound takes, sound devices and MIDI devices by name, plugins (CLAP, VST3, AU), kinds run by a worker program, renders to a file, groups made from nodes (`group`, `inside <kind> <op>`), presence (`who`, `here`), sync with another engine, and building kinds from source. A page has no `rustc`, so every kind it runs is built ahead of time.
 
@@ -80,7 +81,7 @@ Not in this step: a sound file dropped on a track (no song until step 6).
 
 ## The sixth step (this pull request)
 
-**The song in the page.** `oj-web` plays `timeline.track` with the same code as the desktop core: the conductor, the song checks and the track host (`oj_timeline::host`: which inputs a lane may move, the mix a track gives, decoding a sound, applying song ops all or none) now live in `core/oj-timeline` and both `oj`'s sandbox and `oj-web` call them. The wasm still has no imports. `oj-web` answers `song`, `song load`, `song <op>`, `song sound <hash>` (from bytes the page gave it), `transport`, `news`, `time`, `record` and `takes`, as `oj serve` does. The Canvas / Arrangement switch and `timeline.track` are back in the page.
+**The song in the page.** `oj-web` plays `timeline.track` with the same code as the desktop core: the conductor, the song checks and the track host (`oj_timeline::host`: which inputs a lane may move, the mix a track gives, decoding a sound, applying song ops all or none) now live in `core/oj-timeline` and both `oj`'s sandbox and `oj-web` call them. The wasm still has no imports. `oj-web` answers `song`, `song load`, `song <op>`, `song sound <hash>` (decoded off the audio thread, below), `transport`, `news`, `time`, `record` and `takes`, as `oj serve` does. The Canvas / Arrangement switch and `timeline.track` are back in the page.
 
 **Kept beside the patch.** Every song op the engine takes is an `s <op>` line in the project's `log`, next to `p ` and `l `. Song ops are not stamped (the engine stamps patch ops only), so on open the page says `song load` with the song the log builds, and op by op if that is refused. A version's snapshot holds the song too: going back to a version brings its song back (a version with no song gives an empty one), and the song is part of what makes two versions differ. No Save, no prompt.
 
@@ -88,9 +89,13 @@ Not in this step: a sound file dropped on a track (no song until step 6).
 
 **The old arrangement.** Import Old Song brings the old arrangement as the new project's song, with the same rules as the desktop importer: it opens no file path an imported file names and opens or watches no input; takes come from the old library's bytes where this browser still has them, else the track is left empty.
 
-**Left out.** Sound takes (above). Notes held by a track whose wire is removed while playing are not let go as the sandbox does (a stuck note until stop). A sound is decoded on the audio thread when it is given, so a long sound can cause one dropout. An imported take has no waveform picture until it is brought in again. A transport is known to the door one block after the edit that made it.
+**Sounds decoded off the audio thread.** The engine that plays does not decode a sound of the song: it says `missing sound:<hash>` once (in `missing` and in `told`), the page reads the file from the project's `blobs/` and a second `oj-web` in a worker (`ojEngineWorker.ts`, made from a copy of the bytes the page checked, with no imports, `fetch`, `XMLHttpRequest`, `WebSocket`, `WebSocketStream`, `WebTransport`, `EventSource` and `importScripts` taken away before it reads a message) decodes it: `sound <hash>` answers the line `song sound` answers, peaks and all, and leaves the samples at `oj_bytes`. The samples go to the worklet decoded (`sound <hash> <rate> <channels>`), written straight into the engine's memory, so the audio thread copies them and decodes nothing. A file that is no sound is said once as a problem (`sound <hash> unplayable`); a sound the project does not hold too. `song sound`, which the canvas asks when a file is dropped on a track, is decoded the same way.
 
-**For step 7 (render).** The Export button already shows on the arrangement; the door refuses `render`. `oj serve` renders off the engine, on a copy (`render_off_the_engine`); the page can do the same with a second `oj-web` in a worker, given the patch, the song and their bytes, running blocks as fast as it can and giving WAV bytes for a download. The sounds a song names are in the project's `blobs/`, so the worker needs no network.
+**Notes let go.** A note a track holds on an instrument is let go there when the track or its wire to the instrument is removed while it plays, with the sandbox's code, now shared (`oj_timeline::host::Left`).
+
+**Left out.** Sound takes (above). An imported take has no waveform picture until it is brought in again. A transport is known to the door one block after the edit that made it.
+
+**For step 7 (render).** The Export button already shows on the arrangement; the door refuses `render`. `oj serve` renders off the engine, on a copy (`render_off_the_engine`); the page can do the same with a second `oj-web` in a worker, given the patch, the song and their bytes, running blocks as fast as it can and giving WAV bytes for a download. The worker that decodes sounds is that second `oj-web` already. The sounds a song names are in the project's `blobs/`, so the worker needs no network.
 
 **For step 8 (default).** Opening a project merges its log; with a long song log the `s ` lines are replayed each open, so shortening the log (start at the oldest kept version) matters more once the page is the default.
 

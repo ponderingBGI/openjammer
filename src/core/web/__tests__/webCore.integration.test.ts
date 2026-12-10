@@ -18,7 +18,7 @@ import { PortSocket } from '../portSocket';
 import { loadBundle, loadExample, type Fetcher } from '../webAssets';
 import { bootProject, type ProjectStart } from '../webBoot';
 import { BlobDesk } from '../webBlobs';
-import { WebHub, lackingOf, servePort, snapshotOf, type HubOptions, type WebSound } from '../webDoor';
+import { WebHub, lackingOf, servePort, snapshotOf, soundsOf, type HubOptions, type WebSound } from '../webDoor';
 import { importOldSong } from '../webImportOld';
 import { BLOCK, WebEngine } from '../webEngine';
 import { logText, readLog, type Stamped } from '../webLog';
@@ -378,10 +378,13 @@ describe.skipIf(skip)('the sounds of a project in a page', () => {
         expect(snapshotOf(engine).patch).toMatch(/ timeline\.track/);
         // Kept from the start: its first lines name the song's ops.
         expect(booted.stamped.song?.length).toBeGreaterThan(5);
-        // The take's bytes go to the engine as the page gives what it lacks.
-        expect(lackingOf(engine)).toEqual([hash]);
-        expect(engine.give(hash, take)).toBe('ok');
+        // The take is a sound the song plays: decoded off the audio thread, in an engine of its own, and given decoded.
         expect(lackingOf(engine)).toEqual([]);
+        expect(soundsOf(engine)).toEqual([hash]);
+        const decoded = new WebEngine((await staged!).engine.slice(0)).decode(hash, take);
+        if ('why' in decoded) throw new Error(decoded.why);
+        expect(engine.giveSound(hash, decoded.sound)).toBe('ok');
+        expect(soundsOf(engine)).toEqual([]);
     });
 
     it('brings the old song in as a project whose samples come with it, and opens it running', async () => {

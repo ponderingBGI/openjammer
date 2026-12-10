@@ -16,6 +16,16 @@ function trapping(): RunsBlocks & { trap: boolean; asked: number } {
             if (engine.trap) throw new WebAssembly.RuntimeError('unreachable');
             return 'ok';
         },
+        giveSound() {
+            engine.asked++;
+            if (engine.trap) throw new WebAssembly.RuntimeError('unreachable');
+            return 'ok';
+        },
+        unplayable() {
+            engine.asked++;
+            if (engine.trap) throw new WebAssembly.RuntimeError('unreachable');
+            return 'ok';
+        },
         block(frames: number) {
             engine.asked++;
             if (engine.trap) throw new WebAssembly.RuntimeError('unreachable');
@@ -31,6 +41,8 @@ describe('GuardedEngine', () => {
         const guarded = new GuardedEngine(trapping(), (why) => stops.push(why));
         expect(guarded.say('patch')).toBe('is node out audio.out\nok');
         expect(guarded.give('ab', new Uint8Array(1))).toBe('ok');
+        expect(guarded.giveSound('ab', { rate: 48000, channels: 1, samples: new Float32Array(4) })).toBe('ok');
+        expect(guarded.unplayable('ab', 'no sound')).toBe('ok');
         expect(guarded.block(128)?.channels).toBe(2);
         expect(stops).toEqual([]);
         expect(guarded.why).toBeNull();
@@ -48,6 +60,8 @@ describe('GuardedEngine', () => {
         const asked = engine.asked;
         expect(guarded.say('patch')).toBe('why the engine in this page stopped: unreachable\nrefused');
         expect(guarded.give('ab', new Uint8Array(1))).toMatch(/refused$/);
+        expect(guarded.giveSound('ab', { rate: 48000, channels: 1, samples: new Float32Array(4) })).toMatch(/refused$/);
+        expect(guarded.unplayable('ab', 'no sound')).toMatch(/refused$/);
         expect(guarded.block(128)).toBeNull();
         expect(engine.asked).toBe(asked);
         expect(stops).toHaveLength(1);
@@ -146,6 +160,9 @@ function handEngine(todos: number[][]) {
         },
         oj_heard: () => HEARD,
         oj_heard_len: () => frames * 2,
+        // No request here leaves bytes (a decoded sound does, off the audio thread).
+        oj_bytes: () => 0,
+        oj_bytes_len: () => 0,
     };
     return { exports, memory, failed, state };
 }

@@ -21,9 +21,10 @@ import { useWebProject } from './webProjectStore';
 import { opfsStorage, type ProjectMeta } from './webStorage';
 import { importOldSong, oldSongWaiting } from './webImportOld';
 import { useCoreRuntime } from '../coreRuntime';
-import { BlobDesk, namedBlobs, type BlobAnswer, type BlobContext } from './webBlobs';
+import { BlobDesk, namedBlobs, type BlobAnswer, type BlobContext, type SoundDecoder } from './webBlobs';
 import { VersionKeeper, readVersions, type Snapshot, type Version } from '../versions';
 import { useHistoryStore } from '../../store/historyStore';
+import { soundDecoder } from './webDecode';
 import { describeHistoryEntry } from '../../a11y/historyPhrase';
 
 /** The patch a page's first project starts with, and that project's name. */
@@ -67,6 +68,9 @@ function folder(): string {
 
 export async function startWebCore(example = FIRST_EXAMPLE): Promise<WebCore> {
     const bundle: WebBundle = await loadBundle(folder(), example, undefined, corePin());
+    // A copy for the second engine, which decodes sounds (`webDecode.ts`): the first one goes to the audio thread.
+    const engineBytes = bundle.engine.slice(0);
+    const decoder = soundDecoder(engineBytes);
     const context = new AudioContext({ latencyHint: 'interactive' });
     await context.audioWorklet.addModule(processorUrl);
     const node = new AudioWorkletNode(context, 'oj-web', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] });
@@ -86,7 +90,7 @@ export async function startWebCore(example = FIRST_EXAMPLE): Promise<WebCore> {
         spilled: spilledProject,
         unspill: unspillProject,
     });
-    const { writer, desk, saving } = projectSavers(project, setSave);
+    const { writer, desk, saving } = projectSavers(project, setSave, decoder.decode);
     await desk.open().catch((error: unknown) => console.warn('[core] the project’s sounds could not be read:', error));
     const give = async (hashes: Iterable<string>) => {
         for (const hash of hashes) {
@@ -94,6 +98,22 @@ export async function startWebCore(example = FIRST_EXAMPLE): Promise<WebCore> {
             // A copy goes: the desk may hold these bytes in memory.
             const copy = bytes?.slice();
             if (copy) node.port.postMessage({ type: 'give', hash, bytes: copy }, [copy.buffer]);
+        }
+    };
+    // The sounds the song plays go to the engine decoded, off the audio thread.
+    const decoding = new Set<string>();
+    const decodeFor = async (hashes: Iterable<string>) => {
+        for (const hash of hashes) {
+            if (decoding.has(hash)) continue;
+            decoding.add(hash);
+            try {
+                const bytes = await desk.bytes(hash);
+                const decoded = bytes ? await decoder.decode(hash, bytes) : { why: 'this page does not hold its bytes' };
+                if ('why' in decoded) node.port.postMessage({ type: 'decoded', hash, why: decoded.why });
+                else node.port.postMessage({ type: 'decoded', hash, sound: decoded.sound }, [decoded.sound.samples.buffer]);
+            } finally {
+                decoding.delete(hash);
+            }
         }
     };
 
@@ -145,7 +165,9 @@ export async function startWebCore(example = FIRST_EXAMPLE): Promise<WebCore> {
                 const answered = (answer: BlobAnswer) => {
                     const bytes = answer.give?.bytes.slice();
                     const sent = answer.give && bytes ? { ...answer, give: { hash: answer.give.hash, bytes } } : answer;
-                    node.port.postMessage({ type: 'answered', ask: id, answer: sent }, bytes ? [bytes.buffer] : []);
+                    // A decoded sound is the desk's no longer: it goes, not a copy.
+                    const moved = [...(bytes ? [bytes.buffer] : []), ...(answer.sound ? [answer.sound.sound.samples.buffer] : [])];
+                    node.port.postMessage({ type: 'answered', ask: id, answer: sent }, moved);
                 };
                 desk.answer(said.line, said.context).then(
                     (answer) => answered(answer ?? { text: 'why not a request about blobs\nrefused' }),
@@ -162,6 +184,8 @@ export async function startWebCore(example = FIRST_EXAMPLE): Promise<WebCore> {
                 void keeper?.before({ patch: said.patch, layout: said.layout, song: said.song ?? '', at: writer?.accepted ?? 0 }).catch(() => undefined);
             } else if (said.type === 'lacking' && said.hashes) {
                 void give(said.hashes);
+            } else if (said.type === 'sounds' && said.hashes) {
+                void decodeFor(said.hashes);
             } else if (said.type === 'problem' && said.text) {
                 console.warn(`[core] ${said.text}`);
             } else if (said.type === 'booted') {
@@ -170,6 +194,7 @@ export async function startWebCore(example = FIRST_EXAMPLE): Promise<WebCore> {
                 if (said.stamped) writer?.keep(said.stamped);
                 // Its sounds go to the engine before anyone connects, so no one sees them missing.
                 void give(said.lacking ?? []).finally(() => resolve(said.problems ?? []));
+                void decodeFor(said.sounds ?? []);
             } else if (said.type === 'failed') {
                 const why = (said.reasons ?? []).join('; ') || 'the engine did not start';
                 // Before it booted, `main.tsx` says why it did not start; after, it stopped, and is said here.
@@ -221,6 +246,7 @@ export async function startWebCore(example = FIRST_EXAMPLE): Promise<WebCore> {
             keeper?.stop();
             for (const name of events) window.removeEventListener(name, start, { capture: true });
             endEngine('the engine in this page was closed');
+            decoder.close();
             node.disconnect();
             void context.close();
         },
@@ -229,16 +255,17 @@ export async function startWebCore(example = FIRST_EXAMPLE): Promise<WebCore> {
 
 /**
  * What writes the project: its log, edit by edit, and its sounds (kept in its
- * folder, given to the engine as its patch names them), with one save state
+ * folder, given to the engine as its patch names them, a song's sounds
+ * decoded by `decode` off the audio thread), with one save state
  * from both and the versions. A sound or a version that failed keeps the
  * project `Not saved` until it is written: each log write that goes tries the
  * sounds again. Nothing writes in a read-only tab. Exported for its tests.
  */
-export function projectSavers(project: ProjectChoice, said: (state: SaveState, why?: string) => void): { writer: ProjectWriter | null; desk: BlobDesk; saving: ProjectSaving } {
+export function projectSavers(project: ProjectChoice, said: (state: SaveState, why?: string) => void, decode: SoundDecoder | null = null): { writer: ProjectWriter | null; desk: BlobDesk; saving: ProjectSaving } {
     const saving = new ProjectSaving(said);
     const { storage, meta } = project;
     const writes = !!storage && !!meta && !project.readOnly;
-    const desk = new BlobDesk(storage, meta?.id ?? null, writes, (why) => saving.set('blobs', 'unsaved', why), () => saving.set('blobs', 'saved'));
+    const desk = new BlobDesk(storage, meta?.id ?? null, writes, (why) => saving.set('blobs', 'unsaved', why), () => saving.set('blobs', 'saved'), decode);
     const writer =
         storage && meta && writes
             ? new ProjectWriter(
@@ -270,6 +297,7 @@ interface Said {
     context?: BlobContext;
     hashes?: string[];
     lacking?: string[];
+    sounds?: string[];
     text?: string;
 }
 

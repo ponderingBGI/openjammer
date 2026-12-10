@@ -407,4 +407,40 @@ describe('WebHub', () => {
         // What the song names counts as named, for the blobs listed and fetched.
         expect(contexts[0]!.patch).toBe('node a audio\n');
     });
+    it('gives the engine a sound the desk decoded off the audio thread, and answers with what the desk said of it', async () => {
+        const hash = 'f'.repeat(64);
+        const given: string[] = [];
+        const table: Engine & { asked: string[] } = {
+            ...engine({ patch: 'ok', layout: 'ok', song: 'ok', missing: 'ok' }),
+            giveSound: (h, sound) => (given.push(`${h} ${sound.rate} ${sound.channels} ${sound.samples.length}`), 'ok'),
+        };
+        const line = `sound ${hash} frames=2 rate=44100 channels=1 peaks="00"`;
+        const hub = new WebHub(table, 'w', () => SOUND, {
+            aside: async () => ({ text: `${line}\nok`, sound: { hash, sound: { rate: 44100, channels: 1, samples: new Float32Array(2) } } }),
+        });
+        const a = client(hub);
+        a.say(`song sound ${hash}`);
+        await new Promise((done) => setTimeout(done, 0));
+        expect(given).toEqual([`${hash} 44100 1 2`]);
+        expect(a.heard.slice(1)).toEqual([line, 'ok']);
+        // Nothing of it was asked of the engine: it decodes nothing on the audio thread.
+        expect(table.asked.filter((l) => l.startsWith('song sound'))).toEqual([]);
+    });
+
+    it('says which sounds the song plays that the engine lacks decoded: after an edit, and when the running song says so', () => {
+        const sounds: string[][] = [];
+        const hash = '1'.repeat(64);
+        const other = '2'.repeat(64);
+        let told = 'ok';
+        const table = engine({ song: 'undo del a\nok', missing: `missing sound:${hash}\nok`, told: () => told, news: 'ok' });
+        const hub = new WebHub(table, 'w', () => SOUND, { sounds: (h) => sounds.push(h) });
+        const a = client(hub);
+        a.say(`song node a audio sound=blob:${hash}:a.wav`);
+        expect(sounds).toEqual([[hash]]);
+        told = `missing sound:${other}\nprint x 1\nok`;
+        hub.tick(48000 / TOLD_HZ, 48000);
+        expect(sounds).toEqual([[hash], [other]]);
+        // Said to no client: it is the page's to do.
+        expect(a.heard.join('\n')).not.toMatch(/missing sound/);
+    });
 });
