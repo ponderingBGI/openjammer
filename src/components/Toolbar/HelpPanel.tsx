@@ -8,7 +8,8 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
-import { IconButton, Kbd } from '@openjammer/oj-ui';
+import { Chip, IconButton, Kbd } from '@openjammer/oj-ui';
+import { inWebCore } from '../../core/coreSwitch';
 import { useAudioStore } from '../../store/audioStore';
 import { useOnboardingStore } from '../../store/onboardingStore';
 import './HelpPanel.css';
@@ -40,6 +41,20 @@ const SHORTCUTS: { keys: string[]; label: string }[] = [
     { keys: ['Ctrl+Z'], label: 'Undo' },
     { keys: ['Ctrl+K'], label: 'Ask the AI' },
 ];
+
+/**
+ * What the engine in a page cannot do, said as a hover hint only: the
+ * desktop app (or `oj serve`) does each of them.
+ */
+const PAGE_CANNOT = [
+    'Not in a browser page (the desktop app does these):',
+    '• choose a sound card, or hear an input or record',
+    '• open MIDI devices itself (MIDI on a node passes the browser’s on)',
+    '• learn a control',
+    '• plugins, and kinds that reach the network',
+    '• the song: arrangement, piano roll, render',
+    '• make new kinds',
+].join('\n');
 
 /** A beginner needs the first five; everything else is depth, not a wall. */
 const BEGINNER_COUNT = 5;
@@ -101,6 +116,11 @@ export function HelpPanel() {
                     <Kbd>{currentMode}</Kbd>
                     {currentMode === 1 ? 'Config' : `Keyboard ${currentMode}`}
                 </span>
+                {inWebCore() && (
+                    <span className="oj-help__page" title={PAGE_CANNOT} aria-label={PAGE_CANNOT} data-testid="help-page-cannot" tabIndex={0}>
+                        <Chip>In a browser</Chip>
+                    </span>
+                )}
                 <IconButton label="Hide keyboard help" icon="✕" onClick={() => write(false)} />
             </header>
 

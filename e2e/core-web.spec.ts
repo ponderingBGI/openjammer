@@ -414,3 +414,70 @@ test('in a browser that cannot move a file, a sample is still kept whole', async
     await expect.poll(() => missingNow(page)).toEqual([]);
     await expect(node(page, 'smp').locator('[data-sample-state]')).toHaveAttribute('data-sample-state', 'loaded');
 });
+
+test('the page asks for MIDI only on a click, passes it on to a midi.in, and shows no devices of its own', async ({ page }) => {
+    // A browser with one MIDI device; every ask is counted.
+    await page.addInitScript(() => {
+        const input = { name: 'Test Keys', onmidimessage: null as null | ((event: { data: Uint8Array }) => void) };
+        const target = window as unknown as { __midiAsked: number; __midiSend: (bytes: number[]) => void };
+        target.__midiAsked = 0;
+        target.__midiSend = (bytes) => input.onmidimessage?.({ data: new Uint8Array(bytes) });
+        Object.defineProperty(navigator, 'requestMIDIAccess', {
+            value: async () => {
+                target.__midiAsked++;
+                return { inputs: new Map([['1', input]]), onstatechange: null };
+            },
+        });
+    });
+    await page.goto('/?core=web');
+    await opened(page);
+    expect(await page.evaluate(() => (window as unknown as { __ojCore: { session: Session } }).__ojCore.session.edit(['node m midi.in map="k1=74"', 'node inp audio.in', 'layout node m place x=40 y=420', 'layout node inp place x=420 y=420']).then((a) => a.ok))).toBe(true);
+    await expect(node(page, 'm')).toBeVisible();
+    expect(await page.evaluate(() => (window as unknown as { __midiAsked: number }).__midiAsked)).toBe(0);
+
+    // No device of the page's own to choose: no device row, no device browser.
+    await expect(node(page, 'm').locator('.core-controller__device')).toHaveCount(0);
+    await expect(node(page, 'm').getByRole('button', { name: 'Choose…' })).toHaveCount(0);
+    // Nor a control for the inputs that would choose one.
+    await expect(node(page, 'm').getByRole('slider', { name: /^device/i })).toHaveCount(0);
+    await expect(node(page, 'm').getByRole('slider', { name: /^cc/i })).toHaveCount(1);
+    await expect(node(page, 'm').getByRole('textbox', { name: /name/i })).toHaveCount(0);
+    await expect(node(page, 'm').getByRole('textbox', { name: /map/i })).toHaveCount(1);
+    await expect(node(page, 'inp').getByText('No input')).toBeVisible();
+    await expect(node(page, 'out')).toBeVisible();
+    await expect(node(page, 'out').getByLabel('Speaker output device')).toHaveCount(0);
+
+    await node(page, 'm').getByRole('button', { name: 'MIDI' }).click();
+    const pill = node(page, 'm').getByTestId('core-midi-pill');
+    await expect(pill).toHaveText('MIDI 1');
+    await expect(pill).toHaveAttribute('title', 'MIDI from Test Keys');
+    expect(await page.evaluate(() => (window as unknown as { __midiAsked: number }).__midiAsked)).toBe(1);
+
+    // Controller 74 at full from the device: the node's first knob reads it once the sound runs.
+    await page.mouse.click(1000, 700);
+    await page.evaluate(() => (window as unknown as { __midiSend: (bytes: number[]) => void }).__midiSend([0xb0, 0x4a, 0x7f]));
+    const knob = () => page.evaluate(async () => {
+        const answer = await (window as unknown as { __ojCore: { session: { request(line: string): Promise<{ lines: Array<{ head: string; rest: string }> }> } } }).__ojCore.session.request('watch m.k1');
+        return answer.lines.find((l) => l.head === 'value')?.rest ?? null;
+    });
+    await expect.poll(knob).toBe('m.k1 1');
+
+    // Settings, Audio: the browser's sound, nothing to choose.
+    await page.getByRole('button', { name: 'Settings' }).click();
+    await page.getByRole('tab', { name: 'Audio' }).click();
+    await expect(page.getByText('This browser', { exact: true }).last()).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Devices' })).toHaveCount(0);
+    await expect(page.getByRole('slider', { name: 'Key velocity' })).toBeVisible();
+});
+
+test('the help says what a page cannot do, in a hover hint', async ({ page }) => {
+    await page.addInitScript(() => localStorage.removeItem('openjammer:help-dismissed'));
+    await page.goto('/?core=web');
+    await opened(page);
+    const help = page.getByRole('button', { name: 'Show keyboard help' });
+    if (await help.isVisible()) await help.click();
+    const chip = page.getByTestId('help-page-cannot');
+    await expect(chip).toHaveText('In a browser');
+    await expect(chip).toHaveAttribute('title', /Not in a browser page/);
+    await expect(chip).toHaveAttribute('title', /learn a control/);
+});

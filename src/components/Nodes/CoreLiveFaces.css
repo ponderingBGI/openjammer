@@ -19,6 +19,9 @@
     font-size: var(--text-xs);
     color: var(--text-secondary);
     white-space: nowrap;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 .core-play__note {

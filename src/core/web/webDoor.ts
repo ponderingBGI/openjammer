@@ -293,6 +293,9 @@ export class WebHub {
             case 'missing':
                 if (words.length === 1) return this.engine.say(line);
                 break;
+            case 'note':
+                // Playing is not editing: a note goes to its keys.in or midi.in, in a tab that only reads too.
+                return this.engine.say(line);
             default:
                 break;
         }

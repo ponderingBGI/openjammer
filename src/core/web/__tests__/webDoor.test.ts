@@ -273,6 +273,17 @@ describe('WebHub', () => {
         expect(b.heard.slice(1)).toEqual(['kept a']);
     });
 
+    it('passes a note to the engine, in a tab that only reads too, and tells no one of an edit', () => {
+        const table = engine({ note: 'ok' });
+        const hub = new WebHub(table, 'w', () => SOUND, { readOnly: true });
+        const a = client(hub);
+        const b = client(hub);
+        a.say('note m midi b0 4a 7f');
+        expect(a.heard.slice(1)).toEqual(['ok']);
+        expect(b.heard.slice(1)).toEqual([]);
+        expect(table.asked).toEqual(['note m midi b0 4a 7f']);
+    });
+
     it('says which bytes the engine lacks after an edit that names a blob', () => {
         const lacking: string[][] = [];
         const hash = 'd'.repeat(64);

@@ -19,6 +19,7 @@ import { Button, StatusPill } from '@openjammer/oj-ui';
 import type { GraphNode } from '../../engine/types';
 import { useMIDIStore } from '../../store/midiStore';
 import { useCoreRuntime } from '../../core/coreRuntime';
+import { inWebCore } from '../../core/coreSwitch';
 import { useCoreValue } from '../../core/useCoreValue';
 import { entryLabel, isMiniLab, mapWith, MAPPED_OUTPUTS, MINILAB3_MAP, nameMatches, readMap, type MappedOutput } from '../../core/coreControllers';
 import { quoteText } from '../../core/protocol';
@@ -31,18 +32,24 @@ const PADS = MAPPED_OUTPUTS.slice(12);
 const LABELS: Readonly<Record<string, string>> = { k: 'Knob', f: 'Fader', p: 'Pad' };
 
 /** One control: lit by its output's value while the map gives it. */
-const Control = memo(function Control({ node, output, entry, waiting, onPick }: {
+const Control = memo(function Control({ node, output, entry, waiting, learns, onPick }: {
     node: string;
     output: MappedOutput;
     entry: string | undefined;
     waiting: boolean;
+    /** Whether the engine can learn a control touched on a device (not in a page). */
+    learns: boolean;
     onPick: (output: MappedOutput, forget: boolean) => void;
 }) {
     // Only a given output is watched: the others hold nothing.
     const raw = useCoreValue(entry ? `${node}.${output}` : null);
     const value = entry ? Math.max(0, Math.min(1, Number(raw) || 0)) : 0;
     const name = `${LABELS[output[0]!]} ${output.slice(1)}`;
-    const title = waiting
+    const title = !learns
+        ? entry
+            ? `${name} (${output}) plays ${entryLabel(entry)}. Alt-click to take it out`
+            : `${name} (${output}) is not mapped`
+        : waiting
         ? `${name}: touch a control on the device to bind it, or click to stop waiting`
         : entry
             ? `${name} (${output}) plays ${entryLabel(entry)}. Click to bind another control, Alt-click to take it out`
@@ -96,6 +103,8 @@ export function ControllerPanel({ node }: { node: GraphNode }) {
     const what = name ? name : device > 0 ? `Input ${device}` : 'Every device';
     const state = plugged ? (heard && heard !== name ? `hears ${heard}` : 'plugged in') : name || device > 0 ? 'not plugged in' : 'no device plugged in';
     const miniLab = isMiniLab(name) || map === MINILAB3_MAP;
+    // A page has no devices of its own and learns no control: it plays what MIDI passes on.
+    const learns = !inWebCore();
 
     const pick = (output: MappedOutput, forget: boolean) => {
         if (!binding) return;
@@ -109,6 +118,7 @@ export function ControllerPanel({ node }: { node: GraphNode }) {
             void binding.setInput(node.id, 'map', quoteText(mapWith(map, output, null)), 'Unbind control');
             return;
         }
+        if (!learns) return;
         if (waiting === output) {
             setWaiting(null);
             void binding.bindControl(`${node.id}.${output}`, false);
@@ -127,12 +137,13 @@ export function ControllerPanel({ node }: { node: GraphNode }) {
             output={output}
             entry={given.get(output)}
             waiting={waiting === output}
+            learns={learns}
             onPick={pick}
         />)}
     </div>;
 
     return <div className="core-controller" data-core-controller={miniLab ? 'minilab-3' : 'generic'}>
-        <div className="core-controller__device">
+        {learns && <div className="core-controller__device">
             <span className="core-controller__name" title={name ? `Hears the device named ${name}` : undefined}>{what}</span>
             <output className="core-controller__state" aria-live="polite">
                 <StatusPill status={plugged ? 'ok' : 'idle'}>{state}</StatusPill>
@@ -145,7 +156,7 @@ export function ControllerPanel({ node }: { node: GraphNode }) {
             >
                 Choose…
             </Button>
-        </div>
+        </div>}
         <div className="core-controls" role="group" aria-label={miniLab ? 'MiniLab 3 controls' : `${node.id} controls`}>
             <span className="core-controls__label">{miniLab ? 'MiniLab 3' : 'Controls'}{waiting ? ' · touch a control' : ''}</span>
             {row(KNOBS, 'core-controls__row--knobs')}

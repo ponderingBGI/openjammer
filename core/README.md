@@ -985,6 +985,7 @@ oj prebuilt check prebuilt    # which shipped kinds the folder lacks or holds st
 | `kinds/` | the shipped kinds |
 | `examples/` | patches that the tests render |
 | `oj-transport/` | the transport, `ctl.transport`: tempo maps and the playhead, run by `oj` and by `oj-web`. Its manifest is `oj-transport/kind.oj` |
+| `oj-notes/` | notes played live, `keys.in` and `midi.in`: notes and controllers due on their frames and a `midi.in`'s map, run by `oj` and by `oj-web` |
 | `oj-wire/` | the shared memory between the engine and a plugin host, and the only unsafe code of the plugin path |
 | `oj-plughost/` | `oj-plughost`, the process plugins run in: it scans one plugin file, or hosts plugins for an engine, through `oj-hosting` |
 | `oj-hosting/` | the plugin host itself: scanning, loading and running CLAP plugins (`clap-host`), and VST3 and AU through the bundled JUCE host (`juce`, which `oj-plughost`'s `juce` feature turns on). It depends on nothing of the old app; the old app's `crates/ojhost` wraps it |

@@ -1175,6 +1175,7 @@ dependencies = [
  "libc",
  "midir",
  "oj-core",
+ "oj-notes",
  "oj-timeline",
  "oj-transport",
  "oj-wire",
@@ -1208,6 +1209,13 @@ version = "0.0.0"
 dependencies = [
  "clack-extensions",
  "clack-plugin",
+]
+
+[[package]]
+name = "oj-notes"
+version = "0.0.0"
+dependencies = [
+ "oj-core",
 ]
 
 [[package]]
@@ -1249,6 +1257,7 @@ name = "oj-web"
 version = "0.0.0"
 dependencies = [
  "oj-core",
+ "oj-notes",
  "oj-transport",
 ]
 

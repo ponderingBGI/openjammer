@@ -33,6 +33,7 @@
 //! | `pixels <node>` or `pixels <node>.<port>` | `pixels <what> <width>x<height>` for the picture a `picture.out` node last read or an output holds; its pixels are at [`oj_pixels`] |
 //! | `blob <hash>` with the bytes as its body | the bytes a `blob:` constant names, checked against the hash; `ok`, or `refused` when they are not those bytes |
 //! | `missing` | `missing blob:<hash>[:name]` for each blob the patch names whose bytes the page has not given |
+//! | `note <node> on <key> [<velocity>]`, `off <key>\|all`, `bend <amount>`, `cc <controller> <value>` or `midi <hex bytes>`, with `channel=` and `at=` as on `oj serve` | the note goes to a `keys.in` or `midi.in` node in the block of sound that holds its frame; nothing is stamped |
 //!
 //! An op that would break a patch that compiles is refused. A patch that a
 //! merge left broken takes any op that applies, so that it can be mended.
@@ -192,6 +193,22 @@ impl Session {
                 );
                 let at = self.stage.module(&self.kinds, kind, memory, state);
                 Ok(vec![format!("module {}", at.map_err(|why| vec![why])?)])
+            }
+            ["note", rest @ ..] if !layout => {
+                let (node, play, when) = oj_notes::parse(rest).map_err(|why| vec![why])?;
+                // Only a node that takes notes, of the patch as it is now.
+                let kind = self.main.patch.node(&node).map(|n| n.kind.as_str());
+                match kind {
+                    Some("keys.in" | "midi.in") => {}
+                    Some(kind) => {
+                        return Err(vec![format!(
+                            "node '{node}' is of the kind '{kind}': notes are played to a keys.in or a midi.in"
+                        )])
+                    }
+                    None => return Err(vec![format!("there is no node '{node}'")]),
+                }
+                self.stage.note(&node, play, when).map_err(|why| vec![why])?;
+                Ok(Vec::new())
             }
             ["run", rate] if !layout => {
                 let rate = rate.parse::<u32>().ok().filter(|rate| *rate > 0);
@@ -644,6 +661,45 @@ mod tests {
         assert!(lines[2].starts_with("kind {\"id\":\"audio.saw\",\"dir\":null,\"in\":[{\"name\":\"freq\",\"flow\":\"value\",\"type\":\"number\",\"default\":220,\"min\":20,\"max\":20000}]"));
         // Only the patch's own kinds are kinds: the layout has none to list.
         assert!(s.say("layout kinds", 0).ends_with("refused"));
+    }
+
+    #[test]
+    fn notes_the_page_plays_reach_a_keys_in_or_a_midi_in_in_the_next_block() {
+        let mut s = Session::new();
+        for manifest in [
+            include_str!("../../oj/host/keys.in/kind.oj"),
+            include_str!("../../oj/host/midi.in/kind.oj"),
+        ] {
+            assert_eq!(s.say(&format!("kind\n{manifest}"), 0), "ok");
+        }
+        assert_eq!(s.say("kind\nkind audio.out\nin audio stream", 0), "ok");
+        assert_eq!(
+            s.say(
+                "load\nnode k keys.in\nnode m midi.in map=\"k1=74\"\nnode out audio.out",
+                0
+            ),
+            "ok"
+        );
+        // Nothing plays yet: there is no block for a note to be in.
+        assert!(s.say("note k cc 1 0.5", 0).ends_with("refused"));
+        assert_eq!(s.say("run 48000", 0), "ok");
+        assert_eq!(s.say("note k cc 1 0.5", 0), "ok");
+        // A MIDI message as a browser's device sends it: controller 74 at full.
+        assert_eq!(s.say("note m midi b0 4a 7f", 0), "ok");
+        assert_eq!(s.say("watch k.wheel", 0), "value k.wheel 0\nok");
+        block(&mut s);
+        assert_eq!(s.say("watch k.wheel", 0), "value k.wheel 0.5\nok");
+        assert_eq!(s.say("watch m.k1", 0), "value m.k1 1\nok");
+        // Only a node that takes notes takes them.
+        assert!(s
+            .say("note out on 60", 0)
+            .contains("notes are played to a keys.in or a midi.in"));
+        assert!(s
+            .say("note gone on 60", 0)
+            .contains("there is no node 'gone'"));
+        assert!(s.say("note k on 200", 0).ends_with("refused"));
+        // Playing is not editing: the patch is as it was.
+        assert!(!s.say("patch", 0).contains("note"));
     }
 
     #[test]

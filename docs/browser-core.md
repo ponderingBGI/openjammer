@@ -60,7 +60,7 @@ Projects kept in the page, as above: one folder per project, written edit by edi
 
 Not in this step: a sound file dropped on a track (no song).
 
-## The fourth step (this pull request)
+## The fourth step
 
 **Offline, one build.** The service worker precaches `core-web/` (the engine, every kind, the examples and their bytes) with the page, when it is staged. A production build also inlines the SHA-256 of the `index.json` it was built with, and the page refuses an index of any other build: the pill then says `Reload` (hover: the page and its engine are of different builds). So a page never runs an engine of another deploy, whatever a cache or a worker holds. A waiting worker serves its own build's page and engine until it is activated, and the activated one serves the new build's. The dev server pins nothing.
 
@@ -68,13 +68,23 @@ Not in this step: a sound file dropped on a track (no song).
 
 **Browsers.** Only Chromium is installed here, so the spec has not run in Firefox or WebKit. Writes fall back to writing in place where `FileSystemHandle.move` is missing (tested in Chromium with it removed). A browser without `createWritable` on the page's files plays the example unsaved, with the `Not saved` pill.
 
+## The fifth step (this pull request)
+
+**Notes in the page.** `oj-web` takes `note` as `oj serve` does (`on`, `off`, `bend`, `cc`, `midi <hex>`, with `channel=` and `at=`), only for a `keys.in` or `midi.in` of the patch, and gives each note in the block of sound that holds its frame. The notes code is the `oj-notes` crate, shared with `oj`. Playing is not editing: nothing is stamped, kept or in undo. A read-only tab can play too.
+
+**Web MIDI.** The browser is asked for MIDI only when `MIDI` is pressed on a `keys.in` or `midi.in`, never on load. What its devices play goes to that node as `note <node> midi ...`. The state is a pill on the node (`MIDI 2`, with the devices in its hover hint, or `No MIDI` with the reason).
+
+**No devices of its own.** On the page engine the device row and Choose… of a `midi.in` are hidden, and so is the engine's MIDI device browser. A control is not learned, since the engine does not learn one in a page; Alt-click still takes one out of the map. The speaker's output select is hidden. An `audio.in` shows `No input`. Settings ▸ Audio shows the browser's sound (latency, rate) and Key velocity, with no device, buffer or rate to choose.
+
+**What a page cannot do** is one hover hint, on the `In a browser` chip in the keys help: choosing a sound card, hearing an input or recording, opening MIDI devices itself, learning a control, plugins and kinds that reach the network, the song, and making new kinds.
+
 ## Steps, each a pull request that leaves `canari` working
 
 1. **The engine in the page** (done): `?core=web`, the door, the staging script, `kinds` in `oj-web`.
 2. **Projects in OPFS** (done): projects, autosave and versions, as above.
 3. **Blobs and samples** (done): the project's stored bytes in OPFS through the door, the old browser autosave imported once, the prebuilt deploy (inert until its token is set).
-4. **Offline** (this one): precache `core-web/` pinned to the build, the `sampler` and `soundfont` examples, the J5 offline journey on the core.
-5. **Faces that ask the computer** (about 600): hide the device picker and other device controls on the page engine, Web MIDI into `midi.in` with `note`, an explicit list of what the page cannot do in the help.
+4. **Offline** (done): precache `core-web/` pinned to the build, the `sampler` and `soundfont` examples, the J5 offline journey on the core.
+5. **Faces that ask the computer** (this one): hide the device picker and other device controls on the page engine, Web MIDI into `midi.in` with `note`, an explicit list of what the page cannot do in the help.
 6. **The song in the page** (about 2,000, may split): the timeline and transport requests in `oj-web` or the door, arrangement and piano roll on the page engine.
 7. **Render to a download** (about 600): `render` answered with bytes the page saves, so export works in the browser on the core (plan L17).
 8. **Default** (plan B3, about 300): `?core=web` becomes what the browser opens without `?core=1`; the old engine's browser path can then go (plan C2, C3).

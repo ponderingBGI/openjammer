@@ -136,3 +136,15 @@
     color: var(--warning-ink);
     border-color: var(--accent-warning);
 }
+
+/* The engine in a page: what it cannot do is in this chip's hover hint. */
+.oj-help__page {
+    display: inline-flex;
+    cursor: help;
+    border-radius: var(--radius-pill, 999px);
+}
+
+.oj-help__page:focus-visible {
+    outline: none;
+    box-shadow: var(--focus-ring);
+}

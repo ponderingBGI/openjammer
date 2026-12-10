@@ -13,3 +13,5 @@ crate-type = ["cdylib", "rlib"]
 oj-core = { path = "../oj-core" }
 # The transport, `ctl.transport`, run here as the `oj` host runs it.
 oj-transport = { path = "../oj-transport" }
+# Notes played live, `keys.in` and `midi.in`, run here as the `oj` host runs them.
+oj-notes = { path = "../oj-notes" }

@@ -17,7 +17,7 @@
  */
 
 import { memo, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
-import { Button, Callout, Chip, IconButton, IconMute, IconSpeaker, KeyTile, List, ListRow, Select, WaveformView } from '@openjammer/oj-ui';
+import { Button, Callout, Chip, IconButton, IconMute, IconSpeaker, KeyTile, List, ListRow, Select, StatusPill, WaveformView } from '@openjammer/oj-ui';
 import type { NodeData } from '../../engine/types';
 import { useCoreValue } from '../../core/useCoreValue';
 import { LOOPER_HELD, LOOPER_LAYERS, LOOPER_STATES, VOICE_FAMILIES, looperMute } from '../../core/liveFaces';
@@ -25,6 +25,7 @@ import type { GraphNode } from '../../engine/types';
 import { pressKey, releaseKey, labelForKey, togglePlaying, toggleWebMidi, useCoreKeys, KEY_VELOCITY } from '../../core/coreKeys';
 import { useCoreLive } from '../../core/coreLiveStore';
 import { useCoreRuntime } from '../../core/coreRuntime';
+import { inWebCore } from '../../core/coreSwitch';
 import { parseBlobRef } from '../../core/coreLive';
 import { BLOB_DRAG_TYPE, isBlobConstant } from '../../core/nodeKeys';
 import { loadSample, peaksOf, sampleProblem, type SampleLoad } from '../../core/coreSamples';
@@ -105,6 +106,9 @@ export function PlayPanel({ node, kind }: { node: GraphNode; kind: string }) {
     const midi = useCoreKeys((state) => state.midi[node.id]);
     const midiProblem = useCoreKeys((state) => state.midiProblem[node.id]);
     const live = playing || (selected && kind === 'keys.in');
+    // In a page, a midi.in plays what the browser's devices play once MIDI is pressed.
+    const page = inWebCore();
+    const state = live ? `Keys play · octave ${octave >= 0 ? '+' : ''}${octave}` : kind === 'keys.in' || page ? 'Choose it to play' : 'Plays its devices';
     return <div className="core-play" data-core-live-panel={kind} onMouseDown={(event) => event.stopPropagation()}>
         <div className="core-play__bar">
             <Button
@@ -123,15 +127,20 @@ export function PlayPanel({ node, kind }: { node: GraphNode; kind: string }) {
             >
                 MIDI
             </Button>
-            <output className="core-play__state" aria-live="polite">
-                {live ? `Keys play · octave ${octave >= 0 ? '+' : ''}${octave}` : kind === 'keys.in' ? 'Choose it to play' : 'Plays its devices'}
-            </output>
+            <MidiPill midi={midi} problem={midiProblem} />
+            <output className="core-play__state" aria-live="polite" title={state}>{state}</output>
         </div>
         {kind === 'midi.in' && <ControllerPanel node={node} />}
         <Piano node={node.id} />
-        {midi && <p className="core-play__note">{midi.length ? `MIDI from ${midi.join(', ')}` : 'MIDI is on; no device is plugged in'}</p>}
-        {midiProblem && <p className="core-play__note core-play__note--problem">{midiProblem}</p>}
     </div>;
+}
+
+/** Whether the browser's MIDI reaches the node: a pill, the devices or the reason in its hint. */
+function MidiPill({ midi, problem }: { midi: readonly string[] | undefined; problem: string | undefined }) {
+    if (problem) return <StatusPill status="bad" title={problem} data-testid="core-midi-pill">No MIDI</StatusPill>;
+    if (!midi) return null;
+    const names = midi.length ? `MIDI from ${midi.join(', ')}` : 'MIDI is on; no device is plugged in';
+    return <StatusPill status={midi.length ? 'ok' : 'idle'} title={names} data-testid="core-midi-pill">{midi.length ? `MIDI ${midi.length}` : 'MIDI'}</StatusPill>;
 }
 
 /** How many voices an instrument kind holds at once, where its README says. */
@@ -182,6 +191,11 @@ export function InputPanel({ node }: { node: GraphNode }) {
     const input = useCoreLive((state) => state.input);
     const known = useCoreLive((state) => state.audioKnown);
     const peak = Number(useCoreValue(`${node.id}.peak`) ?? 0);
+    if (inWebCore()) {
+        return <div className="core-input" data-core-live-panel="audio.in">
+            <StatusPill status="idle" title="A page hears no sound card: the desktop app does">No input</StatusPill>
+        </div>;
+    }
     return <div className="core-input" data-core-live-panel="audio.in">
         {input
             ? <>
