@@ -68,6 +68,15 @@ pub fn pins_file(patch: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
+/// The kinds the pins beside the patch at `path` name, whatever version
+/// they pin. Empty when it has none or they cannot be read.
+pub fn pinned(path: &Path) -> BTreeSet<String> {
+    match read(&pins_file(path)) {
+        Ok(Some(pins)) => pins.into_keys().collect(),
+        _ => BTreeSet::new(),
+    }
+}
+
 /// The kinds a patch uses that are made of files: its nodes' kinds, the
 /// kinds inside a kind made of a patch, and the converters the compiler puts
 /// on wires. A kind the host provides has no files and is not among them.

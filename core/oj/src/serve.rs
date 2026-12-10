@@ -3906,7 +3906,7 @@ impl Service {
                 .collect()),
             ["kinds"] => Ok(self
                 .library
-                .json()
+                .json_marked(&crate::trust::pinned(&self.path))
                 .lines()
                 .filter(|l| l.trim_start().starts_with('{'))
                 .map(|l| format!("kind {}", l.trim().trim_end_matches(',')))
