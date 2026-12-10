@@ -12,16 +12,16 @@ The server, its models and its GPU are the person's. You steer the patch; you do
 ## The loop
 
 1. `oj kinds <patch> --json` and read the ports of `picture.comfyui`. Do not guess names or ranges.
-2. Find out what the server has before you name a model (next section).
-3. Add or edit the node, and wire `picture` into a `picture.out` so there is something to look at:
+2. Add or edit the node, with `checkpoint` left empty unless the server already told you a name, and wire `picture` into a `picture.out` so there is something to look at:
 
    ```bash
-   oj op song.oj 'node gen picture.comfyui prompt="a lighthouse at dusk, oil painting" checkpoint="<a name the server listed>" seed=7'
+   oj op song.oj 'node gen picture.comfyui prompt="a lighthouse at dusk, oil painting" seed=7'
    oj op song.oj node show picture.out
    oj op song.oj wire gen.picture '->' show.picture
    ```
 
-4. `oj check <patch>`.
+3. `oj check <patch>`.
+4. Find out what the server has and set `checkpoint` to a name it listed (next section).
 5. `oj render <patch> --seconds 1 --pictures DIR`. One second is enough: the job runs once, not in time.
 6. Read the line it prints, then open `DIR/show.png` and look at it. Only then say what was made.
 
@@ -34,6 +34,8 @@ The worker reaches the network, so the first render is refused with `allow it wi
 A model name that sounds right is not on the server because it sounds right. Name only what the server told you in this session.
 
 - Leave `checkpoint` empty and render once. The job fails with `name a checkpoint` and the list of checkpoints the server has. This costs no GPU time: the list is read before anything is sent.
+- That holds for a workflow that says `"$checkpoint"`, as both shipped ones do. A workflow of your own without it is sent to the server as it is and uses the GPU, so do not render one to "see what is there": read the model names written in it, and ask the person which models the server has for the loaders it uses.
+- When `name a checkpoint` comes with no list, the server did not say what it has. Tell the person and ask for the name; do not try names.
 - Copy a name from that list letter for letter, with its ending (`.safetensors`, `.ckpt`). Do not shorten it or mend its spelling.
 - If the person named a model and it is not on the list, say so and show the list. Do not put another one in its place without telling them. When they name no model, pick one from the list and say which.
 - When a value is refused, the refusal carries the values that are allowed (`ComfyUI has no checkpoint ... It has: ...`, or ComfyUI's own `Value not in list`). Choose from those. Do not try a variant of the refused text.
@@ -44,9 +46,9 @@ A model the server does not have is for the person to fetch: tell them the file 
 ## Change what is asked, nothing else
 
 - To change a value, `oj op <patch> set gen.<input> <value>`. Do not delete the node and build it again: the wires and the kept results of the other nodes stay as they are.
-- The exact values the person gave go into the inputs: their words in `prompt`, their size, their seed. A default is not an answer to a request that named a value. `width` and `height` are rounded down to a multiple of 8; say the size that was used when that changed what they asked for.
+- The exact values the person gave go into the inputs: their words in `prompt`, their size, their seed. A default is not an answer to a request that named a value. `width` and `height` are rounded down to a multiple of 8; say the size that was used when that changed what they asked for. With a picture wired into `image` the shipped workflow takes the size of that picture and `width` and `height` do nothing: for another size, change the picture before it goes in, and read the size of the PNG that came out.
 - The same inputs give the kept picture, without asking the server (`jobs: 0 ran, 1 answered from kept results`). That is right when nothing changed. For another picture of the same thing, change `seed`.
-- The server is not part of what a result is kept under. After the person changed models on the server, change `seed` or `checkpoint` to get a fresh picture.
+- The server is not part of what a result is kept under. After the person changed models on the server, set `seed` to a value this node has not had before to get a fresh picture: a seed it had earlier is answered with the picture kept from then.
 - A picture in: wire it into `image`. The picture is uploaded and changed by the prompt, and `strength` says how much (0 keeps it, 1 makes a new one). Wire the picture the person gave; do not leave an example picture in its place.
 
 ## More than one picture
@@ -84,7 +86,7 @@ A workflow with nodes that call a paid service spends the person's credits on ev
 | `name a checkpoint` / `ComfyUI has no checkpoint` | the list of what the server has follows | choose from the list |
 | `ComfyUI refused the workflow: ...` | the server checked the graph and names the node, the input and often the allowed values | mend that input from the values it gives |
 | `ComfyUI failed the job in node N (Class): ...` | a node raised while running | read the reason. `out of memory`: the graph may be fine; lower `width` and `height` or use a smaller model, and say what you changed. Anything else: mend that node's inputs |
-| `ComfyUI did not finish in N s` | it was still working; the job was taken off the server's queue | raise `wait` for a slow model. Do not send the same job twice to "hurry" it |
+| `ComfyUI did not finish in N s` | it was still working; the worker asked the server to drop the job, and does not know whether it did | raise `wait` for a slow model, and tell the person the earlier job may still be running on the server. Do not send the same job again to "hurry" it: that can put a second one on the same GPU |
 | `the workflow saved no picture` | no `SaveImage` or `PreviewImage` ran | add one |
 | `is not in ComfyUI's API format` | it was saved the ordinary way | export it with **Export (API)** |
 
