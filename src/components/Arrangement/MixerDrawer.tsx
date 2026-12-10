@@ -123,7 +123,7 @@ export function MixerDrawer() {
             </div>
             <section className="mixer-strip mixer-strip--master" aria-label="Master mixer strip">
                 <div className="mixer-strip__name">Master</div>
-                <div className="mixer-master-meter"><Meter levelId="__master__" active={isPlaying} /></div>
+                <div className="mixer-master-meter" title="The loudest output's peak. Outputs that play together can add up louder."><Meter levelId="__master__" active={isPlaying} /></div>
                 <span className="mixer-strip__readout">0.0 dB</span>
             </section>
         </div>
