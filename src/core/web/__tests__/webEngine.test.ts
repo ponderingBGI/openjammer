@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { GuardedEngine, WebEngine, type OjWebExports, type RunsBlocks } from '../webEngine';
 
 /** An engine that answers until it is told to trap, as a panic in `oj-web` traps. */
@@ -61,6 +61,22 @@ describe('GuardedEngine', () => {
         expect(guarded.say('set osc.level 0')).toBe('why the engine in this page stopped: unreachable\nrefused');
         expect(stops).toHaveLength(1);
         expect(guarded.block(128)).toBeNull();
+    });
+
+    it('keeps its answer when the one told it stopped throws', () => {
+        const said = vi.spyOn(console, 'error').mockImplementation(() => {});
+        for (const first of ['block', 'say'] as const) {
+            const engine = trapping();
+            const guarded = new GuardedEngine(engine, () => {
+                throw new Error('the listener failed');
+            });
+            engine.trap = true;
+            if (first === 'block') expect(guarded.block(128)).toBeNull();
+            else expect(guarded.say('patch')).toBe('why the engine in this page stopped: unreachable\nrefused');
+            expect(guarded.why).toBe('the engine in this page stopped: unreachable');
+        }
+        expect(said).toHaveBeenCalledTimes(2);
+        said.mockRestore();
     });
 });
 

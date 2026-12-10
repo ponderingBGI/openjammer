@@ -297,7 +297,12 @@ export class GuardedEngine {
     stop(error: unknown): void {
         if (this.why !== null) return;
         this.why = `the engine in this page stopped: ${error instanceof Error ? error.message : String(error)}`;
-        this.stopped(this.why);
+        try {
+            this.stopped(this.why);
+        } catch (failed) {
+            // The answer stays why the engine stopped; a listener that failed is said apart.
+            console.error('the engine in this page stopped, and saying so failed:', failed);
+        }
     }
 
     private guard(run: () => string): string {
