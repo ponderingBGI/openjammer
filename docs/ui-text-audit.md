@@ -234,7 +234,11 @@ Numbered, each with my recommendation.
   words (Pi, your own provider key, the browser has no place to run it) are
   its hint and the download button's. The provider's free-period data warning
   stays as it is.
-- Left for the owner: 6, 7, 8, 9, 10.
+- **7, punch button (owner's decision):** the "P" is a punch-in icon (two
+  range brackets with a take dropping between them, drawn in oj-ui's icon
+  style). Its name is "Punch"; the word and its key `P` are in its hint;
+  pressed is the button's accent fill. The header keeps its width.
+- Left for the owner: 6, 8, 9, 10.
 
 ## Polish: say it once
 

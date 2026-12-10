@@ -38,6 +38,8 @@ export const HINTS = {
     transportPosition: { hint: 'Position', explain: 'Click to type where to jump.' },
 
     // ── Arrangement and piano roll ──────────────────────────────────────────
+    punch: { hint: 'Punch', keys: 'P', explain: 'Records only inside the punch range.' },
+    punchUnset: { hint: 'Punch', keys: 'P', explain: 'No punch range yet: set one on the ruler.' },
     arrangementTool: { hint: 'Tool' },
     arrangementGrid: { hint: 'Grid', keys: '[ ]', explain: '[ makes the grid coarser, ] finer.' },
     arrangementFollow: { hint: 'Follow', keys: 'F', explain: 'Keeps the playhead in view while it plays.' },

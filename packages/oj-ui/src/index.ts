@@ -108,6 +108,7 @@ export type { CodeBlockProps } from './components/CodeBlock/CodeBlock';
 // ── Icons ────────────────────────────────────────────────────────────────────
 export {
     IconClose,
+    IconPunch,
     IconChevronDown,
     IconChevronRight,
     IconMute,
