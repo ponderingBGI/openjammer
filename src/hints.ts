@@ -178,6 +178,7 @@ export const HINTS = {
     reportSend: { hint: 'Opens a GitHub issue', explain: 'Opens a new issue with this text in your browser. You post it there.' },
     reportSendLong: { hint: 'Copies, then opens GitHub', explain: 'Too long for a link: Send copies the report, and you paste it into the issue.' },
     reportCopy: { hint: 'Copy the text' },
+    reportOpenIssue: { hint: 'Opens the issue on GitHub', explain: 'Send could not open it: your browser blocked the new tab, or it was closed.' },
     reportReading: { hint: 'Reading the engine…' },
 } as const satisfies Record<string, HintEntry>;
 
