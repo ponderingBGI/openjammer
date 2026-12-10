@@ -546,3 +546,38 @@ test('a recorder in a page says it takes no sound', async ({ page }) => {
     await expect(pill).toHaveAccessibleDescription(/records notes only/);
     await expect(node(page, 'rec').getByRole('button', { name: 'Record', exact: true })).toHaveCount(0);
 });
+
+test('a song in a page is exported as sound in a worker of its own, and downloaded, while it plays on', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    await page.goto('/?core=web');
+    await opened(page);
+    await quieten(page);
+    await page.getByRole('tablist', { name: 'Editing surface' }).getByRole('tab', { name: /Arrangement/ }).click();
+    await page.getByRole('button', { name: "Start from 'Paper Sketch'" }).click();
+    await expect.poll(async () => (await asked(page, 'song')).filter((l) => / clip /.test(l)).length, { timeout: 20_000 }).toBeGreaterThan(0);
+    // Nothing leaves the page while it renders.
+    const away: string[] = [];
+    page.on('request', (request) => {
+        if (new URL(request.url()).origin !== new URL(page.url()).origin && !request.url().startsWith('blob:') && !request.url().startsWith('data:')) away.push(request.url());
+    });
+
+    await page.evaluate(() => window.dispatchEvent(new Event('openjammer:export-song')));
+    const dialog = page.getByRole('dialog', { name: 'Export song' });
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole('tablist', { name: 'Export format' }).getByRole('tab', { name: 'FLAC' }).click();
+    await dialog.getByRole('tablist', { name: 'Bit depth' }).getByRole('tab', { name: '16-bit' }).click();
+    const download = page.waitForEvent('download', { timeout: 60_000 });
+    await dialog.getByRole('button', { name: 'Export song' }).click();
+    const file = await download;
+    expect(file.suggestedFilename()).toMatch(/\.flac$/);
+    const bytes = readFileSync(await file.path());
+    expect(bytes.subarray(0, 4).toString('latin1')).toBe('fLaC');
+    const report = dialog.getByLabel('Export statistics');
+    await expect(report).toBeVisible();
+    await expect(report.getByText(file.suggestedFilename())).toBeVisible();
+    // The engine that plays is still there, and nothing went anywhere.
+    expect((await asked(page, 'song')).length).toBeGreaterThan(0);
+    expect(away).toEqual([]);
+    expect(errors).toEqual([]);
+});
