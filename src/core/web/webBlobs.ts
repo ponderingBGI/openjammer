@@ -90,14 +90,81 @@ export class BlobDesk {
     private readonly arriving = new Map<string, { size: number; parts: Uint8Array[]; had: number }>();
     /** What the project held when it was opened: only these are ever let go, so a sound added since never is. */
     private readonly found = new Set<string>();
-    /** Called when a blob could not be written: why. */
+    /** Blobs held in memory because their write failed: tried again by {@link retry}. */
+    private readonly unwritten = new Set<string>();
+    /** Whether the library's list failed to be written since it last changed. */
+    private libraryUnwritten = false;
+    /** The {@link retry} under way. */
+    private retrying: Promise<boolean> | null = null;
+    /** Whether a failure was said and its catching up was not yet. */
+    private owed = false;
+    /** Called when a blob or the library could not be written: why. */
     private readonly failed: (why: string) => void;
+    /** Called once everything that had failed was written. */
+    private readonly caughtUp: () => void;
 
-    constructor(storage: ProjectStorage | null, id: string | null, writes: boolean, failed: (why: string) => void = () => {}) {
+    constructor(storage: ProjectStorage | null, id: string | null, writes: boolean, failed: (why: string) => void = () => {}, caughtUp: () => void = () => {}) {
         this.storage = storage;
         this.id = id;
         this.writes = writes;
         this.failed = failed;
+        this.caughtUp = caughtUp;
+    }
+
+    /** Whether a blob or the library's list failed to be written and was not written since. */
+    get behind(): boolean {
+        return this.unwritten.size > 0 || this.libraryUnwritten;
+    }
+
+    /**
+     * Write again what failed to be written: each held blob, then the
+     * library's list. Stops at the first that fails again (said with why);
+     * resolves true once nothing is behind. One at a time.
+     */
+    retry(): Promise<boolean> {
+        if (!this.behind) {
+            this.settle();
+            return Promise.resolve(true);
+        }
+        this.retrying ??= this.writeBehind().finally(() => (this.retrying = null));
+        return this.retrying;
+    }
+
+    private async writeBehind(): Promise<boolean> {
+        if (!this.storage || !this.id || !this.writes) return false;
+        try {
+            for (const hash of [...this.unwritten]) {
+                const bytes = this.held.get(hash);
+                if (bytes) {
+                    await this.storage.writeBlob(this.id, hash, bytes);
+                    this.stored.set(hash, bytes.length);
+                    this.held.delete(hash);
+                }
+                this.unwritten.delete(hash);
+            }
+            if (this.libraryUnwritten) {
+                await this.storage.writeNote(this.id, 'library.json', JSON.stringify([...this.library].sort()));
+                this.libraryUnwritten = false;
+            }
+        } catch (error) {
+            this.fail(error);
+            return false;
+        }
+        // A write that failed while these went waits for the next try.
+        this.settle();
+        return !this.behind;
+    }
+
+    private fail(error: unknown): void {
+        this.owed = true;
+        this.failed(error instanceof Error ? error.message : String(error));
+    }
+
+    /** Say it once nothing that failed is behind any more. */
+    private settle(): void {
+        if (!this.owed || this.behind) return;
+        this.owed = false;
+        this.caughtUp();
     }
 
     /** Read what the project holds. */
@@ -140,7 +207,8 @@ export class BlobDesk {
                 this.stored.set(hash, bytes.length);
                 return;
             } catch (error) {
-                this.failed(error instanceof Error ? error.message : String(error));
+                this.unwritten.add(hash);
+                this.fail(error);
             }
         }
         this.held.set(hash, bytes);
@@ -271,8 +339,11 @@ export class BlobDesk {
         if (!this.storage || !this.id || !this.writes) return;
         try {
             await this.storage.writeNote(this.id, 'library.json', JSON.stringify([...this.library].sort()));
+            this.libraryUnwritten = false;
+            this.settle();
         } catch (error) {
-            this.failed(error instanceof Error ? error.message : String(error));
+            this.libraryUnwritten = true;
+            this.fail(error);
         }
     }
 }

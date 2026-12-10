@@ -16,7 +16,7 @@ import { loadBundle, loadExample, type WebBundle } from './webAssets';
 import { portSocketFactory } from './portSocket';
 import type { SocketFactory } from '../CoreSession';
 import type { Stamped } from './webLog';
-import { ProjectWriter, chooseProject, lockProject, projectFromExample, rememberProject, rememberedProject, spillProject, spilledProject, unspillProject, type ProjectChoice } from './webProjects';
+import { ProjectSaving, ProjectWriter, chooseProject, lockProject, projectFromExample, rememberProject, rememberedProject, spillProject, spilledProject, unspillProject, type ProjectChoice, type SaveState } from './webProjects';
 import { useWebProject } from './webProjectStore';
 import { opfsStorage, type ProjectMeta } from './webStorage';
 import { importOldSong, oldSongWaiting } from './webImportOld';
@@ -86,9 +86,7 @@ export async function startWebCore(example = FIRST_EXAMPLE): Promise<WebCore> {
         spilled: spilledProject,
         unspill: unspillProject,
     });
-    const writer = project.storage && project.meta && !project.readOnly ? new ProjectWriter(project.storage, project.meta.id, (save, why) => setSave(save, why), project.logBytes) : null;
-    // The project's sounds: kept in its folder, given to the engine as its patch names them.
-    const desk = new BlobDesk(project.storage, project.meta?.id ?? null, !!writer, (why) => setSave('unsaved', why));
+    const { writer, desk, saving } = projectSavers(project, setSave);
     await desk.open().catch((error: unknown) => console.warn('[core] the project’s sounds could not be read:', error));
     const give = async (hashes: Iterable<string>) => {
         for (const hash of hashes) {
@@ -130,7 +128,7 @@ export async function startWebCore(example = FIRST_EXAMPLE): Promise<WebCore> {
         stop('the engine in this page stopped');
     };
     // Going back gives the engine the sounds the version names first, so it never lacks them.
-    const keeper = writer && project.storage && project.meta ? makeKeeper(project.storage, project.meta.id, project.versions, writer, ask, (patch) => give(namedBlobs(patch).keys())) : null;
+    const keeper = writer && project.storage && project.meta ? makeKeeper(project.storage, project.meta.id, project.versions, writer, saving, ask, (patch) => give(namedBlobs(patch).keys())) : null;
     const shownVersions = keeper ? null : readVersions(project.versions);
     showProject(project, writer, keeper, shownVersions, bundle.examples);
     // A page that goes cannot wait for a write: what is not on disk yet is kept for the next tab.
@@ -229,6 +227,34 @@ export async function startWebCore(example = FIRST_EXAMPLE): Promise<WebCore> {
     };
 }
 
+/**
+ * What writes the project: its log, edit by edit, and its sounds (kept in its
+ * folder, given to the engine as its patch names them), with one save state
+ * from both and the versions. A sound or a version that failed keeps the
+ * project `Not saved` until it is written: each log write that goes tries the
+ * sounds again. Nothing writes in a read-only tab. Exported for its tests.
+ */
+export function projectSavers(project: ProjectChoice, said: (state: SaveState, why?: string) => void): { writer: ProjectWriter | null; desk: BlobDesk; saving: ProjectSaving } {
+    const saving = new ProjectSaving(said);
+    const { storage, meta } = project;
+    const writes = !!storage && !!meta && !project.readOnly;
+    const desk = new BlobDesk(storage, meta?.id ?? null, writes, (why) => saving.set('blobs', 'unsaved', why), () => saving.set('blobs', 'saved'));
+    const writer =
+        storage && meta && writes
+            ? new ProjectWriter(
+                  storage,
+                  meta.id,
+                  (state, why) => {
+                      if (state === 'readonly') return;
+                      saving.set('log', state, why);
+                      if (state === 'saved') void desk.retry();
+                  },
+                  project.logBytes,
+              )
+            : null;
+    return { writer, desk, saving };
+}
+
 /** What the engine says on its port. */
 interface Said {
     type: string;
@@ -252,6 +278,7 @@ function makeKeeper(
     id: string,
     kept: string,
     writer: ProjectWriter,
+    saving: ProjectSaving,
     ask: (message: Record<string, unknown>) => Promise<Said>,
     giveFor: (patch: string) => Promise<void>,
 ): VersionKeeper {
@@ -270,8 +297,9 @@ function makeKeeper(
         persist: async (text) => {
             try {
                 await storage.writeVersions(id, text);
+                saving.set('versions', 'saved');
             } catch (error) {
-                setSave('unsaved', error instanceof Error ? error.message : String(error));
+                saving.set('versions', 'unsaved', error instanceof Error ? error.message : String(error));
                 throw error;
             }
         },

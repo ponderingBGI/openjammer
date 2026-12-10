@@ -1,12 +1,14 @@
 /**
  * What the page's project bar and File menu can do (`showProject`): a tab
  * that does not hold the project's lock writes nothing, not even its name.
+ * And what writes the project (`projectSavers`): a sound that was not written
+ * keeps it `Not saved` until it is.
  */
 
 import { beforeEach, describe, expect, it } from 'vitest';
-import { showProject } from '../webCore';
+import { projectSavers, showProject } from '../webCore';
 import { useWebProject } from '../webProjectStore';
-import type { ProjectChoice } from '../webProjects';
+import type { ProjectChoice, SaveState } from '../webProjects';
 import { memory } from './memoryStorage';
 
 async function shown(readOnly: boolean) {
@@ -35,5 +37,46 @@ describe('showProject', () => {
         await expect(useWebProject.getState().actions!.rename('Bass line')).rejects.toThrow('this project is open in another tab');
         expect(useWebProject.getState().name).toBe('Wobble');
         expect((await store.storage.list()).find((p) => p.id === meta.id)?.name).toBe('Wobble');
+    });
+});
+
+describe('projectSavers', () => {
+    it('keeps the project unsaved while a sound is not written, though the log is, and writes it with a later edit', async () => {
+        const store = memory();
+        const meta = await store.storage.create('Wobble');
+        const project: ProjectChoice = { storage: store.storage, meta, start: { log: { patch: [], layout: [] } }, readOnly: false, recent: [meta], versions: '', logBytes: 0 };
+        const said: Array<[SaveState, string | undefined]> = [];
+        const { writer, desk } = projectSavers(project, (state, why) => said.push([state, why]));
+        const bytes = new Uint8Array(64).fill(3);
+        const hash = 'ab'.repeat(32);
+        // A sample too large for what is left: the blob is refused, the log is not.
+        const write = store.storage.writeBlob;
+        store.storage.writeBlob = async () => {
+            throw new Error('QuotaExceededError: the disk is full');
+        };
+        await desk.put(hash, bytes);
+        writer!.keep({ patch: ['1@p set a.b 1'], layout: [] });
+        await writer!.drained();
+        await desk.retry();
+        expect(store.logs.get(meta.id)).toBe('p 1@p set a.b 1\n');
+        expect(said[said.length - 1]).toEqual(['unsaved', 'QuotaExceededError: the disk is full']);
+        expect(store.blobsOf(meta.id).size).toBe(0);
+        // Room again: the next edit's write takes the sound with it, and only then is the project saved.
+        store.storage.writeBlob = write;
+        writer!.keep({ patch: ['2@p set a.b 2'], layout: [] });
+        await writer!.drained();
+        await desk.retry();
+        expect(store.blobsOf(meta.id).get(hash)).toEqual(bytes);
+        expect(said[said.length - 1]).toEqual(['saved', undefined]);
+    });
+
+    it('writes nothing in a read-only tab', async () => {
+        const store = memory();
+        const meta = await store.storage.create('Wobble');
+        const project: ProjectChoice = { storage: store.storage, meta, start: { log: { patch: [], layout: [] } }, readOnly: true, recent: [meta], versions: '', logBytes: 0 };
+        const { writer, desk } = projectSavers(project, () => {});
+        expect(writer).toBeNull();
+        await desk.put('ab'.repeat(32), new Uint8Array(4));
+        expect(store.blobsOf(meta.id).size).toBe(0);
     });
 });

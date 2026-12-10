@@ -151,6 +151,55 @@ describe('BlobDesk', () => {
         expect(await d.bytes(hash)).toEqual(b);
     });
 
+    it('writes again what failed, once asked, and says so once it is all written', async () => {
+        const { world, id, failed } = await desk();
+        const caught: number[] = [];
+        const tracked = new BlobDesk(world.storage, id, true, (why) => failed.push(why), () => caught.push(1));
+        await tracked.open();
+        const { bytes: b, hash } = await blob(20);
+        const write = world.storage.writeBlob;
+        world.storage.writeBlob = async () => {
+            throw new Error('QuotaExceededError: the disk is full');
+        };
+        await tracked.put(hash, b);
+        expect(tracked.behind).toBe(true);
+        // Still full: tried, said again, still held.
+        expect(await tracked.retry()).toBe(false);
+        expect(failed).toEqual(['QuotaExceededError: the disk is full', 'QuotaExceededError: the disk is full']);
+        expect(world.blobsOf(id).size).toBe(0);
+        expect(caught).toEqual([]);
+        // Room again: written, let go from memory, said once.
+        world.storage.writeBlob = write;
+        expect(await tracked.retry()).toBe(true);
+        expect(world.blobsOf(id).get(hash)).toEqual(b);
+        expect(tracked.behind).toBe(false);
+        expect(await tracked.bytes(hash)).toEqual(b);
+        expect(caught).toEqual([1]);
+        expect(await tracked.retry()).toBe(true);
+        expect(caught).toEqual([1]);
+    });
+
+    it('writes the library again when its write failed', async () => {
+        const { world, id } = await desk();
+        const caught: number[] = [];
+        const failed: string[] = [];
+        const d = new BlobDesk(world.storage, id, true, (why) => failed.push(why), () => caught.push(1));
+        await d.open();
+        const { bytes: b, hash } = await blob(20);
+        const write = world.storage.writeNote;
+        world.storage.writeNote = async () => {
+            throw new Error('the disk is full');
+        };
+        expect((await d.answer(`keep ${hash} ${b.length}`, { patch: '', lacking: [] }))?.text).toBe(`keeping ${hash}\nok`);
+        expect((await send(d, hash, b, { patch: '', lacking: [] })).text).toBe('ok');
+        expect(failed).toEqual(['the disk is full']);
+        expect(d.behind).toBe(true);
+        world.storage.writeNote = write;
+        expect(await d.retry()).toBe(true);
+        expect(JSON.parse(world.notes.get(`${id}/library.json`) ?? '[]')).toEqual([hash]);
+        expect(caught).toEqual([1]);
+    });
+
     it('writes nothing in a tab that does not hold the project', async () => {
         const { world, id, desk: d } = await desk(false);
         const { bytes: b, hash } = await blob(20);

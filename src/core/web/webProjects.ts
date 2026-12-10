@@ -254,6 +254,32 @@ export function rememberProject(id: string): void {
     }
 }
 
+/** What a project writes: its log, its sounds, its versions. */
+export type SavePart = 'log' | 'blobs' | 'versions';
+
+/**
+ * The project's one save state, from the state of each part it writes. A
+ * part whose write failed keeps the project `unsaved` until a write of that
+ * same part is done: the log written after a sound that was not does not
+ * make the sound saved.
+ */
+export class ProjectSaving {
+    private readonly parts = new Map<SavePart, { state: 'saving' | 'saved' | 'unsaved'; why?: string }>();
+    private readonly said: (state: SaveState, why?: string) => void;
+
+    constructor(said: (state: SaveState, why?: string) => void) {
+        this.said = said;
+    }
+
+    set(part: SavePart, state: 'saving' | 'saved' | 'unsaved', why?: string): void {
+        this.parts.set(part, { state, why });
+        const parts = [...this.parts.values()];
+        const failed = parts.find((p) => p.state === 'unsaved');
+        if (failed) this.said('unsaved', failed.why);
+        else this.said(parts.some((p) => p.state === 'saving') ? 'saving' : 'saved');
+    }
+}
+
 /** Puts each edit's stamped lines in the project's log, in order, with no gap. */
 export class ProjectWriter {
     private pending = '';
