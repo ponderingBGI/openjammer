@@ -145,6 +145,6 @@ A **plugin** (CLAP) is a kind too, named `clap.<plugin id>`. `oj plugins scan` f
 
 ## Not available yet
 
-To make a picture from a text, use `picture.comfyui` (a ComfyUI server; `server`, `checkpoint`, a picture in `image` for image to image, `workflow` for a workflow in the kind's `workflows/` folder) or `picture.openai` (an OpenAI-compatible images endpoint; the key in `OPENAI_API_KEY`). Both are workers: the person allows each with `oj grant`. Their READMEs list the inputs.
+To make a picture from a text, use `picture.comfyui` (a ComfyUI server; `server`, `checkpoint`, a picture in `image` for image to image, `workflow` for a workflow in the kind's `workflows/` folder) or `picture.openai` (an OpenAI-compatible images endpoint; the key in `OPENAI_API_KEY`). Both are workers: the person allows each with `oj grant`. Their READMEs list the inputs. Before you use `picture.comfyui`, read `skills/picture-comfyui/SKILL.md`: how to ask the server what models it has, when to write a workflow of your own, what each failure means and what to check before you say a picture is done.
 
 MIDI output, reading picture or video files, VST3 hosting, plugin editors inside the canvas (they float in their own window) and hardware drivers are designed but not built. Say so when a task needs one; do not fake it with a workaround.
