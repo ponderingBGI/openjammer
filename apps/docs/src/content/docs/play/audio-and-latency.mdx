@@ -94,8 +94,8 @@ shared mode, and a future WASAPI-exclusive or ASIO path will lock that buffer in
 ## Lower your latency
 
 **Latency** is the time from a note you play to the sound you hear. Under about **10 ms** you
-will not feel it; **10–20 ms** is fine for most playing; over **20 ms** the delay is audible
-and gets in the way of tight timing.
+will not feel it; from **10 ms** up to just under **20 ms** is fine for most playing; at **20 ms**
+or more the delay is audible and gets in the way of tight timing.
 
 ### The checks in the app
 
@@ -106,7 +106,7 @@ tinted label: green is good, amber could be better, red needs fixing.
 |---|---|---|
 | **Interface** | A USB audio interface was found (its name is shown). | Plug one in directly, not through a hub, and press **Check again**. In the browser, allow the microphone: without it the browser does not name the devices. |
 | **Sound** | The engine plays on a sound card. | In **Settings → Audio**, choose an output. In the browser the check plays a short beep, so it runs only when you press **Check again**. |
-| **Latency** | Under 10 ms in total. | Work down the steps below for your system. Amber is 10–20 ms, red is over 20 ms. |
+| **Latency** | Under 10 ms in total. | Work down the steps below for your system. Amber is 10 ms to under 20 ms; red is 20 ms or more. |
 
 On the desktop app the numbers come from the engine itself: the output's latency, the input's
 when a sound input is open, and their sum (the round trip). In the browser they come from the
