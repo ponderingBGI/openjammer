@@ -16,7 +16,7 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
-import { Hint, IconButton, Kbd, setExplainMode, useHintState } from '@openjammer/oj-ui';
+import { Hint, IconButton, Kbd, setExplainMode, useHintState, useModalOpen } from '@openjammer/oj-ui';
 import { HINTS } from '../../hints';
 import { useAudioStore } from '../../store/audioStore';
 import { useOnboardingStore } from '../../store/onboardingStore';
@@ -68,6 +68,9 @@ export function HelpPanel() {
      */
     const isVisible = choice ?? persona === 'first';
     const { target } = useHintState();
+    // A dialog's scrim would cover the panel, and while it is open no bubble
+    // shows: so the panel rises over every dialog and stays the one place to read.
+    const overModal = useModalOpen();
     // The general list is folded away: one row opens it.
     const [keysOpen, setKeysOpen] = useState(false);
 
@@ -119,7 +122,7 @@ export function HelpPanel() {
 
     return (
         <aside
-            className={`oj-help${isModeUnassigned ? ' is-warning' : ''}`}
+            className={`oj-help${isModeUnassigned ? ' is-warning' : ''}${overModal ? ' is-over-modal' : ''}`}
             aria-label="Explain"
         >
             <header className="oj-help__head">

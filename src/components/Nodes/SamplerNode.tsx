@@ -608,7 +608,7 @@ export const SamplerNode = memo(function SamplerNode({
                             >
                                 Load audio…
                             </Button>
-                            <EmptyCue className="sampler-empty__hint" glyph="⤓" words={HINTS.emptySampler}>or drop</EmptyCue>
+                            <EmptyCue className="sampler-empty__hint" glyph="⤓" words={HINTS.emptySampler} withControl>or drop</EmptyCue>
                         </div>
                     )}
                 </div>
