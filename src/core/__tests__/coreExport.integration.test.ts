@@ -6,11 +6,12 @@
  * silence, and a second page refused while a render runs, then the render
  * cancelled.
  *
- * Needs the `oj` binary: `cd core && cargo build -p oj`. Skips without it.
+ * Needs the `oj` binary: `cd core && cargo build -p oj`. Skips without it,
+ * and fails under `OJ_REQUIRED=1` (`ojBinary.ts`).
  */
 
 import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -18,13 +19,10 @@ import { CoreSession } from '../CoreSession';
 import { cancelRender, fetchRender, renderSong, type RenderOutcome } from '../coreRender';
 import { exportForAgentOnCore, renderAskOf } from '../../components/Export/coreSongExport';
 import { NodeSocket } from './nodeSocket';
+import { OJ, skipWithoutOj } from './ojBinary';
+import './kindsRun';
 
-const CORE = join(process.cwd(), 'core');
-// The newest build: a release binary left from before must not stand in for the one just built.
-const OJ = ['target/debug/oj', 'target/release/oj']
-    .map((path) => join(CORE, path))
-    .filter((path) => existsSync(path))
-    .sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0];
+const SKIP = skipWithoutOj();
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 async function until<T>(what: string, read: () => T | undefined | false, ms = 30_000): Promise<T> {
@@ -58,7 +56,7 @@ const SONG = [
 
 const text = (bytes: Uint8Array, at: number, length: number) => String.fromCharCode(...bytes.subarray(at, at + length));
 
-describe.skipIf(!OJ)('a song exported by a served engine', () => {
+describe.skipIf(SKIP)('a song exported by a served engine', () => {
     let dir = '';
     let patchFile = '';
     let engine: ChildProcess | null = null;
