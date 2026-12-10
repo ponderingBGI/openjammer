@@ -28,7 +28,7 @@ test('@journey J2 Recording Session — count-in, punch, loop takes, newest take
     await metronome.click();
     await expect(metronome).toHaveAttribute('aria-pressed', 'true');
 
-    await page.getByRole('button', { name: 'P', exact: true }).click();
+    await page.getByRole('button', { name: 'Punch', exact: true }).click();
 
     const originalCount = await page.locator('.arrangement-clip').count();
     await page.getByRole('group', { name: 'Transport' }).getByRole('button', { name: 'Record', exact: true }).click();
@@ -38,7 +38,7 @@ test('@journey J2 Recording Session — count-in, punch, loop takes, newest take
     await page.getByRole('group', { name: 'Transport' }).getByRole('button', { name: 'Stop recording', exact: true }).click();
     await expect(page.locator('.arrangement-clip')).toHaveCount(originalCount + 1);
 
-    await page.getByRole('button', { name: 'P', exact: true }).click();
+    await page.getByRole('button', { name: 'Punch', exact: true }).click();
     await page.getByRole('group', { name: 'Transport' }).getByRole('button', { name: 'Loop', exact: true }).click();
     for (let take = 0; take < 3; take++) {
         await page.getByRole('group', { name: 'Transport' }).getByRole('button', { name: 'Record', exact: true }).click();
