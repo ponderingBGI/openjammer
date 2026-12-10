@@ -25,6 +25,7 @@ import { addMidiIn, chooseDevice, isMidiIn } from '../coreMidiDevices';
 import { MINILAB3_MAP } from '../coreControllers';
 import { NodeSocket } from './nodeSocket';
 import { OJ, skipWithoutOj } from './ojBinary';
+import './kindsRun';
 
 const SKIP = skipWithoutOj();
 

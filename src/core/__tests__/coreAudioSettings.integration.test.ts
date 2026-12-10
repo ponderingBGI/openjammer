@@ -16,6 +16,7 @@ import { _resetCoreAudioSettings, changeAudio, listDevices, useCoreAudioSettings
 import { attachCoreLive, useCoreLive } from '../coreLiveStore';
 import { NodeSocket } from './nodeSocket';
 import { CORE, OJ, skipWithoutOj } from './ojBinary';
+import './kindsRun';
 
 const SKIP = skipWithoutOj();
 

@@ -15,6 +15,7 @@ import { CoreSession } from '../CoreSession';
 import { attachCoreLive, toggleCoreSound, useCoreLive } from '../coreLiveStore';
 import { NodeSocket } from './nodeSocket';
 import { CORE, OJ, skipWithoutOj } from './ojBinary';
+import './kindsRun';
 
 const SKIP = skipWithoutOj();
 

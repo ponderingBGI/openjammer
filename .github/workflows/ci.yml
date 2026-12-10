@@ -212,8 +212,11 @@ jobs:
     # (e2e-native/core-mode.test.ts, under xvfb). Every one of them finds `oj`
     # in core/target (src/core/__tests__/ojBinary.ts) and skips without it;
     # OJ_REQUIRED=1 makes a missing engine fail them instead, and the steps
-    # below also fail on any test that was skipped. Chosen by "Affected
-    # selection" (the `app` output) and then required by the Merge gate.
+    # below also fail on any test that was skipped. A test also fails when an
+    # engine says a kind cannot run here, so kinds really run: the engines
+    # build them with the toolchain of rust-toolchain.toml (installed below).
+    # Chosen by "Affected selection" (the `app` output) and then required by
+    # the Merge gate.
     needs: changes
     if: needs.changes.outputs.app == 'true'
     # 24.04 like the Linux native-e2e job: it has the webkit2gtk-driver package
@@ -308,6 +311,13 @@ jobs:
           if grep -qE '^[[:space:]]*[1-9][0-9]* (skip|todo)' "${RUNNER_TEMP}/core-mode.log" \
             || ! grep -qE '^[[:space:]]*[1-9][0-9]* pass' "${RUNNER_TEMP}/core-mode.log"; then
             echo "::error::core-mode.test.ts must run and pass, not skip."
+            exit 1
+          fi
+          # The app logs what its engine says; a kind it could not build did
+          # not run. (The integration files and the e2e specs fail on this
+          # themselves: src/core/__tests__/kindsRun.ts, e2e/helpers/coreTest.ts.)
+          if grep -F 'cannot run here' "${RUNNER_TEMP}/core-mode.log"; then
+            echo "::error::The app's engine could not run a kind (see the lines above)."
             exit 1
           fi
 

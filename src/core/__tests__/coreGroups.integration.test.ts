@@ -21,6 +21,7 @@ import { attachCoreGraph, type CoreGraphBinding, type CoreNotice } from '../core
 import { CoreSession } from '../CoreSession';
 import { NodeSocket } from './nodeSocket';
 import { CORE, OJ, skipWithoutOj } from './ojBinary';
+import './kindsRun';
 import { _resetCoreModeForTests } from '../coreSwitch';
 import { docFromLines, type CoreDoc } from '../protocol';
 import { dropOnCanvas, sampleInputOf } from '../coreLibrary';

@@ -34,6 +34,7 @@ import { importOldProject, type CoreImport } from '../importOld';
 import { docFromLines, type CoreDoc, type Kind } from '../protocol';
 import { NodeSocket } from './nodeSocket';
 import { OJ, skipWithoutOj } from './ojBinary';
+import './kindsRun';
 
 const SKIP = skipWithoutOj();
 

@@ -23,6 +23,7 @@ import { coreBrowserItems } from '../../components/Plugins/coreBrowser';
 import { coreBenchCards } from '../../components/Bench/coreBench';
 import { NodeSocket } from './nodeSocket';
 import { engineEnv, OJ, skipWithoutOj } from './ojBinary';
+import './kindsRun';
 
 const HOST = OJ && join(dirname(OJ), 'oj-plughost');
 const PLUGINS = OJ && join(dirname(OJ), process.platform === 'darwin' ? 'liboj_plugtest.dylib' : 'liboj_plugtest.so');

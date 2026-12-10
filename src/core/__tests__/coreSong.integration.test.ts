@@ -24,6 +24,7 @@ import { _resetCoreModeForTests } from '../coreSwitch';
 import { docFromLines } from '../protocol';
 import { NodeSocket } from './nodeSocket';
 import { OJ, skipWithoutOj } from './ojBinary';
+import './kindsRun';
 
 const SKIP = skipWithoutOj();
 

@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, test } from '@playwright/test';
+import { expect, test } from './helpers/coreTest';
 import { CORE, OJ, skipWithoutOj } from '../src/core/__tests__/ojBinary';
 
 /** On a served patch, Ctrl+C then Ctrl+V makes the copy where the pointer is. */

@@ -23,6 +23,7 @@ import { followDesktopEngine, type DesktopEngineStatus, type DesktopFollow } fro
 import { docFromLines } from '../protocol';
 import { NodeSocket } from './nodeSocket';
 import { CORE, OJ, skipWithoutOj } from './ojBinary';
+import './kindsRun';
 
 const SKIP = skipWithoutOj();
 
