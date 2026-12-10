@@ -67,6 +67,7 @@ jobs:
           RUN_BRANCH: ${{ github.event.workflow_run.head_branch }}
           RUN_SHA: ${{ github.event.workflow_run.head_sha }}
           REPO: ${{ github.repository }}
+          REF: ${{ github.ref }}
           REF_NAME: ${{ github.ref_name }}
           SHA: ${{ github.sha }}
           WANT_PRODUCTION: ${{ inputs.production }}
@@ -95,7 +96,8 @@ jobs:
           else
             branch="$REF_NAME"
             sha="$SHA"
-            production=$([ "$branch" = "main" ] && [ "$WANT_PRODUCTION" = "true" ] && echo true || echo false)
+            # The branch main, never a tag of the same name.
+            production=$([ "$REF" = "refs/heads/main" ] && [ "$WANT_PRODUCTION" = "true" ] && echo true || echo false)
           fi
           echo "deploy=true" >> "$GITHUB_OUTPUT"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"

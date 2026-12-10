@@ -13,11 +13,11 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 const workflow = readFileSync(resolve(process.cwd(), '.github/workflows/deploy-web.yml'), 'utf8');
 
-/** The `run: |` script of the step with this name. */
-function stepScript(name: string): string {
+/** The `run: |` script of the step that starts with this line (`- name: …` or `- id: …`). */
+function stepScript(start: string): string {
     const lines = workflow.split('\n');
-    const at = lines.findIndex((line) => line.trim() === `- name: ${name}`);
-    expect(at, `a step named ${name}`).toBeGreaterThan(-1);
+    const at = lines.findIndex((line) => line.trim() === start);
+    expect(at, `a step ${start}`).toBeGreaterThan(-1);
     const run = lines.findIndex((line, i) => i > at && line.trim() === 'run: |');
     const indent = lines[run]!.search(/\S/);
     const body: string[] = [];
@@ -42,7 +42,7 @@ function fresh(sha: string, head: string, production: boolean): string {
     chmodSync(gh, 0o755);
     const output = join(dir, 'output');
     writeFileSync(output, '');
-    execFileSync('bash', ['-e', '-c', stepScript("Still main's head?")], {
+    execFileSync('bash', ['-e', '-c', stepScript("- name: Still main's head?")], {
         env: {
             PATH: `${dir}:${process.env.PATH ?? ''}`,
             GITHUB_OUTPUT: output,
@@ -61,6 +61,23 @@ describe('deploy-web', () => {
         const group = /^concurrency:\n {2}group: (.+)$/m.exec(workflow)?.[1];
         // `github.ref` is `refs/heads/main` by hand, where head_branch is `main`.
         expect(group).toBe('deploy-web-${{ github.event.workflow_run.head_branch || github.ref_name }}');
+    });
+
+    it('deploys production by hand only from the branch main, never a tag named main', () => {
+        const ready = (ref: string) => {
+            dir = mkdtempSync(join(tmpdir(), 'deploy-web-'));
+            const output = join(dir, 'output');
+            writeFileSync(output, '');
+            const env = { PATH: process.env.PATH ?? '', GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: join(dir, 'summary') };
+            const inputs = { HAS_TOKEN: 'true', HAS_IDS: 'true', EVENT: 'workflow_dispatch', REF: ref, REF_NAME: 'main', SHA: 'a'.repeat(40), WANT_PRODUCTION: 'true' };
+            execFileSync('bash', ['-e', '-c', stepScript('- id: check')], { env: { ...env, ...inputs }, stdio: 'pipe' });
+            const said = readFileSync(output, 'utf8');
+            rmSync(dir, { recursive: true, force: true });
+            dir = '';
+            return said;
+        };
+        expect(ready('refs/heads/main')).toContain('production=true');
+        expect(ready('refs/tags/main')).toContain('production=false');
     });
 
     it('deploys production only while its commit is still main’s head', () => {
