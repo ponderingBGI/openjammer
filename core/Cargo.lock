@@ -1203,6 +1203,7 @@ dependencies = [
  "midir",
  "oj-core",
  "oj-notes",
+ "oj-render",
  "oj-timeline",
  "oj-transport",
  "oj-wire",
@@ -1264,6 +1265,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "oj-render"
+version = "0.0.0"
+dependencies = [
+ "claxon",
+ "oj-transport",
+]
+
+[[package]]
 name = "oj-timeline"
 version = "0.0.0"
 dependencies = [
@@ -1286,6 +1295,7 @@ version = "0.0.0"
 dependencies = [
  "oj-core",
  "oj-notes",
+ "oj-render",
  "oj-timeline",
  "oj-transport",
 ]

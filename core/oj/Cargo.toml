@@ -14,6 +14,9 @@ oj-notes = { path = "../oj-notes" }
 # The timeline, a first-party plugin kept out of the core: songs beside
 # patches, and the tracks that play them (`timeline.track`).
 oj-timeline = { path = "../oj-timeline" }
+# What a render is asked for, when it ends and how it is written, shared
+# with the engine in a page.
+oj-render = { path = "../oj-render" }
 # The shared-memory wire to the plugin host, which holds the unsafe code of
 # the plugin path so that this crate keeps none.
 oj-wire = { path = "../oj-wire" }

@@ -10,7 +10,7 @@ use oj_core::{Op, Patch};
 use oj_timeline::take::Kept;
 use std::path::Path;
 
-pub use oj_timeline::host::{decode, feeds, kept, take_name, tracks};
+pub use oj_timeline::host::{decode, end, feeds, followed, kept, take_name, tracks};
 pub use oj_timeline::song::{check, file, Lane, Target};
 pub use oj_timeline::{Conductor, Song, KIND, TRACK_KIND};
 
@@ -62,33 +62,6 @@ pub fn load_text(patch: &Path, text: &str) -> (Patch, Vec<String>) {
         Ok(song) => (song, Vec::new()),
         Err(problems) => (Patch::default(), problems),
     }
-}
-
-/// Where a song ends, in beats: the end of its last clip, muted ones too,
-/// as the old app's export measured it. `None` for a song with no clip.
-pub fn end(song: &Patch) -> Option<f64> {
-    let ppq = song
-        .nodes
-        .iter()
-        .find(|n| n.kind == "song")
-        .and_then(|n| number(n, "ppq"))
-        .unwrap_or(oj_timeline::song::PPQ)
-        .max(1.0);
-    song.nodes
-        .iter()
-        .filter(|n| n.kind == "clip")
-        .map(|clip| {
-            let at = number(clip, "at").unwrap_or(0.0);
-            let len = number(clip, "len").unwrap_or(3840.0).max(0.0);
-            (at + len) / ppq
-        })
-        .reduce(f64::max)
-}
-
-/// The constant a song node sets on `port`, as a number.
-fn number(node: &oj_core::Node, port: &str) -> Option<f64> {
-    let set = node.sets.iter().rev().find(|(name, _)| name == port);
-    set.and_then(|(_, value)| value.number()).map(f64::from)
 }
 
 /// What [`change`] made: the file's turn, still held, the text and the song

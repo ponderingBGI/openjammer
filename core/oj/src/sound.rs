@@ -62,10 +62,10 @@ pub const LATENCY_MS: f32 = 40.0;
 /// The shortest and longest latency that may be asked for, in milliseconds.
 pub const LATENCY_RANGE: (f32, f32) = (3.0, 2000.0);
 /// The lowest sample rate a device is opened at, and `--rate` takes.
-pub const MIN_RATE: u32 = 8000;
+pub const MIN_RATE: u32 = oj_render::MIN_RATE;
 /// The highest: no sound system plays faster, and the ring for a latency
 /// grows with the rate.
-pub const MAX_RATE: u32 = 384_000;
+pub const MAX_RATE: u32 = oj_render::MAX_RATE;
 
 /// The rate a patch runs at when nothing else says.
 pub const RATE: u32 = 48_000;
