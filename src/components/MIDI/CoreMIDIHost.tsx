@@ -20,6 +20,7 @@ import { toast } from 'sonner';
 import { useMIDIStore } from '../../store/midiStore';
 import { getPresetRegistry } from '../../midi';
 import { useCoreRuntime } from '../../core/coreRuntime';
+import { inWebCore } from '../../core/coreSwitch';
 import { CORE_PRESETS } from '../../core/coreControllers';
 import { addMidiIn, chooseDevice, coreDeviceId, deviceInfo, isMidiIn, nameOfDeviceId, nodesHearing } from '../../core/coreMidiDevices';
 import { useMIDIConnectionToast } from './useMIDIConnectionToast';
@@ -31,7 +32,7 @@ export function CoreMIDIHost() {
     const status = useCoreRuntime((state) => state.status);
 
     useEffect(() => {
-        if (!binding || status !== 'live') return undefined;
+        if (!binding || status !== 'live' || inWebCore()) return undefined;
         const session = binding.session;
         let alive = true;
         const refresh = async () => {
@@ -82,5 +83,7 @@ export function CoreMIDIHost() {
 
     useMIDIConnectionToast(handleAdd);
 
+    // A page opens no devices: the browser's MIDI reaches a node from its MIDI button.
+    if (inWebCore()) return null;
     return <MIDIDeviceBrowser onSelectDevice={handleSelect} />;
 }

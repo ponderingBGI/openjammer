@@ -1,0 +1,48 @@
+/**
+ * A project's log in the page: the stamped lines the engine says for each
+ * edit it takes, one a line, `p ` before an edit of the patch and `l ` before
+ * one of the layout. Appended to, never rewritten, and read back with the
+ * engine's `merge` (`webBoot.ts`).
+ *
+ * A write cut short may leave a last line with no end: it is not read. A
+ * line that is neither side's is not read either. What is read is a prefix
+ * of what was written, in order, so a merge of it is the project as it was
+ * at some edit.
+ */
+
+/** What the engine said it stamped, by side. */
+export interface Stamped {
+    patch: string[];
+    layout: string[];
+}
+
+/** The stamped lines of an answer: `stamped <line>` for the patch, `layout stamped <line>` for the layout. */
+export function stampsOf(lines: readonly string[]): Stamped {
+    const patch: string[] = [];
+    const layout: string[] = [];
+    for (const line of lines) {
+        if (line.startsWith('stamped ')) patch.push(line.slice('stamped '.length));
+        else if (line.startsWith('layout stamped ')) layout.push(line.slice('layout stamped '.length));
+    }
+    return { patch, layout };
+}
+
+/** The text to append for some stamped lines: whole lines, each ending in a newline. */
+export function logText(stamped: Stamped): string {
+    const clean = (line: string) => !line.includes('\n') && !line.includes('\r');
+    return [...stamped.patch.filter(clean).map((l) => `p ${l}\n`), ...stamped.layout.filter(clean).map((l) => `l ${l}\n`)].join('');
+}
+
+/** Read a log: every whole line of either side, in order. */
+export function readLog(text: string): Stamped {
+    const lines = text.split('\n');
+    // The last piece has no end: a write cut short, or nothing at all.
+    lines.pop();
+    const patch: string[] = [];
+    const layout: string[] = [];
+    for (const line of lines) {
+        if (line.startsWith('p ')) patch.push(line.slice(2));
+        else if (line.startsWith('l ')) layout.push(line.slice(2));
+    }
+    return { patch, layout };
+}

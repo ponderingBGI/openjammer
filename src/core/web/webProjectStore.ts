@@ -1,0 +1,63 @@
+/**
+ * What the interface shows of the page's own project (`?core=web`): its name,
+ * whether its edits reach the disk, its versions, the other projects, and
+ * what the File menu and the version list can do with them. Set by the engine
+ * in the page (`webCore.ts`); empty otherwise. No imports beyond the store, so
+ * the always-loaded shell reads it without pulling in the engine.
+ */
+
+import { create } from 'zustand';
+
+/**
+ * `saved` and `saving` show nothing: saving is never the person's concern.
+ * `unsaved` (storage refused or full) and `readonly` (open in another tab) show a pill.
+ */
+export type WebSaveState = 'saved' | 'saving' | 'unsaved' | 'readonly';
+
+/** A version as the list shows it. */
+export interface WebVersionRow {
+    id: string;
+    time: number;
+    summary: string;
+    more: number;
+    name?: string;
+    /** For a step back: the time of the version it went back to. */
+    to?: number;
+}
+
+export interface WebProjectActions {
+    /** A new, empty project under a made-up name, opened in this tab. */
+    create(): Promise<void>;
+    open(id: string): Promise<void>;
+    rename(name: string): Promise<void>;
+    /** Name a version, or take its name away with an empty one. */
+    nameVersion(id: string, name: string): Promise<void>;
+    /** Go back to a version; the step back is a version too. */
+    back(id: string): Promise<void>;
+    /** Bring the song this browser kept before into a new project, and open it. */
+    importOld(): Promise<void>;
+    /** A new project that starts from one of the page's examples, opened in this tab. */
+    createFrom(example: string): Promise<void>;
+}
+
+export interface WebProjectState {
+    /** The project's name; null until the page knows it, or when it keeps none. */
+    name: string | null;
+    save: WebSaveState | null;
+    /** Why it cannot save, for a hover hint. */
+    why?: string;
+    /** The other projects, the last opened first. */
+    recent: Array<{ id: string; name: string }>;
+    /** The versions kept, newest first. */
+    versions: WebVersionRow[];
+    /** What the File menu and the version list do; null when there is no storage to do it in. */
+    actions: WebProjectActions | null;
+    /** This browser kept a song before the core, not brought in yet. */
+    oldSong: boolean;
+    /** The examples a new project can start from. */
+    examples: string[];
+    /** Whether the page's own sound runs: a page that plays is not reloaded by an update. */
+    sounding: boolean;
+}
+
+export const useWebProject = create<WebProjectState>(() => ({ name: null, save: null, recent: [], versions: [], actions: null, oldSong: false, examples: [], sounding: false }));

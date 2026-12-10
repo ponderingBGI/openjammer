@@ -16,22 +16,24 @@
 //! |---|---|
 //! | `kind` with a manifest as its body | the kind is known from now on |
 //! | `load` with a patch as its body | the patch is this one |
-//! | an op | `undo <op>` lines; with a peer name also `stamped <line>` |
+//! | an op | `undo <op>` lines; with a peer name also `stamped <line>` (`layout stamped <line>` for the layout) |
 //! | `patch` | the patch as `is <op>` lines |
 //! | `check` | `ok` when the patch compiles |
-//! | `peer <name>` | ops are stamped from now on; what is loaded is stamped as `stamped <line>` lines |
-//! | `merge` with stamped ops as its body | `op <op>` for each change to the patch, `problem <reason>` if it does not compile now |
+//! | `peer <name>` | ops are stamped from now on; what is loaded is stamped as `stamped <line>` and `layout stamped <line>` lines |
+//! | `merge` with stamped ops as its body | `op <op>` for each change to the patch, `problem <reason>` if it does not compile now; a `layout stamped` line is refused |
 //! | `log` | every stamped op as a `stamped <line>` |
 //! | `layout` and then any of the above but `kind` and `peer` | the same for the layout, which lists as `at <op>` lines |
 //! | `layout tidy` | a place for every node that has none, as `layout <op>` lines |
 //! | `inside <kind>` with a patch as its body | the kind made of a patch holds this patch |
 //! | `module <kind> <memory bytes> <state bytes>` | `module <number>` for a kind's module the page instantiated |
 //! | `run <sample rate>` | the patch runs from now on, see [`Stage`] |
+//! | `kinds` | a `kind <json>` line for every kind known, as `oj serve` says them |
 //! | `told` | `print <node> <text>`, `failed <reason>` and `problem <reason>` lines since it was last asked: the newest 1,000, so ask often enough |
 //! | `watch <node>.<port>` | `value <port> <what the output holds now>` |
 //! | `pixels <node>` or `pixels <node>.<port>` | `pixels <what> <width>x<height>` for the picture a `picture.out` node last read or an output holds; its pixels are at [`oj_pixels`] |
 //! | `blob <hash>` with the bytes as its body | the bytes a `blob:` constant names, checked against the hash; `ok`, or `refused` when they are not those bytes |
 //! | `missing` | `missing blob:<hash>[:name]` for each blob the patch names whose bytes the page has not given |
+//! | `note <node> on <key> [<velocity>]`, `off <key>\|all`, `bend <amount>`, `cc <controller> <value>` or `midi <hex bytes>`, with `channel=` and `at=` as on `oj serve` | the note goes to a `keys.in` or `midi.in` node in the block of sound that holds its frame; nothing is stamped |
 //!
 //! An op that would break a patch that compiles is refused. A patch that a
 //! merge left broken takes any op that applies, so that it can be mended.
@@ -192,12 +194,29 @@ impl Session {
                 let at = self.stage.module(&self.kinds, kind, memory, state);
                 Ok(vec![format!("module {}", at.map_err(|why| vec![why])?)])
             }
+            ["note", rest @ ..] if !layout => {
+                let (node, play, when) = oj_notes::parse(rest).map_err(|why| vec![why])?;
+                // Only a node that takes notes, of the patch as it is now.
+                let kind = self.main.patch.node(&node).map(|n| n.kind.as_str());
+                match kind {
+                    Some("keys.in" | "midi.in") => {}
+                    Some(kind) => {
+                        return Err(vec![format!(
+                            "node '{node}' is of the kind '{kind}': notes are played to a keys.in or a midi.in"
+                        )])
+                    }
+                    None => return Err(vec![format!("there is no node '{node}'")]),
+                }
+                self.stage.note(&node, play, when).map_err(|why| vec![why])?;
+                Ok(Vec::new())
+            }
             ["run", rate] if !layout => {
                 let rate = rate.parse::<u32>().ok().filter(|rate| *rate > 0);
                 let rate = rate.ok_or_else(|| vec!["expected: run <sample rate in Hz>".to_string()])?;
                 self.stage.start(&self.main.patch, &self.kinds, rate)?;
                 Ok(Vec::new())
             }
+            ["kinds"] if !layout => Ok(self.kinds_json()),
             ["told"] if !layout => Ok(self.stage.told()),
             ["missing"] if !layout => {
                 let mut lines = Vec::new();
@@ -325,6 +344,22 @@ impl Session {
         }
     }
 
+    /// Every kind known, as `kind <json>` lines in the shape `oj serve`
+    /// says them, so one interface reads either. Where a kind lies and
+    /// whether it was shipped is the page's to know, not this module's.
+    fn kinds_json(&self) -> Vec<String> {
+        let json = |id: &str, spec: &KindSpec| {
+            format!(
+                "kind {{\"id\":{},\"dir\":null,\"in\":[{}],\"out\":[{}]{}}}",
+                oj_core::json::quote(id),
+                oj_core::json::ports(&spec.ins, false),
+                oj_core::json::ports(&spec.outs, true),
+                oj_core::json::traits(spec)
+            )
+        };
+        self.kinds.iter().map(|(id, spec)| json(id, spec)).collect()
+    }
+
     fn side_ref(&self, layout: bool) -> &Side {
         match layout {
             true => &self.layout,
@@ -338,7 +373,10 @@ impl Session {
         let stamp = self.clock.as_mut()?.tick(now);
         let doc = &mut self.side(layout).doc;
         let stamped = doc.stamp(op, stamp);
-        let line = format!("stamped {stamped}");
+        // The layout's are said as a served engine says them, so a page that
+        // keeps a log knows which side each belongs to.
+        let side = if layout { "layout " } else { "" };
+        let line = format!("{side}stamped {stamped}");
         doc.merge(stamped);
         Some(line)
     }
@@ -388,6 +426,18 @@ impl Session {
         let mut errors = Vec::new();
         let mut taken = Vec::new();
         for (i, line) in body.lines().enumerate() {
+            // A line marked as the layout's is never merged into the patch.
+            let line = match line.strip_prefix("layout ") {
+                Some(_) if !layout => {
+                    errors.push(format!(
+                        "line {}: a line of the layout, not the patch",
+                        i + 1
+                    ));
+                    continue;
+                }
+                Some(rest) => rest,
+                None => line,
+            };
             let line = line.strip_prefix("stamped ").unwrap_or(line);
             match Stamped::parse(line) {
                 Ok(Some(stamped)) => taken.push(stamped),
@@ -558,6 +608,131 @@ mod tests {
             calls += (todo[0] == 2) as usize;
         }
         calls
+    }
+
+    #[test]
+    fn a_kept_log_of_both_sides_brings_the_patch_and_its_layout_back() {
+        let mut first = session();
+        assert_eq!(
+            first.say(
+                "load\nnode osc audio.saw\nnode out audio.out\nwire osc.audio -> out.audio",
+                1
+            ),
+            "ok"
+        );
+        // What was loaded is this peer's work, each line on its own side.
+        let mut kept: Vec<String> = first
+            .say("peer one", 2)
+            .lines()
+            .map(str::to_string)
+            .collect();
+        kept.extend(
+            first
+                .say("layout node osc place x=10 y=20", 3)
+                .lines()
+                .map(str::to_string),
+        );
+        kept.extend(first.say("set osc.freq 330", 4).lines().map(str::to_string));
+        let patch: Vec<&str> = kept
+            .iter()
+            .filter(|l| l.starts_with("stamped "))
+            .map(String::as_str)
+            .collect();
+        let layout: Vec<&str> = kept
+            .iter()
+            .filter(|l| l.starts_with("layout stamped "))
+            .map(String::as_str)
+            .collect();
+        assert_eq!(patch.len(), 4);
+        assert_eq!(layout.len(), 1);
+
+        let mut again = session();
+        assert_eq!(again.say("peer two", 5), "ok");
+        assert!(again
+            .say(&format!("merge\n{}", patch.join("\n")), 6)
+            .ends_with("ok"));
+        assert!(again
+            .say(&format!("layout merge\n{}", layout.join("\n")), 7)
+            .ends_with("ok"));
+        assert_eq!(again.say("patch", 8), first.say("patch", 8));
+        assert_eq!(again.say("layout", 8), "at node osc place x=10 y=20\nok");
+    }
+
+    #[test]
+    fn a_merge_of_the_patch_refuses_a_line_of_the_layout_and_changes_nothing() {
+        let mut s = session();
+        assert_eq!(s.say("peer two", 0), "ok");
+        let answer = s.say(
+            "merge\nstamped 2.0@one node osc audio.saw\nlayout stamped 3.0@one node osc place x=10 y=20",
+            1,
+        );
+        assert!(answer.ends_with("refused"), "{answer}");
+        assert!(answer.contains("line 2: a line of the layout"), "{answer}");
+        assert_eq!(s.say("patch", 2), "ok");
+        assert_eq!(s.say("layout", 2), "ok");
+        // The layout's own merge takes it, marked or not.
+        assert!(s
+            .say(
+                "layout merge\nlayout stamped 3.0@one node osc place x=10 y=20",
+                3
+            )
+            .ends_with("ok"));
+        assert_eq!(s.say("layout", 4), "at node osc place x=10 y=20\nok");
+    }
+
+    #[test]
+    fn kinds_are_said_as_a_served_engine_says_them() {
+        let mut s = session();
+        let answer = s.say("kinds", 0);
+        let lines: Vec<&str> = answer.lines().collect();
+        assert_eq!(lines.len(), 4);
+        assert_eq!(lines[3], "ok");
+        assert_eq!(
+            lines[1],
+            "kind {\"id\":\"audio.out\",\"dir\":null,\"in\":[{\"name\":\"audio\",\"flow\":\"stream\",\"type\":\"audio\",\"formats\":[\"1\"]}],\"out\":[]}"
+        );
+        assert!(lines[2].starts_with("kind {\"id\":\"audio.saw\",\"dir\":null,\"in\":[{\"name\":\"freq\",\"flow\":\"value\",\"type\":\"number\",\"default\":220,\"min\":20,\"max\":20000}]"));
+        // Only the patch's own kinds are kinds: the layout has none to list.
+        assert!(s.say("layout kinds", 0).ends_with("refused"));
+    }
+
+    #[test]
+    fn notes_the_page_plays_reach_a_keys_in_or_a_midi_in_in_the_next_block() {
+        let mut s = Session::new();
+        for manifest in [
+            include_str!("../../oj/host/keys.in/kind.oj"),
+            include_str!("../../oj/host/midi.in/kind.oj"),
+        ] {
+            assert_eq!(s.say(&format!("kind\n{manifest}"), 0), "ok");
+        }
+        assert_eq!(s.say("kind\nkind audio.out\nin audio stream", 0), "ok");
+        assert_eq!(
+            s.say(
+                "load\nnode k keys.in\nnode m midi.in map=\"k1=74\"\nnode out audio.out",
+                0
+            ),
+            "ok"
+        );
+        // Nothing plays yet: there is no block for a note to be in.
+        assert!(s.say("note k cc 1 0.5", 0).ends_with("refused"));
+        assert_eq!(s.say("run 48000", 0), "ok");
+        assert_eq!(s.say("note k cc 1 0.5", 0), "ok");
+        // A MIDI message as a browser's device sends it: controller 74 at full.
+        assert_eq!(s.say("note m midi b0 4a 7f", 0), "ok");
+        assert_eq!(s.say("watch k.wheel", 0), "value k.wheel 0\nok");
+        block(&mut s);
+        assert_eq!(s.say("watch k.wheel", 0), "value k.wheel 0.5\nok");
+        assert_eq!(s.say("watch m.k1", 0), "value m.k1 1\nok");
+        // Only a node that takes notes takes them.
+        assert!(s
+            .say("note out on 60", 0)
+            .contains("notes are played to a keys.in or a midi.in"));
+        assert!(s
+            .say("note gone on 60", 0)
+            .contains("there is no node 'gone'"));
+        assert!(s.say("note k on 200", 0).ends_with("refused"));
+        // Playing is not editing: the patch is as it was.
+        assert!(!s.say("patch", 0).contains("note"));
     }
 
     #[test]

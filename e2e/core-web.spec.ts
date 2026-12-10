@@ -1,0 +1,553 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { expect, test } from './helpers/coreTest';
+
+/**
+ * The engine in the page (`?core=web`, plan step A13): no engine on the
+ * computer. The page fetches and checks `public/core-web/`, starts the engine
+ * on its audio thread, and the canvas shows the shipped example through the
+ * same adapter as for a served patch. A value change is heard, and undo
+ * takes it back, in the engine and in the sound.
+ *
+ * Its project is the page's own (step 2): kept in the page's files as it is
+ * edited, back after a reload with its layout, even when the last write was
+ * cut short; with versions to go back to; read only in a second tab; and
+ * still playing, with a pill that says so, when the page may keep no files.
+ *
+ * Its sounds are the project's too (step 3): a sample loaded on a node is
+ * kept beside the project and is there after a reload; and the song this
+ * browser kept before the core comes in once, as a project of its own, the
+ * old data left as it was.
+ */
+
+const STAGED = join(import.meta.dirname, '..', 'public', 'core-web', 'index.json');
+test.skip(!existsSync(STAGED), 'the engine for a page is not staged: run `bun run build:core-web`');
+
+/** How loud the engine's node plays now: the RMS of a few blocks, read off an analyser beside it. */
+async function loudness(page: import('@playwright/test').Page): Promise<number> {
+    return page.evaluate(async () => {
+        const web = (window as unknown as { __ojWebCore: { context: AudioContext; node: AudioWorkletNode } }).__ojWebCore;
+        const probe = web as unknown as { analyser?: AnalyserNode };
+        if (!probe.analyser) {
+            probe.analyser = web.context.createAnalyser();
+            probe.analyser.fftSize = 2048;
+            web.node.connect(probe.analyser);
+        }
+        const samples = new Float32Array(2048);
+        let most = 0;
+        for (let i = 0; i < 5; i++) {
+            await new Promise((resolve) => setTimeout(resolve, 60));
+            probe.analyser.getFloatTimeDomainData(samples);
+            most = Math.max(most, Math.sqrt(samples.reduce((sum, s) => sum + s * s, 0) / samples.length));
+        }
+        return most;
+    });
+}
+
+test('the page plays the example on its own engine; a change is heard and undone', async ({ page }, testInfo) => {
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    const sockets: string[] = [];
+    page.on('websocket', (socket) => sockets.push(socket.url()));
+    await page.goto('/?core=web');
+
+    const node = (id: string) => page.locator(`[data-canvas-node-root="${id}"]`);
+    for (const id of ['lfo', 'sweep', 'osc', 'lp', 'out']) await expect(node(id)).toBeVisible({ timeout: 30_000 });
+
+    // A browser starts a page's sound once a person touched the page.
+    await page.locator('body').click({ position: { x: 700, y: 700 } });
+    const chip = page.getByTestId('core-audio');
+    await expect(chip).toContainText('This browser');
+    await expect(chip).toHaveAttribute('data-state', 'ok');
+    await expect.poll(() => loudness(page), { timeout: 10_000 }).toBeGreaterThan(0.01);
+    await page.screenshot({ path: testInfo.outputPath('playing.png') });
+
+    // The saw's level down to nothing: the engine takes it and the page goes quiet.
+    const level = node('osc').getByRole('slider', { name: 'level' });
+    await level.focus();
+    await level.press('Home');
+    const levelNow = () =>
+        page.evaluate(() => (window as unknown as { __ojCore: { session: { patch: { nodes: Map<string, { sets: Map<string, string> }> } } } }).__ojCore.session.patch.nodes.get('osc')?.sets.get('level'));
+    await expect.poll(levelNow).toBe('0');
+    await expect.poll(() => loudness(page), { timeout: 10_000 }).toBeLessThan(0.001);
+
+    // Ctrl+Z: the engine's own undo, and the sound is back.
+    await page.locator('body').click({ position: { x: 700, y: 700 } });
+    await page.keyboard.press('Control+z');
+    await expect.poll(levelNow).toBe('0.4');
+    await expect.poll(() => loudness(page), { timeout: 10_000 }).toBeGreaterThan(0.01);
+
+    // Nothing left the page: no socket was opened, and nothing went wrong.
+    expect(sockets).toEqual([]);
+    expect(errors).toEqual([]);
+});
+
+type Page = import('@playwright/test').Page;
+
+const node = (page: Page, id: string) => page.locator(`[data-canvas-node-root="${id}"]`);
+
+/** What the engine's session holds of a node: a value, or its place on the canvas. */
+const levelOf = (page: Page) =>
+    page.evaluate(() => (window as unknown as { __ojCore: { session: { patch: { nodes: Map<string, { sets: Map<string, string> }> } } } }).__ojCore.session.patch.nodes.get('osc')?.sets.get('level'));
+const placeOf = (page: Page) =>
+    page.evaluate(() => {
+        const sets = (window as unknown as { __ojCore: { session: { layout: { nodes: Map<string, { sets: Map<string, string> }> } } } }).__ojCore.session.layout.nodes.get('osc')?.sets;
+        return sets ? `${sets.get('x')},${sets.get('y')}` : null;
+    });
+
+/**
+ * Where the saw stands once the drag is over: a drag sends its place more
+ * than once, and the last may come after the first is seen, so the place is
+ * read until it has not changed for half a second.
+ */
+async function settledPlace(page: Page): Promise<string> {
+    let last: string | null = null;
+    let since = 0;
+    await expect
+        .poll(
+            async () => {
+                const now = await placeOf(page);
+                if (now === null || now !== last) {
+                    last = now;
+                    since = Date.now();
+                    return false;
+                }
+                return Date.now() - since >= 500;
+            },
+            { intervals: [100], timeout: 10_000 },
+        )
+        .toBe(true);
+    return last!;
+}
+
+async function opened(page: Page) {
+    for (const id of ['lfo', 'sweep', 'osc', 'lp', 'out']) await expect(node(page, id)).toBeVisible({ timeout: 30_000 });
+}
+
+/** Turn the saw all the way down, from its slider. */
+async function quieten(page: Page) {
+    const level = node(page, 'osc').getByRole('slider', { name: 'level' });
+    await level.focus();
+    await level.press('Home');
+    await expect.poll(() => levelOf(page)).toBe('0');
+}
+
+/** Drag the saw's card by its top edge. */
+async function moveSaw(page: Page, dx: number, dy: number) {
+    const box = (await node(page, 'osc').boundingBox())!;
+    await page.mouse.move(box.x + 20, box.y + 10);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 20 + dx, box.y + 10 + dy, { steps: 8 });
+    await page.mouse.up();
+}
+
+test('the project is kept as it is edited: a reload brings the value and the layout back, even after a write cut short', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    await page.goto('/?core=web');
+    await opened(page);
+    await expect(page.getByTestId('web-project-name')).toHaveText('Wobble');
+
+    await quieten(page);
+    await moveSaw(page, 120, 80);
+    const place = await settledPlace(page);
+
+    await page.reload();
+    await opened(page);
+    expect(await levelOf(page)).toBe('0');
+    expect(await placeOf(page)).toBe(place);
+    // Nothing says saving went well: there is nothing to say.
+    await expect(page.getByTestId('web-save-pill')).toHaveCount(0);
+
+    // A write cut short: half a line at the end of the log, as a tab closed mid-write leaves it.
+    await page.evaluate(async () => {
+        const root = await navigator.storage.getDirectory();
+        const projects = await (await root.getDirectoryHandle('openjammer-core')).getDirectoryHandle('projects');
+        for await (const [, handle] of (projects as unknown as { entries(): AsyncIterable<[string, FileSystemHandle]> }).entries()) {
+            if (handle.kind !== 'directory') continue;
+            const log = await (handle as FileSystemDirectoryHandle).getFileHandle('log');
+            const writable = await log.createWritable({ keepExistingData: true });
+            await writable.seek((await log.getFile()).size);
+            await writable.write('p 9999999999999.0@cut set osc.lev');
+            await writable.close();
+        }
+    });
+    await page.reload();
+    await opened(page);
+    expect(await levelOf(page)).toBe('0');
+    expect(await placeOf(page)).toBe(place);
+
+    // Back to the first version: the saw is heard again; the step back is a version of its own.
+    await page.getByRole('button', { name: 'Versions' }).click();
+    const rows = page.getByTestId('web-version');
+    await expect(rows.first()).toBeVisible();
+    const before = await rows.count();
+    await rows.last().click();
+    await page.getByRole('button', { name: 'Go back' }).click();
+    await expect.poll(() => levelOf(page)).toBe('0.4');
+    await expect(rows).toHaveCount(before + 1);
+    await expect(rows.first()).toContainText('Back to');
+    await page.reload();
+    await opened(page);
+    expect(await levelOf(page)).toBe('0.4');
+    expect(errors).toEqual([]);
+});
+
+test('a second tab on the project opens it read only and changes nothing', async ({ page, context }) => {
+    await page.goto('/?core=web');
+    await opened(page);
+    await quieten(page);
+
+    const second = await context.newPage();
+    await second.goto('/?core=web');
+    await opened(second);
+    const pill = second.getByTestId('web-save-pill');
+    await expect(pill).toHaveText('Read only');
+    await expect(pill).toHaveAccessibleDescription(/another tab/i);
+    // An edit there is refused by its engine: the value stays, here and in the first tab.
+    const level = node(second, 'osc').getByRole('slider', { name: 'level' });
+    await level.focus();
+    await level.press('End');
+    await second.waitForTimeout(500);
+    expect(await levelOf(second)).toBe('0');
+    expect(await levelOf(page)).toBe('0');
+    await expect(page.getByTestId('web-save-pill')).toHaveCount(0);
+
+    // The first tab closed, the project is this tab's again on its next load.
+    await page.close();
+    await second.reload();
+    await opened(second);
+    await expect(second.getByTestId('web-save-pill')).toHaveCount(0);
+});
+
+test('with no files for the page, it still plays and says once that it cannot save', async ({ page }) => {
+    await page.addInitScript(() => {
+        Object.defineProperty(StorageManager.prototype, 'getDirectory', { value: () => Promise.reject(new DOMException('The page may keep no files.', 'SecurityError')) });
+    });
+    const warned: string[] = [];
+    page.on('console', (message) => message.type() === 'warning' && message.text().includes('cannot save') && warned.push(message.text()));
+    await page.goto('/?core=web');
+    await opened(page);
+    const pill = page.getByTestId('web-save-pill');
+    await expect(pill).toHaveText('Not saved');
+    await expect(pill).toHaveAccessibleDescription(/may keep no files/);
+    await page.locator('body').click({ position: { x: 700, y: 700 } });
+    await expect.poll(() => loudness(page), { timeout: 10_000 }).toBeGreaterThan(0.01);
+    await quieten(page);
+    // No versions and no projects to open: there is nowhere to keep them.
+    await expect(page.getByRole('button', { name: 'Versions' })).toHaveCount(0);
+    expect(warned).toHaveLength(1);
+});
+
+/** A short WAV: a tenth of a second of a 220 Hz tone, 16-bit mono. */
+function toneWav(rate = 48000): Buffer {
+    const frames = rate / 10;
+    const wav = Buffer.alloc(44 + frames * 2);
+    wav.write('RIFF', 0);
+    wav.writeUInt32LE(36 + frames * 2, 4);
+    wav.write('WAVEfmt ', 8);
+    wav.writeUInt32LE(16, 16);
+    wav.writeUInt16LE(1, 20);
+    wav.writeUInt16LE(1, 22);
+    wav.writeUInt32LE(rate, 24);
+    wav.writeUInt32LE(rate * 2, 28);
+    wav.writeUInt16LE(2, 32);
+    wav.writeUInt16LE(16, 34);
+    wav.write('data', 36);
+    wav.writeUInt32LE(frames * 2, 40);
+    for (let i = 0; i < frames; i++) wav.writeInt16LE(Math.round(16000 * Math.sin((2 * Math.PI * 220 * i) / rate)), 44 + i * 2);
+    return wav;
+}
+
+type Session = { edit(lines: string[]): Promise<{ ok: boolean }>; missingBlobs(): Promise<unknown[] | null>; patch: { nodes: Map<string, { sets: Map<string, string> }> } };
+
+/** The files kept beside the page's projects, by project: the names in each one's `blobs` folder. */
+const keptBlobs = (page: Page) =>
+    page.evaluate(async () => {
+        const root = await navigator.storage.getDirectory();
+        const projects = await (await root.getDirectoryHandle('openjammer-core')).getDirectoryHandle('projects');
+        const names: string[] = [];
+        for await (const [, handle] of (projects as unknown as { entries(): AsyncIterable<[string, FileSystemHandle]> }).entries()) {
+            if (handle.kind !== 'directory') continue;
+            const blobs = await (handle as FileSystemDirectoryHandle).getDirectoryHandle('blobs').catch(() => null);
+            if (!blobs) continue;
+            for await (const [name] of (blobs as unknown as { entries(): AsyncIterable<[string, FileSystemHandle]> }).entries()) names.push(name);
+        }
+        return names;
+    });
+
+test('a sample loaded on a node is kept with the project and plays after a reload', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    await page.goto('/?core=web');
+    await opened(page);
+    expect(await page.evaluate(() => (window as unknown as { __ojCore: { session: Session } }).__ojCore.session.edit(['node smp audio.sample', 'layout node smp place x=40 y=460']).then((a) => a.ok))).toBe(true);
+    const slot = node(page, 'smp').locator('[data-sample-state]');
+    await expect(slot).toHaveAttribute('data-sample-state', 'empty');
+
+    // The file chosen on the node, as a drop or the picker gives it.
+    await page.locator('[data-core-sample-input="smp"]').setInputFiles({ name: 'tone.wav', mimeType: 'audio/wav', buffer: toneWav() });
+    await expect(slot).toHaveAttribute('data-sample-state', 'loaded');
+    await expect(node(page, 'smp').locator('.sampler-clip')).toBeVisible();
+    // Loaded once the engine holds the bytes; they were kept before it was given them.
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __ojCore: { session: Session } }).__ojCore.session.missingBlobs())).toEqual([]);
+    expect(await keptBlobs(page)).toHaveLength(1);
+    const [hash] = await keptBlobs(page);
+
+    await page.reload();
+    await opened(page);
+    await expect(node(page, 'smp')).toBeVisible();
+    await expect(node(page, 'smp').locator('[data-sample-state]')).toHaveAttribute('data-sample-state', 'loaded');
+    // Its shape is drawn from the bytes the page kept: they came back whole.
+    await expect(node(page, 'smp').locator('.sampler-clip')).toBeVisible();
+    expect(await page.evaluate(() => (window as unknown as { __ojCore: { session: Session } }).__ojCore.session.missingBlobs())).toEqual([]);
+    expect(await page.evaluate(() => (window as unknown as { __ojCore: { session: Session } }).__ojCore.session.patch.nodes.get('smp')?.sets.get('sample'))).toContain(`blob:${hash}`);
+    // A version names it, so opening again does not let it go.
+    expect(await keptBlobs(page)).toEqual([hash]);
+    expect(errors).toEqual([]);
+});
+
+test('the song this browser kept before comes in once as a project of its own, the old data untouched', async ({ page }) => {
+    const old = JSON.parse(readFileSync(join(import.meta.dirname, '..', 'src', 'core', '__tests__', 'fixtures', 'old', 'sound-some.project.openjammer'), 'utf8')) as { graph: { nodes: Array<{ id: string }>; edges: Array<{ id: string }> } };
+    const kept = JSON.stringify({ state: { nodes: old.graph.nodes.map((n) => [n.id, n]), connections: old.graph.edges.map((e) => [e.id, e]) }, version: 2 });
+    await page.addInitScript((text) => {
+        if (!localStorage.getItem('openjammer-graph-v2')) localStorage.setItem('openjammer-graph-v2', text);
+    }, kept);
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    await page.goto('/?core=web');
+    await opened(page);
+    const offer = page.getByTestId('web-old-song');
+    await expect(offer).toBeVisible();
+    await offer.click();
+
+    // The page opens the new project, whose first version is the import.
+    await expect(page.getByTestId('web-project-name')).toHaveText('Old song', { timeout: 30_000 });
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __ojCore?: { session: Session } }).__ojCore?.session.patch.nodes.size ?? 0), { timeout: 30_000 }).toBeGreaterThan(3);
+    await expect(offer).toHaveCount(0);
+    await page.getByRole('button', { name: 'Versions' }).click();
+    await expect(page.getByTestId('web-version').last()).toContainText('Imported');
+    expect(await page.evaluate(() => localStorage.getItem('openjammer-graph-v2'))).toBe(kept);
+
+    // It stays: the reload opens it again, and the old song is not offered twice.
+    const nodes = await page.evaluate(() => (window as unknown as { __ojCore: { session: Session } }).__ojCore.session.patch.nodes.size);
+    await page.reload();
+    await expect(page.getByTestId('web-project-name')).toHaveText('Old song', { timeout: 30_000 });
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __ojCore?: { session: Session } }).__ojCore?.session.patch.nodes.size ?? 0), { timeout: 30_000 }).toBe(nodes);
+    await expect(offer).toHaveCount(0);
+    expect(await page.evaluate(() => localStorage.getItem('openjammer-graph-v2'))).toBe(kept);
+    expect(errors).toEqual([]);
+});
+
+/** Open File ▸ New from Example ▸ `label`. */
+async function newFromExample(page: Page, label: string) {
+    await page.locator('.oj-topbar').getByText('File', { exact: true }).click();
+    await page.getByText('New from Example').hover();
+    await page.getByRole('menuitem', { name: label }).click();
+}
+
+const missingNow = (page: Page) => page.evaluate(() => (window as unknown as { __ojCore?: { session: Session } }).__ojCore?.session.missingBlobs() ?? null);
+
+test('a project made from the sampler example plays its samples, and keeps them', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    await page.goto('/?core=web');
+    await opened(page);
+    await newFromExample(page, 'Sampler');
+    await expect(page.getByTestId('web-project-name')).toHaveText('Sampler', { timeout: 30_000 });
+    await expect(node(page, 'smp')).toBeVisible({ timeout: 30_000 });
+    await expect.poll(() => missingNow(page)).toEqual([]);
+    await page.locator('body').click({ position: { x: 700, y: 700 } });
+    await expect.poll(() => loudness(page), { timeout: 10_000 }).toBeGreaterThan(0.005);
+    expect(await keptBlobs(page)).toHaveLength(2);
+    await page.reload();
+    await expect(node(page, 'smp')).toBeVisible({ timeout: 30_000 });
+    await expect.poll(() => missingNow(page)).toEqual([]);
+    expect(errors).toEqual([]);
+});
+
+test('@journey J5 offline on the page engine: the installed page plays, keeps edits and starts an example with no network', async ({ page, context }) => {
+    test.setTimeout(180_000);
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    await page.goto('/?core=web');
+    await opened(page);
+    await expect.poll(() => page.evaluate(async () => {
+        if (!('serviceWorker' in navigator)) return false;
+        await navigator.serviceWorker.ready;
+        return true;
+    }), { timeout: 30_000 }).toBe(true);
+    // The first load installs the worker; the second is served by it.
+    await page.reload();
+    await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
+    await opened(page);
+
+    // The origin answers 503 to everything this context asks from now on (as in J5).
+    await context.addCookies([{ name: 'oj_e2e_origin_outage', value: '1', url: page.url(), httpOnly: true, sameSite: 'Strict' }]);
+    const probe = await context.request.get(page.url(), { failOnStatusCode: false });
+    expect(probe.status()).toBe(503);
+
+    await page.reload();
+    await opened(page);
+    await page.locator('body').click({ position: { x: 700, y: 700 } });
+    await expect.poll(() => loudness(page), { timeout: 10_000 }).toBeGreaterThan(0.01);
+    await quieten(page);
+    await page.reload();
+    await opened(page);
+    expect(await levelOf(page)).toBe('0');
+
+    // An example's samples come from the worker too.
+    await newFromExample(page, 'Sampler');
+    await expect(page.getByTestId('web-project-name')).toHaveText('Sampler', { timeout: 30_000 });
+    await expect(node(page, 'smp')).toBeVisible({ timeout: 30_000 });
+    await expect.poll(() => missingNow(page)).toEqual([]);
+    await expect(page.getByTestId('web-engine-pill')).toHaveCount(0);
+    expect(errors).toEqual([]);
+});
+
+test('a page refuses an engine of another build, and offers a reload', async ({ page }) => {
+    // The index as another deploy would have it: same files, other bytes.
+    await page.route('**/core-web/index.json', async (route) => {
+        const answer = await route.fetch();
+        await route.fulfill({ response: answer, body: `${await answer.text()}\n` });
+    });
+    await page.goto('/?core=web');
+    const reload = page.getByTestId('web-engine-reload');
+    await expect(reload).toBeVisible({ timeout: 30_000 });
+    await expect(reload).toHaveText('Reload');
+    await expect(page.locator('[data-canvas-node-root="osc"]')).toHaveCount(0);
+});
+
+test('in a browser that cannot move a file, a sample is still kept whole', async ({ page }) => {
+    // As in browsers without FileSystemHandle.move: the blob is written in place.
+    await page.addInitScript(() => {
+        delete (FileSystemHandle.prototype as unknown as { move?: unknown }).move;
+        delete (FileSystemFileHandle.prototype as unknown as { move?: unknown }).move;
+    });
+    await page.goto('/?core=web');
+    await opened(page);
+    expect(await page.evaluate(() => typeof (FileSystemFileHandle.prototype as unknown as { move?: unknown }).move)).toBe('undefined');
+    await page.evaluate(() => (window as unknown as { __ojCore: { session: Session } }).__ojCore.session.edit(['node smp audio.sample', 'layout node smp place x=40 y=460']));
+    await page.locator('[data-core-sample-input="smp"]').setInputFiles({ name: 'tone.wav', mimeType: 'audio/wav', buffer: toneWav() });
+    await expect(node(page, 'smp').locator('.sampler-clip')).toBeVisible();
+    await expect.poll(() => missingNow(page)).toEqual([]);
+    const [hash] = await keptBlobs(page);
+    expect(hash).toMatch(/^[0-9a-f]{64}$/);
+    await page.reload();
+    await opened(page);
+    await expect.poll(() => missingNow(page)).toEqual([]);
+    await expect(node(page, 'smp').locator('[data-sample-state]')).toHaveAttribute('data-sample-state', 'loaded');
+});
+
+test('the page asks for MIDI only on a click, passes it on to a midi.in, and shows no devices of its own', async ({ page }) => {
+    // A browser with one MIDI device; every ask is counted.
+    await page.addInitScript(() => {
+        const input = { name: 'Test Keys', onmidimessage: null as null | ((event: { data: Uint8Array }) => void) };
+        const target = window as unknown as { __midiAsked: number; __midiSend: (bytes: number[]) => void };
+        target.__midiAsked = 0;
+        target.__midiSend = (bytes) => input.onmidimessage?.({ data: new Uint8Array(bytes) });
+        Object.defineProperty(navigator, 'requestMIDIAccess', {
+            value: async () => {
+                target.__midiAsked++;
+                return { inputs: new Map([['1', input]]), onstatechange: null };
+            },
+        });
+    });
+    await page.goto('/?core=web');
+    await opened(page);
+    expect(await page.evaluate(() => (window as unknown as { __ojCore: { session: Session } }).__ojCore.session.edit(['node m midi.in map="k1=74"', 'node inp audio.in', 'layout node m place x=40 y=420', 'layout node inp place x=420 y=420']).then((a) => a.ok))).toBe(true);
+    await expect(node(page, 'm')).toBeVisible();
+    expect(await page.evaluate(() => (window as unknown as { __midiAsked: number }).__midiAsked)).toBe(0);
+
+    // No device of the page's own to choose: no device row, no device browser.
+    await expect(node(page, 'm').locator('.core-controller__device')).toHaveCount(0);
+    await expect(node(page, 'm').getByRole('button', { name: 'Choose…' })).toHaveCount(0);
+    // Nor a control for the inputs that would choose one.
+    await expect(node(page, 'm').getByRole('slider', { name: /^device/i })).toHaveCount(0);
+    await expect(node(page, 'm').getByRole('slider', { name: /^cc/i })).toHaveCount(1);
+    await expect(node(page, 'm').getByRole('textbox', { name: /name/i })).toHaveCount(0);
+    await expect(node(page, 'm').getByRole('textbox', { name: /map/i })).toHaveCount(1);
+    await expect(node(page, 'inp').getByText('No input')).toBeVisible();
+    await expect(node(page, 'out')).toBeVisible();
+    await expect(node(page, 'out').getByLabel('Speaker output device')).toHaveCount(0);
+
+    await node(page, 'm').getByRole('button', { name: 'MIDI' }).click();
+    const pill = node(page, 'm').getByTestId('core-midi-pill');
+    await expect(pill).toHaveText('MIDI 1');
+    await expect(pill).toHaveAccessibleDescription(/MIDI from Test Keys/);
+    expect(await page.evaluate(() => (window as unknown as { __midiAsked: number }).__midiAsked)).toBe(1);
+
+    // Controller 74 at full from the device: the node's first knob reads it once the sound runs.
+    await page.mouse.click(1000, 700);
+    await page.evaluate(() => (window as unknown as { __midiSend: (bytes: number[]) => void }).__midiSend([0xb0, 0x4a, 0x7f]));
+    const knob = () => page.evaluate(async () => {
+        const answer = await (window as unknown as { __ojCore: { session: { request(line: string): Promise<{ lines: Array<{ head: string; rest: string }> }> } } }).__ojCore.session.request('watch m.k1');
+        return answer.lines.find((l) => l.head === 'value')?.rest ?? null;
+    });
+    await expect.poll(knob).toBe('m.k1 1');
+
+    // Settings, Audio: the browser's sound, nothing to choose.
+    await page.getByRole('button', { name: 'Settings' }).click();
+    await page.getByRole('tab', { name: 'Audio' }).click();
+    await expect(page.getByText('This browser', { exact: true }).last()).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Devices' })).toHaveCount(0);
+    await expect(page.getByRole('slider', { name: 'Key velocity' })).toBeVisible();
+});
+
+test('the help says what a page cannot do, in a hover hint', async ({ page }) => {
+    await page.addInitScript(() => localStorage.removeItem('openjammer:help-dismissed'));
+    await page.goto('/?core=web');
+    await opened(page);
+    const help = page.getByRole('button', { name: 'Explain' });
+    if (await help.isVisible()) await help.click();
+    const chip = page.getByTestId('help-page-cannot');
+    await expect(chip).toHaveText('In a browser');
+    await expect(chip).not.toHaveAttribute('title', /./);
+    // The words are the chip's description, and the explain card's when pointed at.
+    await expect(chip).toHaveAccessibleDescription(/learns no control/);
+    await chip.hover();
+    await expect(page.locator('.oj-help__explain')).toContainText('The desktop app');
+});
+
+test('a page holds no song: the canvas is its one surface, and a recorder says it keeps no takes', async ({ page }) => {
+    await page.goto('/?core=web');
+    await opened(page);
+    // No switch to the arrangement, and its key leaves the page on the canvas.
+    await expect(page.getByRole('tablist', { name: 'Editing surface' })).toHaveCount(0);
+    await expect(page.getByText('Arrangement', { exact: true })).toHaveCount(0);
+    await page.mouse.click(1000, 700);
+    await page.keyboard.press('Tab');
+    await expect(page.locator('[data-surface-root="arrangement"]')).toBeHidden();
+    await expect(page.locator('[data-canvas-node-root="osc"]')).toBeVisible();
+    // The song's track is not a kind the page offers.
+    const kinds = await page.evaluate(() => (window as unknown as { __ojCore: { session: Session } }).__ojCore.session.kinds.has('timeline.track'));
+    expect(kinds).toBe(false);
+
+    expect(await page.evaluate(() => (window as unknown as { __ojCore: { session: Session } }).__ojCore.session.edit(['node rec audio.recorder', 'layout node rec place x=40 y=420']).then((a) => a.ok))).toBe(true);
+    const pill = node(page, 'rec').getByText('No takes', { exact: true });
+    await expect(pill).toBeVisible();
+    await expect(pill).toHaveAccessibleDescription(/desktop app records/);
+    await expect(node(page, 'rec').getByRole('button', { name: 'Record', exact: true })).toHaveCount(0);
+});
+
+test('an engine that stops is said as No engine and plays silence', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    const said: string[] = [];
+    page.on('console', (message) => said.push(message.text()));
+    await page.goto('/?core=web');
+    await opened(page);
+    await page.locator('body').click({ position: { x: 700, y: 700 } });
+    await expect.poll(() => loudness(page), { timeout: 10_000 }).toBeGreaterThan(0.01);
+
+    // The engine throws on its audio thread (bytes that are not bytes stand in for a trap): it stops for good.
+    await page.evaluate(() => (window as unknown as { __ojWebCore: { node: AudioWorkletNode } }).__ojWebCore.node.port.postMessage({ type: 'give', hash: 'x', bytes: null }));
+    await expect(page.getByTestId('web-engine-pill')).toHaveText('No engine');
+    await expect.poll(() => loudness(page), { timeout: 10_000 }).toBeLessThan(0.0001);
+    expect(said.some((line) => line.includes('[core] the engine in this page stopped'))).toBe(true);
+
+    // Naming a version asks nothing of the engine: the page still works around it.
+    await page.getByRole('button', { name: 'Versions' }).click();
+    await expect(page.getByTestId('web-version').first()).toBeVisible();
+    expect(errors).toEqual([]);
+});

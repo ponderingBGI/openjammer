@@ -21,7 +21,8 @@ import { SurfaceSwitcher } from './SurfaceSwitcher';
 import { ThemeToggle } from './ThemeToggle';
 import { LatencyChip } from './LatencyChip';
 import { CoreAudioChip } from '../CoreStatus/CoreAudioChip';
-import { isCoreMode } from '../../core/coreSwitch';
+import { inWebCore, isCoreMode } from '../../core/coreSwitch';
+import { WebProjectBar } from '../CoreStatus/WebProjectBar';
 import { releaseChromeFocus } from './chromeFocus';
 import { EngineHealthPill } from '../EngineHealth/EngineHealthPill';
 import { CollabControl } from '../Collab/CollabControl';
@@ -100,6 +101,7 @@ export function Topbar({ onOpenSettings }: { onOpenSettings: () => void }) {
      * failure a performer cannot even report.
      */
     const anotherStudioOpen = useAnotherStudioOpen();
+    const webCore = inWebCore();
 
     const offlineToldRef = useRef(false);
     const [offlineTold, setOfflineTold] = useState(false);
@@ -154,12 +156,14 @@ export function Topbar({ onOpenSettings }: { onOpenSettings: () => void }) {
                         <LatencyChip onOpenSettings={onOpenSettings} />
                     </>
                 )}
-                {projectName && (
+                {/* The engine in the page keeps its own projects, and says so itself. */}
+                <WebProjectBar />
+                {projectName && !webCore && (
                     <Chip hint={HINTS.project} className="oj-topbar__project">
                         {projectName}
                     </Chip>
                 )}
-                {anotherStudioOpen && (
+                {anotherStudioOpen && !webCore && (
                     <Chip tone="warning" hint={HINTS.secondTab}>
                         2nd tab open
                     </Chip>

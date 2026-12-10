@@ -8,6 +8,12 @@
 declare const __APP_VERSION__: string;
 
 /**
+ * The SHA-256 of the `core-web/index.json` a production build was made with,
+ * or null (dev server, or no core staged). Undefined under vitest.
+ */
+declare const __OJ_CORE_WEB_PIN__: string | null;
+
+/**
  * The commit the app was built from (short), via the `__APP_BUILD__` define in
  * `vite.config.ts`; empty when the build had no git. Undefined under vitest.
  */

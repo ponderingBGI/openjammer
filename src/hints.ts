@@ -155,6 +155,22 @@ export const HINTS = {
     remoteRefused: { hint: 'Refused', explain: 'A refused edit is not sent again. A sample is asked for again a few times.' },
     remoteUnsent: { hint: 'Not sent', explain: 'An edit with a line break or another control character, or a very long one, cannot travel.' },
 
+    // ── The engine in a page (`?core=web`) ───────────────────────────────────
+    pageCannot: {
+        hint: 'In a browser',
+        explain: 'A page has no song, recording, sound card, input, plugin or network kind, and learns no control. The desktop app has them.',
+    },
+    pageNoInput: { hint: 'No input in a page', explain: 'A page hears no sound card. The desktop app does.' },
+    pageRename: { hint: 'Rename', explain: 'The project in this browser. Every edit is kept as you make it, with its versions.' },
+    pageVersions: { hint: 'Versions', explain: 'Every edit is kept. Choose a version to go back to it, or to name it.' },
+    pageReadOnly: { hint: 'Open in another tab', explain: 'Another tab has this project open: edit it there.' },
+    pageNotSaved: { hint: 'Not saved', explain: 'This browser keeps no files for the page, so edits last until it closes.' },
+    pageNoEngine: { hint: 'No engine', explain: 'The engine in this page did not start.' },
+    pageReload: { hint: 'Reload', explain: 'This page and its engine are of different builds. A reload brings both of one build.' },
+    pageOldSong: { hint: 'Bring in the old song', explain: 'As a new project. The old one is left as it is.' },
+    pageOutput: { hint: 'This browser', explain: 'A page plays on the system’s sound output: choose it in the system’s sound settings.' },
+    pageNoRecord: { hint: 'No recording in a page', explain: 'A take is kept by an engine beside its patch. The desktop app records.' },
+
     // ── Jam session (the browser-only session) ───────────────────────────────
     jamTransport: { hint: 'How to connect', explain: 'Same browser: tabs on this computer. LAN: another device, by pasting codes.' },
     jamHost: { hint: 'Host', explain: 'Starts a session and gives you a code to send.' },

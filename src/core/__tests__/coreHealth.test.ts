@@ -2,8 +2,9 @@
  * The words of the diagnostic panels on the core, from the engine's answers.
  */
 
-import { describe, expect, it } from 'vitest';
-import { coreHealthView, parseNotesLine, readCoreFacts, type CoreFacts } from '../coreHealth';
+import { afterEach, describe, expect, it } from 'vitest';
+import { coreAboutLines, coreHealthView, parseNotesLine, readCoreFacts, type CoreFacts } from '../coreHealth';
+import { _resetCoreModeForTests } from '../coreSwitch';
 import { parseAudioLine } from '../coreLive';
 import { CORE_AUDIO, connectAsPage, diagnosticEngine } from './diagnosticEngine';
 
@@ -57,5 +58,22 @@ describe('the core’s health in words', () => {
         const view = coreHealthView(facts({ audio: null }), '1.0');
         expect(view.verdict.title).toBe('The engine plays on no sound card');
         expect(view.rows.find((r) => r.label === 'Audio engine')).toMatchObject({ value: 'no output', status: 'idle' });
+    });
+
+    describe('for the engine in a page', () => {
+        afterEach(() => {
+            window.history.replaceState(null, '', '/');
+            _resetCoreModeForTests();
+        });
+
+        it('names the page, and gives advice a page can take', () => {
+            window.history.replaceState(null, '', '/?core=web');
+            _resetCoreModeForTests();
+            const slow = parseAudioLine(CORE_AUDIO.replace('latency_ms=10.0', 'latency_ms=80.0').replace('underruns=2', 'underruns=0'))!;
+            const verdict = coreHealthView(facts({ audio: slow }), '1.0').verdict;
+            expect(verdict.detail).toContain('desktop app');
+            expect(verdict.detail).not.toContain('Settings');
+            expect(coreAboutLines({ status: 'live', kinds: null }).engine).toMatch(/^Core in this page, protocol \d+, connected$/);
+        });
     });
 });

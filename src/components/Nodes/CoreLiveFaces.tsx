@@ -19,7 +19,7 @@
 import { memo, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { EmptyCue } from './EmptyCue';
 import { HINTS } from '../../hints';
-import { Button, Callout, Chip, DeviceSelect, IconButton, IconCheck, IconMute, IconSpeaker, KeyTile, List, ListRow, Meter, WaveformView, Hint, type DeviceSelectItem, type MeterHandle } from '@openjammer/oj-ui';
+import { Button, Callout, Chip, DeviceSelect, IconButton, IconCheck, IconMute, IconSpeaker, KeyTile, List, ListRow, Meter, StatusPill, WaveformView, Hint, type DeviceSelectItem, type MeterHandle } from '@openjammer/oj-ui';
 import type { NodeData } from '../../engine/types';
 import { useCoreValue } from '../../core/useCoreValue';
 import { LOOPER_HELD, LOOPER_LAYERS, LOOPER_STATES, looperMute } from '../../core/liveFaces';
@@ -27,6 +27,7 @@ import type { GraphNode } from '../../engine/types';
 import { pressKey, releaseKey, labelForKey, togglePlaying, toggleWebMidi, useCoreKeys, KEY_VELOCITY } from '../../core/coreKeys';
 import { useCoreLive } from '../../core/coreLiveStore';
 import { useCoreRuntime } from '../../core/coreRuntime';
+import { inWebCore } from '../../core/coreSwitch';
 import { parseBlobRef } from '../../core/coreLive';
 import { BLOB_DRAG_TYPE, isBlobConstant } from '../../core/nodeKeys';
 import { loadSample, peaksOf, sampleProblem, type SampleLoad } from '../../core/coreSamples';
@@ -106,6 +107,9 @@ export function PlayPanel({ node, kind }: { node: GraphNode; kind: string }) {
     const midi = useCoreKeys((state) => state.midi[node.id]);
     const midiProblem = useCoreKeys((state) => state.midiProblem[node.id]);
     const live = playing || (selected && kind === 'keys.in');
+    // In a page, a midi.in plays what the browser's devices play once MIDI is pressed.
+    const page = inWebCore();
+    const state = live ? `Keys play · octave ${octave >= 0 ? '+' : ''}${octave}` : kind === 'keys.in' || page ? 'Choose it to play' : 'Plays its devices';
     return <div className="core-play" data-core-live-panel={kind} onMouseDown={(event) => event.stopPropagation()}>
         <div className="core-play__bar">
             <Button
@@ -124,15 +128,21 @@ export function PlayPanel({ node, kind }: { node: GraphNode; kind: string }) {
             >
                 MIDI
             </Button>
-            <output className="core-play__state" aria-live="polite">
-                {live ? `Keys play · octave ${octave >= 0 ? '+' : ''}${octave}` : kind === 'keys.in' ? 'Choose it to play' : 'Plays its devices'}
-            </output>
+            <MidiPill midi={midi} problem={midiProblem} />
+            {/* Cut short in a narrow bar: the hint carries the whole of it. */}
+            <Hint hint={state} describe={false}><output className="core-play__state" aria-live="polite">{state}</output></Hint>
         </div>
         {kind === 'midi.in' && <ControllerPanel node={node} />}
         <Piano node={node.id} />
-        {midi && <p className="core-play__note">{midi.length ? `MIDI from ${midi.join(', ')}` : 'MIDI is on; no device is plugged in'}</p>}
-        {midiProblem && <p className="core-play__note core-play__note--problem">{midiProblem}</p>}
     </div>;
+}
+
+/** Whether the browser's MIDI reaches the node: a pill, the devices or the reason in its hint. */
+function MidiPill({ midi, problem }: { midi: readonly string[] | undefined; problem: string | undefined }) {
+    if (problem) return <StatusPill status="bad" hint={problem} data-testid="core-midi-pill">No MIDI</StatusPill>;
+    if (!midi) return null;
+    const names = midi.length ? `MIDI from ${midi.join(', ')}` : 'MIDI is on; no device is plugged in';
+    return <StatusPill status={midi.length ? 'ok' : 'idle'} hint={names} data-testid="core-midi-pill">{midi.length ? `MIDI ${midi.length}` : 'MIDI'}</StatusPill>;
 }
 
 /** How many voices an instrument kind holds at once, where its README says. */
@@ -180,6 +190,7 @@ export function InputPanel({ node }: { node: GraphNode }) {
     const meter = useRef<MeterHandle>(null);
     const readout = useRef<HTMLSpanElement>(null);
     const hub = useCoreRuntime((state) => state.hub);
+    const page = inWebCore();
     // The level and its dB on the app's one scale, with no React work per value.
     useEffect(() => {
         if (!hub) return undefined;
@@ -196,8 +207,9 @@ export function InputPanel({ node }: { node: GraphNode }) {
         return hub.subscribe(`${node.id}.peak`, show);
     }, [hub, node.id]);
     useEffect(() => {
-        if (session && !listed) void listDevices(session);
-    }, [session, listed]);
+        // A page has no devices to list: it hears no input.
+        if (session && !listed && !page) void listDevices(session);
+    }, [session, listed, page]);
     // What the engine hears now, as it said it: the device list is for the choices, and may be older.
     const current = input?.device ?? 'off';
     // What the engine hears may be no listed device (a file played as the input).
@@ -212,6 +224,11 @@ export function InputPanel({ node }: { node: GraphNode }) {
         setAsked(true);
         void changeAudio(session, 'input', name);
     };
+    if (page) {
+        return <div className="core-input" data-core-live-panel="audio.in">
+            <StatusPill status="idle" hint={HINTS.pageNoInput}>No input</StatusPill>
+        </div>;
+    }
     return <div className="core-input" data-core-live-panel="audio.in" onMouseDown={(event) => event.stopPropagation()}>
         <div className={`mic-stage core-input__stage${input ? '' : ' is-muted'}`}>
             <div className="mic-level">
@@ -267,6 +284,12 @@ export function RecorderPanel({ node }: { node: GraphNode }) {
             if (!answer.ok && !answer.gone) setSaid(answer.reasons.join('; ') || `the engine refused to ${port}`);
         });
     };
+    // A take is made by an engine, which keeps it beside the patch: a page records nothing.
+    if (inWebCore()) {
+        return <div className="core-recorder recorder-node" data-core-live-panel="audio.recorder">
+            <StatusPill status="idle" hint={HINTS.pageNoRecord}>No takes</StatusPill>
+        </div>;
+    }
     return <div className="core-recorder recorder-node" data-core-live-panel="audio.recorder" onMouseDown={(event) => event.stopPropagation()} onKeyDown={(event) => {
         if (event.target instanceof HTMLButtonElement && (event.key === ' ' || event.key === 'Enter')) event.stopPropagation();
     }}>

@@ -88,3 +88,5 @@ perf-results/
 
 # The new core staged for the installers by `bun run build:core-bundle`.
 /src-tauri/core-bundle
+# The core for a page, staged by `bun run build:core-web`.
+/public/core-web

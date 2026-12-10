@@ -199,3 +199,20 @@
 .oj-help__fold-mark {
     font-family: var(--font-mono);
 }
+
+/* The engine in a page: what it cannot do is in this chip's hint. */
+.oj-help__foot {
+    display: flex;
+    margin-top: var(--space-sm);
+}
+
+.oj-help__page {
+    display: inline-flex;
+    cursor: help;
+    border-radius: var(--radius-pill, 999px);
+}
+
+.oj-help__page:focus-visible {
+    outline: none;
+    box-shadow: var(--focus-ring);
+}

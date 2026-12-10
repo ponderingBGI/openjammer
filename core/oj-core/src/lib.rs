@@ -39,6 +39,7 @@ mod exec;
 mod format;
 pub mod hash;
 mod inline;
+pub mod json;
 mod kind;
 mod layout;
 pub mod level;

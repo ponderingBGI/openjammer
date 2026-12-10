@@ -111,6 +111,9 @@ enum Target {
     Quiet,
     /// `ctl.transport`: plays, and gives beats, as on the `oj` host.
     Transport,
+    /// `keys.in` or `midi.in`: gives the notes the page plays to it, as on
+    /// the `oj` host (`note`).
+    Notes(oj_notes::Source),
     /// A node that failed, or whose kind cannot run here.
     Silent,
 }
@@ -224,6 +227,8 @@ pub struct Stage {
     said_missing: BTreeSet<[u8; 32]>,
     /// The transports of the patch, by node, which go on across an edit.
     transports: oj_transport::Transports,
+    /// Notes the page played, waiting for the block that holds their frame.
+    notes: oj_notes::Inbox,
 }
 
 impl Stage {
@@ -432,8 +437,10 @@ impl Stage {
                 // A take is made by an engine, which keeps it beside the
                 // patch: a page records nothing.
                 ("audio.recorder", _) => Target::Silent,
-                // Notes played live reach an engine, not a page.
-                ("keys.in" | "midi.in", _) => Target::Quiet,
+                // Notes the page plays (`note`): the keys of the computer,
+                // and the browser's MIDI devices passed on by the page.
+                ("keys.in", _) => Target::Notes(oj_notes::Source::Keys),
+                ("midi.in", _) => Target::Notes(oj_notes::Source::Midi),
                 ("ctl.transport", _) => Target::Transport,
                 (_, Some(k)) if !same(k) => {
                     why = Some(format!(
@@ -491,6 +498,11 @@ impl Stage {
             (id == "ctl.transport").then(|| program.nodes[step.node as usize].as_str())
         });
         self.transports.prepare(transports);
+        let sources = program.all_steps().filter_map(|step| {
+            let id = &program.kinds[step.kind as usize];
+            (id == "keys.in" || id == "midi.in").then(|| program.nodes[step.node as usize].as_str())
+        });
+        self.notes.prepare(sources);
         let heard = program
             .steps
             .iter()
@@ -689,6 +701,10 @@ impl Stage {
             };
             going.engine.begin(clock, frames);
             if clock == AUDIO {
+                // Notes are given in the block of sound that holds their frame.
+                self.notes.begin(going.beat.done(), frames);
+                // A transport tells the frame its status holds from, as on the `oj` host.
+                self.transports.begin(going.beat.done(), frames);
                 self.heard.clear();
                 self.heard.resize(frames * going.channels, 0.0);
             }
@@ -697,6 +713,7 @@ impl Stage {
         };
         if index >= going.engine.schedule(clock).len() {
             if clock == AUDIO {
+                self.notes.end();
                 going.beat.pass(frames);
                 self.audio_done = true;
             }
@@ -756,6 +773,11 @@ impl Stage {
                 for problem in core::mem::take(&mut self.transports.problems) {
                     self.tell(format!("problem {problem}"));
                 }
+                return false;
+            }
+            Target::Notes(source) => {
+                let node = self.node(step);
+                self.notes.run(&node, source, step, io);
                 return false;
             }
             Target::Silent => {
@@ -965,6 +987,25 @@ impl Stage {
                 }
                 keep
             });
+        }
+    }
+
+    /// Put a note the page played in line for its frame: as soon as it can
+    /// be heard (the next block), or at a frame of the patch. Playing is not
+    /// editing: nothing is stamped or kept. Refused while nothing plays.
+    pub fn note(
+        &mut self,
+        node: &str,
+        play: oj_notes::Play,
+        when: oj_notes::When,
+    ) -> Result<(), String> {
+        let Some(going) = &self.going else {
+            return Err("the patch does not play yet: say `run` first".to_string());
+        };
+        let to = oj_notes::To::Node(node.to_string());
+        match when {
+            oj_notes::When::Now => self.notes.put_arrived(going.beat.done(), to, play),
+            oj_notes::When::At(frame) => self.notes.put(frame, to, play),
         }
     }
 

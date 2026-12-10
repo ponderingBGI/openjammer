@@ -13,6 +13,7 @@
 
 import { Kbd, SegmentedControl } from '@openjammer/oj-ui';
 import { useUiViewStore } from '../../store/uiViewStore';
+import { inWebCore } from '../../core/coreSwitch';
 import { keyComboToString, useKeybindingsStore } from '../../store/keybindingsStore';
 import './SurfaceSwitcher.css';
 
@@ -33,6 +34,8 @@ export function SurfaceSwitcher() {
 
     // The piano roll is a room inside the arrangement, not a third place.
     const value: SwitchValue = surface === 'canvas' ? 'canvas' : 'arrangement';
+    // The engine in a page holds no song: the canvas is the one surface, with nothing to switch.
+    if (inWebCore()) return null;
 
     return (
         <div className="oj-surface-switcher">

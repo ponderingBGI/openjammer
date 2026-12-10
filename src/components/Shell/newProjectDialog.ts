@@ -18,7 +18,8 @@
 
 import { toast } from 'sonner';
 import { create } from 'zustand';
-import { inDesktopCore } from '../../core/coreSwitch';
+import { inDesktopCore, inWebCore } from '../../core/coreSwitch';
+import { useWebProject } from '../../core/web/webProjectStore';
 import { askDesktopProject, type DesktopProjectChoice } from '../../core/desktopBridge';
 
 export type NewProjectIntent = 'new' | 'save-current';
@@ -68,6 +69,14 @@ export function askDesktopProjectOrSay(choice: DesktopProjectChoice): void {
 export function requestNewProject(intent: NewProjectIntent = 'new'): void {
     if (intent === 'new' && inDesktopCore()) {
         askDesktopProjectOrSay('new');
+        return;
+    }
+    // The engine in the page: a new project is made at once, under a made-up name, and opened.
+    if (inWebCore()) {
+        const actions = useWebProject.getState().actions;
+        if (intent === 'new' && actions) {
+            actions.create().catch((err: unknown) => console.warn('[core] no new project:', err));
+        }
         return;
     }
     const active = typeof document === 'undefined' ? null : document.activeElement;
