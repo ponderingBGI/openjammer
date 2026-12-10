@@ -62,6 +62,8 @@ export {
     dismissHint,
     resetHints,
     HINT_DELAY_MS,
+    focusFromKeyboard,
+    trackInputModality,
 } from './components/Hint/hintStore';
 export type { HintEntry, HintTarget } from './components/Hint/hintStore';
 
@@ -125,6 +127,7 @@ export { IconButton } from './components/IconButton/IconButton';
 export type { IconButtonProps, IconButtonVariant } from './components/IconButton/IconButton';
 
 export { Modal } from './components/Modal/Modal';
+export { useModalOpen } from './components/Modal/modalStore';
 export type { ModalProps, ModalAlign, ModalSize } from './components/Modal/Modal';
 
 export { PanelHeader } from './components/PanelHeader/PanelHeader';
