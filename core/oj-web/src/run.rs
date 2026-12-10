@@ -1126,29 +1126,43 @@ impl Stage {
         self.timeline.song()
     }
 
-    /// Give the conductor the sounds its song plays that the page gave,
-    /// decoded. One the page has not given is said once as missing, one
-    /// that is no sound the song can play once as a problem.
-    ///
-    /// The page's audio thread decodes them, between two blocks: a long
-    /// sound takes a moment of it.
+    /// Say once each sound the song plays that the page has not given
+    /// decoded: `missing sound:<hash>`. A page decodes a sound off its audio
+    /// thread and gives it with [`Stage::give_sound`].
     fn feed_sounds(&mut self) {
         for hash in self.timeline.sounds_wanted() {
-            let Some(bytes) = self.given.get(&hash) else {
-                if self.said_missing.insert(hash) {
-                    self.tell(format!("missing blob:{}", oj_core::hash::hex(&hash)));
-                }
-                continue;
-            };
-            match oj_timeline::host::decode(bytes) {
-                Ok(sound) => self.timeline.give_sound(hash, sound),
-                Err(why) if self.said_unplayable.insert(hash) => self.tell(format!(
-                    "problem the song plays blob:{}, which cannot be played: {why}",
-                    oj_core::hash::hex(&hash)
-                )),
-                Err(_) => {}
+            if !self.said_unplayable.contains(&hash) && self.said_missing.insert(hash) {
+                self.tell(format!("missing sound:{}", oj_core::hash::hex(&hash)));
             }
         }
+    }
+
+    /// A sound the song plays, decoded by the page.
+    pub fn give_sound(&mut self, hash: [u8; 32], sound: oj_timeline::conduct::Sound) {
+        self.said_missing.remove(&hash);
+        self.said_unplayable.remove(&hash);
+        self.timeline.give_sound(hash, sound);
+    }
+
+    /// A sound the song plays that the page could not decode: said once,
+    /// and not asked for again.
+    pub fn unplayable(&mut self, hash: [u8; 32], why: &str) {
+        if self.said_unplayable.insert(hash) {
+            self.tell(format!(
+                "problem the song plays blob:{}, which cannot be played: {why}",
+                oj_core::hash::hex(&hash)
+            ));
+        }
+    }
+
+    /// The sounds the song plays that the page has not given decoded.
+    pub fn sounds_wanted(&self) -> Vec<[u8; 32]> {
+        self.timeline.sounds_wanted()
+    }
+
+    /// Whether the patch runs (`run` was said).
+    pub fn running(&self) -> bool {
+        self.going.is_some()
     }
 
     /// Record from now on (inside `punch`, in beats, when one is given), or

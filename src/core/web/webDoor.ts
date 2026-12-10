@@ -24,6 +24,8 @@ export interface Engine {
     say(text: string): string;
     /** Bytes for a `blob:` constant, checked against the hash: `ok`, or `why` lines and `refused`. */
     give?(hash: string, bytes: Uint8Array): string;
+    /** A sound the song plays, decoded off the audio thread: `ok`, or `why` lines and `refused`. */
+    giveSound?(hash: string, sound: DecodedSound): string;
 }
 
 /** What the door knows of the sound for `audio`: the page's, not a device's. */
@@ -44,6 +46,7 @@ export interface Door {
 
 import { stampsOf, type Stamped } from './webLog';
 import type { BlobAnswer, BlobContext } from './webBlobs';
+import type { DecodedSound } from './webEngine';
 
 /** The protocol version, as in `hello oj 1`. */
 const VERSION = 1;
@@ -75,19 +78,32 @@ export interface HubOptions {
     aside?: (line: string, context: BlobContext) => Promise<BlobAnswer>;
     /** The patch now names blobs the engine lacks (after an edit that names one, or a step back). */
     lacking?: (hashes: string[]) => void;
+    /** The song plays sounds the engine has not been given decoded: they are decoded off the audio thread. */
+    sounds?: (hashes: string[]) => void;
 }
 
 /** The requests about blobs, answered aside: `song sound` reads bytes the project holds. */
 const ASIDE = /^(blobs|keep|blob|fetch|song sound)(\s|$)/;
 
-/** The hashes in the engine's answer to `missing`. */
-export function lackingOf(engine: Engine): string[] {
+/** The hashes of the `missing blob:` (or `missing sound:`) lines of an answer. */
+function missingIn(answer: string, what: 'blob' | 'sound'): string[] {
     const hashes: string[] = [];
-    for (const line of engine.say('missing').split('\n')) {
-        const found = /^missing blob:([0-9a-f]{64})/.exec(line);
+    const head = new RegExp(`^missing ${what}:([0-9a-f]{64})`);
+    for (const line of answer.split('\n')) {
+        const found = head.exec(line);
         if (found && !hashes.includes(found[1]!)) hashes.push(found[1]!);
     }
     return hashes;
+}
+
+/** The blobs the patch names whose bytes the engine lacks (`missing`). */
+export function lackingOf(engine: Engine): string[] {
+    return missingIn(engine.say('missing'), 'blob');
+}
+
+/** The sounds the song plays that the engine has not been given decoded (`missing`). */
+export function soundsOf(engine: Engine): string[] {
+    return missingIn(engine.say('missing'), 'sound');
 }
 
 /** An edit that takes something away, which the version history keeps the project from before. */
@@ -271,7 +287,10 @@ export class WebHub {
         aside(line, context)
             .then((answer) => {
                 let text = answer.text;
-                if (answer.give) {
+                if (answer.sound) {
+                    const given = this.engine.giveSound?.(answer.sound.hash, answer.sound.sound) ?? 'why this engine takes no sounds\nrefused';
+                    if (given !== 'ok') text = given;
+                } else if (answer.give) {
                     const given = this.engine.give?.(answer.give.hash, answer.give.bytes) ?? 'why this engine takes no bytes\nrefused';
                     if (given !== 'ok') text = given;
                     // Given first, then asked of the engine, which reads them.
@@ -287,11 +306,18 @@ export class WebHub {
             });
     }
 
-    /** After an edit that names a blob, or a step back: say which bytes the engine lacks, so the page gives what it holds. */
+    /**
+     * After an edit that names a blob, or a step back: say which bytes the
+     * engine lacks, so the page gives what it holds, and which sounds of the
+     * song it lacks decoded.
+     */
     private lookForLacking(): void {
-        if (!this.options.lacking) return;
-        const hashes = lackingOf(this.engine);
-        if (hashes.length) this.options.lacking(hashes);
+        if (!this.options.lacking && !this.options.sounds) return;
+        const missing = this.engine.say('missing');
+        const hashes = missingIn(missing, 'blob');
+        if (hashes.length) this.options.lacking?.(hashes);
+        const sounds = missingIn(missing, 'sound');
+        if (sounds.length) this.options.sounds?.(sounds);
     }
 
     /** The answer to one request, its last line `ok` or `refused`. Events it causes are told first. */
@@ -510,6 +536,9 @@ export class WebHub {
         const { lines, ok } = body(this.engine.say('told'));
         if (!ok) return;
         for (const line of lines) if (/^(print|failed|problem) /.test(line)) this.tellAll(line);
+        // A sound the song came to play (a song loaded, a clip moved onto it) is said once.
+        const sounds = missingIn(lines.join('\n'), 'sound');
+        if (sounds.length) this.options.sounds?.(sounds);
     }
 
     /** The page's sound started or stopped: every client reads `audio` again. */

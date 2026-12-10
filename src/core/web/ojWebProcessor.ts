@@ -19,6 +19,7 @@
  *   { type: 'restore', ask, patch, layout, song }    go back to a version, as an edit
  *   { type: 'give', hash, bytes }    a blob's bytes the patch names, from the project's files
  *   { type: 'answered', ask, answer }    the answer to an `aside` request
+ *   { type: 'decoded', hash, sound | why }    a sound the song plays, decoded off this thread
  * and to it:
  *   { type: 'booted', problems, stamped } | { type: 'failed', reasons }
  *   { type: 'keep', stamped }    an edit's stamped lines, or ops of the song, to append to the project's log
@@ -27,12 +28,13 @@
  *   { type: 'restored', ask, why }    the answer to `restore`; `why` is null when it was done
  *   { type: 'aside', ask, line, context }    a request about blobs, for the main thread to answer
  *   { type: 'lacking', hashes }    the patch names blobs the engine lacks; `booted` says them too
+ *   { type: 'sounds', hashes }    the song plays sounds to decode; `booted` says them too
  */
 
 import { bootProject, type ProjectStart } from './webBoot';
-import { WebHub, lackingOf, servePort, snapshotOf } from './webDoor';
+import { WebHub, lackingOf, servePort, snapshotOf, soundsOf } from './webDoor';
 import type { BlobAnswer } from './webBlobs';
-import { BLOCK, WebEngine, type WebKind } from './webEngine';
+import { BLOCK, WebEngine, type DecodedSound, type WebKind } from './webEngine';
 
 /**
  * The AudioWorklet's own globals, read from the scope rather than declared
@@ -63,7 +65,8 @@ type Message =
     | { type: 'snapshot'; ask: number }
     | { type: 'restore'; ask: number; patch: string; layout: string; song?: string }
     | { type: 'give'; hash: string; bytes: Uint8Array }
-    | { type: 'answered'; ask: number; answer: BlobAnswer };
+    | { type: 'answered'; ask: number; answer: BlobAnswer }
+    | { type: 'decoded'; hash: string; sound?: DecodedSound; why?: string };
 
 /** A destructive edit keeps the project from before it at most this often, so one delete of many nodes is one version. */
 const BEFORE_EVERY_MS = 5_000;
@@ -98,6 +101,9 @@ class OjWebProcessor extends scope.AudioWorkletProcessor {
         } else if (data.type === 'give') {
             const said = this.engine?.give(data.hash, data.bytes) ?? 'refused';
             if (said !== 'ok') this.port.postMessage({ type: 'problem', text: `blob ${data.hash}: ${said.replace(/\nrefused$/, '')}` });
+        } else if (data.type === 'decoded') {
+            if (data.sound) this.engine?.giveSound(data.hash, data.sound);
+            else this.engine?.unplayable(data.hash, data.why ?? 'it could not be decoded');
         } else if (data.type === 'answered') {
             this.asked.get(data.ask)?.(data.answer);
             this.asked.delete(data.ask);
@@ -135,6 +141,7 @@ class OjWebProcessor extends scope.AudioWorkletProcessor {
                             this.port.postMessage({ type: 'aside', ask, line, context });
                         }),
                     lacking: (hashes) => this.port.postMessage({ type: 'lacking', hashes }),
+                    sounds: (hashes) => this.port.postMessage({ type: 'sounds', hashes }),
                     before: () => {
                         const now = Date.now();
                         if (now - before < BEFORE_EVERY_MS) return;
@@ -143,7 +150,7 @@ class OjWebProcessor extends scope.AudioWorkletProcessor {
                     },
                 },
             );
-            this.port.postMessage({ type: 'booted', problems, stamped: booted.stamped, lacking: lackingOf(engine) });
+            this.port.postMessage({ type: 'booted', problems, stamped: booted.stamped, lacking: lackingOf(engine), sounds: soundsOf(engine) });
             for (const port of this.waiting) this.connect(port);
             this.waiting = [];
         } catch (error) {
