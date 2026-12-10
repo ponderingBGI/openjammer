@@ -1,0 +1,258 @@
+/**
+ * The link to a page on another computer (`coreRemote.ts`), over a fake
+ * engine and a fake peer: what reaches the engine from the peer, the limits on
+ * edits and bytes, edits held back and let through, and the store's actions
+ * around a handshake. The same with two real engines is in
+ * `coreRemote.integration.test.ts`; the invitation's text is tested here too.
+ */
+
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { attachCoreRemote, EDIT_BURST, RemoteLink } from '../coreRemote';
+import { channelPair, decodeCode, encodeCode, type PeerChannel } from '../coreRemoteChannel';
+import { createCoreRemoteStore, droppedCount, readRemoteSettings, REMOTE_SETTINGS_KEY } from '../coreRemoteStore';
+import { createCorePresenceStore } from '../corePresenceStore';
+import { CoreSession } from '../CoreSession';
+import { toBase64 } from '../coreRemoteRelay';
+import { FakeEngine } from './fakeEngine';
+
+const HASH = 'e64574dc2c2eb8c2c4ef6d42daae2751d37c9d46055a51ebb98cdf836b316d0c';
+const wait = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function until(what: string, done: () => boolean, ms = 3000): Promise<void> {
+    const end = Date.now() + ms;
+    while (!done()) {
+        if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+        await wait(5);
+    }
+}
+
+/** A link on a fake engine, its peer end in the test's hands. */
+async function linked(hold = true) {
+    const engine = new FakeEngine(['node lfo ctl.lfo rate=0.5']);
+    const [peer, mine] = channelPair();
+    const said: string[] = [];
+    peer.onmessage = (data) => said.push(String(data));
+    const presence = createCorePresenceStore();
+    presence.setState((s) => ({ self: { ...s.self, name: 'Ann', color: '#112233' } }));
+    const link = new RemoteLink({ door: { url: 'ws://fake', word: 'w' }, channel: mine, socket: engine.connect, self: () => presence.getState().self, hold: () => hold });
+    await link.start();
+    peer.send('hello 1');
+    peer.send('synced');
+    await until('linked', () => link.current.status === 'linked');
+    // The link's own client is the one that said `sync`.
+    const client = engine.heard.find((h) => h.line === 'sync')!.client;
+    const toEngine = () => engine.heard.filter((h) => h.client === client).map((h) => h.line);
+    const socket = () => [...engine.clients].find((c) => c.id === client)!;
+    return { engine, peer, said, link, toEngine, socket };
+}
+
+describe('a link to a page on another computer', () => {
+    it('greets, syncs, sends its person, and merges the edits it is sent', async () => {
+        const { peer, said, link, toEngine } = await linked(false);
+        expect(said[0]).toBe('hello 1');
+        expect(said).toContain('synced');
+        await until('its person is sent', () => said.some((l) => l.startsWith('here name="Ann" colour=#112233')));
+        peer.send('stamped 1.0@bob node osc audio.saw freq=110');
+        peer.send('layout stamped 1.1@bob node osc place x=1 y=2');
+        await until('both are merged', () => link.current.received === 2);
+        expect(toEngine()).toEqual(expect.arrayContaining(['merge 1.0@bob node osc audio.saw freq=110', 'layout merge 1.1@bob node osc place x=1 y=2']));
+        link.end();
+    });
+
+    it('says nothing to the engine for a request of the peer, and counts each as dropped', async () => {
+        const { peer, link, toEngine } = await linked();
+        const before = toEngine().length;
+        const lines = ['stop', 'audio mute', 'inside g set a.b 1', 'keep ' + HASH + ' 3', 'set lfo.rate 2', 'merge 1.0@b node x a.b', 'scan', `stamped 1.0@b node x audio.saw\nstop`];
+        for (const line of lines) peer.send(line);
+        await until('all dropped', () => droppedCount(link.current.dropped) === lines.length);
+        expect(toEngine().slice(before)).toEqual([]);
+        expect(link.current.dropped).toEqual({ 'not-allowed': 7, control: 1 });
+        link.end();
+    });
+
+    it('takes no more than its burst of live edits at once', async () => {
+        const { peer, link } = await linked(false);
+        // The clock stands still while they flood, so no token comes back meanwhile.
+        const now = Date.now();
+        const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+        for (let i = 0; i < EDIT_BURST + 40; i++) peer.send(`stamped 1.${i}@bob node n${i} ctl.lfo`);
+        for (let i = 0; i < 2000 && link.current.received + (link.current.dropped.rate ?? 0) < EDIT_BURST + 40; i++) await wait(5);
+        clock.mockRestore();
+        expect(link.current.dropped.rate).toBe(40);
+        expect(link.current.received).toBe(EDIT_BURST);
+        link.end();
+    }, 20_000);
+
+    it('drops an edit whose stamp was seen with another op, and skips one seen before', async () => {
+        const { peer, link, toEngine } = await linked(false);
+        peer.send('stamped 5.0@bob node a ctl.lfo');
+        peer.send('stamped 5.0@bob node a ctl.lfo');
+        peer.send('stamped 5.0@bob node b ctl.lfo');
+        await until('the forged one dropped', () => link.current.dropped.stamp === 1);
+        await wait(20);
+        expect(toEngine().filter((l) => l.startsWith('merge'))).toEqual(['merge 5.0@bob node a ctl.lfo']);
+        link.end();
+    });
+
+    it('holds an edit that brings in a kind not shipped or pinned, until it is let through', async () => {
+        // The fake engine's one kind says neither.
+        const { peer, link, toEngine } = await linked(true);
+        peer.send('stamped 1.0@bob node x ctl.lfo');
+        peer.send('stamped 1.1@bob node y ctl.lfo');
+        peer.send('stamped 1.2@bob 1.0@bob set x.rate 3');
+        await until('held', () => link.current.held.length === 1);
+        await until('the set merged', () => toEngine().includes('merge 1.2@bob 1.0@bob set x.rate 3'));
+        expect(link.current.held).toEqual([{ kind: 'ctl.lfo', count: 2 }]);
+        expect(toEngine().some((l) => l.includes('node x'))).toBe(false);
+        link.letThrough('ctl.lfo');
+        await until('merged', () => toEngine().includes('merge 1.1@bob node y ctl.lfo'));
+        expect(toEngine()).toContain('merge 1.0@bob node x ctl.lfo');
+        expect(link.current.held).toEqual([]);
+        link.end();
+    });
+
+    it('takes bytes only of a blob its engine lacks, in order', async () => {
+        const { peer, said, link, toEngine, socket } = await linked();
+        const piece = (offset: number, bytes: number[]) => `blob ${HASH} 4 ${offset} ${toBase64(new Uint8Array(bytes))}`;
+        peer.send(piece(0, [1, 2]));
+        await until('dropped: not asked for', () => link.current.dropped.blob === 1);
+        socket().say([`missing blob:${HASH}:kick.wav (read by kick.sample)`]);
+        await until('asked of the peer', () => said.includes(`missing ${HASH}`));
+        peer.send(piece(2, [3, 4]));
+        await until('dropped: out of order', () => link.current.dropped.blob === 2);
+        peer.send(piece(0, [1, 2]));
+        peer.send(piece(2, [3, 4]));
+        await until('both pieces said to the engine', () => toEngine().filter((l) => l.startsWith('blob ')).length === 2);
+        // Once all have come, more is not asked for.
+        peer.send(piece(0, [1, 2]));
+        await until('dropped: no longer lacking', () => link.current.dropped.blob === 3);
+        link.end();
+    });
+
+    it('says their presence on to its engine marked remote, and says when they leave', async () => {
+        const { peer, link, toEngine } = await linked();
+        peer.send('here name="Bob" colour=#00ff00 at=1,2 view=- chosen=-');
+        await until('said on', () => toEngine().some((l) => l.startsWith('here ')));
+        expect(toEngine().find((l) => l.startsWith('here '))).toBe('here name="Bob" colour=#00ff00 remote=yes at=1,2 view=- chosen=-');
+        expect(link.current.peerName).toBe('Bob');
+        peer.send('bye');
+        await until('lost', () => link.current.status === 'lost');
+        expect(link.current.detail).toBe('Bob left.');
+    });
+
+    it('says the link is lost when the channel closes', async () => {
+        const { peer, link } = await linked();
+        peer.close();
+        await until('lost', () => link.current.status === 'lost');
+    });
+
+    it('refuses a peer that links in another version', async () => {
+        const engine = new FakeEngine();
+        const [peer, mine] = channelPair();
+        const link = new RemoteLink({ door: { url: 'ws://fake', word: 'w' }, channel: mine, socket: engine.connect, self: () => createCorePresenceStore().getState().self, hold: () => true });
+        await link.start();
+        peer.send('hello 2');
+        await until('refused', () => link.current.status === 'refused');
+        expect(link.current.detail).toContain('version 2');
+    });
+});
+
+describe('invitations and answers as text', () => {
+    const offer = { type: 'offer' as const, sdp: 'v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\na=candidate:1 1 udp 1 192.168.1.2 5000 typ host\r\n'.repeat(8) };
+
+    it('reads back what it wrote, whatever a chat did to the spaces', async () => {
+        const code = await encodeCode('invite', offer);
+        expect(code.startsWith('oj-invite-1.')).toBe(true);
+        expect(code.length).toBeLessThan(offer.sdp.length);
+        const spaced = code.replace(/(.{20})/g, '$1\n  ');
+        expect(await decodeCode('invite', spaced)).toEqual(offer);
+    });
+
+    it('says what is wrong with a text that is not one', async () => {
+        const answer = await encodeCode('answer', { type: 'answer', sdp: 'v=0\r\n' });
+        await expect(decodeCode('invite', answer)).rejects.toThrow('This is an answer, not an invitation');
+        await expect(decodeCode('answer', await encodeCode('invite', offer))).rejects.toThrow('This is an invitation, not an answer');
+        await expect(decodeCode('invite', 'hello')).rejects.toThrow('should start with oj-invite-1.');
+        const code = await encodeCode('invite', offer);
+        await expect(decodeCode('invite', code.slice(0, -10))).rejects.toThrow('cut short or changed');
+        await expect(decodeCode('invite', 'oj-invite-1.' + 'A'.repeat(40_000))).rejects.toThrow('too long');
+        // An answer dressed as an offer is refused.
+        const dressed = await encodeCode('invite', { type: 'answer', sdp: 'v=0' });
+        await expect(decodeCode('invite', dressed)).rejects.toThrow('cut short or changed');
+    });
+});
+
+describe('the store of the link', () => {
+    afterEach(() => vi.restoreAllMocks());
+
+    /** One attempt at a channel, opened by the test. */
+    function fakeAttempt() {
+        let open!: (channel: PeerChannel) => void;
+        const attempt = {
+            open: new Promise<PeerChannel>((resolve) => (open = resolve)),
+            invite: vi.fn(async () => 'oj-invite-1.abc'),
+            accept: vi.fn(async (answer: string) => {
+                if (!answer.startsWith('oj-answer-1.')) throw new Error('This is not an Openjammer answer');
+            }),
+            join: vi.fn(async () => 'oj-answer-1.xyz'),
+            close: vi.fn(),
+        };
+        return { attempt, open: (channel: PeerChannel) => open(channel) };
+    }
+
+    it('invites, takes the answer, links, and leaves', async () => {
+        const engine = new FakeEngine();
+        const session = new CoreSession({ url: 'ws://fake', word: 'w', socket: engine.connect, reconnect: false });
+        await session.connect();
+        const store = createCoreRemoteStore(null);
+        const { attempt, open } = fakeAttempt();
+        const detach = attachCoreRemote(session, { store, presence: createCorePresenceStore(), socket: engine.connect, makeLink: () => attempt, storage: null });
+        await store.getState().invite();
+        expect(store.getState()).toMatchObject({ status: 'inviting', invitation: 'oj-invite-1.abc' });
+        await store.getState().acceptAnswer('nonsense');
+        expect(store.getState().detail).toBe('This is not an Openjammer answer');
+        await store.getState().acceptAnswer('oj-answer-1.ok');
+        const [peer, mine] = channelPair();
+        open(mine);
+        await until('connecting', () => store.getState().status === 'connecting');
+        peer.send('hello 1');
+        peer.send('here name="Bob" colour=#00ff00 at=- view=- chosen=-');
+        peer.send('synced');
+        await until('linked to Bob', () => store.getState().status === 'linked' && store.getState().peerName === 'Bob');
+        expect(store.getState().invitation).toBe('');
+        store.getState().leave();
+        expect(store.getState().status).toBe('off');
+        expect(attempt.close).toHaveBeenCalled();
+        detach();
+        session.close();
+    });
+
+    it('goes back to the start, saying why, when a pasted invitation is not one', async () => {
+        const engine = new FakeEngine();
+        const session = new CoreSession({ url: 'ws://fake', word: 'w', socket: engine.connect, reconnect: false });
+        const store = createCoreRemoteStore(null);
+        const { attempt } = fakeAttempt();
+        attempt.join.mockRejectedValueOnce(new Error('This is not an Openjammer invitation'));
+        const detach = attachCoreRemote(session, { store, presence: createCorePresenceStore(), makeLink: () => attempt, storage: null });
+        await store.getState().join('hello');
+        expect(store.getState()).toMatchObject({ status: 'off', detail: 'This is not an Openjammer invitation' });
+        await store.getState().join('oj-invite-1.ok');
+        expect(store.getState()).toMatchObject({ status: 'answering', answer: 'oj-answer-1.xyz', detail: null });
+        detach();
+        expect(store.getState().status).toBe('off');
+    });
+
+    it('keeps the setting in this browser, on unless turned off', () => {
+        const kept = new Map<string, string>();
+        const storage = { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v) };
+        expect(readRemoteSettings(storage)).toEqual({ holdUnpinnedKinds: true });
+        const store = createCoreRemoteStore(storage);
+        const session = new CoreSession({ url: 'ws://fake', word: 'w', socket: new FakeEngine().connect, reconnect: false });
+        const detach = attachCoreRemote(session, { store, storage });
+        store.getState().setHoldUnpinnedKinds(false);
+        expect(JSON.parse(kept.get(REMOTE_SETTINGS_KEY)!)).toEqual({ holdUnpinnedKinds: false });
+        expect(readRemoteSettings(storage)).toEqual({ holdUnpinnedKinds: false });
+        expect(readRemoteSettings({ getItem: () => '{broken' })).toEqual({ holdUnpinnedKinds: true });
+        detach();
+    });
+});

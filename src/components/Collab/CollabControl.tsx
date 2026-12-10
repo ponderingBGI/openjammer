@@ -19,6 +19,8 @@
  * control shows who is here, lets you rename yourself (kept in this browser's
  * settings), and hands you the link that brings another page onto the engine.
  * There is nothing to host or join there: being on the engine is being in.
+ * Its "Across computers" section links the patch with a page on another
+ * computer, page to page (`RemoteLinkSection.tsx`, `core/coreRemote.ts`).
  *
  * Shape: a chip-sized trigger in the topbar's right cluster and a popover
  * Surface below it, built from oj-ui Fields, ListRows and a StatusPill. The
@@ -34,6 +36,7 @@ import { isCoreMode } from '../../core/coreSwitch';
 import { useCorePresence } from '../../core/corePresenceStore';
 import type { PeerPresence } from '../../collab/types';
 import { WebRTCSignaling } from './WebRTCSignaling';
+import { RemoteLinkSection } from './RemoteLinkSection';
 import './CollabControl.css';
 
 export function CollabControl() {
@@ -152,6 +155,7 @@ function CoreCollabControl() {
                             {peers.map((p) => (
                                 <ListRow className="collab-peer" key={p.peerId}>
                                     <PeerName peer={p} />
+                                    {p.remote && <Chip>remote</Chip>}
                                 </ListRow>
                             ))}
                             {peers.length === 0 && (
@@ -187,6 +191,8 @@ function CoreCollabControl() {
                             </p>
                         </>
                     )}
+
+                    {active && <RemoteLinkSection />}
                 </Surface>
             )}
         </div>

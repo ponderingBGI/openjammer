@@ -20,7 +20,7 @@ import type { Transport, TransportEvents, TransportFrame } from './Transport';
 import { decodeFrame, encodeFrame } from './Transport';
 
 /** Public STUN is a best-effort default; callers can provide controlled ICE infrastructure. */
-const DEFAULT_ICE: RTCIceServer[] = [{ urls: 'stun:stun.l.google.com:19302' }];
+export const DEFAULT_ICE: RTCIceServer[] = [{ urls: 'stun:stun.l.google.com:19302' }];
 const DEFAULT_ICE_GATHERING_TIMEOUT_MS = 8_000;
 
 export interface ManualWebRTCTransportOptions {
@@ -57,7 +57,7 @@ function decodeSignal(code: string): RTCSessionDescriptionInit {
     return JSON.parse(atob(code)) as RTCSessionDescriptionInit;
 }
 
-interface IceGatheringResult {
+export interface IceGatheringResult {
     candidateErrorCount: number;
     timedOut: boolean;
 }
@@ -72,7 +72,7 @@ interface ReadyWaiter {
  * manual signaling UI forever. Candidate errors are observations, not an
  * immediate terminal failure: host candidates can still support LAN peers.
  */
-function waitForIce(
+export function waitForIce(
     pc: RTCPeerConnection,
     timeoutMs: number,
     signal: AbortSignal,

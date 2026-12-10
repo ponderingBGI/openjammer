@@ -68,7 +68,7 @@ export function PresenceOverlay() {
                                 } as CSSProperties}
                             >
                                 {/* Whose choice it is, when their pointer is elsewhere. */}
-                                {named && <span className="presence-name presence-selection-label">{peer.name}</span>}
+                                {named && <span className="presence-name presence-selection-label">{label(peer)}</span>}
                             </div>
                         );
                     }),
@@ -98,13 +98,18 @@ export function PresenceOverlay() {
                             colour. Text stays a token, so it is legible
                             whatever colour they picked. */}
                         <span className="presence-name presence-cursor-label" style={{ '--peer-color': peer.color } as CSSProperties}>
-                            {peer.name}
+                            {label(peer)}
                         </span>
                     </div>
                 ) : null,
             )}
         </div>
     );
+}
+
+/** A person's name, and that they are on another computer when they are. */
+function label(peer: { name: string; remote?: boolean }): string {
+    return peer.remote ? `${peer.name} · remote` : peer.name;
 }
 
 /**
