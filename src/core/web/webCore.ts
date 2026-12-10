@@ -236,7 +236,9 @@ export async function startWebCore(example = FIRST_EXAMPLE): Promise<WebCore> {
         kinds: kindsKept,
         snapshot: async () => {
             const said = await ask({ type: 'snapshot' });
-            return { patch: said.patch ?? '', song: said.song ?? '' };
+            // As for a version: an engine that stopped gives no snapshot, and nothing is rendered of nothing.
+            if (said.patch === undefined) throw new Error(said.why ?? 'the engine gave no snapshot');
+            return { patch: said.patch, song: said.song ?? '' };
         },
         bytes: (hash) => desk.bytes(hash),
     });

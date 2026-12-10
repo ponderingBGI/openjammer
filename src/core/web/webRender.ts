@@ -23,7 +23,7 @@ export interface RenderSource {
     /** The engine's module: kept here, each worker gets a copy. */
     engine: ArrayBuffer;
     kinds: WebKind[];
-    /** The patch and the song the page plays now. */
+    /** The patch and the song the page plays now; rejects, with why, when the engine stopped. */
     snapshot(): Promise<{ patch: string; song: string }>;
     /** A blob's bytes from the project, checked against its hash; null when it does not hold them. */
     bytes(hash: string): Promise<Uint8Array | null>;
@@ -111,8 +111,15 @@ export function renderInPage(ask: RenderAsk, name: string, follow: RenderFollow 
     void (async () => {
         const from = source;
         if (!from) return fail('The engine in this page is not up yet.');
-        const { patch, song } = await from.snapshot();
+        let taken: { patch: string; song: string };
+        try {
+            taken = await from.snapshot();
+        } catch (error) {
+            // An engine that stopped gives no snapshot: the export says why, not an empty file.
+            return fail(error instanceof Error ? error.message : String(error));
+        }
         if (ended) return;
+        const { patch, song } = taken;
         // The bytes the patch and the song name, each a copy of its own to hand over.
         const blobs: Record<string, Uint8Array> = {};
         for (const hash of namedBlobs(patch + song).keys()) {
