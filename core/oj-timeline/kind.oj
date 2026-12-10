@@ -10,3 +10,4 @@ out audio stream formats=2
 out gain  value
 out pan   value
 out muted value
+out level value

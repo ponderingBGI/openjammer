@@ -926,7 +926,7 @@ impl Runner for Sandbox {
             Target::Track(connected) => {
                 let node = &self.node_ids[step.node as usize];
                 // Inputs: clock, input, arm. Outputs: notes, recording, start,
-                // stop, audio, gain, pan, muted.
+                // stop, audio, gain, pan, muted, level.
                 let input = step.ins.get(1).map_or(&[][..], |i| io.events(i));
                 // Copied, so that the output can be written while it is read:
                 // at most one block's events, on the stack.
@@ -1037,7 +1037,12 @@ impl Sandbox {
     fn give_mix(&self, step: &Step, io: &mut Io<'_>) {
         let node = &self.node_ids[step.node as usize];
         let mix = self.timeline.mix(node);
-        let values = [(5, mix.gain), (6, mix.pan), (7, mix.muted as u8 as f32)];
+        let values = [
+            (5, mix.gain),
+            (6, mix.pan),
+            (7, mix.muted as u8 as f32),
+            (8, mix.level()),
+        ];
         for (at, value) in values {
             if let Some(slot @ Slot::Value(_)) = step.outs.get(at).copied() {
                 io.set_value(slot, value);

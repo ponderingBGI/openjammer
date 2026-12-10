@@ -123,17 +123,20 @@ describe('AutomationLaneView on the core', () => {
         expect(view.container.textContent).toContain('cutoff');
     });
 
-    it('says on a tinted pill that an Off lane is not played, and steps its line back', () => {
+    it('says Off on a tinted pill, why in its hover hint, and steps its line back', () => {
         const view = renderLane({ id: 'cut', ref: 'lead-lp.cutoff', param: 0, state: 'Off', points: [{ tick: 0, value: 100 }] });
         const pill = view.container.querySelector('.arrangement-automation__status')!;
         expect(pill.classList.contains('oj-status-pill')).toBe(true);
-        expect(pill.textContent).toBe('Off: not played');
+        expect(pill.textContent).toBe('Off');
+        expect(pill.getAttribute('title')).toBe('Off: drawn and kept, but not played');
         expect(view.container.querySelector('.arrangement-automation__field')!.classList.contains('is-off')).toBe(true);
     });
 
-    it('says why a lane is not heard when the wire wins', () => {
+    it('says Wired on the pill when the wire wins, and why in its hover hint', () => {
         const view = renderLane({ id: 'vol', ref: 'lead-out.volume', param: 0, state: 'Play', points: [{ tick: 0, value: 0.5 }] });
-        expect(view.container.querySelector('.arrangement-automation__status')!.textContent).toBe('Wired: the wire wins');
+        const pill = view.container.querySelector('.arrangement-automation__status')!;
+        expect(pill.textContent).toBe('Wired');
+        expect(pill.getAttribute('title')).toBe('Wired: the wire wins, so this lane is not heard');
     });
 
     it('moves a point as one step of undo, through the arrangement the core\'s song follows', () => {

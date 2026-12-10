@@ -162,6 +162,47 @@ describe('the handles over a clip of sound', () => {
         expect(clipNow().fadeOut).toEqual({ lengthTick: 60 });
     });
 
+    it('keep overlapping fades the song holds, and move them a step at a time', () => {
+        // A clip of 1,920 ticks with two fades of 1,200: the song may hold them.
+        useArrangementStore.getState().apply({ kind: 'setClipFades', clipId: 'clip-1', fadeIn: { lengthTick: 1_200 }, fadeOut: { lengthTick: 1_200 } });
+        shape();
+        const fadeIn = screen.getByRole('slider', { name: 'Fade in of Loop' });
+        expect(fadeIn.getAttribute('aria-valuemax')).toBe('1200');
+        fireEvent.keyDown(fadeIn, { key: 'ArrowLeft' });
+        expect(clipNow().fadeIn).toEqual({ lengthTick: 1_140 });
+        // It does not grow further into the other one.
+        cleanup();
+        shape();
+        fireEvent.keyDown(screen.getByRole('slider', { name: 'Fade out of Loop' }), { key: 'ArrowLeft' });
+        expect(clipNow().fadeOut).toEqual({ lengthTick: 1_200 });
+    });
+
+    it('leave a drag as it is when a second pointer presses a handle', () => {
+        shape();
+        const handle = screen.getByRole('slider', { name: 'Fade in of Loop' });
+        vi.spyOn(handle.parentElement!, 'getBoundingClientRect').mockReturnValue({ left: 100, right: 292, top: 0, bottom: 64, width: 192, height: 64, x: 100, y: 0, toJSON: () => ({}) } as DOMRect);
+        fireEvent.pointerDown(handle, { button: 0, pointerId: 5, clientX: 100, clientY: 20 });
+        fireEvent.pointerMove(window, { pointerId: 5, clientX: 148, clientY: 20 });
+        // A second finger presses the gain line and lets go without moving.
+        const line = screen.getByRole('slider', { name: 'Gain of Loop' });
+        fireEvent.pointerDown(line, { button: 0, pointerId: 6, clientX: 50, clientY: 30 });
+        fireEvent.pointerUp(window, { pointerId: 6, clientX: 50, clientY: 30 });
+        expect(clipNow().fadeIn).toEqual({ lengthTick: 480 });
+        fireEvent.pointerUp(window, { pointerId: 5, clientX: 148, clientY: 20 });
+        expect(clipNow().fadeIn).toEqual({ lengthTick: 480 });
+        expect(useHistoryStore.getState().cursor).toBe(1);
+    });
+
+    it('take Enter on a fade for its curve, and let nothing else have it', () => {
+        useArrangementStore.getState().apply({ kind: 'setClipFade', clipId: 'clip-1', edge: 'in', fade: { lengthTick: 480 } });
+        const outside = vi.fn();
+        render(<div onKeyDown={outside}><ClipShapeView clip={clipNow()} left={0} width={192} height={64} top={18} pxPerTick={0.1} ppq={960} bpm={120} selected name="Loop" /></div>);
+        const taken = !fireEvent.keyDown(screen.getByRole('slider', { name: 'Fade in of Loop' }), { key: 'Enter' });
+        expect(taken).toBe(true);
+        expect(outside).not.toHaveBeenCalled();
+        expect(clipNow().fadeIn).toEqual({ lengthTick: 480, shape: 'constantPower' });
+    });
+
     it('draw the fades always, and leave a locked clip as it is', () => {
         const { container } = shape({ ...CLIP, fadeIn: { lengthTick: 480 }, locked: true }, false);
         expect(container.querySelectorAll('.arrangement-clip-shape__cut')).toHaveLength(1);
@@ -207,6 +248,47 @@ describe('a sound dropped on a track', () => {
         expect(await dropSoundOnTrack('track-2', 0, { file })).toBe('noise.mp3 could not go into the song: not a WAV file');
         setSongTransportDriver(null);
         expect(await dropSoundOnTrack('track-2', 0, { file })).toMatch(/on the core/);
+    });
+
+    it('says why when bringing a sound in fails outright, and the next one still comes in', async () => {
+        setSongTransportDriver(driver(async () => { throw new Error('the file could not be read'); }));
+        const file = new File([new Uint8Array(4)], 'broken.wav');
+        expect(await dropSoundOnTrack('track-2', 0, { file })).toBe('broken.wav could not go into the song: the file could not be read');
+        setSongTransportDriver(driver(async () => SOUND));
+        expect(await dropSoundOnTrack('track-2', 0, { blob: SOUND.blob! })).toEqual({ clipId: expect.any(String), endTick: 1_920 });
+    });
+
+    it('puts nothing in a song opened while the sound was brought in', async () => {
+        let bring: (source: AudioSource) => void = () => undefined;
+        setSongTransportDriver(driver(() => new Promise((resolve) => { bring = resolve; })));
+        const dropped = dropSoundOnTrack('track-2', 0, { blob: SOUND.blob! });
+        // Another song, with a track of the same name, opens before the sound is in.
+        const other = structuredClone(ARRANGEMENT);
+        other.name = 'Another';
+        useArrangementStore.getState().setArrangement(other);
+        bring(SOUND);
+        expect(await dropped).toBeNull();
+        expect(useArrangementStore.getState().arrangement!.tracks[1]!.clips).toEqual([]);
+    });
+
+    it('waits for a held drag to end, then brings in each of two drops of the same bytes', async () => {
+        const other: AudioSource = { ...SOUND, id: `src:audio:${'cd'.repeat(32)}`, assetId: 'cd'.repeat(32), name: 'Kick', frames: 24_000 };
+        setSongTransportDriver(driver(async () => other));
+        const store = useArrangementStore.getState();
+        store.beginGesture('Clip gain');
+        store.previewGesture({ kind: 'setClipGain', clipId: 'clip-1', gain: 0.5 });
+        const first = dropSoundOnTrack('track-2', 0, { blob: other.blob! });
+        const second = dropSoundOnTrack('track-2', 960, { blob: other.blob! });
+        await new Promise((resolve) => setTimeout(resolve, 120));
+        // Nothing went in while the drag is held.
+        expect(useArrangementStore.getState().arrangement!.tracks[1]!.clips).toEqual([]);
+        useArrangementStore.getState().commitGesture();
+        const made = [await first, await second];
+        expect(made).toEqual([{ clipId: expect.any(String), endTick: 960 }, { clipId: expect.any(String), endTick: 1_920 }]);
+        const arr = useArrangementStore.getState().arrangement!;
+        expect(arr.tracks[1]!.clips.map((clip) => clip.id)).toEqual(made.map((item) => (item as { clipId: string }).clipId));
+        expect(Object.keys(arr.sources!)).toEqual([SOUND.id, other.id]);
+        expect(arr.tracks[0]!.clips[0]!.gain).toBe(0.5);
     });
 });
 

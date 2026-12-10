@@ -30,7 +30,10 @@ A track's gain and pan are the song's: its `track` node holds `gain` (linear, 0 
 track is muted or another track is soloed and it is not). On the canvas a track's strip is its
 sound through an `audio.pan` into an `audio.out`, with those three wired into the pan's `pan`
 and the output's `volume` and `mute`, so the strip can be seen and changed like any other
-node. A track made here gets its strip with it; a track made before the mixer was on the core
+node. An output that other sounds reach too (two tracks into an `audio.mix`) is a bus: there
+the strip is an `audio.pan` and an `audio.gain` on the track's own sound before it joins the
+others, driven by the track node's `pan` and `level` (its gain, or 0 while it is not heard)
+and gliding at the fader's pace (`glide=0.01`), and the bus is left as it is; such a track's meter stays dark, as it has no output of its own. A track made here gets its strip with it; a track made before the mixer was on the core
 gets it on the first change of its mix, and the volume its output was set to becomes the
 track's gain. The output's fader and the pan glide over 10 ms, so a change while the song
 plays does not click. Solo is solo in place, as before: several tracks may be soloed, and a
@@ -84,9 +87,13 @@ stopped too (the value at the playhead). `oj render` plays it the same way.
 
 Who wins: a lane that plays wins over the value set by hand on the canvas (as a DAW's Read
 mode); a lane set Off, or taken away, gives the input back the value it holds on the patch.
-A wire wins over a lane: a lane of a wired input is not heard, the lane says so on a tinted
-pill, and `oj check` notes it. An Off lane is drawn with a dashed line and says "Off: not
-played" on the same pill. Two lanes of one input: the first by id plays.
+A wire wins over a lane: a lane of a wired input is not heard, the lane says "Wired" on a
+tinted pill (why is its hover hint), and `oj check` notes it. An Off lane is drawn with a
+dashed line and says "Off" on the same pill. Two lanes of one input: the first by id plays.
+A lane of a track's gain or pan moves the track node's `gain`, `level` and `pan`, so the
+track's strip follows it wherever the strip is (an output of its own, or a pan and gain before
+a shared bus), at the strip's own pace; the strip's inputs are wired from the track node, so
+the parameter menu does not offer them and a lane of one is not heard.
 
 Not on the core: writing automation while playing (Write, Touch, Latch: the states are kept
 in the song, Write as Off and Touch and Latch as Play, as the old app kept them), curves other

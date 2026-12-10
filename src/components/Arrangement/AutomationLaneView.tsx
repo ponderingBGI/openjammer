@@ -11,6 +11,9 @@ import { timebase } from '../../song/time';
 export const AUTOMATION_LANE_HEIGHT = 96;
 const LANE_HEIGHT = AUTOMATION_LANE_HEIGHT;
 
+/** What an Off lane's pill says when hovered. */
+const LANE_OFF = 'Off: drawn and kept, but not played';
+
 export function AutomationLaneView({ arrangement, track, lane, pxPerTick }: { arrangement: Arrangement; track: ArrangementTrack; lane: AutomationLane; pxPerTick: number }) {
     const descriptor = descriptorForLane(arrangement, lane);
     const params = useMemo(() => addressableTrackParams(arrangement, track), [arrangement, track]);
@@ -45,6 +48,8 @@ export function AutomationLaneView({ arrangement, track, lane, pxPerTick }: { ar
     }).join(' ') : '';
     const live = evaluateAutomation(lane.points, playheadTick, lane.interp) ?? descriptor.default;
     const off = lane.state === 'Off';
+    const reason = descriptor.status ?? (off ? LANE_OFF : undefined);
+    const pill = reason ? { word: reason.split(':')[0]!, hint: reason } : null;
     return (
         <>
             <div className="arrangement-automation__header">
@@ -89,8 +94,8 @@ export function AutomationLaneView({ arrangement, track, lane, pxPerTick }: { ar
             >
                 <span className="arrangement-automation__default" aria-hidden="true" style={{ top: yFor(descriptor.default) }} />
                 <svg className="arrangement-automation__curve" aria-hidden="true"><path d={path} /></svg>
-                {/* Why the lane is not heard, in words on a tinted pill: Off, or a target it cannot move. */}
-                {(descriptor.status || off) && <StatusPill status={descriptor.status ? 'warn' : 'idle'} className="arrangement-automation__status">{descriptor.status ?? 'Off: not played'}</StatusPill>}
+                {/* Why the lane is not heard, in a word on a tinted pill (Off, or a target it cannot move); the rest is its hover hint. */}
+                {pill && <StatusPill status={descriptor.status ? 'warn' : 'idle'} className="arrangement-automation__status" title={pill.hint}>{pill.word}</StatusPill>}
                 {lane.points.map((point) => <button
                     key={point.tick}
                     type="button"

@@ -138,6 +138,30 @@ describe('what a lane can move on the core', () => {
         expect(cutoff.status).toBeUndefined();
     });
 
+    it('leaves out a strip\'s inputs on a shared bus, which the track\'s mix drives: a lane of its gain or pan moves them', () => {
+        const bus = docFromLines([
+            'node lead timeline.track',
+            'node lead-voice audio.poly',
+            'node lead-pan audio.pan',
+            'node lead-gain audio.gain',
+            'node bus audio.mix',
+            'node out audio.out',
+            'wire lead.notes -> lead-voice.notes',
+            'wire lead-voice.audio -> lead-pan.audio',
+            'wire lead-pan.audio -> lead-gain.audio',
+            'wire lead.pan -> lead-pan.pan',
+            'wire lead.level -> lead-gain.gain',
+            'wire lead-gain.audio -> bus.a',
+            'wire bus.audio -> out.audio',
+        ]);
+        const refs = coreTrackParams(bus, KINDS, { ...SONG.tracks[0]!, automation: [] }).map((p) => p.ref);
+        expect(refs.slice(0, 2)).toEqual(['lead:output:gain', 'lead:output:pan']);
+        expect(refs).not.toContain('lead-gain.gain');
+        expect(refs).not.toContain('lead-pan.pan');
+        expect(refs).toContain('lead-voice.level');
+        expect(laneTrouble(bus, KINDS, 'lead-gain.gain')).toBe('Wired: the wire wins, so this lane is not heard');
+    });
+
     it('lists a lane\'s target the track\'s sound does not reach, with why it is not heard', () => {
         const track = { ...SONG.tracks[0]!, automation: [
             { id: 'a', ref: 'other.cutoff', param: 0, points: [] },
@@ -146,9 +170,9 @@ describe('what a lane can move on the core', () => {
         ] };
         const params = coreTrackParams(PATCH, KINDS, track);
         expect(params.find((p) => p.ref === 'other.cutoff')?.status).toBeUndefined();
-        expect(params.find((p) => p.ref === 'lead-out.volume')?.status).toBe('Wired: the wire wins');
-        expect(params.find((p) => p.ref === 'gone.cutoff')?.status).toBe('Node gone');
-        expect(laneTrouble(PATCH, KINDS, 'lead-lp.audio')).toBe('Not a number input');
+        expect(params.find((p) => p.ref === 'lead-out.volume')?.status).toBe('Wired: the wire wins, so this lane is not heard');
+        expect(params.find((p) => p.ref === 'gone.cutoff')?.status).toBe('Gone: its node is not in the patch');
+        expect(laneTrouble(PATCH, KINDS, 'lead-lp.audio')).toBe('Not a number: this lane moves only a number value input');
         expect(laneTrouble(PATCH, KINDS, 'gain')).toBeNull();
     });
 

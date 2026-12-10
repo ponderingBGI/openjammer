@@ -873,8 +873,13 @@ export function attachCoreSong(session: CoreSession): () => void {
     let tookWaiting: Array<{ track: string; clip: string; source: string; made: boolean }> = [];
     /** Sound sources the engine made since its last `took`: a take made the one it names only if it is among them. */
     const soundsMade = new Set<string>();
-    /** A fader or pan moved while song ops were on their way: what it moved to is sent once they are answered. */
-    let levelsDue = false;
+    /**
+     * A fader or pan moved while song ops were on their way: what it moved
+     * to is sent once they are answered. This is the arrangement before the
+     * first move held back, so that the send sees every track whose mix
+     * moved since, and gives a track without a strip its strip.
+     */
+    let levelsDue: Arrangement | null = null;
 
     const transportNode = (): string | null => firstTransport(session.patch);
 
@@ -929,9 +934,10 @@ export function attachCoreSong(session: CoreSession): () => void {
             if (disposed) return;
             if (why) useArrangementStore.setState({ transportError: why });
             if (inflight === 0 && levelsDue) {
-                levelsDue = false;
+                const before = levelsDue;
+                levelsDue = null;
                 const arr = store.getState().arrangement;
-                if (arr) send(arr);
+                if (arr) send(arr, before);
             }
             settle();
         });
@@ -971,21 +977,29 @@ export function attachCoreSong(session: CoreSession): () => void {
      */
     const giveStrips = (ids: readonly string[]) => {
         const names = followedNames();
-        let carried: Array<[string, number]> = [];
+        let carried: Array<[string, string, number]> = [];
         patchEdit(() => {
             const taken = new Set<string>();
             const lines: string[] = [];
             carried = [];
             for (const id of ids) {
                 const node = songId(id, names);
-                const edit = stripLines(session.patch, node, taken);
+                const edit = stripLines(session.patch, node, taken, session.kinds);
                 lines.push(...edit.lines);
                 const track = store.getState().arrangement?.tracks.find((item) => (item.id ?? item.ref) === id);
-                if (edit.carried !== undefined && track && track.gainDb === undefined) carried.push([node, edit.carried]);
+                if (edit.carried !== undefined && track && track.gainDb === undefined) carried.push([id, node, edit.carried]);
             }
             return lines;
         }, () => {
-            for (const [node, volume] of carried) say(`set ${node}.gain ${formatNumber(Math.max(0, Math.min(4, volume)))}`);
+            // A gain set while the edit was on its way (a fader moved) is the
+            // one the track keeps: the output's old volume is carried only
+            // into a track that still has no gain of its own.
+            const now = store.getState().arrangement;
+            for (const [id, node, volume] of carried) {
+                const track = now?.tracks.find((item) => (item.id ?? item.ref) === id);
+                if (!track || track.gainDb !== undefined) continue;
+                say(`set ${node}.gain ${formatNumber(Math.max(0, Math.min(4, volume)))}`);
+            }
         });
     };
 
@@ -1357,7 +1371,7 @@ export function attachCoreSong(session: CoreSession): () => void {
             // still one step of undo.
             if (state.isGestureOpen()) {
                 if (state.arrangement && onlyLevelsMoved(before.arrangement, state.arrangement)) {
-                    if (inflight > 0) levelsDue = true;
+                    if (inflight > 0) levelsDue ??= before.arrangement;
                     else send(state.arrangement, before.arrangement);
                 }
                 return;

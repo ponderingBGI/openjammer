@@ -181,7 +181,7 @@ describe.skipIf(SKIP)('automation on a served patch', () => {
         await until('the second lane in the song', () => lanes().length === 2);
         const arr = useArrangementStore.getState().arrangement!;
         const lane = arr.tracks[0]!.automation!.find((l) => l.id === 'wired')!;
-        expect(descriptorForLane(arr, lane)?.status).toBe('Wired: the wire wins');
+        expect(descriptorForLane(arr, lane)?.status).toBe('Wired: the wire wins, so this lane is not heard');
         const check = spawnSync(OJ!, ['check', patchFile], { cwd: dir, env: engineEnv({ OJ_STORE: '' }), encoding: 'utf8' });
         expect(`${check.stdout}${check.stderr}`).toContain('lane wired moves hp.cutoff, which is wired: the wire wins');
         useArrangementStore.getState().undo();

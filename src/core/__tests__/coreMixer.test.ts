@@ -7,8 +7,8 @@
 
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Arrangement } from '../../song/types';
-import { dbFromGain, gainFromDb, meterOutputs, mixChanged, onlyLevelsMoved, soundOut, stripLines, stripOutputs, trackStrip } from '../coreMixer';
-import { applyOp, cloneDoc, docFromLines, parseOp, type CoreDoc } from '../protocol';
+import { dbFromGain, gainFromDb, meterOutputs, mixChanged, onlyLevelsMoved, sharedOut, soundOut, stripLines, stripOutputs, trackStrip } from '../coreMixer';
+import { applyOp, cloneDoc, docFromLines, parseOp, splitRef, type CoreDoc, type Kind, type KindPort } from '../protocol';
 import { trackPatchLines } from '../coreSong';
 import { setSongNames } from '../coreSongNotes';
 
@@ -58,7 +58,7 @@ describe('the mixer on the core', () => {
     });
 
     it('gives a track made before the mixer its strip, keeping its sound path and carrying its output\'s volume', () => {
-        expect(trackStrip(OLD, 'lead')).toEqual({ out: null, pan: null });
+        expect(trackStrip(OLD, 'lead')).toEqual({ out: null, pan: null, stage: null });
         expect(soundOut(OLD, 'lead')).toBe('lead-out');
         const edit = stripLines(OLD, 'lead');
         expect(edit).toEqual({
@@ -75,7 +75,7 @@ describe('the mixer on the core', () => {
             carried: 0.5,
         });
         const made = apply(OLD, edit.lines);
-        expect(trackStrip(made, 'lead')).toEqual({ out: 'lead-out', pan: 'lead-pan' });
+        expect(trackStrip(made, 'lead')).toEqual({ out: 'lead-out', pan: 'lead-pan', stage: null });
         // Made once: asked again, nothing.
         expect(stripLines(made, 'lead')).toEqual({ lines: [] });
     });
@@ -130,6 +130,125 @@ describe('the mixer on the core', () => {
         expect(onlyLevelsMoved(ARR, { ...ARR, tracks: [{ ...ARR.tracks[0]!, gainDb: -3, clips: [] }, ARR.tracks[1]!] })).toBe(false);
         expect(onlyLevelsMoved(ARR, ARR)).toBe(false);
         expect(onlyLevelsMoved(null, ARR)).toBe(false);
+    });
+
+    it('gives both of a track\'s paths their strip: its instrument\'s output and its recorded sound\'s', () => {
+        // Made before the mixer: the voice into one output, the track's own sound into another, both at half.
+        const two = apply(OLD, ['node lead-sound audio.out volume=0.5', 'wire lead.audio -> lead-sound.audio']);
+        const edit = stripLines(two, 'lead');
+        expect(edit.carried).toBe(0.5);
+        const patch = apply(two, edit.lines);
+        for (const out of ['lead-out', 'lead-sound']) {
+            expect(patch.wires.get(`${out}.volume`)).toBe('lead.gain');
+            expect(patch.wires.get(`${out}.mute`)).toBe('lead.muted');
+            expect(patch.nodes.get(out)!.sets.has('volume')).toBe(false);
+            // Each through a pan of its own that the track drives.
+            const pan = splitRef(patch.wires.get(`${out}.audio`)!)[0];
+            expect(patch.nodes.get(pan)!.kind).toBe('audio.pan');
+            expect(patch.wires.get(`${pan}.pan`)).toBe('lead.pan');
+        }
+        expect(stripOutputs(patch, 'lead').sort()).toEqual(['lead-out', 'lead-sound']);
+        // Both done: nothing more to make.
+        expect(stripLines(patch, 'lead')).toEqual({ lines: [] });
+        // A strip on one path already: only the other is made.
+        const half = apply(two, ['unset lead-out.volume', 'wire lead.gain -> lead-out.volume', 'wire lead.muted -> lead-out.mute', 'node p audio.pan', 'unwire lead-out.audio', 'wire lead-voice.audio -> p.audio', 'wire p.audio -> lead-out.audio', 'wire lead.pan -> p.pan']);
+        const rest = stripLines(half, 'lead');
+        expect(rest.lines).toContain('wire lead.gain -> lead-sound.volume');
+        expect(rest.lines.some((line) => line.includes('lead-out'))).toBe(false);
+    });
+
+    it('names every track when a soloed track is put back or taken away', () => {
+        const a = { id: 'a', ref: 'a', clips: [] };
+        const b = { id: 'b', ref: 'b', clips: [] };
+        const c = { id: 'c', ref: 'c', clips: [], solo: true };
+        const without: Arrangement = { ...ARR, tracks: [a, b] };
+        const withSolo: Arrangement = { ...ARR, tracks: [a, b, c] };
+        // An undone removal puts the soloed track back: a and b are left out now.
+        expect(mixChanged(without, withSolo)).toEqual(['a', 'b', 'c']);
+        // Its removal lets them be heard again.
+        expect(mixChanged(withSolo, without)).toEqual(['a', 'b']);
+        // A track put back unsoloed changes nobody's mix.
+        expect(mixChanged(without, { ...ARR, tracks: [a, b, { id: 'd', ref: 'd', clips: [] }] })).toEqual([]);
+    });
+
+    it('puts the strip of a track whose output is a bus on its own sound, and leaves the bus as it is', () => {
+        // Two tracks' voices into one mix and one output, set to half.
+        const BUS = docFromLines([
+            'node clock ctl.transport autoplay=0',
+            'node lead timeline.track', 'node lead-voice audio.poly',
+            'node bass timeline.track', 'node bass-voice audio.poly',
+            'node lfo ctl.lfo',
+            'node bus audio.mix', 'node out audio.out volume=0.5',
+            'wire clock.beat -> lead.clock', 'wire clock.beat -> bass.clock',
+            'wire lead.notes -> lead-voice.notes', 'wire bass.notes -> bass-voice.notes',
+            'wire lfo.value -> lead-voice.level',
+            'wire lead-voice.audio -> bus.a', 'wire bass-voice.audio -> bus.b',
+            'wire bus.audio -> out.audio',
+        ]);
+        const port = (name: string, flow: KindPort['flow']): KindPort => ({ name, flow, type: flow === 'stream' ? 'audio' : 'number' });
+        const kind = (id: string, ins: KindPort[], outs: KindPort[]): [string, Kind] => [id, { id, dir: null, in: ins, out: outs }];
+        const kinds = new Map([
+            kind('audio.poly', [port('notes', 'event'), port('level', 'value')], [port('audio', 'stream')]),
+            kind('audio.mix', [port('a', 'stream'), port('b', 'stream')], [port('audio', 'stream')]),
+            kind('ctl.lfo', [], [port('value', 'value')]),
+        ]);
+        expect(soundOut(BUS, 'lead', kinds)).toBe('out');
+        expect(sharedOut(BUS, 'lead', 'out', kinds)).toBe(true);
+        const edit = stripLines(BUS, 'lead', new Set(), kinds);
+        expect(edit).toEqual({ lines: [
+            'node lead-pan audio.pan', 'node lead-gain audio.gain glide=0.01',
+            'unwire bus.a',
+            'wire lead-voice.audio -> lead-pan.audio', 'wire lead-pan.audio -> lead-gain.audio',
+            'wire lead-gain.audio -> bus.a',
+            'wire lead.pan -> lead-pan.pan', 'wire lead.level -> lead-gain.gain',
+        ] });
+        let patch = apply(BUS, edit.lines);
+        // The bus is the other track's too: its output keeps its own volume, mute and input.
+        expect(patch.nodes.get('out')!.sets.get('volume')).toBe('0.5');
+        expect(patch.wires.has('out.volume')).toBe(false);
+        expect(patch.wires.has('out.mute')).toBe(false);
+        expect(patch.wires.get('out.audio')).toBe('bus.audio');
+        expect(patch.wires.get('bus.b')).toBe('bass-voice.audio');
+        expect(trackStrip(patch, 'lead')).toEqual({ out: null, pan: 'lead-pan', stage: 'lead-gain' });
+        // Made once: asked again, it has its strip.
+        expect(stripLines(patch, 'lead', new Set(), kinds)).toEqual({ lines: [] });
+        // The other track gets its own, beside it.
+        patch = apply(patch, stripLines(patch, 'bass', new Set(), kinds).lines);
+        expect(patch.wires.get('bus.b')).toBe('bass-gain.audio');
+        expect(patch.wires.get('bass-gain.gain')).toBe('bass.level');
+        // Neither meters the bus as its own.
+        const both: Arrangement = { ...ARR, tracks: [{ id: 'lead', ref: 'lead-voice', clips: [] }, { id: 'bass', ref: 'bass-voice', clips: [] }] };
+        expect(meterOutputs(patch, both)).toEqual(new Map());
+        // A source that is no track's (an oscillator into the mix) makes a bus too; a value wire does not.
+        const alone = docFromLines([
+            'node lead timeline.track', 'node lead-voice audio.poly', 'node lfo ctl.lfo', 'node osc audio.sine',
+            'node bus audio.mix', 'node out audio.out',
+            'wire lead.notes -> lead-voice.notes', 'wire lfo.value -> lead-voice.level',
+            'wire lead-voice.audio -> bus.a', 'wire bus.audio -> out.audio',
+        ]);
+        expect(sharedOut(alone, 'lead', 'out', kinds)).toBe(false);
+        expect(stripLines(alone, 'lead', new Set(), kinds).lines).toContain('wire lead.gain -> out.volume');
+        const joined = apply(alone, ['wire osc.audio -> bus.b']);
+        expect(sharedOut(joined, 'lead', 'out', kinds)).toBe(true);
+        expect(stripLines(joined, 'lead', new Set(), kinds).lines).toContain('wire lead.level -> lead-gain.gain');
+    });
+
+    it('gives no strip to a track that plays an instrument another track plays', () => {
+        // Two tracks' notes merged into one voice: its sound is neither's own to set apart.
+        const merged = docFromLines([
+            'node lead timeline.track', 'node bass timeline.track', 'node both notes.merge',
+            'node voice audio.poly', 'node out audio.out',
+            'wire lead.notes -> both.a', 'wire bass.notes -> both.b', 'wire both.notes -> voice.notes',
+            'wire voice.audio -> out.audio',
+        ]);
+        expect(soundOut(merged, 'lead')).toBe('out');
+        expect(sharedOut(merged, 'lead', 'out')).toBe(true);
+        expect(stripLines(merged, 'lead')).toEqual({ lines: [] });
+        expect(stripLines(merged, 'bass')).toEqual({ lines: [] });
+        // With the other track's notes gone, it is the lead's alone again.
+        const alone = apply(merged, ['unwire both.b']);
+        expect(sharedOut(alone, 'lead', 'out')).toBe(false);
+        expect(stripLines(alone, 'lead').lines).toContain('wire lead.gain -> out.volume');
     });
 
     it('meters each track from its strips\' outputs, by its ref and its id', () => {

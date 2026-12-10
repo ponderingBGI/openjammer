@@ -5,7 +5,9 @@
  * an output set to half); the other plays a recorded sound. A change of a
  * track's mix goes into the song, one step of undo; the old track gets its
  * strip on the canvas, and its output's volume is carried into the song; a
- * fader being dragged is sent as it moves; solo and mute reach the strips'
+ * third, also made before, shares a bus with another sound and gets its
+ * strip on its own sound, even when its fader moves while another edit of
+ * the song is on its way; a fader being dragged is sent as it moves; solo and mute reach the strips'
  * outputs through the track nodes' `muted`; the meters move while the song
  * plays; and `oj render` hears the mix.
  *
@@ -85,6 +87,17 @@ describe.skipIf(SKIP)('the mixer on a served patch', () => {
             'wire drums.gain -> drums-out.volume',
             'wire drums.muted -> drums-out.mute',
             'wire drums.pan -> drums-pan.pan',
+            // Keys, made before the mixer too, into a bus beside a hum (silent, so a render hears none of it).
+            'node keys timeline.track',
+            'node keys-voice audio.poly',
+            'node hum audio.sine level=0',
+            'node bus audio.mix',
+            'node bus-out audio.out volume=0.5',
+            'wire clock.beat -> keys.clock',
+            'wire keys.notes -> keys-voice.notes',
+            'wire keys-voice.audio -> bus.a',
+            'wire hum.audio -> bus.b',
+            'wire bus.audio -> bus-out.audio',
             '',
         ].join('\n'));
         // Ten seconds of a steady 0.5, kept beside the patch, on the drums for twenty beats.
@@ -96,6 +109,7 @@ describe.skipIf(SKIP)('the mixer on a served patch', () => {
             'node song song name="Mix" ppq=960',
             'node lead track name="Lead" order=0',
             'node drums track name="Drums" order=1',
+            'node keys track name="Keys" order=2',
             'node m midi name="Hold" len=19200',
             'node m.n0 note of="m" at=0 len=19200 key=60',
             'node lc clip track="lead" source="m" at=0 len=19200',
@@ -115,7 +129,7 @@ describe.skipIf(SKIP)('the mixer on a served patch', () => {
         await binding.idle();
         other = new CoreSession({ url, word, socket: (at) => new NodeSocket(at), reconnect: false });
         await other.connect();
-        await until('the song', () => useArrangementStore.getState().arrangement?.tracks.length === 2);
+        await until('the song', () => useArrangementStore.getState().arrangement?.tracks.length === 3);
         useHistoryStore.getState().clear();
     }, 90_000);
 
@@ -155,6 +169,45 @@ describe.skipIf(SKIP)('the mixer on a served patch', () => {
         // Undone, the song keeps the gain as it holds it, not as the dB it reads as (0.5000345).
         await until('the pan gone', () => !('pan' in trackSets('lead')));
         expect(trackSets('lead').gain).toBe('0.5');
+    });
+
+    it('gives a track on a shared bus its strip on its own sound, though its fader moves while another edit is on its way', async () => {
+        const store = useArrangementStore.getState();
+        const cursor = useHistoryStore.getState().cursor;
+        // A song edit is on its way when the fader moves: the move is held back until it is answered.
+        apply({ kind: 'setTrackMute', trackId: 'drums', mute: true });
+        store.beginGesture('Adjust track gain');
+        store.previewGesture({ kind: 'setTrackGain', trackId: 'keys', gainDb: -12 });
+        // Sent once the edit before it is answered, and the strip with it, before the hand is off the fader.
+        await until('the gain while dragging', () => trackSets('keys').gain === '0.2511886');
+        const patch = await until('the strip on the keys\' own sound', () => {
+            const p = patchNow();
+            return p.wires.get('keys-gain.gain') === 'keys.level' ? p : undefined;
+        });
+        expect(patch.nodes.get('keys-pan')!.kind).toBe('audio.pan');
+        expect(patch.nodes.get('keys-gain')!.kind).toBe('audio.gain');
+        // It glides at the output fader's pace, so a change does not click.
+        expect(patch.nodes.get('keys-gain')!.sets.get('glide')).toBe('0.01');
+        expect(patch.wires.get('keys-pan.audio')).toBe('keys-voice.audio');
+        expect(patch.wires.get('keys-gain.audio')).toBe('keys-pan.audio');
+        expect(patch.wires.get('bus.a')).toBe('keys-gain.audio');
+        expect(patch.wires.get('keys-pan.pan')).toBe('keys.pan');
+        // The bus is the hum's too: its output keeps its own volume and mute, and still hears the hum.
+        expect(patch.wires.get('bus.b')).toBe('hum.audio');
+        expect(patch.wires.get('bus-out.audio')).toBe('bus.audio');
+        expect(patch.wires.has('bus-out.volume')).toBe(false);
+        expect(patch.wires.has('bus-out.mute')).toBe(false);
+        expect(patch.nodes.get('bus-out')!.sets.get('volume')).toBe('0.5');
+        // Nothing carried: the bus's volume is not the keys' gain.
+        expect(trackSets('keys').gain).toBe('0.2511886');
+        expect(await value('keys.level')).toBe('0.2511886');
+        store.commitGesture();
+        expect(useHistoryStore.getState().cursor).toBe(cursor + 2);
+        // Muted, the level the keys' own gain stage is driven by is silence.
+        apply({ kind: 'setTrackMute', trackId: 'keys', mute: true });
+        await until('the keys silent', () => other.values.get('keys.level') === '0');
+        for (let i = 0; i < 3; i++) useArrangementStore.getState().undo();
+        await until('as it was', () => !('gain' in trackSets('keys')) && !('mute' in trackSets('keys')) && !('mute' in trackSets('drums')));
     });
 
     it('sends a fader as it is dragged, and the drag is one step of undo', async () => {
