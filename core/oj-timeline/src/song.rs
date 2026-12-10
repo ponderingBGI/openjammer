@@ -66,7 +66,9 @@ in name value text
 in colour value colour default=0,0,0,0
 in order value default=0 min=-1000000 max=1000000
 in mute value default=0 min=0 max=1
-in solo value default=0 min=0 max=1",
+in solo value default=0 min=0 max=1
+in gain value default=1 min=0 max=4 unit=x
+in pan value default=0 min=-1 max=1",
     "kind midi
 in name value text
 in len value default=3840 min=0 max=16777216 unit=ticks",
@@ -268,10 +270,10 @@ impl Curve {
         let x = x.clamp(0.0, 1.0);
         match self {
             Curve::Linear => x,
-            Curve::ConstantPower => (x * std::f32::consts::FRAC_PI_2).sin(),
+            Curve::ConstantPower => libm::sinf(x * std::f32::consts::FRAC_PI_2),
             Curve::Fast => 1.0 - (1.0 - x) * (1.0 - x),
             Curve::Slow => x * x,
-            Curve::Symmetric => 0.5 - 0.5 * (x * std::f32::consts::PI).cos(),
+            Curve::Symmetric => 0.5 - 0.5 * libm::cosf(x * std::f32::consts::PI),
         }
     }
 }
@@ -307,6 +309,12 @@ pub struct Audio {
 pub struct Track {
     /// Whether it is heard: not muted, and soloed when any track is.
     pub audible: bool,
+    /// Its level in the mix, from 0 to 4 (1 is as it is): what its
+    /// `timeline.track` node gives on its `gain` output.
+    pub gain: f32,
+    /// Where it sits in stereo, from -1 (left) to 1 (right): its node's
+    /// `pan` output.
+    pub pan: f32,
     /// Its notes in the order they start, by key where two start together.
     /// Empty when it is not heard.
     pub notes: Vec<Note>,
@@ -411,6 +419,8 @@ impl Song {
                     n.id.clone(),
                     Track {
                         audible,
+                        gain: number(n, "gain", 1.0).clamp(0.0, 4.0) as f32,
+                        pan: number(n, "pan", 0.0).clamp(-1.0, 1.0) as f32,
                         notes: Vec::new(),
                         audio: Vec::new(),
                     },
@@ -614,6 +624,20 @@ node c5 clip track=\"nobody\" source=\"m\"";
         assert_eq!(s.tracks["t2"].notes.len(), 1);
         let s = song(&format!("{base}\nset t1.mute 1"));
         assert!(s.tracks["t1"].notes.is_empty());
+    }
+
+    #[test]
+    fn a_track_keeps_its_place_in_the_mix() {
+        let s = song("node t track gain=0.5 pan=-0.25\nnode u track");
+        assert_eq!((s.tracks["t"].gain, s.tracks["t"].pan), (0.5, -0.25));
+        assert_eq!((s.tracks["u"].gain, s.tracks["u"].pan), (1.0, 0.0));
+        for bad in [
+            "node t track gain=5",
+            "node t track gain=-1",
+            "node t track pan=2",
+        ] {
+            assert!(read("s", bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

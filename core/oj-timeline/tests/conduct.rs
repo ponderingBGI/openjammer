@@ -1025,7 +1025,7 @@ fn an_audio_clip_plays_at_its_gain_through_its_fades_on_their_frames() {
     // Then the clip's gain, exactly.
     assert!(left[36_000..48_000].iter().all(|s| *s == 0.5));
     // The fade out, played backwards: its last frame is silent.
-    let quarter = |x: f32| 0.5 * (x * std::f32::consts::FRAC_PI_2).sin();
+    let quarter = |x: f32| 0.5 * libm::sinf(x * std::f32::consts::FRAC_PI_2);
     assert!(close(left[48_000], quarter(23_999.0 / 24_000.0)));
     assert!(close(left[59_999], quarter(0.5)), "{}", left[59_999]);
     assert_eq!(left[71_999], 0.0);
@@ -1105,4 +1105,36 @@ fn a_gain_changed_while_its_clip_plays_moves_there_without_a_jump() {
     // Played again from elsewhere, it starts at its gain.
     run.block(64, &[(0, Command::Seek(0.5))]);
     assert_eq!(run.sound[2_000].0, 0.5);
+}
+
+#[test]
+fn a_track_node_gives_the_mix_the_song_keeps() {
+    use oj_timeline::Mix;
+    let text = "node a track gain=0.25 pan=0.5\nnode b track solo=1\nnode c track solo=1 mute=1\n";
+    let song = oj_timeline::Song::from_patch(&oj_core::Patch::parse(text).unwrap());
+    let mut conductor = oj_timeline::Conductor::new();
+    conductor.set_song(song);
+    let mix = |node: &str| conductor.mix(node);
+    // a is left out by b's solo, at its own gain and pan still.
+    assert_eq!(
+        mix("a"),
+        Mix {
+            gain: 0.25,
+            pan: 0.5,
+            muted: true
+        }
+    );
+    assert_eq!(
+        mix("b"),
+        Mix {
+            gain: 1.0,
+            pan: 0.0,
+            muted: false
+        }
+    );
+    // Muted and soloed: muted.
+    assert!(mix("c").muted);
+    // No track of the song: as it is.
+    assert_eq!(mix("nobody"), Mix::default());
+    assert!(!Mix::default().muted && Mix::default().gain == 1.0);
 }

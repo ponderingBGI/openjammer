@@ -1401,6 +1401,7 @@ fn a_track_armed_by_its_transport_playing_does_not_play_what_it_records_over() {
 }
 
 #[test]
+#[allow(clippy::disallowed_methods)] // A cosine to check the curve against, not to make sound.
 fn a_render_plays_an_audio_clip_at_its_gain_through_its_fades() {
     let scratch = Scratch::new("audio-fades");
     let path = scratch.write(
@@ -1519,5 +1520,208 @@ fn a_client_brings_a_sound_kept_beside_the_patch_into_the_song() {
     assert!(
         !said.iter().any(|l| l.contains("cannot be played")),
         "{said:?}"
+    );
+}
+
+/// A patch with a transport at 120 BPM and two tracks, `a` and `b`, whose
+/// recorded sound goes through a pan of its own into an output of its own,
+/// as the page makes a track's strip: the track's `gain`, `pan` and `muted`
+/// wired to them. `a` is heard in mono (through `audio.mono`) and `b` in
+/// stereo.
+const MIXED: &str = "node t ctl.transport bpm=120\n\
+     node a timeline.track\nnode a-mono audio.mono\nnode a-pan audio.pan\nnode a-out audio.out\n\
+     wire a.audio -> a-mono.audio\nwire a-mono.audio -> a-pan.audio\nwire a-pan.audio -> a-out.audio\n\
+     wire a.gain -> a-out.volume\nwire a.muted -> a-out.mute\nwire a.pan -> a-pan.pan\n\
+     node b timeline.track\nnode b-pan audio.pan\nnode b-out audio.out\n\
+     wire b.audio -> b-pan.audio\nwire b-pan.audio -> b-out.audio\n\
+     wire b.gain -> b-out.volume\nwire b.muted -> b-out.mute\nwire b.pan -> b-pan.pan\n";
+
+/// A sound of a second, each sample `level`, kept as a WAV beside `patch`:
+/// its `blob:` constant.
+fn steady(patch: &Path, level: f32) -> String {
+    let wav = oj::wav::bytes(&[level; 48_000], 1, RATE).unwrap();
+    let hash = oj::blobs::put_in(&oj::blobs::own_dir(patch), &wav).unwrap();
+    format!("blob:{}:steady.wav", oj::hash::hex(&hash))
+}
+
+/// Render [`MIXED`] with track `a` playing a steady 0.5 and `b` a steady
+/// 0.25 for two beats from the start, the tracks' inputs as `a` and `b`
+/// say (`mute=1 gain=0.5` ...), and give the left and the right a beat in.
+fn mixed(name: &str, a: &str, b: &str) -> (f32, f32) {
+    let scratch = Scratch::new(name);
+    let path = scratch.write("p.oj", MIXED);
+    let (loud, soft) = (steady(&path, 0.5), steady(&path, 0.25));
+    scratch.write(
+        "p.oj.song",
+        &format!(
+            "node song song ppq=960\nnode a track {a}\nnode b track {b}\n\
+             node sa audio sound={loud} frames=48000 rate=48000 channels=1\n\
+             node sb audio sound={soft} frames=48000 rate=48000 channels=1\n\
+             node ca clip track=\"a\" source=\"sa\" at=0 len=1920\n\
+             node cb clip track=\"b\" source=\"sb\" at=0 len=1920\n"
+        ),
+    );
+    let loaded = oj::load(&path, &[]).unwrap();
+    let done = oj::render(&loaded, 1.5, RATE).unwrap();
+    assert!(done.notes.is_empty(), "{:?}", done.notes);
+    assert_eq!(done.channels, 2);
+    (done.samples[2 * 24_000], done.samples[2 * 24_000 + 1])
+}
+
+fn near(got: (f32, f32), want: (f32, f32)) {
+    let close = |a: f32, b: f32| (a - b).abs() < 1e-3;
+    assert!(
+        close(got.0, want.0) && close(got.1, want.1),
+        "{got:?} is not {want:?}"
+    );
+}
+
+/// The equal-power share of each side of a mono sound in the middle.
+const MIDDLE: f32 = std::f32::consts::FRAC_1_SQRT_2;
+
+#[test]
+fn a_track_is_heard_at_its_gain_in_decibels() {
+    // As they are: a in the middle at equal power, b's two sides whole.
+    near(
+        mixed("mix-unity", "", ""),
+        (0.5 * MIDDLE + 0.25, 0.5 * MIDDLE + 0.25),
+    );
+    // -6 dB on a, +6 dB on b, as the mixer writes them.
+    // 10^(-6/20) and 10^(6/20).
+    let (minus6, plus6) = (0.501_187_2f32, 1.995_262_3f32);
+    let got = mixed(
+        "mix-db",
+        &format!("gain={minus6}"),
+        &format!("gain={plus6}"),
+    );
+    let want = 0.5 * minus6 * MIDDLE + 0.25 * plus6;
+    near(got, (want, want));
+    // Silence at 0, and four times (+12 dB) at most.
+    near(mixed("mix-zero", "gain=0", "gain=0"), (0.0, 0.0));
+}
+
+#[test]
+fn a_track_is_panned_by_the_old_apps_law() {
+    // A mono track: all on one side at either end, 0.71 of it on each in
+    // the middle. b is muted, so only a is heard.
+    near(mixed("pan-left", "pan=-1", "mute=1"), (0.5, 0.0));
+    near(
+        mixed("pan-middle", "pan=0", "mute=1"),
+        (0.5 * MIDDLE, 0.5 * MIDDLE),
+    );
+    near(mixed("pan-right", "pan=1", "mute=1"), (0.0, 0.5));
+    // Half way left: the cosine and the sine of a sixteenth of a turn.
+    let (cos, sin) = (0.923_879_5, 0.382_683_4);
+    near(
+        mixed("pan-half", "pan=-0.5", "mute=1"),
+        (0.5 * cos, 0.5 * sin),
+    );
+    // A stereo track keeps both sides whole in the middle and turns the
+    // other side down as it goes: gone at either end.
+    near(mixed("balance-middle", "mute=1", "pan=0"), (0.25, 0.25));
+    near(mixed("balance-left", "mute=1", "pan=-1"), (0.25, 0.0));
+    near(mixed("balance-right", "mute=1", "pan=1"), (0.0, 0.25));
+    near(
+        mixed("balance-half", "mute=1", "pan=0.5"),
+        (0.25 * sin / MIDDLE, 0.25),
+    );
+}
+
+#[test]
+fn mute_silences_a_track_and_solo_silences_the_others() {
+    let a = (0.5 * MIDDLE, 0.5 * MIDDLE);
+    let b = (0.25, 0.25);
+    near(mixed("muted", "mute=1", "mute=1"), (0.0, 0.0));
+    assert_eq!(mixed("muted-exact", "mute=1", "mute=1"), (0.0, 0.0));
+    near(mixed("solo-b", "", "solo=1"), b);
+    near(mixed("solo-a", "solo=1", ""), a);
+    // Two soloed: both are heard.
+    near(
+        mixed("solo-both", "solo=1", "solo=1"),
+        (a.0 + b.0, a.1 + b.1),
+    );
+    // Muted and soloed: the mute wins, and the other is still left out
+    // because a track is soloed.
+    near(mixed("mute-solo", "solo=1 mute=1", ""), (0.0, 0.0));
+    near(mixed("mute-solo-other", "solo=1 mute=1", "solo=1"), b);
+}
+
+/// The largest step between two frames of one side of interleaved stereo.
+fn largest_step(samples: &[f32], side: usize) -> f32 {
+    let one: Vec<f32> = samples.iter().skip(side).step_by(2).copied().collect();
+    one.windows(2)
+        .map(|w| (w[1] - w[0]).abs())
+        .fold(0.0, f32::max)
+}
+
+#[test]
+fn a_change_of_the_mix_while_it_plays_does_not_click() {
+    let scratch = Scratch::new("mix-click");
+    let path = scratch.write("p.oj", MIXED);
+    let loaded = oj::parse(&path, MIXED, &[]).unwrap();
+    let program = oj_core::compile(&loaded.patch, &loaded.library.specs()).unwrap();
+    let hash = [7u8; 32];
+    let hex = oj::hash::hex(&hash);
+    let song = |a: &str| {
+        let text = format!(
+            "node song song ppq=960\nnode a track {a}\nnode b track mute=1\n\
+             node sa audio sound=blob:{hex}:s.wav frames=480000 rate=48000 channels=1\n\
+             node ca clip track=\"a\" source=\"sa\" at=0 len=19200\n"
+        );
+        oj::timeline::Song::from_patch(&oj_core::Patch::parse(&text).unwrap())
+    };
+    let mut player = oj::play::Player::new(program, &loaded.library, RATE).unwrap();
+    player.sandbox.timeline.set_song(song("pan=-1"));
+    // A full-scale steady sound, the worst case for a step.
+    player.sandbox.timeline.give_sound(
+        hash,
+        oj_timeline::conduct::Sound {
+            samples: vec![1.0f32; 480_000].into(),
+            channels: 1,
+            rate: RATE as f32,
+        },
+    );
+    player.prime();
+    let run = |player: &mut oj::play::Player, until: usize| {
+        player.sandbox.output.clear();
+        while player.done() < until {
+            player.advance(oj::BLOCK, &mut |_, _| {});
+        }
+        std::mem::take(&mut player.sandbox.output)
+    };
+    let before = run(&mut player, 12_000);
+    assert!(
+        (before[before.len() - 2] - 1.0).abs() < 1e-3,
+        "{}",
+        before[before.len() - 2]
+    );
+    // The fader's pace: silence to full in 10 ms, at most this a frame.
+    let pace = 1.0 / (0.01 * RATE as f32) + 1e-6;
+    let mut at = 12_000;
+    for change in [
+        "pan=-1 gain=0.25",
+        "pan=1 gain=0.25",
+        "pan=1 gain=4",
+        "pan=1 gain=4 mute=1",
+        "pan=1",
+    ] {
+        player.sandbox.timeline.set_song(song(change));
+        at += 6_000;
+        let after = run(&mut player, at);
+        for side in 0..2 {
+            let step = largest_step(&after, side);
+            // At gain 4 the fader moves the same pace a frame, times the pan.
+            assert!(
+                step <= pace * 1.0001,
+                "{change}: a step of {step} on side {side}"
+            );
+        }
+    }
+    // Where it ended: unmuted, at gain 1, on the right.
+    let end = run(&mut player, at + 2_000);
+    let last = &end[end.len() - 2..];
+    assert!(
+        last[0].abs() < 1e-3 && (last[1] - 1.0).abs() < 1e-3,
+        "{last:?}"
     );
 }

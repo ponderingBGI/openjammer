@@ -875,11 +875,13 @@ impl Runner for Sandbox {
                 let timeline: &mut dyn crate::transport::Follower = &mut self.timeline;
                 return self.transports.run_with(node, step, io, Some(timeline));
             }
-            Target::Track(_) if io.frames == 0 => return,
+            // Before time starts, only its place in the mix: an output it
+            // leads to starts at its level.
+            Target::Track(_) if io.frames == 0 => return self.give_mix(step, io),
             Target::Track(connected) => {
                 let node = &self.node_ids[step.node as usize];
                 // Inputs: clock, input, arm. Outputs: notes, recording, start,
-                // stop, audio.
+                // stop, audio, gain, pan, muted.
                 let input = step.ins.get(1).map_or(&[][..], |i| io.events(i));
                 // Copied, so that the output can be written while it is read:
                 // at most one block's events, on the stack.
@@ -894,6 +896,7 @@ impl Runner for Sandbox {
                 if let Some(slot @ Slot::Value(_)) = step.outs.get(1).copied() {
                     io.set_value(slot, self.timeline.capturing(node) as u8 as f32);
                 }
+                self.give_mix(step, io);
                 // Where a pass began and ended, for a recorder of sound: a
                 // trigger of 1, which also carries the pass beside its
                 // number, so that a recorder's take is known for its pass.
@@ -937,6 +940,19 @@ impl Runner for Sandbox {
 }
 
 impl Sandbox {
+    /// Give a `timeline.track` node's place in the mix, from the song, on
+    /// its `gain`, `pan` and `muted` outputs.
+    fn give_mix(&self, step: &Step, io: &mut Io<'_>) {
+        let node = &self.node_ids[step.node as usize];
+        let mix = self.timeline.mix(node);
+        let values = [(5, mix.gain), (6, mix.pan), (7, mix.muted as u8 as f32)];
+        for (at, value) in values {
+            if let Some(slot @ Slot::Value(_)) = step.outs.get(at).copied() {
+                io.set_value(slot, value);
+            }
+        }
+    }
+
     /// Run an `audio.in` node: its `audio` is the device's channel that
     /// `channel` names, counted from 1, and its `stereo` that channel and
     /// the next. A channel the device does not have is silent, except that

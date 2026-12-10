@@ -1225,6 +1225,7 @@ dependencies = [
 name = "oj-timeline"
 version = "0.0.0"
 dependencies = [
+ "libm",
  "oj-core",
  "oj-transport",
 ]

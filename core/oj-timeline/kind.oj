@@ -7,3 +7,6 @@ out recording value
 out start event trigger
 out stop  event trigger
 out audio stream formats=2
+out gain  value
+out pan   value
+out muted value
