@@ -37,13 +37,19 @@
  * pan being dragged is sent as it moves, and is one step of undo when let
  * go. See `coreMixer.ts`.
  *
- * What the song does not hold yet is not offered on the core (automation, a
- * gain envelope in a clip): see `CORE_SONG_LACKS`.
+ * Automation is the song's: each lane of a track is an `automation` node,
+ * which the engine plays on the input it moves (see `coreAutomation.ts`).
+ * Drawing, moving or deleting points, switching a lane Off or Play, Step or
+ * Linear, and choosing what it moves are the arrangement's verbs, one step of
+ * undo per gesture, sent once the gesture is let go.
+ *
+ * What the song does not hold yet is not offered on the core (a gain
+ * envelope in a clip): see `CORE_SONG_LACKS`.
  */
 
 import { setSongTransportDriver, songTransportDriven, useArrangementStore, type SongTransportDriver } from '../store/arrangementStore';
 import { buildTempoMap, tickToSample } from '../song/tempoMap';
-import type { Arrangement, ArrangementClip, ArrangementTrack, AudioSource, ClipFade, FadeShape, Location, LocationKind, MidiSource, Source } from '../song/types';
+import type { Arrangement, ArrangementClip, ArrangementTrack, AudioSource, AutomationLane, ClipFade, FadeShape, Location, LocationKind, MidiSource, Source } from '../song/types';
 import type { CoreAnswer, CoreSession } from './CoreSession';
 import { cloneDoc, emptyDoc, formatNumber, parseConst, quoteText, splitRef, type CoreConst, type CoreDoc, type CoreNode } from './protocol';
 import { firstTransport, isRolling, parseTransportLine, TRANSPORT_KIND, type CoreTransportStatus } from './coreTransport';
@@ -54,6 +60,8 @@ import { trackRecordKind } from '../song/recording';
 import { addToLibrary } from './coreLibrary';
 import { blobName, parseBlobRef } from './coreLive';
 import { attachCoreMixerLevels, dbFromGain, gainFromDb, mixChanged, onlyLevelsMoved, stripLines, STRIP_PAN_KIND } from './coreMixer';
+import { coreTrackParams, laneRef, laneRefsToFollow, laneSets, readPoints } from './coreAutomation';
+import { setTrackParamSource } from '../song/automation';
 
 /** The host kind that plays one track of the song. */
 export const TRACK_KIND = 'timeline.track';
@@ -107,10 +115,11 @@ export function songHeader(song: CoreDoc): string | undefined {
  * The song an arrangement shows, as the engine keeps it: a `song` node,
  * tracks, MIDI sources with their notes, the recorded sounds the engine
  * named (`audio`, with their `blob:` constant), clips with their gain and
- * fades, and locations. A track's mix is written as its `gain` (linear) and
- * `pan`, beside its `mute` and `solo`. An audio source the core has no bytes
- * of (no `blob`), and clips of it, automation and a clip's gain envelope are
- * not written: the song does not hold them yet.
+ * fades, locations, and each track's lanes of automation. A track's mix is
+ * written as its `gain` (linear) and `pan`, beside its `mute` and `solo`. An
+ * audio source the core has no bytes of (no `blob`), and clips of it, a lane
+ * whose target the song cannot name, and a clip's gain envelope are not
+ * written: the song does not hold them.
  *
  * `names` are the names the engine's song gives nodes otherwise than
  * {@link songId} would write them, and `header` the id of its `song` node:
@@ -171,6 +180,10 @@ export function songFromArrangement(arr: Arrangement, names?: SongNames, header?
                 ['layer', clip.layerIndex ? formatNumber(clip.layerIndex) : null],
                 ...clipShape(clip),
             ]));
+        });
+        (track.automation ?? []).forEach((lane, index) => {
+            const sets = laneSets(lane, id);
+            if (sets) doc.nodes.set(nameOf(lane.id ?? `${track.id ?? track.ref}.a${index}`), node('automation', sets));
         });
     });
     (arr.locations ?? []).forEach((location, index) => {
@@ -346,6 +359,16 @@ export function arrangementFromSong(song: CoreDoc, context: SongContext, keep?: 
         track.clips.push(clip);
     }
     for (const track of tracks) track.clips.sort((a, b) => a.startTick - b.startTick || (a.id! < b.id! ? -1 : 1));
+    // Lanes, in the order of their ids: the song keeps no other.
+    for (const [id, n] of of('automation').sort(([a], [b]) => (a < b ? -1 : 1))) {
+        const track = byId.get(text(n, 'track'));
+        const target = text(n, 'target');
+        if (!track || !target) continue;
+        const lane: AutomationLane = { id: idOf(id), ref: laneRef(target, track), param: 0, points: readPoints(text(n, 'points')) };
+        if (text(n, 'state') === 'Off') lane.state = 'Off';
+        if (text(n, 'interp') === 'Linear') lane.interp = 'Linear';
+        (track.automation ??= []).push(lane);
+    }
     const locations: Location[] = of('location').filter(([, n]) => LOCATION_KINDS.has(text(n, 'type') as LocationKind)).map(([id, n]) => {
         const kind = text(n, 'type') as LocationKind;
         const location: Location = { id: idOf(id), name: text(n, 'name'), kind, startTick: num(n, 'at', 0) };
@@ -375,7 +398,8 @@ export function arrangementFromSong(song: CoreDoc, context: SongContext, keep?: 
 /**
  * The nodes of a song that the arrangement does not show, by id: a kind it
  * does not know, a note whose `of` names no `midi` node, a clip whose track
- * or source is not there, and a location of a type it has no mark for. They
+ * or source is not there, a location of a type it has no mark for, and a
+ * lane whose track is not there or that names no target. They
  * are not the page's to change: an edit from the arrangement keeps them as
  * they are (see `keepHidden`).
  */
@@ -405,6 +429,9 @@ export function hiddenNodes(song: CoreDoc): Map<string, CoreNode> {
                 break;
             case 'location':
                 shown = LOCATION_KINDS.has(text(n, 'type') as LocationKind);
+                break;
+            case 'automation':
+                shown = is(text(n, 'track'), 'track') && text(n, 'target') !== '';
                 break;
             default:
                 shown = false;
@@ -1055,10 +1082,13 @@ export function attachCoreSong(session: CoreSession): () => void {
         if (!changed) return;
         adopting = true;
         try {
+            const tracks = arr.tracks.map((track) => ({ ...track, ref: refs.get(track.id) ?? track.ref }));
+            // A lane of a track's gain or pan is addressed by the track's ref, which follows its instrument.
+            const lanes = laneRefsToFollow({ ...arr, tracks });
             store.getState().adoptArrangement({
                 ...arr,
                 graph: next.graph,
-                tracks: arr.tracks.map((track) => ({ ...track, ref: refs.get(track.id) ?? track.ref })),
+                tracks: lanes.size ? tracks.map((track) => (track.automation ? { ...track, automation: track.automation.map((lane) => (lane.id && lanes.has(lane.id) ? { ...lane, ref: lanes.get(lane.id)! } : lane)) } : track)) : tracks,
             });
         } finally {
             adopting = false;
@@ -1228,6 +1258,8 @@ export function attachCoreSong(session: CoreSession): () => void {
     };
     setSongTransportDriver(driver);
     const levelsOff = attachCoreMixerLevels(session);
+    // What a lane can move is the patch's: the inputs a track's sound reaches.
+    setTrackParamSource((_arr, track) => coreTrackParams(session.patch, session.kinds, track, followedNames()));
 
     let positionOff: (() => void) | null = null;
     const followPosition = () => {
@@ -1337,6 +1369,7 @@ export function attachCoreSong(session: CoreSession): () => void {
         for (const off of offs) off();
         levelsOff();
         positionOff?.();
+        setTrackParamSource(null);
         setSongNames(new Map());
         if (songTransportDriven()) setSongTransportDriver(null);
     };

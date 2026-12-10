@@ -1,0 +1,166 @@
+/**
+ * Automation on the core, without an engine: a lane of the arrangement as the
+ * song's `automation` node and back, the parameters a track's lane can move
+ * on the patch, and why a lane is not heard.
+ */
+
+import { afterEach, describe, expect, it } from 'vitest';
+import shipped from './fixtures/kinds.json';
+import { docFromLines, type Kind } from '../protocol';
+import { coreTrackParams, laneRef, laneRefsToFollow, laneSets, laneTarget, laneTrouble, readPoints, writePoints } from '../coreAutomation';
+import { arrangementFromSong, hiddenNodes, keepHidden, songFromArrangement } from '../coreSong';
+import { normalizeArrangement } from '../../song/normalize';
+import { addressableTrackParams, descriptorForLane, setTrackParamSource } from '../../song/automation';
+import type { Arrangement, AutomationLane } from '../../song/types';
+
+const KINDS = new Map((shipped as Kind[]).map((kind) => [kind.id, kind]));
+
+const PATCH = docFromLines([
+    'node clock ctl.transport bpm=120 autoplay=0',
+    'node lead timeline.track',
+    'node lead-voice audio.poly',
+    'node lead-lp audio.lowpass cutoff=800',
+    'node lead-out audio.out',
+    'node lfo audio.saw',
+    'node other audio.lowpass',
+    'wire clock.beat -> lead.clock',
+    'wire lead.notes -> lead-voice.notes',
+    'wire lead-voice.audio -> lead-lp.audio',
+    'wire lead-lp.audio -> lead-out.audio',
+    'wire lfo.audio -> lead-out.volume',
+]);
+
+const SONG: Arrangement = normalizeArrangement({
+    name: 'Sweep',
+    tempoBpm: 120,
+    ppq: 960,
+    timeSignature: [4, 4],
+    graph: { nodes: [], connections: [] },
+    tracks: [{
+        id: 'lead',
+        name: 'Lead',
+        ref: 'lead',
+        clips: [],
+        automation: [
+            { id: 'cut', ref: 'lead-lp.cutoff', param: 0, state: 'Play', interp: 'Linear', points: [{ tick: 960, value: 8000 }, { tick: 0, value: 100 }] },
+            { id: 'vol', ref: 'lead:output:gain', param: 0, state: 'Off', interp: 'Discrete', points: [{ tick: 0, value: -12 }] },
+            { id: 'pan', ref: 'lead:output:pan', param: 0, state: 'Write', points: [{ tick: 480, value: -0.5 }] },
+        ],
+    }],
+});
+
+const lanesOf = (arr: Arrangement) => arr.tracks[0]!.automation ?? [];
+
+describe('a lane as the song holds it', () => {
+    it('names its target as the song does: the track\'s gain or pan, or a node\'s input', () => {
+        expect(laneTarget({ ref: 'lead:output:gain', param: 0 })).toBe('gain');
+        expect(laneTarget({ ref: 'lead:output:pan', param: 0 })).toBe('pan');
+        expect(laneTarget({ ref: 'lead-lp.cutoff', param: 0 })).toBe('lead-lp.cutoff');
+        expect(laneTarget({ ref: 'synth:node', param: 3 })).toBeNull();
+        expect(laneTarget({ ref: 'no port', param: 0 })).toBeNull();
+        expect(laneRef('gain', { id: 'lead', ref: 'lead' })).toBe('lead:output:gain');
+        expect(laneRef('lead-lp.cutoff', { id: 'lead', ref: 'lead' })).toBe('lead-lp.cutoff');
+    });
+
+    it('writes its points in the order of their ticks, whole ticks, and reads them back', () => {
+        const text = writePoints([{ tick: 960.4, value: 0.25 }, { tick: 0, value: -12 }, { tick: 480, value: Number.NaN }]);
+        expect(text).toBe('0:-12 960:0.25');
+        expect(readPoints(text)).toEqual([{ tick: 0, value: -12 }, { tick: 960, value: 0.25 }]);
+        expect(readPoints('960:1 x 0:2 3:abc')).toEqual([{ tick: 0, value: 2 }, { tick: 960, value: 1 }]);
+    });
+
+    it('plays the states the old app kept for writing as it kept them: Write as Off, Touch and Latch as Play', () => {
+        const sets = (lane: Partial<AutomationLane>) => Object.fromEntries(laneSets({ id: 'l', ref: 'lead:output:gain', param: 0, points: [], ...lane }, 'lead')!);
+        expect(sets({ state: 'Off' }).state).toBe('"Off"');
+        expect(sets({ state: 'Write' }).state).toBe('"Off"');
+        expect(sets({ state: 'Touch' }).state).toBeNull();
+        expect(sets({ state: 'Latch' }).state).toBeNull();
+        expect(sets({ state: 'Play', interp: 'Linear' })).toEqual({ track: '"lead"', target: '"gain"', state: null, interp: '"Linear"', points: '""' });
+        expect(sets({ interp: 'Bezier' as never }).interp).toBeNull();
+        expect(laneSets({ id: 'l', ref: 'synth:node', param: 2, points: [] }, 'lead')).toBeNull();
+    });
+});
+
+describe('the lanes of a song read back', () => {
+    it('come back as they were drawn, each one an automation node of its track', () => {
+        const song = songFromArrangement(SONG);
+        const nodes = [...song.nodes.entries()].filter(([, n]) => n.kind === 'automation');
+        expect(nodes.map(([id, n]) => [id, Object.fromEntries(n.sets)])).toEqual([
+            ['cut', { track: '"lead"', target: '"lead-lp.cutoff"', interp: '"Linear"', points: '"0:100 960:8000"' }],
+            ['vol', { track: '"lead"', target: '"gain"', state: '"Off"', points: '"0:-12"' }],
+            ['pan', { track: '"lead"', target: '"pan"', state: '"Off"', points: '"480:-0.5"' }],
+        ]);
+        const back = arrangementFromSong(song, { patch: PATCH });
+        expect(lanesOf(back)).toEqual([
+            { id: 'cut', ref: 'lead-lp.cutoff', param: 0, interp: 'Linear', points: [{ tick: 0, value: 100 }, { tick: 960, value: 8000 }] },
+            // The track's ref is its instrument, and a lane of its gain or pan is addressed by it.
+            { id: 'pan', ref: 'lead-voice:output:pan', param: 0, state: 'Off', points: [{ tick: 480, value: -0.5 }] },
+            { id: 'vol', ref: 'lead-voice:output:gain', param: 0, state: 'Off', points: [{ tick: 0, value: -12 }] },
+        ]);
+        expect(back.tracks[0]!.ref).toBe('lead-voice');
+        expect(songFromArrangement(back).nodes.get('cut')).toEqual(song.nodes.get('cut'));
+    });
+
+    it('keeps a lane of a track that is gone, or with no target, as the page found it', () => {
+        const song = songFromArrangement(SONG);
+        song.nodes.set('lost', { kind: 'automation', sets: new Map([['track', '"nobody"'], ['target', '"gain"'], ['points', '"0:0"']]) });
+        song.nodes.set('aimless', { kind: 'automation', sets: new Map([['track', '"lead"'], ['points', '"0:0"']]) });
+        expect([...hiddenNodes(song).keys()].sort()).toEqual(['aimless', 'lost']);
+        expect(lanesOf(arrangementFromSong(song, { patch: PATCH })).map((l) => l.id)).toEqual(['cut', 'pan', 'vol']);
+        const edited = keepHidden(songFromArrangement(SONG), song);
+        expect(edited.nodes.get('lost')).toEqual(song.nodes.get('lost'));
+        expect(edited.nodes.get('aimless')).toEqual(song.nodes.get('aimless'));
+    });
+
+    it('moves the address of a lane of the track\'s gain with the track\'s ref', () => {
+        const arr = { ...SONG, tracks: [{ ...SONG.tracks[0]!, ref: 'lead-voice' }] };
+        expect([...laneRefsToFollow(arr)]).toEqual([['vol', 'lead-voice:output:gain'], ['pan', 'lead-voice:output:pan']]);
+        expect(laneRefsToFollow(SONG).size).toBe(0);
+    });
+});
+
+describe('what a lane can move on the core', () => {
+    afterEach(() => setTrackParamSource(null));
+
+    it('is the track\'s gain and pan, then each unwired number input its sound reaches, in the order of the wires', () => {
+        const params = coreTrackParams(PATCH, KINDS, { ...SONG.tracks[0]!, automation: [] });
+        expect(params.slice(0, 2).map((p) => p.ref)).toEqual(['lead:output:gain', 'lead:output:pan']);
+        const inputs = params.slice(2).map((p) => p.ref);
+        expect(inputs).toContain('lead-voice.level');
+        expect(inputs).toContain('lead-lp.cutoff');
+        expect(inputs).toContain('lead-out.mute');
+        // Wired: the wire wins, so it is not offered. Not reached: another track's.
+        expect(inputs).not.toContain('lead-out.volume');
+        expect(inputs).not.toContain('other.cutoff');
+        expect(inputs.indexOf('lead-voice.level')).toBeLessThan(inputs.indexOf('lead-lp.cutoff'));
+        const cutoff = params.find((p) => p.ref === 'lead-lp.cutoff')!;
+        expect(cutoff).toMatchObject({ id: 0, min: 20, max: 20000, default: 1000, label: { group: 'lead-lp (audio.lowpass)' } });
+        expect(cutoff.status).toBeUndefined();
+    });
+
+    it('lists a lane\'s target the track\'s sound does not reach, with why it is not heard', () => {
+        const track = { ...SONG.tracks[0]!, automation: [
+            { id: 'a', ref: 'other.cutoff', param: 0, points: [] },
+            { id: 'b', ref: 'lead-out.volume', param: 0, points: [] },
+            { id: 'c', ref: 'gone.cutoff', param: 0, points: [] },
+        ] };
+        const params = coreTrackParams(PATCH, KINDS, track);
+        expect(params.find((p) => p.ref === 'other.cutoff')?.status).toBeUndefined();
+        expect(params.find((p) => p.ref === 'lead-out.volume')?.status).toBe('Wired: the wire wins');
+        expect(params.find((p) => p.ref === 'gone.cutoff')?.status).toBe('Node gone');
+        expect(laneTrouble(PATCH, KINDS, 'lead-lp.audio')).toBe('Not a number input');
+        expect(laneTrouble(PATCH, KINDS, 'gain')).toBeNull();
+    });
+
+    it('is what the lanes, the verbs and the agent read while the core supplies it', () => {
+        const arr = SONG;
+        const before = addressableTrackParams(arr, arr.tracks[0]!);
+        expect(before.some((p) => p.ref === 'lead-lp.cutoff')).toBe(false);
+        setTrackParamSource((_arr, track) => coreTrackParams(PATCH, KINDS, track));
+        expect(addressableTrackParams(arr, arr.tracks[0]!).some((p) => p.ref === 'lead-lp.cutoff')).toBe(true);
+        expect(descriptorForLane(arr, lanesOf(arr)[0]!)).toMatchObject({ ref: 'lead-lp.cutoff', min: 20, max: 20000 });
+        expect(descriptorForLane(arr, lanesOf(arr)[1]!)).toMatchObject({ ref: 'lead:output:gain', unit: 'dB' });
+        setTrackParamSource(null);
+        expect(addressableTrackParams(arr, arr.tracks[0]!)).toEqual(before);
+    });
+});

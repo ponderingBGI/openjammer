@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState, type PointerEvent } from 'react';
-import { SegmentedControl, Select } from '@openjammer/oj-ui';
+import { SegmentedControl, Select, StatusPill } from '@openjammer/oj-ui';
 import { addressableTrackParams, descriptorForLane, evaluateAutomation } from '../../song/automation';
 import { moveAutomationPoints, setAutomationRange } from '../../song/ops';
 import type { Arrangement, ArrangementTrack, AutomationLane, AutomationPoint } from '../../song/types';
@@ -44,6 +44,7 @@ export function AutomationLaneView({ arrangement, track, lane, pxPerTick }: { ar
         return lane.interp === 'Linear' ? `L ${x} ${y}` : `H ${x} V ${y}`;
     }).join(' ') : '';
     const live = evaluateAutomation(lane.points, playheadTick, lane.interp) ?? descriptor.default;
+    const off = lane.state === 'Off';
     return (
         <>
             <div className="arrangement-automation__header">
@@ -59,7 +60,7 @@ export function AutomationLaneView({ arrangement, track, lane, pxPerTick }: { ar
             </div>
             <div
                 ref={fieldRef}
-                className="arrangement-automation__field"
+                className={`arrangement-automation__field${off ? ' is-off' : ''}`}
                 onDoubleClick={(event) => {
                     if ((event.target as HTMLElement).closest('.arrangement-automation__point')) return;
                     useArrangementStore.getState().apply({ kind: 'setAutomationPoint', laneId: lane.id!, point: { tick: tickAt(event), value: valueAt(event.clientY) } });
@@ -88,6 +89,8 @@ export function AutomationLaneView({ arrangement, track, lane, pxPerTick }: { ar
             >
                 <span className="arrangement-automation__default" aria-hidden="true" style={{ top: yFor(descriptor.default) }} />
                 <svg className="arrangement-automation__curve" aria-hidden="true"><path d={path} /></svg>
+                {/* Why the lane is not heard, in words on a tinted pill: Off, or a target it cannot move. */}
+                {(descriptor.status || off) && <StatusPill status={descriptor.status ? 'warn' : 'idle'} className="arrangement-automation__status">{descriptor.status ?? 'Off: not played'}</StatusPill>}
                 {lane.points.map((point) => <button
                     key={point.tick}
                     type="button"

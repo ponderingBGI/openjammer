@@ -13,6 +13,18 @@ export interface AddressableParam extends ParamDecl {
     label: { group: string; name: string };
     unit?: 'dB' | 'pan';
     toggled?: boolean;
+    /** Why a lane of it is not heard (its node is gone, a wire drives it), for the lane to say. */
+    status?: string;
+}
+
+/** Where the parameters a track's lanes can move come from, when not from the old engine's graph (the core sets one). */
+export type TrackParamSource = (arrangement: Arrangement, track: ArrangementTrack) => AddressableParam[];
+
+let paramSource: TrackParamSource | null = null;
+
+/** Read a track's addressable parameters from `source` from now on, or from the song's graph again (null). */
+export function setTrackParamSource(source: TrackParamSource | null): void {
+    paramSource = source;
 }
 
 export function outputStageRefs(track: Pick<ArrangementTrack, 'id' | 'ref'>) {
@@ -66,6 +78,7 @@ export function trackOutputParams(track: ArrangementTrack): AddressableParam[] {
 
 /** Addressable parameters on the track's downstream instrument/effect subgraph. */
 export function addressableTrackParams(arrangement: Arrangement, track: ArrangementTrack): AddressableParam[] {
+    if (paramSource) return paramSource(arrangement, track);
     const nodes = new Map(arrangement.graph.nodes.map((node) => [node.ref, node]));
     const outgoing = new Map<string, string[]>();
     for (const edge of arrangement.graph.connections ?? []) {

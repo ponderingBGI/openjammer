@@ -343,8 +343,22 @@ describe.skipIf(!OJ)('the agent\'s tools on a served patch', () => {
         expect(patchNow().nodes.get('clock')?.sets.get('bpm')).toBe('100');
         const read = await tool({ name: 'describe_arrangement', args: {} });
         expect((read.data as { text: string }).text).toContain('Bass');
-        expect(read.data).toMatchObject({ core: { notOnTheCore: expect.objectContaining({ automation: expect.any(String) }) } });
-        const steps = history().entries.length;
+        expect(read.data).toMatchObject({ core: { automation: expect.stringContaining(':output:gain') } });
+        expect((read.data as { core: { notOnTheCore: object } }).core.notOnTheCore).not.toHaveProperty('automation');
+        // Automation is on the core: a lane of the track's gain lands in the song as an automation node, and one undo takes it back.
+        const bass = useArrangementStore.getState().arrangement!.tracks.find((t) => t.name === 'Bass')!;
+        const lane = { id: 'bass_gain', ref: `${bass.ref}:output:gain`, param: 0, state: 'Play', interp: 'Linear', points: [{ tick: 0, value: -12 }, { tick: 960, value: 0 }] };
+        const laned = await tool({ name: 'edit_timeline', args: { verbs: [{ kind: 'addAutomationLane', trackId: bass.id, index: 0, lane }] } });
+        expect(laned.ok).toBe(true);
+        const written = await until('the lane in the song file', () => [...(songFile()?.nodes.values() ?? [])].find((n) => n.kind === 'automation'));
+        expect(written.sets.get('target')).toBe('"gain"');
+        expect(written.sets.get('points')).toBe('"0:-12 960:0"');
+        expect(written.sets.get('interp')).toBe('"Linear"');
+        history().undo();
+        await until('the lane taken back', () => ![...(songFile()?.nodes.values() ?? [])].some((n) => n.kind === 'automation'));
+        expect([...(songFile()?.nodes.values() ?? [])].some((n) => n.kind === 'track' && n.sets.get('name') === '"Bass"')).toBe(true);
+        expect(history().cursor).toBe(history().entries.length - 1);
+        const steps = history().cursor;
         history().undo();
         await until('the track taken back', () => ![...(songFile()?.nodes.values() ?? [])].some((n) => n.kind === 'track' && n.sets.get('name') === '"Bass"'));
         expect(history().cursor).toBe(steps - 1);
