@@ -1,7 +1,7 @@
 /**
- * Export in the desktop app on the core: the old engine's export command is not
- * there, so the dialog is not offered; the person is told instead. Elsewhere it
- * opens as before.
+ * Export opens its dialog everywhere: in the desktop app on the core the
+ * engine renders the song (`ExportDialog.core.test.tsx`), elsewhere it opens as
+ * before. Off the core it waits for playback to stop.
  */
 
 import { act, cleanup, render, screen } from '@testing-library/react';
@@ -37,13 +37,21 @@ afterEach(() => {
 const askToExport = () => act(() => { window.dispatchEvent(new Event('openjammer:export-song')); });
 
 describe('Export', () => {
-    it('is not offered in the desktop app on the core, and says so', () => {
+    it('opens in the desktop app on the core, where the engine renders the song', () => {
         _resetCoreModeForTests(true);
         window.history.replaceState(null, '', '/?core=1&desktop=1');
         useArrangementStore.setState({ arrangement, isPlaying: false });
         render(<ExportHost />);
         askToExport();
-        expect(toast).toHaveBeenCalledWith('Export is not available on the new core yet.');
+        expect(toast).not.toHaveBeenCalled();
+        expect(screen.getByRole('dialog')).toBeTruthy();
+    });
+
+    it('off the core, asks to stop playback first', () => {
+        useArrangementStore.setState({ arrangement, isPlaying: true });
+        render(<ExportHost />);
+        askToExport();
+        expect(toast).toHaveBeenCalledWith('Stop playback before opening export.');
         expect(screen.queryByRole('dialog')).toBeNull();
     });
 

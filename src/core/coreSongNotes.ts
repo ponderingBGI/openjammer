@@ -17,7 +17,6 @@ export const CORE_SONG_LACKS = {
     mixer: 'The mixer is not on the core yet: each track has its own audio.out on the canvas, with its volume.',
     automation: 'Automation is not on the core yet.',
     audio: 'Audio files cannot be put in the song on the core yet: record a track armed for audio instead.',
-    export: 'Exporting the song as sound is not on the core yet: File, Export keeps the patch and its song.',
     instrument: 'Choose this track\'s instrument on the canvas: wire the notes of its timeline.track node to one.',
 } as const;
 

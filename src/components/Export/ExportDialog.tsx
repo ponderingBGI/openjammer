@@ -1,13 +1,18 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Button, Callout, Chip, Field, Input, Modal, PanelHeader, ProgressBar, SegmentedControl, StatusPill, ValueScrubber } from '@openjammer/oj-ui';
 import { toast } from 'sonner';
 import { isTauri } from '../../ai/tauri';
 import { useModalKeymap } from '../../keymap/useKeymap';
 import type { Arrangement } from '../../song/types';
 import { useProjectStore } from '../../store/projectStore';
-import { assembleExportArgs, clipWarning, joinExportPath, peakWarning, safeExportFilename } from './exportSpec';
+import { assembleExportArgs, clipWarning, extensionFor, joinExportPath, peakWarning, safeExportFilename } from './exportSpec';
 import { exportBrowser } from './browserExport';
 import { exportNative, revealExport } from './nativeExport';
+import { downloadRender, renderAskOf, renderCurrentSong, statsOf, whyNot } from './coreSongExport';
+import { inDesktopCore, isCoreMode } from '../../core/coreSwitch';
+import { useCoreRuntime } from '../../core/coreRuntime';
+import { tauriBridge } from '../../core/desktopBridge';
+import { cancelRender, saveRenderOnDesktop, type Rendered } from '../../core/coreRender';
 import type { BounceSpec, ExportBitDepth, ExportFormat, ExportProgress, ExportSampleRate, ExportStats } from './types';
 import { arrangementLengthTicks, tickToSeconds, timebase } from '../../song/time';
 import './ExportDialog.css';
@@ -80,6 +85,13 @@ async function pickNativeDirectory(): Promise<string | null> {
 
 export function ExportDialog({ open, arrangement, onClose }: Props) {
     const native = isTauri();
+    // On the core the engine renders the song, in the desktop app and in a
+    // browser alike, so every format and bit depth it writes is offered; the
+    // desktop app copies the file to where the person saves it, a browser
+    // downloads it.
+    const onCore = isCoreMode();
+    const desktopCore = onCore && inDesktopCore();
+    const choices = native || onCore;
     const projectName = useProjectStore((state) => state.name);
     const [filename, setFilename] = useState(() => safeExportFilename(projectName ?? arrangement.name));
     const [format, setFormat] = useState<ExportFormat>('wav');
@@ -88,7 +100,16 @@ export function ExportDialog({ open, arrangement, onClose }: Props) {
     const [tailMode, setTailMode] = useState<'auto' | 'fixed'>('auto');
     const [tailSeconds, setTailSeconds] = useState(2);
     const [destination, setDestination] = useState('');
-    const [status, setStatus] = useState<'idle' | 'exporting' | 'done' | 'error'>('idle');
+    const [status, setStatus] = useState<'idle' | 'exporting' | 'done' | 'error' | 'cancelled'>('idle');
+    // On the core: the render under way (its number once the engine took it),
+    // what the engine said of it, and where its file went.
+    const [renderId, setRenderId] = useState<number | null>(null);
+    const [stopping, setStopping] = useState(false);
+    const [notes, setNotes] = useState<string[]>([]);
+    const [secondsMade, setSecondsMade] = useState(0);
+    const [rendered, setRendered] = useState<Rendered | null>(null);
+    const [saved, setSaved] = useState<boolean | null>(null);
+    const [delivery, setDelivery] = useState('');
     const [error, setError] = useState('');
     const [progress, setProgress] = useState(0);
     const [progressText, setProgressText] = useState('');
@@ -110,7 +131,11 @@ export function ExportDialog({ open, arrangement, onClose }: Props) {
     }, [arrangement, sampleRate, spec.bitDepth, tailMode, tailSeconds]);
 
     /** While a render is in flight every control is frozen — the file is being written. */
-    const busy = status === 'exporting';
+    // A save the person asked for again is part of the export it saves: nothing else starts meanwhile.
+    const [saving, setSaving] = useState(false);
+    /** Which export the dialog shows: a save of an earlier one that ends late changes nothing. */
+    const exportRun = useRef(0);
+    const busy = status === 'exporting' || saving;
 
     const close = () => {
         if (!busy) onClose();
@@ -134,8 +159,101 @@ export function ExportDialog({ open, arrangement, onClose }: Props) {
         }
     };
 
+    const saveOnDesktop = async (made: Rendered, fileName: string, run = exportRun.current) => {
+        const bridge = tauriBridge();
+        if (!bridge) {
+            setSaved(false);
+            setDelivery(`The desktop app did not answer. The file is kept beside the patch at ${made.path}`);
+            return;
+        }
+        try {
+            const to = await saveRenderOnDesktop(bridge.invoke, made, fileName);
+            if (run !== exportRun.current) return;
+            setStats(statsOf(made, to ?? made.path));
+            setSaved(to !== null);
+            setDelivery('');
+            if (to) toast.success('Your song found its way onto the page.', { description: to });
+        } catch (caught) {
+            if (run !== exportRun.current) return;
+            setStats(statsOf(made, made.path));
+            setSaved(false);
+            setDelivery(caught instanceof Error ? caught.message : String(caught));
+        }
+    };
+
+    const startOnCore = async (cleanName: string) => {
+        const binding = useCoreRuntime.getState().binding;
+        const session = binding?.session;
+        const run = ++exportRun.current;
+        setError('');
+        setStats(null);
+        setNotes([]);
+        setRendered(null);
+        setSaved(null);
+        setDelivery('');
+        setSecondsMade(0);
+        setProgress(0);
+        if (!session) {
+            setError('The page is not connected to the engine.');
+            setStatus('error');
+            return;
+        }
+        setStatus('exporting');
+        setProgressText('Export started');
+        const fileName = `${cleanName}.${extensionFor(spec)}`;
+        // The edits already asked for reach the engine first: it renders the song it holds.
+        const outcome = await renderCurrentSong({ session, idle: binding?.idle ? () => binding.idle() : undefined }, renderAskOf(spec, cleanName), {
+            onStarted: setRenderId,
+            onProgress: (fraction, seconds) => {
+                const percent = Math.round(fraction * 100);
+                setProgress(percent);
+                setSecondsMade(seconds);
+                setProgressText(`Export ${percent}% complete`);
+            },
+            onNote: (text) => setNotes((held) => [...held, text]),
+        });
+        setRenderId(null);
+        setStopping(false);
+        if (outcome.status !== 'rendered') {
+            if (outcome.status === 'failed' || outcome.status === 'cancelled') setNotes(outcome.notes);
+            setError(whyNot(outcome));
+            setStatus(outcome.status === 'cancelled' ? 'cancelled' : 'error');
+            setProgressText(outcome.status === 'cancelled' ? 'Export stopped' : 'Export failed');
+            return;
+        }
+        const made = outcome.rendered;
+        setRendered(made);
+        setProgress(100);
+        if (desktopCore) {
+            setProgressText('Choose where to save the file');
+            setStats(statsOf(made, made.path));
+            await saveOnDesktop(made, fileName, run);
+        } else {
+            setProgressText('Downloading the file');
+            const why = await downloadRender(session, made, fileName);
+            setStats(statsOf(made, why ? made.path : fileName));
+            setDelivery(why ?? '');
+            if (!why) toast.success('Your song found its way onto the page.', { description: `${fileName} downloaded` });
+        }
+        setProgressText('Export complete');
+        setStatus('done');
+    };
+
+    const stopOnCore = async () => {
+        const session = useCoreRuntime.getState().binding?.session;
+        if (!session || renderId === null) return;
+        setStopping(true);
+        const answer = await cancelRender(session);
+        // Already ended: its own news says how.
+        if (!answer.ok) setStopping(false);
+    };
+
     const start = async () => {
         const cleanName = safeExportFilename(filename);
+        if (onCore) {
+            await startOnCore(cleanName);
+            return;
+        }
         if (native && !destination.trim()) {
             setError('Choose a folder, or type its full path.');
             setStatus('error');
@@ -181,8 +299,8 @@ export function ExportDialog({ open, arrangement, onClose }: Props) {
                     {/* Off the desktop there is no choice to make, so the value is
                         STATED rather than shown as a greyed-out control you cannot
                         read the selection off. */}
-                    <Field label="Format" description={native ? undefined : 'FLAC is desktop only'}>
-                        {native ? (
+                    <Field label="Format" description={choices ? undefined : 'FLAC is desktop only'}>
+                        {choices ? (
                             <SegmentedControl
                                 aria-label="Export format"
                                 value={format}
@@ -201,8 +319,8 @@ export function ExportDialog({ open, arrangement, onClose }: Props) {
                         )}
                     </Field>
 
-                    <Field label="Bit depth" description={native ? undefined : 'The browser writes 24-bit'}>
-                        {native ? (
+                    <Field label="Bit depth" description={choices ? undefined : 'The browser writes 24-bit'}>
+                        {choices ? (
                             <SegmentedControl
                                 aria-label="Bit depth"
                                 value={bitDepth}
@@ -253,7 +371,9 @@ export function ExportDialog({ open, arrangement, onClose }: Props) {
                         </div>
                     </Field>
 
-                    {native ? (
+                    {desktopCore ? (
+                        <p className="export-dialog__destination-note export-dialog__wide">Destination: you choose where to save the file once it is made.</p>
+                    ) : native && !onCore ? (
                         // Field stamps its id onto its ONE child, so the input is that
                         // child and the Choose button sits beside the Field: wrapped
                         // together, the wrapper took the id and the label pointed at it.
@@ -270,17 +390,41 @@ export function ExportDialog({ open, arrangement, onClose }: Props) {
                     <Chip>{preflight}</Chip>
                 </div>
                 <p className="export-dialog__advice">24-bit WAV or FLAC at 44.1/48 kHz is what streaming services want.</p>
-                {!native && <Callout variant="info" title="Browser export">Steps the wasm engine faster than real time and writes 24-bit WAV. FLAC and 16-bit dither are desktop-only.</Callout>}
+                {!native && !onCore && <Callout variant="info" title="Browser export">Steps the wasm engine faster than real time and writes 24-bit WAV. FLAC and 16-bit dither are desktop-only.</Callout>}
 
-                {status === 'exporting' && (
+                {status === 'exporting' && !onCore && (
                     <div className="export-dialog__progress">
                         <ProgressBar value={progress} max={100} aria-label="Song export progress" />
                         <p className="export-dialog__progress-line">Writing the song… <span className="export-dialog__mono">{progress}%</span></p>
                         <p className="export-dialog__cancel-note">This renderer has no safe cancellation seam yet, so the dialog stays put until the file is finished.</p>
                     </div>
                 )}
+                {status === 'exporting' && onCore && (
+                    <div className="export-dialog__progress">
+                        <ProgressBar value={progress} max={100} aria-label="Song export progress" />
+                        <div className="export-dialog__progress-row">
+                            <p className="export-dialog__progress-line">
+                                {rendered ? (desktopCore ? 'Saving the file…' : 'Downloading the file…') : stopping ? 'Stopping…' : 'The engine is writing the song…'}{' '}
+                                <span className="export-dialog__mono">{progress}%</span>
+                                {!rendered && secondsMade > 0 && <>{'\u00a0·\u00a0'}<span className="export-dialog__mono">{formatPreflightDuration(secondsMade)} made</span></>}
+                            </p>
+                            {!rendered && (
+                                <Button variant="ghost" onClick={() => void stopOnCore()} disabled={renderId === null || stopping}>Stop export</Button>
+                            )}
+                        </div>
+                        <p className="export-dialog__cancel-note">The song plays on while it is written.</p>
+                    </div>
+                )}
                 <div className="sr-only" aria-live="polite">{progressText}</div>
                 {status === 'error' && <Callout variant="danger" title="Export stopped">{error}</Callout>}
+                {status === 'cancelled' && <Callout variant="info" title="Export stopped">{error} Nothing was saved.</Callout>}
+                {notes.length > 0 && (
+                    <Callout variant="info" title="From the engine" aria-label="Notes from the engine">
+                        <ul className="export-dialog__notes">
+                            {notes.map((note, index) => <li key={index}>{note}</li>)}
+                        </ul>
+                    </Callout>
+                )}
                 {stats && (
                     <Callout
                         className="export-stats"
@@ -313,16 +457,29 @@ export function ExportDialog({ open, arrangement, onClose }: Props) {
                             </div>
                         </div>
                         {clipWarning(stats.clippedSampleCount) && <p className="export-stats__hint">A few samples hit the ceiling. Lower the master fader and try once more.</p>}
+                        {onCore && saved === false && <p className="export-stats__hint">Not saved yet. The file is kept beside the patch at:</p>}
+                        {delivery && <p className="export-stats__hint">{delivery}</p>}
                         <p className="export-stats__path">{stats.path}</p>
                         <div className="export-stats__actions">
-                            {native && <Button onClick={() => void revealExport(stats.path)}>Reveal file</Button>}
+                            {native && !onCore && <Button onClick={() => void revealExport(stats.path)}>Reveal file</Button>}
+                            {desktopCore && saved === false && rendered && (
+                                <Button
+                                    disabled={saving}
+                                    onClick={() => {
+                                        setSaving(true);
+                                        void saveOnDesktop(rendered, `${safeExportFilename(filename)}.${rendered.format === 'flac' ? 'flac' : 'wav'}`).finally(() => setSaving(false));
+                                    }}
+                                >
+                                    Save as…
+                                </Button>
+                            )}
                             <Button variant="ghost" onClick={() => setStats(null)}>Dismiss results</Button>
                         </div>
                     </Callout>
                 )}
                 <div className="export-dialog__actions">
                     <Button variant="ghost" onClick={close} disabled={busy}>{stats ? 'Close' : 'Not now'}</Button>
-                    <Button variant="primary" loading={busy} onClick={() => void start()} disabled={busy || !filename.trim()}>{busy ? 'Exporting…' : 'Export song'}</Button>
+                    <Button variant="primary" loading={busy && !onCore} onClick={() => void start()} disabled={busy || !filename.trim()}>{busy ? 'Exporting…' : 'Export song'}</Button>
                 </div>
             </div>
         </Modal>
