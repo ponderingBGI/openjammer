@@ -78,15 +78,72 @@ export async function planImport(binding: CoreGraphBinding, json: unknown, sampl
     return { ...made, report: { ...made.report, beside: at !== undefined } };
 }
 
+/** What an import needs before its ops are asked for: its song as sent, and what was refused on the way. */
+export interface ReadyImport {
+    song: string[];
+    soundsFirst: boolean;
+    refused: ImportReport['refused'];
+    /** Clips left out because the engine would not keep their sound's bytes, by name, with where they were. */
+    lost: ImportReport['lost'];
+    /** How many of the song's sounds were left out with them. */
+    soundsLeft: number;
+}
+
+/**
+ * Get an import's sounds ready: when its song plays sounds, their bytes are
+ * kept first (the engine reads a sound's picture from its bytes, and a song
+ * names only sounds it can read), then read back. A sound whose bytes the
+ * engine refused is left out of the song, with its clips, and said: a clip
+ * with no bytes behind it would play nothing.
+ */
+export async function prepareImport(binding: CoreGraphBinding, made: CoreImport): Promise<ReadyImport> {
+    const session = binding.session;
+    const refused: ImportReport['refused'] = [];
+    const lost: ImportReport['lost'] = [];
+    const soundsFirst = made.song.some((line) => SOUND_LINE.test(line));
+    if (!soundsFirst) return { song: made.song, soundsFirst, refused, lost, soundsLeft: 0 };
+    // Nothing names them yet, so they are kept as a library sample is (`keep`), then named.
+    const failed = new Set<string>();
+    for (const blob of made.blobs) {
+        const answer = await session.keepBlob(blob.hash, blob.bytes);
+        if (!answer.ok) {
+            failed.add(blob.hash);
+            refused.push({ line: `the bytes of ${blob.name}`, why: answer.reasons.join('; ') || 'the engine did not take them' });
+        }
+    }
+    const gone = new Set<string>();
+    const song = made.song.filter((line) => {
+        const sound = SOUND_LINE.exec(line);
+        if (sound && failed.has(sound[2]!)) {
+            gone.add(sound[1]!);
+            return false;
+        }
+        return true;
+    }).filter((line) => {
+        const clip = /^node (\S+) clip .*\bsource="([^"]*)"/.exec(line);
+        if (clip && gone.has(clip[2]!)) {
+            const name = /\bname="([^"]*)"/.exec(line)?.[1];
+            lost.push({ where: `song: clip ${name ?? clip[1]}`, what: 'its sound\'s bytes were refused (see Refused), so the clip is not put in' });
+            return false;
+        }
+        return true;
+    });
+    return { song: await withPictures(binding, song), soundsFirst, refused, lost, soundsLeft: gone.size };
+}
+
+/** A sound of the song, as `songOps` writes it: its name, and the hash of its bytes. */
+const SOUND_LINE = /^node (\S+) audio .*\bsound=blob:([0-9a-f]{64})/;
+
 /**
  * Apply an import to the served patch: the ops as one step of undo, then the
  * bytes the engine lacks. Resolves to the report, with what the engine refused.
+ * With `ready` (from {@link prepareImport}) the ops are asked for at once, so
+ * that the ids they name are reserved in the same turn they were checked in.
  */
-export async function applyImport(binding: CoreGraphBinding, made: CoreImport): Promise<ImportReport> {
+export async function applyImport(binding: CoreGraphBinding, made: CoreImport, ready?: ReadyImport): Promise<ImportReport> {
     const session = binding.session;
-    const refusedBytes: ImportReport['refused'] = [];
-    // The bytes first when the song plays them: the engine reads a sound's
-    // picture from its bytes, and a song names only sounds it can read.
+    const prepared = ready ?? (await prepareImport(binding, made));
+    const refusedBytes: ImportReport['refused'] = [...prepared.refused];
     const refuse = (name: string, answer: { ok: boolean; reasons: string[] }) => {
         if (!answer.ok) refusedBytes.push({ line: `the bytes of ${name}`, why: answer.reasons.join('; ') || 'the engine did not take them' });
     };
@@ -98,24 +155,18 @@ export async function applyImport(binding: CoreGraphBinding, made: CoreImport): 
             refuse(blob.name, await session.sendBlob(blob.hash, blob.bytes));
         }
     };
-    const soundsFirst = made.song.some((line) => /^node \S+ audio /.test(line));
-    let song = made.song;
-    if (soundsFirst) {
-        // Nothing names them yet, so they are kept as a library sample is (`keep`), then named.
-        for (const blob of made.blobs) refuse(blob.name, await session.keepBlob(blob.hash, blob.bytes));
-        song = await withPictures(binding, song);
-    }
     // The groups after the nodes they are made of: each old container, innermost first; the song last.
-    const lines = [...made.patch, ...made.layout.map((line) => `layout ${line}`), ...made.groups, ...song.map((line) => `song ${line}`)];
+    const lines = [...made.patch, ...made.layout.map((line) => `layout ${line}`), ...made.groups, ...prepared.song.map((line) => `song ${line}`)];
     const refused = await binding.applyEach(lines, `Import ${made.report.name}`);
     // What came over is what the engine took: a node it refused is under Refused, not Carried.
     const notMade = new Set(refused.map(({ line }) => /^node (\S+)/.exec(line)?.[1]).filter((id): id is string => id !== undefined));
-    const report: ImportReport = { ...made.report, carried: made.report.carried.filter((node) => !notMade.has(node.id)), refused: refused.map(({ line, why }) => ({ line, why })) };
+    const report: ImportReport = { ...made.report, carried: made.report.carried.filter((node) => !notMade.has(node.id)), refused: refused.map(({ line, why }) => ({ line, why })), lost: [...made.report.lost, ...prepared.lost] };
+    if (report.song && (prepared.lost.length || prepared.soundsLeft)) report.song = { ...report.song, clips: report.song.clips - prepared.lost.length, sounds: Math.max(0, report.song.sounds - prepared.soundsLeft) };
     if (report.song && refused.some(({ line }) => line.startsWith('song '))) {
         const lost = new Set(refused.flatMap(({ line }) => /^song node (\S+) track\b/.exec(line)?.[1] ?? []));
         report.song = { ...report.song, tracks: report.song.tracks.filter((track) => !lost.has(track.id)) };
     }
-    if (!soundsFirst) await sendBytes();
+    if (!prepared.soundsFirst) await sendBytes();
     report.refused.push(...refusedBytes);
     if (made.blobs.length) await refreshMissing(session);
     return report;
@@ -149,14 +200,19 @@ async function withPictures(binding: CoreGraphBinding, lines: readonly string[])
 }
 
 /** Read an old project and import it into the served patch. */
-export async function importIntoCore(binding: CoreGraphBinding, json: unknown): Promise<ImportReport> {
-    let made = await planImport(binding, json);
-    // Planning waits for library samples while the canvas stays editable: a
-    // node added meanwhile may have taken an id the plan names. Plan again
-    // then; once it is clear, `applyImport` reserves its ids at once.
-    for (let tries = 0; tries < 3 && idsTaken(binding, made); tries++) made = await planImport(binding, json);
+export async function importIntoCore(binding: CoreGraphBinding, json: unknown, sample: ImportOptions['sample'] = librarySample, sound: ImportOptions['sound'] = librarySound): Promise<ImportReport> {
+    let made = await planImport(binding, json, sample, sound);
+    let ready = await prepareImport(binding, made);
+    // Planning waits for library samples, and getting its sounds ready for
+    // the engine, while the canvas stays editable: a node added meanwhile
+    // may have taken an id the plan names. Plan again then; once it is
+    // clear, `applyImport` reserves its ids in the same turn, before any wait.
+    for (let tries = 0; tries < 3 && idsTaken(binding, made); tries++) {
+        made = await planImport(binding, json, sample, sound);
+        ready = await prepareImport(binding, made);
+    }
     if (idsTaken(binding, made)) throw new Error('the patch kept changing while the import was planned; import it again');
-    return applyImport(binding, made);
+    return applyImport(binding, made, ready);
 }
 
 /** Whether a node or group the plan makes has an id the patch or its layout uses now, or a group a kind that is there now. */

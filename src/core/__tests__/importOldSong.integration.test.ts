@@ -25,7 +25,7 @@ import { TAKE_ASSET, TAKE_FRAMES } from './fixtures/old/songFixture';
 import { useHistoryStore } from '../../store/historyStore';
 import { attachCoreGraph, type CoreGraphBinding } from '../coreGraph';
 import { CoreSession } from '../CoreSession';
-import { applyImport, planImport } from '../coreImport';
+import { applyImport, importIntoCore, planImport } from '../coreImport';
 import { readWav, writeWav } from '../coreSamples';
 import { sha256Hex } from '../coreLive';
 import { _resetCoreModeForTests } from '../coreSwitch';
@@ -319,5 +319,97 @@ describe.skipIf(SKIP)('an old song into a served patch', () => {
         expect(kinds(song()).filter((k) => k === 'track')).toHaveLength(2);
         expect([...patch().nodes.values()].filter((n) => n.kind === 'timeline.track')).toHaveLength(2);
         expect(patch().nodes.get('transport')?.kind).toBe('ctl.transport');
+    }, 300_000);
+});
+
+describe.skipIf(SKIP)('an import while the engine keeps its sounds', () => {
+    let dir = '';
+    let patchFile = '';
+    let engine: ChildProcess | null = null;
+    let session: CoreSession;
+    let binding: CoreGraphBinding;
+    const read = (file: string): CoreDoc => docFromLines(existsSync(file) ? readFileSync(file, 'utf8').split('\n') : []);
+
+    beforeAll(async () => {
+        _resetCoreModeForTests(true);
+        dir = mkdtempSync(join(tmpdir(), 'oj-import-song-keep-'));
+        patchFile = join(dir, 'set.oj');
+        writeFileSync(patchFile, 'node osc audio.sine freq=220\nnode out audio.out\nwire osc.audio -> out.audio\n');
+        engine = spawn(OJ!, ['serve', patchFile, '--ws', '127.0.0.1:0'], { cwd: dir, stdio: 'ignore', env: engineEnv({}) });
+        const door = await until('the WebSocket door file', () => {
+            const text = existsSync(`${patchFile}.ws`) ? readFileSync(`${patchFile}.ws`, 'utf8').trim() : '';
+            return text.includes(' ') ? text : undefined;
+        }, 120_000);
+        const [url, word] = door.split(/\s+/) as [string, string];
+        session = new CoreSession({ url, word, socket: (at) => new NodeSocket(at), reconnect: false });
+        binding = attachCoreGraph(session);
+        useHistoryStore.getState().clear();
+        await session.connect();
+        await binding.idle();
+    }, 180_000);
+
+    afterAll(async () => {
+        if (session?.status === 'live') await session.request('stop');
+        session?.close();
+        binding?.detach();
+        engine?.kill();
+        _resetCoreModeForTests(undefined);
+        if (dir) rmSync(dir, { recursive: true, force: true });
+    });
+
+    /** Take the import back, so the next test starts from the patch as it was. */
+    const undoAll = async () => {
+        while (useHistoryStore.getState().entries.length && useHistoryStore.getState().canUndo()) {
+            useHistoryStore.getState().undo();
+            await binding.idle();
+        }
+        useHistoryStore.getState().clear();
+    };
+
+    it('a sound whose bytes the engine refuses is left out with its clips, and the rest comes', async () => {
+        const keep = session.keepBlob.bind(session);
+        session.keepBlob = async () => ({ ok: false, lines: [], reasons: ['the store is full'] });
+        try {
+            const made = await planImport(binding, FILE, async () => null, sound);
+            const report = await applyImport(binding, made);
+            await binding.idle();
+            expect(report.refused).toEqual([{ line: 'the bytes of take-1.wav', why: 'the store is full' }]);
+            expect(report.lost).toEqual(expect.arrayContaining([{ where: 'song: clip Take 1', what: expect.stringMatching(/bytes were refused/) }]));
+            expect(report.song).toMatchObject({ clips: 2, sounds: 0 });
+            const written = await until('the song file with the import', () => (read(`${patchFile}.song`).nodes.has('keys-a') ? read(`${patchFile}.song`) : undefined));
+            expect(written.nodes.has('vox-take')).toBe(false);
+            expect([...written.nodes.values()].filter((n) => n.kind === 'audio')).toEqual([]);
+            expect(written.nodes.get('keys-b')?.kind).toBe('clip');
+        } finally {
+            session.keepBlob = keep;
+            await undoAll();
+        }
+    }, 300_000);
+
+    it('a node put on the canvas while the sounds are kept does not take an id the import then moves or wires', async () => {
+        const keep = session.keepBlob.bind(session);
+        let once = true;
+        session.keepBlob = async (hash, bytes, progress) => {
+            if (once) {
+                once = false;
+                // The person adds a node under the id the import planned for its first track.
+                await binding.applyEdit(() => ['node keys audio.sine freq=330'], 'Add a sine');
+            }
+            return keep(hash, bytes, progress);
+        };
+        try {
+            const report = await importIntoCore(binding, FILE, async () => null, sound);
+            await binding.idle();
+            expect(report.refused).toEqual([]);
+            // Their node is as they made it: no wire of the import into it.
+            const patch = read(patchFile);
+            expect(patch.nodes.get('keys')).toEqual({ kind: 'audio.sine', sets: new Map([['freq', '330']]) });
+            expect([...patch.wires.keys()].filter((target) => target.startsWith('keys.'))).toEqual([]);
+            // The import's track is there under another id.
+            expect(report.song?.tracks.map((t) => t.id)).not.toContain('keys');
+            expect(report.song?.tracks).toHaveLength(2);
+        } finally {
+            session.keepBlob = keep;
+        }
     }, 300_000);
 });
