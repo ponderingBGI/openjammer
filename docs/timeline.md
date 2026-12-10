@@ -93,7 +93,9 @@ dashed line and says "Off" on the same pill. Two lanes of one input: the first b
 A lane of a track's gain or pan moves the track node's `gain`, `level` and `pan`, so the
 track's strip follows it wherever the strip is (an output of its own, or a pan and gain before
 a shared bus), at the strip's own pace; the strip's inputs are wired from the track node, so
-the parameter menu does not offer them and a lane of one is not heard.
+the parameter menu does not offer them and a lane of one is not heard. A track made before the
+mixer was on the core gets its strip when a lane of its gain or pan is drawn, as it does when
+its fader first moves.
 
 Not on the core: writing automation while playing (Write, Touch, Latch: the states are kept
 in the song, Write as Off and Touch and Latch as Play, as the old app kept them), curves other

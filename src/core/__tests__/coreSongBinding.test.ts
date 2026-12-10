@@ -314,6 +314,31 @@ describe('the mixer on a core session', () => {
         expect(gains).toEqual(['song set t.gain 0.9440609']);
     });
 
+    it('gives a track with no strip its strip when a lane of its gain or pan is drawn, so the lane is heard', async () => {
+        const session = legacy();
+        attach(session);
+        session.giveSong(SONG);
+        await flush();
+        const store = useArrangementStore.getState();
+        // A lane of a node's input needs no strip: nothing is wired for it.
+        store.apply({ kind: 'addAutomationLane', trackId: 't', index: 0, lane: { id: 'cut', ref: 'v.level', param: 0, points: [{ tick: 0, value: 0.2 }] } });
+        await answerAll(session);
+        expect(session.patch.wires.has('o.volume')).toBe(false);
+        // A lane of its gain is heard through the strip: the track gets it.
+        const ref = store.arrangement?.tracks[0]?.ref ?? 't';
+        store.apply({ kind: 'addAutomationLane', trackId: 't', index: 1, lane: { id: 'vol', ref: `${ref}:output:gain`, param: 0, points: [{ tick: 0, value: -6 }] } });
+        const lines: string[] = [];
+        for (let i = 0; i < 20; i++) {
+            await flush();
+            said(session, lines);
+            for (const request of session.requests.splice(0)) request.answer(OK);
+        }
+        expect(lines.some((line) => line.startsWith('song node vol automation') && line.includes('target="gain"'))).toBe(true);
+        expect(session.patch.wires.get('o.volume')).toBe('t.gain');
+        expect(session.patch.wires.get('o.mute')).toBe('t.muted');
+        expect([...session.patch.wires.entries()].some(([to, from]) => from === 't.pan' && to.endsWith('.pan'))).toBe(true);
+    });
+
     it('carries the output\'s old volume into a track with no gain of its own', async () => {
         const session = legacy();
         attach(session);

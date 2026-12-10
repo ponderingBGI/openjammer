@@ -61,7 +61,7 @@ import { trackRecordKind } from '../song/recording';
 import { addToLibrary } from './coreLibrary';
 import { blobName, parseBlobRef } from './coreLive';
 import { attachCoreMixerLevels, dbFromGain, gainFromDb, mixChanged, onlyLevelsMoved, stripLines, STRIP_PAN_KIND } from './coreMixer';
-import { coreTrackParams, laneRef, laneRefsToFollow, laneSets, readPoints } from './coreAutomation';
+import { coreTrackParams, laneRef, laneRefsToFollow, laneSets, mixLanesChanged, readPoints } from './coreAutomation';
 import { setTrackParamSource } from '../song/automation';
 
 /** The host kind that plays one track of the song. */
@@ -974,7 +974,7 @@ export function attachCoreSong(session: CoreSession): () => void {
     /**
      * Give the tracks `ids` (arrangement ids) their strips where they lack
      * one, after what is queued: a track made before the mixer was on the
-     * core, whose mix is now changed. An output's own volume that the
+     * core, whose mix, or a lane of whose gain or pan, is now changed. An output's own volume that the
      * track's gain takes over is put in the song as the track's gain, when
      * the track has none of its own.
      */
@@ -1017,7 +1017,8 @@ export function attachCoreSong(session: CoreSession): () => void {
         for (const line of lines) say(line);
         const made = trackPatchLines(arr, session.patch, asked, names);
         for (const id of made.tracks) asked.add(id);
-        const mixed = before ? mixChanged(before, arr).filter((id) => !made.tracks.includes(songId(id, names))) : [];
+        // A change of a track's mix, or of a lane of its gain or pan, is heard through its strip.
+        const mixed = before ? [...new Set([...mixChanged(before, arr), ...mixLanesChanged(before, arr)])].filter((id) => !made.tracks.includes(songId(id, names))) : [];
         // A transport made here starts at the song's tempo and meter.
         patchEdit(made.lines, () => {
             const node = transportNode();

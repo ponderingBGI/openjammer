@@ -220,3 +220,25 @@ export function laneRefsToFollow(arr: Arrangement): Map<string, string> {
     }
     return moved;
 }
+
+/**
+ * The tracks, by arrangement id, whose lanes of their gain or pan a change
+ * from `before` to `after` added or changed: such a lane is heard through
+ * the track's strip, as its fader is, so the track needs one as a change of
+ * its mix does (see `mixChanged` in `coreMixer.ts`).
+ */
+export function mixLanesChanged(before: Arrangement | null | undefined, after: Arrangement): string[] {
+    const key = (track: ArrangementTrack) => JSON.stringify((track.automation ?? [])
+        .filter((lane) => {
+            const target = laneTarget(lane);
+            return target === 'gain' || target === 'pan';
+        })
+        .map((lane) => [lane.id, laneTarget(lane), lane.state ?? 'Play', lane.interp ?? 'Discrete', lane.points]));
+    const had = new Map((before?.tracks ?? []).map((track) => [track.id ?? track.ref, key(track)]));
+    const changed: string[] = [];
+    for (const track of after.tracks) {
+        const now = key(track);
+        if (now !== '[]' && now !== had.get(track.id ?? track.ref)) changed.push(track.id ?? track.ref);
+    }
+    return changed;
+}
