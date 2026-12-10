@@ -97,6 +97,10 @@ export interface Kind {
     memory?: number;
     /** A plugin found on this computer (`clap.<id>`, `vst3.<maker>.<name>`, `au.<maker>.<name>`), or one the patch keeps a copy of. */
     plugin?: KindPlugin;
+    /** Shipped with Openjammer: in the engine's shipped folder, or a host kind that is not a plugin. An older engine says nothing. */
+    shipped?: boolean;
+    /** Named in the pins beside the patch the engine serves. */
+    pinned?: boolean;
 }
 
 /** What `kinds` says of a plugin kind. */

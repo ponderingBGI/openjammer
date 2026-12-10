@@ -758,7 +758,8 @@ fn fmt(path: &Path, args: &Args) -> Outcome {
 fn list_kinds(patch: Option<&Path>, args: &Args) -> Outcome {
     let library = Library::discover(&kinds::roots(patch, &args.kinds));
     if args.json {
-        println!("{}", library.json());
+        let pinned = patch.map(oj::trust::pinned).unwrap_or_default();
+        println!("{}", library.json_marked(&pinned));
     } else {
         for (id, found) in &library.kinds {
             let ports = |list: &[oj_core::PortSpec]| {

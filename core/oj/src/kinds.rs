@@ -7,7 +7,7 @@
 
 use crate::confine::{HELPER_WORD, REQUIRE, UNCONFINED};
 use oj_core::{parse_kind, KindSpec, Kinds};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -971,6 +971,15 @@ impl Library {
 
     /// The kinds as JSON, for agents and interfaces.
     pub fn json(&self) -> String {
+        self.json_marked(&BTreeSet::new())
+    }
+
+    /// The kinds as JSON, each one the patch pins marked `"pinned":true`.
+    /// A kind shipped with `oj` (in the shipped folder, or one the host runs
+    /// that is not a plugin) is marked `"shipped":true`, so that a client can
+    /// tell what a patch may use that nobody here chose.
+    pub fn json_marked(&self, pinned: &BTreeSet<String>) -> String {
+        let shipped = shipped_root();
         let mut out = String::from("[");
         for (i, (id, found)) in self.kinds.iter().enumerate() {
             let ports = |list: &[oj_core::PortSpec], is_out: bool| {
@@ -1081,6 +1090,16 @@ impl Library {
                     needs.join(","),
                     self.allowed(id).unwrap_or(false)
                 );
+            }
+            let ours = match &found.dir {
+                Some(dir) => dir.starts_with(&shipped),
+                None => found.plugin.is_none(),
+            };
+            if ours {
+                more.push_str(",\"shipped\":true");
+            }
+            if pinned.contains(id) {
+                more.push_str(",\"pinned\":true");
             }
             if let Some(plugin) = &found.plugin {
                 let _ = write!(

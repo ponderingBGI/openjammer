@@ -21,6 +21,8 @@ export class FakeEngine {
     readonly heard: Array<{ client: number; line: string }> = [];
     /** Refuse the next line this says yes to, with the reason it gives. */
     refuse: ((line: string) => string | null) | null = null;
+    /** Answers a line the fake does not know (`fetch`, say) with these lines, `ok` after them; null leaves it to the fake. */
+    reply: ((line: string) => string[] | null) | null = null;
     /** Runs before each line is taken, with its client's number: to have another client's line taken first. */
     before: ((client: number, line: string) => void) | null = null;
     private next = 0;
@@ -47,6 +49,8 @@ export class FakeEngine {
             this.refuse = null;
             return answer([`why ${refused}`, 'refused']);
         }
+        const replied = this.reply?.(line) ?? null;
+        if (replied !== null) return answer([...replied, 'ok']);
         if (line === 'kinds') return answer([`kind ${LFO}`, 'ok']);
         if (line === 'patch') return answer([...docLines(this.patch).map((l) => `is ${l}`), 'ok']);
         if (line === 'layout') return answer([...docLines(this.layout).map((l) => `at ${l}`), 'ok']);

@@ -197,6 +197,12 @@ fn a_scan_makes_kinds_of_plugins_and_survives_a_file_that_crashes() {
         kinds.contains("\"plugin\":{\"format\":\"clap\",\"id\":\"org.openjammer.test.tone\",\"name\":\"Test Tone\",\"vendor\":\"Openjammer\",\"instrument\":true,\"installed\":true,\"features\":[\"instrument\",\"synthesizer\",\"mono\"]}"),
         "{kinds}"
     );
+    // A plugin is the computer's, not shipped with `oj`.
+    let tone_line = kinds
+        .lines()
+        .find(|l| l.contains("\"plugin\":{\"format\":\"clap\",\"id\":\"org.openjammer.test.tone\""))
+        .unwrap();
+    assert!(!tone_line.contains("\"shipped\""), "{tone_line}");
     // A second scan probes nothing that did not change, the crashing file
     // included; a file that changes is probed again.
     let again = s.scan();

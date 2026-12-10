@@ -1525,6 +1525,49 @@ fn kinds_json_lists_ports_with_ranges() {
 }
 
 #[test]
+fn kinds_json_says_which_kinds_are_shipped_and_which_the_patch_pins() {
+    let scratch = Scratch::new("kindmarks");
+    scratch.write(
+        "kinds/my.tone/kind.oj",
+        "kind my.tone\nin level value default=0.5 min=0 max=1 -> osc.level\nout audio stream <- osc.audio\n",
+    );
+    scratch.write("kinds/my.tone/patch.oj", "node osc audio.sine freq=220\n");
+    scratch.write("kinds/my.tone/README.md", "A sine.\n");
+    scratch.write(
+        "kinds/my.other/kind.oj",
+        "kind my.other\nout audio stream <- osc.audio\n",
+    );
+    scratch.write("kinds/my.other/patch.oj", "node osc audio.sine freq=330\n");
+    scratch.write("kinds/my.other/README.md", "Another sine.\n");
+    let patch = scratch.write(
+        "song.oj",
+        "node a my.tone\nnode out audio.out\nwire a.audio -> out.audio\n",
+    );
+    let line_of = |out: &str, id: &str| {
+        out.lines()
+            .find(|l| l.contains(&format!("\"id\":\"{id}\"")))
+            .unwrap_or_else(|| panic!("{id} is not listed: {out}"))
+            .to_string()
+    };
+    let listed = oj(&["kinds", &patch, "--json"]);
+    assert!(listed.ok, "{}", listed.err);
+    // Shipped: a kind of the shipped folder, and a host kind that is no plugin.
+    assert!(line_of(&listed.out, "audio.sine").contains("\"shipped\":true"));
+    assert!(line_of(&listed.out, "audio.out").contains("\"shipped\":true"));
+    // A kind of the project is neither, until the patch pins it.
+    let tone = line_of(&listed.out, "my.tone");
+    assert!(
+        !tone.contains("\"shipped\"") && !tone.contains("\"pinned\""),
+        "{tone}"
+    );
+    assert!(oj(&["pin", &patch]).ok);
+    let listed = oj(&["kinds", &patch, "--json"]);
+    assert!(line_of(&listed.out, "my.tone").contains("\"pinned\":true"));
+    // A kind the patch does not use is not pinned by `oj pin`.
+    assert!(!line_of(&listed.out, "my.other").contains("\"pinned\""));
+}
+
+#[test]
 fn a_kind_made_of_a_patch_is_used_like_any_other() {
     let scratch = Scratch::new("patchkind");
     scratch.write(

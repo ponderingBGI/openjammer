@@ -142,6 +142,8 @@ export interface PeerPresence {
     selection: string[];
     /** Epoch ms of the last presence update (used for stale eviction). */
     lastSeen: number;
+    /** On the core: a person on another computer, whose page is linked to this engine's patch. */
+    remote?: boolean;
 }
 
 // ============================================================================

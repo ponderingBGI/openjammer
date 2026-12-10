@@ -45,6 +45,7 @@ import { installCoreKeys, playedNode } from './coreKeys';
 import { CoreValueHub } from './coreValues';
 import { inDesktopCore, type CoreTarget } from './coreSwitch';
 import { attachCorePresence, pageLink } from './corePresence';
+import { attachCoreRemote } from './coreRemote';
 import { OLD_TYPES_AS_PANEL, OLD_TYPES_WITHOUT_KIND } from './faces';
 import { useCoreLibraryPanel } from './coreLibraryPanel';
 import { kindActions } from './kindActions';
@@ -1402,8 +1403,11 @@ export function openCoreMode(target: CoreTarget): { binding: CoreGraphBinding; c
     const leavePresence = attachCorePresence(session, {
         link: (on) => pageLink(on, typeof window === 'undefined' ? null : window.location, inDesktopCore()),
     });
+    // A page on another computer linked to this patch (`coreRemote.ts`): only when the person asks.
+    const leaveRemote = attachCoreRemote(session);
     const detachGraph = binding.detach.bind(binding);
     binding.detach = () => {
+        leaveRemote();
         leavePresence();
         detachGraph();
     };

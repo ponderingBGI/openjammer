@@ -12,6 +12,9 @@
  *
  *     name="Ann" colour=#3b82f6 at=120.5,40|- view=<store id>|- chosen=<id>,<id>|-
  *
+ * A person on another computer is said on by the page linked to them, as a
+ * client of its own, with `remote=yes` after the colour.
+ *
  * What another page said is read as said by a stranger: a name is cut to one
  * line of 40 characters and shown as text, a colour is taken only as `#rrggbb`,
  * a pointer only as two finite numbers, and the ids only as words.
@@ -49,12 +52,17 @@ const ID_LIMIT = 256;
 const FAR = 1e7;
 
 /** What a page shows of itself, as the fields of a `here` line. */
-export function presenceFields(self: Pick<PeerPresence, 'name' | 'color' | 'cursor' | 'viewNodeId' | 'selection'>): string {
+export function presenceFields(
+    self: Pick<PeerPresence, 'name' | 'color' | 'cursor' | 'viewNodeId' | 'selection'>,
+    options: { remote?: boolean } = {},
+): string {
     const at = self.cursor && Number.isFinite(self.cursor.x) && Number.isFinite(self.cursor.y)
         ? `${round(self.cursor.x)},${round(self.cursor.y)}`
         : '-';
     const view = self.viewNodeId && isId(self.viewNodeId) ? self.viewNodeId : '-';
-    const head = `name=${quoteText(cleanName(self.name))} colour=${cleanColor(self.color) ?? '#3b82f6'} at=${at} view=${view}`;
+    // A person on another computer, said on by the page linked to them (`coreRemote.ts`).
+    const remote = options.remote ? ' remote=yes' : '';
+    const head = `name=${quoteText(cleanName(self.name))} colour=${cleanColor(self.color) ?? '#3b82f6'}${remote} at=${at} view=${view}`;
     // As many chosen ids as fit the line.
     let chosen = '';
     for (const id of self.selection.slice(0, CHOSEN_LIMIT)) {
@@ -84,6 +92,8 @@ export function parsePresence(client: string, fields: string, now = Date.now()):
             found.cursor = value !== '-' && isNear(x) && isNear(y) ? { x: x!, y: y! } : null;
         } else if (key === 'view') {
             found.viewNodeId = value !== '-' && isId(value) ? value : null;
+        } else if (key === 'remote') {
+            if (value === 'yes') found.remote = true;
         } else if (key === 'chosen') {
             found.selection = value === '-' ? [] : value.split(',').filter(isId).slice(0, CHOSEN_LIMIT);
         }

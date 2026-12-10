@@ -64,6 +64,9 @@
     flex-direction: column;
     gap: var(--space-sm);
     width: 300px;
+    /* The section for other computers makes it tall: it scrolls rather than leave the window. */
+    max-height: calc(100vh - 96px);
+    overflow-y: auto;
     padding: var(--space-md);
     color: var(--text-primary);
 }
@@ -211,6 +214,64 @@
 }
 
 .collab-signaling textarea {
+    resize: vertical;
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    word-break: break-all;
+}
+
+/* ── Across computers: a page on another computer linked to this patch ── */
+
+.collab-remote {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-sm);
+    padding-top: var(--space-sm);
+    border-top: 1px solid var(--border-subtle);
+}
+
+.collab-remote-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-xs);
+}
+
+/* A long name in "Linked to …" shortens with an ellipsis; the heading keeps its room. */
+.collab-remote-head .oj-status-pill {
+    display: inline-block;
+    flex-shrink: 1;
+    min-width: 0;
+}
+
+.collab-remote-title {
+    flex-shrink: 0;
+    white-space: nowrap;
+    margin: 0;
+    font-size: var(--text-sm);
+    font-weight: 600;
+}
+
+.collab-remote-actions,
+.collab-remote-kinds {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-sm);
+}
+
+.collab-remote-note {
+    margin: 0;
+    font-size: var(--text-sm);
+    line-height: 1.4;
+    color: var(--text-muted);
+}
+
+.collab-remote-held {
+    margin: 0 0 var(--space-sm);
+    font-size: var(--text-sm);
+}
+
+.collab-remote textarea {
     resize: vertical;
     font-family: var(--font-mono);
     font-size: var(--text-xs);
