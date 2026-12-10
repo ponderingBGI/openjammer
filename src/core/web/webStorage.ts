@@ -38,11 +38,11 @@ export interface ProjectStorage {
     rewrite(id: string, text: string): Promise<void>;
     /** Give a project another name. */
     rename(meta: ProjectMeta, name: string): Promise<ProjectMeta>;
-    /** A project's kept versions, as text (`../versions.ts`); empty when there are none. */
+    /** A project's kept versions, as text (`../versions.ts`); empty when there are none. Throws when they are there but cannot be read. */
     readVersions(id: string): Promise<string>;
     /** Replace a project's kept versions, whole or (when it throws) not at all. */
     writeVersions(id: string, text: string): Promise<void>;
-    /** A small file of the project by its fixed name (`start.json`, `library.json`); empty when there is none. */
+    /** A small file of the project by its fixed name (`start.json`, `library.json`); empty when there is none. Throws when it is there but cannot be read. */
     readNote(id: string, name: NoteName): Promise<string>;
     writeNote(id: string, name: NoteName, text: string): Promise<void>;
     /** The blobs the project holds, by hash, with their sizes. */
@@ -105,6 +105,22 @@ function readMeta(id: string, text: string): ProjectMeta | null {
 /** Newest opened first; the newest made breaks a tie. */
 export function byOpened(a: ProjectMeta, b: ProjectMeta): number {
     return b.opened - a.opened || b.created - a.created;
+}
+
+/**
+ * A file's text, empty when there is no such file. Any other failure is
+ * thrown: a file that is there but cannot be read now is not an empty one, and
+ * whoever reads it must not write over it as if it were.
+ */
+async function readIfThere(dir: FileSystemDirectoryHandle, name: string): Promise<string> {
+    let file: FileSystemFileHandle;
+    try {
+        file = await dir.getFileHandle(name);
+    } catch (error) {
+        if ((error as { name?: unknown } | null)?.name === 'NotFoundError') return '';
+        throw error;
+    }
+    return (await file.getFile()).text();
 }
 
 /** The page's OPFS, or why it cannot be had (a private window, storage turned off). */
@@ -183,24 +199,14 @@ export async function opfsStorage(): Promise<ProjectStorage> {
         },
         rename: (meta, name) => putMeta({ ...meta, name: cleanName(name) }),
         async readVersions(id) {
-            const dir = await folder(id);
-            try {
-                return await (await (await dir.getFileHandle('versions.json')).getFile()).text();
-            } catch {
-                return '';
-            }
+            return readIfThere(await folder(id), 'versions.json');
         },
         async writeVersions(id, text) {
             const dir = await folder(id);
             await write(await dir.getFileHandle('versions.json', { create: true }), text, false);
         },
         async readNote(id, name) {
-            const dir = await folder(id);
-            try {
-                return await (await (await dir.getFileHandle(note(name))).getFile()).text();
-            } catch {
-                return '';
-            }
+            return readIfThere(await folder(id), note(name));
         },
         async writeNote(id, name, text) {
             const dir = await folder(id);
