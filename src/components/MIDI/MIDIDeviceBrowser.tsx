@@ -227,8 +227,7 @@ export function MIDIDeviceBrowser({ onSelectDevice }: MIDIDeviceBrowserProps) {
                             </div>
                         ) : (
                             <Callout variant="info" title="No presets match that">
-                                Try fewer letters. Any controller still works as a Generic Device —
-                                a preset only adds the labels and the picture.
+                                Try fewer letters. Any controller works as a Generic Device.
                             </Callout>
                         )}
                     </section>

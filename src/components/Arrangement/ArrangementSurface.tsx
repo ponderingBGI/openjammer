@@ -285,7 +285,7 @@ export function ArrangementSurface({ active, visible = active, transition, songN
                     </div>
                     <div className="arrangement-empty-card">
                         <h1>An empty page.</h1>
-                        <p>Start a sketch, or ask the agent to dream one up. Ctrl+Z undoes anything.</p>
+                        <p>Start a sketch or ask the agent. Ctrl+Z undoes anything.</p>
                         {/*
                          * Every way IN is named here (spec 8.3 / D13). Two starters
                          * for "show me something that already sounds", and two paths

@@ -147,8 +147,7 @@ export function SettingsPanel({ onClose }: { onClose: () => void }) {
                                         <div className="oj-set-row__text">
                                             <span className="oj-set-row__label">How much to show</span>
                                             <span className="oj-set-row__desc">
-                                                Nothing is ever taken away &mdash; this only decides what is in
-                                                the way when you open a fresh canvas.
+                                                What a fresh canvas shows. Nothing is removed.
                                             </span>
                                         </div>
                                         <div className="oj-set-row__control">
@@ -168,8 +167,7 @@ export function SettingsPanel({ onClose }: { onClose: () => void }) {
                                         <div className="oj-set-row__text">
                                             <span className="oj-set-row__label">Redo setup</span>
                                             <span className="oj-set-row__desc">
-                                                Run the three setup questions again. Your current patch is left
-                                                exactly as it is; the new rig lands beside it and Ctrl+Z removes it.
+                                                Ask the three questions again. Your patch stays; Ctrl+Z removes the new rig.
                                             </span>
                                         </div>
                                         <div className="oj-set-row__control">

@@ -1365,7 +1365,7 @@ export const LooperNode = memo(function LooperNode({
 
                 {!hasLayers && !isRecording && (
                     <p className="looper-empty">
-                        Record a pass, or drop an audio clip on this card to start a layer.
+                        Record, or drop an audio clip here.
                     </p>
                 )}
             </div>

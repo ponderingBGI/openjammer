@@ -340,7 +340,7 @@ export function CoreLibraryPanel() {
         <div className="library-body" onMouseDown={(event) => event.stopPropagation()}>
             {missing > 0 && <Callout variant="danger" className="library-missing" title={`${missing} sample${missing === 1 ? '' : 's'} the patch plays ${missing === 1 ? 'is' : 'are'} not on this computer`}>
                 <p className="library-missing__body">
-                    Their rows are struck through. Point OpenJammer at the files and every input that plays them plays again.
+                    Struck-through rows. Relink them and they play again.
                 </p>
                 <Button className="library-missing__cta" onClick={() => useCoreRelink.getState().show()}>
                     Relink {missing} missing sample{missing === 1 ? '' : 's'}…

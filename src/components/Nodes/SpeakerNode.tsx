@@ -325,8 +325,7 @@ export const SpeakerNode = memo(function SpeakerNode({
                 )}
                 {!supportsSinkId && currentDeviceId !== 'default' && (
                     <Callout variant="warning" title="Route not applied">
-                        This browser cannot choose an output device. Sound is going to the
-                        system default.
+                        This browser plays to the system default only.
                     </Callout>
                 )}
             </div>

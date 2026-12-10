@@ -1582,10 +1582,7 @@ export const LibraryNode = memo(function LibraryNode({
             title={`${missingItems.length} sample${missingItems.length === 1 ? '' : 's'} moved or went missing`}
           >
             <p className="library-missing__body">
-              The struck-through rows below point at files that are no longer
-              where the folder scan left them. Nothing is lost — point
-              OpenJammer at them again and every tag, crop and name comes with
-              them.
+              Struck-through files moved. Relink them: tags, crops and names come back.
             </p>
             <Button
               className="library-missing__cta"
@@ -1606,9 +1603,7 @@ export const LibraryNode = memo(function LibraryNode({
             className="library-onboard"
           >
             <p className="library-onboard__body">
-              Point OpenJammer at a folder and every sound in it becomes
-              searchable, taggable, and draggable straight onto the canvas.
-              Nothing is copied or moved.
+              Add a folder: its sounds become searchable and draggable. Nothing is copied or moved.
             </p>
             <Button
               variant="primary"

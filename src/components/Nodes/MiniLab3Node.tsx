@@ -122,8 +122,7 @@ export function MiniLab3Node({
             >
                 {!isSupported ? (
                     <p className="midi-state is-blocked">
-                        Web MIDI is unavailable in this browser. The cables stay wired —
-                        open OpenJammer in Chrome, Edge or Firefox to play the hardware.
+                        No Web MIDI in this browser. Open in Chrome, Edge or Firefox to play it.
                     </p>
                 ) : isConnected ? (
                     <p className="midi-state is-live" title={connectedDevice?.name ?? undefined}>

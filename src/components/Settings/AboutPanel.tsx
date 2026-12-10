@@ -17,8 +17,7 @@ export function AboutPanel() {
             <section className="oj-set-section">
                 <h3 className="oj-set-section__title">OpenJammer</h3>
                 <p className="oj-about__lede">
-                    A node-driven instrument for live performance — you patch it while it is
-                    sounding, and it never stops to think.
+                    A node instrument you patch while it plays.
                 </p>
                 <div className="oj-set-actions">
                     <Chip title="Application version">v{version}</Chip>
@@ -32,8 +31,7 @@ export function AboutPanel() {
                     <div className="oj-set-row__text">
                         <span className="oj-set-row__label">Report a problem</span>
                         <span className="oj-set-row__desc">
-                            Opens a local diagnostics bundle you can copy to the clipboard, or
-                            reveal as an on-device log file. Nothing is ever uploaded.
+                            Copy or save a local log. Nothing is uploaded.
                         </span>
                     </div>
                     <div className="oj-set-row__control">

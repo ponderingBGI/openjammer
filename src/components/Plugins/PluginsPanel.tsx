@@ -437,8 +437,7 @@ export function PluginsPanel({ initiallyOpen = false, context = 'browse', trackI
                 {quarantineOpen && (
                     <section className="plugin-browser__quarantine" aria-label="Plugins that sat out">
                         <Callout variant="warning" title={`${shownQuarantine.length} plugin${shownQuarantine.length === 1 ? '' : 's'} sat out this scan`}>
-                            They crashed while being read, so we stopped asking and finished without
-                            them. Nothing else was affected.
+                            They crashed while being read and were skipped. Nothing else was affected.
                         </Callout>
                         <div className="plugin-browser__quarantine-actions">
                             <Button variant="secondary" disabled={isScanning} onClick={() => retry()}>Try them again</Button>

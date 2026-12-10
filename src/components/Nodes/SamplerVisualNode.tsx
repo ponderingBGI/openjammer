@@ -214,8 +214,7 @@ export const SamplerVisualNode = memo(function SamplerVisualNode({
 
                 {rows.length === 0 && (
                     <p className="sampler-visual-hint">
-                        Wire a keyboard row in and its keys appear here as pads you can
-                        patch one at a time.
+                        Wire in a keyboard row: its keys become pads.
                     </p>
                 )}
             </div>

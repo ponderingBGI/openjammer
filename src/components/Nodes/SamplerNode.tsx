@@ -634,9 +634,7 @@ export const SamplerNode = memo(function SamplerNode({
                         title="Sample not found"
                         aria-label="Sample failed to load"
                     >
-                        Its audio could not be found on this machine, so this slot
-                        makes no sound. Drop the file again — the shape above is
-                        the one that broke.
+                        Audio missing on this computer: the slot is silent. Drop the file again.
                     </Callout>
                 )}
 

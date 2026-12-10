@@ -172,7 +172,7 @@ export function CorePluginFace({ node, kind, driven }: { node: GraphNode; kind: 
         )}
         {state === 'missing' && (
             <Callout variant="info" title="Not on this computer" className="core-plugin-face__stopped">
-                The node keeps its values, wires and state. Install the plugin and scan again in the Browser.
+                Values and wires are kept. Install it, then scan again in the Browser.
             </Callout>
         )}
         <div className="core-plugin-face__bar">

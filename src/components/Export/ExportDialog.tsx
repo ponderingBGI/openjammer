@@ -390,13 +390,13 @@ export function ExportDialog({ open, arrangement, onClose }: Props) {
                     <Chip>{preflight}</Chip>
                 </div>
                 <p className="export-dialog__advice">24-bit WAV or FLAC at 44.1/48 kHz is what streaming services want.</p>
-                {!native && !onCore && <Callout variant="info" title="Browser export">Steps the wasm engine faster than real time and writes 24-bit WAV. FLAC and 16-bit dither are desktop-only.</Callout>}
+                {!native && !onCore && <Callout variant="info" title="Browser export">24-bit WAV, faster than real time. FLAC and 16-bit: desktop app.</Callout>}
 
                 {status === 'exporting' && !onCore && (
                     <div className="export-dialog__progress">
                         <ProgressBar value={progress} max={100} aria-label="Song export progress" />
                         <p className="export-dialog__progress-line">Writing the song… <span className="export-dialog__mono">{progress}%</span></p>
-                        <p className="export-dialog__cancel-note">This renderer has no safe cancellation seam yet, so the dialog stays put until the file is finished.</p>
+                        <p className="export-dialog__cancel-note">Can’t be cancelled: open until the file is done.</p>
                     </div>
                 )}
                 {status === 'exporting' && onCore && (
