@@ -218,7 +218,7 @@ out audio  stream formats=as:audio   # gives what it was given
 | `audio.soundfont` | plays notes on a SoundFont 2 blob, a preset of a bank: zones, loops, envelopes, LFOs, filter (the old app's SoundFont node) |
 | `audio.voice` | the old app's drawn instrument voices (keys, piano, strings, reed, ...) in sixteen families, played across the keyboard with no sample file (the old keys, strings and winds nodes) |
 | `audio.string` | a plucked string (Karplus-Strong) with sixteen voices, damping and a gate (the old app's Karplus String, its pluck and bass voices) |
-| `audio.looper` | records a phrase and loops it, with layers laid over it, `undo` of the last one, `stop`, `play` and `clear`; a `beat` keeps the loop a whole number of beats long, from the patch's `ctl.transport` with no wire (`kinds/audio.looper/README.md`, `examples/layers.oj`) |
+| `audio.looper` | records a phrase and loops it, with layers laid over it, `undo` of the last one, `stop`, `play`, `pause` and `clear`, and a mute for each layer that fades; a `beat` keeps the loop a whole number of beats long, from the patch's `ctl.transport` with no wire (`kinds/audio.looper/README.md`, `examples/layers.oj`) |
 | `audio.recorder` | records a stream into a WAV kept as a blob, between a `start` and a `stop` trigger or while `gate` is open, at most `seconds` long; a host kind (`oj/host/audio.recorder/README.md`) |
 | `audio.lowpass`, `audio.filter` | filter: a gentle low-pass, and a resonant low-pass, high-pass, band-pass or notch |
 | `audio.distortion`, `audio.delay`, `audio.reverb` | a soft clip, an echo with feedback, a room (Freeverb) |

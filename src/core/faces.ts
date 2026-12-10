@@ -127,7 +127,7 @@ export const OLD_TYPES_AS_LIVE_KIND: Readonly<Partial<Record<NodeType, LiveKind>
     strings: { kind: 'audio.voice', sets: { family: 8, transpose: -12 }, lacks: 'the strings voice drawn, not the sampled strings catalogue' },
     winds: { kind: 'audio.voice', sets: { family: 10, transpose: 0 }, lacks: 'the reed voice drawn, not the sampled winds catalogue' },
     microphone: { kind: 'audio.in', lacks: 'the input device is chosen when the engine is served (--input), not on the node; channel picks the channel' },
-    looper: { kind: 'audio.looper', lacks: 'record, play, stop, clear and undo are trigger inputs: wire a pulse or a controller; the page cannot fire a trigger itself yet' },
+    looper: { kind: 'audio.looper', lacks: 'its layers are numbered, each with a mute; one layer cannot be named, drawn, exported or deleted, and a clip cannot be dropped on it' },
     recorder: { kind: 'audio.recorder', lacks: 'takes are kept beside the patch as blobs; start and stop are triggers, and the page records by holding gate open' },
 };
 
