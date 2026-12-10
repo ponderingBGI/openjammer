@@ -98,6 +98,8 @@ export class BlobDesk {
     private libraryRead = false;
     /** Whether the library's list failed to be written since it last changed. */
     private libraryUnwritten = false;
+    /** The collection under way, or done: requests wait for it. */
+    private collecting: Promise<unknown> = Promise.resolve();
     /** The {@link retry} under way. */
     private retrying: Promise<boolean> | null = null;
     /** Whether a failure was said and its catching up was not yet. */
@@ -226,14 +228,21 @@ export class BlobDesk {
      * version names, nor the library: `names` is every kept version's patch,
      * the newest of which is the patch as it opened.
      */
-    async collect(names: readonly string[]): Promise<string[]> {
+    collect(names: readonly string[]): Promise<string[]> {
+        const run = this.letGo(names);
+        // Requests about blobs wait for it: a sound kept while one is being let go would be said kept, then gone.
+        this.collecting = run.catch(() => undefined);
+        return run;
+    }
+
+    private async letGo(names: readonly string[]): Promise<string[]> {
         if (!this.storage || !this.id || !this.writes || !this.libraryRead) return [];
         await this.storage.tidyBlobs(this.id).catch(() => undefined);
         const wanted = new Set<string>(this.library);
         for (const text of names) for (const hash of namedBlobs(text).keys()) wanted.add(hash);
         const gone: string[] = [];
         for (const hash of [...this.found]) {
-            if (wanted.has(hash) || !this.stored.has(hash)) continue;
+            if (wanted.has(hash) || this.library.has(hash) || this.keeping.has(hash) || !this.stored.has(hash)) continue;
             await this.storage.deleteBlob(this.id, hash);
             this.stored.delete(hash);
             this.found.delete(hash);
@@ -244,6 +253,7 @@ export class BlobDesk {
 
     /** Answer a request about blobs, or null when it is not one. */
     async answer(line: string, context: BlobContext): Promise<BlobAnswer | null> {
+        await this.collecting;
         const words = line.split(/\s+/);
         switch (words[0]) {
             case 'blobs':

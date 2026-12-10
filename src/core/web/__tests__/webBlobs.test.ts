@@ -150,6 +150,34 @@ describe('BlobDesk', () => {
         expect([...world.blobsOf(meta.id).keys()].sort()).toEqual([kept.hash, library.hash, added.hash].sort());
     });
 
+    it('never says a sound is kept while it is being let go', async () => {
+        const world = memory();
+        const meta = await world.storage.create('A');
+        const first = await blob(10, 5);
+        const asked = await blob(10, 6);
+        for (const b of [first, asked]) await world.storage.writeBlob(meta.id, b.hash, b.bytes);
+        let release: () => void = () => {};
+        const gate = new Promise<void>((resolve) => (release = resolve));
+        const remove = world.storage.deleteBlob;
+        world.storage.deleteBlob = async (id, hash) => {
+            await gate;
+            await remove(id, hash);
+        };
+        const d = new BlobDesk(world.storage, meta.id, true);
+        await d.open();
+        const collected = d.collect(['node out audio.out\n']);
+        // A client keeps a sound while the collection waits on its first delete.
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        const kept = d.answer(`keep ${asked.hash} 10`, { patch: '', lacking: [] });
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        release();
+        await collected;
+        const answer = (await kept)!.text;
+        // Either it is there and kept, or the client is asked for its bytes: never kept and gone.
+        if (answer.startsWith('kept')) expect(world.blobsOf(meta.id).has(asked.hash)).toBe(true);
+        else expect(answer).toBe(`keeping ${asked.hash}\nok`);
+    });
+
     it('lets go of nothing while the library’s list cannot be read, and does not write over it', async () => {
         for (const unreadable of ['read', 'parse'] as const) {
             const world = memory();
