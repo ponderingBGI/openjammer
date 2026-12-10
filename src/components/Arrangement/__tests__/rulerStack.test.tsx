@@ -388,7 +388,7 @@ describe('section chip: rename vs marker', () => {
     it('says out loud that Alt is what drops a marker on a covered row', () => {
         const { container } = mount();
         const row = container.querySelector<HTMLElement>('.arrangement-sections-row')!;
-        expect(row.title).toBe('Double-click to rename · Alt+double-click to add a marker');
+        expect(row).toHaveAccessibleDescription('Double-click to rename. Alt+double-click to add a marker.');
         // A chip has no title of its own, so hovering one inherits the row's —
         // the affordance has to be there where the sections actually are.
         expect(container.querySelector<HTMLElement>('.arrangement-section-chip')!.title).toBe('');

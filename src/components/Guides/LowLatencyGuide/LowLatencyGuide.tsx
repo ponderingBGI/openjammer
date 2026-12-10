@@ -19,6 +19,9 @@ import {
   formatLatency,
   getLatencyRating,
 } from '../../../utils/audioLatencyTests';
+import { isCoreMode } from '../../../core/coreSwitch';
+import { useCoreRuntime } from '../../../core/coreRuntime';
+import { coreAudioCheck, coreExternalDevices, coreLatencyInfo } from '../../../core/coreGuideChecks';
 import '../Guide.css';
 
 // Step IDs for the guide
@@ -36,11 +39,37 @@ const ALL_STEP_IDS = Object.values(STEP_IDS);
 
 export function LowLatencyGuide() {
   const guide = useLowLatencyGuide();
+  // On the core the engine plays the patch: its `devices` and `audio` answer
+  // the checks, not an AudioContext of this page (O3).
+  const core = isCoreMode();
+  const session = useCoreRuntime((s) => s.binding?.session ?? null);
+  // On the core the first look waits for the engine: opened before it
+  // answers, the guide looks again once it does.
+  const coreLive = useCoreRuntime((s) => s.status === 'live');
+  const engineKey = core && coreLive ? session : null;
+  const checks = core
+    ? {
+        externalDevices: () => coreExternalDevices(session),
+        latencyInfo: () => coreLatencyInfo(session),
+        // The engine lists its devices by name: no permission to ask.
+        askPermission: async () => true,
+        audio: () => coreAudioCheck(session),
+      }
+    : {
+        externalDevices: getExternalAudioDevices,
+        latencyInfo: async () => getLatencyInfo(),
+        askPermission: requestMicrophonePermission,
+        audio: async () => {
+          const context = await testAudioContextCreation();
+          return context.success ? testAudioPlayback() : context;
+        },
+      };
+  const labels = core ? ['Output', 'Input', 'Total'] : ['Base', 'Output', 'Total'];
 
   // Local state for detected info
   const [platform, setPlatform] = useState<Platform>('unknown');
   const [externalDevices, setExternalDevices] = useState<AudioDeviceInfo[]>([]);
-  const [latencyInfo, setLatencyInfo] = useState<LatencyInfo | null>(null);
+  const [latencyInfo, setLatencyInfo] = useState<(LatencyInfo & { noInput?: boolean }) | null>(null);
   const [isInitializing, setIsInitializing] = useState(true);
 
   // Initialize on mount - auto-detect platform and devices
@@ -64,7 +93,7 @@ export function LowLatencyGuide() {
 
       // Try to get devices (may need permission)
       try {
-        const devices = await getExternalAudioDevices();
+        const devices = await checks.externalDevices();
         if (cancelled) return;
         setExternalDevices(devices);
 
@@ -78,7 +107,7 @@ export function LowLatencyGuide() {
 
       // Get latency info
       try {
-        const latency = getLatencyInfo();
+        const latency = await checks.latencyInfo();
         if (cancelled) return;
         setLatencyInfo(latency);
       } catch {
@@ -90,8 +119,8 @@ export function LowLatencyGuide() {
 
     initialize();
     return () => { cancelled = true; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs only when the panel opens; `guide` is a fresh object each render, so depending on it would re-run device enumeration / mic-permission requests on every store change
-  }, [guide.isOpen]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs when the panel opens (and on the core when the engine answers); `guide` and `checks` are fresh objects each render, so depending on them would re-run device enumeration / mic-permission requests on every store change
+  }, [guide.isOpen, engineKey]);
 
   // Calculate progress
   const completedSteps = guide.getCompletedSteps();
@@ -106,9 +135,9 @@ export function LowLatencyGuide() {
   // Test functions for each step
   const testInterfaceDetection = async (): Promise<TestResult> => {
     // Request permission first
-    await requestMicrophonePermission();
+    await checks.askPermission();
 
-    const devices = await getExternalAudioDevices();
+    const devices = await checks.externalDevices();
     setExternalDevices(devices);
 
     if (devices.length > 0) {
@@ -127,12 +156,7 @@ export function LowLatencyGuide() {
   };
 
   const testAudioSystem = async (): Promise<TestResult> => {
-    const contextResult = await testAudioContextCreation();
-    if (!contextResult.success) {
-      return { status: 'failure', message: contextResult.message };
-    }
-
-    const playbackResult = await testAudioPlayback();
+    const playbackResult = await checks.audio();
     if (!playbackResult.success) {
       return { status: 'failure', message: playbackResult.message };
     }
@@ -142,7 +166,12 @@ export function LowLatencyGuide() {
   };
 
   const testLatency = async (): Promise<TestResult> => {
-    const latency = getLatencyInfo();
+    let latency: LatencyInfo & { noInput?: boolean };
+    try {
+      latency = await checks.latencyInfo();
+    } catch (error) {
+      return { status: 'failure', message: error instanceof Error ? error.message : String(error) };
+    }
     setLatencyInfo(latency);
     guide.setStepData(STEP_IDS.LATENCY_CHECK, { latency });
 
@@ -211,19 +240,23 @@ export function LowLatencyGuide() {
       {latencyInfo && (
         <div className="guide-latency-display">
           <div className="guide-latency-item">
-            <div className="guide-latency-label">Base</div>
+            <div className="guide-latency-label">{labels[0]}</div>
             <div className={`guide-latency-value ${getLatencyRating(latencyInfo.baseLatency)}`}>
               {formatLatency(latencyInfo.baseLatency)}
             </div>
           </div>
           <div className="guide-latency-item">
-            <div className="guide-latency-label">Output</div>
-            <div className={`guide-latency-value ${getLatencyRating(latencyInfo.outputLatency)}`}>
-              {formatLatency(latencyInfo.outputLatency)}
-            </div>
+            <div className="guide-latency-label">{labels[1]}</div>
+            {latencyInfo.noInput ? (
+              <div className="guide-latency-value">none open</div>
+            ) : (
+              <div className={`guide-latency-value ${getLatencyRating(latencyInfo.outputLatency)}`}>
+                {formatLatency(latencyInfo.outputLatency)}
+              </div>
+            )}
           </div>
           <div className="guide-latency-item">
-            <div className="guide-latency-label">Total</div>
+            <div className="guide-latency-label">{labels[2]}</div>
             <div className={`guide-latency-value ${getLatencyRating(latencyInfo.totalLatency)}`}>
               {formatLatency(latencyInfo.totalLatency)}
             </div>
@@ -470,8 +503,9 @@ export function LowLatencyGuide() {
             defaultExpanded
           >
             <p>
-              Let's test that your audio system is working correctly. This will
-              play a short beep to verify output.
+              {core
+                ? 'Checks that the engine plays on a sound card.'
+                : "Let's test that your audio system is working correctly. This will play a short beep to verify output."}
             </p>
 
             <div className="guide-step-actions">
@@ -598,10 +632,15 @@ export function LowLatencyGuide() {
               <GuideTester
                 label="Run Final Test"
                 onTest={async () => {
-                  const latency = getLatencyInfo();
+                  let latency: LatencyInfo & { noInput?: boolean };
+                  try {
+                    latency = await checks.latencyInfo();
+                  } catch (error) {
+                    return { status: 'failure', message: error instanceof Error ? error.message : String(error) };
+                  }
                   setLatencyInfo(latency);
 
-                  const audio = await testAudioPlayback();
+                  const audio = await checks.audio();
                   if (!audio.success) {
                     return { status: 'failure', message: audio.message };
                   }

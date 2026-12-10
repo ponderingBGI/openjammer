@@ -15,14 +15,111 @@ On the core the arrangement and the piano roll edit the song the engine keeps be
 served patch (`<patch>.song`, see "The timeline" in `core/README.md`), and the patch's
 transport plays it. Recording MIDI and audio, loop takes, punch in and out, the click and
 count-in work on the core (see "Recording" below), and recorded audio clips play and are
-drawn with their waveform. What this page says about the mixer, automation, bringing audio
-files into the song, and exporting a finished file is not on the core yet:
-those controls are hidden or disabled there and say so. A track added on the core
+drawn with their waveform. A clip of sound has its gain and fades on the core (see "Clip
+gain and fades" below), a sound file dropped on a track goes into the song, and the mixer
+works on the core (see "The mixer (on the core)" below), and so do exporting the song as
+sound and automation lanes (see "Automation (on the core)" below). What this page says about
+a gain envelope drawn inside a clip is not on the core yet: that control is hidden there and
+says so.
+
+### The mixer (on the core)
+
+A track's gain and pan are the song's: its `track` node holds `gain` (linear, 0 to 4, so
+-inf to +12 dB) and `pan` (-1 to 1), beside the `mute` and `solo` it already had, and a
+`timeline.track` node gives them out as values (`gain`, `pan`, and `muted`, which is 1 when the
+track is muted or another track is soloed and it is not). On the canvas a track's strip is its
+sound through an `audio.pan` into an `audio.out`, with those three wired into the pan's `pan`
+and the output's `volume` and `mute`, so the strip can be seen and changed like any other
+node. An output that other sounds reach too (two tracks into an `audio.mix`) is a bus: there
+the strip is an `audio.pan` and an `audio.gain` on the track's own sound before it joins the
+others, driven by the track node's `pan` and `level` (its gain, or 0 while it is not heard)
+and gliding at the fader's pace (`glide=0.01`), and the bus is left as it is; such a track's meter stays dark, as it has no output of its own. A track made here gets its strip with it; a track made before the mixer was on the core
+gets it on the first change of its mix, and the volume its output was set to becomes the
+track's gain. The output's fader and the pan glide over 10 ms, so a change while the song
+plays does not click. Solo is solo in place, as before: several tracks may be soloed, and a
+muted track stays muted though soloed. Each fader drag, pan drag, mute or solo is one step of
+undo; a drag is heard while it moves. The meters are the outputs' peaks, on the master meter's
+dB scale, red at full scale. `oj render` plays the same patch and song, so it hears the mix.
+
+### Clip gain and fades (on the core)
+
+A clip of sound shows, when it is hovered or chosen, a square grip at each top corner of its
+sound and a line across it at its level. Drag a corner grip along the clip to fade it in or
+out; double-click it (or press Enter on it) for the next curve: Linear, Constant power, Fast,
+Slow and S-curve, the same curves the engine plays (`core/README.md`, "Gain and fades"). Drag
+the line up or down for the clip's gain, from silence to +12 dB, with Shift for fine steps; it
+holds at 0 dB within half a dB, and a double-click brings it back there. While a drag runs, a
+pill in the clip's top right corner says the value. Each drag is one step of undo; the grips
+are sliders for the keyboard too (arrows, Home). The waveform is drawn at the clip's gain and
+the part a fade takes away is veiled, so the clip looks as it sounds. A locked clip shows its
+fades and keeps them. The engine plays them on the clip's own frames, whatever the tempo, and
+a gain changed while the clip plays slides to its new value instead of clicking. A clip of
+notes keeps a gain and fades (a split gives both halves a one-millisecond fade, as before) and
+plays its notes as they are. The gain envelope drawn inside a clip is not on the core yet.
+
+**Sound files into the song.** Drop a row of the library, or sound files from the computer,
+on a track: each becomes a clip where it lands (on the grid; several files one after the
+other), as long as the sound at the tempo there, and one step of undo. A file is kept beside
+the patch as the library keeps one, made a WAV first when it is not one the engine reads; the
+engine reads its length and waveform from the bytes (`song sound <hash>`), and the same bytes
+are one source, whether recorded or dropped. A track added on the core
 gets a `timeline.track` node, an `audio.poly` voice and an `audio.out` in the patch; its
 instrument is changed on the canvas. Tempo and meter are the transport's. Song nodes the
 arrangement cannot show (a clip whose track or source is missing, a note whose source is
 missing, a location type it has no mark for, a kind it does not know) are left as they are:
 an edit here changes and deletes only what the arrangement wrote or shows.
+
+### Automation (on the core)
+
+A track's **A** button opens its lanes, as before. A lane moves the track's gain (in dB, as
+the mixer shows it) or pan, or a number value input of a node on the canvas: the parameter
+menu lists the inputs of the nodes the track's sound reaches (its instrument and what
+follows it), that nothing is wired to; a group's inputs are not offered. Double-click the lane
+to add a point, drag a point to move it (Escape gives it back), Shift-drag across the lane to
+choose a range and then drag the range up or down to raise or lower its points, choose Play or Off,
+and Step or Linear between points. Each gesture is one step of undo; a dragged point is
+heard once it is let go. Points are square grips, as a clip's fade grips are.
+
+Each lane is an `automation` node of the song (`core/README.md`, "Automation"), and the
+engine plays it: on the first frame of each block of 64 frames it sets the input to the
+lane's value at the beat the transport's playhead is on there, through the tempo map, so a
+lane follows a seek, a loop and a change of tempo, and is heard while the transport is
+stopped too (the value at the playhead). `oj render` plays it the same way.
+
+Who wins: a lane that plays wins over the value set by hand on the canvas (as a DAW's Read
+mode); a lane set Off, or taken away, gives the input back the value it holds on the patch.
+A wire wins over a lane: a lane of a wired input is not heard, the lane's header says "Wired"
+on a tinted pill where its value would be (why is its hover hint; "Group" and "Gone" say so
+of an input of a group and of a node no longer there, "Unusable" of what is no number input),
+and `oj check` notes it. An Off lane
+is drawn with a dashed line, its switch on Off. Two lanes of one input: the first by id plays.
+A lane of a track's gain or pan moves the track node's `gain`, `level` and `pan`, so the
+track's strip follows it wherever the strip is (an output of its own, or a pan and gain before
+a shared bus), at the strip's own pace; the strip's inputs are wired from the track node, so
+the parameter menu does not offer them and a lane of one is not heard. A track made before the
+mixer was on the core gets its strip when a lane of its gain or pan is drawn, as it does when
+its fader first moves.
+
+Not on the core: writing automation while playing (Write, Touch, Latch: the states are kept
+in the song, Write as Off and Touch and Latch as Play, as the old app kept them), curves other
+than steps and straight lines, a value finer than a block (64 frames, 1.3 ms at 48 kHz), and
+the inputs of a group or inside one.
+
+### An old project's song (on the core)
+
+File, Import Workflow brings an old project's song into the song beside the patch
+(`core/importOldSong.ts`), in the same step of undo as its nodes. Each track becomes a
+`timeline.track` node with its name, colour, order, mute, solo, gain and pan; its instrument
+takes the track's notes, and its sound goes through a strip of its own (`audio.pan` into
+`audio.out`), where the old app put the track's gain and pan stage. MIDI clips and their
+notes, sound clips with their gain and fades, marks, the loop, punch and song range, and
+lanes of the track's gain or pan or of an input the core node has in the same units all
+come over. The old song held one tempo and one meter: they go on the patch's transport, or
+on one the import makes. A recorded take lived in the old app's engine, not in the file: its
+bytes come from the library row of the same asset number, if this computer has one. What
+cannot come (a take with no copy, a lane of a setting with no input, a microphone a track
+played through, a mix two tracks share before the output) is listed in the import report
+with why. The old Song node is the timeline itself, so it is not made as a node.
 
 ## Entering and leaving the DAW
 
@@ -540,7 +637,7 @@ MIDI take. The track's `audio` output plays the audio clips through the transpor
 map, at the sound's own speed; sounds are read and decoded off the audio thread. While a
 pass records, what the recorder holds is kept beside the journal
 (`<patch>.song.take.<pass>.f32`), so a killed engine's take is recovered on the next start.
-There is no input latency compensation, no fades, and no input chooser per track yet (the
+There is no input latency compensation and no input chooser per track yet (the
 first `audio.in` is used); taking the recorder away on the canvas makes it a MIDI track
 again.
 

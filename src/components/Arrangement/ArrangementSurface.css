@@ -745,6 +745,42 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
 .arrangement-clip__handle.is-right { right: 1px; }
 .arrangement-clip__take { position: absolute; z-index: 5; right: 4px; bottom: 4px; min-width: 20px; height: 16px; padding: 0 5px; border-radius: var(--radius-pill); background: var(--bg-tertiary); color: var(--text-secondary); font: 500 var(--text-xs)/16px var(--font-mono); text-align: center; }
 
+/*
+ * A clip of sound's gain and fades (on the core). The overlay lies over the
+ * clip and lets the pointer through but for its handles, which show on a
+ * hovered or chosen clip. A fade is drawn as what it takes away: the sound
+ * above its curve is veiled in the clip's own ground, and the curve is a
+ * hairline. The gain line crosses the sound at its level; its grips are the
+ * same squares as the trim grips.
+ */
+/* No z-index of its own: it stacks right over its clip, and a later clip that overlaps it covers it, as the clips cover each other. */
+.arrangement-clip-shape { position: absolute; top: 4px; pointer-events: none; }
+.arrangement-clip-shape__fades { position: absolute; inset: 0; overflow: visible; }
+.arrangement-clip-shape__cut { fill: color-mix(in oklab, var(--timeline-clip-bg) 62%, transparent); }
+.arrangement-clip-shape__curve { fill: none; stroke: var(--text-secondary); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.arrangement-clip-shape__fade,
+.arrangement-clip-shape__gain { position: absolute; opacity: 0; pointer-events: none; transition: opacity var(--motion-fast); touch-action: none; }
+.arrangement-clip:hover + .arrangement-clip-shape:not(.is-locked) > .arrangement-clip-shape__fade,
+.arrangement-clip:hover + .arrangement-clip-shape:not(.is-locked) > .arrangement-clip-shape__gain,
+.arrangement-clip-shape:not(.is-locked):hover > .arrangement-clip-shape__fade,
+.arrangement-clip-shape:not(.is-locked):hover > .arrangement-clip-shape__gain,
+.arrangement-clip-shape.is-selected:not(.is-locked) > .arrangement-clip-shape__fade,
+.arrangement-clip-shape.is-selected:not(.is-locked) > .arrangement-clip-shape__gain,
+.arrangement-clip-shape__fade:focus-visible,
+.arrangement-clip-shape__gain:focus-visible { opacity: 1; pointer-events: auto; }
+/* A fade grip: a 7px square on the top of the sound, centred on where the fade ends. */
+.arrangement-clip-shape__fade { width: 7px; height: 7px; margin-top: 1px; border: 1px solid var(--timeline-clip-bg); border-radius: 2px; background: var(--timeline-selection); cursor: ew-resize; }
+.arrangement-clip-shape__fade.is-in { transform: translateX(-50%); }
+.arrangement-clip-shape__fade.is-out { transform: translateX(50%); }
+/* The gain line: a hairline across the sound, with a 7px band to grab it by. */
+.arrangement-clip-shape__gain { right: 8px; left: 8px; height: 7px; transform: translateY(-50%); cursor: ns-resize; }
+.arrangement-clip-shape__gain::before { position: absolute; top: 3px; right: 0; left: 0; height: 1px; background: var(--timeline-selection); content: ''; }
+.arrangement-clip-shape__gain::after { position: absolute; top: 0; left: 50%; width: 14px; height: 7px; border-radius: 2px; background: var(--timeline-selection); transform: translateX(-50%); content: ''; }
+.arrangement-clip-shape__fade:focus-visible,
+.arrangement-clip-shape__gain:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+/* What a drag sets, while it sets it: the take count's pill, top right. */
+.arrangement-clip-shape__readout { position: absolute; z-index: 6; top: 2px; right: 4px; height: 16px; padding: 0 6px; border-radius: var(--radius-pill); background: color-mix(in oklab, var(--timeline-selection) 16%, var(--bg-tertiary)); color: var(--text-primary); font: 500 var(--text-xs)/16px var(--font-mono); white-space: nowrap; pointer-events: none; }
+
 /* The draw-a-clip ghost: the shape you are about to commit, dashed and quiet. */
 .arrangement-clip--draw {
     z-index: 6;
@@ -889,15 +925,16 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
 .arrangement-automation__default { position: absolute; right: 0; left: 0; height: 1px; background: var(--border-subtle); pointer-events: none; }
 .arrangement-automation__curve { position: absolute; inset: 0; width: 100%; height: 96px; overflow: visible; pointer-events: none; }
 .arrangement-automation__curve path { fill: none; stroke: var(--timeline-automation-line); stroke-width: 1.5px; vector-effect: non-scaling-stroke; }
+/* A point is a grip a hand drags, square as the clip's fade grips are. */
 .arrangement-automation__point {
     position: absolute;
     z-index: 2;
     box-sizing: border-box;
-    width: 9px;
-    height: 9px;
+    width: 8px;
+    height: 8px;
     padding: 0;
     border: 1px solid var(--border-control);
-    border-radius: var(--radius-pill);
+    border-radius: 2px;
     background: var(--bg-node);
     box-shadow: none;
     transform: translate(-50%, -50%);
@@ -907,6 +944,10 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
 .arrangement-automation__point:hover { background: var(--timeline-automation-line); border-color: var(--timeline-automation-line); }
 .arrangement-automation__point:active { cursor: grabbing; }
 .arrangement-automation__point:focus-visible { outline: none; border-color: var(--accent-primary); background: var(--accent-primary); box-shadow: var(--focus-ring); }
+/* An Off lane is drawn, edited and kept, but not played: the line steps back. */
+.arrangement-automation__field.is-off .arrangement-automation__curve path { stroke-dasharray: 4 3; opacity: 0.55; }
+.arrangement-automation__field.is-off .arrangement-automation__point { opacity: 0.7; }
+.oj-status-pill.arrangement-automation__status { align-self: center; justify-self: start; max-width: 100%; cursor: default; }
 .arrangement-automation__range {
     position: absolute;
     z-index: 1;
@@ -953,6 +994,9 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
 .mixer-strip__pan { justify-self: center; }
 .mixer-strip__pan .oj-value-scrubber__value { min-width: 40px; padding: 3px 8px; border-radius: var(--radius-pill); background: var(--bg-tertiary); color: var(--text-secondary); font-family: var(--font-mono); font-size: var(--text-xs); text-align: center; cursor: ns-resize; }
 .mixer-strip__switches { display: flex; align-items: center; justify-content: center; gap: 4px; }
+/* A strip that is not heard (muted, or left out by another track's solo) dims only its decoration: the meter, and the fader's filled track in a muted tone. Its name, readout, pan and fader thumb keep their contrast and stay usable; M and S show the state themselves. */
+.mixer-strip.is-silent .mixer-meter { opacity: 0.45; }
+.mixer-strip.is-silent .mixer-strip__fader .oj-slider { --accent-primary: var(--text-muted); }
 .mixer-master-meter { display: grid; place-items: center; }
 .mixer-strip--master > .mixer-strip__readout { align-self: center; }
 

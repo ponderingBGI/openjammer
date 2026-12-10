@@ -18,6 +18,7 @@ import {
     keepUnchanged,
     kindForNewNode,
     kindParams,
+    paramsHeight,
     moveLines,
     projectGraph,
     triggerInputs,
@@ -171,6 +172,21 @@ describe('the face table', () => {
         const looper = KINDS.get('audio.looper')!;
         const without = { ...looper, in: looper.in.filter((p) => p.flow !== 'event') };
         expect(genericDefinition(looper).dimensions!.height).toBeGreaterThan(genericDefinition(without).dimensions!.height);
+    });
+
+    it('makes room for every parameter as the panel lays it out: knobs up to six, a row each above, a scroller past 24', () => {
+        expect(paramsHeight(0)).toBe(0);
+        expect(paramsHeight(3)).toBe(paramsHeight(1));
+        expect(paramsHeight(6)).toBe(2 * paramsHeight(3));
+        // A table row is a label over a slider, about 41 px drawn: no card ends inside one.
+        expect(paramsHeight(10)).toBeGreaterThanOrEqual(10 * 41);
+        expect(paramsHeight(24)).toBeGreaterThan(paramsHeight(23));
+        expect(paramsHeight(60)).toBe(paramsHeight(25));
+        // The step line's ten values (s1..s8, length, velocity) are a table, and the card holds all of it.
+        const steps = KINDS.get('note.steps')!;
+        const numbers = steps.in.filter((p) => p.flow === 'value' && p.type === 'number').length;
+        expect(numbers).toBeGreaterThan(6);
+        expect(genericDefinition(steps).dimensions!.height).toBeGreaterThanOrEqual(40 + 32 * steps.in.length + 41 * numbers);
     });
 
     it('names followed outputs and trigger inputs by the core\'s port names when an output shares an input\'s name', () => {

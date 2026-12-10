@@ -16,30 +16,34 @@
  */
 
 import { useEffect, useMemo, useState } from 'react';
-import { Modal, PanelHeader, Button, Callout, List, ListRow, StatusPill } from '@openjammer/oj-ui';
+import { Modal, PanelHeader, Button, Callout, Hint, List, ListRow, StatusPill } from '@openjammer/oj-ui';
 import type { CalloutVariant, StatusPillStatus } from '@openjammer/oj-ui';
 import { useAudioStore } from '../../store/audioStore';
 import { isTauri } from '../../audio/executor';
 import { gatherDiagnostics } from '../../utils/diagnostics';
 import './AudioHealthPanel.css';
 import { useBindingSet, useModalKeymap } from '../../keymap/useKeymap';
+import { isCoreMode } from '../../core/coreSwitch';
+import { useCoreFacts } from '../../core/useCoreFacts';
+import { coreHealthView, type CoreFacts } from '../../core/coreHealth';
 
 type Status = StatusPillStatus;
 
 /** One readout row: the thing, and its exact value in mono inside a pill tinted by how healthy it is. */
 function Row({ label, value, status, hint }: { label: string; value: string; status: Status; hint?: string }) {
     return (
-        <ListRow
-            className="ah-row"
-            title={hint}
-            actions={
-                <StatusPill status={status} className="ah-value">
-                    {value}
-                </StatusPill>
-            }
-        >
-            <span className="ah-label">{label}</span>
-        </ListRow>
+        <Hint hint={hint}>
+            <ListRow
+                className="ah-row"
+                actions={
+                    <StatusPill status={status} className="ah-value">
+                        {value}
+                    </StatusPill>
+                }
+            >
+                <span className="ah-label">{label}</span>
+            </ListRow>
+        </Hint>
     );
 }
 
@@ -56,6 +60,9 @@ function latencyStatus(cls: string): Status {
     }
 }
 
+/** Before the engine answered: the view says it is asking. */
+const EMPTY_FACTS: CoreFacts = { status: 'connecting', audio: null, audioKnown: false, input: null, plugins: null, pluginLatency: 0, notes: null, kinds: null };
+
 const ASK_AI_SEED =
     'Check my audio health in OpenJammer: call get_diagnostics and get_logs, tell me ' +
     'in a sentence what (if anything) is wrong, and fix what you safely can — reversibly.';
@@ -71,6 +78,11 @@ export function AudioHealthPanel() {
         scope: 'global' as const,
         entries: [{ actionId: 'panel.audioHealth', run: () => { setOpen((value) => !value); return true; } }],
     }), []));
+
+    // On the core the readout is what the engine says (`audio`, `plugins`,
+    // `notes`), read while the panel is open; the old engine's store is not.
+    const core = isCoreMode();
+    const facts = useCoreFacts(core && open);
 
     const ready = useAudioStore((s) => s.isAudioContextReady);
     const metrics = useAudioStore((s) => s.audioMetrics);
@@ -104,7 +116,8 @@ export function AudioHealthPanel() {
 
     // One honest sentence before the table. It never says "all good" while the
     // engine is stopped, and it never hides a bad latency behind a green tick.
-    const verdict: { variant: CalloutVariant; title: string; subtitle: string; detail: string } = (() => {
+    const coreView = core ? coreHealthView(facts ?? EMPTY_FACTS, `${env.version} (${env.channel})`) : null;
+    const verdict: { variant: CalloutVariant; title: string; subtitle: string; detail: string } = coreView ? coreView.verdict : (() => {
         if (!ready) {
             return {
                 variant: 'info',
@@ -144,16 +157,18 @@ export function AudioHealthPanel() {
 
     return (
         <Modal open={open} onClose={close} ariaLabel="Audio health" size="md">
-            <PanelHeader title="Audio health" subtitle={verdict.subtitle} onClose={close} />
+            <PanelHeader title="Audio health" onClose={close} />
 
             {/* The one-sentence verdict first — the rows below are the evidence. */}
             <div className="ah-verdict">
                 <Callout variant={verdict.variant} title={verdict.title}>
+                    <span className="sr-only">{verdict.subtitle} </span>
                     {verdict.detail}
                 </Callout>
             </div>
 
             <List aria-label="Audio diagnostics" className="ah-rows">
+                {coreView ? coreView.rows.map((row) => <Row key={row.label} {...row} />) : <>
                 <Row
                     label="Audio engine"
                     value={ready ? 'running' : 'not started'}
@@ -184,6 +199,7 @@ export function AudioHealthPanel() {
                     hint="Required for the SharedArrayBuffer zero-latency control ring."
                 />
                 <Row label="OpenJammer" value={`${env.version} (${env.channel})`} status="ok" />
+                </>}
             </List>
 
             <footer className="ah-footer">

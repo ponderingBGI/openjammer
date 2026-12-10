@@ -10,9 +10,9 @@
 
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
-import { Banner, Button, Input } from '@openjammer/oj-ui';
+import { Banner, Button, Hint, Input } from '@openjammer/oj-ui';
 import { useCoreRuntime } from '../../core/coreRuntime';
-import { desktopEngineView, noticeToast, parseDoor, statusView } from '../../core/coreStatusView';
+import { SAFE_MODE_HINT, desktopEngineView, noticeToast, parseDoor, statusView } from '../../core/coreStatusView';
 import { restartDesktopEngine } from '../../core/desktopEngine';
 import './CoreStatusHost.css';
 
@@ -34,24 +34,33 @@ export function CoreStatusHost() {
         });
     }, [binding]);
 
+    const start = (safe: boolean) => {
+        restartDesktopEngine(undefined, safe).catch((error: unknown) => {
+            toast.error('The engine could not be started', { description: error instanceof Error ? error.message : String(error) });
+        });
+    };
+
     // In the desktop app the app runs the engine: its state comes first, and the
     // app brings each new door itself, so nobody is asked to paste one.
-    const engineView = engine ? desktopEngineView(engine) : null;
+    // While the engine runs but this page has lost it, the connection's
+    // banner comes first: edits are not kept until it answers again, whatever
+    // the Safe Mode banner would say.
+    const lostIt = engine?.state === 'running' && statusView(status, detail, true) !== null;
+    const engineView = engine && !lostIt ? desktopEngineView(engine) : null;
     if (engineView) {
-        return <aside className="core-status" aria-label="Engine connection" data-core-status={`engine-${engine!.state}`}>
+        return <Hint hint={engineView.hint} describe={false}><aside className="core-status" aria-label="Engine connection" data-core-status={`engine-${engine!.state}`}>
             <Banner
                 tone={engineView.tone}
                 title={engineView.title}
                 message={engineView.message}
-                actions={engineView.offerRestart
-                    ? <Button variant="primary" onClick={() => {
-                        restartDesktopEngine().catch((error: unknown) => {
-                            toast.error('The engine could not be started', { description: error instanceof Error ? error.message : String(error) });
-                        });
-                    }}>Start the engine again</Button>
+                actions={engineView.offerRestart || engineView.offerSafeMode
+                    ? <>
+                        {engineView.offerSafeMode && <Button variant="primary" title={SAFE_MODE_HINT} onClick={() => start(true)}>Start in Safe Mode</Button>}
+                        {engineView.offerRestart && <Button variant={engineView.offerSafeMode ? 'secondary' : 'primary'} onClick={() => start(false)}>{engineView.restartLabel}</Button>}
+                    </>
                     : undefined}
             />
-        </aside>;
+        </aside></Hint>;
     }
     const view = statusView(status, detail, engine !== undefined);
     if (!view) return null;

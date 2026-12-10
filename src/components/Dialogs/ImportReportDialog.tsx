@@ -14,6 +14,7 @@
 import { Button, Callout, List, ListRow, Modal, PanelHeader } from '@openjammer/oj-ui';
 import { reportHasGaps, useImportReport } from './importReportStore';
 import { ScrollContainer } from '../common/ScrollContainer';
+import type { SongCarried } from '../../core/importOldSong';
 import './RelinkSamplesDialog.css';
 import './ImportReportDialog.css';
 
@@ -25,6 +26,43 @@ function Row({ name, detail }: { name: string; detail: string }) {
                 <span className="import-report-why">{detail}</span>
             </span>
         </ListRow>
+    );
+}
+
+function count(n: number, one: string, many = `${one}s`): string {
+    return `${n} ${n === 1 ? one : many}`;
+}
+
+/**
+ * The old song, now the timeline beside the patch: one row per track (its
+ * `timeline.track` node and the instrument it plays), then what the tracks
+ * hold and the clock they run on. The old Song node is not a node on the core.
+ */
+function SongSection({ song }: { song: SongCarried }) {
+    const holds = [
+        count(song.clips, 'clip'),
+        count(song.notes, 'note'),
+        ...(song.sounds > 0 ? [count(song.sounds, 'sound')] : []),
+        ...(song.locations > 0 ? [count(song.locations, 'location')] : []),
+        ...(song.lanes > 0 ? [count(song.lanes, 'automation lane')] : []),
+    ].join(', ');
+    const clock = `${song.tempo} on ${song.transport}${song.transportMade ? ' (new)' : ''}`;
+    return (
+        <section className="import-report-section" aria-label="The song">
+            <h3 className="import-report-heading">The song</h3>
+            <p className="import-report-lead">
+                {song.name}: {song.joined ? 'added after the tracks here' : 'now the timeline, Tab opens it'}. {holds}. {clock}.
+            </p>
+            <List aria-label="Tracks" className="relink-samples-list">
+                {song.tracks.map((track) => (
+                    <Row
+                        key={track.id}
+                        name={track.name}
+                        detail={track.plays ? `track node ${track.id}, plays ${track.plays}` : `track node ${track.id}, its own sound`}
+                    />
+                ))}
+            </List>
+        </section>
     );
 }
 
@@ -40,13 +78,15 @@ export function ImportReportDialog() {
     return (
         <Modal open onClose={close} ariaLabel={title} size="md">
             <PanelHeader title={title} onClose={close} />
-            <ScrollContainer mode="dropdown" className="relink-dialog-body">
+            <ScrollContainer mode="dropdown" className="relink-dialog-body import-report-body">
                 <Callout variant={gaps ? 'warning' : 'success'} className="relink-banner">
                     {carried === 0
-                        ? 'Nothing in this project could be carried onto the core.'
-                        : `${carried} node${carried === 1 ? '' : 's'} came over${report.beside ? ` and ${carried === 1 ? 'sits' : 'sit'} to the right of what was there` : ''}. Ctrl+Z takes the whole import back.`}
-                    {gaps ? ' What did not come over is listed below.' : ' Everything in the file came over.'}
+                        ? 'Nothing could be imported.'
+                        : `${count(carried, 'node')} imported${report.beside ? ', to the right' : ''}. Ctrl+Z undoes it.`}
+                    {gaps ? ' Gaps below.' : ''}
                 </Callout>
+
+                {report.song && <SongSection song={report.song} />}
 
                 {report.dropped.length > 0 && (
                     <section className="import-report-section" aria-label="Not carried over">
@@ -94,8 +134,8 @@ export function ImportReportDialog() {
 
                 {report.folded + report.merged > 0 && (
                     <p className="import-report-note">
-                        {report.folded > 0 && `${report.folded} part${report.folded === 1 ? '' : 's'} the old app drew inside other nodes (key panels, edges) came with ${report.folded === 1 ? 'its node' : 'their nodes'}. `}
-                        {report.merged > 0 && `${report.merged} wire${report.merged === 1 ? ' was' : 's were'} the same wire on the core (a keyboard's rows into one instrument).`}
+                        {report.folded > 0 && `${count(report.folded, 'inner part')} came with ${report.folded === 1 ? 'its node' : 'their nodes'}. `}
+                        {report.merged > 0 && `${count(report.merged, 'duplicate wire')} merged.`}
                     </p>
                 )}
             </ScrollContainer>

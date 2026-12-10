@@ -463,3 +463,31 @@ button, summary { font: inherit; color: inherit; }
   * { transition: none !important; }
 }
 #tools [hidden] { display: none; }
+
+/* The one hover bubble: a few words and the shortcut as a key, under the
+   control. It never takes the pointer, so it cannot cover what you aim at. */
+.hint {
+  position: fixed;
+  z-index: var(--z-popover);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(280px, calc(100vw - 16px));
+  padding: 5px 9px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--node-white);
+  box-shadow: var(--shadow-menu);
+  color: var(--ink);
+  font: 400 13px/1.35 var(--font-sans);
+  pointer-events: none;
+}
+.hint[hidden], .hint-desc[hidden] { display: none !important; }
+.hint kbd {
+  padding: 1px 5px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--paper-panel);
+  font: 400 11px/1.3 var(--font-mono);
+  color: var(--ink-soft);
+}

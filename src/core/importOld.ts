@@ -27,7 +27,8 @@ import { faceValues, facesForType, kindForFaceData, OLD_TYPES_AS_LIVE_KIND, OLD_
 import { freeGroupKind, freePortName, portLine } from './coreGroups';
 import { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX } from './nodeKeys';
 import { MINILAB3_MAP } from './coreControllers';
-import { formatNumber, quoteText, splitRef, type Kind, type KindPort } from './protocol';
+import { formatNumber, quoteText, splitRef, type CoreDoc, type Kind, type KindPort } from './protocol';
+import { carrySong, readOldSong, type PatchTransport, type SongCarried, type SongContext } from './importOldSong';
 
 /** One node of an old project, as either format writes it. */
 interface OldNode {
@@ -58,8 +59,8 @@ export interface OldProject {
     version: string;
     nodes: OldNode[];
     wires: OldWire[];
-    /** Whether the file carries a song timeline, which the core does not have yet. */
-    hasArrangement: boolean;
+    /** The song timeline the file carries (`arrangement`), as it was written; read by `importOldSong.ts`. */
+    arrangement?: unknown;
 }
 
 /** A node the import could not carry over, and why. */
@@ -100,6 +101,8 @@ export interface ImportReport {
     folded: number;
     /** Wires that were one on the core (the three rows of a keyboard into one instrument are one wire of notes). */
     merged: number;
+    /** The song the file carried, as it went into the song beside the patch; what of it did not is in `lost`. */
+    song?: SongCarried;
     /** What the engine refused when the ops were applied, filled in by whoever applies them. */
     refused: Array<{ line: string; why: string }>;
     /** Whether the import was placed beside what a patch already showed (`at` was given). */
@@ -120,6 +123,12 @@ export interface CoreImport {
     /** The ops of the layout. */
     layout: string[];
     /**
+     * The ops of the song beside the patch (`<patch>.song`), asked for as
+     * `song <op>` after the patch: the old project's song, joined to the song
+     * the patch has. Empty when the file has no song, or it was not carried.
+     */
+    song: string[];
+    /**
      * Requests asked for after the patch and the layout, on a served patch:
      * `group` for each old container, innermost first, with the ports its
      * panels had that no wire from outside made, and its place and name.
@@ -137,6 +146,12 @@ export interface ImportOptions {
     at?: Position;
     /** The bytes of an old library sample by its id, when this computer still has them. */
     sample?: (sampleId: string) => Promise<{ name: string; bytes: Uint8Array } | null>;
+    /** The bytes of a sound of the old song (a recorded take), when this computer has them. */
+    sound?: SongContext['sound'];
+    /** The song beside the patch the import goes into, if it has one: the old song joins it. */
+    song?: CoreDoc;
+    /** The patch's transport, if it has one: the old song plays on it. */
+    transport?: PatchTransport | null;
 }
 
 // ============================================================================
@@ -160,17 +175,17 @@ export function readOldProject(json: unknown): OldProject {
     }
     if (!isRecord(value)) throw new Error('the file is not an OpenJammer project');
     const name = typeof value.name === 'string' && value.name.trim() ? value.name.trim() : 'Imported project';
-    const hasArrangement = value.arrangement !== undefined && value.arrangement !== null;
+    const arrangement = value.arrangement ?? undefined;
     if (Array.isArray(value.nodes) && Array.isArray(value.connections)) {
         const version = typeof value.version === 'string' ? value.version : '';
         if (!version) throw new Error('the workflow has no version');
         if (version.split('.')[0] !== '1') throw new Error(`the workflow is version ${version}; this reads version 1`);
-        return { name, format: 'workflow', version, nodes: value.nodes.map(readNode), wires: value.connections.map(readWire), hasArrangement };
+        return { name, format: 'workflow', version, nodes: value.nodes.map(readNode), wires: value.connections.map(readWire), ...(arrangement !== undefined ? { arrangement } : {}) };
     }
     const graph = isRecord(value.graph) ? value.graph : Array.isArray(value.edges) ? value : null;
     if (graph && Array.isArray(graph.nodes) && Array.isArray(graph.edges)) {
         const version = typeof value.version === 'string' ? value.version : '1.0.0';
-        return { name, format: 'project', version, nodes: graph.nodes.map(readNode), wires: graph.edges.map(readWire), hasArrangement };
+        return { name, format: 'project', version, nodes: graph.nodes.map(readNode), wires: graph.edges.map(readWire), ...(arrangement !== undefined ? { arrangement } : {}) };
     }
     throw new Error('the file holds no nodes and connections of an OpenJammer workflow or project');
 }
@@ -266,10 +281,14 @@ const WIDE: Readonly<Record<string, number>> = { 'audio.in': 640 };
 /** The room between two nodes of a column. */
 const GAP_Y = 48;
 
-/** A face's height, roughly, from the ports its kind draws: enough that faces do not overlap. */
+/**
+ * A face's height, roughly, from the ports its kind draws and the readout a
+ * face shows of each output (a transport has a dozen): enough that faces do
+ * not overlap.
+ */
 function faceHeight(kind: Kind | undefined): number {
     const ports = Math.max(kind?.in.length ?? 4, kind?.out.length ?? 1);
-    return 300 + 45 * ports;
+    return 300 + 45 * ports + 12 * (kind?.out.length ?? 1);
 }
 
 /**
@@ -308,6 +327,17 @@ function spread(nodes: Array<{ kind: string; at: Position }>, kinds: ReadonlyMap
 export async function importOldProject(json: unknown, kinds: ReadonlyMap<string, Kind>, options: ImportOptions = {}): Promise<CoreImport> {
     const project = readOldProject(json);
     const report: ImportReport = { name: project.name, format: project.format, version: project.version, carried: [], groups: [], dropped: [], lost: [], added: [], folded: 0, merged: 0, refused: [] };
+    // The song's own graph (its instruments and effects) comes as nodes of the patch
+    // too, to the right of the canvas's, under old ids of their own (`song:<ref>`).
+    const canvasRight = project.nodes.length ? Math.max(...project.nodes.map((node) => node.position.x)) : 0;
+    const canvasTop = project.nodes.length ? Math.min(...project.nodes.map((node) => node.position.y)) : 0;
+    const song = readOldSong(project.arrangement, options.song, { x: canvasRight + 1200, y: canvasTop }, new Set(project.nodes.map((node) => node.id)));
+    if (song && 'why' in song) report.lost.push({ where: 'the song', what: song.why });
+    const oldSong = song && !('why' in song) ? song : null;
+    if (oldSong) {
+        project.nodes.push(...oldSong.nodes);
+        project.wires.push(...oldSong.wires);
+    }
     const blobs = new Map<string, ImportBlob>();
     const byOldId = new Map(project.nodes.map((node) => [node.id, node]));
     const taken = new Set(options.taken ?? []);
@@ -354,6 +384,8 @@ export async function importOldProject(json: unknown, kinds: ReadonlyMap<string,
             report.folded++;
             continue;
         }
+        // The old Song node opened the song; on the core the song is the timeline beside the patch.
+        if (node.type === 'song' && oldSong) continue;
         const planned = await planNode(node, { kinds, blobs, options, arithmetic: () => arithmeticOf(node, project, byOldId) });
         if ('why' in planned) {
             drop(node, planned.why);
@@ -373,9 +405,6 @@ export async function importOldProject(json: unknown, kinds: ReadonlyMap<string,
     for (const carried of report.carried) {
         const container = containerOf(byOldId.get(carried.old)!);
         if (container && groups.has(container.id)) carried.group = groups.get(container.id)!.id;
-    }
-    if (project.hasArrangement) {
-        report.lost.push({ where: 'the song', what: 'the timeline (tracks, clips and notes) is not on the core yet; the file keeps it, and the old app still opens it' });
     }
 
     // ---- wires -----------------------------------------------------------------
@@ -443,6 +472,29 @@ export async function importOldProject(json: unknown, kinds: ReadonlyMap<string,
         report.lost.push({ where: describeWire(wire), what: `${target} already takes ${there}; an input takes one wire on the core` });
     }
 
+    // ---- the song ----------------------------------------------------------------
+    let songLines: string[] = [];
+    if (oldSong) {
+        const carried = await carrySong({
+            song: oldSong,
+            kinds,
+            made,
+            wires,
+            extra,
+            nodeById,
+            claim,
+            free: (id) => !taken.has(id),
+            ...(options.song ? { patchSong: options.song } : {}),
+            transport: options.transport ?? null,
+            ...(options.sound ? { sound: options.sound } : {}),
+            lost: (where, what) => report.lost.push({ where, what }),
+            added: (id, kind, why) => report.added.push({ id, kind, why }),
+            keepBlob: (blob) => blobs.set(blob.hash, blob),
+        });
+        songLines = carried.lines;
+        report.song = carried.carried;
+    }
+
     // ---- the ops ---------------------------------------------------------------
     const all = [...made.values(), ...extra];
     // Each level is laid out by itself: the top, and inside each group what
@@ -494,7 +546,7 @@ export async function importOldProject(json: unknown, kinds: ReadonlyMap<string,
         }
     };
     for (const old of groups.keys()) make(old, new Set());
-    return { patch, layout, groups: lines, blobs: [...blobs.values()], report };
+    return { patch, layout, groups: lines, song: songLines, blobs: [...blobs.values()], report };
 }
 
 /** The panels of an old container whose ports a group's patch inside leads from. */

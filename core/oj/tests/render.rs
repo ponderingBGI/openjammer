@@ -591,6 +591,88 @@ fn a_served_patch_plays_on_while_a_large_render_is_fetched() {
 }
 
 #[test]
+fn a_served_patch_plays_on_while_a_large_sound_is_read_for_the_song() {
+    // It counts underruns and times answers: nothing else renders meanwhile.
+    let _alone = QUIET.write().unwrap_or_else(|e| e.into_inner());
+    let scratch = Scratch::new("sound-large");
+    let patch = scratch.write("wide.oj", WIDE);
+    // Two minutes of stereo floats kept beside the patch, 46 MB: read,
+    // hashed and decoded on the engine's thread, that held it up for
+    // seconds in a debug build.
+    let frames = 120 * 48_000;
+    let samples: Vec<f32> = (0..frames * 2)
+        .map(|i| (i % 97) as f32 / 97.0 - 0.5)
+        .collect();
+    let bytes = oj::wav::bytes(&samples, 2, 48_000).unwrap();
+    let kept = oj::blobs::put_in(&oj::blobs::own_dir(Path::new(&patch)), &bytes).unwrap();
+    let hash = oj::hash::hex(&kept);
+    let _serving = Serving::start(&patch);
+    let mut client = Client::new(&patch);
+    let underruns = |client: &mut Client| -> u64 {
+        let (ok, said) = client.ask("audio");
+        assert!(ok, "{said:?}");
+        let line = said.iter().find(|l| l.starts_with("audio ")).unwrap();
+        let word = line.split(' ').find_map(|w| w.strip_prefix("underruns="));
+        word.unwrap().parse().unwrap()
+    };
+    std::thread::sleep(Duration::from_millis(500));
+    let before = underruns(&mut client);
+    // One client asks for the sound and the time right after it, without
+    // waiting; another asks the time meanwhile.
+    let mut asker = Client::new(&patch);
+    let request = format!("song sound {hash}\ntime\n");
+    let asking = std::thread::spawn(move || {
+        let began = Instant::now();
+        asker.write.write_all(request.as_bytes()).unwrap();
+        let mut answers = vec![Vec::new()];
+        while answers.len() < 3 {
+            let line = asker.next(60).expect("an answer");
+            let end = line == "ok" || line == "refused";
+            answers.last_mut().unwrap().push(line);
+            if end {
+                answers.push(Vec::new());
+            }
+        }
+        (answers, began.elapsed())
+    });
+    let mut slowest = Duration::ZERO;
+    let mut asked = 0;
+    while !asking.is_finished() {
+        let at = Instant::now();
+        let (ok, said) = client.ask("time");
+        assert!(ok, "{said:?}");
+        slowest = slowest.max(at.elapsed());
+        asked += 1;
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let (answers, took) = asking.join().unwrap();
+    // The sound's answer first, in the order asked, then the time's.
+    let sound = &answers[0];
+    assert_eq!(sound.last().map(String::as_str), Some("ok"), "{sound:?}");
+    let line = &sound[0];
+    assert!(
+        line.starts_with(&format!(
+            "sound {hash} frames={frames} rate=48000 channels=2 peaks="
+        )),
+        "{line}"
+    );
+    let time = &answers[1];
+    assert_eq!(time.last().map(String::as_str), Some("ok"), "{time:?}");
+    assert!(time.iter().all(|l| !l.starts_with("sound ")), "{time:?}");
+    // The engine answered while the sound was read: no answer waited for it.
+    assert!(asked >= 1, "the sound took {took:?}");
+    assert!(
+        slowest < Duration::from_millis(250),
+        "an answer took {slowest:?} while a sound of {took:?} was read"
+    );
+    assert_eq!(
+        underruns(&mut client),
+        before,
+        "the card was given silence while a sound was read"
+    );
+}
+
+#[test]
 fn the_fetches_of_a_client_that_left_are_not_read() {
     // It times fetches: nothing else renders meanwhile.
     let _alone = QUIET.write().unwrap_or_else(|e| e.into_inner());

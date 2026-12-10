@@ -1,6 +1,20 @@
 /* ImportReportDialog — the body's sections. The chrome, banners and rows are
    oj-ui; the list rows share the relink sheet's layout (RelinkSamplesDialog.css). */
 
+/* A long report scrolls inside the sheet: the title stays at its top and Done
+   at its foot (focus on Done would otherwise scroll the title out of view). */
+.oj-modal:has(.import-report-body) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.import-report-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
 .import-report-section {
   display: flex;
   flex-direction: column;
@@ -25,6 +39,13 @@
 
 /* The reason is a sentence to read, so it wraps rather than being cut. */
 .import-report-why {
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+  line-height: 1.45;
+}
+
+.import-report-lead {
+  margin: 0;
   font-size: var(--text-sm);
   color: var(--text-secondary);
   line-height: 1.45;

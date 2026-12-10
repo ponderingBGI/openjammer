@@ -1,7 +1,8 @@
 import type { Location } from '../../song/types';
+import { HINTS } from '../../hints';
 import type { GridUnit } from '../../store/editingContextStore';
 import { getGridLadder } from '../../song/rulerMarks';
-import { TimeRuler, type TimeRulerMark } from '@openjammer/oj-ui';
+import { TimeRuler, type TimeRulerMark, Hint } from '@openjammer/oj-ui';
 import { useCallback, useRef, useState } from 'react';
 import { ownPointerGesture, POINTER_DRAG_THRESHOLD_PX } from './pointerGestureLifetime';
 import type { GestureSurface } from './pointerGestureLifetime';
@@ -161,17 +162,16 @@ export function RulerStack(props: RulerStackProps) {
     const { scrollRef, scrollLeft } = props;
     const capOffsetX = useCallback(() => scrollRef?.current?.scrollLeft ?? scrollLeft, [scrollRef, scrollLeft]);
     const gridChip = (
-        <button
+        <Hint {...HINTS.arrangementGrid}><button
             className="arrangement-grid-chip"
             type="button"
             aria-label={`Grid unit: ${props.gridUnit}`}
-            title="Grid unit — [ coarser, ] finer"
             onClick={() => {
                 const context = useEditingContextStore.getState();
                 const index = Math.max(0, GRID_UNITS.indexOf(context.gridUnit));
                 context.setGridUnit(GRID_UNITS[(index + 1) % GRID_UNITS.length]!);
             }}
-        >{props.gridUnit}</button>
+        >{props.gridUnit}</button></Hint>
     );
     return (
         <div className="arrangement-ruler-shell">
@@ -185,7 +185,7 @@ export function RulerStack(props: RulerStackProps) {
                 <div className="arrangement-corner__row">
                     {!isRoll && gridChip}
                     <button className="arrangement-magnet" type="button" aria-label="Snap to grid" aria-pressed={props.snapOn} onClick={props.onToggleSnap}>∩</button>
-                    <button
+                    <Hint {...HINTS.arrangementFollow}><button
                         className="arrangement-follow"
                         type="button"
                         aria-label="Follow the playhead"
@@ -195,10 +195,9 @@ export function RulerStack(props: RulerStackProps) {
                          * transport e2e would have resolved to two elements. The
                          * full sentence stays on `aria-label`, where it belongs.
                          */
-                        title="Follow (F)"
                         aria-pressed={followPlayhead}
                         onClick={() => useEditingContextStore.setState({ followPlayhead: !followPlayhead })}
-                    >⇥</button>
+                    >⇥</button></Hint>
                 </div>
                 <div className="arrangement-corner__row">
                     {/*
@@ -209,7 +208,7 @@ export function RulerStack(props: RulerStackProps) {
                       * entirely; only ever one strip is on screen.)
                       */}
                     {isRoll ? gridChip : (
-                        <div className="arrangement-tool" role="group" aria-label="Tool — Song" title="Tool — Song">
+                        <Hint {...HINTS.arrangementTool}><div className="arrangement-tool" role="group" aria-label="Tool — Song">
                             {ARRANGEMENT_TOOLS.map(([tool, glyph, name]) => (
                                 <button
                                     key={tool}
@@ -219,7 +218,7 @@ export function RulerStack(props: RulerStackProps) {
                                     onClick={() => useEditingContextStore.getState().setViewport('arrangement', { tool })}
                                 >{glyph}</button>
                             ))}
-                        </div>
+                        </div></Hint>
                     )}
                 </div>
             </div>
@@ -292,7 +291,7 @@ export function RulerStack(props: RulerStackProps) {
                       * a permanent instruction on a ruler is chrome a performer
                       * reads once and then has to look past forever.
                       */}
-                    <div className="arrangement-sections-row" title="Double-click to rename · Alt+double-click to add a marker">
+                    <Hint {...HINTS.arrangementSections}><div className="arrangement-sections-row">
                         {props.sections.map((section, index) => {
                             const next = props.sections[index + 1];
                             /*
@@ -309,7 +308,7 @@ export function RulerStack(props: RulerStackProps) {
                             if (renamingId === section.id) return <input key={section.id} className="arrangement-section-chip" style={{ left: section.startTick * props.pxPerTick, width: width ?? 120 }} aria-label={`Rename ${section.name}`} autoFocus value={nameDraft} onChange={(event) => setNameDraft(event.target.value)} onBlur={() => { if (section.id && nameDraft.trim() && nameDraft.trim() !== section.name) useArrangementStore.getState().apply({ kind: 'setLocationName', locationId: section.id, name: nameDraft.trim() }); setRenamingId(null); }} onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur(); else if (event.key === 'Escape') setRenamingId(null); }} />;
                             return <button type="button" key={section.id ?? section.name} className={`arrangement-section-chip${isMark ? ' arrangement-section-chip--mark' : ''}${selected ? ' is-selected' : ''}`} data-location-id={section.id} style={{ left: section.startTick * props.pxPerTick, width }} onPointerDown={(event) => { event.stopPropagation(); if (!section.id || event.button !== 0) return; const pointerId = event.pointerId; const element = event.currentTarget; const startX = event.clientX; let active = false; const cleanup = ownPointerGesture(pointerId, { move: (move) => { if (!active && Math.abs(move.clientX - startX) >= 4) { active = true; useArrangementStore.getState().beginGesture('Move marker'); } if (!active) return; const tick = locationTick(move, element); useArrangementStore.getState().previewGesture({ kind: 'moveLocation', locationId: section.id!, startTick: tick, ...(section.endTick == null ? {} : { endTick: tick + section.endTick - section.startTick }) }); }, commit: () => { cleanup(); useEditingContextStore.getState().setSnapIndicatorTick(null); if (active) useArrangementStore.getState().commitGesture(); }, abort: () => { cleanup(); useEditingContextStore.getState().setSnapIndicatorTick(null); if (active) useArrangementStore.getState().abortGesture(); } }, props.surface ?? 'arrangement'); try { element.setPointerCapture(pointerId); } catch { /* Window listeners own completion. */ } }} onClick={(event) => { if (!section.id) return; const context = useEditingContextStore.getState(); const ids = context.viewports.arrangement.selection.sectionIds; context.setSelection('arrangement', { sectionIds: event.ctrlKey || event.metaKey ? ids.includes(section.id) ? ids.filter((id) => id !== section.id) : [...ids, section.id] : [section.id] }); }}><span className="arrangement-section-chip__label">{section.name}</span></button>;
                         })}
-                    </div>
+                    </div></Hint>
                     {/* taste-review #16: sections intentionally stay above bars so the exact bar scale remains adjacent to the field. */}
                     <div className="arrangement-bars-row"><TimeRuler marks={bars} width={props.contentWidth} /></div>
                     <div className="arrangement-braces-row" onPointerDown={(event) => { if (event.target === event.currentTarget) beginRange(event, event.altKey ? 'punch' : 'loop', 'create'); }}>

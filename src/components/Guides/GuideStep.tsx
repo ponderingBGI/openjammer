@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Spinner } from '@openjammer/oj-ui';
+import { Spinner, Hint } from '@openjammer/oj-ui';
 import './Guide.css';
 import type { StepStatus } from './guideTypes';
 
@@ -102,10 +102,10 @@ function StepStatusIndicator({ status, stepNumber }: { status: StepStatus; stepN
   };
 
   return (
-    <div className={`guide-step-status ${stepStatusClass(status)}`} title={STATUS_LABEL[status]}>
+    <Hint hint={STATUS_LABEL[status]}><div className={`guide-step-status ${stepStatusClass(status)}`}>
       <span className="sr-only">{STATUS_LABEL[status]}</span>
       {content()}
-    </div>
+    </div></Hint>
   );
 }
 

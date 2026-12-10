@@ -1,12 +1,11 @@
 import { useEffect, useState } from 'react';
-import { Button, Chip, IconWarning, Kbd, ValueScrubber } from '@openjammer/oj-ui';
+import { Button, Chip, IconWarning, Kbd, ValueScrubber, Hint } from '@openjammer/oj-ui';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { useEditingContextStore } from '../../store/editingContextStore';
 import { timebase } from '../../song/time';
 import { useTrackLaneViewStore } from '../../store/trackLaneViewStore';
 import { usePluginFaultCards } from '../../store/pluginFaultStore';
 import { isCoreMode } from '../../core/coreSwitch';
-import { CORE_SONG_LACKS } from '../../core/coreSongNotes';
 
 /**
  * A failure in the utility cluster.
@@ -107,7 +106,7 @@ export function SkyBand({ fieldWidth }: { fieldWidth: number; onOpenSettings?: (
     return (
         <div className="arrangement-sky" aria-label="Arrangement tools">
             <div className="arrangement-sky__identity">
-                <span className="arrangement-sky__name" title={arrangement.name}>{arrangement.name}</span>
+                <Hint hint={arrangement.name}><span className="arrangement-sky__name">{arrangement.name}</span></Hint>
                 <span className="arrangement-sky__hint"><Kbd>Tab</Kbd>canvas</span>
             </div>
             <div className="arrangement-sky__gap" aria-hidden="true" />
@@ -119,10 +118,9 @@ export function SkyBand({ fieldWidth }: { fieldWidth: number; onOpenSettings?: (
                     <button type="button" aria-pressed={editMode === 'slide'} onClick={() => useEditingContextStore.getState().setEditMode('slide')}>Slide</button>
                     <button type="button" aria-pressed={editMode === 'ripple'} onClick={() => useEditingContextStore.getState().setEditMode('ripple')}>Ripple</button>
                 </div>
-                {/* On the core the song does not hold the mix yet: its button says so rather than do nothing. */}
                 {core ? <>
                     <Button aria-pressed={punchEnabled} title={punch ? `${punchEnabled ? 'Disable' : 'Enable'} punch range` : 'Punch range is not set'} onClick={() => useArrangementStore.getState().setPunchEnabled(!punchEnabled)}>P</Button>
-                    <Button disabled title={CORE_SONG_LACKS.mixer}>Mix</Button>
+                    <Button aria-pressed={mixerOpen} title={mixerOpen ? 'Close mixer' : 'Open mixer'} onClick={() => useTrackLaneViewStore.getState().toggleMixer()}>Mix</Button>
                     {/* The engine renders from a snapshot while it plays on: no need to stop first. */}
                     <Button title="Export song" onClick={() => window.dispatchEvent(new CustomEvent('openjammer:export-song'))}>Export</Button>
                 </> : <>

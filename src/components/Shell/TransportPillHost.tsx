@@ -17,7 +17,19 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef } from 'react';
-import { Meter, TransportPill, type MeterHandle } from '@openjammer/oj-ui';
+import { Meter, TransportPill, type MeterHandle, type TransportHints } from '@openjammer/oj-ui';
+import { HINTS } from '../../hints';
+
+/** The pill's hover and explain words, from the one place they live. */
+const TRANSPORT_WORDS: TransportHints = {
+    play: HINTS.transportPlay,
+    record: HINTS.transportRecord,
+    returnToStart: HINTS.transportReturn,
+    loop: HINTS.transportLoop,
+    click: HINTS.transportClick,
+    tempo: HINTS.transportTempo,
+    position: HINTS.transportPosition,
+};
 import { stopReturnsToOrigin, transportAwaitingEngine, useArrangementStore } from '../../store/arrangementStore';
 import { useAudioStore } from '../../store/audioStore';
 import { useTransportStore } from '../../store/transportStore';
@@ -334,6 +346,7 @@ export function TransportPillHost({ onRequestAudio }: { onRequestAudio: () => vo
         >
             <TransportPill
                 playing={rolling}
+                hints={TRANSPORT_WORDS}
                 faultReason={faultReason}
                 onPlayToggle={onPlayToggle}
                 playLabel={arrangement || coreClock ? 'Play' : 'Start sound'}

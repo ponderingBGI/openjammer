@@ -168,7 +168,7 @@ test.describe('Timeline live preview', () => {
         // PLAY: whole authored documents + one transport verb, then engine frames
         // (simulated above) move the playhead.
         const playheadBefore = await page.locator('.arrangement-playhead').evaluate((element) => (element as HTMLElement).style.transform);
-        await page.getByTitle('Play').click();
+        await page.getByRole('group', { name: 'Transport' }).getByRole('button', { name: 'Play', exact: true }).click();
         await expect.poll(() => page.locator('.arrangement-playhead').evaluate((element) => (element as HTMLElement).style.transform)).not.toBe(playheadBefore);
         await expect.poll(() => page.evaluate(() =>
             ((window as { __ojPosted?: Array<{ type: string; kind?: string }> }).__ojPosted ?? [])
@@ -186,7 +186,7 @@ test.describe('Timeline live preview', () => {
         expect(posted.some((m) => m.kind === 'SetParam')).toBe(false);
 
         // STOP: held-note masks are engine-owned. TS sends one pause and no NoteOff flood.
-        await page.getByTitle('Stop').click();
+        await page.getByRole('group', { name: 'Transport' }).getByRole('button', { name: 'Stop', exact: true }).click();
         await expect.poll(() => page.evaluate(() =>
             ((window as { __ojPosted?: Array<{ type: string; kind?: string }> }).__ojPosted ?? [])
                 .filter((m) => m.kind === 'TransportPause').length,
