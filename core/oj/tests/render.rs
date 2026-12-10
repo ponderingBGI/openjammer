@@ -152,6 +152,20 @@ impl Client {
         self.heard.recv_timeout(Duration::from_secs(seconds)).ok()
     }
 
+    /// Wait for a line that starts with `start`, at most 30 seconds.
+    fn until_said(&mut self, start: &str, what: &str) -> String {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            let line = self.next(left.as_secs().max(1));
+            match line {
+                Some(line) if line.starts_with(start) => return line,
+                Some(_) if Instant::now() < deadline => {}
+                _ => panic!("timed out waiting for {what}"),
+            }
+        }
+    }
+
     /// Ask for a render and wait for it to end: the lines it said, the
     /// last one first (`rendered ...`, `render <n> failed ...` or `render
     /// <n> cancelled`).
@@ -184,17 +198,26 @@ impl Client {
 }
 
 /// The words of a `rendered` line by key, and its blob constant and path.
+/// The path is said as a text constant, in quotes with `\"` and `\\`
+/// escaped, and may hold spaces.
 fn rendered(line: &str) -> (String, PathBuf, std::collections::HashMap<String, String>) {
-    let mut words = line.split(' ');
-    assert_eq!(words.next(), Some("rendered"));
-    words.next();
-    let blob = words.next().unwrap().to_string();
-    let path = words.next().unwrap().trim_matches('"').to_string();
-    let fields = words
+    let rest = line.strip_prefix("rendered ").expect("rendered");
+    let (_, rest) = rest.split_once(' ').unwrap();
+    let (blob, rest) = rest.split_once(' ').unwrap();
+    let mut chars = rest.strip_prefix('"').expect("a quoted path").chars();
+    let mut path = String::new();
+    loop {
+        match chars.next().expect("the path's closing quote") {
+            '"' => break,
+            '\\' => path.push(chars.next().unwrap()),
+            c => path.push(c),
+        }
+    }
+    let fields = (chars.as_str().split(' '))
         .filter_map(|w| w.split_once('='))
         .map(|(k, v)| (k.to_string(), v.to_string()))
         .collect();
-    (blob, PathBuf::from(path), fields)
+    (blob.to_string(), PathBuf::from(path), fields)
 }
 
 /// The samples of a WAV file of whole numbers or floats, as floats, with
@@ -334,8 +357,21 @@ fn a_requested_render_is_the_file_oj_render_writes_in_each_format() {
         // The tail after the second: the patch plays on into it.
         assert!(samples[96_000..].iter().any(|s| s.abs() > 0.1));
         // A client may fetch it although the patch does not name it.
-        let (ok, pieces) = client.ask(&format!("fetch {hash}"));
-        assert!(ok, "{pieces:?}");
+        let (ok, said) = client.ask(&format!("fetch {hash}"));
+        assert!(ok, "{said:?}");
+        // The answer is the `blob` lines, one after the other and then `ok`.
+        // What the engine said to every client before it heard the request
+        // may come first, and a client tells it by its word, as the app's
+        // `fetchBlob` does.
+        let first = said.iter().position(|l| l.starts_with("blob "));
+        let (before, pieces) = said.split_at(first.unwrap_or(said.len()));
+        if !before.is_empty() {
+            eprintln!("STRAY {before:?}");
+        }
+        assert!(before.iter().all(|l| !l.starts_with("why ")), "{before:?}");
+        assert!(pieces
+            .iter()
+            .all(|l| l.starts_with(&format!("blob {hash} "))));
         assert_eq!(pieces.len(), served.len().div_ceil(oj::blobs::PIECE));
         assert!(pieces[0].starts_with(&format!("blob {hash} {} 0 ", served.len())));
     }
@@ -399,10 +435,19 @@ fn the_song_is_rendered_to_its_end_and_then_its_tail() {
         (96_000 + 12_000..96_000 + 16_000).contains(&frames),
         "{line}"
     );
+    // A song that cannot be read has no length either: the render says
+    // what is wrong with it.
+    scratch.write("p.oj.song", &SONG.replace("at=960 ", "at=960.5 "));
+    client.until_said("problem ", "the song's problem");
+    let (line, _) = client.render("render song");
+    assert!(
+        line.contains("failed") && line.contains("ticks are whole numbers"),
+        "{line}"
+    );
     // A song with no clip has no length, and a patch with no transport no
     // time: the render says why it was not made.
     scratch.write("p.oj.song", "node song song\n");
-    std::thread::sleep(Duration::from_millis(300));
+    client.until_said("song reloaded", "the song read again");
     let (line, _) = client.render("render song");
     assert!(
         line.contains("failed") && line.contains("no clip"),
@@ -481,6 +526,103 @@ fn a_served_patch_plays_on_while_it_renders() {
 }
 
 #[test]
+fn a_served_patch_plays_on_while_a_large_render_is_fetched() {
+    // It counts underruns and times answers: nothing else renders meanwhile.
+    let _alone = QUIET.write().unwrap_or_else(|e| e.into_inner());
+    let scratch = Scratch::new("fetch-large");
+    let patch = scratch.write("wide.oj", WIDE);
+    let _serving = Serving::start(&patch);
+    let mut client = Client::new(&patch);
+    // Ninety seconds of stereo floats: 35 MB, 88 pieces of base64. Read,
+    // hashed and written out on the engine's thread, that held it up for
+    // seconds in a debug build.
+    let (line, _) = client.render("render 90 bits=32f");
+    assert!(line.starts_with("rendered 1 "), "{line}");
+    let (blob, file, _) = rendered(&line);
+    let hash = blob.split(':').nth(1).unwrap().to_string();
+    let size = std::fs::metadata(&file).unwrap().len() as usize;
+    let underruns = |client: &mut Client| -> u64 {
+        let (ok, said) = client.ask("audio");
+        assert!(ok, "{said:?}");
+        let line = said.iter().find(|l| l.starts_with("audio ")).unwrap();
+        let word = line.split(' ').find_map(|w| w.strip_prefix("underruns="));
+        word.unwrap().parse().unwrap()
+    };
+    std::thread::sleep(Duration::from_millis(500));
+    let before = underruns(&mut client);
+    // One client fetches the render; another asks the time meanwhile.
+    let mut fetcher = Client::new(&patch);
+    let request = format!("fetch {hash}");
+    let fetching = std::thread::spawn(move || {
+        let began = Instant::now();
+        let answer = fetcher.ask(&request);
+        (answer, began.elapsed())
+    });
+    let mut slowest = Duration::ZERO;
+    let mut asked = 0;
+    while !fetching.is_finished() {
+        let asking = Instant::now();
+        let (ok, said) = client.ask("time");
+        assert!(ok, "{said:?}");
+        slowest = slowest.max(asking.elapsed());
+        asked += 1;
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let ((ok, pieces), took) = fetching.join().unwrap();
+    assert!(ok, "{:?}", pieces.first());
+    // The whole file came, in order, piece by piece.
+    assert_eq!(pieces.len(), size.div_ceil(oj::blobs::PIECE));
+    for (i, piece) in pieces.iter().enumerate() {
+        let head = format!("blob {hash} {size} {} ", i * oj::blobs::PIECE);
+        assert!(piece.starts_with(&head), "piece {i}");
+    }
+    // The engine answered while the bytes were read and written out: no
+    // answer waited for the fetch.
+    assert!(asked >= 1, "the fetch took {took:?}");
+    assert!(
+        slowest < Duration::from_millis(250),
+        "an answer took {slowest:?} while a fetch of {took:?} was made"
+    );
+    assert_eq!(
+        underruns(&mut client),
+        before,
+        "the card was given silence while a render was fetched"
+    );
+}
+
+#[test]
+fn the_fetches_of_a_client_that_left_are_not_read() {
+    // It times fetches: nothing else renders meanwhile.
+    let _alone = QUIET.write().unwrap_or_else(|e| e.into_inner());
+    let scratch = Scratch::new("fetch-left");
+    let patch = scratch.write("wide.oj", WIDE);
+    let _serving = Serving::start(&patch);
+    let mut client = Client::new(&patch);
+    let (line, _) = client.render("render 90 bits=32f");
+    let (blob, _, _) = rendered(&line);
+    let hash = blob.split(':').nth(1).unwrap().to_string();
+    let fetch = |client: &mut Client| {
+        let began = Instant::now();
+        let (ok, said) = client.ask(&format!("fetch {hash}"));
+        assert!(ok, "{:?}", said.first());
+        began.elapsed()
+    };
+    let alone = fetch(&mut client);
+    // Another client asks for it ten times over and leaves at once.
+    let mut leaving = Client::new(&patch);
+    let asks = format!("fetch {hash}\n").repeat(10);
+    leaving.write.write_all(asks.as_bytes()).unwrap();
+    drop(leaving);
+    // What it asked for is not read for nobody: the next fetch waits for
+    // the one under way at most, not for ten.
+    let after = fetch(&mut client);
+    assert!(
+        after < alone * 5,
+        "a fetch took {after:?} after a client left ten behind, {alone:?} alone"
+    );
+}
+
+#[test]
 fn a_render_is_one_at_a_time_and_can_be_cancelled() {
     let _shared = QUIET.read().unwrap_or_else(|e| e.into_inner());
     let scratch = Scratch::new("cancel");
@@ -517,6 +659,32 @@ fn a_render_is_one_at_a_time_and_can_be_cancelled() {
 }
 
 #[test]
+fn a_render_of_a_patch_with_any_name_says_a_constant_and_a_path_that_read_back() {
+    let _shared = QUIET.read().unwrap_or_else(|e| e.into_inner());
+    let scratch = Scratch::new("a space");
+    let patch = scratch.write("My Song+.oj", WIDE);
+    let _serving = Serving::start(&patch);
+    let mut client = Client::new(&patch);
+    let (line, _) = client.render("render 0.25");
+    let (blob, file, fields) = rendered(&line);
+    // The patch's name in the letters a blob's name holds.
+    assert!(blob.ends_with(":My-Song.wav"), "{blob}");
+    assert!(oj_core::Const::parse(&blob).is_ok(), "{blob}");
+    // The path whole, its space too.
+    assert_eq!(
+        file,
+        Path::new(&format!("{patch}.blobs"))
+            .canonicalize()
+            .unwrap()
+            .join(blob.split(':').nth(1).unwrap())
+    );
+    assert_eq!(
+        fields["bytes"],
+        std::fs::metadata(&file).unwrap().len().to_string()
+    );
+}
+
+#[test]
 fn a_render_is_kept_beside_the_patch_and_nowhere_else() {
     let _shared = QUIET.read().unwrap_or_else(|e| e.into_inner());
     let scratch = Scratch::new("where");
@@ -531,6 +699,8 @@ fn a_render_is_kept_beside_the_patch_and_nowhere_else() {
         "render 1 name=../outside.wav".to_string(),
         "render 1 name=.hidden".to_string(),
         "render 1 name=a\\b.wav".to_string(),
+        // Not a name a blob constant may carry.
+        "render 1 name=mix+fx".to_string(),
     ] {
         let (ok, said) = client.ask(&request);
         assert!(!ok, "{request}: {said:?}");
@@ -567,6 +737,123 @@ fn a_render_is_kept_beside_the_patch_and_nowhere_else() {
         .map(|e| e.unwrap().file_name())
         .collect();
     assert_eq!(names.len(), 1, "{names:?}");
+}
+
+#[test]
+fn what_a_probe_reads_after_the_song_ends_is_left_out_in_the_block_it_ends_in() {
+    let scratch = Scratch::new("probe-end");
+    // At 8 kHz and 120 BPM a tick is about four frames: the song ends in
+    // its first block, and the probe reads every eight frames.
+    let patch = scratch.write(
+        "p.oj",
+        "node t ctl.transport bpm=120\nnode bass timeline.track\n\
+         node sweep ctl.lfo rate=1\nnode look ctl.probe rate=1000\nwire sweep.value -> look.a\n",
+    );
+    scratch.write(
+        "p.oj.song",
+        "node song song name=\"Test\" ppq=960\nnode bass track name=\"Bass\"\n\
+         node m0 midi len=3840\nnode c0 clip track=\"bass\" source=\"m0\" at=0 len=1\n",
+    );
+    let values = scratch.path("values.csv");
+    let args = [
+        "render", &patch, "--song", "--rate", "8000", "--values", &values, "--out",
+    ];
+    let out = scratch.path("out.wav");
+    let (ok, text) = oj(&[&args[..], &[out.as_str()]].concat());
+    assert!(ok, "{text}");
+    let csv = std::fs::read_to_string(&values).unwrap();
+    let rows: Vec<&str> = csv.lines().skip(1).collect();
+    // The reading at frame 0 is before the end; the one at frame 8 is not.
+    assert_eq!(rows.len(), 1, "{csv}");
+}
+
+#[test]
+fn the_song_follows_the_transport_of_its_own_tracks() {
+    let scratch = Scratch::new("own-tracks");
+    // The patch's first track is none of the song's, and follows a
+    // transport that stands still.
+    let patch = scratch.write(
+        "p.oj",
+        "node t2 ctl.transport bpm=60 autoplay=0\nnode other timeline.track\n\
+         wire t2.beat -> other.clock\n\
+         node t ctl.transport bpm=120\nnode bass timeline.track\nwire t.beat -> bass.clock\n\
+         node synth audio.poly attack=0.001 release=0.001\nnode out audio.out\n\
+         wire bass.notes -> synth.notes\nwire synth.audio -> out.audio\n",
+    );
+    scratch.write("p.oj.song", SONG);
+    let out = scratch.path("out.wav");
+    let (ok, text) = oj(&["render", &patch, "--song", "--out", &out]);
+    assert!(ok, "{text}");
+    // The song's end on beat 4 of the transport at 120 BPM: two seconds.
+    let (_, _, channels, samples) = wav(&std::fs::read(&out).unwrap());
+    assert_eq!(samples.len(), 96_000 * channels as usize);
+}
+
+#[test]
+fn oj_render_reads_its_settings_as_a_served_engine_does() {
+    let _shared = QUIET.read().unwrap_or_else(|e| e.into_inner());
+    let scratch = Scratch::new("alike");
+    let patch = scratch.write("wide.oj", WIDE);
+    let _serving = Serving::start(&patch);
+    let mut client = Client::new(&patch);
+    // 0.005 s at 44.1 kHz is 220.5 frames: read as a 32-bit float it is
+    // a hair under, and rounds to one frame fewer.
+    let (line, _) = client.render("render 0.005 rate=44100 bits=24");
+    let (_, file, fields) = rendered(&line);
+    let out = scratch.path("cli.wav");
+    let args = [
+        "render",
+        &patch,
+        "--seconds",
+        "0.005",
+        "--rate",
+        "44100",
+        "--bits",
+        "24",
+        "--out",
+        &out,
+    ];
+    let (ok, text) = oj(&args);
+    assert!(ok, "{text}");
+    assert!(
+        std::fs::read(&out).unwrap() == std::fs::read(&file).unwrap(),
+        "frames={}",
+        fields["frames"]
+    );
+    // A rate a render is not made at is refused, as the engine refuses it.
+    let args = [
+        "render",
+        &patch,
+        "--rate",
+        "2000000000",
+        "--bits",
+        "24",
+        "--out",
+        &out,
+    ];
+    let (ok, text) = oj(&args);
+    assert!(
+        !ok && text.contains("the rate is a whole number of Hz"),
+        "{text}"
+    );
+    // So is a length and tail too long together, before anything runs.
+    let began = Instant::now();
+    let (line, _) = client.render("render 2000 tail=1000 rate=384000");
+    assert!(
+        line.contains("failed") && line.contains("with its tail reaches more than"),
+        "{line}"
+    );
+    assert!(
+        began.elapsed() < Duration::from_secs(60),
+        "{:?}",
+        began.elapsed()
+    );
+    // And a length shorter than a frame: there is no file to make.
+    let (line, _) = client.render("render 0.00001");
+    assert!(
+        line.contains("failed") && line.contains("less than a frame"),
+        "{line}"
+    );
 }
 
 #[test]

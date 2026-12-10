@@ -394,6 +394,13 @@ pub struct Watch<'a> {
     pub progress: Option<&'a mut dyn FnMut(usize, usize)>,
 }
 
+/// What a node other than the sound said in a block of a render.
+enum Said {
+    Probe(u32, [f32; 4]),
+    Print(u32, oj_core::Blob),
+    Picture(u32, oj_core::Blob),
+}
+
 /// The problem a render that was cancelled ends with.
 pub const CANCELLED: &str = "the render was cancelled";
 
@@ -437,6 +444,11 @@ pub fn render_as(
             if !(frames >= 0.0 && frames <= MAX_FRAMES as f64) {
                 return Err(vec![most(seconds)]);
             }
+            if frames < 1.0 {
+                return Err(vec![format!(
+                    "{seconds} s at {sample_rate} Hz is less than a frame: there is nothing to render"
+                )]);
+            }
             Some(frames as usize)
         }
         render::Length::Song => None,
@@ -466,12 +478,15 @@ pub fn render_as(
         Some(text) => timeline::load_text(&loaded.path, text),
         None => timeline::load_file(&loaded.path),
     };
-    notes.extend(problems);
-    // A render of the song follows the transport its tracks follow.
+    // A render of the song follows the transport its tracks follow. A song
+    // that cannot be read has no length: that is why it is refused. A render
+    // of seconds plays the patch without it, and says so.
     let follow = match main_end {
         render::Length::Seconds(_) => None,
+        render::Length::Song if !problems.is_empty() => return Err(problems),
         render::Length::Song => Some(song_follows(&program, &song)?),
     };
+    notes.extend(problems);
     let mut player =
         play::Player::new(program, &loaded.library, sample_rate).map_err(|e| vec![e])?;
     player.sandbox.results.dir = results_dir();
@@ -504,6 +519,13 @@ pub fn render_as(
     // seconds, and when the sound has died away for an automatic one.
     let fixed_tail = matches!(tail, render::Tail::Seconds(_));
     let mut stop = main.filter(|_| fixed_tail).map(|m| m + tail_frames);
+    // A length and tail that are both known and too long together are
+    // refused before anything is run.
+    if stop.is_some_and(|stop| stop + late > MAX_FRAMES) {
+        return Err(vec![format!(
+            "the render with its tail reaches more than {MAX_FRAMES} frames, the most a file holds"
+        )]);
+    }
     let quiet_needed = frames_of(render::QUIET_SECONDS) as usize;
     let quiet_level = render::QUIET_LEVEL;
     let mut quiet = 0usize;
@@ -548,42 +570,14 @@ pub fn render_as(
             block.samples.extend_from_slice(&sound.samples[start..end]);
             block.samples.resize(frames * channels, 0.0);
         }
-        // Past the end asked for, the other clocks are not kept: the frames
-        // run on for latency and the tail give sound only.
-        let keep_until = main;
+        // What the other clocks said in the block, kept once it is known
+        // where the sound asked for ends: it may end inside this block.
+        let mut said: Vec<(f64, Said)> = Vec::new();
         player.advance(frames, &mut |sandbox, seconds| {
-            let past =
-                keep_until.is_some_and(|m| (seconds * sample_rate as f64).round() >= m as f64);
-            if past {
-                sandbox.probed.clear();
-                sandbox.printed.clear();
-                sandbox.pictured.clear();
-                return;
-            }
-            for (node, values) in sandbox.probed.drain(..) {
-                probes.push(Probe {
-                    seconds,
-                    node: nodes[node as usize].clone(),
-                    values,
-                });
-            }
-            for (node, blob) in sandbox.printed.drain(..) {
-                if shown.get(&node) != Some(&blob) {
-                    prints.push(Print {
-                        seconds,
-                        node: nodes[node as usize].clone(),
-                        text: String::from_utf8_lossy(&blob).into_owned(),
-                    });
-                    shown.insert(node, blob);
-                }
-            }
-            for (node, blob) in sandbox.pictured.drain(..) {
-                match seen.get_mut(&node) {
-                    Some((last, _)) if *last == blob => {}
-                    Some((last, changes)) => (*last, *changes) = (blob, *changes + 1),
-                    None => drop(seen.insert(node, (blob, 1))),
-                }
-            }
+            let probed = sandbox.probed.drain(..).map(|(n, v)| Said::Probe(n, v));
+            let printed = sandbox.printed.drain(..).map(|(n, b)| Said::Print(n, b));
+            let pictured = sandbox.pictured.drain(..).map(|(n, b)| Said::Picture(n, b));
+            said.extend(probed.chain(printed).chain(pictured).map(|s| (seconds, s)));
         });
         // A song ends where its transport reaches the end of its last clip,
         // on the frame the transport plays that beat on.
@@ -618,6 +612,35 @@ pub fn render_as(
                         "the transport {transport} stands still at beat {beat:.3}, before the song's end at beat {end:.3}: a render plays it from the start only when its autoplay is on"
                     )]);
                 }
+            }
+        }
+        // Past the end asked for, the other clocks are not kept: the frames
+        // run on for latency and the tail give sound only.
+        for (seconds, what) in said {
+            if main.is_some_and(|m| (seconds * sample_rate as f64).round() >= m as f64) {
+                continue;
+            }
+            match what {
+                Said::Probe(node, values) => probes.push(Probe {
+                    seconds,
+                    node: nodes[node as usize].clone(),
+                    values,
+                }),
+                Said::Print(node, blob) => {
+                    if shown.get(&node) != Some(&blob) {
+                        prints.push(Print {
+                            seconds,
+                            node: nodes[node as usize].clone(),
+                            text: String::from_utf8_lossy(&blob).into_owned(),
+                        });
+                        shown.insert(node, blob);
+                    }
+                }
+                Said::Picture(node, blob) => match seen.get_mut(&node) {
+                    Some((last, _)) if *last == blob => {}
+                    Some((last, changes)) => (*last, *changes) = (blob, *changes + 1),
+                    None => drop(seen.insert(node, (blob, 1))),
+                },
             }
         }
         // An automatic tail ends once the sound past the main part has been
@@ -723,7 +746,12 @@ fn song_follows(program: &oj_core::Program, song: &Patch) -> Result<(String, f64
     let tracks = timeline::tracks(program, &|k| kind(k) == timeline::TRACK_KIND, &|k| {
         kind(k) == "ctl.transport"
     });
-    let followed = tracks.into_iter().find_map(|(_, transport, _)| transport);
+    // Only a track of the song counts: another timeline.track in the patch
+    // plays nothing of it.
+    let in_song = |node: &str| (song.nodes.iter()).any(|n| n.kind == "track" && n.id == node);
+    let followed = (tracks.into_iter())
+        .filter(|(node, _, _)| in_song(node))
+        .find_map(|(_, transport, _)| transport);
     let transports: Vec<&String> = program
         .all_steps()
         .filter(|step| kind(step.kind) == "ctl.transport")

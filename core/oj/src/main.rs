@@ -238,11 +238,15 @@ fn parse_args() -> Result<Args, String> {
             "--formats" => args.formats = true,
             "--shared" => args.shared = true,
             "--seconds" => {
-                args.seconds = value("--seconds")?
+                let text = value("--seconds")?;
+                args.seconds = text
                     .parse()
                     .ok()
                     .filter(|s: &f32| *s > 0.0 && s.is_finite())
-                    .ok_or("--seconds needs a positive number")?
+                    .ok_or("--seconds needs a positive number")?;
+                // A render reads it as a served engine does, to the last
+                // digit: the same request makes the same frames.
+                args.render.push(("length", text));
             }
             "--rate" => {
                 args.rate = value("--rate")?
@@ -565,6 +569,10 @@ fn run_render(path: &Path, args: &Args) -> Outcome {
     };
     let mut settings = oj::render::Settings::new(args.rate);
     settings.length = oj::render::Length::Seconds(args.seconds as f64);
+    // Held to the rates a render is made at, as a served engine holds it.
+    settings
+        .take("rate", &args.rate.to_string())
+        .map_err(|e| vec![e])?;
     for (key, value) in &args.render {
         settings.take(key, value).map_err(|e| vec![e])?;
     }
