@@ -61,8 +61,8 @@ import { trackRecordKind } from '../song/recording';
 import { addToLibrary } from './coreLibrary';
 import { blobName, parseBlobRef } from './coreLive';
 import { attachCoreMixerLevels, dbFromGain, gainFromDb, mixChanged, onlyLevelsMoved, stripLines, STRIP_PAN_KIND } from './coreMixer';
-import { coreTrackParams, laneRef, laneRefsToFollow, laneSets, readPoints } from './coreAutomation';
-import { setTrackParamSource } from '../song/automation';
+import { coreTrackParams, laneRef, laneRefsToFollow, laneSets, mixLanesChanged, readPoints } from './coreAutomation';
+import { setTrackParamSource, trackParamsChanged } from '../song/automation';
 
 /** The host kind that plays one track of the song. */
 export const TRACK_KIND = 'timeline.track';
@@ -364,8 +364,10 @@ export function arrangementFromSong(song: CoreDoc, context: SongContext, keep?: 
     for (const [id, n] of of('automation').sort(([a], [b]) => (a < b ? -1 : 1))) {
         const track = byId.get(text(n, 'track'));
         const target = text(n, 'target');
-        if (!track || !target) continue;
-        const lane: AutomationLane = { id: idOf(id), ref: laneRef(target, track), param: 0, points: readPoints(text(n, 'points')) };
+        const points = readPoints(text(n, 'points'));
+        // A lane whose points the page cannot read is not shown, and so is kept as it is (see hiddenNodes).
+        if (!track || !target || !points) continue;
+        const lane: AutomationLane = { id: idOf(id), ref: laneRef(target, track), param: 0, points };
         if (text(n, 'state') === 'Off') lane.state = 'Off';
         if (text(n, 'interp') === 'Linear') lane.interp = 'Linear';
         (track.automation ??= []).push(lane);
@@ -400,7 +402,8 @@ export function arrangementFromSong(song: CoreDoc, context: SongContext, keep?: 
  * The nodes of a song that the arrangement does not show, by id: a kind it
  * does not know, a note whose `of` names no `midi` node, a clip whose track
  * or source is not there, a location of a type it has no mark for, and a
- * lane whose track is not there or that names no target. They
+ * lane whose track is not there, that names no target or whose points it
+ * cannot read. They
  * are not the page's to change: an edit from the arrangement keeps them as
  * they are (see `keepHidden`).
  */
@@ -432,7 +435,7 @@ export function hiddenNodes(song: CoreDoc): Map<string, CoreNode> {
                 shown = LOCATION_KINDS.has(text(n, 'type') as LocationKind);
                 break;
             case 'automation':
-                shown = is(text(n, 'track'), 'track') && text(n, 'target') !== '';
+                shown = is(text(n, 'track'), 'track') && text(n, 'target') !== '' && readPoints(text(n, 'points')) !== null;
                 break;
             default:
                 shown = false;
@@ -971,7 +974,7 @@ export function attachCoreSong(session: CoreSession): () => void {
     /**
      * Give the tracks `ids` (arrangement ids) their strips where they lack
      * one, after what is queued: a track made before the mixer was on the
-     * core, whose mix is now changed. An output's own volume that the
+     * core, whose mix, or a lane of whose gain or pan, is now changed. An output's own volume that the
      * track's gain takes over is put in the song as the track's gain, when
      * the track has none of its own.
      */
@@ -1014,7 +1017,8 @@ export function attachCoreSong(session: CoreSession): () => void {
         for (const line of lines) say(line);
         const made = trackPatchLines(arr, session.patch, asked, names);
         for (const id of made.tracks) asked.add(id);
-        const mixed = before ? mixChanged(before, arr).filter((id) => !made.tracks.includes(songId(id, names))) : [];
+        // A change of a track's mix, or of a lane of its gain or pan, is heard through its strip.
+        const mixed = before ? [...new Set([...mixChanged(before, arr), ...mixLanesChanged(before, arr)])].filter((id) => !made.tracks.includes(songId(id, names))) : [];
         // A transport made here starts at the song's tempo and meter.
         patchEdit(made.lines, () => {
             const node = transportNode();
@@ -1334,7 +1338,11 @@ export function attachCoreSong(session: CoreSession): () => void {
         }),
         session.on('op', (op) => {
             if (op.op === 'node' || op.op === 'del' || op.op === 'kind') followPosition();
-            if (op.op === 'wire' || op.op === 'unwire' || op.op === 'del' || op.op === 'node' || op.op === 'kind') refreshBindings();
+            if (op.op === 'wire' || op.op === 'unwire' || op.op === 'del' || op.op === 'node' || op.op === 'kind') {
+                refreshBindings();
+                // What a lane can move, and whether it is heard, is the patch's wiring.
+                trackParamsChanged();
+            }
             syncRecording();
         }),
         session.on('transport', (node, rest) => {
