@@ -172,7 +172,9 @@ class OjWebProcessor extends scope.AudioWorkletProcessor {
                         const now = Date.now();
                         if (now - before < BEFORE_EVERY_MS) return;
                         before = now;
-                        this.port.postMessage({ type: 'snapshot', ...snapshotOf(engine) });
+                        // As for `snapshot`: one taken while the engine stopped is not posted.
+                        const taken = snapshotOf(engine);
+                        if (this.why === null) this.port.postMessage({ type: 'snapshot', ...taken });
                     },
                 },
             );
