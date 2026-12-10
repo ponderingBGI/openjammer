@@ -574,36 +574,54 @@ export async function carrySong(ctx: SongContext): Promise<SongMade> {
     }
 
     const stripped = new Set<string>();
+    /** Whether the old track has a lane of its gain: on the core it replaces the track's gain while it plays (`Conductor::mix`). */
+    const gainLaned = (trackId: string) => (trackNodes.get(trackId)?.old.automation ?? []).some((lane) => lane.ref.endsWith(':output:gain'));
     const strip = (trackId: string, source: string, speakers: string[]) => {
         const at = nodeById.get(source.split('.')[0]!)?.at ?? { x: right, y: top };
-        const pan = claim(`${trackId}-pan`);
-        const out = claim(`${trackId}-out`);
-        newNode(pan, STRIP_PAN, { x: right + 400, y: at.y });
-        newNode(out, STRIP_OUT, { x: right + 800, y: at.y });
-        wires.set(`${pan}.audio`, source);
-        wires.set(`${out}.audio`, `${pan}.audio`);
-        wires.set(`${out}.volume`, `${trackId}.gain`);
-        wires.set(`${out}.mute`, `${trackId}.muted`);
-        wires.set(`${pan}.pan`, `${trackId}.pan`);
         const name = trackNodes.get(trackId)?.old.name || trackId;
-        ctx.added(pan, STRIP_PAN, `the pan of "${name}"'s strip: its timeline.track node's pan moves it`);
-        ctx.added(out, STRIP_OUT, `the output of "${name}"'s strip: its gain, mute and solo, and its meter`);
-        stripped.add(trackId);
-        // The old song's speaker, which every track ended in: its volume and mute go on into the track.
+        const track = trackNodes.get(trackId)!;
+        // The old song's speaker, which every track ended in: its mute goes on into the track; its
+        // volume into the track's gain, or, when a lane moves that gain, onto a stage of its own
+        // before the strip, so the lane does not lift it.
+        let speakerVolume = 1;
         for (const ref of speakers) {
             const data = song.speakers.get(ref) ?? {};
-            const track = trackNodes.get(trackId)!;
-            const volume = typeof data.volume === 'number' && Number.isFinite(data.volume) ? data.volume : 1;
+            const volume = typeof data.volume === 'number' && Number.isFinite(data.volume) ? Math.max(0, data.volume) : 1;
             if (volume !== 1) {
-                const was = track.gain;
-                track.gain = Math.max(0, Math.min(4, was * volume));
-                ctx.lost(`song: track "${name}"`, `the song's speaker ${ref} was at ${formatNumber(volume)}; each track has an output of its own on the core, so its gain takes that in: ${formatNumber(track.gain)}${track.gain !== was * volume ? ' (at most 4)' : ''}`);
+                speakerVolume *= volume;
+                if (!gainLaned(trackId)) {
+                    const was = track.gain;
+                    track.gain = Math.max(0, Math.min(4, was * volume));
+                    ctx.lost(`song: track "${name}"`, `the song's speaker ${ref} was at ${formatNumber(volume)}; each track has an output of its own on the core, so its gain takes that in: ${formatNumber(track.gain)}${track.gain !== was * volume ? ' (at most 4)' : ''}`);
+                }
             }
             if (data.isMuted === true && !track.muted) {
                 track.muted = true;
                 ctx.lost(`song: track "${name}"`, `the song's speaker ${ref} was muted, so the track was not heard; it is muted here, unmute it in the mixer`);
             }
         }
+        let into = source;
+        if (speakerVolume !== 1 && gainLaned(trackId)) {
+            const stage = claim(`${trackId}-speaker`);
+            const volume = Math.min(4, speakerVolume);
+            newNode(stage, STRIP_GAIN, { x: right + 200, y: at.y }, [['gain', formatNumber(volume)]]);
+            wires.set(`${stage}.audio`, source);
+            into = `${stage}.audio`;
+            ctx.added(stage, STRIP_GAIN, `the old speaker's volume for "${name}", apart from its gain lane`);
+            if (volume !== speakerVolume) ctx.lost(`song: track "${name}"`, `the song's speaker was at ${formatNumber(speakerVolume)}; a gain is at most 4, so it is 4`);
+        }
+        const pan = claim(`${trackId}-pan`);
+        const out = claim(`${trackId}-out`);
+        newNode(pan, STRIP_PAN, { x: right + 400, y: at.y });
+        newNode(out, STRIP_OUT, { x: right + 800, y: at.y });
+        wires.set(`${pan}.audio`, into);
+        wires.set(`${out}.audio`, `${pan}.audio`);
+        wires.set(`${out}.volume`, `${trackId}.gain`);
+        wires.set(`${out}.mute`, `${trackId}.muted`);
+        wires.set(`${pan}.pan`, `${trackId}.pan`);
+        ctx.added(pan, STRIP_PAN, `the pan of "${name}"'s strip: its timeline.track node's pan moves it`);
+        ctx.added(out, STRIP_OUT, `the output of "${name}"'s strip: its gain, mute and solo, and its meter`);
+        stripped.add(trackId);
     };
     /**
      * A strip on a track's own sound, for an output its sound shares with

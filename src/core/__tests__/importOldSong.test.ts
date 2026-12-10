@@ -289,6 +289,28 @@ describe('what a song cannot hold is said', () => {
         ]));
     });
 
+    it('the speaker\'s volume stays apart from a track whose gain a lane moves', async () => {
+        const made = await importOldProject(withSong({
+            sources: { 'src:midi:a': riff('a') },
+            graph: { nodes: [{ ref: 'a-voice', type: 'keys' }, { ref: 'out', type: 'speaker', data: { volume: 0.5 } }], connections: [{ from: 'a-voice', to: 'out' }] },
+            tracks: [voiced('a', { gainDb: -6, automation: [{ id: 'a-fade', ref: 'a-voice:output:gain', param: 0, points: [{ tick: 0, value: 0 }] }] })],
+        }), KINDS);
+        const patch = docFromLines(made.patch);
+        const song = docFromLines(made.song);
+        // A playing lane replaces the track's gain on the core, so the speaker's half is not in it...
+        expect(Number(song.nodes.get('a')?.sets.get('gain'))).toBeCloseTo(0.501, 3);
+        // ...but on a stage of its own, before the strip.
+        expect(patch.nodes.get('a-speaker')).toEqual({ kind: 'audio.gain', sets: new Map([['gain', '0.5']]) });
+        const voice = [...patch.wires].find(([, source]) => source === 'a.notes')![0].split('.')[0];
+        expect(patch.wires.get('a-speaker.audio')).toBe(`${voice}.audio`);
+        expect(patch.wires.get('a-pan.audio')).toBe('a-speaker.audio');
+        expect(patch.wires.get('a-out.audio')).toBe('a-pan.audio');
+        expect(patch.wires.get('a-out.volume')).toBe('a.gain');
+        // The mixer takes it as the track's strip: a fader or the lane adds none.
+        expect(stripLines(patch, 'a', new Set(), KINDS).lines).toEqual([]);
+        expect(made.report.lost.filter((l) => /gain takes that in/.test(l.what))).toEqual([]);
+    });
+
     it('notes, clips and tracks the song file cannot hold as they were', async () => {
         const made = await importOldProject(withSong({
             futureField: 1,

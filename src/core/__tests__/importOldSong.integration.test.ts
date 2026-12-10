@@ -166,6 +166,44 @@ describe.skipIf(SKIP)('two old tracks into one effect', () => {
     }, 300_000);
 });
 
+describe.skipIf(SKIP)('an old speaker turned down, and a lane of the track\'s gain', () => {
+    let dir = '';
+    beforeAll(() => {
+        dir = mkdtempSync(join(tmpdir(), 'oj-import-speaker-'));
+    });
+    afterAll(() => {
+        if (dir) rmSync(dir, { recursive: true, force: true });
+    });
+
+    /** One track of notes into the speaker at `volume`, its gain held at 0 dB by a lane. */
+    const song = (volume: number) => JSON.stringify({
+        version: '1.1.0', name: 'Speaker', nodes: [], connections: [],
+        arrangement: {
+            name: 'Speaker', schemaVersion: 2, tempoBpm: 120, ppq: 960, timeSignature: [4, 4],
+            sources: { 'src:midi:a': { id: 'src:midi:a', kind: 'midi', name: 'a', lengthTick: 3840, notes: [{ id: 'a.n0', tick: 0, durTick: 3000, pitch: 60, vel: 110 }] } },
+            graph: { nodes: [{ ref: 'a-voice', type: 'keys' }, { ref: 'out', type: 'speaker', data: { volume } }], connections: [{ from: 'a-voice', to: 'out' }] },
+            tracks: [{ id: 'a', name: 'a', ref: 'a-voice', clips: [{ id: 'a-c', sourceId: 'src:midi:a', startTick: 0, lengthTick: 3840 }], automation: [{ id: 'a-fade', ref: 'a-voice:output:gain', param: 0, points: [{ tick: 0, value: 0 }] }] }],
+        },
+    });
+    const render = async (name: string, volume: number) => {
+        const patch = writeProject(dir, name, await importOldProject(song(volume), KINDS));
+        expect(oj(['check', patch], dir)).not.toMatch(/problem|error|note:/i);
+        oj(['op', patch, 'set', 'transport.autoplay', '1'], dir);
+        const wav = join(dir, `${name}.wav`);
+        oj(['render', patch, '--seconds', '1.5', '--out', wav], dir);
+        return peakBetween(wav, 0.2, 1.4);
+    };
+
+    it('the lane does not lift the speaker\'s volume', async () => {
+        const full = await render('full', 1);
+        expect(full).toBeGreaterThan(0.01);
+        // At half, half as loud (6 dB down), not the lane's 0 dB.
+        expect((await render('half', 0.5)) / full).toBeCloseTo(0.5, 1);
+        // At zero, silent.
+        expect(await render('silent', 0)).toBeLessThan(0.001);
+    }, 300_000);
+});
+
 describe.skipIf(SKIP)('an old song into a served patch', () => {
     let dir = '';
     let patchFile = '';
