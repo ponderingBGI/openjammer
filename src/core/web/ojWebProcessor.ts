@@ -72,6 +72,9 @@ type Message =
 /** A destructive edit keeps the project from before it at most this often, so one delete of many nodes is one version. */
 const BEFORE_EVERY_MS = 5_000;
 
+/** What a stopped engine gives: made once, since `process` makes nothing. */
+const NOTHING = new Float32Array(0);
+
 class OjWebProcessor extends scope.AudioWorkletProcessor {
     private engine: GuardedEngine | null = null;
     /** Why the engine stopped or did not start, once it did. */
@@ -204,7 +207,7 @@ class OjWebProcessor extends scope.AudioWorkletProcessor {
         const frames = Math.min(out[0]!.length, BLOCK);
         // Null once the engine stopped: silence, and the page was told.
         const heard = engine.block(frames);
-        const samples = heard?.samples ?? new Float32Array(0);
+        const samples = heard?.samples ?? NOTHING;
         const channels = heard?.channels ?? 0;
         // Held (`audio mute`): the patch runs on, the page hears silence.
         const silent = !channels || this.hub!.muted;
