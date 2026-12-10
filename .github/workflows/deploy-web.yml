@@ -37,8 +37,12 @@ on:
 permissions:
   contents: read
 
+# One queue per branch, whichever way the run started: an automatic run
+# (head_branch `main`) and one by hand (ref_name `main`) of the same branch
+# never deploy side by side. A queue alone does not stop a run for an older
+# commit that comes after a newer one; the deploy job checks that too.
 concurrency:
-  group: deploy-web-${{ github.event.workflow_run.head_branch || github.ref }}
+  group: deploy-web-${{ github.event.workflow_run.head_branch || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
@@ -152,7 +156,32 @@ jobs:
         run: |
           test -f .vercel/output/static/core-web/index.json
           cmp public/core-web/index.json .vercel/output/static/core-web/index.json
+      # A production run for a commit that is no longer main's head (CI of an
+      # older commit that finished after a newer one, a run by hand that waited
+      # behind a newer one) would put an older site over a newer one: it stops
+      # here. A rollback is Vercel's own (Instant Rollback), not this workflow.
+      - name: Still main's head?
+        id: fresh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ needs.ready.outputs.sha }}
+          PRODUCTION: ${{ needs.ready.outputs.production }}
+        run: |
+          if [ "$PRODUCTION" != "true" ]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          head="$(gh api "repos/$REPO/git/ref/heads/main" --jq .object.sha)"
+          if [ "$head" = "$SHA" ]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "current=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Deploy web skipped::$SHA is not main's head ($head) any more, so it is not deployed over it."
+            echo "### Deploy web skipped: $SHA is not main's head ($head)" >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Deploy prebuilt
+        if: steps.fresh.outputs.current == 'true'
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           PROD: ${{ needs.ready.outputs.production == 'true' && '--prod' || '' }}
