@@ -9,7 +9,7 @@
  */
 
 import { spawn, type ChildProcess } from 'node:child_process';
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -22,9 +22,9 @@ import type { DesktopBridge } from '../desktopBridge';
 import { followDesktopEngine, type DesktopEngineStatus, type DesktopFollow } from '../desktopEngine';
 import { docFromLines } from '../protocol';
 import { NodeSocket } from './nodeSocket';
+import { CORE, OJ, skipWithoutOj } from './ojBinary';
 
-const CORE = join(process.cwd(), 'core');
-const OJ = ['target/release/oj', 'target/debug/oj'].map((path) => join(CORE, path)).find((path) => existsSync(path));
+const SKIP = skipWithoutOj();
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 async function until<T>(what: string, read: () => T | undefined, ms = 60_000): Promise<T> {
@@ -37,7 +37,7 @@ async function until<T>(what: string, read: () => T | undefined, ms = 60_000): P
     }
 }
 
-describe.skipIf(!OJ)('the desktop app restarts its engine', () => {
+describe.skipIf(SKIP)('the desktop app restarts its engine', () => {
     let dir = '';
     let engine: ChildProcess | null = null;
     let follow: DesktopFollow | null = null;

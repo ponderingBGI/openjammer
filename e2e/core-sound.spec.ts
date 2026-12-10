@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
+import { OJ, skipWithoutOj } from '../src/core/__tests__/ojBinary';
 
 /**
  * Sound on a served patch: the engine plays on the null device, muted, and
@@ -10,10 +11,7 @@ import { expect, test } from '@playwright/test';
  * mutes it again, so the captured WAV is silent, then sounds, then is silent.
  */
 
-const CORE = join(process.cwd(), 'core');
-const OJ = ['target/release/oj', 'target/debug/oj'].map((path) => join(CORE, path)).find((path) => existsSync(path));
-
-test.skip(!OJ, 'no oj binary: build it with `cd core && cargo build --release -p oj`');
+test.skip(skipWithoutOj(), 'no oj binary: build it with `cd core && cargo build --release -p oj`');
 
 let dir = '';
 let engine: ChildProcess | null = null;

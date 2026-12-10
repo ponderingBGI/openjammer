@@ -14,7 +14,7 @@
  */
 
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -30,16 +30,9 @@ import { droppedCount } from '../coreRemoteStore';
 import { _resetCoreModeForTests } from '../coreSwitch';
 import { docFromLines, type CoreDoc } from '../protocol';
 import { NodeSocket } from './nodeSocket';
+import { CORE, OJ, skipWithoutOj } from './ojBinary';
 
-const CORE = join(process.cwd(), 'core');
-const OJ = ['target/debug/oj', 'target/release/oj']
-    .map((path) => join(CORE, path))
-    .filter((path) => existsSync(path))
-    .sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0];
-
-if (!OJ) {
-    console.warn('[core integration] skipped: no oj binary. Build it with `cd core && cargo build -p oj`.');
-}
+const SKIP = skipWithoutOj();
 
 const KICK = 'e64574dc2c2eb8c2c4ef6d42daae2751d37c9d46055a51ebb98cdf836b316d0c';
 const TONE_MANIFEST = 'kind my.tone\nin level value default=0.5 min=0 max=1 -> osc.level\nout audio stream <- osc.audio\n';
@@ -96,7 +89,7 @@ function listing(dir: string): string {
     return out.sort().join('\n');
 }
 
-describe.skipIf(!OJ)('two engines on two computers, linked page to page', () => {
+describe.skipIf(SKIP)('two engines on two computers, linked page to page', () => {
     let root = '';
     let fileA = '';
     let fileB = '';

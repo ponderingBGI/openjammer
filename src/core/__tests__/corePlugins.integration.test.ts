@@ -22,12 +22,17 @@ import { useCoreRuntime } from '../coreRuntime';
 import { coreBrowserItems } from '../../components/Plugins/coreBrowser';
 import { coreBenchCards } from '../../components/Bench/coreBench';
 import { NodeSocket } from './nodeSocket';
+import { OJ, skipWithoutOj } from './ojBinary';
 
-const CORE = join(process.cwd(), 'core');
-const OJ = ['target/release/oj', 'target/debug/oj'].map((path) => join(CORE, path)).find((path) => existsSync(path));
 const HOST = OJ && join(dirname(OJ), 'oj-plughost');
 const PLUGINS = OJ && join(dirname(OJ), process.platform === 'darwin' ? 'liboj_plugtest.dylib' : 'liboj_plugtest.so');
-const READY = Boolean(OJ && HOST && PLUGINS && existsSync(HOST) && existsSync(PLUGINS) && process.platform === 'linux');
+// The plugins are hosted on Linux only here; elsewhere this file does not apply.
+const SKIP =
+    process.platform !== 'linux' ||
+    skipWithoutOj(
+        Boolean(OJ && HOST && PLUGINS && existsSync(HOST) && existsSync(PLUGINS)),
+        '`oj`, `oj-plughost` and the test plugins beside each other: `cd core && cargo build -p oj -p oj-plughost -p oj-plugtest`',
+    );
 
 const MANY = 'clap.org.openjammer.test.many';
 const CRASH = 'clap.org.openjammer.test.crash';
@@ -43,7 +48,7 @@ async function until<T>(what: string, read: () => T | undefined | false | null, 
     }
 }
 
-describe.skipIf(!READY)('hosted plugins from the page, on a real engine', () => {
+describe.skipIf(SKIP)('hosted plugins from the page, on a real engine', () => {
     let dir = '';
     let engine: ChildProcess | null = null;
     let session: CoreSession;

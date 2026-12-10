@@ -19,19 +19,16 @@ import { useHistoryStore } from '../../store/historyStore';
 import { attachCoreGraph, type CoreGraphBinding, type CoreNotice } from '../coreGraph';
 import { CoreSession } from '../CoreSession';
 import { NodeSocket } from './nodeSocket';
+import { CORE, OJ, skipWithoutOj } from './ojBinary';
 import { _resetCoreModeForTests } from '../coreSwitch';
 import { docFromLines, type CoreDoc } from '../protocol';
 import { getCommand, type ActionCtx } from '../../store/commandRegistry';
 import { kindActionId } from '../kindActions';
 import { beginConnectionFrom, completeConnectionAt } from '../../components/Nodes/connectionVerbs';
 
-// Vitest runs from the repository root (see vitest.config.ts).
-const CORE = join(process.cwd(), 'core');
-const OJ = ['target/release/oj', 'target/debug/oj'].map((path) => join(CORE, path)).find((path) => existsSync(path));
+const SKIP = skipWithoutOj();
 
-if (!OJ) {
-    console.warn('[core integration] skipped: no oj binary. Build it with `cd core && cargo build -p oj`.');
-}
+// Vitest runs from the repository root (see vitest.config.ts).
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -45,7 +42,7 @@ async function until<T>(what: string, read: () => T | undefined, ms = 60_000): P
     }
 }
 
-describe.skipIf(!OJ)('the graph store on a served patch', () => {
+describe.skipIf(SKIP)('the graph store on a served patch', () => {
     let dir = '';
     let patchFile = '';
     let engine: ChildProcess | null = null;

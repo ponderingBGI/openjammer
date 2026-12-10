@@ -4,6 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
+import { CORE, OJ, skipWithoutOj } from '../src/core/__tests__/ojBinary';
 
 /**
  * Samples on a served patch. The kick example is served without its blob, so
@@ -13,11 +14,9 @@ import { expect, test } from '@playwright/test';
  * the input names its hash, as one step of undo.
  */
 
-const CORE = join(process.cwd(), 'core');
-const OJ = ['target/release/oj', 'target/debug/oj'].map((path) => join(CORE, path)).find((path) => existsSync(path));
 const KICK = 'e64574dc2c2eb8c2c4ef6d42daae2751d37c9d46055a51ebb98cdf836b316d0c';
 
-test.skip(!OJ, 'no oj binary: build it with `cd core && cargo build --release -p oj`');
+test.skip(skipWithoutOj(), 'no oj binary: build it with `cd core && cargo build --release -p oj`');
 
 let dir = '';
 let engine: ChildProcess | null = null;

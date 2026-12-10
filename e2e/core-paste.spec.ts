@@ -3,13 +3,11 @@ import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
+import { CORE, OJ, skipWithoutOj } from '../src/core/__tests__/ojBinary';
 
 /** On a served patch, Ctrl+C then Ctrl+V makes the copy where the pointer is. */
 
-const CORE = join(process.cwd(), 'core');
-const OJ = ['target/release/oj', 'target/debug/oj'].map((path) => join(CORE, path)).find((path) => existsSync(path));
-
-test.skip(!OJ, 'no oj binary: build it with `cd core && cargo build --release -p oj`');
+test.skip(skipWithoutOj(), 'no oj binary: build it with `cd core && cargo build --release -p oj`');
 
 let dir = '';
 let engine: ChildProcess | null = null;
@@ -33,7 +31,19 @@ test('a paste lands at the pointer', async ({ page }) => {
     await expect(osc).toBeVisible({ timeout: 30_000 });
     const before = await page.locator('[data-canvas-node-root]').count();
 
-    const oscBefore = await osc.locator('.oj-node').first().boundingBox();
+    // Measure the node once the page has laid the patch out and its entrance
+    // has finished: a box read while it still moves is not where it was seen.
+    const oscBox = () => osc.locator('.oj-node').first().boundingBox();
+    let settled = '';
+    await expect
+        .poll(async () => {
+            const now = JSON.stringify(await oscBox());
+            const still = now === settled;
+            settled = now;
+            return still;
+        }, { intervals: [250] })
+        .toBe(true);
+    const oscBefore = await oscBox();
     await osc.locator('.oj-node__header').first().click();
     await page.keyboard.press('Control+c');
     await page.mouse.move(820, 520);
@@ -45,7 +55,7 @@ test('a paste lands at the pointer', async ({ page }) => {
     expect(Math.abs(box!.x - 820)).toBeLessThan(24);
     expect(Math.abs(box!.y - 520)).toBeLessThan(24);
     // The first place written keeps the rest of the paper where it was seen.
-    const oscAfter = await osc.locator('.oj-node').first().boundingBox();
+    const oscAfter = await oscBox();
     expect(Math.abs(oscAfter!.x - oscBefore!.x)).toBeLessThan(2);
     expect(Math.abs(oscAfter!.y - oscBefore!.y)).toBeLessThan(2);
 });

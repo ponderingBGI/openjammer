@@ -14,9 +14,9 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { CoreSession } from '../CoreSession';
 import { attachCoreLive, toggleCoreSound, useCoreLive } from '../coreLiveStore';
 import { NodeSocket } from './nodeSocket';
+import { CORE, OJ, skipWithoutOj } from './ojBinary';
 
-const CORE = join(process.cwd(), 'core');
-const OJ = ['target/release/oj', 'target/debug/oj'].map((path) => join(CORE, path)).find((path) => existsSync(path));
+const SKIP = skipWithoutOj();
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 async function until<T>(what: string, read: () => T | undefined | false, ms = 30_000): Promise<T> {
@@ -29,7 +29,7 @@ async function until<T>(what: string, read: () => T | undefined | false, ms = 30
     }
 }
 
-describe.skipIf(!OJ)('a real engine playing on the null device', () => {
+describe.skipIf(SKIP)('a real engine playing on the null device', () => {
     let dir = '';
     let engine: ChildProcess | null = null;
     let door: [string, string] = ['', ''];
@@ -100,7 +100,7 @@ describe.skipIf(!OJ)('a real engine playing on the null device', () => {
     });
 });
 
-describe.skipIf(!OJ)('a real engine playing a transport, muted', () => {
+describe.skipIf(SKIP)('a real engine playing a transport, muted', () => {
     let dir = '';
     let engine: ChildProcess | null = null;
     const sessions: CoreSession[] = [];

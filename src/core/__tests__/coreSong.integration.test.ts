@@ -23,9 +23,9 @@ import { CoreSession } from '../CoreSession';
 import { _resetCoreModeForTests } from '../coreSwitch';
 import { docFromLines } from '../protocol';
 import { NodeSocket } from './nodeSocket';
+import { OJ, skipWithoutOj } from './ojBinary';
 
-const CORE = join(process.cwd(), 'core');
-const OJ = ['target/release/oj', 'target/debug/oj'].map((path) => join(CORE, path)).find((path) => existsSync(path));
+const SKIP = skipWithoutOj();
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 async function until<T>(what: string, read: () => T | undefined | false, ms = 30_000): Promise<T> {
@@ -59,7 +59,7 @@ const SKETCH: Arrangement = {
     tracks: [{ id: 'track-1', name: 'Track 1', ref: 'track-1', clips: [{ id: 'clip-1', sourceId: 'src:midi:m0', startTick: 0, lengthTick: 3840 }] }],
 };
 
-describe.skipIf(!OJ)('the arrangement on a served patch', () => {
+describe.skipIf(SKIP)('the arrangement on a served patch', () => {
     let dir = '';
     let patchFile = '';
     let engine: ChildProcess | null = null;
