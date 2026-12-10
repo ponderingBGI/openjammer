@@ -4,7 +4,7 @@
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 
 vi.mock('../../../core/coreSwitch', () => ({ inWebCore: () => true }));
 
@@ -16,7 +16,7 @@ const actions: WebProjectActions = { create: refuse, open: refuse, rename: vi.fn
 
 afterEach(() => {
     cleanup();
-    useWebProject.setState({ name: null, save: null, actions: null });
+    useWebProject.setState({ name: null, save: null, actions: null, versions: [] });
 });
 
 describe('WebProjectBar', () => {
@@ -32,5 +32,25 @@ describe('WebProjectBar', () => {
         expect(screen.queryByTestId('web-project-name')).toBeNull();
         expect(screen.getByText('Wobble')).toBeTruthy();
         expect(screen.getByTestId('web-save-pill').textContent).toContain('Read only');
+    });
+
+    it('never names one version with a name begun for another', () => {
+        const nameVersion = vi.fn(() => Promise.resolve());
+        const versions = [
+            { id: 'b', time: 2_000, summary: 'Moved', more: 0 },
+            { id: 'a', time: 1_000, summary: 'Set value', more: 0 },
+        ];
+        useWebProject.setState({ name: 'Wobble', save: 'saved', actions: { ...actions, nameVersion }, versions });
+        render(<WebProjectBar />);
+        fireEvent.click(screen.getByRole('button', { name: 'Versions' }));
+        const [newest, older] = screen.getAllByTestId('web-version');
+        fireEvent.click(older!);
+        fireEvent.click(screen.getByRole('button', { name: 'Name' }));
+        fireEvent.change(screen.getByLabelText('Version name'), { target: { value: 'For a' } });
+        fireEvent.click(newest!);
+        expect(screen.queryByLabelText('Version name')).toBeNull();
+        fireEvent.keyDown(older!, { key: 'Enter' });
+        expect(screen.queryByLabelText('Version name')).toBeNull();
+        expect(nameVersion).not.toHaveBeenCalled();
     });
 });
