@@ -95,6 +95,31 @@ const placeOf = (page: Page) =>
         return sets ? `${sets.get('x')},${sets.get('y')}` : null;
     });
 
+/**
+ * Where the saw stands once the drag is over: a drag sends its place more
+ * than once, and the last may come after the first is seen, so the place is
+ * read until it has not changed for half a second.
+ */
+async function settledPlace(page: Page): Promise<string> {
+    let last: string | null = null;
+    let since = 0;
+    await expect
+        .poll(
+            async () => {
+                const now = await placeOf(page);
+                if (now === null || now !== last) {
+                    last = now;
+                    since = Date.now();
+                    return false;
+                }
+                return Date.now() - since >= 500;
+            },
+            { intervals: [100], timeout: 10_000 },
+        )
+        .toBe(true);
+    return last!;
+}
+
 async function opened(page: Page) {
     for (const id of ['lfo', 'sweep', 'osc', 'lp', 'out']) await expect(node(page, id)).toBeVisible({ timeout: 30_000 });
 }
@@ -125,8 +150,7 @@ test('the project is kept as it is edited: a reload brings the value and the lay
 
     await quieten(page);
     await moveSaw(page, 120, 80);
-    await expect.poll(() => placeOf(page)).not.toBeNull();
-    const place = await placeOf(page);
+    const place = await settledPlace(page);
 
     await page.reload();
     await opened(page);
