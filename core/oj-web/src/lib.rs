@@ -35,7 +35,7 @@
 //! | `missing` | `missing blob:<hash>[:name]` for each blob the patch names whose bytes the page has not given |
 //! | `note <node> on <key> [<velocity>]`, `off <key>\|all`, `bend <amount>`, `cc <controller> <value>` or `midi <hex bytes>`, with `channel=` and `at=` as on `oj serve` | the note goes to a `keys.in` or `midi.in` node in the block of sound that holds its frame; nothing is stamped |
 //! | `song` | the song beside the patch as `at <op>` lines |
-//! | `song load` with a song as its body | the song is this one, played from the next block on; `problem <reason>` lines when it is not a sound song |
+//! | `song load` with a song as its body | the song is this one, played from the next block on: `song <op>` lines for what changed, and `problem <reason>` lines when it is not a sound song |
 //! | `song <op>` | the op applied to the song, as on `oj serve`: `undo <op>` lines |
 //! | `song sound <hash>` | `sound <hash> frames=<n> rate=<n> channels=<n> peaks="<picture>"` for given bytes that are a WAV file |
 //! | `record`, `record on [punch=<from>-<to>]`, `record off` | `record on\|off [punch=<from>-<to>]`: the armed tracks record what is played into them |
@@ -239,9 +239,14 @@ impl Session {
                 // A song that is not sound is kept, so that nothing of it is
                 // lost, and said; it can be mended one op at a time.
                 let problems = oj_timeline::song::check(&song).err().unwrap_or_default();
+                // What changed, as the ops a song file keeps, so that a page
+                // keeping the song as a log of ops writes them.
+                let mut lines: Vec<String> =
+                    (diff(&self.song, &song).iter()).map(|op| format!("song {op}")).collect();
+                lines.extend(problems.iter().map(|p| format!("problem {p}")));
                 self.stage.set_song(oj_timeline::Song::from_patch(&song));
                 self.song = song;
-                Ok(problems.iter().map(|p| format!("problem {p}")).collect())
+                Ok(lines)
             }
             ["song", "sound", hex] if !layout => self.song_sound(hex),
             ["song", ..] if !layout => {
@@ -1462,12 +1467,15 @@ mod tests {
         assert_eq!(s.say("watch bass.level", 0), "value bass.level 0\nok");
         // A song loaded whole takes the place of the one before, and one
         // that is not sound is kept and said.
-        assert_eq!(s.say("song load\nnode bass track gain=2", 0), "ok");
+        assert_eq!(
+            s.say("song load\nnode bass track gain=2", 0),
+            "song unset bass.name\nsong unset bass.mute\nsong set bass.gain 2\nok"
+        );
         block(&mut s);
         assert_eq!(s.say("watch bass.gain", 0), "value bass.gain 2\nok");
         let said = s.say("song load\nnode a song\nnode b song", 0);
         assert!(
-            said.starts_with("problem ") && said.ends_with("ok"),
+            said.contains("\nproblem a song has one node of kind song") && said.ends_with("ok"),
             "{said}"
         );
         assert!(s.say("song", 0).contains("at node b song"));
@@ -1479,7 +1487,7 @@ mod tests {
         let song = "node song song ppq=960\n\
                     node lane automation target=\"clock.bpm\" points=\"0:90\"";
         let said = s.say(&format!("song load\n{song}"), 0);
-        assert_eq!(said, "ok");
+        assert!(said.ends_with("ok") && !said.contains("problem"), "{said}");
         // The transport stands at beat 0, where the lane holds 90: from the
         // block after the one it was first seen standing there.
         block(&mut s);
@@ -1517,7 +1525,7 @@ mod tests {
         let mut s = song_session();
         assert_eq!(
             s.say("song load\nnode song song ppq=960\nnode bass track", 0),
-            "ok"
+            "song node song song ppq=960\nsong node bass track\nok"
         );
         assert_eq!(s.say("record", 0), "record off\nok");
         assert_eq!(s.say("record on", 1_000), "record on\nok");
@@ -1579,7 +1587,7 @@ mod tests {
         let song = format!(
             "node a audio sound=blob:{hex}:a.wav\nnode bass track\nnode c clip track=\"bass\" source=\"a\""
         );
-        assert_eq!(s.say(&format!("song load\n{song}"), 0), "ok");
+        assert!(s.say(&format!("song load\n{song}"), 0).ends_with("ok"));
         assert_eq!(s.say("missing", 0), format!("missing blob:{hex}\nok"));
         assert_eq!(s.give(&hex, &wav), "ok");
         assert_eq!(s.say("missing", 0), "ok");

@@ -15,14 +15,14 @@
  *   { type: 'boot', engine, kinds, start, peer, readOnly, word, latencyMs }
  *   { type: 'connect', port }    a client's port; its lines go through a door
  *   { type: 'sound', running, latencyMs }
- *   { type: 'snapshot', ask }    the patch and layout now, for a version
- *   { type: 'restore', ask, patch, layout }    go back to a version, as an edit
+ *   { type: 'snapshot', ask }    the patch, layout and song now, for a version
+ *   { type: 'restore', ask, patch, layout, song }    go back to a version, as an edit
  *   { type: 'give', hash, bytes }    a blob's bytes the patch names, from the project's files
  *   { type: 'answered', ask, answer }    the answer to an `aside` request
  * and to it:
  *   { type: 'booted', problems, stamped } | { type: 'failed', reasons }
- *   { type: 'keep', stamped }    an edit's stamped lines, to append to the project's log
- *   { type: 'snapshot', ask, patch, layout }    the answer to `snapshot`; with
+ *   { type: 'keep', stamped }    an edit's stamped lines, or ops of the song, to append to the project's log
+ *   { type: 'snapshot', ask, patch, layout, song }    the answer to `snapshot`; with
  *                                no `ask`, the project just before a destructive edit
  *   { type: 'restored', ask, why }    the answer to `restore`; `why` is null when it was done
  *   { type: 'aside', ask, line, context }    a request about blobs, for the main thread to answer
@@ -61,7 +61,7 @@ type Message =
     | { type: 'connect'; port: MessagePort }
     | { type: 'sound'; running: boolean; latencyMs: number }
     | { type: 'snapshot'; ask: number }
-    | { type: 'restore'; ask: number; patch: string; layout: string }
+    | { type: 'restore'; ask: number; patch: string; layout: string; song?: string }
     | { type: 'give'; hash: string; bytes: Uint8Array }
     | { type: 'answered'; ask: number; answer: BlobAnswer };
 
@@ -102,7 +102,7 @@ class OjWebProcessor extends scope.AudioWorkletProcessor {
             this.asked.get(data.ask)?.(data.answer);
             this.asked.delete(data.ask);
         } else if (data.type === 'restore') {
-            const why = this.hub ? this.hub.restore(data.patch, data.layout) : 'the engine is not up';
+            const why = this.hub ? this.hub.restore(data.patch, data.layout, data.song ?? '') : 'the engine is not up';
             this.port.postMessage({ type: 'restored', ask: data.ask, why });
         }
     }

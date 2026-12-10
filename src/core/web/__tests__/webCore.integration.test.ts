@@ -24,6 +24,7 @@ import { BLOCK, WebEngine } from '../webEngine';
 import { logText, readLog, type Stamped } from '../webLog';
 import { chooseProject } from '../webProjects';
 import { memory } from './memoryStorage';
+import { TAKE_ASSET } from '../../__tests__/fixtures/old/songFixture';
 
 const STAGED = join(process.cwd(), 'public', 'core-web');
 const skip = skipWithoutOj(existsSync(join(STAGED, 'index.json')), 'the engine for a page: stage it with `bun run build:core-web`');
@@ -143,9 +144,66 @@ describe.skipIf(skip)('the engine in a page', () => {
 
     it('answers what a page cannot do with a reason', async () => {
         const { session } = await start();
-        const answer = await session.request('song');
+        const answer = await session.request('devices');
         expect(answer.ok).toBe(false);
-        expect(answer.reasons[0]).toMatch(/does not do 'song' yet/);
+        expect(answer.reasons[0]).toMatch(/does not do 'devices' yet/);
+    });
+
+    it('plays a song on a track of the patch, keeps its ops in the log, and a new engine reading it has the song', async () => {
+        const { engine, hub, session, kept } = await start();
+        expect((await session.edit(['node clock ctl.transport autoplay=0', 'node bass timeline.track', 'wire clock.beat -> bass.clock'])).ok).toBe(true);
+        const songs: string[] = [];
+        session.on('song', (op) => songs.push(String(op)));
+        expect((await session.request('song node song song ppq=960')).ok).toBe(true);
+        expect((await session.request('song node bass track name="Bass" gain=0.5')).ok).toBe(true);
+        expect((await session.request('song node m midi len=3840')).ok).toBe(true);
+        expect((await session.request('song node m.n0 note of="m" at=0 len=960 key=60')).ok).toBe(true);
+        expect((await session.request('song node c clip track="bass" source="m" len=3840')).ok).toBe(true);
+        // A song that is not one is refused, and changes nothing.
+        expect((await session.request('song node x nothing.known')).ok).toBe(false);
+        await expect.poll(() => songs.length).toBe(5);
+        // The track gives its place in the mix from the song.
+        for (let b = 0; b < 4; b++) engine.block(BLOCK);
+        const gain = await session.request('watch bass.gain');
+        expect(gain.lines.find((l) => l.head === 'value')?.rest).toBe('bass.gain 0.5');
+        // The transport plays, and says so; the time is the engine's.
+        expect((await session.transport('play', 'clock')).ok).toBe(true);
+        for (let b = 0; b < 4; b++) engine.block(BLOCK);
+        let status = '';
+        session.on('transport', (node, rest) => (status = `${String(node)} ${String(rest)}`));
+        hub.tick(RATE, RATE);
+        await expect.poll(() => status).toMatch(/^clock clock playing /);
+        expect((await session.time())?.rate).toBe(RATE);
+        // Kept as ops of the song in the project's log, and read back.
+        expect(kept.flatMap((k) => k.song ?? [])).toHaveLength(5);
+        const was = snapshotOf(engine);
+        expect(was.song).toContain('node c clip track="bass" source="m" len=3840');
+        const again = await bootEngine({ log: readLog(logOf(kept)) }, 'page-s');
+        expect(again.booted.problems).toEqual([]);
+        expect(snapshotOf(again.engine)).toEqual(was);
+    });
+
+    it('records the notes played into an armed track, and puts the take in the song, kept', async () => {
+        const { engine, session, kept } = await start();
+        const patch = ['node clock ctl.transport autoplay=0', 'node keys keys.in', 'node bass timeline.track arm=1', 'wire clock.beat -> bass.clock', 'wire keys.notes -> bass.input'];
+        expect((await session.edit(patch)).ok).toBe(true);
+        expect((await session.request('song node bass track')).ok).toBe(true);
+        // The edit is taken in by the next block.
+        engine.block(BLOCK);
+        const took: string[] = [];
+        session.on('took', (track, clip) => took.push(`${String(track)} ${String(clip)}`));
+        expect((await session.request('record on')).ok).toBe(true);
+        expect((await session.transport('play', 'clock')).ok).toBe(true);
+        for (let b = 0; b < 8; b++) engine.block(BLOCK);
+        expect((await session.request('note keys on 60 0.8')).ok).toBe(true);
+        for (let b = 0; b < 40; b++) engine.block(BLOCK);
+        expect((await session.request('note keys off 60')).ok).toBe(true);
+        for (let b = 0; b < 8; b++) engine.block(BLOCK);
+        expect((await session.request('record off')).ok).toBe(true);
+        await expect.poll(() => took.length).toBe(1);
+        expect(took[0]).toMatch(/^bass take\d+-1\.clip$/);
+        expect(snapshotOf(engine).song).toMatch(/node take\d+-1\.n0 note /);
+        expect(kept.flatMap((k) => k.song ?? []).some((op) => / clip track="bass"/.test(op))).toBe(true);
     });
 
     it('keeps every edit in a log that brings the patch and its layout back in a new engine', async () => {
@@ -199,7 +257,7 @@ describe.skipIf(skip)('the engine in a page', () => {
         await session.edit(['layout node osc place x=500 y=500']);
         let reloaded = 0;
         session.on('reloaded', () => reloaded++);
-        expect(hub.restore(before.patch, before.layout)).toBeNull();
+        expect(hub.restore(before.patch, before.layout, before.song)).toBeNull();
         expect(snapshotOf(engine)).toEqual(before);
         await expect.poll(() => reloaded).toBe(1);
         await expect.poll(() => session.patch.nodes.get('osc')?.sets.get('level')).toBe('0.4');
@@ -288,6 +346,42 @@ describe.skipIf(skip)('the sounds of a project in a page', () => {
         const reopened = new BlobDesk(kept.world.storage, kept.meta.id, true, () => {});
         await reopened.open();
         expect(await reopened.collect([])).toEqual([]);
+    });
+
+    it('brings an old arrangement in as the song beside the patch, its take with it, and plays it', async () => {
+        const workflow = JSON.parse(readFileSync(join(process.cwd(), 'src/core/__tests__/fixtures/old/two-takes.workflow.json'), 'utf8')) as { nodes: unknown[]; connections: unknown[]; arrangement: unknown };
+        const keys: Record<string, string> = {
+            'openjammer-emergency-backup': JSON.stringify({ nodes: workflow.nodes, edges: workflow.connections, arrangement: workflow.arrangement, projectName: 'Two takes' }),
+        };
+        const before = JSON.stringify(keys);
+        const { session } = await start();
+        const take = tone();
+        const asked: string[] = [];
+        const world = memory();
+        const meta = await importOldSong(world.storage, session.kinds, {
+            get: (key) => keys[key] ?? null,
+            sample: async () => null,
+            sound: async (source) => (asked.push(source.assetId), source.assetId === TAKE_ASSET ? { name: 'take-1.wav', bytes: take } : null),
+        });
+        expect(JSON.stringify(keys)).toBe(before);
+        expect(asked).toEqual([TAKE_ASSET]);
+        const hash = await sha256Hex(take);
+        expect(world.blobsOf(meta.id).get(hash)).toEqual(take);
+        const choice = await chooseProject({ storage: async () => world.storage, example: { name: 'Wobble', patch: '' }, remembered: () => meta.id, remember: () => {}, lock: async () => true });
+        const { engine, booted } = await bootEngine(choice.start, 'page-t');
+        expect(booted.running).toBe(true);
+        const song = snapshotOf(engine).song;
+        // Its two tracks, the riff's clips and the take, on tracks of the patch.
+        expect(song).toMatch(/ track name="Keys"/);
+        expect(song).toMatch(/ track name="Vox"/);
+        expect(song).toContain(`sound=blob:${hash}`);
+        expect(snapshotOf(engine).patch).toMatch(/ timeline\.track/);
+        // Kept from the start: its first lines name the song's ops.
+        expect(booted.stamped.song?.length).toBeGreaterThan(5);
+        // The take's bytes go to the engine as the page gives what it lacks.
+        expect(lackingOf(engine)).toEqual([hash]);
+        expect(engine.give(hash, take)).toBe('ok');
+        expect(lackingOf(engine)).toEqual([]);
     });
 
     it('brings the old song in as a project whose samples come with it, and opens it running', async () => {

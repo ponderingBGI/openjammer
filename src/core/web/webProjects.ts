@@ -104,7 +104,7 @@ export async function chooseProject(options: ChooseOptions): Promise<ProjectChoi
         if (!log) {
             const made = readStart(await storage.readNote(meta.id, 'start.json'));
             if (made) {
-                choice.start = { patch: made.patch, layout: made.layout, lenient: true };
+                choice.start = { patch: made.patch, layout: made.layout, lenient: true, ...(made.song ? { song: made.song } : {}) };
                 choice.firstSummary = made.summary;
             }
         }
@@ -120,6 +120,8 @@ export interface StartNote {
     patch: string;
     layout: string;
     summary: string;
+    /** The song beside the patch, as a song file holds it. */
+    song?: string;
 }
 
 export function startText(note: StartNote): string {
@@ -154,7 +156,9 @@ export function readStart(text: string): StartNote | null {
     try {
         const note = JSON.parse(text) as Partial<StartNote>;
         if (typeof note.patch !== 'string' || typeof note.layout !== 'string') return null;
-        return { patch: note.patch, layout: note.layout, summary: typeof note.summary === 'string' ? note.summary.slice(0, 40) : 'Imported' };
+        const start: StartNote = { patch: note.patch, layout: note.layout, summary: typeof note.summary === 'string' ? note.summary.slice(0, 40) : 'Imported' };
+        if (typeof note.song === 'string' && note.song) start.song = note.song;
+        return start;
     } catch {
         return null;
     }

@@ -7,7 +7,7 @@
  *
  * The engine plays this tab's project (`webProjects.ts`): its log is merged
  * in at the start, and every edit's stamped lines come back here to be
- * written to it. Its versions (`../versions.ts`) are taken here too, from
+ * written to it, with the ops of its song. Its versions (`../versions.ts`) are taken here too, from
  * snapshots the engine gives, named in the words of the edit history.
  */
 
@@ -109,7 +109,7 @@ export async function startWebCore(example = FIRST_EXAMPLE): Promise<WebCore> {
             node.port.postMessage({ ...message, ask: id });
         });
     // Going back gives the engine the sounds the version names first, so it never lacks them.
-    const keeper = writer && project.storage && project.meta ? makeKeeper(project.storage, project.meta.id, project.versions, writer, ask, (patch) => give(namedBlobs(patch).keys())) : null;
+    const keeper = writer && project.storage && project.meta ? makeKeeper(project.storage, project.meta.id, project.versions, writer, ask, (named) => give(namedBlobs(named).keys())) : null;
     const shownVersions = keeper ? null : readVersions(project.versions);
     showProject(project, writer, keeper, shownVersions, bundle.examples);
     // A page that goes cannot wait for a write: what is not on disk yet is kept for the next tab.
@@ -140,7 +140,7 @@ export async function startWebCore(example = FIRST_EXAMPLE): Promise<WebCore> {
                 keeper?.edited();
             } else if (said.type === 'snapshot' && said.patch !== undefined && said.layout !== undefined) {
                 // The project just before a destructive edit.
-                void keeper?.before({ patch: said.patch, layout: said.layout, at: writer?.accepted ?? 0 }).catch(() => undefined);
+                void keeper?.before({ patch: said.patch, layout: said.layout, song: said.song ?? '', at: writer?.accepted ?? 0 }).catch(() => undefined);
             } else if (said.type === 'lacking' && said.hashes) {
                 void give(said.hashes);
             } else if (said.type === 'problem' && said.text) {
@@ -178,7 +178,7 @@ export async function startWebCore(example = FIRST_EXAMPLE): Promise<WebCore> {
     // Once the project as it opened is a version, a sound no version, the patch nor the library names is let go.
     void keeper
         ?.opened(project.firstSummary)
-        .then(() => desk.collect(keeper.list().map((v) => v.patch)))
+        .then(() => desk.collect(keeper.list().map((v) => v.patch + (v.song ?? ''))))
         .catch(() => undefined);
     // For a browser test: the page's audio and the engine's node, to listen to what it plays.
     if (navigator.webdriver) (window as unknown as { __ojWebCore?: unknown }).__ojWebCore = { context, node };
@@ -209,6 +209,7 @@ interface Said {
     stamped?: Stamped;
     patch?: string;
     layout?: string;
+    song?: string;
     why?: string | null;
     line?: string;
     context?: BlobContext;
@@ -229,11 +230,13 @@ function makeKeeper(
     const keeper = new VersionKeeper(readVersions(kept), {
         async snapshot() {
             const said = await ask({ type: 'snapshot' });
-            return { patch: said.patch ?? '', layout: said.layout ?? '', at: writer.accepted };
+            return { patch: said.patch ?? '', layout: said.layout ?? '', song: said.song ?? '', at: writer.accepted };
         },
         async restore(snapshot: Snapshot) {
-            await giveFor(snapshot.patch);
-            const said = await ask({ type: 'restore', patch: snapshot.patch, layout: snapshot.layout });
+            // A version from before songs were kept had none.
+            const song = snapshot.song ?? '';
+            await giveFor(snapshot.patch + song);
+            const said = await ask({ type: 'restore', patch: snapshot.patch, layout: snapshot.layout, song });
             if (said.why) throw new Error(said.why);
         },
         persist: async (text) => {

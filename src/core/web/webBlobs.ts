@@ -2,7 +2,8 @@
  * The sounds of the page's project: the bytes its `blob:` constants name, kept
  * in the project's folder under their hash (`webStorage.ts`), and the requests
  * a served engine answers about them, answered here for the engine in the
- * page (`blobs`, `keep`, `blob` pieces, `fetch`).
+ * page (`blobs`, `keep`, `blob` pieces, `fetch`, and the bytes `song sound`
+ * reads).
  *
  * These are answered on the main thread, not on the audio thread: the bytes
  * live in the page's files, base64 is the main thread's, and a large sample is
@@ -32,6 +33,8 @@ export interface BlobAnswer {
     text: string;
     give?: { hash: string; bytes: Uint8Array };
     tell?: string[];
+    /** Once the bytes are given, the engine's answer to this request is the answer. */
+    ask?: string;
 }
 
 /** The blobs a patch's text names: by hash, with the names and the inputs that name them. */
@@ -179,6 +182,8 @@ export class BlobDesk {
                 return this.piece(words.slice(1), context);
             case 'fetch':
                 return words.length === 2 ? this.fetch(words[1]!, context) : refuse('expected: fetch <hash>');
+            case 'song':
+                return words[1] === 'sound' && words.length === 3 ? this.sound(words[2]!) : null;
             default:
                 return null;
         }
@@ -262,6 +267,18 @@ export class BlobDesk {
         const bytes = await this.bytes(hash);
         if (!bytes) return refuse(`the bytes of blob ${hash} are not here either`);
         return ok(...blobLines(hash, bytes));
+    }
+
+    /**
+     * `song sound`: the bytes of a sound the project holds go to the engine,
+     * which reads them for what the song says of them. Only bytes the project
+     * holds, by their hash: a file is never named.
+     */
+    private async sound(hash: string): Promise<BlobAnswer> {
+        if (!isBlobHash(hash)) return refuse(`'${hash}' is not a hash: 64 small hex digits`);
+        const bytes = await this.bytes(hash);
+        if (!bytes) return refuse(`no blob ${hash} is kept in this project`);
+        return { text: '', give: { hash, bytes }, ask: `song sound ${hash}` };
     }
 
     /** Keep a blob for the library from now on. */

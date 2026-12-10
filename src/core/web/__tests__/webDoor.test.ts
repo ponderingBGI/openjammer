@@ -95,7 +95,7 @@ describe('WebHub', () => {
         const fake = engine({});
         const hub = new WebHub(fake, 'w', () => SOUND);
         const a = client(hub);
-        for (const line of ['song', 'devices', 'render 1 out.wav', 'sync', 'audio device "USB"', 'patch extra']) a.say(line);
+        for (const line of ['song load', 'devices', 'render 1 out.wav', 'sync', 'audio device "USB"', 'patch extra']) a.say(line);
         const refused = a.heard.filter((l) => l === 'refused');
         expect(refused).toHaveLength(6);
         expect(a.heard.filter((l) => l.startsWith('why ')).length).toBe(6);
@@ -216,13 +216,25 @@ describe('WebHub', () => {
 
     it('goes back to a snapshot as an edit, and tells everyone to read the patch again', () => {
         const kept: Stamped[] = [];
-        const table = engine({ load: 'stamped 1@p set osc.level 0.4\nok', layout: 'layout stamped 2@p node osc place x=0 y=0\nok' });
+        const table = engine({ load: 'stamped 1@p set osc.level 0.4\nok', layout: 'layout stamped 2@p node osc place x=0 y=0\nok', song: 'ok' });
         const hub = new WebHub(table, 'w', () => SOUND, { keep: (s) => kept.push(s) });
         const a = client(hub);
         expect(hub.restore('node osc audio.saw level=0.4\n', 'node osc place x=0 y=0\n')).toBeNull();
-        expect(table.asked).toEqual(['load\nnode osc audio.saw level=0.4\n', 'layout load\nnode osc place x=0 y=0\n']);
+        // A snapshot with no song goes back to none.
+        expect(table.asked).toEqual(['load\nnode osc audio.saw level=0.4\n', 'layout load\nnode osc place x=0 y=0\n', 'song load\n']);
         expect(a.heard.slice(1)).toEqual(['reloaded']);
         expect(kept).toEqual([{ patch: ['1@p set osc.level 0.4'], layout: ['2@p node osc place x=0 y=0'] }]);
+    });
+
+    it('goes back to the song a snapshot holds, keeps what changed as ops of the song, and tells everyone to read it again', () => {
+        const kept: Stamped[] = [];
+        const table = engine({ load: 'ok', layout: 'ok', song: 'song del b\nsong node a track\nok' });
+        const hub = new WebHub(table, 'w', () => SOUND, { keep: (s) => kept.push(s) });
+        const a = client(hub);
+        expect(hub.restore('', '', 'node a track\n')).toBeNull();
+        expect(table.asked[2]).toBe('song load\nnode a track\n');
+        expect(kept).toEqual([{ patch: [], layout: [], song: ['del b', 'node a track'] }]);
+        expect(a.heard.slice(1)).toEqual(['reloaded', 'song reloaded']);
     });
 
     it('says why a snapshot was not taken back, and keeps nothing', () => {
@@ -233,8 +245,8 @@ describe('WebHub', () => {
     });
 
     it('reads a snapshot as text the engine loads', () => {
-        const table = engine({ patch: 'is node osc audio.saw\nis set osc.level 0.4\nok', layout: 'at node osc place x=1 y=2\nok' });
-        expect(snapshotOf(table)).toEqual({ patch: 'node osc audio.saw\nset osc.level 0.4\n', layout: 'node osc place x=1 y=2\n' });
+        const table = engine({ patch: 'is node osc audio.saw\nis set osc.level 0.4\nok', layout: 'at node osc place x=1 y=2\nok', song: 'at node t track\nok' });
+        expect(snapshotOf(table)).toEqual({ patch: 'node osc audio.saw\nset osc.level 0.4\n', layout: 'node osc place x=1 y=2\n', song: 'node t track\n' });
     });
 
     it('answers blob requests aside, in order with what the client says after them', async () => {
@@ -294,5 +306,105 @@ describe('WebHub', () => {
         expect(lacking).toEqual([]);
         a.say(`set s.sample blob:${hash}:kick.wav`);
         expect(lacking).toEqual([[hash]]);
+    });
+
+    it('tells everyone an op of the song, keeps it, and refuses one in a tab that only reads', () => {
+        const kept: Stamped[] = [];
+        let edited = 0;
+        const table = engine({ song: 'undo del t\nok' });
+        const hub = new WebHub(table, 'w', () => SOUND, { keep: (s) => kept.push(s), edited: () => edited++ });
+        const a = client(hub);
+        const b = client(hub);
+        a.say('song node t track name="Bass"');
+        expect(a.heard.slice(1)).toEqual(['song node t track name="Bass"', 'undo del t', 'ok']);
+        expect(b.heard.slice(1)).toEqual(['song node t track name="Bass"']);
+        expect(kept).toEqual([{ patch: [], layout: [], song: ['node t track name="Bass"'] }]);
+        expect(edited).toBe(1);
+        const only = new WebHub(engine({ song: 'ok' }), 'w', () => SOUND, { readOnly: true });
+        const c = client(only);
+        c.say('song del t');
+        expect(c.heard.slice(1)).toEqual([`why ${READ_ONLY}`, 'refused']);
+        c.say('song');
+        expect(c.heard.slice(3)).toEqual(['ok']);
+    });
+
+    it('makes a transport\'s tempo an edit like any other, and passes a play on', () => {
+        const table = engine({ transport: () => (table.asked[table.asked.length - 1] === 'transport tempo 90' ? 'edit set clock.bpm 90\nok' : 'ok'), set: 'undo unset clock.bpm\nok' });
+        const hub = new WebHub(table, 'w', () => SOUND);
+        const a = client(hub);
+        const b = client(hub);
+        a.say('transport tempo 90');
+        expect(a.heard.slice(1)).toEqual(['op set clock.bpm 90', 'undo unset clock.bpm', 'ok']);
+        expect(b.heard.slice(1)).toEqual(['op set clock.bpm 90']);
+        a.say('transport play');
+        expect(a.heard.slice(4)).toEqual(['ok']);
+        expect(table.asked).toEqual(['transport tempo 90', 'set clock.bpm 90', 'transport play']);
+    });
+
+    it('tells what the transports did as often as a watched value, and the time less the page\'s delay', () => {
+        let news = 'transport clock playing position=1 frame=128\nok';
+        const table = engine({ news: () => {
+            const said = news;
+            news = 'ok';
+            return said;
+        }, time: 'time 4800 4800 48000\nok' });
+        const hub = new WebHub(table, 'w', () => ({ ...SOUND, latencyMs: 10 }));
+        const a = client(hub);
+        hub.tick(128, 48000);
+        expect(a.heard.slice(1)).toEqual([]);
+        hub.tick(48000 / WATCH_HZ, 48000);
+        expect(a.heard.slice(1)).toEqual(['transport clock playing position=1 frame=128']);
+        hub.tick(48000 / WATCH_HZ, 48000);
+        expect(a.heard.slice(2)).toEqual([]);
+        a.say('time');
+        expect(a.heard.slice(2)).toEqual(['time 4320 4800 48000', 'ok']);
+    });
+
+    it('records: tells everyone, and puts what the tracks took in the song, kept and told', () => {
+        const kept: Stamped[] = [];
+        const takes = ['ok', 'song node p midi name="Take 1"\nsong node p.clip clip track="t" source="p"\ntook t p.clip p\nrecord off\nok'];
+        const table = engine({ record: 'record on\nok', takes: () => takes.shift() ?? 'ok', told: 'ok' });
+        const hub = new WebHub(table, 'w', () => SOUND, { keep: (s) => kept.push(s) });
+        const a = client(hub);
+        const b = client(hub);
+        a.say('record on');
+        expect(a.heard.slice(1)).toEqual(['record on', 'ok']);
+        expect(b.heard.slice(1)).toEqual(['record on']);
+        hub.tick(48000 / TOLD_HZ, 48000);
+        expect(b.heard.slice(2)).toEqual([]);
+        hub.tick(48000 / TOLD_HZ, 48000);
+        expect(b.heard.slice(2)).toEqual(['song node p midi name="Take 1"', 'song node p.clip clip track="t" source="p"', 'took t p.clip p', 'record off']);
+        expect(kept).toEqual([{ patch: [], layout: [], song: ['node p midi name="Take 1"', 'node p.clip clip track="t" source="p"'] }]);
+        // Stopped: nothing more is asked for.
+        const asked = table.asked.length;
+        hub.tick(48000 / TOLD_HZ, 48000);
+        expect(table.asked.slice(asked).filter((l) => l === 'takes')).toEqual([]);
+        const only = new WebHub(engine({ record: 'record off\nok' }), 'w', () => SOUND, { readOnly: true });
+        const c = client(only);
+        c.say('record on');
+        expect(c.heard.slice(1)).toEqual([`why ${READ_ONLY}`, 'refused']);
+        c.say('record');
+        expect(c.heard.slice(3)).toEqual(['record off', 'ok']);
+    });
+
+    it('reads a sound for the song from the project\'s bytes: given first, then asked of the engine', async () => {
+        const hash = 'e'.repeat(64);
+        const given: string[] = [];
+        const table: Engine & { asked: string[] } = { ...engine({ patch: 'ok', layout: 'ok', song: 'at node a audio\nok', missing: 'ok' }), give: (h) => (given.push(h), 'ok') };
+        const say = table.say.bind(table);
+        table.say = (text) => (text === `song sound ${hash}` ? `sound ${hash} frames=1 rate=48000 channels=1 peaks="00"\nok` : say(text));
+        const lines: string[] = [];
+        const contexts: BlobContext[] = [];
+        const hub = new WebHub(table, 'w', () => SOUND, {
+            aside: async (line, context) => (lines.push(line), contexts.push(context), { text: '', give: { hash, bytes: new Uint8Array(1) }, ask: line }),
+        });
+        const a = client(hub);
+        a.say(`song sound ${hash}`);
+        await new Promise((done) => setTimeout(done, 0));
+        expect(lines).toEqual([`song sound ${hash}`]);
+        expect(given).toEqual([hash]);
+        expect(a.heard.slice(1)).toEqual([`sound ${hash} frames=1 rate=48000 channels=1 peaks="00"`, 'ok']);
+        // What the song names counts as named, for the blobs listed and fetched.
+        expect(contexts[0]!.patch).toBe('node a audio\n');
     });
 });
