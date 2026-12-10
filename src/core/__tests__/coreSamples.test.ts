@@ -26,6 +26,9 @@ describe('samples for audio.sample', () => {
 
     it('says why a file is not one it plays', () => {
         expect(readWav(new TextEncoder().encode('ID3 not a wav'))).toBe('not a WAV file');
+        // A WAV cut short in its format chunk: said, not thrown.
+        const cut = Uint8Array.from('524946461000000057415645666d742010000000'.match(/../g)!.map((pair) => parseInt(pair, 16)));
+        expect(readWav(cut)).toBe('a WAV with no sound in it');
         const eight = writeWav([new Float32Array(4)], 8000);
         new DataView(eight.buffer).setUint16(20, 1, true);
         new DataView(eight.buffer).setUint16(34, 8, true);

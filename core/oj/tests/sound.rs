@@ -1661,7 +1661,18 @@ fn client(
     Box<dyn std::io::Write + Send>,
 ) {
     use std::io::BufRead;
-    let (read, write) = oj::serve::connect(Path::new(patch)).unwrap();
+    // The engine's socket file is there a moment before it listens: a
+    // connection refused in that moment is asked again, for a second.
+    let asked = Instant::now();
+    let (read, write) = loop {
+        match oj::serve::connect(Path::new(patch)) {
+            Ok(both) => break both,
+            Err(_) if asked.elapsed() < Duration::from_secs(1) => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(why) => panic!("{why}"),
+        }
+    };
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         for line in read.lines() {

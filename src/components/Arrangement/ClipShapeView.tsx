@@ -40,8 +40,11 @@ export function ClipShapeView({ clip, left, width, height, top, pxPerTick, ppq, 
     const locked = clip.locked === true;
 
     const fadeVerb = (edge: 'in' | 'out', fade: ClipFade | undefined): Verb => ({ kind: 'setClipFade', clipId, edge, fade });
-    /** How long a fade may grow: up to where the other one starts, so the two grips never cross. */
-    const room = (edge: 'in' | 'out') => Math.max(0, clip.lengthTick - ((edge === 'in' ? clip.fadeOut : clip.fadeIn)?.lengthTick ?? 0));
+    /**
+     * How long a fade may grow: up to where the other one starts, so the two grips never cross;
+     * a fade that is longer already (the song may hold overlapping fades) keeps its length.
+     */
+    const room = (edge: 'in' | 'out') => Math.max(0, clip.lengthTick - ((edge === 'in' ? clip.fadeOut : clip.fadeIn)?.lengthTick ?? 0), (edge === 'in' ? clip.fadeIn : clip.fadeOut)?.lengthTick ?? 0);
     const withLength = (edge: 'in' | 'out', ticks: number): ClipFade | undefined => {
         const was = edge === 'in' ? clip.fadeIn : clip.fadeOut;
         const length = Math.max(0, Math.min(room(edge), Math.round(ticks)));
@@ -54,6 +57,8 @@ export function ClipShapeView({ clip, left, width, height, top, pxPerTick, ppq, 
         if (event.button !== 0 || locked) return;
         event.stopPropagation();
         event.preventDefault();
+        // A second pointer while one drags: the first one's gesture is left as it is.
+        if (useArrangementStore.getState().isGestureOpen()) return;
         const store = useArrangementStore.getState();
         store.beginGesture(label);
         let moved = false;
@@ -108,6 +113,9 @@ export function ClipShapeView({ clip, left, width, height, top, pxPerTick, ppq, 
         else if (event.key === 'ArrowLeft') next = was - sign * step;
         else if (event.key === 'Home') next = 0;
         else if (event.key === 'Enter') {
+            // Taken here: Enter does not also open the clip that is selected.
+            event.preventDefault();
+            event.stopPropagation();
             const fade = edge === 'in' ? clip.fadeIn : clip.fadeOut;
             if (fade) apply(fadeVerb(edge, { ...fade, shape: nextShape(fade.shape) }));
         }
