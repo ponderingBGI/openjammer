@@ -9,10 +9,11 @@
  * On the core the engine answers the checks (`devices`, `audio`); on the
  * browser engine this page's AudioContext does. The browser's sound check
  * plays a short beep, so it runs only when asked (Check again), never on
- * opening; so does the microphone permission that names the devices.
+ * opening; so does the microphone permission that names the devices, which
+ * only the Interface row waits for.
  */
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button, Hint, StatusPill, type HintEntry, type StatusPillStatus } from '@openjammer/oj-ui';
 import { GuideContainer } from '../GuideContainer';
 import { useLowLatencyGuide } from '../../../store/guideStore';
@@ -86,22 +87,37 @@ export function LowLatencyGuide() {
   const [latency, setLatency] = useState<Shown>(CHECKING);
   const [running, setRunning] = useState(false);
 
-  /** Run the checks. `asked`: the person pressed Check again, so the browser may beep and ask for the microphone. */
+  // Each run's number: a run that a newer one (or a close) replaced writes nothing.
+  const lastRun = useRef(0);
+
+  /**
+   * Run the checks. `asked`: the person pressed Check again, so the browser may
+   * beep and ask for the microphone. Only the Interface row waits for that
+   * permission (it names the devices); Sound and Latency need no microphone,
+   * start at once, and they alone hold the button, so a prompt left unanswered
+   * leaves Interface at Checking and nothing else.
+   */
   const run = async (asked: boolean, alive: () => boolean = () => true) => {
+    const id = ++lastRun.current;
+    const current = () => alive() && lastRun.current === id;
     setRunning(true);
     setDevice(CHECKING);
     setLatency(CHECKING);
     if (core || asked) setSound(CHECKING);
-    if (asked) await checks.askPermission().catch(() => false);
-    const [devices, measured, played] = await Promise.all([
-      checks.externalDevices().then(interfaceShown, (): Shown => ({ status: 'bad', text: 'Could not look' })),
+    const permission = asked ? checks.askPermission().catch(() => false) : Promise.resolve(true);
+    void permission
+      .then(() => checks.externalDevices())
+      .then(interfaceShown, (): Shown => ({ status: 'bad', text: 'Could not look' }))
+      .then((shown) => {
+        if (current()) setDevice(shown);
+      });
+    const [measured, played] = await Promise.all([
       checks.latencyInfo().then(latencyShown, (error: unknown): Shown => (error instanceof Error && /no sound card/i.test(error.message) ? { status: 'idle', text: 'Not measured' } : { status: 'bad', text: 'Not measured' })),
       core || asked
         ? checks.audio().then((r): Shown => (r.success ? { status: 'ok', text: 'Plays' } : { status: 'bad', text: core ? 'No output' : 'Does not play' }), (): Shown => ({ status: 'bad', text: 'Does not play' }))
         : Promise.resolve<Shown>({ status: 'idle', text: 'Not checked' }),
     ]);
-    if (!alive()) return;
-    setDevice(devices);
+    if (!current()) return;
     setLatency(measured);
     setSound(played);
     setRunning(false);
