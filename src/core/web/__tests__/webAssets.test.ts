@@ -86,6 +86,11 @@ describe('the engine’s files', () => {
         expect(() => readIndex(index({ kinds: [{ id: 'audio.saw', manifest: { file: 'kinds/audio.sine.oj', sha256: hash('x') } }] }))).toThrow(/not where a kind's is/);
         expect(() => readIndex(index({ kinds: [{ id: '../x', manifest: { file: 'kinds/x.oj', sha256: hash('x') } }] }))).toThrow(/names a kind badly/);
         expect(() => readIndex(index({ version: 2 }))).toThrow(/version 1/);
+        // Lists it cannot walk are refused here, not where they are walked.
+        for (const over of [{ kinds: undefined }, { examples: undefined }, { kinds: {} }, { examples: 'wobble' }]) {
+            expect(() => readIndex(index(over))).toThrow(/lists of kinds and examples/);
+        }
+        expect(readIndex(index({ kinds: [], examples: [] })).examples).toEqual([]);
     });
 
     it('says how to stage the engine when it is not there', async () => {

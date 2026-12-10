@@ -86,13 +86,14 @@ export function readIndex(text: string): WebIndex {
     if (index?.version !== 1) throw new Error('the engine’s index is not one this page reads (version 1)');
     listed(index.engine, 'engine');
     if (index.engine.file !== 'oj_web.wasm') throw new Error('the engine’s index names another file as the engine');
-    for (const kind of index.kinds ?? []) {
+    if (!Array.isArray(index.kinds) || !Array.isArray(index.examples)) throw new Error('the engine’s index has no lists of kinds and examples');
+    for (const kind of index.kinds) {
         if (typeof kind.id !== 'string' || !KIND_ID.test(kind.id)) throw new Error(`the engine's index names a kind badly: ${String(kind.id)}`);
         if (listed(kind.manifest, kind.id).file !== `kinds/${kind.id}.oj`) throw new Error(`${kind.id}: its manifest is not where a kind's is`);
         if (kind.inside && listed(kind.inside, kind.id).file !== `kinds/${kind.id}.patch.oj`) throw new Error(`${kind.id}: its patch is not where a kind's is`);
         if (kind.module && listed(kind.module, kind.id).file !== `kinds/${kind.id}.wasm`) throw new Error(`${kind.id}: its module is not where a kind's is`);
     }
-    for (const example of index.examples ?? []) {
+    for (const example of index.examples) {
         if (typeof example.name !== 'string' || !EXAMPLE.test(example.name)) throw new Error(`the engine's index names an example badly: ${String(example.name)}`);
         if (listed(example.patch, example.name).file !== `examples/${example.name}.oj`) throw new Error(`${example.name}: its patch is not where an example's is`);
         for (const blob of example.blobs ?? []) {
