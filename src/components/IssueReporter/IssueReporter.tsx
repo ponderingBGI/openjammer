@@ -70,6 +70,17 @@ async function revealLogFile(): Promise<void> {
     }
 }
 
+/** Put `text` on the clipboard; false when the browser refused or has none. */
+async function copyText(text: string): Promise<boolean> {
+    try {
+        if (!navigator.clipboard?.writeText) return false;
+        await navigator.clipboard.writeText(text);
+        return true;
+    } catch {
+        return false;
+    }
+}
+
 /** Where the switches are remembered (this browser only). */
 export const REPORT_PARTS_KEY = 'openjammer:report-parts';
 
@@ -119,8 +130,13 @@ interface Read {
     opening: number;
     session: unknown;
     status: string;
-    heard: EngineHeard | null;
+    heard: EngineHeard | 'silent' | null;
 }
+
+/** The parts that need the engine's answers. */
+const ENGINE_PARTS: readonly ReportPartId[] = ['engine', 'audio', 'midi', 'plugins'];
+/** The parts that need what the computer says of itself. */
+const NATIVE_PARTS: readonly ReportPartId[] = ['app', 'system'];
 
 export function IssueReporter() {
     const [open, setOpen] = useState(false);
@@ -128,7 +144,7 @@ export function IssueReporter() {
     const [whatHappened, setWhatHappened] = useState('');
     // Each opening reads the engine afresh; a read belongs to one opening.
     const [opening, setOpening] = useState(0);
-    const [copied, setCopied] = useState(false);
+    const [copied, setCopied] = useState<'copied' | 'failed' | null>(null);
     const [kept, setKept] = useState<Kept>(loadKept);
     const [longSend, setLongSend] = useState<LongSend>(null);
     const [native, setNative] = useState<{ opening: number; info: NativeInfo } | null>(null);
@@ -156,7 +172,11 @@ export function IssueReporter() {
     // this connection state. Anything else is an old read, never shown.
     const [read, setRead] = useState<Read | null>(null);
     const fresh = read && read.opening === opening && read.session === session && read.status === status ? read : null;
-    const reading = core && session !== null && fresh === null;
+    const nativeIn = native?.opening === opening;
+    // Exports wait only for what a kept part needs, and never longer than the
+    // engine is given to answer (`readEngineHeard`).
+    const reading =
+        (core && session !== null && fresh === null && ENGINE_PARTS.some((id) => kept[id])) || (!nativeIn && NATIVE_PARTS.some((id) => kept[id]));
     useEffect(() => {
         if (!open || !core || !session) return undefined;
         let alive = true;
@@ -187,15 +207,16 @@ export function IssueReporter() {
             detail,
             desktop: desktopEngine,
             heard: core && session ? (fresh ? fresh.heard : 'reading') : null,
-            native: native?.opening === opening ? native.info : null,
+            native: nativeIn ? native.info : null,
             logs: entries,
         });
         return reportParts(facts);
-    }, [open, opening, core, session, status, detail, desktopEngine, fresh, native, entries]);
+    }, [open, opening, core, session, status, detail, desktopEngine, fresh, native, nativeIn, entries]);
 
+    const patchPath = core ? (desktopEngine?.patch ?? null) : null;
     const report = useMemo(
-        () => buildIssueReport({ title, whatHappened, parts: parts.filter((p) => kept[p.id]) }),
-        [title, whatHappened, parts, kept],
+        () => buildIssueReport({ title, whatHappened, parts: parts.filter((p) => kept[p.id]), known: { patch: patchPath } }),
+        [title, whatHappened, parts, kept, patchPath],
     );
 
     const setPart = useCallback((id: ReportPartId, on: boolean) => {
@@ -213,36 +234,24 @@ export function IssueReporter() {
     const keptCount = REPORT_PART_IDS.filter((id) => kept[id]).length;
 
     const copyReport = useCallback(() => {
-        navigator.clipboard?.writeText(report.body).then(
-            () => {
-                setCopied(true);
-                window.setTimeout(() => setCopied(false), 1500);
-            },
-            () => {
-                // Clipboard denied: the preview text is selectable.
-            },
-        );
+        void copyText(report.body).then((ok) => {
+            setCopied(ok ? 'copied' : 'failed');
+            window.setTimeout(() => setCopied(null), ok ? 1500 : 4000);
+        });
     }, [report.body]);
 
-    const send = useCallback(() => {
+    const send = useCallback(async () => {
         if (!report.long) {
             setLongSend(null);
             window.open(report.url, '_blank', 'noopener,noreferrer');
             return;
         }
-        // Too long for the link: the clipboard carries it. The tab opens in
-        // the same click so no popup blocker stops it.
-        const copying = navigator.clipboard?.writeText(report.body);
-        window.open(report.url, '_blank', 'noopener,noreferrer');
-        if (!copying) {
-            setLongSend('failed');
-            return;
-        }
+        // Too long for the link: the clipboard carries it. Copy first, while
+        // this page has the focus, then open the issue.
         setLongSend('copying');
-        copying.then(
-            () => setLongSend('copied'),
-            () => setLongSend('failed'),
-        );
+        const ok = await copyText(report.body);
+        setLongSend(ok ? 'copied' : 'failed');
+        window.open(report.url, '_blank', 'noopener,noreferrer');
     }, [report]);
 
     // Desktop-only: whether the local NDJSON log directory can be revealed.
@@ -313,13 +322,16 @@ export function IssueReporter() {
 
             <footer className="issue-footer">
                 <Button variant="ghost" onClick={copyReport} disabled={reading} hint={reading ? HINTS.reportReading : HINTS.reportCopy}>
-                    {copied ? 'Copied' : 'Copy'}
+                    Copy
                 </Button>
+                <span className="issue-footer__copied" role="status">
+                    {copied === 'copied' ? <StatusPill status="ok">Copied</StatusPill> : copied === 'failed' ? <StatusPill status="bad">Could not copy</StatusPill> : null}
+                </span>
                 {canReveal && (
                     <Button variant="ghost" onClick={() => void revealLogFile()}>Reveal log file</Button>
                 )}
                 <span className="issue-footer__spacer" />
-                <Button variant="primary" onClick={send} disabled={reading} hint={sendHint}>
+                <Button variant="primary" onClick={() => void send()} disabled={reading} hint={sendHint}>
                     Send
                 </Button>
             </footer>

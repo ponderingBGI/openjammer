@@ -95,6 +95,7 @@ describe.skipIf(SKIP)('the diagnostic panels on a real engine in Safe Mode', () 
         expect(view.rows.find((r) => r.label === 'Plugins')).toMatchObject({ value: '1 held back', status: 'warn' });
         // The report names the plugin and its state, and no path of the computer's.
         const heard = await readEngineHeard(session);
+        if (heard === 'silent') throw new Error('the engine did not answer');
         expect(heard?.plugins).toEqual([expect.objectContaining({ state: 'held', name: 'Test Gain', format: 'clap' })]);
         const facts2 = gatherReportFacts({ session, core: true, status: 'live', heard, native: null, logs: [] });
         const report = reportParts(facts2).flatMap((p) => p.lines).join('\n');

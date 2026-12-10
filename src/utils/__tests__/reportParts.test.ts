@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { parseAudioLine } from '../../core/coreLive';
 import { CORE_AUDIO } from '../../core/__tests__/diagnosticEngine';
 import type { LogEntry } from '../../store/logStore';
-import { cleanReportText, homeAsTilde, INSTALLED_LISTED, REPORT_PART_IDS, reportParts, type ReportFacts, type ReportPartId } from '../reportParts';
+import { breakMentions, cleanReportText, hidePatch, INSTALLED_LISTED, REPORT_PART_IDS, reportParts, type ReportFacts, type ReportPartId } from '../reportParts';
 
 const log = (id: number, level: LogEntry['level'], message: string): LogEntry => ({ id, ts: 0, level, source: 'Ui', scope: 'audio', message });
 
@@ -35,7 +35,7 @@ function facts(more: Partial<ReportFacts> = {}): ReportFacts {
         installed: [{ name: 'Secret Synth', vendor: 'Maker', format: 'clap', installed: true }, { name: 'Verb', vendor: 'Y', format: 'vst3', installed: false }],
         patch: { nodes: 5, wires: 4, used: [['osc.sine', 2], ['clap.x.synth', 1]], ownNodes: 2 },
         settings: { lowLatency: true, lowLatencyChosen: true, latencyHint: null, chosenLatencyMs: 10, chosenRate: null, chosenOutput: 'Scarlett 2i2 USB', chosenInput: null, keyboardMode: 3 },
-        errors: { pluginFaults: [{ pluginName: 'Verb', kind: 'Crashed', count: 2 }], toasts: [{ type: 'error', text: 'Could not open /Users/alice/x.wav' }] },
+        errors: { pluginFaults: [{ pluginName: 'Verb', kind: 'Crashed', count: 2 }], toasts: [{ type: 'error', text: 'Could not open /Users/alice/x.wav' }], toastsLeftOut: 0 },
         logs: [log(1, 'Info', 'started'), log(2, 'Error', 'token=ghp_DEADBEEF0123456789abcdef failed'), log(3, 'Warn', 'slow at C:\\Users\\alice\\AppData')],
         ...more,
     };
@@ -131,7 +131,7 @@ describe('report parts', () => {
     it('Recent errors: engine faults, plugin faults, shown errors and logged ones, cleaned', () => {
         const f = facts({ engine: { status: 'live', protocol: 1, desktop: { state: 'gave-up', patch: '/home/alice/x.oj', attempts: 5, reason: 'cannot read /home/alice/x.oj', safe: true }, health: { state: 'LIVE', reason: '' } } });
         const t = text(f, 'errors');
-        expect(t).toContain('- Engine gave up: cannot read ~/x.oj');
+        expect(t).toContain('- Engine gave up: cannot read <the patch>');
         expect(t).toContain('- Plugin “Verb”: Crashed ×2');
         expect(t).toContain('- Shown (error): Could not open ~/x.wav');
         expect(t).toContain('Error audio: token=«redacted» failed');
@@ -149,10 +149,73 @@ describe('report parts', () => {
 
 describe('cleaning', () => {
     it('writes home paths from ~ and leaves other paths', () => {
-        expect(homeAsTilde('/home/milo/a and /Users/milo/b and C:\\Users\\milo\\c and /opt/x')).toBe('~/a and ~/b and ~\\c and /opt/x');
+        expect(cleanReportText('/home/milo/a and /Users/milo/b and C:\\Users\\milo\\c and /opt/x')).toBe('~/a and ~/b and ~\\c and /opt/x');
     });
 
     it('still leaves keys and LAN addresses out', () => {
         expect(cleanReportText('OPENJAMMER_PROVIDER_KEY=sk-abcdef123456 peer 192.168.1.4')).not.toMatch(/sk-abcdef|192\.168/);
+    });
+
+    it('takes the patch out: its path, its folder and its name, in any shape', () => {
+        const patch = '/home/alice/Documents/Secret Song/Secret Song.oj';
+        expect(hidePatch('cannot read /home/alice/Documents/Secret Song/Secret Song.oj: gone', patch)).toBe('cannot read <the patch>: gone');
+        expect(hidePatch('sample /home/alice/Documents/Secret Song/takes/1.wav', patch)).toBe('sample <the patch’s folder>/takes/1.wav');
+        expect(hidePatch('song Secret Song.song saved', patch)).toBe('song <the patch>.song saved');
+        expect(cleanReportText('"C:\\\\Users\\\\alice\\\\Songs\\\\Night Drive.oj"', { patch: 'C:\\Users\\alice\\Songs\\Night Drive.oj' })).toBe('"<the patch>"');
+        // A patch right in the home folder does not hide every home path.
+        expect(cleanReportText('/home/alice/Music/x.wav', { patch: '/home/alice/Jam.oj' })).toBe('~/Music/x.wav');
+    });
+
+    it('keeps a line from mentioning anyone or linking an issue', () => {
+        expect(breakMentions('ask @someone about #12')).toBe('ask @\u200bsomeone about #\u200b12');
+    });
+});
+
+describe('what a review found', () => {
+    it('says a patch served with no sound card as such', () => {
+        const heard = facts().heard as Exclude<ReportFacts['heard'], 'reading' | 'silent' | null>;
+        expect(text(facts({ heard: { ...heard, audio: null, input: null, audioKnown: true } }), 'audio')).toContain('- Output: no sound card');
+    });
+
+    it('says an engine that gave up in Safe Mode, and its reason without the patch', () => {
+        const f = facts({ engine: { status: 'closed', protocol: 1, desktop: { state: 'gave-up', patch: '/home/alice/Documents/Secret Song/Secret Song.oj', attempts: 5, reason: 'cannot read /home/alice/Documents/Secret Song/Secret Song.oj', safe: true }, health: { state: 'LIVE', reason: '' } } });
+        expect(text(f, 'engine')).toContain('- Desktop engine: gave-up, gave up after 5 restarts, Safe Mode');
+        expect(text(f, 'errors')).toContain('- Engine gave up: cannot read <the patch>');
+        const all = reportParts(f).flatMap((p) => p.lines).join('\n');
+        expect(all).not.toContain('Secret Song');
+        expect(all).not.toContain('alice');
+    });
+
+    it('says an engine that did not answer, and reads what it refused as unknown', () => {
+        const silent = facts({ heard: 'silent' });
+        expect(text(silent, 'engine')).toContain('- Engine: did not answer in 5 s');
+        expect(text(silent, 'audio')).toBe('- The engine did not answer in 5 s');
+        expect(text(silent, 'plugins')).toContain('- The engine did not answer in 5 s');
+        const heard = facts().heard as Exclude<ReportFacts['heard'], 'reading' | 'silent' | null>;
+        expect(text(facts({ heard: { ...heard, audio: null, input: null, audioKnown: false } }), 'audio')).toContain('- Output: the engine did not say');
+    });
+
+    it('counts the errors shown whose words are not safe, and quotes none of them', () => {
+        const f = facts({ errors: { pluginFaults: [], toasts: [{ type: 'error', text: 'Sound stopped' }], toastsLeftOut: 3 } });
+        expect(text(f, 'errors')).toContain('- Shown (error): Sound stopped');
+        expect(text(f, 'errors')).toContain('- 3 more errors shown, left out: their words can name your files');
+    });
+
+    it('fences the log so no line can close it, and mentions nobody', () => {
+        const f = facts({ logs: [log(1, 'Info', 'a ``` b @someone #1')] });
+        const lines = reportParts(f).find((p) => p.id === 'log')!.lines;
+        expect(lines[0]).toBe('````');
+        expect(lines.at(-1)).toBe('````');
+        expect(lines[1]).toContain('@\u200bsomeone #\u200b1');
+    });
+
+    it('writes a home path in a log field from ~, and masks a field named like a secret', () => {
+        const f = facts({ logs: [{ ...log(1, 'Warn', 'm'), fields: { apiKey: 'abcdef1234567890', path: 'C:\\Users\\alice\\x', nested: { client_secret: 42 } } }] });
+        const t = text(f, 'log');
+        expect(t).toContain('"apiKey":"«redacted»"');
+        expect(t).toContain('"path":"~\\\\x"');
+        expect(t).toContain('"client_secret":"«redacted»"');
+        expect(t).not.toContain('abcdef1234567890');
+        expect(t).not.toContain('alice');
     });
 });

@@ -18,6 +18,9 @@ import type { DesktopEngineStatus } from '../core/desktopEngine';
 import type { LogEntry } from '../store/logStore';
 import { redactText, redactValue } from './redact';
 
+/** How long the reporter waits for the engine before saying it did not answer. */
+export const ENGINE_READ_SECONDS = 5;
+
 /** The parts, in the order the report gives them. */
 export const REPORT_PART_IDS = ['app', 'system', 'engine', 'audio', 'midi', 'plugins', 'kinds', 'patch', 'settings', 'errors', 'log'] as const;
 
@@ -103,8 +106,8 @@ export interface ReportFacts {
         desktop?: DesktopEngineStatus;
         health: { state: string; reason: string };
     };
-    /** `'reading'` while this opening's read is out; `null` when there is no engine to ask. */
-    heard: EngineHeard | 'reading' | null;
+    /** `'reading'` while this opening's read is out, `'silent'` when it did not answer in time; `null` when there is no engine to ask. */
+    heard: EngineHeard | 'reading' | 'silent' | null;
     /** On the browser's engine: what it measures. */
     browserAudio?: { running: boolean; device: string | null; usb: boolean; rate: number; outputMs: number; roundTripMs: number; bufferFrames: number | null };
     /** On the browser's engine: the MIDI inputs the browser sees. */
@@ -124,24 +127,54 @@ export interface ReportFacts {
     };
     errors: {
         pluginFaults: Array<{ pluginName: string; kind: string; count: number }>;
+        /** Errors and warnings shown whose words are safe by construction (a fixed list of titles, `reportGather.ts`). */
         toasts: Array<{ type: string; text: string }>;
+        /** Errors and warnings shown whose words could name the person's files or patch: counted, left out. */
+        toastsLeftOut: number;
     };
     logs: readonly LogEntry[];
 }
 
-/**
- * Write a path in the home folder from `~`: `/home/alice/x`, `/Users/alice/x`
- * and `C:\Users\alice\x` become `~/x` and `~\x`.
- */
-export function homeAsTilde(text: string): string {
-    return text
-        .replace(/[A-Za-z]:\\Users\\[^\\/\s"'<>|]+/g, '~')
-        .replace(/\/(?:Users|home)\/[^/\s"'<>|]+/g, '~');
+/** What the report knows that must not reach it: the patch the engine serves. */
+export interface KnownPrivate {
+    patch?: string | null;
 }
 
-/** What every line of a report goes through: home paths from `~`, then the redactor (keys, tokens, LAN addresses). */
-export function cleanReportText(text: string): string {
-    return redactText(homeAsTilde(text));
+function pathPattern(path: string): RegExp {
+    const parts = path.split(/[\\/]+/).filter(Boolean).map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    return new RegExp(`${/^[\\/]/.test(path) ? '(?:\\\\+|/)' : ''}${parts.join('(?:\\\\+|/|%2[fF]|%5[cC])')}`, 'gi');
+}
+
+/**
+ * Take the patch out of a line: its path, its folder and its name (a song
+ * beside it shares the name) become `<the patch>` and `<the patch's folder>`.
+ */
+export function hidePatch(text: string, patch: string): string {
+    const trimmed = patch.replace(/[\\/]+$/, '');
+    if (!trimmed) return text;
+    const cut = Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\'));
+    const dir = cut > 0 ? trimmed.slice(0, cut) : '';
+    const file = trimmed.slice(cut + 1);
+    const stem = file.replace(/\.[^.]+$/, '');
+    let out = text.replace(pathPattern(trimmed), '<the patch>');
+    const homeOnly = /^(?:[a-z]:)?[\\/]+(?:users|home)[\\/]+[^\\/]+$/i.test(dir);
+    if (!homeOnly && dir.split(/[\\/]+/).filter(Boolean).length > 1) out = out.replace(pathPattern(dir), '<the patch’s folder>');
+    if (stem.length >= 3) out = out.replace(new RegExp(`(?<![\\w])${stem.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w])`, 'gi'), '<the patch>');
+    return out;
+}
+
+/**
+ * What every line of a report goes through: the patch's path and name out,
+ * then the shared redactor with home folders written from `~` (keys, tokens,
+ * LAN addresses).
+ */
+export function cleanReportText(text: string, known: KnownPrivate = {}): string {
+    return redactText(known.patch ? hidePatch(text, known.patch) : text, { home: 'tilde' });
+}
+
+/** Keep a line from mentioning someone or linking an issue once posted: `@name` and `#12` get a zero-width space. */
+export function breakMentions(text: string): string {
+    return text.replace(/@(?=[A-Za-z0-9_-])/g, '@\u200b').replace(/#(?=\d)/g, '#\u200b');
 }
 
 const ms = (value: number) => `${value.toFixed(1)} ms`;
@@ -151,12 +184,13 @@ const quoted = (name: string) => `“${name}”`;
 /** One log entry as a line. */
 export function formatLogEntry(e: LogEntry): string {
     const ts = new Date(e.ts).toISOString().slice(11, 23);
-    const fields = e.fields !== undefined ? ` ${JSON.stringify(redactValue(e.fields))}` : '';
+    const fields = e.fields !== undefined ? ` ${JSON.stringify(redactValue(e.fields, { home: 'tilde' }))}` : '';
     const corr = e.corr !== undefined ? ` #${e.corr}` : '';
     return `${ts} ${e.level.padEnd(5)} ${e.scope}: ${e.message}${fields}${corr}`;
 }
 
 const READING = ['- Reading the engine…'];
+const SILENT = [`- The engine did not answer in ${ENGINE_READ_SECONDS} s`];
 
 function appLines(f: ReportFacts): string[] {
     const a = f.app;
@@ -198,6 +232,7 @@ function engineLines(f: ReportFacts): string[] {
         lines.push(`- Desktop engine: ${d.state}${more}${safe}`);
     }
     if (f.heard === 'reading') lines.push('- Engine: reading…');
+    if (f.heard === 'silent') lines.push(`- Engine: did not answer in ${ENGINE_READ_SECONDS} s`);
     return lines;
 }
 
@@ -211,6 +246,7 @@ function deviceList(label: string, devices: CoreDevice[]): string[] {
 
 function audioLines(f: ReportFacts): string[] {
     if (f.heard === 'reading') return READING;
+    if (f.heard === 'silent') return SILENT;
     if (f.heard) {
         const { audio, input, devices } = f.heard;
         const lines: string[] = [];
@@ -254,6 +290,7 @@ function audioLines(f: ReportFacts): string[] {
 
 function midiLines(f: ReportFacts): string[] {
     if (f.heard === 'reading') return READING;
+    if (f.heard === 'silent') return SILENT;
     if (f.heard) {
         const n = f.heard.notes;
         if (!n) return ['- The engine did not say'];
@@ -271,6 +308,7 @@ function midiLines(f: ReportFacts): string[] {
 function pluginLines(f: ReportFacts): string[] {
     const lines: string[] = [];
     if (f.heard === 'reading') lines.push(...READING);
+    else if (f.heard === 'silent') lines.push(...SILENT);
     else if (f.heard?.plugins) {
         const nodes = f.heard.plugins;
         lines.push(`- In the patch: ${nodes.length}${nodes.length ? `; patch latency ${f.heard.pluginLatency} frames` : ''}`);
@@ -342,14 +380,18 @@ function errorLines(f: ReportFacts): string[] {
     }
     for (const fault of f.errors.pluginFaults) lines.push(`- Plugin ${quoted(fault.pluginName)}: ${fault.kind} ×${fault.count}`);
     for (const toast of f.errors.toasts) lines.push(`- Shown (${toast.type}): ${toast.text}`);
+    if (f.errors.toastsLeftOut) lines.push(`- ${f.errors.toastsLeftOut} more ${f.errors.toastsLeftOut === 1 ? 'error' : 'errors'} shown, left out: their words can name your files`);
     const logged = f.logs.filter((e) => e.level === 'Error' || e.level === 'Warn').slice(-ERROR_TAIL);
     for (const e of logged) lines.push(`- ${formatLogEntry(e)}`);
     return lines.length ? lines : ['- None'];
 }
 
 function logLines(f: ReportFacts): string[] {
-    const tail = f.logs.slice(-LOG_TAIL);
-    return ['```', ...(tail.length ? tail.map(formatLogEntry) : ['(no log entries)']), '```'];
+    const lines = f.logs.slice(-LOG_TAIL).map(formatLogEntry);
+    // A fence longer than any backtick run inside, so no line can close it.
+    const longest = Math.max(0, ...lines.map((l) => Math.max(0, ...(l.match(/`+/g) ?? []).map((run) => run.length))));
+    const fence = '`'.repeat(Math.max(3, longest + 1));
+    return [fence, ...(lines.length ? lines : ['(no log entries)']), fence];
 }
 
 const BUILDERS: Record<ReportPartId, (f: ReportFacts) => string[]> = {
@@ -366,7 +408,8 @@ const BUILDERS: Record<ReportPartId, (f: ReportFacts) => string[]> = {
     log: logLines,
 };
 
-/** Every part, its lines cleaned ({@link cleanReportText}). */
+/** Every part, its lines cleaned ({@link cleanReportText}) and kept from mentioning anyone ({@link breakMentions}). */
 export function reportParts(facts: ReportFacts): ReportPart[] {
-    return REPORT_PART_IDS.map((id) => ({ id, name: REPORT_PART_NAMES[id], lines: BUILDERS[id](facts).map(cleanReportText) }));
+    const known: KnownPrivate = { patch: facts.engine.desktop?.patch ?? null };
+    return REPORT_PART_IDS.map((id) => ({ id, name: REPORT_PART_NAMES[id], lines: BUILDERS[id](facts).map((line) => breakMentions(cleanReportText(line, known))) }));
 }

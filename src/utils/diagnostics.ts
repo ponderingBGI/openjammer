@@ -14,7 +14,7 @@
  * anything is sent — nothing is transmitted automatically.
  */
 
-import { cleanReportText, type ReportPart } from './reportParts';
+import { cleanReportText, type KnownPrivate, type ReportPart } from './reportParts';
 
 /** The canonical issues repo (mirrors package.json `repository`). */
 const ISSUES_REPO = 'PonderingBGI/openjammer';
@@ -73,7 +73,12 @@ export interface IssueReportInput {
     whatHappened: string;
     /** The parts the person kept, in order. */
     parts: readonly ReportPart[];
+    /** What must not reach the report (the patch's path and name). */
+    known?: KnownPrivate;
 }
+
+/** The longest title sent; GitHub keeps 256 characters of a title. */
+export const MAX_TITLE = 256;
 
 export interface IssueReport {
     /** Cleaned title. */
@@ -95,8 +100,9 @@ export interface IssueReport {
  * in (no globals), so it is fully unit-testable.
  */
 export function buildIssueReport(input: IssueReportInput): IssueReport {
-    const title = cleanReportText(input.title.trim() || 'OpenJammer issue report');
-    const what = cleanReportText(input.whatHappened.trim() || '_(describe what happened and the steps to reproduce)_');
+    const cleanTitle = cleanReportText(input.title.trim() || 'OpenJammer issue report', input.known);
+    const title = cleanTitle.length > MAX_TITLE ? `${cleanTitle.slice(0, MAX_TITLE - 1)}…` : cleanTitle;
+    const what = cleanReportText(input.whatHappened.trim() || '_(describe what happened and the steps to reproduce)_', input.known);
     const body = [
         '## What happened',
         what,

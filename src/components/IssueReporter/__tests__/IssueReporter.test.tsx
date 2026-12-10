@@ -10,7 +10,8 @@ import { render, screen, fireEvent, cleanup, act, waitFor } from '@testing-libra
 import { IssueReporter, REPORT_PARTS_KEY } from '../IssueReporter';
 import { useLogStore } from '../../../store/logStore';
 import { useAudioStore } from '../../../store/audioStore';
-import { PASTE_BODY } from '../../../utils/diagnostics';
+import { toast } from 'sonner';
+import { MAX_ISSUE_URL, MAX_TITLE, PASTE_BODY } from '../../../utils/diagnostics';
 
 const preview = () => document.querySelector('.oj-code')?.textContent ?? '';
 const openReporter = () => {
@@ -20,6 +21,7 @@ const openReporter = () => {
     });
 };
 const part = (name: string) => screen.getByRole('checkbox', { name });
+const ready = () => waitFor(() => expect(screen.getByRole('button', { name: 'Send' })).not.toBeDisabled());
 const sentBody = (spy: ReturnType<typeof vi.spyOn>) => new URL(String(spy.mock.calls.at(-1)![0])).searchParams.get('body');
 
 let clipboard: string[];
@@ -87,30 +89,52 @@ describe('IssueReporter', () => {
     it('sends and copies exactly the preview', async () => {
         const opened = vi.spyOn(window, 'open').mockImplementation(() => null);
         openReporter();
+        await ready();
         fireEvent.change(screen.getByPlaceholderText('Short summary of the problem'), { target: { value: 'No sound' } });
         fireEvent.click(part('Log'));
         fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-        expect(opened).toHaveBeenCalledTimes(1);
+        await waitFor(() => expect(opened).toHaveBeenCalledTimes(1));
         expect(sentBody(opened)).toBe(preview());
         expect(new URL(String(opened.mock.calls[0]![0])).searchParams.get('title')).toBe('No sound');
         fireEvent.click(screen.getByRole('button', { name: 'Copy' }));
         await waitFor(() => expect(clipboard).toEqual([preview()]));
+        expect(screen.getByText('Copied')).toBeInTheDocument();
     });
 
-    it('sends a report too long for a link by the clipboard, and says so', async () => {
-        for (let i = 0; i < 200; i++) useLogStore.getState().append({ level: 'Info', source: 'Ui', scope: 'app', message: `event ${i} ${'x'.repeat(60)}` });
-        const opened = vi.spyOn(window, 'open').mockImplementation(() => null);
+    it('says so when Copy cannot copy', async () => {
+        (navigator.clipboard.writeText as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error('denied'));
         openReporter();
+        await ready();
+        fireEvent.click(screen.getByRole('button', { name: 'Copy' }));
+        await waitFor(() => expect(screen.getByText('Could not copy')).toBeInTheDocument());
+    });
+
+    it('sends a report too long for a link by the clipboard, copying before it opens the issue, and says so', async () => {
+        for (let i = 0; i < 200; i++) useLogStore.getState().append({ level: 'Info', source: 'Ui', scope: 'app', message: `event ${i} ${'x'.repeat(60)}` });
+        const order: string[] = [];
+        (navigator.clipboard.writeText as ReturnType<typeof vi.fn>).mockImplementation(async (text: string) => {
+            order.push('copying');
+            await new Promise((resolve) => setTimeout(resolve, 10));
+            clipboard.push(text);
+            order.push('copied');
+        });
+        const opened = vi.spyOn(window, 'open').mockImplementation(() => {
+            order.push('open');
+            return null;
+        });
+        openReporter();
+        await ready();
         expect(screen.getByText('Too long for a link')).toBeInTheDocument();
         fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-        expect(opened).toHaveBeenCalledTimes(1);
+        await waitFor(() => expect(opened).toHaveBeenCalledTimes(1));
+        expect(order).toEqual(['copying', 'copied', 'open']);
         expect(sentBody(opened)).toBe(PASTE_BODY);
         await waitFor(() => expect(screen.getByText('Copied')).toBeInTheDocument());
         expect(screen.getByText('Paste it into the issue that opened.')).toBeInTheDocument();
         expect(clipboard).toEqual([preview()]);
         // Short enough again, it goes by the link.
         fireEvent.click(part('Log'));
-        expect(screen.queryByText('Copied')).toBeNull();
+        expect(screen.queryByText('Paste it into the issue that opened.')).toBeNull();
     });
 
     it('says so when the long report cannot be copied', async () => {
@@ -118,17 +142,45 @@ describe('IssueReporter', () => {
         (navigator.clipboard.writeText as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error('denied'));
         vi.spyOn(window, 'open').mockImplementation(() => null);
         openReporter();
+        await ready();
         fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-        await waitFor(() => expect(screen.getByText('Could not copy')).toBeInTheDocument());
+        await waitFor(() => expect(screen.getByText('Press Copy, then paste it into the issue.')).toBeInTheDocument());
     });
 
-    it('never carries a key kept in settings or storage', () => {
-        const key = 'sk-ant-api03-SETTINGSKEY1234567890';
-        localStorage.setItem('openjammer-model-catalog', JSON.stringify({ state: { providerKeys: { anthropic: key } } }));
-        localStorage.setItem('OPENJAMMER_PROVIDER_KEY', key);
-        useAudioStore.getState().setDeviceInfo({ deviceLabel: `USB ${key}` });
-        useLogStore.getState().append({ level: 'Warn', source: 'Ui', scope: 'ai', message: `OPENJAMMER_PROVIDER_KEY=${key} refused`, fields: { apiKey: key } });
+    it('keeps a very long title within a link', async () => {
+        const opened = vi.spyOn(window, 'open').mockImplementation(() => null);
         openReporter();
+        await ready();
+        fireEvent.change(screen.getByPlaceholderText('Short summary of the problem'), { target: { value: 'é'.repeat(3000) } });
+        fireEvent.click(part('All'));
+        fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+        await waitFor(() => expect(opened).toHaveBeenCalledTimes(1));
+        const url = String(opened.mock.calls[0]![0]);
+        expect(url.length).toBeLessThan(MAX_ISSUE_URL);
+        expect(new URL(url).searchParams.get('title')).toHaveLength(MAX_TITLE);
+    });
+
+    it('quotes only errors shown in fixed words, and counts the rest', async () => {
+        toast.error('Sound stopped');
+        toast.error('“Secret Song.oj” could not be imported');
+        toast.warning('Exported to /home/alice/Exports', { description: 'Secret Song' });
+        openReporter();
+        await ready();
+        expect(preview()).toContain('- Shown (error): Sound stopped');
+        expect(preview()).toMatch(/- \d+ more errors? shown, left out/);
+        expect(preview()).not.toContain('Secret Song');
+        expect(preview()).not.toContain('Exports');
+    });
+
+    it('never carries a key kept in settings or storage, whatever its shape', async () => {
+        const keys = ['sk-ant-api03-SETTINGSKEY1234567890', 'plainSETTINGSKEYvalue', 'SETTINGSKEY9f86d081884c7d659a2feaa0c55ad015'];
+        localStorage.setItem('openjammer-model-catalog', JSON.stringify({ state: { providerKeys: { anthropic: keys[0] } } }));
+        localStorage.setItem('OPENJAMMER_PROVIDER_KEY', keys[0]!);
+        useAudioStore.getState().setDeviceInfo({ deviceLabel: `USB token=${keys[1]}` });
+        useLogStore.getState().append({ level: 'Warn', source: 'Ui', scope: 'ai', message: `ANTHROPIC_API_KEY=${keys[1]} refused`, fields: { apiKey: keys[1], providerKeys: { anthropic: keys[1] }, secret: keys[2] } });
+        useLogStore.getState().append({ level: 'Warn', source: 'Ui', scope: 'ai', message: `GET /v1?client_secret=${keys[2]}` });
+        openReporter();
+        await ready();
         expect(preview()).not.toContain('SETTINGSKEY');
         localStorage.removeItem('openjammer-model-catalog');
         localStorage.removeItem('OPENJAMMER_PROVIDER_KEY');

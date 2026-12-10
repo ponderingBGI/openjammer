@@ -24,7 +24,8 @@ import { useMIDIStore } from '../store/midiStore';
 import { pluginFaultCards } from '../store/pluginFaultStore';
 import { useUpdatePreferences } from '../store/updatePreferencesStore';
 import { gatherDiagnostics } from './diagnostics';
-import type { EngineHeard, InstalledPlugin, ReportFacts } from './reportParts';
+import { setKnownHome } from './redact';
+import { ENGINE_READ_SECONDS, type EngineHeard, type InstalledPlugin, type ReportFacts } from './reportParts';
 
 /** Shown errors and warnings the report carries. */
 export const TOAST_TAIL = 10;
@@ -34,7 +35,64 @@ export interface NativeInfo {
     os: string | null;
     arch: string | null;
     installKind: string | null;
+    /** The home folder, from the desktop app: never reported, only taken out of what is. */
+    home: string | null;
 }
+
+/** Resolve `promise`, or `fallback` once `ms` have passed. */
+export function within<T, F>(promise: Promise<T>, ms: number, fallback: F): Promise<T | F> {
+    return new Promise((resolve) => {
+        const timer = setTimeout(() => resolve(fallback), ms);
+        promise.then(
+            (value) => {
+                clearTimeout(timer);
+                resolve(value);
+            },
+            () => {
+                clearTimeout(timer);
+                resolve(fallback);
+            },
+        );
+    });
+}
+
+/**
+ * Error and warning toast titles whose words are fixed in the code, so they
+ * can carry no file, patch or plugin name. Any other toast is counted, not
+ * quoted; a description is never quoted.
+ */
+export const SAFE_TOAST_TITLES: ReadonlySet<string> = new Set([
+    'A looper did not take it',
+    'Audio context not available',
+    'Audio system not available',
+    'Cannot create crop from existing virtual item',
+    'Could not start audio',
+    'Failed to create virtual sample',
+    'Failed to delete item',
+    'Failed to empty trash',
+    'Failed to import workflow. Please check the file format.',
+    'Failed to load audio file',
+    'Failed to save recording to library',
+    'Failed to save recording',
+    'File System Access API is not supported in this browser. Use Chrome or Edge for local project folders.',
+    'File System Access API not supported. Please use Chrome or Edge.',
+    'File not found - it may have been moved or deleted',
+    'File not found',
+    'No project open. Create or open a project first.',
+    'Not saved: the engine is not connected',
+    'Preview failed - file may be corrupted',
+    'Project exported, except some plugin settings',
+    'Recording not found',
+    'Saved, except some plugins',
+    'Sound stopped',
+    'Source file must be in library to save crop',
+    'Source file not found in library',
+    'The engine could not be started',
+    'The engine is not connected yet. Import again once it plays.',
+    'The engine is not connected, so there is nothing to export yet.',
+    'The project could not be opened',
+    'Your rig could not be added',
+]);
 
 /** The OS family and version a user agent names. */
 export function osFromAgent(agent: string, platform: string): string {
@@ -61,11 +119,19 @@ interface AgentData {
  * what OS and CPU this is. Never throws; `null` fields when nobody says.
  */
 export async function readNativeInfo(): Promise<NativeInfo> {
-    const info: NativeInfo = { os: null, arch: null, installKind: null };
+    const info: NativeInfo = { os: null, arch: null, installKind: null, home: null };
+    const tauriPath = (window as unknown as { __TAURI__?: { path?: { homeDir?: () => Promise<string> } } }).__TAURI__?.path;
+    if (tauriPath?.homeDir) {
+        const home = await within(tauriPath.homeDir(), ENGINE_READ_SECONDS * 1000, null);
+        if (typeof home === 'string' && home) {
+            info.home = home;
+            setKnownHome(home);
+        }
+    }
     const invoke = getInvoke();
     if (invoke) {
         try {
-            const status = (await invoke('update_status')) as { platform?: string; arch?: string; install_kind?: string };
+            const status = (await within(invoke('update_status'), ENGINE_READ_SECONDS * 1000, {})) as { platform?: string; arch?: string; install_kind?: string };
             info.os = status.platform && status.platform !== 'unknown' ? status.platform : null;
             info.arch = status.arch ?? null;
             info.installKind = status.install_kind ?? null;
@@ -76,7 +142,8 @@ export async function readNativeInfo(): Promise<NativeInfo> {
     if (!info.arch && typeof navigator !== 'undefined') {
         const data = (navigator as Navigator & { userAgentData?: AgentData }).userAgentData;
         try {
-            const high = await data?.getHighEntropyValues?.(['architecture', 'bitness', 'platformVersion']);
+            const asked = data?.getHighEntropyValues?.(['architecture', 'bitness', 'platformVersion']);
+            const high = asked ? await within(asked, ENGINE_READ_SECONDS * 1000, undefined) : undefined;
             if (high?.architecture) info.arch = `${high.architecture}${high.bitness ? `-${high.bitness}` : ''}`;
             if (!info.os && high?.platform && high.platformVersion) info.os = `${high.platform} ${high.platformVersion}`;
         } catch {
@@ -88,11 +155,16 @@ export async function readNativeInfo(): Promise<NativeInfo> {
 
 /**
  * Ask the engine what the report says of it. `null` when it is not connected,
- * or went while answering.
+ * or went while answering; `'silent'` when it did not answer within
+ * `seconds`. What it refused stays unknown, and the rest is still given.
  */
-export async function readEngineHeard(session: CoreSession): Promise<EngineHeard | null> {
+export async function readEngineHeard(session: CoreSession, seconds = ENGINE_READ_SECONDS): Promise<EngineHeard | 'silent' | null> {
+    return within(askEngine(session), seconds * 1000, 'silent' as const);
+}
+
+async function askEngine(session: CoreSession): Promise<EngineHeard | null> {
     const facts = await readCoreFacts(session);
-    if (facts.status !== 'live' || !facts.audioKnown) return null;
+    if (facts.status !== 'live') return null;
     const devices = await session.devices();
     if (session.status !== 'live') return null;
     const plugins = facts.plugins?.map((p) => {
@@ -141,20 +213,23 @@ function browserPatchShape(): ReportFacts['patch'] {
     return { nodes: nodes.size, wires: connections.size, used: sortUsed(used), ownNodes: 0 };
 }
 
-function shownToasts(): ReportFacts['errors']['toasts'] {
+function shownToasts(): { toasts: ReportFacts['errors']['toasts']; leftOut: number } {
     let history: unknown[] = [];
     try {
         history = toast.getHistory();
     } catch {
-        return [];
+        return { toasts: [], leftOut: 0 };
     }
     const shown: ReportFacts['errors']['toasts'] = [];
+    let leftOut = 0;
     for (const item of history) {
-        const t = item as { type?: string; title?: unknown; description?: unknown };
-        if ((t.type !== 'error' && t.type !== 'warning') || typeof t.title !== 'string') continue;
-        shown.push({ type: t.type, text: typeof t.description === 'string' ? `${t.title}: ${t.description}` : t.title });
+        const t = item as { type?: string; title?: unknown };
+        if (t.type !== 'error' && t.type !== 'warning') continue;
+        if (typeof t.title === 'string' && SAFE_TOAST_TITLES.has(t.title)) shown.push({ type: t.type, text: t.title });
+        else leftOut++;
     }
-    return shown.slice(-TOAST_TAIL);
+    const kept = shown.slice(-TOAST_TAIL);
+    return { toasts: kept, leftOut };
 }
 
 /** What the reporter knows when it gathers. */
@@ -164,7 +239,7 @@ export interface GatherInput {
     status: CoreStatus | 'not connected';
     detail?: string;
     desktop?: DesktopEngineStatus;
-    heard: EngineHeard | 'reading' | null;
+    heard: EngineHeard | 'reading' | 'silent' | null;
     native: NativeInfo | null;
     logs: readonly LogEntry[];
 }
@@ -180,6 +255,7 @@ export function gatherReportFacts(input: GatherInput): ReportFacts {
     const session = input.session;
     const kinds = session?.kinds ?? new Map<string, Kind>();
     const core = input.core;
+    const shown = shownToasts();
 
     const facts: ReportFacts = {
         app: {
@@ -224,7 +300,8 @@ export function gatherReportFacts(input: GatherInput): ReportFacts {
         },
         errors: {
             pluginFaults: pluginFaultCards().map((c) => ({ pluginName: c.pluginName, kind: c.kind, count: c.count })),
-            toasts: shownToasts(),
+            toasts: shown.toasts,
+            toastsLeftOut: shown.leftOut,
         },
         logs: input.logs,
     };

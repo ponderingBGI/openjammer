@@ -114,4 +114,79 @@ describe('IssueReporter on the core', () => {
         await waitFor(() => expect(document.querySelector('.oj-code')?.textContent).toContain('- Engine: the core, not connected'));
         expect(screen.getByRole('dialog', { name: /report a problem/i })).toBeInTheDocument();
     });
+    it('does not lock Copy and Send when the engine is silent: it says so after a few seconds', async () => {
+        const engine = diagnosticEngine();
+        const session = await connectAsPage(engine);
+        // The engine takes the lines and never answers.
+        engine.hear = () => {};
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        try {
+            render(<IssueReporter />);
+            act(() => {
+                fireEvent(window, new CustomEvent('openjammer:report-issue'));
+            });
+            expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
+            await act(async () => {
+                vi.advanceTimersByTime(5100);
+            });
+            await act(async () => {
+                await Promise.resolve();
+            });
+            const preview = document.querySelector('.oj-code')?.textContent ?? '';
+            expect(preview).toContain('- Engine: did not answer in 5 s');
+            expect(preview).toContain('- The engine did not answer in 5 s');
+            expect(screen.getByRole('button', { name: 'Send' })).not.toBeDisabled();
+            expect(screen.getByRole('button', { name: 'Copy' })).not.toBeDisabled();
+        } finally {
+            vi.useRealTimers();
+            session.close();
+        }
+    });
+
+    it('does not wait for the engine when no part needs it', async () => {
+        localStorage.setItem('openjammer:report-parts', JSON.stringify({ engine: false, audio: false, midi: false, plugins: false }));
+        const engine = diagnosticEngine();
+        const session = await connectAsPage(engine);
+        engine.hear = () => {};
+        try {
+            render(<IssueReporter />);
+            act(() => {
+                fireEvent(window, new CustomEvent('openjammer:report-issue'));
+            });
+            await waitFor(() => expect(screen.getByRole('button', { name: 'Send' })).not.toBeDisabled());
+        } finally {
+            localStorage.removeItem('openjammer:report-parts');
+            session.close();
+        }
+    });
+
+    it('reports what a live engine answered when it refused `audio`', async () => {
+        const engine = diagnosticEngine();
+        engine.refuse = (line) => (line === 'audio' ? 'no card' : null);
+        const session = await connectAsPage(engine);
+        render(<IssueReporter />);
+        act(() => {
+            fireEvent(window, new CustomEvent('openjammer:report-issue'));
+        });
+        const preview = () => document.querySelector('.oj-code')?.textContent ?? '';
+        await waitFor(() => expect(preview()).toContain('- Output: the engine did not say'));
+        expect(preview()).toContain('  - “Alice’s Keyboard”');
+        expect(preview()).not.toContain('No engine to ask');
+        session.close();
+    });
+
+    it('takes the patch out of the engine’s reason and of the person’s own words', async () => {
+        const patch = '/home/alice/Documents/Secret Song/Secret Song.oj';
+        useCoreRuntime.setState({ binding: null, status: 'closed', engine: { state: 'gave-up', patch, attempts: 5, reason: `cannot read ${patch}`, safe: true } });
+        render(<IssueReporter />);
+        act(() => {
+            fireEvent(window, new CustomEvent('openjammer:report-issue'));
+        });
+        fireEvent.change(screen.getByPlaceholderText('What did you do, and what went wrong?'), { target: { value: 'Secret Song would not open' } });
+        await waitFor(() => expect(document.querySelector('.oj-code')?.textContent).toContain('- Engine gave up: cannot read <the patch>'));
+        const body = document.querySelector('.oj-code')?.textContent ?? '';
+        expect(body).toContain('<the patch> would not open');
+        expect(body).not.toContain('Secret Song');
+        expect(body).not.toContain('alice');
+    });
 });
