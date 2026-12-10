@@ -364,8 +364,10 @@ export function arrangementFromSong(song: CoreDoc, context: SongContext, keep?: 
     for (const [id, n] of of('automation').sort(([a], [b]) => (a < b ? -1 : 1))) {
         const track = byId.get(text(n, 'track'));
         const target = text(n, 'target');
-        if (!track || !target) continue;
-        const lane: AutomationLane = { id: idOf(id), ref: laneRef(target, track), param: 0, points: readPoints(text(n, 'points')) };
+        const points = readPoints(text(n, 'points'));
+        // A lane whose points the page cannot read is not shown, and so is kept as it is (see hiddenNodes).
+        if (!track || !target || !points) continue;
+        const lane: AutomationLane = { id: idOf(id), ref: laneRef(target, track), param: 0, points };
         if (text(n, 'state') === 'Off') lane.state = 'Off';
         if (text(n, 'interp') === 'Linear') lane.interp = 'Linear';
         (track.automation ??= []).push(lane);
@@ -400,7 +402,8 @@ export function arrangementFromSong(song: CoreDoc, context: SongContext, keep?: 
  * The nodes of a song that the arrangement does not show, by id: a kind it
  * does not know, a note whose `of` names no `midi` node, a clip whose track
  * or source is not there, a location of a type it has no mark for, and a
- * lane whose track is not there or that names no target. They
+ * lane whose track is not there, that names no target or whose points it
+ * cannot read. They
  * are not the page's to change: an edit from the arrangement keeps them as
  * they are (see `keepHidden`).
  */
@@ -432,7 +435,7 @@ export function hiddenNodes(song: CoreDoc): Map<string, CoreNode> {
                 shown = LOCATION_KINDS.has(text(n, 'type') as LocationKind);
                 break;
             case 'automation':
-                shown = is(text(n, 'track'), 'track') && text(n, 'target') !== '';
+                shown = is(text(n, 'track'), 'track') && text(n, 'target') !== '' && readPoints(text(n, 'points')) !== null;
                 break;
             default:
                 shown = false;

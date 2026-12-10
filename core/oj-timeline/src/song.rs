@@ -1018,6 +1018,41 @@ node k clip track=\"t\" source=\"m\" len=960",
     }
 
     #[test]
+    fn points_are_read_in_every_form_of_a_float_and_the_page_reads_the_same() {
+        // The same words as `readPoints` in `src/core/coreAutomation.ts`
+        // and its test: what one takes, the other takes.
+        assert_eq!(
+            parse_points("0:1e+3 960:2E3").unwrap(),
+            vec![(0.0, 1000.0), (960.0, 2000.0)]
+        );
+        assert_eq!(
+            parse_points("+960:-.5 0.0:5. 9.6e2:1e-3").unwrap(),
+            vec![(0.0, 5.0), (960.0, -0.5), (960.0, 0.001)]
+        );
+        assert_eq!(parse_points("").unwrap(), vec![]);
+        assert_eq!(
+            parse_points("16777216:1").unwrap(),
+            vec![(16_777_216.0, 1.0)]
+        );
+        for bad in [
+            "960:1 x",
+            "0:abc",
+            "0.5:1",
+            "-960:1",
+            "16777217:1",
+            "0:1e39",
+            "0:inf",
+            "0:NaN",
+            "0:1_000",
+            "0:0x10",
+            ":1",
+            "0:",
+        ] {
+            assert!(parse_points(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
     fn a_lane_is_read_and_checked() {
         let s = song(
             "node t track

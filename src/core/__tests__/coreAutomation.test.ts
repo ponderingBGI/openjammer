@@ -66,7 +66,19 @@ describe('a lane as the song holds it', () => {
         const text = writePoints([{ tick: 960.4, value: 0.25 }, { tick: 0, value: -12 }, { tick: 480, value: Number.NaN }]);
         expect(text).toBe('0:-12 960:0.25');
         expect(readPoints(text)).toEqual([{ tick: 0, value: -12 }, { tick: 960, value: 0.25 }]);
-        expect(readPoints('960:1 x 0:2 3:abc')).toEqual([{ tick: 0, value: 2 }, { tick: 960, value: 1 }]);
+    });
+
+    it('reads every number the engine takes, and no lane at all from points the engine would refuse', () => {
+        // The forms of a Rust float: an exponent, a sign, a point at either end.
+        expect(readPoints('0:1e+3 960:2E3')).toEqual([{ tick: 0, value: 1000 }, { tick: 960, value: 2000 }]);
+        expect(readPoints('+960:-.5 0.0:5. 9.6e2:1e-3')).toEqual([{ tick: 0, value: 5 }, { tick: 960, value: -0.5 }, { tick: 960, value: 0.001 }]);
+        expect(readPoints('  0:1\t960:2\n')).toEqual([{ tick: 0, value: 1 }, { tick: 960, value: 2 }]);
+        expect(readPoints('')).toEqual([]);
+        // What the engine refuses: then the page has no lane to show, not a shorter one.
+        for (const bad of ['960:1 x', '0:abc', '0.5:1', '-960:1', '16777217:1', '0:1e39', '0:inf', '0:NaN', '0:1_000', '0:0x10', ':1', '0:']) {
+            expect(readPoints(bad), bad).toBeNull();
+        }
+        expect(readPoints('16777216:1')).toEqual([{ tick: 16_777_216, value: 1 }]);
     });
 
     it('plays the states the old app kept for writing as it kept them: Write as Off, Touch and Latch as Play', () => {
@@ -110,6 +122,22 @@ describe('the lanes of a song read back', () => {
         const edited = keepHidden(songFromArrangement(SONG), song);
         expect(edited.nodes.get('lost')).toEqual(song.nodes.get('lost'));
         expect(edited.nodes.get('aimless')).toEqual(song.nodes.get('aimless'));
+    });
+
+    it('keeps a lane whose points it cannot read as the song has it, through an edit of another track', () => {
+        const song = songFromArrangement(SONG);
+        const odd = { kind: 'automation', sets: new Map([['track', '"lead"'], ['target', '"lead-lp.cutoff"'], ['points', '"0:100 960:oops"']]) };
+        song.nodes.set('odd', odd);
+        // Engine-written exponents are read whole.
+        song.nodes.get('cut')!.sets.set('points', '"0:1e+2 960:8e+3"');
+        expect(hiddenNodes(song).has('odd')).toBe(true);
+        const shown = arrangementFromSong(song, { patch: PATCH });
+        expect(lanesOf(shown).map((l) => l.id)).toEqual(['cut', 'pan', 'vol']);
+        expect(lanesOf(shown)[0]!.points).toEqual([{ tick: 0, value: 100 }, { tick: 960, value: 8000 }]);
+        // An edit elsewhere (a track's name) writes the song again: the odd lane is as it was.
+        const edited = keepHidden(songFromArrangement({ ...shown, tracks: shown.tracks.map((t) => ({ ...t, name: 'Renamed' })) }), song);
+        expect(edited.nodes.get('odd')).toEqual(odd);
+        expect(edited.nodes.get('cut')!.sets.get('points')).toBe('"0:100 960:8000"');
     });
 
     it('moves the address of a lane of the track\'s gain with the track\'s ref', () => {

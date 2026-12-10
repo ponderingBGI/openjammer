@@ -58,14 +58,32 @@ export function writePoints(points: readonly AutomationPoint[]): string {
         .join(' ');
 }
 
-/** The points a song lane's `points` holds; a word that is not one is left out. */
-export function readPoints(text: string): AutomationPoint[] {
+/** The furthest tick a point may be on, as the engine's song has it (`MAX_TICK` in `oj-timeline`). */
+const MAX_POINT_TICK = 16_777_216;
+
+/** A number as Rust's `str::parse` for a float reads one, without its words for the infinite and not-a-number. */
+const RUST_FLOAT = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
+
+/**
+ * The points a song lane's `points` holds, read as the engine reads them
+ * (`parse_points` in `oj-timeline`): `<tick>:<value>` words, a tick a whole
+ * number from 0 to 2^24 and a value a finite 32-bit float, in any form a
+ * Rust float takes (`960:0.5`, `0:1e+3`, `960.0:-.5`). Null when a word is
+ * not one: the engine would not take the song, and the page must not show
+ * the lane as one with fewer points, or write it back so.
+ */
+export function readPoints(text: string): AutomationPoint[] | null {
     const points: AutomationPoint[] = [];
     for (const word of text.split(/\s+/)) {
-        const m = /^(\d+):(-?[0-9.]+(?:e-?\d+)?)$/i.exec(word);
-        if (!m) continue;
-        const [tick, value] = [Number(m[1]), Number(m[2])];
-        if (Number.isFinite(tick) && Number.isFinite(value)) points.push({ tick, value });
+        if (!word) continue;
+        const split = word.indexOf(':');
+        if (split < 0) return null;
+        const [at, value] = [word.slice(0, split), word.slice(split + 1)];
+        if (!RUST_FLOAT.test(at) || !RUST_FLOAT.test(value)) return null;
+        const tick = Number(at);
+        const read = Math.fround(Number(value));
+        if (!Number.isInteger(tick) || tick < 0 || tick > MAX_POINT_TICK || !Number.isFinite(read)) return null;
+        points.push({ tick, value: Number(value) });
     }
     return points.sort((a, b) => a.tick - b.tick);
 }
