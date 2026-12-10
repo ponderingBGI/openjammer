@@ -122,7 +122,7 @@ fn handle_conn(stream: TcpStream, inner: Arc<BridgeInner>, app: AppHandle) {
         serde_json::json!({ "reqId": req_id, "name": name, "args": args }),
     );
 
-    let resp = match rx.recv_timeout(Duration::from_secs(30)) {
+    let resp = match rx.recv_timeout(answer_deadline(name)) {
         Ok(v) => v,
         Err(_) => {
             inner
@@ -134,6 +134,18 @@ fn handle_conn(stream: TcpStream, inner: Arc<BridgeInner>, app: AppHandle) {
         }
     };
     let _ = writeln!(writer, "{}", resp);
+}
+
+/// How long the host waits for the page to answer a tool call. A song export
+/// renders the whole song before it answers (on the core too, where the engine
+/// renders it), so it gets the hour the Pi extension waits for it
+/// (`pi-openjammer-graph/index.ts`); every other tool answers within seconds.
+fn answer_deadline(name: &str) -> Duration {
+    if name == "export_song" {
+        Duration::from_secs(3_600)
+    } else {
+        Duration::from_secs(30)
+    }
 }
 
 fn err_line(msg: &str) -> serde_json::Value {
@@ -169,4 +181,16 @@ pub fn ai_tool_result(
         let _ = tx.send(result);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_song_export_is_waited_for_as_long_as_the_agent_waits() {
+        assert_eq!(answer_deadline("export_song"), Duration::from_secs(3_600));
+        assert_eq!(answer_deadline("get_graph"), Duration::from_secs(30));
+        assert_eq!(answer_deadline(""), Duration::from_secs(30));
+    }
 }

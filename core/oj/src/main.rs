@@ -1,7 +1,7 @@
 //! `oj`: check, edit and run Openjammer patches without a window.
 
 use oj::kinds::{self, Library};
-use oj::{load, wav, BLOCK};
+use oj::{load, BLOCK};
 use oj_core::{compile, Engine, Op, Patch};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -15,12 +15,20 @@ oj: run Openjammer patches
                                          --clocks lists the clock of each node,
                                          --formats what each wire carries and
                                          the converters put on wires
-  oj render <patch> [--seconds N] [--out FILE.wav] [--values FILE.csv] [--pictures DIR] [--rate HZ]
+  oj render <patch> [--seconds N | --song] [--tail N|auto] [--out FILE] [--rate HZ]
+           [--bits 16|24|32f] [--format wav|flac] [--values FILE.csv] [--pictures DIR]
            [--input-file FILE.wav] [--takes DIR]
-                                       run a patch on the offline clock; --values
-                                         writes what its ctl.probe nodes read;
-                                         --input-file is what audio.in hears;
-                                         --takes keeps what audio.recorder took
+                                       run a patch on the offline clock; --song
+                                         plays until the transport reaches the
+                                         end of the song's last clip, and --tail
+                                         keeps N seconds more (auto: until it is
+                                         quiet); --out writes a WAV of 32-bit
+                                         floats unless --bits and --format say
+                                         otherwise (16 bits are dithered);
+                                         --values writes what its ctl.probe
+                                         nodes read; --input-file is what
+                                         audio.in hears; --takes keeps what
+                                         audio.recorder took
   oj op <patch> <op ...>               apply one op to a patch file, e.g.
                                          oj op song.oj set lp.cutoff 800
   oj fmt <patch>                       rewrite a patch as its shortest op list
@@ -138,6 +146,9 @@ struct Args {
     pictures: Option<PathBuf>,
     takes: Option<PathBuf>,
     seconds: f32,
+    /// What `oj render` is asked for beyond `--seconds` and `--rate`, as
+    /// `(setting, value)` in the words of a served patch's `render`.
+    render: Vec<(&'static str, String)>,
     rate: u32,
     out: Option<PathBuf>,
     tcp: Option<String>,
@@ -168,6 +179,7 @@ fn parse_args() -> Result<Args, String> {
         pictures: None,
         takes: None,
         seconds: 2.0,
+        render: Vec::new(),
         rate: 48_000,
         out: None,
         tcp: None,
@@ -217,16 +229,24 @@ fn parse_args() -> Result<Args, String> {
                     .filter(|s: &f32| s.is_finite())
                     .ok_or("--latency needs a number of milliseconds")?
             }
+            "--song" => args.render.push(("length", "song".into())),
+            "--tail" => args.render.push(("tail", value("--tail")?)),
+            "--bits" => args.render.push(("bits", value("--bits")?)),
+            "--format" => args.render.push(("format", value("--format")?)),
             "--json" => args.json = true,
             "--clocks" => args.clocks = true,
             "--formats" => args.formats = true,
             "--shared" => args.shared = true,
             "--seconds" => {
-                args.seconds = value("--seconds")?
+                let text = value("--seconds")?;
+                args.seconds = text
                     .parse()
                     .ok()
                     .filter(|s: &f32| *s > 0.0 && s.is_finite())
-                    .ok_or("--seconds needs a positive number")?
+                    .ok_or("--seconds needs a positive number")?;
+                // A render reads it as a served engine does, to the last
+                // digit: the same request makes the same frames.
+                args.render.push(("length", text));
             }
             "--rate" => {
                 args.rate = value("--rate")?
@@ -547,7 +567,20 @@ fn run_render(path: &Path, args: &Args) -> Outcome {
         Some(file) => Some(oj::input::read_file(file).map_err(|e| vec![e])?),
         None => None,
     };
-    let done = oj::render_hearing(&loaded, args.seconds, args.rate, heard.as_ref())?;
+    let mut settings = oj::render::Settings::new(args.rate);
+    settings.length = oj::render::Length::Seconds(args.seconds as f64);
+    // Held to the rates a render is made at, as a served engine holds it.
+    settings
+        .take("rate", &args.rate.to_string())
+        .map_err(|e| vec![e])?;
+    for (key, value) in &args.render {
+        settings.take(key, value).map_err(|e| vec![e])?;
+    }
+    settings.check().map_err(|e| vec![e])?;
+    oj::plugins::keep(&loaded.path, &loaded.patch, &loaded.library);
+    let mut watch = oj::Watch::default();
+    let done = oj::render_as(&loaded, &settings, heard.as_ref(), None, &mut watch)?;
+    let seconds = done.frames as f64 / args.rate as f64;
     for line in done.lacking.iter().chain(&done.plugins).chain(&done.notes) {
         eprintln!("note: {line}");
     }
@@ -569,9 +602,9 @@ fn run_render(path: &Path, args: &Args) -> Outcome {
         .abs();
     println!(
         "rendered {:.2} s in {:.3} s ({:.0}x real time), peak {peak:.3}, rms {rms:.3}",
-        args.seconds,
+        seconds,
         done.took.as_secs_f64(),
-        args.seconds as f64 / done.took.as_secs_f64().max(1e-9),
+        seconds / done.took.as_secs_f64().max(1e-9),
     );
     if done.samples.is_empty() {
         if done.probes.is_empty() && done.prints.is_empty() && done.pictures.is_empty() {
@@ -593,9 +626,23 @@ fn run_render(path: &Path, args: &Args) -> Outcome {
                 )]);
             }
         }
-        wav::write(out, &done.samples, done.channels as u16, args.rate)
+        let bytes = oj::render::encode(&done.samples, done.channels, &settings)
             .map_err(|e| vec![format!("{}: {e}", out.display())])?;
+        std::fs::write(out, bytes).map_err(|e| vec![format!("{}: {e}", out.display())])?;
         println!("wrote {}", out.display());
+        let level = oj::render::Level::of(&done.samples);
+        if level.clipped > 0 {
+            println!(
+                "note: {} samples went past full scale (peak {:.2} dBFS){}",
+                level.clipped,
+                level.peak_db(),
+                if settings.bits == oj::render::Bits::Float32 {
+                    ""
+                } else {
+                    ": the file holds them at full scale"
+                }
+            );
+        }
     }
     if done.jobs != (0, 0) {
         println!(

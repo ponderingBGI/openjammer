@@ -107,6 +107,32 @@
     color: var(--text-secondary);
 }
 
+.export-dialog__progress-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-xs) var(--space-sm);
+}
+
+.export-dialog__progress-row .export-dialog__progress-line {
+    flex: 1 1 12rem;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+/* What the engine said of the render (an input that heard silence): plain
+   lines, no markers. */
+.export-dialog__notes {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-xs);
+    overflow-wrap: anywhere;
+}
+
 .export-dialog__mono {
     display: inline-flex;
     align-items: center;
@@ -155,6 +181,7 @@
 
 .export-stats__hint {
     margin-bottom: var(--space-sm);
+    overflow-wrap: anywhere;
 }
 
 .export-stats__path {

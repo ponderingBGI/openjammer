@@ -80,6 +80,9 @@ tracing-appender = { workspace = true }
 # with the system's folder chooser. Called from Rust only (no JS permission is
 # granted), so the page can ask to open a project but never names a path itself.
 tauri-plugin-dialog = "2.7.3"
+# Whether a save destination is the rendered file itself under another name (a
+# hard link), on Windows too. Already in the tree through walkdir; Unlicense OR MIT.
+same-file = "1.0.6"
 
 [features]
 # Fast local default: the native app opens with the real ojcore engine but the

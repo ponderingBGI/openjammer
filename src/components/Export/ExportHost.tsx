@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
-import { inDesktopCore } from '../../core/coreSwitch';
+import { isCoreMode } from '../../core/coreSwitch';
 import { useBindingSet } from '../../keymap/useKeymap';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { ExportDialog } from './ExportDialog';
@@ -10,17 +10,12 @@ export function ExportHost() {
     const arrangement = useArrangementStore((state) => state.arrangement);
     const isPlaying = useArrangementStore((state) => state.isPlaying);
     const requestOpen = useCallback(() => {
-        // The desktop app on the core has no export yet: the old engine's
-        // export command is not there, and the song lives in the engine.
-        if (inDesktopCore()) {
-            toast('Export is not available on the new core yet.');
-            return;
-        }
         if (!arrangement) {
             toast('There isn’t a song on the page yet.');
             return;
         }
-        if (isPlaying) {
+        // On the core the engine renders from a snapshot while it plays on.
+        if (isPlaying && !isCoreMode()) {
             toast('Stop playback before opening export.');
             return;
         }
