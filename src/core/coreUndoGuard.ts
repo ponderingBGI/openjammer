@@ -392,8 +392,10 @@ export function settle(model: GuardModel, noted: Map<string, string>): boolean {
 
 /**
  * What must be read before an undo can be checked (`inside <kind>`, `ports
- * <kind>`): a kind or an inside told more of since it was last read, or an
- * inside not read here any more (the engine came back, the files reloaded).
+ * <kind>`, `song`): a kind or an inside told more of since it was last read,
+ * an inside not read here any more (the engine came back, the files
+ * reloaded), or the song beside the patch reloaded from its file and not
+ * read again yet.
  */
 export function unreadSince(model: GuardModel, noted: Map<string, string>): string[] {
     settle(model, noted);
@@ -404,6 +406,8 @@ export function unreadSince(model: GuardModel, noted: Map<string, string>): stri
         const [scope, doc, what] = thing.split(SEP) as [string, string, string];
         if (now.startsWith(TOLD) && now !== was) reads.add(toldName(scope, what));
         else if (now === '?' && scope && doc !== 'kind') reads.add(`inside ${scope}`);
+        // The song beside the patch, changed in its file and not read again since.
+        else if (now === '?' && !scope && doc === 'song' && !model.song) reads.add('song');
     }
     return [...reads];
 }

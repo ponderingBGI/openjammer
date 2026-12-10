@@ -412,4 +412,38 @@ describe.skipIf(SKIP)('an import while the engine keeps its sounds', () => {
             session.keepBlob = keep;
         }
     }, 300_000);
+
+    it('a note of the import changed in the song file stops its undo, read or not', async () => {
+        // The import of the test before is the last step in the history.
+        const at = useHistoryStore.getState().cursor;
+        expect(useHistoryStore.getState().entries[at - 1]?.label).toMatch(/^Import /);
+        const file = `${patchFile}.song`;
+        // The engine's own writes of the import are over.
+        await binding.idle();
+        await until('the song file settled', () => (/ note .*\bkey=72\b/.test(readFileSync(file, 'utf8')) ? true : undefined));
+        await wait(1500);
+        const text = readFileSync(file, 'utf8');
+        // The file is a log of ops: the note as it stands is its last line.
+        const line = [...text.split('\n')].reverse().find((l) => / note .*\bkey=72\b/.test(l));
+        expect(line).toBeDefined();
+        const reloaded = new Promise<void>((resolve) => {
+            const off = session.on('songReloaded', () => {
+                off();
+                resolve();
+            });
+        });
+        // Someone edits the file: the note a key down.
+        const cut = text.lastIndexOf(line!);
+        writeFileSync(file, `${text.slice(0, cut)}${line!.replace(/\bkey=72\b/, 'key=71')}${text.slice(cut + line!.length)}`);
+        await reloaded;
+        // At once, before anything here reads the song again.
+        useHistoryStore.getState().undo();
+        await binding.idle();
+        await wait(500);
+        await binding.idle();
+        // Refused: the history stays, and their note is as they left it.
+        expect(useHistoryStore.getState().cursor).toBe(at);
+        const name = /^node (\S+)/.exec(line!)![1]!;
+        expect((await session.loadSong())?.nodes.get(name)?.sets.get('key')).toBe('71');
+    }, 300_000);
 });

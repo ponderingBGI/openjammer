@@ -517,7 +517,8 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     const guardModel = (): GuardModel => ({
         patch: session.patch,
         layout: session.layout,
-        song: session.song,
+        // A song the file changed under, not read again yet, is not one to check an undo against.
+        ...(session.songCurrent ? { song: session.song } : {}),
         insides: session.insides,
         kinds: session.kinds,
         told: (what) => session.toldOf(what),
@@ -687,7 +688,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     const readBeforeMoving = (reads: string[]) => {
         readingFirst = true;
         readFirst = true;
-        void Promise.all(reads.map((what) => (what.startsWith('inside ') ? session.readInside(what.slice('inside '.length)) : session.loadKinds())))
+        void Promise.all(reads.map((what) => (what.startsWith('inside ') ? session.readInside(what.slice('inside '.length)) : what === 'song' ? session.loadSong() : session.loadKinds())))
             .catch(() => undefined)
             .then(settleNoted)
             .finally(() => {
