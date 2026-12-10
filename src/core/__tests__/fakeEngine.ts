@@ -82,6 +82,11 @@ export class FakeEngine {
         answer([...undo.map((u) => `undo ${u}`), 'ok']);
     }
 
+    /** Say a line to every client, as the engine tells news (`render 1 progress ...`). */
+    tellAll(line: string): void {
+        for (const client of this.clients) if (client.greeted) client.say([line]);
+    }
+
     /** Take a line as from the client numbered `client`, now. */
     hearFrom(client: number, line: string): void {
         const from = [...this.clients].find((c) => c.id === client);
