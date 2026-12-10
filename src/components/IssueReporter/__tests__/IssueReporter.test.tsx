@@ -12,6 +12,7 @@ import { useLogStore } from '../../../store/logStore';
 import { useAudioStore } from '../../../store/audioStore';
 import { toast } from 'sonner';
 import { MAX_ISSUE_URL, MAX_TITLE, PASTE_BODY } from '../../../utils/diagnostics';
+import { setKnownHome } from '../../../utils/redact';
 
 const preview = () => document.querySelector('.oj-code')?.textContent ?? '';
 const openReporter = () => {
@@ -46,23 +47,25 @@ describe('IssueReporter', () => {
         expect(screen.queryByRole('dialog')).toBeNull();
     });
 
-    it('opens with every part on, and a cleaned preview', () => {
+    it('opens with every part on, and a cleaned preview', async () => {
         useLogStore.getState().append({ level: 'Error', source: 'Ui', scope: 'audio', message: 'open /Users/milo/x.wav failed (token=ghp_DEADBEEF0123)' });
         openReporter();
+        await ready();
         expect(screen.getByRole('dialog', { name: /report a problem/i })).toBeInTheDocument();
         for (const name of ['App', 'System', 'Engine', 'Audio', 'MIDI', 'Plugins', 'Kinds', 'Patch shape', 'Settings', 'Recent errors', 'Log']) {
             expect(part(name)).toBeChecked();
             expect(preview()).toContain(`## ${name}`);
         }
         expect(part('All')).toBeChecked();
-        expect(preview()).toContain('open ~/x.wav failed');
+        expect(preview()).toContain('open ~/<a file> failed');
         expect(preview()).not.toContain('/Users/milo/');
         expect(preview()).not.toContain('ghp_DEADBEEF0123');
         expect(preview()).toContain('- Keyboard mode: 1 (editing)');
     });
 
-    it('leaves out a part switched off, and remembers it', () => {
+    it('leaves out a part switched off, and remembers it', async () => {
         openReporter();
+        await ready();
         fireEvent.click(part('Audio'));
         expect(preview()).not.toContain('## Audio');
         expect(preview()).toContain('## MIDI');
@@ -71,12 +74,14 @@ describe('IssueReporter', () => {
         expect(JSON.parse(localStorage.getItem(REPORT_PARTS_KEY)!)).toMatchObject({ audio: false, midi: true });
         cleanup();
         openReporter();
+        await ready();
         expect(part('Audio')).not.toBeChecked();
         expect(preview()).not.toContain('## Audio');
     });
 
-    it('switches every part off and on with All', () => {
+    it('switches every part off and on with All', async () => {
         openReporter();
+        await ready();
         fireEvent.click(part('All'));
         expect(preview()).not.toMatch(/^## (?!What happened)/m);
         expect(screen.getByText('0 of 11')).toBeInTheDocument();
@@ -187,13 +192,40 @@ describe('IssueReporter', () => {
         useAudioStore.getState().setDeviceInfo({ deviceLabel: '' });
     });
 
-    it('does NOT show "Reveal log file" in a plain browser (no Tauri opener)', () => {
+    it('does NOT show "Reveal log file" in a plain browser (no Tauri opener)', async () => {
         openReporter();
+        await ready();
         expect(screen.queryByText(/Reveal log file/i)).toBeNull();
     });
 
-    it('closes on Escape', () => {
+    it('in the desktop app, waits for the home folder before Copy and Send, whatever parts are kept', async () => {
+        localStorage.setItem(REPORT_PARTS_KEY, JSON.stringify({ app: false, system: false }));
+        let giveHome: (home: string) => void = () => {};
+        const home = new Promise<string>((resolve) => {
+            giveHome = resolve;
+        });
+        (window as unknown as { __TAURI__?: unknown }).__TAURI__ = { path: { homeDir: () => home } };
+        useLogStore.getState().append({ level: 'Error', source: 'Ui', scope: 'audio', message: 'quinn opened the mixer' });
+        try {
+            openReporter();
+            expect(screen.getByRole('button', { name: 'Copy' })).toBeDisabled();
+            expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
+            await act(async () => {
+                giveHome('/home/quinn');
+                await home;
+            });
+            await ready();
+            expect(preview()).toContain('opened the mixer');
+            expect(preview()).not.toContain('quinn');
+        } finally {
+            delete (window as unknown as { __TAURI__?: unknown }).__TAURI__;
+            setKnownHome(null);
+        }
+    });
+
+    it('closes on Escape', async () => {
         openReporter();
+        await ready();
         const dialog = screen.getByRole('dialog');
         fireEvent.keyDown(dialog, { key: 'Escape' });
         expect(screen.queryByRole('dialog')).toBeNull();

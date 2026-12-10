@@ -16,7 +16,7 @@ import type { CoreAudio, CoreDevice, CoreInput, CorePlugin } from '../core/coreL
 import type { CoreKindCounts, CoreNotesCount } from '../core/coreHealth';
 import type { DesktopEngineStatus } from '../core/desktopEngine';
 import type { LogEntry } from '../store/logStore';
-import { redactText, redactValue } from './redact';
+import { capLines, COMMON_WORDS, maskName, redactText, redactValue, textPattern } from './redact';
 
 /** How long the reporter waits for the engine before saying it did not answer. */
 export const ENGINE_READ_SECONDS = 5;
@@ -138,18 +138,25 @@ export interface ReportFacts {
 /** What the report knows that must not reach it: the patch the engine serves. */
 export interface KnownPrivate {
     patch?: string | null;
+    /** Words the report itself uses, kept as free words when they are also the user's or the patch's name. */
+    words?: ReadonlySet<string>;
 }
 
+const SEP = String.raw`(?:\\{1,4}|/|%2[fF]|%5[cC])`;
+
 function pathPattern(path: string): RegExp {
-    const parts = path.split(/[\\/]+/).filter(Boolean).map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-    return new RegExp(`${/^[\\/]/.test(path) ? '(?:\\\\+|/)' : ''}${parts.join('(?:\\\\+|/|%2[fF]|%5[cC])')}`, 'gi');
+    const parts = path.split(/[\\/]+/).filter(Boolean).map((p) => textPattern(p));
+    return new RegExp(`${/^[\\/]/.test(path) ? SEP : ''}${parts.join(SEP)}(?![\\p{L}\\p{N}])`, 'giu');
 }
 
 /**
- * Take the patch out of a line: its path, its folder and its name (a song
- * beside it shares the name) become `<the patch>` and `<the patch's folder>`.
+ * Take the patch out of a line: its path and its folder become `<the patch>`
+ * and `<the patch’s folder>`, in any encoding. Its name (a song or a backup
+ * beside it shares the name) becomes `<the patch>` by the rule of
+ * {@link maskName}: always as `<name>.<ext>` or in a path or a file name,
+ * whatever its length, and as a free word when it is not one the report uses.
  */
-export function hidePatch(text: string, patch: string): string {
+export function hidePatch(text: string, patch: string, words: ReadonlySet<string> = COMMON_WORDS): string {
     const trimmed = patch.replace(/[\\/]+$/, '');
     if (!trimmed) return text;
     const cut = Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\'));
@@ -159,17 +166,55 @@ export function hidePatch(text: string, patch: string): string {
     let out = text.replace(pathPattern(trimmed), '<the patch>');
     const homeOnly = /^(?:[a-z]:)?[\\/]+(?:users|home)[\\/]+[^\\/]+$/i.test(dir);
     if (!homeOnly && dir.split(/[\\/]+/).filter(Boolean).length > 1) out = out.replace(pathPattern(dir), '<the patch’s folder>');
-    if (stem.length >= 3) out = out.replace(new RegExp(`(?<![\\w])${stem.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w])`, 'gi'), '<the patch>');
-    return out;
+    return maskName(out, stem, '<the patch>', words, false);
 }
+
+// An audio or MIDI file of the person's: after a separator (spaces allowed),
+// or as one word.
+const MEDIA_EXT = 'wav|wave|mp3|flac|aif|aiff|aifc|ogg|oga|opus|m4a|aac|wma|caf|w64|rf64|mid|midi|sf2|sfz';
+const MEDIA_IN_PATH = new RegExp(String.raw`(?<=[\\/])[^\\/\r\n"'<>|*?]{1,128}?\.(?:${MEDIA_EXT})(?![\p{L}\p{N}])`, 'giu');
+const MEDIA_WORD = new RegExp(String.raw`(?<=^|[\s"'(\[{=:,])[^\s\\/"'<>|*?]{1,128}\.(?:${MEDIA_EXT})(?![\p{L}\p{N}])`, 'giu');
 
 /**
  * What every line of a report goes through: the patch's path and name out,
  * then the shared redactor with home folders written from `~` (keys, tokens,
- * LAN addresses).
+ * names, LAN addresses), then the person's own audio and MIDI file names,
+ * which become `<a file>`.
  */
 export function cleanReportText(text: string, known: KnownPrivate = {}): string {
-    return redactText(known.patch ? hidePatch(text, known.patch) : text, { home: 'tilde' });
+    const words = known.words ?? COMMON_WORDS;
+    const capped = capLines(text);
+    const unpatched = known.patch ? hidePatch(capped, known.patch, words) : capped;
+    return redactText(unpatched, { home: 'tilde', words }).replace(MEDIA_IN_PATH, '<a file>').replace(MEDIA_WORD, '<a file>');
+}
+
+/**
+ * The fixed text of a report: its words are the report's own, so a user or a
+ * patch named like one of them keeps it as a free word.
+ */
+const REPORT_TEXT =
+    'OpenJammer Runs as desktop app browser page Engine the core executor Update channel OS CPU threads Memory at least GB ' +
+    'Language Cross origin isolated User agent protocol not connected Desktop engine restarted times since it last ran well ' +
+    'gave up after restarts attempt of Safe Mode reading did not answer in Output Buffer frames a period ahead Latency asked ' +
+    'none null device Hz no sound card say Input open Round trip Dropouts silence longest request Muted sounding unknown ' +
+    'recording transports rolling Outputs found Inputs found in use default ch channels USB interface running Notes taken ' +
+    'late most waiting In the patch latency blocks confined hosts Found on this computer missing by more Offered shipped ' +
+    'plugin kinds others your own Nodes Wires used Low latency on off chosen hint rate output input Keyboard mode editing ' +
+    'playing keyboard Plugin Shown left out their words can name files Log entries ms';
+
+/** The words a report uses: its fixed text, its parts' names, and the ids of the kinds in use. */
+export function reportWords(facts: Pick<ReportFacts, 'patch'>): ReadonlySet<string> {
+    const words = new Set(COMMON_WORDS);
+    const add = (text: string) => {
+        for (const w of text.toLowerCase().split(/[^\p{L}\p{N}]+/u)) if (w) words.add(w);
+    };
+    add(REPORT_TEXT);
+    add(Object.values(REPORT_PART_NAMES).join(' '));
+    for (const [kind] of facts.patch?.used ?? []) {
+        words.add(kind.toLowerCase());
+        add(kind);
+    }
+    return words;
 }
 
 /** Keep a line from mentioning someone or linking an issue once posted: `@name` and `#12` get a zero-width space. */
@@ -181,12 +226,32 @@ const ms = (value: number) => `${value.toFixed(1)} ms`;
 const yes = (value: boolean) => (value ? 'yes' : 'no');
 const quoted = (name: string) => `“${name}”`;
 
+/**
+ * Messages that name one of the person's files (logged through the console:
+ * `libraryStore.ts`, `audioMetadata.ts`, `projectStore.ts`), the file's name
+ * between the given text and the end. The name becomes `<a file>`, whatever
+ * its extension or spaces.
+ */
+const FILE_MESSAGES: readonly RegExp[] = [
+    /^(\[Library\] (?:Waveform failed for|Failed to process) )(.+?)(:(?: |$)[\s\S]*)$/,
+    /^(Failed to parse metadata for )(.+?)(:(?: |$)[\s\S]*)$/,
+    /^(\[ProjectStore\] Blocked potentially unsafe audio file path: )([\s\S]+)()$/,
+];
+
+function hideFileNames(message: string): string {
+    for (const re of FILE_MESSAGES) {
+        const m = re.exec(message);
+        if (m) return `${m[1]}<a file>${m[3]}`;
+    }
+    return message;
+}
+
 /** One log entry as a line. */
 export function formatLogEntry(e: LogEntry): string {
     const ts = new Date(e.ts).toISOString().slice(11, 23);
     const fields = e.fields !== undefined ? ` ${JSON.stringify(redactValue(e.fields, { home: 'tilde' }))}` : '';
     const corr = e.corr !== undefined ? ` #${e.corr}` : '';
-    return `${ts} ${e.level.padEnd(5)} ${e.scope}: ${e.message}${fields}${corr}`;
+    return `${ts} ${e.level.padEnd(5)} ${e.scope}: ${hideFileNames(e.message)}${fields}${corr}`;
 }
 
 const READING = ['- Reading the engine…'];
@@ -408,8 +473,28 @@ const BUILDERS: Record<ReportPartId, (f: ReportFacts) => string[]> = {
     log: logLines,
 };
 
-/** Every part, its lines cleaned ({@link cleanReportText}) and kept from mentioning anyone ({@link breakMentions}). */
+/**
+ * Keep a line outside the log's fence from being read as HTML once posted:
+ * `<!--` would hide the rest of the issue, `<img>` or `<details>` would
+ * render. The report's own `<the patch>` and `<a file>` stay as they are.
+ */
+export function escapeHtml(line: string): string {
+    return line.replace(/<(?!the patch(?:’s folder)?>|a file>)(?=[A-Za-z!/?])/g, '&lt;');
+}
+
+/**
+ * Every part, its lines cleaned ({@link cleanReportText}), kept from
+ * mentioning anyone ({@link breakMentions}), and, outside the log's fence,
+ * from being read as HTML ({@link escapeHtml}).
+ */
 export function reportParts(facts: ReportFacts): ReportPart[] {
-    const known: KnownPrivate = { patch: facts.engine.desktop?.patch ?? null };
-    return REPORT_PART_IDS.map((id) => ({ id, name: REPORT_PART_NAMES[id], lines: BUILDERS[id](facts).map((line) => breakMentions(cleanReportText(line, known))) }));
+    const known: KnownPrivate = { patch: facts.engine.desktop?.patch ?? null, words: reportWords(facts) };
+    return REPORT_PART_IDS.map((id) => ({
+        id,
+        name: REPORT_PART_NAMES[id],
+        lines: BUILDERS[id](facts).map((line) => {
+            const clean = breakMentions(cleanReportText(line, known));
+            return id === 'log' ? clean : escapeHtml(clean);
+        }),
+    }));
 }
