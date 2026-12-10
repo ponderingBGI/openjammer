@@ -86,7 +86,7 @@ A workflow with nodes that call a paid service spends the person's credits on ev
 | `name a checkpoint` / `ComfyUI has no checkpoint` | the list of what the server has follows | choose from the list |
 | `ComfyUI refused the workflow: ...` | the server checked the graph and names the node, the input and often the allowed values | mend that input from the values it gives |
 | `ComfyUI failed the job in node N (Class): ...` | a node raised while running | read the reason. `out of memory`: the graph may be fine; lower `width` and `height` or use a smaller model, and say what you changed. Anything else: mend that node's inputs |
-| `ComfyUI did not finish in N s` | it was still working; the worker asked the server to drop the job, and does not know whether it did | raise `wait` for a slow model, and tell the person the earlier job may still be running on the server. Do not send the same job again to "hurry" it: that can put a second one on the same GPU |
+| `ComfyUI did not finish in N s` | it was still working; the worker asked the server to drop the job, and does not know whether it did | raise `wait` for a slow model, tell the person the earlier job may still be running on the server, and render again only once they say its queue is empty. Do not send the same job again to "hurry" it: that can put a second one on the same GPU |
 | `the workflow saved no picture` | no `SaveImage` or `PreviewImage` ran | add one |
 | `is not in ComfyUI's API format` | it was saved the ordinary way | export it with **Export (API)** |
 
