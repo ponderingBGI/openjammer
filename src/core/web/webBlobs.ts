@@ -321,12 +321,10 @@ export class BlobDesk {
             return refuse(`blob ${hash}: the bytes that came are not the ones its hash names, so they are let go`);
         }
         await this.put(hash, bytes);
-        if (!lacking) {
-            this.keeping.delete(hash);
-            await this.remember(hash);
-            return { ...ok(), tell: [`kept ${hash}`] };
-        }
-        this.keeping.delete(hash);
+        // A client that said `keep` asked for the library, whether or not the patch lacks it too.
+        const kept = this.keeping.delete(hash);
+        if (kept) await this.remember(hash);
+        if (!lacking) return { ...ok(), tell: [`kept ${hash}`] };
         return { ...ok(), give: { hash, bytes } };
     }
 

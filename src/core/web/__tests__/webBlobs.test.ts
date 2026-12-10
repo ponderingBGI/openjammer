@@ -83,6 +83,21 @@ describe('BlobDesk', () => {
         expect((await d.answer(`keep ${hash} 500`, context))!.text).toBe(`kept ${hash}\nok`);
     });
 
+    it('keeps bytes for the library when asked, though the patch lacks them too, and gives them to the engine', async () => {
+        const { world, id, desk: d } = await desk();
+        const { bytes: b, hash } = await blob(500);
+        const context = { patch: patchNaming(hash), lacking: [hash] };
+        expect((await d.answer(`keep ${hash} 500`, context))!.text).toBe(`keeping ${hash}\nok`);
+        const answer = await send(d, hash, b, context);
+        expect(answer.give?.hash).toBe(hash);
+        expect(JSON.parse(world.notes.get(`${id}/library.json`) ?? '[]')).toEqual([hash]);
+        // Once the patch names it no more, the library still keeps it.
+        const again = new BlobDesk(world.storage, id, true);
+        await again.open();
+        expect(await again.collect(['node out audio.out\n'])).toEqual([]);
+        expect(world.blobsOf(id).has(hash)).toBe(true);
+    });
+
     it('lists the patch’s blobs and the project’s, and fetches only what the patch names', async () => {
         const { desk: d } = await desk();
         const { bytes: b, hash } = await blob(300);
