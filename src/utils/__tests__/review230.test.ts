@@ -128,3 +128,43 @@ describe('4878033490: the home folder could not be read in the desktop app', () 
         expect(part(f, 'errors').join('\n')).toContain('left out: the home folder could not be read');
     });
 });
+
+describe('4878033490, round 2: every free-text field when the home folder could not be read', () => {
+    const unread = (homeUnknown: boolean) =>
+        facts({
+            homeUnknown,
+            engine: { status: 'closed', protocol: 1, detail: 'closed by quinn', desktop: { state: 'gave-up', patch: '/x/y.oj', attempts: 5, reason: 'cannot read /data/quinn/z', safe: false }, health: { state: 'LIVE', reason: '' } },
+            heard: {
+                audio: null,
+                audioKnown: true,
+                input: null,
+                devices: null,
+                notes: null,
+                plugins: [{ node: 'n', kind: 'vst3.x', state: 'stopped', latency: 0, late: 0, editor: false, confined: false, said: 'quinn crashed it', name: 'Verb', format: 'vst3' }],
+                pluginLatency: 0,
+            },
+        });
+
+    it('leaves out the engine’s connection detail, and says so', () => {
+        const t = part(unread(true), 'engine').join('\n');
+        expect(t).not.toContain('quinn');
+        expect(t).toContain('- Engine: the core, protocol 1, closed (left out: the home folder could not be read)');
+    });
+
+    it('leaves out the desktop engine’s reason in Recent errors, and says so', () => {
+        const t = part(unread(true), 'errors').join('\n');
+        expect(t).not.toContain('quinn');
+        expect(t).toContain('- Engine gave up: (reason left out: the home folder could not be read)');
+    });
+
+    it('leaves out what a stopped plugin said, keeps its name, and says so', () => {
+        const t = part(unread(true), 'plugins').join('\n');
+        expect(t).not.toContain('quinn');
+        expect(t).toContain('  - “Verb” (vst3): stopped: (left out: the home folder could not be read)');
+    });
+
+    it('keeps them all when the home folder was read', () => {
+        const all = body(unread(false));
+        for (const text of ['closed by quinn', 'cannot read /data/quinn/z', 'quinn crashed it']) expect(all).toContain(text);
+    });
+});
