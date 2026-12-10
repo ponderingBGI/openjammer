@@ -29,7 +29,10 @@ A track's gain and pan are the song's: its `track` node holds `gain` (linear, 0 
 track is muted or another track is soloed and it is not). On the canvas a track's strip is its
 sound through an `audio.pan` into an `audio.out`, with those three wired into the pan's `pan`
 and the output's `volume` and `mute`, so the strip can be seen and changed like any other
-node. A track made here gets its strip with it; a track made before the mixer was on the core
+node. An output that other sounds reach too (two tracks into an `audio.mix`) is a bus: there
+the strip is an `audio.pan` and an `audio.gain` on the track's own sound before it joins the
+others, driven by the track node's `pan` and `level` (its gain, or 0 while it is not heard)
+and gliding at the fader's pace (`glide=0.01`), and the bus is left as it is; such a track's meter stays dark, as it has no output of its own. A track made here gets its strip with it; a track made before the mixer was on the core
 gets it on the first change of its mix, and the volume its output was set to becomes the
 track's gain. The output's fader and the pan glide over 10 ms, so a change while the song
 plays does not click. Solo is solo in place, as before: several tracks may be soloed, and a
