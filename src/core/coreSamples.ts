@@ -44,7 +44,8 @@ export function readWav(bytes: Uint8Array): Wav | string {
         const id = tag(at);
         const size = view.getUint32(at + 4, true);
         const body = at + 8;
-        if (id === 'fmt ' && size >= 16) {
+        // A chunk that says it is longer than what is left is not read past the end.
+        if (id === 'fmt ' && size >= 16 && body + size <= bytes.length) {
             let format = view.getUint16(body, true);
             // WAVE_FORMAT_EXTENSIBLE: the real format is the first word of the sub-format.
             if (format === 0xfffe && size >= 26) format = view.getUint16(body + 24, true);

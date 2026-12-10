@@ -15,9 +15,33 @@ On the core the arrangement and the piano roll edit the song the engine keeps be
 served patch (`<patch>.song`, see "The timeline" in `core/README.md`), and the patch's
 transport plays it. Recording MIDI and audio, loop takes, punch in and out, the click and
 count-in work on the core (see "Recording" below), and recorded audio clips play and are
-drawn with their waveform. What this page says about the mixer, automation, bringing audio
-files into the song, and exporting a finished file is not on the core yet:
-those controls are hidden or disabled there and say so. A track added on the core
+drawn with their waveform. A clip of sound has its gain and fades on the core (see "Clip
+gain and fades" below), and a sound file dropped on a track goes into the song. What this
+page says about the mixer, automation and exporting a finished file is not on the core yet:
+those controls are hidden or disabled there and say so.
+
+### Clip gain and fades (on the core)
+
+A clip of sound shows, when it is hovered or chosen, a square grip at each top corner of its
+sound and a line across it at its level. Drag a corner grip along the clip to fade it in or
+out; double-click it (or press Enter on it) for the next curve: Linear, Constant power, Fast,
+Slow and S-curve, the same curves the engine plays (`core/README.md`, "Gain and fades"). Drag
+the line up or down for the clip's gain, from silence to +12 dB, with Shift for fine steps; it
+holds at 0 dB within half a dB, and a double-click brings it back there. While a drag runs, a
+pill in the clip's top right corner says the value. Each drag is one step of undo; the grips
+are sliders for the keyboard too (arrows, Home). The waveform is drawn at the clip's gain and
+the part a fade takes away is veiled, so the clip looks as it sounds. A locked clip shows its
+fades and keeps them. The engine plays them on the clip's own frames, whatever the tempo, and
+a gain changed while the clip plays slides to its new value instead of clicking. A clip of
+notes keeps a gain and fades (a split gives both halves a one-millisecond fade, as before) and
+plays its notes as they are. The gain envelope drawn inside a clip is not on the core yet.
+
+**Sound files into the song.** Drop a row of the library, or sound files from the computer,
+on a track: each becomes a clip where it lands (on the grid; several files one after the
+other), as long as the sound at the tempo there, and one step of undo. A file is kept beside
+the patch as the library keeps one, made a WAV first when it is not one the engine reads; the
+engine reads its length and waveform from the bytes (`song sound <hash>`), and the same bytes
+are one source, whether recorded or dropped. A track added on the core
 gets a `timeline.track` node, an `audio.poly` voice and an `audio.out` in the patch; its
 instrument is changed on the canvas. Tempo and meter are the transport's. Song nodes the
 arrangement cannot show (a clip whose track or source is missing, a note whose source is
@@ -540,7 +564,7 @@ MIDI take. The track's `audio` output plays the audio clips through the transpor
 map, at the sound's own speed; sounds are read and decoded off the audio thread. While a
 pass records, what the recorder holds is kept beside the journal
 (`<patch>.song.take.<pass>.f32`), so a killed engine's take is recovered on the next start.
-There is no input latency compensation, no fades, and no input chooser per track yet (the
+There is no input latency compensation and no input chooser per track yet (the
 first `audio.in` is used); taking the recorder away on the canvas makes it a MIDI track
 again.
 
