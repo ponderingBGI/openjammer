@@ -711,23 +711,38 @@ export async function carrySong(ctx: SongContext): Promise<SongMade> {
         const source = `${node.id}.${out}`;
         bySource.set(source, [...(bySource.get(source) ?? []), speaker]);
     }
+    // All the ways each track's sound reaches a speaker, before any strip goes in: a track
+    // heard on one output alone gets that output as its strip; a track whose sound also
+    // goes another way, or meets another track's before an output, gets its strip where
+    // its sound starts, before the ways part, so its controls hold on every one.
+    const ways = new Map<string, number>();
+    const meets = new Set<string>();
+    for (const source of bySource.keys()) {
+        const from = [...(reachedBy.get(source.split('.')[0]!) ?? [])];
+        for (const id of from) ways.set(id, (ways.get(id) ?? 0) + 1);
+        if (from.length > 1) for (const id of from) meets.add(id);
+    }
+    const alone = (id: string) => ways.get(id) === 1 && !meets.has(id);
+    /** The tracks that get a strip where their sound starts, with an output they are heard on. */
+    const bussed = new Map<string, string>();
     for (const [source, speakers] of bySource) {
         const node = source.split('.')[0]!;
         const from = [...(reachedBy.get(node) ?? [])];
-        if (from.length === 1 && !stripped.has(from[0]!) && !busStripped.has(from[0]!)) {
+        if (from.length === 1 && alone(from[0]!)) {
             strip(from[0]!, source, speakers);
             continue;
         }
-        // A bus: an output of its own, as the old speaker was, and a strip on each track's sound before it.
+        // A bus, or one of a track's ways: an output of its own, as the old speaker was, and a strip on each track's sound before it.
         const out = claim('out');
         newNode(out, STRIP_OUT, { x: right + 800, y: nodeById.get(node)?.at.y ?? top }, speakerSets(speakers, `the sound of ${node}`));
         wires.set(`${out}.audio`, source);
         ctx.added(out, STRIP_OUT, `the song's speaker, for the sound of ${node}`);
-        for (const id of from) {
-            const name = trackNodes.get(id)?.old.name || id;
-            if (stripped.has(id)) ctx.lost(`song: track "${name}"`, `its sound also reached the speaker through ${node}, which is heard on ${out} without the track's gain, pan, mute and solo`);
-            else if (!busStrip(id)) ctx.lost(`song: track "${name}"`, `its gain, pan, mute and solo are not applied: another track plays its instrument too, so its sound is not its own to set apart. It is heard on ${out}`);
-        }
+        for (const id of from) if (!bussed.has(id)) bussed.set(id, out);
+    }
+    // Once every output is in place, so that each strip comes before all the ways its track's sound goes.
+    for (const [id, out] of bussed) {
+        const name = trackNodes.get(id)?.old.name || id;
+        if (!busStrip(id)) ctx.lost(`song: track "${name}"`, `its gain, pan, mute and solo are not applied: another track plays its instrument too, so its sound is not its own to set apart. It is heard on ${out}`);
     }
     for (const id of loose) if (!stripped.has(id) && !busStripped.has(id)) strip(id, `${id}.audio`, []);
 

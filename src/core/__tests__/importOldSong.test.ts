@@ -324,6 +324,33 @@ describe('what a song cannot hold is said', () => {
         expect(patch.wires.get('a-out.volume')).toBe('a.gain');
     });
 
+    it('a track heard straight and through an effect it shares has its strip before its ways part, whatever their order', async () => {
+        const direct = { from: 'a-voice', to: 'out' };
+        const shared = [{ from: 'a-voice', to: 'verb' }, { from: 'b-voice', to: 'verb' }, { from: 'verb', to: 'out' }];
+        for (const connections of [[direct, ...shared], [...shared, direct]]) {
+            const made = await importOldProject(withSong({
+                sources: { 'src:midi:a': riff('a'), 'src:midi:b': riff('b') },
+                graph: { nodes: [{ ref: 'a-voice', type: 'keys' }, { ref: 'b-voice', type: 'strings' }, { ref: 'verb', type: 'effect', data: { effectType: 'reverb' } }, { ref: 'out', type: 'speaker' }], connections },
+                tracks: [voiced('a'), voiced('b')],
+            }), KINDS);
+            const patch = docFromLines(made.patch);
+            const voice = [...patch.wires].find(([, source]) => source === 'a.notes')![0].split('.')[0];
+            // Everything a's instrument fed now comes from a's strip: its own output and the way into the reverb.
+            const fed = [...patch.wires].filter(([, source]) => source === `${voice}.audio`).map(([target]) => target);
+            expect(fed).toHaveLength(1);
+            const pan = fed[0]!.split('.')[0]!;
+            expect(patch.wires.get(`${pan}.pan`)).toBe('a.pan');
+            const gain = [...patch.wires].find(([, source]) => source === `${pan}.audio`)![0].split('.')[0]!;
+            expect(patch.wires.get(`${gain}.gain`)).toBe('a.level');
+            const after = [...patch.wires].filter(([, source]) => source === `${gain}.audio`).map(([target]) => target.split('.')[0]);
+            expect(after.map((id) => patch.nodes.get(id!)?.kind).sort()).toEqual(['audio.mix', 'audio.out']);
+            // No output takes a's gain as the strip of only one of its ways.
+            expect([...patch.wires.values()].filter((source) => source === 'a.gain')).toEqual([]);
+            for (const track of ['a', 'b']) expect(stripLines(patch, track, new Set(), KINDS).lines).toEqual([]);
+            expect(made.report.lost.filter((l) => /not applied|without the track/.test(l.what))).toEqual([]);
+        }
+    });
+
     it('notes, clips and tracks the song file cannot hold as they were', async () => {
         const made = await importOldProject(withSong({
             futureField: 1,
