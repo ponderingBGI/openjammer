@@ -50,7 +50,7 @@ test.describe('Wave 4a arrangement editing', () => {
 
     test('mixer fader drag is one undoable gesture', async ({ page }) => {
         await openPaperSketch(page);
-        await page.getByTitle('Open mixer').click();
+        await page.getByRole('button', { name: 'Mix', exact: true }).click();
         const strip = page.getByRole('region', { name: /mixer/i }).locator('.mixer-strip').first();
         const fader = strip.getByRole('slider', { name: /gain/i });
         const before = await fader.inputValue();

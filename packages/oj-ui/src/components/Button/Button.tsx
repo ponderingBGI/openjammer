@@ -1,4 +1,6 @@
 import { forwardRef, type ButtonHTMLAttributes } from 'react';
+import { Hint } from '../Hint/Hint';
+import type { HintEntry } from '../Hint/hintStore';
 import './Button.css';
 
 export type ButtonVariant =
@@ -29,6 +31,13 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
      * `aria-busy`. CSS-only — no Spinner dependency.
      */
     loading?: boolean;
+    /**
+     * What the button says on hover and focus, through the one hint system
+     * (`Hint`). A string is the short hint; an entry adds the explain-mode
+     * words and the shortcut. A plain `title` is taken as the short hint, so
+     * no button shows the browser's own tooltip beside ours.
+     */
+    hint?: string | HintEntry;
 }
 
 /**
@@ -47,6 +56,8 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
         type = 'button',
         disabled,
         children,
+        hint,
+        title,
         ...rest
     },
     ref,
@@ -62,7 +73,10 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
         .filter(Boolean)
         .join(' ');
 
-    return (
+    const entry: HintEntry | undefined =
+        typeof hint === 'string' ? { hint } : hint ?? (title ? { hint: title } : undefined);
+
+    const button = (
         <button
             ref={ref}
             type={type}
@@ -85,4 +99,5 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
             )}
         </button>
     );
+    return entry ? <Hint {...entry}>{button}</Hint> : button;
 });

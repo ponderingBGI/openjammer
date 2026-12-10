@@ -84,7 +84,8 @@ describe('IconButton', () => {
         expect(ref.current).toBe(button);
         expect(ref.current?.tagName).toBe('BUTTON');
         expect(button.getAttribute('aria-label')).toBe('Close');
-        expect(button.getAttribute('title')).toBe('Close it');
+        expect(button.hasAttribute('title')).toBe(false);
+        expect(button).toHaveAccessibleDescription('Close it');
         expect(button.getAttribute('data-testid')).toBe('ib');
         // ...and the ref is the thing a caller actually wanted it for.
         ref.current?.focus();

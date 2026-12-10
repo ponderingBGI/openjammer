@@ -138,7 +138,7 @@ describe('the looper face on the core', () => {
         tell({ 'wired.layers': '1', 'pad.value': '1' });
         const mute = screen.getByRole('button', { name: 'Unmute Layer 1' }) as HTMLButtonElement;
         expect(mute.disabled).toBe(true);
-        expect(mute.title).toBe('Muted by pad.value');
+        expect(mute).toHaveAccessibleDescription('Muted by pad.value');
         tell({ 'pad.value': '0' });
         expect(screen.getByRole('button', { name: 'Mute Layer 1' })).toBeTruthy();
         // Nothing of its own to silence: the one layer is the wire's.

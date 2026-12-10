@@ -48,6 +48,23 @@ export type { SpinnerProps } from './components/Spinner/Spinner';
 export { ProgressBar } from './components/ProgressBar/ProgressBar';
 export type { ProgressBarProps, ProgressBarTone } from './components/ProgressBar/ProgressBar';
 
+// ── Hover explanations ─────────────────────────────────────────────────────
+export { Hint } from './components/Hint/Hint';
+export type { HintProps } from './components/Hint/Hint';
+export { HintLayer } from './components/Hint/HintLayer';
+export {
+    useHintState,
+    describeHint,
+    getHintState,
+    setExplainMode,
+    enterHint,
+    leaveHint,
+    dismissHint,
+    resetHints,
+    HINT_DELAY_MS,
+} from './components/Hint/hintStore';
+export type { HintEntry, HintTarget } from './components/Hint/hintStore';
+
 // ── Form controls ────────────────────────────────────────────────────────────
 export { Textarea } from './components/Textarea/Textarea';
 export type { TextareaProps } from './components/Textarea/Textarea';

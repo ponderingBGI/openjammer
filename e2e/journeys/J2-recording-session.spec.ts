@@ -28,7 +28,7 @@ test('@journey J2 Recording Session — count-in, punch, loop takes, newest take
     await metronome.click();
     await expect(metronome).toHaveAttribute('aria-pressed', 'true');
 
-    await page.getByTitle(/Enable punch range/).click();
+    await page.getByRole('button', { name: 'P', exact: true }).click();
 
     const originalCount = await page.locator('.arrangement-clip').count();
     await page.getByTitle('Record').click();
@@ -38,7 +38,7 @@ test('@journey J2 Recording Session — count-in, punch, loop takes, newest take
     await page.getByTitle('Stop recording').click();
     await expect(page.locator('.arrangement-clip')).toHaveCount(originalCount + 1);
 
-    await page.getByTitle(/Disable punch range/).click();
+    await page.getByRole('button', { name: 'P', exact: true }).click();
     await page.getByTitle(/Enable loop/).click();
     for (let take = 0; take < 3; take++) {
         await page.getByTitle('Record').click();

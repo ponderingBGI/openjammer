@@ -1,6 +1,7 @@
 import { forwardRef } from 'react';
 import type { ButtonHTMLAttributes, ReactNode } from 'react';
 import { Button } from '../Button/Button';
+import type { HintEntry } from '../Hint/hintStore';
 import './IconButton.css';
 
 export type IconButtonVariant = 'ghost' | 'node';
@@ -25,6 +26,13 @@ export interface IconButtonProps
     variant?: IconButtonVariant;
     /** Toggled/armed state (e.g. an engaged toggle) — uses the success fill. */
     active?: boolean;
+    /**
+     * What it says on hover and focus. Defaults to `label` (with `keys`), so
+     * every icon-only control names itself without a native `title`.
+     */
+    hint?: string | HintEntry;
+    /** The shortcut shown in the hint, as written on the key ("Ctrl+Z"). */
+    keys?: string;
 }
 
 /**
@@ -47,10 +55,15 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(functio
         active = false,
         children,
         className,
+        hint,
+        keys,
+        title,
         ...rest
     },
     ref,
 ) {
+    const entry: HintEntry =
+        typeof hint === 'object' ? hint : { hint: hint ?? title ?? label, keys };
     const classes = ['oj-icon-btn', className].filter(Boolean).join(' ');
 
     return (
@@ -60,6 +73,7 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(functio
             variant={variant}
             active={active}
             aria-label={label}
+            hint={entry}
             className={classes}
             {...rest}
         >

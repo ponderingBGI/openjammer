@@ -1083,7 +1083,7 @@ test.describe('W6-E2E §1/§2 — teardown and transactions', () => {
     test('T44 — Gesture transaction (BC-01)', async ({ page }) => {
         await openPaperSketch(page);
         await zoomIn(page, 4);
-        await page.getByTitle('Open mixer').click();
+        await page.getByRole('button', { name: 'Mix', exact: true }).click();
         const fader = page.locator('.mixer-strip').first().getByRole('slider', { name: /gain/i });
         await expect(fader).toBeVisible();
 

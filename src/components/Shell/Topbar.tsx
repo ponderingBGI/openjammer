@@ -32,6 +32,7 @@ import { describeHistoryEntry } from '../../a11y/historyPhrase';
 import { useProjectStore } from '../../store/projectStore';
 import { useOnlineStatus } from '../../hooks/usePWA';
 import { useAnotherStudioOpen } from './studioPresence';
+import { HINTS } from '../../hints';
 import './Topbar.css';
 
 const UndoGlyph = () => (
@@ -130,14 +131,14 @@ export function Topbar({ onOpenSettings }: { onOpenSettings: () => void }) {
             <div className="oj-topbar__cluster oj-topbar__cluster--right">
                 <IconButton
                     label={undoLabel}
-                    title={`${undoLabel} (Ctrl+Z)`}
+                    hint={{ ...HINTS.undo, hint: undoLabel }}
                     icon={<UndoGlyph />}
                     disabled={!canUndo}
                     onClick={() => useHistoryStore.getState().undo()}
                 />
                 <IconButton
                     label={redoLabel}
-                    title={`${redoLabel} (Ctrl+Shift+Z)`}
+                    hint={{ ...HINTS.redo, hint: redoLabel }}
                     icon={<RedoGlyph />}
                     disabled={!canRedo}
                     onClick={() => useHistoryStore.getState().redo()}
@@ -154,17 +155,17 @@ export function Topbar({ onOpenSettings }: { onOpenSettings: () => void }) {
                     </>
                 )}
                 {projectName && (
-                    <Chip title={`Project: ${projectName}`} className="oj-topbar__project">
+                    <Chip hint={HINTS.project} className="oj-topbar__project">
                         {projectName}
                     </Chip>
                 )}
                 {anotherStudioOpen && (
-                    <Chip tone="warning" title="Another tab has OpenJammer open. Both tabs save to the same place, so whichever you close last wins — work in one tab at a time.">
+                    <Chip tone="warning" hint={HINTS.secondTab}>
                         2nd tab open
                     </Chip>
                 )}
                 {!isOnline && (
-                    <Chip tone="warning" title="You are offline — everything still works">
+                    <Chip tone="warning" hint={HINTS.offline}>
                         {offlineFirstTime ? 'Offline — everything still works' : 'Offline'}
                     </Chip>
                 )}
@@ -175,7 +176,7 @@ export function Topbar({ onOpenSettings }: { onOpenSettings: () => void }) {
                 <ThemeToggle />
                 <IconButton
                     label="Settings"
-                    title="Settings"
+                    hint={HINTS.settings}
                     icon={<SettingsGlyph />}
                     onClick={() => window.dispatchEvent(new CustomEvent('openjammer:toggle-settings'))}
                 />

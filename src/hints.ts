@@ -1,0 +1,82 @@
+/**
+ * What the app's controls say about themselves — the one place hover words live.
+ *
+ * Each entry has a `hint` of a few words, shown in the bubble on hover or
+ * focus, and, where a newcomer needs more, an `explain` of at most two short
+ * sentences, shown in the explain panel ("?" or the `?` key). `keys` is the
+ * shortcut, drawn as a keycap. The panels themselves carry almost no prose:
+ * a control says what it is with a word, an icon or its own state, and the
+ * explanation is here, one hover away.
+ *
+ * Rendered through oj-ui's `Hint` (or the `hint` prop of `Button`,
+ * `IconButton`, `Chip` and `StatusPill`). Warnings a person must read before
+ * acting never move here: they stay on the surface, in the fewest true words.
+ */
+
+import type { HintEntry } from '@openjammer/oj-ui';
+
+export const HINTS = {
+    // ── Top bar ─────────────────────────────────────────────────────────────
+    undo: { hint: 'Undo', keys: 'Ctrl+Z', explain: 'Takes back the last change, on the canvas and in the song alike.' },
+    redo: { hint: 'Redo', keys: 'Ctrl+Shift+Z', explain: 'Puts back what Undo took back.' },
+    settings: { hint: 'Settings', explain: 'Audio devices, MIDI, keys, plugins and updates.' },
+    theme: { hint: 'Theme', explain: 'Light for daylight, dark for a dark stage.' },
+    project: { hint: 'Project', explain: 'The project this patch is saved in.' },
+    secondTab: {
+        hint: 'Open in another tab',
+        explain: 'Both tabs save to the same place, and the last one closed wins. Work in one tab.',
+    },
+    offline: { hint: 'Offline', explain: 'Everything still works without the internet.' },
+
+    // ── Explain mode ────────────────────────────────────────────────────────
+    explain: {
+        hint: 'Explain',
+        keys: '?',
+        explain: 'Point at anything to read what it does here. Press ? again to close.',
+    },
+
+    // ── Share ───────────────────────────────────────────────────────────────
+    share: { hint: 'Share', explain: 'Who is on this patch, and the links that bring someone else in.' },
+    shareHere: { hint: 'People here', explain: 'Everyone editing this patch right now. Each colour is one person.' },
+    shareName: { hint: 'Your name', explain: 'What the others see beside your pointer.' },
+    shareLink: {
+        hint: 'Link to this engine',
+        explain: 'Opens this patch in another window or browser on this computer.',
+    },
+    shareCanvasLink: {
+        hint: 'Link to the engine’s canvas',
+        explain: 'Opens the engine’s own canvas in a browser on this computer.',
+    },
+    remote: {
+        hint: 'Another computer',
+        explain: 'Edit this patch with someone on another computer. Each of you plays and hears your own engine.',
+    },
+    remoteInvite: { hint: 'Invite', explain: 'Makes an invitation to send them in any chat. They paste it, and send back an answer.' },
+    remoteJoin: { hint: 'Join', explain: 'Paste the invitation they sent you, and send back the answer it makes.' },
+    remoteInvitation: { hint: 'Your invitation', explain: 'Send this to them in any chat.' },
+    remoteAnswerIn: { hint: 'Their answer', explain: 'Paste the answer they send back, then Link.' },
+    remoteAnswerOut: { hint: 'Your answer', explain: 'Send this back to them. The link opens once they paste it.' },
+    remoteWaiting: { hint: 'Waiting', explain: 'Waiting for the other page to answer, or comparing your two copies of the patch.' },
+    remoteLinked: { hint: 'Linked', explain: 'Edits of the patch and its layout go both ways. Notes you play stay on your computer.' },
+    remoteLost: { hint: 'Link lost', explain: 'The other page left or the connection dropped. Invite again to relink.' },
+    remoteHold: {
+        hint: 'Hold unknown kinds',
+        explain: 'An edit from the other computer that adds a plugin or a kind this patch does not pin waits for you.',
+    },
+    remoteTravels: {
+        hint: 'What travels',
+        explain: 'Only edits, who is here and missing samples travel; what you take is saved on this computer.',
+    },
+    remoteDropped: { hint: 'Dropped', explain: 'Only edits, presence and missing samples are taken; anything else is dropped.' },
+    remoteRefused: { hint: 'Refused', explain: 'A refused edit is not sent again. A sample is asked for again a few times.' },
+    remoteUnsent: { hint: 'Not sent', explain: 'An edit with a line break or another control character, or a very long one, cannot travel.' },
+
+    // ── Jam session (the browser-only session) ───────────────────────────────
+    jamTransport: { hint: 'How to connect', explain: 'Same browser: tabs on this computer. LAN: another device, by pasting codes.' },
+    jamHost: { hint: 'Host', explain: 'Starts a session and gives you a code to send.' },
+    jamJoin: { hint: 'Join', explain: 'Enter the code someone sent you.' },
+    jamCode: { hint: 'Session code' },
+    jamLeave: { hint: 'Leave', explain: 'Leaves the session. Your patch stays as it is.' },
+} as const satisfies Record<string, HintEntry>;
+
+export type HintId = keyof typeof HINTS;

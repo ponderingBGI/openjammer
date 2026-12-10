@@ -35,7 +35,8 @@
 
 .oj-help__title {
     margin: 0;
-    flex: none;
+    flex: 1 1 auto;
+    min-width: 0;
     font-size: 15px;
     font-weight: 600;
 }
@@ -44,7 +45,6 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    margin-left: auto;
     /* Sans prose ("Keyboard 2"), so 13px — the Kbd inside keeps its mono step. */
     font-size: var(--text-sm);
     font-weight: 500;
@@ -135,4 +135,24 @@
 .oj-help__minimised.is-warning {
     color: var(--warning-ink);
     border-color: var(--accent-warning);
+}
+
+/*
+ * Explain mode: the words of the control under the pointer, in one fixed place.
+ * Three lines are reserved, so pointing from one control to the next never
+ * resizes the card.
+ */
+.oj-help__explain {
+    min-height: calc(3 * 1.45em);
+    margin: 0 0 var(--space-sm);
+    padding-bottom: var(--space-sm);
+    border-bottom: 1px solid var(--border-subtle);
+    font-size: var(--text-sm);
+    line-height: 1.45;
+    color: var(--text-primary);
+    text-wrap: pretty;
+}
+
+.oj-help__explain.is-idle {
+    color: var(--text-secondary);
 }
