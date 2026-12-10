@@ -236,3 +236,10 @@
     outline: none;
     box-shadow: var(--focus-ring);
 }
+
+/* A label whose explanation is one hover away: a quiet dotted underline says so. */
+.oj-set-row__label.is-hinted {
+    text-decoration: underline dotted var(--border-strong);
+    text-underline-offset: 3px;
+    cursor: help;
+}

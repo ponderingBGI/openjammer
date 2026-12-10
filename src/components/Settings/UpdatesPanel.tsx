@@ -20,6 +20,8 @@ import {
     Toggle,
 } from '@openjammer/oj-ui';
 import { useState } from 'react';
+import { RowLabel } from './RowLabel';
+import { HINTS } from '../../hints';
 
 import { isTauri, openExternal } from '../../ai/tauri';
 import { useNativeUpdater, type UpdateStatus } from '../../hooks/useNativeUpdater';
@@ -340,12 +342,12 @@ export function UpdatesPanel() {
 
                 <div className="oj-set-row">
                     <div className="oj-set-row__text">
-                        <span className="oj-set-row__label">Release channel</span>
-                        <span className="oj-set-row__desc">
-                            {updateChannel === 'stable' && isCanariBuild
-                                ? 'You’re ahead of Stable — you’ll move over when it catches up, no downgrade.'
-                                : CHANNEL_BLURB[updateChannel]}
-                        </span>
+                        <RowLabel words={{ hint: 'Release channel', explain: CHANNEL_BLURB[updateChannel] }}>Release channel</RowLabel>
+                        {updateChannel === 'stable' && isCanariBuild && (
+                            <span className="oj-set-row__desc">
+                                You’re ahead of Stable — you’ll move over when it catches up, no downgrade.
+                            </span>
+                        )}
                     </div>
                     <div className="oj-set-row__control">
                         <SegmentedControl
@@ -366,10 +368,7 @@ export function UpdatesPanel() {
                 <h3 className="oj-set-section__title">Installers</h3>
                 <div className="oj-set-row">
                     <div className="oj-set-row__text">
-                        <span className="oj-set-row__label">Download installer</span>
-                        <span className="oj-set-row__desc">
-                            For a clean reinstall, another platform, or a stale shortcut.
-                        </span>
+                        <RowLabel words={HINTS.setInstaller}>Download installer</RowLabel>
                     </div>
                     <div className="oj-set-row__control">
                         <Button

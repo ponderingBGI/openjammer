@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { RowLabel } from './RowLabel';
+import { HINTS } from '../../hints';
 import { Button, Chip, Modal, PanelHeader, SegmentedControl, Swatch, Tabs } from '@openjammer/oj-ui';
 import { themes, applyTheme, getThemeById, getSavedThemeId, saveThemeId } from '@openjammer/oj-tokens';
 import { KeybindingsPanelSafe } from './KeybindingsPanel';
@@ -145,10 +147,7 @@ export function SettingsPanel({ onClose }: { onClose: () => void }) {
                                     <h3 className="oj-set-section__title">Density</h3>
                                     <div className="oj-set-row">
                                         <div className="oj-set-row__text">
-                                            <span className="oj-set-row__label">How much to show</span>
-                                            <span className="oj-set-row__desc">
-                                                What a fresh canvas shows. Nothing is removed.
-                                            </span>
+                                            <RowLabel words={HINTS.setDensity}>How much to show</RowLabel>
                                         </div>
                                         <div className="oj-set-row__control">
                                             <SegmentedControl
@@ -165,10 +164,7 @@ export function SettingsPanel({ onClose }: { onClose: () => void }) {
                                     <h3 className="oj-set-section__title">First run</h3>
                                     <div className="oj-set-row">
                                         <div className="oj-set-row__text">
-                                            <span className="oj-set-row__label">Redo setup</span>
-                                            <span className="oj-set-row__desc">
-                                                Ask the three questions again. Your patch stays; Ctrl+Z removes the new rig.
-                                            </span>
+                                            <RowLabel words={HINTS.setRedo}>Redo setup</RowLabel>
                                         </div>
                                         <div className="oj-set-row__control">
                                             <Button

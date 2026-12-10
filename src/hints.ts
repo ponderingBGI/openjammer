@@ -54,6 +54,7 @@ export const HINTS = {
     pluginLatency: { hint: 'Latency aligned', explain: 'The engine delays the paths beside it to match.' },
     pluginUnconfined: { hint: 'Unconfined', explain: 'This plugin’s host runs without confinement.' },
     recorderSaved: { hint: 'Saved to project' },
+    libraryLinkFolder: { hint: 'Link a folder', explain: 'Its sounds become searchable and draggable. Nothing is copied or moved.' },
     libraryVirtual: { hint: 'Virtual crop', explain: 'A cut of its parent file. No new audio is stored.' },
     libraryShared: { hint: 'Shared', explain: 'Its audio is in the shared folder of every project.' },
 
@@ -62,6 +63,30 @@ export const HINTS = {
     aiReasoning: { hint: 'Reasoning', keys: '⇧⇥', explain: 'Tap to cycle how hard the agent thinks.' },
     aiYolo: { hint: 'Toggle YOLO' },
     latencyHigh: { hint: 'Latency is high', explain: 'Press for the details.' },
+
+    // ── Settings rows (their warnings stay on the row) ──────────────────────
+    setDensity: { hint: 'How much to show', explain: 'What a fresh canvas shows. Nothing is removed.' },
+    setRedo: { hint: 'Redo setup', explain: 'Asks the three questions again. Your patch stays; Ctrl+Z removes the new rig.' },
+    setOutput: { hint: 'Output', explain: 'Where the engine sends sound.' },
+    setInput: { hint: 'Input', explain: 'What Audio In nodes hear.' },
+    setMic: { hint: 'Microphone', explain: 'Captures your mic into the engine.' },
+    setBufferHint: { hint: 'Buffer hint', explain: 'Interactive asks the device for the smallest buffer it will give.' },
+    setClick: { hint: 'Click level', explain: 'How loud the metronome and count-in are.' },
+    setVelocity: { hint: 'Key velocity', explain: 'How hard the keys of the computer play.' },
+    setInstaller: { hint: 'Download installer', explain: 'For a clean reinstall, another platform, or a stale shortcut.' },
+
+    // ── Empty node cards: a glyph and two words, the sentence here ──────────
+    emptyLooper: { hint: 'Drop audio', explain: 'Record a pass, or drop an audio clip here to start a layer.' },
+    emptySampler: { hint: 'Drop a sample', explain: 'Drop a file, a clip or a library sample here.' },
+    emptyPads: { hint: 'Wire keys', explain: 'Wire in a keyboard row: its keys become pads.' },
+    emptyInstrument: { hint: 'Wire keys', explain: 'Connect a keyboard row to play this instrument.' },
+    emptyInstrumentWired: {
+        hint: 'Play keys',
+        explain: 'Connected: play the keys. Per-row tuning appears when a Keyboard’s rows arrive as a group.',
+    },
+
+    // ── Export ──────────────────────────────────────────────────────────────
+    exportFormat: { hint: 'Format', explain: '24-bit WAV or FLAC at 44.1 or 48 kHz is what streaming services want.' },
 
     // ── Explain mode ────────────────────────────────────────────────────────
     explain: {
