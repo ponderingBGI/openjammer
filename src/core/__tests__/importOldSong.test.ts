@@ -18,7 +18,7 @@ import { writeWav } from '../coreSamples';
 import { sha256Hex } from '../coreLive';
 import { docFromLines, type Kind } from '../protocol';
 import { stripLines, trackStrip } from '../coreMixer';
-import { laneTrouble } from '../coreAutomation';
+import { laneTrouble, readPoints } from '../coreAutomation';
 import type { Arrangement } from '../../song/types';
 
 const KINDS = new Map((kindsJson as unknown as Kind[]).map((kind) => [kind.id, kind]));
@@ -120,6 +120,10 @@ describe('an old song onto the core', () => {
         // Every node the import made beyond the old ones is said, with why.
         expect(made.report.added.map((a) => a.id).sort()).toEqual(['keys', 'keys-out', 'keys-pan', 'transport', 'vox', 'vox-out', 'vox-pan']);
         expect(made.report.carried.length).toBe(patch.nodes.size - made.report.added.length);
+        // The mixer sees both strips as made: a fader or a lane of the gain (`mixLanesChanged`) adds none.
+        for (const track of ['keys', 'vox']) expect(stripLines(patch, track, new Set(), KINDS).lines).toEqual([]);
+        // Every lane's points read back as the engine reads them.
+        for (const lane of [...song.nodes.values()].filter((n) => n.kind === 'automation')) expect(readPoints(JSON.parse(lane.sets.get('points')!))).not.toBeNull();
         // The canvas comes as before, beside it.
         expect(patch.wires.get('out.audio')).toBe('epiano.audio');
     });

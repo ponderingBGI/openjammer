@@ -874,6 +874,8 @@ function mapLane(lane: AutomationLane, ctx: SongContext): MappedLane | string {
     }
     const decl = decls.find((item) => item.id === lane.param);
     if (!decl) return `it moved parameter ${lane.param} of ${spec.type}, which that node does not have`;
+    // A group plays as the nodes inside it: its own inputs are no lane's to move (`laneTrouble`).
+    if (ctx.kinds.get(node.kind)?.patch) return `${node.id} is a group, and a lane cannot move an input of a group yet`;
     const entry = FACE_TABLE.find((item) => item.kind === node.kind && item.type === spec.type);
     const binding = entry?.bind.find((item) => !item.boolean && item.path[item.path.length - 1] === decl.name);
     const input: KindPort | undefined = binding ? ctx.kinds.get(node.kind)?.in.find((p) => p.name === binding.port && p.flow === 'value' && p.type === 'number') : undefined;
