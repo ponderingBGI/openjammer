@@ -160,6 +160,64 @@
     background: linear-gradient(to right, var(--text-secondary) calc(var(--core-looper-at) * 100%), var(--border-subtle) 0);
 }
 
+/* Its layers, oldest first as the kind numbers them, each with its mute.
+   A muted layer is a tinted row with its name dimmed, and its mute shows
+   the muted speaker in the danger ink, as the old Looper card did. */
+.core-looper__layers {
+    gap: 3px;
+    max-height: 216px;
+}
+
+.core-looper__layer.oj-list-row {
+    gap: var(--space-xs);
+    padding: 2px var(--space-xs);
+    cursor: default;
+}
+
+.core-looper__layer .oj-list-row__body {
+    display: flex;
+    align-items: baseline;
+    gap: var(--space-sm);
+    min-width: 0;
+}
+
+.core-looper__name {
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    color: var(--text-primary);
+    white-space: nowrap;
+}
+
+.core-looper__from {
+    overflow: hidden;
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    color: var(--text-muted);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.core-looper__layer.is-muted,
+.core-looper__layer.is-muted:hover {
+    background: color-mix(in oklab, var(--accent-danger) 10%, var(--bg-tertiary));
+}
+
+/* On the tinted row the muted ink would fall under 4.5:1 (about 4.1 light,
+   4.0 dark); the secondary ink holds 5.3 and 5.5. */
+.core-looper__layer.is-empty .core-looper__name {
+    color: var(--text-muted);
+}
+
+.core-looper__layer.is-muted .core-looper__name,
+.core-looper__layer.is-muted .core-looper__from {
+    color: var(--text-secondary);
+}
+
+.core-looper__mute[aria-pressed='true'],
+.core-looper__silence[aria-pressed='true'] {
+    color: var(--danger-ink);
+}
+
 /* The way to every missing sample at once, under the one this node lacks. */
 .core-sample__relink {
   margin-top: var(--space-xs);

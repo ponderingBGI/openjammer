@@ -11,12 +11,17 @@ const BEAT_SECONDS: f32 = 4.0;
 /// The loudest sample it takes; a louder one is held at this.
 const LOUDEST: f32 = 1.0e6;
 
+/// How long a mute or a pause takes to fade, in seconds: short enough to
+/// land on the beat it was meant for, long enough not to click.
+const FADE_SECONDS: f32 = 0.005;
+
 const IDLE: u32 = 0;
 const ARMED: u32 = 1;
 const RECORDING: u32 = 2;
 const PLAYING: u32 = 3;
 const OVERDUBBING: u32 = 4;
 const STOPPED: u32 = 5;
+const PAUSED: u32 = 6;
 
 /// At the next beat, close the first take.
 const CLOSE: u32 = 1;
@@ -45,11 +50,50 @@ pub struct State {
     beaten: u32,
     since_beat: u32,
     pending: u32,
+    /// How far each layer is faded out by its mute: 0 heard, 1 silent.
+    quiet: [f32; MOST_LAYERS],
+    /// How far the loop is faded out by a pause: 0 heard, 1 silent.
+    hush: f32,
+    /// 1 while a pause fades the loop out; it holds when the fade ends.
+    pausing: u32,
+    /// What the loop was doing when it was held.
+    held: u32,
+    /// 1 while a pause holds a loop that keeps a beat's time: it goes on
+    /// round, silent, and records silence, so it stays on the beat.
+    keeping: u32,
 }
 
 impl State {
     fn clear(&mut self) {
         (self.mode, self.layers, self.length, self.at, self.pending) = (IDLE, 0, 0, 0, 0);
+        (self.pausing, self.keeping) = (0, 0);
+    }
+
+    /// Hold the loop: it fades out, and then nothing is heard or recorded
+    /// until `play` lets it go on. With no beat to keep, it stands where it
+    /// is; with one, it goes on round silent, so it is still on the beat.
+    fn pause(&mut self) {
+        if self.keeping == 0 && matches!(self.mode, RECORDING | PLAYING | OVERDUBBING) {
+            self.pausing = 1;
+        }
+    }
+
+    /// A pause asked for or held gives way to the trigger that comes next:
+    /// the loop goes on as it was, and the trigger acts on that.
+    fn go_on(&mut self) {
+        (self.pausing, self.keeping) = (0, 0);
+        if self.mode == PAUSED {
+            self.mode = self.held;
+        }
+    }
+
+    /// What the loop is doing, or was doing when it was held.
+    fn doing(&self) -> u32 {
+        if self.mode == PAUSED {
+            self.held
+        } else {
+            self.mode
+        }
     }
 
     fn start_first(&mut self, channels: usize) {
@@ -143,6 +187,11 @@ impl State {
     }
 
     fn play(&mut self, timed: bool) {
+        // Play goes on from where a pause held the loop, or takes the pause back.
+        if self.pausing != 0 || self.keeping != 0 || self.mode == PAUSED {
+            self.go_on();
+            return;
+        }
         match self.mode {
             RECORDING | OVERDUBBING => self.stop(timed),
             PLAYING | STOPPED => (self.mode, self.at) = (PLAYING, 0),
@@ -189,10 +238,18 @@ pub fn process(state: &mut State, p: &Ports) {
     let ins = p.channels(IN_AUDIO).min(2);
     let outs = p.channels(OUT_AUDIO).min(2);
     let beat_frames = (BEAT_SECONDS * rate) as u32;
+    let step = 1.0 / (FADE_SECONDS * rate).max(1.0);
+    let mutes = [
+        IN_MUTE1, IN_MUTE2, IN_MUTE3, IN_MUTE4, IN_MUTE5, IN_MUTE6, IN_MUTE7, IN_MUTE8,
+    ];
+    let mut muted = [false; MOST_LAYERS];
+    for (muted, port) in muted.iter_mut().zip(mutes) {
+        *muted = p.value(port) >= 0.5;
+    }
     // The ports a trigger can come on, in the order that triggers on one
     // frame act in.
-    let ports = [IN_CLEAR, IN_UNDO, IN_STOP, IN_PLAY, IN_RECORD];
-    let mut next = [0usize; 5];
+    let ports = [IN_CLEAR, IN_UNDO, IN_STOP, IN_PAUSE, IN_PLAY, IN_RECORD];
+    let mut next = [0usize; 6];
     let mut next_beat = 0;
     let beats = p.events(IN_BEAT);
     for frame in 0..p.frames {
@@ -203,10 +260,16 @@ pub fn process(state: &mut State, p: &Ports) {
                 *next += 1;
                 match *port {
                     IN_CLEAR => state.clear(),
-                    IN_UNDO => state.undo(),
-                    IN_STOP => state.stop(timed),
+                    IN_PAUSE => state.pause(),
                     IN_PLAY => state.play(timed),
-                    _ => state.record(timed, ins),
+                    _ => {
+                        state.go_on();
+                        match *port {
+                            IN_UNDO => state.undo(),
+                            IN_STOP => state.stop(timed),
+                            _ => state.record(timed, ins),
+                        }
+                    }
                 }
             }
         }
@@ -236,6 +299,31 @@ pub fn process(state: &mut State, p: &Ports) {
             }
         }
 
+        // Each mute and a pause fade in or out, a step a frame. A pause holds
+        // once its fade is done.
+        for (quiet, muted) in state.quiet.iter_mut().zip(muted) {
+            *quiet = if muted {
+                (*quiet + step).min(1.0)
+            } else {
+                (*quiet - step).max(0.0)
+            };
+        }
+        if state.pausing != 0 {
+            state.hush = (state.hush + step).min(1.0);
+            if state.hush >= 1.0 {
+                state.pausing = 0;
+                // A loop on the beat keeps its time while held: what is
+                // recorded of it stays a whole number of beats long.
+                if timed {
+                    state.keeping = 1;
+                } else {
+                    (state.held, state.mode) = (state.mode, PAUSED);
+                }
+            }
+        } else if state.mode != PAUSED && state.keeping == 0 {
+            state.hush = (state.hush - step).max(0.0);
+        }
+
         let mut x = [0.0f32; 2];
         for (c, x) in x.iter_mut().enumerate().take(ins) {
             let s = p.input_channel(IN_AUDIO, c)[frame];
@@ -253,30 +341,34 @@ pub fn process(state: &mut State, p: &Ports) {
             if looping {
                 for i in 0..state.layers as usize {
                     let into = (state.at + state.length - state.starts[i]) % state.length;
-                    if into < state.lengths[i] {
+                    if into < state.lengths[i] && state.quiet[i] < 1.0 {
                         let at = i * slot + state.at as usize * channels;
-                        sum += match (outs, channels) {
+                        let s = match (outs, channels) {
                             (1, 2) => 0.5 * (state.pool[at] + state.pool[at + 1]),
                             _ => state.pool[at + c.min(channels - 1)],
                         };
+                        sum += s * (1.0 - state.quiet[i]);
                     }
                 }
             }
-            p.output_channel(OUT_AUDIO, c)[frame] = x[c.min(ins - 1)] * dry + sum * wet;
+            p.output_channel(OUT_AUDIO, c)[frame] =
+                x[c.min(ins - 1)] * dry + sum * wet * (1.0 - state.hush);
         }
 
+        // A loop held on the beat records silence: nothing that comes in.
+        let take = if state.keeping != 0 { [0.0; 2] } else { x };
         match state.mode {
             RECORDING => {
                 let at = state.at as usize * channels;
                 for c in 0..channels {
-                    state.pool[at + c] = x[c.min(ins - 1)];
+                    state.pool[at + c] = take[c.min(ins - 1)];
                 }
                 state.at += 1;
             }
             OVERDUBBING => {
                 let at = state.layers as usize * slot + state.at as usize * channels;
                 for c in 0..channels {
-                    state.pool[at + c] = x[c.min(ins - 1)];
+                    state.pool[at + c] = take[c.min(ins - 1)];
                 }
                 state.at = (state.at + 1) % state.length;
                 state.take_frames += 1;
@@ -290,12 +382,13 @@ pub fn process(state: &mut State, p: &Ports) {
     }
 
     let length = state.length as f32 / rate;
-    let (position, seconds) = match state.mode {
+    let (position, seconds) = match state.doing() {
         RECORDING => (0.0, state.at as f32 / rate),
         _ if state.length > 0 => (state.at as f32 / state.length as f32, length),
         _ => (0.0, 0.0),
     };
-    p.set(OUT_STATE, state.mode as f32);
+    let shown = if state.keeping != 0 { PAUSED } else { state.mode };
+    p.set(OUT_STATE, shown as f32);
     p.set(OUT_LAYERS, state.layers as f32);
     p.set(OUT_POSITION, position);
     p.set(OUT_LOOP, seconds);
