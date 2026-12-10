@@ -23,9 +23,10 @@ import { _resetCoreModeForTests } from '../coreSwitch';
 import { returnCoreTransport, setCoreTempo, toggleCoreTransport, transportRolling, useCoreTransport } from '../coreTransport';
 import { docFromLines } from '../protocol';
 import { NodeSocket } from './nodeSocket';
+import { CORE, OJ, skipWithoutOj } from './ojBinary';
+import './kindsRun';
 
-const CORE = join(process.cwd(), 'core');
-const OJ = ['target/release/oj', 'target/debug/oj'].map((path) => join(CORE, path)).find((path) => existsSync(path));
+const SKIP = skipWithoutOj();
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 async function until<T>(what: string, read: () => T | undefined | false, ms = 30_000): Promise<T> {
@@ -38,7 +39,7 @@ async function until<T>(what: string, read: () => T | undefined | false, ms = 30
     }
 }
 
-describe.skipIf(!OJ)('the transport and triggers on a served metronome', () => {
+describe.skipIf(SKIP)('the transport and triggers on a served metronome', () => {
     let dir = '';
     let patchFile = '';
     let engine: ChildProcess | null = null;

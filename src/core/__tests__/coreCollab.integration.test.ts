@@ -11,7 +11,7 @@
  */
 
 import { spawn, type ChildProcess } from 'node:child_process';
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -24,17 +24,10 @@ import { createCorePresenceStore, type CorePresenceStore } from '../corePresence
 import { _resetCoreModeForTests } from '../coreSwitch';
 import { docFromLines, type CoreDoc } from '../protocol';
 import { NodeSocket } from './nodeSocket';
+import { CORE, OJ, skipWithoutOj } from './ojBinary';
+import './kindsRun';
 
-const CORE = join(process.cwd(), 'core');
-// The newest build: a release binary left from before must not stand in for the one just built.
-const OJ = ['target/debug/oj', 'target/release/oj']
-    .map((path) => join(CORE, path))
-    .filter((path) => existsSync(path))
-    .sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0];
-
-if (!OJ) {
-    console.warn('[core integration] skipped: no oj binary. Build it with `cd core && cargo build -p oj`.');
-}
+const SKIP = skipWithoutOj();
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -46,7 +39,7 @@ async function until(what: string, done: () => boolean, ms = 20_000): Promise<vo
     }
 }
 
-describe.skipIf(!OJ)('two pages on one served patch', () => {
+describe.skipIf(SKIP)('two pages on one served patch', () => {
     let dir = '';
     let patchFile = '';
     let engine: ChildProcess | null = null;

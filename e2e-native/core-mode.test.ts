@@ -3,6 +3,7 @@ import { copyFileSync, existsSync, readFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { skipWithoutOj } from '../src/core/__tests__/ojBinary';
 import { TauriWebDriver, waitForDriver } from './webdriver';
 
 /**
@@ -21,7 +22,6 @@ import { TauriWebDriver, waitForDriver } from './webdriver';
 const enabled = process.env.OJ_NATIVE_E2E_RUN === '1';
 const root = resolve(import.meta.dir, '..');
 const binary = process.env.OJ_NATIVE_APP ?? resolve(root, 'target', 'debug', process.platform === 'win32' ? 'openjammer.exe' : 'openjammer');
-const ojBuilt = ['release', 'debug'].some((profile) => existsSync(resolve(root, 'core', 'target', profile, 'oj')));
 
 type Status = { state: string; pid?: number; patch: string; door?: { url: string; word: string } };
 
@@ -60,7 +60,9 @@ afterAll(async () => {
     if (dir) await rm(dir, { recursive: true, force: true });
 });
 
-describe.skipIf(!enabled || !ojBuilt || process.platform !== 'linux')('the desktop app on the new core', () => {
+// Under OJ_REQUIRED=1 (CI's "App on the core" job), an enabled run without a
+// built `oj` fails instead of skipping.
+describe.skipIf(!enabled || process.platform !== 'linux' || skipWithoutOj())('the desktop app on the new core', () => {
     test('serves the patch, survives an engine crash, and takes the engine with it when killed', async () => {
         expect(existsSync(binary)).toBe(true);
         dir = await mkdtemp(join(tmpdir(), 'openjammer-core-mode-'));

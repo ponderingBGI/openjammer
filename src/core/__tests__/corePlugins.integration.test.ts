@@ -22,12 +22,18 @@ import { useCoreRuntime } from '../coreRuntime';
 import { coreBrowserItems } from '../../components/Plugins/coreBrowser';
 import { coreBenchCards } from '../../components/Bench/coreBench';
 import { NodeSocket } from './nodeSocket';
+import { engineEnv, OJ, skipWithoutOj } from './ojBinary';
+import './kindsRun';
 
-const CORE = join(process.cwd(), 'core');
-const OJ = ['target/release/oj', 'target/debug/oj'].map((path) => join(CORE, path)).find((path) => existsSync(path));
 const HOST = OJ && join(dirname(OJ), 'oj-plughost');
 const PLUGINS = OJ && join(dirname(OJ), process.platform === 'darwin' ? 'liboj_plugtest.dylib' : 'liboj_plugtest.so');
-const READY = Boolean(OJ && HOST && PLUGINS && existsSync(HOST) && existsSync(PLUGINS) && process.platform === 'linux');
+// The plugins are hosted on Linux only here; elsewhere this file does not apply.
+const SKIP =
+    process.platform !== 'linux' ||
+    skipWithoutOj(
+        Boolean(OJ && HOST && PLUGINS && existsSync(HOST) && existsSync(PLUGINS)),
+        '`oj`, `oj-plughost` and the test plugins beside each other: `cd core && cargo build -p oj -p oj-plughost -p oj-plugtest`',
+    );
 
 const MANY = 'clap.org.openjammer.test.many';
 const CRASH = 'clap.org.openjammer.test.crash';
@@ -43,7 +49,7 @@ async function until<T>(what: string, read: () => T | undefined | false | null, 
     }
 }
 
-describe.skipIf(!READY)('hosted plugins from the page, on a real engine', () => {
+describe.skipIf(SKIP)('hosted plugins from the page, on a real engine', () => {
     let dir = '';
     let engine: ChildProcess | null = null;
     let session: CoreSession;
@@ -57,7 +63,7 @@ describe.skipIf(!READY)('hosted plugins from the page, on a real engine', () => 
         const patch = join(dir, 'song.oj');
         writeFileSync(patch, 'node osc audio.sine freq=440\nnode out audio.out\nwire osc.audio -> out.audio\n');
         // Only its own folder is scanned (`OJ_CLAP_DIRS`), never the plugins installed on this computer.
-        const env: NodeJS.ProcessEnv = { ...process.env, HOME: join(dir, 'home'), OJ_PLUGINS: join(dir, 'index'), OJ_CLAP_DIRS: join(dir, 'clap'), OJ_PLUGHOST: HOST!, OJ_STORE: '', OJ_BLOBS: '' };
+        const env = engineEnv({ HOME: join(dir, 'home'), OJ_PLUGINS: join(dir, 'index'), OJ_CLAP_DIRS: join(dir, 'clap'), OJ_PLUGHOST: HOST!, OJ_STORE: '', OJ_BLOBS: '' });
         delete env.DISPLAY;
         delete env.OJ_TRUST;
         engine = spawn(OJ!, ['serve', patch, '--ws', '127.0.0.1:0', '--device', 'null', '--latency', '40', '--muted'], { cwd: dir, env, stdio: 'ignore' });
