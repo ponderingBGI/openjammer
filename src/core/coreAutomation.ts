@@ -91,7 +91,7 @@ export function laneSets(lane: AutomationLane, trackName: string): Array<[string
     ];
 }
 
-/** Why a lane's target is not heard, in words for the lane's pill, or null when it is. */
+/** Why a lane's target is not heard, or null when it is: a short word for the lane's pill, then after a colon the rest for its hover hint. */
 export function laneTrouble(patch: CoreDoc, kinds: ReadonlyMap<string, Kind>, target: string): string | null {
     if (target === 'gain' || target === 'pan') return null;
     let node: string;
@@ -99,13 +99,13 @@ export function laneTrouble(patch: CoreDoc, kinds: ReadonlyMap<string, Kind>, ta
     try {
         [node, port] = splitRef(target);
     } catch {
-        return 'Not an input';
+        return 'Not an input: this lane names no node.port';
     }
     const kind = kinds.get(patch.nodes.get(node)?.kind ?? '');
     const input = kind?.in.find((p) => p.name === port);
-    if (!patch.nodes.has(node)) return 'Node gone';
-    if (!input || input.flow !== 'value' || input.type !== 'number') return 'Not a number input';
-    if (patch.wires.has(target)) return 'Wired: the wire wins';
+    if (!patch.nodes.has(node)) return 'Gone: its node is not in the patch';
+    if (!input || input.flow !== 'value' || input.type !== 'number') return 'Not a number: this lane moves only a number value input';
+    if (patch.wires.has(target)) return 'Wired: the wire wins, so this lane is not heard';
     return null;
 }
 

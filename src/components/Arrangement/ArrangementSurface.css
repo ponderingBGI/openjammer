@@ -947,7 +947,7 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
 /* An Off lane is drawn, edited and kept, but not played: the line steps back. */
 .arrangement-automation__field.is-off .arrangement-automation__curve path { stroke-dasharray: 4 3; opacity: 0.55; }
 .arrangement-automation__field.is-off .arrangement-automation__point { opacity: 0.7; }
-.oj-status-pill.arrangement-automation__status { position: absolute; z-index: 3; top: 4px; right: 8px; max-width: calc(100% - 16px); pointer-events: none; }
+.oj-status-pill.arrangement-automation__status { position: absolute; z-index: 3; top: 4px; right: 8px; max-width: calc(100% - 16px); cursor: default; }
 .arrangement-automation__range {
     position: absolute;
     z-index: 1;

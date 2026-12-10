@@ -146,9 +146,9 @@ describe('what a lane can move on the core', () => {
         ] };
         const params = coreTrackParams(PATCH, KINDS, track);
         expect(params.find((p) => p.ref === 'other.cutoff')?.status).toBeUndefined();
-        expect(params.find((p) => p.ref === 'lead-out.volume')?.status).toBe('Wired: the wire wins');
-        expect(params.find((p) => p.ref === 'gone.cutoff')?.status).toBe('Node gone');
-        expect(laneTrouble(PATCH, KINDS, 'lead-lp.audio')).toBe('Not a number input');
+        expect(params.find((p) => p.ref === 'lead-out.volume')?.status).toBe('Wired: the wire wins, so this lane is not heard');
+        expect(params.find((p) => p.ref === 'gone.cutoff')?.status).toBe('Gone: its node is not in the patch');
+        expect(laneTrouble(PATCH, KINDS, 'lead-lp.audio')).toBe('Not a number: this lane moves only a number value input');
         expect(laneTrouble(PATCH, KINDS, 'gain')).toBeNull();
     });
 
