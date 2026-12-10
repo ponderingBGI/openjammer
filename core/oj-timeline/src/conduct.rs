@@ -135,6 +135,41 @@ struct Level {
     heard: bool,
 }
 
+/// A track's place in the mix, as the song gives it ([`Conductor::mix`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Mix {
+    /// Its level, from 0 to 4: 1 is as it is.
+    pub gain: f32,
+    /// Where it sits in stereo, from -1 (left) to 1 (right).
+    pub pan: f32,
+    /// Whether it is not heard: muted, or another track is soloed.
+    pub muted: bool,
+}
+
+impl Mix {
+    /// The level it is heard at: its gain, or 0 when it is not heard. One
+    /// value for a gain stage that has no mute of its own, such as the
+    /// `audio.gain` a track's strip puts on its own sound before it joins a
+    /// bus that other sounds share.
+    pub fn level(&self) -> f32 {
+        if self.muted {
+            0.0
+        } else {
+            self.gain
+        }
+    }
+}
+
+impl Default for Mix {
+    fn default() -> Mix {
+        Mix {
+            gain: 1.0,
+            pan: 0.0,
+            muted: false,
+        }
+    }
+}
+
 /// What a recording track put down, in beats from the start of the song.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Mark {
@@ -674,6 +709,25 @@ impl Conductor {
     /// Whether a transport stopped the recording since this was last asked.
     pub fn stopped_recording(&mut self) -> bool {
         std::mem::take(&mut self.stopped)
+    }
+
+    /// The mix the song gives the track node `node`: its gain (0 to 4),
+    /// its pan (-1 to 1) and whether it is muted, by its own `mute` or
+    /// because another track is soloed and it is not. The node gives them
+    /// on its `gain`, `pan` and `muted` outputs, which a page wires to the
+    /// `audio.out` and `audio.pan` its sound goes through, so that what is
+    /// heard after the instrument (a tail, what is played in live) follows
+    /// the mix too. A node whose id is no track of the song is as it is:
+    /// gain 1, pan 0, not muted.
+    pub fn mix(&self, node: &str) -> Mix {
+        match self.song.tracks.get(node) {
+            Some(track) => Mix {
+                gain: track.gain,
+                pan: track.pan,
+                muted: !track.audible,
+            },
+            None => Mix::default(),
+        }
     }
 
     /// Whether the track node `node` is recording a pass now.

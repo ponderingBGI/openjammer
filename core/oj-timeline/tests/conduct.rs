@@ -1108,6 +1108,50 @@ fn a_gain_changed_while_its_clip_plays_moves_there_without_a_jump() {
 }
 
 #[test]
+fn a_track_node_gives_the_mix_the_song_keeps() {
+    use oj_timeline::Mix;
+    let text = "node a track gain=0.25 pan=0.5\nnode b track solo=1\nnode c track solo=1 mute=1\n";
+    let song = oj_timeline::Song::from_patch(&oj_core::Patch::parse(text).unwrap());
+    let mut conductor = oj_timeline::Conductor::new();
+    conductor.set_song(song);
+    let mix = |node: &str| conductor.mix(node);
+    // a is left out by b's solo, at its own gain and pan still.
+    assert_eq!(
+        mix("a"),
+        Mix {
+            gain: 0.25,
+            pan: 0.5,
+            muted: true
+        }
+    );
+    assert_eq!(
+        mix("b"),
+        Mix {
+            gain: 1.0,
+            pan: 0.0,
+            muted: false
+        }
+    );
+    // Muted and soloed: muted.
+    assert!(mix("c").muted);
+    // The level a gain stage is driven by: the gain while heard, else 0.
+    assert_eq!(mix("a").level(), 0.0);
+    assert_eq!(mix("b").level(), 1.0);
+    assert_eq!(
+        Mix {
+            gain: 0.25,
+            pan: 0.0,
+            muted: false
+        }
+        .level(),
+        0.25
+    );
+    // No track of the song: as it is.
+    assert_eq!(mix("nobody"), Mix::default());
+    assert!(!Mix::default().muted && Mix::default().gain == 1.0);
+}
+
+#[test]
 fn two_clips_of_one_sound_from_one_tick_keep_their_own_gains() {
     // Two clips on one layer, the same sound from the same tick: they play
     // together, each at its own gain. The silent one adds nothing.

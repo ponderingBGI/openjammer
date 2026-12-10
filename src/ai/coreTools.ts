@@ -578,8 +578,6 @@ function timeline(call: AgentToolCall, binding: CoreGraphBinding): AppliedToolRe
 
 /** Timeline verbs and operations the song on the core does not hold: they would answer ok and change nothing that plays. */
 const VERBS_NOT_ON_CORE: Record<string, string> = {
-    setTrackGain: CORE_SONG_LACKS.mixer,
-    setTrackPan: CORE_SONG_LACKS.mixer,
     setClipEnvelope: CORE_SONG_LACKS.envelope,
     addAutomationLane: CORE_SONG_LACKS.automation,
     removeAutomationLane: CORE_SONG_LACKS.automation,
@@ -591,8 +589,6 @@ const VERBS_NOT_ON_CORE: Record<string, string> = {
     setAutomationLaneInterp: CORE_SONG_LACKS.automation,
 };
 const OPS_NOT_ON_CORE: Record<string, string> = {
-    setTrackGain: CORE_SONG_LACKS.mixer,
-    setTrackPan: CORE_SONG_LACKS.mixer,
     setAutomationPoints: CORE_SONG_LACKS.automation,
     moveAutomationPoints: CORE_SONG_LACKS.automation,
     setAutomationRange: CORE_SONG_LACKS.automation,
