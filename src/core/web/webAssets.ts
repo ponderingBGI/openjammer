@@ -103,6 +103,22 @@ export function readIndex(text: string): WebIndex {
     return index;
 }
 
+/**
+ * Why a kind may not run in a page, or null when it may: it names a program
+ * to run beside the engine (`worker`), or asks to reach outside itself
+ * (`needs`, such as `needs net`). Those kinds stay out of the page: the
+ * staging leaves them out, `bun run check:core-web` refuses a folder that
+ * holds one, and the page refuses an index that lists one.
+ */
+export function reachesOutside(manifest: string): string | null {
+    for (const line of manifest.split('\n')) {
+        const words = line.trim().split(/\s+/);
+        if (words[0] === 'worker') return 'it runs a worker program';
+        if (words[0] === 'needs') return `it needs ${words.slice(1).join(' ') || 'something outside itself'}`;
+    }
+    return null;
+}
+
 /** Why a page will not run an engine of another build than its own. */
 export const OTHER_BUILD = 'this page and the engine it found are of different builds: reload the page';
 
@@ -163,6 +179,8 @@ export async function loadBundle(base: string, example: string, fetcher: Fetcher
                     kind.inside ? checked(base, fetcher, kind.inside).then(decode) : Promise.resolve(undefined),
                     kind.module ? checked(base, fetcher, kind.module) : Promise.resolve(undefined),
                 ]);
+                const outside = reachesOutside(manifest);
+                if (outside) throw new Error(`${kind.id}: ${outside}, and a page runs no such kind`);
                 return { id: kind.id, manifest, ...(inside !== undefined ? { inside } : {}), ...(module ? { module } : {}) };
             }),
         ),

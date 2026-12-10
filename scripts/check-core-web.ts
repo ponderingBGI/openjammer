@@ -5,18 +5,20 @@
  * files of the shapes a page fetches, each one's bytes hash to what the index
  * says, the first example loads, and nothing is in the folder that the index
  * does not list (a file nobody checks would be served all the same). The
- * engine module must compile.
+ * engine module must compile, and no kind may run a worker program or reach
+ * outside itself (`needs`).
  *
- *   bun run check:core-web
+ *   bun run check:core-web [folder]
  *
  * Exits 1, and says which file, on any difference.
  */
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
-import { loadBundle, loadExample, readIndex, type Fetcher } from '../src/core/web/webAssets';
+import { loadBundle, loadExample, reachesOutside, readIndex, type Fetcher } from '../src/core/web/webAssets';
 
-const out = resolve(import.meta.dir, '..', 'public', 'core-web');
+// The staged folder; another (a test's copy) when named.
+const out = resolve(process.argv[2] ?? join(import.meta.dir, '..', 'public', 'core-web'));
 
 function fail(message: string): never {
   console.error(`[core-web] ${message}`);
@@ -62,6 +64,13 @@ const walk = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }
 for (const file of walk(out)) if (file !== 'index.json' && !named.has(file)) differ.push(`${file}: there, not listed`);
 
 if (differ.length) fail(`public/core-web does not match its index:\n  ${differ.join('\n  ')}`);
+
+// No kind that runs a worker program or reaches outside itself (`needs net`, ...): those stay out of a page.
+const outside = index.kinds.flatMap((kind) => {
+  const why = reachesOutside(readFileSync(join(out, kind.manifest.file), 'utf8'));
+  return why ? [`${kind.id}: ${why}`] : [];
+});
+if (outside.length) fail(`public/core-web holds kinds a page may not run:\n  ${outside.join('\n  ')}`);
 
 // As the page loads it: the engine, every kind and the example it starts with.
 const first = index.examples[0]?.name;

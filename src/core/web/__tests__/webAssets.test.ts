@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { PortSocket } from '../portSocket';
 import { decodeUtf8Plain, encodeUtf8Plain } from '../utf8';
-import { OTHER_BUILD, loadBundle, loadExample, readIndex, type Fetcher } from '../webAssets';
+import { OTHER_BUILD, loadBundle, loadExample, reachesOutside, readIndex, type Fetcher } from '../webAssets';
 
 const text = (s: string) => new TextEncoder().encode(s).buffer as ArrayBuffer;
 const hash = (s: string) => createHash('sha256').update(s).digest('hex');
@@ -46,6 +46,23 @@ const FILES = {
     'kinds/audio.saw.wasm': 'saw',
     'examples/wobble.oj': 'node out audio.out',
 };
+
+describe('kinds that reach outside', () => {
+    it('says why a kind that runs a worker or needs anything stays out of a page', () => {
+        expect(reachesOutside('kind audio.saw\nin freq value default=220\nout audio stream')).toBeNull();
+        expect(reachesOutside('kind picture.openai\nclock job\nworker python3 -B worker.py\nneeds net')).toBe('it runs a worker program');
+        expect(reachesOutside('kind x.y\n  needs net\nout v value')).toBe('it needs net');
+        expect(reachesOutside('kind x.y\nneeds env OPENAI_API_KEY')).toBe('it needs env OPENAI_API_KEY');
+        // A word inside a line is not a statement.
+        expect(reachesOutside('kind x.y\nin needs value default=0')).toBeNull();
+    });
+
+    it('refuses an index that lists such a kind, even when every hash is right', async () => {
+        const manifest = 'kind audio.saw\nneeds net';
+        const fetcher = folder({ ...FILES, 'kinds/audio.saw.oj': manifest, 'index.json': index({ kinds: [{ id: 'audio.saw', manifest: { file: 'kinds/audio.saw.oj', sha256: hash(manifest) } }] }) });
+        await expect(loadBundle('base/', 'wobble', fetcher)).rejects.toThrow('audio.saw: it needs net, and a page runs no such kind');
+    });
+});
 
 describe('the engine’s files', () => {
     it('loads what the index lists when every hash is right', async () => {
