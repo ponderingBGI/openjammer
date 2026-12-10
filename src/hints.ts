@@ -66,7 +66,7 @@ export const HINTS = {
 
     // ── Settings rows (their warnings stay on the row) ──────────────────────
     setDensity: { hint: 'How much to show', explain: 'What a fresh canvas shows. Nothing is removed.' },
-    setRedo: { hint: 'Redo setup', explain: 'Asks the three questions again. Your patch stays; Ctrl+Z removes the new rig.' },
+    setRedo: { hint: 'Ask the three questions again', explain: 'Asks the three questions again. Your patch stays; Ctrl+Z removes the new rig.' },
     setOutput: { hint: 'Output', explain: 'Where the engine sends sound.' },
     setInput: { hint: 'Input', explain: 'What Audio In nodes hear.' },
     setMic: { hint: 'Microphone', explain: 'Captures your mic into the engine.' },
@@ -74,6 +74,14 @@ export const HINTS = {
     setClick: { hint: 'Click level', explain: 'How loud the metronome and count-in are.' },
     setVelocity: { hint: 'Key velocity', explain: 'How hard the keys of the computer play.' },
     setInstaller: { hint: 'Download installer', explain: 'For a clean reinstall, another platform, or a stale shortcut.' },
+    setReport: { hint: 'Local log only', explain: 'Copy or save a local log. Nothing is uploaded.' },
+
+    // ── Settings tabs: what each holds (the dialog header no longer says it) ─
+    tabAppearance: { hint: 'Theme and density', explain: 'Theme and how much the instrument shows you by default.' },
+    tabAudio: { hint: 'Devices and latency', explain: 'Devices, latency and the engine restart you choose the moment for.' },
+    tabKeybindings: { hint: 'Every shortcut', explain: 'Every shortcut in OpenJammer, grouped by the surface it plays on.' },
+    tabUpdates: { hint: 'Channel and installers', explain: 'Release channel, automatic updates and manual installers.' },
+    tabAbout: { hint: 'Version and diagnostics', explain: 'Version, diagnostics and the source.' },
 
     // ── Empty node cards: a glyph and two words, the sentence here ──────────
     emptyLooper: { hint: 'Drop audio', explain: 'Record a pass, or drop an audio clip here to start a layer.' },

@@ -1,13 +1,13 @@
 import { Button, Chip } from '@openjammer/oj-ui';
+import { HINTS } from '../../hints';
 import './SettingsPanel.css';
 
 /**
- * Settings -> About. Version, what this thing is, the local-only diagnostics
- * path, and the source. Built from the shared `.oj-set-*` row vocabulary.
+ * Settings -> About. What this thing is, the local-only diagnostics path and
+ * the source, from the shared `.oj-set-*` vocabulary. The version sits once,
+ * in the dialog header.
  */
 export function AboutPanel() {
-    const version = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.0.0-dev';
-
     // Opens the IssueReporter, which assembles a LOCAL diagnostic bundle (the
     // DevLog tail + "copy diagnostics" + "reveal log file"). Nothing is uploaded.
     const reportProblem = () => window.dispatchEvent(new CustomEvent('openjammer:report-issue'));
@@ -20,23 +20,14 @@ export function AboutPanel() {
                     A node instrument you patch while it plays.
                 </p>
                 <div className="oj-set-actions">
-                    <Chip title="Application version">v{version}</Chip>
                     <Chip title="Software licence">AGPL-3.0</Chip>
                 </div>
             </section>
 
             <section className="oj-set-section">
                 <h3 className="oj-set-section__title">Diagnostics</h3>
-                <div className="oj-set-row">
-                    <div className="oj-set-row__text">
-                        <span className="oj-set-row__label">Report a problem</span>
-                        <span className="oj-set-row__desc">
-                            Copy or save a local log. Nothing is uploaded.
-                        </span>
-                    </div>
-                    <div className="oj-set-row__control">
-                        <Button onClick={reportProblem}>Report a problem…</Button>
-                    </div>
+                <div className="oj-set-actions">
+                    <Button hint={HINTS.setReport} onClick={reportProblem}>Report a problem…</Button>
                 </div>
             </section>
 

@@ -366,27 +366,22 @@ export function UpdatesPanel() {
 
             <section className="oj-set-section">
                 <h3 className="oj-set-section__title">Installers</h3>
-                <div className="oj-set-row">
-                    <div className="oj-set-row__text">
-                        <RowLabel words={HINTS.setInstaller}>Download installer</RowLabel>
-                    </div>
-                    <div className="oj-set-row__control">
-                        <Button
-                            variant="secondary"
-                            className="oj-upd-dl"
-                            disabled={manualOpening}
-                            onClick={() => void handleManualDownload()}
-                        >
-                            <IconDownload size={16} aria-hidden="true" />
-                            {manualOpening ? 'Opening…' : `Download ${channelLabel(updateChannel)}`}
-                        </Button>
-                    </div>
+                <div className="oj-set-actions">
+                    <Button
+                        variant="secondary"
+                        className="oj-upd-dl"
+                        hint={HINTS.setInstaller}
+                        disabled={manualOpening}
+                        onClick={() => void handleManualDownload()}
+                    >
+                        <IconDownload size={16} aria-hidden="true" />
+                        {manualOpening ? 'Opening…' : `Download ${channelLabel(updateChannel)}`}
+                    </Button>
                 </div>
 
                 {lastGood && !pinnedVersion && !confirmingRollback && (
                     <div className="oj-set-row">
                         <div className="oj-set-row__text">
-                            <span className="oj-set-row__label">Roll back</span>
                             <span className="oj-set-row__desc">
                                 Restore <code className="oj-upd-ver">{lastGood}</code> and your
                                 projects, settings &amp; AI memory.

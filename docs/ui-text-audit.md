@@ -230,3 +230,30 @@ Numbered, each with my recommendation.
 - The canvas keeps a 56px band under the floating transport pill on a fresh,
   reset or fitted view.
 - Left for the owner: 2, 6, 7, 8, 9, 10.
+
+## Polish: say it once
+
+Two patterns, fixed where found:
+
+- **Settings header sentence** ("Theme and how much the instrument shows you by
+  default.", one per tab): gone from view. Each tab name carries a short hint
+  ("Theme and density", "Devices and latency" and so on) and the full sentence
+  as its explain text.
+- **Appearance > First run:** the row label "Redo setup" beside a "Redo setup"
+  button. Now the section heading and the button; the explanation is the
+  button's hint.
+- **About > Diagnostics:** the label "Report a problem" beside "Report a
+  problem…". Now the heading and the button; "Copy or save a local log.
+  Nothing is uploaded." is its hint (the report dialog says the same up front).
+- **About > OpenJammer:** a second version chip under the one in the dialog
+  header. Removed; the licence chip stays.
+- **Updates > Installers:** the label "Download installer" beside "Download
+  Stable". Now the heading and the button, with the label as its hint.
+- **Updates > Roll back:** the label "Roll back" beside "Roll back…". The label
+  is gone; what it restores stays visible beside the button, because it is a
+  warning.
+
+Checked and kept: the other dialog subtitles say something their title does not
+(the audio-health verdict, the waveform editor's gestures, the issue reporter's
+privacy line, the low-latency guide, which is decision 8). Audio rows name a
+thing ("Microphone") beside an action ("Capture mic"), which is not a repeat.

@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { RowLabel } from './RowLabel';
 import { HINTS } from '../../hints';
-import { Button, Chip, Modal, PanelHeader, SegmentedControl, Swatch, Tabs } from '@openjammer/oj-ui';
+import { Button, Chip, Hint, Modal, PanelHeader, SegmentedControl, Swatch, Tabs } from '@openjammer/oj-ui';
 import { themes, applyTheme, getThemeById, getSavedThemeId, saveThemeId } from '@openjammer/oj-tokens';
 import { KeybindingsPanelSafe } from './KeybindingsPanel';
 import { AudioSettingsPanel } from './AudioSettingsPanel';
@@ -24,22 +24,26 @@ const PERSONAS: { value: Persona; label: string }[] = [
 
 type TabId = 'appearance' | 'audio' | 'keybindings' | 'updates' | 'about';
 
-const TABS: { value: TabId; label: string }[] = [
-    { value: 'appearance', label: 'Appearance' },
-    { value: 'audio', label: 'Audio' },
-    { value: 'keybindings', label: 'Keybindings' },
-    { value: 'updates', label: 'Updates' },
-    { value: 'about', label: 'About' },
-];
-
-/** The one-line orientation under the dialog title, per tab. */
-const TAB_SUBTITLE: Record<TabId, string> = {
-    appearance: 'Theme and how much the instrument shows you by default.',
-    audio: 'Devices, latency and the engine restart you choose the moment for.',
-    keybindings: 'Every shortcut in OpenJammer, grouped by the surface it plays on.',
-    updates: 'Release channel, automatic updates and manual installers.',
-    about: 'Version, diagnostics and the source.',
-};
+/**
+ * The tab name is the only visible word; what the tab holds is its hint (and
+ * its explain-mode text), not a sentence under the dialog title.
+ */
+const TABS: { value: TabId; label: ReactNode }[] = (
+    [
+        ['appearance', 'Appearance', HINTS.tabAppearance],
+        ['audio', 'Audio', HINTS.tabAudio],
+        ['keybindings', 'Keybindings', HINTS.tabKeybindings],
+        ['updates', 'Updates', HINTS.tabUpdates],
+        ['about', 'About', HINTS.tabAbout],
+    ] as const
+).map(([value, name, words]) => ({
+    value,
+    label: (
+        <Hint {...words} describe={false}>
+            <span>{name}</span>
+        </Hint>
+    ),
+}));
 
 /**
  * Settings — one overlay dialog, a vertical tab sidebar, and five calm forms
@@ -87,7 +91,6 @@ export function SettingsPanel({ onClose }: { onClose: () => void }) {
             <div className="oj-settings">
                 <PanelHeader
                     title="Settings"
-                    subtitle={TAB_SUBTITLE[activeTab]}
                     badge={<Chip title="Application version">v{version}</Chip>}
                     onClose={onClose}
                 />
@@ -162,20 +165,16 @@ export function SettingsPanel({ onClose }: { onClose: () => void }) {
 
                                 <section className="oj-set-section">
                                     <h3 className="oj-set-section__title">First run</h3>
-                                    <div className="oj-set-row">
-                                        <div className="oj-set-row__text">
-                                            <RowLabel words={HINTS.setRedo}>Redo setup</RowLabel>
-                                        </div>
-                                        <div className="oj-set-row__control">
-                                            <Button
-                                                onClick={() => {
-                                                    useOnboardingStore.getState().reset();
-                                                    onClose();
-                                                }}
-                                            >
-                                                Redo setup
-                                            </Button>
-                                        </div>
+                                    <div className="oj-set-actions">
+                                        <Button
+                                            hint={HINTS.setRedo}
+                                            onClick={() => {
+                                                useOnboardingStore.getState().reset();
+                                                onClose();
+                                            }}
+                                        >
+                                            Redo setup
+                                        </Button>
                                     </div>
                                 </section>
                             </div>
