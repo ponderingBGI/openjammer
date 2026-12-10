@@ -497,7 +497,7 @@ export function SamplePanel({ node }: { node: GraphNode }) {
                             {missing ? 'Its bytes are not on this computer. Drop the file or choose it.' : `${ref!.name || 'a sample'} is loading`}
                         </p>
                     ) : (
-                        <EmptyCue className="sampler-empty__hint" glyph="⤓" words={HINTS.emptySampler}>or drop</EmptyCue>
+                        <EmptyCue className="sampler-empty__hint" glyph="⤓" words={HINTS.emptySampler} withControl>or drop</EmptyCue>
                     )}
                 </div>
             )}

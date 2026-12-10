@@ -38,6 +38,8 @@ export const HINTS = {
     transportPosition: { hint: 'Position', explain: 'Click to type where to jump.' },
 
     // ── Arrangement and piano roll ──────────────────────────────────────────
+    punch: { hint: 'Punch', keys: 'P', explain: 'Records only inside the punch range.' },
+    punchUnset: { hint: 'Punch', keys: 'P', explain: 'No punch range yet: set one on the ruler.' },
     arrangementTool: { hint: 'Tool' },
     arrangementGrid: { hint: 'Grid', keys: '[ ]', explain: '[ makes the grid coarser, ] finer.' },
     arrangementFollow: { hint: 'Follow', keys: 'F', explain: 'Keeps the playhead in view while it plays.' },
@@ -75,6 +77,7 @@ export const HINTS = {
     aiModel: { hint: 'Model', keys: '/model' },
     aiReasoning: { hint: 'Reasoning', keys: '⇧⇥', explain: 'Tap to cycle how hard the agent thinks.' },
     aiYolo: { hint: 'Toggle YOLO' },
+    aiPrivacy: { hint: 'Runs in the desktop app', explain: 'The agent runs in the OpenJammer desktop app, which drives Pi with your own provider key. Nothing about your session leaves your machine; the browser has no place to run it.' },
     latencyHigh: { hint: 'Latency is high', explain: 'Press for the details.' },
 
     // ── Settings rows (their warnings stay on the row) ──────────────────────

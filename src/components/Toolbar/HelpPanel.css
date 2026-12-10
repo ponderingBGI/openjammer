@@ -26,6 +26,12 @@
     color: var(--text-primary);
 }
 
+/* Over an open dialog: the scrim would blur it, and in explain mode no bubble
+   shows, so the panel stays readable above every dialog (under toasts). */
+.oj-help.is-over-modal {
+    z-index: calc(var(--z-modal) + 1);
+}
+
 .oj-help__head {
     display: flex;
     align-items: center;
