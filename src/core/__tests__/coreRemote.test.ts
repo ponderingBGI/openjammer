@@ -129,6 +129,74 @@ describe('a link to a page on another computer', () => {
         link.end();
     });
 
+    it('asks for a blob its engine lacks at sync once the link is made, so the other side serves it', async () => {
+        // A says what it lacks in its answer to `sync`, before either side has taken the other's history.
+        const a = new FakeEngine();
+        const b = new FakeEngine();
+        a.before = (client, line) => {
+            if (line === 'sync') [...a.clients].find((c) => c.id === client)!.say([`missing blob:${HASH}:kick.wav (read by kick.sample)`]);
+        };
+        b.reply = (line) => (line === `fetch ${HASH}` ? [`blob ${HASH} 4 0 ${toBase64(new Uint8Array([1, 2, 3, 4]))}`] : null);
+        const [one, two] = channelPair();
+        const self = () => createCorePresenceStore().getState().self;
+        const la = new RemoteLink({ door: { url: 'ws://a', word: 'w' }, channel: one, socket: a.connect, self, hold: () => false });
+        const lb = new RemoteLink({ door: { url: 'ws://b', word: 'w' }, channel: two, socket: b.connect, self, hold: () => false });
+        await Promise.all([la.start(), lb.start()]);
+        await until('linked', () => la.current.status === 'linked' && lb.current.status === 'linked');
+        await until('the bytes reach A', () => a.heard.some((h) => h.line.startsWith(`blob ${HASH} 4 0 `)));
+        expect(b.heard.filter((h) => h.line === `fetch ${HASH}`)).toHaveLength(1);
+        expect(lb.current.dropped).toEqual({});
+        la.end();
+    });
+
+    it('serves a blob they asked for before the link was made only once it is, and never for a patch it refused', async () => {
+        const { engine, peer, link } = await (async () => {
+            const engine = new FakeEngine();
+            const [peer, mine] = channelPair();
+            const link = new RemoteLink({ door: { url: 'ws://fake', word: 'w' }, channel: mine, socket: engine.connect, self: () => createCorePresenceStore().getState().self, hold: () => false });
+            await link.start();
+            return { engine, peer, link };
+        })();
+        peer.send('hello 1');
+        peer.send(`missing ${HASH}`);
+        await wait(20);
+        expect(engine.heard.some((h) => h.line.startsWith('fetch'))).toBe(false);
+        peer.send('synced');
+        await until('served once linked', () => engine.heard.some((h) => h.line === `fetch ${HASH}`));
+        link.end();
+
+        // Two copies that share nothing: what was asked early is never fetched.
+        const other = new FakeEngine();
+        other.before = (client, line) => {
+            if (line === 'sync') [...other.clients].find((c) => c.id === client)!.say(['stamped 1.0@ann node lfo ctl.lfo rate=0.5']);
+        };
+        const [peer2, mine2] = channelPair();
+        const refused = new RemoteLink({ door: { url: 'ws://fake', word: 'w' }, channel: mine2, socket: other.connect, self: () => createCorePresenceStore().getState().self, hold: () => false });
+        await refused.start();
+        peer2.send('hello 1');
+        peer2.send(`missing ${HASH}`);
+        peer2.send('stamped 9.0@zed node q ctl.lfo');
+        peer2.send('synced');
+        await until('refused', () => refused.current.status === 'refused');
+        await wait(20);
+        expect(other.heard.some((h) => h.line.startsWith('fetch'))).toBe(false);
+    });
+
+    it('merges a patch edit and a layout edit that share a stamp, either way', async () => {
+        // The engine keeps the patch's log and the layout's with clocks of their own.
+        const { peer, said, link, toEngine, socket } = await linked(false);
+        peer.send('stamped 9.0@bob node a ctl.lfo');
+        peer.send('layout stamped 9.0@bob node a place x=1 y=2');
+        await until('both merged', () => link.current.received === 2);
+        expect(toEngine()).toEqual(expect.arrayContaining(['merge 9.0@bob node a ctl.lfo', 'layout merge 9.0@bob node a place x=1 y=2']));
+        socket().say(['layout stamped 9.1@ann node lfo place x=3 y=4']);
+        await until('ours sent', () => said.includes('layout stamped 9.1@ann node lfo place x=3 y=4'));
+        peer.send('stamped 9.1@ann node b ctl.lfo');
+        await until('theirs merged', () => toEngine().includes('merge 9.1@ann node b ctl.lfo'));
+        expect(link.current.dropped).toEqual({});
+        link.end();
+    });
+
     it('says their presence on to its engine marked remote, and says when they leave', async () => {
         const { peer, link, toEngine } = await linked();
         peer.send('here name="Bob" colour=#00ff00 at=1,2 view=- chosen=-');

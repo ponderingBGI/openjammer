@@ -30,6 +30,7 @@
  * - their live edits: {@link EDITS_PER_SECOND} a second, in bursts of up to
  *   {@link EDIT_BURST}; more are dropped and counted;
  * - their presence: said on at most every {@link PRESENCE_EVERY_MS} ms, the newest kept;
+ * - blobs they ask for before the link is made: at most {@link EARLY_ASKS}, served once it is;
  * - bytes they send: only of blobs this engine said `missing`, in order, at most
  *   {@link BLOB_BYTES_IN} in all (the engine's own limit for one blob);
  * - bytes this side sends: each blob at most {@link BLOB_SENDS} times, at most
@@ -71,6 +72,8 @@ export const BLOB_BYTES_OUT = 1024 * 1024 * 1024;
 export const BLOB_SENDS = 3;
 /** How old the kinds may be before a held edit asks for them again (a pin made meanwhile). */
 const KINDS_FRESH_MS = 2000;
+/** The most blobs they may ask for before the link is made; each is served once it is. */
+export const EARLY_ASKS = 1024;
 
 /** Why the two copies cannot be linked: they share no edit. */
 export const UNRELATED = 'These are two different patches: they share no edit, so linking them would put the nodes of each into the other. To work together, one of you sends the other the patch with its log (song.oj and song.oj.log beside it), and you both open that.';
@@ -109,7 +112,12 @@ export class RemoteLink {
     private readonly channel: PeerChannel;
     private state: LinkState = { status: 'connecting', detail: null, peerName: null, held: [], dropped: {}, received: 0, sent: 0 };
     private ended = false;
-    /** Every edit seen either way, by stamp, as written: an edit seen again is skipped, one with a stamp taken is dropped. */
+    /**
+     * Every edit seen either way, by document and stamp, as written: an edit
+     * seen again is skipped, one with a stamp taken is dropped. The patch and
+     * the layout keep their logs with clocks of their own, so the same stamp
+     * can name one edit of each.
+     */
     private readonly known = new Map<string, string>();
     /** The stamps of this engine's patch history, and of theirs, to see whether the two share any. */
     private readonly ourStamps = new Set<string>();
@@ -127,8 +135,10 @@ export class RemoteLink {
     private queue: Promise<void> = Promise.resolve();
     private tokens = EDIT_BURST;
     private tokensAt = Date.now();
-    /** Blobs this engine said it lacks, with what has come of each. */
+    /** Blobs this engine said it lacks, with what has come of each; asked once the link is made. */
     private readonly lacking = new Map<string, { asked: boolean; size: number | null; got: number }>();
+    /** Blobs they asked for before the link was made, served once it is. */
+    private readonly earlyAsks = new Set<string>();
     private bytesIn = 0;
     private bytesOut = 0;
     private readonly sends = new Map<string, number>();
@@ -203,20 +213,34 @@ export class RemoteLink {
     private ours(line: string, layout: boolean): void {
         const edit = parseStamped(line);
         if (!edit) return;
-        const key = stampKey(edit);
         const written = printStamped(edit);
-        this.known.set(key, written);
-        if (!layout && !this.ourHistoryDone) this.ourStamps.add(key);
+        this.known.set(editKey(layout, edit), written);
+        if (!layout && !this.ourHistoryDone) this.ourStamps.add(stampKey(edit));
         this.send({ type: 'edit', layout, edit });
         this.set({ sent: this.state.sent + 1 });
     }
 
-    /** This engine lacks a blob's bytes: ask them, once. */
+    /**
+     * This engine lacks a blob's bytes: ask them, once. Before the link is
+     * made they would not serve it (the engine says what it lacks in its
+     * answer to `sync`, before this side's `synced`), so it is asked when
+     * the link is made.
+     */
     private lack(rest: string): void {
         const missing = parseMissingLine(rest);
-        if (!missing || this.lacking.get(missing.hash)?.asked) return;
-        this.lacking.set(missing.hash, { asked: true, size: null, got: 0 });
-        this.send({ type: 'missing', hash: missing.hash });
+        if (!missing || this.lacking.has(missing.hash)) return;
+        this.lacking.set(missing.hash, { asked: false, size: null, got: 0 });
+        this.ask();
+    }
+
+    /** Ask them for every blob this engine lacks that was not asked for yet, once the link is made. */
+    private ask(): void {
+        if (!this.decided) return;
+        for (const [hash, lacking] of this.lacking) {
+            if (lacking.asked) continue;
+            lacking.asked = true;
+            this.send({ type: 'missing', hash });
+        }
     }
 
     private hear(data: unknown): void {
@@ -259,7 +283,9 @@ export class RemoteLink {
                 return;
             case 'missing':
                 if (this.decided) this.serve(message.hash);
-                else this.dropped('blob');
+                else if (!this.earlyAsks.has(message.hash) && this.earlyAsks.size >= EARLY_ASKS) this.dropped('blob');
+                // Served only if the link is made; nothing is fetched before.
+                else this.earlyAsks.add(message.hash);
                 return;
             case 'blob':
                 this.piece(message);
@@ -293,12 +319,16 @@ export class RemoteLink {
         const history = this.history;
         this.history = [];
         for (const message of history) this.theirs(message);
+        this.ask();
+        const asks = [...this.earlyAsks];
+        this.earlyAsks.clear();
+        for (const hash of asks) this.serve(hash);
         this.sayTheirPresence();
     }
 
     /** One edit of theirs: skipped when seen, held when it brings in a kind not let in, else merged. */
     private theirs(message: Extract<PeerMessage, { type: 'edit' }>): void {
-        const key = stampKey(message.edit);
+        const key = editKey(message.layout, message.edit);
         const written = printStamped(message.edit);
         const seen = this.known.get(key);
         if (seen !== undefined) {
@@ -314,7 +344,7 @@ export class RemoteLink {
             const kind = this.held(message);
             if (kind) {
                 const list = this.heldEdits.get(kind) ?? [];
-                if (list.some((other) => stampKey(other.edit) === key)) return;
+                if (list.some((other) => editKey(other.layout, other.edit) === key)) return;
                 list.push(message);
                 this.heldEdits.set(kind, list);
                 this.set({ held: this.heldList() });
@@ -333,7 +363,7 @@ export class RemoteLink {
     }
 
     private async merge(message: Extract<PeerMessage, { type: 'edit' }>): Promise<void> {
-        const key = stampKey(message.edit);
+        const key = editKey(message.layout, message.edit);
         const written = printStamped(message.edit);
         if (this.known.has(key)) return;
         this.known.set(key, written);
@@ -391,7 +421,7 @@ export class RemoteLink {
     private piece(message: Extract<PeerMessage, { type: 'blob' }>): void {
         const lacking = this.lacking.get(message.hash);
         const fits = this.bytesIn + message.bytes.length <= BLOB_BYTES_IN;
-        if (!lacking || !fits || message.offset !== lacking.got || (lacking.size !== null && lacking.size !== message.size)) {
+        if (!lacking?.asked || !fits || message.offset !== lacking.got || (lacking.size !== null && lacking.size !== message.size)) {
             this.dropped('blob');
             return;
         }
@@ -450,6 +480,11 @@ export class RemoteLink {
         this.session.close();
         this.set({ status, detail });
     }
+}
+
+/** An edit's key in what the link has seen: the document it is of, and its stamp. */
+function editKey(layout: boolean, edit: Extract<PeerMessage, { type: 'edit' }>['edit']): string {
+    return `${layout ? 'layout' : 'patch'} ${stampKey(edit)}`;
 }
 
 /** A `blob` line of the engine (pieces of up to 384 KiB), read for sending on in smaller pieces. */
