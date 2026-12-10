@@ -181,12 +181,13 @@ export const HINTS = {
     reportKinds: { hint: 'Kinds in use', explain: 'How many kinds there are, and which ones the patch uses. Your own kinds are counted, not named.' },
     reportPatch: { hint: 'Counts, not content', explain: 'How many nodes and wires. No values, names or notes, and never the patch’s name.' },
     reportSettings: { hint: 'Latency, keyboard mode', explain: 'Low latency, the chosen latency and devices, and the keyboard mode.' },
-    reportErrors: { hint: 'Faults and errors shown', explain: 'Engine faults, plugin faults, and the errors the app showed in fixed words; the others are counted.' },
+    reportErrors: { hint: 'Faults, errors, warnings', explain: 'Engine and plugin faults, the errors the app showed in fixed words (the others are counted), and the last warning and error lines of the log, cleaned, even with Log off.' },
     reportLog: { hint: 'Last 80 log lines', explain: 'The app’s recent log, with home paths from ~ and keys left out.' },
     reportAll: { hint: 'Every part on or off' },
     reportSend: { hint: 'Opens a GitHub issue', explain: 'Opens a new issue with this text in your browser. You post it there.' },
     reportSendLong: { hint: 'Copies, then opens GitHub', explain: 'Too long for a link: Send copies the report, and you paste it into the issue.' },
     reportCopy: { hint: 'Copy the text' },
+    reportOpenIssue: { hint: 'Opens the issue on GitHub', explain: 'Send could not open it: your browser blocked the new tab, or it was closed.' },
     reportReading: { hint: 'Reading the engine…' },
 } as const satisfies Record<string, HintEntry>;
 

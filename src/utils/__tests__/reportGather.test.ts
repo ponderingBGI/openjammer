@@ -43,7 +43,7 @@ describe('report gathering', () => {
             },
         } as unknown as CoreSession;
         const shape = corePatchShape(session);
-        expect(shape).toEqual({ nodes: 3, wires: 1, used: [['osc.sine', 2]], ownNodes: 1 });
+        expect(shape).toEqual({ nodes: 3, wires: 1, used: [['osc.sine', 2]], ownNodes: 1, ownKinds: 1 });
         expect(JSON.stringify(shape)).not.toContain('secret');
         expect(JSON.stringify(shape)).not.toContain('440');
     });

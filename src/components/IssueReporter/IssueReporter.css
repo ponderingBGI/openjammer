@@ -48,3 +48,15 @@
     grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
     gap: var(--space-xs) var(--space-md);
 }
+
+/* What Send did when the issue did not open: the copy's pill and the link. */
+.issue-send-result {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-sm);
+}
+
+.issue-open {
+    text-decoration: none;
+}

@@ -19,14 +19,15 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Modal, PanelHeader, Field, Input, Textarea, CodeBlock, Button, Callout, Chip, StatusPill, Toggle, type HintEntry } from '@openjammer/oj-ui';
+import { Modal, PanelHeader, Field, Input, Textarea, CodeBlock, Button, Callout, Chip, Hint, StatusPill, Toggle, type HintEntry } from '@openjammer/oj-ui';
 import { useLogStore } from '../../store/logStore';
 import { buildIssueReport } from '../../utils/diagnostics';
 import { REPORT_PART_IDS, REPORT_PART_NAMES, reportParts, type EngineHeard, type ReportPartId } from '../../utils/reportParts';
-import { gatherReportFacts, readEngineHeard, readNativeInfo, type NativeInfo } from '../../utils/reportGather';
+import { gatherReportFacts, readEngineHeard, readHome, readNativeInfo, type HomeRead, type NativeInfo } from '../../utils/reportGather';
 import { isCoreMode } from '../../core/coreSwitch';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { HINTS } from '../../hints';
+import { openExternal } from '../../ai/tauri';
 import './IssueReporter.css';
 
 /** The slice of the Tauri global bridge this LOCAL-only reveal path consumes. */
@@ -70,10 +71,47 @@ async function revealLogFile(): Promise<void> {
     }
 }
 
-/** True in the desktop app, which can say the home folder (`readNativeInfo`). */
+/** True in the desktop app, which can say the home folder (`readHome`). */
 function desktopHome(): boolean {
     if (typeof window === 'undefined') return false;
     return Boolean((window as unknown as { __TAURI__?: { path?: { homeDir?: unknown } } }).__TAURI__?.path?.homeDir);
+}
+
+/** The desktop app's opener (`tauri-plugin-opener`): opens a link in the system browser, never as a popup. */
+function desktopOpener(): ((url: string) => Promise<void>) | null {
+    if (typeof window === 'undefined') return null;
+    return (window as unknown as { __TAURI__?: { opener?: { openUrl?: (url: string) => Promise<void> } } }).__TAURI__?.opener?.openUrl ?? null;
+}
+
+/**
+ * Open a blank tab while the click still counts, so a wait (the clipboard)
+ * cannot get it blocked; `null` when the browser blocked it. It is cut from
+ * this page (`opener`) before anything is loaded in it.
+ */
+function reserveTab(): Window | null {
+    try {
+        const tab = window.open('', '_blank');
+        if (!tab) return null;
+        try {
+            tab.opener = null;
+        } catch {
+            // Already cut off.
+        }
+        return tab;
+    } catch {
+        return null;
+    }
+}
+
+/** Load `url` in a reserved tab; false when there is none, or it was closed meanwhile. */
+function loadTab(tab: Window | null, url: string): boolean {
+    if (!tab || tab.closed) return false;
+    try {
+        tab.location.replace(url);
+        return true;
+    } catch {
+        return false;
+    }
 }
 
 /** Put `text` on the clipboard; false when the browser refused or has none. */
@@ -128,8 +166,11 @@ const PART_HINTS: Record<ReportPartId, HintEntry> = {
     log: HINTS.reportLog,
 };
 
-/** What happened to the last Send of a long report. */
-type LongSend = 'copying' | 'copied' | 'failed' | null;
+/**
+ * What the last Send did, for the report it sent: `copied` is `null` when
+ * the report went by its link; `opened` says whether the issue opened.
+ */
+type Sent = { opening: number; body: string } & ({ copying: true } | { copying: false; copied: boolean | null; opened: boolean });
 
 /** What was read for one opening, kept with what it was read for. */
 interface Read {
@@ -152,8 +193,9 @@ export function IssueReporter() {
     const [opening, setOpening] = useState(0);
     const [copied, setCopied] = useState<'copied' | 'failed' | null>(null);
     const [kept, setKept] = useState<Kept>(loadKept);
-    const [longSend, setLongSend] = useState<LongSend>(null);
+    const [sent, setSent] = useState<Sent | null>(null);
     const [native, setNative] = useState<{ opening: number; info: NativeInfo } | null>(null);
+    const [home, setHome] = useState<{ opening: number; read: HomeRead } | null>(null);
 
     const entries = useLogStore((s) => s.entries);
 
@@ -161,7 +203,7 @@ export function IssueReporter() {
         const onOpen = () => {
             setOpen(true);
             setOpening((n) => n + 1);
-            setLongSend(null);
+            setSent(null);
         };
         window.addEventListener('openjammer:report-issue', onOpen);
         return () => window.removeEventListener('openjammer:report-issue', onOpen);
@@ -179,13 +221,15 @@ export function IssueReporter() {
     const [read, setRead] = useState<Read | null>(null);
     const fresh = read && read.opening === opening && read.session === session && read.status === status ? read : null;
     const nativeIn = native?.opening === opening;
+    const homeIn = home?.opening === opening;
     // Exports wait only for what a kept part needs, and never longer than the
     // engine is given to answer (`readEngineHeard`). In the desktop app they
-    // always wait for the home folder (`readNativeInfo`), whatever is kept:
+    // always wait for the home folder (`readHome`), whatever is kept:
     // every part is cleaned with it.
     const reading =
         (core && session !== null && fresh === null && ENGINE_PARTS.some((id) => kept[id])) ||
-        (!nativeIn && (desktopHome() || NATIVE_PARTS.some((id) => kept[id])));
+        (!homeIn && desktopHome()) ||
+        (!nativeIn && NATIVE_PARTS.some((id) => kept[id]));
     useEffect(() => {
         if (!open || !core || !session) return undefined;
         let alive = true;
@@ -199,6 +243,9 @@ export function IssueReporter() {
     useEffect(() => {
         if (!open) return undefined;
         let alive = true;
+        void readHome().then((read) => {
+            if (alive) setHome({ opening, read });
+        });
         void readNativeInfo().then((info) => {
             if (alive) setNative({ opening, info });
         });
@@ -218,9 +265,10 @@ export function IssueReporter() {
             heard: core && session ? (fresh ? fresh.heard : 'reading') : null,
             native: nativeIn ? native.info : null,
             logs: entries,
+            homeUnknown: homeIn && home.read === 'unread',
         });
         return reportParts(facts);
-    }, [open, core, session, status, detail, desktopEngine, fresh, native, nativeIn, entries]);
+    }, [open, core, session, status, detail, desktopEngine, fresh, native, nativeIn, home, homeIn, entries]);
 
     const patchPath = core ? (desktopEngine?.patch ?? null) : null;
     const report = useMemo(
@@ -249,19 +297,67 @@ export function IssueReporter() {
         });
     }, [report.body]);
 
+    // Send opens the issue: in the desktop app by its opener (no popup, so no
+    // wait can block it); in a browser in a tab reserved in the click, before
+    // the clipboard is waited for. When it did not open, the dialog says so
+    // and offers the issue as a link, and never says it opened. A report too
+    // long for the link that could not be copied opens no issue at all: the
+    // issue would be empty.
     const send = useCallback(async () => {
-        if (!report.long) {
-            setLongSend(null);
-            window.open(report.url, '_blank', 'noopener,noreferrer');
-            return;
+        const { body, url, long } = report;
+        const started = opening;
+        const opener = desktopOpener();
+        const tab = opener ? null : reserveTab();
+        let copied: boolean | null = null;
+        if (long) {
+            setSent({ opening: started, body, copying: true });
+            // Too long for the link: the clipboard carries it. Copy first,
+            // while this page has the focus, then open the issue.
+            copied = await copyText(body);
+            if (!copied) {
+                try {
+                    tab?.close();
+                } catch {
+                    // Already gone.
+                }
+                setSent({ opening: started, body, copying: false, copied: false, opened: false });
+                return;
+            }
         }
-        // Too long for the link: the clipboard carries it. Copy first, while
-        // this page has the focus, then open the issue.
-        setLongSend('copying');
-        const ok = await copyText(report.body);
-        setLongSend(ok ? 'copied' : 'failed');
-        window.open(report.url, '_blank', 'noopener,noreferrer');
-    }, [report]);
+        let opened: boolean;
+        if (opener) {
+            try {
+                await opener(url);
+                opened = true;
+            } catch {
+                opened = false;
+            }
+        } else {
+            opened = loadTab(tab, url);
+        }
+        setSent({ opening: started, body, copying: false, copied, opened });
+    }, [report, opening]);
+
+    // What the last Send did, in this opening, while the report is still the one it sent.
+    const last = sent?.opening === opening && sent.body === report.body ? sent : null;
+    const done = last && !last.copying ? last : null;
+    const openLink = (
+        <Hint {...HINTS.reportOpenIssue}>
+            <a
+                className="oj-btn oj-btn--secondary issue-open"
+                href={report.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={(event) => {
+                    if (!desktopOpener()) return;
+                    event.preventDefault();
+                    void openExternal(report.url);
+                }}
+            >
+                Open the issue
+            </a>
+        </Hint>
+    );
 
     // Desktop-only: whether the local NDJSON log directory can be revealed.
     const canReveal = useMemo(() => canRevealLogFile(), []);
@@ -310,18 +406,26 @@ export function IssueReporter() {
                     </div>
                 </div>
 
-                {report.long && (
-                    <Callout
-                        variant={longSend === 'failed' ? 'danger' : longSend === 'copied' ? 'success' : 'warning'}
-                        title={longSend === 'copied' ? 'Copied' : longSend === 'failed' ? 'Could not copy' : 'Too long for a link'}
-                        role="status"
-                    >
-                        {longSend === 'failed'
-                            ? 'Press Copy, then paste it into the issue.'
-                            : longSend === 'copied'
-                              ? 'Paste it into the issue that opened.'
-                              : 'Send copies it; you paste it into the issue.'}
+                {done?.copied === false ? (
+                    <Callout variant="danger" title="Could not copy" role="status">
+                        <span className="issue-send-result">
+                            Select the report below and copy it.
+                            {openLink}
+                        </span>
                     </Callout>
+                ) : done && !done.opened ? (
+                    <Callout variant="warning" title="The issue did not open" role="status">
+                        <span className="issue-send-result">
+                            {done.copied && <StatusPill status="ok">Copied</StatusPill>}
+                            {openLink}
+                        </span>
+                    </Callout>
+                ) : (
+                    report.long && (
+                        <Callout variant={done?.copied ? 'success' : 'warning'} title={done?.copied ? 'Copied' : 'Too long for a link'} role="status">
+                            {done?.copied ? 'Paste it into the issue that opened.' : 'Send copies it; you paste it into the issue.'}
+                        </Callout>
+                    )
                 )}
 
                 <CodeBlock className="issue-preview" maxHeight="280px" tabIndex={0} aria-label="The report, as it will be sent">

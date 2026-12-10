@@ -23,7 +23,19 @@ const openReporter = () => {
 };
 const part = (name: string) => screen.getByRole('checkbox', { name });
 const ready = () => waitFor(() => expect(screen.getByRole('button', { name: 'Send' })).not.toBeDisabled());
-const sentBody = (spy: ReturnType<typeof vi.spyOn>) => new URL(String(spy.mock.calls.at(-1)![0])).searchParams.get('body');
+/** A tab Send reserves with `window.open`; what it loads is the issue sent. */
+function fakeTab(onLoad?: () => void) {
+    const replace = vi.fn((_url: string) => onLoad?.());
+    return { closed: false, opener: window as unknown, location: { replace } };
+}
+type Tab = ReturnType<typeof fakeTab>;
+const openTab = (tab: Tab | null, onOpen?: () => void) =>
+    vi.spyOn(window, 'open').mockImplementation(() => {
+        onOpen?.();
+        return tab as unknown as Window;
+    });
+const loaded = (tab: Tab) => new URL(String(tab.location.replace.mock.calls.at(-1)![0]));
+const sentBody = (tab: Tab) => loaded(tab).searchParams.get('body');
 
 let clipboard: string[];
 beforeEach(() => {
@@ -92,15 +104,18 @@ describe('IssueReporter', () => {
     });
 
     it('sends and copies exactly the preview', async () => {
-        const opened = vi.spyOn(window, 'open').mockImplementation(() => null);
+        const tab = fakeTab();
+        openTab(tab);
         openReporter();
         await ready();
         fireEvent.change(screen.getByPlaceholderText('Short summary of the problem'), { target: { value: 'No sound' } });
         fireEvent.click(part('Log'));
         fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-        await waitFor(() => expect(opened).toHaveBeenCalledTimes(1));
-        expect(sentBody(opened)).toBe(preview());
-        expect(new URL(String(opened.mock.calls[0]![0])).searchParams.get('title')).toBe('No sound');
+        await waitFor(() => expect(tab.location.replace).toHaveBeenCalledTimes(1));
+        expect(tab.opener).toBeNull();
+        expect(sentBody(tab)).toBe(preview());
+        expect(loaded(tab).searchParams.get('title')).toBe('No sound');
+        expect(screen.queryByText('The issue did not open')).toBeNull();
         fireEvent.click(screen.getByRole('button', { name: 'Copy' }));
         await waitFor(() => expect(clipboard).toEqual([preview()]));
         expect(screen.getByText('Copied')).toBeInTheDocument();
@@ -123,17 +138,17 @@ describe('IssueReporter', () => {
             clipboard.push(text);
             order.push('copied');
         });
-        const opened = vi.spyOn(window, 'open').mockImplementation(() => {
-            order.push('open');
-            return null;
-        });
+        const tab = fakeTab(() => order.push('load'));
+        openTab(tab, () => order.push('reserve'));
         openReporter();
         await ready();
         expect(screen.getByText('Too long for a link')).toBeInTheDocument();
         fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-        await waitFor(() => expect(opened).toHaveBeenCalledTimes(1));
-        expect(order).toEqual(['copying', 'copied', 'open']);
-        expect(sentBody(opened)).toBe(PASTE_BODY);
+        await waitFor(() => expect(tab.location.replace).toHaveBeenCalledTimes(1));
+        // The tab is taken in the click, before the clipboard is waited for;
+        // the issue is loaded in it once the report is copied.
+        expect(order).toEqual(['reserve', 'copying', 'copied', 'load']);
+        expect(sentBody(tab)).toBe(PASTE_BODY);
         await waitFor(() => expect(screen.getByText('Copied')).toBeInTheDocument());
         expect(screen.getByText('Paste it into the issue that opened.')).toBeInTheDocument();
         expect(clipboard).toEqual([preview()]);
@@ -142,27 +157,149 @@ describe('IssueReporter', () => {
         expect(screen.queryByText('Paste it into the issue that opened.')).toBeNull();
     });
 
-    it('says so when the long report cannot be copied', async () => {
+    it('when the long report cannot be copied, opens no empty issue: it says to copy it by hand and offers the issue', async () => {
         for (let i = 0; i < 200; i++) useLogStore.getState().append({ level: 'Info', source: 'Ui', scope: 'app', message: `event ${i} ${'x'.repeat(60)}` });
         (navigator.clipboard.writeText as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error('denied'));
-        vi.spyOn(window, 'open').mockImplementation(() => null);
+        const tab = Object.assign(fakeTab(), { close: vi.fn() });
+        openTab(tab);
         openReporter();
         await ready();
         fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-        await waitFor(() => expect(screen.getByText('Press Copy, then paste it into the issue.')).toBeInTheDocument());
+        await waitFor(() => expect(screen.getByText('Could not copy')).toBeInTheDocument());
+        expect(tab.location.replace).not.toHaveBeenCalled();
+        expect(tab.close).toHaveBeenCalled();
+        expect(screen.getByText('Select the report below and copy it.')).toBeInTheDocument();
+        expect(screen.getByRole('link', { name: 'Open the issue' })).toBeInTheDocument();
+        expect(screen.queryByText(/opened/)).toBeNull();
+    });
+
+    it('keeps a Send of an earlier opening out of the next one', async () => {
+        for (let i = 0; i < 200; i++) useLogStore.getState().append({ level: 'Info', source: 'Ui', scope: 'app', message: `event ${i} ${'x'.repeat(60)}` });
+        let finish: () => void = () => {};
+        (navigator.clipboard.writeText as ReturnType<typeof vi.fn>).mockImplementationOnce(
+            (text: string) =>
+                new Promise<void>((resolve) => {
+                    finish = () => {
+                        clipboard.push(text);
+                        resolve();
+                    };
+                }),
+        );
+        openTab(fakeTab());
+        openReporter();
+        await ready();
+        fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+        fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+        act(() => {
+            fireEvent(window, new CustomEvent('openjammer:report-issue'));
+        });
+        await ready();
+        await act(async () => {
+            finish();
+        });
+        expect(screen.getByText('Too long for a link')).toBeInTheDocument();
+        expect(screen.queryByText('Copied')).toBeNull();
+        expect(screen.queryByText('Paste it into the issue that opened.')).toBeNull();
     });
 
     it('keeps a very long title within a link', async () => {
-        const opened = vi.spyOn(window, 'open').mockImplementation(() => null);
+        const tab = fakeTab();
+        openTab(tab);
         openReporter();
         await ready();
         fireEvent.change(screen.getByPlaceholderText('Short summary of the problem'), { target: { value: 'é'.repeat(3000) } });
         fireEvent.click(part('All'));
         fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-        await waitFor(() => expect(opened).toHaveBeenCalledTimes(1));
-        const url = String(opened.mock.calls[0]![0]);
+        await waitFor(() => expect(tab.location.replace).toHaveBeenCalledTimes(1));
+        const url = String(tab.location.replace.mock.calls[0]![0]);
         expect(url.length).toBeLessThan(MAX_ISSUE_URL);
         expect(new URL(url).searchParams.get('title')).toHaveLength(MAX_TITLE);
+    });
+
+    describe('when the issue does not open', () => {
+        const longLog = () => {
+            for (let i = 0; i < 200; i++) useLogStore.getState().append({ level: 'Info', source: 'Ui', scope: 'app', message: `event ${i} ${'x'.repeat(60)}` });
+        };
+        const openLink = () => screen.getByRole('link', { name: 'Open the issue' });
+
+        it('a blocked tab for a long report: copied, never "opened", and the issue as a link', async () => {
+            longLog();
+            openTab(null);
+            openReporter();
+            await ready();
+            fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+            await waitFor(() => expect(screen.getByText('The issue did not open')).toBeInTheDocument());
+            expect(clipboard).toEqual([preview()]);
+            expect(screen.getByText('Copied')).toBeInTheDocument();
+            expect(screen.queryByText('Paste it into the issue that opened.')).toBeNull();
+            expect(openLink()).toHaveAttribute('href', expect.stringContaining('github.com'));
+            expect(new URL(openLink().getAttribute('href')!).searchParams.get('body')).toBe(PASTE_BODY);
+            expect(openLink()).toHaveAttribute('rel', 'noopener noreferrer');
+            expect(openLink()).not.toHaveAttribute('title');
+        });
+
+        it('a blocked tab for a long report that could not be copied says to copy it, and offers the issue', async () => {
+            longLog();
+            (navigator.clipboard.writeText as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error('denied'));
+            openTab(null);
+            openReporter();
+            await ready();
+            fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+            await waitFor(() => expect(screen.getByText('Could not copy')).toBeInTheDocument());
+            expect(screen.getByText('Select the report below and copy it.')).toBeInTheDocument();
+            expect(openLink()).toBeInTheDocument();
+        });
+
+        it('a blocked tab for a short report offers the issue with the report in it', async () => {
+            openTab(null);
+            openReporter();
+            await ready();
+            fireEvent.click(part('Log'));
+            fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+            await waitFor(() => expect(screen.getByText('The issue did not open')).toBeInTheDocument());
+            expect(new URL(openLink().getAttribute('href')!).searchParams.get('body')).toBe(preview());
+            expect(screen.queryByText('Copied')).toBeNull();
+        });
+
+        it('a tab closed while the report was copied is not said to have opened', async () => {
+            longLog();
+            const tab = fakeTab();
+            (navigator.clipboard.writeText as ReturnType<typeof vi.fn>).mockImplementation(async (text: string) => {
+                tab.closed = true;
+                clipboard.push(text);
+            });
+            openTab(tab);
+            openReporter();
+            await ready();
+            fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+            await waitFor(() => expect(screen.getByText('The issue did not open')).toBeInTheDocument());
+            expect(tab.location.replace).not.toHaveBeenCalled();
+            expect(screen.queryByText('Paste it into the issue that opened.')).toBeNull();
+        });
+
+        it('in the desktop app, opens the issue in the system browser, with no popup, and says so when it cannot', async () => {
+            const openUrl = vi.fn(async (_url: string) => {});
+            (window as unknown as { __TAURI__?: unknown }).__TAURI__ = { opener: { openUrl } };
+            const popup = openTab(null);
+            try {
+                openReporter();
+                await ready();
+                fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+                await waitFor(() => expect(openUrl).toHaveBeenCalledTimes(1));
+                expect(popup).not.toHaveBeenCalled();
+                expect(new URL(openUrl.mock.calls[0]![0]).searchParams.get('body')).toBe(preview());
+                expect(screen.queryByText('The issue did not open')).toBeNull();
+
+                openUrl.mockRejectedValueOnce(new Error('refused'));
+                fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+                await waitFor(() => expect(screen.getByText('The issue did not open')).toBeInTheDocument());
+                fireEvent.click(openLink());
+                expect(openUrl).toHaveBeenCalledTimes(3);
+                expect(popup).not.toHaveBeenCalled();
+            } finally {
+                delete (window as unknown as { __TAURI__?: unknown }).__TAURI__;
+            }
+        });
     });
 
     it('quotes only errors shown in fixed words, and counts the rest', async () => {
@@ -221,6 +358,44 @@ describe('IssueReporter', () => {
             delete (window as unknown as { __TAURI__?: unknown }).__TAURI__;
             setKnownHome(null);
         }
+    });
+
+    describe('in the desktop app', () => {
+        const desktop = (bridge: Record<string, unknown>) => {
+            (window as unknown as { __TAURI__?: unknown }).__TAURI__ = bridge;
+        };
+        afterEach(() => {
+            delete (window as unknown as { __TAURI__?: unknown }).__TAURI__;
+            setKnownHome(null);
+        });
+
+        it('exports the Log alone once the home folder is read, without waiting for the rest', async () => {
+            localStorage.setItem(REPORT_PARTS_KEY, JSON.stringify({ ...Object.fromEntries(['app', 'system', 'engine', 'audio', 'midi', 'plugins', 'kinds', 'patch', 'settings', 'errors'].map((id) => [id, false])) }));
+            desktop({ path: { homeDir: async () => '/home/quinn' }, core: { invoke: () => new Promise(() => {}) } });
+            useLogStore.getState().append({ level: 'Info', source: 'Ui', scope: 'audio', message: 'quinn opened the mixer' });
+            openReporter();
+            await ready();
+            expect(preview()).toContain('opened the mixer');
+            expect(preview()).not.toContain('quinn');
+        });
+
+        it('still waits for the rest when App or System is kept', async () => {
+            desktop({ path: { homeDir: async () => '/home/quinn' }, core: { invoke: () => new Promise(() => {}) } });
+            openReporter();
+            await act(async () => {
+                await new Promise((resolve) => setTimeout(resolve, 50));
+            });
+            expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
+        });
+
+        it('when the home folder cannot be read, leaves out the log lines and says so', async () => {
+            desktop({ path: { homeDir: async () => Promise.reject(new Error('no home')) } });
+            useLogStore.getState().append({ level: 'Error', source: 'Ui', scope: 'audio', message: 'quinn opened the mixer' });
+            openReporter();
+            await ready();
+            expect(preview()).not.toContain('quinn');
+            expect(preview()).toContain('left out: the home folder could not be read');
+        });
     });
 
     it('closes on Escape', async () => {
