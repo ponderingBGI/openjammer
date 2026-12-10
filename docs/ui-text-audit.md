@@ -290,3 +290,17 @@ Left as they are:
   a warning, so it stays visible.
 - The audio-health verdict detail lines: they say what to do.
 - `NodeShell`/`PanelHeader`/`Callout` `title`s are headings, not tooltips.
+
+## Review round 1 (PR 229)
+
+- **Explain panel over dialogs:** with explain on, bubbles step aside for the
+  panel, which sat under a dialog's scrim. The panel now rises above every
+  open oj-ui `Modal` (under toasts), so it stays the one place to read.
+- **Hints reached by keyboard:** a label is not a tab stop, so its hint never
+  heard focus. A settings row's hint now shows when the keyboard reaches the
+  row's control; the Settings tabs carry their hint on the tab itself; the
+  sampler's empty cue speaks when its "Load audio…" button is focused. No
+  ARIA was added: the words were in the page for a screen reader already.
+  Left: About's Kinds row and the empty cues on the looper, instrument and
+  pads have no control of their own to focus (dropping and wiring are pointer
+  acts); their sentence is in the page for a screen reader.
