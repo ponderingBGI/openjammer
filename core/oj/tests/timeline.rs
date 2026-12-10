@@ -2029,3 +2029,72 @@ fn a_change_of_a_tracks_level_on_a_bus_does_not_click() {
     let last = end[end.len() - 1];
     assert!((last - level).abs() < 1e-3, "{last}");
 }
+
+/// Render [`BUSED`] as [`bused`] does, with both tracks at their song's mix
+/// and `lanes` (whole `automation` nodes) in the song: the bus's sound.
+fn bused_lanes(name: &str, lanes: &str) -> Vec<f32> {
+    let scratch = Scratch::new(name);
+    let path = scratch.write("p.oj", BUSED);
+    let (loud, soft) = (steady(&path, 0.5), steady(&path, 0.25));
+    scratch.write(
+        "p.oj.song",
+        &format!(
+            "node song song ppq=960\nnode a track\nnode b track\n\
+             node sa audio sound={loud} frames=48000 rate=48000 channels=1\n\
+             node sb audio sound={soft} frames=48000 rate=48000 channels=1\n\
+             node ca clip track=\"a\" source=\"sa\" at=0 len=1920\n\
+             node cb clip track=\"b\" source=\"sb\" at=0 len=1920\n{lanes}"
+        ),
+    );
+    let loaded = oj::load(&path, &[]).unwrap();
+    let done = oj::render(&loaded, 1.0, RATE).unwrap();
+    assert!(done.notes.is_empty(), "{:?}", done.notes);
+    assert_eq!(done.channels, 1);
+    done.samples
+}
+
+#[test]
+fn a_lane_of_a_tracks_gain_moves_its_strip_on_a_bus_and_the_strip_does_not_fight_it() {
+    let close = |got: f32, want: f32| assert!((got - want).abs() < 1e-3, "{got} is not {want}");
+    let (a, b) = (0.5 * MIDDLE, 0.25);
+    let minus6 = 0.501_187_2f32;
+    // A lane of a's gain: -6 dB, then 0 dB from beat 1 (frame 24,000). It
+    // moves the track node's `gain`, so its `level`, which the strip's
+    // `audio.gain` follows at its own pace: b stays as it was.
+    let got = bused_lanes(
+        "bus-lane",
+        "node l automation track=\"a\" target=\"gain\" points=\"0:-6 960:0\"\n",
+    );
+    close(got[12_000], a * minus6 + b);
+    close(got[23_999], a * minus6 + b);
+    // The step glides over 10 ms (480 frames), as a fader does, then holds.
+    assert!(
+        got[24_100] > a * minus6 + b + 1e-3 && got[24_100] < a + b - 1e-3,
+        "{}",
+        got[24_100]
+    );
+    close(got[25_000], a + b);
+    // A lane of the strip's own gain input is not heard: the track's
+    // `level` is wired to it, and a wire wins. Only the track's mix moves it.
+    let got = bused_lanes(
+        "bus-lane-wired",
+        "node l automation track=\"a\" target=\"a-gain.gain\" points=\"0:0\"\n",
+    );
+    close(got[12_000], a + b);
+    // Both: the track's lane is heard, the wired one is not.
+    let got = bused_lanes(
+        "bus-lane-both",
+        "node l automation track=\"a\" target=\"gain\" points=\"0:-6\"\n\
+         node m automation track=\"a\" target=\"a-gain.gain\" points=\"0:4\"\n",
+    );
+    close(got[12_000], a * minus6 + b);
+    // A lane of a's pan moves its strip's pan: hard right puts all of a's
+    // 0.5 on the right and none on the left, and the one-channel bus hears
+    // the mean of the two sides, so a gives 0.25 where it gave 0.354 in the
+    // middle; b is as it was.
+    let got = bused_lanes(
+        "bus-lane-pan",
+        "node l automation track=\"a\" target=\"pan\" points=\"0:1\"\n",
+    );
+    close(got[12_000], 0.5 / 2.0 + b);
+}

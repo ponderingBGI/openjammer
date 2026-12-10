@@ -90,6 +90,10 @@ mode); a lane set Off, or taken away, gives the input back the value it holds on
 A wire wins over a lane: a lane of a wired input is not heard, the lane says "Wired" on a
 tinted pill (why is its hover hint), and `oj check` notes it. An Off lane is drawn with a
 dashed line and says "Off" on the same pill. Two lanes of one input: the first by id plays.
+A lane of a track's gain or pan moves the track node's `gain`, `level` and `pan`, so the
+track's strip follows it wherever the strip is (an output of its own, or a pan and gain before
+a shared bus), at the strip's own pace; the strip's inputs are wired from the track node, so
+the parameter menu does not offer them and a lane of one is not heard.
 
 Not on the core: writing automation while playing (Write, Touch, Latch: the states are kept
 in the song, Write as Off and Touch and Latch as Play, as the old app kept them), curves other
