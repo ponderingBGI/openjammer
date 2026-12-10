@@ -161,7 +161,7 @@ describe('the face table', () => {
     });
 
     it('offers a button for each trigger input that follows nothing, and sends a transport\'s seek to the start', () => {
-        expect(triggerInputs(KINDS.get('audio.looper')!).map((p) => p.name)).toEqual(['record', 'play', 'stop', 'clear', 'undo']);
+        expect(triggerInputs(KINDS.get('audio.looper')!).map((p) => p.name)).toEqual(['record', 'play', 'stop', 'pause', 'clear', 'undo']);
         expect(triggerInputs(KINDS.get('ctl.transport')!).map((p) => p.name)).toEqual(['play', 'pause', 'stop', 'seek']);
         expect(triggerInputs(KINDS.get('audio.click')!)).toEqual([]);
         expect(triggerValue('ctl.transport', 'seek')).toBe(0);
