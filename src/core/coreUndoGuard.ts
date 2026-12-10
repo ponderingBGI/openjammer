@@ -13,13 +13,14 @@
  * other's work stays. A thing set to something else and back again holds what
  * it held, and does not stop it.
  *
- * Noted line by line, the moment the engine answers it, so that what another
- * page does between two lines of one edit, or while a drag is held, is never
- * taken for this page's own (see {@link noteTaken}).
+ * Noted line by line, the moment the engine answers it, and part by part: a
+ * later line of the same edit notes again only the parts it writes (a value,
+ * a wire, a node's kind), never what another page put on the same node
+ * between two answers (see {@link noteTaken}).
  *
  * What an edit touches, by the line:
  * - a node added, deleted or swapped (`node`, `del`, `kind`): the whole node,
- *   its values and every wire into or out of it;
+ *   its kind, its values and every wire into or out of it;
  * - a value (`set`, `unset`): that input's constant, and the node's kind;
  * - a wire (`wire`, `unwire`): what that input listens to;
  * - each of these on the layout (`layout ...`) or inside a kind
@@ -30,14 +31,22 @@
  *   (`inside <kind> in|out|remove ...`): that port as the kinds say it.
  *
  * The kinds and the inside of a new group are read later than the answer
- * that changed them, so what they hold then is not yet the edit's. For them a
- * count of what the engine told of that kind stands in until they are read:
- * read with nothing more told, what they hold is what the edit left;
- * anything told between says that someone else changed them.
+ * that changed them, so what they hold then is not yet the edit's. For them
+ * what the engine told of that kind is counted, all of it and what was not
+ * this page's own asking (`CoreSession.toldOf`), and stands in until they are
+ * read: read with nothing more told by anyone else, what is read is what the
+ * edit left; anything told by someone else between is their change. When
+ * they cannot be read again before an undo, the undo is refused.
  */
 
 import type { CoreDoc, Kind } from './protocol';
 import { parseOp, splitRef } from './protocol';
+
+/** How much was told of a kind's inside or ports: all of it, and what was not this page's own (`CoreSession.toldOf`). */
+export interface Told {
+    total: number;
+    others: number;
+}
 
 /** The documents a guard reads: the patch, its layout, the insides of kinds read so far and the kinds. */
 export interface GuardModel {
@@ -45,10 +54,10 @@ export interface GuardModel {
     layout: CoreDoc;
     insides: ReadonlyMap<string, { patch: CoreDoc; layout: CoreDoc }>;
     kinds: ReadonlyMap<string, Kind>;
-    /** When something was last told of `inside <kind>` or `ports <kind>` (`CoreSession.toldOf`). */
-    told(what: string): number;
-    /** Up to what `told` the inside or the kinds held now show it, or undefined when not read (`CoreSession.readUpTo`). */
-    readUpTo(what: string): number | undefined;
+    /** How much was told of `inside <kind>` or `ports <kind>` (`CoreSession.toldOf`). */
+    told(what: string): Told;
+    /** How much of it the inside or the kinds held now show, or undefined when not read (`CoreSession.readUpTo`). */
+    readUpTo(what: string): Told | undefined;
 }
 
 const SEP = '\u0000';
@@ -56,26 +65,38 @@ const TOLD = 'told:';
 /** Noted for a thing someone else changed before it could be read: it never holds this. */
 const CHANGED = '\u0001changed';
 
+/*
+ * A document in parts: `k:<node>` its kind, `s:<node>.<input>` a value,
+ * `w:<node>.<input>` the output wired into that input.
+ */
+type Parts = Map<string, string>;
+
+/** What one line (with the lines that undo it) writes on one document. */
+interface Written {
+    /** Parts written. */
+    parts: Set<string>;
+    /** Nodes written whole: their kind and every value. */
+    whole: Set<string>;
+}
+
 interface Parsed {
     scope: string;
     doc: string;
     /** What the line touches, as keys. */
     keys: string[];
-    /** The nodes it names, on its document. */
-    named: string[];
-    /** The nodes it adds, deletes or swaps: their values and wires change with them. */
-    whole: string[];
+    written: Written;
 }
 
 function parseLine(line: string): Parsed | null {
     let rest = line.trim();
     let scope = '';
+    const none = (): Written => ({ parts: new Set(), whole: new Set() });
     const inside = /^inside (\S+) (.*)$/.exec(rest);
     if (inside) {
         scope = inside[1]!;
         rest = inside[2]!;
         const port = /^(?:remove )?(in|out) (\S+)/.exec(rest);
-        if (port) return { scope, doc: 'kind', keys: [key(scope, 'kind', 'port', `${port[1]} ${port[2]}`)], named: [], whole: [] };
+        if (port) return { scope, doc: 'kind', keys: [key(scope, 'kind', 'port', `${port[1]} ${port[2]}`)], written: none() };
     }
     let doc = 'patch';
     if (rest.startsWith('layout ')) {
@@ -89,7 +110,7 @@ function parseLine(line: string): Parsed | null {
         const keys = ids.map((id) => key(scope, doc, 'node', id));
         // The kind is the same kind wherever the group is made.
         if (group) keys.push(key(group[1]!, 'kind', 'inside', '*'));
-        return { scope, doc, keys, named: ids, whole: ids };
+        return { scope, doc, keys, written: { parts: new Set(), whole: new Set(ids) } };
     }
     let op;
     try {
@@ -102,14 +123,13 @@ function parseLine(line: string): Parsed | null {
         case 'node':
         case 'del':
         case 'kind':
-            return { scope, doc, keys: [key(scope, doc, 'node', op.id)], named: [op.id], whole: [op.id] };
+            return { scope, doc, keys: [key(scope, doc, 'node', op.id)], written: { parts: new Set(), whole: new Set([op.id]) } };
         case 'set':
         case 'unset':
-            return { scope, doc, keys: [key(scope, doc, 'set', op.ref)], named: [nodeOf(op.ref)], whole: [] };
+            return { scope, doc, keys: [key(scope, doc, 'set', op.ref)], written: { parts: new Set([`s:${op.ref}`]), whole: new Set() } };
         case 'wire':
-            return { scope, doc, keys: [key(scope, doc, 'wire', op.to)], named: [nodeOf(op.from), nodeOf(op.to)], whole: [] };
         case 'unwire':
-            return { scope, doc, keys: [key(scope, doc, 'wire', op.to)], named: [nodeOf(op.to)], whole: [] };
+            return { scope, doc, keys: [key(scope, doc, 'wire', op.to)], written: { parts: new Set([`w:${op.to}`]), whole: new Set() } };
     }
     return null;
 }
@@ -125,23 +145,66 @@ function key(scope: string, doc: string, what: string, name: string): string {
     return [scope, doc, what, name].join(SEP);
 }
 
+/** A document's parts. */
+function partsOf(doc: CoreDoc): Parts {
+    const parts: Parts = new Map();
+    for (const [id, node] of doc.nodes) {
+        parts.set(`k:${id}`, node.kind);
+        for (const [port, value] of node.sets) parts.set(`s:${id}.${port}`, value);
+    }
+    for (const [to, from] of doc.wires) parts.set(`w:${to}`, from);
+    return parts;
+}
+
+/** Whether a part is one of a node's: its kind, a value of it, or a wire into or out of it. */
+function ofNode(part: string, value: string, id: string): boolean {
+    if (part === `k:${id}`) return true;
+    const ref = part.slice(2);
+    if (part.startsWith('s:')) return nodeOf(ref) === id;
+    return part.startsWith('w:') && (nodeOf(ref) === id || nodeOf(value) === id);
+}
+
+function nodeParts(doc: CoreDoc, id: string): Parts {
+    return new Map([...partsOf(doc)].filter(([part, value]) => ofNode(part, value, id)));
+}
+
+function writeParts(parts: Parts): string {
+    return [...parts].map(([part, value]) => `${part}=${value}`).sort().join('\n');
+}
+
+function readParts(text: string): Parts {
+    const parts: Parts = new Map();
+    for (const line of text.split('\n')) {
+        const eq = line.indexOf('=');
+        if (eq > 0) parts.set(line.slice(0, eq), line.slice(eq + 1));
+    }
+    return parts;
+}
+
+/** Whether a line wrote this part. */
+function wrote(written: Written, part: string): boolean {
+    if (written.parts.has(part)) return true;
+    if (part.startsWith('k:')) return written.whole.has(part.slice(2));
+    return part.startsWith('s:') && written.whole.has(nodeOf(part.slice(2)));
+}
+
+/**
+ * Parts noted before, with those a line wrote put as they are now: what it
+ * did not write stays as it was noted, whatever it holds now.
+ */
+function updateParts(noted: Parts, now: Parts, written: Written, within: (part: string, value: string) => boolean): Parts {
+    const next: Parts = new Map([...noted].filter(([part]) => !wrote(written, part)));
+    for (const [part, value] of now) if (wrote(written, part) && within(part, value)) next.set(part, value);
+    return next;
+}
+
 /** What one thing holds now, written so that two of them compare. `?` when it cannot be read here. */
 export function holds(model: GuardModel, thing: string): string {
     const [scope, doc, what, name] = thing.split(SEP) as [string, string, string, string?];
     if (doc === 'kind') return holdsOfKind(model, scope, what, name ?? '');
-    const docs = scope ? model.insides.get(scope) : model;
-    if (!docs || name === undefined) return '?';
-    const d = doc === 'layout' ? docs.layout : docs.patch;
-    if (what === 'node') {
-        const node = d.nodes.get(name);
-        const wires = [...d.wires]
-            .filter(([to, from]) => nodeOf(to) === name || nodeOf(from) === name)
-            .map(([to, from]) => `${from}>${to}`)
-            .sort();
-        if (!node) return wires.length ? `-|${wires.join(' ')}` : '-';
-        const sets = [...node.sets].map(([port, value]) => `${port}=${value}`).sort();
-        return `${node.kind}|${sets.join(' ')}|${wires.join(' ')}`;
-    }
+    const d = docOf(model, scope, doc);
+    if (!d || name === undefined) return '?';
+    if (what === 'node') return writeParts(nodeParts(d, name)) || '-';
     const at = nodeOf(name);
     const node = d.nodes.get(at);
     if (what === 'set') {
@@ -151,29 +214,34 @@ export function holds(model: GuardModel, thing: string): string {
     return `${node ? node.kind : '-'}|${d.wires.get(name) ?? ''}`;
 }
 
-/** The inside of a kind, or one of its ports: what they hold once read up to now, else how much was told of them. */
+function docOf(model: GuardModel, scope: string, doc: string): CoreDoc | null {
+    const docs = scope ? model.insides.get(scope) : model;
+    if (!docs) return null;
+    return doc === 'layout' ? docs.layout : docs.patch;
+}
+
+function toldName(scope: string, what: string): string {
+    return what === 'inside' ? `inside ${scope}` : `ports ${scope}`;
+}
+
+/** The inside of a kind, or one of its ports: what they hold when read up to now, else how much was told of them. */
 function holdsOfKind(model: GuardModel, kind: string, what: string, name: string): string {
-    const told = what === 'inside' ? `inside ${kind}` : `ports ${kind}`;
+    const told = toldName(kind, what);
     const now = model.told(told);
-    if (model.readUpTo(told) !== now) return `${TOLD}${now}`;
-    return readOfKind(model, kind, what, name) ?? `${TOLD}${now}`;
+    const read = model.readUpTo(told);
+    if (!read || read.total !== now.total) return `${TOLD}${now.others}:${now.total}`;
+    return readOfKind(model, kind, what, name) ?? `${TOLD}${now.others}:${now.total}`;
 }
 
 /** What the inside or the kinds held now say of the thing, however long ago they were read; null when not read. */
 function readOfKind(model: GuardModel, kind: string, what: string, name: string): string | null {
     if (what === 'inside') {
         const inside = model.insides.get(kind);
-        return inside ? `is:${docText(inside.patch)}` : null;
+        return inside ? `is:${writeParts(partsOf(inside.patch))}` : null;
     }
     const [side, port] = name.split(' ') as ['in' | 'out', string];
     const found = model.kinds.get(kind)?.[side]?.find((p) => p.name === port);
     return `is:${found ? JSON.stringify(found) : '-'}`;
-}
-
-function docText(doc: CoreDoc): string {
-    const nodes = [...doc.nodes].map(([id, node]) => `${id} ${node.kind} ${[...node.sets].map(([port, value]) => `${port}=${value}`).sort().join(' ')}`).sort();
-    const wires = [...doc.wires].map(([to, from]) => `${from}>${to}`).sort();
-    return [...nodes, ...wires].join('\n');
 }
 
 function nodeOf(ref: string): string {
@@ -193,30 +261,61 @@ export function noteHolds(model: GuardModel, things: Iterable<string>): Map<stri
 
 /**
  * One line of this page's taken by the engine, noted into what its step
- * expects, the moment the answer is heard (the patch holds that line then,
- * and nothing told after it). What the line touches is noted; what was noted
- * for an earlier line is noted again only where this line changes it too: the
- * node it names (its values and wires are part of it), and the values and
- * wires of a node it adds, deletes or swaps. So another page's change between
- * two lines stays a change, unless a later line of this page's touches it.
+ * expects, the moment the answer is heard (the patch then holds that line,
+ * and nothing told after it). What the line touches for the first time is
+ * noted as it is. What was noted for an earlier line is noted again only in
+ * the parts this line writes: a value it sets, a wire it makes or takes
+ * away, a node it adds, deletes or swaps. Another page's value or wire on
+ * the same node, put there between two answers, stays out of what is
+ * expected, so the undo sees it and stops.
  */
 export function noteTaken(model: GuardModel, noted: Map<string, string>, line: string, undo: readonly string[]): void {
-    const again = new Set<string>();
-    const named = new Set<string>();
-    const whole = new Set<string>();
-    for (const one of [line, ...undo]) {
+    const written = new Map<string, Written>();
+    const fresh = new Set<string>();
+    const ports = new Set<string>();
+    for (const [index, one] of [line, ...undo].entries()) {
         const parsed = parseLine(one);
         if (!parsed) continue;
-        for (const thing of parsed.keys) again.add(thing);
-        for (const id of parsed.named) named.add([parsed.scope, parsed.doc, id].join(SEP));
-        for (const id of parsed.whole) whole.add([parsed.scope, parsed.doc, id].join(SEP));
+        if (index === 0) for (const thing of parsed.keys) fresh.add(thing);
+        if (parsed.doc === 'kind') {
+            for (const thing of parsed.keys) ports.add(thing);
+            continue;
+        }
+        const at = `${parsed.scope}${SEP}${parsed.doc}`;
+        const was = written.get(at) ?? { parts: new Set(), whole: new Set() };
+        for (const part of parsed.written.parts) was.parts.add(part);
+        for (const id of parsed.written.whole) was.whole.add(id);
+        written.set(at, was);
     }
-    for (const thing of noted.keys()) {
+    for (const thing of fresh) if (!noted.has(thing)) noted.set(thing, holds(model, thing));
+    for (const [thing, was] of noted) {
+        if (fresh.has(thing) && was === holds(model, thing)) continue;
         const [scope, doc, what, name] = thing.split(SEP) as [string, string, string, string];
-        if (what === 'node' && named.has([scope, doc, name].join(SEP))) again.add(thing);
-        if ((what === 'set' || what === 'wire') && whole.has([scope, doc, nodeOf(name)].join(SEP))) again.add(thing);
+        if (doc === 'kind') {
+            if (what === 'port' && ports.has(thing)) noted.set(thing, holds(model, thing));
+            if (what === 'inside' && was.startsWith('is:')) {
+                // This page's own ops inside the kind: the parts they write, as they are now.
+                const by = written.get(`${scope}${SEP}patch`);
+                const inside = model.insides.get(scope);
+                if (by && inside) noted.set(thing, `is:${writeParts(updateParts(readParts(was.slice(3)), partsOf(inside.patch), by, () => true))}`);
+            }
+            continue;
+        }
+        const by = written.get(`${scope}${SEP}${doc}`);
+        const d = docOf(model, scope, doc);
+        if (!by || !d || was === '?') continue;
+        if (what === 'node') {
+            if (by.whole.has(name)) noted.set(thing, holds(model, thing));
+            else {
+                const next = updateParts(was === '-' ? new Map() : readParts(was), nodeParts(d, name), by, (part, value) => ofNode(part, value, name));
+                noted.set(thing, writeParts(next) || '-');
+            }
+            continue;
+        }
+        const id = nodeOf(name);
+        const part = what === 'set' ? `s:${name}` : `w:${name}`;
+        if (by.whole.has(id) || by.parts.has(part)) noted.set(thing, holds(model, thing));
     }
-    for (const thing of again) noted.set(thing, holds(model, thing));
 }
 
 /** Whether anything noted waits for the kinds or an inside to be read. */
@@ -225,68 +324,87 @@ export function unsettled(noted: ReadonlyMap<string, string>): boolean {
     return false;
 }
 
+function toldIn(was: string): Told {
+    const [others, total] = was.slice(TOLD.length).split(':').map(Number) as [number, number];
+    return { others, total };
+}
+
 /**
  * What was noted by a count, put as what it holds once it is read: read
- * with nothing more told since, what is read is what was left; read after
- * more was told, someone else changed it. Answers whether any still waits.
+ * with nobody else telling more of it since, what is read is what was
+ * left; someone else told more before it was read, they changed it.
+ * Answers whether any still waits.
  */
 export function settle(model: GuardModel, noted: Map<string, string>): boolean {
     let waiting = false;
     for (const [thing, was] of noted) {
         if (!was.startsWith(TOLD)) continue;
         const [scope, , what, name] = thing.split(SEP) as [string, string, string, string?];
-        const told = what === 'inside' ? `inside ${scope}` : `ports ${scope}`;
-        const at = model.readUpTo(told);
-        const then = Number(was.slice(TOLD.length));
-        if (at === undefined || at < then) {
-            waiting = true;
-            continue;
-        }
-        if (at > then) {
+        const then = toldIn(was);
+        const read = model.readUpTo(toldName(scope, what));
+        if (read && read.others > then.others) {
             noted.set(thing, CHANGED);
             continue;
         }
-        // Read up to exactly then: what was read is what was left.
-        const read = readOfKind(model, scope, what, name ?? '');
-        if (read === null) waiting = true;
-        else noted.set(thing, read);
+        if (!read || read.total < then.total) {
+            waiting = true;
+            continue;
+        }
+        const now = readOfKind(model, scope, what, name ?? '');
+        if (now === null) waiting = true;
+        else noted.set(thing, now);
     }
     return waiting;
 }
 
 /**
- * What must be read before it can be compared (`inside <kind>`, `ports
- * <kind>`): a kind or an inside more was told of since it was last read.
+ * What must be read before an undo can be checked (`inside <kind>`, `ports
+ * <kind>`): a kind or an inside told more of since it was last read, or an
+ * inside not read here any more (the engine came back, the files reloaded).
  */
 export function unreadSince(model: GuardModel, noted: Map<string, string>): string[] {
     settle(model, noted);
     const reads = new Set<string>();
     for (const [thing, was] of noted) {
+        if (was === CHANGED || was === '?') continue;
         const now = holds(model, thing);
-        if (now.startsWith(TOLD) && now !== was && was !== CHANGED) {
-            const [scope, , what] = thing.split(SEP) as [string, string, string];
-            reads.add(what === 'inside' ? `inside ${scope}` : `ports ${scope}`);
-        }
+        const [scope, doc, what] = thing.split(SEP) as [string, string, string];
+        if (now.startsWith(TOLD) && now !== was) reads.add(toldName(scope, what));
+        else if (now === '?' && scope && doc !== 'kind') reads.add(`inside ${scope}`);
     }
     return [...reads];
 }
 
+/** Why an undo cannot go ahead: something changed elsewhere, or something that could not be read to know. */
+export interface Changed {
+    thing: string;
+    unread: boolean;
+}
+
 /**
  * The first thing that no longer holds what was noted, or null when all do.
- * What cannot be read here, now or then, says nothing either way; nor does
- * a kind or an inside not read since more was told of it (see
- * {@link unreadSince}, to read it first).
+ * What could not be read when it was noted says nothing either way. What
+ * cannot be read now, or not since more was told of it, stops the undo
+ * too: nobody can say it holds what this page left (read it first, with
+ * {@link unreadSince}).
  */
-export function changedSince(model: GuardModel, noted: Map<string, string>): string | null {
+export function changedSince(model: GuardModel, noted: Map<string, string>): Changed | null {
     settle(model, noted);
     for (const [thing, was] of noted) {
-        if (was === CHANGED) return thing;
+        if (was === CHANGED) return { thing, unread: false };
+        if (was === '?') continue;
         const now = holds(model, thing);
-        if (now === '?' || was === '?') continue;
-        if (now.startsWith(TOLD) && now !== was) continue;
-        if (now !== was) return thing;
+        if (now === was) continue;
+        if (now === '?' || now.startsWith(TOLD) || was.startsWith(TOLD)) return { thing, unread: true };
+        return { thing, unread: false };
     }
     return null;
+}
+
+/** Only what the lines touch: what a step expects once some of what was noted for it was taken back. */
+export function keepOnly(noted: Map<string, string>, lines: readonly string[]): Map<string, string> {
+    const touched = touchedBy(lines);
+    return new Map([...noted].filter(([thing]) => touched.has(thing)));
 }
 
 /** A thing, in the words a person reads. */

@@ -71,7 +71,7 @@ import {
     type CoreOverlay,
 } from './projection';
 import { parseOp, quoteText, splitRef } from './protocol';
-import { changedSince, describeThing, noteHolds, noteTaken, settle, touchedBy, unreadSince, unsettled, type GuardModel } from './coreUndoGuard';
+import { changedSince, describeThing, keepOnly, noteHolds, noteTaken, settle, touchedBy, unreadSince, unsettled, type GuardModel } from './coreUndoGuard';
 import {
     dropLeadLines,
     freeGroupKind,
@@ -576,12 +576,15 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 // Lost part way: what the engine said it took is kept, and is one step of undo.
                 const kept = result.ok ? lines : result.unknown && result.undo.length ? (result.took ?? []) : null;
                 if (kept) {
+                    // Taken back in part: what only the lines taken back touched is expected no more.
+                    const keep = (noted: Map<string, string> | undefined, lines: string[]) => (noted && !result.ok ? keepOnly(noted, lines) : noted);
                     if (item.record && item.batch) {
                         item.batch.doLines.push(...kept);
                         item.batch.undoLines = [...result.undo, ...item.batch.undoLines];
-                        if (item.noted) item.batch.noted = item.noted;
+                        const noted = keep(item.noted, [...item.batch.doLines, ...item.batch.undoLines]);
+                        if (noted) item.batch.noted = noted;
                     } else if (item.record && result.undo.length) {
-                        recordEntry(kept, result.undo, item.label, item.noted);
+                        recordEntry(kept, result.undo, item.label, keep(item.noted, [...kept, ...result.undo]));
                     }
                 }
                 if (!result.ok) {
@@ -714,9 +717,12 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 if (!changed) continue;
                 // Refused, and the presses queued behind it with it: the history stays where it is.
                 waitingMoves.length = 0;
+                const why = changed.unread
+                    ? 'could not be read from the engine to check that nobody changed it since'
+                    : 'was changed elsewhere since (another page, an agent or the file)';
                 notice({
                     level: 'conflict',
-                    text: `${move === 'undo' ? 'Not undone' : 'Not redone'}: ${describeThing(changed)} was changed elsewhere since (another page, an agent or the file). ${move === 'undo' ? 'Undo' : 'Redo'} stops here so that change stays.`,
+                    text: `${move === 'undo' ? 'Not undone' : 'Not redone'}: ${describeThing(changed.thing)} ${why}. ${move === 'undo' ? 'Undo' : 'Redo'} stops here ${changed.unread ? 'until it can be read' : 'so that change stays'}.`,
                 });
                 return;
             }
@@ -753,10 +759,12 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
 
     const unregisterDriver = registerHistoryDriver((verbs) => {
         const step = moving;
+        // One step may hold several edits: what each leaves is noted into one map, the step back's.
+        const noted = new Map<string, string>();
         for (const item of verbs) {
             if (item.domain !== 'core') continue;
             const lines = item.verb.lines;
-            enqueue({ build: () => lines, record: false, history: true, label: step?.move === 'redo' ? 'Redo' : 'Undo', answered: (result, _lines, noted) => moved(step, result, noted) });
+            enqueue({ build: () => lines, record: false, history: true, noted, label: step?.move === 'redo' ? 'Redo' : 'Undo', answered: (result) => moved(step, result, noted) });
         }
     });
 

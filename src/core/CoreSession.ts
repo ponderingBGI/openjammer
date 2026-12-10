@@ -34,6 +34,7 @@ import {
     parseOp,
     parseServerLine,
     parseValueLine,
+    printOp,
     unquoteText,
     type CoreDoc,
     type CoreOp,
@@ -282,6 +283,14 @@ interface Waiting {
     /** Runs the moment the answer is heard, before any later line is: for state that later lines change. */
     heard?: (answer: CoreAnswer) => void;
     done: (answer: CoreAnswer) => void;
+    /** What was told of kinds while this request was the next to be answered, with the text told (see {@link CoreSession.toldOf}). */
+    told?: Array<{ what: string; text: string }>;
+}
+
+/** How much was told of a kind's inside or ports: all of it, and how much of that was not this session's own asking. */
+export interface Told {
+    total: number;
+    others: number;
 }
 
 export class CoreSession {
@@ -329,17 +338,17 @@ export class CoreSession {
     /** The insides of kinds made of a patch this session read (`inside <kind>`), kept current by `inside` events. */
     readonly insides = new Map<string, CoreInside>();
     /**
-     * When something was last told of a kind, as a number that only grows:
-     * `inside <kind>` for its patch inside (an `inside <kind>` line that is
-     * not of its layout), `ports <kind>` for its ports (`kinds changed`).
-     * A reconnect or a reload counts for every kind.
+     * How many times something was told of a kind: `inside <kind>` for its
+     * patch inside (an op told inside it), `ports <kind>` for its ports
+     * (`kinds changed <kind>`); and how many of those were this session's own
+     * edit, told in answer to it. A reconnect or a reload counts for every
+     * kind, as someone else's.
      */
-    private readonly toldAt = new Map<string, number>();
-    private told = 0;
+    private readonly toldAt = new Map<string, { total: number; own: number }>();
     private toldToAll = 0;
     private kindsToldToAll = 0;
-    /** {@link toldAt} as it was when the kinds held now were heard. */
-    private kindsHeard: { at: Map<string, number>; all: number; kindsAll: number } | null = null;
+    /** {@link toldOf} for every kind as it was when the kinds held now were heard. */
+    private kindsHeard: { at: Map<string, { total: number; own: number }>; all: number; kindsAll: number } | null = null;
 
     constructor(options: CoreSessionOptions) {
         this.url = options.url;
@@ -484,7 +493,7 @@ export class CoreSession {
 
     private async afterGreeting(): Promise<void> {
         // Whatever was told before, more may have changed while away.
-        this.toldToAll = ++this.told;
+        this.toldToAll++;
         // Watches are per conversation: say them again after a reconnect.
         for (const ref of this.watched) void this.request(`watch ${ref}`);
         // What was read inside kinds may have changed while the engine was away.
@@ -553,6 +562,7 @@ export class CoreSession {
                 if (!request) return;
                 const reasons = request.lines.filter((l) => l.head === 'why').map((l) => l.rest);
                 const answer = { ok: head === 'ok', lines: request.lines, reasons };
+                if (answer.ok) this.ownTold(request);
                 request.heard?.(answer);
                 request.done(answer);
                 return;
@@ -615,7 +625,8 @@ export class CoreSession {
                 const kind = rest.slice(0, gap);
                 const line = rest.slice(gap + 1);
                 const held = this.insides.get(kind);
-                if (!line.startsWith('layout ')) this.toldAt.set(`inside ${kind}`, ++this.told);
+                // A port is told inside too, and as `kinds changed`: it is counted there.
+                if (!/^(layout|in|out|remove) /.test(line)) this.tell(`inside ${kind}`, line);
                 if (held) {
                     const layout = line.startsWith('layout ');
                     const op = safeOp(layout ? line.slice('layout '.length) : line);
@@ -628,15 +639,15 @@ export class CoreSession {
                 // `kinds changed <kind>`: a group was made, or a port of one changed.
                 if (rest.startsWith('changed')) {
                     const kind = rest.slice('changed'.length).trim();
-                    if (kind) this.toldAt.set(`ports ${kind}`, ++this.told);
-                    else this.kindsToldToAll = ++this.told;
+                    if (kind) this.tell(`ports ${kind}`, '');
+                    else this.kindsToldToAll++;
                 }
                 if (rest.startsWith('changed') && this.autoLoad) void this.loadKinds();
                 return;
             case 'reloaded':
                 // The files changed on disk: what was read of the insides may be old.
                 this.insides.clear();
-                this.toldToAll = ++this.told;
+                this.toldToAll++;
                 this.emit('reloaded');
                 if (this.autoLoad) void this.load();
                 return;
@@ -820,7 +831,8 @@ export class CoreSession {
      *
      * `taken` runs for each line the engine takes, the moment its answer is
      * heard, with the lines that undo it: the patch then holds that line and
-     * nothing told after it.
+     * nothing told after it. A line that takes one back when the edit is
+     * refused is taken too, with no lines to undo it.
      */
     async edit(lines: readonly string[], taken?: (line: string, undo: string[]) => void): Promise<CoreEditResult> {
         // What the engine took, first to last, each with the lines that take it back.
@@ -829,7 +841,7 @@ export class CoreSession {
         const back = () => undoOf(steps);
         const refused = async (reasons: string[], gone?: boolean): Promise<CoreEditResult> => {
             if (gone) return { ok: false, undo: [], reasons, gone };
-            const { left, gone: lost } = await this.takeBack(steps);
+            const { left, gone: lost } = await this.takeBack(steps, taken);
             if (!left.length) return { ok: false, undo: [], reasons };
             // The taking back did not finish: what is left of the edit stays in the patch.
             return {
@@ -866,11 +878,17 @@ export class CoreSession {
      * answered on, that step (with the undo lines not yet asked for) and those
      * before it.
      */
-    private async takeBack(steps: readonly { line: string; undo: string[] }[]): Promise<{ left: { line: string; undo: string[] }[]; gone?: boolean }> {
+    private async takeBack(
+        steps: readonly { line: string; undo: string[] }[],
+        taken?: (line: string, undo: string[]) => void,
+    ): Promise<{ left: { line: string; undo: string[] }[]; gone?: boolean }> {
         for (let at = steps.length - 1; at >= 0; at--) {
             const step = steps[at]!;
             for (let i = 0; i < step.undo.length; i++) {
-                const answer = await this.request(step.undo[i]!);
+                const line = step.undo[i]!;
+                const answer = await this.ask(line, (heard) => {
+                    if (heard.ok) taken?.(line, []);
+                });
                 if (!answer.ok) return { left: [...steps.slice(0, at), { line: step.line, undo: step.undo.slice(i) }], gone: answer.gone };
             }
         }
@@ -932,6 +950,45 @@ export class CoreSession {
         return kinds;
     }
 
+    /** Count something told of a kind, and keep it beside the request it may answer. */
+    private tell(what: string, text: string): void {
+        const at = this.toldAt.get(what) ?? { total: 0, own: 0 };
+        at.total++;
+        this.toldAt.set(what, at);
+        const next = this.waiting[0];
+        if (next) (next.told ??= []).push({ what, text });
+    }
+
+    /**
+     * A request this session asked for was taken: what the engine told of a
+     * kind for it, between the answer before and this one, is this session's
+     * own. A line asked inside a kind is told once as itself (compared as an
+     * op, however written); a port, or a group made, as `kinds changed`.
+     * Anything else told meanwhile is someone else's.
+     */
+    private ownTold(request: Waiting): void {
+        if (!request.told?.length) return;
+        const own = (what: string, matches: (text: string) => boolean) => {
+            const found = request.told!.find((t) => t.what === what && matches(t.text));
+            if (!found) return;
+            request.told!.splice(request.told!.indexOf(found), 1);
+            const at = this.toldAt.get(what);
+            if (at) at.own++;
+        };
+        const group = /^group (\S+) /.exec(request.line);
+        if (group) return own(`ports ${group[1]}`, () => true);
+        const inside = /^inside (\S+) (.*)$/.exec(request.line);
+        if (!inside) return;
+        const [, kind, rest] = inside as unknown as [string, string, string];
+        if (rest.startsWith('layout ')) return;
+        if (/^(in|out|remove) /.test(rest)) return own(`ports ${kind}`, () => true);
+        const asked = safeOp(rest);
+        if (asked) own(`inside ${kind}`, (text) => {
+            const told = safeOp(text);
+            return told !== null && printOp(told) === printOp(asked);
+        });
+    }
+
     /** The kinds, installed the moment their answer is heard, with what had been told of them by then. */
     private heardKinds(answer: CoreAnswer): void {
         const kinds = new Map<string, Kind>();
@@ -941,29 +998,35 @@ export class CoreSession {
             if (kind) kinds.set(kind.id, kind);
         }
         this.kinds = kinds;
-        this.kindsHeard = { at: new Map(this.toldAt), all: this.toldToAll, kindsAll: this.kindsToldToAll };
+        this.kindsHeard = { at: new Map([...this.toldAt].map(([what, at]) => [what, { ...at }])), all: this.toldToAll, kindsAll: this.kindsToldToAll };
     }
 
     /**
-     * When something was last told of `what` (`inside <kind>` or
-     * `ports <kind>`): a number that only grows, the same while nothing
-     * more is told of it. For an undo that must know whether what it reads
-     * now was changed since it last looked.
+     * How much was told of `what` (`inside <kind>` or `ports <kind>`): in
+     * all, and not as this session's own edit. Numbers that only grow: an
+     * undo compares them to know whether what it reads now is what it left,
+     * and whether anyone else changed it since.
      */
-    toldOf(what: string): number {
-        return Math.max(this.toldAt.get(what) ?? 0, this.toldToAll, what.startsWith('ports ') ? this.kindsToldToAll : 0);
+    toldOf(what: string): Told {
+        return this.countOf(this.toldAt.get(what), this.toldToAll, this.kindsToldToAll, what);
     }
 
     /**
-     * Up to what {@link toldOf} the kinds or the inside held now show
-     * `what`: the inside of a kind is kept current once read; the kinds are
-     * as they were when last heard. Undefined when not read.
+     * {@link toldOf} as the kinds or the inside held now show `what`: the
+     * inside of a kind is kept current once read; the kinds are as they were
+     * when last heard. Undefined when not read.
      */
-    readUpTo(what: string): number | undefined {
+    readUpTo(what: string): Told | undefined {
         if (what.startsWith('inside ')) return this.insides.has(what.slice('inside '.length)) ? this.toldOf(what) : undefined;
         const heard = this.kindsHeard;
         if (!heard) return undefined;
-        return Math.max(heard.at.get(what) ?? 0, heard.all, heard.kindsAll);
+        return this.countOf(heard.at.get(what), heard.all, heard.kindsAll, what);
+    }
+
+    private countOf(at: { total: number; own: number } | undefined, all: number, kindsAll: number, what: string): Told {
+        const toAll = all + (what.startsWith('ports ') ? kindsAll : 0);
+        const total = (at?.total ?? 0) + toAll;
+        return { total, others: total - (at?.own ?? 0) };
     }
 
     /**

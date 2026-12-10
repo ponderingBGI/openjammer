@@ -302,6 +302,96 @@ describe('what an undo expects, noted as the engine answers', () => {
     });
 });
 
+describe('what an undo expects, part by part', () => {
+    /** Have page B's line taken just before page A's line `before` (A is the engine's client 1, B its client 2). */
+    const slipIn = (engine: FakeEngine, before: string, line: string) => {
+        engine.before = (client, asked) => {
+            if (client === 1 && asked === before) {
+                engine.before = null;
+                engine.hearFrom(2, line);
+            }
+        };
+    };
+
+    it('refuses to undo adding a node the other page wired out of between two lines of the edit', async () => {
+        const { engine, binding: ab, notices } = await twoPages();
+        slipIn(engine, 'set x.rate 2', 'wire x.value -> lfo.rate');
+        expect((await ab.applyEdit(() => ['node x ctl.lfo', 'set x.rate 2'], 'Add x')).ok).toBe(true);
+        await settle();
+        expect(engine.patch.wires.get('lfo.rate')).toBe('x.value');
+        undo();
+        await settle();
+        expect(engine.patch.nodes.has('x')).toBe(true);
+        expect(engine.patch.wires.get('lfo.rate')).toBe('x.value');
+        expect(history().cursor).toBe(1);
+        expect(notices.at(-1)!.text).toContain('Not undone: x was changed elsewhere');
+    });
+
+    it('refuses to undo adding a node the other page set a value on between two lines of the edit', async () => {
+        const { engine, binding: ab, notices } = await twoPages();
+        slipIn(engine, 'wire x.value -> lfo.rate', 'set x.rate 9');
+        expect((await ab.applyEdit(() => ['node x ctl.lfo', 'wire x.value -> lfo.rate'], 'Add x')).ok).toBe(true);
+        await settle();
+        undo();
+        await settle();
+        expect(engine.patch.nodes.get('x')?.sets.get('rate')).toBe('9');
+        expect(history().cursor).toBe(1);
+        expect(notices.at(-1)!.text).toContain('Not undone: x was changed elsewhere');
+    });
+
+    it('refuses a redo of a step of several edits when the other page changed what the first of them left', async () => {
+        const { engine, b, binding: ab, notices } = await twoPages(new FakeEngine(['node lfo ctl.lfo rate=0.5', 'node osc ctl.lfo rate=1']));
+        history().begin('Arrange');
+        await ab.setInput('lfo', 'rate', '2');
+        await ab.setInput('osc', 'rate', '3');
+        history().commit();
+        expect(history().entries).toHaveLength(1);
+        undo();
+        await settle();
+        expect(rate(engine)).toBe('0.5');
+        expect(engine.patch.nodes.get('osc')?.sets.get('rate')).toBe('1');
+        // Each of the step's edits is checked again on redo, not only the last answered.
+        for (const [ref, value] of [['osc.rate', '9'], ['lfo.rate', '7']] as const) {
+            await b.edit([`set ${ref} ${value}`]);
+            await settle();
+            redo();
+            await settle();
+            expect(history().cursor).toBe(0);
+            expect(notices.at(-1)!.text).toContain(`Not redone: ${ref} was changed elsewhere`);
+            await b.edit([`set ${ref} ${ref === 'osc.rate' ? '1' : '0.5'}`]);
+            await settle();
+        }
+        redo();
+        await settle();
+        expect(history().cursor).toBe(1);
+        expect(rate(engine)).toBe('2');
+        expect(engine.patch.nodes.get('osc')?.sets.get('rate')).toBe('3');
+    });
+
+    it('undoes what is left of an edit taken back only in part, expecting nothing of what was taken back', async () => {
+        const { engine, binding: ab, notices } = await twoPages(new FakeEngine(['node lfo ctl.lfo rate=0.5', 'node osc ctl.lfo rate=1']));
+        // The third line is refused; taking the first back is refused too, so the first stays.
+        engine.refuse = (line) => (line === 'node lfo ctl.lfo' ? 'taken' : null);
+        engine.before = (_client, line) => {
+            if (line === 'set lfo.rate 0.5') {
+                engine.before = null;
+                engine.refuse = (asked) => (asked === 'set lfo.rate 0.5' ? 'not now' : null);
+            }
+        };
+        const result = await ab.applyEdit(() => ['set lfo.rate 2', 'set osc.rate 3', 'node lfo ctl.lfo'], 'Three');
+        expect(result.ok).toBe(false);
+        await settle();
+        expect(rate(engine)).toBe('2');
+        expect(engine.patch.nodes.get('osc')?.sets.get('rate')).toBe('1');
+        expect(history().entries).toHaveLength(1);
+        undo();
+        await settle();
+        expect(rate(engine)).toBe('0.5');
+        expect(history().cursor).toBe(0);
+        expect(notices.filter((n) => n.level === 'conflict')).toEqual([]);
+    });
+});
+
 describe('presence on one engine', () => {
     it('shows each page the others, their names, pointers and choices, and lets them go', async () => {
         const engine = new FakeEngine();

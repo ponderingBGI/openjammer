@@ -209,6 +209,109 @@ describe.skipIf(!OJ)('two pages on one served patch', () => {
         expect(manifest()).toMatch(/^out audio2 stream audio <- lp\.audio$/m);
     });
 
+    it('undoes a group made and edited inside in one edit, with nobody else touching it', async () => {
+        expect((await b.edit(['node n1 audio.saw freq=110'])).ok).toBe(true);
+        await until('A has n1', () => a.patch.nodes.has('n1'));
+        const refusals = notices.length;
+        const made = await binding.applyEdit(() => ['group group.77 g1 n1', 'inside group.77 set n1.freq 330'], 'Group and tune');
+        expect(made.ok).toBe(true);
+        await until('A reads the inside of the group', () => a.insides.get('group.77')?.patch.nodes.get('n1')?.sets.get('freq') === '330');
+        await settle();
+        history().undo();
+        await settle();
+        expect(notices.slice(refusals)).toEqual([]);
+        expect(patch().nodes.has('g1')).toBe(false);
+        expect(patch().nodes.get('n1')?.sets.get('freq')).toBe('110');
+    });
+
+    it('refuses to undo a group whose inside cannot be read again, and keeps the history', async () => {
+        expect((await b.edit(['node n2 audio.saw freq=110'])).ok).toBe(true);
+        await until('A has n2', () => a.patch.nodes.has('n2'));
+        expect((await binding.applyEdit(() => ['group group.78 g2 n2'], 'Group')).ok).toBe(true);
+        await until('A reads the inside of the group', () => a.insides.has('group.78'));
+        await settle();
+        const cursor = history().cursor;
+        // The engine came back and the inside is not read any more, nor can it be.
+        a.insides.delete('group.78');
+        const stubbed = a as unknown as { readInside: (kind: string) => Promise<null> };
+        stubbed.readInside = async () => null;
+        try {
+            history().undo();
+            await settle();
+            expect(notices.at(-1)?.text).toContain('Not undone: what is inside group.78 could not be read');
+            expect(history().cursor).toBe(cursor);
+            expect(patch().nodes.has('g2')).toBe(true);
+        } finally {
+            delete (a as unknown as { readInside?: unknown }).readInside;
+        }
+        // Read again, nothing changed: the undo goes.
+        const refusals = notices.length;
+        history().undo();
+        await settle();
+        expect(notices.slice(refusals)).toEqual([]);
+        expect(patch().nodes.has('g2')).toBe(false);
+        expect(patch().nodes.has('n2')).toBe(true);
+    });
+
+    it('undoes two ports of one kind added in one edit, read only after both', async () => {
+        const id = [...a.patch.nodes].find(([, node]) => node.kind.startsWith('group.'))![0];
+        const kind = a.patch.nodes.get(id)!.kind;
+        const manifest = () => readFileSync(join(dir, 'kinds', kind, 'kind.oj'), 'utf8');
+        const inside = a.insides.get(kind) ?? (await a.readInside(kind));
+        const outs = [...inside!.patch.nodes].filter(([, node]) => node.kind.startsWith('audio.')).map(([name]) => name);
+        expect(outs.length).toBeGreaterThan(0);
+        // A slow reading of the kinds: none comes between the two ports.
+        const stubbed = a as unknown as { loadKinds: () => Promise<null> };
+        stubbed.loadKinds = async () => null;
+        let lead;
+        try {
+            lead = await binding.applyEdit(() => [`inside ${kind} out p1 stream audio <- ${outs[0]}.audio`, `inside ${kind} out p2 stream audio <- ${outs.at(-1)}.audio`], 'Two outs');
+        } finally {
+            delete (a as unknown as { loadKinds?: unknown }).loadKinds;
+        }
+        expect(lead.ok).toBe(true);
+        await a.loadKinds();
+        await settle();
+        expect(manifest()).toMatch(/^out p2 /m);
+        const refusals = notices.length;
+        history().undo();
+        await settle();
+        expect(notices.slice(refusals)).toEqual([]);
+        expect(manifest()).not.toMatch(/^out p[12] /m);
+    });
+
+    it('refuses to undo a port when the kinds cannot be read again after someone else changed them', async () => {
+        let id = [...a.patch.nodes].find(([, node]) => node.kind.startsWith('group.'))?.[0] ?? null;
+        if (!id) {
+            useGraphStore.setState({ selectedNodeIds: new Set(['osc', 'lp']), selectedConnectionIds: new Set() });
+            id = await binding.groupSelected();
+        }
+        const kind = a.patch.nodes.get(id!)!.kind;
+        const inside = a.insides.get(kind) ?? (await a.readInside(kind));
+        const out = [...inside!.patch.nodes].find(([, node]) => node.kind.startsWith('audio.'))![0];
+        expect((await binding.applyEdit(() => [`inside ${kind} out p3 stream audio <- ${out}.audio`], 'Out')).ok).toBe(true);
+        await until('A reads the new port', () => a.kinds.get(kind)?.out.some((p) => p.name === 'p3') === true);
+        await settle();
+        const cursor = history().cursor;
+        const stubbed = a as unknown as { loadKinds: () => Promise<null> };
+        stubbed.loadKinds = async () => null;
+        try {
+            expect((await b.edit([`inside ${kind} remove out p3`])).ok).toBe(true);
+            await wait(100);
+            history().undo();
+            await settle();
+            expect(notices.at(-1)?.text).toContain(`Not undone: the output p3 of ${kind} could not be read`);
+            expect(history().cursor).toBe(cursor);
+        } finally {
+            delete (a as unknown as { loadKinds?: unknown }).loadKinds;
+        }
+        // Read again: B took the port away, so it stays away.
+        history().undo();
+        await settle();
+        expect(notices.at(-1)?.text).toContain(`Not undone: the output p3 of ${kind} was changed elsewhere`);
+        expect(history().cursor).toBe(cursor);
+    });
+
     it('deletes on one page and shows it gone on the other', async () => {
         expect((await b.edit(['del lfo'])).ok).toBe(true);
         await until('A\'s store lets lfo and its wire go', () => !store().nodes.has('lfo') && !store().connections.has('sweep.value'));
