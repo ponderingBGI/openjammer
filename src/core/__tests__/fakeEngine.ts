@@ -1,0 +1,179 @@
+/**
+ * A fake engine that several sessions connect to at once, as several pages
+ * connect to one `oj serve`: ops on the patch and the layout are applied with
+ * the engine's rules for what they need (a node to set, an input not yet
+ * wired, an id not taken), answered with the ops that undo them and told to
+ * every client as `op` and `layout` lines; `here` and `who` relay presence as
+ * the engine does. Enough of the engine for the collaboration tests, not more.
+ */
+
+import { applyOp, docFromLines, emptyDoc, parseOp, printOp, splitRef, type CoreDoc, type CoreOp } from '../protocol';
+import type { SocketLike } from '../CoreSession';
+
+/** The test kind every node is: an `ctl.lfo` with a `rate` input and a `value` output. */
+export const LFO = '{"id":"ctl.lfo","dir":null,"in":[{"name":"rate","flow":"value","type":"number","default":1,"min":0.001,"max":100}],"out":[{"name":"value","flow":"value","type":"number","default":0,"fail":"hold"}]}';
+
+export class FakeEngine {
+    patch: CoreDoc;
+    layout: CoreDoc = emptyDoc();
+    readonly clients = new Set<FakeSocket>();
+    /** Every line any client sent, with its client's number. */
+    readonly heard: Array<{ client: number; line: string }> = [];
+    /** Refuse the next line this says yes to, with the reason it gives. */
+    refuse: ((line: string) => string | null) | null = null;
+    /** Runs before each line is taken, with its client's number: to have another client's line taken first. */
+    before: ((client: number, line: string) => void) | null = null;
+    private next = 0;
+
+    constructor(patch = ['node lfo ctl.lfo rate=0.5']) {
+        this.patch = docFromLines(patch);
+    }
+
+    /** A socket for a new client, as `CoreSession`'s socket factory. */
+    connect = (): SocketLike => {
+        const socket = new FakeSocket(this, ++this.next);
+        this.clients.add(socket);
+        return socket;
+    };
+
+    hear(from: FakeSocket, line: string): void {
+        this.before?.(from.id, line);
+        this.heard.push({ client: from.id, line });
+        const answer = (lines: string[]) => from.say([...lines]);
+        if (line.startsWith('hello ')) return answer(['ok oj 1']);
+        if (!from.greeted) return;
+        const refused = this.refuse?.(line) ?? null;
+        if (refused !== null) {
+            this.refuse = null;
+            return answer([`why ${refused}`, 'refused']);
+        }
+        if (line === 'kinds') return answer([`kind ${LFO}`, 'ok']);
+        if (line === 'patch') return answer([...docLines(this.patch).map((l) => `is ${l}`), 'ok']);
+        if (line === 'layout') return answer([...docLines(this.layout).map((l) => `at ${l}`), 'ok']);
+        if (line === 'bye') return this.leave(from);
+        if (line === 'who') {
+            const others = [...this.clients].filter((c) => c !== from && c.here !== null);
+            return answer([`you ${from.id}`, ...others.map((c) => `here ${c.id} ${c.here}`), 'ok']);
+        }
+        if (line.startsWith('here ')) {
+            from.here = line.slice('here '.length);
+            for (const client of this.clients) if (client !== from && client.greeted) client.say([`here ${from.id} ${from.here}`]);
+            return answer(['ok']);
+        }
+        const layout = line.startsWith('layout ');
+        const text = layout ? line.slice('layout '.length) : line;
+        let op: CoreOp | null = null;
+        try {
+            op = parseOp(text);
+        } catch {
+            op = null;
+        }
+        if (!op) return answer(['ok']);
+        const doc = layout ? this.layout : this.patch;
+        const undo = undoOf(doc, op);
+        if (typeof undo === 'string') return answer([`why ${undo}`, 'refused']);
+        applyOp(doc, op);
+        const told = `${layout ? 'layout' : 'op'} ${printOp(op)}`;
+        for (const client of this.clients) if (client.greeted) client.say([told]);
+        answer([...undo.map((u) => `undo ${u}`), 'ok']);
+    }
+
+    /** Take a line as from the client numbered `client`, now. */
+    hearFrom(client: number, line: string): void {
+        const from = [...this.clients].find((c) => c.id === client);
+        if (from) this.hear(from, line);
+    }
+
+    leave(from: FakeSocket): void {
+        if (!this.clients.delete(from)) return;
+        if (from.here !== null) for (const client of this.clients) if (client.greeted) client.say([`gone ${from.id}`]);
+        from.closed();
+    }
+}
+
+class FakeSocket implements SocketLike {
+    readyState = 0;
+    onopen: ((event: unknown) => void) | null = null;
+    onmessage: ((event: { data: unknown }) => void) | null = null;
+    onclose: ((event: unknown) => void) | null = null;
+    onerror: ((event: unknown) => void) | null = null;
+    greeted = false;
+    here: string | null = null;
+
+    private readonly engine: FakeEngine;
+    readonly id: number;
+
+    constructor(engine: FakeEngine, id: number) {
+        this.engine = engine;
+        this.id = id;
+        queueMicrotask(() => {
+            this.readyState = 1;
+            this.onopen?.({});
+        });
+    }
+
+    send(line: string): void {
+        if (this.readyState !== 1) return;
+        // Lines are taken in the order they come from all clients, one at a time.
+        queueMicrotask(() => {
+            this.engine.hear(this, line);
+            if (line.startsWith('hello ')) this.greeted = true;
+        });
+    }
+
+    say(lines: string[]): void {
+        queueMicrotask(() => {
+            for (const line of lines) if (this.readyState === 1) this.onmessage?.({ data: line });
+        });
+    }
+
+    close(): void {
+        this.engine.leave(this);
+    }
+
+    closed(): void {
+        if (this.readyState === 3) return;
+        this.readyState = 3;
+        queueMicrotask(() => this.onclose?.({}));
+    }
+}
+
+/** A document as the lines that make it: nodes, then wires. */
+export function docLines(doc: CoreDoc): string[] {
+    const nodes = [...doc.nodes].map(([id, node]) => printOp({ op: 'node', id, kind: node.kind, sets: [...node.sets] }));
+    const wires = [...doc.wires].map(([to, from]) => printOp({ op: 'wire', from, to }));
+    return [...nodes, ...wires];
+}
+
+/** The ops that undo `op` on `doc`, last first; or why the engine would refuse it. */
+function undoOf(doc: CoreDoc, op: CoreOp): string[] | string {
+    switch (op.op) {
+        case 'node':
+            return doc.nodes.has(op.id) ? `node '${op.id}' already exists` : [`del ${op.id}`];
+        case 'del': {
+            const node = doc.nodes.get(op.id);
+            if (!node) return `there is no node '${op.id}'`;
+            const wires = [...doc.wires].filter(([to, from]) => splitRef(to)[0] === op.id || splitRef(from)[0] === op.id);
+            return [printOp({ op: 'node', id: op.id, kind: node.kind, sets: [...node.sets] }), ...wires.map(([to, from]) => `wire ${from} -> ${to}`)];
+        }
+        case 'set':
+        case 'unset': {
+            const [id, port] = splitRef(op.ref);
+            const node = doc.nodes.get(id);
+            if (!node) return `there is no node '${id}'`;
+            const was = node.sets.get(port);
+            return [was === undefined ? `unset ${op.ref}` : `set ${op.ref} ${was}`];
+        }
+        case 'wire': {
+            for (const ref of [op.from, op.to]) if (!doc.nodes.has(splitRef(ref)[0])) return `there is no node '${splitRef(ref)[0]}'`;
+            const was = doc.wires.get(op.to);
+            return was ? `input '${op.to}' is already wired from '${was}' (unwire it first, or add a mix node)` : [`unwire ${op.to}`];
+        }
+        case 'unwire': {
+            const was = doc.wires.get(op.to);
+            return was ? [`wire ${was} -> ${op.to}`] : `input '${op.to}' is not wired`;
+        }
+        case 'kind':
+            return 'not in the fake engine';
+    }
+}

@@ -43,6 +43,7 @@ import { PresenceOverlay } from '../Collab/PresenceOverlay';
 import { registerBindingSet } from '../../keymap/registry';
 import { useUiViewStore } from '../../store/uiViewStore';
 import { useCollabStore } from '../../store/collabStore';
+import { useCorePresence } from '../../core/corePresenceStore';
 import './NodeCanvas.css';
 import { runAction } from '../Shell/runAction';
 import { isCoreMode } from '../../core/coreSwitch';
@@ -243,11 +244,20 @@ export function NodeCanvas() {
     const setCurrentMode = useAudioStore((s) => s.setCurrentMode);
 
     // Collaboration presence (U23): publish local cursor / selection / view level
-    // to peers. These are no-ops when no session is active.
-    const collabActive = useCollabStore((s) => s.status === 'connected');
-    const publishCursor = useCollabStore((s) => s.setCursor);
-    const publishSelection = useCollabStore((s) => s.setSelection);
-    const publishViewNode = useCollabStore((s) => s.setViewNode);
+    // to peers. These are no-ops when no session is active. On the core the
+    // people are those of the other pages on the same engine (`corePresence.ts`).
+    const coreActive = useCorePresence((s) => s.active);
+    const oldActive = useCollabStore((s) => s.status === 'connected');
+    const collabActive = coreActive || oldActive;
+    const oldCursor = useCollabStore((s) => s.setCursor);
+    const oldSelection = useCollabStore((s) => s.setSelection);
+    const oldViewNode = useCollabStore((s) => s.setViewNode);
+    const coreCursor = useCorePresence((s) => s.setCursor);
+    const coreSelection = useCorePresence((s) => s.setSelection);
+    const coreViewNode = useCorePresence((s) => s.setViewNode);
+    const publishCursor = coreActive ? coreCursor : oldCursor;
+    const publishSelection = coreActive ? coreSelection : oldSelection;
+    const publishViewNode = coreActive ? coreViewNode : oldViewNode;
 
     // Mouse position state is updated only while connecting for the temporary cable.
     const [mousePos, setMousePos] = useState<Position>({ x: 0, y: 0 });
@@ -1785,6 +1795,12 @@ export function NodeCanvas() {
             onMouseLeave={() => {
                 pointerRef.current = null;
                 handleMouseUp();
+                // The others stop seeing a pointer that has left the paper.
+                if (collabActive) {
+                    if (cursorPublishFrame.current !== null) cancelAnimationFrame(cursorPublishFrame.current);
+                    cursorPublishScheduled.current = false;
+                    publishCursor(null);
+                }
             }}
             onDragOver={handleDragOver}
             onDrop={handleDrop}

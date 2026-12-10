@@ -15,7 +15,8 @@
  *   `exposed`, `hidden`, `learned`, `unlearned`; `kept` (bytes kept for the library),
  *   `bound` and `unbound` (a `midi.in` control bound); `transport <node> ...` when a transport
  *   moves; after `sync`, `stamped` / `layout stamped`; for groups, `inside <kind> ...`
- *   (an edit of the patch inside a kind) and `kinds changed <kind>`.
+ *   (an edit of the patch inside a kind) and `kinds changed <kind>`; `here` and
+ *   `gone` for the other clients on the engine (presence, never an edit).
  *
  * It keeps no truth of its own beyond what the engine said, and it has no UI
  * dependency: the graph store's projection (`coreGraph.ts`) and the protocol
@@ -33,6 +34,7 @@ import {
     parseOp,
     parseServerLine,
     parseValueLine,
+    printOp,
     unquoteText,
     type CoreDoc,
     type CoreOp,
@@ -188,6 +190,13 @@ export interface CoreSessionEvents {
     inside: (kind: string, rest: string) => void;
     /** The kinds were read again after `kinds changed <kind>` (a group was made, a port changed). */
     kinds: (kinds: Map<string, Kind>) => void;
+    /**
+     * Another client on the engine said what it shows of itself
+     * (`here <client> <fields>`), or `who` listed one. Never this session's own.
+     */
+    here: (client: string, fields: string) => void;
+    /** A client that had said `here` left the engine (`gone <client>`). */
+    gone: (client: string) => void;
 }
 
 /** The patch inside a kind made of a patch, and its own layout. */
@@ -264,6 +273,8 @@ const ANSWER_HEADS = new Set([
     'output',
     // `blobs` answers a `stored` line a blob, `keep` with `keeping`, `bind` with `binding`.
     'stored', 'keeping', 'binding',
+    // `who` answers with this client's number first.
+    'you',
 ]);
 
 interface Waiting {
@@ -272,6 +283,14 @@ interface Waiting {
     /** Runs the moment the answer is heard, before any later line is: for state that later lines change. */
     heard?: (answer: CoreAnswer) => void;
     done: (answer: CoreAnswer) => void;
+    /** What was told of kinds while this request was the next to be answered, with the text told (see {@link CoreSession.toldOf}). */
+    told?: Array<{ what: string; text: string }>;
+}
+
+/** How much was told of a kind's inside or ports: all of it, and how much of that was not this session's own asking. */
+export interface Told {
+    total: number;
+    others: number;
 }
 
 export class CoreSession {
@@ -296,7 +315,7 @@ export class CoreSession {
         played: new Set(), midi: new Set(), missing: new Set(), recorded: new Set(), record: new Set(), took: new Set(), stopped: new Set(),
         note: new Set(), editor: new Set(), edited: new Set(), ports: new Set(), transport: new Set(),
         scanned: new Set(), unlearned: new Set(), inside: new Set(), kinds: new Set(),
-        kept: new Set(), bound: new Set(), unbound: new Set(),
+        kept: new Set(), bound: new Set(), unbound: new Set(), here: new Set(), gone: new Set(),
     };
     /** `left-out` lines heard since the last `scanned`. */
     private leftOut: Array<{ file: string; why: string }> = [];
@@ -318,6 +337,18 @@ export class CoreSession {
     kinds = new Map<string, Kind>();
     /** The insides of kinds made of a patch this session read (`inside <kind>`), kept current by `inside` events. */
     readonly insides = new Map<string, CoreInside>();
+    /**
+     * How many times something was told of a kind: `inside <kind>` for its
+     * patch inside (an op told inside it), `ports <kind>` for its ports
+     * (`kinds changed <kind>`); and how many of those were this session's own
+     * edit, told in answer to it. A reconnect or a reload counts for every
+     * kind, as someone else's.
+     */
+    private readonly toldAt = new Map<string, { total: number; own: number }>();
+    private toldToAll = 0;
+    private kindsToldToAll = 0;
+    /** {@link toldOf} for every kind as it was when the kinds held now were heard. */
+    private kindsHeard: { at: Map<string, { total: number; own: number }>; all: number; kindsAll: number } | null = null;
 
     constructor(options: CoreSessionOptions) {
         this.url = options.url;
@@ -461,6 +492,8 @@ export class CoreSession {
     }
 
     private async afterGreeting(): Promise<void> {
+        // Whatever was told before, more may have changed while away.
+        this.toldToAll++;
         // Watches are per conversation: say them again after a reconnect.
         for (const ref of this.watched) void this.request(`watch ${ref}`);
         // What was read inside kinds may have changed while the engine was away.
@@ -529,6 +562,7 @@ export class CoreSession {
                 if (!request) return;
                 const reasons = request.lines.filter((l) => l.head === 'why').map((l) => l.rest);
                 const answer = { ok: head === 'ok', lines: request.lines, reasons };
+                if (answer.ok) this.ownTold(request);
                 request.heard?.(answer);
                 request.done(answer);
                 return;
@@ -591,6 +625,8 @@ export class CoreSession {
                 const kind = rest.slice(0, gap);
                 const line = rest.slice(gap + 1);
                 const held = this.insides.get(kind);
+                // A port is told inside too, and as `kinds changed`: it is counted there.
+                if (!/^(layout|in|out|remove) /.test(line)) this.tell(`inside ${kind}`, line);
                 if (held) {
                     const layout = line.startsWith('layout ');
                     const op = safeOp(layout ? line.slice('layout '.length) : line);
@@ -601,11 +637,17 @@ export class CoreSession {
             }
             case 'kinds':
                 // `kinds changed <kind>`: a group was made, or a port of one changed.
+                if (rest.startsWith('changed')) {
+                    const kind = rest.slice('changed'.length).trim();
+                    if (kind) this.tell(`ports ${kind}`, '');
+                    else this.kindsToldToAll++;
+                }
                 if (rest.startsWith('changed') && this.autoLoad) void this.loadKinds();
                 return;
             case 'reloaded':
                 // The files changed on disk: what was read of the insides may be old.
                 this.insides.clear();
+                this.toldToAll++;
                 this.emit('reloaded');
                 if (this.autoLoad) void this.load();
                 return;
@@ -733,6 +775,16 @@ export class CoreSession {
             case 'unbound':
                 if (rest) this.emit('unbound', rest);
                 return;
+            case 'here': {
+                // Said to everyone else when a client shows itself, and in answer to `who`.
+                if (this.waiting[0]?.line === 'who') this.waiting[0].lines.push(said);
+                const gap = rest.indexOf(' ');
+                if (gap > 0) this.emit('here', rest.slice(0, gap), rest.slice(gap + 1));
+                return;
+            }
+            case 'gone':
+                if (rest) this.emit('gone', rest);
+                return;
             default:
                 if (ANSWER_HEADS.has(head)) this.waiting[0]?.lines.push(said);
                 // Anything else is a line this client does not know yet: ignored,
@@ -776,15 +828,20 @@ export class CoreSession {
      * When the connection goes away part way, nothing can be taken back: the
      * answer is `unknown`, with the undo lines of what the engine said it took.
      * The same when the taking back itself is refused or goes unanswered.
+     *
+     * `taken` runs for each line the engine takes, the moment its answer is
+     * heard, with the lines that undo it: the patch then holds that line and
+     * nothing told after it. A line that takes one back when the edit is
+     * refused is taken too, with no lines to undo it.
      */
-    async edit(lines: readonly string[]): Promise<CoreEditResult> {
+    async edit(lines: readonly string[], taken?: (line: string, undo: string[]) => void): Promise<CoreEditResult> {
         // What the engine took, first to last, each with the lines that take it back.
         const steps: { line: string; undo: string[] }[] = [];
         const undoOf = (of: readonly { undo: string[] }[]) => of.slice().reverse().flatMap((step) => step.undo);
         const back = () => undoOf(steps);
         const refused = async (reasons: string[], gone?: boolean): Promise<CoreEditResult> => {
             if (gone) return { ok: false, undo: [], reasons, gone };
-            const { left, gone: lost } = await this.takeBack(steps);
+            const { left, gone: lost } = await this.takeBack(steps, taken);
             if (!left.length) return { ok: false, undo: [], reasons };
             // The taking back did not finish: what is left of the edit stays in the patch.
             return {
@@ -800,14 +857,17 @@ export class CoreSession {
             const whole = isWholeEditLine(line);
             const layout = !whole && line.startsWith('layout ');
             if (!whole && !isOpLine(layout ? line.slice('layout '.length) : line)) return refused([`not an op: ${line}`]);
-            const answer = await this.request(line);
+            const undoOfLine = (answer: CoreAnswer) => answer.lines.filter((l) => l.head === 'undo').map((l) => (layout ? `layout ${l.rest}` : l.rest));
+            const answer = await this.ask(line, (heard) => {
+                if (heard.ok) taken?.(line, undoOfLine(heard));
+            });
             if (answer.gone && (steps.length || !answer.unsent)) {
                 // Asked for, and gone before the answer: what was taken stays taken.
                 return { ok: false, undo: back(), reasons: ['the connection to the engine went away while the edit was being asked for'], gone: true, unknown: true, took: steps.map((step) => step.line) };
             }
             if (!answer.ok) return refused(answer.reasons.length ? answer.reasons : [`the engine refused: ${line}`], answer.gone);
             // The engine says them in the order to ask for them.
-            steps.push({ line, undo: answer.lines.filter((l) => l.head === 'undo').map((l) => (layout ? `layout ${l.rest}` : l.rest)) });
+            steps.push({ line, undo: undoOfLine(answer) });
         }
         return { ok: true, undo: back(), reasons: [] };
     }
@@ -818,11 +878,17 @@ export class CoreSession {
      * answered on, that step (with the undo lines not yet asked for) and those
      * before it.
      */
-    private async takeBack(steps: readonly { line: string; undo: string[] }[]): Promise<{ left: { line: string; undo: string[] }[]; gone?: boolean }> {
+    private async takeBack(
+        steps: readonly { line: string; undo: string[] }[],
+        taken?: (line: string, undo: string[]) => void,
+    ): Promise<{ left: { line: string; undo: string[] }[]; gone?: boolean }> {
         for (let at = steps.length - 1; at >= 0; at--) {
             const step = steps[at]!;
             for (let i = 0; i < step.undo.length; i++) {
-                const answer = await this.request(step.undo[i]!);
+                const line = step.undo[i]!;
+                const answer = await this.ask(line, (heard) => {
+                    if (heard.ok) taken?.(line, []);
+                });
                 if (!answer.ok) return { left: [...steps.slice(0, at), { line: step.line, undo: step.undo.slice(i) }], gone: answer.gone };
             }
         }
@@ -838,7 +904,9 @@ export class CoreSession {
      */
     async load(): Promise<CoreSnapshot | null> {
         const [kinds, patch, layout] = await Promise.all([
-            this.request('kinds'),
+            this.ask('kinds', (answer) => {
+                if (answer.ok) this.heardKinds(answer);
+            }),
             this.ask('patch', (answer) => {
                 this.patch = docFromLines(answer.lines.filter((l) => l.head === 'is').map((l) => l.rest));
             }),
@@ -847,14 +915,10 @@ export class CoreSession {
             }),
         ]);
         if (kinds.gone || patch.gone || layout.gone) return null;
-        const snapshot: CoreSnapshot = { kinds: new Map(), patch: this.patch, layout: this.layout };
+        // The kinds were installed as their answer was heard; refused, there are none.
+        if (!kinds.ok) this.kinds = new Map();
+        const snapshot: CoreSnapshot = { kinds: this.kinds, patch: this.patch, layout: this.layout };
         if (!layout.ok) snapshot.layoutProblem = layout.reasons.join('; ') || 'the layout cannot be read';
-        for (const line of kinds.lines) {
-            if (line.head !== 'kind') continue;
-            const kind = parseKind(line.rest);
-            if (kind) snapshot.kinds.set(kind.id, kind);
-        }
-        this.kinds = snapshot.kinds;
         this.snapshots++;
         this.emit('loaded', snapshot);
         return snapshot;
@@ -877,8 +941,56 @@ export class CoreSession {
 
     /** Read the kinds again by themselves, and say so (`kinds`). */
     async loadKinds(): Promise<Map<string, Kind> | null> {
-        const answer = await this.request('kinds');
+        const answer = await this.ask('kinds', (heard) => {
+            if (heard.ok) this.heardKinds(heard);
+        });
         if (!answer.ok) return null;
+        const kinds = this.kinds;
+        this.emit('kinds', kinds);
+        return kinds;
+    }
+
+    /** Count something told of a kind, and keep it beside the request it may answer. */
+    private tell(what: string, text: string): void {
+        const at = this.toldAt.get(what) ?? { total: 0, own: 0 };
+        at.total++;
+        this.toldAt.set(what, at);
+        const next = this.waiting[0];
+        if (next) (next.told ??= []).push({ what, text });
+    }
+
+    /**
+     * A request this session asked for was taken: what the engine told of a
+     * kind for it, between the answer before and this one, is this session's
+     * own. A line asked inside a kind is told once as itself (compared as an
+     * op, however written); a port, or a group made, as `kinds changed`.
+     * Anything else told meanwhile is someone else's.
+     */
+    private ownTold(request: Waiting): void {
+        if (!request.told?.length) return;
+        const own = (what: string, matches: (text: string) => boolean) => {
+            const found = request.told!.find((t) => t.what === what && matches(t.text));
+            if (!found) return;
+            request.told!.splice(request.told!.indexOf(found), 1);
+            const at = this.toldAt.get(what);
+            if (at) at.own++;
+        };
+        const group = /^group (\S+) /.exec(request.line);
+        if (group) return own(`ports ${group[1]}`, () => true);
+        const inside = /^inside (\S+) (.*)$/.exec(request.line);
+        if (!inside) return;
+        const [, kind, rest] = inside as unknown as [string, string, string];
+        if (rest.startsWith('layout ')) return;
+        if (/^(in|out|remove) /.test(rest)) return own(`ports ${kind}`, () => true);
+        const asked = safeOp(rest);
+        if (asked) own(`inside ${kind}`, (text) => {
+            const told = safeOp(text);
+            return told !== null && printOp(told) === printOp(asked);
+        });
+    }
+
+    /** The kinds, installed the moment their answer is heard, with what had been told of them by then. */
+    private heardKinds(answer: CoreAnswer): void {
         const kinds = new Map<string, Kind>();
         for (const line of answer.lines) {
             if (line.head !== 'kind') continue;
@@ -886,8 +998,35 @@ export class CoreSession {
             if (kind) kinds.set(kind.id, kind);
         }
         this.kinds = kinds;
-        this.emit('kinds', kinds);
-        return kinds;
+        this.kindsHeard = { at: new Map([...this.toldAt].map(([what, at]) => [what, { ...at }])), all: this.toldToAll, kindsAll: this.kindsToldToAll };
+    }
+
+    /**
+     * How much was told of `what` (`inside <kind>` or `ports <kind>`): in
+     * all, and not as this session's own edit. Numbers that only grow: an
+     * undo compares them to know whether what it reads now is what it left,
+     * and whether anyone else changed it since.
+     */
+    toldOf(what: string): Told {
+        return this.countOf(this.toldAt.get(what), this.toldToAll, this.kindsToldToAll, what);
+    }
+
+    /**
+     * {@link toldOf} as the kinds or the inside held now show `what`: the
+     * inside of a kind is kept current once read; the kinds are as they were
+     * when last heard. Undefined when not read.
+     */
+    readUpTo(what: string): Told | undefined {
+        if (what.startsWith('inside ')) return this.insides.has(what.slice('inside '.length)) ? this.toldOf(what) : undefined;
+        const heard = this.kindsHeard;
+        if (!heard) return undefined;
+        return this.countOf(heard.at.get(what), heard.all, heard.kindsAll, what);
+    }
+
+    private countOf(at: { total: number; own: number } | undefined, all: number, kindsAll: number, what: string): Told {
+        const toAll = all + (what.startsWith('ports ') ? kindsAll : 0);
+        const total = (at?.total ?? 0) + toAll;
+        return { total, others: total - (at?.own ?? 0) };
     }
 
     /**
@@ -1134,6 +1273,35 @@ export class CoreSession {
         const answer = await this.request('audio');
         const line = answer.lines.find((l) => l.head === 'input');
         return answer.ok && line ? parseInputLine(line.rest) : null;
+    }
+
+    /**
+     * Show this client to the others on the engine (`here <fields>`): not an
+     * edit, nothing is written. The engine takes at most 20 a second and 1024
+     * bytes; more is refused and nobody hears it.
+     */
+    here(fields: string): Promise<CoreAnswer> {
+        return this.request(`here ${fields}`);
+    }
+
+    /**
+     * Who else is on the engine (`who`): this client's number, and what each
+     * other client last said of itself. The `here` lines are also said as
+     * `here` events. `null` when the engine did not answer.
+     */
+    async who(): Promise<{ you: string; here: Array<{ client: string; fields: string }> } | null> {
+        const answer = await this.request('who');
+        if (!answer.ok) return null;
+        const you = answer.lines.find((l) => l.head === 'you')?.rest ?? '';
+        const here = answer.lines
+            .filter((l) => l.head === 'here' && l.rest.includes(' '))
+            .map((l) => ({ client: l.rest.slice(0, l.rest.indexOf(' ')), fields: l.rest.slice(l.rest.indexOf(' ') + 1) }));
+        return { you, here };
+    }
+
+    /** The door this session talks to and its word: what another page on this computer needs to join. */
+    door(): { url: string; word: string } {
+        return { url: this.url, word: this.word };
     }
 
     /** Whether the files on disk are what runs (`check`). */

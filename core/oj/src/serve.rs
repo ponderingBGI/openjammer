@@ -110,6 +110,12 @@ const LISTING_PATIENCE: Duration = Duration::from_secs(3);
 /// Lines to a client that may wait behind its `devices` answer: past that
 /// the listing is given up, and they are said.
 const LISTING_HOLDS: usize = 1024;
+/// The longest presence a client may say with `here`, in bytes.
+const HERE_BYTES: usize = 1024;
+/// How many `here` lines a client may say a second, on average and at once:
+/// a page that says more has the rest refused, so it cannot flood the others.
+const HERE_RATE: f64 = 20.0;
+const HERE_BURST: f64 = 20.0;
 
 /// How to serve a patch.
 pub struct Options {
@@ -362,6 +368,13 @@ struct Client {
     down: Vec<(String, u8, u8)>,
     /// While its `devices` are being listed: what is said to it meanwhile.
     listing: Option<Listing>,
+    /// What it last said of itself with `here` (a name, a pointer, what it
+    /// has chosen), told to the others and to whoever asks `who`. Never
+    /// written anywhere: it goes when the client does.
+    here: Option<String>,
+    /// How many `here` lines it may still say now, and when that was counted.
+    here_budget: f64,
+    here_counted: Instant,
 }
 
 struct Service {
@@ -3000,6 +3013,10 @@ impl Service {
         self.keeping.retain(|(from, _)| *from != client);
         if let Some(left) = self.clients.remove(&client) {
             self.let_go(left.down);
+            // Whoever showed itself is gone for everyone who sees it.
+            if left.here.is_some() {
+                self.tell_all(&format!("gone {client}"));
+            }
             // A page that leaves no longer shows what it waits to bind, so
             // the engine stops waiting too, and every client hears it. A
             // client such as `oj tell` asks and leaves: its wait stays.
@@ -3124,6 +3141,9 @@ impl Service {
                         page,
                         down: Vec::new(),
                         listing: None,
+                        here: None,
+                        here_budget: HERE_BURST,
+                        here_counted: Instant::now(),
                     },
                 );
             }
@@ -3946,6 +3966,11 @@ impl Service {
                 }
                 Err(e) => Err(vec![e]),
             },
+            ["here", ..] => {
+                let rest = line.trim_start().strip_prefix("here").unwrap_or("");
+                self.here(client, rest.trim(), at)
+            }
+            ["who"] => Ok(self.who(client)),
             ["bind", port] => self.bind(client, port, true),
             ["bind", port, "off"] => self.bind(client, port, false),
             ["learn", node] => match self.player.sandbox.plugins.plugin_of(node) {
@@ -4051,7 +4076,7 @@ impl Service {
                 self.op(line)
             }
             [word, ..] => Err(vec![format!(
-                "unknown request '{word}' (an op, group, ungroup, inside, note, transport, record, watch, unwatch, pixels, patch, kinds, check, audio, devices, time, notes, layout, song, sync, merge, missing, fetch, blob, plugins, restart, save, editor-open, editor-close, learn, unlearn, expose, hide, params, scan, stop or bye)"
+                "unknown request '{word}' (an op, group, ungroup, inside, note, transport, record, watch, unwatch, pixels, patch, kinds, check, audio, devices, time, notes, layout, song, sync, merge, here, who, missing, fetch, blob, plugins, restart, save, editor-open, editor-close, learn, unlearn, expose, hide, params, scan, stop or bye)"
             )]),
         };
         match answer {
@@ -4070,6 +4095,72 @@ impl Service {
                 self.tell(client, "refused");
             }
         }
+    }
+
+    /// What a client says of itself (`here <fields>`): kept as the last thing
+    /// it said and told to every other client as `here <client> <fields>`.
+    /// Not an edit: nothing is written, stamped or kept for undo. At most
+    /// [`HERE_BYTES`] bytes, with no control characters, and at most
+    /// [`HERE_RATE`] a second ([`HERE_BURST`] at once); more is refused and
+    /// nobody hears it.
+    fn here(&mut self, client: u64, said: &str, at: Instant) -> Result<Vec<String>, Vec<String>> {
+        if said.is_empty() {
+            return Err(vec![
+                "expected: here <what this client shows of itself>".into()
+            ]);
+        }
+        if said.len() > HERE_BYTES {
+            return Err(vec![format!("a presence is at most {HERE_BYTES} bytes")]);
+        }
+        if said.chars().any(char::is_control) {
+            return Err(vec!["a presence holds no control characters".into()]);
+        }
+        let Some(found) = self.clients.get_mut(&client) else {
+            return Ok(Vec::new());
+        };
+        let since = at
+            .saturating_duration_since(found.here_counted)
+            .as_secs_f64();
+        found.here_counted = found.here_counted.max(at);
+        found.here_budget = (found.here_budget + since * HERE_RATE).min(HERE_BURST);
+        if found.here_budget < 1.0 {
+            return Err(vec![format!(
+                "at most {HERE_RATE} here lines a second: this one is not told"
+            )]);
+        }
+        found.here_budget -= 1.0;
+        found.here = Some(said.to_string());
+        let others: Vec<u64> = (self.clients.iter())
+            .filter(|(id, c)| **id != client && c.greeted)
+            .map(|(id, _)| *id)
+            .collect();
+        let line = format!("here {client} {said}");
+        for other in others {
+            // Telling one that does not read lets it go, and its `gone` can
+            // let this client go too: then whoever hears on has heard `gone`
+            // of it, and must not hear it here again after that.
+            if !self.clients.contains_key(&client) {
+                break;
+            }
+            self.tell(other, &line);
+        }
+        Ok(Vec::new())
+    }
+
+    /// `who`: this client's number, and what each other client last said of
+    /// itself with `here`, in the order they came in.
+    fn who(&self, client: u64) -> Vec<String> {
+        let mut here: Vec<(u64, &str)> = (self.clients.iter())
+            .filter(|(id, c)| **id != client && c.greeted)
+            .filter_map(|(id, c)| Some((*id, c.here.as_deref()?)))
+            .collect();
+        here.sort_unstable_by_key(|(id, _)| *id);
+        let mut lines = vec![format!("you {client}")];
+        lines.extend(
+            here.into_iter()
+                .map(|(id, said)| format!("here {id} {said}")),
+        );
+        lines
     }
 
     /// The layout beside the patch, as its file holds it now. The engine
