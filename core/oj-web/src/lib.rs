@@ -1564,6 +1564,40 @@ mod tests {
     }
 
     #[test]
+    fn a_note_a_track_holds_is_let_go_of_when_its_wire_to_the_instrument_goes() {
+        let mut s = song_session();
+        assert_eq!(s.say("kind\nkind synth\nin notes event note", 0), "ok");
+        let wired = "node clock ctl.transport autoplay=0\nnode bass timeline.track\n\
+                     node synth synth\nwire clock.beat -> bass.clock\n\
+                     wire bass.notes -> synth.notes";
+        assert_eq!(s.say(&format!("load\n{wired}"), 0), "ok");
+        let held = "song load\nnode song song ppq=960\nnode bass track\nnode m0 midi len=7680\n\
+                    node m0.n0 note of=\"m0\" at=0 len=7680 key=60\n\
+                    node c0 clip track=\"bass\" source=\"m0\" at=0 start=0 len=7680";
+        assert!(s.say(held, 0).ends_with("ok"));
+        assert_eq!(s.say("transport play", 0), "ok");
+        for _ in 0..40 {
+            block(&mut s);
+        }
+        assert!(s.stage().due("synth", 0).is_empty(), "nothing is due yet");
+        // The wire goes while the note sounds: the synth is given its off.
+        // It is taken in as the next block starts, and given in that block.
+        let unwired = wired.replace("\nwire bass.notes -> synth.notes", "");
+        assert_eq!(s.say(&format!("load\n{unwired}"), 0), "ok");
+        s.run(BLOCK);
+        let due = s.stage().due("synth", 0);
+        assert_eq!(due.len(), 1, "{due:?}");
+        let status = (due[0].data[0] >> 20) & 0xf;
+        assert!(status == 0x8 || status == 0x9, "a note off: {due:?}");
+        while s.stage().todo().is_some() {}
+        // Given once: the next edit gives nothing.
+        let rewired = format!("{unwired}\nnode lead timeline.track");
+        assert_eq!(s.say(&format!("load\n{rewired}"), 0), "ok");
+        s.run(BLOCK);
+        assert!(s.stage().due("synth", 0).is_empty());
+    }
+
+    #[test]
     fn a_sound_the_song_plays_is_asked_for_and_read_from_the_bytes_given() {
         let mut s = song_session();
         // One frame of mono 16-bit sound at 48 kHz.

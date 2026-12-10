@@ -242,9 +242,25 @@ pub struct Stage {
     track_arms: Vec<(String, String, Option<oj_core::Input>)>,
     /// Sounds of the song that could not be played, said once each.
     said_unplayable: BTreeSet<[u8; 32]>,
+    /// What each track leads to, and the notes a track or its wire taken
+    /// away left on, let go of on the instrument itself.
+    left: oj_timeline::host::Left,
 }
 
 impl Stage {
+    /// The events due on an input of a node in the next block, for tests.
+    #[cfg(test)]
+    pub(crate) fn due(&self, node: &str, input: usize) -> Vec<oj_core::Event> {
+        let Some(going) = &self.going else {
+            return Vec::new();
+        };
+        let program = going.engine.program();
+        let Some(at) = program.nodes.iter().position(|n| n == node) else {
+            return Vec::new();
+        };
+        going.engine.due(at as u32, input).collect()
+    }
+
     /// Take in a kind's module that the page instantiated: how large its
     /// memory is now and what its `oj_state_bytes()` says. Returns the
     /// number the page keeps it under.
@@ -534,6 +550,8 @@ impl Stage {
                 Some((node.clone(), transport.clone()?, step.ins.get(2).copied()))
             })
             .collect();
+        let nodes = tracks.iter().map(|(node, _, _)| node.as_str());
+        self.left.settle(&program, &self.timeline, nodes);
         let followed: Vec<_> = tracks.into_iter().map(|(n, t, _)| (n, t)).collect();
         self.timeline.prepare(&followed);
         let lanes = self.timeline.lanes();
@@ -557,6 +575,7 @@ impl Stage {
             Some(mut going) => {
                 let fresh = going.beat.swap(going.engine.program(), engine.program());
                 engine.carry(&going.engine);
+                self.left.give(&mut engine);
                 // A clock that is new has not run yet: like at the start, it
                 // runs once for no frames so that its rate is known.
                 for clock in fresh.into_iter().rev() {
@@ -756,6 +775,7 @@ impl Stage {
         if index >= going.engine.schedule(clock).len() {
             if clock == AUDIO {
                 self.notes.end();
+                self.left.ran();
                 going.beat.pass(frames);
                 self.audio_done = true;
             }

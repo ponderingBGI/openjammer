@@ -10,11 +10,15 @@
 //! - [`decode`] and [`kept`]: a sound's bytes, as the conductor plays them
 //!   and as the song says them.
 //! - [`change`]: ops applied to a song, all or none.
+//! - [`Left`]: notes a track held on an instrument it no longer leads to,
+//!   let go of there when the track or its wire goes.
 
 use crate::conduct::{Conductor, Sound, MOST_FRAMES};
 use crate::song::{check, Lane, Target};
 use crate::take::{peaks, Kept};
-use oj_core::{Event, Io, KindSpec, Op, Patch, Program, Slot, Step, EVENTS_PER_BLOCK, NO_EVENTS};
+use oj_core::{
+    Engine, Event, Io, KindSpec, Op, Patch, Program, Slot, Step, EVENTS_PER_BLOCK, NO_EVENTS,
+};
 use std::collections::HashMap;
 
 /// The `timeline.track` nodes of a program, each with the transport it
@@ -361,4 +365,90 @@ pub fn take_name(song: &Patch) -> String {
         .max()
         .unwrap_or(0);
     format!("Take {}", most + 1)
+}
+
+/// What each `timeline.track` node led to, kept from one program to the
+/// next, and the notes let go of when that changed: a note a track holds on
+/// an instrument that stays is let go of there when the track or its wire to
+/// the instrument goes, or it would sound on.
+#[derive(Default)]
+pub struct Left {
+    feeds: HashMap<String, Vec<(String, String, usize)>>,
+    /// The notes let go of by swaps since the last block, each on the input
+    /// of the instrument it is for: a swap that follows before the block,
+    /// rewiring that input, gives them again when the engine it makes does
+    /// not carry them.
+    releases: Vec<(String, usize, Event)>,
+    /// Whether a block ran since: the releases were given, and are forgotten
+    /// at the next swap (not in the block, which frees nothing).
+    released: bool,
+}
+
+impl Left {
+    /// Take in the program to come, before the conductor forgets a track
+    /// that is gone: what each track holds on an instrument it no longer
+    /// leads to, where the instrument stays as the same kind, is let go of
+    /// at the next [`Left::give`]. `tracks` are its `timeline.track` nodes.
+    pub fn settle<'a>(
+        &mut self,
+        program: &Program,
+        conductor: &Conductor,
+        tracks: impl IntoIterator<Item = &'a str>,
+    ) {
+        let feeds: HashMap<_, _> = (tracks.into_iter())
+            .map(|node| (node.to_string(), feeds(program, node)))
+            .collect();
+        if std::mem::take(&mut self.released) {
+            self.releases.clear();
+        }
+        for (track, was) in &self.feeds {
+            let offs = conductor.held(track);
+            if offs.is_empty() {
+                continue;
+            }
+            let now = feeds.get(track);
+            for (node, kind, input) in was {
+                let fed = (node.clone(), kind.clone(), *input);
+                if now.is_some_and(|now| now.contains(&fed)) {
+                    continue;
+                }
+                let stays = program.all_steps().any(|step| {
+                    program.nodes[step.node as usize] == *node
+                        && program.kinds[step.kind as usize] == *kind
+                });
+                if !stays {
+                    continue;
+                }
+                for &off in &offs {
+                    self.releases.push((node.clone(), *input, off));
+                }
+            }
+        }
+        self.feeds = feeds;
+    }
+
+    /// Give the new `engine` the notes let go of, on the first frame of its
+    /// next block, after it carried what the engine before it held. Those of
+    /// a swap before this one that it dropped, its input being wired anew,
+    /// are given again: each as often as it was let go of.
+    pub fn give(&self, engine: &mut Engine) {
+        for (i, (node, input, off)) in self.releases.iter().enumerate() {
+            let Some(at) = engine.program().nodes.iter().position(|n| n == node) else {
+                continue;
+            };
+            let wanted = self.releases[..=i]
+                .iter()
+                .filter(|(n, k, e)| n == node && k == input && e == off)
+                .count();
+            let there = engine.due(at as u32, *input).filter(|e| e == off).count();
+            if there < wanted {
+                let _ = engine.give_event(at as u32, *input, *off);
+            }
+        }
+    }
+
+    /// Say a block ran: the notes let go of were given.
+    pub fn ran(&mut self) {
+        self.released = true;
+    }
 }
