@@ -179,7 +179,7 @@ test('a second tab on the project opens it read only and changes nothing', async
     await opened(second);
     const pill = second.getByTestId('web-save-pill');
     await expect(pill).toHaveText('Read only');
-    await expect(pill).toHaveAccessibleDescription('Open in another tab');
+    await expect(pill).toHaveAccessibleDescription(/another tab/i);
     // An edit there is refused by its engine: the value stays, here and in the first tab.
     const level = node(second, 'osc').getByRole('slider', { name: 'level' });
     await level.focus();
@@ -483,4 +483,25 @@ test('the help says what a page cannot do, in a hover hint', async ({ page }) =>
     await expect(chip).toHaveAccessibleDescription(/learns no control/);
     await chip.hover();
     await expect(page.locator('.oj-help__explain')).toContainText('The desktop app');
+});
+
+test('a page holds no song: the canvas is its one surface, and a recorder says it keeps no takes', async ({ page }) => {
+    await page.goto('/?core=web');
+    await opened(page);
+    // No switch to the arrangement, and its key leaves the page on the canvas.
+    await expect(page.getByRole('tablist', { name: 'Editing surface' })).toHaveCount(0);
+    await expect(page.getByText('Arrangement', { exact: true })).toHaveCount(0);
+    await page.mouse.click(1000, 700);
+    await page.keyboard.press('Tab');
+    await expect(page.locator('[data-surface-root="arrangement"]')).toBeHidden();
+    await expect(page.locator('[data-canvas-node-root="osc"]')).toBeVisible();
+    // The song's track is not a kind the page offers.
+    const kinds = await page.evaluate(() => (window as unknown as { __ojCore: { session: Session } }).__ojCore.session.kinds.has('timeline.track'));
+    expect(kinds).toBe(false);
+
+    expect(await page.evaluate(() => (window as unknown as { __ojCore: { session: Session } }).__ojCore.session.edit(['node rec audio.recorder', 'layout node rec place x=40 y=420']).then((a) => a.ok))).toBe(true);
+    const pill = node(page, 'rec').getByText('No takes', { exact: true });
+    await expect(pill).toBeVisible();
+    await expect(pill).toHaveAccessibleDescription(/desktop app records/);
+    await expect(node(page, 'rec').getByRole('button', { name: 'Record', exact: true })).toHaveCount(0);
 });

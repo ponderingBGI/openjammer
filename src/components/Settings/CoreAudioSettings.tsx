@@ -260,8 +260,8 @@ export function CoreAudioSettings() {
                                     {LATENCY_VERDICT[classification]}
                                 </StatusPill>
                             </div>
-                            <div className="oj-aud-hero-meta" title="The browser plays on the system's sound output: choose it in the system's sound settings">
-                                <Chip>This browser</Chip>
+                            <div className="oj-aud-hero-meta">
+                                <Chip hint={HINTS.pageOutput}>This browser</Chip>
                                 <Chip>{formatRate(audio.rate)}</Chip>
                                 {audio.muted && <Chip>Held</Chip>}
                             </div>

@@ -138,13 +138,6 @@ export function HelpPanel() {
                         {currentMode === 1 ? 'Config' : `Keyboard ${currentMode}`}
                     </span>
                 )}
-                {inWebCore() && (
-                    <Hint {...HINTS.pageCannot}>
-                        <span className="oj-help__page" data-testid="help-page-cannot" tabIndex={0}>
-                            <Chip>In a browser</Chip>
-                        </span>
-                    </Hint>
-                )}
                 <IconButton label="Close explain" hint={{ hint: 'Close', keys: '?' }} icon="✕" onClick={() => write(false)} />
             </header>
 
@@ -189,6 +182,17 @@ export function HelpPanel() {
                         </ul>
                     )}
                 </>
+            )}
+
+            {/* Last, where the card is anchored: pointing at it changes the card above it, never where it is. */}
+            {inWebCore() && (
+                <div className="oj-help__foot">
+                    <Hint {...HINTS.pageCannot}>
+                        <span className="oj-help__page" data-testid="help-page-cannot" tabIndex={0}>
+                            <Chip>In a browser</Chip>
+                        </span>
+                    </Hint>
+                </div>
             )}
         </aside>
     );

@@ -1,16 +1,17 @@
 /**
  * The page's own project in the top bar (`?core=web` only): its name, which
  * a click renames in place; a pill only when something is wrong (no engine,
- * not saved, read only), with the reason on hover; and the versions, behind
+ * not saved, read only), with the reason in its hint; and the versions, behind
  * one button.
  *
  * Saving is never shown: every edit is written as it is taken, and the
  * versions are taken by themselves. Words are kept to one or two on a
- * control; anything longer is a hover hint.
+ * control; anything longer is a hint (`src/hints.ts`).
  */
 
 import { useEffect, useRef, useState } from 'react';
-import { Button, Chip, IconButton, Input, List, ListRow, StatusPill, Surface } from '@openjammer/oj-ui';
+import { Button, Chip, Hint, IconButton, Input, List, ListRow, StatusPill, Surface } from '@openjammer/oj-ui';
+import { HINTS } from '../../hints';
 import { inWebCore } from '../../core/coreSwitch';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { OTHER_BUILD } from '../../core/web/webAssets';
@@ -50,11 +51,13 @@ function ProjectName() {
             </form>
         );
     }
-    if (!actions) return <Chip className="oj-topbar__project" title={name}>{name}</Chip>;
+    if (!actions) return <Chip className="oj-topbar__project" hint={HINTS.project}>{name}</Chip>;
     return (
-        <button type="button" className="oj-web-project__name" title="Rename" data-testid="web-project-name" onClick={() => setEditing(name)}>
-            <Chip className="oj-topbar__project">{name}</Chip>
-        </button>
+        <Hint {...HINTS.pageRename}>
+            <button type="button" className="oj-web-project__name" data-testid="web-project-name" onClick={() => setEditing(name)}>
+                <Chip className="oj-topbar__project">{name}</Chip>
+            </button>
+        </Hint>
     );
 }
 
@@ -103,7 +106,7 @@ function Versions() {
 
     return (
         <div className="oj-web-versions" ref={wrapRef}>
-            <IconButton label="Versions" title="Versions" icon={<VersionsGlyph />} aria-expanded={open} aria-haspopup="dialog" onClick={() => setOpen((v) => !v)} />
+            <IconButton label="Versions" hint={HINTS.pageVersions} icon={<VersionsGlyph />} aria-expanded={open} aria-haspopup="dialog" onClick={() => setOpen((v) => !v)} />
             {open && (
                 <Surface elevation="overlay" radius="lg" className="oj-web-versions__panel" role="dialog" aria-label="Versions">
                     <List aria-label="Versions" className="oj-web-versions__list">
@@ -111,13 +114,11 @@ function Versions() {
                             const selected = chosen === row.id;
                             const label = versionLabel(row);
                             return (
-                                <ListRow
-                                    key={row.id}
+                                <Hint key={row.id} hint={new Date(row.time).toLocaleString()} describe={false}><ListRow
                                     selected={selected}
                                     current={index === 0}
                                     tabIndex={0}
                                     data-testid="web-version"
-                                    title={new Date(row.time).toLocaleString()}
                                     onClick={() => setChosen(selected ? null : row.id)}
                                     onKeyDown={(event) => {
                                         if (event.key === 'Enter' && event.target === event.currentTarget) setChosen(selected ? null : row.id);
@@ -138,7 +139,7 @@ function Versions() {
                                     {selected && naming === null && (
                                         <span className="oj-web-versions__acts">
                                             {index > 0 && (
-                                                <Button variant="primary" disabled={busy || readOnly} title={readOnly ? 'Open in another tab' : undefined} onClick={(event) => { event.stopPropagation(); back(row.id); }}>
+                                                <Button variant="primary" disabled={busy || readOnly} hint={readOnly ? HINTS.pageReadOnly : undefined} onClick={(event) => { event.stopPropagation(); back(row.id); }}>
                                                     Go back
                                                 </Button>
                                             )}
@@ -147,7 +148,7 @@ function Versions() {
                                             </Button>
                                         </span>
                                     )}
-                                </ListRow>
+                                </ListRow></Hint>
                             );
                         })}
                     </List>
@@ -165,13 +166,15 @@ function EnginePill() {
     // A page whose engine is of a newer deploy: a reload brings both of the same build.
     if (detail === OTHER_BUILD) {
         return (
-            <button type="button" className="oj-web-project__name oj-web-project__old" title="This page and its engine are of different builds" data-testid="web-engine-reload" onClick={() => window.location.reload()}>
-                <StatusPill status="warn">Reload</StatusPill>
-            </button>
+            <Hint {...HINTS.pageReload}>
+                <button type="button" className="oj-web-project__name oj-web-project__old" data-testid="web-engine-reload" onClick={() => window.location.reload()}>
+                    <StatusPill status="warn">Reload</StatusPill>
+                </button>
+            </Hint>
         );
     }
     return (
-        <StatusPill status="bad" title="The engine did not start" data-testid="web-engine-pill">
+        <StatusPill status="bad" hint={HINTS.pageNoEngine} data-testid="web-engine-pill">
             No engine
         </StatusPill>
     );
@@ -182,14 +185,14 @@ function SavePill() {
     const why = useWebProject((s) => s.why);
     if (save === 'unsaved') {
         return (
-            <StatusPill status="warn" title={why ? `Not saved: ${why}` : 'Not saved'} data-testid="web-save-pill">
+            <StatusPill status="warn" hint={why ? { ...HINTS.pageNotSaved, explain: `Not saved: ${why}` } : HINTS.pageNotSaved} data-testid="web-save-pill">
                 Not saved
             </StatusPill>
         );
     }
     if (save === 'readonly') {
         return (
-            <StatusPill status="warn" title="Open in another tab" data-testid="web-save-pill">
+            <StatusPill status="warn" hint={HINTS.pageReadOnly} data-testid="web-save-pill">
                 Read only
             </StatusPill>
         );
@@ -211,16 +214,17 @@ function OldSong() {
         });
     };
     return (
-        <button
-            type="button"
-            className="oj-web-project__name oj-web-project__old"
-            title="Bring in the song this browser kept before, as a new project. The old one is left as it is."
-            data-testid="web-old-song"
-            disabled={busy}
-            onClick={bring}
-        >
-            <Chip>Old song</Chip>
-        </button>
+        <Hint {...HINTS.pageOldSong}>
+            <button
+                type="button"
+                className="oj-web-project__name oj-web-project__old"
+                data-testid="web-old-song"
+                disabled={busy}
+                onClick={bring}
+            >
+                <Chip>Old song</Chip>
+            </button>
+        </Hint>
     );
 }
 
