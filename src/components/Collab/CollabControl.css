@@ -237,7 +237,16 @@
     gap: var(--space-xs);
 }
 
+/* A long name in "Linked to …" shortens with an ellipsis; the heading keeps its room. */
+.collab-remote-head .oj-status-pill {
+    display: inline-block;
+    flex-shrink: 1;
+    min-width: 0;
+}
+
 .collab-remote-title {
+    flex-shrink: 0;
+    white-space: nowrap;
     margin: 0;
     font-size: var(--text-sm);
     font-weight: 600;

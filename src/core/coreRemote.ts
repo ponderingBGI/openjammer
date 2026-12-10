@@ -33,6 +33,8 @@
  * - blobs they ask for before the link is made: at most {@link EARLY_ASKS}, served once it is;
  * - bytes they send: only of blobs this engine said `missing`, in order, at most
  *   {@link BLOB_BYTES_IN} in all (the engine's own limit for one blob);
+ * - blobs this side asks for: each at most {@link BLOB_ASKS} times, again when
+ *   nothing came of the last ask after a while or this engine refused the bytes;
  * - bytes this side sends: each blob at most {@link BLOB_SENDS} times, at most
  *   {@link BLOB_BYTES_OUT} in all.
  */
@@ -74,6 +76,9 @@ export const BLOB_SENDS = 3;
 const KINDS_FRESH_MS = 2000;
 /** The most blobs they may ask for before the link is made; each is served once it is. */
 export const EARLY_ASKS = 1024;
+/** How often this side asks for one blob, and how long it waits for a first piece before it asks again. */
+export const BLOB_ASKS = 3;
+const ASK_AGAIN_MS = 30_000;
 
 /** Why the two copies cannot be linked: they share no edit. */
 export const UNRELATED = 'These are two different patches: they share no edit, so linking them would put the nodes of each into the other. To work together, one of you sends the other the patch with its log (song.oj and song.oj.log beside it), and you both open that.';
@@ -87,6 +92,8 @@ export interface LinkState {
     dropped: Partial<Record<DropReason, number>>;
     received: number;
     sent: number;
+    /** Edits of this side that could not be sent: a character or a length the link does not carry. */
+    unsent: number;
 }
 
 export interface RemoteLinkOptions {
@@ -103,6 +110,8 @@ export interface RemoteLinkOptions {
     hold: () => boolean;
     /** Told whenever the state changes. */
     onState?: (state: LinkState) => void;
+    /** How long to wait for a first piece of a blob before asking again (a test makes it short). */
+    askAgainMs?: number;
 }
 
 /** A link between this page's engine and one page on another computer. */
@@ -110,7 +119,7 @@ export class RemoteLink {
     private readonly options: RemoteLinkOptions;
     private readonly session: CoreSession;
     private readonly channel: PeerChannel;
-    private state: LinkState = { status: 'connecting', detail: null, peerName: null, held: [], dropped: {}, received: 0, sent: 0 };
+    private state: LinkState = { status: 'connecting', detail: null, peerName: null, held: [], dropped: {}, received: 0, sent: 0, unsent: 0 };
     private ended = false;
     /**
      * Every edit seen either way, by document and stamp, as written: an edit
@@ -136,7 +145,7 @@ export class RemoteLink {
     private tokens = EDIT_BURST;
     private tokensAt = Date.now();
     /** Blobs this engine said it lacks, with what has come of each; asked once the link is made. */
-    private readonly lacking = new Map<string, { asked: boolean; size: number | null; got: number }>();
+    private readonly lacking = new Map<string, Lacking>();
     /** Blobs they asked for before the link was made, served once it is. */
     private readonly earlyAsks = new Set<string>();
     private bytesIn = 0;
@@ -212,8 +221,12 @@ export class RemoteLink {
     /** An edit this engine said: sent to them, as written from what was parsed. */
     private ours(line: string, layout: boolean): void {
         const edit = parseStamped(line);
-        if (!edit) return;
-        const written = printStamped(edit);
+        const written = edit ? printStamped(edit) : '';
+        if (!edit || new TextEncoder().encode(written).length > LIMITS.edit) {
+            // Their page would drop it (a line separator in a text, say): this side says so instead.
+            this.set({ unsent: this.state.unsent + 1 });
+            return;
+        }
         this.known.set(editKey(layout, edit), written);
         if (!layout && !this.ourHistoryDone) this.ourStamps.add(stampKey(edit));
         this.send({ type: 'edit', layout, edit });
@@ -229,17 +242,32 @@ export class RemoteLink {
     private lack(rest: string): void {
         const missing = parseMissingLine(rest);
         if (!missing || this.lacking.has(missing.hash)) return;
-        this.lacking.set(missing.hash, { asked: false, size: null, got: 0 });
+        this.lacking.set(missing.hash, { asked: false, size: null, got: 0, round: 0, tries: 0, timer: null });
         this.ask();
     }
 
-    /** Ask them for every blob this engine lacks that was not asked for yet, once the link is made. */
+    /**
+     * Ask them for every blob this engine lacks that is not being asked for,
+     * once the link is made. Each blob is asked for at most {@link BLOB_ASKS}
+     * times: when no piece came after a while (their copy may lack it too,
+     * and get it later), or when this engine refused the bytes, it is asked
+     * for again from the start.
+     */
     private ask(): void {
-        if (!this.decided) return;
+        if (!this.decided || this.ended) return;
         for (const [hash, lacking] of this.lacking) {
-            if (lacking.asked) continue;
+            if (lacking.asked || lacking.tries >= BLOB_ASKS) continue;
             lacking.asked = true;
+            lacking.tries++;
             this.send({ type: 'missing', hash });
+            if (lacking.timer) clearTimeout(lacking.timer);
+            const round = lacking.round;
+            lacking.timer = setTimeout(() => {
+                lacking.timer = null;
+                if (this.lacking.get(hash) !== lacking || lacking.round !== round || lacking.got > 0) return;
+                lacking.asked = false;
+                this.ask();
+            }, this.options.askAgainMs ?? ASK_AGAIN_MS);
         }
     }
 
@@ -371,6 +399,9 @@ export class RemoteLink {
         if (!line) return;
         const answer = await this.session.request(line);
         if (answer.ok) this.set({ received: this.state.received + 1 });
+        // Not sent again: the engine refuses a merge it cannot read or log, and would refuse it
+        // again. Linking anew sends both histories again, which merges what was missed.
+        else if (!answer.gone) this.dropped('refused');
     }
 
     /** Let their held edits of a kind through, and every later one of that kind on this link. */
@@ -419,18 +450,43 @@ export class RemoteLink {
 
     /** A piece of a blob of theirs: only of one this engine lacks, in order, within the limit. */
     private piece(message: Extract<PeerMessage, { type: 'blob' }>): void {
-        const lacking = this.lacking.get(message.hash);
+        const hash = message.hash;
+        const lacking = this.lacking.get(hash);
         const fits = this.bytesIn + message.bytes.length <= BLOB_BYTES_IN;
-        if (!lacking?.asked || !fits || message.offset !== lacking.got || (lacking.size !== null && lacking.size !== message.size)) {
+        const whole = lacking?.size !== null && lacking !== undefined && lacking.got >= lacking.size;
+        if (!lacking?.asked || !fits || whole || message.offset !== lacking.got || (lacking.size !== null && lacking.size !== message.size)) {
             this.dropped('blob');
             return;
         }
         lacking.size = message.size;
         lacking.got += message.bytes.length;
         this.bytesIn += message.bytes.length;
-        if (lacking.got >= message.size) this.lacking.delete(message.hash);
+        const last = lacking.got >= message.size;
+        const round = lacking.round;
         const line = engineLine(message);
-        if (line) this.later(async () => void (await this.session.request(line)));
+        if (!line) return;
+        const current = () => this.lacking.get(hash) === lacking && lacking.round === round;
+        this.later(async () => {
+            // After a refused piece the engine has let the others go: they are not said.
+            if (!current()) return;
+            const answer = await this.session.request(line);
+            if (!current() || answer.gone) return;
+            if (!answer.ok) {
+                // The engine let the bytes go (they did not match, or could not be written): ask from the start.
+                this.dropped('refused');
+                lacking.round++;
+                lacking.got = 0;
+                lacking.size = null;
+                lacking.asked = false;
+                this.ask();
+                return;
+            }
+            // Asked for no more once the engine has taken the last piece.
+            if (last) {
+                if (lacking.timer) clearTimeout(lacking.timer);
+                this.lacking.delete(hash);
+            }
+        });
     }
 
     /** They lack a blob this patch names: send its bytes, when this engine gives them. */
@@ -474,12 +530,24 @@ export class RemoteLink {
         for (const off of this.offs.splice(0)) off();
         if (this.presenceTimer) clearTimeout(this.presenceTimer);
         if (this.ownTimer) clearTimeout(this.ownTimer);
+        for (const lacking of this.lacking.values()) if (lacking.timer) clearTimeout(lacking.timer);
         this.channel.onmessage = null;
         this.channel.onclose = null;
         this.channel.close();
         this.session.close();
         this.set({ status, detail });
     }
+}
+
+/** A blob this engine lacks: whether it is asked for, what has come of it, and how often it was asked for. */
+interface Lacking {
+    asked: boolean;
+    size: number | null;
+    got: number;
+    /** Counts the starts from nothing: a piece said for an earlier one is not said. */
+    round: number;
+    tries: number;
+    timer: ReturnType<typeof setTimeout> | null;
 }
 
 /** An edit's key in what the link has seen: the document it is of, and its stamp. */
@@ -563,7 +631,7 @@ export function attachCoreRemote(session: CoreSession, options: AttachRemoteOpti
             (error: unknown) => fail(error, mine),
         );
     };
-    const fresh = () => ({ detail: null, invitation: '', answer: '', peerName: null, held: [], dropped: {}, received: 0, sent: 0 });
+    const fresh = () => ({ detail: null, invitation: '', answer: '', peerName: null, held: [], dropped: {}, received: 0, sent: 0, unsent: 0 });
 
     store.setState({
         invite: async () => {

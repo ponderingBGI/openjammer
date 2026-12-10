@@ -64,7 +64,9 @@ export type DropReason =
     /** Bytes this side never asked for, or more than a session takes (`coreRemote.ts`). */
     | 'blob'
     /** An edit whose stamp was seen before with another op: someone wrote a stamp that is not theirs. */
-    | 'stamp';
+    | 'stamp'
+    /** An edit or a piece of a sample that passed the link and that this side's engine refused (`coreRemote.ts`). */
+    | 'refused';
 
 /** A stamp of the core: `<time>.<count>@<peer>`. */
 export interface Stamp {

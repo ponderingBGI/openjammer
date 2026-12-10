@@ -52,6 +52,8 @@ export interface CoreRemoteState {
     /** Edits taken from them, and edits of this side sent to them. */
     received: number;
     sent: number;
+    /** Edits of this side that could not be sent: a character or a length the link does not carry. */
+    unsent: number;
     settings: RemoteSettings;
     /** Make an invitation to send. */
     invite: () => Promise<void>;
@@ -95,9 +97,9 @@ function safeStorage(): Storage | null {
     }
 }
 
-/** How many messages of theirs were dropped, whatever the reason. */
+/** How many messages of theirs the link dropped, whatever the reason; what this engine refused is counted apart. */
 export function droppedCount(dropped: Partial<Record<DropReason, number>>): number {
-    return Object.values(dropped).reduce((sum, n) => sum + (n ?? 0), 0);
+    return Object.entries(dropped).reduce((sum, [reason, n]) => (reason === 'refused' ? sum : sum + (n ?? 0)), 0);
 }
 
 /** A store of its own (a test holds two); the page uses {@link useCoreRemote}. */
@@ -113,6 +115,7 @@ export function createCoreRemoteStore(storage: Pick<Storage, 'getItem'> | null =
         dropped: {},
         received: 0,
         sent: 0,
+        unsent: 0,
         settings: readRemoteSettings(storage),
         // Until a session is attached there is no engine to link.
         invite: idle,

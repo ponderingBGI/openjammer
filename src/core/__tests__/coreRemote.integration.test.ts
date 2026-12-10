@@ -69,8 +69,10 @@ function env(root: string, peer: string): NodeJS.ProcessEnv {
     return { ...process.env, OJ_PEER: peer, OJ_BLOBS: '', OJ_TRUST: 'open', HOME: join(root, `home-${peer}`) };
 }
 
-async function serve(patch: string, environment: NodeJS.ProcessEnv, more: string[] = []): Promise<{ engine: ChildProcess; url: string; word: string }> {
+/** Serve a patch; the engine goes into `engines` as soon as it is started, so it is stopped even if it never opens its door. */
+async function serve(patch: string, environment: NodeJS.ProcessEnv, engines: ChildProcess[], more: string[] = []): Promise<{ engine: ChildProcess; url: string; word: string }> {
     const engine = spawn(OJ!, ['serve', patch, '--ws', '127.0.0.1:0', ...more], { cwd: join(patch, '..'), env: environment, stdio: ['ignore', 'pipe', 'pipe'] });
+    engines.push(engine);
     let door = '';
     await until(`the door of ${patch}`, () => {
         door = existsSync(`${patch}.ws`) ? readFileSync(`${patch}.ws`, 'utf8').trim() : '';
@@ -143,9 +145,8 @@ describe.skipIf(!OJ)('two engines on two computers, linked page to page', () => 
         mkdirSync(`${fileA}.blobs`, { recursive: true });
         copyFileSync(join(CORE, `examples/kick.oj.blobs/${KICK}`), join(`${fileA}.blobs`, KICK));
 
-        const servedA = await serve(fileA, envA);
-        const servedB = await serve(fileB, envB, ['--device', 'null']);
-        engines.push(servedA.engine, servedB.engine);
+        const servedA = await serve(fileA, envA, engines);
+        const servedB = await serve(fileB, envB, engines, ['--device', 'null']);
         doorA = servedA;
         doorB = servedB;
         a = open(doorA);
@@ -311,8 +312,7 @@ describe.skipIf(!OJ)('two engines on two computers, linked page to page', () => 
         copyFileSync(join(CORE, 'examples/wobble.oj'), fileC);
         const envC = env(root, 'cat');
         expect(spawnSync(OJ!, ['merge', fileC], { env: envC, encoding: 'utf8' }).status).toBe(0);
-        const servedC = await serve(fileC, envC);
-        engines.push(servedC.engine);
+        const servedC = await serve(fileC, envC, engines);
         const [toB, toC] = channelPair();
         const onB = link(doorB, toB, presenceB, () => true);
         const onC = link(servedC, toC, createCorePresenceStore(), () => true);

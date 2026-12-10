@@ -416,6 +416,20 @@ describe('CoreSession', () => {
         expect(await pending).toBeNull();
     });
 
+    it('gives up connecting when a session that does not reconnect loses its engine before the patch is read', async () => {
+        const engine = new FakeEngine();
+        const session = new CoreSession({ url: 'ws://x', word: 'secret', socket: engine.open, reconnect: false });
+        const answer = engine.answer.bind(engine);
+        // The patch is never answered: the connection goes first.
+        engine.answer = (line) => (line === 'patch' ? [] : answer(line));
+        const connecting = session.connect();
+        await vi.waitFor(() => expect(engine.doors[0]!.heard).toContain('patch'));
+        engine.doors[0]!.close();
+        const outcome = await Promise.race([connecting.then(() => 'resolved', (error: Error) => error.message), new Promise((resolve) => setTimeout(() => resolve('pending'), 200))]);
+        expect(outcome).toBe('the engine went away');
+        expect(session.status).toBe('closed');
+    });
+
     it('says a request cannot be made while it is not connected', async () => {
         const session = new CoreSession({ url: 'ws://x', word: 'w', socket: new FakeEngine().open });
         expect(await session.request('patch')).toMatchObject({ ok: false, gone: true });

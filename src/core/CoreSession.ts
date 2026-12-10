@@ -408,7 +408,8 @@ export class CoreSession {
             let settled = false;
             const offStatus = this.on('status', (status, detail) => {
                 if (settled) return;
-                if (status === 'refused' || (status === 'retrying' && !this.everLive)) {
+                // `closed` is the end: a session that does not reconnect lost its engine before it was ready, or it was closed.
+                if (status === 'refused' || status === 'closed' || (status === 'retrying' && !this.everLive)) {
                     settled = true;
                     offStatus();
                     offLoaded();

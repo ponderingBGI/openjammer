@@ -60,6 +60,7 @@ export function RemoteLinkSection() {
     const peerName = useCoreRemote((s) => s.peerName);
     const held = useCoreRemote((s) => s.held);
     const dropped = useCoreRemote((s) => s.dropped);
+    const unsent = useCoreRemote((s) => s.unsent);
     const settings = useCoreRemote((s) => s.settings);
     const { invite, acceptAnswer, join, leave, letThrough, setHoldUnpinnedKinds } = useCoreRemote.getState();
     const [joining, setJoining] = useState(false);
@@ -70,6 +71,7 @@ export function RemoteLinkSection() {
     const who = peerName ?? 'them';
     const heldTotal = held.reduce((sum, h) => sum + h.count, 0);
     const droppedTotal = droppedCount(dropped);
+    const refused = dropped.refused ?? 0;
     const ended = status === 'lost' || status === 'refused';
 
     const run = async (work: () => Promise<void>) => {
@@ -90,7 +92,11 @@ export function RemoteLinkSection() {
         <section className="collab-remote" aria-label="Across computers">
             <div className="collab-remote-head">
                 <h4 className="collab-remote-title">Across computers</h4>
-                {shown && <StatusPill status={shown.status}>{shown.text}</StatusPill>}
+                {shown && (
+                    <StatusPill status={shown.status} title={shown.text}>
+                        {shown.text}
+                    </StatusPill>
+                )}
             </div>
 
             {status === 'off' && !joining && (
@@ -187,6 +193,18 @@ export function RemoteLinkSection() {
                 </p>
             )}
 
+            {refused > 0 && (
+                <p className="collab-remote-note">
+                    Your engine refused {refused} {refused === 1 ? 'edit or piece of a sample' : 'edits or pieces of samples'} from {who}. A refused edit is not sent again: to bring the two copies together, link again. A sample is asked for again a few times.
+                </p>
+            )}
+
+            {unsent > 0 && (
+                <p className="collab-remote-note">
+                    {unsent} of your edits could not be sent: {unsent === 1 ? 'it holds' : 'they hold'} a line break or another control character, or {unsent === 1 ? 'is' : 'are'} too long. Their copy differs from yours there.
+                </p>
+            )}
+
             {detail && (
                 <Callout variant={status === 'refused' || status === 'off' ? 'danger' : 'warning'} title={status === 'lost' ? 'The link ended' : 'Not linked'}>
                     {detail}
@@ -218,7 +236,7 @@ export function RemoteLinkSection() {
             />
 
             <p className="collab-remote-note">
-                Only edits, who is here and missing samples travel: they cannot stop your engine, change your sound devices or write files. To find each other, both pages ask Google’s public STUN server ({STUN_SERVER}) for their address, and each of you sees the other’s IP address.
+                Only edits, who is here and missing samples travel: they cannot stop your engine, change your sound devices or send it file commands. Edits and samples you take are saved on this computer. To find each other, both pages ask Google’s public STUN server ({STUN_SERVER}) for their address, and each of you sees the other’s IP address.
             </p>
         </section>
     );

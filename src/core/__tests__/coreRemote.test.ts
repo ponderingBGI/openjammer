@@ -7,8 +7,8 @@
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { attachCoreRemote, EDIT_BURST, RemoteLink } from '../coreRemote';
-import { channelPair, decodeCode, encodeCode, type PeerChannel } from '../coreRemoteChannel';
+import { attachCoreRemote, BLOB_ASKS, EDIT_BURST, RemoteLink, type RemoteLinkOptions } from '../coreRemote';
+import { channelOf, channelPair, decodeCode, encodeCode, RtcLink, type PeerChannel } from '../coreRemoteChannel';
 import { createCoreRemoteStore, droppedCount, readRemoteSettings, REMOTE_SETTINGS_KEY } from '../coreRemoteStore';
 import { createCorePresenceStore } from '../corePresenceStore';
 import { CoreSession } from '../CoreSession';
@@ -27,14 +27,14 @@ async function until(what: string, done: () => boolean, ms = 3000): Promise<void
 }
 
 /** A link on a fake engine, its peer end in the test's hands. */
-async function linked(hold = true) {
+async function linked(hold = true, more: Partial<RemoteLinkOptions> = {}) {
     const engine = new FakeEngine(['node lfo ctl.lfo rate=0.5']);
     const [peer, mine] = channelPair();
     const said: string[] = [];
     peer.onmessage = (data) => said.push(String(data));
     const presence = createCorePresenceStore();
     presence.setState((s) => ({ self: { ...s.self, name: 'Ann', color: '#112233' } }));
-    const link = new RemoteLink({ door: { url: 'ws://fake', word: 'w' }, channel: mine, socket: engine.connect, self: () => presence.getState().self, hold: () => hold });
+    const link = new RemoteLink({ door: { url: 'ws://fake', word: 'w' }, channel: mine, socket: engine.connect, self: () => presence.getState().self, hold: () => hold, ...more });
     await link.start();
     peer.send('hello 1');
     peer.send('synced');
@@ -197,6 +197,55 @@ describe('a link to a page on another computer', () => {
         link.end();
     });
 
+    it('asks for a blob again from the start when its engine refuses the bytes, and stops asking once it took them', async () => {
+        const { engine, peer, said, link, toEngine, socket } = await linked();
+        const piece = (offset: number, bytes: number[]) => `blob ${HASH} 4 ${offset} ${toBase64(new Uint8Array(bytes))}`;
+        socket().say([`missing blob:${HASH}:kick.wav (read by kick.sample)`]);
+        await until('asked', () => said.filter((l) => l === `missing ${HASH}`).length === 1);
+        // The engine could not keep the bytes (a full disk, say): it lets them go and refuses.
+        engine.refuse = (line) => (line.startsWith(`blob ${HASH} 4 2 `) ? 'could not write' : null);
+        peer.send(piece(0, [1, 2]));
+        peer.send(piece(2, [3, 4]));
+        await until('refused and asked again', () => link.current.dropped.refused === 1 && said.filter((l) => l === `missing ${HASH}`).length === 2);
+        peer.send(piece(0, [1, 2]));
+        peer.send(piece(2, [3, 4]));
+        await until('all four pieces said', () => toEngine().filter((l) => l.startsWith(`blob ${HASH}`)).length === 4);
+        await wait(20);
+        // Taken: no more is asked for or taken.
+        peer.send(piece(0, [1, 2]));
+        await until('dropped', () => link.current.dropped.blob === 1);
+        expect(said.filter((l) => l === `missing ${HASH}`)).toHaveLength(2);
+        link.end();
+    });
+
+    it('asks for a blob again, a few times, when nothing came of asking', async () => {
+        // Their copy may lack it too, and get it later.
+        const { said, link, socket } = await linked(true, { askAgainMs: 30 });
+        socket().say([`missing blob:${HASH}:kick.wav (read by kick.sample)`]);
+        await until('asked each time', () => said.filter((l) => l === `missing ${HASH}`).length === BLOB_ASKS);
+        await wait(150);
+        expect(said.filter((l) => l === `missing ${HASH}`)).toHaveLength(BLOB_ASKS);
+        link.end();
+    });
+
+    it('counts an edit of theirs that its engine refused', async () => {
+        const { engine, peer, link } = await linked(false);
+        engine.refuse = (line) => (line.startsWith('merge ') ? 'the log could not be written' : null);
+        peer.send('stamped 3.0@bob node a ctl.lfo');
+        await until('counted', () => link.current.dropped.refused === 1);
+        expect(link.current.received).toBe(0);
+        link.end();
+    });
+
+    it('counts an edit of its own that the link cannot carry, instead of losing it quietly', async () => {
+        const { said, link, socket } = await linked();
+        socket().say(['stamped 4.0@ann 1.0@ann set lfo.label "a\u2028b"', 'stamped 4.1@ann 1.0@ann set lfo.rate 2']);
+        await until('the other one sent', () => said.includes('stamped 4.1@ann 1.0@ann set lfo.rate 2'));
+        expect(link.current.unsent).toBe(1);
+        expect(said.some((l) => l.includes('4.0@ann'))).toBe(false);
+        link.end();
+    });
+
     it('says their presence on to its engine marked remote, and says when they leave', async () => {
         const { peer, link, toEngine } = await linked();
         peer.send('here name="Bob" colour=#00ff00 at=1,2 view=- chosen=-');
@@ -247,6 +296,51 @@ describe('invitations and answers as text', () => {
         // An answer dressed as an offer is refused.
         const dressed = await encodeCode('invite', { type: 'answer', sdp: 'v=0' });
         await expect(decodeCode('invite', dressed)).rejects.toThrow('cut short or changed');
+    });
+});
+
+describe('the data channel', () => {
+    /** Enough of a data channel and its peer connection: events, a buffer, a state. */
+    function fakeChannel(buffered = 0) {
+        const channel = Object.assign(new EventTarget(), {
+            readyState: 'open' as RTCDataChannelState,
+            bufferedAmount: buffered,
+            bufferedAmountLowThreshold: 0,
+            onmessage: null as unknown,
+            onclose: null as unknown,
+            onopen: null as (() => void) | null,
+            send: vi.fn(),
+            close: vi.fn(),
+        });
+        const pc = Object.assign(new EventTarget(), { connectionState: 'new' as RTCPeerConnectionState, close: vi.fn() });
+        return { channel, pc };
+    }
+
+    it('makes no invitation the other side would refuse as too long', async () => {
+        const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+        let noise = '';
+        for (let i = 0; i < 60_000; i++) noise += letters[Math.floor(Math.random() * letters.length)];
+        await expect(encodeCode('invite', { type: 'offer', sdp: `v=0\r\n${noise}` })).rejects.toThrow('came out too long to paste');
+    });
+
+    it('lets a send that waits for room go when this side closes the channel', async () => {
+        const { channel, pc } = fakeChannel(64 * 1024 * 1024);
+        const wrapped = channelOf(channel as unknown as RTCDataChannel, pc as unknown as RTCPeerConnection);
+        const waiting = wrapped.drain().then(() => 'drained');
+        wrapped.close();
+        const outcome = await Promise.race([waiting, new Promise((resolve) => setTimeout(() => resolve('still waiting'), 100))]);
+        expect(outcome).toBe('drained');
+    });
+
+    it('gives up the attempt when the channel closes before it opens', async () => {
+        const { channel, pc } = fakeChannel();
+        const Peer = vi.fn(function () {
+            return pc;
+        }) as unknown as typeof RTCPeerConnection;
+        const link = new RtcLink({ Peer });
+        (link as unknown as { wire(c: unknown): void }).wire(channel);
+        channel.dispatchEvent(new Event('close'));
+        await expect(link.open).rejects.toThrow('closed before it opened');
     });
 });
 

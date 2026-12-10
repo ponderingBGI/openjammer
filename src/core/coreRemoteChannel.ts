@@ -94,8 +94,10 @@ async function pipe(data: Uint8Array, stream: CompressionStream | DecompressionS
 export async function encodeCode(kind: CodeKind, description: RTCSessionDescriptionInit): Promise<string> {
     const json = new TextEncoder().encode(JSON.stringify({ type: description.type, sdp: description.sdp }));
     const packed = await pipe(json, new CompressionStream('deflate-raw'), SDP_LIMIT);
-    if (!packed) throw new Error('the connection offer is too large to paste');
-    return PREFIX[kind] + base64url(packed);
+    const code = packed ? PREFIX[kind] + base64url(packed) : null;
+    // What the other side would refuse to read is not handed out.
+    if (!code || code.length > CODE_LIMIT) throw new Error(`This ${kind === 'invite' ? 'invitation' : 'answer'} came out too long to paste: this computer offers too many network addresses. Try again on fewer networks (turn off a VPN, say).`);
+    return code;
 }
 
 /**
@@ -131,10 +133,15 @@ export async function decodeCode(kind: CodeKind, text: string): Promise<RTCSessi
 const BUFFER_HIGH = 4 * 1024 * 1024;
 const BUFFER_LOW = 1024 * 1024;
 
-/** A data channel as a {@link PeerChannel}. */
-function channelOf(channel: RTCDataChannel, pc: RTCPeerConnection): PeerChannel {
+/** A data channel as a {@link PeerChannel}. Exported for tests. */
+export function channelOf(channel: RTCDataChannel, pc: Pick<RTCPeerConnection, 'close' | 'addEventListener' | 'connectionState'>): PeerChannel {
     channel.bufferedAmountLowThreshold = BUFFER_LOW;
     let closed = false;
+    /** Sends waiting for room, let go when the channel ends (an abrupt close may never say `close`). */
+    const waiting = new Set<() => void>();
+    const letGo = () => {
+        for (const done of [...waiting]) done();
+    };
     const wrapped: PeerChannel = {
         onmessage: null,
         onclose: null,
@@ -143,17 +150,20 @@ function channelOf(channel: RTCDataChannel, pc: RTCPeerConnection): PeerChannel 
         },
         close() {
             closed = true;
+            letGo();
             channel.close();
             pc.close();
         },
         drain() {
-            if (channel.readyState !== 'open' || channel.bufferedAmount <= BUFFER_HIGH) return Promise.resolve();
+            if (closed || channel.readyState !== 'open' || channel.bufferedAmount <= BUFFER_HIGH) return Promise.resolve();
             return new Promise((resolve) => {
                 const done = () => {
+                    waiting.delete(done);
                     channel.removeEventListener('bufferedamountlow', done);
                     channel.removeEventListener('close', done);
                     resolve();
                 };
+                waiting.add(done);
                 channel.addEventListener('bufferedamountlow', done);
                 channel.addEventListener('close', done);
             });
@@ -161,6 +171,7 @@ function channelOf(channel: RTCDataChannel, pc: RTCPeerConnection): PeerChannel 
     };
     channel.onmessage = (event: MessageEvent) => wrapped.onmessage?.(event.data);
     const gone = () => {
+        letGo();
         if (closed) return;
         closed = true;
         wrapped.onclose?.();
@@ -210,7 +221,15 @@ export class RtcLink {
     }
 
     private wire(channel: RTCDataChannel): void {
-        channel.onopen = () => this.resolveOpen(channelOf(channel, this.pc));
+        // A channel that fails or closes before it opens ends the attempt; once open, `channelOf` handles its end.
+        const failed = () => this.rejectOpen(new Error('The link closed before it opened. Make a fresh invitation and try again.'));
+        channel.addEventListener('error', failed);
+        channel.addEventListener('close', failed);
+        channel.onopen = () => {
+            channel.removeEventListener('error', failed);
+            channel.removeEventListener('close', failed);
+            this.resolveOpen(channelOf(channel, this.pc));
+        };
     }
 
     private async described(): Promise<RTCSessionDescriptionInit> {
