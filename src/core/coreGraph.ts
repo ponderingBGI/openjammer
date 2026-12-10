@@ -200,6 +200,13 @@ export interface CoreGraphBinding {
      */
     applyEach(lines: readonly string[], label: string): Promise<Array<{ line: string; why: string }>>;
     /**
+     * The ids at the top of the patch that edits on their way have claimed
+     * (a node being added, a group being made), not in {@link model} until
+     * the engine answers them. A plan that makes nodes checks these with the
+     * model, in the same turn it asks for them (see `importIntoCore`).
+     */
+    claimed(): ReadonlySet<string>;
+    /**
      * Ask for ops at the top of the patch (patch lines, and layout lines
      * prefixed `layout `) as ONE edit: all of them or none, and one step of
      * undo in the person's history. `build` makes the lines when the edit's
@@ -1308,6 +1315,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             await this.idle();
             return !detached && done;
         },
+        claimed: () => reserved,
         applyEach(lines, label) {
             const refused: Array<{ line: string; why: string }> = [];
             for (const line of lines) {
