@@ -344,6 +344,11 @@ export class CoreSession {
      * read with {@link loadSong}, kept current by `song` events.
      */
     song: CoreDoc = emptyDoc();
+    /**
+     * Whether {@link song} is what the engine holds: false from a `song
+     * reloaded` (the file changed under it) until the song is read again.
+     */
+    songCurrent = true;
     kinds = new Map<string, Kind>();
     /** The insides of kinds made of a patch this session read (`inside <kind>`), kept current by `inside` events. */
     readonly insides = new Map<string, CoreInside>();
@@ -599,6 +604,7 @@ export class CoreSession {
             }
             case 'song': {
                 if (rest === 'reloaded') {
+                    this.songCurrent = false;
                     this.emit('songReloaded');
                     return;
                 }
@@ -953,6 +959,7 @@ export class CoreSession {
             if (!heard.ok) return;
             read = docFromLines(heard.lines.filter((l) => l.head === 'at').map((l) => l.rest));
             this.song = read;
+            this.songCurrent = true;
         });
         return answer.ok ? read : null;
     }

@@ -25,7 +25,7 @@ import { TAKE_ASSET, TAKE_FRAMES } from './fixtures/old/songFixture';
 import { useHistoryStore } from '../../store/historyStore';
 import { attachCoreGraph, type CoreGraphBinding } from '../coreGraph';
 import { CoreSession } from '../CoreSession';
-import { applyImport, planImport } from '../coreImport';
+import { applyImport, importIntoCore, planImport } from '../coreImport';
 import { readWav, writeWav } from '../coreSamples';
 import { sha256Hex } from '../coreLive';
 import { _resetCoreModeForTests } from '../coreSwitch';
@@ -166,6 +166,76 @@ describe.skipIf(SKIP)('two old tracks into one effect', () => {
     }, 300_000);
 });
 
+describe.skipIf(SKIP)('two old tracks on one instrument', () => {
+    let dir = '';
+    beforeAll(() => {
+        dir = mkdtempSync(join(tmpdir(), 'oj-import-twin-'));
+    });
+    afterAll(() => {
+        if (dir) rmSync(dir, { recursive: true, force: true });
+    });
+
+    it('the second track\'s notes are heard when the first is muted', async () => {
+        const riff = (id: string, at: number) => ({ id: `src:midi:${id}`, kind: 'midi', name: id, lengthTick: 3840, notes: [{ id: `${id}.n0`, tick: at, durTick: 900, pitch: 60, vel: 110 }] });
+        const file = JSON.stringify({
+            version: '1.1.0', name: 'Twin', nodes: [], connections: [],
+            arrangement: {
+                name: 'Twin', schemaVersion: 2, tempoBpm: 120, ppq: 960, timeSignature: [4, 4],
+                // a plays at the start, b in the second beat.
+                sources: { 'src:midi:a': riff('a', 0), 'src:midi:b': riff('b', 960) },
+                graph: { nodes: [{ ref: 'voice', type: 'keys' }, { ref: 'out', type: 'speaker' }], connections: [{ from: 'voice', to: 'out' }] },
+                tracks: ['a', 'b'].map((id) => ({ id, name: id, ref: 'voice', ...(id === 'a' ? { mute: true } : {}), clips: [{ id: `${id}-c`, sourceId: `src:midi:${id}`, startTick: 0, lengthTick: 3840 }] })),
+            },
+        });
+        const patch = writeProject(dir, 'twin', await importOldProject(file, KINDS));
+        expect(oj(['check', patch], dir)).not.toMatch(/problem|error|note:/i);
+        oj(['op', patch, 'set', 'transport.autoplay', '1'], dir);
+        const wav = join(dir, 'twin.wav');
+        oj(['render', patch, '--seconds', '1.2', '--out', wav], dir);
+        // a is muted: nothing in the first beat; b's note in the second.
+        expect(peakBetween(wav, 0.02, 0.45)).toBeLessThan(0.001);
+        expect(peakBetween(wav, 0.55, 0.95)).toBeGreaterThan(0.01);
+    }, 300_000);
+});
+
+describe.skipIf(SKIP)('an old speaker turned down, and a lane of the track\'s gain', () => {
+    let dir = '';
+    beforeAll(() => {
+        dir = mkdtempSync(join(tmpdir(), 'oj-import-speaker-'));
+    });
+    afterAll(() => {
+        if (dir) rmSync(dir, { recursive: true, force: true });
+    });
+
+    /** One track of notes into the speaker at `volume`, its gain held at 0 dB by a lane. */
+    const song = (volume: number) => JSON.stringify({
+        version: '1.1.0', name: 'Speaker', nodes: [], connections: [],
+        arrangement: {
+            name: 'Speaker', schemaVersion: 2, tempoBpm: 120, ppq: 960, timeSignature: [4, 4],
+            sources: { 'src:midi:a': { id: 'src:midi:a', kind: 'midi', name: 'a', lengthTick: 3840, notes: [{ id: 'a.n0', tick: 0, durTick: 3000, pitch: 60, vel: 110 }] } },
+            graph: { nodes: [{ ref: 'a-voice', type: 'keys' }, { ref: 'out', type: 'speaker', data: { volume } }], connections: [{ from: 'a-voice', to: 'out' }] },
+            tracks: [{ id: 'a', name: 'a', ref: 'a-voice', clips: [{ id: 'a-c', sourceId: 'src:midi:a', startTick: 0, lengthTick: 3840 }], automation: [{ id: 'a-fade', ref: 'a-voice:output:gain', param: 0, points: [{ tick: 0, value: 0 }] }] }],
+        },
+    });
+    const render = async (name: string, volume: number) => {
+        const patch = writeProject(dir, name, await importOldProject(song(volume), KINDS));
+        expect(oj(['check', patch], dir)).not.toMatch(/problem|error|note:/i);
+        oj(['op', patch, 'set', 'transport.autoplay', '1'], dir);
+        const wav = join(dir, `${name}.wav`);
+        oj(['render', patch, '--seconds', '1.5', '--out', wav], dir);
+        return peakBetween(wav, 0.2, 1.4);
+    };
+
+    it('the lane does not lift the speaker\'s volume', async () => {
+        const full = await render('full', 1);
+        expect(full).toBeGreaterThan(0.01);
+        // At half, half as loud (6 dB down), not the lane's 0 dB.
+        expect((await render('half', 0.5)) / full).toBeCloseTo(0.5, 1);
+        // At zero, silent.
+        expect(await render('silent', 0)).toBeLessThan(0.001);
+    }, 300_000);
+});
+
 describe.skipIf(SKIP)('an old song into a served patch', () => {
     let dir = '';
     let patchFile = '';
@@ -249,5 +319,131 @@ describe.skipIf(SKIP)('an old song into a served patch', () => {
         expect(kinds(song()).filter((k) => k === 'track')).toHaveLength(2);
         expect([...patch().nodes.values()].filter((n) => n.kind === 'timeline.track')).toHaveLength(2);
         expect(patch().nodes.get('transport')?.kind).toBe('ctl.transport');
+    }, 300_000);
+});
+
+describe.skipIf(SKIP)('an import while the engine keeps its sounds', () => {
+    let dir = '';
+    let patchFile = '';
+    let engine: ChildProcess | null = null;
+    let session: CoreSession;
+    let binding: CoreGraphBinding;
+    const read = (file: string): CoreDoc => docFromLines(existsSync(file) ? readFileSync(file, 'utf8').split('\n') : []);
+
+    beforeAll(async () => {
+        _resetCoreModeForTests(true);
+        dir = mkdtempSync(join(tmpdir(), 'oj-import-song-keep-'));
+        patchFile = join(dir, 'set.oj');
+        writeFileSync(patchFile, 'node osc audio.sine freq=220\nnode out audio.out\nwire osc.audio -> out.audio\n');
+        engine = spawn(OJ!, ['serve', patchFile, '--ws', '127.0.0.1:0'], { cwd: dir, stdio: 'ignore', env: engineEnv({}) });
+        const door = await until('the WebSocket door file', () => {
+            const text = existsSync(`${patchFile}.ws`) ? readFileSync(`${patchFile}.ws`, 'utf8').trim() : '';
+            return text.includes(' ') ? text : undefined;
+        }, 120_000);
+        const [url, word] = door.split(/\s+/) as [string, string];
+        session = new CoreSession({ url, word, socket: (at) => new NodeSocket(at), reconnect: false });
+        binding = attachCoreGraph(session);
+        useHistoryStore.getState().clear();
+        await session.connect();
+        await binding.idle();
+    }, 180_000);
+
+    afterAll(async () => {
+        if (session?.status === 'live') await session.request('stop');
+        session?.close();
+        binding?.detach();
+        engine?.kill();
+        _resetCoreModeForTests(undefined);
+        if (dir) rmSync(dir, { recursive: true, force: true });
+    });
+
+    /** Take the import back, so the next test starts from the patch as it was. */
+    const undoAll = async () => {
+        while (useHistoryStore.getState().entries.length && useHistoryStore.getState().canUndo()) {
+            useHistoryStore.getState().undo();
+            await binding.idle();
+        }
+        useHistoryStore.getState().clear();
+    };
+
+    it('a sound whose bytes the engine refuses is left out with its clips, and the rest comes', async () => {
+        const keep = session.keepBlob.bind(session);
+        session.keepBlob = async () => ({ ok: false, lines: [], reasons: ['the store is full'] });
+        try {
+            const made = await planImport(binding, FILE, async () => null, sound);
+            const report = await applyImport(binding, made);
+            await binding.idle();
+            expect(report.refused).toEqual([{ line: 'the bytes of take-1.wav', why: 'the store is full' }]);
+            expect(report.lost).toEqual(expect.arrayContaining([{ where: 'song: clip Take 1', what: expect.stringMatching(/bytes were refused/) }]));
+            expect(report.song).toMatchObject({ clips: 2, sounds: 0 });
+            const written = await until('the song file with the import', () => (read(`${patchFile}.song`).nodes.has('keys-a') ? read(`${patchFile}.song`) : undefined));
+            expect(written.nodes.has('vox-take')).toBe(false);
+            expect([...written.nodes.values()].filter((n) => n.kind === 'audio')).toEqual([]);
+            expect(written.nodes.get('keys-b')?.kind).toBe('clip');
+        } finally {
+            session.keepBlob = keep;
+            await undoAll();
+        }
+    }, 300_000);
+
+    it('a node put on the canvas while the sounds are kept does not take an id the import then moves or wires', async () => {
+        const keep = session.keepBlob.bind(session);
+        let once = true;
+        session.keepBlob = async (hash, bytes, progress) => {
+            if (once) {
+                once = false;
+                // The person adds a node under the id the import planned for its first track.
+                await binding.applyEdit(() => ['node keys audio.sine freq=330'], 'Add a sine');
+            }
+            return keep(hash, bytes, progress);
+        };
+        try {
+            const report = await importIntoCore(binding, FILE, async () => null, sound);
+            await binding.idle();
+            expect(report.refused).toEqual([]);
+            // Their node is as they made it: no wire of the import into it.
+            const patch = read(patchFile);
+            expect(patch.nodes.get('keys')).toEqual({ kind: 'audio.sine', sets: new Map([['freq', '330']]) });
+            expect([...patch.wires.keys()].filter((target) => target.startsWith('keys.'))).toEqual([]);
+            // The import's track is there under another id.
+            expect(report.song?.tracks.map((t) => t.id)).not.toContain('keys');
+            expect(report.song?.tracks).toHaveLength(2);
+        } finally {
+            session.keepBlob = keep;
+        }
+    }, 300_000);
+
+    it('a note of the import changed in the song file stops its undo, read or not', async () => {
+        // The import of the test before is the last step in the history.
+        const at = useHistoryStore.getState().cursor;
+        expect(useHistoryStore.getState().entries[at - 1]?.label).toMatch(/^Import /);
+        const file = `${patchFile}.song`;
+        // The engine's own writes of the import are over.
+        await binding.idle();
+        await until('the song file settled', () => (/ note .*\bkey=72\b/.test(readFileSync(file, 'utf8')) ? true : undefined));
+        await wait(1500);
+        const text = readFileSync(file, 'utf8');
+        // The file is a log of ops: the note as it stands is its last line.
+        const line = [...text.split('\n')].reverse().find((l) => / note .*\bkey=72\b/.test(l));
+        expect(line).toBeDefined();
+        const reloaded = new Promise<void>((resolve) => {
+            const off = session.on('songReloaded', () => {
+                off();
+                resolve();
+            });
+        });
+        // Someone edits the file: the note a key down.
+        const cut = text.lastIndexOf(line!);
+        writeFileSync(file, `${text.slice(0, cut)}${line!.replace(/\bkey=72\b/, 'key=71')}${text.slice(cut + line!.length)}`);
+        await reloaded;
+        // At once, before anything here reads the song again.
+        useHistoryStore.getState().undo();
+        await binding.idle();
+        await wait(500);
+        await binding.idle();
+        // Refused: the history stays, and their note is as they left it.
+        expect(useHistoryStore.getState().cursor).toBe(at);
+        const name = /^node (\S+)/.exec(line!)![1]!;
+        expect((await session.loadSong())?.nodes.get(name)?.sets.get('key')).toBe('71');
     }, 300_000);
 });

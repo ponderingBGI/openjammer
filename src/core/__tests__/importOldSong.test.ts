@@ -289,6 +289,107 @@ describe('what a song cannot hold is said', () => {
         ]));
     });
 
+    it('the speaker\'s volume stays apart from a track whose gain a lane moves', async () => {
+        const made = await importOldProject(withSong({
+            sources: { 'src:midi:a': riff('a') },
+            graph: { nodes: [{ ref: 'a-voice', type: 'keys' }, { ref: 'out', type: 'speaker', data: { volume: 0.5 } }], connections: [{ from: 'a-voice', to: 'out' }] },
+            tracks: [voiced('a', { gainDb: -6, automation: [{ id: 'a-fade', ref: 'a-voice:output:gain', param: 0, points: [{ tick: 0, value: 0 }] }] })],
+        }), KINDS);
+        const patch = docFromLines(made.patch);
+        const song = docFromLines(made.song);
+        // A playing lane replaces the track's gain on the core, so the speaker's half is not in it...
+        expect(Number(song.nodes.get('a')?.sets.get('gain'))).toBeCloseTo(0.501, 3);
+        // ...but on a stage of its own, before the strip.
+        expect(patch.nodes.get('a-speaker')).toEqual({ kind: 'audio.gain', sets: new Map([['gain', '0.5']]) });
+        const voice = [...patch.wires].find(([, source]) => source === 'a.notes')![0].split('.')[0];
+        expect(patch.wires.get('a-speaker.audio')).toBe(`${voice}.audio`);
+        expect(patch.wires.get('a-pan.audio')).toBe('a-speaker.audio');
+        expect(patch.wires.get('a-out.audio')).toBe('a-pan.audio');
+        expect(patch.wires.get('a-out.volume')).toBe('a.gain');
+        // The mixer takes it as the track's strip: a fader or the lane adds none.
+        expect(stripLines(patch, 'a', new Set(), KINDS).lines).toEqual([]);
+        expect(made.report.lost.filter((l) => /gain takes that in/.test(l.what))).toEqual([]);
+    });
+
+    it('a microphone no track records through is left out, not opened to the speaker', async () => {
+        const made = await importOldProject(withSong({
+            sources: { 'src:midi:a': riff('a') },
+            graph: { nodes: [{ ref: 'a-voice', type: 'keys' }, { ref: 'mic', type: 'microphone', data: { isMuted: true } }, { ref: 'out', type: 'speaker' }], connections: [{ from: 'a-voice', to: 'out' }, { from: 'mic', to: 'out' }] },
+            tracks: [voiced('a')],
+        }), KINDS);
+        const patch = docFromLines(made.patch);
+        expect([...patch.nodes.values()].filter((n) => n.kind === 'audio.in')).toEqual([]);
+        expect(made.report.lost).toEqual(expect.arrayContaining([{ where: 'song: mic', what: 'a microphone no track records through: left out, so no input is opened' }]));
+        // The track it sat beside still comes, with its strip.
+        expect(patch.wires.get('a-out.volume')).toBe('a.gain');
+    });
+
+    it('a track heard straight and through an effect it shares has its strip before its ways part, whatever their order', async () => {
+        const direct = { from: 'a-voice', to: 'out' };
+        const shared = [{ from: 'a-voice', to: 'verb' }, { from: 'b-voice', to: 'verb' }, { from: 'verb', to: 'out' }];
+        for (const connections of [[direct, ...shared], [...shared, direct]]) {
+            const made = await importOldProject(withSong({
+                sources: { 'src:midi:a': riff('a'), 'src:midi:b': riff('b') },
+                graph: { nodes: [{ ref: 'a-voice', type: 'keys' }, { ref: 'b-voice', type: 'strings' }, { ref: 'verb', type: 'effect', data: { effectType: 'reverb' } }, { ref: 'out', type: 'speaker' }], connections },
+                tracks: [voiced('a'), voiced('b')],
+            }), KINDS);
+            const patch = docFromLines(made.patch);
+            const voice = [...patch.wires].find(([, source]) => source === 'a.notes')![0].split('.')[0];
+            // Everything a's instrument fed now comes from a's strip: its own output and the way into the reverb.
+            const fed = [...patch.wires].filter(([, source]) => source === `${voice}.audio`).map(([target]) => target);
+            expect(fed).toHaveLength(1);
+            const pan = fed[0]!.split('.')[0]!;
+            expect(patch.wires.get(`${pan}.pan`)).toBe('a.pan');
+            const gain = [...patch.wires].find(([, source]) => source === `${pan}.audio`)![0].split('.')[0]!;
+            expect(patch.wires.get(`${gain}.gain`)).toBe('a.level');
+            const after = [...patch.wires].filter(([, source]) => source === `${gain}.audio`).map(([target]) => target.split('.')[0]);
+            expect(after.map((id) => patch.nodes.get(id!)?.kind).sort()).toEqual(['audio.mix', 'audio.out']);
+            // No output takes a's gain as the strip of only one of its ways.
+            expect([...patch.wires.values()].filter((source) => source === 'a.gain')).toEqual([]);
+            for (const track of ['a', 'b']) expect(stripLines(patch, track, new Set(), KINDS).lines).toEqual([]);
+            expect(made.report.lost.filter((l) => /not applied|without the track/.test(l.what))).toEqual([]);
+        }
+    });
+
+    it('two tracks on one instrument each play their notes, on an instrument of their own', async () => {
+        const made = await importOldProject(withSong({
+            sources: { 'src:midi:a': riff('a'), 'src:midi:b': riff('b') },
+            graph: { nodes: [{ ref: 'voice', type: 'keys' }, { ref: 'out', type: 'speaker' }], connections: [{ from: 'voice', to: 'out' }] },
+            tracks: [voiced('a', { ref: 'voice' }), voiced('b', { ref: 'voice' })],
+        }), KINDS);
+        const patch = docFromLines(made.patch);
+        const song = docFromLines(made.song);
+        const played = (track: string) => [...patch.wires].find(([, source]) => source === `${track}.notes`)?.[0].split('.')[0];
+        const [a, b] = [played('a'), played('b')];
+        expect(a).toBeDefined();
+        expect(b).toBeDefined();
+        expect(a).not.toBe(b);
+        // The second is the first again: its kind and settings.
+        expect(patch.nodes.get(b!)).toEqual(patch.nodes.get(a!));
+        // Each its own strip, its own output.
+        for (const [voice, track] of [[a!, 'a'], [b!, 'b']]) {
+            const pan = [...patch.wires].find(([, source]) => source === `${voice}.audio`)![0].split('.')[0]!;
+            expect(patch.wires.get(`${pan}.pan`)).toBe(`${track}.pan`);
+            expect(patch.wires.get(`${[...patch.wires].find(([, source]) => source === `${pan}.audio`)![0].split('.')[0]}.volume`)).toBe(`${track}.gain`);
+        }
+        expect(made.report.lost.filter((l) => /already takes|not applied/.test(l.what))).toEqual([]);
+        // Both tracks' notes are in the song.
+        expect([...song.nodes.values()].filter((n) => n.kind === 'note')).toHaveLength(4);
+    });
+
+    it('a canvas node whose id reads like a song node keeps its wires; the song\'s node comes under another', async () => {
+        const fixtureFile = JSON.parse(fixture('two-takes.workflow.json')) as { nodes: Array<{ id: string; type: string }>; connections: Array<{ sourceNodeId: string; targetNodeId: string }> };
+        // The canvas's piano renamed to what the song's own electric piano (ref "keys-voice") would be called.
+        const renamed = JSON.parse(JSON.stringify(fixtureFile).replaceAll('"piano"', '"song:keys-voice"')) as typeof fixtureFile;
+        expect(renamed.nodes.some((n) => n.id === 'song:keys-voice')).toBe(true);
+        expect(renamed.connections.some((c) => c.sourceNodeId === 'song:keys-voice')).toBe(true);
+        const plain = await importOldProject(fixtureFile, KINDS, { sound });
+        const made = await importOldProject(renamed, KINDS, { sound });
+        // The same patch either way: the canvas's piano still plays into its speaker, the song's into its track's strip.
+        expect([...docFromLines(made.patch).wires].sort()).toEqual([...docFromLines(plain.patch).wires].sort());
+        expect(made.report.song?.tracks).toEqual(plain.report.song?.tracks);
+    });
+
     it('notes, clips and tracks the song file cannot hold as they were', async () => {
         const made = await importOldProject(withSong({
             futureField: 1,

@@ -102,6 +102,8 @@ export interface SongCarried {
 /** A song graph prepared for the import: its nodes and wires, as the canvas's are. */
 export interface OldSong {
     arr: Arrangement;
+    /** Each song graph node's old id by its ref: `song:<ref>`, made apart from the canvas's ids. */
+    keys: ReadonlyMap<string, string>;
     /** The song graph's nodes the patch takes, with ids `song:<ref>`. */
     nodes: SongOldNode[];
     /** Its wires between those nodes. */
@@ -150,7 +152,7 @@ function headerOf(song: CoreDoc | undefined): string | undefined {
  * arrangement); `{ why }` when there is one that is not carried at all.
  * `song` is the song beside the patch the import goes into.
  */
-export function readOldSong(raw: unknown, song: CoreDoc | undefined, at: Position): OldSong | { why: string } | null {
+export function readOldSong(raw: unknown, song: CoreDoc | undefined, at: Position, canvas: ReadonlySet<string> = new Set()): OldSong | { why: string } | null {
     if (raw === undefined || raw === null) return null;
     if (!isRecord(raw)) return { why: 'the file\'s song is not one the old app wrote (not an object); nothing of it was carried' };
     let arr: Arrangement | undefined;
@@ -184,11 +186,21 @@ export function readOldSong(raw: unknown, song: CoreDoc | undefined, at: Positio
     // The song graph, built as the old app built it (`specToGraph`), one node at a time:
     // a node of a type the registry no longer has is said by the patch import, not thrown.
     const refs = new Map(arr.graph.nodes.map((node) => [node.ref, node]));
+    // Each node's old id, `song:<ref>`, apart from every id on the canvas, so that no canvas wire finds a song node.
+    const keys = new Map<string, string>();
+    const keyed = new Set(canvas);
+    for (const ref of refs.keys()) {
+        let key = `${SONG_NODE_PREFIX}${ref}`;
+        for (let n = 2; keyed.has(key); n++) key = `${SONG_NODE_PREFIX}${ref}~${n}`;
+        keyed.add(key);
+        keys.set(ref, key);
+    }
     const trackOf = new Map<string, string>();
     for (const track of arr.tracks) if (!trackOf.has(track.ref)) trackOf.set(track.ref, track.id ?? track.ref);
     const speakers = new Map<string, Record<string, unknown>>();
     const standIns = new Map<string, { track: string; wires: SongOldWire[] }>();
     const nodes: SongOldNode[] = [];
+    const unbound = new Set<string>();
     const ports = new Map<string, SongOldNode['ports']>();
     arr.graph.nodes.forEach((spec, index) => {
         let definition: ReturnType<typeof getNodeDefinition> | undefined;
@@ -204,28 +216,36 @@ export function readOldSong(raw: unknown, song: CoreDoc | undefined, at: Positio
             speakers.set(spec.ref, data);
             return;
         }
-        if (spec.type === 'microphone' && trackOf.has(spec.ref)) {
+        // A microphone no track records through is left out: an import never opens an input on its own.
+        if (spec.type === 'microphone' && !trackOf.has(spec.ref)) {
+            unbound.add(spec.ref);
+            lost.push({ where: `song: ${spec.ref}`, what: 'a microphone no track records through: left out, so no input is opened' });
+            return;
+        }
+        if (spec.type === 'microphone') {
             standIns.set(spec.ref, { track: trackOf.get(spec.ref)!, wires: [] });
             lost.push({ where: `song: ${spec.ref}`, what: 'the microphone a sound track played through: on the core the track\'s recorded sound comes from its timeline.track node, and a track records through an audio.recorder made when it is armed for sound, so the input is not left open to the speakers' });
             return;
         }
-        nodes.push({ id: `${SONG_NODE_PREFIX}${spec.ref}`, type: spec.type, position: { x: at.x + index * 220, y: at.y }, data, ports: nodePorts });
+        nodes.push({ id: keys.get(spec.ref)!, type: spec.type, position: { x: at.x + index * 220, y: at.y }, data, ports: nodePorts });
     });
     const wires: SongOldWire[] = [];
     const toSpeaker: OldSong['toSpeaker'] = [];
     for (const conn of arr.graph.connections ?? []) {
         const from = endpoint(conn.from, refs, ports, 'output');
         const to = endpoint(conn.to, refs, ports, 'input');
+        // A wire of a microphone left out goes with it, said once with it.
+        if ((typeof from !== 'string' && unbound.has(from.ref)) || (typeof to !== 'string' && unbound.has(to.ref))) continue;
         if (typeof from === 'string' || typeof to === 'string') {
             lost.push({ where: `song: ${conn.from} → ${conn.to}`, what: typeof from === 'string' ? from : (to as string) });
             continue;
         }
-        const wire: SongOldWire = { sourceNodeId: `${SONG_NODE_PREFIX}${from.ref}`, sourcePortId: from.port.id, targetNodeId: `${SONG_NODE_PREFIX}${to.ref}`, targetPortId: to.port.id, ...(from.port.type ? { type: from.port.type } : {}) };
+        const wire: SongOldWire = { sourceNodeId: keys.get(from.ref)!, sourcePortId: from.port.id, targetNodeId: keys.get(to.ref)!, targetPortId: to.port.id, ...(from.port.type ? { type: from.port.type } : {}) };
         if (speakers.has(to.ref)) toSpeaker.push({ wire, speaker: to.ref });
         else if (standIns.has(from.ref)) standIns.get(from.ref)!.wires.push(wire);
         else wires.push(wire);
     }
-    return { arr, nodes, wires, toSpeaker, speakers, standIns, lost };
+    return { arr, keys, nodes, wires, toSpeaker, speakers, standIns, lost };
 }
 
 /** A wire's end in the song graph, "ref" or "ref:Port Name", as `specToGraph` resolves it; a sentence when it names nothing. */
@@ -324,7 +344,8 @@ export async function carrySong(ctx: SongContext): Promise<SongMade> {
         nodeById.set(id, node);
         return node;
     };
-    const songNodes = [...made.values()].filter((node) => node.old.id.startsWith(SONG_NODE_PREFIX));
+    const songKeys = new Set(song.keys.values());
+    const songNodes = [...made.values()].filter((node) => songKeys.has(node.old.id));
     const left = songNodes.length ? Math.min(...songNodes.map((node) => node.at.x)) : 0;
     const top = songNodes.length ? Math.min(...songNodes.map((node) => node.at.y)) : 0;
     const right = songNodes.length ? Math.max(...songNodes.map((node) => node.at.x)) : left;
@@ -416,6 +437,32 @@ export async function carrySong(ctx: SongContext): Promise<SongMade> {
     }
 
     // ---- the tracks ----------------------------------------------------------------
+    /** The instrument a track plays that another track played first, made a second time for it, by track. */
+    const twins = new Map<string, SongNewNode>();
+    /**
+     * A second `node` for the track `trackId`: the same kind and settings,
+     * what fed the first fed into it too, and its sound where the first's
+     * went, joined with it there, and to the speakers the first reached.
+     */
+    const twin = (first: SongNewNode, trackId: string, name: string): SongNewNode => {
+        const id = claim(`${first.id}-${trackId}`);
+        const second = newNode(id, first.kind, { x: first.at.x, y: first.at.y + 160 }, [...first.sets]);
+        const spec = kinds.get(first.kind);
+        const notesIn = spec?.in.find((p) => p.flow === 'event' && p.type === 'note')?.name;
+        for (const [target, source] of [...wires]) {
+            const [node, port] = [target.slice(0, target.lastIndexOf('.')), target.slice(target.lastIndexOf('.') + 1)];
+            if (node === first.id && port !== notesIn) wires.set(`${id}.${port}`, source);
+        }
+        for (const out of spec?.out.filter((p) => p.flow === 'stream') ?? []) {
+            for (const [target, source] of [...wires]) if (source === `${first.id}.${out.name}`) feed(ctx, target, `${id}.${out.name}`, first.at);
+        }
+        for (const item of [...song.toSpeaker]) {
+            if (item.wire.sourceNodeId === first.old.id) song.toSpeaker.push({ ...item, wire: { ...item.wire, sourceNodeId: `${SONG_NODE_PREFIX}+${id}` } });
+        }
+        twins.set(trackId, second);
+        ctx.added(id, first.kind, `"${name}" played ${first.id} with another track; a notes input takes one wire, so it plays this second one`);
+        return second;
+    };
     const tracks: ArrangementTrack[] = [];
     const trackNodes = new Map<string, { node: string; old: ArrangementTrack; plays?: SongNewNode; standIn: boolean; gain: number; muted: boolean }>();
     const carried: SongCarried = { name: arr.name, tracks: [], clips: 0, notes: 0, sounds: soundCount, locations: 0, lanes: 0, tempo, transport: transportId, transportMade, joined: header !== undefined };
@@ -430,13 +477,20 @@ export async function carrySong(ctx: SongContext): Promise<SongMade> {
         songTaken.add(id);
         newNode(id, TRACK_KIND, { x: left - 400, y: top + 200 * (index + 1) });
         const standIn = song.standIns.get(old.ref)?.track === (old.id ?? old.ref);
-        const plays = standIn ? undefined : made.get(`${SONG_NODE_PREFIX}${old.ref}`);
+        let plays = standIn ? undefined : made.get(song.keys.get(old.ref) ?? '');
+        // Its notes into its instrument.
+        const hasNotes = old.clips.some((clip) => sources[sourceIds.get(clip.sourceId) ?? '']?.kind === 'midi');
+        if (plays && hasNotes) {
+            // An instrument another track played already: the old song played both tracks' notes on it,
+            // and an input on the core takes one wire, so this track plays a second one, set as the first.
+            const input = (kinds.get(plays.kind)?.in ?? []).find((p) => p.flow === 'event' && p.type === 'note');
+            const there = input ? wires.get(`${plays.id}.${input.name}`) : undefined;
+            if (there && [...trackNodes.keys()].some((other) => there === `${other}.notes`)) plays = twin(plays, id, old.name || id);
+        }
         trackNodes.set(id, { node: id, old, ...(plays ? { plays } : {}), standIn, gain: old.gainDb === undefined ? 1 : gainFromDb(old.gainDb), muted: old.mute === true });
         ctx.added(id, TRACK_KIND, `plays the song's track "${old.name || id}"`);
         wires.set(`${id}.clock`, `${transportId}.beat`);
 
-        // Its notes into its instrument.
-        const hasNotes = old.clips.some((clip) => sources[sourceIds.get(clip.sourceId) ?? '']?.kind === 'midi');
         if (plays) {
             const input = (kinds.get(plays.kind)?.in ?? []).find((p) => p.flow === 'event' && p.type === 'note');
             if (input && !wires.has(`${plays.id}.${input.name}`)) wires.set(`${plays.id}.${input.name}`, `${id}.notes`);
@@ -529,7 +583,7 @@ export async function carrySong(ctx: SongContext): Promise<SongMade> {
                 if (to && input) feed(ctx, `${to.id}.${input.name}`, `${id}.audio`, to.at);
             }
             if (!(song.standIns.get(track.old.ref)?.wires.length)) loose.push(id);
-            for (const item of song.toSpeaker.filter((s) => s.wire.sourceNodeId === `${SONG_NODE_PREFIX}${track.old.ref}`)) item.wire = { ...item.wire, sourceNodeId: `${SONG_NODE_PREFIX}+${id}` };
+            for (const item of song.toSpeaker.filter((s) => s.wire.sourceNodeId === song.keys.get(track.old.ref))) item.wire = { ...item.wire, sourceNodeId: `${SONG_NODE_PREFIX}+${id}` };
             continue;
         }
         if (!hasSound) continue;
@@ -574,36 +628,54 @@ export async function carrySong(ctx: SongContext): Promise<SongMade> {
     }
 
     const stripped = new Set<string>();
+    /** Whether the old track has a lane of its gain: on the core it replaces the track's gain while it plays (`Conductor::mix`). */
+    const gainLaned = (trackId: string) => (trackNodes.get(trackId)?.old.automation ?? []).some((lane) => lane.ref.endsWith(':output:gain'));
     const strip = (trackId: string, source: string, speakers: string[]) => {
         const at = nodeById.get(source.split('.')[0]!)?.at ?? { x: right, y: top };
-        const pan = claim(`${trackId}-pan`);
-        const out = claim(`${trackId}-out`);
-        newNode(pan, STRIP_PAN, { x: right + 400, y: at.y });
-        newNode(out, STRIP_OUT, { x: right + 800, y: at.y });
-        wires.set(`${pan}.audio`, source);
-        wires.set(`${out}.audio`, `${pan}.audio`);
-        wires.set(`${out}.volume`, `${trackId}.gain`);
-        wires.set(`${out}.mute`, `${trackId}.muted`);
-        wires.set(`${pan}.pan`, `${trackId}.pan`);
         const name = trackNodes.get(trackId)?.old.name || trackId;
-        ctx.added(pan, STRIP_PAN, `the pan of "${name}"'s strip: its timeline.track node's pan moves it`);
-        ctx.added(out, STRIP_OUT, `the output of "${name}"'s strip: its gain, mute and solo, and its meter`);
-        stripped.add(trackId);
-        // The old song's speaker, which every track ended in: its volume and mute go on into the track.
+        const track = trackNodes.get(trackId)!;
+        // The old song's speaker, which every track ended in: its mute goes on into the track; its
+        // volume into the track's gain, or, when a lane moves that gain, onto a stage of its own
+        // before the strip, so the lane does not lift it.
+        let speakerVolume = 1;
         for (const ref of speakers) {
             const data = song.speakers.get(ref) ?? {};
-            const track = trackNodes.get(trackId)!;
-            const volume = typeof data.volume === 'number' && Number.isFinite(data.volume) ? data.volume : 1;
+            const volume = typeof data.volume === 'number' && Number.isFinite(data.volume) ? Math.max(0, data.volume) : 1;
             if (volume !== 1) {
-                const was = track.gain;
-                track.gain = Math.max(0, Math.min(4, was * volume));
-                ctx.lost(`song: track "${name}"`, `the song's speaker ${ref} was at ${formatNumber(volume)}; each track has an output of its own on the core, so its gain takes that in: ${formatNumber(track.gain)}${track.gain !== was * volume ? ' (at most 4)' : ''}`);
+                speakerVolume *= volume;
+                if (!gainLaned(trackId)) {
+                    const was = track.gain;
+                    track.gain = Math.max(0, Math.min(4, was * volume));
+                    ctx.lost(`song: track "${name}"`, `the song's speaker ${ref} was at ${formatNumber(volume)}; each track has an output of its own on the core, so its gain takes that in: ${formatNumber(track.gain)}${track.gain !== was * volume ? ' (at most 4)' : ''}`);
+                }
             }
             if (data.isMuted === true && !track.muted) {
                 track.muted = true;
                 ctx.lost(`song: track "${name}"`, `the song's speaker ${ref} was muted, so the track was not heard; it is muted here, unmute it in the mixer`);
             }
         }
+        let into = source;
+        if (speakerVolume !== 1 && gainLaned(trackId)) {
+            const stage = claim(`${trackId}-speaker`);
+            const volume = Math.min(4, speakerVolume);
+            newNode(stage, STRIP_GAIN, { x: right + 200, y: at.y }, [['gain', formatNumber(volume)]]);
+            wires.set(`${stage}.audio`, source);
+            into = `${stage}.audio`;
+            ctx.added(stage, STRIP_GAIN, `the old speaker's volume for "${name}", apart from its gain lane`);
+            if (volume !== speakerVolume) ctx.lost(`song: track "${name}"`, `the song's speaker was at ${formatNumber(speakerVolume)}; a gain is at most 4, so it is 4`);
+        }
+        const pan = claim(`${trackId}-pan`);
+        const out = claim(`${trackId}-out`);
+        newNode(pan, STRIP_PAN, { x: right + 400, y: at.y });
+        newNode(out, STRIP_OUT, { x: right + 800, y: at.y });
+        wires.set(`${pan}.audio`, into);
+        wires.set(`${out}.audio`, `${pan}.audio`);
+        wires.set(`${out}.volume`, `${trackId}.gain`);
+        wires.set(`${out}.mute`, `${trackId}.muted`);
+        wires.set(`${pan}.pan`, `${trackId}.pan`);
+        ctx.added(pan, STRIP_PAN, `the pan of "${name}"'s strip: its timeline.track node's pan moves it`);
+        ctx.added(out, STRIP_OUT, `the output of "${name}"'s strip: its gain, mute and solo, and its meter`);
+        stripped.add(trackId);
     };
     /**
      * A strip on a track's own sound, for an output its sound shares with
@@ -670,7 +742,7 @@ export async function carrySong(ctx: SongContext): Promise<SongMade> {
     // Each wire into a speaker: the strip of the one track whose sound it is, or an output of its own.
     const bySource = new Map<string, string[]>();
     for (const { wire, speaker } of song.toSpeaker) {
-        const id = wire.sourceNodeId.startsWith(`${SONG_NODE_PREFIX}+`) ? wire.sourceNodeId.slice(SONG_NODE_PREFIX.length + 1) : made.get(wire.sourceNodeId)?.id;
+        const id = made.get(wire.sourceNodeId)?.id ?? (wire.sourceNodeId.startsWith(`${SONG_NODE_PREFIX}+`) ? wire.sourceNodeId.slice(SONG_NODE_PREFIX.length + 1) : undefined);
         const node = id ? nodeById.get(id) : undefined;
         if (!node) {
             ctx.lost(`song: ${wire.sourceNodeId.slice(SONG_NODE_PREFIX.length)} → ${speaker}`, 'the wire from a node that was not carried');
@@ -684,23 +756,38 @@ export async function carrySong(ctx: SongContext): Promise<SongMade> {
         const source = `${node.id}.${out}`;
         bySource.set(source, [...(bySource.get(source) ?? []), speaker]);
     }
+    // All the ways each track's sound reaches a speaker, before any strip goes in: a track
+    // heard on one output alone gets that output as its strip; a track whose sound also
+    // goes another way, or meets another track's before an output, gets its strip where
+    // its sound starts, before the ways part, so its controls hold on every one.
+    const ways = new Map<string, number>();
+    const meets = new Set<string>();
+    for (const source of bySource.keys()) {
+        const from = [...(reachedBy.get(source.split('.')[0]!) ?? [])];
+        for (const id of from) ways.set(id, (ways.get(id) ?? 0) + 1);
+        if (from.length > 1) for (const id of from) meets.add(id);
+    }
+    const alone = (id: string) => ways.get(id) === 1 && !meets.has(id);
+    /** The tracks that get a strip where their sound starts, with an output they are heard on. */
+    const bussed = new Map<string, string>();
     for (const [source, speakers] of bySource) {
         const node = source.split('.')[0]!;
         const from = [...(reachedBy.get(node) ?? [])];
-        if (from.length === 1 && !stripped.has(from[0]!) && !busStripped.has(from[0]!)) {
+        if (from.length === 1 && alone(from[0]!)) {
             strip(from[0]!, source, speakers);
             continue;
         }
-        // A bus: an output of its own, as the old speaker was, and a strip on each track's sound before it.
+        // A bus, or one of a track's ways: an output of its own, as the old speaker was, and a strip on each track's sound before it.
         const out = claim('out');
         newNode(out, STRIP_OUT, { x: right + 800, y: nodeById.get(node)?.at.y ?? top }, speakerSets(speakers, `the sound of ${node}`));
         wires.set(`${out}.audio`, source);
         ctx.added(out, STRIP_OUT, `the song's speaker, for the sound of ${node}`);
-        for (const id of from) {
-            const name = trackNodes.get(id)?.old.name || id;
-            if (stripped.has(id)) ctx.lost(`song: track "${name}"`, `its sound also reached the speaker through ${node}, which is heard on ${out} without the track's gain, pan, mute and solo`);
-            else if (!busStrip(id)) ctx.lost(`song: track "${name}"`, `its gain, pan, mute and solo are not applied: another track plays its instrument too, so its sound is not its own to set apart. It is heard on ${out}`);
-        }
+        for (const id of from) if (!bussed.has(id)) bussed.set(id, out);
+    }
+    // Once every output is in place, so that each strip comes before all the ways its track's sound goes.
+    for (const [id, out] of bussed) {
+        const name = trackNodes.get(id)?.old.name || id;
+        if (!busStrip(id)) ctx.lost(`song: track "${name}"`, `its gain, pan, mute and solo are not applied: another track plays its instrument too, so its sound is not its own to set apart. It is heard on ${out}`);
     }
     for (const id of loose) if (!stripped.has(id) && !busStripped.has(id)) strip(id, `${id}.audio`, []);
 
@@ -710,7 +797,7 @@ export async function carrySong(ctx: SongContext): Promise<SongMade> {
         const track = tracks[index]!;
         const label = `song: track "${old.name || track.id}"`;
         for (const lane of old.automation ?? []) {
-            const mapped = mapLane(lane, ctx);
+            const mapped = mapLane(lane, ctx, lane.ref === old.ref ? twins.get(track.id!) : undefined);
             if (typeof mapped === 'string') {
                 ctx.lost(label, `the automation lane ${lane.id ?? `of ${lane.ref}`}: ${mapped}`);
                 continue;
@@ -859,12 +946,12 @@ type MappedLane = { target: string; ref: (track: ArrangementTrack) => string; cl
  * same units). Anything else is refused with why: a lane on a guessed input
  * would move the wrong thing.
  */
-function mapLane(lane: AutomationLane, ctx: SongContext): MappedLane | string {
+function mapLane(lane: AutomationLane, ctx: SongContext, own?: SongNewNode): MappedLane | string {
     if (lane.ref.endsWith(':output:gain')) return { target: 'gain', ref: (t) => `${t.ref}:output:gain`, clamp: [-60, 12] };
     if (lane.ref.endsWith(':output:pan')) return { target: 'pan', ref: (t) => `${t.ref}:output:pan`, clamp: [-1, 1] };
     const spec = ctx.song.arr.graph.nodes.find((node) => node.ref === lane.ref);
     if (!spec) return `it moved "${lane.ref}", which the song graph does not have`;
-    const node = ctx.made.get(`${SONG_NODE_PREFIX}${lane.ref}`);
+    const node = own ?? ctx.made.get(ctx.song.keys.get(lane.ref) ?? '');
     if (!node) return `the node it moved (${spec.type}) was not carried`;
     let decls: ParamDecl[];
     try {
