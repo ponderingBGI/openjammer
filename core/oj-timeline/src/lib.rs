@@ -25,6 +25,9 @@
 //!   solo, for the patch's own `audio.pan` and `audio.out` to apply; its
 //!   `level` is the gain, or 0 when the track is not heard, for an
 //!   `audio.gain` on the track's own sound before a bus other sounds share.
+//! - [`host`]: what a host does to play a song on a patch, the same in the
+//!   `oj` engine and in the engine in a page (`oj-web`), and [`wav`], the
+//!   reader of the sounds a song plays.
 //! - [`take`] and [`journal`]: what a recording put down, made into the
 //!   song pass by pass, and kept on disk as it comes so that a take
 //!   survives an engine that is killed.
@@ -38,9 +41,11 @@
 #![warn(missing_docs)]
 
 pub mod conduct;
+pub mod host;
 pub mod journal;
 pub mod song;
 pub mod take;
+pub mod wav;
 
 pub use conduct::{Conductor, Mark, Mix};
 pub use song::Song;

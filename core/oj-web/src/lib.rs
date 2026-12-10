@@ -34,6 +34,15 @@
 //! | `blob <hash>` with the bytes as its body | the bytes a `blob:` constant names, checked against the hash; `ok`, or `refused` when they are not those bytes |
 //! | `missing` | `missing blob:<hash>[:name]` for each blob the patch names whose bytes the page has not given |
 //! | `note <node> on <key> [<velocity>]`, `off <key>\|all`, `bend <amount>`, `cc <controller> <value>` or `midi <hex bytes>`, with `channel=` and `at=` as on `oj serve` | the note goes to a `keys.in` or `midi.in` node in the block of sound that holds its frame; nothing is stamped |
+//! | `song` | the song beside the patch as `at <op>` lines |
+//! | `song load` with a song as its body | the song is this one, played from the next block on; `problem <reason>` lines when it is not a sound song |
+//! | `song <op>` | the op applied to the song, as on `oj serve`: `undo <op>` lines |
+//! | `song sound <hash>` | `sound <hash> frames=<n> rate=<n> channels=<n> peaks="<picture>"` for given bytes that are a WAV file |
+//! | `record`, `record on [punch=<from>-<to>]`, `record off` | `record on\|off [punch=<from>-<to>]`: the armed tracks record what is played into them |
+//! | `takes` | what the armed tracks recorded since it was last asked, put in the song: `song <op>` and `took <track> <clip> <source>` lines, `record off` when a transport stopped the recording, `problem <reason>` |
+//! | `transport [<node>] [play\|continue\|pause\|stop\|seek <beat>\|...]` | a transport's status as `transport <node> <status>` lines, or the command taken; a change of tempo, meter, loop or count-in is `edit <op>` lines for the page to make as edits |
+//! | `news` | `transport <node> <status>` for each transport that changed, and `problem <reason>` |
+//! | `time` | `time <made> <made> <rate>`: the frames made and the sample rate |
 //!
 //! An op that would break a patch that compiles is refused. A patch that a
 //! merge left broken takes any op that applies, so that it can be mended.
@@ -75,6 +84,10 @@ pub struct Session {
     layout: Side,
     clock: Option<Clock>,
     stage: Stage,
+    /// The song beside the patch, in the ops of a song file.
+    song: Patch,
+    /// The passes being recorded, made once recording starts.
+    takes: Option<oj_timeline::take::Takes>,
 }
 
 type Answer = Result<Vec<String>, Vec<String>>;
@@ -217,6 +230,43 @@ impl Session {
                 Ok(Vec::new())
             }
             ["kinds"] if !layout => Ok(self.kinds_json()),
+            ["song"] if !layout => {
+                let ops = self.song.ops();
+                Ok(ops.iter().map(|op| format!("at {op}")).collect())
+            }
+            ["song", "load"] if !layout => {
+                let song = Patch::parse(body).map_err(|errors| texts(&errors))?;
+                // A song that is not sound is kept, so that nothing of it is
+                // lost, and said; it can be mended one op at a time.
+                let problems = oj_timeline::song::check(&song).err().unwrap_or_default();
+                self.stage.set_song(oj_timeline::Song::from_patch(&song));
+                self.song = song;
+                Ok(problems.iter().map(|p| format!("problem {p}")).collect())
+            }
+            ["song", "sound", hex] if !layout => self.song_sound(hex),
+            ["song", ..] if !layout => {
+                let line = rest.trim_start().trim_start_matches("song");
+                let op = Op::parse(line)
+                    .map_err(|e| vec![e.to_string()])?
+                    .ok_or_else(|| vec!["empty op".to_string()])?;
+                let undo = oj_timeline::host::change(&mut self.song, std::slice::from_ref(&op))?;
+                self.stage.set_song(oj_timeline::Song::from_patch(&self.song));
+                Ok(undo.iter().map(|op| format!("undo {op}")).collect())
+            }
+            ["record", rest @ ..] if !layout => self.record(rest, now),
+            ["takes"] if !layout => Ok(self.takes()),
+            ["transport", rest @ ..] if !layout => self.transport(rest),
+            ["news"] if !layout => {
+                let transports = self.stage.transports();
+                let mut lines = transports.news(true);
+                let problems = std::mem::take(&mut transports.problems);
+                lines.extend(problems.iter().map(|p| format!("problem {p}")));
+                Ok(lines)
+            }
+            ["time"] if !layout => {
+                let done = self.stage.done();
+                Ok(vec![format!("time {done} {done} {}", self.stage.sample_rate())])
+            }
             ["told"] if !layout => Ok(self.stage.told()),
             ["missing"] if !layout => {
                 let mut lines = Vec::new();
@@ -229,6 +279,14 @@ impl Session {
                         if !self.stage.has(hash) && !lines.contains(&line) {
                             lines.push(line);
                         }
+                    }
+                }
+                // The song names the sounds its tracks play.
+                for hash in self.stage.song().sounds() {
+                    let hex = oj_core::hash::hex(&hash);
+                    let named = |l: &String| l.starts_with(&format!("missing blob:{hex}"));
+                    if !self.stage.has(&hash) && !lines.iter().any(named) {
+                        lines.push(format!("missing blob:{hex}"));
                     }
                 }
                 // The kinds made of patches name blobs too: the program
@@ -339,9 +397,191 @@ impl Session {
                 self.op(layout, rest, now)
             }
             _ => Err(vec![format!(
-                "unknown request '{head}' (an op, kind, load, patch, check, peer, merge, log, or layout with one of these)"
+                "unknown request '{head}' (an op, kind, load, patch, check, peer, merge, log, song, record, transport, or layout with one of these)"
             )]),
         }
+    }
+
+    /// What the song says of given bytes, for a page to bring them into the
+    /// song as an `audio` node, as `oj serve` says it.
+    fn song_sound(&self, hex: &str) -> Answer {
+        let hash = oj_core::hash::parse_hex(hex)
+            .ok_or_else(|| vec![format!("'{hex}' is not a hash: 64 small hex digits")])?;
+        let bytes = (self.stage.given(&hash))
+            .ok_or_else(|| vec![format!("no blob {hex} is kept in this page")])?;
+        let kept = oj_timeline::host::kept(hash, "", bytes)
+            .map_err(|why| vec![format!("blob {hex} is no sound the song plays: {why}")])?;
+        Ok(vec![format!(
+            "sound {hex} frames={} rate={} channels={} peaks={}",
+            kept.frames,
+            kept.rate,
+            // More than two channels: the first two are played.
+            kept.channels.min(2),
+            Const::Text(kept.peaks)
+        )])
+    }
+
+    /// The `record` request, as on `oj serve`: `record` says whether the
+    /// song records, `record on [punch=<from>-<to>]` records from now on,
+    /// `record off` stops. The answer says which it is now.
+    fn record(&mut self, words: &[&str], now: u64) -> Answer {
+        const USAGE: &str = "record [on [punch=<from>-<to>]|off]";
+        match words {
+            [] => {}
+            ["off"] => self.stage.record(false, None),
+            ["on", rest @ ..] => {
+                let mut punch = None;
+                for word in rest {
+                    let range = word.strip_prefix("punch=").and_then(|r| r.split_once('-'));
+                    let read =
+                        |w: &str| w.parse::<f64>().ok().filter(|v| v.is_finite() && *v >= 0.0);
+                    match range.and_then(|(a, b)| Some((read(a)?, read(b)?))) {
+                        Some((from, to)) if to > from => punch = Some((from, to)),
+                        _ => {
+                            return Err(vec![format!(
+                                "a punch is punch=<from>-<to> in beats, from before to: not '{word}'; expected {USAGE}"
+                            )])
+                        }
+                    }
+                }
+                // Passes are named from the time recording starts, so that
+                // no song has them yet.
+                if self.takes.as_ref().is_none_or(|takes| !takes.busy()) {
+                    self.takes = Some(oj_timeline::take::Takes::new(&format!("take{now}")));
+                }
+                self.stage.record(true, punch);
+            }
+            _ => return Err(vec![format!("expected {USAGE}, not '{}'", words.join(" "))]),
+        }
+        Ok(vec![record_line(self.stage.recording())])
+    }
+
+    /// What the armed tracks recorded since this was last asked: each pass
+    /// that ended goes into the song, and is said as its ops and a `took`
+    /// line, as `oj serve` says it. A take of sound needs an input, which a
+    /// page has none of: only notes are recorded here.
+    fn takes(&mut self) -> Vec<String> {
+        let mut marks = Vec::new();
+        let (stopped, lost) = self.stage.recorded(&mut marks);
+        let mut lines = Vec::new();
+        if stopped {
+            lines.push(record_line(self.stage.recording()));
+        }
+        if lost > 0 {
+            lines.push(format!(
+                "problem {lost} notes played while recording came faster than they could be kept, and are not in the take"
+            ));
+        }
+        let Some(takes) = &mut self.takes else {
+            return lines;
+        };
+        let mut passes = Vec::new();
+        for (track, mark) in marks {
+            passes.extend(takes.take(&track, mark).1);
+        }
+        for pass in passes {
+            let name = oj_timeline::host::take_name(&self.song);
+            let ops = pass.ops(&self.song, &name);
+            if ops.is_empty() {
+                continue;
+            }
+            match oj_timeline::host::change(&mut self.song, &ops) {
+                Ok(_) => {
+                    lines.extend(ops.iter().map(|op| format!("song {op}")));
+                    lines.push(format!("took {} {}.clip {}", pass.track, pass.id, pass.id));
+                }
+                Err(problems) => lines.extend(problems.iter().map(|p| {
+                    format!(
+                        "problem a take of {} could not go into the song: {p}",
+                        pass.track
+                    )
+                })),
+            }
+        }
+        if lines.iter().any(|l| l.starts_with("song ")) {
+            self.stage
+                .set_song(oj_timeline::Song::from_patch(&self.song));
+        }
+        lines
+    }
+
+    /// A `transport` request, as on `oj serve`: say what a transport is
+    /// doing, play, pause, stop or move it, or change its tempo, meter,
+    /// loop or count-in. The last are edits of the patch, said as
+    /// `edit <op>` lines for the page to make, so that they are kept and
+    /// undone like any other.
+    fn transport(&mut self, words: &[&str]) -> Answer {
+        const VERBS: [&str; 9] = [
+            "play", "continue", "pause", "stop", "seek", "tempo", "meter", "loop", "count",
+        ];
+        let transports = self.stage.transports();
+        let nodes: Vec<String> = transports.nodes().map(|(node, _)| node.clone()).collect();
+        let (node, rest) = match words {
+            [] if nodes.is_empty() => {
+                return Err(vec!["the patch has no ctl.transport".to_string()])
+            }
+            [] => {
+                let lines = nodes.iter().filter_map(|n| transports.line(n));
+                return Ok(lines.collect());
+            }
+            // A transport may have the name of a request: followed by a
+            // request, it is the transport's; alone, it is the request.
+            [first, rest @ ..]
+                if !VERBS.contains(first)
+                    || (nodes.iter().any(|n| n == first)
+                        && rest.first().is_some_and(|word| VERBS.contains(word))) =>
+            {
+                (first.to_string(), rest)
+            }
+            _ => match nodes.as_slice() {
+                [one] => (one.clone(), words),
+                [] => return Err(vec!["the patch has no ctl.transport".to_string()]),
+                many => {
+                    return Err(vec![format!(
+                        "the patch has {} transports ({}): say which, as transport <node> {}",
+                        many.len(),
+                        many.join(", "),
+                        words.join(" ")
+                    )])
+                }
+            },
+        };
+        const USAGE: &str = "transport [<node>] play|continue|pause|stop|seek <beats>|seek <bar>:<beat>|tempo <bpm> [<ramp beats>]|meter <n>/<d>|loop <from> <to>|loop on|loop off|count <bars>";
+        if !nodes.contains(&node) {
+            return Err(vec![format!(
+                "'{node}' is neither a request nor a node of the kind ctl.transport: expected {USAGE}"
+            )]);
+        }
+        let set = |port: &str, value: &str| format!("edit set {node}.{port} {value}");
+        let number = |word: &str| word.parse::<f64>().ok().filter(|v| v.is_finite()).is_some();
+        Ok(match rest {
+            [] => transports.line(&node).into_iter().collect(),
+            ["tempo", bpm] if number(bpm) => vec![set("bpm", bpm)],
+            ["tempo", bpm, ramp] if number(bpm) && number(ramp) => {
+                vec![set("ramp", ramp), set("bpm", bpm)]
+            }
+            ["meter", meter] => match meter.split_once('/') {
+                Some((n, d)) if number(n) && number(d) => vec![set("per_bar", n), set("unit", d)],
+                _ => {
+                    return Err(vec![format!(
+                        "a meter is <n>/<d>, such as 3/4: not '{meter}'"
+                    )])
+                }
+            },
+            ["loop", "off"] => vec![set("loop", "0")],
+            ["loop", "on"] => vec![set("loop", "1")],
+            ["loop", from, to] if number(from) && number(to) => {
+                vec![set("loop_from", from), set("loop_to", to), set("loop", "1")]
+            }
+            ["count", bars] if number(bars) => vec![set("count_in", bars)],
+            _ => {
+                let command = oj_transport::Command::parse(rest)
+                    .ok_or_else(|| vec![format!("expected {USAGE}, not '{}'", rest.join(" "))])?
+                    .map_err(|e| vec![e])?;
+                transports.ask(&node, command).map_err(|e| vec![e])?;
+                Vec::new()
+            }
+        })
     }
 
     /// Every kind known, as `kind <json>` lines in the shape `oj serve`
@@ -469,6 +709,16 @@ impl Session {
             );
         }
         Ok(lines)
+    }
+}
+
+/// What the `record` request and the news of a recording say, as on
+/// `oj serve`: `record on|off [punch=<from>-<to>]`.
+fn record_line((on, punch): (bool, Option<(f64, f64)>)) -> String {
+    match (on, punch) {
+        (false, _) => "record off".to_string(),
+        (true, None) => "record on".to_string(),
+        (true, Some((from, to))) => format!("record on punch={from}-{to}"),
     }
 }
 
@@ -1164,5 +1414,182 @@ mod tests {
         let log = s.say("log", 10);
         assert!(log.contains("freq 330"), "{log}");
         assert_eq!(s.say("patch", 10), "is node osc audio.saw freq=330\nok");
+    }
+
+    /// A page with the kinds a song plays on: a transport, the keys, a
+    /// track and an output.
+    fn song_session() -> Session {
+        let mut s = Session::new();
+        for manifest in [
+            include_str!("../../oj-transport/kind.oj"),
+            include_str!("../../oj/host/keys.in/kind.oj"),
+            oj_timeline::KIND,
+            "kind audio.out\nin audio stream formats=1,2",
+            "kind ctl.one\nin value value default=0 min=0 max=10\nout value value",
+        ] {
+            assert_eq!(s.say(&format!("kind\n{manifest}"), 0), "ok", "{manifest}");
+        }
+        let patch = "node clock ctl.transport autoplay=0\nnode k keys.in\nnode bass timeline.track arm=1\n\
+                     node out audio.out\nnode level ctl.one\n\
+                     wire clock.beat -> bass.clock\nwire k.notes -> bass.input\nwire bass.audio -> out.audio";
+        assert_eq!(s.say(&format!("load\n{patch}"), 0), "ok");
+        assert_eq!(s.say("run 48000", 0), "ok");
+        s
+    }
+
+    #[test]
+    fn a_song_is_kept_beside_the_patch_and_changed_by_its_ops() {
+        let mut s = song_session();
+        assert_eq!(s.say("song", 0), "ok");
+        assert_eq!(
+            s.say("song node bass track name=\"Bass\" gain=0.5", 0),
+            "undo del bass\nok"
+        );
+        assert_eq!(
+            s.say("song", 0),
+            "at node bass track name=\"Bass\" gain=0.5\nok"
+        );
+        // An op that makes a sound song wrong is refused and changes nothing.
+        let said = s.say("song node x nothing.known", 0);
+        assert!(said.ends_with("refused"), "{said}");
+        assert!(!s.say("song", 0).contains("nothing.known"));
+        // The track's place in the mix is the song's.
+        block(&mut s);
+        assert_eq!(s.say("watch bass.gain", 0), "value bass.gain 0.5\nok");
+        assert_eq!(s.say("song set bass.mute 1", 0), "undo unset bass.mute\nok");
+        block(&mut s);
+        assert_eq!(s.say("watch bass.muted", 0), "value bass.muted 1\nok");
+        assert_eq!(s.say("watch bass.level", 0), "value bass.level 0\nok");
+        // A song loaded whole takes the place of the one before, and one
+        // that is not sound is kept and said.
+        assert_eq!(s.say("song load\nnode bass track gain=2", 0), "ok");
+        block(&mut s);
+        assert_eq!(s.say("watch bass.gain", 0), "value bass.gain 2\nok");
+        let said = s.say("song load\nnode a song\nnode b song", 0);
+        assert!(
+            said.starts_with("problem ") && said.ends_with("ok"),
+            "{said}"
+        );
+        assert!(s.say("song", 0).contains("at node b song"));
+    }
+
+    #[test]
+    fn a_lane_of_the_song_moves_an_input_of_the_patch() {
+        let mut s = song_session();
+        let song = "node song song ppq=960\n\
+                    node lane automation target=\"clock.bpm\" points=\"0:90\"";
+        let said = s.say(&format!("song load\n{song}"), 0);
+        assert_eq!(said, "ok");
+        // The transport stands at beat 0, where the lane holds 90: from the
+        // block after the one it was first seen standing there.
+        block(&mut s);
+        block(&mut s);
+        assert_eq!(s.say("watch clock.bpm", 0), "value clock.bpm 90\nok");
+    }
+
+    #[test]
+    fn a_transport_is_played_and_said_as_on_a_served_engine() {
+        let mut s = song_session();
+        block(&mut s);
+        let said = s.say("transport", 0);
+        assert!(said.starts_with("transport clock stopped"), "{said}");
+        assert_eq!(s.say("transport play", 0), "ok");
+        block(&mut s);
+        let news = s.say("news", 0);
+        assert!(news.starts_with("transport clock playing"), "{news}");
+        assert_eq!(s.say("news", 0), "ok", "said once");
+        // A change of tempo is an edit, for the page to make and keep.
+        assert_eq!(s.say("transport tempo 90", 0), "edit set clock.bpm 90\nok");
+        assert_eq!(
+            s.say("transport clock loop 0 8", 0),
+            "edit set clock.loop_from 0\nedit set clock.loop_to 8\nedit set clock.loop 1\nok"
+        );
+        assert!(s.say("transport nobody play", 0).ends_with("refused"));
+        let time = s.say("time", 0);
+        assert!(
+            time.starts_with("time ") && time.ends_with(" 48000\nok"),
+            "{time}"
+        );
+    }
+
+    #[test]
+    fn notes_played_into_an_armed_track_while_it_records_go_into_the_song() {
+        let mut s = song_session();
+        assert_eq!(
+            s.say("song load\nnode song song ppq=960\nnode bass track", 0),
+            "ok"
+        );
+        assert_eq!(s.say("record", 0), "record off\nok");
+        assert_eq!(s.say("record on", 1_000), "record on\nok");
+        assert_eq!(s.say("transport play", 0), "ok");
+        for _ in 0..4 {
+            block(&mut s);
+        }
+        assert_eq!(s.say("note k on 60 0.8", 0), "ok");
+        for _ in 0..40 {
+            block(&mut s);
+        }
+        assert_eq!(s.say("note k off 60", 0), "ok");
+        for _ in 0..4 {
+            block(&mut s);
+        }
+        assert_eq!(s.say("record off", 0), "record off\nok");
+        let took = s.say("takes", 0);
+        assert!(
+            took.contains("song node take1000-1 midi name=\"Take 1\""),
+            "{took}"
+        );
+        assert!(
+            took.contains("song node take1000-1.n0 note of=\"take1000-1\""),
+            "{took}"
+        );
+        assert!(
+            took.contains("took bass take1000-1.clip take1000-1"),
+            "{took}"
+        );
+        // It is in the song, and taken once.
+        assert!(s
+            .say("song", 0)
+            .contains("at node take1000-1.clip clip track=\"bass\""));
+        assert_eq!(s.say("takes", 0), "ok");
+        assert!(s.say("record on punch=4-2", 0).ends_with("refused"));
+    }
+
+    #[test]
+    fn a_sound_the_song_plays_is_asked_for_and_read_from_the_bytes_given() {
+        let mut s = song_session();
+        // One frame of mono 16-bit sound at 48 kHz.
+        let mut wav = Vec::new();
+        wav.extend(b"RIFF");
+        wav.extend(38u32.to_le_bytes());
+        wav.extend(b"WAVEfmt ");
+        wav.extend(16u32.to_le_bytes());
+        wav.extend(1u16.to_le_bytes());
+        wav.extend(1u16.to_le_bytes());
+        wav.extend(48_000u32.to_le_bytes());
+        wav.extend(96_000u32.to_le_bytes());
+        wav.extend(2u16.to_le_bytes());
+        wav.extend(16u16.to_le_bytes());
+        wav.extend(b"data");
+        wav.extend(2u32.to_le_bytes());
+        wav.extend(16_384i16.to_le_bytes());
+        let hash = oj_core::hash::of(&wav);
+        let hex = oj_core::hash::hex(&hash);
+        assert!(s.say(&format!("song sound {hex}"), 0).ends_with("refused"));
+        let song = format!(
+            "node a audio sound=blob:{hex}:a.wav\nnode bass track\nnode c clip track=\"bass\" source=\"a\""
+        );
+        assert_eq!(s.say(&format!("song load\n{song}"), 0), "ok");
+        assert_eq!(s.say("missing", 0), format!("missing blob:{hex}\nok"));
+        assert_eq!(s.give(&hex, &wav), "ok");
+        assert_eq!(s.say("missing", 0), "ok");
+        let said = s.say(&format!("song sound {hex}"), 0);
+        assert!(
+            said.starts_with(&format!(
+                "sound {hex} frames=1 rate=48000 channels=1 peaks=\""
+            )),
+            "{said}"
+        );
+        assert!(s.say("song sound nope", 0).ends_with("refused"));
     }
 }
