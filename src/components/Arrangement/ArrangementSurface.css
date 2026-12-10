@@ -753,7 +753,8 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
  * hairline. The gain line crosses the sound at its level; its grips are the
  * same squares as the trim grips.
  */
-.arrangement-clip-shape { position: absolute; z-index: 5; top: 4px; pointer-events: none; }
+/* No z-index of its own: it stacks right over its clip, and a later clip that overlaps it covers it, as the clips cover each other. */
+.arrangement-clip-shape { position: absolute; top: 4px; pointer-events: none; }
 .arrangement-clip-shape__fades { position: absolute; inset: 0; overflow: visible; }
 .arrangement-clip-shape__cut { fill: color-mix(in oklab, var(--timeline-clip-bg) 62%, transparent); }
 .arrangement-clip-shape__curve { fill: none; stroke: var(--text-secondary); stroke-width: 1; vector-effect: non-scaling-stroke; }
