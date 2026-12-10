@@ -21,6 +21,8 @@
  */
 
 import { useState, useEffect, useLayoutEffect, useMemo, useCallback, useRef, memo } from 'react';
+import { EmptyCue } from './EmptyCue';
+import { HINTS } from '../../hints';
 import type { GraphNode, InstrumentNodeData, InstrumentRow, PortDefinition } from '../../engine/types';
 import { isBasicInstrumentNodeData } from '../../engine/typeGuards';
 import { useGraphStore } from '../../store/graphStore';
@@ -40,6 +42,7 @@ import {
     PortRow,
     StatusPill,
     ValueScrubber,
+    Hint,
 } from '@openjammer/oj-ui';
 import { NOTE_NAMES } from '../controls/noteNames';
 import { placePopover, PICKER_GAP } from './popoverPlacement';
@@ -143,9 +146,9 @@ const RowValue = memo(function RowValue({
     const { ref } = useScrollCapture<HTMLSpanElement>({ onScroll: handleScroll, capture: true });
 
     return (
-        <span ref={ref} className="inst-value" title={title}>
+        <Hint hint={title}><span ref={ref} className="inst-value">
             <ValueScrubber label={label} value={value} display={format(value)} onCommit={snap} />
-        </span>
+        </span></Hint>
     );
 });
 
@@ -531,17 +534,16 @@ export const InstrumentNode = memo(function InstrumentNode({
                     outputs={outputPort ? [socket(outputPort, 'OUT', 'Audio output')] : []}
                 >
                     {rows.length === 0 ? (
-                        <p className="inst-empty">
-                            {/*
-                              * "Playing." was false (nothing is), and "row
-                              * bundle" is engine vocabulary on the first card a
-                              * stranger reads (HA-16 / FH-1 F15). Say what is
-                              * true and what to do with it.
-                              */}
-                            {anyNoteInput
-                                ? 'Connected — play the keys. Per-row tuning appears when a Keyboard’s rows arrive as a group.'
-                                : 'Connect a keyboard row to play this instrument.'}
-                        </p>
+                        /*
+                          * "Playing." was false (nothing is), and "row
+                          * bundle" is engine vocabulary on the first card a
+                          * stranger reads (HA-16 / FH-1 F15). Say what is
+                          * true and what to do with it — in two words, the
+                          * sentence one hover away.
+                          */
+                        anyNoteInput
+                            ? <EmptyCue className="inst-empty" glyph="♪" words={HINTS.emptyInstrumentWired}>Play keys</EmptyCue>
+                            : <EmptyCue className="inst-empty" glyph="⇠" words={HINTS.emptyInstrument}>Wire keys</EmptyCue>
                     ) : (
                         <div className="inst-tune">
                             {rows.map((row) => {

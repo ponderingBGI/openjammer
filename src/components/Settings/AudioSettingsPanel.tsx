@@ -13,6 +13,8 @@
  */
 
 import { useState, useEffect, useCallback } from 'react';
+import { RowLabel } from './RowLabel';
+import { HINTS } from '../../hints';
 import { useAudioStore } from '../../store/audioStore';
 import type { LatencyClassification } from '../../store/audioStore';
 import { reinitAudioContext } from '../../audio/audioContext';
@@ -323,12 +325,8 @@ function PageAudioSettings() {
                 {isNative ? (
                     <div className="oj-set-row">
                         <div className="oj-set-row__text">
-                            <span className="oj-set-row__label">Output</span>
-                            <span className="oj-set-row__desc">
-                                {speakerNode
-                                    ? 'Where the engine sends sound.'
-                                    : 'Add a Speaker node to the canvas to choose an output.'}
-                            </span>
+                            <RowLabel words={HINTS.setOutput}>Output</RowLabel>
+                            {!speakerNode && <span className="oj-set-row__desc">Add a Speaker node to the canvas to choose an output.</span>}
                         </div>
                         <div className="oj-set-row__control">
                             <DeviceSelect
@@ -357,10 +355,8 @@ function PageAudioSettings() {
                 {isNative && micNode && (
                     <div className="oj-set-row">
                         <div className="oj-set-row__text">
-                            <span className="oj-set-row__label">Microphone</span>
-                            <span className="oj-set-row__desc">
-                                Capture your mic into the engine. Use headphones to avoid feedback.
-                            </span>
+                            <RowLabel words={HINTS.setMic}>Microphone</RowLabel>
+                            <span className="oj-set-row__desc">Use headphones to avoid feedback.</span>
                         </div>
                         <div className="oj-set-row__control">
                             <Button variant="secondary" onClick={handleRouteMic}>
@@ -409,15 +405,17 @@ function PageAudioSettings() {
                 <div className="oj-aud-advanced-body">
                     <div className="oj-set-row">
                         <div className="oj-set-row__text">
-                            <span className="oj-set-row__label">
+                            <RowLabel
+                                words={{
+                                    hint: 'Sample rate',
+                                    explain: detectedSampleRate
+                                        ? `Detected from the running audio device at ${formatSampleRate(detectedSampleRate)}. Change only if you need another rate.`
+                                        : 'Detected when audio starts; higher rates use more CPU.',
+                                }}
+                            >
                                 Sample rate
                                 {sampleRateIsDetected && <Chip>Detected</Chip>}
-                            </span>
-                            <span className="oj-set-row__desc">
-                                {detectedSampleRate
-                                    ? `Detected from the running audio device at ${formatSampleRate(detectedSampleRate)}. Change only if you need another rate.`
-                                    : 'Detected when audio starts; higher rates use more CPU.'}
-                            </span>
+                            </RowLabel>
                         </div>
                         <div className="oj-set-row__control">
                             {sampleRateOptions.length <= 4 ? (
@@ -455,12 +453,8 @@ function PageAudioSettings() {
 
                     <div className="oj-set-row">
                         <div className="oj-set-row__text">
-                            <span className="oj-set-row__label">Buffer hint</span>
-                            <span className="oj-set-row__desc">
-                                {pendingConfig.lowLatencyMode
-                                    ? 'Low latency overrides this.'
-                                    : 'Interactive asks the device for the smallest buffer it will give.'}
-                            </span>
+                            <RowLabel words={HINTS.setBufferHint}>Buffer hint</RowLabel>
+                            {pendingConfig.lowLatencyMode && <span className="oj-set-row__desc">Low latency overrides this.</span>}
                         </div>
                         <div className="oj-set-row__control">
                             <SegmentedControl
@@ -480,8 +474,7 @@ function PageAudioSettings() {
 
                     <div className="oj-set-row">
                         <div className="oj-set-row__text">
-                            <span className="oj-set-row__label">Click level</span>
-                            <span className="oj-set-row__desc">Level used by the metronome and count-in.</span>
+                            <RowLabel words={HINTS.setClick}>Click level</RowLabel>
                         </div>
                         <div className="oj-set-row__control oj-aud-slider">
                             <Slider

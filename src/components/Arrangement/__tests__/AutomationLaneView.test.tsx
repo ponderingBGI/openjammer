@@ -1,9 +1,23 @@
-import { cleanup, fireEvent, render } from '@testing-library/react';
+import { getHintState } from '@openjammer/oj-ui';
+import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildPaperSketch } from '../../../song/songs/paperSketch';
 import { useArrangementStore } from '../../../store/arrangementStore';
 import { useHistoryStore } from '../../../store/historyStore';
 import { AutomationLaneView } from '../AutomationLaneView';
+import shipped from '../../../core/__tests__/fixtures/kinds.json';
+import { applyOp, cloneDoc, docFromLines, parseOp, type Kind } from '../../../core/protocol';
+import { coreTrackParams } from '../../../core/coreAutomation';
+import { setTrackParamSource, trackParamsChanged } from '../../../song/automation';
+import { normalizeArrangement } from '../../../song/normalize';
+import type { Arrangement, AutomationLane } from '../../../song/types';
+
+/** What a control says on hover, through the one hint system: its hint, then its explain words. */
+function hoverHint(element: Element): string {
+    fireEvent.pointerEnter(element, { pointerType: 'mouse' });
+    const target = getHintState().target;
+    return [target?.hint, target?.explain].filter(Boolean).join(' ');
+}
 
 beforeAll(() => {
     class TestPointerEvent extends MouseEvent {
@@ -74,5 +88,109 @@ describe('AutomationLaneView gestures', () => {
         fireEvent.pointerUp(window, { pointerId: 204, clientX: 300, clientY: 30 });
         expect(lanePoints(laneId)).not.toEqual(before);
         expect(useHistoryStore.getState().cursor).toBe(1);
+    });
+});
+
+describe('AutomationLaneView on the core', () => {
+    const KINDS = new Map((shipped as Kind[]).map((kind) => [kind.id, kind]));
+    const PATCH = docFromLines([
+        'node lead timeline.track',
+        'node lead-voice audio.poly',
+        'node lead-lp audio.lowpass',
+        'node lead-out audio.out',
+        'node lfo audio.saw',
+        'wire lead.notes -> lead-voice.notes',
+        'wire lead-voice.audio -> lead-lp.audio',
+        'wire lead-lp.audio -> lead-out.audio',
+        'wire lfo.audio -> lead-out.volume',
+    ]);
+    const song = (lanes: AutomationLane[]): Arrangement => normalizeArrangement({
+        name: 'Core', tempoBpm: 120, ppq: 960, timeSignature: [4, 4], graph: { nodes: [], connections: [] },
+        tracks: [{ id: 'lead', name: 'Lead', ref: 'lead-voice', clips: [], automation: lanes }],
+    });
+
+    beforeEach(() => {
+        setTrackParamSource((_arr, track) => coreTrackParams(PATCH, KINDS, track));
+        useHistoryStore.getState().clear();
+    });
+    afterEach(() => setTrackParamSource(null));
+
+    function renderLane(lane: AutomationLane) {
+        useArrangementStore.getState().setArrangement(song([lane]));
+        const arrangement = useArrangementStore.getState().arrangement!;
+        const track = arrangement.tracks[0]!;
+        return render(<AutomationLaneView arrangement={arrangement} track={track} lane={track.automation![0]!} pxPerTick={0.05} />);
+    }
+
+    it('draws a lane of a node\'s input with its points as grips, and says nothing while it plays', () => {
+        const view = renderLane({ id: 'cut', ref: 'lead-lp.cutoff', param: 0, state: 'Play', interp: 'Linear', points: [{ tick: 0, value: 100 }, { tick: 960, value: 8000 }] });
+        expect(view.container.querySelectorAll('button.arrangement-automation__point')).toHaveLength(2);
+        expect(view.container.querySelector('.arrangement-automation__status')).toBeNull();
+        expect(view.container.querySelector('.arrangement-automation__field')!.classList.contains('is-off')).toBe(false);
+        // The inputs the track's sound reaches are what the lane can be set to move.
+        expect(view.container.textContent).toContain('cutoff');
+    });
+
+    it('shows an Off lane by its switch and a dashed line, with no pill to read', () => {
+        const view = renderLane({ id: 'cut', ref: 'lead-lp.cutoff', param: 0, state: 'Off', points: [{ tick: 0, value: 100 }] });
+        expect(view.container.querySelector('.arrangement-automation__status')).toBeNull();
+        expect(view.container.querySelector('.arrangement-automation__field')!.classList.contains('is-off')).toBe(true);
+        expect(view.getByRole('tab', { name: 'Off' }).getAttribute('aria-selected')).toBe('true');
+    });
+
+    it('says Wired on a pill in the lane\'s header, where its value would be, and why in its hover hint', () => {
+        const view = renderLane({ id: 'vol', ref: 'lead-out.volume', param: 0, state: 'Play', points: [{ tick: 0, value: 0.5 }] });
+        const pill = view.container.querySelector('.arrangement-automation__status')!;
+        expect(pill.textContent).toBe('Wired');
+        expect(hoverHint(pill)).toBe('Wired: the wire wins, so this lane is not heard');
+        // In the header, which stays in view however far the song scrolls; not on the lane's field.
+        expect(pill.closest('.arrangement-automation__header')).not.toBeNull();
+        expect(view.container.querySelector('.arrangement-automation__field .arrangement-automation__status')).toBeNull();
+        expect(view.container.querySelector('.arrangement-automation__value')).toBeNull();
+        // A double-click on it draws no point.
+        fireEvent.doubleClick(pill, { clientX: 20, clientY: 20 });
+        expect(useHistoryStore.getState().cursor).toBe(0);
+        expect(useArrangementStore.getState().arrangement!.tracks[0]!.automation![0]!.points).toHaveLength(1);
+    });
+
+    it('reads what it can move again when the patch is rewired, with the same arrangement', () => {
+        const patch = cloneDoc(PATCH);
+        setTrackParamSource((_arr, track) => coreTrackParams(patch, KINDS, track));
+        const view = renderLane({ id: 'cut', ref: 'lead-lp.cutoff', param: 0, state: 'Play', points: [{ tick: 0, value: 100 }] });
+        const offered = () => [...view.container.querySelectorAll('option')].map((o) => o.getAttribute('value'));
+        expect(offered()).toContain('lead-voice.level:0');
+        expect(view.container.querySelector('.arrangement-automation__status')).toBeNull();
+        // Something is wired into the voice's level and the filter's cutoff: the menu drops the one, the lane says the wire wins.
+        act(() => {
+            applyOp(patch, parseOp('wire lfo.audio -> lead-voice.level')!);
+            applyOp(patch, parseOp('wire lfo.audio -> lead-lp.cutoff')!);
+            trackParamsChanged();
+        });
+        expect(offered()).not.toContain('lead-voice.level:0');
+        expect(view.container.querySelector('.arrangement-automation__status')!.textContent).toBe('Wired');
+        // Unwired again: offered again, and heard.
+        act(() => {
+            applyOp(patch, parseOp('unwire lead-voice.level')!);
+            applyOp(patch, parseOp('unwire lead-lp.cutoff')!);
+            trackParamsChanged();
+        });
+        expect(offered()).toContain('lead-voice.level:0');
+        expect(view.container.querySelector('.arrangement-automation__status')).toBeNull();
+    });
+
+    it('moves a point as one step of undo, through the arrangement the core\'s song follows', () => {
+        const view = renderLane({ id: 'cut', ref: 'lead-lp.cutoff', param: 0, state: 'Play', interp: 'Linear', points: [{ tick: 0, value: 100 }, { tick: 960, value: 8000 }] });
+        const field = view.container.querySelector<HTMLElement>('.arrangement-automation__field')!;
+        field.getBoundingClientRect = () => ({ x: 0, y: 0, left: 0, top: 0, right: 1200, bottom: 96, width: 1200, height: 96, toJSON: () => ({}) });
+        const point = view.container.querySelectorAll<HTMLElement>('.arrangement-automation__point')[1]!;
+        fireEvent.pointerDown(point, { button: 0, pointerId: 301, clientX: 48, clientY: 10 });
+        fireEvent.pointerMove(window, { pointerId: 301, clientX: 60, clientY: 30 });
+        fireEvent.pointerMove(window, { pointerId: 301, clientX: 72, clientY: 48 });
+        fireEvent.pointerUp(window, { pointerId: 301, clientX: 72, clientY: 48 });
+        expect(useHistoryStore.getState().cursor).toBe(1);
+        const moved = useArrangementStore.getState().arrangement!.tracks[0]!.automation![0]!.points;
+        expect(moved[1]!.tick).toBeGreaterThan(960);
+        expect(moved[1]!.value).toBeLessThan(8000);
+        expect(moved[1]!.value).toBeGreaterThanOrEqual(20);
     });
 });

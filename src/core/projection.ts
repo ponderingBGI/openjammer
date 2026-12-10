@@ -17,10 +17,12 @@
  *   what is inside groups is put under its holder by `coreGroups.ts`.
  */
 
-import { liveFaceOf } from './liveFaces';
+import { folded, liveFaceOf, panelDraws, panelShows } from './liveFaces';
 import { hiddenOutputCount, shownOutputs } from './coreControllers';
 import { hiddenInputCount } from './shownInputs';
+import { isPluginParam, PLUGIN_OWN, pluginFaceParams } from './corePlugins';
 import type { Connection, ConnectionType, GraphNode, NodeCategory, NodeDefinition, NodeType, PortDefinition, Position } from '../engine/types';
+import { KNOB_LIMIT, LONG_TABLE } from '../components/params/paramModel';
 import type { ParamDecl } from '../engine/manifest';
 import { AI_MANIFEST_PARAMS_KEY } from '../engine/dynamicRegistry';
 import { getNodeDefinition } from '../engine/registry';
@@ -318,29 +320,52 @@ export function genericDefinition(kind: Kind): NodeDefinition {
     };
 }
 
-/** Above this many dials the generic panel folds them into groups. */
-const MANY_DIALS = 24;
+/** How tall a row of knobs is, three to a row of a 200 px card. */
+const KNOB_ROW = 95;
+/** How tall one row of the parameter table is (`ParamRow`: label and value over a slider). */
+const TABLE_ROW = 42;
+/** A long table: its filter, its pinned section and its 320 px scroller. */
+const LONG_TABLE_HEIGHT = 36 + 62 + 320;
+
+/**
+ * How tall the generic panel draws `count` parameters, by its own rule
+ * (`AutoParamPanel`): up to KNOB_LIMIT they are knobs, above it a table of a
+ * row each, and above LONG_TABLE a table that scrolls.
+ */
+export function paramsHeight(count: number): number {
+    if (count <= 0) return 0;
+    if (count <= KNOB_LIMIT) return KNOB_ROW * Math.ceil(count / 3);
+    if (count <= LONG_TABLE) return TABLE_ROW * count + 4;
+    return LONG_TABLE_HEIGHT;
+}
 
 /** The height of the live outputs list under a face (`CoreOutputs`). */
 function outputsHeight(kind: Kind | undefined): number {
-    const shown = (kind?.out.filter((port) => port.flow === 'value').length ?? 0) - (kind ? hiddenOutputCount(kind) : 0);
+    // What a live panel shows itself has no readout (`PANEL_OUTPUTS`).
+    const shown = (kind?.out.filter((port) => port.flow === 'value' && !panelShows(kind.id, port.name)).length ?? 0) - (kind ? hiddenOutputCount(kind) : 0);
     return shown ? 14 + 22 * shown : 0;
 }
 
 /**
  * About how tall the generic face draws a kind: the header, a row per port,
- * three dials a row, the outputs, the padding. Only the page's own layout uses
+ * its parameters as the panel lays them out, the outputs, the padding. Only the page's own layout uses
  * it (`settle`), to keep cards it places from covering each other.
  */
-function genericHeight(kind: Kind): number {
-    // Past 24 the panel shows pinned dials and folded groups, not every dial.
-    // A fresh node hides the inputs its kind shows only once they are of use (`shownInputs.ts`).
-    const hidden = hiddenInputCount(kind.id);
-    const dials = Math.min(MANY_DIALS, kind.in.filter(isNumberInput).length - hidden);
-    const rows = kind.in.filter((port) => isTextInput(port) || isColourInput(port) || isBytesInput(port)).length;
+function genericHeight(kind: Kind, wired: Iterable<string> = []): number {
+    // A fresh node hides the inputs its kind shows only once they are of use (`shownInputs.ts`); a wired one shows.
+    const hidden = hiddenInputCount(kind.id, wired);
+    // What the live panel draws itself has no dial or row below it (`PANEL_INPUTS`).
+    const own = kind.in.filter((port) => !panelDraws(kind.id, port.name));
+    // What is behind More is one button until it is opened (`FOLDED_INPUTS`).
+    // A plugin shows its first few parameters, the rest are in More (`pluginFaceParams`).
+    const face = kind.plugin ? pluginFaceParams(kind, [], {}) : null;
+    const onFace = (port: KindPort) => !face || (!PLUGIN_OWN.has(port.name) && (!isPluginParam(port) || face.has(port.name)));
+    const dials = own.filter((port) => isNumberInput(port) && !folded(kind.id, port.name) && onFace(port)).length;
+    const more = own.some((port) => folded(kind.id, port.name)) ? 32 : 0;
+    const rows = own.filter((port) => isTextInput(port) || isColourInput(port) || isBytesInput(port)).length;
     // Trigger buttons wrap, about four to a row of a 200 px card.
     const triggers = Math.ceil(triggerInputs(kind).length / 4);
-    return 40 + 32 * Math.max(1, kind.in.length - hidden, kind.out.length - hiddenOutputCount(kind)) + 95 * Math.ceil(dials / 3) + 36 * rows + 32 * triggers + outputsHeight(kind) + 24;
+    return 40 + 32 * Math.max(1, kind.in.length - hidden, kind.out.length - hiddenOutputCount(kind)) + paramsHeight(dials) + 36 * rows + 32 * triggers + outputsHeight(kind) + more + 24;
 }
 
 function sizeOf(model: CoreModel, id: string): { width: number; height: number } {
@@ -361,7 +386,7 @@ function sizeOf(model: CoreModel, id: string): { width: number; height: number }
     const dials = kind ? Math.min(6, kind.in.filter(isNumberInput).length) : 0;
     return {
         width: Math.max(live?.width ?? 200, 32 + 78 * dials),
-        height: (kind ? genericHeight(kind) : 120) + (live?.extraHeight ?? 0),
+        height: (kind ? genericHeight(kind, Object.keys(drivenInputs(model, id))) : 120) + (live?.extraHeight ?? 0),
     };
 }
 

@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent } from 'react';
+import { HINTS } from '../../hints';
 import type { Arrangement, ArrangementTrack } from '../../song/types';
-import { useArrangementStore } from '../../store/arrangementStore';
+import { dropSoundOnTrack, songTakesSounds, useArrangementStore } from '../../store/arrangementStore';
 import { growPitchRange, initialPitchRange, useTrackLaneViewStore } from '../../store/trackLaneViewStore';
 import { ClipView } from './ClipView';
-import { LaneButton } from '@openjammer/oj-ui';
-import { useEditingContextStore } from '../../store/editingContextStore';
+import { LaneButton, Hint } from '@openjammer/oj-ui';
+import { gridTicks, snapTimeline, useEditingContextStore } from '../../store/editingContextStore';
 import { useUiViewStore } from '../../store/uiViewStore';
 import { PianoRollLane, applyPianoRollQuantize, auditionPianoRollNote, shouldAutoDetectDrums } from '../PianoRoll';
 import { AutomationLaneView, AUTOMATION_LANE_HEIGHT } from './AutomationLaneView';
@@ -21,6 +22,7 @@ import { trackTint, trackTintHex, UNSET_SWATCH_HEX } from './trackTint';
 import { trackIsBound } from '../../song/bindTrack';
 import { isCoreMode } from '../../core/coreSwitch';
 import { CORE_SONG_LACKS, songId } from '../../core/coreSongNotes';
+import { BLOB_DRAG_TYPE } from '../../core/nodeKeys';
 import { getNodeDefinition } from '../../engine/registry';
 import type { NodeType } from '../../engine/types';
 
@@ -192,11 +194,44 @@ export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick,
         instrumentId: typeof instrument === 'string' ? instrument : undefined,
         ppq: arrangement.ppq,
     });
+    /*
+     * A sound dropped on the lane (a row of the library, or files from the
+     * computer) goes into the song on the core as a clip where it lands, on
+     * the grid; several files one after the other. Each is one step of undo.
+     */
+    const [soundOver, setSoundOver] = useState(false);
+    const takesSound = (event: DragEvent) => core && !shell && songTakesSounds() && (event.dataTransfer.types.includes(BLOB_DRAG_TYPE) || event.dataTransfer.types.includes('Files'));
+    const dropSound = (event: DragEvent<HTMLDivElement>) => {
+        if (!takesSound(event)) return;
+        event.preventDefault();
+        setSoundOver(false);
+        const raw = (event.clientX - event.currentTarget.getBoundingClientRect().left) / pxPerTick;
+        const context = useEditingContextStore.getState();
+        const tb = timebase(arrangement);
+        const at = Math.max(0, Math.round(snapTimeline({ rawTick: raw, gridUnitTicks: gridTicks(context.gridUnit, tb.ticksPerBeat, tb.ticksPerBar, pxPerTick), anchorTicks: [], pxPerTick, mode: context.snapMode, invert: event.ctrlKey || event.metaKey, target: 'grid' }).tick));
+        const blob = event.dataTransfer.getData(BLOB_DRAG_TYPE);
+        const drops: Array<{ blob: string } | { file: File }> = blob ? [{ blob }] : [...event.dataTransfer.files].map((file) => ({ file }));
+        void (async () => {
+            let tick = at;
+            const made: string[] = [];
+            for (const what of drops) {
+                const result = await dropSoundOnTrack(trackId, tick, what);
+                if (result === null) continue;
+                if (typeof result === 'string') {
+                    useArrangementStore.setState({ transportError: result });
+                    continue;
+                }
+                made.push(result.clipId);
+                tick = result.endTick;
+            }
+            if (made.length) useEditingContextStore.getState().setSelection('arrangement', { clipIds: made });
+        })();
+    };
     const punch = arrangement.locations?.find((location) => location.kind === 'punch' && location.endTick !== undefined);
     const ghostStart = Math.max(recordStartTick ?? 0, punch?.startTick ?? 0);
     const ghostEnd = punch?.endTick ?? Number.POSITIVE_INFINITY;
     return (
-        <div className={`arrangement-track${visibleAutomation ? ' has-automation' : ''}${selectedTrackIds.includes(trackId) ? ' is-selected' : ''}${expandedClipId ? ' has-lane-menu' : ''}${dropTargetId === trackId ? (dropLocked ? ' is-drop-invalid' : ' is-drop-target') : ''}${index % 2 === 1 ? ' is-odd' : ''}${dimmed ? ' is-dimmed' : ''}`} data-track-id={trackId} role="listitem" aria-label={track.name ?? track.ref} style={{ height: laneHeight + (visibleAutomation ? AUTOMATION_LANE_HEIGHT : 0), gridTemplateRows: visibleAutomation ? `${laneHeight}px ${AUTOMATION_LANE_HEIGHT}px` : `${laneHeight}px`, '--track-tint': tint } as CSSProperties} ref={laneRef}>
+        <div className={`arrangement-track${visibleAutomation ? ' has-automation' : ''}${selectedTrackIds.includes(trackId) ? ' is-selected' : ''}${expandedClipId ? ' has-lane-menu' : ''}${dropTargetId === trackId ? (dropLocked ? ' is-drop-invalid' : ' is-drop-target') : soundOver ? ' is-drop-target' : ''}${index % 2 === 1 ? ' is-odd' : ''}${dimmed ? ' is-dimmed' : ''}`} data-track-id={trackId} role="listitem" aria-label={track.name ?? track.ref} style={{ height: laneHeight + (visibleAutomation ? AUTOMATION_LANE_HEIGHT : 0), gridTemplateRows: visibleAutomation ? `${laneHeight}px ${AUTOMATION_LANE_HEIGHT}px` : `${laneHeight}px`, '--track-tint': tint } as CSSProperties} ref={laneRef}>
             <div className="arrangement-track__header" onPointerDown={(event) => { if (shell) return; const context = useEditingContextStore.getState(); const current = context.viewports.arrangement.selection.trackIds; if (event.ctrlKey || event.metaKey) context.setSelection('arrangement', { trackIds: current.includes(trackId) ? current.filter((id) => id !== trackId) : [...current, trackId] }); else if (event.shiftKey) { const indices = current.map((id) => arrangement.tracks.findIndex((item) => (item.id ?? item.ref) === id)).filter((index) => index >= 0); const here = arrangement.tracks.findIndex((item) => (item.id ?? item.ref) === trackId); const anchor = indices.at(-1) ?? here; context.setSelection('arrangement', { trackIds: arrangement.tracks.slice(Math.min(anchor, here), Math.max(anchor, here) + 1).map((item) => item.id ?? item.ref) }); } else context.setSelection('arrangement', { trackIds: [trackId] }); }}>
                 <span className="arrangement-track__stripe" aria-hidden="true" />
                 <div className="arrangement-track__top">{!shell && <button className="arrangement-track__grab" type="button" aria-label={`Reorder ${track.name ?? track.ref}`} onPointerDown={(event) => { if (shell || event.button !== 0) return; event.stopPropagation(); const startY = event.clientY; let active = false; let targetIndex = arrangement.tracks.findIndex((item) => (item.id ?? item.ref) === trackId); const cleanup = ownPointerGesture(event.pointerId, { move(move) { if (!active) active = thresholdAxis(0, move.clientY - startY, move.pointerType, false) !== null; if (!active) return; const target = document.elementFromPoint(move.clientX, move.clientY)?.closest<HTMLElement>('[data-track-id]')?.dataset.trackId; const index = arrangement.tracks.findIndex((item) => (item.id ?? item.ref) === target); if (index >= 0) targetIndex = index; }, commit() { cleanup(); if (active) useArrangementStore.getState().apply({ kind: 'moveTrack', trackId, index: targetIndex }); }, abort() { cleanup(); } }); try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* Window listeners own completion. */ } }}>⠿</button>}{renaming ? <input className="arrangement-track__rename" aria-label={`Rename ${track.name ?? track.ref}`} autoFocus value={nameDraft} onChange={(event) => setNameDraft(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') { const name = nameDraft.trim() || track.ref; if (name !== (track.name ?? track.ref)) useArrangementStore.getState().apply({ kind: 'setTrackName', trackId, name }); setRenaming(false); } else if (event.key === 'Escape') { setNameDraft(track.name ?? track.ref); setRenaming(false); } }} onBlur={() => { const name = nameDraft.trim() || track.ref; if (name !== (track.name ?? track.ref)) useArrangementStore.getState().apply({ kind: 'setTrackName', trackId, name }); setRenaming(false); }} /> : <span className="arrangement-track__name" onDoubleClick={() => { setNameDraft(track.name ?? track.ref); setRenaming(true); }}>{track.name ?? track.ref}</span>}{!shell && <span className="arrangement-track__swatch"><input type="color" aria-label={`Colour for ${track.name ?? track.ref}`} value={swatchHex} onPointerDown={resolveSwatch} onFocus={resolveSwatch} onChange={(event) => useArrangementStore.getState().apply({ kind: 'setTrackColor', trackId, color: event.target.value })} /></span>}</div>
@@ -221,7 +256,7 @@ export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick,
                     {bound && <LaneButton tone="mute" aria-label={`Mute ${track.name ?? track.ref}`} aria-pressed={track.mute === true} onClick={() => useArrangementStore.getState().apply({ kind: 'setTrackMute', trackId, mute: !track.mute })}>M</LaneButton>}
                     {bound && <LaneButton tone="solo" aria-label={`Solo ${track.name ?? track.ref}`} aria-pressed={track.solo === true} onClick={() => useArrangementStore.getState().apply({ kind: 'setTrackSolo', trackId, solo: !track.solo })}>S</LaneButton>}
                     {<LaneButton className={`arrangement-arm${isRecording && armed ? ' is-recording' : ''}`} aria-label={`${armed ? 'Disarm' : 'Arm'} ${track.name ?? track.ref} for ${recordKind === 'audio' ? 'audio' : 'MIDI'} recording`} aria-pressed={armed} title={`${recordKind === 'audio' ? 'Audio input' : 'MIDI input'}: ${inputLabel}`} onClick={() => useArrangementStore.getState().armTrack(trackId, !armed)}><span aria-hidden="true">●</span></LaneButton>}
-                    {bound && !core && <LaneButton aria-label={`${visibleAutomation ? 'Hide' : 'Show'} automation for ${track.name ?? track.ref}`} aria-pressed={Boolean(visibleAutomation)} onClick={() => {
+                    {bound && <LaneButton aria-label={`${visibleAutomation ? 'Hide' : 'Show'} automation for ${track.name ?? track.ref}`} aria-pressed={Boolean(visibleAutomation)} onClick={() => {
                         const view = useTrackLaneViewStore.getState();
                         if (visibleAutomation) return view.showAutomationLane(trackId, null);
                         const existing = track.automation?.[0];
@@ -231,7 +266,7 @@ export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick,
                         store.apply({ kind: 'addAutomationLane', trackId, index: 0, lane: { id: laneId, ref: outputStageRefs(track).gain, param: 0, points: [] } });
                         view.showAutomationLane(trackId, laneId);
                     }}>A</LaneButton>}
-                    <span className={`arrangement-instrument-chip${bound ? '' : ' is-unbound'}`} title={bound ? `${voiceName} · ${inputLabel}` : 'This track has no instrument yet, so it makes no sound. Choose one and it plays.'}>
+                    <Hint hint={bound ? `${voiceName} · ${inputLabel}` : 'This track has no instrument yet, so it makes no sound. Choose one and it plays.'}><span className={`arrangement-instrument-chip${bound ? '' : ' is-unbound'}`}>
                     <button className="arrangement-instrument-chip__name" type="button" aria-label={bound ? undefined : `No instrument yet on ${track.name ?? track.ref} — choose one`} onClick={(event) => {
                         event.stopPropagation();
                         if (shell) return;
@@ -243,8 +278,8 @@ export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick,
                         useGraphStore.getState().selectNode(track.ref);
                         useUiViewStore.getState().setSurface('canvas');
                     }}>{bound ? voiceName : 'No instrument yet'}</button>
-                    {core ? <button className="arrangement-instrument-chip__swap" type="button" aria-label={`Choose instrument for ${track.name ?? track.ref} on the canvas`} title={CORE_SONG_LACKS.instrument} onClick={(event) => { event.stopPropagation(); showTrackNode(); }}>⌄</button> : <button className="arrangement-instrument-chip__swap" type="button" aria-label={`Choose instrument for ${track.name ?? track.ref}`} onClick={(event) => { event.stopPropagation(); window.dispatchEvent(new CustomEvent('openjammer:open-browser', { detail: { context: 'pick', trackId } })); }}>⌄</button>}
-                    </span>
+                    {core ? <Hint hint={CORE_SONG_LACKS.instrument}><button className="arrangement-instrument-chip__swap" type="button" aria-label={`Choose instrument for ${track.name ?? track.ref} on the canvas`} onClick={(event) => { event.stopPropagation(); showTrackNode(); }}>⌄</button></Hint> : <button className="arrangement-instrument-chip__swap" type="button" aria-label={`Choose instrument for ${track.name ?? track.ref}`} onClick={(event) => { event.stopPropagation(); window.dispatchEvent(new CustomEvent('openjammer:open-browser', { detail: { context: 'pick', trackId } })); }}>⌄</button>}
+                    </span></Hint>
                 </div>}
                 {expandedClipId && <div className="arrangement-track__lane-menu">
                     {/*
@@ -255,7 +290,7 @@ export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick,
                      */}
                     <span>{effectiveDrumMode ? 'Drum rows' : 'Pitched notes'}</span>
                     <button type="button" aria-pressed={effectiveDrumMode} onClick={() => setDrumMode(!effectiveDrumMode)}>Drums</button>
-                    <button className="arrangement-lane-menu__quantize" type="button" disabled={!selectedNoteIds.length} title="Quantize the selected notes" onClick={() => applyPianoRollQuantize(selectedNoteIds, 'arrangement')}>Quantize</button>
+                    <Hint {...HINTS.laneQuantize}><button className="arrangement-lane-menu__quantize" type="button" disabled={!selectedNoteIds.length} onClick={() => applyPianoRollQuantize(selectedNoteIds, 'arrangement')}>Quantize</button></Hint>
                     <button type="button" aria-pressed={useEditingContextStore.getState().stepEntry.trackId === trackId} onClick={() => {
                         const editing = useEditingContextStore.getState();
                         editing.setStepEntry({ trackId: editing.stepEntry.trackId === trackId ? null : trackId, positionTick: arrangement.tracks.find((item) => (item.id ?? item.ref) === trackId)?.clips.find((clip) => clip.id === expandedClipId)?.startTick ?? 0 });
@@ -263,7 +298,7 @@ export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick,
                     <button className="arrangement-lane-menu__close" type="button" aria-label="Close piano roll" onClick={() => useTrackLaneViewStore.getState().closePianoRoll(trackId)}>⌃</button>
                 </div>}
             </div>
-            <div className={`arrangement-lane${track.mute ? ' is-muted' : ''}${expandedClipId ? ' has-piano-roll' : ''}`} style={{ height: laneHeight }} role="list" onPointerEnter={() => useEditingContextStore.setState({ enteredTrackId: trackId })}>
+            <div className={`arrangement-lane${track.mute ? ' is-muted' : ''}${expandedClipId ? ' has-piano-roll' : ''}`} style={{ height: laneHeight }} role="list" onPointerEnter={() => useEditingContextStore.setState({ enteredTrackId: trackId })} onDragOver={(event) => { if (!takesSound(event)) return; event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; if (!soundOver) setSoundOver(true); }} onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setSoundOver(false); }} onDrop={dropSound}>
                 {expandedClipId ? <PianoRollLane trackId={trackId} clipId={expandedClipId} pxPerTick={pxPerTick} leftTick={visibleStartTick} height={220} drumMode={drumMode} onDrumModeChange={setDrumMode} onClose={closeInlineRoll} onOpenSurface={() => {
                     const arrangementViewport = useEditingContextStore.getState().viewports.arrangement;
                     useEditingContextStore.getState().setViewport('pianoroll', { pxPerTick: arrangementViewport.pxPerTick, leftTick: arrangementViewport.leftTick });

@@ -571,38 +571,17 @@ function timeline(call: AgentToolCall, binding: CoreGraphBinding): AppliedToolRe
         }
     }
     if (call.name === 'describe_arrangement' && result.data && typeof result.data === 'object') {
-        result.data = { ...(result.data as object), core: { notOnTheCore: CORE_SONG_LACKS } };
+        result.data = { ...(result.data as object), core: { notOnTheCore: CORE_SONG_LACKS, automation: CORE_LANE_HINT } };
     }
     return result;
 }
 
-/** Timeline verbs and operations the song on the core does not hold: they would answer ok and change nothing that plays. */
+/** How an agent names what a lane moves on the core, said with every read of the song. */
+const CORE_LANE_HINT = 'A lane moves its track\'s gain (ref "<track ref>:output:gain", value in dB) or pan (ref "<track ref>:output:pan", -1..1), or one unwired number input of a node: ref "<node>.<port>" with param 0. Play sets the value on the first frame of each block, over the value set by hand; Off gives the input back. A wired input is not moved: the wire wins.';
+
+/** Timeline verbs the song on the core does not hold: they would answer ok and change nothing that plays. Every edit op is held. */
 const VERBS_NOT_ON_CORE: Record<string, string> = {
-    setTrackGain: CORE_SONG_LACKS.mixer,
-    setTrackPan: CORE_SONG_LACKS.mixer,
-    setClipGain: 'Clip gain is not on the core yet.',
-    setClipEnvelope: 'Clip envelopes are not on the core yet.',
-    setClipFade: 'Clip fades are not on the core yet.',
-    setClipFades: 'Clip fades are not on the core yet.',
-    addAutomationLane: CORE_SONG_LACKS.automation,
-    removeAutomationLane: CORE_SONG_LACKS.automation,
-    setAutomationPoint: CORE_SONG_LACKS.automation,
-    removeAutomationPoint: CORE_SONG_LACKS.automation,
-    setAutomationRange: CORE_SONG_LACKS.automation,
-    setAutomationLaneState: CORE_SONG_LACKS.automation,
-    setAutomationLaneTarget: CORE_SONG_LACKS.automation,
-    setAutomationLaneInterp: CORE_SONG_LACKS.automation,
-};
-const OPS_NOT_ON_CORE: Record<string, string> = {
-    setTrackGain: CORE_SONG_LACKS.mixer,
-    setTrackPan: CORE_SONG_LACKS.mixer,
-    setAutomationPoints: CORE_SONG_LACKS.automation,
-    moveAutomationPoints: CORE_SONG_LACKS.automation,
-    setAutomationRange: CORE_SONG_LACKS.automation,
-    thinAutomation: CORE_SONG_LACKS.automation,
-    addAutomationPoint: CORE_SONG_LACKS.automation,
-    addAutomationPoints: CORE_SONG_LACKS.automation,
-    setLaneState: CORE_SONG_LACKS.automation,
+    setClipEnvelope: CORE_SONG_LACKS.envelope,
 };
 
 /** Why an edit_timeline cannot be done on the core, for its first verb or op the song does not hold (inside a compound too), else null. */
@@ -616,12 +595,7 @@ function notOnTheCore(args: EditTimelineArgs | undefined): string | null {
         }
         return null;
     };
-    const fromVerbs = verb(args?.verbs);
-    if (fromVerbs) return fromVerbs;
-    for (const op of args?.ops ?? []) {
-        if (op && Object.hasOwn(OPS_NOT_ON_CORE, op.op)) return `${op.op}: ${OPS_NOT_ON_CORE[op.op]}`;
-    }
-    return null;
+    return verb(args?.verbs);
 }
 
 // ---- one run for the two ways a call arrives -----------------------------------

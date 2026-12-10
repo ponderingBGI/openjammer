@@ -23,7 +23,7 @@
  */
 
 import { useEngineHealthStore, presentHealth, latencyTierLabel } from '../../store/engineHealthStore';
-import { StatusPill } from '@openjammer/oj-ui';
+import { StatusPill, Hint } from '@openjammer/oj-ui';
 import { isTauri } from '../../audio/executor';
 import { useAudioStore } from '../../store/audioStore';
 import './EngineHealthPill.css';
@@ -45,15 +45,14 @@ export function EngineHealthPill() {
     };
 
     return (
-        <button
+        <Hint hint={tooltip}><button
             type="button"
             className="engine-health"
             onClick={openDetail}
-            title={tooltip}
             aria-label={tooltip}
             data-health={health}
         >
             <StatusPill status={present.status}>{present.label}</StatusPill>
-        </button>
+        </button></Hint>
     );
 }

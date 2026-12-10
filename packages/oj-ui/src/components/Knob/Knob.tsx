@@ -10,6 +10,7 @@ import {
 } from 'react';
 import { clamp01, knobNorm, knobRotation, knobValue } from './knobMath';
 import './Knob.css';
+import { Hint } from '../Hint/Hint';
 
 export interface KnobProps
     extends Omit<HTMLAttributes<HTMLDivElement>, 'onChange' | 'defaultValue'> {
@@ -320,15 +321,18 @@ export function Knob({
     // and Home/End (min/max) are real and deliberately left to the help panel;
     // naming six gestures in a tooltip is a paragraph, not an affordance.
     const gestureHint = defaultValue == null
-        ? 'Drag to change · Shift for a fine drag · wheel or arrows when focused'
-        : 'Drag to change · Shift for a fine drag · double-click to reset · wheel or arrows when focused';
+        ? 'Drag, or the wheel or arrows once focused. Shift for a fine drag.'
+        : 'Drag, or the wheel or arrows once focused. Shift for a fine drag; double-click to reset.';
+    const { title: named, ...wrapRest } = rest;
 
     return (
+        // The slider inside carries the name; the bubble names what it maps to
+        // and the explain panel says how it moves.
+        <Hint hint={named ?? (typeof label === 'string' ? label : 'Knob')} explain={gestureHint} describe={false}>
         <div
             className={classes}
-            title={gestureHint}
             style={{ ...style, '--oj-knob-size': `${size}px` } as CSSProperties}
-            {...rest}
+            {...wrapRest}
         >
             <div
                 ref={dialRef}
@@ -351,5 +355,6 @@ export function Knob({
             <span className="oj-knob__label">{label}</span>
             <span className="oj-knob__value">{display}</span>
         </div>
+        </Hint>
     );
 }

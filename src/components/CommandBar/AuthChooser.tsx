@@ -79,8 +79,7 @@ export function AuthChooser({ onConfigured, onBack }: AuthChooserProps) {
                 </div>
             ) : (
                 <p className="command-bar-auth-intro">
-                    Choose who pays for the AI agent. This only sets the provider — every edit
-                    is still an undoable OpenJammer canvas action.
+                    Who pays for the agent. Every edit stays undoable.
                 </p>
             )}
             <Command label="Choose AI provider" value={value} onValueChange={setValue} loop>

@@ -19,7 +19,6 @@
 }
 
 .export-dialog__intro,
-.export-dialog__advice,
 .export-dialog__destination-note,
 .export-dialog__progress p,
 .export-stats p {
@@ -74,7 +73,7 @@
     margin-bottom: 0;
 }
 
-/* ── Preflight + advice ────────────────────────────────────────────────── */
+/* ── Preflight ────────────────────────────────────────────────── */
 
 /* An estimate is an exact-ish number: mono, on the quiet inset chip. */
 .export-dialog__preflight .oj-chip {
@@ -82,7 +81,6 @@
     font-variant-numeric: tabular-nums;
 }
 
-.export-dialog__advice,
 .export-dialog__destination-note,
 .export-dialog__cancel-note {
     font-size: var(--text-sm);
@@ -211,4 +209,9 @@
     .export-dialog__form {
         grid-template-columns: 1fr;
     }
+}
+
+/* The format control and the hover that carries its advice. */
+.export-dialog__format {
+    display: inline-flex;
 }

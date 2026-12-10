@@ -149,9 +149,7 @@ function NewProjectDialog({
                 </>
             ) : (
                 <p className="oj-menu-confirm__body">
-                    This browser cannot open a folder on your computer (that needs Chrome or Edge).
-                    Your work is still kept in this browser and comes back when you reopen — and
-                    File ▸ Export Workflow… writes a file you own right now.
+                    This browser can’t open folders (use Chrome or Edge). Your work stays in this browser; File ▸ Export Workflow… saves a copy.
                 </p>
             )}
             <div className="oj-menu-confirm__actions">
