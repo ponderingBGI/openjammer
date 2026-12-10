@@ -62,7 +62,9 @@ describe('Safe Mode in the desktop app', () => {
         useCoreRuntime.setState({ status: 'live', engine: runningSafe });
         render(<CoreStatusHost />);
         expect(screen.getByText('Safe Mode')).toBeTruthy();
-        expect(screen.getByText(/Song\.oj plays with its plugins and worker programs held back/)).toBeTruthy();
+        expect(screen.getByText('Plugins and worker programs are off.')).toBeTruthy();
+        // The why is on hover, not in the banner.
+        expect(screen.getByRole('complementary', { name: 'Engine connection' }).getAttribute('title')).toMatch(/Song\.oj plays with its plugins and worker programs held back/);
         expect(screen.queryByRole('button', { name: 'Start in Safe Mode' })).toBeNull();
         fireEvent.click(screen.getByRole('button', { name: 'Start normally' }));
         expect(invoke).toHaveBeenLastCalledWith('core_engine_restart', undefined);

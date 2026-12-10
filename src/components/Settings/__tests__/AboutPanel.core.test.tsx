@@ -24,8 +24,8 @@ describe('About on the core', () => {
         const session = await connectAsPage(diagnosticEngine(), { state: 'running', patch: '/p/a.oj', door: { url: 'ws://fake', word: 'w' }, pid: 1, restarts: 0, safe: true });
         await session.loadKinds();
         render(<AboutPanel />);
-        expect(screen.getByText('The core (protocol 1), connected, in Safe Mode.')).toBeTruthy();
-        expect(screen.getByText('0 shipped, 0 plugins, 1 of your own: the building blocks you can add to the canvas.')).toBeTruthy();
+        expect(screen.getByText('Core, protocol 1, connected, Safe Mode.')).toBeTruthy();
+        expect(screen.getByText('0 shipped, 0 plugins, 1 of your own')).toBeTruthy();
         session.close();
     });
 

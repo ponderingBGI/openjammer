@@ -74,6 +74,8 @@ export interface DesktopEngineView {
     tone: 'warning' | 'danger' | 'info';
     title: string;
     message: string;
+    /** The longer explanation, shown on hover over the banner. */
+    hint?: string;
     /** Offer to start the engine again: the app gave up on it, or it runs in Safe Mode. */
     offerRestart: boolean;
     /** The words on that button. */
@@ -107,7 +109,8 @@ export function desktopEngineView(engine: DesktopEngineStatus): DesktopEngineVie
             return {
                 tone: 'warning',
                 title: 'Safe Mode',
-                message: `${capital(name)} plays with its plugins and worker programs held back: plugin effects let the sound through, plugin instruments are silent and worker jobs do not run. Your edits are saved as usual. Start normally once you have removed or replaced what made it crash.`,
+                message: 'Plugins and worker programs are off.',
+                hint: `${capital(name)} plays with its plugins and worker programs held back: plugin effects let the sound through, plugin instruments are silent and worker jobs do not run. Your edits save as usual. Start normally once you have removed or replaced what made it crash.`,
                 ...actions,
                 offerRestart: true,
                 restartLabel: 'Start normally',

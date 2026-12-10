@@ -44,7 +44,7 @@ export function CoreStatusHost() {
     // app brings each new door itself, so nobody is asked to paste one.
     const engineView = engine ? desktopEngineView(engine) : null;
     if (engineView) {
-        return <aside className="core-status" aria-label="Engine connection" data-core-status={`engine-${engine!.state}`}>
+        return <aside className="core-status" aria-label="Engine connection" title={engineView.hint} data-core-status={`engine-${engine!.state}`}>
             <Banner
                 tone={engineView.tone}
                 title={engineView.title}

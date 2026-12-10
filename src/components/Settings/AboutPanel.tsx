@@ -22,8 +22,8 @@ function CoreEngineSection() {
             <div className="oj-set-row">
                 <div className="oj-set-row__text">
                     <span className="oj-set-row__label">Kinds</span>
-                    <span className="oj-set-row__desc">
-                        {lines.kinds ? `${lines.kinds}: the building blocks you can add to the canvas.` : 'Read once the engine answers.'}
+                    <span className="oj-set-row__desc" title="The building blocks you can add to the canvas.">
+                        {lines.kinds ?? '—'}
                     </span>
                 </div>
             </div>

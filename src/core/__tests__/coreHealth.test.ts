@@ -30,7 +30,7 @@ describe('the core’s health in words', () => {
         expect(coreHealthView(facts({ audio: fine, plugins: [stopped] }), '1.0').verdict.title).toBe('A plugin has stopped');
         const view = coreHealthView(facts({ audio: null }), '1.0');
         expect(view.verdict.title).toBe('The engine plays on no sound card');
-        expect(view.rows.find((r) => r.label === 'Audio engine')).toMatchObject({ value: 'running, heard nowhere', status: 'idle' });
+        expect(view.rows.find((r) => r.label === 'Audio engine')).toMatchObject({ value: 'no output', status: 'idle' });
     });
 
     it('reports no sound card in a report as such, and nothing of a reason', () => {

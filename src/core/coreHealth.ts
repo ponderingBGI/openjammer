@@ -171,9 +171,9 @@ export function coreHealthView(facts: CoreFacts, version: string): { verdict: He
 
     rows.push({
         label: 'Audio engine',
-        value: !live ? 'not connected' : !facts.audioKnown ? 'asking…' : !audio || audio.device === 'null' ? 'running, heard nowhere' : audio.muted ? 'held silent' : 'playing',
+        value: !live ? 'not connected' : !facts.audioKnown ? 'asking…' : !audio || audio.device === 'null' ? 'no output' : audio.muted ? 'held silent' : 'playing',
         status: !live ? (facts.status === 'connecting' ? 'idle' : 'bad') : !audio || audio.device === 'null' ? 'idle' : audio.muted ? 'warn' : 'ok',
-        hint: audio?.muted ? 'The patch runs on; the card is given silence until you press Start.' : undefined,
+        hint: audio?.muted ? 'The patch runs on; the card is given silence until you press Start.' : live && facts.audioKnown && (!audio || audio.device === 'null') ? 'The engine runs, but on no sound card: choose an output in Settings → Audio.' : undefined,
     });
     rows.push({
         label: 'Latency',
@@ -183,7 +183,7 @@ export function coreHealthView(facts: CoreFacts, version: string): { verdict: He
     });
     if (audio && input) {
         rows.push({
-            label: 'Round trip with the input',
+            label: 'Round trip',
             value: `${Math.round(audio.latencyMs + input.latencyMs)} ms`,
             status: latencyStatus(classifyLatency(audio.latencyMs + input.latencyMs)),
             hint: 'From the sound input through the patch to the output.',
@@ -194,9 +194,9 @@ export function coreHealthView(facts: CoreFacts, version: string): { verdict: He
         const usb = detectLowLatencyDevice(audio.device);
         rows.push({
             label: 'Output device',
-            value: audio.device === 'null' ? 'none (plays nothing)' : audio.device,
+            value: audio.device === 'null' ? 'none' : audio.device,
             status: audio.device === 'null' ? 'idle' : usb ? 'ok' : 'warn',
-            hint: usb ? 'USB audio interface detected.' : 'Built-in output: a USB interface lowers latency.',
+            hint: audio.device === 'null' ? 'No sound card: the engine plays nothing.' : usb ? 'USB audio interface detected.' : 'Built-in output: a USB interface lowers latency.',
         });
         const silentMs = audio.rate ? Math.round((audio.silent / audio.rate) * 1000) : 0;
         rows.push({
@@ -210,7 +210,7 @@ export function coreHealthView(facts: CoreFacts, version: string): { verdict: He
         const { taken, late, mostLateMs } = facts.notes;
         rows.push({
             label: 'Notes',
-            value: late ? `${late} of ${taken} late, up to ${mostLateMs.toFixed(1)} ms` : taken ? `${taken} played, none late` : 'none played yet',
+            value: late ? `${late} of ${taken} late, up to ${mostLateMs.toFixed(1)} ms` : taken ? `${taken}, none late` : 'none yet',
             status: late ? 'warn' : 'ok',
             hint: facts.notes.midiInputs ? `${plural(facts.notes.midiInputs, 'MIDI input')} open.` : 'No MIDI input is open.',
         });
@@ -286,11 +286,11 @@ export function coreHealthView(facts: CoreFacts, version: string): { verdict: He
 /** What About says of the engine on the core. */
 export function coreAboutLines(facts: Pick<CoreFacts, 'status' | 'kinds' | 'engine'>): { engine: string; kinds: string | null } {
     const state = facts.status === 'live' ? 'connected' : 'not connected';
-    const safe = inSafeMode(facts.engine) ? ', in Safe Mode' : '';
+    const safe = inSafeMode(facts.engine) ? ', Safe Mode' : '';
     const kinds = facts.kinds
         ? `${facts.kinds.shipped} shipped, ${facts.kinds.plugins} ${facts.kinds.plugins === 1 ? 'plugin' : 'plugins'}, ${facts.kinds.other} of your own`
         : null;
-    return { engine: `The core (protocol ${PROTOCOL_VERSION}), ${state}${safe}`, kinds };
+    return { engine: `Core, protocol ${PROTOCOL_VERSION}, ${state}${safe}`, kinds };
 }
 
 /**
