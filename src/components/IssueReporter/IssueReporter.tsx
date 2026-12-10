@@ -24,6 +24,9 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Modal, PanelHeader, Field, Input, Textarea, CodeBlock, Button, Callout, Chip } from '@openjammer/oj-ui';
 import { useLogStore } from '../../store/logStore';
 import { buildIssueReport, gatherDiagnostics } from '../../utils/diagnostics';
+import { isCoreMode } from '../../core/coreSwitch';
+import { useCoreRuntime } from '../../core/coreRuntime';
+import { coreReportLines, readCoreFacts } from '../../core/coreHealth';
 import './IssueReporter.css';
 
 /** The slice of the Tauri global bridge this LOCAL-only reveal path consumes. */
@@ -68,6 +71,9 @@ async function revealLogFile(): Promise<void> {
     }
 }
 
+/** The engine's part of a report when the page has no engine to ask. */
+const NOT_CONNECTED = ['- Engine: the core, not connected'];
+
 export function IssueReporter() {
     const [open, setOpen] = useState(false);
     const [title, setTitle] = useState('');
@@ -87,9 +93,28 @@ export function IssueReporter() {
 
     // The environment snapshot is fixed for the page's lifetime, so capture once.
     const snapshot = useMemo(() => gatherDiagnostics(), []);
+
+    // On the core the engine's own counts join the snapshot (O7), read from
+    // the local engine each time the reporter opens. Only counts and settings:
+    // no device or plugin names, no paths (see `coreReportLines`).
+    const session = useCoreRuntime((s) => s.binding?.session ?? null);
+    const desktopEngine = useCoreRuntime((s) => s.engine);
+    const [engineSaid, setEngine] = useState<string[] | undefined>(undefined);
+    const engine = isCoreMode() ? (session ? engineSaid : NOT_CONNECTED) : undefined;
+    useEffect(() => {
+        if (!open || !isCoreMode() || !session) return undefined;
+        let alive = true;
+        void readCoreFacts(session, desktopEngine).then((facts) => {
+            if (alive) setEngine(coreReportLines(facts));
+        });
+        return () => {
+            alive = false;
+        };
+    }, [open, session, desktopEngine]);
+
     const report = useMemo(
-        () => buildIssueReport({ title, whatHappened, snapshot, logs: entries }),
-        [title, whatHappened, snapshot, entries],
+        () => buildIssueReport({ title, whatHappened, snapshot, logs: entries, engine }),
+        [title, whatHappened, snapshot, entries, engine],
     );
 
     const copyReport = useCallback(() => {
