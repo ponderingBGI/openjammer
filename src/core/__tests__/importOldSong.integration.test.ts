@@ -166,6 +166,38 @@ describe.skipIf(SKIP)('two old tracks into one effect', () => {
     }, 300_000);
 });
 
+describe.skipIf(SKIP)('two old tracks on one instrument', () => {
+    let dir = '';
+    beforeAll(() => {
+        dir = mkdtempSync(join(tmpdir(), 'oj-import-twin-'));
+    });
+    afterAll(() => {
+        if (dir) rmSync(dir, { recursive: true, force: true });
+    });
+
+    it('the second track\'s notes are heard when the first is muted', async () => {
+        const riff = (id: string, at: number) => ({ id: `src:midi:${id}`, kind: 'midi', name: id, lengthTick: 3840, notes: [{ id: `${id}.n0`, tick: at, durTick: 900, pitch: 60, vel: 110 }] });
+        const file = JSON.stringify({
+            version: '1.1.0', name: 'Twin', nodes: [], connections: [],
+            arrangement: {
+                name: 'Twin', schemaVersion: 2, tempoBpm: 120, ppq: 960, timeSignature: [4, 4],
+                // a plays at the start, b in the second beat.
+                sources: { 'src:midi:a': riff('a', 0), 'src:midi:b': riff('b', 960) },
+                graph: { nodes: [{ ref: 'voice', type: 'keys' }, { ref: 'out', type: 'speaker' }], connections: [{ from: 'voice', to: 'out' }] },
+                tracks: ['a', 'b'].map((id) => ({ id, name: id, ref: 'voice', ...(id === 'a' ? { mute: true } : {}), clips: [{ id: `${id}-c`, sourceId: `src:midi:${id}`, startTick: 0, lengthTick: 3840 }] })),
+            },
+        });
+        const patch = writeProject(dir, 'twin', await importOldProject(file, KINDS));
+        expect(oj(['check', patch], dir)).not.toMatch(/problem|error|note:/i);
+        oj(['op', patch, 'set', 'transport.autoplay', '1'], dir);
+        const wav = join(dir, 'twin.wav');
+        oj(['render', patch, '--seconds', '1.2', '--out', wav], dir);
+        // a is muted: nothing in the first beat; b's note in the second.
+        expect(peakBetween(wav, 0.02, 0.45)).toBeLessThan(0.001);
+        expect(peakBetween(wav, 0.55, 0.95)).toBeGreaterThan(0.01);
+    }, 300_000);
+});
+
 describe.skipIf(SKIP)('an old speaker turned down, and a lane of the track\'s gain', () => {
     let dir = '';
     beforeAll(() => {

@@ -351,6 +351,32 @@ describe('what a song cannot hold is said', () => {
         }
     });
 
+    it('two tracks on one instrument each play their notes, on an instrument of their own', async () => {
+        const made = await importOldProject(withSong({
+            sources: { 'src:midi:a': riff('a'), 'src:midi:b': riff('b') },
+            graph: { nodes: [{ ref: 'voice', type: 'keys' }, { ref: 'out', type: 'speaker' }], connections: [{ from: 'voice', to: 'out' }] },
+            tracks: [voiced('a', { ref: 'voice' }), voiced('b', { ref: 'voice' })],
+        }), KINDS);
+        const patch = docFromLines(made.patch);
+        const song = docFromLines(made.song);
+        const played = (track: string) => [...patch.wires].find(([, source]) => source === `${track}.notes`)?.[0].split('.')[0];
+        const [a, b] = [played('a'), played('b')];
+        expect(a).toBeDefined();
+        expect(b).toBeDefined();
+        expect(a).not.toBe(b);
+        // The second is the first again: its kind and settings.
+        expect(patch.nodes.get(b!)).toEqual(patch.nodes.get(a!));
+        // Each its own strip, its own output.
+        for (const [voice, track] of [[a!, 'a'], [b!, 'b']]) {
+            const pan = [...patch.wires].find(([, source]) => source === `${voice}.audio`)![0].split('.')[0]!;
+            expect(patch.wires.get(`${pan}.pan`)).toBe(`${track}.pan`);
+            expect(patch.wires.get(`${[...patch.wires].find(([, source]) => source === `${pan}.audio`)![0].split('.')[0]}.volume`)).toBe(`${track}.gain`);
+        }
+        expect(made.report.lost.filter((l) => /already takes|not applied/.test(l.what))).toEqual([]);
+        // Both tracks' notes are in the song.
+        expect([...song.nodes.values()].filter((n) => n.kind === 'note')).toHaveLength(4);
+    });
+
     it('notes, clips and tracks the song file cannot hold as they were', async () => {
         const made = await importOldProject(withSong({
             futureField: 1,

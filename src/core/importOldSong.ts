@@ -425,6 +425,32 @@ export async function carrySong(ctx: SongContext): Promise<SongMade> {
     }
 
     // ---- the tracks ----------------------------------------------------------------
+    /** The instrument a track plays that another track played first, made a second time for it, by track. */
+    const twins = new Map<string, SongNewNode>();
+    /**
+     * A second `node` for the track `trackId`: the same kind and settings,
+     * what fed the first fed into it too, and its sound where the first's
+     * went, joined with it there, and to the speakers the first reached.
+     */
+    const twin = (first: SongNewNode, trackId: string, name: string): SongNewNode => {
+        const id = claim(`${first.id}-${trackId}`);
+        const second = newNode(id, first.kind, { x: first.at.x, y: first.at.y + 160 }, [...first.sets]);
+        const spec = kinds.get(first.kind);
+        const notesIn = spec?.in.find((p) => p.flow === 'event' && p.type === 'note')?.name;
+        for (const [target, source] of [...wires]) {
+            const [node, port] = [target.slice(0, target.lastIndexOf('.')), target.slice(target.lastIndexOf('.') + 1)];
+            if (node === first.id && port !== notesIn) wires.set(`${id}.${port}`, source);
+        }
+        for (const out of spec?.out.filter((p) => p.flow === 'stream') ?? []) {
+            for (const [target, source] of [...wires]) if (source === `${first.id}.${out.name}`) feed(ctx, target, `${id}.${out.name}`, first.at);
+        }
+        for (const item of [...song.toSpeaker]) {
+            if (item.wire.sourceNodeId === first.old.id) song.toSpeaker.push({ ...item, wire: { ...item.wire, sourceNodeId: `${SONG_NODE_PREFIX}+${id}` } });
+        }
+        twins.set(trackId, second);
+        ctx.added(id, first.kind, `"${name}" played ${first.id} with another track; a notes input takes one wire, so it plays this second one`);
+        return second;
+    };
     const tracks: ArrangementTrack[] = [];
     const trackNodes = new Map<string, { node: string; old: ArrangementTrack; plays?: SongNewNode; standIn: boolean; gain: number; muted: boolean }>();
     const carried: SongCarried = { name: arr.name, tracks: [], clips: 0, notes: 0, sounds: soundCount, locations: 0, lanes: 0, tempo, transport: transportId, transportMade, joined: header !== undefined };
@@ -439,13 +465,20 @@ export async function carrySong(ctx: SongContext): Promise<SongMade> {
         songTaken.add(id);
         newNode(id, TRACK_KIND, { x: left - 400, y: top + 200 * (index + 1) });
         const standIn = song.standIns.get(old.ref)?.track === (old.id ?? old.ref);
-        const plays = standIn ? undefined : made.get(`${SONG_NODE_PREFIX}${old.ref}`);
+        let plays = standIn ? undefined : made.get(`${SONG_NODE_PREFIX}${old.ref}`);
+        // Its notes into its instrument.
+        const hasNotes = old.clips.some((clip) => sources[sourceIds.get(clip.sourceId) ?? '']?.kind === 'midi');
+        if (plays && hasNotes) {
+            // An instrument another track played already: the old song played both tracks' notes on it,
+            // and an input on the core takes one wire, so this track plays a second one, set as the first.
+            const input = (kinds.get(plays.kind)?.in ?? []).find((p) => p.flow === 'event' && p.type === 'note');
+            const there = input ? wires.get(`${plays.id}.${input.name}`) : undefined;
+            if (there && [...trackNodes.keys()].some((other) => there === `${other}.notes`)) plays = twin(plays, id, old.name || id);
+        }
         trackNodes.set(id, { node: id, old, ...(plays ? { plays } : {}), standIn, gain: old.gainDb === undefined ? 1 : gainFromDb(old.gainDb), muted: old.mute === true });
         ctx.added(id, TRACK_KIND, `plays the song's track "${old.name || id}"`);
         wires.set(`${id}.clock`, `${transportId}.beat`);
 
-        // Its notes into its instrument.
-        const hasNotes = old.clips.some((clip) => sources[sourceIds.get(clip.sourceId) ?? '']?.kind === 'midi');
         if (plays) {
             const input = (kinds.get(plays.kind)?.in ?? []).find((p) => p.flow === 'event' && p.type === 'note');
             if (input && !wires.has(`${plays.id}.${input.name}`)) wires.set(`${plays.id}.${input.name}`, `${id}.notes`);
@@ -752,7 +785,7 @@ export async function carrySong(ctx: SongContext): Promise<SongMade> {
         const track = tracks[index]!;
         const label = `song: track "${old.name || track.id}"`;
         for (const lane of old.automation ?? []) {
-            const mapped = mapLane(lane, ctx);
+            const mapped = mapLane(lane, ctx, lane.ref === old.ref ? twins.get(track.id!) : undefined);
             if (typeof mapped === 'string') {
                 ctx.lost(label, `the automation lane ${lane.id ?? `of ${lane.ref}`}: ${mapped}`);
                 continue;
@@ -901,12 +934,12 @@ type MappedLane = { target: string; ref: (track: ArrangementTrack) => string; cl
  * same units). Anything else is refused with why: a lane on a guessed input
  * would move the wrong thing.
  */
-function mapLane(lane: AutomationLane, ctx: SongContext): MappedLane | string {
+function mapLane(lane: AutomationLane, ctx: SongContext, own?: SongNewNode): MappedLane | string {
     if (lane.ref.endsWith(':output:gain')) return { target: 'gain', ref: (t) => `${t.ref}:output:gain`, clamp: [-60, 12] };
     if (lane.ref.endsWith(':output:pan')) return { target: 'pan', ref: (t) => `${t.ref}:output:pan`, clamp: [-1, 1] };
     const spec = ctx.song.arr.graph.nodes.find((node) => node.ref === lane.ref);
     if (!spec) return `it moved "${lane.ref}", which the song graph does not have`;
-    const node = ctx.made.get(`${SONG_NODE_PREFIX}${lane.ref}`);
+    const node = own ?? ctx.made.get(`${SONG_NODE_PREFIX}${lane.ref}`);
     if (!node) return `the node it moved (${spec.type}) was not carried`;
     let decls: ParamDecl[];
     try {
