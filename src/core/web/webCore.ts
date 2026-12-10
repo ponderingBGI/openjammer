@@ -102,12 +102,33 @@ export async function startWebCore(example = FIRST_EXAMPLE): Promise<WebCore> {
     // Snapshots and steps back are asked of the engine and answered on its port.
     let asked = 0;
     const answers = new Map<number, (said: Said) => void>();
+    /** Whether the engine booted: a `failed` after that is a stop. */
+    let up = false;
+    /** Why the engine stopped, once it did: whoever asks then is answered at once. */
+    let stopped: string | null = null;
     const ask = (message: Record<string, unknown>) =>
         new Promise<Said>((resolve) => {
+            if (stopped !== null) {
+                resolve({ type: 'failed', why: stopped });
+                return;
+            }
             const id = ++asked;
             answers.set(id, resolve);
             node.port.postMessage({ ...message, ask: id });
         });
+    /** The engine is gone (it did not start, or it stopped): every client hears its channel close, and no question waits. */
+    const stop = (why: string) => {
+        if (stopped !== null) return;
+        stopped = why;
+        for (const [id, resolve] of answers) resolve({ type: 'failed', ask: id, why });
+        answers.clear();
+        endEngine(why);
+    };
+    // A processor that threw out of `process()` is not run again: the same as a stop.
+    node.onprocessorerror = () => {
+        console.error('[core] the engine in this page stopped');
+        stop('the engine in this page stopped');
+    };
     // Going back gives the engine the sounds the version names first, so it never lacks them.
     const keeper = writer && project.storage && project.meta ? makeKeeper(project.storage, project.meta.id, project.versions, writer, ask, (patch) => give(namedBlobs(patch).keys())) : null;
     const shownVersions = keeper ? null : readVersions(project.versions);
@@ -146,13 +167,16 @@ export async function startWebCore(example = FIRST_EXAMPLE): Promise<WebCore> {
             } else if (said.type === 'problem' && said.text) {
                 console.warn(`[core] ${said.text}`);
             } else if (said.type === 'booted') {
+                up = true;
                 // A new project's first lines: what it started with.
                 if (said.stamped) writer?.keep(said.stamped);
                 // Its sounds go to the engine before anyone connects, so no one sees them missing.
                 void give(said.lacking ?? []).finally(() => resolve(said.problems ?? []));
             } else if (said.type === 'failed') {
                 const why = (said.reasons ?? []).join('; ') || 'the engine did not start';
-                endEngine(why);
+                // Before it booted, `main.tsx` says why it did not start; after, it stopped, and is said here.
+                if (up && stopped === null) console.error(`[core] ${why}`);
+                stop(why);
                 reject(new Error(why));
             }
         };
@@ -234,7 +258,9 @@ function makeKeeper(
     const keeper = new VersionKeeper(readVersions(kept), {
         async snapshot() {
             const said = await ask({ type: 'snapshot' });
-            return { patch: said.patch ?? '', layout: said.layout ?? '', at: writer.accepted };
+            // No snapshot from an engine that stopped: no version is taken of nothing.
+            if (said.patch === undefined || said.layout === undefined) throw new Error(said.why ?? 'the engine gave no snapshot');
+            return { patch: said.patch, layout: said.layout, at: writer.accepted };
         },
         async restore(snapshot: Snapshot) {
             await giveFor(snapshot.patch);

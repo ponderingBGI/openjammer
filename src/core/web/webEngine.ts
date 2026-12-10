@@ -177,3 +177,66 @@ export class WebEngine {
 export function reasons(answer: string): string[] {
     return answer.split('\n').filter((line) => line.startsWith('why ')).map((line) => line.slice(4));
 }
+
+/** What a {@link GuardedEngine} runs: a {@link WebEngine}, or a stand-in in tests. */
+export interface RunsBlocks {
+    say(text: string): string;
+    give(hash: string, bytes: Uint8Array): string;
+    block(frames: number): { samples: Float32Array; channels: number };
+}
+
+/**
+ * An engine that stops for good the first time it throws. A WebAssembly
+ * trap (a panic in `oj-web`, built with `panic = "abort"`) leaves the
+ * module's state half done, so nothing more is asked of it: every request
+ * after that is refused with why, every block is silence, and `stopped` says
+ * so once, for the page to show `No engine` and answer whoever waits.
+ */
+export class GuardedEngine {
+    /** Why the engine stopped, once it did. */
+    why: string | null = null;
+    private readonly engine: RunsBlocks;
+    private readonly stopped: (why: string) => void;
+
+    constructor(engine: RunsBlocks, stopped: (why: string) => void) {
+        this.engine = engine;
+        this.stopped = stopped;
+    }
+
+    say(text: string): string {
+        return this.guard(() => this.engine.say(text));
+    }
+
+    give(hash: string, bytes: Uint8Array): string {
+        return this.guard(() => this.engine.give(hash, bytes));
+    }
+
+    /** One block, or null once the engine stopped (the page plays silence). */
+    block(frames: number): { samples: Float32Array; channels: number } | null {
+        if (this.why !== null) return null;
+        try {
+            return this.engine.block(frames);
+        } catch (error) {
+            this.stop(error);
+            return null;
+        }
+    }
+
+    /** Stop for good, with why. Said once. */
+    stop(error: unknown): void {
+        if (this.why !== null) return;
+        this.why = `the engine in this page stopped: ${error instanceof Error ? error.message : String(error)}`;
+        this.stopped(this.why);
+    }
+
+    private guard(run: () => string): string {
+        if (this.why === null) {
+            try {
+                return run();
+            } catch (error) {
+                this.stop(error);
+            }
+        }
+        return `why ${this.why}\nrefused`;
+    }
+}

@@ -505,3 +505,25 @@ test('a page holds no song: the canvas is its one surface, and a recorder says i
     await expect(pill).toHaveAccessibleDescription(/desktop app records/);
     await expect(node(page, 'rec').getByRole('button', { name: 'Record', exact: true })).toHaveCount(0);
 });
+
+test('an engine that stops is said as No engine and plays silence', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    const said: string[] = [];
+    page.on('console', (message) => said.push(message.text()));
+    await page.goto('/?core=web');
+    await opened(page);
+    await page.locator('body').click({ position: { x: 700, y: 700 } });
+    await expect.poll(() => loudness(page), { timeout: 10_000 }).toBeGreaterThan(0.01);
+
+    // The engine throws on its audio thread (bytes that are not bytes stand in for a trap): it stops for good.
+    await page.evaluate(() => (window as unknown as { __ojWebCore: { node: AudioWorkletNode } }).__ojWebCore.node.port.postMessage({ type: 'give', hash: 'x', bytes: null }));
+    await expect(page.getByTestId('web-engine-pill')).toHaveText('No engine');
+    await expect.poll(() => loudness(page), { timeout: 10_000 }).toBeLessThan(0.0001);
+    expect(said.some((line) => line.includes('[core] the engine in this page stopped'))).toBe(true);
+
+    // Naming a version asks nothing of the engine: the page still works around it.
+    await page.getByRole('button', { name: 'Versions' }).click();
+    await expect(page.getByTestId('web-version').first()).toBeVisible();
+    expect(errors).toEqual([]);
+});
