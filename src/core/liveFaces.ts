@@ -60,13 +60,12 @@ const SAMPLER_PORTS = Array.from({ length: 8 }, (_, i) => [`zone${i + 1}`, `root
 /**
  * Inputs a live panel above the generic face draws itself, by kind, so the
  * face below gives them no dial, well or button of their own: a voice's
- * family and a font's preset by name, a sampler's zones, roots, gain and
+ * family by name, a sampler's zones, roots, gain and
  * envelope as the old Sampler card drew them, a recorder's start and stop
  * and its gate by its Record button, a looper's mutes by its layers.
  */
 export const PANEL_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'audio.voice': new Set(['family']),
-    'audio.soundfont': new Set(['bank', 'preset']),
     'audio.sampler': new Set([...SAMPLER_PORTS, 'level', 'attack', 'decay', 'sustain', 'release']),
     'audio.recorder': new Set(['gate', 'start', 'stop']),
     'audio.looper': new Set(Array.from({ length: LOOPER_LAYERS }, (_, i) => looperMute(i + 1))),
@@ -81,12 +80,13 @@ export function panelDraws(kind: string, port: string): boolean {
 /**
  * Outputs a live panel already shows, by kind, so the readouts under the
  * face do not say them again: a recorder's take, its recording and its
- * length (the takes list, the Record button and the clock), what the engine
- * hears (the Microphone's meter and dB). Their sockets stay, to be wired.
+ * length (the takes list, the Record button and the clock), the peak the
+ * engine hears (the Microphone's meter and dB; its rms is read out still).
+ * Their sockets stay, to be wired.
  */
 export const PANEL_OUTPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'audio.recorder': new Set(['take', 'recording', 'length']),
-    'audio.in': new Set(['peak', 'rms']),
+    'audio.in': new Set(['peak']),
 };
 
 /** Whether a kind's live panel shows an output itself. */
@@ -100,6 +100,13 @@ export function panelShows(kind: string, port: string): boolean {
  */
 export const FOLDED_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'audio.sampler': new Set(['loop', 'loop_start', 'loop_end', 'pedal', 'bend', 'range', 'transpose']),
+    // The picker names General MIDI's programs; a font of its own may keep presets in any bank.
+    'audio.soundfont': new Set(['bank', 'preset']),
+};
+
+/** What More holds, said on hover, where its names alone do not say it. */
+export const FOLD_HINTS: Readonly<Record<string, string>> = {
+    'audio.soundfont': 'Bank and preset by number, for a font whose presets are not the General MIDI ones the picker names',
 };
 
 /** Whether a kind's face keeps an input behind More. */

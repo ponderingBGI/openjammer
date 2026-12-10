@@ -351,9 +351,9 @@ function outputsHeight(kind: Kind | undefined): number {
  * its parameters as the panel lays them out, the outputs, the padding. Only the page's own layout uses
  * it (`settle`), to keep cards it places from covering each other.
  */
-function genericHeight(kind: Kind): number {
-    // A fresh node hides the inputs its kind shows only once they are of use (`shownInputs.ts`).
-    const hidden = hiddenInputCount(kind.id);
+function genericHeight(kind: Kind, wired: Iterable<string> = []): number {
+    // A fresh node hides the inputs its kind shows only once they are of use (`shownInputs.ts`); a wired one shows.
+    const hidden = hiddenInputCount(kind.id, wired);
     // What the live panel draws itself has no dial or row below it (`PANEL_INPUTS`).
     const own = kind.in.filter((port) => !panelDraws(kind.id, port.name));
     // What is behind More is one button until it is opened (`FOLDED_INPUTS`).
@@ -386,7 +386,7 @@ function sizeOf(model: CoreModel, id: string): { width: number; height: number }
     const dials = kind ? Math.min(6, kind.in.filter(isNumberInput).length) : 0;
     return {
         width: Math.max(live?.width ?? 200, 32 + 78 * dials),
-        height: (kind ? genericHeight(kind) : 120) + (live?.extraHeight ?? 0),
+        height: (kind ? genericHeight(kind, Object.keys(drivenInputs(model, id))) : 120) + (live?.extraHeight ?? 0),
     };
 }
 

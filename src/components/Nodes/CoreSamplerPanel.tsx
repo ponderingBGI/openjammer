@@ -32,7 +32,7 @@ import { loadBlob, sampleInfoOf, sampleProblem, type SampleInfo, type SampleLoad
 import { constantOf as libraryConstant, libraryRows, loadOnNode, syncCoreLibrary, type CoreLibraryRow } from '../../core/coreLibrary';
 import { BLOB_DRAG_TYPE, isBlobConstant } from '../../core/nodeKeys';
 import { freeZone, listedZones, rootPort, zoneForKey, zonePort, zonesOf, type Zone } from '../../core/coreSampler';
-import { useHeld, useNotesFrom } from '../../core/useHeldKeys';
+import { useHeld, notesSourceOf } from '../../core/useHeldKeys';
 import { useLibraryStore } from '../../store/libraryStore';
 import { useGraphStore } from '../../store/graphStore';
 import { useScrollCapture, type ScrollData } from '../../hooks/useScrollCapture';
@@ -54,33 +54,56 @@ function dropped(event: DragEvent): { constant: string } | { file: File } | null
 
 const carries = (event: DragEvent) => event.dataTransfer.types.includes('Files') || event.dataTransfer.types.includes(BLOB_DRAG_TYPE);
 
-/** Loading into a zone: a file, a library row, or nothing (taking it out). */
+/**
+ * Loading into a zone: a file, a library row, or nothing (taking it out).
+ * Each action on a zone takes its turn, and a file still being read when a
+ * later one comes neither sets the zone nor reports: the later choice stands.
+ */
 function useZoneLoader(node: GraphNode) {
     const binding = useCoreRuntime((state) => state.binding);
     const [loads, setLoads] = useState<Record<number, SampleLoad | null>>({});
-    const report = (n: number) => (load: SampleLoad | null) => setLoads((was) => ({ ...was, [n]: load }));
+    const turns = useRef<Record<number, number>>({});
+    const turn = (n: number) => {
+        const mine = (turns.current[n] ?? 0) + 1;
+        turns.current[n] = mine;
+        return () => turns.current[n] === mine;
+    };
+    const report = (n: number, still: () => boolean) => (load: SampleLoad | null) => {
+        if (still()) setLoads((was) => ({ ...was, [n]: load }));
+    };
     const file = (n: number, chosen: File | undefined) => {
         if (!chosen || !binding) return;
-        report(n)({ stage: 'reading', name: chosen.name });
-        void loadBlob(binding, node.id, zonePort(n), chosen, report(n), 'wav');
+        const still = turn(n);
+        report(n, still)({ stage: 'reading', name: chosen.name });
+        void loadBlob(binding, node.id, zonePort(n), chosen, report(n, still), 'wav', still);
     };
     const constant = (n: number, named: string, label = 'Load sample') => {
         if (!binding) return;
-        void binding.setInput(node.id, zonePort(n), named, label).then((ok) => ok && report(n)(null));
+        const still = turn(n);
+        void binding.setInput(node.id, zonePort(n), named, label).then((ok) => ok && report(n, still)(null));
     };
     const take = (n: number, what: { constant: string } | { file: File } | null) => {
         if (!what) return;
         if ('constant' in what) constant(n, what.constant);
         else file(n, what.file);
     };
+    /** Take a zone's sample out, and a later zone's root with it, as one step of undo. */
     const clear = (n: number) => {
         if (!binding) return;
-        report(n)(null);
-        void binding.setInput(node.id, zonePort(n), null, 'Remove sample');
+        report(n, turn(n))(null);
+        // A row past the first goes with its root; zone 1's ROOT stays on the card for the next sample.
+        // Only what is written is unset (the engine refuses the rest), and a wired root stays with its wire.
+        const data = node.data as Record<string, unknown> & { coreDriven?: Record<string, string> };
+        const ports = [
+            ...(data[zonePort(n)] ? [zonePort(n)] : []),
+            ...(n > 1 && typeof data[rootPort(n)] === 'number' && (data[rootPort(n)] as number) >= 0 && !data.coreDriven?.[rootPort(n)] ? [rootPort(n)] : []),
+        ];
+        if (ports.length) void binding.setInput(node.id, ports[0]!, null, 'Remove sample', Object.fromEntries(ports.slice(1).map((port) => [port, null])));
     };
     const row = (n: number, chosen: CoreLibraryRow) => {
         if (!binding) return;
-        void loadOnNode(binding, node.id, zonePort(n), chosen).then((ok) => ok && report(n)(null));
+        const still = turn(n);
+        void loadOnNode(binding, node.id, zonePort(n), chosen).then((ok) => ok && report(n, still)(null));
     };
     return { loads, file, take, clear, row };
 }
@@ -160,6 +183,8 @@ function LibraryChoice({ onChoose, label }: { onChoose: (row: CoreLibraryRow) =>
         };
     }, [open, session]);
     // Samples whose bytes are here and that a sampler reads: WAV files (what the library adds is one).
+    // The list scrolls under the wheel; the canvas does not pan.
+    const { ref: wheelRef } = useScrollCapture<HTMLDivElement>({ capture: false });
     const rows = useMemo(
         () => (list ? libraryRows(list, items, query, null).filter((row) => row.blob.where !== 'missing' && /\.wav$/i.test(libraryConstant(row))) : []),
         [list, items, query],
@@ -168,7 +193,7 @@ function LibraryChoice({ onChoose, label }: { onChoose: (row: CoreLibraryRow) =>
         <Button variant="ghost" className="core-sampler__library-open" aria-expanded={open} onClick={() => setOpen((was) => !was)}>
             {label}
         </Button>
-        {open && <div className="core-sampler__library-list" onKeyDown={(event) => event.stopPropagation()}>
+        {open && <div ref={wheelRef} className="core-sampler__library-list" onKeyDown={(event) => event.stopPropagation()}>
             <Input aria-label="Search the library" placeholder="Search the library…" value={query} autoFocus onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => {
                 if (event.key === 'Escape') setOpen(false);
             }} />
@@ -309,9 +334,12 @@ const ZoneRow = memo(function ZoneRow({ node, zone, loader, from, rootFrom, miss
     </ListRow>;
 });
 
-/** The keys the map spans: two octaves either side of middle C, and every root beyond them. */
-function spanOf(zones: readonly Zone[]): [number, number] {
-    const roots = zones.filter((zone) => zone.constant).map((zone) => Math.round(zone.root));
+/** The key that plays a zone at its own pitch: its root, moved back by `transpose`. */
+const rootKeyOf = (zone: Zone, transpose: number) => Math.round(zone.root) - transpose;
+
+/** The keys the map spans: two octaves either side of middle C, and every root key beyond them. */
+function spanOf(zones: readonly Zone[], transpose: number): [number, number] {
+    const roots = zones.filter((zone) => zone.constant).map((zone) => rootKeyOf(zone, transpose));
     const low = Math.max(0, 12 * Math.floor(Math.min(36, ...roots) / 12));
     const high = Math.min(127, 12 * Math.ceil((Math.max(96, ...roots) + 1) / 12));
     return [low, high];
@@ -323,11 +351,17 @@ function spanOf(zones: readonly Zone[]): [number, number] {
  */
 const KeyMap = memo(function KeyMap({ node, zones, transpose, notesFrom }: { node: string; zones: readonly Zone[]; transpose: number; notesFrom: string | null }) {
     const held = useHeld(notesFrom ?? '');
-    const [low, high] = spanOf(zones);
+    const [low, high] = spanOf(zones, transpose);
     const keys = Array.from({ length: high - low + 1 }, (_, i) => low + i);
     const whites = keys.filter((key) => !isBlackKey(key));
     const loaded = zones.filter((zone) => zone.constant);
-    const rootKeys = new Map(loaded.map((zone) => [Math.round(zone.root) - transpose, zone.n]));
+    // Zones on one root key: the mark is the zone that key plays (the lower root, then the lower zone, as `zoneForKey`).
+    const rootKeys = new Map<number, number>();
+    for (const zone of loaded) {
+        const key = rootKeyOf(zone, transpose);
+        const marked = rootKeys.get(key);
+        if (marked === undefined || zone.root < zones[marked - 1]!.root) rootKeys.set(key, zone.n);
+    }
     const whiteBefore = (key: number) => whites.filter((white) => white < key).length;
     const nameOf = (n: number) => parseBlobRef(zones[n - 1]?.constant ?? '')?.name || `zone ${n}`;
     return <div className="core-sampler__map" role="group" aria-label={`${node} key map`} style={{ '--core-map-whites': whites.length } as React.CSSProperties}>
@@ -401,12 +435,13 @@ export function SamplerPanel({ node, children }: { node: GraphNode; children?: R
         const roots = new Map([...infos].map(([hash, info]) => [hash, info.root]));
         return zonesOf(data, roots);
     }, [data, infos]);
-    const notesFrom = useNotesFrom(node.id, data.coreDriven);
+    const notesFrom = notesSourceOf(node.id, data.coreDriven);
     const transpose = typeof data.transpose === 'number' ? data.transpose : 0;
     const first = zones[0]!;
     // Every zone past the first that holds a sample, has a root set or is wired.
     const shownMore = listedZones(zones).filter((zone) => zone.n > 1).concat(zones.filter((zone) => zone.n > 1 && !zone.constant && zone.set < 0 && driven[zonePort(zone.n)])).sort((a, b) => a.n - b.n);
-    const free = freeZone(zones);
+    const free = freeZone(zones, driven);
+    const freeLoad = free === null ? null : loader.loads[free];
     const addRef = useRef<HTMLInputElement>(null);
     const firstInfo = infos.get(parseBlobRef(first.constant)?.hash ?? '');
     return <div className="core-sampler sampler-body" data-core-live-panel="audio.sampler" onMouseDown={(event) => event.stopPropagation()} onKeyDown={(event) => {
@@ -444,6 +479,9 @@ export function SamplerPanel({ node, children }: { node: GraphNode; children?: R
                 >
                     + Add a zone…
                 </Button>
+                {freeLoad?.stage === 'refused'
+                    ? <p className="core-sample__problem" role="alert">{freeLoad.reason}</p>
+                    : freeLoad && freeLoad.stage !== 'done' && <p className="core-sample__progress" role="status" title={freeLoad.name}>{freeLoad.stage}…</p>}
                 <input ref={addRef} type="file" accept={ACCEPT} hidden data-core-blob-input={`${node.id}.${zonePort(free)}`} onChange={(event) => {
                     loader.file(free, event.target.files?.[0]);
                     event.target.value = '';

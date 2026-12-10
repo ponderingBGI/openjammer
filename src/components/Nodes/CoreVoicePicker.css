@@ -105,6 +105,11 @@
     background: color-mix(in oklab, var(--accent-primary) 14%, transparent);
 }
 
+/* The tint behind the current row costs the muted hint its contrast. */
+.core-voice-picker__item.is-current .core-voice-picker__hint {
+    color: var(--text-secondary);
+}
+
 .core-voice-picker__empty,
 .core-voice-picker__foot {
     margin: 0;

@@ -6,8 +6,8 @@
 
 import { useMemo } from 'react';
 import { useCoreKeys } from './coreKeys';
+import { splitStoreId } from './coreGroups';
 import { useCoreLive } from './coreLiveStore';
-import { useCoreRuntime } from './coreRuntime';
 
 const EMPTY: readonly number[] = [];
 
@@ -19,14 +19,14 @@ export function useHeld(node: string): ReadonlySet<number> {
 }
 
 /**
- * The node whose notes come into an instrument's `notes`, read off the patch
- * when the wires into it change (`stamp`: its driven map), or `null`.
+ * The node whose notes come into an instrument's `notes`, as a store id, or
+ * `null`: read off the node's own driven map (`coreDriven`, the wires into it
+ * in its own scope), so a node inside a group names a source in that group.
  */
-export function useNotesFrom(node: string, stamp: unknown): string | null {
-    const session = useCoreRuntime((state) => state.binding?.session);
-    return useMemo(() => {
-        const from = session?.patch.wires.get(`${node}.notes`);
-        return from ? from.slice(0, from.lastIndexOf('.')) : null;
-        // eslint-disable-next-line react-hooks/exhaustive-deps -- the stamp changes when the wires into this node do
-    }, [session, node, stamp]);
+export function notesSourceOf(node: string, driven: unknown): string | null {
+    const from = driven && typeof driven === 'object' ? (driven as Record<string, unknown>).notes : undefined;
+    if (typeof from !== 'string' || !from.includes('.')) return null;
+    const source = from.slice(0, from.lastIndexOf('.'));
+    const { holder } = splitStoreId(node);
+    return holder === null ? source : `${holder}/${source}`;
 }

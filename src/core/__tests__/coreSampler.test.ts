@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest';
 import { DRUM_BANK, GM_PROGRAMS, isCurrent, presetOf, soundfontName, soundfontRows, voiceRows } from '../coreInstruments';
 import { freeZone, listedZones, wavRoot, zoneForKey, zonesOf } from '../coreSampler';
 import { writeWav } from '../coreSamples';
+import { notesSourceOf } from '../useHeldKeys';
 
 /** A short WAV with a `smpl` chunk naming `unity` and `fraction` of a semitone. */
 function withSmpl(unity: number, fraction = 0): Uint8Array {
@@ -56,6 +57,16 @@ describe('the sampler on the page', () => {
         const zones = zonesOf({ zone1: A, root3: 50, zone4: B });
         expect(listedZones(zones).map((zone) => zone.n)).toEqual([1, 3, 4]);
         expect(freeZone(zones)).toBe(2);
+        // A zone a wire drives plays what the wire brings: a sample set there would not sound.
+        expect(freeZone(zones, { zone2: 'src.out' })).toBe(3);
+    });
+
+    it('finds the node playing into a sampler in its own scope, inside a group too', () => {
+        expect(notesSourceOf('smp', { notes: 'keys.notes' })).toBe('keys');
+        expect(notesSourceOf('g/smp', { notes: 'keys.notes' })).toBe('g/keys');
+        expect(notesSourceOf('g/h/smp', { notes: 'keys.notes' })).toBe('g/h/keys');
+        expect(notesSourceOf('smp', {})).toBeNull();
+        expect(notesSourceOf('smp', undefined)).toBeNull();
     });
 });
 

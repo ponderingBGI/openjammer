@@ -22,15 +22,18 @@ import { useGraphStore } from '../../store/graphStore';
 import { useHistoryStore } from '../../store/historyStore';
 import { attachCoreGraph, type CoreGraphBinding } from '../coreGraph';
 import { useCoreLive } from '../coreLiveStore';
-import { _resetCoreAudioSettings } from '../coreAudioSettings';
+import { _resetCoreAudioSettings, useCoreAudioSettings } from '../coreAudioSettings';
 import { useCoreRuntime } from '../coreRuntime';
 import { CoreSession } from '../CoreSession';
 import { _resetCoreModeForTests } from '../coreSwitch';
 import { CoreValueHub } from '../coreValues';
-import { panelShows } from '../liveFaces';
-import { CORE_PLUGIN_PREFIX, genericDefinition } from '../projection';
-import { printConst, type Kind } from '../protocol';
+import { getBindingSets } from '../../keymap/registry';
+import { panelShows, VOICE_FAMILIES } from '../liveFaces';
+import { soundfontNumberOf, voiceFamilyOf } from '../coreInstruments';
+import { CORE_PLUGIN_PREFIX, genericDefinition, settle as placeLoose } from '../projection';
+import { docFromLines, printConst, type Kind } from '../protocol';
 import { hiddenInputCount, inputShown } from '../shownInputs';
+import { writeWav } from '../coreSamples';
 import { FakeEngine } from './fakeEngine';
 import shipped from './fixtures/kinds.json';
 
@@ -163,6 +166,77 @@ describe('the Sampler card on an audio.sampler', () => {
         expect(document.querySelector('[data-core-blob-input="smp.zone3"]')).not.toBeNull();
     });
 
+    it('removes a zone with its root in one step of undo, and a row with only a root goes too', async () => {
+        const { engine } = await served([`node smp audio.sampler zone1=blob:${A}:low.wav zone2=blob:${B}:high.wav root2=72 root3=50`]);
+        const { rerender } = render(<CoreLivePanel kind="audio.sampler" node={node('smp')} />);
+        fireEvent.click(screen.getByRole('button', { name: 'Remove zone 2' }));
+        await settle();
+        expect([set(engine, 'smp.zone2'), set(engine, 'smp.root2')]).toEqual([undefined, undefined]);
+        expect(useHistoryStore.getState().cursor).toBe(1);
+        rerender(<CoreLivePanel kind="audio.sampler" node={node('smp')} />);
+        expect(screen.queryByLabelText(/^Zone 2/)).toBeNull();
+        // Zone 3 holds a root and no sample: its remove takes the root, so the row goes.
+        fireEvent.click(screen.getByRole('button', { name: 'Remove zone 3' }));
+        await settle();
+        expect(set(engine, 'smp.root3')).toBeUndefined();
+        act(() => useHistoryStore.getState().undo());
+        act(() => useHistoryStore.getState().undo());
+        await settle();
+        expect([set(engine, 'smp.zone2'), set(engine, 'smp.root2'), set(engine, 'smp.root3')]).toEqual([`blob:${B}:high.wav`, '72', '50']);
+    });
+
+    it('lets a later choice stand over a file still being read for the same zone', async () => {
+        const { engine } = await served([`node smp audio.sampler zone1=blob:${A}:low.wav`]);
+        render(<CoreLivePanel kind="audio.sampler" node={node('smp')} />);
+        const input = document.querySelector('[data-core-blob-input="smp.zone1"]') as HTMLInputElement;
+        const file = new File([writeWav([new Float32Array(64)], 48_000).buffer as ArrayBuffer], 'late.wav');
+        fireEvent.change(input, { target: { files: [file] } });
+        fireEvent.click(screen.getByRole('button', { name: 'Remove low.wav' }));
+        await settle();
+        await settle();
+        expect(set(engine, 'smp.zone1')).toBeUndefined();
+        expect(heard(engine, 'set smp.zone1')).toEqual([]);
+    });
+
+    it('scrolls the library list under the wheel without passing the wheel to the canvas', async () => {
+        await served(['node smp audio.sampler'], { blobs: [`stored ${B} 1000 here "kick.wav" -`] });
+        render(<CoreLivePanel kind="audio.sampler" node={node('smp')} />);
+        fireEvent.click(screen.getByRole('button', { name: 'Library…' }));
+        await settle();
+        let reached = 0;
+        const canvas = () => reached++;
+        document.addEventListener('wheel', canvas);
+        try {
+            const wheel = new WheelEvent('wheel', { deltaY: 40, bubbles: true, cancelable: true });
+            screen.getByRole('menu', { name: 'Samples in the library' }).dispatchEvent(wheel);
+            expect(reached).toBe(0);
+            expect(wheel.defaultPrevented).toBe(false);
+        } finally {
+            document.removeEventListener('wheel', canvas);
+        }
+    });
+
+    it('spans and marks the map from the transposed roots, a shared root marked by the zone that plays it', async () => {
+        await served([`node smp audio.sampler zone1=blob:${A}:a.wav root1=60 zone2=blob:${B}:b.wav root2=60 transpose=48`]);
+        render(<CoreLivePanel kind="audio.sampler" node={node('smp')} />);
+        // Root 60 transposed up 48 is played by key 12, which the map now reaches.
+        expect(document.querySelector('[data-map-key="12"]')).not.toBeNull();
+        expect(document.querySelector('[data-map-key="12"]')!.getAttribute('data-map-zone')).toBe('1');
+        const marks = [...document.querySelectorAll('.core-sampler__map-root')].map((mark) => mark.textContent);
+        expect(marks).toEqual(['1']);
+    });
+
+    it('adds a zone past a wired one, and says why a file for it was refused', async () => {
+        await served([`node smp audio.sampler zone1=blob:${A}:a.wav`, 'node rec audio.recorder', 'wire rec.take -> smp.zone2']);
+        render(<CoreLivePanel kind="audio.sampler" node={node('smp')} />);
+        // The add button's file goes to zone 3: zone 2 plays what its wire brings.
+        const input = screen.getByRole('button', { name: '+ Add a zone…' }).parentElement!.querySelector(':scope > input[type="file"]') as HTMLInputElement;
+        expect(input.getAttribute('data-core-blob-input')).toBe('smp.zone3');
+        fireEvent.change(input, { target: { files: [new File([new Uint8Array([1, 2, 3, 4])], 'noise.bin')] } });
+        await settle();
+        expect(screen.getByRole('alert').textContent).toMatch(/noise\.bin/);
+    });
+
     it('turns gain and the envelope as edits, and a driven dial does not turn', async () => {
         await served(['node smp audio.sampler level=1', 'node lfo ctl.lfo', 'wire lfo.value -> smp.release']);
         render(<CoreLivePanel kind="audio.sampler" node={node('smp')} />);
@@ -199,9 +273,22 @@ describe('the Sampler card on an audio.sampler', () => {
         expect(hiddenInputCount('audio.sampler')).toBe(28);
     });
 
-    it('reads out no output the card already shows: the recorder\'s take, recording and length, the microphone\'s level', () => {
+    it('makes room for every socket a wire shows when it places a sampler', () => {
+        const sampler = kindOf('audio.sampler');
+        expect(hiddenInputCount('audio.sampler', ['zone1', 'root1', 'notes'])).toBe(26);
+        const wires = sampler.in.map((port) => `wire lfo.value -> a.${port.name}`);
+        const model = { kinds: new Map(KINDS.map((kind) => [kind.id, kind])), patch: docFromLines(['node lfo ctl.lfo', 'node a audio.sampler', 'node b audio.sampler', 'wire lfo.value -> b.notes', ...wires]), layout: docFromLines([]) };
+        const auto = new Map<string, { x: number; y: number }>();
+        placeLoose(model, auto);
+        // a and b share a column, a first: b starts below a's whole socket stack.
+        expect(auto.get('b')!.y - auto.get('a')!.y).toBeGreaterThan(32 * sampler.in.length);
+    });
+
+    it('reads out no output the card already shows: the recorder\'s take, recording and length, the microphone\'s peak', () => {
         for (const output of ['take', 'recording', 'length']) expect(panelShows('audio.recorder', output)).toBe(true);
-        for (const output of ['peak', 'rms']) expect(panelShows('audio.in', output)).toBe(true);
+        expect(panelShows('audio.in', 'peak')).toBe(true);
+        // The meter is the peak: the rms is a reading of its own, and stays.
+        expect(panelShows('audio.in', 'rms')).toBe(false);
         expect(panelShows('audio.looper', 'state')).toBe(false);
     });
 });
@@ -235,6 +322,80 @@ describe('the voice picker', () => {
         await settle();
         expect([set(engine, 'sf.bank'), set(engine, 'sf.preset')]).toEqual(['128', '0']);
         expect(useHistoryStore.getState().cursor).toBe(2);
+    });
+
+    it('gives the canvas its keys back once a press or the focus goes elsewhere', async () => {
+        await served(['node v audio.voice']);
+        const modal = () => getBindingSets().filter((set) => set.scope === 'modal').length;
+        render(<><CoreLivePanel kind="audio.voice" node={node('v')} /><button type="button">elsewhere</button></>);
+        const picker = () => screen.getByRole('button', { name: /^v plays / });
+        // A press on the canvas: closed, and no modal set keeps undo and the transport from their keys.
+        fireEvent.click(picker());
+        expect(picker().getAttribute('aria-expanded')).toBe('true');
+        expect(modal()).toBe(1);
+        fireEvent.pointerDown(document.body);
+        expect(picker().getAttribute('aria-expanded')).toBe('false');
+        expect(modal()).toBe(0);
+        // A press inside it keeps it open.
+        fireEvent.click(picker());
+        fireEvent.pointerDown(screen.getByRole('textbox', { name: 'Search instruments' }));
+        expect(picker().getAttribute('aria-expanded')).toBe('true');
+        // Focus that leaves it closes it too.
+        const search = screen.getByRole('textbox', { name: 'Search instruments' });
+        fireEvent.blur(search, { relatedTarget: screen.getByRole('button', { name: 'elsewhere' }) });
+        expect(picker().getAttribute('aria-expanded')).toBe('false');
+        expect(modal()).toBe(0);
+    });
+
+    it('keeps any bank and preset of a font of its own reachable by number under More, and names them on the button', async () => {
+        await served(['node sf audio.soundfont bank=3 preset=7']);
+        render(<CoreLivePanel kind="audio.soundfont" node={node('sf')} />);
+        // Not a row of the picker: the button says the numbers.
+        expect(screen.getByRole('button', { name: /^sf plays Bank 3, preset 7/ })).toBeTruthy();
+        cleanup();
+        const kind = kindOf('audio.soundfont');
+        render(<CoreFace node={node('sf')} manifest={manifestForDynamic(`${CORE_PLUGIN_PREFIX}${kind.id}`, genericDefinition(kind))} kind={kind} />);
+        const names = () => screen.queryAllByRole('slider').map((slider) => slider.getAttribute('aria-label') ?? slider.textContent ?? '');
+        expect(names().some((name) => /bank|preset/.test(name))).toBe(false);
+        const more = screen.getByRole('button', { name: /More · 2 changed/ });
+        expect(more.getAttribute('title')).toMatch(/General MIDI/);
+        fireEvent.click(more);
+        expect(names().some((name) => name.includes('bank'))).toBe(true);
+        expect(names().some((name) => name.includes('preset'))).toBe(true);
+    });
+
+    it('names what the engine plays for a fractional or out-of-range number, as the kind reads it', async () => {
+        // The font truncates (0.75 is preset 0) and the voice rounds and wraps (16.6 is family 1).
+        expect(soundfontNumberOf(0.75, 127)).toBe(0);
+        expect(soundfontNumberOf(300, 127)).toBe(127);
+        expect(voiceFamilyOf(16.6)).toBe(1);
+        expect(voiceFamilyOf(2.4)).toBe(2);
+        await served(['node sf audio.soundfont preset=0.75', 'node v audio.voice family=16.6']);
+        render(<><CoreLivePanel kind="audio.soundfont" node={node('sf')} /><CoreLivePanel kind="audio.voice" node={node('v')} /></>);
+        expect(screen.getByRole('button', { name: /^sf plays Acoustic Grand Piano/ })).toBeTruthy();
+        expect(screen.getByRole('button', { name: new RegExp(`^v plays ${VOICE_FAMILIES[1]}`) })).toBeTruthy();
+    });
+
+    it('hands focus back to its button after Escape or a choice', async () => {
+        await served(['node sf audio.soundfont']);
+        render(<CoreLivePanel kind="audio.soundfont" node={node('sf')} />);
+        const picker = () => screen.getByRole('button', { name: /^sf plays / });
+        fireEvent.click(picker());
+        fireEvent.keyDown(screen.getByRole('textbox', { name: 'Search instruments' }), { key: 'Escape' });
+        expect(picker().getAttribute('aria-expanded')).toBe('false');
+        expect(document.activeElement).toBe(picker());
+        fireEvent.click(picker());
+        fireEvent.click(screen.getByRole('menuitem', { name: 'Cello' }));
+        await settle();
+        expect(document.activeElement).toBe(picker());
+    });
+
+    it('does not open while a wire drives either the bank or the preset', async () => {
+        await served(['node sf audio.soundfont', 'node lfo ctl.lfo', 'wire lfo.value -> sf.bank']);
+        render(<CoreLivePanel kind="audio.soundfont" node={node('sf')} />);
+        const picker = screen.getByRole('button', { name: /^sf plays / }) as HTMLButtonElement;
+        expect(picker.disabled).toBe(true);
+        expect(picker.getAttribute('title')).toMatch(/bank is driven by lfo/);
     });
 });
 
@@ -291,5 +452,21 @@ describe('the Microphone card on an audio.in', () => {
         fireEvent.click(screen.getByRole('option', { name: /USB Interface/ }));
         await settle();
         expect(heard(engine, 'audio input')).toEqual(['audio input "USB Interface"']);
+    });
+
+    it('shows the input the engine hears now, though the device list still marks another current', async () => {
+        await served(['node mic audio.in'], {
+            devices: [
+                `input ${printConst({ type: 'text', value: 'Built-in Mic' })} default=yes current=yes channels=1 rate=48000 rates=48000`,
+                `input ${printConst({ type: 'text', value: 'USB Interface' })} default=no current=no channels=2 rate=48000 rates=48000`,
+            ],
+        });
+        render(<CoreLivePanel kind="audio.in" node={node('mic')} />);
+        await settle();
+        // The engine moved to the USB interface (from elsewhere): the list read before still marks the built-in mic.
+        expect(useCoreAudioSettings.getState().inputs.find((device) => device.current)?.name).toBe('Built-in Mic');
+        act(() => useCoreLive.setState({ input: { device: 'USB Interface', rate: 48000, channels: 2, latencyMs: 5, taken: 0, dropped: 0 }, audioKnown: true }));
+        await settle();
+        expect(screen.getByRole('combobox', { name: /mic input device/ }).textContent).toContain('USB Interface');
     });
 });

@@ -137,11 +137,25 @@ export function soundfontRows(query: string): PickerGroup[] {
     return groups;
 }
 
-/** What a SoundFont node plays, by name: a General MIDI program, the drum kit, or its numbers. */
+/**
+ * What a SoundFont node plays, as its picker says it: the name of the row it
+ * is (a General MIDI program, the drum kit), else its bank and preset, which a
+ * font of its own may keep anywhere.
+ */
 export function soundfontName(bank: number, preset: number): string {
     if (bank === 0 && GM_PROGRAMS[preset]) return GM_PROGRAMS[preset]!.name;
-    if (bank === DRUM_BANK) return preset === 0 ? 'Drum kit' : `Drum kit ${preset}`;
+    if (bank === DRUM_BANK && preset === 0) return 'Drum kit';
     return `Bank ${bank}, preset ${preset}`;
+}
+
+/** The family an `audio.voice` plays for a `family` value, as the kind reads it: rounded, wrapped round the sixteen. */
+export function voiceFamilyOf(value: number): number {
+    return Number.isFinite(value) ? Math.max(0, Math.trunc(value + 0.5)) % VOICE_FAMILIES.length : 0;
+}
+
+/** The bank or preset an `audio.soundfont` plays for a value, as the kind reads it: cut to a whole number, within its range. */
+export function soundfontNumberOf(value: number, max: number): number {
+    return Number.isFinite(value) ? Math.min(max, Math.max(0, Math.trunc(value))) : 0;
 }
 
 /** Whether a row is what a node plays now. */
