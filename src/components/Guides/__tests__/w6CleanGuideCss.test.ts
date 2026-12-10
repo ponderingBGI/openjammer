@@ -1,8 +1,9 @@
 /**
- * W6-CLEAN #5 — the last three dead rules in `Guide.css`.
+ * W6-CLEAN #5 — the dead rules in `Guide.css`.
  *
- * `.guide-code`, `.guide-code-block` and `.guide-latency-unit` styled elements
- * the guides stopped rendering. Unlike the `ResizeHandles` / `PanelSeparator`
+ * `.guide-code`, `.guide-code-block` and `.guide-latency-unit`, and since PR 232
+ * the step, progress, tester, section and latency-readout families, styled
+ * elements the guides stopped rendering. Unlike the `ResizeHandles` / `PanelSeparator`
  * families they are NOT template-generated, so nothing can reach them: they were
  * bytes shipped to every player for markup that does not exist (code value #8 —
  * every production line is used).
@@ -19,7 +20,14 @@ import { describe, expect, it } from 'vitest';
 const GUIDES_DIR = resolve(process.cwd(), 'src/components/Guides');
 const GUIDE_CSS = readFileSync(join(GUIDES_DIR, 'Guide.css'), 'utf8');
 
-const RETIRED = ['guide-code', 'guide-code-block', 'guide-latency-unit'] as const;
+const RETIRED = [
+    'guide-code', 'guide-code-block', 'guide-latency-unit',
+    // PR 232: the guide became three live checks; the step list, the progress
+    // bar, the tester, the sections and the latency readout went with it.
+    'guide-progress', 'guide-section', 'guide-step', 'guide-substep', 'guide-tester',
+    'guide-test-result', 'guide-external-link', 'guide-latency-display', 'guide-latency-item',
+    'guide-latency-label', 'guide-latency-value',
+] as const;
 
 /** Every `.ts`/`.tsx` file under a directory, recursively. */
 function sourceFiles(dir: string): string[] {
@@ -47,9 +55,9 @@ describe('W6-CLEAN — Guide.css ships no rule nothing can reach', () => {
     });
 
     it('kept the rules the guides DO use', () => {
-        // A guard against an over-eager delete: these three carry live state.
-        expect(GUIDE_CSS).toContain('.guide-latency-value.good');
-        expect(GUIDE_CSS).toContain('.guide-step.in-progress');
-        expect(GUIDE_CSS).toContain('.guide-external-link');
+        // A guard against an over-eager delete: the shell and the check rows.
+        expect(GUIDE_CSS).toContain('.guide-container--compact');
+        expect(GUIDE_CSS).toContain('.guide-footer-actions');
+        expect(GUIDE_CSS).toContain('.llg-row__label');
     });
 });
