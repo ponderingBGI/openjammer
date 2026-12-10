@@ -174,7 +174,8 @@ describe.skipIf(!enabled)('tauri-driver native journeys', () => {
         expect(afterPlayhead).not.toBe(beforePlayhead); // only authoritative engine Transport frames move it
         await clickXpath('//button[@aria-label="Stop"]');
 
-        await clickXpath('//button[@title="Export song"]');
+        // By accessible name: the arrangement's Export button (its "Export song" is a hint now, not a title).
+        await clickXpath('//*[contains(concat(" ", normalize-space(@class), " "), " arrangement-sky__utility ")]//button[normalize-space(.)="Export"]');
         // VERIFY the dialog fields actually hold what was typed before
         // exporting: WebDriver clear+type into controlled inputs raced once in
         // CI (run 32045968018: everything through Stop passed, yet no WAV ever
@@ -245,7 +246,8 @@ describe.skipIf(!enabled)('tauri-driver native journeys', () => {
                 if (type === 'keyup') tick += 240;
             });
         `);
-        await clickXpath('//button[@title="Record"]');
+        // By accessible name, inside the transport pill (looper cards say Record too).
+        await clickXpath('//*[@role="group" and @aria-label="Transport"]//button[@aria-label="Record"]');
         await browser.invoke('native_e2e_reclog_begin');
         await browser.keys(['\uE004', '2']); // return to canvas, then select computer keyboard 2
         for (const [key, note] of [['a', 60], ['s', 62], ['d', 64], ['f', 65]] as const) {
