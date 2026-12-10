@@ -174,7 +174,7 @@ test('a second tab on the project opens it read only and changes nothing', async
     await opened(second);
     const pill = second.getByTestId('web-save-pill');
     await expect(pill).toHaveText('Read only');
-    await expect(pill).toHaveAttribute('title', 'Open in another tab');
+    await expect(pill).toHaveAccessibleDescription('Open in another tab');
     // An edit there is refused by its engine: the value stays, here and in the first tab.
     const level = node(second, 'osc').getByRole('slider', { name: 'level' });
     await level.focus();
@@ -201,7 +201,7 @@ test('with no files for the page, it still plays and says once that it cannot sa
     await opened(page);
     const pill = page.getByTestId('web-save-pill');
     await expect(pill).toHaveText('Not saved');
-    await expect(pill).toHaveAttribute('title', /may keep no files/);
+    await expect(pill).toHaveAccessibleDescription(/may keep no files/);
     await page.locator('body').click({ position: { x: 700, y: 700 } });
     await expect.poll(() => loudness(page), { timeout: 10_000 }).toBeGreaterThan(0.01);
     await quieten(page);
