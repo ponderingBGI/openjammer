@@ -25,13 +25,19 @@
  * `took` line, which gets one undo step here. The click and the count-in are
  * the transport's, heard through `audio.click` nodes this page makes once.
  *
+ * A clip's gain and fades are the song's (`gain`, `fade_in`, `fade_out` and
+ * their curves), which the engine plays on a clip of sound. A sound file
+ * dropped on a track is kept beside the patch as the library keeps one, read
+ * by the engine for its length and picture (`song sound <hash>`), and put in
+ * the song as an `audio` source and a clip of it: one step of undo.
+ *
  * What the song does not hold yet is not offered on the core (the mixer,
- * automation, audio files brought in from outside): see `CORE_SONG_LACKS`.
+ * automation, a gain envelope in a clip): see `CORE_SONG_LACKS`.
  */
 
 import { setSongTransportDriver, songTransportDriven, useArrangementStore, type SongTransportDriver } from '../store/arrangementStore';
 import { buildTempoMap, tickToSample } from '../song/tempoMap';
-import type { Arrangement, ArrangementClip, ArrangementTrack, AudioSource, Location, LocationKind, MidiSource, Source } from '../song/types';
+import type { Arrangement, ArrangementClip, ArrangementTrack, AudioSource, ClipFade, FadeShape, Location, LocationKind, MidiSource, Source } from '../song/types';
 import type { CoreAnswer, CoreSession } from './CoreSession';
 import { cloneDoc, emptyDoc, formatNumber, parseConst, quoteText, splitRef, type CoreConst, type CoreDoc, type CoreNode } from './protocol';
 import { firstTransport, isRolling, parseTransportLine, TRANSPORT_KIND, type CoreTransportStatus } from './coreTransport';
@@ -39,6 +45,8 @@ import { useCoreRuntime } from './coreRuntime';
 import { arrangementId, CORE_SONG_LACKS, followedNames, idOfName, setSongNames, songId, songIds, songNames, type SongNames } from './coreSongNotes';
 import { useHistoryStore } from '../store/historyStore';
 import { trackRecordKind } from '../song/recording';
+import { addToLibrary } from './coreLibrary';
+import { blobName, parseBlobRef } from './coreLive';
 
 /** The host kind that plays one track of the song. */
 export const TRACK_KIND = 'timeline.track';
@@ -91,10 +99,10 @@ export function songHeader(song: CoreDoc): string | undefined {
 /**
  * The song an arrangement shows, as the engine keeps it: a `song` node,
  * tracks, MIDI sources with their notes, the recorded sounds the engine
- * named (`audio`, with their `blob:` constant), clips and locations. An
- * audio source the core has no bytes of (no `blob`), and clips of it, track
- * gain and pan, automation and clip fades are not written: the song does
- * not hold them yet.
+ * named (`audio`, with their `blob:` constant), clips with their gain and
+ * fades, and locations. An audio source the core has no bytes of (no
+ * `blob`), and clips of it, track gain and pan, automation and a clip's gain
+ * envelope are not written: the song does not hold them yet.
  *
  * `names` are the names the engine's song gives nodes otherwise than
  * {@link songId} would write them, and `header` the id of its `song` node:
@@ -152,6 +160,7 @@ export function songFromArrangement(arr: Arrangement, names?: SongNames, header?
                 ['mute', clip.mute ? '1' : null],
                 ['name', clip.name ? quoteText(clip.name) : null],
                 ['layer', clip.layerIndex ? formatNumber(clip.layerIndex) : null],
+                ...clipShape(clip),
             ]));
         });
     });
@@ -170,6 +179,32 @@ export function songFromArrangement(arr: Arrangement, names?: SongNames, header?
     const body = [...doc.nodes];
     doc.nodes = new Map([[head, node('song', [['name', quoteText(arr.name ?? '')], ['ppq', int(arr.ppq ?? PPQ)]])], ...body]);
     return doc;
+}
+
+/** The most a clip's gain may be in the song: four times (+12 dB). */
+export const CLIP_GAIN_MAX = 4;
+
+const FADE_SHAPES = new Set<FadeShape>(['linear', 'constantPower', 'fast', 'slow', 'symmetric']);
+
+/** A clip's gain and fades as the song's `clip` inputs: what is as it would be without them is not written. */
+function clipShape(clip: ArrangementClip): Array<[string, string | null]> {
+    const length = Math.max(0, clip.lengthTick);
+    const gain = clip.gain === undefined || !Number.isFinite(clip.gain) ? 1 : Math.max(0, Math.min(CLIP_GAIN_MAX, clip.gain));
+    const fade = (edge: ClipFade | undefined, port: string): Array<[string, string | null]> => {
+        const ticks = Math.max(0, Math.min(length, Math.round(edge?.lengthTick ?? 0)));
+        if (!ticks) return [];
+        const shape = edge?.shape && edge.shape !== 'linear' && FADE_SHAPES.has(edge.shape) ? quoteText(edge.shape) : null;
+        return [[port, int(ticks)], [`${port}_curve`, shape]];
+    };
+    return [['gain', gain !== 1 ? formatNumber(gain) : null], ...fade(clip.fadeIn, 'fade_in'), ...fade(clip.fadeOut, 'fade_out')];
+}
+
+/** A fade as the song's clip `n` says it, if it has one. */
+function fadeOf(n: CoreNode, port: string): ClipFade | undefined {
+    const ticks = num(n, port, 0);
+    if (!(ticks > 0)) return undefined;
+    const curve = text(n, `${port}_curve`) as FadeShape;
+    return FADE_SHAPES.has(curve) && curve !== 'linear' ? { lengthTick: ticks, shape: curve } : { lengthTick: ticks };
 }
 
 function read(n: CoreNode, port: string): CoreConst | undefined {
@@ -282,6 +317,12 @@ export function arrangementFromSong(song: CoreDoc, context: SongContext, keep?: 
         if (name) clip.name = name;
         const layer = num(n, 'layer', 0);
         if (layer > 0) clip.layerIndex = layer;
+        const gain = num(n, 'gain', 1);
+        if (gain !== 1) clip.gain = gain;
+        const fadeIn = fadeOf(n, 'fade_in');
+        if (fadeIn) clip.fadeIn = fadeIn;
+        const fadeOut = fadeOf(n, 'fade_out');
+        if (fadeOut) clip.fadeOut = fadeOut;
         track.clips.push(clip);
     }
     for (const track of tracks) track.clips.sort((a, b) => a.startTick - b.startTick || (a.id! < b.id! ? -1 : 1));
@@ -627,6 +668,81 @@ export function clickLines(patch: CoreDoc, transport: string, on: boolean): stri
     return lines;
 }
 
+// ---- sound files brought into the song -------------------------------------------------
+
+/** What `song sound <hash>` says of a sound kept beside the patch. */
+export interface SoundFacts {
+    hash: string;
+    frames: number;
+    rate: number;
+    channels: number;
+    peaks: string;
+}
+
+/** Read a `sound <hash> frames=<n> rate=<n> channels=<n> peaks="<hex>"` line (after `sound `). */
+export function parseSoundLine(rest: string): SoundFacts | null {
+    const m = /^([0-9a-f]{64}) frames=(\d+) rate=(\d+) channels=(\d+) peaks="([0-9a-f]*)"$/.exec(rest.trim());
+    if (!m) return null;
+    const [frames, rate, channels] = [Number(m[2]), Number(m[3]), Number(m[4])];
+    if (!(rate > 0) || !(channels >= 1)) return null;
+    return { hash: m[1]!, frames, rate, channels, peaks: m[5]! };
+}
+
+/**
+ * The audio source a sound kept beside the patch is in the song: named by
+ * its bytes (`src:audio:<hash>`, as a recorded take's sound is), so the same
+ * file brought in twice, or recorded, is one source.
+ */
+export function soundSource(facts: SoundFacts, file: string, name: string): AudioSource {
+    const source: AudioSource = {
+        id: `src:audio:${facts.hash}`,
+        kind: 'audio',
+        name,
+        assetId: facts.hash,
+        frames: facts.frames,
+        sampleRate: facts.rate,
+        channels: facts.channels,
+        blob: `blob:${facts.hash}:${file}`,
+    };
+    if (facts.peaks) source.peaks = facts.peaks;
+    return source;
+}
+
+/** What is dropped on a track: a row of the library (its `blob:` constant) or a file from the computer. */
+export type SoundDrop = { blob: string; name?: string } | { file: File };
+
+/**
+ * Make a dropped sound a source the song can play: a file is kept beside the
+ * patch first, as the library keeps one (made a WAV when it is not one the
+ * engine reads), then the engine reads the bytes for their length and
+ * picture. The source, or why it cannot be.
+ */
+export async function bringSound(session: CoreSession, what: SoundDrop): Promise<AudioSource | string> {
+    let hash: string;
+    let file: string;
+    let name: string;
+    if ('file' in what) {
+        const [added] = await addToLibrary(session, [what.file]);
+        if (!added) return 'nothing was added';
+        if ('why' in added) return added.why;
+        hash = added.hash;
+        file = `${blobName(what.file.name).replace(/\.[A-Za-z0-9]+$/, '')}.wav`;
+        name = what.file.name.replace(/\.[^.]+$/, '') || file;
+    } else {
+        const ref = parseBlobRef(what.blob);
+        if (!ref) return 'not a sound of the library';
+        hash = ref.hash;
+        file = ref.name || 'sound.wav';
+        name = what.name || ref.name.replace(/\.[^.]+$/, '') || `blob ${ref.hash.slice(0, 12)}`;
+    }
+    const answer = await session.request(`song sound ${hash}`);
+    if (!answer.ok) return answer.reasons.join('; ') || 'the engine cannot play it in the song';
+    const line = answer.lines.find((l) => l.head === 'sound');
+    const facts = line ? parseSoundLine(line.rest) : null;
+    if (!facts || facts.hash !== hash) return 'the engine said nothing of it';
+    return soundSource(facts, file, name);
+}
+
 // ---- following the engine ------------------------------------------------------------
 
 /** A transport's position in beats as the sample the arrangement's own tempo map puts it on. */
@@ -927,6 +1043,7 @@ export function attachCoreSong(session: CoreSession): () => void {
             }
         },
         lacks: (feature) => CORE_SONG_LACKS[feature],
+        bringSound: (what) => bringSound(session, what),
         arm: (_arr, trackId, on, as) => {
             const node = songId(trackId);
             const there = session.patch.nodes.get(node);

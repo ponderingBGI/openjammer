@@ -18,7 +18,7 @@ import { buildTempoMap, sampleToTick, tickToSample } from '../song/tempoMap';
 import { applyVerbs, type Verb } from '../song/verbs';
 import { unboundTracks } from '../song/bindTrack';
 import { arrangementLengthTicks } from '../song/time';
-import type { Arrangement } from '../song/types';
+import type { Arrangement, AudioSource } from '../song/types';
 import type { CapturedNote } from '@openjammer/oj-protocol';
 import { captureResultToVerbs, recordBindings, trackRecordKind, wasmTapToCapturedNote, type RecordTrackBinding } from '../song/recording';
 import { logger } from '../utils/log';
@@ -175,6 +175,12 @@ export interface SongTransportDriver {
     click?: (on: boolean) => void;
     /** Count in this many bars before playing. Absent: this transport does not. */
     countIn?: (bars: 0 | 1 | 2) => void;
+    /**
+     * Make a sound dropped on a track (a library row's `blob:` constant, or
+     * a file) a source the song plays: the source, or why it cannot be, in
+     * words for the player. Absent: sounds cannot be dropped in.
+     */
+    bringSound?: (what: { blob: string; name?: string } | { file: File }) => Promise<AudioSource | string>;
 }
 
 let songTransport: SongTransportDriver | null = null;
@@ -187,6 +193,44 @@ export function setSongTransportDriver(driver: SongTransportDriver | null): void
 /** Whether another transport than the executor plays the song (on the core). */
 export function songTransportDriven(): boolean {
     return songTransport !== null;
+}
+
+/** Whether a sound can be dropped on a track: the song's transport takes one. */
+export function songTakesSounds(): boolean {
+    return Boolean(songTransport?.bringSound);
+}
+
+/**
+ * Drop a sound on a track at `tick`: it becomes a source of the song (unless
+ * the song has those bytes already) and a clip of it, as long as the sound,
+ * at the tempo there: one step of undo. Resolves to the clip made and the
+ * tick it ends on, or why it could not be, in words for the player.
+ */
+export async function dropSoundOnTrack(trackId: string, tick: number, what: { blob: string; name?: string } | { file: File }): Promise<{ clipId: string; endTick: number } | string> {
+    const driver = songTransport;
+    if (!driver?.bringSound) return 'Sounds are dropped into the song on the core.';
+    const source = await driver.bringSound(what);
+    const label = 'file' in what ? what.file.name : what.name ?? 'the sound';
+    if (typeof source === 'string') return `${label} could not go into the song: ${source}`;
+    const store = useArrangementStore.getState();
+    const arr = store.arrangement;
+    if (!arr || !arr.tracks.some((item) => (item.id ?? item.ref) === trackId)) return 'That track is gone.';
+    const map = buildTempoMap(arr);
+    const startTick = Math.max(0, Math.round(tick));
+    const seconds = source.frames / Math.max(1, source.sampleRate);
+    const endTick = sampleToTick(map, tickToSample(map, startTick) + seconds * map.sample_rate);
+    const lengthTick = Math.max(1, Math.round(endTick - startTick));
+    const clipId = store.mintId('clip');
+    const verbs: Verb[] = [];
+    if (!arr.sources?.[source.id]) verbs.push({ kind: 'addSource', source });
+    verbs.push({ kind: 'addClip', trackId, clip: { id: clipId, sourceId: source.id, startTick, lengthTick, name: source.name } });
+    useHistoryStore.getState().begin(`Bring in ${source.name}`, 'arrangement');
+    try {
+        store.apply(verbs);
+    } finally {
+        useHistoryStore.getState().commit();
+    }
+    return { clipId, endTick: startTick + lengthTick };
 }
 
 /** When the core transport's count-in, asked with the last play, is over (on `visualNow`'s clock). */

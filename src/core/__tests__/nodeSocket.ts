@@ -77,10 +77,16 @@ export class NodeSocket implements SocketLike {
 
     private frame(opcode: number, payload: Buffer): void {
         const mask = randomBytes(4);
-        const head =
-            payload.length < 126
-                ? Buffer.from([0x80 | opcode, 0x80 | payload.length])
-                : Buffer.from([0x80 | opcode, 0x80 | 126, payload.length >> 8, payload.length & 0xff]);
+        // Past 65,535 bytes the length takes eight bytes: two would cut it short.
+        let head: Buffer;
+        if (payload.length < 126) head = Buffer.from([0x80 | opcode, 0x80 | payload.length]);
+        else if (payload.length < 0x10000) head = Buffer.from([0x80 | opcode, 0x80 | 126, payload.length >> 8, payload.length & 0xff]);
+        else {
+            head = Buffer.alloc(10);
+            head[0] = 0x80 | opcode;
+            head[1] = 0x80 | 127;
+            head.writeBigUInt64BE(BigInt(payload.length), 2);
+        }
         const masked = Buffer.from(payload.map((byte, i) => byte ^ mask[i % 4]!));
         this.tcp.write(Buffer.concat([head, mask, masked]));
     }
