@@ -1,0 +1,199 @@
+/**
+ * The page's own project in the top bar (`?core=web` only): its name, which
+ * a click renames in place; a pill only when something is wrong (no engine,
+ * not saved, read only), with the reason on hover; and the versions, behind
+ * one button.
+ *
+ * Saving is never shown: every edit is written as it is taken, and the
+ * versions are taken by themselves. Words are kept to one or two on a
+ * control; anything longer is a hover hint.
+ */
+
+import { useEffect, useRef, useState } from 'react';
+import { Button, Chip, IconButton, Input, List, ListRow, StatusPill, Surface } from '@openjammer/oj-ui';
+import { inWebCore } from '../../core/coreSwitch';
+import { useCoreRuntime } from '../../core/coreRuntime';
+import { useWebProject } from '../../core/web/webProjectStore';
+import { versionLabel, versionTime } from '../../core/web/versionWords';
+import './WebProjectBar.css';
+
+const VersionsGlyph = () => (
+    <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false">
+        <path d="M2.2 8a5.8 5.8 0 1 0 1.7-4.1" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+        <path d="M1.8 1.9v2.6h2.6" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+        <path d="M8 4.8V8l2.2 1.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+);
+
+function ProjectName() {
+    const name = useWebProject((s) => s.name);
+    const actions = useWebProject((s) => s.actions);
+    const [editing, setEditing] = useState<string | null>(null);
+    if (!name) return null;
+    if (editing !== null) {
+        const done = (keep: boolean) => {
+            if (keep && editing.trim() && editing !== name) void actions?.rename(editing).catch((error: unknown) => console.warn('[core] the project was not renamed:', error));
+            setEditing(null);
+        };
+        return (
+            <form className="oj-web-project__rename" onSubmit={(event) => { event.preventDefault(); done(true); }}>
+                <Input
+                    aria-label="Project name"
+                    autoFocus
+                    value={editing}
+                    maxLength={80}
+                    onChange={(event) => setEditing(event.target.value)}
+                    onBlur={() => done(true)}
+                    onKeyDown={(event) => { if (event.key === 'Escape') done(false); }}
+                />
+            </form>
+        );
+    }
+    if (!actions) return <Chip className="oj-topbar__project" title={name}>{name}</Chip>;
+    return (
+        <button type="button" className="oj-web-project__name" title="Rename" data-testid="web-project-name" onClick={() => setEditing(name)}>
+            <Chip className="oj-topbar__project">{name}</Chip>
+        </button>
+    );
+}
+
+function Versions() {
+    const versions = useWebProject((s) => s.versions);
+    const actions = useWebProject((s) => s.actions);
+    const readOnly = useWebProject((s) => s.save === 'readonly');
+    const [open, setOpen] = useState(false);
+    const [chosen, setChosen] = useState<string | null>(null);
+    const [naming, setNaming] = useState<string | null>(null);
+    const [busy, setBusy] = useState(false);
+    const wrapRef = useRef<HTMLDivElement | null>(null);
+
+    useEffect(() => {
+        if (!open) return undefined;
+        const away = (event: PointerEvent) => {
+            if (wrapRef.current && !wrapRef.current.contains(event.target as Node)) setOpen(false);
+        };
+        const escape = (event: KeyboardEvent) => {
+            if (event.key === 'Escape') setOpen(false);
+        };
+        document.addEventListener('pointerdown', away);
+        document.addEventListener('keydown', escape);
+        return () => {
+            document.removeEventListener('pointerdown', away);
+            document.removeEventListener('keydown', escape);
+        };
+    }, [open]);
+
+    if (!actions || versions.length === 0) return null;
+
+    const back = (id: string) => {
+        setBusy(true);
+        actions
+            .back(id)
+            .catch((error: unknown) => console.warn('[core] could not go back to that version:', error))
+            .finally(() => {
+                setBusy(false);
+                setChosen(null);
+            });
+    };
+    const name = (id: string, text: string) => {
+        void actions.nameVersion(id, text).catch((error: unknown) => console.warn('[core] the version was not named:', error));
+        setNaming(null);
+    };
+
+    return (
+        <div className="oj-web-versions" ref={wrapRef}>
+            <IconButton label="Versions" title="Versions" icon={<VersionsGlyph />} aria-expanded={open} aria-haspopup="dialog" onClick={() => setOpen((v) => !v)} />
+            {open && (
+                <Surface elevation="overlay" radius="lg" className="oj-web-versions__panel" role="dialog" aria-label="Versions">
+                    <List aria-label="Versions" className="oj-web-versions__list">
+                        {versions.map((row, index) => {
+                            const selected = chosen === row.id;
+                            const label = versionLabel(row);
+                            return (
+                                <ListRow
+                                    key={row.id}
+                                    selected={selected}
+                                    current={index === 0}
+                                    tabIndex={0}
+                                    data-testid="web-version"
+                                    title={new Date(row.time).toLocaleString()}
+                                    onClick={() => setChosen(selected ? null : row.id)}
+                                    onKeyDown={(event) => {
+                                        if (event.key === 'Enter' && event.target === event.currentTarget) setChosen(selected ? null : row.id);
+                                    }}
+                                    actions={selected && naming === null ? (
+                                        <>
+                                            {index > 0 && (
+                                                <Button variant="primary" disabled={busy || readOnly} title={readOnly ? 'Open in another tab' : undefined} onClick={(event) => { event.stopPropagation(); back(row.id); }}>
+                                                    Go back
+                                                </Button>
+                                            )}
+                                            <Button variant="secondary" disabled={readOnly} onClick={(event) => { event.stopPropagation(); setNaming(row.name ?? ''); }}>
+                                                Name
+                                            </Button>
+                                        </>
+                                    ) : undefined}
+                                >
+                                    <span className="oj-web-versions__time">{versionTime(row.time)}</span>
+                                    {selected && naming !== null ? (
+                                        <form className="oj-web-versions__naming" onSubmit={(event) => { event.preventDefault(); name(row.id, naming); }} onClick={(event) => event.stopPropagation()}>
+                                            <Input aria-label="Version name" autoFocus value={naming} maxLength={60} onChange={(event) => setNaming(event.target.value)} onKeyDown={(event) => { if (event.key === 'Escape') { event.stopPropagation(); setNaming(null); } }} />
+                                        </form>
+                                    ) : (
+                                        <span className="oj-web-versions__what">
+                                            {row.name ? <strong>{row.name}</strong> : null}
+                                            <span className={row.name ? 'oj-web-versions__summary' : undefined}>{label}</span>
+                                        </span>
+                                    )}
+                                </ListRow>
+                            );
+                        })}
+                    </List>
+                </Surface>
+            )}
+        </div>
+    );
+}
+
+/** The engine in the page did not start: two words; why is said in the console, for whoever runs the site. */
+function EnginePill() {
+    const status = useCoreRuntime((s) => s.status);
+    if (status !== 'closed' && status !== 'refused') return null;
+    return (
+        <StatusPill status="bad" title="The engine did not start" data-testid="web-engine-pill">
+            No engine
+        </StatusPill>
+    );
+}
+
+function SavePill() {
+    const save = useWebProject((s) => s.save);
+    const why = useWebProject((s) => s.why);
+    if (save === 'unsaved') {
+        return (
+            <StatusPill status="warn" title={why ? `Not saved: ${why}` : 'Not saved'} data-testid="web-save-pill">
+                Not saved
+            </StatusPill>
+        );
+    }
+    if (save === 'readonly') {
+        return (
+            <StatusPill status="warn" title="Open in another tab" data-testid="web-save-pill">
+                Read only
+            </StatusPill>
+        );
+    }
+    return null;
+}
+
+export function WebProjectBar() {
+    if (!inWebCore()) return null;
+    return (
+        <span className="oj-web-project">
+            <EnginePill />
+            <SavePill />
+            <ProjectName />
+            <Versions />
+        </span>
+    );
+}

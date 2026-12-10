@@ -38,6 +38,8 @@ export interface Door {
     leave(): void;
 }
 
+import { stampsOf, type Stamped } from './webLog';
+
 /** The protocol version, as in `hello oj 1`. */
 const VERSION = 1;
 /** The heads of an op line, of the patch or (after `layout `) of the layout. */
@@ -46,6 +48,37 @@ const OP = /^(node|del|wire|unwire|set|unset|kind) /;
 export const WATCH_HZ = 30;
 /** How often what the running patch said (`told`) is passed on, in Hz. */
 export const TOLD_HZ = 10;
+
+/** What a project open in another tab answers to an edit. */
+export const READ_ONLY = 'read only: this project is open in another tab';
+
+/** How a hub keeps its project. */
+export interface HubOptions {
+    /** The project is open in another tab: every edit is refused. */
+    readOnly?: boolean;
+    /** The stamped lines of each edit taken, to be kept in the project's log. */
+    keep?: (stamped: Stamped) => void;
+    /** Runs after each edit taken. */
+    edited?: () => void;
+    /** Runs before an edit of the patch that takes something away (a node deleted, a kind changed). */
+    before?: () => void;
+}
+
+/** An edit that takes something away, which the version history keeps the project from before. */
+const DESTRUCTIVE = /^(del|kind) /;
+
+/** The patch and its layout as text the engine loads: its `is` and `at` lines with their word taken off. */
+export function snapshotOf(engine: Engine): { patch: string; layout: string } {
+    const text = (answer: string, word: string) =>
+        answer
+            .split('\n')
+            .filter((l) => l.startsWith(`${word} `))
+            .map((l) => `${l.slice(word.length + 1)}\n`)
+            .join('');
+    return { patch: text(engine.say('patch'), 'is'), layout: text(engine.say('layout'), 'at') };
+}
+
+const isStamp = (line: string) => line.startsWith('stamped ') || line.startsWith('layout stamped ');
 
 interface Client {
     send(text: string): void;
@@ -72,20 +105,24 @@ export class WebHub {
     private sinceWatch = 0;
     private sinceTold = 0;
 
+    private readonly engine: Engine;
+    private readonly word: string;
+    private readonly sound: () => WebSound;
+    private readonly options: HubOptions;
+
     /**
      * @param engine the engine, with the patch already loaded and running
      * @param word what a client must greet with: the page makes one up, as a
      *   served engine does, so a stray port cannot talk to it
      * @param sound what `audio` says, read when asked
+     * @param options a project open elsewhere (`readOnly`), where the stamps
+     *   of each edit go to be kept (`keep`), and what follows an edit (`edited`)
      */
-    private readonly engine: Engine;
-    private readonly word: string;
-    private readonly sound: () => WebSound;
-
-    constructor(engine: Engine, word: string, sound: () => WebSound) {
+    constructor(engine: Engine, word: string, sound: () => WebSound, options: HubOptions = {}) {
         this.engine = engine;
         this.word = word;
         this.sound = sound;
+        this.options = options;
     }
 
     /** A client connects: `send` carries lines to it, `close` ends its port. */
@@ -156,8 +193,9 @@ export class WebHub {
                 if (words.length === 1) return this.engine.say(line);
                 break;
             case 'layout':
-                // `layout` lists the layout; `layout check` and `layout tidy` are the engine's.
-                if (words.length === 1 || (words.length === 2 && (words[1] === 'check' || words[1] === 'tidy'))) return this.engine.say(line);
+                // `layout` lists the layout and `layout check` checks it; `layout tidy` is an edit.
+                if (words.length === 1 || (words.length === 2 && words[1] === 'check')) return this.engine.say(line);
+                if (words.length === 2 && words[1] === 'tidy') return this.tidy();
                 break;
             case 'kinds':
                 if (words.length === 1) return this.kinds();
@@ -195,6 +233,8 @@ export class WebHub {
      * as a served engine tells it. The answer keeps the `undo` lines.
      */
     private edit(line: string, layout: boolean): string {
+        if (this.options.readOnly) return refusal(READ_ONLY);
+        if (!layout && DESTRUCTIVE.test(line)) this.options.before?.();
         const { lines, ok } = body(this.engine.say(line));
         if (!ok) return [...lines, 'refused'].join('\n');
         const head = layout ? 'layout' : 'op';
@@ -203,10 +243,45 @@ export class WebHub {
         for (const said of lines) {
             // A dropped port is said as an op of its own.
             if (said.startsWith('op ')) this.tellAll(layout ? `layout ${said.slice(3)}` : said);
-            // Stamps are for merging, which this door does not offer yet.
-            else if (!said.startsWith('stamped ')) answer.push(said);
+            else if (!isStamp(said)) answer.push(said);
         }
+        this.took(lines);
         return [...answer, 'ok'].join('\n');
+    }
+
+    /** `layout tidy`: a place for every node that has none, told to everyone as layout ops. */
+    private tidy(): string {
+        if (this.options.readOnly) return refusal(READ_ONLY);
+        const { lines, ok } = body(this.engine.say('layout tidy'));
+        if (!ok) return [...lines, 'refused'].join('\n');
+        for (const said of lines) if (said.startsWith('layout ') && !isStamp(said)) this.tellAll(said);
+        this.took(lines);
+        return 'ok';
+    }
+
+    /**
+     * Put the patch and its layout back as a version holds them, as one edit:
+     * the engine stamps what changed, and every client is told to read the
+     * patch again (`reloaded`). Returns why it could not, or null.
+     */
+    restore(patch: string, layout: string): string | null {
+        if (this.options.readOnly) return READ_ONLY;
+        const loaded = this.engine.say(`load\n${patch}`);
+        const lines = loaded.split('\n');
+        if (lines[lines.length - 1] !== 'ok') return lines.filter((l) => l.startsWith('why ')).map((l) => l.slice(4)).join('; ') || 'the engine refused it';
+        const placed = this.engine.say(`layout load\n${layout}`).split('\n');
+        // A layout that no longer fits is left as it is: the canvas places what has no place.
+        if (placed[placed.length - 1] === 'ok') lines.push(...placed);
+        this.took(lines);
+        this.tellAll('reloaded');
+        return null;
+    }
+
+    /** An edit was taken: its stamps go to be kept, and whoever follows edits hears of it. */
+    private took(lines: readonly string[]): void {
+        const stamped = stampsOf(lines);
+        if (stamped.patch.length || stamped.layout.length) this.options.keep?.(stamped);
+        this.options.edited?.();
     }
 
     /** The kinds as a served engine says them. Every kind in a page came with it, so each is shipped. */

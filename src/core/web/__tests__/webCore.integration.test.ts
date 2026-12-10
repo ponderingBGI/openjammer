@@ -14,8 +14,10 @@ import { CoreSession } from '../../CoreSession';
 import { skipWithoutOj } from '../../__tests__/ojBinary';
 import { PortSocket } from '../portSocket';
 import { loadBundle, type Fetcher } from '../webAssets';
-import { WebHub, servePort, type WebSound } from '../webDoor';
+import { bootProject, type ProjectStart } from '../webBoot';
+import { WebHub, servePort, snapshotOf, type HubOptions, type WebSound } from '../webDoor';
 import { BLOCK, WebEngine } from '../webEngine';
+import { logText, readLog, type Stamped } from '../webLog';
 
 const STAGED = join(process.cwd(), 'public', 'core-web');
 const skip = skipWithoutOj(existsSync(join(STAGED, 'index.json')), 'the engine for a page: stage it with `bun run build:core-web`');
@@ -39,14 +41,25 @@ afterEach(() => {
     for (const session of sessions.splice(0)) session.close();
 });
 
-/** The example, running, and a session on it. */
-async function start(): Promise<{ engine: WebEngine; hub: WebHub; session: CoreSession }> {
-    const bundle = await loadBundle('staged:/', 'wobble', files);
+/** An engine that knows the shipped kinds, with a project brought up as the page brings it up. */
+let staged: ReturnType<typeof loadBundle> | null = null;
+
+async function bootEngine(start: ProjectStart | null, peer = 'page-a') {
+    // Read and checked once: an engine is made of the same bytes each time.
+    const bundle = await (staged ??= loadBundle('staged:/', 'wobble', files));
     const engine = new WebEngine(bundle.engine);
     expect(engine.loadKinds(bundle.kinds)).toEqual([]);
-    expect(engine.say(`load\n${bundle.patch}`)).toBe('ok');
-    expect(engine.say(`run ${RATE}`)).toBe('ok');
-    const hub = new WebHub(engine, 'word', () => SOUND);
+    const booted = bootProject(engine, start ?? { patch: bundle.patch }, peer, RATE);
+    return { engine, booted, bundle };
+}
+
+/** The example, running, and a session on it; what the door keeps goes to `kept`. */
+async function start(begin: ProjectStart | null = null, options: HubOptions = {}): Promise<{ engine: WebEngine; hub: WebHub; session: CoreSession; kept: Stamped[] }> {
+    const { engine, booted } = await bootEngine(begin);
+    expect(booted.problems).toEqual([]);
+    expect(booted.running).toBe(true);
+    const kept: Stamped[] = [booted.stamped];
+    const hub = new WebHub(engine, 'word', () => SOUND, { keep: (stamped) => kept.push(stamped), ...options });
     const session = new CoreSession({
         url: 'page:',
         word: 'word',
@@ -59,8 +72,11 @@ async function start(): Promise<{ engine: WebEngine; hub: WebHub; session: CoreS
     });
     sessions.push(session);
     await session.connect();
-    return { engine, hub, session };
+    return { engine, hub, session, kept };
 }
+
+/** The log a page would have written. */
+const logOf = (kept: readonly Stamped[]) => kept.map(logText).join('');
 
 /** The loudest sample of `blocks` blocks. */
 function loudest(engine: WebEngine, blocks: number): number {
@@ -124,5 +140,76 @@ describe.skipIf(skip)('the engine in a page', () => {
         const answer = await session.request('song');
         expect(answer.ok).toBe(false);
         expect(answer.reasons[0]).toMatch(/does not do 'song' yet/);
+    });
+
+    it('keeps every edit in a log that brings the patch and its layout back in a new engine', async () => {
+        const { engine, session, kept } = await start();
+        expect((await session.edit(['set osc.level 0.1'])).ok).toBe(true);
+        expect((await session.edit(['layout node osc place x=300 y=40'])).ok).toBe(true);
+        expect((await session.edit(['del sweep'])).ok).toBe(true);
+        const was = snapshotOf(engine);
+
+        const again = await bootEngine({ log: readLog(logOf(kept)) }, 'page-b');
+        expect(again.booted.problems).toEqual([]);
+        expect(again.booted.running).toBe(true);
+        expect(snapshotOf(again.engine)).toEqual(was);
+        expect(was.layout).toContain('osc place x=300 y=40');
+        expect(was.patch).not.toContain('sweep');
+    });
+
+    it('opens a project whose last write was cut short anywhere, as it was at some edit', async () => {
+        const { session, kept } = await start();
+        await session.edit(['set osc.level 0.2']);
+        await session.edit(['layout node lp place x=10 y=10']);
+        await session.edit(['set lfo.rate 2']);
+        const full = new TextEncoder().encode(logOf(kept));
+        const whole = readLog(new TextDecoder().decode(full));
+        const lines = whole.patch.length + whole.layout.length;
+        // At every byte, what is read is whole lines of what was written, from the start.
+        const cuts: number[] = [];
+        for (let cut = 0; cut <= full.length; cut++) {
+            const read = readLog(new TextDecoder().decode(full.slice(0, cut)));
+            expect(whole.patch.slice(0, read.patch.length)).toEqual(read.patch);
+            expect(whole.layout.slice(0, read.layout.length)).toEqual(read.layout);
+            // The engine is tried at each line's end, just after it, and 20 bytes before it.
+            if (full[cut] === 10 || full[cut - 1] === 10 || full[cut + 20] === 10) cuts.push(cut);
+        }
+        const states = new Set<string>();
+        for (const cut of cuts) {
+            const { engine, booted } = await bootEngine({ log: readLog(new TextDecoder().decode(full.slice(0, cut))) }, 'page-c');
+            // Nothing a cut leaves is refused.
+            expect(booted.problems).toEqual([]);
+            states.add(JSON.stringify(snapshotOf(engine)));
+        }
+        // Every state read is one the project had: at most one a line, and the empty start.
+        expect(states.size).toBeLessThanOrEqual(lines + 1);
+        expect(states.size).toBeGreaterThan(3);
+    });
+
+    it('goes back to a snapshot as one edit, keeps it, and tells everyone to read the patch again', async () => {
+        const { engine, hub, session, kept } = await start();
+        const before = snapshotOf(engine);
+        await session.edit(['set osc.level 0']);
+        await session.edit(['layout node osc place x=500 y=500']);
+        let reloaded = 0;
+        session.on('reloaded', () => reloaded++);
+        expect(hub.restore(before.patch, before.layout)).toBeNull();
+        expect(snapshotOf(engine)).toEqual(before);
+        await expect.poll(() => reloaded).toBe(1);
+        await expect.poll(() => session.patch.nodes.get('osc')?.sets.get('level')).toBe('0.4');
+        // The step back is in the log: a new engine reading it is back too.
+        const again = await bootEngine({ log: readLog(logOf(kept)) }, 'page-d');
+        expect(snapshotOf(again.engine)).toEqual(before);
+    });
+
+    it('refuses every edit and every step back in a project open in another tab', async () => {
+        const { engine, hub, session, kept } = await start(null, { readOnly: true });
+        const was = snapshotOf(engine);
+        const edit = await session.edit(['set osc.level 0']);
+        expect(edit.ok).toBe(false);
+        expect(edit.reasons.join(' ')).toMatch(/read only/);
+        expect(hub.restore('', '')).toMatch(/read only/);
+        expect(snapshotOf(engine)).toEqual(was);
+        expect(kept.slice(1)).toEqual([]);
     });
 });

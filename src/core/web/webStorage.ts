@@ -1,0 +1,168 @@
+/**
+ * Where the page keeps its projects: the origin private file system (OPFS),
+ * one folder a project, named by an id this page makes (`p` and 16 hex
+ * digits), never by its name or by anything a patch says. A project's folder
+ * holds `meta.json` (its name and when it was made and last opened), `log`
+ * (its stamped lines, `webLog.ts`) and `versions.json` (its version history,
+ * `../versions.ts`).
+ *
+ * Every write goes through `createWritable`, which writes beside the file and
+ * puts it in place on `close`: a tab closed or a page that crashes in the
+ * middle of a write leaves the file as it was before that write.
+ */
+
+/** A project as the page lists it. */
+export interface ProjectMeta {
+    id: string;
+    name: string;
+    created: number;
+    opened: number;
+}
+
+/** What the page needs of its storage: OPFS, or a stand-in in tests. */
+export interface ProjectStorage {
+    /** Every project, the last opened first. */
+    list(): Promise<ProjectMeta[]>;
+    /** A new, empty project. */
+    create(name: string): Promise<ProjectMeta>;
+    /** Say a project was opened now. */
+    touch(meta: ProjectMeta): Promise<ProjectMeta>;
+    /** A project's log, as text. */
+    read(id: string): Promise<string>;
+    /** Add whole lines to a project's log: all of them, or (when it throws) none. */
+    append(id: string, text: string): Promise<void>;
+    /** Replace a project's log, whole or (when it throws) not at all. */
+    rewrite(id: string, text: string): Promise<void>;
+    /** Give a project another name. */
+    rename(meta: ProjectMeta, name: string): Promise<ProjectMeta>;
+    /** A project's kept versions, as text (`../versions.ts`); empty when there are none. */
+    readVersions(id: string): Promise<string>;
+    /** Replace a project's kept versions, whole or (when it throws) not at all. */
+    writeVersions(id: string, text: string): Promise<void>;
+}
+
+const ID = /^p[0-9a-f]{16}$/;
+const ROOT = 'openjammer-core';
+const PROJECTS = 'projects';
+/** The longest name kept. */
+const NAME_MAX = 80;
+
+/** Whether a word is a project's id, as this page makes them. */
+export function isProjectId(id: string): boolean {
+    return ID.test(id);
+}
+
+/** A new project id. */
+export function newProjectId(): string {
+    const bytes = new Uint8Array(8);
+    crypto.getRandomValues(bytes);
+    return `p${[...bytes].map((b) => b.toString(16).padStart(2, '0')).join('')}`;
+}
+
+/** A name as it is kept: one line, no control characters, not too long, never empty. */
+export function cleanName(name: string): string {
+    // eslint-disable-next-line no-control-regex
+    const clean = name.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, NAME_MAX).trim();
+    return clean || 'Untitled song';
+}
+
+function readMeta(id: string, text: string): ProjectMeta | null {
+    try {
+        const meta = JSON.parse(text) as Partial<ProjectMeta>;
+        if (typeof meta.name !== 'string') return null;
+        const time = (t: unknown) => (typeof t === 'number' && Number.isFinite(t) ? t : 0);
+        return { id, name: cleanName(meta.name), created: time(meta.created), opened: time(meta.opened) };
+    } catch {
+        return null;
+    }
+}
+
+/** Newest opened first; the newest made breaks a tie. */
+export function byOpened(a: ProjectMeta, b: ProjectMeta): number {
+    return b.opened - a.opened || b.created - a.created;
+}
+
+/** The page's OPFS, or why it cannot be had (a private window, storage turned off). */
+export async function opfsStorage(): Promise<ProjectStorage> {
+    const storage = (globalThis.navigator as Navigator | undefined)?.storage;
+    if (!storage?.getDirectory) throw new Error('this browser keeps no files for a page');
+    const root = await storage.getDirectory();
+    const projects = await (await root.getDirectoryHandle(ROOT, { create: true })).getDirectoryHandle(PROJECTS, { create: true });
+    // A file is written whole or not at all; a browser without that cannot keep a project safely.
+    const probe = await projects.getFileHandle('.probe', { create: true });
+    if (typeof (probe as { createWritable?: unknown }).createWritable !== 'function') throw new Error('this browser cannot write a page’s files safely');
+
+    const folder = (id: string, create = false) => {
+        if (!isProjectId(id)) throw new Error('not a project of this page');
+        return projects.getDirectoryHandle(id, { create });
+    };
+    const write = async (file: FileSystemFileHandle, text: string, append: boolean) => {
+        const writable = await file.createWritable({ keepExistingData: append });
+        try {
+            if (append) await writable.seek((await file.getFile()).size);
+            await writable.write(text);
+            await writable.close();
+        } catch (error) {
+            // Nothing of this write is put in place.
+            await writable.abort().catch(() => undefined);
+            throw error;
+        }
+    };
+    const putMeta = async (meta: ProjectMeta) => {
+        const dir = await folder(meta.id, true);
+        await write(await dir.getFileHandle('meta.json', { create: true }), JSON.stringify({ name: meta.name, created: meta.created, opened: meta.opened }), false);
+        return meta;
+    };
+
+    return {
+        async list() {
+            const found: ProjectMeta[] = [];
+            for await (const [id, handle] of (projects as unknown as { entries(): AsyncIterable<[string, FileSystemHandle]> }).entries()) {
+                if (handle.kind !== 'directory' || !isProjectId(id)) continue;
+                try {
+                    const file = await (handle as FileSystemDirectoryHandle).getFileHandle('meta.json');
+                    const meta = readMeta(id, await (await file.getFile()).text());
+                    if (meta) found.push(meta);
+                } catch {
+                    // A folder without its name is not listed.
+                }
+            }
+            return found.sort(byOpened);
+        },
+        async create(name) {
+            const now = Date.now();
+            const meta = await putMeta({ id: newProjectId(), name: cleanName(name), created: now, opened: now });
+            const dir = await folder(meta.id);
+            await dir.getFileHandle('log', { create: true });
+            return meta;
+        },
+        touch: (meta) => putMeta({ ...meta, opened: Date.now() }),
+        async read(id) {
+            const dir = await folder(id);
+            const file = await dir.getFileHandle('log', { create: true });
+            return (await file.getFile()).text();
+        },
+        async append(id, text) {
+            if (!text) return;
+            const dir = await folder(id);
+            await write(await dir.getFileHandle('log', { create: true }), text, true);
+        },
+        async rewrite(id, text) {
+            const dir = await folder(id);
+            await write(await dir.getFileHandle('log', { create: true }), text, false);
+        },
+        rename: (meta, name) => putMeta({ ...meta, name: cleanName(name) }),
+        async readVersions(id) {
+            const dir = await folder(id);
+            try {
+                return await (await (await dir.getFileHandle('versions.json')).getFile()).text();
+            } catch {
+                return '';
+            }
+        },
+        async writeVersions(id, text) {
+            const dir = await folder(id);
+            await write(await dir.getFileHandle('versions.json', { create: true }), text, false);
+        },
+    };
+}

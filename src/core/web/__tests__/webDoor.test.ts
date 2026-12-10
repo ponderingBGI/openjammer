@@ -4,7 +4,8 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { TOLD_HZ, WATCH_HZ, WebHub, type Engine, type WebSound } from '../webDoor';
+import { READ_ONLY, TOLD_HZ, WATCH_HZ, WebHub, snapshotOf, type Engine, type WebSound } from '../webDoor';
+import type { Stamped } from '../webLog';
 
 /** An engine that answers from a table and remembers what it was asked. */
 function engine(answers: Record<string, string | (() => string)>): Engine & { asked: string[] } {
@@ -13,7 +14,7 @@ function engine(answers: Record<string, string | (() => string)>): Engine & { as
         asked,
         say(text) {
             asked.push(text);
-            const answer = answers[text] ?? answers[text.split(' ')[0]!];
+            const answer = answers[text] ?? answers[text.split(/\s/)[0]!];
             if (answer === undefined) return `why not in the table: ${text}\nrefused`;
             return typeof answer === 'function' ? answer() : answer;
         },
@@ -158,5 +159,80 @@ describe('WebHub', () => {
         expect(a.closed()).toBe(true);
         b.say('set a.b 1');
         expect(a.heard).toEqual(['ok oj 1']);
+    });
+
+    it('gives the stamps of each edit to be kept, and none of them to a client', () => {
+        const kept: Stamped[] = [];
+        let edited = 0;
+        const hub = new WebHub(engine({ set: 'undo set osc.level 0.4\nstamped 1@p set osc.level 0\nok', layout: 'undo layout del osc\nlayout stamped 2@p node osc place x=1 y=2\nok' }), 'w', () => SOUND, {
+            keep: (stamped) => kept.push(stamped),
+            edited: () => edited++,
+        });
+        const a = client(hub);
+        a.say('set osc.level 0');
+        a.say('layout node osc place x=1 y=2');
+        expect(a.heard.join('\n')).not.toMatch(/stamped/);
+        expect(kept).toEqual([
+            { patch: ['1@p set osc.level 0'], layout: [] },
+            { patch: [], layout: ['2@p node osc place x=1 y=2'] },
+        ]);
+        expect(edited).toBe(2);
+    });
+
+    it('refuses every edit of a project open in another tab, and asks the engine nothing', () => {
+        const table = engine({ set: 'undo set osc.level 0.4\nok', patch: 'is node osc audio.saw\nok' });
+        const hub = new WebHub(table, 'w', () => SOUND, { readOnly: true });
+        const a = client(hub);
+        a.say('set osc.level 0');
+        a.say('layout tidy');
+        a.say('patch');
+        expect(a.heard.slice(1)).toEqual([`why ${READ_ONLY}`, 'refused', `why ${READ_ONLY}`, 'refused', 'is node osc audio.saw', 'ok']);
+        expect(table.asked).toEqual(['patch']);
+        expect(hub.restore('node a audio.saw\n', '')).toBe(READ_ONLY);
+    });
+
+    it('lets the project be kept from before an edit that takes something away', () => {
+        const order: string[] = [];
+        const table = engine({ del: () => (order.push('del'), 'undo node osc audio.saw\nok'), set: () => (order.push('set'), 'ok') });
+        const hub = new WebHub(table, 'w', () => SOUND, { before: () => order.push('before') });
+        const a = client(hub);
+        a.say('set osc.level 0');
+        a.say('del osc');
+        a.say('layout del osc');
+        expect(order).toEqual(['set', 'before', 'del']);
+    });
+
+    it('lays out what has no place as an edit, told to everyone', () => {
+        const kept: Stamped[] = [];
+        const hub = new WebHub(engine({ 'layout tidy': 'layout node osc place x=0 y=0\nlayout stamped 1@p node osc place x=0 y=0\nok' }), 'w', () => SOUND, { keep: (s) => kept.push(s) });
+        const a = client(hub);
+        const b = client(hub);
+        a.say('layout tidy');
+        expect(a.heard.slice(1)).toEqual(['layout node osc place x=0 y=0', 'ok']);
+        expect(b.heard.slice(1)).toEqual(['layout node osc place x=0 y=0']);
+        expect(kept).toEqual([{ patch: [], layout: ['1@p node osc place x=0 y=0'] }]);
+    });
+
+    it('goes back to a snapshot as an edit, and tells everyone to read the patch again', () => {
+        const kept: Stamped[] = [];
+        const table = engine({ load: 'stamped 1@p set osc.level 0.4\nok', layout: 'layout stamped 2@p node osc place x=0 y=0\nok' });
+        const hub = new WebHub(table, 'w', () => SOUND, { keep: (s) => kept.push(s) });
+        const a = client(hub);
+        expect(hub.restore('node osc audio.saw level=0.4\n', 'node osc place x=0 y=0\n')).toBeNull();
+        expect(table.asked).toEqual(['load\nnode osc audio.saw level=0.4\n', 'layout load\nnode osc place x=0 y=0\n']);
+        expect(a.heard.slice(1)).toEqual(['reloaded']);
+        expect(kept).toEqual([{ patch: ['1@p set osc.level 0.4'], layout: ['2@p node osc place x=0 y=0'] }]);
+    });
+
+    it('says why a snapshot was not taken back, and keeps nothing', () => {
+        const kept: Stamped[] = [];
+        const hub = new WebHub(engine({ load: 'why unknown kind audio.gone\nrefused' }), 'w', () => SOUND, { keep: (s) => kept.push(s) });
+        expect(hub.restore('node a audio.gone\n', '')).toBe('unknown kind audio.gone');
+        expect(kept).toEqual([]);
+    });
+
+    it('reads a snapshot as text the engine loads', () => {
+        const table = engine({ patch: 'is node osc audio.saw\nis set osc.level 0.4\nok', layout: 'at node osc place x=1 y=2\nok' });
+        expect(snapshotOf(table)).toEqual({ patch: 'node osc audio.saw\nset osc.level 0.4\n', layout: 'node osc place x=1 y=2\n' });
     });
 });

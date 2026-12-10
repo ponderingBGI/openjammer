@@ -804,11 +804,11 @@ say("layout tidy");                  // a place for every node
 |---|---|
 | `kind`, with a manifest after the first line | the kind is known from now on |
 | `load`, with a patch after the first line | the patch is this one |
-| an op | `undo <op>` lines, and with a peer name a `stamped <line>` |
+| an op | `undo <op>` lines, and with a peer name a `stamped <line>` (`layout stamped <line>` for an op of the layout, as `oj serve` says it) |
 | `patch`, `check` | the patch as `is <op>` lines; `ok` when it compiles |
 | `kinds` | a `kind <json>` line for each kind known, as `oj serve` says them, without where it lies or whether it was shipped |
 | `peer <name>` | ops are stamped from now on, and what is loaded is stamped now |
-| `merge`, with stamped ops after the first line | `op <op>` for each change, and `problem <reason>` lines if the patch does not compile now |
+| `merge`, with stamped ops after the first line (each may start with `stamped ` or `layout stamped `) | `op <op>` for each change, and `problem <reason>` lines if the patch does not compile now |
 | `log` | every stamped op as a `stamped <line>` |
 | `layout` before `load`, an op, `patch`, `check`, `merge`, `log` or `tidy` | the same for the layout, which lists as `at <op>` lines |
 

@@ -16,10 +16,10 @@
 //! |---|---|
 //! | `kind` with a manifest as its body | the kind is known from now on |
 //! | `load` with a patch as its body | the patch is this one |
-//! | an op | `undo <op>` lines; with a peer name also `stamped <line>` |
+//! | an op | `undo <op>` lines; with a peer name also `stamped <line>` (`layout stamped <line>` for the layout) |
 //! | `patch` | the patch as `is <op>` lines |
 //! | `check` | `ok` when the patch compiles |
-//! | `peer <name>` | ops are stamped from now on; what is loaded is stamped as `stamped <line>` lines |
+//! | `peer <name>` | ops are stamped from now on; what is loaded is stamped as `stamped <line>` and `layout stamped <line>` lines |
 //! | `merge` with stamped ops as its body | `op <op>` for each change to the patch, `problem <reason>` if it does not compile now |
 //! | `log` | every stamped op as a `stamped <line>` |
 //! | `layout` and then any of the above but `kind` and `peer` | the same for the layout, which lists as `at <op>` lines |
@@ -356,7 +356,10 @@ impl Session {
         let stamp = self.clock.as_mut()?.tick(now);
         let doc = &mut self.side(layout).doc;
         let stamped = doc.stamp(op, stamp);
-        let line = format!("stamped {stamped}");
+        // The layout's are said as a served engine says them, so a page that
+        // keeps a log knows which side each belongs to.
+        let side = if layout { "layout " } else { "" };
+        let line = format!("{side}stamped {stamped}");
         doc.merge(stamped);
         Some(line)
     }
@@ -406,6 +409,7 @@ impl Session {
         let mut errors = Vec::new();
         let mut taken = Vec::new();
         for (i, line) in body.lines().enumerate() {
+            let line = line.strip_prefix("layout ").unwrap_or(line);
             let line = line.strip_prefix("stamped ").unwrap_or(line);
             match Stamped::parse(line) {
                 Ok(Some(stamped)) => taken.push(stamped),
@@ -576,6 +580,54 @@ mod tests {
             calls += (todo[0] == 2) as usize;
         }
         calls
+    }
+
+    #[test]
+    fn a_kept_log_of_both_sides_brings_the_patch_and_its_layout_back() {
+        let mut first = session();
+        assert_eq!(
+            first.say(
+                "load\nnode osc audio.saw\nnode out audio.out\nwire osc.audio -> out.audio",
+                1
+            ),
+            "ok"
+        );
+        // What was loaded is this peer's work, each line on its own side.
+        let mut kept: Vec<String> = first
+            .say("peer one", 2)
+            .lines()
+            .map(str::to_string)
+            .collect();
+        kept.extend(
+            first
+                .say("layout node osc place x=10 y=20", 3)
+                .lines()
+                .map(str::to_string),
+        );
+        kept.extend(first.say("set osc.freq 330", 4).lines().map(str::to_string));
+        let patch: Vec<&str> = kept
+            .iter()
+            .filter(|l| l.starts_with("stamped "))
+            .map(String::as_str)
+            .collect();
+        let layout: Vec<&str> = kept
+            .iter()
+            .filter(|l| l.starts_with("layout stamped "))
+            .map(String::as_str)
+            .collect();
+        assert_eq!(patch.len(), 4);
+        assert_eq!(layout.len(), 1);
+
+        let mut again = session();
+        assert_eq!(again.say("peer two", 5), "ok");
+        assert!(again
+            .say(&format!("merge\n{}", patch.join("\n")), 6)
+            .ends_with("ok"));
+        assert!(again
+            .say(&format!("layout merge\n{}", layout.join("\n")), 7)
+            .ends_with("ok"));
+        assert_eq!(again.say("patch", 8), first.say("patch", 8));
+        assert_eq!(again.say("layout", 8), "at node osc place x=10 y=20\nok");
     }
 
     #[test]

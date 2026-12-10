@@ -12,15 +12,22 @@
  * worklet when the page is cross-origin isolated, without a word.
  *
  * Messages on the node's port, from the main thread:
- *   { type: 'boot', engine, kinds, patch, word, latencyMs }
+ *   { type: 'boot', engine, kinds, start, peer, readOnly, word, latencyMs }
  *   { type: 'connect', port }    a client's port; its lines go through a door
  *   { type: 'sound', running, latencyMs }
+ *   { type: 'snapshot', ask }    the patch and layout now, for a version
+ *   { type: 'restore', ask, patch, layout }    go back to a version, as an edit
  * and to it:
- *   { type: 'booted', problems } | { type: 'failed', reasons }
+ *   { type: 'booted', problems, stamped } | { type: 'failed', reasons }
+ *   { type: 'keep', stamped }    an edit's stamped lines, to append to the project's log
+ *   { type: 'snapshot', ask, patch, layout }    the answer to `snapshot`; with
+ *                                no `ask`, the project just before a destructive edit
+ *   { type: 'restored', ask, why }    the answer to `restore`; `why` is null when it was done
  */
 
-import { WebHub, servePort } from './webDoor';
-import { BLOCK, WebEngine, reasons, type WebKind } from './webEngine';
+import { bootProject, type ProjectStart } from './webBoot';
+import { WebHub, servePort, snapshotOf } from './webDoor';
+import { BLOCK, WebEngine, type WebKind } from './webEngine';
 
 /**
  * The AudioWorklet's own globals, read from the scope rather than declared
@@ -37,12 +44,22 @@ interface Boot {
     type: 'boot';
     engine: ArrayBuffer;
     kinds: WebKind[];
-    patch: string;
+    start: ProjectStart;
+    peer: string;
+    readOnly: boolean;
     word: string;
     latencyMs: number;
 }
 
-type Message = Boot | { type: 'connect'; port: MessagePort } | { type: 'sound'; running: boolean; latencyMs: number };
+type Message =
+    | Boot
+    | { type: 'connect'; port: MessagePort }
+    | { type: 'sound'; running: boolean; latencyMs: number }
+    | { type: 'snapshot'; ask: number }
+    | { type: 'restore'; ask: number; patch: string; layout: string };
+
+/** A destructive edit keeps the project from before it at most this often, so one delete of many nodes is one version. */
+const BEFORE_EVERY_MS = 5_000;
 
 class OjWebProcessor extends scope.AudioWorkletProcessor {
     private engine: WebEngine | null = null;
@@ -66,6 +83,11 @@ class OjWebProcessor extends scope.AudioWorkletProcessor {
             this.running = data.running;
             this.latencyMs = data.latencyMs;
             if (changed) this.hub?.soundChanged();
+        } else if (data.type === 'snapshot') {
+            if (this.engine) this.port.postMessage({ type: 'snapshot', ask: data.ask, ...snapshotOf(this.engine) });
+        } else if (data.type === 'restore') {
+            const why = this.hub ? this.hub.restore(data.patch, data.layout) : 'the engine is not up';
+            this.port.postMessage({ type: 'restored', ask: data.ask, why });
         }
     }
 
@@ -73,19 +95,32 @@ class OjWebProcessor extends scope.AudioWorkletProcessor {
         try {
             const engine = new WebEngine(boot.engine);
             const problems = engine.loadKinds(boot.kinds);
-            const loaded = engine.say(`load\n${boot.patch}`);
-            if (!loaded.endsWith('ok')) throw new Error(`the patch does not load: ${reasons(loaded).join('; ')}`);
-            const started = engine.say(`run ${scope.sampleRate}`);
-            if (!started.endsWith('ok')) throw new Error(`the patch does not run: ${reasons(started).join('; ')}`);
+            const booted = bootProject(engine, boot.start, boot.peer, scope.sampleRate);
+            problems.push(...booted.problems);
+            let running = booted.running;
+            let before = -Infinity;
             this.engine = engine;
             this.latencyMs = boot.latencyMs;
-            this.hub = new WebHub(engine, boot.word, () => ({
-                rate: scope.sampleRate,
-                running: this.running,
-                latencyMs: this.latencyMs,
-                played: this.played,
-            }));
-            this.port.postMessage({ type: 'booted', problems });
+            this.hub = new WebHub(
+                engine,
+                boot.word,
+                () => ({ rate: scope.sampleRate, running: this.running, latencyMs: this.latencyMs, played: this.played }),
+                {
+                    readOnly: boot.readOnly,
+                    keep: (stamped) => this.port.postMessage({ type: 'keep', stamped }),
+                    // A patch that did not compile runs once an edit mends it.
+                    edited: () => {
+                        if (!running) running = engine.say(`run ${scope.sampleRate}`).endsWith('ok');
+                    },
+                    before: () => {
+                        const now = Date.now();
+                        if (now - before < BEFORE_EVERY_MS) return;
+                        before = now;
+                        this.port.postMessage({ type: 'snapshot', ...snapshotOf(engine) });
+                    },
+                },
+            );
+            this.port.postMessage({ type: 'booted', problems, stamped: booted.stamped });
             for (const port of this.waiting) this.connect(port);
             this.waiting = [];
         } catch (error) {

@@ -6,6 +6,11 @@
  *
  * When the engine turns the word away (it was started again, which makes a new
  * word), the banner asks for the new door and reconnects to it.
+ *
+ * With the engine in the page (`?core=web`) there is no door and no banner:
+ * a pill in the top bar says when it did not start (`WebProjectBar`), and the
+ * console says why. An edit refused because the project is open in another
+ * tab is not toasted either: the Read only pill says it.
  */
 
 import { useEffect, useState } from 'react';
@@ -14,6 +19,8 @@ import { Banner, Button, Input } from '@openjammer/oj-ui';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { desktopEngineView, noticeToast, parseDoor, statusView } from '../../core/coreStatusView';
 import { restartDesktopEngine } from '../../core/desktopEngine';
+import { inWebCore } from '../../core/coreSwitch';
+import { READ_ONLY } from '../../core/web/webDoor';
 import './CoreStatusHost.css';
 
 export function CoreStatusHost() {
@@ -27,6 +34,7 @@ export function CoreStatusHost() {
     useEffect(() => {
         if (!binding) return undefined;
         return binding.onNotice((notice) => {
+            if (notice.level === 'refused' && notice.text.includes(READ_ONLY)) return;
             const shown = noticeToast(notice);
             if (!shown) return;
             const show = shown.kind === 'error' ? toast.error : toast.warning;
@@ -53,6 +61,7 @@ export function CoreStatusHost() {
             />
         </aside>;
     }
+    if (inWebCore()) return null;
     const view = statusView(status, detail, engine !== undefined);
     if (!view) return null;
 
