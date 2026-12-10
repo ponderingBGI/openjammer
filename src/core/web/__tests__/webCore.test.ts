@@ -5,10 +5,10 @@
  * keeps it `Not saved` until it is.
  */
 
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { projectSavers, showProject } from '../webCore';
 import { useWebProject } from '../webProjectStore';
-import type { ProjectChoice, SaveState } from '../webProjects';
+import { ProjectWriter, spilledProject, unspillProject, type ProjectChoice, type SaveState } from '../webProjects';
 import { memory } from './memoryStorage';
 
 async function shown(readOnly: boolean) {
@@ -37,6 +37,40 @@ describe('showProject', () => {
         await expect(useWebProject.getState().actions!.rename('Bass line')).rejects.toThrow('this project is open in another tab');
         expect(useWebProject.getState().name).toBe('Wobble');
         expect((await store.storage.list()).find((p) => p.id === meta.id)?.name).toBe('Wobble');
+    });
+});
+
+describe('opening another project', () => {
+    async function failing() {
+        const store = memory();
+        const meta = await store.storage.create('Wobble');
+        const other = await store.storage.create('Other');
+        store.failWith(() => 'QuotaExceededError: the disk is full');
+        const writer = new ProjectWriter(store.storage, meta.id, () => {});
+        const project: ProjectChoice = { storage: store.storage, meta, start: { log: { patch: [], layout: [] } }, readOnly: false, recent: [other], versions: '', logBytes: 0 };
+        showProject(project, writer, null, [], []);
+        writer.keep({ patch: ['1@p set a.b 1'], layout: [] });
+        await writer.drained();
+        return { store, meta, other, writer };
+    }
+
+    it('stays on this project when its last edits can be neither written nor kept for the next tab', async () => {
+        const { meta, other, writer } = await failing();
+        // The setup's local storage stand-in, full for the one write this tries.
+        vi.mocked(localStorage.setItem).mockImplementationOnce(() => {
+            throw new Error('QuotaExceededError');
+        });
+        await expect(useWebProject.getState().actions!.open(other.id)).rejects.toThrow(/could not be written/);
+        // The edit still waits, to go with the next write.
+        expect(writer.unwritten()).toBe('p 1@p set a.b 1\n');
+        expect(spilledProject(meta.id)).toBeNull();
+    });
+
+    it('keeps the last edits for the next tab when they cannot be written, and goes', async () => {
+        const { meta, other } = await failing();
+        await useWebProject.getState().actions!.open(other.id);
+        expect(spilledProject(meta.id)).toBe('p 1@p set a.b 1\n');
+        unspillProject(meta.id);
     });
 });
 

@@ -351,10 +351,13 @@ function newName(all: readonly ProjectMeta[]): string {
 export function showProject(project: ProjectChoice, writer: ProjectWriter | null, keeper: VersionKeeper | null, versions: Version[] | null, examples: string[]): void {
     const { storage } = project;
     let meta = project.meta;
-    // Another project is opened by a reload, once this one's edits are written.
+    // Another project is opened by a reload, once this one's edits are written, or kept for the next tab
+    // as when the page goes; when neither can be, this page stays, its edits waiting for the next write.
     const go = async (id: string) => {
+        if (writer && project.meta && !(await writer.flush()) && !spillProject(project.meta.id, writer.unwritten())) {
+            throw new Error('the last edits could not be written, so this project stays open');
+        }
         keeper?.stop();
-        await writer?.drained();
         rememberProject(id);
         window.location.reload();
     };

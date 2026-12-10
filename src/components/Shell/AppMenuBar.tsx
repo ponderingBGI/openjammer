@@ -633,7 +633,7 @@ export function AppMenuBar() {
         ? webRecent.map((project) => ({
             id: `recent-${project.id}`,
             label: project.name,
-            onClick: () => { void webActions?.open(project.id); },
+            onClick: () => { void webActions?.open(project.id).catch((err: unknown) => console.warn(`[core] ${project.name} did not open:`, err)); },
         }))
         : [{ id: 'no-recent', label: '(No recent projects)', disabled: true, onClick: () => {} }];
 

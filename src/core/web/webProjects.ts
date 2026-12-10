@@ -234,13 +234,20 @@ export function unspillProject(id: string): void {
     }
 }
 
-/** Keep what is not on disk yet, as the page goes. Synchronous: nothing waits for a page that is going. */
-export function spillProject(id: string, text: string): void {
-    if (!text) return;
+/**
+ * Keep what is not on disk yet, as the page goes. Synchronous: nothing waits
+ * for a page that is going. Whether it is kept; the same text kept twice in a
+ * row is kept once.
+ */
+export function spillProject(id: string, text: string): boolean {
+    if (!text) return true;
     try {
-        localStorage.setItem(SPILL + id, (localStorage.getItem(SPILL + id) ?? '') + text);
+        const was = localStorage.getItem(SPILL + id) ?? '';
+        if (!was.endsWith(text)) localStorage.setItem(SPILL + id, was + text);
+        return true;
     } catch {
         // No room: the edits since the last write are lost with the tab.
+        return false;
     }
 }
 
@@ -308,6 +315,13 @@ export class ProjectWriter {
     /** What is not known to be on disk yet: the write under way and what waits behind it. */
     unwritten(): string {
         return this.pending;
+    }
+
+    /** Write what waits now, and resolve whether all of it is on disk. */
+    async flush(): Promise<boolean> {
+        if (this.pending && !this.writing) this.writing = this.write();
+        await this.drained();
+        return !this.pending;
     }
 
     /** Resolves once nothing waits to be written, or the last try failed. */
