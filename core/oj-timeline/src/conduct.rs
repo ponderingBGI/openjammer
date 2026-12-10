@@ -30,11 +30,19 @@
 //! an `audio.recorder` wired to its `start` and `stop` records each pass
 //! ([`Conductor::edges`]).
 //!
+//! The song's lanes of automation are played against the same playheads.
+//! A value input holds one number a block, so a lane gives each block the
+//! value it has on that block's first frame, as the transport's own value
+//! outputs do: the host tells the conductor where each transport stood
+//! ([`Conductor::stood`]) and asks for a lane's value as the node it moves
+//! runs ([`Conductor::lane_value`]), and a track's gain and pan follow the
+//! lanes of its own ([`Conductor::mix`]).
+//!
 //! A block allocates nothing: the queues, the lists of notes that sound,
 //! the beats of each frame, the marks of a take and the stretches of sound
 //! to play are made once, at their full size, and a sound is only read.
 
-use crate::song::{Curve, Note, Song};
+use crate::song::{Curve, Lane, Note, Song, Target};
 use oj_core::Event;
 use oj_transport::tempo::Map;
 use oj_transport::Follower;
@@ -67,6 +75,21 @@ pub const EDGES: usize = 16;
 /// The most notes played into one track that it holds on at once. A note
 /// past these is not given on, so that its end always is.
 pub const LIVE: usize = 128;
+
+/// Where one transport's playhead stands, for the lanes that follow it.
+#[derive(Debug, Clone)]
+struct Stand {
+    node: String,
+    /// The beat on the first frame of the last block it ran.
+    now: f64,
+    /// The beat on the first frame of the block after that one, as far as
+    /// it knew then.
+    next: f64,
+    /// The block it last ran in, as [`Conductor::begin_block`] counts them.
+    block: u64,
+    /// Whether it ran at all yet.
+    known: bool,
+}
 
 /// A recorded sound, decoded, as a track plays it.
 #[derive(Debug, Clone)]
@@ -504,6 +527,10 @@ pub struct Conductor {
     orphans: Vec<(String, Mark)>,
     /// The last pass begun by any of its tracks.
     passes: u32,
+    /// Where each transport of the patch stands.
+    stands: Vec<Stand>,
+    /// The blocks begun so far.
+    block: u64,
 }
 
 /// What a velocity on a note event is, from 0 to 1.
@@ -567,6 +594,91 @@ impl Conductor {
                 self.clocks.push(Clock::new(node, self.recording));
             }
         }
+    }
+
+    /// The `ctl.transport` nodes of the patch that runs, whose playheads
+    /// the lanes follow. One that stays keeps where it stood. Not called
+    /// while a block runs.
+    pub fn transports(&mut self, nodes: &[String]) {
+        self.stands.retain(|s| nodes.contains(&s.node));
+        for node in nodes {
+            if !self.stands.iter().any(|s| s.node == *node) {
+                self.stands.push(Stand {
+                    node: node.clone(),
+                    now: 0.0,
+                    next: 0.0,
+                    block: 0,
+                    known: false,
+                });
+            }
+        }
+    }
+
+    /// A block begins: what each transport says of where it stands from now
+    /// on is this block's.
+    pub fn begin_block(&mut self) {
+        self.block = self.block.wrapping_add(1);
+    }
+
+    /// The transport `node` ran this block: its playhead was on beat `now`
+    /// on the block's first frame (after what was asked on that frame: a
+    /// play, a seek), and is on beat `next` once it has run the block,
+    /// playing or not.
+    pub fn stood(&mut self, node: &str, now: f64, next: f64) {
+        let block = self.block;
+        if let Some(stand) = self.stands.iter_mut().find(|s| s.node == node) {
+            stand.now = now;
+            stand.next = next;
+            stand.block = block;
+            stand.known = true;
+        }
+    }
+
+    /// The beat the playhead of the transport `node` is on, on the first
+    /// frame of the block under way: where it stood when it ran in this
+    /// block, or, when it has not run yet in this block, where it went on
+    /// to at the end of the last one.
+    pub fn beat_of(&self, node: &str) -> Option<f64> {
+        let stand = self.stands.iter().find(|s| s.node == node && s.known)?;
+        Some(match stand.block == self.block {
+            true => stand.now,
+            false => stand.next,
+        })
+    }
+
+    /// The transport a lane follows: the one its track's node follows, or
+    /// the patch's one transport when its track has no node.
+    fn lane_transport(&self, lane: &Lane) -> Option<&str> {
+        match self.players.iter().find(|p| p.node == lane.track) {
+            Some(player) => player.transport.as_deref(),
+            None if self.stands.len() == 1 => Some(self.stands[0].node.as_str()),
+            None => None,
+        }
+    }
+
+    /// The lanes of the song it plays, in the order [`Conductor::lane_value`]
+    /// counts them.
+    pub fn lanes(&self) -> &[Lane] {
+        &self.song.lanes
+    }
+
+    /// What the lane `lane` (counted in [`Conductor::lanes`]) gives its
+    /// target on the first frame of the block under way, or nothing: the
+    /// lane is `Off`, has no points, or follows no transport that ran yet.
+    /// It plays whether the transport plays or not: a playhead that stands
+    /// still, or is put somewhere, gives the value where it is.
+    pub fn lane_value(&self, lane: usize) -> Option<f32> {
+        let lane = self.song.lanes.get(lane).filter(|l| l.playing)?;
+        let beat = self.beat_of(self.lane_transport(lane)?)?;
+        lane.value(beat)
+    }
+
+    /// The value the first lane of `track` that plays and moves `target`
+    /// gives now.
+    fn track_lane(&self, track: &str, target: &Target) -> Option<f32> {
+        let lanes = self.song.lanes.iter().enumerate();
+        let mut ours = lanes.filter(|(_, l)| l.track == track && l.target == *target && l.playing);
+        ours.find_map(|(i, _)| self.lane_value(i))
     }
 
     /// Record, or stop recording. While it records, each armed track puts
@@ -719,11 +831,14 @@ impl Conductor {
     /// heard after the instrument (a tail, what is played in live) follows
     /// the mix too. A node whose id is no track of the song is as it is:
     /// gain 1, pan 0, not muted.
+    ///
+    /// A lane of the track's `gain` or `pan` that plays gives that value in
+    /// place of the song's, as it has it on the first frame of the block.
     pub fn mix(&self, node: &str) -> Mix {
         match self.song.tracks.get(node) {
             Some(track) => Mix {
-                gain: track.gain,
-                pan: track.pan,
+                gain: self.track_lane(node, &Target::Gain).unwrap_or(track.gain),
+                pan: self.track_lane(node, &Target::Pan).unwrap_or(track.pan),
                 muted: !track.audible,
             },
             None => Mix::default(),

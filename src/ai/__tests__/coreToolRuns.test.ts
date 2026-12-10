@@ -15,6 +15,7 @@ import { useArrangementStore } from '../../store/arrangementStore';
 import { useHistoryStore } from '../../store/historyStore';
 import { useLogStore } from '../../store/logStore';
 import { useCoreRuntime } from '../../core/coreRuntime';
+import { songFromArrangement } from '../../core/coreSong';
 import { _resetCoreToolRuns, runCoreTool } from '../coreTools';
 import { BRIDGE_CALL_ID, bridgeAnswer, splitCallId } from '../bridgeListener';
 import { MockAgentBackend } from '../MockAgentBackend';
@@ -181,18 +182,34 @@ describe('the timeline on the core', () => {
         expect(useHistoryStore.getState().open).toBeNull();
     });
 
-    it('refuses what the core\'s song cannot hold, inside a compound too, before anything changes', async () => {
+    it('refuses what the core\'s song cannot hold (a clip envelope), inside a compound too, before anything changes', async () => {
         const { binding } = fakeBinding();
         const envelope = await runCoreTool({ name: 'edit_timeline', args: { verbs: [{ kind: 'addTrack', index: 0, track: { name: 'A', clips: [] } }, { kind: 'compound', verbs: [{ kind: 'setClipEnvelope', clipId: 'c', envelope: [] }] }] } } as never, 'stream', binding);
         expect(envelope).toMatchObject({ ok: false });
         expect(envelope.summary).toContain('setClipEnvelope');
         expect(envelope.summary).toContain('nothing was applied');
-        const lane = await runCoreTool({ name: 'edit_timeline', args: { ops: [{ op: 'setAutomationPoints', laneId: 'l', points: [] }] } } as never, 'stream', binding);
-        expect(lane.summary).toContain('setAutomationPoints');
-        const auto = await runCoreTool({ name: 'edit_timeline', args: { verbs: [{ kind: 'addAutomationLane', trackId: 't', index: 0, lane: {} }] } } as never, 'stream', binding);
-        expect(auto).toMatchObject({ ok: false });
         expect(useArrangementStore.getState().arrangement).toBeNull();
         expect(useHistoryStore.getState().entries).toHaveLength(1);
+    });
+
+    it('takes an automation lane and its points, and writes them into the song as an automation node', async () => {
+        const { binding, asked } = fakeBinding();
+        const lane = { id: 'l1', ref: 't1:output:gain', param: 0, state: 'Play', interp: 'Linear', points: [{ tick: 0, value: -12 }, { tick: 960, value: 0 }] };
+        const result = await runCoreTool({ name: 'edit_timeline', args: { verbs: [
+            { kind: 'addTrack', index: 0, track: { id: 't1', name: 'Bass', clips: [] } },
+            { kind: 'addAutomationLane', trackId: 't1', index: 0, lane },
+        ] } } as never, 'stream', binding);
+        expect(result.summary).not.toContain('not on the core');
+        expect(result.ok).toBe(true);
+        expect(useArrangementStore.getState().arrangement?.tracks[0]?.automation?.map((l) => l.points.length)).toEqual([2]);
+        const song = () => [...songFromArrangement(useArrangementStore.getState().arrangement!).nodes.values()].filter((n) => n.kind === 'automation');
+        expect(song().map((n) => [n.sets.get('target'), n.sets.get('interp'), n.sets.get('points')])).toEqual([['"gain"', '"Linear"', '"0:-12 960:0"']]);
+        _resetCoreToolRuns();
+        const points = await runCoreTool({ name: 'edit_timeline', args: { ops: [{ op: 'setAutomationPoints', laneId: 'l1', points: [{ tick: 480, value: -6 }] }] } } as never, 'stream', binding);
+        expect(points.ok).toBe(true);
+        expect(song().map((n) => n.sets.get('points'))).toEqual(['"0:-12 480:-6 960:0"']);
+        expect(asked).toHaveLength(0);
+        expect(useHistoryStore.getState().entries.map((e) => e.label)).toEqual(['Set value', 'Agent: edit timeline', 'setAutomationPoint']);
     });
 });
 

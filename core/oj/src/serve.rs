@@ -882,7 +882,7 @@ pub fn serve(
         eprintln!("note: {problem}");
         gave_way.push(format!("problem {problem}"));
     }
-    player.sandbox.timeline.set_song(song);
+    player.sandbox.set_song(song);
     let decoder = match crate::sounds::Decoder::start(path) {
         Ok(decoder) => Some(decoder),
         Err(e) => {
@@ -3443,7 +3443,7 @@ impl Service {
                 *known = text;
                 drop(known);
                 let playing = crate::timeline::Song::from_patch(&song);
-                self.player.sandbox.timeline.set_song(playing);
+                self.player.sandbox.set_song(playing);
                 self.sounds_due = true;
                 if unseen {
                     self.tell_all("song reloaded");
@@ -3808,7 +3808,7 @@ impl Service {
                 match oj_timeline::song::read(&name, &text) {
                     Ok(song) => {
                         let song = crate::timeline::Song::from_patch(&song);
-                        self.player.sandbox.timeline.set_song(song);
+                        self.player.sandbox.set_song(song);
                         self.sounds_due = true;
                         self.tell_all("song reloaded");
                     }
@@ -4928,7 +4928,7 @@ impl Service {
         *known = text;
         drop(known);
         let playing = crate::timeline::Song::from_patch(&song);
-        self.player.sandbox.timeline.set_song(playing);
+        self.player.sandbox.set_song(playing);
         self.sounds_due = true;
         if unseen {
             self.tell_all("song reloaded");

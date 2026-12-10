@@ -17,9 +17,10 @@ transport plays it. Recording MIDI and audio, loop takes, punch in and out, the 
 count-in work on the core (see "Recording" below), and recorded audio clips play and are
 drawn with their waveform. A clip of sound has its gain and fades on the core (see "Clip
 gain and fades" below), a sound file dropped on a track goes into the song, and the mixer
-works on the core (see "The mixer (on the core)" below), and so does exporting the song as
-sound. What this page says about automation is not on the core yet: those controls are
-hidden or disabled there and say so.
+works on the core (see "The mixer (on the core)" below), and so do exporting the song as
+sound and automation lanes (see "Automation (on the core)" below). What this page says about
+a gain envelope drawn inside a clip is not on the core yet: that control is hidden there and
+says so.
 
 ### The mixer (on the core)
 
@@ -67,6 +68,42 @@ instrument is changed on the canvas. Tempo and meter are the transport's. Song n
 arrangement cannot show (a clip whose track or source is missing, a note whose source is
 missing, a location type it has no mark for, a kind it does not know) are left as they are:
 an edit here changes and deletes only what the arrangement wrote or shows.
+
+### Automation (on the core)
+
+A track's **A** button opens its lanes, as before. A lane moves the track's gain (in dB, as
+the mixer shows it) or pan, or a number value input of a node on the canvas: the parameter
+menu lists the inputs of the nodes the track's sound reaches (its instrument and what
+follows it), that nothing is wired to; a group's inputs are not offered. Double-click the lane
+to add a point, drag a point to move it (Escape gives it back), Shift-drag across the lane to
+choose a range and then drag the range up or down to raise or lower its points, choose Play or Off,
+and Step or Linear between points. Each gesture is one step of undo; a dragged point is
+heard once it is let go. Points are square grips, as a clip's fade grips are.
+
+Each lane is an `automation` node of the song (`core/README.md`, "Automation"), and the
+engine plays it: on the first frame of each block of 64 frames it sets the input to the
+lane's value at the beat the transport's playhead is on there, through the tempo map, so a
+lane follows a seek, a loop and a change of tempo, and is heard while the transport is
+stopped too (the value at the playhead). `oj render` plays it the same way.
+
+Who wins: a lane that plays wins over the value set by hand on the canvas (as a DAW's Read
+mode); a lane set Off, or taken away, gives the input back the value it holds on the patch.
+A wire wins over a lane: a lane of a wired input is not heard, the lane's header says "Wired"
+on a tinted pill where its value would be (why is its hover hint; "Group" and "Gone" say so
+of an input of a group and of a node no longer there, "Unusable" of what is no number input),
+and `oj check` notes it. An Off lane
+is drawn with a dashed line, its switch on Off. Two lanes of one input: the first by id plays.
+A lane of a track's gain or pan moves the track node's `gain`, `level` and `pan`, so the
+track's strip follows it wherever the strip is (an output of its own, or a pan and gain before
+a shared bus), at the strip's own pace; the strip's inputs are wired from the track node, so
+the parameter menu does not offer them and a lane of one is not heard. A track made before the
+mixer was on the core gets its strip when a lane of its gain or pan is drawn, as it does when
+its fader first moves.
+
+Not on the core: writing automation while playing (Write, Touch, Latch: the states are kept
+in the song, Write as Off and Touch and Latch as Play, as the old app kept them), curves other
+than steps and straight lines, a value finer than a block (64 frames, 1.3 ms at 48 kHz), and
+the inputs of a group or inside one.
 
 ## Entering and leaving the DAW
 

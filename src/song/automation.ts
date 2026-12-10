@@ -13,6 +13,38 @@ export interface AddressableParam extends ParamDecl {
     label: { group: string; name: string };
     unit?: 'dB' | 'pan';
     toggled?: boolean;
+    /** Why a lane of it is not heard (its node is gone, a wire drives it), for the lane to say. */
+    status?: string;
+}
+
+/** Where the parameters a track's lanes can move come from, when not from the old engine's graph (the core sets one). */
+export type TrackParamSource = (arrangement: Arrangement, track: ArrangementTrack) => AddressableParam[];
+
+let paramSource: TrackParamSource | null = null;
+let paramRevision = 0;
+const paramListeners = new Set<() => void>();
+
+/** Read a track's addressable parameters from `source` from now on, or from the song's graph again (null). */
+export function setTrackParamSource(source: TrackParamSource | null): void {
+    paramSource = source;
+    trackParamsChanged();
+}
+
+/** Say that what the parameter source reads changed (the patch was rewired): the lanes read their parameters again. */
+export function trackParamsChanged(): void {
+    paramRevision += 1;
+    for (const listener of paramListeners) listener();
+}
+
+/** Hear {@link trackParamsChanged}; the answer stops it. */
+export function subscribeTrackParams(listener: () => void): () => void {
+    paramListeners.add(listener);
+    return () => paramListeners.delete(listener);
+}
+
+/** How many times the parameters a track's lanes can move have changed, for a view to read them again when it moves. */
+export function trackParamsRevision(): number {
+    return paramRevision;
 }
 
 export function outputStageRefs(track: Pick<ArrangementTrack, 'id' | 'ref'>) {
@@ -66,6 +98,7 @@ export function trackOutputParams(track: ArrangementTrack): AddressableParam[] {
 
 /** Addressable parameters on the track's downstream instrument/effect subgraph. */
 export function addressableTrackParams(arrangement: Arrangement, track: ArrangementTrack): AddressableParam[] {
+    if (paramSource) return paramSource(arrangement, track);
     const nodes = new Map(arrangement.graph.nodes.map((node) => [node.ref, node]));
     const outgoing = new Map<string, string[]>();
     for (const edge of arrangement.graph.connections ?? []) {

@@ -61,6 +61,21 @@ struct Run {
     sound: Vec<(f32, f32)>,
     /// Where passes began (true) and ended, by frame of the run.
     edges: Vec<(u64, bool)>,
+    /// For each block, its first frame of the run and what the song's
+    /// first lane gave then: asked before the transport ran in the block,
+    /// as a node that runs before it does, and after, with the track's
+    /// gain and pan.
+    lanes: Vec<Lanes>,
+}
+
+/// What the lanes gave in one block.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Lanes {
+    frame: u64,
+    before: Option<f32>,
+    after: Option<f32>,
+    gain: f32,
+    pan: f32,
 }
 
 fn settings(bpm: f32) -> Settings {
@@ -77,6 +92,7 @@ impl Run {
     fn new(song: &str, settings: Settings) -> Run {
         let mut conductor = Conductor::new();
         conductor.prepare(&[("t".to_string(), Some("clock".to_string()))]);
+        conductor.transports(&["clock".to_string()]);
         conductor.set_song(Song::from_patch(&read("song", song).unwrap()));
         Run {
             transport: Transport::new(RATE),
@@ -92,11 +108,15 @@ impl Run {
             play_armed: None,
             sound: Vec::new(),
             edges: Vec::new(),
+            lanes: Vec::new(),
         }
     }
 
     fn block(&mut self, frames: usize, events: &[(usize, Command)]) {
-        // As `oj` does: the track's arm is said before its transport runs.
+        // As `oj` does: a block begins, and the track's arm is said before
+        // its transport runs.
+        self.conductor.begin_block();
+        let before = self.conductor.lane_value(0);
         self.conductor.arm("t", self.armed);
         let mut sink = Forward {
             conductor: &mut self.conductor,
@@ -108,6 +128,17 @@ impl Run {
         self.beats.append(&mut sink.beats);
         let playing = self.transport.motion() == oj_transport::Motion::Playing;
         self.conductor.ended("clock", frames, playing);
+        // As `oj` does: where the transport stood, for the lanes.
+        let (now, next) = (self.transport.head().position, self.transport.position());
+        self.conductor.stood("clock", now, next);
+        let mix = self.conductor.mix("t");
+        self.lanes.push(Lanes {
+            frame: self.start,
+            before,
+            after: self.conductor.lane_value(0),
+            gain: mix.gain,
+            pan: mix.pan,
+        });
         let (start, room) = (self.start, self.room);
         let mut given = 0;
         let heard = &mut self.heard;
@@ -1149,6 +1180,182 @@ fn a_track_node_gives_the_mix_the_song_keeps() {
     // No track of the song: as it is.
     assert_eq!(mix("nobody"), Mix::default());
     assert!(!Mix::default().muted && Mix::default().gain == 1.0);
+}
+
+/// A song with one track `t`, given a gain of 0.5, and one lane of it.
+fn lane(target: &str, interp: &str, state: &str, points: &str) -> String {
+    format!(
+        "node t track gain=0.5\nnode a automation track=\"t\" target=\"{target}\" interp=\"{interp}\" state=\"{state}\" points=\"{points}\"\n"
+    )
+}
+
+/// What the lanes gave in the block that began on `frame`.
+fn lanes_at(run: &Run, frame: u64) -> Lanes {
+    *run.lanes
+        .iter()
+        .find(|l| l.frame == frame)
+        .unwrap_or_else(|| panic!("no block began on frame {frame}"))
+}
+
+#[test]
+fn a_linear_lane_of_a_tracks_gain_lands_on_the_frames_the_old_app_put_it_on() {
+    // The old app's test: a linear lane of a track's gain from -12 dB at
+    // tick 0 to 0 dB at tick 960, at 120 BPM: 10^(-12/20) at 0 s, and 1
+    // at 0.5 s, frame 24,000. Here every frame is a block's first, so each
+    // has the value the lane gives on it, in decibels in between.
+    let mut run = Run::new(
+        &lane("gain", "Linear", "Play", "0:-12 960:0"),
+        settings(120.0),
+    );
+    run.play(30_000, 1);
+    let close = |a: f32, b: f32| (a - b).abs() < 1e-6;
+    let at = |frame| lanes_at(&run, frame);
+    assert!(close(at(0).gain, 0.251_188_64), "{:?}", at(0));
+    assert!(close(at(24_000).gain, 1.0), "{:?}", at(24_000));
+    // Half way in ticks is half way in decibels: -6 dB.
+    assert!(close(at(12_000).gain, 0.501_187_2), "{:?}", at(12_000));
+    // A frame later in the ramp, a hair louder; after its last point it holds.
+    assert!(at(12_001).gain > at(12_000).gain);
+    assert!(close(at(29_999).gain, 1.0));
+    // The lane moves the gain only: the pan is the song's.
+    assert_eq!(at(100).pan, 0.0);
+    // The lane's own value is the decibels it gives the track as a gain.
+    assert!(run.conductor.lanes()[0].at(0.5).unwrap() + 6.0 < 1e-5);
+}
+
+#[test]
+fn a_discrete_lane_steps_on_the_frame_of_its_point() {
+    let mut run = Run::new(
+        &lane("f.cutoff", "Discrete", "", "0:100 960:500 1440:300"),
+        settings(120.0),
+    );
+    run.play(48_000, 1);
+    let at = |frame| lanes_at(&run, frame).after;
+    assert_eq!(at(0), Some(100.0));
+    assert_eq!(at(23_999), Some(100.0));
+    assert_eq!(at(24_000), Some(500.0));
+    assert_eq!(at(35_999), Some(500.0));
+    assert_eq!(at(36_000), Some(300.0));
+    assert_eq!(at(47_999), Some(300.0));
+    // In blocks of 64 frames a value holds for a block: the step on frame
+    // 36,000, inside a block, is heard from the next block's first frame.
+    let mut run = Run::new(
+        &lane("f.cutoff", "", "", "0:100 960:500 1440:300"),
+        settings(120.0),
+    );
+    run.play(48_000, 64);
+    assert_eq!(lanes_at(&run, 24_000).after, Some(500.0));
+    assert_eq!(lanes_at(&run, 35_968).after, Some(500.0));
+    assert_eq!(lanes_at(&run, 36_032).after, Some(300.0));
+    // A node that runs before the transport in a block gets the same value:
+    // where the playhead went on to at the end of the block before.
+    for l in &run.lanes[1..] {
+        assert_eq!(l.before, l.after, "{l:?}");
+    }
+}
+
+#[test]
+fn an_off_lane_leaves_its_target_alone() {
+    let mut run = Run::new(
+        &lane("gain", "Linear", "Off", "0:-60 960:0"),
+        settings(120.0),
+    );
+    run.play(30_000, 64);
+    assert!(run
+        .lanes
+        .iter()
+        .all(|l| l.after.is_none() && l.before.is_none()));
+    // The track's gain is the song's.
+    assert!(run.lanes.iter().all(|l| l.gain == 0.5));
+    let mut run = Run::new(
+        &lane("f.cutoff", "Discrete", "Off", "0:100"),
+        settings(120.0),
+    );
+    run.play(640, 64);
+    assert!(run.lanes.iter().all(|l| l.after.is_none()));
+    // A lane of no points gives nothing either.
+    let mut run = Run::new(&lane("pan", "Discrete", "Play", ""), settings(120.0));
+    run.play(640, 64);
+    assert!(run.lanes.iter().all(|l| l.after.is_none() && l.pan == 0.0));
+}
+
+#[test]
+fn a_lane_follows_the_playhead_where_it_is_put() {
+    // A ramp from 0 to 1 over the first beat, and a lane of the pan that
+    // steps to the left on beat 2.
+    let mut s = settings(120.0);
+    s.autoplay = false;
+    let mut run = Run::new(&lane("f.cutoff", "Linear", "", "0:0 960:1"), s.clone());
+    // Standing still at the start, it gives the value there.
+    run.play(640, 64);
+    assert_eq!(lanes_at(&run, 0).after, Some(0.0));
+    // Put half way while standing still: from that block on, the value
+    // there, before anything plays.
+    run.block(64, &[(0, Command::Seek(0.5))]);
+    assert_eq!(lanes_at(&run, 640).after, Some(0.5));
+    // A node that ran before the transport in that block still had the
+    // value from before; the next block has it.
+    assert_eq!(lanes_at(&run, 640).before, Some(0.0));
+    run.block(64, &[]);
+    assert_eq!(lanes_at(&run, 704).before, Some(0.5));
+    // Played from there, it runs on from the seek, frame by frame.
+    run.block(64, &[(0, Command::Play)]);
+    run.play(64 * 9, 64);
+    let got = lanes_at(&run, 768 + 64 * 5).after.unwrap();
+    let want = 0.5 + (64.0 * 5.0) / 24_000.0;
+    assert!((got - want).abs() < 1e-6, "{got} {want}");
+    // A seek while it plays lands where it is put, in that block.
+    run.block(64, &[(0, Command::Seek(0.25))]);
+    let last = *run.lanes.last().unwrap();
+    assert_eq!(last.after, Some(0.25));
+}
+
+#[test]
+fn a_lane_goes_back_with_a_loop() {
+    // A loop of the first beat, and a ramp over it.
+    let mut s = settings(120.0);
+    s.looped = Some((0.0, 1.0));
+    let mut run = Run::new(&lane("f.cutoff", "Linear", "Play", "0:0 960:1"), s);
+    run.play(48_000, 64);
+    // The block that begins half way round the second time gives the value
+    // half way along the ramp, as the first time round.
+    let first = lanes_at(&run, 12_032).after.unwrap();
+    let second = lanes_at(&run, 24_000 + 12_032).after.unwrap();
+    assert!((first - second).abs() < 1e-6, "{first} {second}");
+    // The last block before the wrap ends on the loop's end.
+    let wrap = lanes_at(&run, 23_936).after.unwrap();
+    assert!((wrap - 23_936.0 / 24_000.0).abs() < 1e-6, "{wrap}");
+    // The next block begins after it, near the start of the ramp.
+    let after = lanes_at(&run, 24_000).after.unwrap();
+    assert!(after < 0.01, "{after}");
+}
+
+#[test]
+fn a_lane_follows_a_change_of_tempo_in_the_map() {
+    // 120 BPM for the first beat, then 60: beat 1 is on frame 24,000 and
+    // beat 2 on frame 72,000. A ramp over the first two beats is half way on
+    // beat 1 and three quarters of the way on beat 1.5, frame 48,000.
+    let text = "tempo 0 120; tempo 1 60";
+    let mut s = settings(120.0);
+    s.map = Some(Blob::from(text.as_bytes()));
+    let mut run = Run::new(&lane("f.cutoff", "Linear", "Play", "0:0 1920:1"), s);
+    run.play(80_000, 64);
+    let close = |frame: u64, want: f32| {
+        let got = lanes_at(&run, frame).after.unwrap();
+        assert!(
+            (got - want).abs() < 1e-6,
+            "frame {frame}: {got}, not {want}"
+        );
+    };
+    close(0, 0.0);
+    close(24_000, 0.5);
+    close(48_000, 0.75);
+    close(72_000, 1.0);
+    // In the slower beat, a block moves the value half as far.
+    let step = |frame: u64| {
+        lanes_at(&run, frame + 64).after.unwrap() - lanes_at(&run, frame).after.unwrap()
+    };
+    assert!((step(12_800) - 2.0 * step(48_000)).abs() < 1e-5);
 }
 
 #[test]

@@ -1737,6 +1737,180 @@ fn a_change_of_the_mix_while_it_plays_does_not_click() {
     );
 }
 
+/// A patch whose track `b` plays a steady sound through an `audio.gain`,
+/// `g`, at a gain of 0.5 when nothing moves it.
+const GAINED: &str = "node t ctl.transport bpm=120\n\
+     node g audio.gain gain=0.5\nnode b timeline.track\nnode out audio.out\n\
+     wire b.audio -> g.audio\nwire g.audio -> out.audio\n";
+
+/// Render [`GAINED`] for `seconds`, with `b` playing a steady 1 for a
+/// second from the start, and `lane` (the inputs of an `automation` node
+/// of track `b`) in the song.
+fn gained(name: &str, lane: &str, seconds: f32) -> Vec<f32> {
+    let scratch = Scratch::new(name);
+    let path = scratch.write("p.oj", GAINED);
+    let one = steady(&path, 1.0);
+    scratch.write(
+        "p.oj.song",
+        &format!(
+            "node song song ppq=960\nnode b track\n\
+             node s audio sound={one} frames=48000 rate=48000 channels=1\n\
+             node c clip track=\"b\" source=\"s\" at=0 len=1920\n\
+             node lane automation track=\"b\" {lane}\n"
+        ),
+    );
+    let loaded = oj::load(&path, &[]).unwrap();
+    let done = oj::render(&loaded, seconds, RATE).unwrap();
+    assert!(done.notes.is_empty(), "{:?}", done.notes);
+    // The track's sound is stereo: its left side.
+    assert_eq!(done.channels, 2);
+    done.samples.iter().step_by(2).copied().collect()
+}
+
+#[test]
+fn a_lane_moves_a_value_input_on_the_first_frame_of_each_block() {
+    // A straight line from 0.25 at tick 0 to 1 at tick 960, frame 24,000.
+    let got = gained(
+        "lane-linear",
+        "target=\"g.gain\" interp=\"Linear\" points=\"0:0.25 960:1\"",
+        0.75,
+    );
+    let close = |a: f32, b: f32| (a - b).abs() < 1e-6;
+    assert!(close(got[0], 0.25), "{}", got[0]);
+    assert!(close(got[24_000], 1.0), "{}", got[24_000]);
+    // A value input holds one number a block (64 frames): each block has
+    // the lane's value on its own first frame, exactly.
+    for block in [1usize, 100, 187, 300, 374] {
+        let frame = block * oj::BLOCK;
+        let want = 0.25 + 0.75 * frame as f32 / 24_000.0;
+        assert!(close(got[frame], want), "frame {frame}: {}", got[frame]);
+        assert_eq!(got[frame + oj::BLOCK - 1], got[frame]);
+    }
+    assert!(close(got[30_000], 1.0));
+    // A step: the old value up to its frame, the new one from it on.
+    let got = gained(
+        "lane-step",
+        "target=\"g.gain\" points=\"0:0.1 960:0.8\"",
+        0.75,
+    );
+    assert!(close(got[23_999], 0.1), "{}", got[23_999]);
+    assert!(close(got[24_000], 0.8), "{}", got[24_000]);
+}
+
+#[test]
+fn an_off_lane_gives_the_input_back_to_the_patch() {
+    // Off: the input holds what the patch sets, 0.5, all the way.
+    let got = gained(
+        "lane-off",
+        "target=\"g.gain\" state=\"Off\" points=\"0:0.1 960:0.8\"",
+        0.75,
+    );
+    assert!(got[..30_000].iter().all(|s| (s - 0.5).abs() < 1e-6));
+    // A lane of an input that is wired is not heard: the wire wins.
+    let scratch = Scratch::new("lane-wired");
+    let path = scratch.write(
+        "p.oj",
+        &format!("{GAINED}node k ctl.scale low=0.3 high=0.3\nwire k.value -> g.gain\n"),
+    );
+    let one = steady(&path, 1.0);
+    scratch.write(
+        "p.oj.song",
+        &format!(
+            "node b track\nnode s audio sound={one} frames=48000 rate=48000 channels=1\n\
+             node c clip track=\"b\" source=\"s\" at=0 len=1920\n\
+             node lane automation track=\"b\" target=\"g.gain\" points=\"0:0.9\"\n"
+        ),
+    );
+    let loaded = oj::load(&path, &[]).unwrap();
+    let done = oj::render(&loaded, 0.25, RATE).unwrap();
+    assert!(
+        done.samples[200..24_000]
+            .iter()
+            .all(|s| (s - 0.3).abs() < 1e-6),
+        "{}",
+        done.samples[200]
+    );
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_oj"))
+        .arg("check")
+        .arg(&path)
+        .env("OJ_STORE", "")
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{text}");
+    assert!(text.contains("1 lanes"), "{text}");
+    assert!(
+        text.contains("lane lane moves g.gain, which is wired: the wire wins"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_lane_of_a_tracks_gain_is_heard_in_decibels() {
+    // From -60 dB (silence) up to 0 dB over the first beat, through the
+    // track's strip: its output's fader follows, at its steady pace.
+    let scratch = Scratch::new("lane-track-gain");
+    let path = scratch.write("p.oj", MIXED);
+    let one = steady(&path, 1.0);
+    scratch.write(
+        "p.oj.song",
+        &format!(
+            "node song song ppq=960\nnode a track\nnode b track\n\
+             node s audio sound={one} frames=48000 rate=48000 channels=1\n\
+             node cb clip track=\"b\" source=\"s\" at=0 len=1920\n\
+             node lane automation track=\"b\" target=\"gain\" interp=\"Linear\" points=\"0:-60 960:0\"\n"
+        ),
+    );
+    let loaded = oj::load(&path, &[]).unwrap();
+    let done = oj::render(&loaded, 0.75, RATE).unwrap();
+    assert!(done.notes.is_empty(), "{:?}", done.notes);
+    let left = |frame: usize| done.samples[2 * frame];
+    assert!(left(0).abs() < 1e-3, "{}", left(0));
+    // Half way in decibels: -30 dB, 0.0316.
+    assert!((left(12_000) - 0.031_6).abs() < 2e-3, "{}", left(12_000));
+    assert!((left(30_000) - 1.0).abs() < 1e-3, "{}", left(30_000));
+    // It only rises.
+    assert!((1..24_000).all(|f| left(f) >= left(f - 1) - 1e-6));
+}
+
+/// The power of a sound's changes from one frame to the next: a brighter
+/// sound, with more of its highs, has more.
+fn brightness(samples: &[f32]) -> f32 {
+    let steps = samples.windows(2).map(|w| (w[1] - w[0]) * (w[1] - w[0]));
+    steps.sum::<f32>() / samples.len() as f32
+}
+
+#[test]
+fn a_lane_sweeps_a_filter_and_the_render_hears_it() {
+    let scratch = Scratch::new("lane-sweep");
+    let path = scratch.write(
+        "p.oj",
+        "node t ctl.transport bpm=120\nnode osc audio.saw freq=110 level=0.5\n\
+         node lp audio.lowpass cutoff=20000\nnode out audio.out\n\
+         wire osc.audio -> lp.audio\nwire lp.audio -> out.audio\n",
+    );
+    // From 100 Hz to 8 kHz over two beats; no track node plays track `x`,
+    // so the lane follows the patch's one transport.
+    scratch.write(
+        "p.oj.song",
+        "node x track\nnode sweep automation track=\"x\" target=\"lp.cutoff\" interp=\"Linear\" points=\"0:100 1920:8000\"\n",
+    );
+    let loaded = oj::load(&path, &[]).unwrap();
+    let done = oj::render(&loaded, 1.0, RATE).unwrap();
+    assert!(done.notes.is_empty(), "{:?}", done.notes);
+    let dull = brightness(&done.samples[2_000..8_000]);
+    let middle = brightness(&done.samples[22_000..28_000]);
+    let bright = brightness(&done.samples[42_000..48_000]);
+    assert!(dull * 4.0 < bright, "{dull} {middle} {bright}");
+    assert!(dull < middle && middle < bright, "{dull} {middle} {bright}");
+    // Without the lane, it is as bright all the way.
+    scratch.write("p.oj.song", "node x track\n");
+    let done = oj::render(&loaded, 1.0, RATE).unwrap();
+    let a = brightness(&done.samples[2_000..8_000]);
+    let b = brightness(&done.samples[42_000..48_000]);
+    assert!((a - b).abs() < a * 0.2, "{a} {b}");
+}
+
 /// Two tracks on one bus: each through its own `audio.pan` and an
 /// `audio.gain` its node's `level` drives, then together through an
 /// `audio.mix` (one channel) into one `audio.out`, which neither track's mix
@@ -1854,4 +2028,118 @@ fn a_change_of_a_tracks_level_on_a_bus_does_not_click() {
     let end = run(&mut player, at + 2_000);
     let last = end[end.len() - 1];
     assert!((last - level).abs() < 1e-3, "{last}");
+}
+
+/// Render [`BUSED`] as [`bused`] does, with both tracks at their song's mix
+/// and `lanes` (whole `automation` nodes) in the song: the bus's sound.
+fn bused_lanes(name: &str, lanes: &str) -> Vec<f32> {
+    let scratch = Scratch::new(name);
+    let path = scratch.write("p.oj", BUSED);
+    let (loud, soft) = (steady(&path, 0.5), steady(&path, 0.25));
+    scratch.write(
+        "p.oj.song",
+        &format!(
+            "node song song ppq=960\nnode a track\nnode b track\n\
+             node sa audio sound={loud} frames=48000 rate=48000 channels=1\n\
+             node sb audio sound={soft} frames=48000 rate=48000 channels=1\n\
+             node ca clip track=\"a\" source=\"sa\" at=0 len=1920\n\
+             node cb clip track=\"b\" source=\"sb\" at=0 len=1920\n{lanes}"
+        ),
+    );
+    let loaded = oj::load(&path, &[]).unwrap();
+    let done = oj::render(&loaded, 1.0, RATE).unwrap();
+    assert!(done.notes.is_empty(), "{:?}", done.notes);
+    assert_eq!(done.channels, 1);
+    done.samples
+}
+
+#[test]
+fn a_lane_of_a_tracks_gain_moves_its_strip_on_a_bus_and_the_strip_does_not_fight_it() {
+    let close = |got: f32, want: f32| assert!((got - want).abs() < 1e-3, "{got} is not {want}");
+    let (a, b) = (0.5 * MIDDLE, 0.25);
+    let minus6 = 0.501_187_2f32;
+    // A lane of a's gain: -6 dB, then 0 dB from beat 1 (frame 24,000). It
+    // moves the track node's `gain`, so its `level`, which the strip's
+    // `audio.gain` follows at its own pace: b stays as it was.
+    let got = bused_lanes(
+        "bus-lane",
+        "node l automation track=\"a\" target=\"gain\" points=\"0:-6 960:0\"\n",
+    );
+    close(got[12_000], a * minus6 + b);
+    close(got[23_999], a * minus6 + b);
+    // The step glides over 10 ms (480 frames), as a fader does, then holds.
+    assert!(
+        got[24_100] > a * minus6 + b + 1e-3 && got[24_100] < a + b - 1e-3,
+        "{}",
+        got[24_100]
+    );
+    close(got[25_000], a + b);
+    // A lane of the strip's own gain input is not heard: the track's
+    // `level` is wired to it, and a wire wins. Only the track's mix moves it.
+    let got = bused_lanes(
+        "bus-lane-wired",
+        "node l automation track=\"a\" target=\"a-gain.gain\" points=\"0:0\"\n",
+    );
+    close(got[12_000], a + b);
+    // Both: the track's lane is heard, the wired one is not.
+    let got = bused_lanes(
+        "bus-lane-both",
+        "node l automation track=\"a\" target=\"gain\" points=\"0:-6\"\n\
+         node m automation track=\"a\" target=\"a-gain.gain\" points=\"0:4\"\n",
+    );
+    close(got[12_000], a * minus6 + b);
+    // A lane of a's pan moves its strip's pan: hard right puts all of a's
+    // 0.5 on the right and none on the left, and the one-channel bus hears
+    // the mean of the two sides, so a gives 0.25 where it gave 0.354 in the
+    // middle; b is as it was.
+    let got = bused_lanes(
+        "bus-lane-pan",
+        "node l automation track=\"a\" target=\"pan\" points=\"0:1\"\n",
+    );
+    close(got[12_000], 0.5 / 2.0 + b);
+}
+
+#[test]
+fn a_lane_of_an_input_of_a_group_moves_nothing_and_oj_check_says_so() {
+    // A group (a kind made of a patch) plays as the nodes inside it, so its
+    // own input `cut` is no input that runs: a lane of it moves nothing.
+    let scratch = Scratch::new("lane-group");
+    std::fs::create_dir_all(scratch.0.join("kinds/group.1")).unwrap();
+    scratch.write(
+        "kinds/group.1/kind.oj",
+        "kind group.1\nin audio stream audio -> lp.audio\n\
+         in cut value number default=1000 min=20 max=20000 -> lp.cutoff\n\
+         out audio stream audio <- lp.audio\n",
+    );
+    scratch.write("kinds/group.1/patch.oj", "node lp audio.lowpass\n");
+    scratch.write("kinds/group.1/README.md", "# group.1\n\nA low-pass.\n");
+    let path = scratch.write(
+        "p.oj",
+        "node t ctl.transport bpm=120\nnode saw audio.saw freq=110\nnode g group.1\n\
+         node out audio.out\nnode b timeline.track\n\
+         wire saw.audio -> g.audio\nwire g.audio -> out.audio\nwire t.beat -> b.clock\n",
+    );
+    let render = |song: &str| {
+        scratch.write("p.oj.song", song);
+        let loaded = oj::load(&path, &[]).unwrap();
+        oj::render(&loaded, 0.25, RATE).unwrap().samples
+    };
+    let plain = render("node song song ppq=960\nnode b track\n");
+    let laned = render(
+        "node song song ppq=960\nnode b track\n\
+         node lane automation track=\"b\" target=\"g.cut\" points=\"0:100\"\n",
+    );
+    assert_eq!(laned, plain);
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_oj"))
+        .arg("check")
+        .arg(&path)
+        .env("OJ_STORE", "")
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{text}");
+    assert!(
+        text.contains("lane lane moves g.cut, an input of a group: a lane cannot move one yet"),
+        "{text}"
+    );
 }
