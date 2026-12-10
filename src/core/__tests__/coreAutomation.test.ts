@@ -79,6 +79,10 @@ describe('a lane as the song holds it', () => {
             expect(readPoints(bad), bad).toBeNull();
         }
         expect(readPoints('16777216:1')).toEqual([{ tick: 16_777_216, value: 1 }]);
+        // A tick of -0 is the tick 0, in the order written: the last one on it holds.
+        const zero = readPoints('0:1 -0:2')!;
+        expect(zero).toEqual([{ tick: 0, value: 1 }, { tick: 0, value: 2 }]);
+        expect(zero.every((p) => Object.is(p.tick, 0))).toBe(true);
     });
 
     it('plays the states the old app kept for writing as it kept them: Write as Off, Touch and Latch as Play', () => {
@@ -188,6 +192,27 @@ describe('what a lane can move on the core', () => {
         expect(refs).not.toContain('lead-pan.pan');
         expect(refs).toContain('lead-voice.level');
         expect(laneTrouble(bus, KINDS, 'lead-gain.gain')).toBe('Wired: the wire wins, so this lane is not heard');
+    });
+
+    it('offers no input of a group, which plays as what is inside it, and says a lane of one is not heard', () => {
+        const kinds = new Map(KINDS);
+        kinds.set('group.1', { id: 'group.1', dir: null, patch: true, in: [{ name: 'audio', flow: 'stream', type: 'audio' }, { name: 'cut', flow: 'value', type: 'number', min: 20, max: 20000, default: 1000 }], out: [{ name: 'audio', flow: 'stream', type: 'audio' }] });
+        const patch = docFromLines([
+            'node lead timeline.track',
+            'node lead-voice audio.poly',
+            'node g group.1',
+            'node lead-out audio.out',
+            'wire lead.notes -> lead-voice.notes',
+            'wire lead-voice.audio -> g.audio',
+            'wire g.audio -> lead-out.audio',
+        ]);
+        const track = { ...SONG.tracks[0]!, automation: [{ id: 'g', ref: 'g.cut', param: 0, points: [] }] };
+        const params = coreTrackParams(patch, kinds, { ...track, automation: [] });
+        expect(params.some((p) => p.ref === 'g.cut')).toBe(false);
+        // What follows the group is still offered.
+        expect(params.some((p) => p.ref === 'lead-out.mute')).toBe(true);
+        expect(laneTrouble(patch, kinds, 'g.cut')).toBe('Group: a lane cannot move an input of a group yet');
+        expect(coreTrackParams(patch, kinds, track).find((p) => p.ref === 'g.cut')?.status).toBe('Group: a lane cannot move an input of a group yet');
     });
 
     it('lists a lane\'s target the track\'s sound does not reach, with why it is not heard', () => {

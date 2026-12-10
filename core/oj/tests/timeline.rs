@@ -2098,3 +2098,48 @@ fn a_lane_of_a_tracks_gain_moves_its_strip_on_a_bus_and_the_strip_does_not_fight
     );
     close(got[12_000], 0.5 / 2.0 + b);
 }
+
+#[test]
+fn a_lane_of_an_input_of_a_group_moves_nothing_and_oj_check_says_so() {
+    // A group (a kind made of a patch) plays as the nodes inside it, so its
+    // own input `cut` is no input that runs: a lane of it moves nothing.
+    let scratch = Scratch::new("lane-group");
+    std::fs::create_dir_all(scratch.0.join("kinds/group.1")).unwrap();
+    scratch.write(
+        "kinds/group.1/kind.oj",
+        "kind group.1\nin audio stream audio -> lp.audio\n\
+         in cut value number default=1000 min=20 max=20000 -> lp.cutoff\n\
+         out audio stream audio <- lp.audio\n",
+    );
+    scratch.write("kinds/group.1/patch.oj", "node lp audio.lowpass\n");
+    scratch.write("kinds/group.1/README.md", "# group.1\n\nA low-pass.\n");
+    let path = scratch.write(
+        "p.oj",
+        "node t ctl.transport bpm=120\nnode saw audio.saw freq=110\nnode g group.1\n\
+         node out audio.out\nnode b timeline.track\n\
+         wire saw.audio -> g.audio\nwire g.audio -> out.audio\nwire t.beat -> b.clock\n",
+    );
+    let render = |song: &str| {
+        scratch.write("p.oj.song", song);
+        let loaded = oj::load(&path, &[]).unwrap();
+        oj::render(&loaded, 0.25, RATE).unwrap().samples
+    };
+    let plain = render("node song song ppq=960\nnode b track\n");
+    let laned = render(
+        "node song song ppq=960\nnode b track\n\
+         node lane automation track=\"b\" target=\"g.cut\" points=\"0:100\"\n",
+    );
+    assert_eq!(laned, plain);
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_oj"))
+        .arg("check")
+        .arg(&path)
+        .env("OJ_STORE", "")
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{text}");
+    assert!(
+        text.contains("lane lane moves g.cut, an input of a group: a lane cannot move one yet"),
+        "{text}"
+    );
+}

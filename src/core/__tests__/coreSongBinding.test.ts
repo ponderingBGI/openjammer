@@ -13,6 +13,7 @@ import { useHistoryStore } from '../../store/historyStore';
 import { normalizeArrangement } from '../../song/normalize';
 import { buildTempoMap, tickToSample } from '../../song/tempoMap';
 import type { Arrangement } from '../../song/types';
+import { trackParamsRevision } from '../../song/automation';
 import type { CoreAnswer, CoreSession } from '../CoreSession';
 import { attachCoreSong } from '../coreSong';
 import { EditLog, songEditsSent } from '../coreSongQueue';
@@ -337,6 +338,21 @@ describe('the mixer on a core session', () => {
         expect(session.patch.wires.get('o.volume')).toBe('t.gain');
         expect(session.patch.wires.get('o.mute')).toBe('t.muted');
         expect([...session.patch.wires.entries()].some(([to, from]) => from === 't.pan' && to.endsWith('.pan'))).toBe(true);
+    });
+
+    it('tells the lanes to read what they can move again when the patch is rewired', async () => {
+        const session = legacy();
+        attach(session);
+        session.giveSong(SONG);
+        await flush();
+        const before = trackParamsRevision();
+        session.patchOp('wire t.gain -> o.volume');
+        expect(trackParamsRevision()).toBeGreaterThan(before);
+        const wired = trackParamsRevision();
+        session.patchOp('set o.mute 1');
+        expect(trackParamsRevision()).toBe(wired);
+        session.patchOp('unwire o.volume');
+        expect(trackParamsRevision()).toBeGreaterThan(wired);
     });
 
     it('carries the output\'s old volume into a track with no gain of its own', async () => {

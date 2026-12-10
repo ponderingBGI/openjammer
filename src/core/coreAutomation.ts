@@ -83,7 +83,7 @@ export function readPoints(text: string): AutomationPoint[] | null {
         const tick = Number(at);
         const read = Math.fround(Number(value));
         if (!Number.isInteger(tick) || tick < 0 || tick > MAX_POINT_TICK || !Number.isFinite(read)) return null;
-        points.push({ tick, value: Number(value) });
+        points.push({ tick: tick === 0 ? 0 : tick, value: Number(value) });
     }
     return points.sort((a, b) => a.tick - b.tick);
 }
@@ -109,6 +109,9 @@ export function laneSets(lane: AutomationLane, trackName: string): Array<[string
     ];
 }
 
+/** Why a lane of an input of a kind made of a patch is not heard. */
+const GROUP_TROUBLE = 'Group: a lane cannot move an input of a group yet';
+
 /** Why a lane's target is not heard, or null when it is: a short word for the lane's pill, then after a colon the rest for its hover hint. */
 export function laneTrouble(patch: CoreDoc, kinds: ReadonlyMap<string, Kind>, target: string): string | null {
     if (target === 'gain' || target === 'pan') return null;
@@ -122,6 +125,7 @@ export function laneTrouble(patch: CoreDoc, kinds: ReadonlyMap<string, Kind>, ta
     const kind = kinds.get(patch.nodes.get(node)?.kind ?? '');
     const input = kind?.in.find((p) => p.name === port);
     if (!patch.nodes.has(node)) return 'Gone: its node is not in the patch';
+    if (kind?.patch) return GROUP_TROUBLE;
     if (!input || input.flow !== 'value' || input.type !== 'number') return 'Not a number: this lane moves only a number value input';
     if (patch.wires.has(target)) return 'Wired: the wire wins, so this lane is not heard';
     return null;
@@ -177,7 +181,8 @@ function inputParam(node: string, kindId: string, kind: Kind | undefined, port: 
  * The parameters a lane of `track` can move on the core: the track's gain
  * (dB) and pan, then every number value input of the nodes its sound reaches
  * through the patch (its instrument and what follows it), in that order, that
- * nothing is wired to. The target of a lane the track has already is listed
+ * nothing is wired to, a group's own inputs left out (it plays as what is
+ * inside it). The target of a lane the track has already is listed
  * too, wherever it is, with why it is not heard when it is not.
  */
 export function coreTrackParams(patch: CoreDoc, kinds: ReadonlyMap<string, Kind>, track: ArrangementTrack, names?: SongNames): AddressableParam[] {
@@ -188,6 +193,8 @@ export function coreTrackParams(patch: CoreDoc, kinds: ReadonlyMap<string, Kind>
         const n = patch.nodes.get(id);
         if (!n || n.kind === TRACK_KIND) continue;
         const kind = kinds.get(n.kind);
+        // A kind made of a patch (a group) is played as the nodes inside it: its own inputs are no lane's to move yet.
+        if (kind?.patch) continue;
         for (const port of kind?.in ?? []) {
             if (port.flow !== 'value' || port.type !== 'number' || port.from) continue;
             const ref = `${id}.${port.name}`;

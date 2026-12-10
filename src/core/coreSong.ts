@@ -62,7 +62,7 @@ import { addToLibrary } from './coreLibrary';
 import { blobName, parseBlobRef } from './coreLive';
 import { attachCoreMixerLevels, dbFromGain, gainFromDb, mixChanged, onlyLevelsMoved, stripLines, STRIP_PAN_KIND } from './coreMixer';
 import { coreTrackParams, laneRef, laneRefsToFollow, laneSets, mixLanesChanged, readPoints } from './coreAutomation';
-import { setTrackParamSource } from '../song/automation';
+import { setTrackParamSource, trackParamsChanged } from '../song/automation';
 
 /** The host kind that plays one track of the song. */
 export const TRACK_KIND = 'timeline.track';
@@ -1338,7 +1338,11 @@ export function attachCoreSong(session: CoreSession): () => void {
         }),
         session.on('op', (op) => {
             if (op.op === 'node' || op.op === 'del' || op.op === 'kind') followPosition();
-            if (op.op === 'wire' || op.op === 'unwire' || op.op === 'del' || op.op === 'node' || op.op === 'kind') refreshBindings();
+            if (op.op === 'wire' || op.op === 'unwire' || op.op === 'del' || op.op === 'node' || op.op === 'kind') {
+                refreshBindings();
+                // What a lane can move, and whether it is heard, is the patch's wiring.
+                trackParamsChanged();
+            }
             syncRecording();
         }),
         session.on('transport', (node, rest) => {

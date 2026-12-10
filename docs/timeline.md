@@ -74,8 +74,9 @@ an edit here changes and deletes only what the arrangement wrote or shows.
 A track's **A** button opens its lanes, as before. A lane moves the track's gain (in dB, as
 the mixer shows it) or pan, or a number value input of a node on the canvas: the parameter
 menu lists the inputs of the nodes the track's sound reaches (its instrument and what
-follows it), that nothing is wired to. Double-click the lane to add a point, drag a point to
-move it (Escape gives it back), Shift-drag a range to raise or lower it, choose Play or Off,
+follows it), that nothing is wired to; a group's inputs are not offered. Double-click the lane
+to add a point, drag a point to move it (Escape gives it back), Shift-drag across the lane to
+choose a range and then drag the range up or down to raise or lower its points, choose Play or Off,
 and Step or Linear between points. Each gesture is one step of undo; a dragged point is
 heard once it is let go. Points are square grips, as a clip's fade grips are.
 
@@ -87,9 +88,10 @@ stopped too (the value at the playhead). `oj render` plays it the same way.
 
 Who wins: a lane that plays wins over the value set by hand on the canvas (as a DAW's Read
 mode); a lane set Off, or taken away, gives the input back the value it holds on the patch.
-A wire wins over a lane: a lane of a wired input is not heard, the lane says "Wired" on a
-tinted pill (why is its hover hint), and `oj check` notes it. An Off lane is drawn with a
-dashed line and says "Off" on the same pill. Two lanes of one input: the first by id plays.
+A wire wins over a lane: a lane of a wired input is not heard, the lane's header says "Wired"
+on a tinted pill where its value would be (why is its hover hint; "Group" and "Gone" say so
+of an input of a group and of a node no longer there), and `oj check` notes it. An Off lane
+is drawn with a dashed line, its switch on Off. Two lanes of one input: the first by id plays.
 A lane of a track's gain or pan moves the track node's `gain`, `level` and `pan`, so the
 track's strip follows it wherever the strip is (an output of its own, or a pan and gain before
 a shared bus), at the strip's own pace; the strip's inputs are wired from the track node, so
@@ -100,7 +102,7 @@ its fader first moves.
 Not on the core: writing automation while playing (Write, Touch, Latch: the states are kept
 in the song, Write as Off and Touch and Latch as Play, as the old app kept them), curves other
 than steps and straight lines, a value finer than a block (64 frames, 1.3 ms at 48 kHz), and
-the inputs inside a group.
+the inputs of a group or inside one.
 
 ## Entering and leaving the DAW
 

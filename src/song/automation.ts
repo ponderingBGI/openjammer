@@ -21,10 +21,30 @@ export interface AddressableParam extends ParamDecl {
 export type TrackParamSource = (arrangement: Arrangement, track: ArrangementTrack) => AddressableParam[];
 
 let paramSource: TrackParamSource | null = null;
+let paramRevision = 0;
+const paramListeners = new Set<() => void>();
 
 /** Read a track's addressable parameters from `source` from now on, or from the song's graph again (null). */
 export function setTrackParamSource(source: TrackParamSource | null): void {
     paramSource = source;
+    trackParamsChanged();
+}
+
+/** Say that what the parameter source reads changed (the patch was rewired): the lanes read their parameters again. */
+export function trackParamsChanged(): void {
+    paramRevision += 1;
+    for (const listener of paramListeners) listener();
+}
+
+/** Hear {@link trackParamsChanged}; the answer stops it. */
+export function subscribeTrackParams(listener: () => void): () => void {
+    paramListeners.add(listener);
+    return () => paramListeners.delete(listener);
+}
+
+/** How many times the parameters a track's lanes can move have changed, for a view to read them again when it moves. */
+export function trackParamsRevision(): number {
+    return paramRevision;
 }
 
 export function outputStageRefs(track: Pick<ArrangementTrack, 'id' | 'ref'>) {
