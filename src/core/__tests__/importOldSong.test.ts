@@ -377,6 +377,19 @@ describe('what a song cannot hold is said', () => {
         expect([...song.nodes.values()].filter((n) => n.kind === 'note')).toHaveLength(4);
     });
 
+    it('a canvas node whose id reads like a song node keeps its wires; the song\'s node comes under another', async () => {
+        const fixtureFile = JSON.parse(fixture('two-takes.workflow.json')) as { nodes: Array<{ id: string; type: string }>; connections: Array<{ sourceNodeId: string; targetNodeId: string }> };
+        // The canvas's piano renamed to what the song's own electric piano (ref "keys-voice") would be called.
+        const renamed = JSON.parse(JSON.stringify(fixtureFile).replaceAll('"piano"', '"song:keys-voice"')) as typeof fixtureFile;
+        expect(renamed.nodes.some((n) => n.id === 'song:keys-voice')).toBe(true);
+        expect(renamed.connections.some((c) => c.sourceNodeId === 'song:keys-voice')).toBe(true);
+        const plain = await importOldProject(fixtureFile, KINDS, { sound });
+        const made = await importOldProject(renamed, KINDS, { sound });
+        // The same patch either way: the canvas's piano still plays into its speaker, the song's into its track's strip.
+        expect([...docFromLines(made.patch).wires].sort()).toEqual([...docFromLines(plain.patch).wires].sort());
+        expect(made.report.song?.tracks).toEqual(plain.report.song?.tracks);
+    });
+
     it('notes, clips and tracks the song file cannot hold as they were', async () => {
         const made = await importOldProject(withSong({
             futureField: 1,

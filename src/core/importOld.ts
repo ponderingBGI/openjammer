@@ -331,7 +331,7 @@ export async function importOldProject(json: unknown, kinds: ReadonlyMap<string,
     // too, to the right of the canvas's, under old ids of their own (`song:<ref>`).
     const canvasRight = project.nodes.length ? Math.max(...project.nodes.map((node) => node.position.x)) : 0;
     const canvasTop = project.nodes.length ? Math.min(...project.nodes.map((node) => node.position.y)) : 0;
-    const song = readOldSong(project.arrangement, options.song, { x: canvasRight + 1200, y: canvasTop });
+    const song = readOldSong(project.arrangement, options.song, { x: canvasRight + 1200, y: canvasTop }, new Set(project.nodes.map((node) => node.id)));
     if (song && 'why' in song) report.lost.push({ where: 'the song', what: song.why });
     const oldSong = song && !('why' in song) ? song : null;
     if (oldSong) {

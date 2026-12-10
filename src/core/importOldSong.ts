@@ -102,6 +102,8 @@ export interface SongCarried {
 /** A song graph prepared for the import: its nodes and wires, as the canvas's are. */
 export interface OldSong {
     arr: Arrangement;
+    /** Each song graph node's old id by its ref: `song:<ref>`, made apart from the canvas's ids. */
+    keys: ReadonlyMap<string, string>;
     /** The song graph's nodes the patch takes, with ids `song:<ref>`. */
     nodes: SongOldNode[];
     /** Its wires between those nodes. */
@@ -150,7 +152,7 @@ function headerOf(song: CoreDoc | undefined): string | undefined {
  * arrangement); `{ why }` when there is one that is not carried at all.
  * `song` is the song beside the patch the import goes into.
  */
-export function readOldSong(raw: unknown, song: CoreDoc | undefined, at: Position): OldSong | { why: string } | null {
+export function readOldSong(raw: unknown, song: CoreDoc | undefined, at: Position, canvas: ReadonlySet<string> = new Set()): OldSong | { why: string } | null {
     if (raw === undefined || raw === null) return null;
     if (!isRecord(raw)) return { why: 'the file\'s song is not one the old app wrote (not an object); nothing of it was carried' };
     let arr: Arrangement | undefined;
@@ -184,6 +186,15 @@ export function readOldSong(raw: unknown, song: CoreDoc | undefined, at: Positio
     // The song graph, built as the old app built it (`specToGraph`), one node at a time:
     // a node of a type the registry no longer has is said by the patch import, not thrown.
     const refs = new Map(arr.graph.nodes.map((node) => [node.ref, node]));
+    // Each node's old id, `song:<ref>`, apart from every id on the canvas, so that no canvas wire finds a song node.
+    const keys = new Map<string, string>();
+    const keyed = new Set(canvas);
+    for (const ref of refs.keys()) {
+        let key = `${SONG_NODE_PREFIX}${ref}`;
+        for (let n = 2; keyed.has(key); n++) key = `${SONG_NODE_PREFIX}${ref}~${n}`;
+        keyed.add(key);
+        keys.set(ref, key);
+    }
     const trackOf = new Map<string, string>();
     for (const track of arr.tracks) if (!trackOf.has(track.ref)) trackOf.set(track.ref, track.id ?? track.ref);
     const speakers = new Map<string, Record<string, unknown>>();
@@ -216,7 +227,7 @@ export function readOldSong(raw: unknown, song: CoreDoc | undefined, at: Positio
             lost.push({ where: `song: ${spec.ref}`, what: 'the microphone a sound track played through: on the core the track\'s recorded sound comes from its timeline.track node, and a track records through an audio.recorder made when it is armed for sound, so the input is not left open to the speakers' });
             return;
         }
-        nodes.push({ id: `${SONG_NODE_PREFIX}${spec.ref}`, type: spec.type, position: { x: at.x + index * 220, y: at.y }, data, ports: nodePorts });
+        nodes.push({ id: keys.get(spec.ref)!, type: spec.type, position: { x: at.x + index * 220, y: at.y }, data, ports: nodePorts });
     });
     const wires: SongOldWire[] = [];
     const toSpeaker: OldSong['toSpeaker'] = [];
@@ -229,12 +240,12 @@ export function readOldSong(raw: unknown, song: CoreDoc | undefined, at: Positio
             lost.push({ where: `song: ${conn.from} → ${conn.to}`, what: typeof from === 'string' ? from : (to as string) });
             continue;
         }
-        const wire: SongOldWire = { sourceNodeId: `${SONG_NODE_PREFIX}${from.ref}`, sourcePortId: from.port.id, targetNodeId: `${SONG_NODE_PREFIX}${to.ref}`, targetPortId: to.port.id, ...(from.port.type ? { type: from.port.type } : {}) };
+        const wire: SongOldWire = { sourceNodeId: keys.get(from.ref)!, sourcePortId: from.port.id, targetNodeId: keys.get(to.ref)!, targetPortId: to.port.id, ...(from.port.type ? { type: from.port.type } : {}) };
         if (speakers.has(to.ref)) toSpeaker.push({ wire, speaker: to.ref });
         else if (standIns.has(from.ref)) standIns.get(from.ref)!.wires.push(wire);
         else wires.push(wire);
     }
-    return { arr, nodes, wires, toSpeaker, speakers, standIns, lost };
+    return { arr, keys, nodes, wires, toSpeaker, speakers, standIns, lost };
 }
 
 /** A wire's end in the song graph, "ref" or "ref:Port Name", as `specToGraph` resolves it; a sentence when it names nothing. */
@@ -333,7 +344,8 @@ export async function carrySong(ctx: SongContext): Promise<SongMade> {
         nodeById.set(id, node);
         return node;
     };
-    const songNodes = [...made.values()].filter((node) => node.old.id.startsWith(SONG_NODE_PREFIX));
+    const songKeys = new Set(song.keys.values());
+    const songNodes = [...made.values()].filter((node) => songKeys.has(node.old.id));
     const left = songNodes.length ? Math.min(...songNodes.map((node) => node.at.x)) : 0;
     const top = songNodes.length ? Math.min(...songNodes.map((node) => node.at.y)) : 0;
     const right = songNodes.length ? Math.max(...songNodes.map((node) => node.at.x)) : left;
@@ -465,7 +477,7 @@ export async function carrySong(ctx: SongContext): Promise<SongMade> {
         songTaken.add(id);
         newNode(id, TRACK_KIND, { x: left - 400, y: top + 200 * (index + 1) });
         const standIn = song.standIns.get(old.ref)?.track === (old.id ?? old.ref);
-        let plays = standIn ? undefined : made.get(`${SONG_NODE_PREFIX}${old.ref}`);
+        let plays = standIn ? undefined : made.get(song.keys.get(old.ref) ?? '');
         // Its notes into its instrument.
         const hasNotes = old.clips.some((clip) => sources[sourceIds.get(clip.sourceId) ?? '']?.kind === 'midi');
         if (plays && hasNotes) {
@@ -571,7 +583,7 @@ export async function carrySong(ctx: SongContext): Promise<SongMade> {
                 if (to && input) feed(ctx, `${to.id}.${input.name}`, `${id}.audio`, to.at);
             }
             if (!(song.standIns.get(track.old.ref)?.wires.length)) loose.push(id);
-            for (const item of song.toSpeaker.filter((s) => s.wire.sourceNodeId === `${SONG_NODE_PREFIX}${track.old.ref}`)) item.wire = { ...item.wire, sourceNodeId: `${SONG_NODE_PREFIX}+${id}` };
+            for (const item of song.toSpeaker.filter((s) => s.wire.sourceNodeId === song.keys.get(track.old.ref))) item.wire = { ...item.wire, sourceNodeId: `${SONG_NODE_PREFIX}+${id}` };
             continue;
         }
         if (!hasSound) continue;
@@ -730,7 +742,7 @@ export async function carrySong(ctx: SongContext): Promise<SongMade> {
     // Each wire into a speaker: the strip of the one track whose sound it is, or an output of its own.
     const bySource = new Map<string, string[]>();
     for (const { wire, speaker } of song.toSpeaker) {
-        const id = wire.sourceNodeId.startsWith(`${SONG_NODE_PREFIX}+`) ? wire.sourceNodeId.slice(SONG_NODE_PREFIX.length + 1) : made.get(wire.sourceNodeId)?.id;
+        const id = made.get(wire.sourceNodeId)?.id ?? (wire.sourceNodeId.startsWith(`${SONG_NODE_PREFIX}+`) ? wire.sourceNodeId.slice(SONG_NODE_PREFIX.length + 1) : undefined);
         const node = id ? nodeById.get(id) : undefined;
         if (!node) {
             ctx.lost(`song: ${wire.sourceNodeId.slice(SONG_NODE_PREFIX.length)} → ${speaker}`, 'the wire from a node that was not carried');
@@ -939,7 +951,7 @@ function mapLane(lane: AutomationLane, ctx: SongContext, own?: SongNewNode): Map
     if (lane.ref.endsWith(':output:pan')) return { target: 'pan', ref: (t) => `${t.ref}:output:pan`, clamp: [-1, 1] };
     const spec = ctx.song.arr.graph.nodes.find((node) => node.ref === lane.ref);
     if (!spec) return `it moved "${lane.ref}", which the song graph does not have`;
-    const node = own ?? ctx.made.get(`${SONG_NODE_PREFIX}${lane.ref}`);
+    const node = own ?? ctx.made.get(ctx.song.keys.get(lane.ref) ?? '');
     if (!node) return `the node it moved (${spec.type}) was not carried`;
     let decls: ParamDecl[];
     try {
