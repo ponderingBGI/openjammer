@@ -5,7 +5,9 @@
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { Hint, HintLayer, getHintState, resetHints } from '@openjammer/oj-ui';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { Hint, HintLayer, Modal, getHintState, resetHints } from '@openjammer/oj-ui';
 import { HelpPanel } from '../HelpPanel';
 import { HINTS } from '../../../hints';
 
@@ -79,5 +81,35 @@ describe('explain mode', () => {
         if (!getHintState().explain) act(() => window.dispatchEvent(new Event('openjammer:toggle-help')));
         expect(screen.getByText('Nothing on 3: add a Keyboard node, or press 1.')).toBeTruthy();
         useAudioStore.setState(before, true);
+    });
+
+    it('rises over an open dialog, so the words stay readable above its scrim', () => {
+        localStorage.setItem('openjammer:help-dismissed', 'false');
+        const view = render(<HelpPanel />);
+        if (!getHintState().explain) act(() => window.dispatchEvent(new Event('openjammer:toggle-help')));
+        const panel = screen.getByRole('complementary', { name: 'Explain' });
+        expect(panel.classList.contains('is-over-modal')).toBe(false);
+
+        view.rerender(
+            <>
+                <HelpPanel />
+                <Modal open onClose={() => undefined} ariaLabel="Settings">
+                    <Hint {...HINTS.setDensity}>
+                        <button type="button">Density</button>
+                    </Hint>
+                </Modal>
+            </>,
+        );
+        expect(screen.getByRole('complementary', { name: 'Explain' }).classList.contains('is-over-modal')).toBe(true);
+        // Pointing at a control in the dialog explains it in the panel.
+        fireEvent.pointerEnter(screen.getByRole('button', { name: 'Density' }), { pointerType: 'mouse' });
+        expect(screen.getByRole('complementary', { name: 'Explain' }).textContent).toContain(HINTS.setDensity.explain);
+
+        view.rerender(<HelpPanel />);
+        expect(screen.getByRole('complementary', { name: 'Explain' }).classList.contains('is-over-modal')).toBe(false);
+
+        // Above the dialog's scrim (--z-modal), under toasts.
+        const css = readFileSync(join(__dirname, '../HelpPanel.css'), 'utf8');
+        expect(css).toMatch(/\.oj-help\.is-over-modal\s*\{[^}]*z-index:\s*calc\(var\(--z-modal\) \+ 1\)/);
     });
 });
