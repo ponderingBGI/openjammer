@@ -10,6 +10,8 @@ interface GuideContainerProps {
   subtitle?: string;
   children: React.ReactNode;
   footer?: React.ReactNode;
+  /** A short guide: as tall and as wide as its content needs, not the full guide panel. */
+  compact?: boolean;
 }
 
 /**
@@ -27,11 +29,12 @@ export function GuideContainer({
   title,
   subtitle,
   children,
-  footer
+  footer,
+  compact = false,
 }: GuideContainerProps) {
   return (
     <Modal open={isOpen} onClose={onClose} ariaLabel={title} align="center" size="auto">
-      <div className="guide-container">
+      <div className={compact ? 'guide-container guide-container--compact' : 'guide-container'}>
         <PanelHeader title={title} subtitle={subtitle} onClose={onClose} />
 
         <ScrollContainer mode="dropdown" className="guide-content">

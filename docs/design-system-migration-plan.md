@@ -54,7 +54,7 @@ The non-negotiable invariant for every increment: **GREEN (typecheck + lint + te
 | **List** | `.loop-list` wrapper (uses global scrollbar, not a re-declared one) | `ariaLabel?`, `children`. |
 | **Chip** | `ActionChip` + `.command-bar-ai-runtime`/`-notice`, `.command-bar-model-meta`, `.toolbar-status(+offline)`, `.plugins-tag`, `.oj-upd-chip`, `.about-version`, `.collab-peer-count`, `.devlog-chip`, `.file-tag-badge` | `tone?: 'neutral'\|'success'\|'warning'\|'danger'`, `glyph?`, `title?`, `pressed?` (filter-chip), `count?`, `children`. **Signal-Not-Brand**: tone always carries label/glyph. |
 | **Kbd** | `.command-bar-kbd`, `.help-panel kbd`/`.help-mode-value kbd`, `.dropdown-item-shortcut`, `.keybindings-shortcut` | `children`. Renders `<kbd>`, `--font-mono`. Optional `editing?`/`custom?` for keybindings display. |
-| **Callout** | `GuideInfoBox`, `.audio-info-banner`/`.bluetooth-warning`/`.latency-suggestions`, `.plugins-note`/`.plugins-error`, `.relink-error/-success/-info`, `.collab-error`, `.guide-test-result` | `variant: 'info'\|'success'\|'warning'\|'danger'\|'tip'`, `title?`, `icon?`, `children`. Replaces hardcoded `#4285f4`/`#9c27b0` with tokens. |
+| **Callout** | `GuideInfoBox` (removed in PR 232), `.audio-info-banner`/`.bluetooth-warning`/`.latency-suggestions`, `.plugins-note`/`.plugins-error`, `.relink-error/-success/-info`, `.collab-error`, `.guide-test-result` | `variant: 'info'\|'success'\|'warning'\|'danger'\|'tip'`, `title?`, `icon?`, `children`. Replaces hardcoded `#4285f4`/`#9c27b0` with tokens. |
 | **Banner** | `LatencyWarningBanner` surface (full rewrite) | `tone: 'warning'\|'danger'\|'info'`, `icon?`, `title`, `message`, `actions?`. Surface = `bg-node` + sketch border + hard `--shadow-menu`; accent on **icon/border only** (Signal-Not-Brand). |
 | **Slider** | `EffectNode`/`AmplifierNode`/`AutoParamPanel` raw `<input type=range>`, WaveformEditor zoom | `value`, `min`, `max`, `step`, `onChange`, `onPointerDown?`, `disabled?`, `aria-label`. Token-driven track + thumb; stateless. |
 | **ParamRow** | `AutoParamPanel.ParamRow`, `EffectNode` param map | `label`, `value`, `displayValue` (mono), `min`, `max`, `step`, `onChange`. Composes `Field` + `Kbd`-voice readout + `Slider`. |
@@ -87,7 +87,7 @@ The non-negotiable invariant for every increment: **GREEN (typecheck + lint + te
 | **WaveformView** | `AudioClipVisual` presentation | `peaks`, `durationLabel`, `cropped?`, `name`, `selected?`, `dragging?`, `dropTarget?`, `draggable?`, `onPointerDown?`, `onDoubleClick?`, `onDragStart?`. |
 | **PanelSeparator** | `src/components/common/PanelSeparator.tsx` (port as-is) | `direction`, `onMouseDown`, `isDragging`. Define `SeparatorDirection` locally in oj-ui. |
 | **ResizeHandles** | `src/components/common/ResizeHandles.tsx` (port as-is) | `handles`, `onResizeStart`, `isResizing`, `activeHandle`. Define `ResizeHandle` union locally in oj-ui. |
-| **Guide family (GuideStep / GuideSection / GuideTester / GuideProgress)** | the Guide composites, built on Callout/Button/Spinner/Chip/ProgressBar | as audited; remove dead `onStatusChange`; extract `GuideSection` out of LowLatencyGuide. |
+| **Guide family (GuideStep / GuideSection / GuideTester / GuideProgress)** | the Guide composites, built on Callout/Button/Spinner/Chip/ProgressBar | Dropped: PR 232 made the low-latency guide three live checks (rows with a `StatusPill`) and removed these components. |
 
 ### 1.3 Explicitly **NOT** in oj-ui (stay app-side)
 
@@ -137,7 +137,7 @@ These are presentational shells bound to **stateful app hooks** (`useScrollCaptu
 - Unused utility classes in `global.css` (`.flex`, `.flex-col`, `.items-center`, `.justify-*`, `.gap-*` — zero refs).
 - `Toolbar.css` `.toolbar-btn-active`/`:hover` and `.toolbar-unsaved` (dead; their literal `color: white` violation dies with them).
 - Empty CSS rules: `SchematicNodes.css` `.bundle-expand-button.expanded .bundle-triangle`, `.library-separator`.
-- Dead `onStatusChange` prop in `GuideStep.tsx`.
+- Dead `onStatusChange` prop in `GuideStep.tsx` (gone with `GuideStep`, PR 232).
 - After migration: `BaseNode.css` node/port/button/input/select twins (keep nothing — `.agent-pending`→NodeShell prop, `.node-progress`→ProgressBar, `.loop-*`→List); the ~15 bespoke schematic port classes; the schematic-vs-`.node` chrome duplication.
 
 **Collapse duplicated files into one:**
@@ -152,7 +152,7 @@ These are presentational shells bound to **stateful app hooks** (`useScrollCaptu
 - **Hard-Shadow Rule violations** — remove every blurred `box-shadow`/`backdrop-filter: blur` in: Guide.css, RelinkSamplesDialog.css, MIDIDeviceBrowser.css, MIDIConnectionToast.css, CollabControl.css, WaveformEditorModal.css, DevLogPanel.css, IssueReporter.css, MIDIVisualNode.css, SchematicNodes.css, AppErrorBoundary.css fallback, LatencyWarningBanner.css. Replace with hard `--shadow-node`/`--shadow-menu`.
 - **Orphan tokens** (defined in no theme) → real roles: `--text-tertiary`→`--text-muted`; `--port-bg/--port-border/--port-connected-bg/--audio-port-color/--control-port-color`→`--audio-output`/`--control-output`/etc.; `--pad-color`/`--accent-primary,#3B82F6`→`--audio-*`/`--accent`. Highest priority: BundlePortGroup.css, Breadcrumbs.css.
 - **Literal `color: white`** → `--text-on-accent` (BaseNode, Toolbar, ContextMenu, DropdownMenu, `::selection`).
-- **Signal-Not-Brand**: LatencyWarningBanner's full clay/red surface fill → tokenized `Banner` (accent on icon/border only); GuideProgress gradient → single accent fill.
+- **Signal-Not-Brand**: LatencyWarningBanner's full clay/red surface fill → tokenized `Banner` (accent on icon/border only); GuideProgress gradient → single accent fill (`GuideProgress` removed in PR 232).
 - **Inline px / inline `<style>`**: RecorderNode `<style>@keyframes pulse</style>` + 11 inline blocks, AmplifierNode/EffectNode/AutoParamPanel/LibraryNode inline `fontSize`/`px` → primitives + token spacing.
 - **Off-palette fallbacks**: AppErrorBoundary `#e53935`/`#fdfcf7`, AudioSettings `var(--x,#hex)` masks → real tokens.
 - **Native `alert()`/`confirm()`/`window.confirm()`** (AudioSettings, Keybindings, Toolbar) → in-UI `Callout`/confirm affordance (flagged for app layer; out of oj-ui scope but fix during migration).
