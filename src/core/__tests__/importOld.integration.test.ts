@@ -33,13 +33,10 @@ import { _resetCoreModeForTests } from '../coreSwitch';
 import { importOldProject, type CoreImport } from '../importOld';
 import { docFromLines, type CoreDoc, type Kind } from '../protocol';
 import { NodeSocket } from './nodeSocket';
+import { OJ, skipWithoutOj } from './ojBinary';
+import './kindsRun';
 
-const CORE = join(process.cwd(), 'core');
-const OJ = ['target/debug/oj', 'target/release/oj'].map((path) => join(CORE, path)).find((path) => existsSync(path));
-
-if (!OJ) {
-    console.warn('[import integration] skipped: no oj binary. Build it with `cd core && cargo build -p oj`.');
-}
+const SKIP = skipWithoutOj();
 
 const KINDS = new Map((kindsJson as unknown as Kind[]).map((kind) => [kind.id, kind]));
 const fixture = (name: string) => readFileSync(join(__dirname, 'fixtures/old', name), 'utf8');
@@ -78,7 +75,7 @@ function toneWav(): Uint8Array {
     return writeWav([samples], 48_000);
 }
 
-describe.skipIf(!OJ)('old projects as core projects', () => {
+describe.skipIf(SKIP)('old projects as core projects', () => {
     let dir = '';
     beforeAll(() => {
         dir = mkdtempSync(join(tmpdir(), 'oj-import-'));
@@ -116,7 +113,7 @@ describe.skipIf(!OJ)('old projects as core projects', () => {
     }, 300_000);
 });
 
-describe.skipIf(!OJ)('importing into a served patch', () => {
+describe.skipIf(SKIP)('importing into a served patch', () => {
     let dir = '';
     let patchFile = '';
     let engine: ChildProcess | null = null;

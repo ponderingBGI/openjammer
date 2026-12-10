@@ -2,7 +2,8 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, test } from '@playwright/test';
+import { expect, test } from './helpers/coreTest';
+import { CORE, OJ, skipWithoutOj } from '../src/core/__tests__/ojBinary';
 
 /**
  * The engine stops and is started again while the app is open on it
@@ -10,10 +11,7 @@ import { expect, test } from '@playwright/test';
  * away, takes the new line from the `.ws` file, and is back on the patch.
  */
 
-const CORE = join(process.cwd(), 'core');
-const OJ = ['target/release/oj', 'target/debug/oj'].map((path) => join(CORE, path)).find((path) => existsSync(path));
-
-test.skip(!OJ, 'no oj binary: build it with `cd core && cargo build -p oj`');
+test.skip(skipWithoutOj(), 'no oj binary: build it with `cd core && cargo build -p oj`');
 
 let dir = '';
 let engine: ChildProcess | null = null;

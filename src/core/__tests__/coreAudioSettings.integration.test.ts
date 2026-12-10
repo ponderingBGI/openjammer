@@ -7,7 +7,7 @@
  */
 
 import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -15,14 +15,10 @@ import { CoreSession } from '../CoreSession';
 import { _resetCoreAudioSettings, changeAudio, listDevices, useCoreAudioSettings } from '../coreAudioSettings';
 import { attachCoreLive, useCoreLive } from '../coreLiveStore';
 import { NodeSocket } from './nodeSocket';
+import { CORE, OJ, skipWithoutOj } from './ojBinary';
+import './kindsRun';
 
-const CORE = join(process.cwd(), 'core');
-// The newest build: `cargo build -p oj` writes the debug one, and an older
-// release build left beside it would test an older protocol.
-const OJ = ['target/debug/oj', 'target/release/oj']
-    .map((path) => join(CORE, path))
-    .filter((path) => existsSync(path))
-    .sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0];
+const SKIP = skipWithoutOj();
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 async function until<T>(what: string, read: () => T | undefined | false, ms = 30_000): Promise<T> {
@@ -35,7 +31,7 @@ async function until<T>(what: string, read: () => T | undefined | false, ms = 30
     }
 }
 
-describe.skipIf(!OJ)('the Audio tab on a real engine playing on the null device', () => {
+describe.skipIf(SKIP)('the Audio tab on a real engine playing on the null device', () => {
     let dir = '';
     let engine: ChildProcess | null = null;
     const sessions: CoreSession[] = [];

@@ -19,9 +19,10 @@ import { _resetCoreModeForTests } from '../coreSwitch';
 import { useCoreRuntime } from '../coreRuntime';
 import { docFromLines } from '../protocol';
 import { NodeSocket } from './nodeSocket';
+import { CORE, OJ, skipWithoutOj } from './ojBinary';
+import './kindsRun';
 
-const CORE = join(process.cwd(), 'core');
-const OJ = ['target/release/oj', 'target/debug/oj'].map((path) => join(CORE, path)).find((path) => existsSync(path));
+const SKIP = skipWithoutOj();
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 async function until<T>(what: string, read: () => T | undefined, ms = 30_000): Promise<T> {
@@ -34,7 +35,7 @@ async function until<T>(what: string, read: () => T | undefined, ms = 30_000): P
     }
 }
 
-describe.skipIf(!OJ)('a real engine started again', () => {
+describe.skipIf(SKIP)('a real engine started again', () => {
     let dir = '';
     let engine: ChildProcess | null = null;
     let session: CoreSession | null = null;

@@ -20,16 +20,13 @@ import { useCanvasNavigationStore } from '../../store/canvasNavigationStore';
 import { attachCoreGraph, type CoreGraphBinding, type CoreNotice } from '../coreGraph';
 import { CoreSession } from '../CoreSession';
 import { NodeSocket } from './nodeSocket';
+import { CORE, OJ, skipWithoutOj } from './ojBinary';
+import './kindsRun';
 import { _resetCoreModeForTests } from '../coreSwitch';
 import { docFromLines, type CoreDoc } from '../protocol';
 import { dropOnCanvas, sampleInputOf } from '../coreLibrary';
 
-const CORE = join(process.cwd(), 'core');
-const OJ = ['target/debug/oj', 'target/release/oj'].map((path) => join(CORE, path)).find((path) => existsSync(path));
-
-if (!OJ) {
-    console.warn('[core integration] skipped: no oj binary. Build it with `cd core && cargo build -p oj`.');
-}
+const SKIP = skipWithoutOj();
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -100,7 +97,7 @@ function served() {
 
 const store = () => useGraphStore.getState();
 
-describe.skipIf(!OJ)('groups on a served patch', () => {
+describe.skipIf(SKIP)('groups on a served patch', () => {
     const served1 = served();
     const { notices, read, settle, patch, layout } = served1;
     const manifest = () => served1.manifest('group.1');
@@ -294,7 +291,7 @@ describe.skipIf(!OJ)('groups on a served patch', () => {
     });
 });
 
-describe.skipIf(!OJ)('leads of groups, and groups inside groups', () => {
+describe.skipIf(SKIP)('leads of groups, and groups inside groups', () => {
     const served2 = served();
     const { notices, settle, patch, manifest } = served2;
     const binding = () => served2.at.binding;

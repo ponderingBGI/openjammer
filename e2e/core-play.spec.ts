@@ -2,7 +2,8 @@ import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, test } from '@playwright/test';
+import { expect, test } from './helpers/coreTest';
+import { OJ, skipWithoutOj } from '../src/core/__tests__/ojBinary';
 
 /**
  * Playing a served patch from the page: the keys of the computer and the
@@ -14,10 +15,7 @@ import { expect, test } from '@playwright/test';
  * key's own timestamp) to the first frame of sound in the capture.
  */
 
-const CORE = join(process.cwd(), 'core');
-const OJ = ['target/release/oj', 'target/debug/oj'].map((path) => join(CORE, path)).find((path) => existsSync(path));
-
-test.skip(!OJ, 'no oj binary: build it with `cd core && cargo build --release -p oj`');
+test.skip(skipWithoutOj(), 'no oj binary: build it with `cd core && cargo build --release -p oj`');
 
 let dir = '';
 let engine: ChildProcess | null = null;
