@@ -4050,6 +4050,7 @@ impl Service {
                     Ok(ops.iter().map(|op| format!("at {op}")).collect())
                 })
             }
+            ["song", "sound", hash] => self.song_sound(hash),
             ["song", ..] => {
                 let op = line.trim_start().trim_start_matches("song");
                 self.song_op(op)
@@ -4169,6 +4170,32 @@ impl Service {
     /// that an op can mend a layout that is wrong.
     fn layout(&self) -> Result<(String, Patch), Vec<String>> {
         read_layout(&crate::layout::file(&self.path))
+    }
+
+    /// What the song says of a sound kept beside the patch, read from its
+    /// bytes, for a client to bring it into the song as an `audio` node:
+    /// `sound <hash> frames=<n> rate=<n> channels=<n> peaks="<picture>"`.
+    /// The sound is named by its hash, never by a file, and only bytes kept
+    /// beside the patch (or in the shared folder) are read: a WAV file the
+    /// timeline plays. Nothing is changed.
+    fn song_sound(&self, hex: &str) -> Result<Vec<String>, Vec<String>> {
+        let hash = crate::hash::parse_hex(hex)
+            .ok_or_else(|| vec![format!("'{hex}' is not a hash: 64 small hex digits")])?;
+        let mut store = crate::blobs::Store::beside(&self.path);
+        let bytes = store.get(&hash).map_err(|lack| match lack {
+            crate::blobs::Lack::Missing => vec![format!("no blob {hex} is kept beside the patch")],
+            crate::blobs::Lack::Damaged(file) => vec![format!("{} is damaged", file.display())],
+        })?;
+        let kept = crate::timeline::kept(hash, "", &bytes)
+            .map_err(|why| vec![format!("blob {hex} is no sound the song plays: {why}")])?;
+        Ok(vec![format!(
+            "sound {hex} frames={} rate={} channels={} peaks={}",
+            kept.frames,
+            kept.rate,
+            // More than two channels: the first two are played.
+            kept.channels.min(2),
+            Const::Text(kept.peaks)
+        )])
     }
 
     /// Apply one op from a client to the song file, play the song as it

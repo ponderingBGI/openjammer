@@ -28,6 +28,12 @@
 //! a picture of it (`peaks`) for a page to draw. A clip of an audio source
 //! plays the sound as it was recorded, whatever the tempo: from `start`
 //! (in frames of the sound, not ticks) at `at` on, until `len` ticks end it.
+//! The sound may be one recorded or a file brought into the song: a WAV
+//! file kept beside the patch, as any blob is. Its `gain` (1 when it does
+//! not say) scales it, and its `fade_in` and `fade_out` (ticks, from its
+//! start and up to its end) rise from and fall to silence, each on a
+//! [`Curve`] (`fade_in_curve`, `fade_out_curve`: `linear` when they do not
+//! say). A clip of notes keeps them, and plays its notes as they are.
 //!
 //! Clips of a track that overlap all play, unless one has a higher `layer`:
 //! where it lies, the clips under it are not heard. A take recorded over
@@ -85,7 +91,12 @@ in len value default=3840 min=0 max=16777216 unit=ticks
 in start value default=0 min=-16777216 max=16777216 unit=ticks
 in mute value default=0 min=0 max=1
 in name value text
-in layer value default=0 min=0 max=1000000",
+in layer value default=0 min=0 max=1000000
+in gain value default=1 min=0 max=4 unit=x
+in fade_in value default=0 min=0 max=16777216 unit=ticks
+in fade_out value default=0 min=0 max=16777216 unit=ticks
+in fade_in_curve value text
+in fade_out_curve value text",
     "kind location
 in type value text
 in at value default=0 min=0 max=16777216 unit=ticks
@@ -114,13 +125,14 @@ pub fn song_kinds() -> Kinds {
 const TICKS: [(&str, &[&str]); 4] = [
     ("midi", &["len"]),
     ("note", &["at", "len"]),
-    ("clip", &["at", "len", "start"]),
+    ("clip", &["at", "len", "start", "fade_in", "fade_out"]),
     ("location", &["at", "end"]),
 ];
 
 /// What is wrong with a song, if anything: a kind that is not a song's,
-/// a value out of its range, a tick that is not a whole number, a wire
-/// (nothing in a song is wired), or more than one `song` node.
+/// a value out of its range, a tick that is not a whole number, a fade's
+/// curve that is none of [`Curve`]'s, a wire (nothing in a song is wired),
+/// or more than one `song` node.
 pub fn check(song: &Patch) -> Result<(), Vec<String>> {
     let mut problems: Vec<String> = song
         .wires
@@ -139,6 +151,20 @@ pub fn check(song: &Patch) -> Result<(), Vec<String>> {
             heads.len(),
             heads.join(", ")
         ));
+    }
+    for node in song.nodes.iter().filter(|n| n.kind == "clip") {
+        for port in ["fade_in_curve", "fade_out_curve"] {
+            let set = node.sets.iter().rev().find(|(name, _)| name == port);
+            if let Some((_, Const::Text(name))) = set {
+                if Curve::parse(name).is_none() {
+                    problems.push(format!(
+                        "{}.{port} is \"{name}\": a fade's curve is one of {}",
+                        node.id,
+                        Curve::NAMES.join(", ")
+                    ));
+                }
+            }
+        }
     }
     for node in &song.nodes {
         let Some((_, ports)) = TICKS.iter().find(|(kind, _)| *kind == node.kind) else {
@@ -198,6 +224,58 @@ pub struct Note {
     pub velocity: f32,
 }
 
+/// The shape of a clip's fade, by the names the old timeline gave them.
+///
+/// A fade in rises from silence at the clip's start to the clip's gain at
+/// its end; a fade out is the same curve played backwards, so that the last
+/// frame of a fade out is as loud as the first of a fade in of its length.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Curve {
+    /// Straight: the gain rises as the fade goes. The default.
+    #[default]
+    Linear,
+    /// A quarter of a sine: the power stays even when two clips cross.
+    ConstantPower,
+    /// Rises fast, then slows down: `1 - (1 - x)²`.
+    Fast,
+    /// Rises slowly, then fast: `x²`.
+    Slow,
+    /// An S, slow at both ends: half a cosine.
+    Symmetric,
+}
+
+impl Curve {
+    /// The names a song gives the curves, as `fade_in_curve` and
+    /// `fade_out_curve` take them.
+    pub const NAMES: [&'static str; 5] = ["linear", "constantPower", "fast", "slow", "symmetric"];
+
+    /// The curve a name gives, or nothing when it names none. No name is
+    /// a straight fade.
+    pub fn parse(name: &str) -> Option<Curve> {
+        match name {
+            "" | "linear" => Some(Curve::Linear),
+            "constantPower" => Some(Curve::ConstantPower),
+            "fast" => Some(Curve::Fast),
+            "slow" => Some(Curve::Slow),
+            "symmetric" => Some(Curve::Symmetric),
+            _ => None,
+        }
+    }
+
+    /// The gain of a fade in when `x` of it has gone, from 0 (its start,
+    /// silent) to 1 (its end, the clip's own gain).
+    pub fn gain(self, x: f32) -> f32 {
+        let x = x.clamp(0.0, 1.0);
+        match self {
+            Curve::Linear => x,
+            Curve::ConstantPower => (x * std::f32::consts::FRAC_PI_2).sin(),
+            Curve::Fast => 1.0 - (1.0 - x) * (1.0 - x),
+            Curve::Slow => x * x,
+            Curve::Symmetric => 0.5 - 0.5 * (x * std::f32::consts::PI).cos(),
+        }
+    }
+}
+
 /// A stretch of a recorded sound as a track plays it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Audio {
@@ -210,6 +288,16 @@ pub struct Audio {
     pub origin: f64,
     /// The frame of the sound heard at `origin`.
     pub start: f64,
+    /// Where its clip ends, in beats: where its fade out ends.
+    pub end: f64,
+    /// The clip's gain: 1 plays the sound as it is.
+    pub gain: f32,
+    /// How long the clip's fade in lasts from `origin`, in beats (0 for
+    /// none), and its curve.
+    pub fade_in: (f64, Curve),
+    /// How long the clip's fade out lasts up to `end`, in beats (0 for
+    /// none), and its curve.
+    pub fade_out: (f64, Curve),
     /// The hash of the sound's bytes.
     pub sound: [u8; 32],
 }
@@ -291,7 +379,8 @@ impl Song {
     /// from `start` for `len` ticks: a note that began before the window is
     /// played from the clip's start, and one that runs past its end is cut
     /// there, as the old timeline did. A clip of an audio source plays its
-    /// sound where no clip of a higher layer lies. A muted clip, a clip of
+    /// sound where no clip of a higher layer lies, with its gain and fades,
+    /// which run over the whole clip whatever covers part of it. A muted clip, a clip of
     /// no length and a clip whose source is missing play nothing.
     pub fn from_patch(song: &Patch) -> Song {
         let head = song.nodes.iter().find(|n| n.kind == "song");
@@ -363,12 +452,22 @@ impl Song {
                 })
                 .collect();
             if let Some(sound) = sources.get(source).and_then(|n| blob(n, "sound")) {
+                // A fade lasts at most as long as its clip.
+                let fade = |port: &str, curve: &str| {
+                    let ticks = number(clip, port, 0.0).clamp(0.0, len);
+                    let curve = Curve::parse(text(clip, curve)).unwrap_or_default();
+                    (ticks / ppq, curve)
+                };
                 for (on, off) in uncovered(at, at + len, &over) {
                     track.audio.push(Audio {
                         on: on / ppq,
                         off: off / ppq,
                         origin: at / ppq,
                         start: start.max(0.0),
+                        end: (at + len) / ppq,
+                        gain: number(clip, "gain", 1.0).clamp(0.0, 4.0) as f32,
+                        fade_in: fade("fade_in", "fade_in_curve"),
+                        fade_out: fade("fade_out", "fade_out_curve"),
                         sound,
                     });
                 }
@@ -586,6 +685,74 @@ node c2 clip track=\"t\" source=\"a\" at=7680 len=960 mute=1"
         // An audio node without a sound is no source.
         let s = song("node t track\nnode a audio\nnode c clip track=\"t\" source=\"a\"");
         assert!(s.tracks["t"].audio.is_empty());
+    }
+
+    #[test]
+    fn an_audio_clip_carries_its_gain_and_fades_in_beats() {
+        let hash = "cd".repeat(32);
+        let s = song(&format!(
+            "node t track
+node a audio sound=blob:{hash}:f.wav frames=48000
+node w midi
+node c0 clip track=\"t\" source=\"a\" at=960 len=3840 gain=0.5 fade_in=480 fade_out=9000 fade_out_curve=\"constantPower\"
+node c1 clip track=\"t\" source=\"w\" at=1920 len=960 layer=1"
+        ));
+        let audio = &s.tracks["t"].audio;
+        // Two pieces around the layer above, each with the whole clip's
+        // fades and gain; a fade longer than its clip lasts as long as it.
+        assert_eq!(audio.len(), 2);
+        for piece in audio {
+            assert_eq!((piece.origin, piece.end, piece.gain), (1.0, 5.0, 0.5));
+            assert_eq!(piece.fade_in, (0.5, Curve::Linear));
+            assert_eq!(piece.fade_out, (4.0, Curve::ConstantPower));
+        }
+        // No gain is 1, and no fade is none.
+        let s = song(&format!(
+            "node t track\nnode a audio sound=blob:{hash}:f.wav\nnode c clip track=\"t\" source=\"a\""
+        ));
+        let piece = s.tracks["t"].audio[0];
+        assert_eq!(piece.gain, 1.0);
+        assert_eq!((piece.fade_in.0, piece.fade_out.0), (0.0, 0.0));
+    }
+
+    #[test]
+    fn a_fade_has_a_curve_the_song_names() {
+        let base = "node t track\nnode c clip track=\"t\" fade_in=10 fade_in_curve=\"slow\"";
+        assert!(read("s", base).is_ok());
+        let problems = read("s", &format!("{base}\nset c.fade_out_curve \"wobbly\""))
+            .unwrap_err()
+            .join("\n");
+        assert!(
+            problems.contains("c.fade_out_curve is \"wobbly\""),
+            "{problems}"
+        );
+        assert!(read("s", &format!("{base}\nset c.fade_in 0.5")).is_err());
+        assert!(read("s", &format!("{base}\nset c.gain 5")).is_err());
+        assert!(read("s", &format!("{base}\nset c.gain -1")).is_err());
+    }
+
+    #[test]
+    fn the_curves_rise_from_silence_to_the_full_gain() {
+        for name in Curve::NAMES {
+            let curve = Curve::parse(name).unwrap();
+            assert_eq!(curve.gain(0.0), 0.0, "{name}");
+            assert!((curve.gain(1.0) - 1.0).abs() < 1e-6, "{name}");
+            // Each rises all the way.
+            let mut last = 0.0;
+            for k in 1..=100 {
+                let g = curve.gain(k as f32 / 100.0);
+                assert!(g >= last, "{name} at {k}");
+                last = g;
+            }
+        }
+        let half = |name| Curve::parse(name).unwrap().gain(0.5);
+        assert_eq!(half("linear"), 0.5);
+        assert!((half("constantPower") - std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-6);
+        assert_eq!(half("fast"), 0.75);
+        assert_eq!(half("slow"), 0.25);
+        assert!((half("symmetric") - 0.5).abs() < 1e-6);
+        assert_eq!(Curve::parse(""), Some(Curve::Linear));
+        assert_eq!(Curve::parse("Linear"), None);
     }
 
     #[test]

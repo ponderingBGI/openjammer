@@ -984,3 +984,125 @@ fn a_track_whose_arm_comes_after_its_transport_ran_records_as_its_transport_play
     );
     assert_eq!(run.offs(), [(24_064, 50)]);
 }
+
+/// A song of one audio clip of a sound that is 1 on the left and -1 on the
+/// right all through, with `more` lines after it.
+fn flat_run(clip: &str, more: &str, settings: Settings) -> Run {
+    let hash = "ef".repeat(32);
+    let text = format!(
+        "node t track\nnode a audio sound=blob:{hash}:one.wav\nnode c clip track=\"t\" source=\"a\" {clip}\n{more}"
+    );
+    let mut run = Run::new(&text, settings);
+    let samples: Vec<f32> = (0..200_000).flat_map(|_| [1.0, -1.0]).collect();
+    let sound = Sound {
+        samples: samples.into(),
+        channels: 2,
+        rate: RATE as f32,
+    };
+    run.conductor.give_sound([0xef; 32], sound);
+    run
+}
+
+fn close(a: f32, b: f32) -> bool {
+    (a - b).abs() < 1e-6
+}
+
+#[test]
+fn an_audio_clip_plays_at_its_gain_through_its_fades_on_their_frames() {
+    // At 120 BPM, a beat is 24,000 frames. The clip runs from beat 1 to 3
+    // (frames 24,000 to 72,000), at half its gain, rising over half a beat
+    // in a straight line and falling over the last beat on a quarter sine.
+    let clip = "at=960 len=1920 gain=0.5 fade_in=480 fade_out=960 fade_out_curve=\"constantPower\"";
+    let mut run = flat_run(clip, "", settings(120.0));
+    run.play(96_000, 64);
+    let left: Vec<f32> = run.sound.iter().map(|s| s.0).collect();
+    assert_eq!(left[23_999], 0.0);
+    // The fade in starts silent, on the clip's first frame.
+    assert_eq!(left[24_000], 0.0);
+    assert!(close(left[24_001], 0.5 / 12_000.0));
+    assert!(close(left[30_000], 0.25), "{}", left[30_000]);
+    assert!(close(left[35_999], 0.5 * 11_999.0 / 12_000.0));
+    // Then the clip's gain, exactly.
+    assert!(left[36_000..48_000].iter().all(|s| *s == 0.5));
+    // The fade out, played backwards: its last frame is silent.
+    let quarter = |x: f32| 0.5 * (x * std::f32::consts::FRAC_PI_2).sin();
+    assert!(close(left[48_000], quarter(23_999.0 / 24_000.0)));
+    assert!(close(left[59_999], quarter(0.5)), "{}", left[59_999]);
+    assert_eq!(left[71_999], 0.0);
+    assert_eq!(left[72_000], 0.0);
+    // Both channels alike.
+    assert!(run.sound.iter().all(|(l, r)| *l == -*r));
+    // Whatever the blocks.
+    let mut other = flat_run(clip, "", settings(120.0));
+    other.play(96_000, 37);
+    assert_eq!(run.sound, other.sound);
+}
+
+#[test]
+fn a_fade_out_is_its_fade_in_played_backwards_on_every_curve() {
+    for curve in oj_timeline::song::Curve::NAMES {
+        let clip = format!(
+            "at=0 len=1920 fade_in=96 fade_out=96 fade_in_curve=\"{curve}\" fade_out_curve=\"{curve}\""
+        );
+        let mut run = flat_run(&clip, "", settings(120.0));
+        run.play(48_000, 64);
+        // 96 ticks are 2,400 frames at 120 BPM.
+        let rise: Vec<f32> = run.sound[..2_400].iter().map(|s| s.0).collect();
+        let mut fall: Vec<f32> = run.sound[45_600..48_000].iter().map(|s| s.0).collect();
+        fall.reverse();
+        assert_eq!(rise, fall, "{curve}");
+        assert_eq!(rise[0], 0.0, "{curve}");
+        let shape = oj_timeline::song::Curve::parse(curve).unwrap();
+        assert!(close(rise[1_200], shape.gain(0.5)), "{curve}");
+        assert_eq!(run.sound[2_400].0, 1.0, "{curve}");
+    }
+}
+
+#[test]
+fn a_fade_lasts_its_ticks_at_the_tempo_the_transport_plays() {
+    // At 60 BPM a beat is 48,000 frames: half a beat of fade is 24,000.
+    let mut run = flat_run("at=0 len=3840 fade_in=480", "", settings(60.0));
+    run.play(30_000, 64);
+    assert!(close(run.sound[12_000].0, 0.5));
+    assert!(close(run.sound[23_999].0, 23_999.0 / 24_000.0));
+    assert_eq!(run.sound[24_000].0, 1.0);
+}
+
+#[test]
+fn a_fade_runs_over_its_whole_clip_under_a_higher_layer() {
+    // A clip of notes on the layer above covers beats 0.5 to 1 of a clip
+    // that fades in over its first two beats: after it, the fade goes on
+    // where it would have been.
+    let more = "node w midi\nnode k clip track=\"t\" source=\"w\" at=480 len=480 layer=1";
+    let mut run = flat_run("at=0 len=3840 fade_in=1920", more, settings(120.0));
+    run.play(72_000, 64);
+    assert!(close(run.sound[6_000].0, 0.125));
+    assert_eq!(run.sound[18_000].0, 0.0);
+    assert!(close(run.sound[24_000].0, 0.5));
+    assert!(close(run.sound[30_000].0, 0.625));
+    assert_eq!(run.sound[48_000].0, 1.0);
+}
+
+#[test]
+fn a_gain_changed_while_its_clip_plays_moves_there_without_a_jump() {
+    let hash = "ef".repeat(32);
+    let mut run = flat_run("at=0 len=3840", "", settings(120.0));
+    run.play(1_000, 64);
+    assert_eq!(run.sound[999].0, 1.0);
+    let quieter = format!(
+        "node t track\nnode a audio sound=blob:{hash}:one.wav\nnode c clip track=\"t\" source=\"a\" at=0 len=3840 gain=0.5\n"
+    );
+    run.conductor
+        .set_song(Song::from_patch(&read("song", &quieter).unwrap()));
+    run.play(1_000, 64);
+    let step = oj_timeline::conduct::GAIN_STEP;
+    // Down by a step a frame, from the first frame after the change.
+    for k in 0..128 {
+        let want = 1.0 - step * (k + 1) as f32;
+        assert!(close(run.sound[1_000 + k].0, want), "{k}");
+    }
+    assert!(run.sound[1_128..2_000].iter().all(|s| s.0 == 0.5));
+    // Played again from elsewhere, it starts at its gain.
+    run.block(64, &[(0, Command::Seek(0.5))]);
+    assert_eq!(run.sound[2_000].0, 0.5);
+}

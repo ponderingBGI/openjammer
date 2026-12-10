@@ -34,7 +34,7 @@
 //! the beats of each frame, the marks of a take and the stretches of sound
 //! to play are made once, at their full size, and a sound is only read.
 
-use crate::song::{Note, Song};
+use crate::song::{Curve, Note, Song};
 use oj_core::Event;
 use oj_transport::tempo::Map;
 use oj_transport::Follower;
@@ -91,6 +91,48 @@ struct Segment {
     /// The frame of the sound heard at the clip's beginning.
     start: f64,
     sound: [u8; 32],
+    /// The clip's gain.
+    gain: f32,
+    /// The frames of the patch from the clip's beginning to the end of its
+    /// fade in (0 for none), and its curve.
+    fade_in: (f64, Curve),
+    /// The frames of the patch from the clip's beginning to where its fade
+    /// out begins and to its end, and its curve.
+    fade_out: (f64, f64, Curve),
+    /// Which clip it is of, for its gain to move smoothly when it changes.
+    clip: u64,
+}
+
+impl Segment {
+    /// The gain of the frame `p` frames of the patch after the clip's
+    /// beginning, fades and all, before its own gain.
+    fn fade(&self, p: f64) -> f32 {
+        let mut g = 1.0;
+        let (rise, curve) = self.fade_in;
+        if p < rise {
+            g *= curve.gain((p / rise) as f32);
+        }
+        let (from, to, curve) = self.fade_out;
+        if p >= from && to > from {
+            // Played backwards: the last frame is the first of a fade in.
+            g *= curve.gain(((to - 1.0 - p) / (to - from)) as f32);
+        }
+        g
+    }
+}
+
+/// How far a clip's gain moves in a frame when it is changed while it
+/// plays: from 1 to 0 in 256 frames, so that the change does not click.
+pub const GAIN_STEP: f32 = 1.0 / 256.0;
+
+/// The gain a clip of a track is played at, moving towards its own.
+#[derive(Debug, Clone, Copy)]
+struct Level {
+    clip: u64,
+    now: f32,
+    /// Whether it played in this block: one that did not starts at its
+    /// own gain when it plays again.
+    heard: bool,
 }
 
 /// What a recording track put down, in beats from the start of the song.
@@ -250,6 +292,8 @@ struct Player {
     lost: usize,
     /// The stretches of sound to play in this block.
     segments: Vec<Segment>,
+    /// The gain each clip that plays is at, as it moves.
+    levels: Vec<Level>,
     /// Where passes began (true) and ended in this block, by frame, each
     /// with its pass.
     edges: Vec<(u32, bool, u32)>,
@@ -283,6 +327,7 @@ impl Player {
             marks: Vec::with_capacity(MARKS),
             lost: 0,
             segments: Vec::with_capacity(SEGMENTS),
+            levels: Vec::with_capacity(SEGMENTS),
             edges: Vec::with_capacity(EDGES),
             pass: 0,
             arm_said: false,
@@ -552,21 +597,43 @@ impl Conductor {
     /// Play the recorded sound of the track node `node` in this block into
     /// `left` and `right`, the samples of the patch at `rate`, adding to
     /// what they hold. A sound at another rate is played at its own speed.
-    /// Called once a block for each track, after its transport ran.
+    /// Each clip is played at its gain, through its fades, on the frames
+    /// the transport played them at; a gain changed while the clip plays
+    /// moves to its new value by [`GAIN_STEP`] a frame. Called once a
+    /// block for each track, after its transport ran.
     pub fn sound(&mut self, node: &str, rate: f32, left: &mut [f32], right: &mut [f32]) {
         let Some(player) = self.players.iter_mut().find(|p| p.node == node) else {
             return;
         };
-        for segment in player.segments.drain(..) {
+        let Player {
+            segments, levels, ..
+        } = player;
+        for segment in segments.drain(..) {
             let Some(sound) = self.sounds.get(&segment.sound) else {
                 continue;
             };
+            let level = match levels.iter().position(|l| l.clip == segment.clip) {
+                Some(i) => i,
+                None if levels.len() < SEGMENTS => {
+                    levels.push(Level {
+                        clip: segment.clip,
+                        now: segment.gain,
+                        heard: false,
+                    });
+                    levels.len() - 1
+                }
+                None => continue,
+            };
+            let level = &mut levels[level];
+            level.heard = true;
             let channels = sound.channels.max(1);
             let frames = sound.samples.len() / channels;
             let ratio = sound.rate as f64 / rate.max(1.0) as f64;
             for k in 0..segment.frames as usize {
+                level.now += (segment.gain - level.now).clamp(-GAIN_STEP, GAIN_STEP);
                 let at = segment.at as usize + k;
-                let pos = segment.start + (segment.offset + k as f64) * ratio;
+                let p = segment.offset + k as f64;
+                let pos = segment.start + p * ratio;
                 if pos < 0.0 {
                     continue;
                 }
@@ -579,15 +646,20 @@ impl Conductor {
                 let read = |frame: usize, channel: usize| {
                     sound.samples[frame * channels + channel.min(channels - 1)]
                 };
+                let g = level.now * segment.fade(p);
                 let l = read(i, 0) + (read(next, 0) - read(i, 0)) * frac;
                 let r = read(i, 1) + (read(next, 1) - read(i, 1)) * frac;
                 if let Some(out) = left.get_mut(at) {
-                    *out += l;
+                    *out += l * g;
                 }
                 if let Some(out) = right.get_mut(at) {
-                    *out += r;
+                    *out += r * g;
                 }
             }
+        }
+        levels.retain(|l| l.heard);
+        for level in levels.iter_mut() {
+            level.heard = false;
         }
     }
 
@@ -1044,6 +1116,13 @@ impl Follower for Conductor {
                     Some((a, b)) => [(first, last.min(a)), (first.max(b), last)],
                     None => [(first, last), (0, 0)],
                 };
+                let origin = map.frame_at(audio.origin);
+                let since = |beat: f64| (map.frame_at(beat) - origin) as f64;
+                let end = since(audio.end);
+                let fade_in = (since(audio.origin + audio.fade_in.0), audio.fade_in.1);
+                let fade_out = (since(audio.end - audio.fade_out.0), end, audio.fade_out.1);
+                let fold = u64::from_le_bytes(audio.sound[..8].try_into().unwrap_or_default());
+                let clip = fold ^ audio.origin.to_bits().rotate_left(17);
                 for (first, last) in pieces {
                     if last <= first || player.segments.len() == SEGMENTS {
                         continue;
@@ -1051,9 +1130,13 @@ impl Follower for Conductor {
                     player.segments.push(Segment {
                         at: (at as i64 + first - from) as u32,
                         frames: (last - first) as u32,
-                        offset: (first - map.frame_at(audio.origin)) as f64,
+                        offset: (first - origin) as f64,
                         start: audio.start,
                         sound: audio.sound,
+                        gain: audio.gain,
+                        fade_in,
+                        fade_out,
+                        clip,
                     });
                 }
             }

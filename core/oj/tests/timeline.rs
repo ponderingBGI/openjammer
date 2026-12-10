@@ -1399,3 +1399,125 @@ fn a_track_armed_by_its_transport_playing_does_not_play_what_it_records_over() {
     }
     assert!(player.sandbox.timeline.capturing("t"));
 }
+
+#[test]
+fn a_render_plays_an_audio_clip_at_its_gain_through_its_fades() {
+    let scratch = Scratch::new("audio-fades");
+    let path = scratch.write(
+        "p.oj",
+        "node t ctl.transport bpm=120\nnode bass timeline.track\nnode out audio.out\nwire bass.audio -> out.audio\n",
+    );
+    // A file brought in: a second of a constant 0.8, at 48 kHz.
+    let wav = oj::wav::bytes(&[0.8; 48_000], 1, RATE).unwrap();
+    let hash = oj::blobs::put_in(&oj::blobs::own_dir(&path), &wav).unwrap();
+    let hex = oj::hash::hex(&hash);
+    // From beat 1 for a beat (24,000 frames), at a quarter of its gain,
+    // fading in over a quarter of a beat and out over half a beat.
+    scratch.write(
+        "p.oj.song",
+        &format!(
+            "node song song ppq=960\nnode bass track\n\
+             node a audio sound=blob:{hex}:file.wav frames=48000 rate=48000 channels=1\n\
+             node c clip track=\"bass\" source=\"a\" at=960 len=960 gain=0.25 fade_in=240 \
+             fade_out=480 fade_in_curve=\"slow\" fade_out_curve=\"symmetric\"\n"
+        ),
+    );
+    let loaded = oj::load(&path, &[]).unwrap();
+    let done = oj::render(&loaded, 1.5, RATE).unwrap();
+    assert!(done.notes.is_empty(), "{:?}", done.notes);
+    let left: Vec<f32> = (done.samples.iter().step_by(done.channels))
+        .copied()
+        .collect();
+    let close = |a: f32, b: f32| (a - b).abs() < 1e-6;
+    let full = 0.8 * 0.25;
+    assert_eq!(left[24_000], 0.0);
+    // Slow: x² of the way, 3,000 of 6,000 frames in.
+    assert!(close(left[27_000], full * 0.25), "{}", left[27_000]);
+    assert!(close(left[30_000], full));
+    assert!(close(left[35_999], full));
+    // Symmetric: half way down at its middle, silent on its last frame.
+    let x = (47_999.0 - 42_000.0) / 12_000.0;
+    let s = 0.5 - 0.5 * (x * std::f32::consts::PI).cos();
+    assert!(close(left[42_000], full * s), "{}", left[42_000]);
+    assert_eq!(left[47_999], 0.0);
+    assert_eq!(left[48_000], 0.0);
+}
+
+#[test]
+fn a_client_brings_a_sound_kept_beside_the_patch_into_the_song() {
+    let scratch = Scratch::new("bring-sound");
+    let path = scratch.write(
+        "p.oj",
+        "node t ctl.transport bpm=120 autoplay=0\nnode bass timeline.track\nnode out audio.out\nwire bass.audio -> out.audio\n",
+    );
+    scratch.write("p.oj.song", "node song song ppq=960\nnode bass track\n");
+    // A stereo file the library kept: half a second, loud at its start.
+    let mut samples = vec![0.0f32; 2 * 24_000];
+    samples[0] = 1.0;
+    samples[1] = -0.5;
+    let wav = oj::wav::bytes(&samples, 2, 44_100).unwrap();
+    let own = oj::blobs::own_dir(&path);
+    let hex = oj::hash::hex(&oj::blobs::put_in(&own, &wav).unwrap());
+    let not_sound = oj::hash::hex(&oj::blobs::put_in(&own, b"no sound").unwrap());
+    let served = serve_here(&path);
+    let mut one = Client::new(&path);
+    let other = Client::new(&path);
+    // What the song would say of it, read from its bytes.
+    let (lines, ok) = one.ask(&format!("song sound {hex}"));
+    assert!(ok, "{lines:?}");
+    let peaks = format!("ff{}", "00".repeat(255));
+    assert_eq!(
+        lines,
+        [format!(
+            "sound {hex} frames=24000 rate=44100 channels=2 peaks=\"{peaks}\""
+        )]
+    );
+    // Only a sound kept here, named by its hash, and one the song plays.
+    let (lines, ok) = one.ask(&format!("song sound {}", "0".repeat(64)));
+    assert!(!ok && lines.join("").contains("no blob"), "{lines:?}");
+    let (lines, ok) = one.ask(&format!("song sound {not_sound}"));
+    assert!(!ok && lines.join("").contains("not a WAV"), "{lines:?}");
+    let (_, ok) = one.ask("song sound ../p.oj");
+    assert!(!ok);
+    // Brought in as an audio node and a clip of it, with its gain and
+    // fades: said to everyone as they were asked.
+    let node = format!(
+        "song node a audio name=\"Kick\" sound=blob:{hex}:kick.wav frames=24000 rate=44100 channels=2 peaks=\"{peaks}\""
+    );
+    assert!(one.ask(&node).1);
+    assert_eq!(other.until("song node a "), node);
+    let clip = "song node c clip track=\"bass\" source=\"a\" at=0 len=960 start=100 gain=0.5 fade_in=10 fade_out=20 fade_out_curve=\"fast\"";
+    let (lines, ok) = one.ask(clip);
+    assert!(ok, "{lines:?}");
+    assert_eq!(other.until("song node c "), clip);
+    let (lines, ok) = one.ask("song set c.gain 2");
+    assert!(ok);
+    assert!(
+        lines.contains(&"undo set c.gain 0.5".to_string()),
+        "{lines:?}"
+    );
+    assert_eq!(other.until("song set c."), "song set c.gain 2");
+    // A curve the song does not know is refused.
+    let (lines, ok) = one.ask("song set c.fade_in_curve \"wobbly\"");
+    assert!(
+        !ok && lines.join("").contains("a fade's curve is one of"),
+        "{lines:?}"
+    );
+    let (lines, _) = one.ask("song");
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.starts_with("at node c clip") && l.contains("gain=2")),
+        "{lines:?}"
+    );
+    // The sound plays: nothing is said against it.
+    assert!(one.ask("transport play").1);
+    std::thread::sleep(Duration::from_millis(300));
+    one.ask("stop");
+    served.join().unwrap();
+    let said = std::iter::from_fn(|| other.lines.try_recv().ok()).collect::<Vec<_>>();
+    assert!(
+        !said.iter().any(|l| l.contains("cannot be played")),
+        "{said:?}"
+    );
+}
