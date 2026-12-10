@@ -703,6 +703,8 @@ impl Stage {
             if clock == AUDIO {
                 // Notes are given in the block of sound that holds their frame.
                 self.notes.begin(going.beat.done(), frames);
+                // A transport tells the frame its status holds from, as on the `oj` host.
+                self.transports.begin(going.beat.done(), frames);
                 self.heard.clear();
                 self.heard.resize(frames * going.channels, 0.0);
             }
