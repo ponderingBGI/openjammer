@@ -163,7 +163,12 @@ export async function startWebCore(example = FIRST_EXAMPLE): Promise<WebCore> {
         [bundle.engine, ...modules],
     );
 
-    const tell = () => node.port.postMessage({ type: 'sound', running: context.state === 'running', latencyMs: latencyMs() });
+    const tell = () => {
+        const running = context.state === 'running';
+        node.port.postMessage({ type: 'sound', running, latencyMs: latencyMs() });
+        // The page's own sound: an update must not reload a page that plays (`PwaUpdatePrompt`).
+        useWebProject.setState({ sounding: running });
+    };
     context.onstatechange = tell;
     // A browser starts a page's audio only after a person touched the page.
     const start = () => {
