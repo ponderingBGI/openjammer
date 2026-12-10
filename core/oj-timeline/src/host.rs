@@ -188,7 +188,7 @@ impl Aims {
                 }),
             }
         }
-        aims.sort_by_key(|a| a.node);
+        crate::sort_by(&mut aims, |a, b| a.node.cmp(&b.node));
         let mut aimed = vec![(0, 0); self.nodes];
         for (at, aim) in aims.iter().enumerate() {
             if let Some(entry) = aimed.get_mut(aim.node as usize) {

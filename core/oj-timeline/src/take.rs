@@ -225,8 +225,9 @@ impl Takes {
         for note in &mut open.notes {
             note.1 = note.1.min(to);
         }
-        open.notes
-            .sort_by(|a, b| a.0.total_cmp(&b.0).then(a.2.cmp(&b.2)));
+        crate::sort_by(&mut open.notes, |a, b| {
+            a.0.total_cmp(&b.0).then(a.2.cmp(&b.2))
+        });
         Some(Pass {
             track: track.to_string(),
             id: open.id,

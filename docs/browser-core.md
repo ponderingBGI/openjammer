@@ -4,7 +4,7 @@ Plan step A13: Openjammer keeps playing in a browser with no desktop app, on the
 
 ## What `oj-web` can do today
 
-`core/oj-web` is the core as one WebAssembly module with no imports: 721 KB built (`cargo build --release -p oj-web --target wasm32-unknown-unknown`), 261 KB gzipped. It holds kinds, a patch and its layout, and answers requests in the lines of `oj serve`'s door:
+`core/oj-web` is the core as one WebAssembly module with no imports: 721 KB built at step 1 (`cargo build --release -p oj-web --target wasm32-unknown-unknown`), 261 KB gzipped; with the song (step 6) 999,942 bytes, 365 KB gzipped, just under the 1 MB that `oj/tests/web.rs` allows. It holds kinds, a patch and its layout, and answers requests in the lines of `oj serve`'s door:
 
 - ops of the patch and the layout, answered with `undo` lines (so undo works as on a served engine), `patch`, `layout`, `check`, `layout tidy`, `kinds` (added in this step: the same `kind <json>` lines as `oj serve`);
 - running: `run <rate>`, then `oj_run`/`oj_next` per block of at most 128 frames, with the page calling each kind's module; `watch`, `told`, `pixels`, `blob <hash>` (checked against the hash), `missing`;
