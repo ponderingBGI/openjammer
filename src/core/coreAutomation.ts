@@ -120,13 +120,13 @@ export function laneTrouble(patch: CoreDoc, kinds: ReadonlyMap<string, Kind>, ta
     try {
         [node, port] = splitRef(target);
     } catch {
-        return 'Not an input: this lane names no node.port';
+        return 'Unusable: this lane names no node.port';
     }
     const kind = kinds.get(patch.nodes.get(node)?.kind ?? '');
     const input = kind?.in.find((p) => p.name === port);
     if (!patch.nodes.has(node)) return 'Gone: its node is not in the patch';
     if (kind?.patch) return GROUP_TROUBLE;
-    if (!input || input.flow !== 'value' || input.type !== 'number') return 'Not a number: this lane moves only a number value input';
+    if (!input || input.flow !== 'value' || input.type !== 'number') return 'Unusable: this lane moves only a number value input';
     if (patch.wires.has(target)) return 'Wired: the wire wins, so this lane is not heard';
     return null;
 }

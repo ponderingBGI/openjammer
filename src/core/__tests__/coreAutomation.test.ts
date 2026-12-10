@@ -225,8 +225,13 @@ describe('what a lane can move on the core', () => {
         expect(params.find((p) => p.ref === 'other.cutoff')?.status).toBeUndefined();
         expect(params.find((p) => p.ref === 'lead-out.volume')?.status).toBe('Wired: the wire wins, so this lane is not heard');
         expect(params.find((p) => p.ref === 'gone.cutoff')?.status).toBe('Gone: its node is not in the patch');
-        expect(laneTrouble(PATCH, KINDS, 'lead-lp.audio')).toBe('Not a number: this lane moves only a number value input');
+        expect(laneTrouble(PATCH, KINDS, 'lead-lp.audio')).toBe('Unusable: this lane moves only a number value input');
         expect(laneTrouble(PATCH, KINDS, 'gain')).toBeNull();
+        // The pill says the word before the colon: one word each.
+        for (const target of ['lead-out.volume', 'gone.cutoff', 'lead-lp.audio', 'no port']) {
+            const trouble = laneTrouble(PATCH, KINDS, target)!;
+            expect(trouble.split(':')[0], target).toMatch(/^\w+$/);
+        }
     });
 
     it('is what the lanes, the verbs and the agent read while the core supplies it', () => {

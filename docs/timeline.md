@@ -90,7 +90,8 @@ Who wins: a lane that plays wins over the value set by hand on the canvas (as a 
 mode); a lane set Off, or taken away, gives the input back the value it holds on the patch.
 A wire wins over a lane: a lane of a wired input is not heard, the lane's header says "Wired"
 on a tinted pill where its value would be (why is its hover hint; "Group" and "Gone" say so
-of an input of a group and of a node no longer there), and `oj check` notes it. An Off lane
+of an input of a group and of a node no longer there, "Unusable" of what is no number input),
+and `oj check` notes it. An Off lane
 is drawn with a dashed line, its switch on Off. Two lanes of one input: the first by id plays.
 A lane of a track's gain or pan moves the track node's `gain`, `level` and `pan`, so the
 track's strip follows it wherever the strip is (an output of its own, or a pan and gain before
