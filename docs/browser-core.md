@@ -34,7 +34,7 @@ What a served engine does and `oj-web` does not: write files (patch, layout, log
 
 **The version list.** One button in the top bar (a clock arrow, "Versions") opens the list, newest first: time, the summary or the name. Selecting a row gives `Go back` and `Name`. A preview on the canvas when hovering a row is not built: the canvas draws the live engine's patch, and showing another one needs a second, read-only projection. It is listed as a follow-up.
 
-**Out of reach in a page, and how the interface says so.** Native plugins; sound and MIDI devices by name (the page plays on the browser's output, and the audio chip says `This browser`; Web MIDI can feed `note` later); `oj render` to a file path (a render can come back as bytes for a download instead); kinds run by a worker program; building or editing a kind's source; linking with an engine on another computer. Each is a request the door refuses with a reason, which the existing toasts and panels show. The device picker on the Speaker card is not hidden yet (see the steps).
+**Out of reach in a page, and how the interface says so.** Native plugins; sound and MIDI devices by name (the page plays on the browser's output, and the audio chip says `This browser`; Web MIDI feeds `note`, see the fifth step); `oj render` to a file path (a render can come back as bytes for a download instead); kinds run by a worker program; building or editing a kind's source; linking with an engine on another computer. Each is a request the door refuses with a reason, which the existing toasts and panels show.
 
 **Offline.** See step 4: the service worker precaches all of `core-web/` with the page it was built with.
 
