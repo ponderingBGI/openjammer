@@ -59,7 +59,7 @@ oj: run Openjammer patches
   oj prebuilt check <dir>              say which shipped kinds <dir> lacks or
                                          holds stale modules of, with no compiler
   oj serve <patch> [--tcp ADDRESS] [--ws ADDRESS] [--play] [--device NAME] [--latency MS]
-           [--input NAME] [--input-file FILE.wav] [--muted] [--or-default]
+           [--input NAME] [--input-file FILE.wav] [--muted] [--or-default] [--safe]
                                        keep a patch running and take ops for it on
                                          the socket <patch>.sock; it follows the
                                          patch file and the kinds as they change;
@@ -76,7 +76,11 @@ oj: run Openjammer patches
                                          says audio unmute; --or-default plays on
                                          the default device at its own rate, and
                                          hears no input, when the ones named
-                                         cannot be opened, and says so
+                                         cannot be opened, and says so;
+                                         --safe (Safe Mode, for a patch that
+                                         keeps crashing) starts no plugin host
+                                         and no worker program: plugin nodes
+                                         play as stubs, worker jobs fail
   oj devices                           list the devices a patch can play on, the
                                          sound inputs audio.in can hear, and the
                                          MIDI inputs a midi.in node can take
@@ -159,6 +163,8 @@ struct Args {
     play: bool,
     muted: bool,
     or_default: bool,
+    /// `--safe`: serve with plugins and workers held back.
+    safe: bool,
     device: Option<String>,
     latency: f32,
     capture: Option<PathBuf>,
@@ -189,6 +195,7 @@ fn parse_args() -> Result<Args, String> {
         play: false,
         muted: false,
         or_default: false,
+        safe: false,
         device: None,
         latency: oj::sound::LATENCY_MS,
         capture: None,
@@ -218,6 +225,7 @@ fn parse_args() -> Result<Args, String> {
             "--play" => args.play = true,
             "--muted" => args.muted = true,
             "--or-default" => args.or_default = true,
+            "--safe" => args.safe = true,
             "--device" => args.device = Some(value("--device")?),
             "--capture" => args.capture = Some(value("--capture")?.into()),
             "--input" => args.input = Some(value("--input")?),
@@ -1055,6 +1063,10 @@ fn grant(kind: &str, patch: Option<&Path>, args: &Args) -> Outcome {
 }
 
 fn serve(patch: &Path, args: &Args) -> Outcome {
+    // Before the patch is read: no plugin host or worker may start at all.
+    if args.safe {
+        oj::hold_back_native_code();
+    }
     let options = oj::serve::Options {
         patch: patch.to_path_buf(),
         kinds: args.kinds.clone(),
@@ -1082,6 +1094,9 @@ fn serve(patch: &Path, args: &Args) -> Outcome {
     };
     oj::serve::serve(&options, &mut |at, playing| {
         println!("serving {} at {at}", patch.display());
+        if args.safe {
+            println!("safe mode: no plugin host and no worker program is started");
+        }
         if let Some(playing) = playing {
             println!("playing: {playing}");
         }

@@ -17,6 +17,9 @@ use serde::Serialize;
 
 use super::process::{Door, Engine, EngineSpec};
 
+/// The argument that starts `oj serve` in Safe Mode.
+pub const SAFE_ARG: &str = "--safe";
+
 /// How often the supervisor looks at its engine.
 const TICK: Duration = Duration::from_millis(100);
 
@@ -37,6 +40,9 @@ pub enum EngineStatus {
         pid: u32,
         /// How many times it was started again since it last ran well.
         restarts: u32,
+        /// Started in Safe Mode (`oj serve --safe`): no plugin host and no
+        /// worker program runs.
+        safe: bool,
     },
     /// It stopped or could not start; it is started again in `in_ms`. That
     /// start is restart number `attempt` of at most `max_attempts`.
@@ -54,6 +60,8 @@ pub enum EngineStatus {
         patch: String,
         attempts: u32,
         reason: String,
+        /// It was being started in Safe Mode.
+        safe: bool,
     },
     /// Stopped on purpose (the app is closing).
     Stopped { patch: String },
@@ -152,8 +160,9 @@ impl Backoff {
 
 enum Ctl {
     Stop,
-    /// With the ask's number (see `Supervisor::asked`).
-    Restart(u64),
+    /// With the ask's number (see `Supervisor::asked`), and whether to start
+    /// in Safe Mode.
+    Restart(u64, bool),
     /// With the ask's number.
     Switch(PathBuf, u64),
 }
@@ -246,6 +255,7 @@ impl Supervisor {
                 patch: String::new(),
                 attempts: 0,
                 reason: "could not start the supervisor's thread".into(),
+                safe: false,
             });
         }
         Supervisor {
@@ -299,7 +309,18 @@ impl Supervisor {
     /// Start the engine again now, counting from zero: after giving up, or
     /// when a person asks.
     pub fn restart(&self) {
-        self.ask(Ctl::Restart);
+        self.ask(|number| Ctl::Restart(number, false));
+    }
+
+    /// Start the engine again now in Safe Mode, counting from zero: with
+    /// `--safe`, so no plugin host and no worker program is started. It
+    /// stays in Safe Mode through its own restarts, until [`restart`] or
+    /// [`switch`] starts it normally.
+    ///
+    /// [`restart`]: Supervisor::restart
+    /// [`switch`]: Supervisor::switch
+    pub fn restart_safe(&self) {
+        self.ask(|number| Ctl::Restart(number, true));
     }
 
     /// Serve another patch: the engine is stopped and started on it.
@@ -339,6 +360,9 @@ fn run(
     // The number of the last restart or switch read from `rx`. While a newer
     // one waits there, nothing is started for the older.
     let mut heard: u64 = 0;
+    // Safe Mode is the person's ask after a crash loop; it is never chosen
+    // here. It only adds `--safe` to the arguments, which only takes away.
+    let mut safe = false;
     let patch_of = |spec: &EngineSpec| spec.patch.display().to_string();
     loop {
         if engine.is_none()
@@ -356,7 +380,14 @@ fn run(
                 patch: patch_of(&spec),
                 attempt: backoff.failures() + 1,
             });
-            match Engine::start(&spec, &called_off) {
+            let started = if safe {
+                let mut safe_spec = spec.clone();
+                safe_spec.args.push(SAFE_ARG.into());
+                Engine::start(&safe_spec, &called_off)
+            } else {
+                Engine::start(&spec, &called_off)
+            };
+            match started {
                 Ok(started) if called_off() => {
                     started.stop(policy.stop_patience);
                 }
@@ -367,6 +398,7 @@ fn run(
                         door: started.door.clone(),
                         pid: started.pid(),
                         restarts: backoff.failures(),
+                        safe,
                     };
                     if shared.set_unless(&called_off, running) {
                         engine = Some(started);
@@ -376,8 +408,15 @@ fn run(
                 }
                 Err(reason) if !called_off() => {
                     tracing::warn!(target: "core", "the engine could not start: {reason}");
-                    next_start =
-                        failed(&mut backoff, &policy, shared, &spec, reason, Duration::ZERO);
+                    next_start = failed(
+                        &mut backoff,
+                        &policy,
+                        shared,
+                        &spec,
+                        reason,
+                        Duration::ZERO,
+                        safe,
+                    );
                 }
                 Err(_) => {}
             }
@@ -393,8 +432,9 @@ fn run(
                 });
                 return;
             }
-            Ok(Ctl::Restart(number)) => {
+            Ok(Ctl::Restart(number, in_safe_mode)) => {
                 heard = number;
+                safe = in_safe_mode;
                 if let Some(running) = engine.take() {
                     running.stop(policy.stop_patience);
                 }
@@ -407,6 +447,7 @@ fn run(
                     running.stop(policy.stop_patience);
                 }
                 spec.patch = patch;
+                safe = false;
                 backoff.reset();
                 next_start = Some(Instant::now());
             }
@@ -419,7 +460,7 @@ fn run(
                 let reason = format!("the engine stopped ({how}){}", running.last_words());
                 tracing::warn!(target: "core", "{reason}");
                 engine = None;
-                next_start = failed(&mut backoff, &policy, shared, &spec, reason, ran_for);
+                next_start = failed(&mut backoff, &policy, shared, &spec, reason, ran_for, safe);
             }
         }
     }
@@ -433,6 +474,7 @@ fn failed(
     spec: &EngineSpec,
     reason: String,
     ran_for: Duration,
+    safe: bool,
 ) -> Option<Instant> {
     let patch = spec.patch.display().to_string();
     match backoff.failed(ran_for) {
@@ -451,6 +493,7 @@ fn failed(
                 patch,
                 attempts: backoff.failures() - 1,
                 reason,
+                safe,
             });
             None
         }
@@ -533,16 +576,19 @@ mod tests {
             },
             pid: 7,
             restarts: 0,
+            safe: true,
         };
         assert_eq!(
             serde_json::to_value(&running).unwrap()["door"],
             serde_json::json!({ "url": "ws://127.0.0.1:1", "word": "w" })
         );
+        assert_eq!(serde_json::to_value(&running).unwrap()["safe"], true);
         assert_eq!(
             serde_json::to_value(EngineStatus::GaveUp {
                 patch: "p".into(),
                 attempts: 5,
-                reason: "r".into()
+                reason: "r".into(),
+                safe: false,
             })
             .unwrap()["state"],
             "gave-up"
@@ -664,6 +710,56 @@ mod tests {
         supervisor.restart();
         let back = supervisor.wait_for(Duration::from_secs(120), |s| running(s).is_some());
         assert!(running(&back).is_some(), "{back:?}");
+        supervisor.stop();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn safe_mode_is_asked_for_kept_through_restarts_and_left_on_a_normal_start() {
+        let Some(oj) = real_oj() else { return };
+        let dir = scratch("safe");
+        let patch = dir.join("song.oj");
+        std::fs::write(&patch, "").unwrap();
+        let supervisor = Supervisor::start(spec(oj, patch.clone()), quick(), Box::new(|_| {}));
+        let is_running = |safe: bool| move |s: &EngineStatus| matches!(s, EngineStatus::Running { safe: now, .. } if *now == safe);
+        let first = supervisor.wait_for(Duration::from_secs(120), is_running(false));
+        assert!(
+            matches!(first, EngineStatus::Running { safe: false, .. }),
+            "{first:?}"
+        );
+        let args =
+            |pid: u32| std::fs::read_to_string(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+        supervisor.restart_safe();
+        let safe = supervisor.wait_for(Duration::from_secs(120), is_running(true));
+        let (_, pid) = running(&safe).expect("it runs in Safe Mode");
+        assert!(
+            args(pid).split('\0').any(|a| a == SAFE_ARG),
+            "{:?}",
+            args(pid)
+        );
+        // A crash starts it again in Safe Mode.
+        assert!(alive(pid));
+        let _ = std::process::Command::new("kill")
+            .args(["-9", &pid.to_string()])
+            .status();
+        let again = supervisor.wait_for(
+            Duration::from_secs(120),
+            |s| matches!(s, EngineStatus::Running { pid: p, safe: true, .. } if *p != pid),
+        );
+        assert!(
+            matches!(again, EngineStatus::Running { safe: true, .. }),
+            "{again:?}"
+        );
+        // Asked to start normally, it does.
+        supervisor.restart();
+        let normal = supervisor.wait_for(Duration::from_secs(120), is_running(false));
+        let (_, pid) = running(&normal).expect("it runs normally");
+        assert!(
+            !args(pid).split('\0').any(|a| a == SAFE_ARG),
+            "{:?}",
+            args(pid)
+        );
         supervisor.stop();
         std::fs::remove_dir_all(dir).unwrap();
     }

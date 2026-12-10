@@ -128,6 +128,7 @@ impl CoreState {
                     patch: String::new(),
                     attempts: 0,
                     reason: reason.clone().unwrap_or_default(),
+                    safe: false,
                 },
             },
         }
@@ -138,10 +139,14 @@ impl CoreState {
         Ok(patch.display().to_string())
     }
 
-    fn restart(&self) -> Result<(), String> {
+    fn restart(&self, safe: bool) -> Result<(), String> {
         match self.supervisor().as_ref() {
             Some(supervisor) => {
-                supervisor.restart();
+                if safe {
+                    supervisor.restart_safe();
+                } else {
+                    supervisor.restart();
+                }
                 Ok(())
             }
             None => Err(self.unavailable.clone().unwrap_or_default()),
@@ -513,10 +518,17 @@ pub fn core_engine_status(state: tauri::State<'_, CoreState>) -> Stamped {
     state.status()
 }
 
-/// Start the engine again now, counting from zero (after it gave up).
+/// Start the engine again now, counting from zero (after it gave up). With
+/// `safe`, in Safe Mode: `oj serve --safe`, which starts no plugin host and
+/// no worker program, for a patch that crashes the engine. The page chooses
+/// nothing else: the patch, the program and every other argument stay the
+/// app's.
 #[tauri::command]
-pub fn core_engine_restart(state: tauri::State<'_, CoreState>) -> Result<(), String> {
-    state.restart()
+pub fn core_engine_restart(
+    state: tauri::State<'_, CoreState>,
+    safe: Option<bool>,
+) -> Result<(), String> {
+    state.restart(safe.unwrap_or(false))
 }
 
 /// A project the app served before.
@@ -877,7 +889,7 @@ mod tests {
             return;
         };
         assert!(!state.in_use());
-        assert!(state.restart().is_err());
+        assert!(state.restart(false).is_err());
         let patch = a_patch(&dir, "picked", "");
         assert_eq!(state.switch(patch.clone()), Ok(patch.display().to_string()));
         let served = wait_for(&state, |s| matches!(s, EngineStatus::Running { .. }));

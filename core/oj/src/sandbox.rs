@@ -1088,6 +1088,13 @@ impl Sandbox {
     /// checked like the outputs of any kind.
     fn run_worker(&mut self, w: usize, step: &Step, io: &mut Io<'_>) {
         use crate::worker::{Item, Worker};
+        // Every worker program is started below: in Safe Mode none is, and
+        // the job fails as one whose program could not start.
+        if crate::native_code_held_back() {
+            self.worked[w].running = None;
+            let why = format!("its worker program is {}", crate::HELD_BACK_WHY);
+            return self.fault(step, io, &why);
+        }
         let worked = &mut self.worked[w];
         let join = |parts: [f32; 4]| parts.map(|v| v.to_string()).join(",");
         let inputs: Vec<Item> = worked
