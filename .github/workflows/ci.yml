@@ -40,6 +40,7 @@ jobs:
     outputs:
       engine: ${{ steps.plan.outputs.engine }}
       web: ${{ steps.plan.outputs.web }}
+      app: ${{ steps.app.outputs.app }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -99,11 +100,37 @@ jobs:
           else
             echo "web=false" >> "$GITHUB_OUTPUT"
           fi
+      - id: app
+        name: Does the app on the core need to run?
+        shell: bash
+        run: |
+          # "App on the core" runs the React app against a real engine: it is
+          # needed when the app, its tests, the core, the desktop shell or CI
+          # change. Decided from the diff itself, not from `oj plan` (which
+          # knows only the old app's legs), and FAIL CLOSED like the plan: a
+          # non-PR event, a diff that errors or an empty diff runs it.
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "app=true" >> "$GITHUB_OUTPUT"
+            echo "Non-PR event -> App on the core runs."
+            exit 0
+          fi
+          git fetch --no-tags origin "${{ github.base_ref }}" || true
+          if ! changed="$(git diff --name-only "origin/${{ github.base_ref }}...HEAD")" || [ -z "$changed" ]; then
+            echo "app=true" >> "$GITHUB_OUTPUT"
+            echo "No trustworthy diff -> App on the core runs."
+            exit 0
+          fi
+          if grep -qE '^(src/|e2e/|e2e-native/|core/|crates/|src-tauri/|packages/|public/|scripts/ci/|\.github/(workflows|actions)/|index\.html$|package\.json$|bun\.lock$|tsconfig[^/]*\.json$|vite\.config\.ts$|vitest\.config\.ts$|playwright\.config\.ts$|rust-toolchain\.toml$|Cargo\.(toml|lock)$)' <<<"$changed"; then
+            echo "app=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "app=false" >> "$GITHUB_OUTPUT"
+          fi
       - name: Write merge-gate selection
         shell: bash
         env:
           ENGINE: ${{ steps.plan.outputs.engine }}
           WEB: ${{ steps.plan.outputs.web }}
+          APP: ${{ steps.app.outputs.app }}
         run: |
           mkdir -p ci-gate-selection
           {
@@ -113,6 +140,9 @@ jobs:
             fi
             if [ "$WEB" = "true" ]; then
               echo "Web (control plane)"
+            fi
+            if [ "$APP" = "true" ]; then
+              echo "App on the core"
             fi
             if [ "$ENGINE" = "true" ] || [ "$WEB" = "true" ]; then
               echo "Windows native build + audio gate"
@@ -174,6 +204,122 @@ jobs:
       # runners are too noisy to fail a merge on a timing.
       - name: Report the block time for 1,000 nodes
         run: cargo run --release -p oj -- bench 1000
+
+  app-core:
+    name: App on the core
+    # The React app against a real new-core engine: the src/core integration
+    # files, the e2e/core-* Playwright specs and the desktop app in core mode
+    # (e2e-native/core-mode.test.ts, under xvfb). Every one of them finds `oj`
+    # in core/target (src/core/__tests__/ojBinary.ts) and skips without it;
+    # OJ_REQUIRED=1 makes a missing engine fail them instead, and the steps
+    # below also fail on any test that was skipped. A test also fails when an
+    # engine says a kind cannot run here, so kinds really run: the engines
+    # build them with the toolchain of rust-toolchain.toml (installed below).
+    # Chosen by "Affected selection" (the `app` output) and then required by
+    # the Merge gate.
+    needs: changes
+    if: needs.changes.outputs.app == 'true'
+    # 24.04 like the Linux native-e2e job: it has the webkit2gtk-driver package
+    # the desktop step needs (newer images renamed it).
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      OJ_REQUIRED: '1'
+      OJ_DEV_SKIP_PI: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Setup web (Bun + install)
+        uses: ./.github/actions/setup-web
+      # System deps for the desktop shell, stable Rust and one cache for both
+      # workspaces: core/ (the engine, as the Core job caches it) and the root
+      # (oj-tauri for core mode).
+      - name: Setup Rust
+        uses: ./.github/actions/setup-rust
+        with:
+          cache-workspaces: |
+            . -> target
+            core -> target
+      # The engine builds kinds to WebAssembly when it serves a patch: the
+      # toolchain of rust-toolchain.toml, with its wasm32 target, as the Core
+      # job installs it.
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: |
+          rustup toolchain install || rustup show
+          rustup target list --installed
+      # Debug is enough: the tests measure behaviour, not speed. The plugin
+      # host and the test plugins are what corePlugins.integration needs
+      # beside `oj`.
+      - name: Build the engine (oj, oj-plughost, test plugins)
+        working-directory: core
+        run: cargo build -p oj -p oj-plughost -p oj-plugtest
+      - name: Integration tests on the real engine (none may skip)
+        shell: bash
+        run: |
+          set -o pipefail
+          files=(src/core/__tests__/*.integration.test.ts)
+          report="${RUNNER_TEMP}/core-integration.json"
+          bunx vitest run "${files[@]}" --reporter=verbose --reporter=json --outputFile.json="$report"
+          jq -e --argjson files "${#files[@]}" '
+            (.testResults | length) == $files
+            and .numTotalTests > 0
+            and .numPendingTests == 0
+            and .numTodoTests == 0
+            and .numFailedTests == 0
+          ' "$report" > /dev/null || {
+            echo "::error::Expected ${#files[@]} integration files with every test run and passed:"
+            jq '{files: (.testResults | length), numTotalTests, numPassedTests, numFailedTests, numPendingTests, numTodoTests}' "$report"
+            exit 1
+          }
+          jq -r '"\(.testResults | length) files, \(.numTotalTests) tests, \(.numPassedTests) passed, \(.numPendingTests) skipped"' "$report"
+      - name: Install Playwright browser
+        run: bunx playwright install --with-deps chromium
+      - name: Core e2e specs on the real engine (none may skip)
+        shell: bash
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/core-e2e.json
+        run: |
+          set -o pipefail
+          bun run test:e2e -- e2e/core-*.spec.ts --project=chromium --trace off --reporter=line,json
+          jq -e '.stats.expected > 0 and .stats.skipped == 0 and .stats.unexpected == 0' "$PLAYWRIGHT_JSON_OUTPUT_FILE" > /dev/null || {
+            echo "::error::Every core e2e spec must run and pass:"
+            jq '.stats' "$PLAYWRIGHT_JSON_OUTPUT_FILE"
+            exit 1
+          }
+          jq -r '.stats | "\(.expected) passed, \(.flaky) flaky, \(.skipped) skipped"' "$PLAYWRIGHT_JSON_OUTPUT_FILE"
+      - name: Install native WebDriver and virtual display
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y webkit2gtk-driver xvfb
+          cargo install tauri-driver --locked
+      # The Pi sidecar is a bundle-only resource (see the engine job); an empty
+      # dir satisfies tauri-build. The app finds `oj` in core/target, as a
+      # development build does (src-tauri/src/core_engine/locate.rs).
+      - name: Build the frontend and the desktop app
+        run: |
+          bun run build
+          mkdir -p src-tauri/binaries
+          cargo build -p oj-tauri --features custom-protocol
+      - name: The desktop app in core mode (none may skip)
+        shell: bash
+        env:
+          OJ_NATIVE_E2E_RUN: '1'
+        run: |
+          set -o pipefail
+          xvfb-run -a bun test e2e-native/core-mode.test.ts 2>&1 | tee "${RUNNER_TEMP}/core-mode.log"
+          if grep -qE '^[[:space:]]*[1-9][0-9]* (skip|todo)' "${RUNNER_TEMP}/core-mode.log" \
+            || ! grep -qE '^[[:space:]]*[1-9][0-9]* pass' "${RUNNER_TEMP}/core-mode.log"; then
+            echo "::error::core-mode.test.ts must run and pass, not skip."
+            exit 1
+          fi
+          # The app logs what its engine says; a kind it could not build did
+          # not run. (The integration files and the e2e specs fail on this
+          # themselves: src/core/__tests__/kindsRun.ts, e2e/helpers/coreTest.ts.)
+          if grep -F 'cannot run here' "${RUNNER_TEMP}/core-mode.log"; then
+            echo "::error::The app's engine could not run a kind (see the lines above)."
+            exit 1
+          fi
 
   engine:
     name: Engine (Rust workspace)

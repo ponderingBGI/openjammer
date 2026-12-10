@@ -19,19 +19,17 @@ import { useHistoryStore } from '../../store/historyStore';
 import { attachCoreGraph, type CoreGraphBinding, type CoreNotice } from '../coreGraph';
 import { CoreSession } from '../CoreSession';
 import { NodeSocket } from './nodeSocket';
+import { CORE, OJ, skipWithoutOj } from './ojBinary';
+import './kindsRun';
 import { _resetCoreModeForTests } from '../coreSwitch';
 import { docFromLines, type CoreDoc } from '../protocol';
 import { getCommand, type ActionCtx } from '../../store/commandRegistry';
 import { kindActionId } from '../kindActions';
 import { beginConnectionFrom, completeConnectionAt } from '../../components/Nodes/connectionVerbs';
 
-// Vitest runs from the repository root (see vitest.config.ts).
-const CORE = join(process.cwd(), 'core');
-const OJ = ['target/release/oj', 'target/debug/oj'].map((path) => join(CORE, path)).find((path) => existsSync(path));
+const SKIP = skipWithoutOj();
 
-if (!OJ) {
-    console.warn('[core integration] skipped: no oj binary. Build it with `cd core && cargo build -p oj`.');
-}
+// Vitest runs from the repository root (see vitest.config.ts).
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -45,7 +43,7 @@ async function until<T>(what: string, read: () => T | undefined, ms = 60_000): P
     }
 }
 
-describe.skipIf(!OJ)('the graph store on a served patch', () => {
+describe.skipIf(SKIP)('the graph store on a served patch', () => {
     let dir = '';
     let patchFile = '';
     let engine: ChildProcess | null = null;
@@ -141,13 +139,21 @@ describe.skipIf(!OJ)('the graph store on a served patch', () => {
 
     it('moves a node: the place goes to the layout file', async () => {
         const was = layout().nodes.get('lp')!.sets.get('x');
-        store().beginGesture();
-        for (const x of [100, 150, 200]) store().moveNodes(new Map([['lp', { x, y: 333 }]]));
-        store().endGesture();
-        // Under the hand at once (the next microtask), before the engine has answered.
-        await Promise.resolve();
-        expect(store().nodes.get('lp')!.position).toEqual({ x: 200, y: 333 });
-        expect(layout().nodes.get('lp')!.sets.get('x')).toBe(was);
+        // The first step of a gesture is sent at once, and the engine is a
+        // process of its own: left running, it may write that step before
+        // the check below. Held still, it has surely not answered.
+        engine!.kill('SIGSTOP');
+        try {
+            store().beginGesture();
+            for (const x of [100, 150, 200]) store().moveNodes(new Map([['lp', { x, y: 333 }]]));
+            store().endGesture();
+            // Under the hand at once (the next microtask), before the engine has answered.
+            await Promise.resolve();
+            expect(store().nodes.get('lp')!.position).toEqual({ x: 200, y: 333 });
+            expect(layout().nodes.get('lp')!.sets.get('x')).toBe(was);
+        } finally {
+            engine!.kill('SIGCONT');
+        }
         await settle();
         const places = layout();
         expect(places.nodes.get('lp')!.sets.get('x')).toBe('200');

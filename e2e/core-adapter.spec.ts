@@ -2,7 +2,8 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, test } from '@playwright/test';
+import { expect, test } from './helpers/coreTest';
+import { CORE, OJ, skipWithoutOj } from '../src/core/__tests__/ojBinary';
 import { docFromLines } from '../src/core/protocol';
 
 /**
@@ -12,10 +13,7 @@ import { docFromLines } from '../src/core/protocol';
  * binary (`cd core && cargo build -p oj`); without it this file skips.
  */
 
-const CORE = join(process.cwd(), 'core');
-const OJ = ['target/release/oj', 'target/debug/oj'].map((path) => join(CORE, path)).find((path) => existsSync(path));
-
-test.skip(!OJ, 'no oj binary: build it with `cd core && cargo build -p oj`');
+test.skip(skipWithoutOj(), 'no oj binary: build it with `cd core && cargo build -p oj`');
 
 let dir = '';
 let patchFile = '';

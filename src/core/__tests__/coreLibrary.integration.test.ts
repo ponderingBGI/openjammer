@@ -8,7 +8,7 @@
  */
 
 import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -24,13 +24,10 @@ import { addToLibrary, dropOnCanvas, itemIdOf, libraryRows, constantOf, loadOnNo
 import { addMidiIn, chooseDevice, isMidiIn } from '../coreMidiDevices';
 import { MINILAB3_MAP } from '../coreControllers';
 import { NodeSocket } from './nodeSocket';
+import { OJ, skipWithoutOj } from './ojBinary';
+import './kindsRun';
 
-const CORE = join(process.cwd(), 'core');
-// The newest build: a release binary left from before must not stand in for the one just built.
-const OJ = ['target/debug/oj', 'target/release/oj']
-    .map((path) => join(CORE, path))
-    .filter((path) => existsSync(path))
-    .sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0];
+const SKIP = skipWithoutOj();
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 async function until<T>(what: string, read: () => T | undefined | false, ms = 30_000): Promise<T> {
@@ -49,7 +46,7 @@ function tone(frames: number, hz: number): Uint8Array {
     return writeWav([samples], 48_000);
 }
 
-describe.skipIf(!OJ)('the library and the controls on a served patch', () => {
+describe.skipIf(SKIP)('the library and the controls on a served patch', () => {
     let dir = '';
     let patchFile = '';
     let engine: ChildProcess | null = null;
