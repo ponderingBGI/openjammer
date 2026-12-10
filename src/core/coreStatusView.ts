@@ -74,9 +74,20 @@ export interface DesktopEngineView {
     tone: 'warning' | 'danger' | 'info';
     title: string;
     message: string;
-    /** Offer to start the engine again: the app gave up on it. */
+    /** Offer to start the engine again: the app gave up on it, or it runs in Safe Mode. */
     offerRestart: boolean;
+    /** The words on that button. */
+    restartLabel: string;
+    /**
+     * Offer to start it in Safe Mode, with its plugins and worker programs
+     * held back: it crashed on its patch again and again, and was not in
+     * Safe Mode already.
+     */
+    offerSafeMode: boolean;
 }
+
+/** What Safe Mode does, said beside its button. */
+export const SAFE_MODE_HINT = 'Starts the engine with the patch’s plugins and worker programs held back, so you can fix the patch. Nothing in it is deleted.';
 
 /** The name a person knows a patch by: its file name. */
 export function patchName(path: string): string {
@@ -89,15 +100,24 @@ export function patchName(path: string): string {
  */
 export function desktopEngineView(engine: DesktopEngineStatus): DesktopEngineView | null {
     const name = engine.patch ? patchName(engine.patch) : 'the patch';
+    const actions = { offerRestart: false, restartLabel: 'Start the engine again', offerSafeMode: false };
     switch (engine.state) {
         case 'running':
-            return null;
+            if (!engine.safe) return null;
+            return {
+                tone: 'warning',
+                title: 'Safe Mode',
+                message: `${capital(name)} plays with its plugins and worker programs held back: plugin effects let the sound through, plugin instruments are silent and worker jobs do not run. Your edits are saved as usual. Start normally once you have removed or replaced what made it crash.`,
+                ...actions,
+                offerRestart: true,
+                restartLabel: 'Start normally',
+            };
         case 'starting':
             return {
                 tone: 'info',
                 title: 'Starting the engine',
                 message: `Serving ${name}. A first start builds the patch’s kinds, which takes a moment.`,
-                offerRestart: false,
+                ...actions,
             };
         case 'restarting': {
             const seconds = Math.max(1, Math.round(engine.inMs / 1000));
@@ -105,20 +125,28 @@ export function desktopEngineView(engine: DesktopEngineStatus): DesktopEngineVie
                 tone: 'warning',
                 title: 'The engine stopped',
                 message: `${capital(engine.reason)}. Starting it again in ${seconds} s (attempt ${engine.attempt} of ${engine.maxAttempts}). The patch stays on screen; edits made until it is back are not kept.`,
-                offerRestart: false,
+                ...actions,
             };
         }
-        case 'gave-up':
+        case 'gave-up': {
+            // It crashed on its patch again and again: offer to start it with
+            // what most often brings an engine down held back.
+            const crashed = engine.attempts > 0;
+            const offerSafeMode = crashed && !engine.safe;
+            const said = crashed
+                ? `${capital(engine.reason)}. It was started again ${engine.attempts} times${engine.safe ? ' in Safe Mode' : ''} and did not stay up.`
+                : capital(engine.reason);
             return {
                 tone: 'danger',
                 title: 'The engine is not running',
-                message: engine.attempts > 0
-                    ? `${capital(engine.reason)}. It was started again ${engine.attempts} times and did not stay up.`
-                    : capital(engine.reason),
+                message: said,
+                ...actions,
                 offerRestart: true,
+                offerSafeMode,
             };
+        }
         case 'stopped':
-            return { tone: 'info', title: 'The engine has stopped', message: `${name} is no longer served.`, offerRestart: false };
+            return { tone: 'info', title: 'The engine has stopped', message: `${name} is no longer served.`, ...actions };
     }
 }
 

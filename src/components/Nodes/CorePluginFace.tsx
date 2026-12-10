@@ -170,6 +170,11 @@ export function CorePluginFace({ node, kind, driven }: { node: GraphNode; kind: 
                 <Button variant="primary" onClick={() => void restartPlugin(node.id)}>Restart</Button>
             </Callout>
         )}
+        {state === 'held' && (
+            <Callout variant="info" title="Held back in Safe Mode" className="core-plugin-face__stopped">
+                The engine runs without plugins for now. The node keeps its values, wires and state; start the engine normally to hear it.
+            </Callout>
+        )}
         {state === 'missing' && (
             <Callout variant="info" title="Not on this computer" className="core-plugin-face__stopped">
                 The node keeps its values, wires and state. Install the plugin and scan again in the Browser.

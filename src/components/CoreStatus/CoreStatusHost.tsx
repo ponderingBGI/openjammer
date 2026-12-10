@@ -12,7 +12,7 @@ import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { Banner, Button, Input } from '@openjammer/oj-ui';
 import { useCoreRuntime } from '../../core/coreRuntime';
-import { desktopEngineView, noticeToast, parseDoor, statusView } from '../../core/coreStatusView';
+import { SAFE_MODE_HINT, desktopEngineView, noticeToast, parseDoor, statusView } from '../../core/coreStatusView';
 import { restartDesktopEngine } from '../../core/desktopEngine';
 import './CoreStatusHost.css';
 
@@ -34,6 +34,12 @@ export function CoreStatusHost() {
         });
     }, [binding]);
 
+    const start = (safe: boolean) => {
+        restartDesktopEngine(undefined, safe).catch((error: unknown) => {
+            toast.error('The engine could not be started', { description: error instanceof Error ? error.message : String(error) });
+        });
+    };
+
     // In the desktop app the app runs the engine: its state comes first, and the
     // app brings each new door itself, so nobody is asked to paste one.
     const engineView = engine ? desktopEngineView(engine) : null;
@@ -43,12 +49,11 @@ export function CoreStatusHost() {
                 tone={engineView.tone}
                 title={engineView.title}
                 message={engineView.message}
-                actions={engineView.offerRestart
-                    ? <Button variant="primary" onClick={() => {
-                        restartDesktopEngine().catch((error: unknown) => {
-                            toast.error('The engine could not be started', { description: error instanceof Error ? error.message : String(error) });
-                        });
-                    }}>Start the engine again</Button>
+                actions={engineView.offerRestart || engineView.offerSafeMode
+                    ? <>
+                        {engineView.offerSafeMode && <Button variant="primary" title={SAFE_MODE_HINT} onClick={() => start(true)}>Start in Safe Mode</Button>}
+                        {engineView.offerRestart && <Button variant={engineView.offerSafeMode ? 'secondary' : 'primary'} onClick={() => start(false)}>{engineView.restartLabel}</Button>}
+                    </>
                     : undefined}
             />
         </aside>;

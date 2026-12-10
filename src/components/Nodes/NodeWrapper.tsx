@@ -429,8 +429,12 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     // undo history); clears automatically when the plugin resolves again. Renders
     // for ANY node type via the shared NodeShell header (a held note beats a glitch:
     // the project stays open and the player sees what's missing).
-    const coreStopped = corePlugin?.state === 'stopped' || corePlugin?.state === 'missing';
-    const pluginDegraded = (node.data as { pluginLoadError?: boolean }).pluginLoadError === true || coreStopped;
+    // A plugin held back in Safe Mode is silent or passes its sound like a
+    // stopped one, but it has not failed: its face says why, so the header
+    // gets no "missing or crashed" badge.
+    const coreHeld = corePlugin?.state === 'held';
+    const coreStopped = corePlugin?.state === 'stopped' || corePlugin?.state === 'missing' || coreHeld;
+    const pluginDegraded = (node.data as { pluginLoadError?: boolean }).pluginLoadError === true || (coreStopped && !coreHeld);
     const hostedDescriptor = (node.data as Record<string, unknown>)[HOSTED_PLUGIN_DESCRIPTOR_KEY] as HostedPluginDescriptor | undefined;
     const bypassed = (node.data as Record<string, unknown>).pluginBypassed === true || (node.data as Record<string, unknown>).pluginFaultKind === 'AutoBypassed';
     const degradedWhy = hosted && corePlugin
