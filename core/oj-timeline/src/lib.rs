@@ -20,7 +20,9 @@
 //!   for an `audio.recorder` to record its sound, and its `audio` plays
 //!   the track's audio clips. Its `gain`, `pan` and `muted` outputs give
 //!   the track's place in the mix, which the song keeps beside its mute and
-//!   solo, for the patch's own `audio.pan` and `audio.out` to apply.
+//!   solo, for the patch's own `audio.pan` and `audio.out` to apply; its
+//!   `level` is the gain, or 0 when the track is not heard, for an
+//!   `audio.gain` on the track's own sound before a bus other sounds share.
 //! - [`take`] and [`journal`]: what a recording put down, made into the
 //!   song pass by pass, and kept on disk as it comes so that a take
 //!   survives an engine that is killed.

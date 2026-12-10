@@ -1134,6 +1134,18 @@ fn a_track_node_gives_the_mix_the_song_keeps() {
     );
     // Muted and soloed: muted.
     assert!(mix("c").muted);
+    // The level a gain stage is driven by: the gain while heard, else 0.
+    assert_eq!(mix("a").level(), 0.0);
+    assert_eq!(mix("b").level(), 1.0);
+    assert_eq!(
+        Mix {
+            gain: 0.25,
+            pan: 0.0,
+            muted: false
+        }
+        .level(),
+        0.25
+    );
     // No track of the song: as it is.
     assert_eq!(mix("nobody"), Mix::default());
     assert!(!Mix::default().muted && Mix::default().gain == 1.0);
