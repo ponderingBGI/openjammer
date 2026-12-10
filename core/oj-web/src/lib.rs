@@ -1831,7 +1831,10 @@ mod tests {
         ] {
             assert_eq!(s.say(&format!("kind\n{manifest}"), 0), "ok");
         }
-        let patch = "node clock ctl.transport\nnode bass timeline.track\nnode out audio.out\n\
+        // The transport waits for play, as one the app makes: a render of
+        // the song plays it from the start.
+        let patch =
+            "node clock ctl.transport autoplay=0\nnode bass timeline.track\nnode out audio.out\n\
                      wire clock.beat -> bass.clock\nwire bass.audio -> out.audio";
         assert_eq!(s.say(&format!("load\n{patch}"), 0), "ok");
         let wav = tone_wav(song_frames);

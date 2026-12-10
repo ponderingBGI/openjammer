@@ -872,6 +872,26 @@ fn the_song_follows_the_transport_of_its_own_tracks() {
 }
 
 #[test]
+fn a_song_whose_transport_waits_for_play_is_rendered_from_its_start() {
+    let scratch = Scratch::new("waits");
+    // A transport the app made: it plays when a person presses play.
+    let patch = scratch.write("p.oj", &PATCH.replace("bpm=120", "bpm=120 autoplay=0"));
+    scratch.write("p.oj.song", SONG);
+    let out = scratch.path("out.wav");
+    let (ok, text) = oj(&["render", &patch, "--song", "--out", &out]);
+    assert!(ok, "{text}");
+    let (_, _, channels, samples) = wav(&std::fs::read(&out).unwrap());
+    assert_eq!(samples.len(), 96_000 * channels as usize);
+    // The same file as of a transport that plays by itself.
+    let playing = scratch.write("q.oj", PATCH);
+    scratch.write("q.oj.song", SONG);
+    let other = scratch.path("other.wav");
+    let (ok, text) = oj(&["render", &playing, "--song", "--out", &other]);
+    assert!(ok, "{text}");
+    assert!(std::fs::read(&out).unwrap() == std::fs::read(&other).unwrap());
+}
+
+#[test]
 fn oj_render_reads_its_settings_as_a_served_engine_does() {
     let _shared = QUIET.read().unwrap_or_else(|e| e.into_inner());
     let scratch = Scratch::new("alike");

@@ -11,7 +11,7 @@
 
 use crate::settings::{Length, Settings, Tail, QUIET_LEVEL, QUIET_SECONDS, TAIL_MOST};
 use crate::MAX_FRAMES;
-use oj_transport::{Motion, Transport};
+use oj_transport::{Command, Motion, Transport, Transports};
 
 /// Where a render is, and where it ends once that is known.
 #[derive(Debug, Clone)]
@@ -116,6 +116,18 @@ impl Course {
             .map(|(transport, _)| transport.as_str())
     }
 
+    /// A render of the song plays it from its start: the transport it
+    /// follows is told to play on the first block, as if its autoplay were
+    /// on (a transport the app made waits for a person to press play). One
+    /// that plays already is not changed by it. The host calls this once its
+    /// transports are made, before the first block runs.
+    pub fn play_from_start(&self, transports: &mut Transports) -> Result<(), Vec<String>> {
+        match self.followed() {
+            Some(name) => transports.ask(name, Command::Play).map_err(|e| vec![e]),
+            None => Ok(()),
+        }
+    }
+
     /// The frames the next block runs, `done` frames having run; none when
     /// the render is done. Refused when the render would grow past what a
     /// file holds before its end.
@@ -176,7 +188,7 @@ impl Course {
                 }
             } else if !playing {
                 return Err(vec![format!(
-                    "the transport {name} stands still at beat {beat:.3}, before the song's end at beat {end:.3}: a render plays it from the start only when its autoplay is on"
+                    "the transport {name} stopped at beat {beat:.3}, before the song's end at beat {end:.3}: a render of the song needs it to play to the end (render a length in seconds instead)"
                 )]);
             }
         }

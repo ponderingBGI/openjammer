@@ -37,7 +37,7 @@ let staged: Promise<WebBundle> | null = null;
 const bundle = () => (staged ??= loadBundle('staged:/', 'wobble', files));
 
 /** Two tracks: notes into a synth through a reverb, and a sound file as an audio clip. */
-const PATCH = [
+const WHOLE = [
     'node t ctl.transport bpm=120',
     'node bass timeline.track',
     'node drums timeline.track',
@@ -137,7 +137,9 @@ describe.skipIf(skip)('a render in a page', () => {
         ['16-bit WAV, dithered', 'render song tail=0.25 rate=44100 bits=16 format=wav', ['--tail', '0.25', '--rate', '44100', '--bits', '16', '--format', 'wav']],
         ['32-bit float WAV', 'render song tail=auto rate=48000 bits=32f format=wav', ['--tail', 'auto', '--rate', '48000', '--bits', '32f', '--format', 'wav']],
         ['24-bit FLAC', 'render song tail=0.5 rate=48000 bits=24 format=flac', ['--tail', '0.5', '--rate', '48000', '--bits', '24', '--format', 'flac']],
-    ])('writes the song as %s, byte for byte the file oj render writes', async (_, request, args) => {
+        ['16-bit FLAC, its transport waiting for play', 'render song tail=0.5 rate=48000 bits=16 format=flac', ['--tail', '0.5', '--rate', '48000', '--bits', '16', '--format', 'flac'], 'node t ctl.transport bpm=120 autoplay=0'],
+    ])('writes the song as %s, byte for byte the file oj render writes', async (_, request, args, transport?: string) => {
+        const PATCH = transport ? WHOLE.replace('node t ctl.transport bpm=120', transport) : WHOLE;
         const wav = tone();
         const hash = sha(wav);
         const blobs = { [hash]: wav };
@@ -167,14 +169,14 @@ describe.skipIf(skip)('a render in a page', () => {
             const end = (await page(job)).news.at(-1)!;
             return end.type === 'failed' ? end.why : `not failed: ${end.type}`;
         };
-        expect(await failed({ patch: PATCH, song: 'node song song\n', blobs: {}, request: 'render song' })).toMatch(/no clip/);
+        expect(await failed({ patch: WHOLE, song: 'node song song\n', blobs: {}, request: 'render song' })).toMatch(/no clip/);
         expect(await failed({ patch: 'node t ctl.transport\n', song: '', blobs: {}, request: 'render 1' })).toMatch(/audio\.out/);
-        expect(await failed({ patch: PATCH, song: '', blobs: {}, request: 'render 1 name=x.wav' })).toMatch(/download/);
+        expect(await failed({ patch: WHOLE, song: '', blobs: {}, request: 'render 1 name=x.wav' })).toMatch(/download/);
     });
 
     it('says a sound the page does not hold, and renders the rest', async () => {
         const hash = sha(tone());
-        const made = await page({ patch: PATCH, song: song(hash), blobs: {}, request: 'render song tail=0' });
+        const made = await page({ patch: WHOLE, song: song(hash), blobs: {}, request: 'render song tail=0' });
         const end = made.news.at(-1)!;
         expect(end.type).toBe('rendered');
         if (end.type === 'rendered') expect(end.notes.join(' ')).toMatch(/does not hold its bytes/);
@@ -184,7 +186,7 @@ describe.skipIf(skip)('a render in a page', () => {
         const { engine, kinds } = await bundle();
         const wav = tone();
         const hash = sha(wav);
-        setRenderSource({ engine, kinds, snapshot: async () => ({ patch: PATCH, song: song(hash) }), bytes: async (h) => (h === hash ? wav : null) });
+        setRenderSource({ engine, kinds, snapshot: async () => ({ patch: WHOLE, song: song(hash) }), bytes: async (h) => (h === hash ? wav : null) });
         try {
             const progress: number[] = [];
             const done = await renderInPage({ length: 'song', tail: 0.5, rate: 48000, bits: '24', format: 'wav' }, 'Test.wav', { onProgress: (f) => progress.push(f) }, inProcess).done;
@@ -193,7 +195,7 @@ describe.skipIf(skip)('a render in a page', () => {
             expect(done.rendered.frames).toBe(120000);
             expect(done.rendered.path).toBe('Test.wav');
             expect(done.file.type).toBe('audio/wav');
-            const theirs = desktop(PATCH, song(hash), { [hash]: wav }, ['--tail', '0.5', '--rate', '48000', '--bits', '24']);
+            const theirs = desktop(WHOLE, song(hash), { [hash]: wav }, ['--tail', '0.5', '--rate', '48000', '--bits', '24']);
             expect(sha(new Uint8Array(await done.file.arrayBuffer()))).toBe(sha(theirs));
             // The source's bytes were copied, not handed over: the page keeps its own.
             expect(engine.byteLength).toBeGreaterThan(0);

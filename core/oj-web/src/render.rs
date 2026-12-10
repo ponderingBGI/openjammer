@@ -83,6 +83,7 @@ impl Session {
         course.follow(follow, 0)?;
         self.stage
             .start(&self.main.patch, &self.kinds, settings.rate)?;
+        course.play_from_start(self.stage.transports())?;
         self.render = Some(Render {
             settings,
             course,

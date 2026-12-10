@@ -55,7 +55,8 @@ scope.onmessage = (event) => {
             runRender(new WebEngine(data.engine), data.job, (news, transfer) => scope.postMessage(news, transfer ?? []));
         }
     } catch (error) {
-        const why = error instanceof Error ? error.message : String(error);
+        // A trap is most often memory the engine could not grow: a song's sounds, decoded, past what a page holds.
+        const why = error instanceof WebAssembly.RuntimeError ? `the engine stopped (${error.message}); a long song's sounds may need more memory than a page has` : error instanceof Error ? error.message : String(error);
         if (data.type === 'decode') scope.postMessage({ type: 'decoded', id: data.id, why } satisfies Decoded);
         else scope.postMessage({ type: 'failed', why, notes: [] } satisfies RenderNews);
     }
