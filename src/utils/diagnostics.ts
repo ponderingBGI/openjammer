@@ -26,7 +26,7 @@ const ISSUES_REPO = 'PonderingBGI/openjammer';
 export const MAX_ISSUE_URL = 8000;
 
 /** The body of the issue opened when the report is too long for its link. */
-export const PASTE_BODY = '_The report is on your clipboard: paste it here._';
+export const PASTE_BODY = '_Paste the report here._';
 
 /** The fail-closed allowlist of environment facts attached to a report. */
 export interface DiagnosticSnapshot {
@@ -95,13 +95,19 @@ export interface IssueReport {
     long: boolean;
 }
 
+/** The first `units` UTF-16 units of `text`, never ending inside a character (an emoji's surrogate pair). */
+function cutWhole(text: string, units: number): string {
+    const cut = text.slice(0, units);
+    return /[\uD800-\uDBFF]$/.test(cut) ? cut.slice(0, -1) : cut;
+}
+
 /**
  * Build the issue body and its `issues/new` link. PURE: all inputs are passed
  * in (no globals), so it is fully unit-testable.
  */
 export function buildIssueReport(input: IssueReportInput): IssueReport {
     const cleanTitle = cleanReportText(input.title.trim() || 'OpenJammer issue report', input.known);
-    const title = cleanTitle.length > MAX_TITLE ? `${cleanTitle.slice(0, MAX_TITLE - 1)}…` : cleanTitle;
+    const title = cleanTitle.length > MAX_TITLE ? `${cutWhole(cleanTitle, MAX_TITLE - 1)}…` : cleanTitle;
     const what = cleanReportText(input.whatHappened.trim() || '_(describe what happened and the steps to reproduce)_', input.known);
     const body = [
         '## What happened',

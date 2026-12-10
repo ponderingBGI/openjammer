@@ -157,14 +157,49 @@ describe('IssueReporter', () => {
         expect(screen.queryByText('Paste it into the issue that opened.')).toBeNull();
     });
 
-    it('says so when the long report cannot be copied', async () => {
+    it('when the long report cannot be copied, opens no empty issue: it says to copy it by hand and offers the issue', async () => {
         for (let i = 0; i < 200; i++) useLogStore.getState().append({ level: 'Info', source: 'Ui', scope: 'app', message: `event ${i} ${'x'.repeat(60)}` });
         (navigator.clipboard.writeText as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error('denied'));
+        const tab = Object.assign(fakeTab(), { close: vi.fn() });
+        openTab(tab);
+        openReporter();
+        await ready();
+        fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+        await waitFor(() => expect(screen.getByText('Could not copy')).toBeInTheDocument());
+        expect(tab.location.replace).not.toHaveBeenCalled();
+        expect(tab.close).toHaveBeenCalled();
+        expect(screen.getByText('Select the report below and copy it.')).toBeInTheDocument();
+        expect(screen.getByRole('link', { name: 'Open the issue' })).toBeInTheDocument();
+        expect(screen.queryByText(/opened/)).toBeNull();
+    });
+
+    it('keeps a Send of an earlier opening out of the next one', async () => {
+        for (let i = 0; i < 200; i++) useLogStore.getState().append({ level: 'Info', source: 'Ui', scope: 'app', message: `event ${i} ${'x'.repeat(60)}` });
+        let finish: () => void = () => {};
+        (navigator.clipboard.writeText as ReturnType<typeof vi.fn>).mockImplementationOnce(
+            (text: string) =>
+                new Promise<void>((resolve) => {
+                    finish = () => {
+                        clipboard.push(text);
+                        resolve();
+                    };
+                }),
+        );
         openTab(fakeTab());
         openReporter();
         await ready();
         fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-        await waitFor(() => expect(screen.getByText('Press Copy, then paste it into the issue.')).toBeInTheDocument());
+        fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+        act(() => {
+            fireEvent(window, new CustomEvent('openjammer:report-issue'));
+        });
+        await ready();
+        await act(async () => {
+            finish();
+        });
+        expect(screen.getByText('Too long for a link')).toBeInTheDocument();
+        expect(screen.queryByText('Copied')).toBeNull();
+        expect(screen.queryByText('Paste it into the issue that opened.')).toBeNull();
     });
 
     it('keeps a very long title within a link', async () => {
@@ -203,15 +238,15 @@ describe('IssueReporter', () => {
             expect(openLink()).not.toHaveAttribute('title');
         });
 
-        it('a blocked tab for a long report that could not be copied says both', async () => {
+        it('a blocked tab for a long report that could not be copied says to copy it, and offers the issue', async () => {
             longLog();
             (navigator.clipboard.writeText as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error('denied'));
             openTab(null);
             openReporter();
             await ready();
             fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-            await waitFor(() => expect(screen.getByText('The issue did not open')).toBeInTheDocument());
-            expect(screen.getByText('Not copied')).toBeInTheDocument();
+            await waitFor(() => expect(screen.getByText('Could not copy')).toBeInTheDocument());
+            expect(screen.getByText('Select the report below and copy it.')).toBeInTheDocument();
             expect(openLink()).toBeInTheDocument();
         });
 
@@ -323,6 +358,44 @@ describe('IssueReporter', () => {
             delete (window as unknown as { __TAURI__?: unknown }).__TAURI__;
             setKnownHome(null);
         }
+    });
+
+    describe('in the desktop app', () => {
+        const desktop = (bridge: Record<string, unknown>) => {
+            (window as unknown as { __TAURI__?: unknown }).__TAURI__ = bridge;
+        };
+        afterEach(() => {
+            delete (window as unknown as { __TAURI__?: unknown }).__TAURI__;
+            setKnownHome(null);
+        });
+
+        it('exports the Log alone once the home folder is read, without waiting for the rest', async () => {
+            localStorage.setItem(REPORT_PARTS_KEY, JSON.stringify({ ...Object.fromEntries(['app', 'system', 'engine', 'audio', 'midi', 'plugins', 'kinds', 'patch', 'settings', 'errors'].map((id) => [id, false])) }));
+            desktop({ path: { homeDir: async () => '/home/quinn' }, core: { invoke: () => new Promise(() => {}) } });
+            useLogStore.getState().append({ level: 'Info', source: 'Ui', scope: 'audio', message: 'quinn opened the mixer' });
+            openReporter();
+            await ready();
+            expect(preview()).toContain('opened the mixer');
+            expect(preview()).not.toContain('quinn');
+        });
+
+        it('still waits for the rest when App or System is kept', async () => {
+            desktop({ path: { homeDir: async () => '/home/quinn' }, core: { invoke: () => new Promise(() => {}) } });
+            openReporter();
+            await act(async () => {
+                await new Promise((resolve) => setTimeout(resolve, 50));
+            });
+            expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
+        });
+
+        it('when the home folder cannot be read, leaves out the log lines and says so', async () => {
+            desktop({ path: { homeDir: async () => Promise.reject(new Error('no home')) } });
+            useLogStore.getState().append({ level: 'Error', source: 'Ui', scope: 'audio', message: 'quinn opened the mixer' });
+            openReporter();
+            await ready();
+            expect(preview()).not.toContain('quinn');
+            expect(preview()).toContain('left out: the home folder could not be read');
+        });
     });
 
     it('closes on Escape', async () => {

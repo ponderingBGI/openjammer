@@ -24,7 +24,7 @@ import { useMIDIStore } from '../store/midiStore';
 import { pluginFaultCards } from '../store/pluginFaultStore';
 import { useUpdatePreferences } from '../store/updatePreferencesStore';
 import { gatherDiagnostics } from './diagnostics';
-import { setKnownHome } from './redact';
+import { hasKnownHome, setKnownHome } from './redact';
 import { ENGINE_READ_SECONDS, type EngineHeard, type InstalledPlugin, type ReportFacts } from './reportParts';
 
 /** Shown errors and warnings the report carries. */
@@ -35,8 +35,31 @@ export interface NativeInfo {
     os: string | null;
     arch: string | null;
     installKind: string | null;
-    /** The home folder, from the desktop app: never reported, only taken out of what is. */
-    home: string | null;
+}
+
+/** Whether the redactor knows the home folder: `none` outside the desktop app, `unread` when the app did not say it. */
+export type HomeRead = 'known' | 'unread' | 'none';
+
+/**
+ * Ask the desktop app for the home folder and give it to the redactor, so it
+ * and the user's name are taken out of every part. Never reported itself.
+ * Never throws; waits at most {@link ENGINE_READ_SECONDS}.
+ */
+export async function readHome(): Promise<HomeRead> {
+    const tauriPath = (window as unknown as { __TAURI__?: { path?: { homeDir?: () => Promise<string> } } }).__TAURI__?.path;
+    if (!tauriPath?.homeDir) return 'none';
+    let asked: Promise<string>;
+    try {
+        asked = tauriPath.homeDir();
+    } catch {
+        return hasKnownHome() ? 'known' : 'unread';
+    }
+    const home = await within(asked, ENGINE_READ_SECONDS * 1000, null);
+    if (typeof home === 'string' && home) {
+        setKnownHome(home);
+        return 'known';
+    }
+    return hasKnownHome() ? 'known' : 'unread';
 }
 
 /** Resolve `promise`, or `fallback` once `ms` have passed. */
@@ -119,15 +142,7 @@ interface AgentData {
  * what OS and CPU this is. Never throws; `null` fields when nobody says.
  */
 export async function readNativeInfo(): Promise<NativeInfo> {
-    const info: NativeInfo = { os: null, arch: null, installKind: null, home: null };
-    const tauriPath = (window as unknown as { __TAURI__?: { path?: { homeDir?: () => Promise<string> } } }).__TAURI__?.path;
-    if (tauriPath?.homeDir) {
-        const home = await within(tauriPath.homeDir(), ENGINE_READ_SECONDS * 1000, null);
-        if (typeof home === 'string' && home) {
-            info.home = home;
-            setKnownHome(home);
-        }
-    }
+    const info: NativeInfo = { os: null, arch: null, installKind: null };
     const invoke = getInvoke();
     if (invoke) {
         try {
@@ -192,13 +207,17 @@ export function installedPlugins(kinds: ReadonlyMap<string, Kind>): InstalledPlu
  */
 export function corePatchShape(session: CoreSession): ReportFacts['patch'] {
     const used = new Map<string, number>();
+    const own = new Set<string>();
     let ownNodes = 0;
     for (const node of session.patch.nodes.values()) {
         const kind = session.kinds.get(node.kind);
         if (kind?.shipped || kind?.plugin) used.set(node.kind, (used.get(node.kind) ?? 0) + 1);
-        else ownNodes++;
+        else {
+            ownNodes++;
+            own.add(node.kind);
+        }
     }
-    return { nodes: session.patch.nodes.size, wires: session.patch.wires.size, used: sortUsed(used), ownNodes };
+    return { nodes: session.patch.nodes.size, wires: session.patch.wires.size, used: sortUsed(used), ownNodes, ownKinds: own.size };
 }
 
 function sortUsed(used: Map<string, number>): Array<[string, number]> {
@@ -210,7 +229,7 @@ function browserPatchShape(): ReportFacts['patch'] {
     const { nodes, connections } = useGraphStore.getState();
     const used = new Map<string, number>();
     for (const node of nodes.values()) used.set(node.type, (used.get(node.type) ?? 0) + 1);
-    return { nodes: nodes.size, wires: connections.size, used: sortUsed(used), ownNodes: 0 };
+    return { nodes: nodes.size, wires: connections.size, used: sortUsed(used), ownNodes: 0, ownKinds: 0 };
 }
 
 function shownToasts(): { toasts: ReportFacts['errors']['toasts']; leftOut: number } {
@@ -242,6 +261,8 @@ export interface GatherInput {
     heard: EngineHeard | 'reading' | 'silent' | null;
     native: NativeInfo | null;
     logs: readonly LogEntry[];
+    /** The desktop app could not say the home folder (`readHome`). */
+    homeUnknown?: boolean;
 }
 
 /** Gather every fact of the report from the page and what was read. */
@@ -304,6 +325,7 @@ export function gatherReportFacts(input: GatherInput): ReportFacts {
             toastsLeftOut: shown.leftOut,
         },
         logs: input.logs,
+        homeUnknown: input.homeUnknown === true,
     };
     if (!core) {
         const m = audio.audioMetrics;

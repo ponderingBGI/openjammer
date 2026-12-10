@@ -16,7 +16,7 @@ import type { CoreAudio, CoreDevice, CoreInput, CorePlugin } from '../core/coreL
 import type { CoreKindCounts, CoreNotesCount } from '../core/coreHealth';
 import type { DesktopEngineStatus } from '../core/desktopEngine';
 import type { LogEntry } from '../store/logStore';
-import { capLines, COMMON_WORDS, maskName, redactText, redactValue, textPattern } from './redact';
+import { capLines, COMMON_WORDS, maskName, redactSecrets, redactText, redactValue, textPattern } from './redact';
 
 /** How long the reporter waits for the engine before saying it did not answer. */
 export const ENGINE_READ_SECONDS = 5;
@@ -114,7 +114,8 @@ export interface ReportFacts {
     browserMidi?: string[];
     kinds: CoreKindCounts | null;
     installed: InstalledPlugin[];
-    patch: { nodes: number; wires: number; used: Array<[kind: string, count: number]>; ownNodes: number } | null;
+    /** `ownNodes` nodes of `ownKinds` kinds of the person's own: counted, never named. */
+    patch: { nodes: number; wires: number; used: Array<[kind: string, count: number]>; ownNodes: number; ownKinds: number } | null;
     settings: {
         lowLatency: boolean;
         lowLatencyChosen: boolean;
@@ -133,6 +134,8 @@ export interface ReportFacts {
         toastsLeftOut: number;
     };
     logs: readonly LogEntry[];
+    /** In the desktop app, the home folder could not be read: log lines, which could carry the user's name, are left out. */
+    homeUnknown?: boolean;
 }
 
 /** What the report knows that must not reach it: the patch the engine serves. */
@@ -183,8 +186,10 @@ const MEDIA_WORD = new RegExp(String.raw`(?<=^|[\s"'(\[{=:,])[^\s\\/"'<>|*?]{1,1
  */
 export function cleanReportText(text: string, known: KnownPrivate = {}): string {
     const words = known.words ?? COMMON_WORDS;
-    const capped = capLines(text);
-    const unpatched = known.patch ? hidePatch(capped, known.patch, words) : capped;
+    // Secrets go before the patch's name, so a patch named like a label
+    // (`Token.oj`) cannot hide that label from them.
+    const secretless = redactSecrets(capLines(text));
+    const unpatched = known.patch ? hidePatch(secretless, known.patch, words) : secretless;
     return redactText(unpatched, { home: 'tilde', words }).replace(MEDIA_IN_PATH, '<a file>').replace(MEDIA_WORD, '<a file>');
 }
 
@@ -238,20 +243,27 @@ const FILE_MESSAGES: readonly RegExp[] = [
     /^(\[ProjectStore\] Blocked potentially unsafe audio file path: )([\s\S]+)()$/,
 ];
 
-function hideFileNames(message: string): string {
+/** The library's summary of a scan (`libraryStore.ts`): its count is kept, the files it lists are not. */
+const FILE_SUMMARY = /^(\[Library\] \d+ files? failed to process:)[\s\S]*$/;
+
+/** A message with the person's file names out; `listed` when it listed files, so its fields go too. */
+function hideFileNames(message: string): { message: string; listed: boolean } {
+    const summary = FILE_SUMMARY.exec(message);
+    if (summary) return { message: `${summary[1]} <the files left out>`, listed: true };
     for (const re of FILE_MESSAGES) {
         const m = re.exec(message);
-        if (m) return `${m[1]}<a file>${m[3]}`;
+        if (m) return { message: `${m[1]}<a file>${m[3]}`, listed: false };
     }
-    return message;
+    return { message, listed: false };
 }
 
 /** One log entry as a line. */
 export function formatLogEntry(e: LogEntry): string {
     const ts = new Date(e.ts).toISOString().slice(11, 23);
-    const fields = e.fields !== undefined ? ` ${JSON.stringify(redactValue(e.fields, { home: 'tilde' }))}` : '';
+    const { message, listed } = hideFileNames(e.message);
+    const fields = e.fields !== undefined && !listed ? ` ${JSON.stringify(redactValue(e.fields, { home: 'tilde' }))}` : '';
     const corr = e.corr !== undefined ? ` #${e.corr}` : '';
-    return `${ts} ${e.level.padEnd(5)} ${e.scope}: ${hideFileNames(e.message)}${fields}${corr}`;
+    return `${ts} ${e.level.padEnd(5)} ${e.scope}: ${message}${fields}${corr}`;
 }
 
 const READING = ['- Reading the engine…'];
@@ -416,7 +428,7 @@ function kindLines(f: ReportFacts): string[] {
 function patchLines(f: ReportFacts): string[] {
     const p = f.patch;
     if (!p) return ['- No patch open'];
-    return [`- Nodes: ${p.nodes}`, `- Wires: ${p.wires}`, `- Kinds used: ${p.used.length + (p.ownNodes ? 1 : 0)}`];
+    return [`- Nodes: ${p.nodes}`, `- Wires: ${p.wires}`, `- Kinds used: ${p.used.length + p.ownKinds}`];
 }
 
 function settingsLines(f: ReportFacts): string[] {
@@ -446,17 +458,30 @@ function errorLines(f: ReportFacts): string[] {
     for (const fault of f.errors.pluginFaults) lines.push(`- Plugin ${quoted(fault.pluginName)}: ${fault.kind} ×${fault.count}`);
     for (const toast of f.errors.toasts) lines.push(`- Shown (${toast.type}): ${toast.text}`);
     if (f.errors.toastsLeftOut) lines.push(`- ${f.errors.toastsLeftOut} more ${f.errors.toastsLeftOut === 1 ? 'error' : 'errors'} shown, left out: their words can name your files`);
-    const logged = f.logs.filter((e) => e.level === 'Error' || e.level === 'Warn').slice(-ERROR_TAIL);
-    for (const e of logged) lines.push(`- ${formatLogEntry(e)}`);
+    if (f.homeUnknown) {
+        lines.push(`- Log lines ${HOME_UNKNOWN}`);
+    } else {
+        const logged = f.logs.filter((e) => e.level === 'Error' || e.level === 'Warn').slice(-ERROR_TAIL);
+        for (const e of logged) lines.push(`- ${formatLogEntry(e)}`);
+    }
     return lines.length ? lines : ['- None'];
 }
 
+/** Why log lines are left out when the desktop app could not read the home folder. */
+const HOME_UNKNOWN = 'left out: the home folder could not be read, so your name could not be taken out of them';
+
+/** The log's lines, before cleaning; {@link reportParts} fences them once they are clean. */
 function logLines(f: ReportFacts): string[] {
+    if (f.homeUnknown) return [`(${HOME_UNKNOWN})`];
     const lines = f.logs.slice(-LOG_TAIL).map(formatLogEntry);
-    // A fence longer than any backtick run inside, so no line can close it.
+    return lines.length ? lines : ['(no log entries)'];
+}
+
+/** Fence clean lines with a fence longer than any backtick run inside, so no line can close it. */
+function fenced(lines: string[]): string[] {
     const longest = Math.max(0, ...lines.map((l) => Math.max(0, ...(l.match(/`+/g) ?? []).map((run) => run.length))));
     const fence = '`'.repeat(Math.max(3, longest + 1));
-    return [fence, ...(lines.length ? lines : ['(no log entries)']), fence];
+    return [fence, ...lines, fence];
 }
 
 const BUILDERS: Record<ReportPartId, (f: ReportFacts) => string[]> = {
@@ -492,9 +517,9 @@ export function reportParts(facts: ReportFacts): ReportPart[] {
     return REPORT_PART_IDS.map((id) => ({
         id,
         name: REPORT_PART_NAMES[id],
-        lines: BUILDERS[id](facts).map((line) => {
-            const clean = breakMentions(cleanReportText(line, known));
-            return id === 'log' ? clean : escapeHtml(clean);
-        }),
+        lines: (() => {
+            const clean = BUILDERS[id](facts).map((line) => breakMentions(cleanReportText(line, known)));
+            return id === 'log' ? fenced(clean) : clean.map(escapeHtml);
+        })(),
     }));
 }

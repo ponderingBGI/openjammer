@@ -188,6 +188,11 @@ export function setKnownHome(home: string | null): void {
     knownHome = { home: new RegExp(`${pattern}(?![\\p{L}\\p{N}])`, 'giu'), names };
 }
 
+/** Whether the real home folder is known ({@link setKnownHome}). */
+export function hasKnownHome(): boolean {
+    return knownHome !== null;
+}
+
 function homes(text: string, how: 'mask' | 'tilde', words: ReadonlySet<string>): string {
     let out = text;
     if (knownHome) out = out.replace(knownHome.home, how === 'tilde' ? '~' : MASK);
@@ -222,7 +227,10 @@ const SECRET_LABEL = String.raw`(?<![A-Za-z0-9_-])(?:[A-Za-z0-9_-]{0,64}?${LONG_
 const KEY_LABEL = String.raw`(?<![A-Za-z0-9_-])(?:[A-Za-z0-9_-]{0,64}?[_-])?key`;
 // A value: quoted, a list, a call (`Some(...)`), or a bare word.
 const QUOTED = String.raw`"(?:[^"\\\r\n]|\\.){0,1024}"|'[^'\r\n]{0,1024}'`;
-const VALUE = String.raw`(?:${QUOTED}|\[[^\]\r\n]{0,1024}\]|(?:Some)?\([^)\r\n]{0,1024}\)|[^\s"'<>,;&}\]]+)`;
+// A quoted, listed or called value too long for the bounded forms: the rest
+// of the line goes, so no part of it is left.
+const REST = String.raw`(?:Some)?["'[(][^\r\n]*`;
+const VALUE = String.raw`(?:${QUOTED}|\[[^\]\r\n]{0,1024}\]|(?:Some)?\([^)\r\n]{0,1024}\)|${REST}|[^\s"'<>,;&}\]]+)`;
 const ASSIGN = String.raw`\s*(?:=>|[=:])\s*`;
 
 /** The mask, in the same quotes the value had, so JSON stays JSON. */
@@ -244,7 +252,7 @@ const PEM_RE = /-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY-----[\s\S]{0,20000}?(?:---
 const RULES: readonly { re: RegExp; fn: Replacer }[] = [
     // The verified provider-key env vars: `NAME=value`, `NAME: value`, `NAME value`.
     {
-        re: new RegExp(String.raw`\b(${SECRET_ENV_VARS.join('|')})(?:\s*[=:]\s*|\s+)(?:${QUOTED}|[^\s"']+)`, 'gi'),
+        re: new RegExp(String.raw`\b(${SECRET_ENV_VARS.join('|')})(?:\s*[=:]\s*|\s+)(?:${QUOTED}|${REST}|[^\s"']+)`, 'gi'),
         fn: (_m, p1) => `${p1}=${MASK}`,
     },
 
@@ -256,7 +264,7 @@ const RULES: readonly { re: RegExp; fn: Replacer }[] = [
     },
     // A secret in a pair: `("ANTHROPIC_API_KEY", "abc")`, `("Authorization", "Token x")`.
     {
-        re: new RegExp(String.raw`(["'])((?:proxy-)?authori[sz]ation|${SECRET_LABEL}|[A-Z0-9_]{0,64}KEY)\1(\s*,\s*)(${QUOTED})`, 'gi'),
+        re: new RegExp(String.raw`(["'])((?:proxy-)?authori[sz]ation|${SECRET_LABEL}|[A-Z0-9_]{0,64}KEY)\1(\s*,\s*)(${QUOTED}|${REST})`, 'gi'),
         fn: (_m, q, label, comma, value: string) => `${q}${label}${q}${comma}${quoteLike(value, MASK)}`,
     },
 
@@ -364,6 +372,17 @@ function capLine(line: string): string {
     return `${kept}${kept ? ' ' : ''}… (${line.length - kept.length} characters left out)`;
 }
 
+/**
+ * Mask secrets alone: private keys, labelled values, tokens, addresses. Run
+ * before anything else rewrites a line (a patch or user named like a label
+ * must not hide that label); {@link redactText} runs it too.
+ */
+export function redactSecrets(text: string): string {
+    let out = text.replace(PEM_RE, MASK);
+    for (const rule of RULES) out = out.replace(rule.re, rule.fn);
+    return out;
+}
+
 /** Cut every line longer than {@link LINE_CAP} ({@link redactText} does this first). */
 export function capLines(text: string): string {
     return text.replace(CAP_RE, capLine);
@@ -379,7 +398,10 @@ const CAP_RE = new RegExp(`[^\\r\\n]{${LINE_CAP + 1},}`, 'g');
 export function redactText(input: string, options: RedactOptions = {}): string {
     const words = options.words ?? COMMON_WORDS;
     let out = capLines(input);
-    out = out.replace(PEM_RE, MASK);
+    // Secrets first, while every label is still there (a user named like a
+    // label must not hide one), then homes and names, then the rules again
+    // for anything a path held.
+    out = redactSecrets(out);
     out = homes(out, options.home ?? 'mask', words);
     for (const rule of RULES) out = out.replace(rule.re, rule.fn);
     return out;

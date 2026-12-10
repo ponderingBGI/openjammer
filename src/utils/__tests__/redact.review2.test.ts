@@ -25,7 +25,7 @@ function facts(more: Partial<ReportFacts> = {}): ReportFacts {
         heard: null,
         kinds: null,
         installed: [],
-        patch: { nodes: 1, wires: 0, used: [], ownNodes: 1 },
+        patch: { nodes: 1, wires: 0, used: [], ownNodes: 1, ownKinds: 1 },
         settings: { lowLatency: true, lowLatencyChosen: false, latencyHint: null, chosenLatencyMs: null, chosenRate: null, chosenOutput: null, chosenInput: null, keyboardMode: 1 },
         errors: { pluginFaults: [], toasts: [], toastsLeftOut: 0 },
         logs: [],

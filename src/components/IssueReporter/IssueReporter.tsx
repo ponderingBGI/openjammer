@@ -23,7 +23,7 @@ import { Modal, PanelHeader, Field, Input, Textarea, CodeBlock, Button, Callout,
 import { useLogStore } from '../../store/logStore';
 import { buildIssueReport } from '../../utils/diagnostics';
 import { REPORT_PART_IDS, REPORT_PART_NAMES, reportParts, type EngineHeard, type ReportPartId } from '../../utils/reportParts';
-import { gatherReportFacts, readEngineHeard, readNativeInfo, type NativeInfo } from '../../utils/reportGather';
+import { gatherReportFacts, readEngineHeard, readHome, readNativeInfo, type HomeRead, type NativeInfo } from '../../utils/reportGather';
 import { isCoreMode } from '../../core/coreSwitch';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { HINTS } from '../../hints';
@@ -71,7 +71,7 @@ async function revealLogFile(): Promise<void> {
     }
 }
 
-/** True in the desktop app, which can say the home folder (`readNativeInfo`). */
+/** True in the desktop app, which can say the home folder (`readHome`). */
 function desktopHome(): boolean {
     if (typeof window === 'undefined') return false;
     return Boolean((window as unknown as { __TAURI__?: { path?: { homeDir?: unknown } } }).__TAURI__?.path?.homeDir);
@@ -170,7 +170,7 @@ const PART_HINTS: Record<ReportPartId, HintEntry> = {
  * What the last Send did, for the report it sent: `copied` is `null` when
  * the report went by its link; `opened` says whether the issue opened.
  */
-type Sent = { body: string; copying: true } | { body: string; copying: false; copied: boolean | null; opened: boolean };
+type Sent = { opening: number; body: string } & ({ copying: true } | { copying: false; copied: boolean | null; opened: boolean });
 
 /** What was read for one opening, kept with what it was read for. */
 interface Read {
@@ -195,6 +195,7 @@ export function IssueReporter() {
     const [kept, setKept] = useState<Kept>(loadKept);
     const [sent, setSent] = useState<Sent | null>(null);
     const [native, setNative] = useState<{ opening: number; info: NativeInfo } | null>(null);
+    const [home, setHome] = useState<{ opening: number; read: HomeRead } | null>(null);
 
     const entries = useLogStore((s) => s.entries);
 
@@ -220,13 +221,15 @@ export function IssueReporter() {
     const [read, setRead] = useState<Read | null>(null);
     const fresh = read && read.opening === opening && read.session === session && read.status === status ? read : null;
     const nativeIn = native?.opening === opening;
+    const homeIn = home?.opening === opening;
     // Exports wait only for what a kept part needs, and never longer than the
     // engine is given to answer (`readEngineHeard`). In the desktop app they
-    // always wait for the home folder (`readNativeInfo`), whatever is kept:
+    // always wait for the home folder (`readHome`), whatever is kept:
     // every part is cleaned with it.
     const reading =
         (core && session !== null && fresh === null && ENGINE_PARTS.some((id) => kept[id])) ||
-        (!nativeIn && (desktopHome() || NATIVE_PARTS.some((id) => kept[id])));
+        (!homeIn && desktopHome()) ||
+        (!nativeIn && NATIVE_PARTS.some((id) => kept[id]));
     useEffect(() => {
         if (!open || !core || !session) return undefined;
         let alive = true;
@@ -240,6 +243,9 @@ export function IssueReporter() {
     useEffect(() => {
         if (!open) return undefined;
         let alive = true;
+        void readHome().then((read) => {
+            if (alive) setHome({ opening, read });
+        });
         void readNativeInfo().then((info) => {
             if (alive) setNative({ opening, info });
         });
@@ -259,9 +265,10 @@ export function IssueReporter() {
             heard: core && session ? (fresh ? fresh.heard : 'reading') : null,
             native: nativeIn ? native.info : null,
             logs: entries,
+            homeUnknown: homeIn && home.read === 'unread',
         });
         return reportParts(facts);
-    }, [open, core, session, status, detail, desktopEngine, fresh, native, nativeIn, entries]);
+    }, [open, core, session, status, detail, desktopEngine, fresh, native, nativeIn, home, homeIn, entries]);
 
     const patchPath = core ? (desktopEngine?.patch ?? null) : null;
     const report = useMemo(
@@ -293,17 +300,29 @@ export function IssueReporter() {
     // Send opens the issue: in the desktop app by its opener (no popup, so no
     // wait can block it); in a browser in a tab reserved in the click, before
     // the clipboard is waited for. When it did not open, the dialog says so
-    // and offers the issue as a link, and never says it opened.
+    // and offers the issue as a link, and never says it opened. A report too
+    // long for the link that could not be copied opens no issue at all: the
+    // issue would be empty.
     const send = useCallback(async () => {
         const { body, url, long } = report;
+        const started = opening;
         const opener = desktopOpener();
         const tab = opener ? null : reserveTab();
         let copied: boolean | null = null;
         if (long) {
-            setSent({ body, copying: true });
+            setSent({ opening: started, body, copying: true });
             // Too long for the link: the clipboard carries it. Copy first,
             // while this page has the focus, then open the issue.
             copied = await copyText(body);
+            if (!copied) {
+                try {
+                    tab?.close();
+                } catch {
+                    // Already gone.
+                }
+                setSent({ opening: started, body, copying: false, copied: false, opened: false });
+                return;
+            }
         }
         let opened: boolean;
         if (opener) {
@@ -316,11 +335,11 @@ export function IssueReporter() {
         } else {
             opened = loadTab(tab, url);
         }
-        setSent({ body, copying: false, copied, opened });
-    }, [report]);
+        setSent({ opening: started, body, copying: false, copied, opened });
+    }, [report, opening]);
 
-    // What the last Send did, while the report is still the one it sent.
-    const last = sent?.body === report.body ? sent : null;
+    // What the last Send did, in this opening, while the report is still the one it sent.
+    const last = sent?.opening === opening && sent.body === report.body ? sent : null;
     const done = last && !last.copying ? last : null;
     const openLink = (
         <Hint {...HINTS.reportOpenIssue}>
@@ -387,25 +406,24 @@ export function IssueReporter() {
                     </div>
                 </div>
 
-                {done && !done.opened ? (
+                {done?.copied === false ? (
+                    <Callout variant="danger" title="Could not copy" role="status">
+                        <span className="issue-send-result">
+                            Select the report below and copy it.
+                            {openLink}
+                        </span>
+                    </Callout>
+                ) : done && !done.opened ? (
                     <Callout variant="warning" title="The issue did not open" role="status">
                         <span className="issue-send-result">
-                            {done.copied !== null && <StatusPill status={done.copied ? 'ok' : 'bad'}>{done.copied ? 'Copied' : 'Not copied'}</StatusPill>}
+                            {done.copied && <StatusPill status="ok">Copied</StatusPill>}
                             {openLink}
                         </span>
                     </Callout>
                 ) : (
                     report.long && (
-                        <Callout
-                            variant={done?.copied === false ? 'danger' : done?.copied ? 'success' : 'warning'}
-                            title={done?.copied ? 'Copied' : done?.copied === false ? 'Could not copy' : 'Too long for a link'}
-                            role="status"
-                        >
-                            {done?.copied === false
-                                ? 'Press Copy, then paste it into the issue.'
-                                : done?.copied
-                                  ? 'Paste it into the issue that opened.'
-                                  : 'Send copies it; you paste it into the issue.'}
+                        <Callout variant={done?.copied ? 'success' : 'warning'} title={done?.copied ? 'Copied' : 'Too long for a link'} role="status">
+                            {done?.copied ? 'Paste it into the issue that opened.' : 'Send copies it; you paste it into the issue.'}
                         </Callout>
                     )
                 )}
