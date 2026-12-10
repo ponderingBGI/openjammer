@@ -952,6 +952,7 @@ oj prebuilt check prebuilt    # which shipped kinds the folder lacks or holds st
 | `oj-web/` | the core for the browser: one WebAssembly module that edits, checks, lays out, merges and runs a patch |
 | `canvas/` | the canvas: a page of plain files that the engine hands out, and its fonts with their licences |
 | `SKILL.md` | the same guide written for coding agents |
+| `skills/` | guides for coding agents on one subject each: `picture-comfyui` for making pictures with a ComfyUI server |
 
 `core/` is its own Cargo workspace, so the current app's build does not change.
 
