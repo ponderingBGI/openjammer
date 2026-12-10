@@ -211,7 +211,7 @@ export function IssueReporter() {
             logs: entries,
         });
         return reportParts(facts);
-    }, [open, opening, core, session, status, detail, desktopEngine, fresh, native, nativeIn, entries]);
+    }, [open, core, session, status, detail, desktopEngine, fresh, native, nativeIn, entries]);
 
     const patchPath = core ? (desktopEngine?.patch ?? null) : null;
     const report = useMemo(
