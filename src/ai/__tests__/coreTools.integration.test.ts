@@ -328,8 +328,8 @@ describe.skipIf(!OJ)('the agent\'s tools on a served patch', () => {
         await tool({ name: 'update_node_data', args: { nodeId: 'osc', data: { level: 0.4 } } });
         expect(history().entries.map((e) => e.label)).toEqual(['Agent: set osc']);
         // What the core's song does not hold is refused before anything changes.
-        const gain = await tool({ name: 'edit_timeline', args: { verbs: [{ kind: 'compound', verbs: [{ kind: 'setTrackGain', trackId: 'x', gainDb: -6 }] }] } });
-        expect(gain.ok).toBe(false);
+        const envelope = await tool({ name: 'edit_timeline', args: { verbs: [{ kind: 'compound', verbs: [{ kind: 'setClipEnvelope', clipId: 'x', envelope: [] }] }] } });
+        expect(envelope.ok).toBe(false);
         expect(useArrangementStore.getState().arrangement).toBeNull();
         const edited = await tool({ name: 'edit_timeline', args: { verbs: [{ kind: 'addTrack', track: { name: 'Bass', clips: [] } }] } });
         expect(edited.ok).toBe(true);

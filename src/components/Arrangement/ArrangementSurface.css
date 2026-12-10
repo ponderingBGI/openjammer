@@ -988,6 +988,10 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
 .mixer-strip__pan { justify-self: center; }
 .mixer-strip__pan .oj-value-scrubber__value { min-width: 40px; padding: 3px 8px; border-radius: var(--radius-pill); background: var(--bg-tertiary); color: var(--text-secondary); font-family: var(--font-mono); font-size: var(--text-xs); text-align: center; cursor: ns-resize; }
 .mixer-strip__switches { display: flex; align-items: center; justify-content: center; gap: 4px; }
+/* A strip that is not heard (muted, or left out by another track's solo) fades its fader, meter and readout back; its M and S keep their own pressed state. */
+.mixer-strip.is-silent .mixer-strip__body,
+.mixer-strip.is-silent .mixer-strip__readout,
+.mixer-strip.is-silent .mixer-strip__pan { opacity: 0.45; }
 .mixer-master-meter { display: grid; place-items: center; }
 .mixer-strip--master > .mixer-strip__readout { align-self: center; }
 

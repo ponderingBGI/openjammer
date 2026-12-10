@@ -16,9 +16,26 @@ served patch (`<patch>.song`, see "The timeline" in `core/README.md`), and the p
 transport plays it. Recording MIDI and audio, loop takes, punch in and out, the click and
 count-in work on the core (see "Recording" below), and recorded audio clips play and are
 drawn with their waveform. A clip of sound has its gain and fades on the core (see "Clip
-gain and fades" below), and a sound file dropped on a track goes into the song. What this
-page says about the mixer, automation and exporting a finished file is not on the core yet:
-those controls are hidden or disabled there and say so.
+gain and fades" below), a sound file dropped on a track goes into the song, and the mixer
+works on the core (see "The mixer (on the core)" below). What this page says about
+automation and exporting a finished file is not on the core yet: those controls are hidden or
+disabled there and say so.
+
+### The mixer (on the core)
+
+A track's gain and pan are the song's: its `track` node holds `gain` (linear, 0 to 4, so
+-inf to +12 dB) and `pan` (-1 to 1), beside the `mute` and `solo` it already had, and a
+`timeline.track` node gives them out as values (`gain`, `pan`, and `muted`, which is 1 when the
+track is muted or another track is soloed and it is not). On the canvas a track's strip is its
+sound through an `audio.pan` into an `audio.out`, with those three wired into the pan's `pan`
+and the output's `volume` and `mute`, so the strip can be seen and changed like any other
+node. A track made here gets its strip with it; a track made before the mixer was on the core
+gets it on the first change of its mix, and the volume its output was set to becomes the
+track's gain. The output's fader and the pan glide over 10 ms, so a change while the song
+plays does not click. Solo is solo in place, as before: several tracks may be soloed, and a
+muted track stays muted though soloed. Each fader drag, pan drag, mute or solo is one step of
+undo; a drag is heard while it moves. The meters are the outputs' peaks, on the master meter's
+dB scale, red at full scale. `oj render` plays the same patch and song, so it hears the mix.
 
 ### Clip gain and fades (on the core)
 

@@ -4,19 +4,24 @@ import type { ArrangementTrack } from '../../song/types';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { ownPointerGesture } from './pointerGestureLifetime';
 import { registerTimelineLevelWriter } from './timelineSignalLevels';
+import { meterScale } from '../Shell/masterSignal';
 
+/**
+ * A strip's meter: the peak of what it sends on, drawn on the master meter's
+ * scale (-60 to 0 dBFS bottom to top), and red while it reaches full scale.
+ */
 function Meter({ levelId, active }: { levelId: string; active: boolean }) {
     const ref = useRef<HTMLSpanElement>(null);
     useEffect(() => registerTimelineLevelWriter((levels) => {
         const value = active ? levels.get(levelId) ?? 0 : 0;
         ref.current?.classList.toggle('is-clipping', value >= 1);
         const fill = ref.current?.firstElementChild as HTMLElement | null;
-        if (fill) fill.style.transform = `scaleY(${Math.max(0, Math.min(1, value))})`;
+        if (fill) fill.style.transform = `scaleY(${meterScale(value)})`;
     }), [active, levelId]);
     return <span ref={ref} className="mixer-meter" aria-hidden="true"><span /></span>;
 }
 
-function TrackStrip({ track, active }: { track: ArrangementTrack; active: boolean }) {
+function TrackStrip({ track, active, soloing }: { track: ArrangementTrack; active: boolean; soloing: boolean }) {
     const trackId = track.id ?? track.ref;
     const gesture = useRef(false);
     const cleanup = useRef<(() => void) | null>(null);
@@ -48,7 +53,8 @@ function TrackStrip({ track, active }: { track: ArrangementTrack; active: boolea
         useArrangementStore.getState().apply({ kind: 'setTrackGain', trackId, gainDb: (track.gainDb ?? 0) + amount * direction });
     };
     return (
-        <section className="mixer-strip" aria-label={`${track.name ?? track.ref} mixer strip`}>
+        // Muted, or left out by another track's solo: the fader and meter say so by fading back.
+        <section className={`mixer-strip${track.mute || (soloing && !track.solo) ? ' is-silent' : ''}`} aria-label={`${track.name ?? track.ref} mixer strip`}>
             <div className="mixer-strip__name" title={track.name ?? track.ref}>{track.name ?? track.ref}</div>
             <div className="mixer-strip__body">
                 <div className="mixer-strip__fader">
@@ -109,10 +115,11 @@ export function MixerDrawer() {
     const arrangement = useArrangementStore((state) => state.arrangement);
     const isPlaying = useArrangementStore((state) => state.isPlaying);
     if (!arrangement) return null;
+    const soloing = arrangement.tracks.some((track) => track.solo === true);
     return (
         <div className={`mixer-drawer${isPlaying ? '' : ' is-idle'}`} role="region" aria-label="Mixer">
             <div className="mixer-drawer__scroll">
-                {arrangement.tracks.map((track) => <TrackStrip key={track.id ?? track.ref} track={track} active={isPlaying} />)}
+                {arrangement.tracks.map((track) => <TrackStrip key={track.id ?? track.ref} track={track} active={isPlaying} soloing={soloing} />)}
             </div>
             <section className="mixer-strip mixer-strip--master" aria-label="Master mixer strip">
                 <div className="mixer-strip__name">Master</div>

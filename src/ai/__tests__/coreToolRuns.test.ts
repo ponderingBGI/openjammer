@@ -183,12 +183,12 @@ describe('the timeline on the core', () => {
 
     it('refuses what the core\'s song cannot hold, inside a compound too, before anything changes', async () => {
         const { binding } = fakeBinding();
-        const gain = await runCoreTool({ name: 'edit_timeline', args: { verbs: [{ kind: 'addTrack', index: 0, track: { name: 'A', clips: [] } }, { kind: 'compound', verbs: [{ kind: 'setTrackGain', trackId: 't', gainDb: -3 }] }] } } as never, 'stream', binding);
-        expect(gain).toMatchObject({ ok: false });
-        expect(gain.summary).toContain('setTrackGain');
-        expect(gain.summary).toContain('nothing was applied');
-        const lane = await runCoreTool({ name: 'edit_timeline', args: { ops: [{ op: 'setTrackPan', trackId: 't', pan: 0.5 }] } } as never, 'stream', binding);
-        expect(lane.summary).toContain('setTrackPan');
+        const envelope = await runCoreTool({ name: 'edit_timeline', args: { verbs: [{ kind: 'addTrack', index: 0, track: { name: 'A', clips: [] } }, { kind: 'compound', verbs: [{ kind: 'setClipEnvelope', clipId: 'c', envelope: [] }] }] } } as never, 'stream', binding);
+        expect(envelope).toMatchObject({ ok: false });
+        expect(envelope.summary).toContain('setClipEnvelope');
+        expect(envelope.summary).toContain('nothing was applied');
+        const lane = await runCoreTool({ name: 'edit_timeline', args: { ops: [{ op: 'setAutomationPoints', laneId: 'l', points: [] }] } } as never, 'stream', binding);
+        expect(lane.summary).toContain('setAutomationPoints');
         const auto = await runCoreTool({ name: 'edit_timeline', args: { verbs: [{ kind: 'addAutomationLane', trackId: 't', index: 0, lane: {} }] } } as never, 'stream', binding);
         expect(auto).toMatchObject({ ok: false });
         expect(useArrangementStore.getState().arrangement).toBeNull();
