@@ -1240,6 +1240,7 @@ pub fn run() {
             core_engine::core_projects,
             core_engine::core_open_recent,
             core_engine::core_export_project,
+            core_engine::core_save_render,
             core_engine::core_audio_choice,
             core_engine::core_audio_remember
         ])

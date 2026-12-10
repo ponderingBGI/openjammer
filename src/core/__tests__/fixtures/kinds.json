@@ -459,6 +459,11 @@
         "type": "trigger"
       },
       {
+        "name": "pause",
+        "flow": "event",
+        "type": "trigger"
+      },
+      {
         "name": "clear",
         "flow": "event",
         "type": "trigger"
@@ -496,6 +501,70 @@
         "flow": "value",
         "type": "number",
         "default": 1,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "mute1",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "mute2",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "mute3",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "mute4",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "mute5",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "mute6",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "mute7",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "mute8",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
         "min": 0,
         "max": 1
       }

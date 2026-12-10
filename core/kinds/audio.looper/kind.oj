@@ -3,12 +3,21 @@ in  audio    stream formats=1,2
 in  record   event trigger
 in  play     event trigger
 in  stop     event trigger
+in  pause    event trigger
 in  clear    event trigger
 in  undo     event trigger
 in  beat     event trigger from=ctl.transport.beat
 in  length   value default=0 min=0 max=60 unit=s
 in  wet      value default=0.9 min=0 max=1
 in  dry      value default=1 min=0 max=1
+in  mute1    value default=0 min=0 max=1
+in  mute2    value default=0 min=0 max=1
+in  mute3    value default=0 min=0 max=1
+in  mute4    value default=0 min=0 max=1
+in  mute5    value default=0 min=0 max=1
+in  mute6    value default=0 min=0 max=1
+in  mute7    value default=0 min=0 max=1
+in  mute8    value default=0 min=0 max=1
 out audio    stream formats=as:audio fail=bypass
 out state    value
 out layers   value

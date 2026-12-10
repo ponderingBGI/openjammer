@@ -412,7 +412,8 @@ export default function register(pi: ExtensionAPI): void {
         label: 'Export OpenJammer Song',
         description:
             'Native-only: export the current arrangement with the same BounceSpec as the ' +
-            'Export dialog. Returns the final path, peak/clipping stats, frames, sample rate, and channels.',
+            'Export dialog. Returns the final path, peak/clipping stats, frames, sample rate, and channels. ' +
+            'On the core the engine keeps the file beside the patch; outPath is not used there.',
         promptSnippet: 'Export the current OpenJammer song to a native WAV or FLAC file',
         parameters: Type.Object({
             outPath: Type.String({ description: 'Absolute destination file path, including extension.' }),

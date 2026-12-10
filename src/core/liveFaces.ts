@@ -27,7 +27,7 @@ export const LIVE_FACES: Readonly<Record<string, LiveFace>> = {
     'audio.sample': { extraHeight: 104, width: 240 },
     'audio.in': { extraHeight: 48 },
     'audio.recorder': { extraHeight: 110, width: 220 },
-    'audio.looper': { extraHeight: 80, width: 240 },
+    'audio.looper': { extraHeight: 150, width: 240 },
 };
 
 /** What every plugin kind (`clap.<id>`, `vst3.…`, `au.…`) adds to the generic card: its bar and footer (`CorePluginFace`). */
@@ -43,4 +43,13 @@ export function liveFaceOf(kind: Kind | undefined, id: string | undefined): Live
 export const VOICE_FAMILIES = ['Keys', 'Piano', 'E-piano', 'Organ', 'Mallet', 'Bell', 'Pluck', 'Bass', 'Strings', 'Brass', 'Reed', 'Flute', 'Lead', 'Pad', 'Percussion', 'World'] as const;
 
 /** What the `state` output of `audio.looper` says, by its number (`kinds/audio.looper/README.md`). */
-export const LOOPER_STATES = ['Empty', 'Waiting for the beat', 'Recording', 'Playing', 'Recording a layer', 'Stopped'] as const;
+export const LOOPER_STATES = ['Empty', 'Waiting for the beat', 'Recording', 'Playing', 'Recording a layer', 'Stopped', 'Paused'] as const;
+
+/** The `state` of an `audio.looper` that a `pause` holds. */
+export const LOOPER_HELD = 6;
+
+/** The most layers an `audio.looper` has, each with its `mute<n>` input. */
+export const LOOPER_LAYERS = 8;
+
+/** The input that mutes layer `n` (from 1) of an `audio.looper`. */
+export const looperMute = (n: number) => `mute${n}`;
