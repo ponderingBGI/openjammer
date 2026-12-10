@@ -91,21 +91,86 @@ most consistent latency use the [native desktop app](/openjammer/play/install/):
 device directly for a small 64-frame buffer (~1.3 ms), which many devices grant even in WASAPI
 shared mode, and a future WASAPI-exclusive or ASIO path will lock that buffer in on any device.
 
-## OS-specific notes
+## Lower your latency
 
-- **macOS** — generally the best latency, thanks to Core Audio. Most interfaces are
-  class-compliant (no drivers).
-- **Windows** — native latency is device-dependent: the engine requests a small 64-frame
-  buffer, which many devices grant even in WASAPI shared mode, while others fall back to a
-  larger device period. A USB interface helps significantly. Some interfaces need manufacturer
-  drivers — check the support page. Enabling exclusive mode in Windows Sound settings can lock
-  in the small buffer on a device that otherwise refuses it.
-- **Linux** — setup varies by distro. JACK gives the best latency but needs configuration;
-  PipeWire offers a good balance; PulseAudio works but is higher latency.
+**Latency** is the time from a note you play to the sound you hear. Under about **10 ms** you
+will not feel it; **10–20 ms** is fine for most playing; over **20 ms** the delay is audible
+and gets in the way of tight timing.
+
+### The checks in the app
+
+**Settings → Audio → Set up low latency…** runs three live checks. Each shows its result as a
+tinted label: green is good, amber could be better, red needs fixing.
+
+| Check | Green | What to do when it is not |
+|---|---|---|
+| **Interface** | A USB audio interface was found (its name is shown). | Plug one in directly, not through a hub, and press **Check again**. In the browser, allow the microphone: without it the browser does not name the devices. |
+| **Sound** | The engine plays on a sound card. | In **Settings → Audio**, choose an output. In the browser the check plays a short beep, so it runs only when you press **Check again**. |
+| **Latency** | Under 10 ms in total. | Work down the steps below for your system. Amber is 10–20 ms, red is over 20 ms. |
+
+On the desktop app the numbers come from the engine itself: the output's latency, the input's
+when a sound input is open, and their sum (the round trip). In the browser they come from the
+browser's audio context.
+
+### Buffer size
+
+The buffer is how much sound the computer prepares at a time. A smaller buffer means lower
+latency but less room for the computer to keep up; when it cannot, you hear crackles or
+dropouts.
+
+- Start at **256 frames** (about 5 ms at 48 kHz). If it plays cleanly, try **128**, then **64**.
+- If you hear crackles, go one step back up.
+- A good interface on macOS often holds 64 or 128; built-in audio usually needs more.
+
+### On Windows
+
+1. **Use the interface's own driver.** Many USB interfaces ship an **ASIO** driver; install it
+   from the maker's support page (for a Focusrite Scarlett, Focusrite Control from
+   [downloads.focusrite.com](https://downloads.focusrite.com/)). Run the installer as
+   administrator and restart when it asks.
+2. **ASIO or WASAPI.** ASIO gives the lowest latency (often 3–5 ms). WASAPI is built into
+   Windows; in exclusive mode it can come close, in shared mode it is usually 10–20 ms. The
+   desktop app asks for a small 64-frame buffer, which many devices grant even in shared mode
+   (see [the latency tiers](#the-honest-latency-tiers)).
+3. **Tune the system** for a session:
+   - Power plan: **High performance** (or Best performance on a laptop, plugged in).
+   - **Disable USB selective suspend** in the power plan's advanced settings, so the
+     interface is never put to sleep mid-song.
+   - Close background programs, especially sync tools, browsers with many tabs and game
+     launchers.
+   - Keep the interface's driver up to date.
+4. **Buffer:** start at 256 frames and go down as above.
+
+### On macOS
+
+1. **No driver needed.** macOS's Core Audio has low latency built in, and most interfaces are
+   class compliant. A maker's control app (Focusrite Control and the like) adds routing and
+   settings, not lower latency.
+2. **Tune the system** for a session:
+   - Keep the Mac **plugged in**: on battery it may slow itself down.
+   - Pause **Time Machine** backups and large downloads.
+   - Turn off **Bluetooth** if you are not using it; never play through Bluetooth headphones
+     (they add 100 ms or more).
+   - Connect the interface **directly**, not through a hub or dock.
+   - Close programs you do not need.
+3. **Buffer:** try 128 frames, or 64 with a good interface.
+
+### On Linux
+
+1. **Sound server.** **PipeWire** (the default on most current distributions) gives low
+   latency with no setup; **JACK** can go lower but needs configuring; PulseAudio alone is
+   higher.
+2. **Real-time priority.** Add yourself to the `audio` group (or install your
+   distribution's real-time audio package) so the audio thread can run at real-time
+   priority; log out and in again afterwards.
+3. **Tune the system** for a session: use the **performance** CPU governor, close programs you
+   do not need, and connect the interface directly, not through a hub.
+4. **Buffer:** with PipeWire, a quantum of 128 or 256 frames at 48 kHz is a good start.
 
 ## Verify your setup
 
-In Audio Settings, confirm:
+Run the checks again (**Settings → Audio → Set up low latency…**, then **Check again**),
+and in Audio Settings confirm:
 
 - ✅ Your USB interface is detected (a banner appears).
 - ✅ Total latency is under ~15 ms (excellent).

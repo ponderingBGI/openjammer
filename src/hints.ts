@@ -162,6 +162,15 @@ export const HINTS = {
     jamCode: { hint: 'Session code' },
     jamLeave: { hint: 'Leave', explain: 'Leaves the session. Your patch stays as it is.' },
 
+    // ── Low latency: what each check means ──────────────────────────────────
+    llgInterface: { hint: 'A USB audio interface', explain: 'The first one found. A USB interface is the biggest step to low latency.' },
+    llgSound: { hint: 'The engine plays on a card', explain: 'Whether the engine has a sound card to play on.' },
+    llgSoundBrowser: { hint: 'Plays a short beep', explain: 'Checked when you press Check again: it plays a short beep.' },
+    llgLatency: { hint: 'Under 10 ms is tight', explain: 'From a note you play to the sound. Under 10 ms you will not feel it; over 20 ms you will.' },
+    llgCheck: { hint: 'Run the checks again' },
+    llgCheckBrowser: { hint: 'Run again, with a beep', explain: 'Asks for the microphone to name the devices, and plays a short beep.' },
+    llgDocs: { hint: 'Opens the docs', explain: 'Drivers, buffer sizes and system settings for your computer, in the OpenJammer docs.' },
+
     // ── Report a problem: what each part holds ───────────────────────────────
     reportApp: { hint: 'Version, build, channel', explain: 'The app’s version and build, desktop or browser, and which engine runs.' },
     reportSystem: { hint: 'OS, CPU, browser', explain: 'The operating system, processor type, memory, language and user agent.' },

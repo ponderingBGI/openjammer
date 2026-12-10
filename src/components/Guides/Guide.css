@@ -430,3 +430,53 @@
 .guide-latency-value.bad {
   color: var(--danger-ink);
 }
+
+/* A short guide sizes to its content. */
+.guide-container--compact {
+  width: min(440px, calc(100vw - 2 * var(--space-lg)));
+  height: auto;
+  max-height: calc(100vh - 2 * var(--space-lg));
+}
+
+/* The footer of the low-latency guide: the docs link left, Check again right. */
+.llg-footer {
+  flex: 1;
+  align-items: center;
+}
+
+/* The low-latency guide: one row per live check, the name left, its pill right. */
+.llg-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.llg-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-md);
+  padding: var(--space-sm) 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.llg-row:last-child {
+  border-bottom: none;
+}
+
+.llg-row__label {
+  font-weight: 500;
+  color: var(--text-primary);
+  border-radius: var(--radius-sm);
+}
+
+.llg-row__label:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.llg-spacer {
+  flex: 1;
+}
