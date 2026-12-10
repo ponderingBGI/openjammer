@@ -58,18 +58,22 @@ pub struct State {
     pausing: u32,
     /// What the loop was doing when it was held.
     held: u32,
+    /// 1 while a pause holds a loop that keeps a beat's time: it goes on
+    /// round, silent, and records silence, so it stays on the beat.
+    keeping: u32,
 }
 
 impl State {
     fn clear(&mut self) {
         (self.mode, self.layers, self.length, self.at, self.pending) = (IDLE, 0, 0, 0, 0);
-        self.pausing = 0;
+        (self.pausing, self.keeping) = (0, 0);
     }
 
-    /// Hold the loop where it is: it fades out, and then nothing moves or
-    /// records until `play` lets it go on.
+    /// Hold the loop: it fades out, and then nothing is heard or recorded
+    /// until `play` lets it go on. With no beat to keep, it stands where it
+    /// is; with one, it goes on round silent, so it is still on the beat.
     fn pause(&mut self) {
-        if matches!(self.mode, RECORDING | PLAYING | OVERDUBBING) {
+        if self.keeping == 0 && matches!(self.mode, RECORDING | PLAYING | OVERDUBBING) {
             self.pausing = 1;
         }
     }
@@ -77,7 +81,7 @@ impl State {
     /// A pause asked for or held gives way to the trigger that comes next:
     /// the loop goes on as it was, and the trigger acts on that.
     fn go_on(&mut self) {
-        self.pausing = 0;
+        (self.pausing, self.keeping) = (0, 0);
         if self.mode == PAUSED {
             self.mode = self.held;
         }
@@ -184,7 +188,7 @@ impl State {
 
     fn play(&mut self, timed: bool) {
         // Play goes on from where a pause held the loop, or takes the pause back.
-        if self.pausing != 0 || self.mode == PAUSED {
+        if self.pausing != 0 || self.keeping != 0 || self.mode == PAUSED {
             self.go_on();
             return;
         }
@@ -307,9 +311,16 @@ pub fn process(state: &mut State, p: &Ports) {
         if state.pausing != 0 {
             state.hush = (state.hush + step).min(1.0);
             if state.hush >= 1.0 {
-                (state.held, state.mode, state.pausing) = (state.mode, PAUSED, 0);
+                state.pausing = 0;
+                // A loop on the beat keeps its time while held: what is
+                // recorded of it stays a whole number of beats long.
+                if timed {
+                    state.keeping = 1;
+                } else {
+                    (state.held, state.mode) = (state.mode, PAUSED);
+                }
             }
-        } else if state.mode != PAUSED {
+        } else if state.mode != PAUSED && state.keeping == 0 {
             state.hush = (state.hush - step).max(0.0);
         }
 
@@ -344,18 +355,20 @@ pub fn process(state: &mut State, p: &Ports) {
                 x[c.min(ins - 1)] * dry + sum * wet * (1.0 - state.hush);
         }
 
+        // A loop held on the beat records silence: nothing that comes in.
+        let take = if state.keeping != 0 { [0.0; 2] } else { x };
         match state.mode {
             RECORDING => {
                 let at = state.at as usize * channels;
                 for c in 0..channels {
-                    state.pool[at + c] = x[c.min(ins - 1)];
+                    state.pool[at + c] = take[c.min(ins - 1)];
                 }
                 state.at += 1;
             }
             OVERDUBBING => {
                 let at = state.layers as usize * slot + state.at as usize * channels;
                 for c in 0..channels {
-                    state.pool[at + c] = x[c.min(ins - 1)];
+                    state.pool[at + c] = take[c.min(ins - 1)];
                 }
                 state.at = (state.at + 1) % state.length;
                 state.take_frames += 1;
@@ -374,7 +387,8 @@ pub fn process(state: &mut State, p: &Ports) {
         _ if state.length > 0 => (state.at as f32 / state.length as f32, length),
         _ => (0.0, 0.0),
     };
-    p.set(OUT_STATE, state.mode as f32);
+    let shown = if state.keeping != 0 { PAUSED } else { state.mode };
+    p.set(OUT_STATE, shown as f32);
     p.set(OUT_LAYERS, state.layers as f32);
     p.set(OUT_POSITION, position);
     p.set(OUT_LOOP, seconds);

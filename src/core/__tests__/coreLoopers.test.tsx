@@ -12,12 +12,19 @@ import { manifestForDynamic } from '../../engine/manifest';
 import { useGraphStore } from '../../store/graphStore';
 import { useCoreRuntime } from '../coreRuntime';
 import { CoreValueHub } from '../coreValues';
-import { heldLoopers, loopersIn, toggleLoopers } from '../coreLoopers';
+import { heldLoopers, loopersIn, readAllInsides, toggleLoopers, unreadInsides } from '../coreLoopers';
 import { CORE_PLUGIN_PREFIX, emptyOverlay, genericDefinition, projectGraph, type CoreModel } from '../projection';
 import { docFromLines, type Kind } from '../protocol';
 import shipped from './fixtures/kinds.json';
 
 const KINDS = new Map((shipped as Kind[]).map((kind) => [kind.id, kind]));
+// Two groups, one inside the other, each holding a looper.
+KINDS.set('group.1', { id: 'group.1', in: [], out: [], patch: true } as unknown as Kind);
+KINDS.set('group.2', { id: 'group.2', in: [], out: [], patch: true } as unknown as Kind);
+const INSIDES: Record<string, string[]> = {
+    'group.1': ['node inner audio.looper', 'node deeper group.2'],
+    'group.2': ['node deepest audio.looper'],
+};
 
 function modelOf(lines: string[]): CoreModel {
     return { kinds: KINDS, patch: docFromLines(lines), layout: docFromLines([]) };
@@ -47,6 +54,15 @@ function attach(model: CoreModel) {
         watch: async () => ({ ok: true, lines: [], reasons: [] }),
         unwatch: async () => ({ ok: true, lines: [], reasons: [] }),
         fire,
+        insides: new Map<string, { patch: ReturnType<typeof docFromLines>; layout: ReturnType<typeof docFromLines> }>(),
+        readInside: vi.fn(async (kind: string) => {
+            const inside = INSIDES[kind];
+            if (!inside) return null;
+            const read = { patch: docFromLines(inside), layout: docFromLines([]) };
+            session.insides.set(kind, read);
+            return read;
+        }),
+        status: 'live',
     };
     const hub = new CoreValueHub(session as unknown as ConstructorParameters<typeof CoreValueHub>[0], (flush) => void frames.push(flush));
     useCoreRuntime.setState({ hub, binding: { session } as never, status: 'live' });
@@ -126,7 +142,28 @@ describe('the looper face on the core', () => {
         tell({ 'pad.value': '0' });
         expect(screen.getByRole('button', { name: 'Mute Layer 1' })).toBeTruthy();
         // Nothing of its own to silence: the one layer is the wire's.
-        expect((screen.getByRole('button', { name: 'Silence every layer' }) as HTMLButtonElement).disabled).toBe(true);
+        expect((screen.getByRole('button', { name: 'Silence every layer no wire mutes' }) as HTMLButtonElement).disabled).toBe(true);
+    });
+
+    it('gives each layer row the list item role', () => {
+        attach(model);
+        render(<CoreLivePanel kind="audio.looper" node={nodes.get('loop')!} />);
+        tell({ 'loop.layers': '2' });
+        const list = screen.getByRole('list', { name: 'loop layers' });
+        expect(within(list).getAllByRole('listitem').map((row) => row.getAttribute('aria-label'))).toEqual(['Layer 1', 'Layer 2, muted']);
+    });
+
+    it('says the bulk mute leaves a layer a wire mutes alone, only when there is one', () => {
+        attach(model);
+        render(<CoreLivePanel kind="audio.looper" node={nodes.get('wired')!} />);
+        tell({ 'wired.layers': '2', 'pad.value': '0' });
+        const bulk = screen.getByRole('button', { name: 'Silence every layer no wire mutes' });
+        fireEvent.click(bulk);
+        expect(updateNodeData).toHaveBeenLastCalledWith('wired', { mute2: 1 });
+        cleanup();
+        render(<CoreLivePanel kind="audio.looper" node={nodes.get('loop')!} />);
+        tell({ 'loop.layers': '2' });
+        expect(screen.getByRole('button', { name: 'Silence every layer' })).toBeTruthy();
     });
 
     it('says a held loop is paused, in a tinted chip', () => {
@@ -172,6 +209,27 @@ describe('Pause loopers on the core', () => {
         await toggleLoopers(session);
         // A stopped looper is not held: play would start it from its beginning.
         expect(fire.mock.calls).toEqual([['a.play']]);
+    });
+
+    it('finds loopers inside groups by their path, reading the insides it has not read', async () => {
+        const session = attach(modelOf(['node a audio.looper', 'node g group.1']));
+        expect(loopersIn(session)).toEqual(['a']);
+        expect(unreadInsides(session)).toEqual(['group.1']);
+        await readAllInsides(session);
+        expect(unreadInsides(session)).toEqual([]);
+        expect(loopersIn(session)).toEqual(['a', 'g/inner', 'g/deeper/deepest']);
+        values.set('g/deeper/deepest.state', '6');
+        expect(heldLoopers(session)).toEqual(['g/deeper/deepest']);
+    });
+
+    it('holds the loopers inside groups too, reading the insides first', async () => {
+        const session = attach(modelOf(['node a audio.looper', 'node g group.1']));
+        await toggleLoopers(session);
+        expect(fire.mock.calls).toEqual([['a.pause'], ['g/inner.pause'], ['g/deeper/deepest.pause']]);
+        fire.mockClear();
+        values.set('g/inner.state', '6');
+        await toggleLoopers(session);
+        expect(fire.mock.calls).toEqual([['g/inner.play']]);
     });
 
     it('says what the engine refused', async () => {

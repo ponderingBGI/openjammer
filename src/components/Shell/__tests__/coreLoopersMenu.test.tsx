@@ -29,7 +29,7 @@ beforeEach(() => {
     };
     const session = {
         values,
-        patch: docFromLines(['node a audio.looper', 'node b audio.looper', 'node out audio.out']),
+        patch: docFromLines(['node a audio.looper', 'node b audio.looper', 'node out audio.out', 'node g group.1']),
         on: (_event: string, listener: (ref: string, value: string) => void) => {
             listeners.add(listener);
             return () => listeners.delete(listener);
@@ -37,6 +37,14 @@ beforeEach(() => {
         watch: vi.fn(async () => ({ ok: true, lines: [], reasons: [] })),
         unwatch: async () => ({ ok: true, lines: [], reasons: [] }),
         fire,
+        kinds: new Map([['group.1', { id: 'group.1', in: [], out: [], patch: true }]]),
+        insides: new Map<string, { patch: ReturnType<typeof docFromLines>; layout: ReturnType<typeof docFromLines> }>(),
+        readInside: vi.fn(async (kind: string) => {
+            const read = { patch: docFromLines(['node inner audio.looper']), layout: docFromLines([]) };
+            session.insides.set(kind, read);
+            return read;
+        }),
+        status: 'live',
     };
     const hub = new CoreValueHub(session as unknown as ConstructorParameters<typeof CoreValueHub>[0], (flush) => void frames.push(flush));
     useCoreRuntime.setState({ hub, binding: { session } as never, status: 'live' });
@@ -61,11 +69,12 @@ describe('Pause loopers on the core', () => {
         await act(async () => {
             fireEvent.click(screen.getByText('Pause loopers'));
         });
-        expect(fire.mock.calls).toEqual([['a.pause'], ['b.pause']]);
+        expect(fire.mock.calls).toEqual([['a.pause'], ['b.pause'], ['g/inner.pause']]);
         // The engine says both are held: the item offers to resume.
         act(() => {
             say('a.state', '6');
             say('b.state', '6');
+            say('g/inner.state', '6');
             for (const flush of frames.splice(0)) flush();
         });
         openView();
@@ -73,6 +82,6 @@ describe('Pause loopers on the core', () => {
         await act(async () => {
             fireEvent.click(screen.getByText('Resume loopers'));
         });
-        expect(fire.mock.calls).toEqual([['a.play'], ['b.play']]);
+        expect(fire.mock.calls).toEqual([['a.play'], ['b.play'], ['g/inner.play']]);
     });
 });

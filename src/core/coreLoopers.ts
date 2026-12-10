@@ -14,8 +14,9 @@
  * Types only from the session, so the always-loaded menu bar can import this.
  */
 
-import { useCallback, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import type { CoreAnswer, CoreSession } from './CoreSession';
+import type { CoreDoc } from './protocol';
 import { useCoreRuntime } from './coreRuntime';
 import { LOOPER_HELD } from './liveFaces';
 import { useGraphStore } from '../store/graphStore';
@@ -23,23 +24,69 @@ import { useGraphStore } from '../store/graphStore';
 /** The kind that loops. */
 export const LOOPER_KIND = 'audio.looper';
 
-type Loopers = Pick<CoreSession, 'patch' | 'values' | 'fire'>;
+type Walked = Pick<CoreSession, 'patch' | 'kinds' | 'insides'>;
+type Loopers = Walked & Pick<CoreSession, 'values' | 'fire' | 'readInside'>;
 
-/** The loopers of the served patch, by id, in the order the patch has them. */
-export function loopersIn(session: Pick<CoreSession, 'patch'>): string[] {
-    return [...session.patch.nodes].filter(([, node]) => node.kind === LOOPER_KIND).map(([id]) => id);
+/** How deep the walk goes into kinds made of a patch inside kinds made of a patch. */
+const DEEPEST = 16;
+
+/**
+ * The loopers of the served patch, by the path the engine runs them under:
+ * `loop` at the top, `g/loop` inside the group `g`, however deep, in the
+ * order the patches have them. Only insides this session has read are
+ * walked (`unreadInsides` says which are not).
+ */
+export function loopersIn(session: Walked): string[] {
+    const found: string[] = [];
+    const walk = (patch: CoreDoc, prefix: string, depth: number) => {
+        for (const [id, node] of patch.nodes) {
+            if (node.kind === LOOPER_KIND) found.push(`${prefix}${id}`);
+            const inside = session.kinds.get(node.kind)?.patch ? session.insides.get(node.kind) : undefined;
+            if (inside && depth < DEEPEST) walk(inside.patch, `${prefix}${id}/`, depth + 1);
+        }
+    };
+    walk(session.patch, '', 0);
+    return found;
+}
+
+/** The kinds made of a patch that the served patch uses, at any depth read so far, whose inside is not read yet. */
+export function unreadInsides(session: Walked): string[] {
+    const unread = new Set<string>();
+    const walk = (patch: CoreDoc, depth: number) => {
+        for (const node of patch.nodes.values()) {
+            if (!session.kinds.get(node.kind)?.patch) continue;
+            const inside = session.insides.get(node.kind);
+            if (!inside) unread.add(node.kind);
+            else if (depth < DEEPEST) walk(inside.patch, depth + 1);
+        }
+    };
+    walk(session.patch, 0);
+    return [...unread];
+}
+
+/** Read every inside not read yet, however deep, so no looper inside a group is missed. */
+export async function readAllInsides(session: Walked & Pick<CoreSession, 'readInside'>): Promise<void> {
+    const tried = new Set<string>();
+    for (let round = 0; round < DEEPEST; round++) {
+        const next = unreadInsides(session).filter((kind) => !tried.has(kind));
+        if (!next.length) return;
+        for (const kind of next) tried.add(kind);
+        await Promise.all(next.map((kind) => session.readInside(kind)));
+    }
 }
 
 /** The loopers a pause holds now, as the engine last said. */
-export function heldLoopers(session: Pick<CoreSession, 'patch' | 'values'>): string[] {
+export function heldLoopers(session: Walked & Pick<CoreSession, 'values'>): string[] {
     return loopersIn(session).filter((id) => Number(session.values.get(`${id}.state`)) === LOOPER_HELD);
 }
 
 /**
  * The menu's one gesture: with a looper held, let every held one go on;
- * otherwise hold them all. Says what the engine refused, or nothing.
+ * otherwise hold them all, inside groups too. Says what the engine refused,
+ * or nothing.
  */
 export async function toggleLoopers(session: Loopers): Promise<string[]> {
+    await readAllInsides(session);
     const held = heldLoopers(session);
     const [ids, port] = held.length ? [held, 'play'] : [loopersIn(session), 'pause'];
     const answers: CoreAnswer[] = await Promise.all(ids.map((id) => session.fire(`${id}.${port}`)));
@@ -55,6 +102,19 @@ export function useLoopers(): { count: number; held: number } {
     const hub = useCoreRuntime((state) => state.hub);
     // The graph changes with every edit; the ids of the loopers seldom do.
     const ids = useGraphStore(() => (session ? loopersIn(session).join(' ') : ''));
+    // An inside not read yet may hold loopers: read it, and look again once it is.
+    const unread = useGraphStore(() => (session ? unreadInsides(session).join(' ') : ''));
+    const [, readNow] = useState(0);
+    useEffect(() => {
+        if (!session || !unread || session.status !== 'live') return;
+        let live = true;
+        void readAllInsides(session).then(() => {
+            if (live) readNow((n) => n + 1);
+        });
+        return () => {
+            live = false;
+        };
+    }, [session, unread]);
     const subscribe = useCallback((changed: () => void) => {
         if (!hub || !ids) return () => {};
         const offs = ids.split(' ').map((id) => hub.subscribe(`${id}.state`, changed));
