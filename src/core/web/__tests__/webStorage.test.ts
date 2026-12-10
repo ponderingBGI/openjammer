@@ -76,7 +76,8 @@ function browser() {
 
 /** A project's folder in the stand-in. */
 async function folderOf(root: ReturnType<typeof dir>, id: string) {
-    const projects = await (await root.getDirectoryHandle('openjammer-core')).getDirectoryHandle('projects');
+    const core = (await root.getDirectoryHandle('openjammer-core')) as ReturnType<typeof dir>;
+    const projects = (await core.getDirectoryHandle('projects')) as ReturnType<typeof dir>;
     return (await projects.getDirectoryHandle(id)) as ReturnType<typeof dir>;
 }
 
