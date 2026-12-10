@@ -990,9 +990,6 @@ impl Stage {
         }
     }
 
-    /// Take the bytes of a `blob:` constant, which the caller checked
-    /// against their hash. Inputs that name them hold them from the next
-    /// node that runs on.
     /// Put a note the page played in line for its frame: as soon as it can
     /// be heard (the next block), or at a frame of the patch. Playing is not
     /// editing: nothing is stamped or kept. Refused while nothing plays.
@@ -1012,6 +1009,9 @@ impl Stage {
         }
     }
 
+    /// Take the bytes of a `blob:` constant, which the caller checked
+    /// against their hash. Inputs that name them hold them from the next
+    /// node that runs on.
     pub fn give(&mut self, hash: [u8; 32], bytes: Blob) {
         if let Some(going) = &mut self.going {
             going.engine.give(&hash, &bytes);
