@@ -21,6 +21,12 @@ import './CoreVoicePicker.css';
 
 const numberIn = (data: Record<string, unknown>, port: string) => (typeof data[port] === 'number' && Number.isFinite(data[port]) ? Math.round(data[port] as number) : 0);
 
+/** What the picker lists, said in its hover hint. */
+const ABOUT = {
+    'audio.voice': 'Sixteen drawn voices; an instrument plays the one it is nearest to.',
+    'audio.soundfont': 'General MIDI names; a font of its own may name its presets otherwise.',
+} as const;
+
 /** The picker of a voice or a SoundFont node. */
 export function VoicePicker({ node, kind }: { node: GraphNode; kind: 'audio.voice' | 'audio.soundfont' }) {
     const updateNodeData = useGraphStore((state) => state.updateNodeData);
@@ -69,7 +75,7 @@ export function VoicePicker({ node, kind }: { node: GraphNode; kind: 'audio.voic
             aria-expanded={open}
             aria-label={`${node.id} plays ${name}: choose ${kind === 'audio.voice' ? 'a voice' : 'an instrument'}`}
             disabled={wired.length === ports.length}
-            title={wired.length ? `${wired.join(' and ')} ${wired.length > 1 ? 'are' : 'is'} driven by ${wired.map((port) => driven[port]).join(', ')}` : 'Choose what it plays'}
+            title={wired.length ? `${wired.join(' and ')} ${wired.length > 1 ? 'are' : 'is'} driven by ${wired.map((port) => driven[port]).join(', ')}` : `Choose what it plays. ${ABOUT[kind]}`}
             onClick={() => (open ? close() : setOpen(true))}
         >
             <span className="core-voice-picker__label">{name}</span>
@@ -87,7 +93,7 @@ export function VoicePicker({ node, kind }: { node: GraphNode; kind: 'audio.voic
             />
             <div className="core-voice-picker__list" ref={listRef}>
                 {groups.length === 0
-                    ? <p className="core-voice-picker__empty">No instruments match “{query}”.</p>
+                    ? <p className="core-voice-picker__empty" title={`No instrument matches “${query}”`}>No match</p>
                     : <Menu ariaLabel={`${node.id}: choose ${kind === 'audio.voice' ? 'a voice' : 'an instrument'}`} onEscape={close}>
                         {groups.flatMap((group) => [
                             <MenuCategory key={`cat-${group.label}`} label={group.label} />,
@@ -104,11 +110,6 @@ export function VoicePicker({ node, kind }: { node: GraphNode; kind: 'audio.voic
                         ])}
                     </Menu>}
             </div>
-            <p className="core-voice-picker__foot">
-                {kind === 'audio.voice'
-                    ? 'Sixteen drawn voices; an instrument plays the one it is nearest to.'
-                    : 'General MIDI names; a font of its own may name its presets otherwise.'}
-            </p>
         </div>}
     </div>;
 }

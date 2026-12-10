@@ -216,7 +216,7 @@ export function InputPanel({ node }: { node: GraphNode }) {
                 <span ref={readout} className="oj-node__readout mic-db">-∞ dB</span>
             </div>
         </div>
-        <div className="mic-route">
+        <div className="mic-route" title={!input && known ? (listed && inputs.length === 0 ? 'The engine’s computer has no sound input' : 'The engine hears no input: choose one') : 'The one input the engine hears, for the whole patch'}>
             <DeviceSelect
                 items={items}
                 value={input ? current : 'off'}
@@ -224,11 +224,10 @@ export function InputPanel({ node }: { node: GraphNode }) {
                 onToggle={() => setOpen((was) => !was)}
                 onSelect={choose}
                 ariaLabel={`${node.id} input device`}
-                placeholder={known ? 'No input' : 'Asking the engine…'}
+                placeholder={known ? 'No input' : '…'}
                 disabled={!session || changing || (listed && inputs.length === 0)}
             />
-            {input && input.latencyMs > 0 && <div className="oj-node__meta"><Chip tone={input.latencyMs <= 12 ? 'success' : 'neutral'}>{`${Math.round(input.latencyMs)} ms in`}</Chip></div>}
-            {!input && known && <p className="core-play__note">{listed && inputs.length === 0 ? 'The engine’s computer has no sound input.' : 'The engine hears no input: choose one above.'}</p>}
+            {input && input.latencyMs > 0 && <div className="oj-node__meta"><Chip tone={input.latencyMs <= 12 ? 'success' : 'neutral'} title="How late the input reaches the engine">{`${Math.round(input.latencyMs)} ms in`}</Chip></div>}
             {asked && refused && !changing && <p className="core-play__note core-play__note--problem" role="alert">{refused}</p>}
         </div>
     </div>;
@@ -257,7 +256,6 @@ export function RecorderPanel({ node }: { node: GraphNode }) {
     const takes = useCoreLive((state) => state.takes[node.id] ?? EMPTY_TAKES);
     const [said, setSaid] = useState<string | null>(null);
     const fed = 'audio' in driven;
-    const wired = (['start', 'stop', 'gate'] as const).filter((port) => port in driven);
     const press = () => {
         if (!session) return;
         setSaid(null);
@@ -277,7 +275,7 @@ export function RecorderPanel({ node }: { node: GraphNode }) {
             className="recorder-arm"
             aria-pressed={recording}
             disabled={!session}
-            title={recording ? 'End the take' : `Record what reaches ${node.id} until Stop, or until its seconds run out`}
+            title={recording ? 'End the take' : fed ? `Record what reaches ${node.id} until Stop, or until its seconds run out` : 'Wire sound into its audio input, then Record'}
             onClick={press}
         >
             {recording ? 'Stop' : 'Record'}
@@ -304,8 +302,6 @@ export function RecorderPanel({ node }: { node: GraphNode }) {
                 </ListRow>;
             })}
         </List>}
-        {wired.length > 0 && <p className="core-play__note">Recorded by {wired.map((port) => `${port} ← ${driven[port]}`).join(', ')}</p>}
-        {takes.length === 0 && !recording && !wired.length && <p className="recorder-hint">{fed ? 'Press Record.' : 'Wire an audio cable in, then press Record.'}</p>}
     </div>;
 }
 

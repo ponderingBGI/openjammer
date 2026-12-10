@@ -173,9 +173,9 @@ function LibraryChoice({ onChoose, label }: { onChoose: (row: CoreLibraryRow) =>
                 if (event.key === 'Escape') setOpen(false);
             }} />
             {!list
-                ? <p className="core-sampler__note">Asking the engine what the project keeps…</p>
+                ? <p className="core-sampler__note" title="Asking the engine what the project keeps">…</p>
                 : rows.length === 0
-                    ? <p className="core-sampler__note">{query ? `No sample matches “${query}”.` : 'The library has no samples yet: add some in View, Library, or drop a file here.'}</p>
+                    ? <p className="core-sampler__note" title={query ? `No sample matches “${query}”` : 'Add samples in View, Library, or drop a file on the sampler'}>{query ? 'No match' : 'No samples yet'}</p>
                     : <Menu ariaLabel="Samples in the library" onEscape={() => setOpen(false)}>
                         {rows.map((row) => <MenuItem key={row.blob.hash} label={row.item.fileName} onSelect={() => {
                             setOpen(false);
@@ -217,7 +217,7 @@ function MainSlot({ node, zone, info, loader, from }: { node: GraphNode; zone: Z
             data-sample-state={missing ? 'missing' : ref ? 'loaded' : 'empty'}
         >
             {from
-                ? <p className="sampler-empty__hint">The sample comes from {from}</p>
+                ? <p className="sampler-empty__hint" title={`The sample comes from ${from}`}>← {from}</p>
                 : shown
                     ? <WaveformView
                         className="sampler-clip"
@@ -232,13 +232,11 @@ function MainSlot({ node, zone, info, loader, from }: { node: GraphNode; zone: Z
                         }}
                         title="Drag to copy this sample onto the canvas, a track or another sampler; drop another here to play it instead"
                     />
-                    : <div className="sampler-empty">
+                    : <div className="sampler-empty" title={missing ? 'Its bytes are not on this computer: drop the file or choose it' : 'Choose a file, or drop a file, a take or a library sample here'}>
                         <Button variant="secondary" className="sampler-load" onClick={() => fileRef.current?.click()}>
                             {missing ? `Supply ${name}…` : ref ? 'Replace…' : 'Load audio…'}
                         </Button>
-                        <p className="sampler-empty__hint">
-                            {missing ? 'Its bytes are not on this computer. Drop the file or choose it.' : ref ? `${name} is loading` : 'or drop a file, a take or a library sample here'}
-                        </p>
+                        {ref && !missing && <p className="sampler-empty__hint" role="status">{name}…</p>}
                     </div>}
         </div>
         <input ref={fileRef} type="file" accept={ACCEPT} className="sampler-file-input" data-core-blob-input={`${node.id}.zone1`} onChange={(event) => {
