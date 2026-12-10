@@ -7,6 +7,7 @@
 <title>Openjammer canvas</title>
 <link rel="stylesheet" href="canvas.css">
 <script src="canvas.js" defer></script>
+<script src="hints.js" defer></script>
 </head>
 <body>
 <main id="paper" aria-label="The patch">
@@ -18,20 +19,20 @@
 </main>
 
 <nav id="tools" aria-label="Tools">
-  <button id="add" type="button" title="Add a node (N)">Add a node</button>
-  <button id="note" type="button" title="Add a note (T)">Note</button>
-  <button id="box" type="button" title="Add a box (B)">Box</button>
-  <button id="arrow" type="button" title="Draw an arrow (A)" aria-pressed="false">Arrow</button>
-  <button id="ink" type="button" title="Draw with ink (I)" aria-pressed="false">Ink</button>
-  <button id="undo" type="button" title="Undo (Ctrl+Z)" disabled>Undo</button>
-  <button id="redo" type="button" title="Redo (Ctrl+Shift+Z)" disabled>Redo</button>
-  <button id="fit" type="button" title="Show the whole patch (F)">Fit</button>
-  <button id="play" type="button" title="Play a keys.in node from the keyboard" aria-pressed="false">Play</button>
-  <button id="midi" type="button" title="Play a keys.in node from a MIDI device in this browser" aria-pressed="false" hidden>MIDI</button>
+  <button id="add" type="button" data-hint="Add a node" data-keys="N">Add a node</button>
+  <button id="note" type="button" data-hint="Add a note" data-keys="T">Note</button>
+  <button id="box" type="button" data-hint="Add a box" data-keys="B">Box</button>
+  <button id="arrow" type="button" data-hint="Draw an arrow" data-keys="A" aria-pressed="false">Arrow</button>
+  <button id="ink" type="button" data-hint="Draw with ink" data-keys="I" aria-pressed="false">Ink</button>
+  <button id="undo" type="button" data-hint="Undo" data-keys="Ctrl+Z" disabled>Undo</button>
+  <button id="redo" type="button" data-hint="Redo" data-keys="Ctrl+Shift+Z" disabled>Redo</button>
+  <button id="fit" type="button" data-hint="Show the whole patch" data-keys="F">Fit</button>
+  <button id="play" type="button" data-hint="Play from the keyboard" aria-pressed="false">Play</button>
+  <button id="midi" type="button" data-hint="Play from a MIDI device" aria-pressed="false" hidden>MIDI</button>
   <div id="transport" role="group" aria-label="Transport" hidden>
-    <button id="roll" type="button" title="Play or stop the transport" aria-pressed="false">Play</button>
-    <input id="tempo" type="number" min="10" max="999" step="any" inputmode="decimal" aria-label="Tempo in BPM" title="Tempo in BPM">
-    <output id="where" title="Bar and beat">1.1</output>
+    <button id="roll" type="button" data-hint="Play" aria-pressed="false">Play</button>
+    <input id="tempo" type="number" min="10" max="999" step="any" inputmode="decimal" aria-label="Tempo in BPM" data-hint="Tempo">
+    <output id="where" data-hint="Position">1.1</output>
   </div>
   <details id="keys">
     <summary>Keys</summary>
@@ -58,15 +59,15 @@
 </nav>
 
 <div id="look" role="toolbar" aria-label="How the chosen drawing looks" hidden>
-  <button type="button" class="swatch" data-colour="" title="Ink" aria-label="Colour: ink"></button>
-  <button type="button" class="swatch" data-colour="--walnut" title="Walnut" aria-label="Colour: walnut"></button>
-  <button type="button" class="swatch" data-colour="--pine" title="Pine" aria-label="Colour: pine"></button>
-  <button type="button" class="swatch" data-colour="--ochre" title="Ochre" aria-label="Colour: ochre"></button>
-  <button type="button" class="swatch" data-colour="--clay" title="Clay" aria-label="Colour: clay"></button>
-  <button type="button" class="swatch" data-colour="--wire-audio" title="Blue" aria-label="Colour: blue"></button>
-  <button id="filled" type="button" title="Fill the box" aria-pressed="false">Fill</button>
-  <button id="front" type="button" title="Bring to the front (])">Front</button>
-  <button id="back" type="button" title="Send to the back ([)">Back</button>
+  <button type="button" class="swatch" data-colour="" data-hint="Ink" aria-label="Colour: ink"></button>
+  <button type="button" class="swatch" data-colour="--walnut" data-hint="Walnut" aria-label="Colour: walnut"></button>
+  <button type="button" class="swatch" data-colour="--pine" data-hint="Pine" aria-label="Colour: pine"></button>
+  <button type="button" class="swatch" data-colour="--ochre" data-hint="Ochre" aria-label="Colour: ochre"></button>
+  <button type="button" class="swatch" data-colour="--clay" data-hint="Clay" aria-label="Colour: clay"></button>
+  <button type="button" class="swatch" data-colour="--wire-audio" data-hint="Blue" aria-label="Colour: blue"></button>
+  <button id="filled" type="button" data-hint="Fill the box" aria-pressed="false">Fill</button>
+  <button id="front" type="button" data-hint="Bring to the front" data-keys="]">Front</button>
+  <button id="back" type="button" data-hint="Send to the back" data-keys="[">Back</button>
 </div>
 
 <div id="palette" hidden>
