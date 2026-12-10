@@ -30,7 +30,7 @@ import { droppedCount } from '../coreRemoteStore';
 import { _resetCoreModeForTests } from '../coreSwitch';
 import { docFromLines, type CoreDoc } from '../protocol';
 import { NodeSocket } from './nodeSocket';
-import { CORE, OJ, skipWithoutOj } from './ojBinary';
+import { CORE, engineEnv, OJ, skipWithoutOj } from './ojBinary';
 
 const SKIP = skipWithoutOj();
 
@@ -59,7 +59,7 @@ function project(root: string, name: string): string {
 
 function env(root: string, peer: string): NodeJS.ProcessEnv {
     // Each computer its own name to sign with and its own shared blob folder (none).
-    return { ...process.env, OJ_PEER: peer, OJ_BLOBS: '', OJ_TRUST: 'open', HOME: join(root, `home-${peer}`) };
+    return engineEnv({ OJ_PEER: peer, OJ_BLOBS: '', OJ_TRUST: 'open', HOME: join(root, `home-${peer}`) });
 }
 
 /** Serve a patch; the engine goes into `engines` as soon as it is started, so it is stopped even if it never opens its door. */

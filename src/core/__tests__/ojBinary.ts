@@ -11,6 +11,7 @@
  */
 
 import { existsSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 /** The core's folder: the tests run from the repository's root. */
@@ -39,4 +40,23 @@ export function skipWithoutOj(
     if (OJ_REQUIRED) throw new Error(`OJ_REQUIRED=1 but this test cannot run: it needs ${needs}.`);
     console.warn(`[core integration] skipped: it needs ${needs}.`);
     return true;
+}
+
+/**
+ * The environment for an engine a test starts with changes of its own, such
+ * as a HOME of its own (its own keys, grants and caches). The engine builds
+ * kinds with the `rustc` on the PATH, and with rustup that is a proxy which
+ * finds its toolchains in RUSTUP_HOME, by default `~/.rustup` of HOME: a HOME
+ * of the test's own would hide them, the engine would find no compiler, and
+ * every kind not built before would not run. So RUSTUP_HOME and CARGO_HOME
+ * stay this process's, whatever HOME becomes.
+ */
+export function engineEnv(changes: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+    const home = homedir();
+    return {
+        ...process.env,
+        RUSTUP_HOME: process.env.RUSTUP_HOME || join(home, '.rustup'),
+        CARGO_HOME: process.env.CARGO_HOME || join(home, '.cargo'),
+        ...changes,
+    };
 }
