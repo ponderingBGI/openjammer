@@ -70,6 +70,12 @@ async function revealLogFile(): Promise<void> {
     }
 }
 
+/** True in the desktop app, which can say the home folder (`readNativeInfo`). */
+function desktopHome(): boolean {
+    if (typeof window === 'undefined') return false;
+    return Boolean((window as unknown as { __TAURI__?: { path?: { homeDir?: unknown } } }).__TAURI__?.path?.homeDir);
+}
+
 /** Put `text` on the clipboard; false when the browser refused or has none. */
 async function copyText(text: string): Promise<boolean> {
     try {
@@ -174,9 +180,12 @@ export function IssueReporter() {
     const fresh = read && read.opening === opening && read.session === session && read.status === status ? read : null;
     const nativeIn = native?.opening === opening;
     // Exports wait only for what a kept part needs, and never longer than the
-    // engine is given to answer (`readEngineHeard`).
+    // engine is given to answer (`readEngineHeard`). In the desktop app they
+    // always wait for the home folder (`readNativeInfo`), whatever is kept:
+    // every part is cleaned with it.
     const reading =
-        (core && session !== null && fresh === null && ENGINE_PARTS.some((id) => kept[id])) || (!nativeIn && NATIVE_PARTS.some((id) => kept[id]));
+        (core && session !== null && fresh === null && ENGINE_PARTS.some((id) => kept[id])) ||
+        (!nativeIn && (desktopHome() || NATIVE_PARTS.some((id) => kept[id])));
     useEffect(() => {
         if (!open || !core || !session) return undefined;
         let alive = true;

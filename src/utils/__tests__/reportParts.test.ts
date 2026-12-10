@@ -133,7 +133,7 @@ describe('report parts', () => {
         const t = text(f, 'errors');
         expect(t).toContain('- Engine gave up: cannot read <the patch>');
         expect(t).toContain('- Plugin “Verb”: Crashed ×2');
-        expect(t).toContain('- Shown (error): Could not open ~/x.wav');
+        expect(t).toContain('- Shown (error): Could not open ~/<the patch>.wav');
         expect(t).toContain('Error audio: token=«redacted» failed');
         expect(t).toContain('slow at ~\\AppData');
         expect(t).not.toContain('started');
@@ -163,7 +163,7 @@ describe('cleaning', () => {
         expect(hidePatch('song Secret Song.song saved', patch)).toBe('song <the patch>.song saved');
         expect(cleanReportText('"C:\\\\Users\\\\alice\\\\Songs\\\\Night Drive.oj"', { patch: 'C:\\Users\\alice\\Songs\\Night Drive.oj' })).toBe('"<the patch>"');
         // A patch right in the home folder does not hide every home path.
-        expect(cleanReportText('/home/alice/Music/x.wav', { patch: '/home/alice/Jam.oj' })).toBe('~/Music/x.wav');
+        expect(cleanReportText('/home/alice/Music/x.fxp', { patch: '/home/alice/Jam.oj' })).toBe('~/Music/x.fxp');
     });
 
     it('keeps a line from mentioning anyone or linking an issue', () => {
