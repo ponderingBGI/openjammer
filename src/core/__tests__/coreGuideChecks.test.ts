@@ -43,6 +43,18 @@ describe('the low-latency guide on the core', () => {
         session.close();
     });
 
+    it('tells a card held silent and one not played yet from one that plays', async () => {
+        const plays = await connectAsPage(engineWith([`audio ${CORE_AUDIO}`]));
+        expect(await coreAudioCheck(plays)).not.toHaveProperty('held');
+        plays.close();
+        const held = await connectAsPage(engineWith([`audio ${CORE_AUDIO.replace('muted=no', 'muted=yes')}`]));
+        expect(await coreAudioCheck(held)).toMatchObject({ success: true, held: 'silent' });
+        held.close();
+        const unplayed = await connectAsPage(engineWith([`audio ${CORE_AUDIO.replace('played=96000', 'played=0')}`]));
+        expect(await coreAudioCheck(unplayed)).toMatchObject({ success: false, held: 'unplayed' });
+        unplayed.close();
+    });
+
     it('says when no sound input is open, rather than a 0 ms input', async () => {
         const session = await connectAsPage(engineWith([`audio ${CORE_AUDIO}`]));
         expect(await coreLatencyInfo(session)).toEqual({ baseLatency: 10, outputLatency: 0, totalLatency: 10, sampleRate: 48000, noInput: true });

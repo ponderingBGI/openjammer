@@ -93,6 +93,20 @@ describe('the low-latency guide on the core', () => {
         session.close();
     });
 
+    it('shows a card given no sound yet as neither playing nor failing', async () => {
+        const held = await connectAsPage(usbEngine(CORE_AUDIO.replace('muted=no', 'muted=yes')));
+        openGuide();
+        await waitFor(() => expect(row('Sound').text).toBe('Held silent'));
+        expect(row('Sound').status).toMatch(/idle/);
+        held.close();
+        cleanup();
+        const unplayed = await connectAsPage(usbEngine(CORE_AUDIO.replace('played=96000', 'played=0')));
+        openGuide();
+        await waitFor(() => expect(row('Sound').text).toBe('Not played yet'));
+        expect(row('Sound').status).toMatch(/idle/);
+        unplayed.close();
+    });
+
     it('looks again once the engine answers, when opened before it did', async () => {
         openGuide();
         await new Promise((resolve) => setTimeout(resolve, 20));

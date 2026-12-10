@@ -57,8 +57,17 @@ export async function coreLatencyInfo(session: CoreSession | null): Promise<Late
     };
 }
 
+/**
+ * The sound check's answer on the core. `held`: the engine has a card but
+ * gives it no sound yet, `unplayed` (open, nothing played) or `silent`
+ * (muted until Start); absent when it plays, or when it cannot.
+ */
+export interface CoreAudioCheck extends AudioTestResult {
+    held?: 'unplayed' | 'silent';
+}
+
 /** Whether the engine plays on a sound card, and has played. */
-export async function coreAudioCheck(session: CoreSession | null): Promise<AudioTestResult> {
+export async function coreAudioCheck(session: CoreSession | null): Promise<CoreAudioCheck> {
     const answer = session ? await session.request('audio') : null;
     if (!answer?.ok) return { success: false, message: NOT_CONNECTED };
     const line = answer.lines.find((l) => l.head === 'audio');
@@ -66,7 +75,7 @@ export async function coreAudioCheck(session: CoreSession | null): Promise<Audio
     if (!audio || audio.device === 'null') {
         return { success: false, message: 'The engine plays on no sound card: choose an output in Settings → Audio' };
     }
-    if (audio.played === 0) return { success: false, message: `${audio.device} is open but has not played yet` };
+    if (audio.played === 0) return { success: false, held: 'unplayed', message: `${audio.device} is open but has not played yet` };
     const muted = audio.muted ? ' (held silent: press Start to hear it)' : '';
-    return { success: true, message: `Playing on ${audio.device} at ${audio.rate} Hz${muted}`, data: audio };
+    return { success: true, ...(audio.muted ? { held: 'silent' as const } : {}), message: `Playing on ${audio.device} at ${audio.rate} Hz${muted}`, data: audio };
 }

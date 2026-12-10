@@ -32,7 +32,7 @@ import {
 } from '../../../utils/audioLatencyTests';
 import { isCoreMode } from '../../../core/coreSwitch';
 import { useCoreRuntime } from '../../../core/coreRuntime';
-import { coreAudioCheck, coreExternalDevices, coreLatencyInfo } from '../../../core/coreGuideChecks';
+import { coreAudioCheck, coreExternalDevices, coreLatencyInfo, type CoreAudioCheck } from '../../../core/coreGuideChecks';
 import { openExternal } from '../../../ai/tauri';
 import { HINTS } from '../../../hints';
 import { lowLatencyDocsUrl } from './docsLink';
@@ -49,6 +49,13 @@ const CHECKING: Shown = { status: 'idle', text: 'Checking…' };
 function latencyShown(latency: LatencyInfo): Shown {
   const rating = getLatencyRating(latency.totalLatency);
   return { status: rating === 'good' ? 'ok' : rating === 'okay' ? 'warn' : 'bad', text: formatLatency(latency.totalLatency) };
+}
+
+/** The sound check's pill. On the core a card given no sound yet is neither green nor red. */
+function soundShown(core: boolean, result: CoreAudioCheck): Shown {
+  if (result.held === 'silent') return { status: 'idle', text: 'Held silent' };
+  if (result.held === 'unplayed') return { status: 'idle', text: 'Not played yet' };
+  return result.success ? { status: 'ok', text: 'Plays' } : { status: 'bad', text: core ? 'No output' : 'Does not play' };
 }
 
 function interfaceShown(devices: AudioDeviceInfo[]): Shown {
@@ -114,7 +121,7 @@ export function LowLatencyGuide() {
     const [measured, played] = await Promise.all([
       checks.latencyInfo().then(latencyShown, (error: unknown): Shown => (error instanceof Error && /no sound card/i.test(error.message) ? { status: 'idle', text: 'Not measured' } : { status: 'bad', text: 'Not measured' })),
       core || asked
-        ? checks.audio().then((r): Shown => (r.success ? { status: 'ok', text: 'Plays' } : { status: 'bad', text: core ? 'No output' : 'Does not play' }), (): Shown => ({ status: 'bad', text: 'Does not play' }))
+        ? checks.audio().then((r) => soundShown(core, r), (): Shown => ({ status: 'bad', text: 'Does not play' }))
         : Promise.resolve<Shown>({ status: 'idle', text: 'Not checked' }),
     ]);
     if (!current()) return;
