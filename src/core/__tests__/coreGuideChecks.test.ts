@@ -55,6 +55,13 @@ describe('the low-latency guide on the core', () => {
         unplayed.close();
     });
 
+    it('tells an engine that gave no answer from one with no output', async () => {
+        expect(await coreAudioCheck(null)).toMatchObject({ success: false, offline: true });
+        const session = await connectAsPage(engineWith(['audio off']));
+        expect((await coreAudioCheck(session)).offline).toBeUndefined();
+        session.close();
+    });
+
     it('says when no sound input is open, rather than a 0 ms input', async () => {
         const session = await connectAsPage(engineWith([`audio ${CORE_AUDIO}`]));
         expect(await coreLatencyInfo(session)).toEqual({ baseLatency: 10, outputLatency: 0, totalLatency: 10, sampleRate: 48000, noInput: true });

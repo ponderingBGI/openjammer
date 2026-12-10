@@ -54,6 +54,7 @@ function latencyShown(latency: LatencyInfo): Shown {
 
 /** The sound check's pill. On the core a card given no sound yet is neither green nor red. */
 function soundShown(core: boolean, result: CoreAudioCheck): Shown {
+  if (result.offline) return { status: 'bad', text: 'No engine' };
   if (result.held === 'silent') return { status: 'idle', text: 'Held silent' };
   if (result.held === 'unplayed') return { status: 'idle', text: 'Not played yet' };
   return result.success ? { status: 'ok', text: 'Plays' } : { status: 'bad', text: core ? 'No output' : 'Does not play' };

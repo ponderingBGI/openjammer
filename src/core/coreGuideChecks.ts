@@ -60,16 +60,18 @@ export async function coreLatencyInfo(session: CoreSession | null): Promise<Late
 /**
  * The sound check's answer on the core. `held`: the engine has a card but
  * gives it no sound yet, `unplayed` (open, nothing played) or `silent`
- * (muted until Start); absent when it plays, or when it cannot.
+ * (muted until Start); absent when it plays, or when it cannot. `offline`: the
+ * engine gave no answer, so nothing is known about its output.
  */
 export interface CoreAudioCheck extends AudioTestResult {
     held?: 'unplayed' | 'silent';
+    offline?: true;
 }
 
 /** Whether the engine plays on a sound card, and has played. */
 export async function coreAudioCheck(session: CoreSession | null): Promise<CoreAudioCheck> {
     const answer = session ? await session.request('audio') : null;
-    if (!answer?.ok) return { success: false, message: NOT_CONNECTED };
+    if (!answer?.ok) return { success: false, offline: true, message: NOT_CONNECTED };
     const line = answer.lines.find((l) => l.head === 'audio');
     const audio = line ? parseAudioLine(line.rest) : null;
     if (!audio || audio.device === 'null') {
