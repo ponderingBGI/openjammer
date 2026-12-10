@@ -313,6 +313,8 @@ export function reasons(answer: string): string[] {
 export interface RunsBlocks {
     say(text: string): string;
     give(hash: string, bytes: Uint8Array): string;
+    giveSound(hash: string, sound: DecodedSound): string;
+    unplayable(hash: string, why: string): string;
     block(frames: number): Heard;
 }
 
@@ -340,6 +342,16 @@ export class GuardedEngine {
 
     give(hash: string, bytes: Uint8Array): string {
         return this.guard(() => this.engine.give(hash, bytes));
+    }
+
+    /** A sound of the song, decoded off the audio thread (`sound <hash> <rate> <channels>`). */
+    giveSound(hash: string, sound: DecodedSound): string {
+        return this.guard(() => this.engine.giveSound(hash, sound));
+    }
+
+    /** A sound of the song that could not be decoded, said once. */
+    unplayable(hash: string, why: string): string {
+        return this.guard(() => this.engine.unplayable(hash, why));
     }
 
     /** One block, or null once the engine stopped (the page plays silence). */
