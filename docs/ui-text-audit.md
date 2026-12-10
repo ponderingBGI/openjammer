@@ -229,7 +229,12 @@ Numbered, each with my recommendation.
 - Explain mode shows only the pointed control; the shortcuts fold into one row.
 - The canvas keeps a 56px band under the floating transport pill on a fresh,
   reset or fitted view.
-- Left for the owner: 2, 6, 7, 8, 9, 10.
+- **2, AI privacy note (owner's decision):** the browser tier's note reads
+  "Runs on this computer with your key. Your session stays here." The longer
+  words (Pi, your own provider key, the browser has no place to run it) are
+  its hint and the download button's. The provider's free-period data warning
+  stays as it is.
+- Left for the owner: 6, 7, 8, 9, 10.
 
 ## Polish: say it once
 

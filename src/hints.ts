@@ -75,6 +75,7 @@ export const HINTS = {
     aiModel: { hint: 'Model', keys: '/model' },
     aiReasoning: { hint: 'Reasoning', keys: '⇧⇥', explain: 'Tap to cycle how hard the agent thinks.' },
     aiYolo: { hint: 'Toggle YOLO' },
+    aiPrivacy: { hint: 'Runs in the desktop app', explain: 'The agent runs in the OpenJammer desktop app, which drives Pi with your own provider key. Nothing about your session leaves your machine; the browser has no place to run it.' },
     latencyHigh: { hint: 'Latency is high', explain: 'Press for the details.' },
 
     // ── Settings rows (their warnings stay on the row) ──────────────────────
