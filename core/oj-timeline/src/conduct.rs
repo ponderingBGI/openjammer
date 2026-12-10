@@ -608,6 +608,9 @@ impl Conductor {
         let Player {
             segments, levels, ..
         } = player;
+        // The levels of clips this block does not play go first, so that a
+        // clip that begins as as many others end finds room.
+        levels.retain(|l| segments.iter().any(|s| s.clip == l.clip));
         for segment in segments.drain(..) {
             let Some(sound) = self.sounds.get(&segment.sound) else {
                 continue;

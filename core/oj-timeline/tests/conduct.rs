@@ -1122,3 +1122,25 @@ fn two_clips_of_one_sound_from_one_tick_keep_their_own_gains() {
         assert_eq!(both.sound, alone.sound, "blocks of {block}");
     }
 }
+
+#[test]
+fn a_clip_after_as_many_clips_as_a_track_plays_at_once_is_heard_from_its_first_frame() {
+    // Sixty-four clips end where a sixty-fifth begins: 64 ticks are 1,600
+    // frames at 120 BPM. With blocks of 64 frames the new one has a block
+    // of its own, and it is heard from its first frame.
+    let mut more = String::new();
+    for i in 0..63 {
+        more.push_str(&format!(
+            "node e{i} clip track=\"t\" source=\"a\" at=0 len=64\n"
+        ));
+    }
+    more.push_str("node late clip track=\"t\" source=\"a\" at=64 len=64\n");
+    let mut run = flat_run("at=0 len=64", &more, settings(120.0));
+    run.play(4_800, 64);
+    assert_eq!(run.sound[1_599].0, 64.0);
+    assert!(
+        run.sound[1_600..3_200].iter().all(|s| s.0 == 1.0),
+        "{:?}",
+        &run.sound[1_600..1_610]
+    );
+}

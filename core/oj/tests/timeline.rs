@@ -1516,7 +1516,18 @@ fn a_client_brings_a_sound_kept_beside_the_patch_into_the_song() {
     std::thread::sleep(Duration::from_millis(300));
     one.ask("stop");
     served.join().unwrap();
-    let said = std::iter::from_fn(|| other.lines.try_recv().ok()).collect::<Vec<_>>();
+    // Everything the other client heard, to the end of its connection: its
+    // reader may still hold lines when the engine has stopped.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut said = Vec::new();
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        match other.lines.recv_timeout(left) {
+            Ok(line) => said.push(line),
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(mpsc::RecvTimeoutError::Timeout) => panic!("the connection did not end: {said:?}"),
+        }
+    }
     assert!(
         !said.iter().any(|l| l.contains("cannot be played")),
         "{said:?}"
