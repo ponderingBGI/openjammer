@@ -1113,12 +1113,16 @@ impl Conductor {
             .iter()
             .filter(|q| lets_go(&q.event))
             .map(|q| channel_key(&q.event));
-        let mut held: Vec<(u8, u8)> = (player.sounding.iter().map(|s| (0, s.key)))
+        // Kept in order as it fills, each once: no sort of its own to build.
+        let mut held: Vec<(u8, u8)> = Vec::new();
+        for note in (player.sounding.iter().map(|s| (0, s.key)))
             .chain(player.live.iter().copied())
             .chain(offs)
-            .collect();
-        held.sort_unstable();
-        held.dedup();
+        {
+            if let Err(at) = held.binary_search(&note) {
+                held.insert(at, note);
+            }
+        }
         held.into_iter()
             .map(|(channel, key)| {
                 let mut off = note_off(0, key);
