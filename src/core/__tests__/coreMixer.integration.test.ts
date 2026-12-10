@@ -242,8 +242,15 @@ describe.skipIf(SKIP)('the mixer on a served patch', () => {
         await until('lead muted though soloed', () => other.values.get('lead.muted') === '1');
         expect(trackSets('lead')).toMatchObject({ solo: '1', mute: '1' });
         expect(trackSets('drums')).toMatchObject({ solo: '1' });
-        // Three steps, three undos: nothing soloed or muted.
+        // Three steps, three undos: nothing soloed or muted. Both tracks are
+        // heard already after the first undo (both soloed, neither muted), so
+        // the song is waited for as the last undo leaves it, then the outputs.
         for (let i = 0; i < 3; i++) useArrangementStore.getState().undo();
+        await until('nothing soloed or muted in the song', () => {
+            const lead = trackSets('lead');
+            const drums = trackSets('drums');
+            return !('solo' in lead) && !('mute' in lead) && !('solo' in drums) && !('mute' in drums);
+        });
         await until('all heard again', () => other.values.get('lead.muted') === '0' && other.values.get('drums.muted') === '0');
         expect(trackSets('lead').solo).toBeUndefined();
     });
