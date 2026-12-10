@@ -5,7 +5,7 @@
  * `audio.string`: the keys sounding, and a voice's family), `audio.sample`
  * (the sample, dropped or chosen, and a missing one supplied), `audio.in`
  * (what the engine hears), `audio.recorder` (record, and the takes kept),
- * and `audio.looper` (where the loop is). A plugin kind has none: its editor,
+ * and `audio.looper` (where the loop is, and a mute for each layer). A plugin kind has none: its editor,
  * learn, its other parameters and a restart are part of its face
  * (`CorePluginFace.tsx`) and its header.
  *
@@ -16,11 +16,11 @@
  * as edits; a sample goes to the engine as a blob and the input names it.
  */
 
-import { memo, useEffect, useMemo, useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent } from 'react';
-import { Button, Callout, Chip, KeyTile, Select, WaveformView } from '@openjammer/oj-ui';
+import { memo, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { Button, Callout, Chip, IconButton, IconMute, IconSpeaker, KeyTile, List, ListRow, Select, WaveformView } from '@openjammer/oj-ui';
 import type { NodeData } from '../../engine/types';
 import { useCoreValue } from '../../core/useCoreValue';
-import { LOOPER_STATES, VOICE_FAMILIES } from '../../core/liveFaces';
+import { LOOPER_HELD, LOOPER_LAYERS, LOOPER_STATES, VOICE_FAMILIES, looperMute } from '../../core/liveFaces';
 import type { GraphNode } from '../../engine/types';
 import { pressKey, releaseKey, labelForKey, togglePlaying, toggleWebMidi, useCoreKeys, KEY_VELOCITY } from '../../core/coreKeys';
 import { useCoreLive } from '../../core/coreLiveStore';
@@ -228,17 +228,82 @@ export function RecorderPanel({ node }: { node: GraphNode }) {
 
 const EMPTY_TAKES: readonly { constant: string; seconds: number }[] = [];
 
-/** `audio.looper`: where the loop stands and how far round it is. */
+/** What the looper's state chip is tinted with: a take being made, a loop held, or neither. */
+function looperTone(state: number): 'danger' | 'warning' | 'neutral' {
+    if (state === 1 || state === 2 || state === 4) return 'danger';
+    return state === LOOPER_HELD ? 'warning' : 'neutral';
+}
+
+/**
+ * One layer of a looper and its mute. A mute is the layer's `mute<n>` input,
+ * so a press is an edit, undone like any other; a mute a wire drives says by
+ * what, and shows what the wire brings. A muted number with no layer yet is
+ * listed too: the next layer of that number comes in muted.
+ */
+const LooperLayer = memo(function LooperLayer({ node, n, recorded, set, from }: { node: string; n: number; recorded: boolean; set: boolean; from: string | undefined }) {
+    const updateNodeData = useGraphStore((state) => state.updateNodeData);
+    const brought = useCoreValue(from ?? null);
+    const muted = from ? Number(brought ?? 0) >= 0.5 : set;
+    const name = `Layer ${n}`;
+    return <ListRow
+        className={`core-looper__layer${muted ? ' is-muted' : ''}${recorded ? '' : ' is-empty'}`}
+        data-looper-layer={n}
+        aria-label={`${name}${muted ? ', muted' : ''}${recorded ? '' : ', not recorded yet'}`}
+        actions={<IconButton
+            variant="ghost"
+            className="core-looper__mute"
+            label={muted ? `Unmute ${name}` : `Mute ${name}`}
+            aria-pressed={muted}
+            disabled={Boolean(from)}
+            title={from ? `Muted by ${from}` : muted ? `Unmute ${name}` : `Mute ${name}`}
+            onClick={() => updateNodeData<NodeData>(node, { [looperMute(n)]: muted ? 0 : 1 })}
+            icon={muted ? <IconMute size={13} /> : <IconSpeaker size={13} />}
+        />}
+    >
+        <span className="core-looper__name">{name}</span>
+        {from ? <span className="core-looper__from">← {from}</span> : !recorded && <span className="core-looper__from">next take</span>}
+    </ListRow>;
+});
+
+/** `audio.looper`: where the loop stands and how far round it is, and its layers, each with a mute. */
 export function LooperPanel({ node }: { node: GraphNode }) {
+    const updateNodeData = useGraphStore((state) => state.updateNodeData);
     const state = Math.round(Number(useCoreValue(`${node.id}.state`) ?? 0));
     const position = Number(useCoreValue(`${node.id}.position`) ?? 0);
-    const driven = ((node.data as Record<string, unknown>).coreDriven ?? {}) as Record<string, string>;
-    const wired = ['record', 'play', 'stop', 'clear', 'undo'].filter((port) => port in driven);
-    return <div className="core-looper" data-core-live-panel="audio.looper">
+    const layers = Math.min(LOOPER_LAYERS, Math.max(0, Math.round(Number(useCoreValue(`${node.id}.layers`) ?? 0))));
+    const data = node.data as Record<string, unknown>;
+    const driven = (data.coreDriven ?? {}) as Record<string, string>;
+    const wired = ['record', 'play', 'stop', 'pause', 'clear', 'undo'].filter((port) => port in driven);
+    const set = (n: number) => Number(data[looperMute(n)] ?? 0) >= 0.5;
+    // Every layer recorded, and past them every number muted or wired that a next take would come in under.
+    const numbers = Array.from({ length: LOOPER_LAYERS }, (_, i) => i + 1);
+    const shown = Math.max(layers, ...numbers.filter((n) => set(n) || looperMute(n) in driven));
+    const own = numbers.filter((n) => n <= layers && !(looperMute(n) in driven));
+    const allMuted = own.length > 0 && own.every(set);
+    // One edit for every layer, so one undo puts them all back.
+    const silenceAll = () => updateNodeData<NodeData>(node.id, Object.fromEntries(own.map((n) => [looperMute(n), allMuted ? 0 : 1])));
+    // Space and Enter on a focused control press it, and stay off the canvas keymap.
+    const keepActivation = (event: KeyboardEvent<HTMLDivElement>) => {
+        if (event.target instanceof HTMLButtonElement && (event.key === ' ' || event.key === 'Enter')) event.stopPropagation();
+    };
+    return <div className="core-looper" data-core-live-panel="audio.looper" onMouseDown={(event) => event.stopPropagation()} onKeyDown={keepActivation}>
         <div className="core-play__bar">
-            <Chip>{LOOPER_STATES[state] ?? `state ${state}`}</Chip>
+            <Chip tone={looperTone(state)}>{LOOPER_STATES[state] ?? `state ${state}`}</Chip>
             <span className="core-looper__ring" aria-label={`${node.id} position`} style={{ '--core-looper-at': Math.min(1, Math.max(0, position)) } as React.CSSProperties} />
+            <IconButton
+                variant="node"
+                className="core-looper__silence"
+                label={allMuted ? 'Unmute every layer' : 'Silence every layer'}
+                title={allMuted ? 'Unmute every layer' : 'Silence every layer'}
+                aria-pressed={allMuted}
+                disabled={!own.length}
+                onClick={silenceAll}
+                icon={allMuted ? <IconMute size={16} /> : <IconSpeaker size={16} />}
+            />
         </div>
+        {shown > 0 && <List className="core-looper__layers" aria-label={`${node.id} layers`}>
+            {numbers.slice(0, shown).map((n) => <LooperLayer key={n} node={node.id} n={n} recorded={n <= layers} set={set(n)} from={driven[looperMute(n)]} />)}
+        </List>}
         <p className="core-play__note">{wired.length ? `Played by ${wired.map((port) => `${port} ← ${driven[port]}`).join(', ')}` : 'Press record below, or wire a pulse or a controller into it'}</p>
     </div>;
 }

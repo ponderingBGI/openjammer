@@ -1,0 +1,143 @@
+/**
+ * A looper's layer mutes and View, Pause loopers against a real engine:
+ * `oj serve` on a patch where a sine plays into an `audio.looper` and an
+ * `audio.envelope` hears only the loop, on the null device. Layers are laid
+ * with the face's trigger (`fire loop.record`); a mute goes through the graph
+ * store as the face's button sends it, and one undo takes it back; Pause
+ * loopers goes through the menu's call. What is heard is read from the
+ * envelope's level, what is held from the looper's `state`, both watched by
+ * a second client, and what is kept from the patch file.
+ *
+ * Needs the `oj` binary: `cd core && cargo build -p oj`. Skips without it.
+ */
+
+import { spawn, type ChildProcess } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { useGraphStore } from '../../store/graphStore';
+import { useHistoryStore } from '../../store/historyStore';
+import { attachCoreGraph, type CoreGraphBinding } from '../coreGraph';
+import { toggleLoopers } from '../coreLoopers';
+import { CoreSession } from '../CoreSession';
+import { _resetCoreModeForTests } from '../coreSwitch';
+import { docFromLines } from '../protocol';
+import { NodeSocket } from './nodeSocket';
+import { engineEnv, OJ, skipWithoutOj } from './ojBinary';
+import './kindsRun';
+
+const SKIP = skipWithoutOj();
+
+const PATCH = [
+    'node tone audio.sine freq=220 level=0.5',
+    'node loop audio.looper length=0.25 wet=1 dry=0',
+    'node env audio.envelope release=0.02',
+    'node out audio.out',
+    'wire tone.audio -> loop.audio',
+    'wire loop.audio -> env.audio',
+    'wire loop.audio -> out.audio',
+    '',
+].join('\n');
+
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+async function until<T>(what: string, read: () => T | undefined | false, ms = 30_000): Promise<T> {
+    const end = Date.now() + ms;
+    for (;;) {
+        const value = read();
+        if (value !== undefined && value !== false) return value;
+        if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+        await wait(20);
+    }
+}
+
+describe.skipIf(SKIP)('a looper\'s mutes and Pause loopers on a served patch', () => {
+    let dir = '';
+    let patchFile = '';
+    let engine: ChildProcess | null = null;
+    let page: CoreSession;
+    let other: CoreSession;
+    let binding: CoreGraphBinding;
+
+    const level = () => Number(other.values.get('env.level') ?? NaN);
+    const state = () => other.values.get('loop.state');
+    const setIn = (port: string) => docFromLines(readFileSync(patchFile, 'utf8').split('\n')).nodes.get('loop')?.sets.get(port);
+    const store = () => useGraphStore.getState();
+
+    beforeAll(async () => {
+        _resetCoreModeForTests(true);
+        dir = mkdtempSync(join(tmpdir(), 'oj-looper-'));
+        patchFile = join(dir, 'loop.oj');
+        writeFileSync(patchFile, PATCH);
+        engine = spawn(OJ!, ['serve', patchFile, '--ws', '127.0.0.1:0', '--device', 'null', '--latency', '40', '--muted'], { cwd: dir, stdio: 'ignore', env: engineEnv({}) });
+        const [url, word] = await until('the door', () => {
+            const text = existsSync(`${patchFile}.ws`) ? readFileSync(`${patchFile}.ws`, 'utf8').trim() : '';
+            return text.includes(' ') ? (text.split(/\s+/) as [string, string]) : undefined;
+        }, 60_000);
+        page = new CoreSession({ url, word, socket: (at) => new NodeSocket(at), reconnect: false });
+        binding = attachCoreGraph(page);
+        useHistoryStore.getState().clear();
+        await page.connect();
+        await binding.idle();
+        await page.watch('loop.state');
+        other = new CoreSession({ url, word, socket: (at) => new NodeSocket(at), reconnect: false });
+        await other.connect();
+        for (const ref of ['env.level', 'loop.state', 'loop.layers', 'loop.position']) await other.watch(ref);
+    }, 120_000);
+
+    afterAll(async () => {
+        if (page?.status === 'live') await page.request('stop');
+        other?.close();
+        page?.close();
+        binding?.detach();
+        engine?.kill();
+        _resetCoreModeForTests(undefined);
+        if (dir) rmSync(dir, { recursive: true, force: true });
+    });
+
+    it('lays two layers, mutes one and then both, and one undo brings a layer back', async () => {
+        expect((await page.fire('loop.record')).ok).toBe(true);
+        await until('the first take plays', () => state() === '3' && other.values.get('loop.layers') === '1', 10_000);
+        expect((await page.fire('loop.record')).ok).toBe(true);
+        await until('a second layer', () => state() === '3' && other.values.get('loop.layers') === '2', 10_000);
+        await until('the loop is heard', () => level() > 0.1, 5_000);
+
+        // Layer 1 muted from the face: an edit kept in the patch, and layer 2 still heard.
+        store().updateNodeData('loop', { mute1: 1 });
+        await binding.idle();
+        expect(setIn('mute1')).toBe('1');
+        await wait(300);
+        expect(level()).toBeGreaterThan(0.1);
+
+        // Both muted: the loop is silent.
+        store().updateNodeData('loop', { mute2: 1 });
+        await binding.idle();
+        await until('silence', () => level() < 0.01, 5_000);
+        expect(other.values.get('loop.layers')).toBe('2');
+
+        // One undo takes the second mute back, and that layer is heard again.
+        useHistoryStore.getState().undo();
+        await binding.idle();
+        expect(setIn('mute2')).toBeUndefined();
+        expect(setIn('mute1')).toBe('1');
+        await until('layer 2 again', () => level() > 0.1, 5_000);
+    }, 60_000);
+
+    it('holds the looper where it is with Pause loopers, and lets it go on with Resume loopers', async () => {
+        const entries = useHistoryStore.getState().entries.length;
+        expect(await toggleLoopers(page)).toEqual([]);
+        await until('held', () => state() === '6', 5_000);
+        await until('the held loop is silent', () => level() < 0.01, 5_000);
+        const held = other.values.get('loop.position');
+        await wait(300);
+        expect(other.values.get('loop.position')).toBe(held);
+        // The page hears it is held (the menu watches each looper's state), so the same call resumes.
+        await until('the page hears it is held', () => page.values.get('loop.state') === '6', 5_000);
+        expect(await toggleLoopers(page)).toEqual([]);
+        await until('playing again', () => state() === '3', 5_000);
+        await until('heard again', () => level() > 0.1, 5_000);
+        expect(other.values.get('loop.layers')).toBe('2');
+        // A performer's gesture, not an edit: nothing went into undo.
+        expect(useHistoryStore.getState().entries).toHaveLength(entries);
+    }, 60_000);
+});

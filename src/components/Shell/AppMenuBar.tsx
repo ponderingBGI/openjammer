@@ -35,6 +35,7 @@ import { CoreRelinkDialog } from '../Dialogs/CoreRelinkDialog';
 import { useCoreRelink } from '../Dialogs/coreRelinkStore';
 import { useCoreLibraryPanel } from '../../core/coreLibraryPanel';
 import { useCoreLive } from '../../core/coreLiveStore';
+import { toggleLoopers, useLoopers } from '../../core/coreLoopers';
 import { askDesktopProjectOrSay, newProjectInvoker, requestNewProject, useNewProjectDialog, type NewProjectIntent } from './newProjectDialog';
 import { isTauri } from '../../audio/executor';
 
@@ -249,6 +250,15 @@ export function AppMenuBar() {
     // exists, so this stays reachable here — consolidating the gesture must never
     // cost the capability.
     const isGloballyPaused = useTransportStore((s) => s.isGloballyPaused);
+    // On the core each looper holds itself: the label says whether one is held now.
+    const coreLoopers = useLoopers();
+    const pauseCoreLoopers = useCallback(() => {
+        const session = useCoreRuntime.getState().binding?.session;
+        if (!session) return;
+        void toggleLoopers(session).then((refused) => {
+            if (refused.length) toast.error('A looper did not take it', { description: refused.join('; ') });
+        });
+    }, []);
 
     // Export the served patch as a core project folder (core mode).
     const exportCore = useCallback(async () => {
@@ -783,8 +793,9 @@ export function AppMenuBar() {
             id: 'pause-continuous',
             // Space plays the SONG when one exists, so the looper hold needs its
             // own door. Named for what it does, not for what it used to be bound to.
-            label: isGloballyPaused ? 'Resume loopers' : 'Pause loopers',
-            onClick: () => {
+            label: (coreMode ? coreLoopers.held > 0 : isGloballyPaused) ? 'Resume loopers' : 'Pause loopers',
+            ...(coreMode ? { disabled: coreLoopers.count === 0 } : {}),
+            onClick: coreMode ? pauseCoreLoopers : () => {
                 const transport = useTransportStore.getState();
                 if (transport.isGloballyPaused) transport.resume();
                 else transport.pause();
