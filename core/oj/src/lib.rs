@@ -394,7 +394,7 @@ pub fn render_hearing(
     // The song beside the patch, which its `timeline.track` nodes play.
     let (song, problems) = timeline::load(&loaded.path);
     notes.extend(problems);
-    player.sandbox.timeline.set_song(song);
+    player.sandbox.set_song(song);
     plugins::keep(&loaded.path, &loaded.patch, &loaded.library);
     let mut store = blobs::Store::beside(&loaded.path);
     // The sounds its audio clips play, decoded before the first block.

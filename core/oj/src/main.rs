@@ -395,8 +395,12 @@ fn read_song(path: &Path) -> Result<Option<Patch>, Vec<String>> {
 /// What `oj check` says of a song that is sound.
 fn say_song(path: &Path, song: &Patch) {
     let count = |kind: &str| song.nodes.iter().filter(|n| n.kind == kind).count();
+    let lanes = match count("automation") {
+        0 => String::new(),
+        n => format!(", {n} lanes"),
+    };
     println!(
-        "{}: ok ({} tracks, {} clips, {} notes)",
+        "{}: ok ({} tracks, {} clips, {} notes{lanes})",
         path.display(),
         count("track"),
         count("clip"),
@@ -483,6 +487,9 @@ fn check(path: &Path, args: &Args) -> Outcome {
                 oj::timeline::TRACK_KIND,
                 unplayed.join(", ")
             );
+        }
+        for note in oj::timeline::lane_notes(&loaded.patch, &loaded.library.specs(), &song) {
+            println!("{note}");
         }
     }
     if args.clocks {

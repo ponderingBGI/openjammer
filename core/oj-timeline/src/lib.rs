@@ -7,10 +7,12 @@
 //!
 //! - [`song`]: the song file beside a patch (`<patch>.song`), in the
 //!   core's op lines, with kinds of its own (`song`, `track`, `midi`,
-//!   `audio`, `note`, `clip`, `location`), checked by the core's compiler.
+//!   `audio`, `note`, `clip`, `location`, `automation`), checked by the
+//!   core's compiler.
 //! - [`conduct`]: the [`conduct::Conductor`], which follows the transport
 //!   and puts each track's notes, and its recorded sound, on their exact
-//!   frames.
+//!   frames, and gives the value each lane of automation has on the first
+//!   frame of a block, for the host to set on the input it moves.
 //! - [`KIND`]: the host kind `timeline.track`, the node of a patch that
 //!   plays one track. Its `notes` output is wired into an instrument, as a
 //!   `keys.in` is, so the patch keeps the routing and the song the music.
