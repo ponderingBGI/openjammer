@@ -84,16 +84,16 @@ jobs:
       matrix:
         include:
           - platform: macos-latest
-            args: "--target aarch64-apple-darwin --features plugin-host-juce"
+            args: "--target aarch64-apple-darwin --features plugin-host-juce --config src-tauri/tauri.core.conf.json"
             piTarget: "aarch64-apple-darwin"
           - platform: macos-latest
-            args: "--target x86_64-apple-darwin --features plugin-host-juce"
+            args: "--target x86_64-apple-darwin --features plugin-host-juce --config src-tauri/tauri.core.conf.json"
             piTarget: "x86_64-apple-darwin"
           - platform: ubuntu-latest
-            args: "--features plugin-host-juce"
+            args: "--features plugin-host-juce --config src-tauri/tauri.core.conf.json"
             piTarget: "x86_64-unknown-linux-gnu"
           - platform: windows-latest
-            args: "--features plugin-host-juce"
+            args: "--features plugin-host-juce --config src-tauri/tauri.core.conf.json"
             piTarget: "x86_64-pc-windows-msvc"
     runs-on: ${{ matrix.platform }}
     steps:
@@ -111,11 +111,37 @@ jobs:
         uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
         with:
           toolchain: stable
-          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+          # The core's kinds are built ahead of time to WebAssembly.
+          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin,wasm32-unknown-unknown' || 'wasm32-unknown-unknown' }}
+      # setup-rust (the Linux leg above) installs stable without targets.
+      - name: Rust wasm32 target (the core's kinds built ahead of time)
+        if: matrix.platform == 'ubuntu-latest'
+        run: rustup target add wasm32-unknown-unknown
       - name: Rust cache
         uses: Swatinem/rust-cache@f0d9c3887740aee45f6153b24b3a6b815192ec16 # v2
         with:
-          workspaces: ". -> target"
+          workspaces: |
+            . -> target
+            core -> target
+
+      # JUCE's CMake build tree (the pinned JUCE source and its compiled
+      # objects), shared by the two builds below that link it: the core's
+      # plugin host and the app. Cargo's own cache drops the build output of
+      # workspace crates, so without this JUCE is fetched and compiled on every
+      # run. Keyed on the runner image too: a newer compiler or Visual Studio
+      # in the image makes CMake refuse an old tree.
+      - name: JUCE build cache key
+        id: juce-key
+        shell: bash
+        run: |
+          echo "dir=${RUNNER_TEMP}/ojhost-juce/${{ matrix.piTarget }}" >> "$GITHUB_OUTPUT"
+          echo "prefix=ojhost-juce-${ImageOS:-$RUNNER_OS}-${ImageVersion:-0}-${{ matrix.piTarget }}-" >> "$GITHUB_OUTPUT"
+      - name: JUCE build cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.juce-key.outputs.dir }}
+          key: ${{ steps.juce-key.outputs.prefix }}${{ hashFiles('core/oj-hosting/cpp/**', 'core/oj-hosting/build.rs') }}
+          restore-keys: ${{ steps.juce-key.outputs.prefix }}
 
       - name: Fast-fail Rust check for the installer feature set
         # The merge gate compiles default + clap-host but never plugin-host-juce,
@@ -129,6 +155,18 @@ jobs:
         # cross-compile), so the check can't silently verify the host triple
         # while the installer builds a different one.
         run: cargo check -p ojhost --features juce --target "${{ matrix.piTarget }}"
+
+      # The installers carry the new core, as release.yml and
+      # build-installers.yml stage it: `--config src-tauri/tauri.core.conf.json`
+      # in the matrix args adds these as sidecars and resources, so a canari
+      # build can run in core mode.
+      - name: Stage the core (oj, plugin host, kinds built ahead of time)
+        env:
+          # The core's plugin host hosts VST3 (and AU on macOS) through JUCE
+          # beside CLAP: oj-plughost with its `juce` feature.
+          OPENJAMMER_CORE_JUCE: "1"
+          OJHOST_JUCE_BUILD_DIR: ${{ steps.juce-key.outputs.dir }}
+        run: bun run build:core-bundle --target ${{ matrix.piTarget }}
 
       - name: Canari build config (version stamp + updater artifacts)
         shell: bash
@@ -156,6 +194,7 @@ jobs:
           OJHOST_ENABLE_VST2: ${{ secrets.OJHOST_ENABLE_VST2 }}
           VST2_SDK_DIR: ${{ secrets.VST2_SDK_DIR }}
           VST3_SDK_DIR: ${{ secrets.VST3_SDK_DIR }}
+          OJHOST_JUCE_BUILD_DIR: ${{ steps.juce-key.outputs.dir }}
           VITE_OJ_CANARY: 'true'
         with:
           projectPath: "."
