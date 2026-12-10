@@ -153,8 +153,9 @@ export function nextChoice(was: AudioChoice, what: AudioChange, value: string | 
             next.rate = Number(value);
             break;
         case 'latency':
-            if (Number(value) === ENGINE_LATENCY_MS) delete next.latencyMs;
-            else next.latencyMs = Number(value);
+            // Kept even at the engine's default: a latency chosen by hand is
+            // a choice, and the USB default must never override it.
+            next.latencyMs = Number(value);
             break;
     }
     return next;

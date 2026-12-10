@@ -1,5 +1,49 @@
+import { useEffect, useState } from 'react';
 import { Button, Chip } from '@openjammer/oj-ui';
+import { isCoreMode } from '../../core/coreSwitch';
+import { useCoreRuntime } from '../../core/coreRuntime';
+import { coreAboutLines, countKinds } from '../../core/coreHealth';
 import './SettingsPanel.css';
+
+/** On the core: which engine plays, and the kinds it offers (G5). */
+function CoreEngineSection() {
+    const status = useCoreRuntime((s) => s.status);
+    const engine = useCoreRuntime((s) => s.engine);
+    const session = useCoreRuntime((s) => s.binding?.session ?? null);
+    // The session replaces its kinds when they are read again: count anew then.
+    const [, setRead] = useState(0);
+    useEffect(() => {
+        if (!session) return undefined;
+        const again = () => setRead((n) => n + 1);
+        const offKinds = session.on('kinds', again);
+        const offLoaded = session.on('loaded', again);
+        return () => {
+            offKinds();
+            offLoaded();
+        };
+    }, [session]);
+    const kinds = session?.kinds ?? null;
+    const lines = coreAboutLines({ status, engine, kinds: kinds && kinds.size ? countKinds(kinds) : null });
+    return (
+        <section className="oj-set-section">
+            <h3 className="oj-set-section__title">Engine</h3>
+            <div className="oj-set-row">
+                <div className="oj-set-row__text">
+                    <span className="oj-set-row__label">Sound engine</span>
+                    <span className="oj-set-row__desc">{lines.engine}.</span>
+                </div>
+            </div>
+            <div className="oj-set-row">
+                <div className="oj-set-row__text">
+                    <span className="oj-set-row__label">Kinds</span>
+                    <span className="oj-set-row__desc" title="The building blocks you can add to the canvas.">
+                        {lines.kinds ?? '—'}
+                    </span>
+                </div>
+            </div>
+        </section>
+    );
+}
 
 /**
  * Settings -> About. Version, what this thing is, the local-only diagnostics
@@ -25,6 +69,8 @@ export function AboutPanel() {
                     <Chip title="Software licence">AGPL-3.0</Chip>
                 </div>
             </section>
+
+            {isCoreMode() && <CoreEngineSection />}
 
             <section className="oj-set-section">
                 <h3 className="oj-set-section__title">Diagnostics</h3>

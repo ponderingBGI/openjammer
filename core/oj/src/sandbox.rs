@@ -1201,6 +1201,13 @@ impl Sandbox {
     /// checked like the outputs of any kind.
     fn run_worker(&mut self, w: usize, step: &Step, io: &mut Io<'_>) {
         use crate::worker::{Item, Worker};
+        // Every worker program is started below: in Safe Mode none is, and
+        // the job fails as one whose program could not start.
+        if crate::native_code_held_back() {
+            self.worked[w].running = None;
+            let why = format!("its worker program is {}", crate::HELD_BACK_WHY);
+            return self.fault(step, io, &why);
+        }
         let worked = &mut self.worked[w];
         let join = |parts: [f32; 4]| parts.map(|v| v.to_string()).join(",");
         let inputs: Vec<Item> = worked
@@ -1366,7 +1373,15 @@ impl Sandbox {
             .map(String::as_str)
             .collect();
         let faults = self.faults.len();
-        match self.results.get(&key, &types) {
+        // In Safe Mode a worker job fails as one whose program cannot start,
+        // even when a run before kept its result: it is not looked up.
+        let held = matches!(plan.target, Target::Worker(_)) && crate::native_code_held_back();
+        let kept = if held {
+            None
+        } else {
+            self.results.get(&key, &types)
+        };
+        match kept {
             Some(kept) => {
                 for (slot, item) in outs.iter().zip(kept) {
                     match item {

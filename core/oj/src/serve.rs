@@ -2073,6 +2073,12 @@ impl Service {
     /// or is `all` for every one. What it found is told to every client
     /// when it is done ([`Service::scanned`]).
     fn scan(&mut self, retry: Option<String>) -> Result<Vec<String>, Vec<String>> {
+        if crate::native_code_held_back() {
+            return Err(vec![format!(
+                "a scan loads each plugin, and plugins are {}: start the engine without Safe Mode to scan",
+                crate::HELD_BACK_WHY
+            )]);
+        }
         if self.scanning {
             return Err(vec![
                 "a scan is running: its `scanned` line says when it is done".to_string(),

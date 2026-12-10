@@ -61,7 +61,7 @@ import { manifestFor, manifestForDynamic } from '../../engine/manifest';
 import { resolveNodeDefinition } from '../../engine/registry';
 import { getDynamicPlugin, HOSTED_PLUGIN_DESCRIPTOR_KEY, type HostedPluginDescriptor } from '../../engine/dynamicRegistry';
 import { getInvoke, isTauri } from '../../ai/tauri';
-import { NodeFrame, NodeShell, PortRow } from '@openjammer/oj-ui';
+import { NodeFrame, NodeShell, PortRow, StatusPill } from '@openjammer/oj-ui';
 import { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX } from '../../core/nodeKeys';
 import { isMappedOutput } from '../../core/coreControllers';
 import { panelShows } from '../../core/liveFaces';
@@ -436,8 +436,12 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     // undo history); clears automatically when the plugin resolves again. Renders
     // for ANY node type via the shared NodeShell header (a held note beats a glitch:
     // the project stays open and the player sees what's missing).
-    const coreStopped = corePlugin?.state === 'stopped' || corePlugin?.state === 'missing';
-    const pluginDegraded = (node.data as { pluginLoadError?: boolean }).pluginLoadError === true || coreStopped;
+    // A plugin held back in Safe Mode is silent or passes its sound like a
+    // stopped one, but it has not failed: its face says why, so the header
+    // gets no "missing or crashed" badge.
+    const coreHeld = corePlugin?.state === 'held';
+    const coreStopped = corePlugin?.state === 'stopped' || corePlugin?.state === 'missing' || coreHeld;
+    const pluginDegraded = (node.data as { pluginLoadError?: boolean }).pluginLoadError === true || (coreStopped && !coreHeld);
     const hostedDescriptor = (node.data as Record<string, unknown>)[HOSTED_PLUGIN_DESCRIPTOR_KEY] as HostedPluginDescriptor | undefined;
     const bypassed = (node.data as Record<string, unknown>).pluginBypassed === true || (node.data as Record<string, unknown>).pluginFaultKind === 'AutoBypassed';
     const degradedWhy = hosted && corePlugin
@@ -445,17 +449,21 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
             ? `${hosted.name} is not on this computer: the node keeps its values and ${hosted.instrument ? 'is silent' : 'lets its sound through'}.`
             : `${hosted.name} stopped${corePlugin.said ? ` (${corePlugin.said})` : ''}: ${hosted.instrument ? 'it is silent' : 'its sound passes through'}. Restart it from the node or the Bench.`
         : 'This plugin is missing or crashed — audio is passing through. It will reconnect when the plugin returns (rescan your plugins).';
+    // The state is a word in a tinted pill, never a round mark: the title
+    // gives way (ellipsis) before the pill does.
+    const degradedWord = corePlugin?.state === 'missing' ? 'Missing' : corePlugin?.state === 'stopped' ? 'Stopped' : 'Error';
     const headerTitleNode: ReactNode = pluginDegraded ? (
-        <>
-            {headerTitle}
-            <span
-                className="node-plugin-error-badge"
+        <span className="node-plugin-degraded-title">
+            <span className="node-plugin-degraded-title__text">{headerTitle}</span>
+            <StatusPill
+                status="warn"
+                className="node-plugin-error-pill"
                 title={degradedWhy}
                 aria-label="Plugin missing or crashed"
             >
-                !
-            </span>
-        </>
+                {degradedWord}
+            </StatusPill>
+        </span>
     ) : (
         headerTitle
     );

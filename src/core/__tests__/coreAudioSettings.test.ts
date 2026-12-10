@@ -36,7 +36,7 @@ function session(ok: boolean, asked: string[], rate = 48000): CoreSession {
 describe('the Audio tab on the core', () => {
     afterEach(() => _resetCoreAudioSettings());
 
-    it('remembers what changed, and forgets what is the engine default', () => {
+    it('remembers what changed, forgets the default device and input, and keeps a chosen latency', () => {
         let choice = nextChoice({}, 'device', 'USB Audio');
         choice = nextChoice(choice, 'input', 'Mic');
         choice = nextChoice(choice, 'rate', 96000);
@@ -45,7 +45,9 @@ describe('the Audio tab on the core', () => {
         choice = nextChoice(choice, 'device', 'default');
         choice = nextChoice(choice, 'input', 'off');
         choice = nextChoice(choice, 'latency', 40);
-        expect(choice).toEqual({ rate: 96000 });
+        // A latency chosen by hand is kept even at the engine's 40 ms, so the
+        // next start can tell it from no choice at all (the USB default).
+        expect(choice).toEqual({ rate: 96000, latencyMs: 40 });
         expect(bufferFor(40)).toBe('balanced');
         expect(bufferFor(18)).toBe('interactive');
         expect(bufferFor(200)).toBe('playback');

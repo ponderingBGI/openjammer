@@ -41,6 +41,28 @@ pub use oj_transport as transport;
 pub use oj_transport::tempo;
 use std::path::{Path, PathBuf};
 
+/// Whether this process holds back native code (Safe Mode): set once by
+/// `oj serve --safe`, never cleared.
+static HELD_BACK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Safe Mode, for a patch that keeps crashing its engine: from now on this
+/// process starts no plugin host and no worker program. Plugin nodes play as
+/// stubs (an effect lets its sound through, an instrument is silent) and a
+/// job run by a worker fails without starting it; everything else runs as
+/// usual. It only takes away: nothing refused without it runs with it, and it
+/// cannot be turned off again in the same process.
+pub fn hold_back_native_code() {
+    HELD_BACK.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Whether [`hold_back_native_code`] was called in this process.
+pub fn native_code_held_back() -> bool {
+    HELD_BACK.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// Why a plugin or a worker does not run in Safe Mode, as clients hear it.
+pub const HELD_BACK_WHY: &str = "held back in Safe Mode";
+
 /// Frames per block on the offline clock.
 pub const BLOCK: usize = 64;
 
