@@ -127,4 +127,19 @@ describe('SettingsPanel dialog contract', () => {
             'true',
         );
     });
+
+    it('says each thing once: no sentence under the title, one "Redo setup"', () => {
+        render(<SettingsPanel onClose={vi.fn()} />);
+        const dialog = screen.getByRole('dialog');
+
+        // What a tab holds is its hint, not prose under the dialog title.
+        expect(dialog.querySelector('.oj-panel-header__subtitle')).toBeNull();
+        expect(screen.queryByText(/Theme and how much the instrument/)).toBeNull();
+
+        // The First run row is the button alone; its explanation is the hint.
+        expect(within(dialog).getAllByText('Redo setup')).toHaveLength(1);
+        expect(screen.getByRole('button', { name: 'Redo setup' })).toHaveAccessibleDescription(
+            /Asks the three questions again/,
+        );
+    });
 });

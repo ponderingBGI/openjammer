@@ -307,8 +307,7 @@ export const MicrophoneNode = memo(function MicrophoneNode({
                 )}
                 {access === 'unnamed' && (
                     <Callout variant="warning" title="Inputs are unnamed">
-                        The browser hides device names until you allow microphone access once.
-                        The default input still works.
+                        Names show once you allow the microphone. The default input works.
                     </Callout>
                 )}
                 {access === 'unavailable' && (

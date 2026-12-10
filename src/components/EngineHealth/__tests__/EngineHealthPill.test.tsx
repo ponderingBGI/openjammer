@@ -90,7 +90,9 @@ describe('EngineHealthPill (component)', () => {
     it('carries the honest latency tier in its tooltip and never says sub-5 ms', () => {
         render(<EngineHealthPill />);
         const btn = screen.getByRole('button');
-        const tip = btn.getAttribute('title') ?? '';
+        // The hint bubble says the button's name: that name is the tooltip.
+        expect(btn.hasAttribute('title')).toBe(false);
+        const tip = btn.getAttribute('aria-label') ?? '';
         expect(tip).toMatch(/15.?25 ms|10 ms/);
         expect(tip).not.toMatch(/sub-?5|under 5/i);
     });

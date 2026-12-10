@@ -148,9 +148,7 @@
     color: var(--text-secondary);
 }
 
-/* `.node-plugin-error-badge` used to squat here — it is emitted by
- * `NodeWrapper.tsx`, not by this faceplate, and W5-P7 left a note saying it
- * belonged in `SchematicBase.css` the next time that file was opened. W6-Z
- * opened it: the rule now lives beside the rest of the shared node chrome, in
- * the sheet owned by the component that renders the element. Nothing to do
- * here. */
+/* The degraded-plugin mark (once `.node-plugin-error-badge`, now the
+ * `.node-plugin-error-pill`) is emitted by `NodeWrapper.tsx`, not by this
+ * faceplate: its rule lives in `SchematicBase.css`, the sheet owned by the
+ * component that renders it. Nothing to do here. */

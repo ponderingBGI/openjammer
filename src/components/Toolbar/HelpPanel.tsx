@@ -1,5 +1,13 @@
 /**
- * HelpPanel — the shortcuts, and the honest answer to "which keyboard am I on?".
+ * HelpPanel — explain mode: what the thing under the pointer does, the
+ * shortcuts, and the honest answer to "which keyboard am I on?".
+ *
+ * Like Ableton Live's Info View, it is one fixed card in the corner: point at
+ * any control and its words show here, in the same place every time, so
+ * nothing jumps around the patch. While it is open, hover bubbles stay away
+ * (they would say the same thing twice); when it is closed, they come back.
+ * Point at nothing and it shows the keys. Both read the same entries
+ * (`src/hints.ts`, through oj-ui's `Hint`).
  *
  * Its DEFAULT follows the persona the first run collected: a player who has
  * never done this gets it open, a player with years of it gets it out of the
@@ -8,7 +16,8 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
-import { IconButton, Kbd } from '@openjammer/oj-ui';
+import { Hint, IconButton, Kbd, setExplainMode, useHintState } from '@openjammer/oj-ui';
+import { HINTS } from '../../hints';
 import { useAudioStore } from '../../store/audioStore';
 import { useOnboardingStore } from '../../store/onboardingStore';
 import './HelpPanel.css';
@@ -58,6 +67,15 @@ export function HelpPanel() {
      * the `?` button is right there, and `?` opens it.
      */
     const isVisible = choice ?? persona === 'first';
+    const { target } = useHintState();
+    // The general list is folded away: one row opens it.
+    const [keysOpen, setKeysOpen] = useState(false);
+
+    // The open panel IS explain mode: the bubbles step aside while it speaks.
+    useEffect(() => {
+        setExplainMode(isVisible);
+        return () => setExplainMode(false);
+    }, [isVisible]);
 
     const write = useCallback((next: boolean) => {
         setChoice(next);
@@ -79,49 +97,86 @@ export function HelpPanel() {
 
     if (!isVisible) {
         return (
-            <button
-                type="button"
-                className={`oj-help__minimised${isModeUnassigned ? ' is-warning' : ''}`}
-                onClick={handleToggle}
-                aria-label="Show keyboard help"
-                title="Keyboard help (?)"
-            >
-                {isModeUnassigned ? '!' : '?'}
-            </button>
+            <Hint {...HINTS.explain}>
+                <button
+                    type="button"
+                    className={`oj-help__minimised${isModeUnassigned ? ' is-warning' : ''}`}
+                    onClick={handleToggle}
+                    aria-label="Explain"
+                    aria-pressed={false}
+                >
+                    {isModeUnassigned ? '!' : '?'}
+                </button>
+            </Hint>
         );
     }
 
     const shortcuts = persona === 'first' ? SHORTCUTS.slice(0, BEGINNER_COUNT) : SHORTCUTS;
 
+    // The thing under the pointer, unless it is this panel's own close button.
+    // A control that left the page (the "?" that opened this) explains nothing.
+    const pointed = target && target.element.isConnected && !target.element.closest('.oj-help') ? target : null;
+
     return (
-        <aside className={`oj-help${isModeUnassigned ? ' is-warning' : ''}`} aria-label="Keyboard help">
+        <aside
+            className={`oj-help${isModeUnassigned ? ' is-warning' : ''}`}
+            aria-label="Explain"
+        >
             <header className="oj-help__head">
-                <h3 className="oj-help__title">Keys</h3>
-                <span className="oj-help__mode">
-                    <Kbd>{currentMode}</Kbd>
-                    {currentMode === 1 ? 'Config' : `Keyboard ${currentMode}`}
-                </span>
-                <IconButton label="Hide keyboard help" icon="✕" onClick={() => write(false)} />
+                <h3 className="oj-help__title">{pointed ? pointed.hint : 'Explain'}</h3>
+                {pointed ? (
+                    pointed.keys && <Kbd className="oj-help__mode">{pointed.keys}</Kbd>
+                ) : (
+                    <span className="oj-help__mode">
+                        <Kbd>{currentMode}</Kbd>
+                        {currentMode === 1 ? 'Config' : `Keyboard ${currentMode}`}
+                    </span>
+                )}
+                <IconButton label="Close explain" hint={{ hint: 'Close', keys: '?' }} icon="✕" onClick={() => write(false)} />
             </header>
 
             {isModeUnassigned && (
                 <p className="oj-help__warning">
-                    No keyboard is assigned to {currentMode}. Add a Keyboard node, or press 1 to get back to config mode.
+                    Nothing on {currentMode}: add a Keyboard node, or press 1.
                 </p>
             )}
 
-            <ul className="oj-help__list">
-                {shortcuts.map((row) => (
-                    <li key={row.label}>
-                        <span className="oj-help__keys">
-                            {row.keys.map((key) => (
-                                <Kbd key={key}>{key}</Kbd>
+            {/* A hint with nothing more to say is said once, as the title. */}
+            {(!pointed || (pointed.explain && pointed.explain !== pointed.hint)) && (
+                <p className={`oj-help__explain${pointed ? '' : ' is-idle'}`}>
+                    {pointed ? pointed.explain : 'Point at anything.'}
+                </p>
+            )}
+
+            {/* Something pointed at: only its words. Nothing: the keys, folded. */}
+            {!pointed && (
+                <>
+                    <button
+                        type="button"
+                        className="oj-help__fold"
+                        aria-expanded={keysOpen}
+                        aria-controls="oj-help-keys"
+                        onClick={() => setKeysOpen((open) => !open)}
+                    >
+                        Shortcuts
+                        <span className="oj-help__fold-mark" aria-hidden="true">{keysOpen ? '−' : '+'}</span>
+                    </button>
+                    {keysOpen && (
+                        <ul id="oj-help-keys" className="oj-help__list" aria-label="Keys">
+                            {shortcuts.map((row) => (
+                                <li key={row.label}>
+                                    <span className="oj-help__keys">
+                                        {row.keys.map((key) => (
+                                            <Kbd key={key}>{key}</Kbd>
+                                        ))}
+                                    </span>
+                                    <span className="oj-help__label">{row.label}</span>
+                                </li>
                             ))}
-                        </span>
-                        <span className="oj-help__label">{row.label}</span>
-                    </li>
-                ))}
-            </ul>
+                        </ul>
+                    )}
+                </>
+            )}
         </aside>
     );
 }

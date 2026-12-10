@@ -175,7 +175,7 @@ describe('KeybindingsPanel', () => {
             fireEvent.keyUp(document, { key: 'F10' });
 
             // Should show reset button (↺)
-            const resetButton = screen.getByTitle('Reset to default');
+            const resetButton = screen.getByRole('button', { description: 'Reset to default' });
             expect(resetButton).toBeInTheDocument();
         });
     });
@@ -248,7 +248,7 @@ describe('KeybindingsPanel', () => {
             render(<KeybindingsPanel />);
 
             // Click reset button
-            const resetButton = screen.getByTitle('Reset to default');
+            const resetButton = screen.getByRole('button', { description: 'Reset to default' });
             fireEvent.click(resetButton);
 
             // Should be back to default

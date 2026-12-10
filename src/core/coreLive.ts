@@ -180,7 +180,8 @@ export function quoteDevice(name: string): string {
 export interface CorePlugin {
     node: string;
     kind: string;
-    state: 'starting' | 'running' | 'stopped' | 'missing';
+    /** `held`: held back in Safe Mode, no host started. */
+    state: 'starting' | 'running' | 'stopped' | 'missing' | 'held';
     /** Frames its sound comes out late. */
     latency: number;
     /** Blocks it gave back too late, let through or silent. */
@@ -193,7 +194,7 @@ export interface CorePlugin {
 
 /** Read the rest of a `plugin <node> <kind> <state> key=value ... "<name or why>"` line. */
 export function parsePluginLine(rest: string): CorePlugin | null {
-    const match = /^(\S+) (\S+) (starting|running|stopped|missing)\b(.*)$/.exec(rest);
+    const match = /^(\S+) (\S+) (starting|running|stopped|missing|held)\b(.*)$/.exec(rest);
     if (!match) return null;
     const tail = match[4]!;
     const s = settings(tail);

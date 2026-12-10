@@ -41,7 +41,8 @@ describe('TransportPill', () => {
         );
         const button = screen.getByRole('button', { name: 'Record' }) as HTMLButtonElement;
         expect(button.disabled).toBe(true);
-        expect(button.title).toBe('Arm a track first');
+        expect(button).toHaveAccessibleDescription('Arm a track first');
+        expect(button.hasAttribute('title')).toBe(false);
     });
 
     it('shows the pending position in the muted voice', () => {
@@ -149,7 +150,7 @@ describe('TransportPill', () => {
             const el = screen.getByRole('button', { name: 'Tempo 120 BPM' });
             expect(el.getAttribute('aria-disabled')).toBe('true');
             expect(el.getAttribute('tabindex')).toBe('-1');
-            expect(el.getAttribute('title')).toBe('Add a Song to set the tempo');
+            expect(el).toHaveAccessibleDescription('Add a Song to set the tempo');
         });
 
         it('steps with the arrow keys and clamps there too', () => {
@@ -243,7 +244,8 @@ describe('TransportPill', () => {
                 <TransportPill playing={false} returnArmed hint="space" onPlayToggle={onPlayToggle} />,
             );
             const button = screen.getByRole('button', { name: 'Return to where playback started' });
-            expect(button.getAttribute('title')).toBe('Return to where playback started (space)');
+            // No explanation of Play/Stop under a Return: the name and the key, no more.
+            expect(button).toHaveAccessibleDescription('Return to where playback started space');
 
             // A press is still the ONE transport gesture — the owner decides what
             // it means, the pill only tells the truth about which state it is in.
@@ -252,7 +254,7 @@ describe('TransportPill', () => {
 
             rerender(<TransportPill playing={false} returnArmed returnLabel="Return to 5.1" onPlayToggle={onPlayToggle} />);
             const renamed = screen.getByRole('button', { name: 'Return to 5.1' });
-            expect(renamed.getAttribute('title')).toBe('Return to 5.1');
+            expect(renamed.getAttribute('aria-describedby')).toBeNull();
         });
 
         it('ignores returnArmed while the transport rolls', () => {
@@ -277,7 +279,7 @@ describe('TransportPill', () => {
             const { container } = render(<TransportPill playing={false} hint="space" onPlayToggle={() => {}} />);
             expect(transportGlyph(container)).toBe('play');
             const button = screen.getByRole('button', { name: 'Play' });
-            expect(button.getAttribute('title')).toBe('Play (space)');
+            expect(button).toHaveAccessibleDescription('Starts and stops the transport. space');
             expect(button.className).not.toContain('is-return-armed');
         });
     });

@@ -27,6 +27,10 @@ pub fn file(path: &str) -> Option<File> {
             "text/javascript; charset=utf-8",
             include_bytes!("../../canvas/canvas.js"),
         ),
+        "/hints.js" => (
+            "text/javascript; charset=utf-8",
+            include_bytes!("../../canvas/hints.js"),
+        ),
         "/fonts/caveat-regular.woff2" => (
             "font/woff2",
             include_bytes!("../../canvas/fonts/caveat-regular.woff2"),
@@ -100,7 +104,13 @@ mod tests {
 
     #[test]
     fn the_page_is_its_own_files_and_nothing_else() {
-        for path in ["/", "/index.html", "/canvas.js?v=2", "/canvas.css"] {
+        for path in [
+            "/",
+            "/index.html",
+            "/canvas.js?v=2",
+            "/hints.js",
+            "/canvas.css",
+        ] {
             assert!(file(path).is_some(), "{path}");
         }
         for path in ["", "/../Cargo.toml", "/canvas.js/..", "//", "/song.oj"] {

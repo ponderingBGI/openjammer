@@ -70,7 +70,7 @@ describe('TransportPillHost', () => {
         render(<TransportPillHost onRequestAudio={vi.fn()} />);
         const tempo = screen.getByRole('button', { name: /^Tempo/ });
         expect(tempo.getAttribute('aria-disabled')).toBe('true');
-        expect(tempo.getAttribute('title')).toBe('Add a Song node to set the tempo');
+        expect(tempo).toHaveAccessibleDescription('Add a Song node to set the tempo');
     });
 
     it('unlocks audio on the play gesture, and that press means start', () => {
@@ -128,7 +128,7 @@ describe('TransportPillHost', () => {
             render(<TransportPillHost onRequestAudio={vi.fn()} />);
             const record = screen.getByRole('button', { name: 'Record' }) as HTMLButtonElement;
             expect(record.disabled).toBe(true);
-            expect(record.title).toMatch(/arm a track first/i);
+            expect(record).toHaveAccessibleDescription(/arm a track first/i);
         });
 
         it('drives the loop toggle through the engine', () => {
@@ -238,12 +238,11 @@ describe('TransportPillHost', () => {
 
                 expect(container.querySelector('.oj-transport-host')?.getAttribute('data-transport-fault')).toBe('true');
                 const play = screen.getByRole('button', { name: 'Play' });
-                expect(play.getAttribute('title')).toContain(reason);
                 const describedBy = play.getAttribute('aria-describedby');
                 expect(describedBy).not.toBeNull();
                 expect(container.querySelector(`#${CSS.escape(describedBy!)}`)?.textContent).toContain(reason);
                 // The hidden gesture that ends it is named where the dot is explained.
-                expect(play.getAttribute('title')).toContain('Press Esc to stop');
+                expect(play).toHaveAccessibleDescription(/Press Esc to stop/);
             });
 
             /*
@@ -564,7 +563,7 @@ describe('TransportPillHost', () => {
                 render(<TransportPillHost onRequestAudio={vi.fn()} />);
             });
             const why = 'The engine plays nothing: it was started without a sound card. Start it again with oj serve --play.';
-            expect(screen.getByRole('button', { name: 'Pause' }).getAttribute('title')).toContain(why);
+            expect(screen.getByRole('button', { name: 'Pause' })).toHaveAccessibleDescription(new RegExp(why.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
             expect(screen.getByRole('status').textContent).toBe(why);
         });
 
@@ -578,7 +577,7 @@ describe('TransportPillHost', () => {
             });
             expect(mute).toHaveBeenCalledWith(true);
             expect(transport).not.toHaveBeenCalled();
-            expect(screen.getByRole('button', { name: /^Tempo/ }).getAttribute('title')).toBe('Add a Transport (ctl.transport) to set the tempo');
+            expect(screen.getByRole('button', { name: /^Tempo/ })).toHaveAccessibleDescription('Add a Transport (ctl.transport) to set the tempo');
         });
     });
 });

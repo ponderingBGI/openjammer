@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FocusEvent, KeyboardEvent } from 'react';
 import { Input } from '../Input/Input';
+import { Hint } from '../Hint/Hint';
 import './EditableLabel.css';
 
 export interface EditableLabelProps {
@@ -111,6 +112,7 @@ export function EditableLabel({
 
     return (
         <span className={classes}>
+            <Hint hint="Rename" explain="Double-click, or press Enter, to edit." keys="Enter">
             <span
                 className={[
                     'oj-editable-label__text',
@@ -129,10 +131,10 @@ export function EditableLabel({
                         beginEditing();
                     }
                 }}
-                title="Double-click or Enter to edit"
             >
                 {isEmpty ? placeholder ?? '' : value}
             </span>
+            </Hint>
             {isEditing && (
                 <Input
                     className="oj-editable-label__input"

@@ -19,6 +19,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { HINTS } from '../../hints';
 import {
     Button,
     Callout,
@@ -27,6 +28,7 @@ import {
     List,
     ListRow,
     PanelHeader,
+    Hint,
 } from '@openjammer/oj-ui';
 import { getAgentBackend } from '../../ai';
 import { getExecutor } from '../../audio/executor';
@@ -722,14 +724,13 @@ export function AiPanel({
                 }
                 actions={
                     <>
-                        <button
+                        <Hint {...HINTS.aiModel}><button
                             type="button"
                             className="command-bar-ai-chipbtn"
                             onClick={() => setView('models')}
-                            title="Choose the model ( /model )"
                         >
                             <Chip className="command-bar-ai-chip">{modelLabel}</Chip>
-                        </button>
+                        </button></Hint>
                         {messages.some((m) => m.role === 'user') && (
                             <Button
                                 variant="ghost"
@@ -919,39 +920,36 @@ export function AiPanel({
                     </span>
                 )}
                 {memoryOn !== null && (
-                    <span
-                        className="command-bar-ai-memory"
-                        data-on={memoryOn}
-                        title={
+                    <Hint hint={
                             memoryOn
                                 ? 'Philia remembers you across sessions (toggle in ⌘K)'
                                 : 'Philia forgets between sessions (toggle in ⌘K)'
-                        }
+                        }><span
+                        className="command-bar-ai-memory"
+                        data-on={memoryOn}
                     >
                         memory: {memoryOn ? 'on' : 'off'}
-                    </span>
+                    </span></Hint>
                 )}
-                <button
+                <Hint {...HINTS.aiReasoning}><button
                     type="button"
                     ref={reasoningPillRef}
                     className="command-bar-ai-thinking"
                     onClick={cycleReasoning}
-                    title={`Reasoning · ⇧⇥ — tap to cycle`}
                     aria-live="polite"
                     aria-label={`Reasoning level: ${thinkingLevel}. Activate to cycle.`}
                 >
                     Thinking: {thinkingLevel}
-                </button>
+                </button></Hint>
                 {canYolo && (
-                    <button
+                    <Hint {...HINTS.aiYolo} keys={`${MOD}+Shift+Y`}><button
                         type="button"
                         className="command-bar-ai-yolo-toggle"
                         data-mode={sandboxMode}
                         onClick={toggleYolo}
-                        title={`Toggle YOLO (${MOD}+Shift+Y)`}
                     >
                         {sandboxMode === 'yolo' ? 'Exit YOLO' : 'YOLO'}
-                    </button>
+                    </button></Hint>
                 )}
             </div>
 

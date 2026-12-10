@@ -24,6 +24,9 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Modal, PanelHeader, Field, Input, Textarea, CodeBlock, Button, Callout, Chip } from '@openjammer/oj-ui';
 import { useLogStore } from '../../store/logStore';
 import { buildIssueReport, gatherDiagnostics } from '../../utils/diagnostics';
+import { isCoreMode } from '../../core/coreSwitch';
+import { useCoreRuntime } from '../../core/coreRuntime';
+import { coreReportLines, readCoreFacts } from '../../core/coreHealth';
 import './IssueReporter.css';
 
 /** The slice of the Tauri global bridge this LOCAL-only reveal path consumes. */
@@ -68,17 +71,26 @@ async function revealLogFile(): Promise<void> {
     }
 }
 
+/** The engine's part of a report when the page has no engine to ask. */
+const NOT_CONNECTED = ['- Engine: the core, not connected'];
+const READING = ['- Engine: reading…'];
+
 export function IssueReporter() {
     const [open, setOpen] = useState(false);
     const [title, setTitle] = useState('');
     const [whatHappened, setWhatHappened] = useState('');
+    // Each opening reads the engine afresh; a read belongs to one opening.
+    const [opening, setOpening] = useState(0);
     const [copied, setCopied] = useState(false);
 
     const entries = useLogStore((s) => s.entries);
 
     // Opened by the window event (dispatched from About / any report affordance).
     useEffect(() => {
-        const onOpen = () => setOpen(true);
+        const onOpen = () => {
+            setOpen(true);
+            setOpening((n) => n + 1);
+        };
         window.addEventListener('openjammer:report-issue', onOpen);
         return () => window.removeEventListener('openjammer:report-issue', onOpen);
     }, []);
@@ -87,9 +99,33 @@ export function IssueReporter() {
 
     // The environment snapshot is fixed for the page's lifetime, so capture once.
     const snapshot = useMemo(() => gatherDiagnostics(), []);
+
+    // On the core the engine's own counts join the snapshot (O7), read from
+    // the local engine each time the reporter opens. Only counts and settings:
+    // no device or plugin names, no paths (see `coreReportLines`).
+    const session = useCoreRuntime((s) => s.binding?.session ?? null);
+    const desktopEngine = useCoreRuntime((s) => s.engine);
+    const status = useCoreRuntime((s) => s.status);
+    // A read is kept with what it was read for: this opening, this session,
+    // this connection state. Anything else is an old read, never shown.
+    const [engineSaid, setEngine] = useState<{ opening: number; session: unknown; status: string; lines: string[] } | null>(null);
+    const fresh = engineSaid && engineSaid.opening === opening && engineSaid.session === session && engineSaid.status === status ? engineSaid.lines : null;
+    const reading = isCoreMode() && session !== null && fresh === null;
+    const engine = isCoreMode() ? (session ? (fresh ?? READING) : NOT_CONNECTED) : undefined;
+    useEffect(() => {
+        if (!open || !isCoreMode() || !session) return undefined;
+        let alive = true;
+        void readCoreFacts(session, desktopEngine).then((facts) => {
+            if (alive) setEngine({ opening, session, status, lines: coreReportLines(facts) });
+        });
+        return () => {
+            alive = false;
+        };
+    }, [open, opening, session, status, desktopEngine]);
+
     const report = useMemo(
-        () => buildIssueReport({ title, whatHappened, snapshot, logs: entries }),
-        [title, whatHappened, snapshot, entries],
+        () => buildIssueReport({ title, whatHappened, snapshot, logs: entries, engine }),
+        [title, whatHappened, snapshot, entries, engine],
     );
 
     const copyReport = useCallback(() => {
@@ -155,12 +191,12 @@ export function IssueReporter() {
             </div>
 
             <footer className="issue-footer">
-                <Button variant="ghost" onClick={copyReport}>{copied ? 'Copied' : 'Copy diagnostics'}</Button>
+                <Button variant="ghost" onClick={copyReport} disabled={reading} title={reading ? 'Reading the engine…' : undefined}>{copied ? 'Copied' : 'Copy diagnostics'}</Button>
                 {canReveal && (
                     <Button variant="ghost" onClick={() => void revealLogFile()}>Reveal log file</Button>
                 )}
                 <span className="issue-footer__spacer" />
-                <Button variant="primary" onClick={openIssue}>
+                <Button variant="primary" onClick={openIssue} disabled={reading} title={reading ? 'Reading the engine…' : undefined}>
                     Open GitHub issue →
                 </Button>
             </footer>

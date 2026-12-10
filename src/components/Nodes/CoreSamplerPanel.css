@@ -1,0 +1,247 @@
+/* The Sampler card on the core (CoreSamplerPanel.tsx). The slot, the root row
+   and the empty well are the old card's (SamplerNode.css); this sheet adds
+   its zones, its key map and its row of dials. */
+
+.core-sampler.sampler-body {
+    gap: var(--space-sm);
+    width: 248px;
+}
+
+.core-sampler__root .oj-value-scrubber {
+    white-space: nowrap;
+}
+
+/* The root keeps its width; the buttons go under it when the row is full. */
+.core-sampler .sampler-slot-row {
+    flex-wrap: wrap;
+    row-gap: var(--space-xs);
+}
+
+.core-sampler .sampler-root {
+    flex: none;
+}
+
+.core-sampler__actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    margin-left: auto;
+}
+
+/* ---- Choosing from the library ----------------------------------------- */
+.core-sampler__library {
+    position: static;
+}
+
+.core-sampler__library-list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-xs);
+    margin-top: var(--space-xs);
+}
+
+/* Opened from the root row: the list takes the card's width, under the row. */
+.sampler-slot-row:has(.core-sampler__library-list) {
+    flex-wrap: wrap;
+}
+
+.sampler-slot-row:has(.core-sampler__library-list) .core-sampler__actions {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+}
+
+.sampler-slot-row .core-sampler__library-list {
+    flex: 1 0 100%;
+    width: 248px;
+    margin-left: calc(-248px + 100%);
+}
+
+.core-sampler__library-list .oj-menu {
+    max-height: 168px;
+    overflow-y: auto;
+    padding: 0;
+    background: none;
+    border: 0;
+    box-shadow: none;
+}
+
+.core-sampler__note {
+    margin: 0;
+    font-family: var(--font-sans);
+    font-size: var(--text-sm);
+    line-height: 1.35;
+    color: var(--text-secondary);
+}
+
+/* ---- Zones past the first ---------------------------------------------- */
+.core-sampler__zones {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-xs);
+    padding-top: var(--space-sm);
+    border-top: 1px solid var(--border-subtle);
+}
+
+.core-sampler__zone-list {
+    gap: 2px;
+}
+
+.core-sampler__zone.oj-list-row {
+    gap: var(--space-xs);
+    padding: 2px var(--space-xs);
+}
+
+.core-sampler__zone .oj-list-row__body {
+    display: flex;
+    align-items: center;
+    gap: var(--space-xs);
+    min-width: 0;
+}
+
+.core-sampler__zone.is-drop-target {
+    outline: 1.5px dashed var(--accent-primary);
+    outline-offset: -1.5px;
+}
+
+.core-sampler__zone[draggable='true'] {
+    cursor: grab;
+}
+
+.core-sampler__zone-n {
+    flex: none;
+    width: 1.2em;
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    color: var(--text-muted);
+    text-align: right;
+}
+
+.core-sampler__zone-name {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    color: var(--text-primary);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.core-sampler__zone.is-missing .core-sampler__zone-name {
+    color: var(--warning-ink);
+}
+
+.core-sampler__zone-load.oj-btn {
+    padding: 0 var(--space-xs);
+    font-size: var(--text-sm);
+}
+
+.core-sampler__add.oj-btn {
+    justify-content: center;
+    width: 100%;
+    font-size: var(--text-sm);
+}
+
+/* ---- The key map: which key plays which zone --------------------------- */
+.core-sampler__map {
+    --core-map-white: calc(248px / var(--core-map-whites));
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.core-sampler__map-roots {
+    position: relative;
+    height: 12px;
+}
+
+/* A root is marked by its zone's number over its key: a figure, not a mark. */
+.core-sampler__map-root {
+    position: absolute;
+    left: calc(var(--core-map-at) * var(--core-map-white));
+    transform: translateX(-50%);
+    font-family: var(--font-mono);
+    font-size: var(--text-micro);
+    line-height: 12px;
+    color: var(--text-secondary);
+}
+
+.core-sampler__map-keys {
+    position: relative;
+    height: 34px;
+    overflow: hidden;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+}
+
+.core-sampler__key {
+    position: absolute;
+    top: 0;
+    left: calc(var(--core-map-at) * var(--core-map-white));
+    width: var(--core-map-white);
+    height: 100%;
+    box-sizing: border-box;
+    border-right: 1px solid var(--border-subtle);
+    background: var(--bg-secondary);
+}
+
+.core-sampler__key.is-black {
+    z-index: 1;
+    width: calc(var(--core-map-white) * 0.6);
+    height: 60%;
+    border-right: 0;
+    background: var(--text-secondary);
+}
+
+/* Two shades take turns, so neighbouring zones read apart. */
+.core-sampler__key.is-odd {
+    background: color-mix(in oklab, var(--accent-primary) 18%, var(--bg-secondary));
+}
+
+.core-sampler__key.is-even {
+    background: color-mix(in oklab, var(--accent-primary) 40%, var(--bg-secondary));
+}
+
+.core-sampler__key.is-black.is-odd {
+    background: color-mix(in oklab, var(--accent-primary) 45%, var(--text-secondary));
+}
+
+.core-sampler__key.is-black.is-even {
+    background: color-mix(in oklab, var(--accent-primary) 70%, var(--text-secondary));
+}
+
+.core-sampler__key.is-silent {
+    background: var(--bg-tertiary);
+}
+
+.core-sampler__key.is-black.is-silent {
+    background: var(--border-control);
+}
+
+/* The root key carries a bar along its foot. */
+.core-sampler__key.is-root {
+    box-shadow: inset 0 -3px 0 var(--text-primary);
+}
+
+.core-sampler__key.is-held {
+    background: var(--accent-primary);
+}
+
+.core-sampler__map-ends {
+    display: flex;
+    justify-content: space-between;
+    font-family: var(--font-mono);
+    font-size: var(--text-micro);
+    color: var(--text-muted);
+}
+
+/* ---- The dials --------------------------------------------------------- */
+.core-sampler__dials {
+    display: grid;
+    /* Five dials in two rows: a dial's label and value need about 76 px. */
+    grid-template-columns: repeat(3, 1fr);
+    gap: var(--space-sm) var(--space-xs);
+    justify-items: center;
+    padding-top: var(--space-sm);
+    border-top: 1px solid var(--border-subtle);
+}

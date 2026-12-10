@@ -21,7 +21,7 @@ import { useCallback, useMemo } from 'react';
 import type { GraphNode, MultiplierNodeData } from '../../engine/types';
 import { useGraphStore } from '../../store/graphStore';
 import { useScrollCapture, type ScrollData } from '../../hooks/useScrollCapture';
-import { Chip, ValueScrubber } from '@openjammer/oj-ui';
+import { Chip, ValueScrubber, Hint } from '@openjammer/oj-ui';
 import { drivenFacePaths, faceFieldBound } from '../../core/faces';
 import { useGestureBracket } from './nodeControls';
 import './MultiplierNode.css';
@@ -84,11 +84,7 @@ export function MultiplierNode({ node }: MultiplierNodeProps) {
 
     return (
         <div className="multiplier-node">
-            <div
-                ref={ref}
-                className="multiplier-value"
-                onPointerLeave={gesture.end}
-                title={
+            <Hint hint={
                     drivenBy
                         ? `The multiplier is driven by ${drivenBy}`
                         : noFactor
@@ -96,7 +92,10 @@ export function MultiplierNode({ node }: MultiplierNodeProps) {
                             : secondConnected
                             ? 'The multiplier comes from the In 2 signal'
                             : 'Scroll or click to set the multiplier'
-                }
+                }><div
+                ref={ref}
+                className="multiplier-value"
+                onPointerLeave={gesture.end}
             >
                 <ValueScrubber
                     value={factor}
@@ -105,7 +104,7 @@ export function MultiplierNode({ node }: MultiplierNodeProps) {
                     disabled={driven}
                     onCommit={(next) => { setFactor(next); gesture.end(); }}
                 />
-            </div>
+            </div></Hint>
             {driven && (
                 <div className="oj-node__meta multiplier-driven">
                     <Chip>driven by {drivenBy ?? (noFactor ? 'b' : 'In 2')}</Chip>

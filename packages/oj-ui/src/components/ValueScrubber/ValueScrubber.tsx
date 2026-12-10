@@ -1,5 +1,6 @@
 import { useState, type HTMLAttributes, type ReactNode } from 'react';
 import { Input } from '../Input/Input';
+import { Hint } from '../Hint/Hint';
 import './ValueScrubber.css';
 
 export interface ValueScrubberProps
@@ -46,6 +47,7 @@ export function ValueScrubber({
     disabled = false,
     onCommit,
     className,
+    title,
     ...rest
 }: ValueScrubberProps) {
     const [editing, setEditing] = useState(false);
@@ -103,7 +105,8 @@ export function ValueScrubber({
                     aria-label="Edit value"
                 />
             ) : (
-                <span
+                // A `title` is said through the one hint system, never as a native tooltip.
+                <Hint hint={title}><span
                     className="oj-value-scrubber__value"
                     role={canEdit ? 'button' : undefined}
                     tabIndex={canEdit ? 0 : undefined}
@@ -119,7 +122,7 @@ export function ValueScrubber({
                     {...rest}
                 >
                     {display}
-                </span>
+                </span></Hint>
             )}
         </span>
     );

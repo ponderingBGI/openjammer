@@ -28,22 +28,22 @@ test('@journey J2 Recording Session — count-in, punch, loop takes, newest take
     await metronome.click();
     await expect(metronome).toHaveAttribute('aria-pressed', 'true');
 
-    await page.getByTitle(/Enable punch range/).click();
+    await page.getByRole('button', { name: 'P', exact: true }).click();
 
     const originalCount = await page.locator('.arrangement-clip').count();
-    await page.getByTitle('Record').click();
+    await page.getByRole('group', { name: 'Transport' }).getByRole('button', { name: 'Record', exact: true }).click();
     await midi.sustain(true);
     await midi.chord([60, 64, 67], 104, 35, 7_800, 480);
     await midi.sustain(false);
-    await page.getByTitle('Stop recording').click();
+    await page.getByRole('group', { name: 'Transport' }).getByRole('button', { name: 'Stop recording', exact: true }).click();
     await expect(page.locator('.arrangement-clip')).toHaveCount(originalCount + 1);
 
-    await page.getByTitle(/Disable punch range/).click();
-    await page.getByTitle(/Enable loop/).click();
+    await page.getByRole('button', { name: 'P', exact: true }).click();
+    await page.getByRole('group', { name: 'Transport' }).getByRole('button', { name: 'Loop', exact: true }).click();
     for (let take = 0; take < 3; take++) {
-        await page.getByTitle('Record').click();
+        await page.getByRole('group', { name: 'Transport' }).getByRole('button', { name: 'Record', exact: true }).click();
         await midi.noteStorm({ notes: 4, startNote: 64 + take, tick: 31_000 + take * 960, spacingTick: 180, jitterMs: 2 });
-        await page.getByTitle('Stop recording').click();
+        await page.getByRole('group', { name: 'Transport' }).getByRole('button', { name: 'Stop recording', exact: true }).click();
     }
     const afterTakes = await page.locator('.arrangement-clip').count();
     expect(afterTakes).toBe(originalCount + 4);

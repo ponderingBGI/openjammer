@@ -1,0 +1,47 @@
+/*
+ * Hint — the bubble a control shows on hover or keyboard focus.
+ *
+ * The same quiet card as every overlay (node fill, one hairline, the overlay
+ * shadow), one line of 13px sans and the shortcut as a keycap. It never takes
+ * the pointer, so it cannot cover what you were reaching for.
+ */
+
+.oj-hint {
+    position: fixed;
+    left: 0;
+    top: 0;
+    z-index: var(--z-top);
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    max-width: min(280px, calc(100vw - 16px));
+    padding: 5px 9px;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    background: var(--bg-node);
+    box-shadow: var(--shadow-overlay);
+    font-family: var(--font-sans);
+    font-size: var(--text-sm);
+    line-height: 1.35;
+    color: var(--text-primary);
+    pointer-events: none;
+    /* Measured first, then placed: invisible for the one frame in between. */
+    visibility: hidden;
+    opacity: 0;
+    transition: opacity var(--motion-fast);
+}
+
+.oj-hint[data-placed] {
+    visibility: visible;
+    opacity: 1;
+}
+
+.oj-hint__keys {
+    flex: none;
+}
+
+/* The description a control points at: never drawn, whatever a parent's
+   `span { display: … }` says. */
+.oj-hint-desc[hidden] {
+    display: none !important;
+}

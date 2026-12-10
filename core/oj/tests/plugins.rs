@@ -2238,3 +2238,56 @@ fn a_real_vst3_instrument_is_a_node_like_any_other() {
         }
     }
 }
+
+// Safe Mode: the engine of a patch that keeps crashing is started with
+// `--safe`, and starts no plugin host at all. The patch keeps its plugin
+// nodes, values and wires; an effect lets its sound through.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_patch_served_in_safe_mode_starts_no_plugin_host() {
+    let s = Scratch::new("safe");
+    s.scan();
+    let patch = gain_patch(&s, "p.oj", false);
+    let capture = s.path("safe.wav");
+    let mut served = Serving::start(&s, &patch, &["--safe", "--capture", &capture]);
+    let said = served.wait_for("plugins", "plugin g", Duration::from_secs(20));
+    assert!(said.contains(&format!("plugin g {GAIN} held ")), "{said}");
+    assert!(
+        said.contains("\"Held back in Safe Mode: Test Gain (Openjammer)\""),
+        "{said}"
+    );
+    assert!(said.contains("pid=0 "), "{said}");
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(
+        hosts_of(served.child.id()).is_empty(),
+        "no host was started"
+    );
+    // Nothing a client asks starts one either.
+    let said = served.tell(&["restart", "g"]);
+    assert!(said.contains("held back in Safe Mode"), "{said}");
+    let said = served.tell(&["editor-open", "g"]);
+    assert!(said.contains("refused"), "{said}");
+    let said = served.tell(&["scan"]);
+    assert!(said.contains("held back in Safe Mode"), "{said}");
+    // An edit still reaches the patch, and the node stays held.
+    let said = served.tell(&["set", "g.gain", "0.25"]);
+    assert!(said.contains("undo set g.gain 0.5"), "{said}");
+    let said = served.tell(&["plugins"]);
+    assert!(said.contains(" held "), "{said}");
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(
+        hosts_of(served.child.id()).is_empty(),
+        "no host was started"
+    );
+    served.stop();
+    // The effect let the sine through untouched (0.5 is the sine's level).
+    let (heard, _) = read_wav(Path::new(&capture));
+    assert!(
+        heard.iter().any(|x| x.abs() > 0.45),
+        "the dry sine was heard"
+    );
+    // Without --safe the same patch plays its plugin.
+    let served = Serving::start(&s, &patch, &[]);
+    served.wait_for("plugins", "running", Duration::from_secs(20));
+    assert_eq!(hosts_of(served.child.id()).len(), 1);
+}

@@ -102,7 +102,7 @@ describe('the New Project dialog', () => {
         render(<AppMenuBar />);
         ask('new');
 
-        expect(screen.getByRole('dialog').textContent).toMatch(/cannot open a folder/i);
+        expect(screen.getByRole('dialog').textContent).toMatch(/can’t open folders/i);
         expect(screen.queryByRole('button', { name: /choose a folder/i })).toBeNull();
         useProjectStore.setState({ isSupported: true });
     });
