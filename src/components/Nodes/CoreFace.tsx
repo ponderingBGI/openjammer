@@ -29,7 +29,7 @@ import { useCoreRuntime } from '../../core/coreRuntime';
 import { readout } from '../../core/readout';
 import { triggerInputs, triggerValue } from '../../core/projection';
 import { useCoreValue } from '../../core/useCoreValue';
-import { LOOPER_LAYERS, looperMute } from '../../core/liveFaces';
+import { panelDraws } from '../../core/liveFaces';
 import { useGraphStore } from '../../store/graphStore';
 import { AutoParamPanel } from '../params/AutoParamPanel';
 import { PLUGIN_OWN, pluginFaceParams, useCorePlugins } from '../../core/corePlugins';
@@ -98,16 +98,6 @@ function ColourRow({ node, port, value }: { node: GraphNode; port: KindPort; val
         />
     </label>;
 }
-
-/** Number inputs a live panel above the face sets itself: a voice's family by name, a recorder's gate by its button, a looper's mutes by its layers. */
-const PANEL_NUMBERS: Readonly<Record<string, readonly string[]>> = {
-    'audio.voice': ['family'],
-    'audio.recorder': ['gate'],
-    'audio.looper': Array.from({ length: LOOPER_LAYERS }, (_, i) => looperMute(i + 1)),
-};
-
-/** Bytes inputs a live panel above the face draws itself. */
-const PANEL_BYTES: Readonly<Record<string, string>> = { 'audio.sample': 'sample' };
 
 /** What a file input offers for a kind's bytes. */
 function acceptFor(kind: string): string | undefined {
@@ -182,7 +172,8 @@ function BlobRow({ node, kind, port, value }: { node: GraphNode; kind: string; p
 function TriggerRow({ node, kind, driven }: { node: GraphNode; kind: Kind; driven: Record<string, string> }) {
     const session = useCoreRuntime((state) => state.binding?.session);
     const [said, setSaid] = useState<string | null>(null);
-    const ports = triggerInputs(kind);
+    // A trigger the live panel presses itself (a recorder's start and stop) has no second button.
+    const ports = triggerInputs(kind).filter((port) => !panelDraws(kind.id, port.name));
     if (!ports.length) return null;
     const fire = (port: KindPort) => {
         if (!session) return;
@@ -227,7 +218,7 @@ export function CoreFace({ node, manifest, kind }: { node: GraphNode; manifest: 
     const shown = useMemo<PluginManifest>(
         () => {
             const face = new Set(faceKey.split(','));
-            const hide = (name: string) => name in driven || PANEL_NUMBERS[kind.id]?.includes(name) || (kind.plugin && (PLUGIN_OWN.has(name) || !face.has(name)));
+            const hide = (name: string) => name in driven || panelDraws(kind.id, name) || (kind.plugin && (PLUGIN_OWN.has(name) || !face.has(name)));
             return { ...manifest, params: manifest.params.map((param) => (hide(param.name) ? { ...param, hidden: true } : param)) };
         },
         // eslint-disable-next-line react-hooks/exhaustive-deps -- drivenKey is the content of `driven`
@@ -235,7 +226,7 @@ export function CoreFace({ node, manifest, kind }: { node: GraphNode; manifest: 
     );
     const rows = kind.in.filter((port) => (isTextInput(port) || isColourInput(port)) && !(port.name in driven) && !(kind.plugin && PLUGIN_OWN.has(port.name)));
     // A plugin's state is saved from its panel, not loaded from a file.
-    const blobs = kind.in.filter((port) => isBytesInput(port) && !(port.name in driven) && PANEL_BYTES[kind.id] !== port.name && !(kind.plugin && port.name === 'state'));
+    const blobs = kind.in.filter((port) => isBytesInput(port) && !(port.name in driven) && !panelDraws(kind.id, port.name) && !(kind.plugin && port.name === 'state'));
     return <div className="core-face">
         <TriggerRow node={node} kind={kind} driven={driven} />
         {shown.params.some((param) => !param.hidden) && <AutoParamPanel node={node} manifest={shown} />}

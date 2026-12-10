@@ -188,10 +188,11 @@ export interface CoreGraphBinding {
     /** Resolves once every asked edit has been answered and the store shows the result. */
     idle(): Promise<void>;
     /**
-     * Set one input to a constant as written (`blob:<hash>:kick.wav`), as one
-     * step of undo. Resolves to whether the engine took it.
+     * Set one input to a constant as written (`blob:<hash>:kick.wav`), or with
+     * `null` return it to the kind's default (`unset`), as one step of undo.
+     * Resolves to whether the engine took it.
      */
-    setInput(nodeId: string, port: string, constant: string, label?: string): Promise<boolean>;
+    setInput(nodeId: string, port: string, constant: string | null, label?: string): Promise<boolean>;
     /**
      * Ask for ops (patch lines, and layout lines prefixed `layout `) one at a
      * time, keeping each the engine takes, as ONE step of undo: an import.
@@ -1263,7 +1264,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                         refuse('the inside of this group is not read yet: try again in a moment', nodeId);
                         return [];
                     }
-                    return scopedLines(level.kind, [`set ${local}.${port} ${constant}`]);
+                    return scopedLines(level.kind, [constant === null ? `unset ${local}.${port}` : `set ${local}.${port} ${constant}`]);
                 };
                 enqueue({ build, record: true, label, after: (ok) => resolve(ok && !lost) });
             });

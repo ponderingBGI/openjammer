@@ -147,8 +147,8 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     const corePlugin = useCoreLive((s) => (hosted ? s.plugins[node.id] : undefined));
     const pinnedOnFace = useCorePlugins((s) => (hosted ? s.pinned[node.id] : undefined));
     const droppedOffFace = useCorePlugins((s) => (hosted ? s.dropped[node.id] : undefined));
-    // Inputs a kind shows only while they are of use (a looper's mute of a layer it has).
-    const inputOfUse = useInputShown(coreKind?.id, node.id);
+    // Inputs a kind shows only while they are of use (a looper's mute of a layer it has, a sampler's next zone).
+    const inputOfUse = useInputShown(coreKind?.id, node.id, node.data as Record<string, unknown>);
 
     // Check if this node is being hovered while connections are active
     const isHoveredWithConnections = isConnecting && hoverTarget?.nodeId === node.id;

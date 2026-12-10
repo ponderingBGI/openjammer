@@ -17,9 +17,9 @@
  *   what is inside groups is put under its holder by `coreGroups.ts`.
  */
 
-import { liveFaceOf } from './liveFaces';
+import { liveFaceOf, panelDraws } from './liveFaces';
 import { hiddenOutputCount, shownOutputs } from './coreControllers';
-import { hiddenInputCount } from './shownInputs';
+import { hiddenAtFirst, hiddenInputCount } from './shownInputs';
 import type { Connection, ConnectionType, GraphNode, NodeCategory, NodeDefinition, NodeType, PortDefinition, Position } from '../engine/types';
 import type { ParamDecl } from '../engine/manifest';
 import { AI_MANIFEST_PARAMS_KEY } from '../engine/dynamicRegistry';
@@ -336,8 +336,10 @@ function genericHeight(kind: Kind): number {
     // Past 24 the panel shows pinned dials and folded groups, not every dial.
     // A fresh node hides the inputs its kind shows only once they are of use (`shownInputs.ts`).
     const hidden = hiddenInputCount(kind.id);
-    const dials = Math.min(MANY_DIALS, kind.in.filter(isNumberInput).length - hidden);
-    const rows = kind.in.filter((port) => isTextInput(port) || isColourInput(port) || isBytesInput(port)).length;
+    // What the live panel draws itself has no dial or row below it (`PANEL_INPUTS`).
+    const own = kind.in.filter((port) => !panelDraws(kind.id, port.name));
+    const dials = Math.min(MANY_DIALS, own.filter((port) => isNumberInput(port) && !hiddenAtFirst(kind.id, port.name)).length);
+    const rows = own.filter((port) => isTextInput(port) || isColourInput(port) || isBytesInput(port)).length;
     // Trigger buttons wrap, about four to a row of a 200 px card.
     const triggers = Math.ceil(triggerInputs(kind).length / 4);
     return 40 + 32 * Math.max(1, kind.in.length - hidden, kind.out.length - hiddenOutputCount(kind)) + 95 * Math.ceil(dials / 3) + 36 * rows + 32 * triggers + outputsHeight(kind) + 24;

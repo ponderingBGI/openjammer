@@ -29,19 +29,12 @@
 
 import { registerTimelineLevelWriter } from '../Arrangement/timelineSignalLevels';
 import { useGraphStore } from '../../store/graphStore';
+import { meterScale } from '../../utils/meterScale';
 
 /** The engine's synthetic address for the arrangement's master sink. */
 const MASTER_KEY = '__master__';
 
-/** The bottom of the meter's scale. Below this the bars sit at their floor. */
-const FLOOR_DB = -60;
-
-/** Linear amplitude -> the 0..1 the meter draws. 0 dBFS lands exactly on 1. */
-export function meterScale(level: number): number {
-    if (!Number.isFinite(level) || level <= 0) return 0;
-    const db = 20 * Math.log10(level);
-    return Math.max(0, Math.min(1, 1 + db / -FLOOR_DB));
-}
+export { meterScale };
 
 /**
  * Subscribe to the master level. `write` is called once per animation frame with
