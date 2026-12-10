@@ -713,8 +713,8 @@ pub async fn core_save_render(
 }
 
 /// Whether `to` names the file `from` is: the same path once resolved (for a
-/// file not made yet, its folder resolved and its name joined), or on Unix the
-/// same file under another name (a hard link).
+/// file not made yet, its folder resolved and its name joined), or the same
+/// file under another name (a hard link), on Unix and Windows alike.
 fn same_file(from: &Path, to: &Path) -> bool {
     let resolved = std::fs::canonicalize(to).ok().or_else(|| {
         let folder = to
@@ -727,14 +727,10 @@ fn same_file(from: &Path, to: &Path) -> bool {
     if resolved.as_deref() == Some(from_resolved.as_path()) {
         return true;
     }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        if let (Ok(a), Ok(b)) = (std::fs::metadata(from), std::fs::metadata(to)) {
-            return a.dev() == b.dev() && a.ino() == b.ino();
-        }
-    }
-    false
+    // The same file under another name (a hard link): its device and inode on
+    // Unix, its volume and file index on Windows. A place with no file yet is
+    // no link to it.
+    same_file::is_same_file(from, to).unwrap_or(false)
 }
 
 /// Copy a render to where the person chose. Copying a file onto itself would
@@ -859,12 +855,9 @@ mod tests {
             .join("b".repeat(64));
         assert!(copy_render(&from, &from).is_err());
         assert!(copy_render(&from, &again).is_err());
-        #[cfg(unix)]
-        {
-            let link = dir.join("linked.wav");
-            std::fs::hard_link(&from, &link).unwrap();
-            assert!(copy_render(&from, &link).is_err());
-        }
+        let link = dir.join("linked.wav");
+        std::fs::hard_link(&from, &link).unwrap();
+        assert!(copy_render(&from, &link).is_err());
         assert_eq!(std::fs::read(&from).unwrap(), b"RIFF....WAVE");
         // Anywhere else, new or there already, it is copied.
         let out = dir.join("First light.wav");

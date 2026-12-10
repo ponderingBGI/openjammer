@@ -28,3 +28,54 @@ export function setSongQueue(next: Drain | null, was?: Drain): void {
 export function songEditsSent(): Promise<string[]> {
     return drain ? drain() : Promise.resolve([]);
 }
+
+/**
+ * The bookkeeping behind a queue's wait: edits numbered as they are queued,
+ * the last one answered, and the engine's refusals by number. A wait reads
+ * the refusals among the edits queued and not answered when it began. A
+ * refusal is let go only once no wait still running, nor any wait to come,
+ * can cover it: two exports waiting on the same refused edit both hear it.
+ */
+export class EditLog {
+    private last = 0;
+    private done = 0;
+    private refusals: Array<{ at: number; why: string }> = [];
+    /** The `from` of each wait still running. */
+    private readonly waiting: number[] = [];
+
+    /** Number the next edit queued. */
+    queue(): number {
+        return ++this.last;
+    }
+
+    /** The edit numbered `at` was answered, refused with `why` when given. */
+    answer(at: number, why?: string): void {
+        this.done = Math.max(this.done, at);
+        if (why !== undefined) this.refusals.push({ at, why });
+    }
+
+    /**
+     * Wait for `settled` (the queue as it stands now) and say the refusals
+     * among the edits queued and unanswered when this was called.
+     */
+    async wait(settled: Promise<unknown>): Promise<string[]> {
+        const from = this.done;
+        const to = this.last;
+        this.waiting.push(from);
+        try {
+            await settled;
+            return this.refusals.filter((r) => r.at > from && r.at <= to).map((r) => r.why);
+        } finally {
+            this.waiting.splice(this.waiting.indexOf(from), 1);
+            // A wait to come starts from what is answered then; one running, from its own start.
+            const keepAbove = Math.min(this.done, ...this.waiting);
+            this.refusals = this.refusals.filter((r) => r.at > keepAbove);
+        }
+    }
+
+    /** Refusals kept (for tests). */
+    get kept(): number {
+        return this.refusals.length;
+    }
+}
+
