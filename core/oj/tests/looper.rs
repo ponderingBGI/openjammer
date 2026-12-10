@@ -503,3 +503,207 @@ fn a_stereo_loop_keeps_both_sides() {
         "and again",
     );
 }
+
+/// The largest jump from one sample to the next in `heard`: a click is a
+/// jump far larger than the sound around it makes.
+fn largest_jump(heard: &[f32]) -> f32 {
+    heard
+        .windows(2)
+        .map(|pair| (pair[1] - pair[0]).abs())
+        .fold(0.0, f32::max)
+}
+
+#[test]
+fn a_muted_layer_is_silent_and_the_others_play_on_unchanged() {
+    let scratch = Scratch::new("mute");
+    let x = noise(RATE);
+    let text = patch(
+        "length=0.1 wet=1 dry=0 mute1=0 mute2=0 mute3=0",
+        &[("record", "t1=0.1 t2=0.3")],
+    );
+    let mut p = Playing::new(&scratch, &text, x.clone());
+    let first = &x[at(0.1)..at(0.2)];
+    let second = &x[at(0.3)..at(0.4)];
+    p.until(0.45);
+    // The first layer muted: only the second is heard once its fade is done.
+    p.edit(&text.replace("mute1=0", "mute1=1"));
+    p.until(0.65);
+    same(p.heard(0.5, 0.6), second, "the second layer alone");
+    // Unmuted, both again, in step.
+    p.edit(&text);
+    p.until(0.85);
+    same(p.heard(0.7, 0.8), &sum(first, second), "both again");
+    // The second muted leaves the first as it was.
+    p.edit(&text.replace("mute2=0", "mute2=1"));
+    p.until(1.0);
+    same(p.heard(0.9, 1.0), first, "the first layer alone");
+    // A mute is not a layer: the looper still has two, playing.
+    assert_eq!((p.value("layers"), p.value("state")), (2.0, 3.0));
+
+    // A mute of a layer not recorded yet changes nothing, and a layer
+    // recorded while another is muted takes what comes in, not the loop.
+    let scratch = Scratch::new("mute-record");
+    let text = patch(
+        "length=0.1 wet=1 dry=0 mute1=1 mute3=1",
+        &[("record", "t1=0.1 t2=0.3")],
+    );
+    let mut p = Playing::new(&scratch, &text, x.clone());
+    p.until(0.45);
+    assert!(
+        p.heard(0.2, 0.3).iter().all(|s| *s == 0.0),
+        "the first is muted"
+    );
+    p.edit(&text.replace("mute1=1", "mute1=0"));
+    p.until(0.6);
+    same(p.heard(0.5, 0.6), &sum(first, second), "both, as recorded");
+}
+
+#[test]
+fn a_mute_and_a_pause_fade_and_do_not_click() {
+    let scratch = Scratch::new("click");
+    // A steady level makes a click plain: the first take holds 0.5, the
+    // layer 0.25, so the loop is a steady 0.75 that a cut would drop at
+    // once by 0.5.
+    let mut x = vec![0.5f32; at(0.25)];
+    x.resize(RATE * 2, 0.25);
+    let text = patch(
+        "length=0.1 wet=1 dry=0 mute1=0",
+        &[
+            ("record", "t1=0.1 t2=0.3"),
+            ("pause", "t1=0.9"),
+            ("play", "t1=1.1"),
+        ],
+    );
+    let mut p = Playing::new(&scratch, &text, x);
+    p.until(0.45);
+    assert!(p.heard(0.41, 0.45).iter().all(|s| (s - 0.75).abs() < 1e-6));
+    p.edit(&text.replace("mute1=0", "mute1=1"));
+    p.until(0.65);
+    p.edit(&text);
+    p.until(1.3);
+    // The fade takes 5 ms, 240 frames: no step is larger than 0.5 / 240.
+    let most = 0.5 / 240.0 + 1e-6;
+    let jump = largest_jump(p.heard(0.4, 0.6));
+    assert!(jump <= most, "muting jumped by {jump}");
+    let jump = largest_jump(p.heard(0.6, 0.8));
+    assert!(jump <= most, "unmuting jumped by {jump}");
+    // And it is done in those 5 ms: the other layer, as it was.
+    assert!(p.heard(0.456, 0.65).iter().all(|s| (s - 0.25).abs() < 1e-6));
+    assert!(p.heard(0.656, 0.9).iter().all(|s| (s - 0.75).abs() < 1e-6));
+    // A pause fades the whole loop out and back in, from 0.75.
+    let most = 0.75 / 240.0 + 1e-6;
+    let jump = largest_jump(p.heard(0.85, 1.3));
+    assert!(jump <= most, "pausing jumped by {jump}");
+    assert!(p.heard(0.906, 1.1).iter().all(|s| *s == 0.0), "held");
+    assert!(p.heard(1.106, 1.3).iter().all(|s| (s - 0.75).abs() < 1e-6));
+}
+
+#[test]
+fn a_pause_holds_the_loop_where_it_is_and_play_goes_on_from_there() {
+    let scratch = Scratch::new("pause");
+    let x = noise(RATE);
+    let text = patch(
+        "length=0.1 wet=1 dry=0",
+        &[
+            ("record", "t1=0.1 t2=0.3"),
+            ("pause", "t1=0.43"),
+            ("play", "t1=0.6"),
+        ],
+    );
+    let mut p = Playing::new(&scratch, &text, x.clone());
+    p.until(0.5);
+    assert_eq!(p.value("state"), 6.0, "held");
+    assert_eq!(p.value("layers"), 2.0);
+    let held = p.value("position");
+    p.until(0.59);
+    assert_eq!(p.value("position"), held, "a held loop does not move");
+    p.until(1.0);
+    assert!(
+        p.heard(0.44, 0.6).iter().all(|s| *s == 0.0),
+        "and is silent"
+    );
+    assert_eq!(p.value("state"), 3.0, "playing again");
+    // It goes on from where it was held: the loop as before, later by as
+    // long as it was held, which is from the end of the fade to the play.
+    let both = sum(&x[at(0.1)..at(0.2)], &x[at(0.3)..at(0.4)]);
+    let loop_frames = at(0.1);
+    let heard = p.heard(0.62, 0.9);
+    let behind = (0..loop_frames).find(|d| {
+        heard.iter().enumerate().all(|(i, s)| {
+            (s - both[(at(0.62) + i - at(0.2) + loop_frames - d) % loop_frames]).abs() < 1e-6
+        })
+    });
+    let held_for = at(0.6) - at(0.435);
+    assert!(
+        behind.is_some_and(|d| d.abs_diff(held_for % loop_frames) <= 1),
+        "it went on {behind:?} frames behind, not {held_for}"
+    );
+}
+
+#[test]
+fn a_pause_holds_a_first_take_and_stop_or_record_while_held_act_as_ever() {
+    let scratch = Scratch::new("pause-take");
+    let x = noise(RATE);
+    // A first take from 0.1 s held at 0.15 s for a while, and played on
+    // from 0.3 s to its stop at 0.35 s: what was held is not in it.
+    let text = patch(
+        "wet=1 dry=0",
+        &[
+            ("record", "t1=0.1"),
+            ("pause", "t1=0.15"),
+            ("play", "t1=0.3"),
+            ("stop", "t1=0.35"),
+        ],
+    );
+    let mut p = Playing::new(&scratch, &text, x.clone());
+    p.until(0.2);
+    assert_eq!(p.value("state"), 6.0, "held");
+    assert!(
+        (p.value("loop") - 0.055).abs() < 1e-4,
+        "{}",
+        p.value("loop")
+    );
+    p.until(0.5);
+    assert_eq!(p.value("state"), 3.0);
+    assert!(
+        (p.value("loop") - 0.105).abs() < 1e-4,
+        "{}",
+        p.value("loop")
+    );
+    // The take ends within a frame of where the fade ended.
+    let heard = p.heard(0.35, 0.45);
+    let close = (0..3).any(|skew: usize| {
+        let mut want = x[at(0.1)..at(0.155) + skew - 1].to_vec();
+        want.extend_from_slice(&x[at(0.3)..at(0.35)]);
+        heard[..want.len().min(heard.len())]
+            .iter()
+            .zip(&want)
+            .all(|(h, w)| (h - w).abs() < 1e-6)
+    });
+    assert!(close, "the take is what was played around the pause");
+
+    // A stop while held stops the loop; a record while held lays a layer.
+    let scratch = Scratch::new("pause-stop");
+    let text = patch(
+        "length=0.1 wet=1 dry=0",
+        &[
+            ("record", "t1=0.1 t2=0.6"),
+            ("pause", "t1=0.25 t2=0.55"),
+            ("stop", "t1=0.3"),
+            ("play", "t1=0.4"),
+        ],
+    );
+    let mut p = Playing::new(&scratch, &text, x.clone());
+    p.until(0.35);
+    assert_eq!(p.value("state"), 5.0, "stopped");
+    p.until(0.58);
+    assert_eq!(p.value("state"), 6.0, "held again");
+    p.until(0.62);
+    assert_eq!(p.value("state"), 4.0, "recording a layer");
+    // Play after the stop started it from its beginning, as ever.
+    same(
+        p.heard(0.4, 0.5),
+        &x[at(0.1)..at(0.2)],
+        "from its beginning",
+    );
+}
