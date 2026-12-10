@@ -98,8 +98,9 @@ describe.skipIf(SKIP)('the diagnostic panels on a real engine in Safe Mode', () 
     });
 
     it('answers the low-latency guide’s checks', async () => {
-        expect(await coreLatencyInfo(session)).toMatchObject({ baseLatency: 40, outputLatency: 0, totalLatency: 40 });
-        // The null device plays nothing: the guide says to choose an output.
+        // The null device plays nothing: the guide says to choose an output,
+        // and measures no latency on it.
+        await expect(coreLatencyInfo(session)).rejects.toThrow('no sound card');
         expect(await coreAudioCheck(session)).toMatchObject({ success: false });
         expect(Array.isArray(await coreExternalDevices(session))).toBe(true);
     });

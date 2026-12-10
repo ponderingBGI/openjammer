@@ -54,6 +54,10 @@ describe('the low-latency guide on the core', () => {
         expect(await coreAudioCheck(session)).toMatchObject({ success: false, message: expect.stringContaining('no sound card') });
         await expect(coreLatencyInfo(session)).rejects.toThrow('no sound card');
         session.close();
+        // The null device is no sound card either, whatever latency it runs at.
+        const nowhere = await connectAsPage(engineWith([`audio ${CORE_AUDIO.replace('device="Scarlett 2i2 USB"', 'device="null"')}`]));
+        await expect(coreLatencyInfo(nowhere)).rejects.toThrow('no sound card');
+        nowhere.close();
         expect(await coreAudioCheck(null)).toMatchObject({ success: false, message: 'The engine is not connected' });
         await expect(coreExternalDevices(null)).rejects.toThrow('not connected');
     });

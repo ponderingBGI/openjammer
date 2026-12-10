@@ -42,7 +42,11 @@ export function CoreStatusHost() {
 
     // In the desktop app the app runs the engine: its state comes first, and the
     // app brings each new door itself, so nobody is asked to paste one.
-    const engineView = engine ? desktopEngineView(engine) : null;
+    // While the engine runs but this page has lost it, the connection's
+    // banner comes first: edits are not kept until it answers again, whatever
+    // the Safe Mode banner would say.
+    const lostIt = engine?.state === 'running' && statusView(status, detail, true) !== null;
+    const engineView = engine && !lostIt ? desktopEngineView(engine) : null;
     if (engineView) {
         return <aside className="core-status" aria-label="Engine connection" title={engineView.hint} data-core-status={`engine-${engine!.state}`}>
             <Banner

@@ -18,13 +18,17 @@ import { formatRate, parseAudioLine, parseInputLine, type CoreAudio, type CoreIn
 import type { DesktopEngineStatus } from './desktopEngine';
 import type { Kind } from './protocol';
 
-/** What `notes` says: notes taken from clients and MIDI, how many came late, and the MIDI inputs open. */
+/** What `notes` says: notes taken from clients and MIDI, how many came late, and the MIDI inputs found. */
 export interface CoreNotesCount {
     taken: number;
     late: number;
     mostLateMs: number;
     waiting: number;
-    /** MIDI inputs that are open (listed ones that could not be opened are not counted). */
+    /**
+     * MIDI inputs the engine found. `notes` lists an input by its name
+     * whether or not a `midi.in` has opened it, so this counts found ones,
+     * not open ones.
+     */
     midiInputs: number;
 }
 
@@ -91,6 +95,10 @@ export async function readCoreFacts(session: CoreSession, engine?: DesktopEngine
     };
     if (session.status !== 'live') return facts;
     const [audio, plugins, notes] = await Promise.all([session.request('audio'), session.plugins(), session.request('notes')]);
+    // The connection can go while the answers come: say how it is now, and
+    // nothing it answered as gone.
+    facts.status = session.status;
+    if (facts.status !== 'live' || audio.gone || notes.gone) return facts;
     if (audio.ok) {
         const line = audio.lines.find((l) => l.head === 'audio');
         const input = audio.lines.find((l) => l.head === 'input');
@@ -106,8 +114,8 @@ export async function readCoreFacts(session: CoreSession, engine?: DesktopEngine
         const line = notes.lines.find((l) => l.head === 'notes');
         const counted = line ? parseNotesLine(line.rest) : null;
         if (counted) {
-            const open = notes.lines.filter((l) => l.head === 'midi' && !/^\d+ "\(not open\)"$/.test(l.rest)).length;
-            facts.notes = { ...counted, midiInputs: open };
+            const found = notes.lines.filter((l) => l.head === 'midi').length;
+            facts.notes = { ...counted, midiInputs: found };
         }
     }
     return facts;
@@ -216,7 +224,7 @@ export function coreHealthView(facts: CoreFacts, version: string): { verdict: He
             label: 'Notes',
             value: late ? `${late} of ${taken} late, up to ${mostLateMs.toFixed(1)} ms` : taken ? `${taken}, none late` : 'none yet',
             status: late ? 'warn' : 'ok',
-            hint: facts.notes.midiInputs ? `${plural(facts.notes.midiInputs, 'MIDI input')} open.` : 'No MIDI input is open.',
+            hint: facts.notes.midiInputs ? `${plural(facts.notes.midiInputs, 'MIDI input')} found.` : 'No MIDI input found.',
         });
     }
     if (plugins) rows.push({ label: 'Plugins', value: plugins.value, status: plugins.status });
@@ -234,7 +242,8 @@ export function coreHealthView(facts: CoreFacts, version: string): { verdict: He
                 detail: facts.engine ? 'The banner at the top says what the engine is doing, and offers to start it again.' : 'Start the engine, or give this page its new door from the banner.',
             };
         }
-        if (!audio) {
+        // The null device plays nowhere: there is no delay to judge.
+        if (!audio || audio.device === 'null') {
             return {
                 variant: 'info',
                 title: facts.audioKnown ? 'The engine plays on no sound card' : 'Asking the engine…',
@@ -322,7 +331,7 @@ export function coreReportLines(facts: CoreFacts): string[] {
     if (input) lines.push(`- Sound input: ${input.rate} Hz, ${input.channels} channels, ${input.latencyMs.toFixed(1)} ms, ${input.dropped} frames dropped`);
     if (facts.notes) {
         const n = facts.notes;
-        lines.push(`- Notes: ${n.taken} taken, ${n.late} late (at most ${n.mostLateMs.toFixed(1)} ms), ${n.waiting} waiting; MIDI inputs open: ${n.midiInputs}`);
+        lines.push(`- Notes: ${n.taken} taken, ${n.late} late (at most ${n.mostLateMs.toFixed(1)} ms), ${n.waiting} waiting; MIDI inputs found: ${n.midiInputs}`);
     }
     if (facts.plugins) {
         const count = (state: CorePlugin['state']) => facts.plugins!.filter((p) => p.state === state).length;

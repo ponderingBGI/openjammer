@@ -70,6 +70,13 @@ describe('Safe Mode in the desktop app', () => {
         expect(invoke).toHaveBeenLastCalledWith('core_engine_restart', undefined);
     });
 
+    it('gives way to the connection banner while the page has lost a Safe Mode engine', () => {
+        useCoreRuntime.setState({ status: 'retrying', detail: 'the connection closed', engine: runningSafe });
+        render(<CoreStatusHost />);
+        expect(screen.getByText('Reconnecting to the engine')).toBeTruthy();
+        expect(screen.queryByText('Plugins and worker programs are off.')).toBeNull();
+    });
+
     it('asks nothing outside the desktop app', async () => {
         await expect(restartDesktopEngine(null, true)).rejects.toThrow('not in the desktop app');
     });

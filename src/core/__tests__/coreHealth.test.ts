@@ -3,9 +3,9 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { coreHealthView, coreReportLines, parseNotesLine, type CoreFacts } from '../coreHealth';
+import { coreHealthView, coreReportLines, parseNotesLine, readCoreFacts, type CoreFacts } from '../coreHealth';
 import { parseAudioLine } from '../coreLive';
-import { CORE_AUDIO } from './diagnosticEngine';
+import { CORE_AUDIO, connectAsPage, diagnosticEngine } from './diagnosticEngine';
 
 const facts = (more: Partial<CoreFacts>): CoreFacts => ({
     status: 'live', audio: parseAudioLine(CORE_AUDIO), audioKnown: true, input: null, plugins: [], pluginLatency: 0, notes: null, kinds: null, ...more,
@@ -15,6 +15,21 @@ describe('the core’s health in words', () => {
     it('reads `notes`', () => {
         expect(parseNotesLine('taken=12 late=1 most_late_ms=2.5 waiting=3')).toEqual({ taken: 12, late: 1, mostLateMs: 2.5, waiting: 3 });
         expect(parseNotesLine('nonsense')).toBeNull();
+    });
+
+    it('counts the MIDI inputs found, and never calls a listed one open', async () => {
+        // `notes` names an input whether or not a `midi.in` opened it, so
+        // the count is of inputs found.
+        const engine = diagnosticEngine();
+        const base = engine.reply!;
+        engine.reply = (line) => (line === 'notes' ? ['notes taken=0 late=0 most_late_ms=0.0 waiting=0', 'midi 1 "Keys"', 'midi 2 "(not open)"'] : base(line));
+        const session = await connectAsPage(engine);
+        const read = await readCoreFacts(session);
+        session.close();
+        expect(read.notes?.midiInputs).toBe(2);
+        expect(coreHealthView(read, '1.0').rows.find((r) => r.label === 'Notes')?.hint).toBe('2 MIDI inputs found.');
+        expect(coreReportLines(read).join('\n')).toContain('MIDI inputs found: 2');
+        expect(coreReportLines(read).join('\n')).not.toContain(' open: ');
     });
 
     it('never says healthy over a latency too long to play against', () => {
@@ -37,6 +52,9 @@ describe('the core’s health in words', () => {
         const fine = parseAudioLine(CORE_AUDIO.replace('underruns=2', 'underruns=0'))!;
         const stopped = { node: 'g', kind: 'clap.x', state: 'stopped' as const, latency: 0, late: 0, editor: false, confined: true, said: 'its host ended' };
         expect(coreHealthView(facts({ audio: fine, plugins: [stopped] }), '1.0').verdict.title).toBe('A plugin has stopped');
+        // The null device plays nowhere: no latency verdict, even at 80 ms.
+        const nowhere = parseAudioLine(CORE_AUDIO.replace('device="Scarlett 2i2 USB"', 'device="null"').replace('latency_ms=10.0', 'latency_ms=80.0'))!;
+        expect(coreHealthView(facts({ audio: nowhere }), '1.0').verdict.title).toBe('The engine plays on no sound card');
         const view = coreHealthView(facts({ audio: null }), '1.0');
         expect(view.verdict.title).toBe('The engine plays on no sound card');
         expect(view.rows.find((r) => r.label === 'Audio engine')).toMatchObject({ value: 'no output', status: 'idle' });

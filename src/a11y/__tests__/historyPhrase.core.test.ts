@@ -47,6 +47,14 @@ describe('history phrases on the core', () => {
         expect(say(core('Move', ['inside synth layout node osc place x=1 y=1', 'inside synth layout node gain place x=1 y=1'])).done).toBe('Moved 2 nodes');
     });
 
+    it('never names a node inside a group after a root node with the same local id', () => {
+        // The patch's own `osc` is the Oscillator card; `osc` inside the group is another node.
+        expect(say(core('Set value', ['inside synth set osc.freq 220'], ['inside synth set osc.freq 110']))).toEqual({ name: 'Change osc freq', done: 'Changed osc freq' });
+        expect(say(core('Delete', ['inside synth del osc'], ['inside synth node osc audio.square']))).toEqual({ name: 'Delete Square', done: 'Deleted Square' });
+        // The root edit keeps the card's name.
+        expect(say(core('Set value', ['set osc.freq 220'], ['set osc.freq 110'])).done).toBe('Changed Oscillator freq');
+    });
+
     it('keeps a label that says more than the lines, in both grammars', () => {
         expect(say(core('Group', ['group synth s', 'layout node s place x=0 y=0']))).toEqual({ name: 'Group', done: 'Grouped' });
         expect(say(core('Insert audio.delay', ['node d audio.delay', 'unwire out.audio', 'wire osc.audio -> d.audio']))).toEqual({ name: 'Insert Delay', done: 'Inserted Delay' });

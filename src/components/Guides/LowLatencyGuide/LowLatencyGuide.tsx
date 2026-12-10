@@ -43,6 +43,10 @@ export function LowLatencyGuide() {
   // the checks, not an AudioContext of this page (O3).
   const core = isCoreMode();
   const session = useCoreRuntime((s) => s.binding?.session ?? null);
+  // On the core the first look waits for the engine: opened before it
+  // answers, the guide looks again once it does.
+  const coreLive = useCoreRuntime((s) => s.status === 'live');
+  const engineKey = core && coreLive ? session : null;
   const checks = core
     ? {
         externalDevices: () => coreExternalDevices(session),
@@ -115,8 +119,8 @@ export function LowLatencyGuide() {
 
     initialize();
     return () => { cancelled = true; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs only when the panel opens; `guide` is a fresh object each render, so depending on it would re-run device enumeration / mic-permission requests on every store change
-  }, [guide.isOpen]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs when the panel opens (and on the core when the engine answers); `guide` and `checks` are fresh objects each render, so depending on them would re-run device enumeration / mic-permission requests on every store change
+  }, [guide.isOpen, engineKey]);
 
   // Calculate progress
   const completedSteps = guide.getCompletedSteps();
@@ -499,8 +503,9 @@ export function LowLatencyGuide() {
             defaultExpanded
           >
             <p>
-              Let's test that your audio system is working correctly. This will
-              play a short beep to verify output.
+              {core
+                ? 'Checks that the engine plays on a sound card.'
+                : "Let's test that your audio system is working correctly. This will play a short beep to verify output."}
             </p>
 
             <div className="guide-step-actions">

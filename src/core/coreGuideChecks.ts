@@ -43,7 +43,8 @@ export async function coreLatencyInfo(session: CoreSession | null): Promise<Late
     if (!answer?.ok) throw new Error(NOT_CONNECTED);
     const line = answer.lines.find((l) => l.head === 'audio');
     const audio = line ? parseAudioLine(line.rest) : null;
-    if (!audio) throw new Error('The engine plays on no sound card: choose an output in Settings → Audio');
+    // The null device plays nowhere: its latency is no one's to judge.
+    if (!audio || audio.device === 'null') throw new Error('The engine plays on no sound card: choose an output in Settings → Audio');
     const inputLine = answer.lines.find((l) => l.head === 'input');
     const input = inputLine ? parseInputLine(inputLine.rest) : null;
     const inputMs = input?.latencyMs ?? 0;
