@@ -762,7 +762,7 @@ function showValue(ref) {
     live.live.className = "live swatch";
     live.live.textContent = "";
     live.live.style.background = tint(value);
-    live.live.title = value;
+    live.live.dataset.hint = value;
   } else if (value.startsWith("picture ")) live.live.textContent = value.slice(8).replace("x", "×");
   else live.live.textContent = short(unquote(value));
 }

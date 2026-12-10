@@ -90,6 +90,11 @@ export interface IssueReportInput {
     logs: readonly LogEntry[];
     /** How many trailing log entries to include (default {@link DEFAULT_LOG_TAIL}). */
     logTailCount?: number;
+    /**
+     * On the core: what the engine says of itself, as `- ` lines of counts and
+     * settings (`coreReportLines`). Redacted like everything else.
+     */
+    engine?: readonly string[];
 }
 
 export interface IssueReport {
@@ -126,6 +131,10 @@ export function buildIssueReport(input: IssueReportInput): IssueReport {
         input.whatHappened.trim() || '_(describe what happened and the steps to reproduce)_',
     );
 
+    const engine = input.engine?.length
+        ? ['## Engine', ...input.engine.map((line) => redactText(line)), '']
+        : [];
+
     const body = [
         '## What happened',
         whatBlock,
@@ -133,6 +142,7 @@ export function buildIssueReport(input: IssueReportInput): IssueReport {
         '## Environment',
         env,
         '',
+        ...engine,
         `## Recent logs (redacted, last ${tail.length})`,
         '```',
         logBlock,

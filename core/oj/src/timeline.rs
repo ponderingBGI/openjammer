@@ -10,7 +10,7 @@ use oj_core::{Op, Patch, Program, Slot, NO_EVENTS};
 use oj_timeline::take::Kept;
 use std::path::Path;
 
-pub use oj_timeline::song::{check, file};
+pub use oj_timeline::song::{check, file, Lane, Target};
 pub use oj_timeline::{Conductor, Song, KIND, TRACK_KIND};
 
 /// A song file as it holds it now, parsed and not checked, so that an op
@@ -219,6 +219,45 @@ pub fn feeds(program: &Program, track: &str) -> Vec<(String, String, usize)> {
         }
     }
     feeds
+}
+
+/// What `oj check` notes of the lanes of `song` against `patch`: a lane
+/// whose target is no number value input of the patch moves nothing, and
+/// one whose input is wired is not heard, since the wire wins.
+pub fn lane_notes(patch: &Patch, kinds: &oj_core::Kinds, song: &Patch) -> Vec<String> {
+    let mut notes = Vec::new();
+    for lane in song.nodes.iter().filter(|n| n.kind == "automation") {
+        let target = lane.sets.iter().rev().find(|(port, _)| port == "target");
+        let Some((_, oj_core::Const::Text(target))) = target else {
+            continue;
+        };
+        let Ok(Some(Target::Input(target))) = Target::parse(target) else {
+            continue;
+        };
+        let (node, port) = target.rsplit_once('.').unwrap_or((target.as_str(), ""));
+        let kind = (patch.nodes.iter().find(|n| n.id == node)).and_then(|n| kinds.get(&n.kind));
+        let spec = kind.and_then(|kind| kind.ins.iter().find(|p| p.name == port));
+        let number = spec.is_some_and(|p| p.flow == oj_core::Flow::Value && p.ty == "number");
+        if kind.is_some_and(|kind| kind.patch.is_some()) {
+            // A kind made of a patch plays as the nodes inside it, and a lane
+            // moves only an input of one that runs.
+            notes.push(format!(
+                "note: lane {} moves {target}, an input of a group: a lane cannot move one yet, it moves nothing",
+                lane.id
+            ));
+        } else if !number {
+            notes.push(format!(
+                "note: lane {} moves {target}, which is no number value input of the patch: it moves nothing",
+                lane.id
+            ));
+        } else if patch.wires.iter().any(|w| w.to.to_string() == target) {
+            notes.push(format!(
+                "note: lane {} moves {target}, which is wired: the wire wins and the lane is not heard",
+                lane.id
+            ));
+        }
+    }
+    notes
 }
 
 /// The name a pass gets in `song`: `Take <n>`, one more than the highest

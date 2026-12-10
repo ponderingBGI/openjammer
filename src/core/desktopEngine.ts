@@ -24,9 +24,9 @@ import type { CoreTarget } from './coreSwitch';
 /** What the app's engine process is doing (`EngineStatus` in the shell). */
 export type DesktopEngineStatus =
     | { state: 'starting'; patch: string; attempt: number }
-    | { state: 'running'; patch: string; door: CoreTarget; pid: number; restarts: number }
+    | { state: 'running'; patch: string; door: CoreTarget; pid: number; restarts: number; safe?: boolean }
     | { state: 'restarting'; patch: string; attempt: number; maxAttempts: number; inMs: number; reason: string }
-    | { state: 'gave-up'; patch: string; attempts: number; reason: string }
+    | { state: 'gave-up'; patch: string; attempts: number; reason: string; safe?: boolean }
     | { state: 'stopped'; patch: string };
 
 /** A status as the app sends it: with its place in the order of changes. */
@@ -126,8 +126,12 @@ export async function followDesktopEngine(bridge: DesktopBridge, options: Deskto
     };
 }
 
-/** Ask the app to start its engine again (after it gave up). */
-export function restartDesktopEngine(bridge: DesktopBridge | null = tauriBridge()): Promise<void> {
+/**
+ * Ask the app to start its engine again (after it gave up, or to leave Safe
+ * Mode). With `safe`, in Safe Mode: the app starts `oj serve --safe`, which
+ * starts no plugin host and no worker program. The page names nothing else.
+ */
+export function restartDesktopEngine(bridge: DesktopBridge | null = tauriBridge(), safe = false): Promise<void> {
     if (!bridge) return Promise.reject(new Error('not in the desktop app'));
-    return bridge.invoke<void>('core_engine_restart');
+    return safe ? bridge.invoke<void>('core_engine_restart', { safe: true }) : bridge.invoke<void>('core_engine_restart');
 }

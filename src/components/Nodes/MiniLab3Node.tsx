@@ -18,7 +18,7 @@ import type { GraphNode, MIDIInputNodeData, PortDefinition } from '../../engine/
 import { useMIDIStore } from '../../store/midiStore';
 import { useGraphStore } from '../../store/graphStore';
 import { useIsAgentPending } from '../../store/agentSessionStore';
-import { Button, NodeFrame, NodeShell, PortRow } from '@openjammer/oj-ui';
+import { Button, NodeFrame, NodeShell, PortRow, Hint } from '@openjammer/oj-ui';
 import './MIDINode.css';
 import './MiniLab3Visual.css';
 
@@ -122,13 +122,12 @@ export function MiniLab3Node({
             >
                 {!isSupported ? (
                     <p className="midi-state is-blocked">
-                        Web MIDI is unavailable in this browser. The cables stay wired —
-                        open OpenJammer in Chrome, Edge or Firefox to play the hardware.
+                        No Web MIDI in this browser. Open in Chrome, Edge or Firefox to play it.
                     </p>
                 ) : isConnected ? (
-                    <p className="midi-state is-live" title={connectedDevice?.name ?? undefined}>
+                    <Hint hint={connectedDevice?.name ?? undefined}><p className="midi-state is-live">
                         {connectedDevice?.name ?? 'MiniLab 3'} connected
-                    </p>
+                    </p></Hint>
                 ) : (
                     <Button variant="node" className="midi-connect" onClick={handleDeviceClick}>
                         Connect a device

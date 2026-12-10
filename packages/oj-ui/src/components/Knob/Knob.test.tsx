@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, it, expect, vi } from 'vitest';
 import { Knob, type KnobProps } from './Knob';
 import { knobNorm, knobValue } from './knobMath';
+import { getHintState } from '../Hint/hintStore';
 
 /** A controlled host — the knob holds no value, so the tests must. */
 type HostProps = Omit<Partial<KnobProps>, 'value'> & { initial?: number };
@@ -362,9 +363,17 @@ describe('Knob disabled', () => {
      * double-click-reset and the focused wheel were undiscoverable by any means
      * short of reading the source. This is the app's primary continuous control.
      */
-    it('names its gestures in one title on the whole cluster', () => {
+    // The cluster's hover words, as the one hint system holds them.
+    const hovered = (wrap: Element) => {
+        fireEvent.pointerEnter(wrap, { pointerType: 'mouse' });
+        return getHintState().target;
+    };
+
+    it('names its gestures in one hint on the whole cluster', () => {
         const { container } = render(<Host initial={50} defaultValue={50} />);
-        const hint = container.querySelector('.oj-knob-wrap')!.getAttribute('title') ?? '';
+        const wrap = container.querySelector('.oj-knob-wrap')!;
+        expect(wrap.hasAttribute('title')).toBe(false);
+        const hint = hovered(wrap)?.explain ?? '';
         expect(hint).toMatch(/drag/i);
         expect(hint).toMatch(/shift/i);
         expect(hint).toMatch(/double-click/i);
@@ -373,11 +382,13 @@ describe('Knob disabled', () => {
 
     it('does not promise a reset it cannot perform', () => {
         const { container } = render(<Host initial={50} />);
-        expect(container.querySelector('.oj-knob-wrap')!.getAttribute('title')).not.toMatch(/double-click/i);
+        expect(hovered(container.querySelector('.oj-knob-wrap')!)?.explain).not.toMatch(/double-click/i);
     });
 
-    it('yields the title to a consumer that can say something more specific', () => {
+    it('yields the hint to a consumer that can say something more specific', () => {
         const { container } = render(<Host initial={50} title="Knob 3 (CC74) → cutoff" />);
-        expect(container.querySelector('.oj-knob-wrap')!.getAttribute('title')).toBe('Knob 3 (CC74) → cutoff');
+        const wrap = container.querySelector('.oj-knob-wrap')!;
+        expect(wrap.hasAttribute('title')).toBe(false);
+        expect(hovered(wrap)?.hint).toBe('Knob 3 (CC74) → cutoff');
     });
 });

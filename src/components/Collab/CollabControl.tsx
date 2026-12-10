@@ -1,36 +1,30 @@
 /**
- * U23 — Share / Join session control + peer list.
+ * U23 — the Share control in the top bar, and its popover.
  *
- * A topbar control that lets a user HOST a collaboration session (generating a
- * shareable code) or JOIN one (entering a code), and shows the live peer list
- * while connected. Behind a clean component; it does not touch the canvas
- * internals.
- *
- * Default transport is BroadcastChannel (same-origin tabs, zero infra). The
- * manual-signaling WebRTC path is also exposed for true LAN/peer links via the
- * "LAN (WebRTC)" option — the host shares an offer code, the guest pastes it and
- * returns an answer code (see ./WebRTCSignaling.tsx).
- *
- * Realtime AUDIO is a separate, deferred plane — this control governs the
- * collaborative STATE plane only.
+ * Show, don't tell: who is here is a row of name pills in each person's colour
+ * (yours is the name field itself), the state is a pill, a link is one field
+ * with a Copy that confirms in place. The words that explain live in
+ * `src/hints.ts`, on hover or in explain mode. What must be read before acting
+ * stays on screen in one short line: whoever has the link can edit.
  *
  * On the core (`?core=1`, and the desktop app) the people are those of the
- * other pages connected to the same engine (`core/corePresence.ts`): the
- * control shows who is here, lets you rename yourself (kept in this browser's
- * settings), and hands you the link that brings another page onto the engine.
- * There is nothing to host or join there: being on the engine is being in.
- * Its "Across computers" section links the patch with a page on another
- * computer, page to page (`RemoteLinkSection.tsx`, `core/coreRemote.ts`).
+ * other pages connected to the same engine (`core/corePresence.ts`); being on
+ * the engine is being in. "Another computer" links the patch with a page on
+ * another computer, page to page (`RemoteLinkSection.tsx`, `core/coreRemote.ts`).
  *
- * Shape: a chip-sized trigger in the topbar's right cluster and a popover
- * Surface below it, built from oj-ui Fields, ListRows and a StatusPill. The
- * peer colour is DATA (each peer picks one), so it is the only inline colour
- * here: it tints the pill around a name and draws that pill's hairline — never
- * the text, whose contrast we could not vouch for.
+ * Without the core it hosts or joins a jam over same-browser tabs
+ * (BroadcastChannel) or manual WebRTC (`./WebRTCSignaling.tsx`). Realtime
+ * AUDIO is a separate, deferred plane: this governs the STATE plane only.
+ *
+ * The peer colour is DATA (each peer picks one), so it is the only inline
+ * colour here: it tints the pill around a name and draws that pill's hairline,
+ * never the text, whose contrast we could not vouch for.
  */
 
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
-import { Button, Callout, Chip, Field, Input, List, ListRow, Select, StatusPill, Surface } from '@openjammer/oj-ui';
+import { Button, Callout, Chip, Field, Hint, Input, Select, StatusPill, Surface } from '@openjammer/oj-ui';
+import { HINTS } from '../../hints';
+import { CopyButton } from './CopyButton';
 import { useCollabStore, type TransportKind } from '../../store/collabStore';
 import { isCoreMode } from '../../core/coreSwitch';
 import { useCorePresence } from '../../core/corePresenceStore';
@@ -72,26 +66,12 @@ function usePopover() {
     return { open, setOpen, rootRef, triggerRef };
 }
 
-/** Copy a text, saying so for a moment. */
-function useCopy() {
-    const [copied, setCopied] = useState(false);
-    const copy = async (text: string) => {
-        try {
-            await navigator.clipboard.writeText(text);
-            setCopied(true);
-            setTimeout(() => setCopied(false), 1500);
-        } catch {
-            /* clipboard may be unavailable */
-        }
-    };
-    return { copied, copy };
-}
-
-/** A person's name in the pill their colour tints. */
-function PeerName({ peer }: { peer: Pick<PeerPresence, 'name' | 'color'> }) {
+/** A person's name in the pill their colour tints; a person on another computer carries a "remote" tag inside it. */
+function PeerName({ peer, remote = false }: { peer: Pick<PeerPresence, 'name' | 'color'>; remote?: boolean }) {
     return (
         <span className="collab-peer-name" style={{ '--peer-color': peer.color } as CSSProperties}>
             {peer.name}
+            {remote && <span className="collab-peer-tag">remote</span>}
         </span>
     );
 }
@@ -104,7 +84,6 @@ function CoreCollabControl() {
     const link = useCorePresence((s) => s.link);
     const setName = useCorePresence((s) => s.setName);
     const { open, setOpen, rootRef, triggerRef } = usePopover();
-    const { copied, copy } = useCopy();
     const [draft, setDraft] = useState<string | null>(null);
 
     const together = active && peers.length > 0;
@@ -115,81 +94,73 @@ function CoreCollabControl() {
 
     return (
         <div className="collab-control" ref={rootRef}>
-            <button
-                ref={triggerRef}
-                type="button"
-                className={`collab-toggle ${together ? 'is-connected' : ''}`}
-                aria-expanded={open}
-                aria-haspopup="dialog"
-                title={together ? `${peers.length + 1} people on this engine` : 'Who is on this engine, and how to bring another window here'}
-                onClick={() => setOpen((o) => !o)}
-            >
-                {together ? <StatusPill status="ok">{peers.length + 1} here</StatusPill> : 'Collaborate'}
-            </button>
+            <Hint {...HINTS.share}>
+                <button
+                    ref={triggerRef}
+                    type="button"
+                    className={`collab-toggle ${together ? 'is-connected' : ''}`}
+                    aria-expanded={open}
+                    aria-haspopup="dialog"
+                    aria-label={together ? `Share: ${peers.length + 1} here` : 'Share'}
+                    onClick={() => setOpen((o) => !o)}
+                >
+                    {together ? <StatusPill status="ok">{peers.length + 1} here</StatusPill> : 'Share'}
+                </button>
+            </Hint>
 
             {open && (
-                <Surface elevation="overlay" radius="lg" className="collab-panel" role="dialog" aria-label="On this engine">
-                    <h3 className="collab-panel-title">On this engine</h3>
-
-                    <Field label="Your name" htmlFor="collab-core-name">
-                        <Input
-                            id="collab-core-name"
-                            type="text"
-                            value={draft ?? self.name}
-                            maxLength={40}
-                            onChange={(e) => {
-                                setDraft(e.target.value);
-                                if (e.target.value.trim()) setName(e.target.value);
-                            }}
-                            onBlur={commit}
-                            onKeyDown={(e) => e.key === 'Enter' && commit()}
-                        />
-                    </Field>
-
+                <Surface elevation="overlay" radius="lg" className="collab-panel" role="dialog" aria-label="Share">
                     {active ? (
-                        <List aria-label="People on this engine" className="collab-peer-list">
-                            <ListRow className="collab-peer">
-                                <PeerName peer={self} />
-                                <Chip>you</Chip>
-                            </ListRow>
-                            {peers.map((p) => (
-                                <ListRow className="collab-peer" key={p.peerId}>
-                                    <PeerName peer={p} />
-                                    {p.remote && <Chip>remote</Chip>}
-                                </ListRow>
-                            ))}
-                            {peers.length === 0 && (
-                                <p className="collab-peer-empty">Nobody else is here yet.</p>
-                            )}
-                        </List>
+                        <Hint {...HINTS.shareHere} describe={false}>
+                            <ul className="collab-people" aria-label="People here">
+                                <li className="collab-person">
+                                    <label className="collab-self" style={{ '--peer-color': self.color } as CSSProperties}>
+                                        <span className="sr-only">Your name</span>
+                                        <input
+                                            className="collab-self-input"
+                                            type="text"
+                                            value={draft ?? self.name}
+                                            maxLength={40}
+                                            onChange={(e) => {
+                                                setDraft(e.target.value);
+                                                if (e.target.value.trim()) setName(e.target.value);
+                                            }}
+                                            onBlur={commit}
+                                            onKeyDown={(e) => e.key === 'Enter' && commit()}
+                                        />
+                                        <span className="collab-self-you" aria-hidden="true">you</span>
+                                    </label>
+                                </li>
+                                {peers.map((p) => (
+                                    <li key={p.peerId} className="collab-person">
+                                        <PeerName peer={p} remote={p.remote} />
+                                    </li>
+                                ))}
+                            </ul>
+                        </Hint>
                     ) : (
-                        <p className="collab-peer-empty">Not connected to the engine: the people on it show once it answers.</p>
+                        <StatusPill status="idle" className="collab-offline">Engine not connected</StatusPill>
                     )}
 
                     {link && (
-                        <>
-                            <Field label="Bring another window here" htmlFor="collab-core-link">
-                                <div className="collab-join-row">
-                                    <Input
-                                        id="collab-core-link"
-                                        mono
-                                        readOnly
-                                        className="collab-link-input"
-                                        value={link.url}
-                                        onFocus={(e) => e.currentTarget.select()}
-                                    />
-                                    <Button variant="primary" onClick={() => void copy(link.url)}>
-                                        {copied ? 'Copied' : 'Copy link'}
-                                    </Button>
-                                </div>
-                            </Field>
-                            <p className="collab-transport">
-                                {link.kind === 'canvas'
-                                    ? 'Opens the engine’s own canvas in a browser on this computer.'
-                                    : 'Open it in another window or browser on this computer.'}{' '}
-                                The link holds the engine’s word: whoever has it can edit this patch.
-                            </p>
-                        </>
+                        <div className="collab-link">
+                            <span className="collab-link-label" id="collab-core-link-label">This computer</span>
+                            <div className="collab-join-row">
+                                <Hint {...(link.kind === 'canvas' ? HINTS.shareCanvasLink : HINTS.shareLink)}>
+                                <Input
+                                    id="collab-core-link"
+                                    aria-labelledby="collab-core-link-label"
+                                    mono
+                                    readOnly
+                                    className="collab-link-input"
+                                    value={link.url}
+                                    onFocus={(e) => e.currentTarget.select()}
+                                />
+                                </Hint>
+                                <CopyButton text={link.url} variant="primary" />
+                            </div>
+                            <p className="collab-warn">Anyone with this link can edit this patch.</p>
+                        </div>
                     )}
 
                     {active && <RemoteLinkSection />}
@@ -212,7 +183,6 @@ function LoroCollabControl() {
     const leaveSession = useCollabStore((s) => s.leaveSession);
 
     const { open, setOpen, rootRef, triggerRef } = usePopover();
-    const { copied, copy } = useCopy();
     const [joinCode, setJoinCode] = useState('');
     const [name, setNameInput] = useState('');
     const [transport, setTransport] = useState<TransportKind>('broadcast-channel');
@@ -239,25 +209,24 @@ function LoroCollabControl() {
         }
     };
 
-    const handleCopy = () => copy(sessionCode);
-
     return (
         <div className="collab-control" ref={rootRef}>
-            <button
-                ref={triggerRef}
-                type="button"
-                className={`collab-toggle ${connected ? 'is-connected' : ''}`}
-                aria-expanded={open}
-                aria-haspopup="dialog"
-                title={connected ? `In session ${sessionCode}` : 'Share / Join a jam session'}
-                onClick={() => setOpen((o) => !o)}
-            >
-                {connected ? (
-                    <StatusPill status="ok">
-                        Jam {sessionCode}{peers.length > 0 ? ` · ${peers.length + 1} here` : ''}
-                    </StatusPill>
-                ) : 'Collaborate'}
-            </button>
+            <Hint {...HINTS.share}>
+                <button
+                    ref={triggerRef}
+                    type="button"
+                    className={`collab-toggle ${connected ? 'is-connected' : ''}`}
+                    aria-expanded={open}
+                    aria-haspopup="dialog"
+                    onClick={() => setOpen((o) => !o)}
+                >
+                    {connected ? (
+                        <StatusPill status="ok">
+                            {sessionCode}{peers.length > 0 ? ` · ${peers.length + 1} here` : ''}
+                        </StatusPill>
+                    ) : 'Share'}
+                </button>
+            </Hint>
 
             {open && (
                 <Surface
@@ -265,13 +234,11 @@ function LoroCollabControl() {
                     radius="lg"
                     className="collab-panel"
                     role="dialog"
-                    aria-label={connected ? `Session ${sessionCode}` : 'Jam together'}
+                    aria-label={connected ? `Session ${sessionCode}` : 'Share'}
                 >
                     {!connected ? (
                         <>
-                            <h3 className="collab-panel-title">Jam together</h3>
-
-                            <Field label="Your name" htmlFor="collab-name">
+                            <Field label="Name" htmlFor="collab-name">
                                 <Input
                                     id="collab-name"
                                     type="text"
@@ -281,19 +248,21 @@ function LoroCollabControl() {
                                 />
                             </Field>
 
-                            <Field label="Link" htmlFor="collab-transport">
-                                <Select
-                                    id="collab-transport"
-                                    value={transport}
-                                    onChange={(e) => setTransport(e.target.value as TransportKind)}
-                                >
-                                    <option value="broadcast-channel">Same browser (tabs)</option>
-                                    <option value="webrtc-manual">LAN / peer (WebRTC)</option>
-                                </Select>
+                            <Field label="Via" htmlFor="collab-transport">
+                                <Hint {...HINTS.jamTransport}>
+                                    <Select
+                                        id="collab-transport"
+                                        value={transport}
+                                        onChange={(e) => setTransport(e.target.value as TransportKind)}
+                                    >
+                                        <option value="broadcast-channel">Same browser</option>
+                                        <option value="webrtc-manual">LAN (WebRTC)</option>
+                                    </Select>
+                                </Hint>
                             </Field>
 
-                            <Button variant="primary" onClick={handleHost} loading={busy} disabled={busy}>
-                                Host new session
+                            <Button variant="primary" hint={HINTS.jamHost} onClick={handleHost} loading={busy} disabled={busy}>
+                                Host
                             </Button>
 
                             <div className="collab-divider"><span>or</span></div>
@@ -305,12 +274,12 @@ function LoroCollabControl() {
                                     aria-label="Session code"
                                     className="collab-code-input"
                                     value={joinCode}
-                                    placeholder="Enter code"
+                                    placeholder="Code"
                                     maxLength={12}
                                     onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
                                     onKeyDown={(e) => e.key === 'Enter' && handleJoin()}
                                 />
-                                <Button variant="primary" onClick={handleJoin} disabled={busy || !joinCode.trim()}>
+                                <Button variant="primary" hint={HINTS.jamJoin} onClick={handleJoin} disabled={busy || !joinCode.trim()}>
                                     Join
                                 </Button>
                             </div>
@@ -320,37 +289,36 @@ function LoroCollabControl() {
                     ) : (
                         <>
                             <div className="collab-session-head">
-                                <h3 className="collab-panel-title">Session</h3>
-                                <Chip className="collab-code">{sessionCode}</Chip>
-                                <Button variant="ghost" onClick={handleCopy}>
-                                    {copied ? 'Copied' : 'Copy code'}
-                                </Button>
+                                <Chip className="collab-code" hint={HINTS.jamCode}>{sessionCode}</Chip>
+                                <Chip>{transportLabel}</Chip>
+                                <CopyButton text={sessionCode} variant="ghost" />
                             </div>
-                            <p className="collab-transport">via {transportLabel}</p>
 
                             {transport === 'webrtc-manual' && <WebRTCSignaling />}
 
-                            <List aria-label="People in this session" className="collab-peer-list">
-                                {self && (
-                                    <ListRow className="collab-peer">
-                                        <PeerName peer={self} />
-                                        <Chip>you</Chip>
-                                    </ListRow>
-                                )}
-                                {peers.map((p) => (
-                                    <ListRow className="collab-peer" key={p.peerId}>
-                                        <PeerName peer={p} />
-                                    </ListRow>
-                                ))}
-                                {peers.length === 0 && (
-                                    <p className="collab-peer-empty">
-                                        Waiting for peers — send them the code above.
-                                    </p>
-                                )}
-                            </List>
+                            <Hint {...HINTS.shareHere} describe={false}>
+                                <ul className="collab-people" aria-label="People in this session">
+                                    {self && (
+                                        <li className="collab-person">
+                                            <PeerName peer={self} />
+                                            <span className="collab-self-you">you</span>
+                                        </li>
+                                    )}
+                                    {peers.map((p) => (
+                                        <li key={p.peerId} className="collab-person">
+                                            <PeerName peer={p} />
+                                        </li>
+                                    ))}
+                                    {peers.length === 0 && (
+                                        <li>
+                                            <StatusPill status="info">Waiting</StatusPill>
+                                        </li>
+                                    )}
+                                </ul>
+                            </Hint>
 
-                            <Button variant="danger" onClick={leaveSession}>
-                                Leave session
+                            <Button variant="danger" hint={HINTS.jamLeave} onClick={leaveSession}>
+                                Leave
                             </Button>
                         </>
                     )}

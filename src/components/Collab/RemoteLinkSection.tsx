@@ -1,5 +1,5 @@
 /**
- * "Across computers": link this page's patch with a page on another computer,
+ * "Another computer": link this page's patch with a page on another computer,
  * directly between the two pages (`core/coreRemote.ts`).
  *
  * One person invites and the other joins; two texts are pasted between them,
@@ -7,49 +7,35 @@
  * and the other person shows in the people list and on the canvas, marked
  * remote. Their edits that bring in a kind this patch does not pin are held
  * back here until the person lets that kind through.
+ *
+ * Almost no prose: state is the pill, steps are two words, and the words that
+ * explain live in `src/hints.ts` (hover, or explain mode). What a guest can do
+ * and who sees your address stay on screen before linking.
  */
 
 import { useState } from 'react';
-import { Button, Callout, Textarea, StatusPill, Toggle, type StatusPillStatus } from '@openjammer/oj-ui';
+import { Button, Callout, Hint, Textarea, StatusPill, Toggle, type HintEntry, type StatusPillStatus } from '@openjammer/oj-ui';
 import { droppedCount, useCoreRemote, type RemoteStatus } from '../../core/coreRemoteStore';
 import { STUN_SERVER } from '../../core/coreRemoteChannel';
+import { HINTS } from '../../hints';
+import { CopyButton } from './CopyButton';
 
-function pill(status: RemoteStatus, name: string | null): { status: StatusPillStatus; text: string } | null {
+/** The link's state, as a word in a tinted pill, and what that state means for the explain panel. */
+function pill(status: RemoteStatus, name: string | null): { status: StatusPillStatus; text: string; hint: HintEntry } | null {
     switch (status) {
         case 'inviting':
         case 'answering':
         case 'connecting':
-            return { status: 'info', text: 'Waiting' };
+            return { status: 'info', text: 'Waiting', hint: HINTS.remoteWaiting };
         case 'linked':
-            return { status: 'ok', text: name ? `Linked to ${name}` : 'Linked' };
+            return { status: 'ok', text: name ? `Linked to ${name}` : 'Linked', hint: HINTS.remoteLinked };
         case 'lost':
-            return { status: 'warn', text: 'Lost' };
+            return { status: 'warn', text: 'Lost', hint: HINTS.remoteLost };
         case 'refused':
-            return { status: 'bad', text: 'Not linked' };
+            return { status: 'bad', text: 'Not linked', hint: HINTS.remoteLost };
         default:
             return null;
     }
-}
-
-/** Copy a text, saying so for a moment. */
-function CopyButton({ text }: { text: string }) {
-    const [copied, setCopied] = useState(false);
-    return (
-        <Button
-            variant="secondary"
-            onClick={async () => {
-                try {
-                    await navigator.clipboard.writeText(text);
-                    setCopied(true);
-                    setTimeout(() => setCopied(false), 1500);
-                } catch {
-                    /* the clipboard may be closed to this page: the text can be selected */
-                }
-            }}
-        >
-            {copied ? 'Copied' : 'Copy'}
-        </Button>
-    );
 }
 
 export function RemoteLinkSection() {
@@ -73,6 +59,8 @@ export function RemoteLinkSection() {
     const droppedTotal = droppedCount(dropped);
     const refused = dropped.refused ?? 0;
     const ended = status === 'lost' || status === 'refused';
+    // What a guest can do and who sees your address: said BEFORE you link, never only in a hover.
+    const beforeLinking = status === 'off' || status === 'inviting' || status === 'answering';
 
     const run = async (work: () => Promise<void>) => {
         setBusy(true);
@@ -89,41 +77,38 @@ export function RemoteLinkSection() {
     };
 
     return (
-        <section className="collab-remote" aria-label="Across computers">
+        <section className="collab-remote" aria-label="Another computer">
             <div className="collab-remote-head">
-                <h4 className="collab-remote-title">Across computers</h4>
+                <Hint {...HINTS.remote}>
+                    <h4 className="collab-remote-title">Another computer</h4>
+                </Hint>
                 {shown && (
-                    <StatusPill status={shown.status} title={shown.text}>
+                    <StatusPill status={shown.status} hint={shown.hint}>
                         {shown.text}
                     </StatusPill>
                 )}
             </div>
 
             {status === 'off' && !joining && (
-                <>
-                    <p className="collab-remote-note">
-                        Edit this patch with someone on another computer, page to page. Each of you plays your own engine and hears it on your own machine.
-                    </p>
-                    <div className="collab-remote-actions">
-                        <Button variant="primary" onClick={() => start(invite)} loading={busy} disabled={busy}>
-                            Invite
-                        </Button>
-                        <Button variant="secondary" onClick={() => setJoining(true)} disabled={busy}>
-                            Join
-                        </Button>
-                    </div>
-                </>
+                <div className="collab-remote-actions">
+                    <Button variant="primary" hint={HINTS.remoteInvite} onClick={() => start(invite)} loading={busy} disabled={busy}>
+                        Invite
+                    </Button>
+                    <Button variant="secondary" hint={HINTS.remoteJoin} onClick={() => setJoining(true)} disabled={busy}>
+                        Join
+                    </Button>
+                </div>
             )}
 
             {status === 'off' && joining && (
                 <>
                     <label className="collab-field">
-                        <span>Paste their invitation</span>
+                        <span>Their invitation</span>
                         <Textarea value={pasted} rows={3} placeholder="oj-invite-1…" onChange={(e) => setPasted(e.target.value)} />
                     </label>
                     <div className="collab-remote-actions">
-                        <Button variant="primary" disabled={busy || !pasted.trim()} loading={busy} onClick={() => start(() => join(pasted))}>
-                            Make answer
+                        <Button variant="primary" hint={HINTS.remoteAnswerOut} disabled={busy || !pasted.trim()} loading={busy} onClick={() => start(() => join(pasted))}>
+                            Answer
                         </Button>
                         <Button variant="ghost" onClick={() => setJoining(false)}>
                             Cancel
@@ -132,18 +117,22 @@ export function RemoteLinkSection() {
                 </>
             )}
 
-            {status === 'inviting' && !invitation && <p className="collab-remote-note">Making an invitation…</p>}
-
             {status === 'inviting' && invitation && (
                 <>
+                    <div className="collab-field">
+                        <div className="collab-field-head">
+                            <span id="collab-remote-invitation">1 · Send</span>
+                            <CopyButton text={invitation} variant="ghost" />
+                        </div>
+                        <Hint {...HINTS.remoteInvitation}>
+                            <Textarea aria-labelledby="collab-remote-invitation" readOnly value={invitation} rows={2} onFocus={(e) => e.target.select()} />
+                        </Hint>
+                    </div>
                     <label className="collab-field">
-                        <span>1. Send them this invitation</span>
-                        <Textarea readOnly value={invitation} rows={3} onFocus={(e) => e.target.select()} />
-                    </label>
-                    <CopyButton text={invitation} />
-                    <label className="collab-field">
-                        <span>2. Paste their answer</span>
-                        <Textarea value={pasted} rows={3} placeholder="oj-answer-1…" onChange={(e) => setPasted(e.target.value)} />
+                        <span>2 · Paste their answer</span>
+                        <Hint {...HINTS.remoteAnswerIn}>
+                            <Textarea value={pasted} rows={2} placeholder="oj-answer-1…" onChange={(e) => setPasted(e.target.value)} />
+                        </Hint>
                     </label>
                     <Button variant="primary" disabled={busy || !pasted.trim()} loading={busy} onClick={() => void run(() => acceptAnswer(pasted))}>
                         Link
@@ -151,31 +140,24 @@ export function RemoteLinkSection() {
                 </>
             )}
 
-            {status === 'answering' && !answer && <p className="collab-remote-note">Making an answer…</p>}
-
             {status === 'answering' && answer && (
                 <>
-                    <label className="collab-field">
-                        <span>Send this answer back</span>
-                        <Textarea readOnly value={answer} rows={3} onFocus={(e) => e.target.select()} />
-                    </label>
-                    <CopyButton text={answer} />
-                    <p className="collab-remote-note">The link opens once they paste it.</p>
+                    <div className="collab-field">
+                        <div className="collab-field-head">
+                            <span id="collab-remote-answer">Send back</span>
+                            <CopyButton text={answer} variant="ghost" />
+                        </div>
+                        <Hint {...HINTS.remoteAnswerOut}>
+                            <Textarea aria-labelledby="collab-remote-answer" readOnly value={answer} rows={2} onFocus={(e) => e.target.select()} />
+                        </Hint>
+                    </div>
                 </>
             )}
 
-            {status === 'connecting' && <p className="collab-remote-note">Comparing your two copies of the patch…</p>}
-
-            {status === 'linked' && (
-                <p className="collab-remote-note">Edits of the patch and its layout go both ways. Notes you play stay on your computer.</p>
-            )}
-
             {heldTotal > 0 && (
-                <Callout variant="warning" title={`${heldTotal} ${heldTotal === 1 ? 'edit' : 'edits'} from ${who} ${heldTotal === 1 ? 'was' : 'were'} held back`}>
+                <Callout variant="warning" title={`${heldTotal} ${heldTotal === 1 ? 'edit' : 'edits'} from ${who} held back`}>
                     <p className="collab-remote-held">
-                        {heldTotal === 1
-                            ? 'It uses a kind this patch does not pin, so it would run code here that you did not choose. Your copy and theirs differ until you let it through.'
-                            : 'They use kinds this patch does not pin, so they would run code here that you did not choose. Your copy and theirs differ until you let them through.'}
+                        Not pinned here: letting {heldTotal === 1 ? 'it' : 'them'} through runs {heldTotal === 1 ? 'its' : 'their'} code on this computer.
                     </p>
                     <div className="collab-remote-kinds">
                         {held.map((h) => (
@@ -188,25 +170,33 @@ export function RemoteLinkSection() {
             )}
 
             {droppedTotal > 0 && (
-                <p className="collab-remote-note">
-                    {droppedTotal} {droppedTotal === 1 ? 'message' : 'messages'} from {who} {droppedTotal === 1 ? 'was' : 'were'} dropped: only edits, presence and missing samples are taken.
-                </p>
+                <Hint {...HINTS.remoteDropped}>
+                    <p className="collab-remote-note">
+                        {droppedTotal} {droppedTotal === 1 ? 'message' : 'messages'} from {who} dropped.
+                    </p>
+                </Hint>
             )}
 
             {refused > 0 && (
-                <p className="collab-remote-note">
-                    Your engine refused {refused} {refused === 1 ? 'edit or piece of a sample' : 'edits or pieces of samples'} from {who}. A refused edit is not sent again: to bring the two copies together, link again. A sample is asked for again a few times.
-                </p>
+                <Hint {...HINTS.remoteRefused}>
+                    <p className="collab-remote-note">
+                        Your engine refused {refused} {refused === 1 ? 'edit or sample piece' : 'edits or sample pieces'} from {who}. Link again to match copies.
+                    </p>
+                </Hint>
             )}
 
             {unsent > 0 && (
-                <p className="collab-remote-note">
-                    {unsent} of your edits could not be sent: {unsent === 1 ? 'it holds' : 'they hold'} a line break or another control character, or {unsent === 1 ? 'is' : 'are'} too long. Their copy differs from yours there.
-                </p>
+                <Hint {...HINTS.remoteUnsent}>
+                    <p className="collab-remote-note">
+                        {unsent} {unsent === 1 ? 'edit' : 'edits'} of yours not sent: their copy differs there.
+                    </p>
+                </Hint>
             )}
 
-            {detail && (
-                <Callout variant={status === 'refused' || status === 'off' ? 'danger' : 'warning'} title={status === 'lost' ? 'The link ended' : 'Not linked'}>
+            {/* Lost: the pill already says it, so only what happened. Refused: an error, said in full. */}
+            {detail && status === 'lost' && <p className="collab-remote-note">{detail}</p>}
+            {detail && status !== 'lost' && (
+                <Callout variant="danger" title="Not linked">
                     {detail}
                 </Callout>
             )}
@@ -219,7 +209,7 @@ export function RemoteLinkSection() {
 
             {ended && (
                 <div className="collab-remote-actions">
-                    <Button variant="primary" onClick={() => start(invite)}>
+                    <Button variant="primary" hint={HINTS.remoteInvite} onClick={() => start(invite)}>
                         Invite again
                     </Button>
                     <Button variant="ghost" onClick={() => leave()}>
@@ -231,13 +221,17 @@ export function RemoteLinkSection() {
             <Toggle
                 checked={settings.holdUnpinnedKinds}
                 onChange={setHoldUnpinnedKinds}
-                label="Hold back kinds this patch does not pin"
-                description="An edit from the other computer that adds a plugin or another kind not shipped with Openjammer waits for you."
+                label="Hold unpinned kinds"
+                hint={HINTS.remoteHold}
             />
 
-            <p className="collab-remote-note">
-                Only edits, who is here and missing samples travel: they cannot stop your engine, change your sound devices or send it file commands. Edits and samples you take are saved on this computer. To find each other, both pages ask Google’s public STUN server ({STUN_SERVER}) for their address, and each of you sees the other’s IP address.
-            </p>
+            {beforeLinking && (
+                <Hint {...HINTS.remoteTravels} explain={`${HINTS.remoteTravels.explain} STUN: ${STUN_SERVER}.`}>
+                    <p className="collab-warn">
+                        They can only edit this patch: not your engine, sound devices or files. They and Google’s STUN server see your IP address.
+                    </p>
+                </Hint>
+            )}
         </section>
     );
 }

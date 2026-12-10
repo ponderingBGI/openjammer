@@ -1,5 +1,6 @@
 import type { HTMLAttributes, ReactNode } from 'react';
 import { Waveform } from '../Waveform/Waveform';
+import { Hint } from '../Hint/Hint';
 import './WaveformView.css';
 
 export interface WaveformViewProps extends Omit<HTMLAttributes<HTMLDivElement>, 'children'> {
@@ -38,6 +39,7 @@ export function WaveformView({
     dropTarget = false,
     draggable = false,
     className,
+    title,
     ...rest
 }: WaveformViewProps) {
     const classes = [
@@ -52,22 +54,25 @@ export function WaveformView({
         .join(' ');
 
     return (
-        <div className={classes} draggable={draggable} {...rest}>
-            <div className="oj-waveform-view__preview">
-                <Waveform
-                    className="oj-waveform-view__trace"
-                    data={peaks}
-                    showCenterLine
-                    height={40}
-                />
-                {cropped ? (
-                    <span className="oj-waveform-view__crop" aria-label="Cropped region">
-                        Cropped
-                    </span>
-                ) : null}
-                <span className="oj-waveform-view__duration">{durationLabel}</span>
+        // A `title` is said through the one hint system, never as a native tooltip.
+        <Hint hint={title} describe={false}>
+            <div className={classes} draggable={draggable} {...rest}>
+                <div className="oj-waveform-view__preview">
+                    <Waveform
+                        className="oj-waveform-view__trace"
+                        data={peaks}
+                        showCenterLine
+                        height={40}
+                    />
+                    {cropped ? (
+                        <span className="oj-waveform-view__crop" aria-label="Cropped region">
+                            Cropped
+                        </span>
+                    ) : null}
+                    <span className="oj-waveform-view__duration">{durationLabel}</span>
+                </div>
+                <div className="oj-waveform-view__name">{name}</div>
             </div>
-            <div className="oj-waveform-view__name">{name}</div>
-        </div>
+        </Hint>
     );
 }

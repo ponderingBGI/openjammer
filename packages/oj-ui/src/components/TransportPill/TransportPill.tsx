@@ -10,6 +10,9 @@ import {
 } from 'react';
 import { Input } from '../Input/Input';
 import { Kbd } from '../Kbd/Kbd';
+import { Hint } from '../Hint/Hint';
+import type { HintEntry } from '../Hint/hintStore';
+import { TRANSPORT_HINTS, type TransportHints } from './transportHints';
 import './TransportPill.css';
 
 /** Record button state. Omit the whole prop to hide the zone. */
@@ -65,6 +68,8 @@ export interface TransportMetronome {
 export interface TransportPillProps extends Omit<HTMLAttributes<HTMLDivElement>, 'onPlay'> {
     /** Is the transport rolling right now? Drives the glyph and the label. */
     playing: boolean;
+    /** Hover and explain words per part; missing parts use {@link TRANSPORT_HINTS}. */
+    hints?: Partial<TransportHints>;
     /** The one transport gesture. Must run synchronously — it is a user gesture. */
     onPlayToggle: () => void;
     /** Verb for the play button's accessible name when stopped. Default "Play". */
@@ -175,7 +180,7 @@ const LONG_PRESS_MS = 450;
 /** Tempo drag: 3px of travel per BPM (the handoff's feel). */
 const PX_PER_BPM = 3;
 
-function TempoZone({ tempo }: { tempo: TransportTempo }) {
+function TempoZone({ tempo, words }: { tempo: TransportTempo; words: HintEntry }) {
     const min = tempo.min ?? 20;
     const max = tempo.max ?? 300;
     const [editing, setEditing] = useState(false);
@@ -258,30 +263,31 @@ function TempoZone({ tempo }: { tempo: TransportTempo }) {
     }
 
     return (
-        <span
-            className={`oj-transport__tempo${tempo.disabled ? ' is-disabled' : ''}`}
-            role="button"
-            tabIndex={tempo.disabled ? -1 : 0}
-            aria-disabled={tempo.disabled || undefined}
-            aria-label={`Tempo ${Math.round(shown)} BPM`}
-            title={tempo.disabled ? tempo.disabledReason : 'Drag to change tempo · double-click to type'}
-            onPointerDown={onPointerDown}
-            onDoubleClick={openEditor}
-            onKeyDown={(e) => {
-                if (tempo.disabled) return;
-                if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openEditor(); return; }
-                const step = e.shiftKey ? 10 : 1;
-                if (e.key === 'ArrowUp' || e.key === 'ArrowRight') { e.preventDefault(); tempo.onCommit(clamp(tempo.value + step)); }
-                else if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') { e.preventDefault(); tempo.onCommit(clamp(tempo.value - step)); }
-            }}
-        >
-            <b className="oj-transport__tempo-value">{Math.round(shown)}</b>
-            <small className="oj-transport__tempo-unit">BPM</small>
-        </span>
+        <Hint {...(tempo.disabled ? { hint: tempo.disabledReason ?? words.hint } : words)}>
+            <span
+                className={`oj-transport__tempo${tempo.disabled ? ' is-disabled' : ''}`}
+                role="button"
+                tabIndex={tempo.disabled ? -1 : 0}
+                aria-disabled={tempo.disabled || undefined}
+                aria-label={`Tempo ${Math.round(shown)} BPM`}
+                onPointerDown={onPointerDown}
+                onDoubleClick={openEditor}
+                onKeyDown={(e) => {
+                    if (tempo.disabled) return;
+                    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openEditor(); return; }
+                    const step = e.shiftKey ? 10 : 1;
+                    if (e.key === 'ArrowUp' || e.key === 'ArrowRight') { e.preventDefault(); tempo.onCommit(clamp(tempo.value + step)); }
+                    else if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') { e.preventDefault(); tempo.onCommit(clamp(tempo.value - step)); }
+                }}
+            >
+                <b className="oj-transport__tempo-value">{Math.round(shown)}</b>
+                <small className="oj-transport__tempo-unit">BPM</small>
+            </span>
+        </Hint>
     );
 }
 
-function PositionZone({ position, elementRef }: { position: TransportPosition; elementRef?: RefObject<HTMLSpanElement | null> }) {
+function PositionZone({ position, elementRef, words }: { position: TransportPosition; elementRef?: RefObject<HTMLSpanElement | null>; words: HintEntry }) {
     const [editing, setEditing] = useState(false);
     const [draft, setDraft] = useState('');
     const [opened, setOpened] = useState('');
@@ -325,25 +331,26 @@ function PositionZone({ position, elementRef }: { position: TransportPosition; e
     };
 
     return (
-        <span
-            ref={elementRef}
-            className={`oj-transport__position${position.pending ? ' is-pending' : ''}`}
-            role={editable ? 'button' : undefined}
-            tabIndex={editable ? 0 : undefined}
-            aria-label={`Playhead at ${position.display}`}
-            title={editable ? 'Click to type a position' : undefined}
-            onClick={open}
-            onKeyDown={(e) => {
-                if (!editable) return;
-                if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); }
-            }}
-        >
-            {position.display}
-        </span>
+        <Hint {...(editable ? words : { hint: words.hint })}>
+            <span
+                ref={elementRef}
+                className={`oj-transport__position${position.pending ? ' is-pending' : ''}`}
+                role={editable ? 'button' : undefined}
+                tabIndex={editable ? 0 : undefined}
+                aria-label={`Playhead at ${position.display}`}
+                onClick={open}
+                onKeyDown={(e) => {
+                    if (!editable) return;
+                    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); }
+                }}
+            >
+                {position.display}
+            </span>
+        </Hint>
     );
 }
 
-function MetronomeZone({ metronome }: { metronome: TransportMetronome }) {
+function MetronomeZone({ metronome, words }: { metronome: TransportMetronome; words: HintEntry }) {
     const [menuOpen, setMenuOpen] = useState(false);
     const holdTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
     const opened = useRef(false);
@@ -371,28 +378,29 @@ function MetronomeZone({ metronome }: { metronome: TransportMetronome }) {
 
     return (
         <span className="oj-transport__click-wrap" ref={wrapRef}>
-            <button
-                type="button"
-                className={`oj-transport__btn oj-transport__click${metronome.on ? ' is-on' : ''}`}
-                aria-pressed={metronome.on}
-                aria-haspopup="menu"
-                aria-expanded={menuOpen}
-                title={`${metronome.on ? 'Turn the click off' : 'Turn the click on'} · hold or right-click for count-in`}
-                aria-label={`Metronome${metronome.countInBars ? `, ${metronome.countInBars} bar count-in` : ''}`}
-                onPointerDown={startHold}
-                onPointerUp={endHold}
-                onPointerLeave={endHold}
-                onContextMenu={(e) => { e.preventDefault(); endHold(); setMenuOpen(true); }}
-                onClick={() => { if (opened.current) { opened.current = false; return; } metronome.onToggle(); }}
-                onKeyDown={(e) => {
-                    if (e.key === 'ArrowDown') { e.preventDefault(); setMenuOpen(true); }
-                }}
-            >
-                <ClickGlyph />
-                {metronome.countInBars > 0 && (
-                    <span className="oj-transport__count-in" aria-hidden="true">{metronome.countInBars}</span>
-                )}
-            </button>
+            <Hint {...words}>
+                <button
+                    type="button"
+                    className={`oj-transport__btn oj-transport__click${metronome.on ? ' is-on' : ''}`}
+                    aria-pressed={metronome.on}
+                    aria-haspopup="menu"
+                    aria-expanded={menuOpen}
+                    aria-label={`Metronome${metronome.countInBars ? `, ${metronome.countInBars} bar count-in` : ''}`}
+                    onPointerDown={startHold}
+                    onPointerUp={endHold}
+                    onPointerLeave={endHold}
+                    onContextMenu={(e) => { e.preventDefault(); endHold(); setMenuOpen(true); }}
+                    onClick={() => { if (opened.current) { opened.current = false; return; } metronome.onToggle(); }}
+                    onKeyDown={(e) => {
+                        if (e.key === 'ArrowDown') { e.preventDefault(); setMenuOpen(true); }
+                    }}
+                >
+                    <ClickGlyph />
+                    {metronome.countInBars > 0 && (
+                        <span className="oj-transport__count-in" aria-hidden="true">{metronome.countInBars}</span>
+                    )}
+                </button>
+            </Hint>
             {menuOpen && (
                 <span className="oj-transport__popover" role="menu" id={menuId} aria-label="Count-in">
                     {([0, 1, 2] as const).map((bars) => (
@@ -444,6 +452,7 @@ export function TransportPill({
     metronome,
     meter,
     hint,
+    hints,
     faultReason,
     className,
     ...rest
@@ -457,6 +466,7 @@ export function TransportPill({
     // rolling → Stop, second-Stop armed → Return, otherwise → Play.
     const rewind = !playing && returnArmed;
     const transportName = playing ? stopLabel : rewind ? returnLabel : playLabel;
+    const words: TransportHints = { ...TRANSPORT_HINTS, ...hints };
 
     const hasTime = Boolean(position || tempo);
     const hasState = Boolean(loop || metronome);
@@ -465,16 +475,24 @@ export function TransportPill({
     return (
         <div className={['oj-transport', className].filter(Boolean).join(' ')} role="group" aria-label="Transport" {...rest}>
             <div className="oj-transport__zone oj-transport__zone--transport">
-                <button
-                    type="button"
-                    className={`oj-transport__play${playing ? ' is-playing' : ''}${rewind ? ' is-return-armed' : ''}${attn ? ' is-attn' : ''}`}
-                    aria-label={transportName}
-                    title={`${transportName}${hint ? ` (${hint})` : ''}${faultReason ? ` — ${faultReason}` : ''}`}
-                    aria-describedby={faultReason ? faultId : undefined}
-                    onClick={onPlayToggle}
+                {/* A fault is said in the bubble too: it is the warning the dot stands for. */}
+                <Hint
+                    {...words.play}
+                    hint={faultReason ? `${transportName}: ${faultReason}` : transportName}
+                    keys={hint}
+                    explain={faultReason ?? (rewind ? undefined : words.play.explain)}
+                    describe={!faultReason}
                 >
-                    {playing ? <StopGlyph /> : rewind ? <RewindGlyph /> : <PlayGlyph />}
-                </button>
+                    <button
+                        type="button"
+                        className={`oj-transport__play${playing ? ' is-playing' : ''}${rewind ? ' is-return-armed' : ''}${attn ? ' is-attn' : ''}`}
+                        aria-label={transportName}
+                        aria-describedby={faultReason ? faultId : undefined}
+                        onClick={onPlayToggle}
+                    >
+                        {playing ? <StopGlyph /> : rewind ? <RewindGlyph /> : <PlayGlyph />}
+                    </button>
+                </Hint>
                 {faultReason && (
                     <span id={faultId} className="oj-transport__fault-reason">
                         {faultReason}
@@ -482,58 +500,61 @@ export function TransportPill({
                 )}
 
                 {record && (
-                    <button
-                        type="button"
-                        className={[
-                            'oj-transport__record',
-                            record.recording && 'is-recording',
-                            record.outsidePunch && !record.recording && 'is-outside-punch',
-                        ].filter(Boolean).join(' ')}
-                        aria-pressed={record.recording}
-                        disabled={record.disabled}
-                        title={record.disabled ? (record.disabledReason ?? 'Recording is unavailable') : record.recording ? 'Stop recording' : 'Record'}
-                        aria-label={record.recording ? 'Stop recording' : 'Record'}
-                        onClick={record.onToggle}
-                    >
-                        <span className="oj-transport__record-dot" aria-hidden="true" />
-                    </button>
+                    <Hint {...(record.disabled ? { hint: record.disabledReason ?? 'Recording is unavailable' } : { ...words.record, hint: record.recording ? 'Stop recording' : words.record.hint })}>
+                        <button
+                            type="button"
+                            className={[
+                                'oj-transport__record',
+                                record.recording && 'is-recording',
+                                record.outsidePunch && !record.recording && 'is-outside-punch',
+                            ].filter(Boolean).join(' ')}
+                            aria-pressed={record.recording}
+                            disabled={record.disabled}
+                            aria-label={record.recording ? 'Stop recording' : 'Record'}
+                            onClick={record.onToggle}
+                        >
+                            <span className="oj-transport__record-dot" aria-hidden="true" />
+                        </button>
+                    </Hint>
                 )}
 
                 {onReturnToStart && (
-                    <button
-                        type="button"
-                        className="oj-transport__btn oj-transport__return"
-                        aria-label="Return to start"
-                        title="Return to start (Home)"
-                        onClick={onReturnToStart}
-                    >
-                        <ReturnGlyph />
-                    </button>
+                    <Hint {...words.returnToStart}>
+                        <button
+                            type="button"
+                            className="oj-transport__btn oj-transport__return"
+                            aria-label="Return to start"
+                            onClick={onReturnToStart}
+                        >
+                            <ReturnGlyph />
+                        </button>
+                    </Hint>
                 )}
             </div>
 
             {hasTime && (
                 <div className="oj-transport__zone oj-transport__zone--time">
-                    {position && <PositionZone position={position} elementRef={positionRef} />}
-                    {tempo && <TempoZone tempo={tempo} />}
+                    {position && <PositionZone position={position} elementRef={positionRef} words={words.position} />}
+                    {tempo && <TempoZone tempo={tempo} words={words.tempo} />}
                 </div>
             )}
 
             {hasState && (
                 <div className="oj-transport__zone oj-transport__zone--state">
                     {loop && (
-                        <button
-                            type="button"
-                            className={`oj-transport__btn${loop.on ? ' is-on' : ''}`}
-                            aria-pressed={loop.on}
-                            aria-label="Loop"
-                            title={loop.on ? 'Disable loop' : 'Enable loop'}
-                            onClick={loop.onToggle}
-                        >
-                            <LoopGlyph />
-                        </button>
+                        <Hint {...words.loop}>
+                            <button
+                                type="button"
+                                className={`oj-transport__btn${loop.on ? ' is-on' : ''}`}
+                                aria-pressed={loop.on}
+                                aria-label="Loop"
+                                onClick={loop.onToggle}
+                            >
+                                <LoopGlyph />
+                            </button>
+                        </Hint>
                     )}
-                    {metronome && <MetronomeZone metronome={metronome} />}
+                    {metronome && <MetronomeZone metronome={metronome} words={words.click} />}
                 </div>
             )}
 

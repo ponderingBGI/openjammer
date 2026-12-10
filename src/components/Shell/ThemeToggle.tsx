@@ -11,6 +11,7 @@
 import { useEffect, useState } from 'react';
 import { IconButton } from '@openjammer/oj-ui';
 import { applyTheme, getSavedThemeId, getThemeById, saveThemeId } from '@openjammer/oj-tokens';
+import { HINTS } from '../../hints';
 import { useOnboardingStore } from '../../store/onboardingStore';
 
 const SunGlyph = () => (
@@ -55,7 +56,7 @@ export function ThemeToggle() {
     return (
         <IconButton
             label={`Switch to the ${next} theme`}
-            title={`Switch to the ${next} theme`}
+            hint={{ ...HINTS.theme, hint: next === 'dark' ? 'Dark theme' : 'Light theme' }}
             icon={isDark ? <SunGlyph /> : <MoonGlyph />}
             onClick={() => {
                 const theme = getThemeById(next);

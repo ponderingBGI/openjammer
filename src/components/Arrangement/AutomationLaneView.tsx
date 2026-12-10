@@ -1,6 +1,6 @@
-import { useMemo, useRef, useState, type PointerEvent } from 'react';
-import { SegmentedControl, Select } from '@openjammer/oj-ui';
-import { addressableTrackParams, descriptorForLane, evaluateAutomation } from '../../song/automation';
+import { useMemo, useRef, useState, useSyncExternalStore, type PointerEvent } from 'react';
+import { SegmentedControl, Select, StatusPill } from '@openjammer/oj-ui';
+import { addressableTrackParams, descriptorForLane, evaluateAutomation, subscribeTrackParams, trackParamsRevision } from '../../song/automation';
 import { moveAutomationPoints, setAutomationRange } from '../../song/ops';
 import type { Arrangement, ArrangementTrack, AutomationLane, AutomationPoint } from '../../song/types';
 import { useArrangementStore } from '../../store/arrangementStore';
@@ -12,8 +12,10 @@ export const AUTOMATION_LANE_HEIGHT = 96;
 const LANE_HEIGHT = AUTOMATION_LANE_HEIGHT;
 
 export function AutomationLaneView({ arrangement, track, lane, pxPerTick }: { arrangement: Arrangement; track: ArrangementTrack; lane: AutomationLane; pxPerTick: number }) {
+    // The parameters are the patch's on the core: read again when it is rewired.
+    const revision = useSyncExternalStore(subscribeTrackParams, trackParamsRevision);
     const descriptor = descriptorForLane(arrangement, lane);
-    const params = useMemo(() => addressableTrackParams(arrangement, track), [arrangement, track]);
+    const params = useMemo(() => (revision >= 0 ? addressableTrackParams(arrangement, track) : []), [arrangement, track, revision]);
     const paramGroups = useMemo(() => [...new Set(params.map((param) => param.label.group))], [params]);
     const playheadTick = useArrangementStore((state) => state.playheadTick);
     const fieldRef = useRef<HTMLDivElement>(null);
@@ -44,6 +46,7 @@ export function AutomationLaneView({ arrangement, track, lane, pxPerTick }: { ar
         return lane.interp === 'Linear' ? `L ${x} ${y}` : `H ${x} V ${y}`;
     }).join(' ') : '';
     const live = evaluateAutomation(lane.points, playheadTick, lane.interp) ?? descriptor.default;
+    const off = lane.state === 'Off';
     return (
         <>
             <div className="arrangement-automation__header">
@@ -53,13 +56,16 @@ export function AutomationLaneView({ arrangement, track, lane, pxPerTick }: { ar
                 }}>
                     {paramGroups.map((group) => <optgroup key={group} label={group}>{params.filter((param) => param.label.group === group).map((param) => <option key={`${param.ref}:${param.id}`} value={`${param.ref}:${param.id}`}>{param.label.name}</option>)}</optgroup>)}
                 </Select>
-                <span className="arrangement-automation__value">{live.toFixed(descriptor.unit === 'dB' ? 1 : 2)}{descriptor.unit === 'dB' ? ' dB' : ''}</span>
+                {/* A lane that is not heard says why in a word on a tinted pill, where its value would be; the rest is its hover hint. Off says so on its own switch. */}
+                {descriptor.status
+                    ? <StatusPill status="warn" className="arrangement-automation__status" title={descriptor.status}>{descriptor.status.split(':')[0]}</StatusPill>
+                    : <span className="arrangement-automation__value">{live.toFixed(descriptor.unit === 'dB' ? 1 : 2)}{descriptor.unit === 'dB' ? ' dB' : ''}</span>}
                 <SegmentedControl className="arrangement-automation__state" aria-label={`${descriptor.label.name} automation state`} value={lane.state ?? 'Play'} options={[{ value: 'Off', label: 'Off' }, { value: 'Play', label: 'Play' }]} onChange={(state) => useArrangementStore.getState().apply({ kind: 'setAutomationLaneState', laneId: lane.id!, state })} />
                 <SegmentedControl className="arrangement-automation__interp" aria-label={`${descriptor.label.name} interpolation`} value={lane.interp ?? 'Discrete'} options={[{ value: 'Discrete', label: 'Step' }, { value: 'Linear', label: 'Linear' }]} onChange={(interp) => useArrangementStore.getState().apply({ kind: 'setAutomationLaneInterp', laneId: lane.id!, interp })} />
             </div>
             <div
                 ref={fieldRef}
-                className="arrangement-automation__field"
+                className={`arrangement-automation__field${off ? ' is-off' : ''}`}
                 onDoubleClick={(event) => {
                     if ((event.target as HTMLElement).closest('.arrangement-automation__point')) return;
                     useArrangementStore.getState().apply({ kind: 'setAutomationPoint', laneId: lane.id!, point: { tick: tickAt(event), value: valueAt(event.clientY) } });

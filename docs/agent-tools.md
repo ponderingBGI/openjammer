@@ -221,10 +221,12 @@ answered by the run of its own call. What changes shape:
   (`transportError`), not in the tool's answer. Its history entry is the
   timeline's own, not labelled `Agent: …`, except when it starts the first song
   of a patch: the new song and the edit are one step `Agent: edit timeline`, and
-  the person's earlier history stays. Verbs and operations the core's song does
-  not hold (track gain and pan, clip gain, envelopes and fades, automation) are
-  refused before anything changes, also inside a `compound`.
-  `describe_arrangement` lists what the core's song does not have yet.
+  the person's earlier history stays. A verb the core's song does not hold (a
+  gain envelope drawn inside a clip) is refused before anything changes, also
+  inside a `compound`. Automation lanes are the song's: a lane moves its track's
+  gain (`<track ref>:output:gain`, dB) or pan, or an unwired number input
+  (`<node>.<port>`, param 0). `describe_arrangement` lists what the core's song
+  does not have yet and how a lane is named.
 - **Export on the core.** `export_song` asks the engine to render the song
   (`render song ...`, the request File ▸ Export makes) and answers with its
   length, peak, clipped samples, the notes the engine sent and where the file

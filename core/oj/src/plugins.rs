@@ -1246,6 +1246,13 @@ pub fn scan_retrying(
     host: &Path,
     retry: &dyn Fn(&Path) -> bool,
 ) -> Result<Scanned, String> {
+    // A probe loads the plugin's code, which Safe Mode holds back.
+    if crate::native_code_held_back() {
+        return Err(format!(
+            "plugins are {}: a scan would load each one",
+            crate::HELD_BACK_WHY
+        ));
+    }
     // A probe loads the plugin's code, which the locked mode never runs.
     if crate::trust::mode()? == crate::trust::Mode::Locked {
         return Err(
@@ -1623,6 +1630,9 @@ pub enum Status {
     Stopped(String),
     /// Its plugin is not on this computer: a stub.
     Missing,
+    /// Its plugin is here but held back in Safe Mode
+    /// ([`crate::hold_back_native_code`]): a stub, and no host is started.
+    Held,
 }
 
 /// What a plugin's editor did, for the engine to make into ops.
@@ -1828,6 +1838,15 @@ impl Hosts {
                 self.close(node);
             }
             let status = match plugin.file {
+                Some(_) if crate::native_code_held_back() => {
+                    self.notes.push(format!(
+                        "node '{node}' plays without its plugin, which is {}: {}. Its wires, values and state are kept; start the engine without Safe Mode to hear it.",
+                        crate::HELD_BACK_WHY,
+                        plugin.title()
+                    ));
+                    self.latencies.push((node.clone(), 0));
+                    Status::Held
+                }
                 Some(_) => Status::Fresh,
                 None => {
                     self.notes.push(format!(
@@ -1908,6 +1927,10 @@ impl Hosts {
     /// Open a node's plugin in the host of its file, starting the host if
     /// there is none.
     fn open(&mut self, node: &str, sample_rate: f32) -> Result<(), String> {
+        // Every host is started here: in Safe Mode none is.
+        if crate::native_code_held_back() {
+            return Err(format!("its plugin is {}", crate::HELD_BACK_WHY));
+        }
         let program = host_program()?;
         let n = self.nodes.get_mut(node).ok_or("no such node")?;
         let file = n.plugin.file.clone().ok_or("missing")?;
@@ -2164,6 +2187,13 @@ impl Hosts {
                 n.plugin.title()
             ));
         };
+        if n.status == Status::Held {
+            return Err(format!(
+                "node '{node}' cannot start: its plugin is {} ({})",
+                crate::HELD_BACK_WHY,
+                n.plugin.title()
+            ));
+        }
         if let Some(mut process) = self.processes.remove(&file) {
             process.end();
         }
@@ -2183,7 +2213,7 @@ impl Hosts {
             process.end();
         }
         for n in self.nodes.values_mut() {
-            if n.plugin.file.is_some() {
+            if n.plugin.file.is_some() && n.status != Status::Held {
                 n.status = Status::Fresh;
                 n.region = None;
             }
@@ -2210,6 +2240,7 @@ impl Hosts {
                         Status::Running => "running",
                         Status::Stopped(_) => "stopped",
                         Status::Missing => "missing",
+                        Status::Held => "held",
                     },
                     n.latency,
                     n.blocks,
@@ -2219,6 +2250,7 @@ impl Hosts {
                     oj_core::Const::Text(match &n.status {
                         Status::Stopped(why) => why.clone(),
                         Status::Missing => format!("Missing: {}", n.plugin.title()),
+                        Status::Held => format!("Held back in Safe Mode: {}", n.plugin.title()),
                         _ => n.plugin.title(),
                     })
                 )
@@ -2348,7 +2380,7 @@ impl Hosts {
                     return silence(step, io);
                 }
             }
-            Status::Stopped(_) | Status::Missing => return silence(step, io),
+            Status::Stopped(_) | Status::Missing | Status::Held => return silence(step, io),
         }
         // The state the patch gives the plugin, when it changed.
         let n = &self.nodes[node];
@@ -2620,6 +2652,7 @@ fn describe(status: &Status) -> String {
         Status::Running => "running".to_string(),
         Status::Stopped(why) => format!("stopped: {why}"),
         Status::Missing => "its plugin is missing here".to_string(),
+        Status::Held => format!("its plugin is {}", crate::HELD_BACK_WHY),
     }
 }
 

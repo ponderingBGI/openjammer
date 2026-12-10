@@ -123,3 +123,9 @@
     color: var(--text-muted);
     font-size: var(--text-sm);
 }
+
+/* Safe Mode holds the plugin back: one pill, the why on hover. */
+.core-plugin-face__held {
+    align-self: flex-start;
+    cursor: help;
+}
