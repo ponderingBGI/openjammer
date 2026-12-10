@@ -3,8 +3,9 @@
  * kind: what `shownOutputs` (`coreControllers.ts`) does for a `midi.in`'s
  * mapped outputs and `pluginFaceParams` for a plugin's parameters, for the
  * inputs of a built-in kind whose number of useful inputs follows what the
- * engine says (a looper's mute of a layer it does not have) or what the node
- * holds (a sampler's next zone, once the one before it has a sample).
+ * engine says (a looper's mute of a layer it does not have), or whose card
+ * sets them itself (a sampler's zones, a voice's envelope): there a socket
+ * is only a way to wire one.
  *
  * The rule only says what a kind would hide. The card always shows an input
  * a wire feeds, and every input while a wire is being dragged, so a
@@ -33,7 +34,23 @@ export interface InputRule {
     hiddenAtFirst: readonly string[];
 }
 
-const SAMPLER_INPUTS: ReadonlyMap<string, number> = new Map(Array.from({ length: 8 }, (_, i) => [[`zone${i + 1}`, i + 1], [`root${i + 1}`, i + 1]] as const).flat());
+/**
+ * A rule for a card whose panel and dials set the inputs: their sockets show
+ * only when wired, or while a wire is dragged (`NodeWrapper.tsx`), and those
+ * in `keep` always. An input the kind gains later shows.
+ */
+function setOnTheCard(inputs: readonly string[], keep: readonly string[]): InputRule {
+    const hidden = inputs.filter((input) => !keep.includes(input));
+    return {
+        watch: () => [],
+        shows: (input) => !hidden.includes(input),
+        hiddenAtFirst: hidden,
+    };
+}
+
+const ENVELOPE = ['attack', 'decay', 'sustain', 'release'];
+const PLAYING = ['pedal', 'bend', 'range', 'transpose', 'level'];
+const ZONES = Array.from({ length: 8 }, (_, i) => [`zone${i + 1}`, `root${i + 1}`]).flat();
 
 const LOOPER_MUTES = new Map(Array.from({ length: LOOPER_LAYERS }, (_, i) => [looperMute(i + 1), i + 1]));
 
@@ -48,18 +65,16 @@ export const INPUT_RULES: Readonly<Record<string, InputRule>> = {
         },
         hiddenAtFirst: [...LOOPER_MUTES.keys()],
     },
-    // A zone's sample and root show once the zone before it holds a sample, or
-    // this one holds something: a fresh sampler shows zone 1 alone.
-    'audio.sampler': {
-        watch: () => [],
-        shows: (input, _node, _read, data) => {
-            const zone = SAMPLER_INPUTS.get(input);
-            if (zone === undefined || zone === 1) return true;
-            const holds = (n: number) => Boolean(data[`zone${n}`]) || Number(data[`root${n}`] ?? -1) >= 0;
-            return holds(zone - 1) || holds(zone);
-        },
-        hiddenAtFirst: [...SAMPLER_INPUTS].filter(([, zone]) => zone > 1).map(([input]) => input),
-    },
+    // The Sampler card sets its zones, roots, gain and envelope, and the rest is in More: notes alone.
+    'audio.sampler': setOnTheCard(['notes', ...ZONES, 'loop', 'loop_start', 'loop_end', ...ENVELOPE, ...PLAYING], ['notes']),
+    // The picker sets the family, the dials the rest.
+    'audio.voice': setOnTheCard(['notes', 'family', ...ENVELOPE, ...PLAYING], ['notes']),
+    // The picker sets the bank and preset, the font's row its bytes, the dials the rest.
+    'audio.soundfont': setOnTheCard(['notes', 'font', 'bank', 'preset', ...PLAYING], ['notes']),
+    // Record and Stop fire start and stop, a dial sets the seconds; the gate is there to be wired.
+    'audio.recorder': setOnTheCard(['audio', 'start', 'stop', 'gate', 'seconds'], ['audio']),
+    // Its channel is a dial on the card.
+    'audio.in': setOnTheCard(['channel'], []),
 };
 
 /** How many inputs a fresh node of a kind hides, for the page's own layout to size its card. */

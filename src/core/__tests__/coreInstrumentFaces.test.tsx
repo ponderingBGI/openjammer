@@ -27,9 +27,10 @@ import { useCoreRuntime } from '../coreRuntime';
 import { CoreSession } from '../CoreSession';
 import { _resetCoreModeForTests } from '../coreSwitch';
 import { CoreValueHub } from '../coreValues';
+import { panelShows } from '../liveFaces';
 import { CORE_PLUGIN_PREFIX, genericDefinition } from '../projection';
 import { printConst, type Kind } from '../protocol';
-import { inputShown } from '../shownInputs';
+import { hiddenInputCount, inputShown } from '../shownInputs';
 import { FakeEngine } from './fakeEngine';
 import shipped from './fixtures/kinds.json';
 
@@ -170,23 +171,38 @@ describe('the Sampler card on an audio.sampler', () => {
         expect(screen.getByRole('slider', { name: /RELEASE/ }).getAttribute('aria-disabled')).toBe('true');
     });
 
-    it('leaves no second dial or well on the generic face below for what the card draws', async () => {
-        await served(['node smp audio.sampler']);
+    it('leaves no second dial or well below for what the card draws, and folds the rarely turned dials under More', async () => {
+        await served(['node smp audio.sampler loop=1 bend=0.5']);
         const kind = kindOf('audio.sampler');
         render(<CoreFace node={node('smp')} manifest={manifestForDynamic(`${CORE_PLUGIN_PREFIX}${kind.id}`, genericDefinition(kind))} kind={kind} />);
-        const names = screen.queryAllByRole('slider').map((slider) => slider.getAttribute('aria-label') ?? slider.textContent ?? '');
-        for (const drawn of ['root1', 'level', 'attack', 'release']) expect(names.some((name) => name.includes(drawn))).toBe(false);
-        expect(names.some((name) => name.includes('transpose'))).toBe(true);
+        const names = () => screen.queryAllByRole('slider').map((slider) => slider.getAttribute('aria-label') ?? slider.textContent ?? '');
+        for (const drawn of ['root1', 'level', 'attack', 'release', 'transpose', 'loop']) expect(names().some((name) => name.includes(drawn))).toBe(false);
         expect(document.querySelectorAll('[data-core-blob]')).toHaveLength(0);
+        // Closed at first, and it says how many are not at their default.
+        const more = screen.getByRole('button', { name: /More · 2 changed/ });
+        expect(more.getAttribute('aria-expanded')).toBe('false');
+        fireEvent.click(more);
+        for (const folded of ['loop', 'loop_start', 'loop_end', 'pedal', 'bend', 'range', 'transpose']) expect(names().some((name) => name.includes(folded))).toBe(true);
+        expect(names().some((name) => name.includes('attack'))).toBe(false);
     });
 
-    it('shows a zone\'s sockets once the zone before it holds a sample', () => {
-        expect(inputShown('audio.sampler', 'smp', 'zone1', () => undefined, {})).toBe(true);
-        expect(inputShown('audio.sampler', 'smp', 'zone2', () => undefined, {})).toBe(false);
-        expect(inputShown('audio.sampler', 'smp', 'root2', () => undefined, { zone1: `blob:${A}` })).toBe(true);
-        expect(inputShown('audio.sampler', 'smp', 'zone3', () => undefined, { zone1: `blob:${A}` })).toBe(false);
-        expect(inputShown('audio.sampler', 'smp', 'zone3', () => undefined, { root3: 60 })).toBe(true);
-        expect(inputShown('audio.sampler', 'smp', 'level', () => undefined, {})).toBe(true);
+    it('shows only the notes socket, the rest once wired or while a wire is dragged', () => {
+        const read = () => undefined;
+        expect(inputShown('audio.sampler', 'smp', 'notes', read)).toBe(true);
+        for (const input of ['zone1', 'root1', 'zone2', 'level', 'attack', 'loop', 'transpose']) expect(inputShown('audio.sampler', 'smp', input, read, { zone1: `blob:${A}` })).toBe(false);
+        expect(inputShown('audio.voice', 'v', 'notes', read)).toBe(true);
+        for (const input of ['family', 'transpose', 'attack', 'decay', 'sustain', 'release', 'pedal', 'bend', 'range', 'level']) expect(inputShown('audio.voice', 'v', input, read)).toBe(false);
+        expect(inputShown('audio.soundfont', 'sf', 'preset', read)).toBe(false);
+        expect(inputShown('audio.recorder', 'rec', 'audio', read)).toBe(true);
+        for (const input of ['start', 'stop', 'gate', 'seconds']) expect(inputShown('audio.recorder', 'rec', input, read)).toBe(false);
+        expect(inputShown('audio.in', 'mic', 'channel', read)).toBe(false);
+        expect(hiddenInputCount('audio.sampler')).toBe(28);
+    });
+
+    it('reads out no output the card already shows: the recorder\'s take, recording and length, the microphone\'s level', () => {
+        for (const output of ['take', 'recording', 'length']) expect(panelShows('audio.recorder', output)).toBe(true);
+        for (const output of ['peak', 'rms']) expect(panelShows('audio.in', output)).toBe(true);
+        expect(panelShows('audio.looper', 'state')).toBe(false);
     });
 });
 

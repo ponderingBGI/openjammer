@@ -17,9 +17,9 @@
  *   what is inside groups is put under its holder by `coreGroups.ts`.
  */
 
-import { liveFaceOf, panelDraws } from './liveFaces';
+import { folded, liveFaceOf, panelDraws, panelShows } from './liveFaces';
 import { hiddenOutputCount, shownOutputs } from './coreControllers';
-import { hiddenAtFirst, hiddenInputCount } from './shownInputs';
+import { hiddenInputCount } from './shownInputs';
 import type { Connection, ConnectionType, GraphNode, NodeCategory, NodeDefinition, NodeType, PortDefinition, Position } from '../engine/types';
 import type { ParamDecl } from '../engine/manifest';
 import { AI_MANIFEST_PARAMS_KEY } from '../engine/dynamicRegistry';
@@ -323,7 +323,8 @@ const MANY_DIALS = 24;
 
 /** The height of the live outputs list under a face (`CoreOutputs`). */
 function outputsHeight(kind: Kind | undefined): number {
-    const shown = (kind?.out.filter((port) => port.flow === 'value').length ?? 0) - (kind ? hiddenOutputCount(kind) : 0);
+    // What a live panel shows itself has no readout (`PANEL_OUTPUTS`).
+    const shown = (kind?.out.filter((port) => port.flow === 'value' && !panelShows(kind.id, port.name)).length ?? 0) - (kind ? hiddenOutputCount(kind) : 0);
     return shown ? 14 + 22 * shown : 0;
 }
 
@@ -338,11 +339,13 @@ function genericHeight(kind: Kind): number {
     const hidden = hiddenInputCount(kind.id);
     // What the live panel draws itself has no dial or row below it (`PANEL_INPUTS`).
     const own = kind.in.filter((port) => !panelDraws(kind.id, port.name));
-    const dials = Math.min(MANY_DIALS, own.filter((port) => isNumberInput(port) && !hiddenAtFirst(kind.id, port.name)).length);
+    // What is behind More is one button until it is opened (`FOLDED_INPUTS`).
+    const dials = Math.min(MANY_DIALS, own.filter((port) => isNumberInput(port) && !folded(kind.id, port.name)).length);
+    const more = own.some((port) => folded(kind.id, port.name)) ? 32 : 0;
     const rows = own.filter((port) => isTextInput(port) || isColourInput(port) || isBytesInput(port)).length;
     // Trigger buttons wrap, about four to a row of a 200 px card.
     const triggers = Math.ceil(triggerInputs(kind).length / 4);
-    return 40 + 32 * Math.max(1, kind.in.length - hidden, kind.out.length - hiddenOutputCount(kind)) + 95 * Math.ceil(dials / 3) + 36 * rows + 32 * triggers + outputsHeight(kind) + 24;
+    return 40 + 32 * Math.max(1, kind.in.length - hidden, kind.out.length - hiddenOutputCount(kind)) + 95 * Math.ceil(dials / 3) + 36 * rows + 32 * triggers + outputsHeight(kind) + more + 24;
 }
 
 function sizeOf(model: CoreModel, id: string): { width: number; height: number } {

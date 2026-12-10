@@ -21,11 +21,11 @@ export const LIVE_FACES: Readonly<Record<string, LiveFace>> = {
     'midi.in': { extraHeight: 300, width: 300 },
     'audio.poly': { extraHeight: 40 },
     'audio.voice': { extraHeight: 80 },
-    'audio.sampler': { extraHeight: 620, width: 280 },
+    'audio.sampler': { extraHeight: 560, width: 280 },
     'audio.soundfont': { extraHeight: 80 },
     'audio.string': { extraHeight: 40 },
     'audio.sample': { extraHeight: 104, width: 240 },
-    'audio.in': { extraHeight: 96, width: 220 },
+    'audio.in': { extraHeight: 170, width: 220 },
     'audio.recorder': { extraHeight: 190, width: 220 },
     'audio.looper': { extraHeight: 150, width: 240 },
 };
@@ -76,4 +76,33 @@ export const PANEL_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
 /** Whether a kind's live panel draws an input itself. */
 export function panelDraws(kind: string, port: string): boolean {
     return PANEL_INPUTS[kind]?.has(port) ?? false;
+}
+
+/**
+ * Outputs a live panel already shows, by kind, so the readouts under the
+ * face do not say them again: a recorder's take, its recording and its
+ * length (the takes list, the Record button and the clock), what the engine
+ * hears (the Microphone's meter and dB). Their sockets stay, to be wired.
+ */
+export const PANEL_OUTPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
+    'audio.recorder': new Set(['take', 'recording', 'length']),
+    'audio.in': new Set(['peak', 'rms']),
+};
+
+/** Whether a kind's live panel shows an output itself. */
+export function panelShows(kind: string, port: string): boolean {
+    return PANEL_OUTPUTS[kind]?.has(port) ?? false;
+}
+
+/**
+ * Inputs a kind's face keeps behind More, closed at first: the ones a player
+ * seldom turns, so the card is the instrument and not its every setting.
+ */
+export const FOLDED_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
+    'audio.sampler': new Set(['loop', 'loop_start', 'loop_end', 'pedal', 'bend', 'range', 'transpose']),
+};
+
+/** Whether a kind's face keeps an input behind More. */
+export function folded(kind: string, port: string): boolean {
+    return FOLDED_INPUTS[kind]?.has(port) ?? false;
 }
