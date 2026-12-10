@@ -799,7 +799,10 @@ test.describe('W6-E2E §7 — transport', () => {
         const record = page.locator('.oj-transport__record');
 
         await expect(record).toBeDisabled();
-        await expect(record).toHaveAttribute('title', /arm a track first/i);
+        await expect(record).toHaveAccessibleDescription(/arm a track first/i);
+        // The reason reaches a pointer too, in the one hint bubble.
+        await record.hover({ force: true });
+        await expect(page.locator('.oj-hint')).toContainText(/arm a track first/i);
         await record.click({ force: true });
 
         await expect(page.getByRole('dialog')).toHaveCount(0);

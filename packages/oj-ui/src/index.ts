@@ -180,6 +180,7 @@ export { Meter } from './components/Meter/Meter';
 export type { MeterProps, MeterHandle } from './components/Meter/Meter';
 
 export { TransportPill } from './components/TransportPill/TransportPill';
+export { TRANSPORT_HINTS, type TransportHints } from './components/TransportPill/transportHints';
 export type {
     TransportPillProps,
     TransportRecord,

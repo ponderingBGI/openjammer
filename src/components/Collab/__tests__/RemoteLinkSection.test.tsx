@@ -83,7 +83,7 @@ describe('Across computers', () => {
         useCoreRemote.setState({ setHoldUnpinnedKinds: setHold });
         render(<RemoteLinkSection />);
         const toggle = screen.getByRole('checkbox', { name: /Hold unpinned kinds/ });
-        expect(toggle).toHaveAccessibleDescription(/adds a plugin or a kind this patch does not pin waits for you/);
+        expect(toggle).toHaveAccessibleDescription(/Keeps the other computer from running plugin code on yours/);
         expect((toggle as HTMLInputElement).checked).toBe(true);
         fireEvent.click(toggle);
         expect(setHold).toHaveBeenCalledWith(false);

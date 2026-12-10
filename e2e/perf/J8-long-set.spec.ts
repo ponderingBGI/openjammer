@@ -80,10 +80,10 @@ test.describe('@perf J8 Long Set', () => {
 
         await page.locator('.arrangement-scroll').evaluate((element) => { element.scrollTop = element.scrollHeight * 0.55; });
         const playhead = await traceFrames(page, join(tracesDir, 'playhead.json'), async () => {
-            await page.getByTitle('Play').click();
-            await expect(page.getByTitle('Stop')).toBeVisible();
+            await page.getByRole('group', { name: 'Transport' }).getByRole('button', { name: 'Play', exact: true }).click();
+            await expect(page.getByRole('group', { name: 'Transport' }).getByRole('button', { name: 'Stop', exact: true })).toBeVisible();
             await page.waitForTimeout(5_000);
-            await page.getByTitle('Stop').click();
+            await page.getByRole('group', { name: 'Transport' }).getByRole('button', { name: 'Stop', exact: true }).click();
         });
 
         const summary: PerfSummary = {

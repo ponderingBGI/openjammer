@@ -156,7 +156,7 @@ test.describe('Wave 7b record flow', () => {
         await openPaperSketch(page);
         const before = await page.locator('.arrangement-clip').count();
         await page.getByRole('button', { name: /Arm .* for MIDI recording/i }).first().click();
-        await page.getByTitle('Record').click();
+        await page.getByRole('group', { name: 'Transport' }).getByRole('button', { name: 'Record', exact: true }).click();
         await page.evaluate(() => window.dispatchEvent(new CustomEvent('openjammer:test-live-note', { detail: { note: 60, velocity: 104, on: true, tick: 120 } })));
         await page.evaluate(() => window.dispatchEvent(new CustomEvent('openjammer:test-live-note', { detail: { note: 60, velocity: 0, on: false, tick: 480 } })));
         /*
@@ -172,7 +172,7 @@ test.describe('Wave 7b record flow', () => {
          * so this waits for the real transport to pass the note-off.
          */
         await expect(page.getByRole('button', { name: /^Playhead at / })).toHaveAccessibleName(/^Playhead at (?!1\.1(\.|$))/);
-        await page.getByTitle('Stop recording').click();
+        await page.getByRole('group', { name: 'Transport' }).getByRole('button', { name: 'Stop recording', exact: true }).click();
         await expect(page.locator('.arrangement-clip')).toHaveCount(before + 1);
         await expect(page.locator('.arrangement-track').first().locator('.arrangement-clip[aria-label*="1 notes"]')).toHaveCount(1);
         await page.keyboard.press('Control+z');

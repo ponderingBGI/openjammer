@@ -28,6 +28,15 @@ export const HINTS = {
     },
     offline: { hint: 'Offline', explain: 'Everything still works without the internet.' },
 
+    // ── Transport pill ──────────────────────────────────────────────────────
+    transportPlay: { hint: 'Play', explain: 'Starts and stops the transport.' },
+    transportRecord: { hint: 'Record', explain: 'Records onto the armed tracks, from the playhead.' },
+    transportReturn: { hint: 'Return to start', keys: 'Home' },
+    transportLoop: { hint: 'Loop', explain: 'Plays the loop range over and over.' },
+    transportClick: { hint: 'Click', explain: 'The metronome. Hold or right-click it for a count-in.' },
+    transportTempo: { hint: 'Tempo', explain: 'Drag up or down to change it; double-click to type.' },
+    transportPosition: { hint: 'Position', explain: 'Click to type where to jump.' },
+
     // ── Explain mode ────────────────────────────────────────────────────────
     explain: {
         hint: 'Explain',
@@ -60,8 +69,8 @@ export const HINTS = {
     remoteLinked: { hint: 'Linked', explain: 'Edits of the patch and its layout go both ways. Notes you play stay on your computer.' },
     remoteLost: { hint: 'Link lost', explain: 'The other page left or the connection dropped. Invite again to relink.' },
     remoteHold: {
-        hint: 'Hold unknown kinds',
-        explain: 'An edit from the other computer that adds a plugin or a kind this patch does not pin waits for you.',
+        hint: 'Hold unpinned kinds',
+        explain: 'Keeps the other computer from running plugin code on yours until you let that kind through.',
     },
     remoteTravels: {
         hint: 'What travels',
