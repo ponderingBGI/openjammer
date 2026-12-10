@@ -271,6 +271,27 @@ describe('BlobDesk', () => {
         expect(caught).toEqual([1]);
     });
 
+    it('writes the library again when a sound it failed to keep is kept again', async () => {
+        const { world, id } = await desk();
+        const caught: number[] = [];
+        const d = new BlobDesk(world.storage, id, true, () => {}, () => caught.push(1));
+        await d.open();
+        const { bytes: b, hash } = await blob(20);
+        const write = world.storage.writeNote;
+        world.storage.writeNote = async () => {
+            throw new Error('the disk is full');
+        };
+        await d.answer(`keep ${hash} ${b.length}`, { patch: '', lacking: [] });
+        await send(d, hash, b, { patch: '', lacking: [] });
+        expect(world.notes.get(`${id}/library.json`)).toBeUndefined();
+        world.storage.writeNote = write;
+        // The sound is here, so this keep answers at once: it is the list that is written.
+        expect((await d.answer(`keep ${hash} ${b.length}`, { patch: '', lacking: [] }))?.text).toBe(`kept ${hash}\nok`);
+        expect(JSON.parse(world.notes.get(`${id}/library.json`) ?? '[]')).toEqual([hash]);
+        expect(d.behind).toBe(false);
+        expect(caught).toEqual([1]);
+    });
+
     it('writes nothing in a tab that does not hold the project', async () => {
         const { world, id, desk: d } = await desk(false);
         const { bytes: b, hash } = await blob(20);

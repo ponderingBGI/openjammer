@@ -347,9 +347,9 @@ export class BlobDesk {
         return ok(...blobLines(hash, bytes));
     }
 
-    /** Keep a blob for the library from now on. */
+    /** Keep a blob for the library from now on; a list whose write failed is written again. */
     private async remember(hash: string): Promise<void> {
-        if (this.library.has(hash)) return;
+        if (this.library.has(hash) && !this.libraryUnwritten) return;
         this.library.add(hash);
         if (!this.storage || !this.id || !this.writes) return;
         try {
