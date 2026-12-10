@@ -17,9 +17,9 @@ transport plays it. Recording MIDI and audio, loop takes, punch in and out, the 
 count-in work on the core (see "Recording" below), and recorded audio clips play and are
 drawn with their waveform. A clip of sound has its gain and fades on the core (see "Clip
 gain and fades" below), a sound file dropped on a track goes into the song, and the mixer
-works on the core (see "The mixer (on the core)" below). What this page says about
-automation and exporting a finished file is not on the core yet: those controls are hidden or
-disabled there and say so.
+works on the core (see "The mixer (on the core)" below), and so does exporting the song as
+sound. What this page says about automation is not on the core yet: those controls are
+hidden or disabled there and say so.
 
 ### The mixer (on the core)
 

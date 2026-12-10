@@ -20,7 +20,7 @@ import { CoreSession } from '../../core/CoreSession';
 import { _resetCoreModeForTests } from '../../core/coreSwitch';
 import { docFromLines } from '../../core/protocol';
 import { NodeSocket } from '../../core/__tests__/nodeSocket';
-import { _resetCoreToolRuns, AUTHOR_ON_CORE, coreBinding, EXPORT_ON_CORE, runCoreTool } from '../coreTools';
+import { _resetCoreToolRuns, AUTHOR_ON_CORE, coreBinding, runCoreTool } from '../coreTools';
 import { bridgeAnswer } from '../bridgeListener';
 import type { AgentToolCall } from '../types';
 
@@ -316,9 +316,13 @@ describe.skipIf(!OJ)('the agent\'s tools on a served patch', () => {
         expect(hint.data).toMatchObject({ applied: ['latencyMs'], settings: { latencyMs: 40 } });
     });
 
-    it('says why authoring a node and exporting the song are not offered on the core', async () => {
+    it('says why authoring a node is not offered on the core, and asks the engine to export the song', async () => {
         expect(await tool({ name: 'author_code_node', args: { name: 'x', source: 'process = _;' } })).toMatchObject({ ok: false, summary: AUTHOR_ON_CORE });
-        expect(await tool({ name: 'export_song', args: { outPath: '/tmp/x.wav', sampleRate: 48000, bitDepth: '16', format: 'wav', tail: { mode: 'auto' } } })).toMatchObject({ ok: false, summary: EXPORT_ON_CORE });
+        // No song yet: the engine renders nothing and says why, and nothing is written at outPath.
+        const exported = await tool({ name: 'export_song', args: { outPath: join(dir, 'x.wav'), sampleRate: 48000, bitDepth: '16', format: 'wav', tail: { mode: 'auto' } } });
+        expect(exported.ok).toBe(false);
+        expect(exported.summary).toMatch(/^export_song: .*(song|clip|transport)/);
+        expect(existsSync(join(dir, 'x.wav'))).toBe(false);
     });
 
     it('edits the song beside the patch through the timeline, one step of undo, and reads it back', async () => {
