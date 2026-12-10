@@ -1,0 +1,312 @@
+{
+  "version": "1.1.0",
+  "name": "Two takes",
+  "createdAt": "2026-12-10T00:00:00.000Z",
+  "nodes": [
+    {
+      "id": "piano",
+      "type": "instrument",
+      "category": "instruments",
+      "position": {
+        "x": 0,
+        "y": 0
+      },
+      "data": {
+        "offsets": {
+          "input-1": 0
+        },
+        "activeInputs": [
+          "input-1"
+        ],
+        "instrumentId": "gm-electric-piano-1"
+      },
+      "ports": [
+        {
+          "id": "bundle-in",
+          "name": "Bundle",
+          "type": "control",
+          "direction": "input",
+          "isBundled": true
+        },
+        {
+          "id": "pedal",
+          "name": "Pedal",
+          "type": "control",
+          "direction": "input"
+        },
+        {
+          "id": "audio-out",
+          "name": "Out",
+          "type": "audio",
+          "direction": "output"
+        }
+      ]
+    },
+    {
+      "id": "spk",
+      "type": "speaker",
+      "category": "output",
+      "position": {
+        "x": 220,
+        "y": 0
+      },
+      "data": {
+        "volume": 1,
+        "isMuted": false,
+        "deviceId": "default"
+      },
+      "ports": [
+        {
+          "id": "audio-in",
+          "name": "In",
+          "type": "audio",
+          "direction": "input",
+          "position": {
+            "x": 0,
+            "y": 0.5
+          }
+        }
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "c0",
+      "sourceNodeId": "piano",
+      "sourcePortId": "audio-out",
+      "targetNodeId": "spk",
+      "targetPortId": "audio-in",
+      "type": "audio"
+    }
+  ],
+  "arrangement": {
+    "name": "Two takes",
+    "schemaVersion": 2,
+    "tempoBpm": 92,
+    "ppq": 960,
+    "timeSignature": [
+      3,
+      4
+    ],
+    "graph": {
+      "nodes": [
+        {
+          "ref": "out",
+          "type": "speaker"
+        },
+        {
+          "ref": "lp",
+          "type": "effect",
+          "data": {
+            "effectType": "filter",
+            "params": {
+              "frequency": 1200,
+              "q": 0.9
+            }
+          }
+        },
+        {
+          "ref": "keys-voice",
+          "type": "instrument",
+          "data": {
+            "instrumentId": "gm-electric-piano-1"
+          }
+        },
+        {
+          "ref": "vox-mic",
+          "type": "microphone"
+        }
+      ],
+      "connections": [
+        {
+          "from": "lp",
+          "to": "out"
+        },
+        {
+          "from": "keys-voice",
+          "to": "lp"
+        },
+        {
+          "from": "vox-mic",
+          "to": "out"
+        }
+      ]
+    },
+    "tracks": [
+      {
+        "id": "t-keys",
+        "name": "Keys",
+        "ref": "keys-voice",
+        "clips": [
+          {
+            "id": "keys-a",
+            "sourceId": "src:midi:riff",
+            "startTick": 0,
+            "lengthTick": 5760,
+            "name": "Riff"
+          },
+          {
+            "id": "keys-b",
+            "sourceId": "src:midi:riff",
+            "startTick": 5760,
+            "lengthTick": 5760,
+            "name": "Riff again"
+          }
+        ],
+        "color": "#c8553d",
+        "gainDb": -3,
+        "pan": -0.2,
+        "automation": [
+          {
+            "id": "keys-gain",
+            "ref": "keys-voice:output:gain",
+            "param": 0,
+            "points": [
+              {
+                "tick": 0,
+                "value": -6
+              },
+              {
+                "tick": 5760,
+                "value": 0
+              }
+            ],
+            "interp": "Linear"
+          },
+          {
+            "id": "keys-sweep",
+            "ref": "lp",
+            "param": 1,
+            "points": [
+              {
+                "tick": 0,
+                "value": 400
+              },
+              {
+                "tick": 11520,
+                "value": 4000
+              }
+            ],
+            "interp": "Linear"
+          }
+        ]
+      },
+      {
+        "id": "t-vox",
+        "name": "Vox",
+        "ref": "vox-mic",
+        "clips": [
+          {
+            "id": "vox-take",
+            "sourceId": "src:audio:2a",
+            "startTick": 2880,
+            "lengthTick": 1440,
+            "domain": "samples",
+            "name": "Take 1",
+            "gain": 0.8,
+            "fadeIn": {
+              "lengthTick": 240,
+              "shape": "constantPower"
+            },
+            "fadeOut": {
+              "lengthTick": 480
+            }
+          }
+        ],
+        "color": "#3d7cc8",
+        "pan": 0.3
+      }
+    ],
+    "sources": {
+      "src:audio:2a": {
+        "id": "src:audio:2a",
+        "kind": "audio",
+        "name": "Take 1",
+        "assetId": "2a",
+        "frames": 48000,
+        "sampleRate": 48000,
+        "channels": 1
+      },
+      "src:midi:riff": {
+        "id": "src:midi:riff",
+        "kind": "midi",
+        "name": "Riff",
+        "notes": [
+          {
+            "id": "riff.n0",
+            "tick": 0,
+            "durTick": 600,
+            "pitch": 60,
+            "vel": 90
+          },
+          {
+            "id": "riff.n1",
+            "tick": 720,
+            "durTick": 600,
+            "pitch": 64,
+            "vel": 91
+          },
+          {
+            "id": "riff.n2",
+            "tick": 1440,
+            "durTick": 600,
+            "pitch": 67,
+            "vel": 92
+          },
+          {
+            "id": "riff.n3",
+            "tick": 2160,
+            "durTick": 600,
+            "pitch": 72,
+            "vel": 93
+          },
+          {
+            "id": "riff.n4",
+            "tick": 2880,
+            "durTick": 600,
+            "pitch": 67,
+            "vel": 94
+          },
+          {
+            "id": "riff.n5",
+            "tick": 3600,
+            "durTick": 600,
+            "pitch": 64,
+            "vel": 95
+          },
+          {
+            "id": "riff.n6",
+            "tick": 4320,
+            "durTick": 600,
+            "pitch": 62,
+            "vel": 96
+          },
+          {
+            "id": "riff.n7",
+            "tick": 5040,
+            "durTick": 600,
+            "pitch": 59,
+            "vel": 97
+          }
+        ],
+        "lengthTick": 5760
+      }
+    },
+    "locations": [
+      {
+        "id": "verse",
+        "name": "Verse",
+        "kind": "mark",
+        "startTick": 2880
+      },
+      {
+        "id": "loop",
+        "name": "Loop",
+        "kind": "loop",
+        "startTick": 0,
+        "endTick": 5760
+      }
+    ],
+    "idCounter": 0
+  }
+}

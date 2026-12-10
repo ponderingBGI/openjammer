@@ -23,8 +23,9 @@
  *   its kind, its values and every wire into or out of it;
  * - a value (`set`, `unset`): that input's constant, and the node's kind;
  * - a wire (`wire`, `unwire`): what that input listens to;
- * - each of these on the layout (`layout ...`) or inside a kind
- *   (`inside <kind> ...`) on that document;
+ * - each of these on the layout (`layout ...`), on the song beside the patch
+ *   (`song ...`, an import's) or inside a kind (`inside <kind> ...`) on that
+ *   document;
  * - a group made or taken apart: the nodes named, and for a group made, the
  *   patch inside its kind, which another page may edit while it is there;
  * - a port of a kind made of a patch, added, changed or taken away
@@ -52,6 +53,8 @@ export interface Told {
 export interface GuardModel {
     patch: CoreDoc;
     layout: CoreDoc;
+    /** The song beside the patch, as the session last read it; none when it was never read. */
+    song?: CoreDoc;
     insides: ReadonlyMap<string, { patch: CoreDoc; layout: CoreDoc }>;
     kinds: ReadonlyMap<string, Kind>;
     /** How much was told of `inside <kind>` or `ports <kind>` (`CoreSession.toldOf`). */
@@ -85,6 +88,8 @@ interface Parsed {
     /** What the line touches, as keys. */
     keys: string[];
     written: Written;
+    /** The output a wire line wires from: its node's parts hold that wire too. */
+    from?: string;
 }
 
 function parseLine(line: string): Parsed | null {
@@ -99,9 +104,10 @@ function parseLine(line: string): Parsed | null {
         if (port) return { scope, doc: 'kind', keys: [key(scope, 'kind', 'port', `${port[1]} ${port[2]}`)], written: none() };
     }
     let doc = 'patch';
-    if (rest.startsWith('layout ')) {
-        doc = 'layout';
-        rest = rest.slice('layout '.length);
+    const prefix = /^(layout|song) /.exec(rest);
+    if (prefix && !(scope && prefix[1] === 'song')) {
+        doc = prefix[1]!;
+        rest = rest.slice(prefix[0].length);
     }
     const group = /^group (\S+) (.+)$/.exec(rest);
     const ungroup = /^ungroup (\S+)$/.exec(rest);
@@ -129,7 +135,7 @@ function parseLine(line: string): Parsed | null {
             return { scope, doc, keys: [key(scope, doc, 'set', op.ref)], written: { parts: new Set([`s:${op.ref}`]), whole: new Set() } };
         case 'wire':
         case 'unwire':
-            return { scope, doc, keys: [key(scope, doc, 'wire', op.to)], written: { parts: new Set([`w:${op.to}`]), whole: new Set() } };
+            return { scope, doc, keys: [key(scope, doc, 'wire', op.to)], written: { parts: new Set([`w:${op.to}`]), whole: new Set() }, ...(op.op === 'wire' ? { from: op.from } : {}) };
     }
     return null;
 }
@@ -164,8 +170,16 @@ function ofNode(part: string, value: string, id: string): boolean {
     return part.startsWith('w:') && (nodeOf(ref) === id || nodeOf(value) === id);
 }
 
+/** One node's parts (see {@link ofNode}), read from the node and the wires alone, not the whole document. */
 function nodeParts(doc: CoreDoc, id: string): Parts {
-    return new Map([...partsOf(doc)].filter(([part, value]) => ofNode(part, value, id)));
+    const parts: Parts = new Map();
+    const node = doc.nodes.get(id);
+    if (node) {
+        parts.set(`k:${id}`, node.kind);
+        for (const [port, value] of node.sets) parts.set(`s:${id}.${port}`, value);
+    }
+    for (const [to, from] of doc.wires) if (nodeOf(to) === id || nodeOf(from) === id) parts.set(`w:${to}`, from);
+    return parts;
 }
 
 function writeParts(parts: Parts): string {
@@ -215,6 +229,7 @@ export function holds(model: GuardModel, thing: string): string {
 }
 
 function docOf(model: GuardModel, scope: string, doc: string): CoreDoc | null {
+    if (doc === 'song') return scope ? null : model.song ?? null;
     const docs = scope ? model.insides.get(scope) : model;
     if (!docs) return null;
     return doc === 'layout' ? docs.layout : docs.patch;
@@ -273,6 +288,16 @@ export function noteTaken(model: GuardModel, noted: Map<string, string>, line: s
     const written = new Map<string, Written>();
     const fresh = new Set<string>();
     const ports = new Set<string>();
+    /**
+     * The nodes whose parts the line or its undo may write, by document: a
+     * node written whole, the node of each value or wire written, and the
+     * node each wire comes from, in the line and in its undo (which wires
+     * back what a line took away). Every other node noted holds what it was
+     * noted as, so it is not looked at again: an import of thousands of
+     * notes would otherwise read every note again for each one answered.
+     */
+    const nodes = new Map<string, Set<string>>();
+    let wiresUnknown = false;
     for (const [index, one] of [line, ...undo].entries()) {
         const parsed = parseLine(one);
         if (!parsed) continue;
@@ -286,6 +311,13 @@ export function noteTaken(model: GuardModel, noted: Map<string, string>, line: s
         for (const part of parsed.written.parts) was.parts.add(part);
         for (const id of parsed.written.whole) was.whole.add(id);
         written.set(at, was);
+        const ids = nodes.get(at) ?? new Set();
+        for (const id of parsed.written.whole) ids.add(id);
+        for (const part of parsed.written.parts) ids.add(nodeOf(part.slice(2)));
+        if (parsed.from) ids.add(nodeOf(parsed.from));
+        nodes.set(at, ids);
+        // A wire taken away with no undo said to name where it came from.
+        if (index === 0 && /^unwire /.test(one.replace(/^(inside \S+ )?(layout |song )?/, '')) && !undo.length) wiresUnknown = true;
     }
     for (const thing of fresh) if (!noted.has(thing)) noted.set(thing, holds(model, thing));
     for (const [thing, was] of noted) {
@@ -306,6 +338,7 @@ export function noteTaken(model: GuardModel, noted: Map<string, string>, line: s
         if (!by || !d || was === '?') continue;
         if (what === 'node') {
             if (by.whole.has(name)) noted.set(thing, holds(model, thing));
+            else if (!wiresUnknown && !nodes.get(`${scope}${SEP}${doc}`)?.has(name)) continue;
             else {
                 const next = updateParts(was === '-' ? new Map() : readParts(was), nodeParts(d, name), by, (part, value) => ofNode(part, value, name));
                 noted.set(thing, writeParts(next) || '-');
@@ -359,8 +392,10 @@ export function settle(model: GuardModel, noted: Map<string, string>): boolean {
 
 /**
  * What must be read before an undo can be checked (`inside <kind>`, `ports
- * <kind>`): a kind or an inside told more of since it was last read, or an
- * inside not read here any more (the engine came back, the files reloaded).
+ * <kind>`, `song`): a kind or an inside told more of since it was last read,
+ * an inside not read here any more (the engine came back, the files
+ * reloaded), or the song beside the patch reloaded from its file and not
+ * read again yet.
  */
 export function unreadSince(model: GuardModel, noted: Map<string, string>): string[] {
     settle(model, noted);
@@ -371,6 +406,8 @@ export function unreadSince(model: GuardModel, noted: Map<string, string>): stri
         const [scope, doc, what] = thing.split(SEP) as [string, string, string];
         if (now.startsWith(TOLD) && now !== was) reads.add(toldName(scope, what));
         else if (now === '?' && scope && doc !== 'kind') reads.add(`inside ${scope}`);
+        // The song beside the patch, changed in its file and not read again since.
+        else if (now === '?' && !scope && doc === 'song' && !model.song) reads.add('song');
     }
     return [...reads];
 }
@@ -417,6 +454,7 @@ export function describeThing(thing: string): string {
     }
     const where = scope ? ` inside ${scope}` : '';
     if (doc === 'layout') return `where ${nodeOf(name ?? '')} is${where}`;
+    if (doc === 'song') return what === 'wire' ? `the song's ${name}` : `the song's ${nodeOf(name ?? '')}`;
     if (what === 'node') return `${name}${where}`;
     if (what === 'set') return `${name}${where}`;
     return `the wire into ${name}${where}`;

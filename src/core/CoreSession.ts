@@ -344,6 +344,11 @@ export class CoreSession {
      * read with {@link loadSong}, kept current by `song` events.
      */
     song: CoreDoc = emptyDoc();
+    /**
+     * Whether {@link song} is what the engine holds: false from a `song
+     * reloaded` (the file changed under it) until the song is read again.
+     */
+    songCurrent = true;
     kinds = new Map<string, Kind>();
     /** The insides of kinds made of a patch this session read (`inside <kind>`), kept current by `inside` events. */
     readonly insides = new Map<string, CoreInside>();
@@ -599,6 +604,7 @@ export class CoreSession {
             }
             case 'song': {
                 if (rest === 'reloaded') {
+                    this.songCurrent = false;
                     this.emit('songReloaded');
                     return;
                 }
@@ -837,8 +843,8 @@ export class CoreSession {
     }
 
     /**
-     * Apply ops (lines of the patch, or of the layout with a `layout ` prefix) as
-     * ONE edit. They are asked for one after another; when the engine refuses one,
+     * Apply ops (lines of the patch, of the layout with a `layout ` prefix, or of
+     * the song beside the patch with a `song ` prefix) as ONE edit. They are asked for one after another; when the engine refuses one,
      * those before it are taken back, so a refused edit leaves the patch as it
      * was (`run` in `canvas.js`). The answer's undo lines are prefixed the same
      * way and ordered last first, ready to be asked for as an edit of their own.
@@ -872,9 +878,10 @@ export class CoreSession {
         };
         for (const line of lines) {
             const whole = isWholeEditLine(line);
-            const layout = !whole && line.startsWith('layout ');
-            if (!whole && !isOpLine(layout ? line.slice('layout '.length) : line)) return refused([`not an op: ${line}`]);
-            const undoOfLine = (answer: CoreAnswer) => answer.lines.filter((l) => l.head === 'undo').map((l) => (layout ? `layout ${l.rest}` : l.rest));
+            // An op of the layout or of the song is answered, and taken back, like one of the patch.
+            const prefix = whole ? '' : (/^(layout|song) /.exec(line)?.[0] ?? '');
+            if (!whole && !isOpLine(line.slice(prefix.length))) return refused([`not an op: ${line}`]);
+            const undoOfLine = (answer: CoreAnswer) => answer.lines.filter((l) => l.head === 'undo').map((l) => `${prefix}${l.rest}`);
             const answer = await this.ask(line, (heard) => {
                 if (heard.ok) taken?.(line, undoOfLine(heard));
             });
@@ -952,6 +959,7 @@ export class CoreSession {
             if (!heard.ok) return;
             read = docFromLines(heard.lines.filter((l) => l.head === 'at').map((l) => l.rest));
             this.song = read;
+            this.songCurrent = true;
         });
         return answer.ok ? read : null;
     }
