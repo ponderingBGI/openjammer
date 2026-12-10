@@ -14,6 +14,13 @@ import { stampsOf, type Stamped } from './webLog';
 export interface ProjectStart {
     /** A new project: the patch it starts with (empty for an empty one). */
     patch?: string;
+    /** And its layout. */
+    layout?: string;
+    /**
+     * A patch made from an old project: taken op by op when it does not load
+     * whole, leaving out (and saying) what the engine refuses.
+     */
+    lenient?: boolean;
     /** A kept project: its log, as `readLog` read it. */
     log?: Stamped;
 }
@@ -43,6 +50,20 @@ function mergeSide(engine: Engine, layout: boolean, lines: readonly string[], pr
     if (dropped) problems.push(`${dropped} kept edit${dropped === 1 ? '' : 's'} of the ${layout ? 'layout' : 'patch'} could not be read`);
 }
 
+/** Load a side whole; when it is refused and `lenient`, op by op, leaving out what is refused. */
+function loadSide(engine: Engine, layout: boolean, text: string, lenient: boolean, problems: string[]): void {
+    const head = layout ? 'layout load' : 'load';
+    const loaded = engine.say(`${head}\n${text}`);
+    if (ok(loaded)) return;
+    if (!lenient) throw new Error(`the patch does not load: ${whys(loaded).join('; ')}`);
+    let dropped = 0;
+    for (const line of text.split('\n')) {
+        if (!line.trim() || line.trim().startsWith('#')) continue;
+        if (!ok(engine.say(layout ? `layout ${line}` : line))) dropped++;
+    }
+    if (dropped) problems.push(`${dropped} line${dropped === 1 ? '' : 's'} of the ${layout ? 'layout' : 'patch'} could not be taken`);
+}
+
 /**
  * Start a project in an engine that knows its kinds. `peer` names this page's
  * edits (letters, digits, `.`, `_`, `-`); `rate` is the page's sample rate.
@@ -56,10 +77,8 @@ export function bootProject(engine: Engine, start: ProjectStart, peer: string, r
         mergeSide(engine, false, start.log.patch, problems);
         mergeSide(engine, true, start.log.layout, problems);
     } else {
-        if (start.patch) {
-            const loaded = engine.say(`load\n${start.patch}`);
-            if (!ok(loaded)) throw new Error(`the patch does not load: ${whys(loaded).join('; ')}`);
-        }
+        if (start.patch) loadSide(engine, false, start.patch, !!start.lenient, problems);
+        if (start.layout) loadSide(engine, true, start.layout, true, problems);
         // What is loaded becomes this peer's work: the new project's first lines.
         const named = engine.say(`peer ${peer}`);
         if (!ok(named)) throw new Error(whys(named).join('; ') || 'the engine took no peer name');

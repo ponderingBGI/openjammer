@@ -120,7 +120,7 @@ jobs:
             echo "No trustworthy diff -> App on the core runs."
             exit 0
           fi
-          if grep -qE '^(src/|e2e/|e2e-native/|core/|crates/|src-tauri/|packages/|public/|scripts/ci/|\.github/(workflows|actions)/|index\.html$|package\.json$|bun\.lock$|tsconfig[^/]*\.json$|vite\.config\.ts$|vitest\.config\.ts$|playwright\.config\.ts$|rust-toolchain\.toml$|Cargo\.(toml|lock)$)' <<<"$changed"; then
+          if grep -qE '^(src/|e2e/|e2e-native/|core/|crates/|src-tauri/|packages/|public/|scripts/ci/|scripts/(build|check)-core-web\.ts$|vercel\.json$|\.github/(workflows|actions)/|index\.html$|package\.json$|bun\.lock$|tsconfig[^/]*\.json$|vite\.config\.ts$|vitest\.config\.ts$|playwright\.config\.ts$|rust-toolchain\.toml$|Cargo\.(toml|lock)$)' <<<"$changed"; then
             echo "app=true" >> "$GITHUB_OUTPUT"
           else
             echo "app=false" >> "$GITHUB_OUTPUT"
@@ -254,11 +254,20 @@ jobs:
       - name: Build the engine (oj, oj-plughost, test plugins)
         working-directory: core
         run: cargo build -p oj -p oj-plughost -p oj-plugtest
+      # The core for a page (`?core=web`): the engine as one WebAssembly module
+      # and every shipped kind, staged in public/core-web as the site serves
+      # them, then checked as the page checks them (every hash in index.json,
+      # nothing unlisted, the engine compiles). The page's integration file
+      # and e2e/core-web.spec.ts run on it below.
+      - name: Stage the core for a page
+        run: bun run build:core-web --debug
+      - name: Check the staged core against its index
+        run: bun run check:core-web
       - name: Integration tests on the real engine (none may skip)
         shell: bash
         run: |
           set -o pipefail
-          files=(src/core/__tests__/*.integration.test.ts)
+          files=(src/core/__tests__/*.integration.test.ts src/core/web/__tests__/*.integration.test.ts)
           report="${RUNNER_TEMP}/core-integration.json"
           bunx vitest run "${files[@]}" --reporter=verbose --reporter=json --outputFile.json="$report"
           jq -e --argjson files "${#files[@]}" '

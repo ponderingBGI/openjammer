@@ -1,0 +1,278 @@
+/**
+ * The sounds of the page's project: the bytes its `blob:` constants name, kept
+ * in the project's folder under their hash (`webStorage.ts`), and the requests
+ * a served engine answers about them, answered here for the engine in the
+ * page (`blobs`, `keep`, `blob` pieces, `fetch`).
+ *
+ * These are answered on the main thread, not on the audio thread: the bytes
+ * live in the page's files, base64 is the main thread's, and a large sample is
+ * hashed and written without the sound waiting. The door (`webDoor.ts`) asks,
+ * with what the engine says the patch names and lacks at that moment, and
+ * keeps the client's later requests behind the answer, so answers come in the
+ * order they were asked.
+ *
+ * As `oj serve`: only bytes the patch lacks, or bytes a client said it will
+ * keep (`keep`), are taken; each is checked against its hash; `fetch` gives
+ * the bytes of a blob the patch names, and no others. A path is never chosen
+ * by anyone but this file: a blob's file is its hash.
+ */
+
+import { BLOB_MAX, BLOB_PIECE, blobLines, parseBlobRef, sha256Hex } from '../coreLive';
+import { quoteText } from '../protocol';
+import { isBlobHash, type ProjectStorage } from './webStorage';
+
+/** What the engine said, when a request was asked: the patch's text and the hashes it lacks. */
+export interface BlobContext {
+    patch: string;
+    lacking: readonly string[];
+}
+
+/** An answer: its text (last line `ok` or `refused`), bytes for the engine, and lines for every client. */
+export interface BlobAnswer {
+    text: string;
+    give?: { hash: string; bytes: Uint8Array };
+    tell?: string[];
+}
+
+/** The blobs a patch's text names: by hash, with the names and the inputs that name them. */
+export function namedBlobs(patch: string): Map<string, { names: Set<string>; readers: string[] }> {
+    const named = new Map<string, { names: Set<string>; readers: string[] }>();
+    for (const line of patch.split('\n')) {
+        const words = line.trim().split(/\s+/);
+        const add = (reader: string, value: string) => {
+            const ref = parseBlobRef(value);
+            if (!ref) return;
+            const entry = named.get(ref.hash) ?? { names: new Set<string>(), readers: [] };
+            if (ref.name) entry.names.add(ref.name);
+            if (reader && !entry.readers.includes(reader)) entry.readers.push(reader);
+            named.set(ref.hash, entry);
+        };
+        if (words[0] === 'set' && words.length >= 3) add(words[1]!, words[2]!);
+        else if (words[0] === 'node') {
+            for (const word of words.slice(3)) {
+                const eq = word.indexOf('=');
+                if (eq > 0) add(`${words[1]}.${word.slice(0, eq)}`, word.slice(eq + 1));
+            }
+        } else for (const word of words) if (word.startsWith('blob:')) add('', word);
+    }
+    return named;
+}
+
+const refuse = (...why: string[]): BlobAnswer => ({ text: [...why.map((w) => `why ${w}`), 'refused'].join('\n') });
+const ok = (...lines: string[]): BlobAnswer => ({ text: [...lines, 'ok'].join('\n') });
+
+function unbase64(text: string): Uint8Array | null {
+    try {
+        return Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * The project's blobs and the requests about them. Without storage (a page
+ * that may keep no files) the bytes are held for as long as the page lives.
+ */
+export class BlobDesk {
+    private readonly storage: ProjectStorage | null;
+    private readonly id: string | null;
+    /** Whether this tab may write the project's files (not when another tab holds it). */
+    private readonly writes: boolean;
+    /** Hash to size, of every blob the project holds. */
+    private readonly stored = new Map<string, number>();
+    /** Bytes held in memory: what could not be written, or every blob without storage. */
+    private readonly held = new Map<string, Uint8Array>();
+    /** The blobs kept for the library though no input names them. */
+    private readonly library = new Set<string>();
+    /** Blobs a client said it will send to be kept (`keep`). */
+    private readonly keeping = new Set<string>();
+    /** Pieces that came, by hash. */
+    private readonly arriving = new Map<string, { size: number; parts: Uint8Array[]; had: number }>();
+    /** What the project held when it was opened: only these are ever let go, so a sound added since never is. */
+    private readonly found = new Set<string>();
+    /** Called when a blob could not be written: why. */
+    private readonly failed: (why: string) => void;
+
+    constructor(storage: ProjectStorage | null, id: string | null, writes: boolean, failed: (why: string) => void = () => {}) {
+        this.storage = storage;
+        this.id = id;
+        this.writes = writes;
+        this.failed = failed;
+    }
+
+    /** Read what the project holds. */
+    async open(): Promise<void> {
+        if (!this.storage || !this.id) return;
+        for (const [hash, size] of await this.storage.listBlobs(this.id)) {
+            this.stored.set(hash, size);
+            this.found.add(hash);
+        }
+        try {
+            const kept = JSON.parse((await this.storage.readNote(this.id, 'library.json')) || '[]') as unknown;
+            if (Array.isArray(kept)) for (const hash of kept) if (typeof hash === 'string' && isBlobHash(hash)) this.library.add(hash);
+        } catch {
+            // A library that cannot be read keeps nothing from being collected that a version names.
+        }
+    }
+
+    /** Whether the project holds a blob. */
+    has(hash: string): boolean {
+        return this.stored.has(hash) || this.held.has(hash);
+    }
+
+    /** A blob's bytes, checked against its hash; null when the project does not hold them, or they are not these. */
+    async bytes(hash: string): Promise<Uint8Array | null> {
+        const held = this.held.get(hash);
+        if (held) return held;
+        if (!this.storage || !this.id || !this.stored.has(hash)) return null;
+        const bytes = await this.storage.readBlob(this.id, hash);
+        if (!bytes || (await sha256Hex(bytes)) !== hash) return null;
+        return bytes;
+    }
+
+    /** Keep bytes whose hash was checked: in the project's files, or in memory when they cannot be written. */
+    async put(hash: string, bytes: Uint8Array): Promise<void> {
+        // A file of another length under this hash is not these bytes: it is written again.
+        if (this.held.has(hash) || this.stored.get(hash) === bytes.length) return;
+        if (this.storage && this.id && this.writes) {
+            try {
+                await this.storage.writeBlob(this.id, hash, bytes);
+                this.stored.set(hash, bytes.length);
+                return;
+            } catch (error) {
+                this.failed(error instanceof Error ? error.message : String(error));
+            }
+        }
+        this.held.set(hash, bytes);
+    }
+
+    /**
+     * Let go of every blob the project held when it was opened that no kept
+     * version names, nor the library: `names` is every kept version's patch,
+     * the newest of which is the patch as it opened.
+     */
+    async collect(names: readonly string[]): Promise<string[]> {
+        if (!this.storage || !this.id || !this.writes) return [];
+        await this.storage.tidyBlobs(this.id).catch(() => undefined);
+        const wanted = new Set<string>(this.library);
+        for (const text of names) for (const hash of namedBlobs(text).keys()) wanted.add(hash);
+        const gone: string[] = [];
+        for (const hash of [...this.found]) {
+            if (wanted.has(hash) || !this.stored.has(hash)) continue;
+            await this.storage.deleteBlob(this.id, hash);
+            this.stored.delete(hash);
+            this.found.delete(hash);
+            gone.push(hash);
+        }
+        return gone;
+    }
+
+    /** Answer a request about blobs, or null when it is not one. */
+    async answer(line: string, context: BlobContext): Promise<BlobAnswer | null> {
+        const words = line.split(/\s+/);
+        switch (words[0]) {
+            case 'blobs':
+                return words.length === 1 ? this.list(context) : null;
+            case 'keep':
+                return words.length === 3 ? this.keep(words[1]!, words[2]!) : refuse('expected: keep <hash> <size>');
+            case 'blob':
+                return this.piece(words.slice(1), context);
+            case 'fetch':
+                return words.length === 2 ? this.fetch(words[1]!, context) : refuse('expected: fetch <hash>');
+            default:
+                return null;
+        }
+    }
+
+    /** `blobs`: a `stored` line for every blob the patch names and every one the project holds. */
+    private list(context: BlobContext): BlobAnswer {
+        const named = namedBlobs(context.patch);
+        const all = new Set<string>([...named.keys(), ...this.stored.keys(), ...this.held.keys()]);
+        const lines = [...all].sort().map((hash) => {
+            const size = this.stored.get(hash) ?? this.held.get(hash)?.length ?? 0;
+            const where = this.has(hash) ? 'here' : 'missing';
+            const of = named.get(hash);
+            const name = of ? ([...of.names][0] ?? '') : '';
+            const readers = of?.readers.length ? of.readers.join(',') : '-';
+            return `stored ${hash} ${size} ${where} ${quoteText(name)} ${readers}`;
+        });
+        return ok(...lines);
+    }
+
+    private async keep(hash: string, size: string): Promise<BlobAnswer> {
+        if (!isBlobHash(hash)) return refuse(`'${hash}' is not a hash: 64 small hex digits`);
+        const bytes = Number(size);
+        if (!/^\d+$/.test(size)) return refuse('the size is a whole number');
+        if (bytes > BLOB_MAX) return refuse(`${bytes} bytes is more than a blob may hold (${BLOB_MAX} bytes)`);
+        if (this.has(hash)) {
+            await this.remember(hash);
+            return ok(`kept ${hash}`);
+        }
+        this.keeping.add(hash);
+        return ok(`keeping ${hash}`);
+    }
+
+    /** One `blob <hash> <size> <offset> <base64>` piece; the last one checks, keeps and gives the whole. */
+    private async piece(words: string[], context: BlobContext): Promise<BlobAnswer> {
+        const [hash, sizeWord, offsetWord, text = ''] = words;
+        if (!hash || !sizeWord || !offsetWord || words.length > 4) return refuse('expected: blob <hash> <size> <offset> <base64>');
+        if (!isBlobHash(hash)) return refuse(`'${hash}' is not a hash: 64 small hex digits`);
+        if (!/^\d+$/.test(sizeWord) || !/^\d+$/.test(offsetWord)) return refuse('the size and the offset are whole numbers');
+        const size = Number(sizeWord);
+        const offset = Number(offsetWord);
+        const lacking = context.lacking.includes(hash);
+        if (!lacking && !this.keeping.has(hash)) return refuse(`the patch does not lack blob ${hash}`);
+        if (size > BLOB_MAX) return refuse(`${size} bytes is more than a blob may hold (${BLOB_MAX} bytes)`);
+        const piece = unbase64(text);
+        if (!piece || piece.length > BLOB_PIECE) return refuse('the piece is not base64');
+        const came = this.arriving.get(hash) ?? { size, parts: [], had: 0 };
+        if (offset !== came.had || came.size !== size || came.had + piece.length > size || (piece.length === 0 && size > 0)) {
+            this.arriving.delete(hash);
+            return refuse(`blob ${hash}: the piece at ${offset} does not follow the ${came.had} bytes that came, so they are let go`);
+        }
+        came.parts.push(piece);
+        came.had += piece.length;
+        this.arriving.set(hash, came);
+        if (came.had < size) return ok();
+        this.arriving.delete(hash);
+        const bytes = new Uint8Array(size);
+        let at = 0;
+        for (const part of came.parts) {
+            bytes.set(part, at);
+            at += part.length;
+        }
+        if ((await sha256Hex(bytes)) !== hash) {
+            this.keeping.delete(hash);
+            return refuse(`blob ${hash}: the bytes that came are not the ones its hash names, so they are let go`);
+        }
+        await this.put(hash, bytes);
+        if (!lacking) {
+            this.keeping.delete(hash);
+            await this.remember(hash);
+            return { ...ok(), tell: [`kept ${hash}`] };
+        }
+        this.keeping.delete(hash);
+        return { ...ok(), give: { hash, bytes } };
+    }
+
+    /** `fetch`: the bytes of a blob the patch names, as `blob` lines. */
+    private async fetch(hash: string, context: BlobContext): Promise<BlobAnswer> {
+        if (!isBlobHash(hash)) return refuse(`'${hash}' is not a hash: 64 small hex digits`);
+        if (!namedBlobs(context.patch).has(hash)) return refuse(`the patch names no blob ${hash}`);
+        const bytes = await this.bytes(hash);
+        if (!bytes) return refuse(`the bytes of blob ${hash} are not here either`);
+        return ok(...blobLines(hash, bytes));
+    }
+
+    /** Keep a blob for the library from now on. */
+    private async remember(hash: string): Promise<void> {
+        if (this.library.has(hash)) return;
+        this.library.add(hash);
+        if (!this.storage || !this.id || !this.writes) return;
+        try {
+            await this.storage.writeNote(this.id, 'library.json', JSON.stringify([...this.library].sort()));
+        } catch (error) {
+            this.failed(error instanceof Error ? error.message : String(error));
+        }
+    }
+}

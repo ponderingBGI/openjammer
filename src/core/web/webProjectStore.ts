@@ -34,6 +34,8 @@ export interface WebProjectActions {
     nameVersion(id: string, name: string): Promise<void>;
     /** Go back to a version; the step back is a version too. */
     back(id: string): Promise<void>;
+    /** Bring the song this browser kept before into a new project, and open it. */
+    importOld(): Promise<void>;
 }
 
 export interface WebProjectState {
@@ -48,6 +50,8 @@ export interface WebProjectState {
     versions: WebVersionRow[];
     /** What the File menu and the version list do; null when there is no storage to do it in. */
     actions: WebProjectActions | null;
+    /** This browser kept a song before the core, not brought in yet. */
+    oldSong: boolean;
 }
 
-export const useWebProject = create<WebProjectState>(() => ({ name: null, save: null, recent: [], versions: [], actions: null }));
+export const useWebProject = create<WebProjectState>(() => ({ name: null, save: null, recent: [], versions: [], actions: null, oldSong: false }));

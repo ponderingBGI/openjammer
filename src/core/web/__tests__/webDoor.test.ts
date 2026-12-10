@@ -5,6 +5,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { READ_ONLY, TOLD_HZ, WATCH_HZ, WebHub, snapshotOf, type Engine, type WebSound } from '../webDoor';
+import type { BlobAnswer, BlobContext } from '../webBlobs';
 import type { Stamped } from '../webLog';
 
 /** An engine that answers from a table and remembers what it was asked. */
@@ -234,5 +235,53 @@ describe('WebHub', () => {
     it('reads a snapshot as text the engine loads', () => {
         const table = engine({ patch: 'is node osc audio.saw\nis set osc.level 0.4\nok', layout: 'at node osc place x=1 y=2\nok' });
         expect(snapshotOf(table)).toEqual({ patch: 'node osc audio.saw\nset osc.level 0.4\n', layout: 'node osc place x=1 y=2\n' });
+    });
+
+    it('answers blob requests aside, in order with what the client says after them', async () => {
+        let release: (answer: BlobAnswer) => void = () => {};
+        const contexts: BlobContext[] = [];
+        const table = engine({ patch: 'is node s audio.sample\nok', layout: 'ok', missing: `missing blob:${'a'.repeat(64)} s.sample\nok`, set: 'undo set s.level 1\nok' });
+        const hub = new WebHub(table, 'w', () => SOUND, {
+            aside: (_line, context) => (contexts.push(context), new Promise((done) => (release = done))),
+        });
+        const a = client(hub);
+        a.say('blobs');
+        a.say('set s.level 0');
+        expect(a.heard.slice(1)).toEqual([]);
+        release({ text: 'stored x\nok' });
+        await new Promise((done) => setTimeout(done, 0));
+        expect(a.heard.slice(1)).toEqual(['stored x', 'ok', 'op set s.level 0', 'undo set s.level 1', 'ok']);
+        expect(contexts).toEqual([{ patch: 'node s audio.sample\n', lacking: ['a'.repeat(64)] }]);
+    });
+
+    it('gives the engine the bytes an aside answer brings, tells everyone, and says when the engine refused them', async () => {
+        const given: string[] = [];
+        const table: Engine = { ...engine({ patch: 'ok', layout: 'ok', missing: 'ok' }), give: (hash) => (given.push(hash), hash === 'b' ? 'why not those bytes\nrefused' : 'ok') };
+        const answers: BlobAnswer[] = [
+            { text: 'ok', give: { hash: 'a', bytes: new Uint8Array(1) }, tell: ['kept a'] },
+            { text: 'ok', give: { hash: 'b', bytes: new Uint8Array(1) } },
+        ];
+        const hub = new WebHub(table, 'w', () => SOUND, { aside: async () => answers.shift()! });
+        const a = client(hub);
+        const b = client(hub);
+        a.say('blob a 1 0 AA==');
+        await new Promise((done) => setTimeout(done, 0));
+        a.say('blob b 1 0 AA==');
+        await new Promise((done) => setTimeout(done, 0));
+        expect(given).toEqual(['a', 'b']);
+        expect(a.heard.slice(1)).toEqual(['kept a', 'ok', 'why not those bytes', 'refused']);
+        expect(b.heard.slice(1)).toEqual(['kept a']);
+    });
+
+    it('says which bytes the engine lacks after an edit that names a blob', () => {
+        const lacking: string[][] = [];
+        const hash = 'd'.repeat(64);
+        const table = engine({ set: 'undo unset s.sample\nok', missing: `missing blob:${hash} s.sample\nmissing blob:${hash} t.sample\nok` });
+        const hub = new WebHub(table, 'w', () => SOUND, { lacking: (h) => lacking.push(h) });
+        const a = client(hub);
+        a.say('set s.level 0');
+        expect(lacking).toEqual([]);
+        a.say(`set s.sample blob:${hash}:kick.wav`);
+        expect(lacking).toEqual([[hash]]);
     });
 });

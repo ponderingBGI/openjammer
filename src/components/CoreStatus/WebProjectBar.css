@@ -61,6 +61,7 @@
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
+    flex: 1;
 }
 
 .oj-web-versions__summary {
@@ -71,4 +72,16 @@
 .oj-web-versions__naming {
     flex: 1;
     min-width: 0;
+}
+
+/* A selected row grows: its buttons go on a line of their own under the summary. */
+.oj-web-versions__list .oj-list-row__body {
+    flex-wrap: wrap;
+}
+
+.oj-web-versions__acts {
+    display: flex;
+    flex-basis: 100%;
+    gap: var(--space-xs);
+    padding: var(--space-xs) 0 var(--space-2xs, 2px) calc(5ch + var(--space-sm));
 }

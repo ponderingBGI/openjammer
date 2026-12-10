@@ -17,16 +17,21 @@
  *   { type: 'sound', running, latencyMs }
  *   { type: 'snapshot', ask }    the patch and layout now, for a version
  *   { type: 'restore', ask, patch, layout }    go back to a version, as an edit
+ *   { type: 'give', hash, bytes }    a blob's bytes the patch names, from the project's files
+ *   { type: 'answered', ask, answer }    the answer to an `aside` request
  * and to it:
  *   { type: 'booted', problems, stamped } | { type: 'failed', reasons }
  *   { type: 'keep', stamped }    an edit's stamped lines, to append to the project's log
  *   { type: 'snapshot', ask, patch, layout }    the answer to `snapshot`; with
  *                                no `ask`, the project just before a destructive edit
  *   { type: 'restored', ask, why }    the answer to `restore`; `why` is null when it was done
+ *   { type: 'aside', ask, line, context }    a request about blobs, for the main thread to answer
+ *   { type: 'lacking', hashes }    the patch names blobs the engine lacks; `booted` says them too
  */
 
 import { bootProject, type ProjectStart } from './webBoot';
-import { WebHub, servePort, snapshotOf } from './webDoor';
+import { WebHub, lackingOf, servePort, snapshotOf } from './webDoor';
+import type { BlobAnswer } from './webBlobs';
 import { BLOCK, WebEngine, type WebKind } from './webEngine';
 
 /**
@@ -56,7 +61,9 @@ type Message =
     | { type: 'connect'; port: MessagePort }
     | { type: 'sound'; running: boolean; latencyMs: number }
     | { type: 'snapshot'; ask: number }
-    | { type: 'restore'; ask: number; patch: string; layout: string };
+    | { type: 'restore'; ask: number; patch: string; layout: string }
+    | { type: 'give'; hash: string; bytes: Uint8Array }
+    | { type: 'answered'; ask: number; answer: BlobAnswer };
 
 /** A destructive edit keeps the project from before it at most this often, so one delete of many nodes is one version. */
 const BEFORE_EVERY_MS = 5_000;
@@ -67,6 +74,9 @@ class OjWebProcessor extends scope.AudioWorkletProcessor {
     private played = 0;
     private running = false;
     private latencyMs = 0;
+    /** Requests about blobs sent to the main thread, waiting for their answer. */
+    private asked = new Map<number, (answer: BlobAnswer) => void>();
+    private asks = 0;
     /** Clients that connected before the engine was up: they are let in once it is. */
     private waiting: MessagePort[] = [];
 
@@ -85,6 +95,12 @@ class OjWebProcessor extends scope.AudioWorkletProcessor {
             if (changed) this.hub?.soundChanged();
         } else if (data.type === 'snapshot') {
             if (this.engine) this.port.postMessage({ type: 'snapshot', ask: data.ask, ...snapshotOf(this.engine) });
+        } else if (data.type === 'give') {
+            const said = this.engine?.give(data.hash, data.bytes) ?? 'refused';
+            if (said !== 'ok') this.port.postMessage({ type: 'problem', text: `blob ${data.hash}: ${said.replace(/\nrefused$/, '')}` });
+        } else if (data.type === 'answered') {
+            this.asked.get(data.ask)?.(data.answer);
+            this.asked.delete(data.ask);
         } else if (data.type === 'restore') {
             const why = this.hub ? this.hub.restore(data.patch, data.layout) : 'the engine is not up';
             this.port.postMessage({ type: 'restored', ask: data.ask, why });
@@ -112,6 +128,13 @@ class OjWebProcessor extends scope.AudioWorkletProcessor {
                     edited: () => {
                         if (!running) running = engine.say(`run ${scope.sampleRate}`).endsWith('ok');
                     },
+                    aside: (line, context) =>
+                        new Promise<BlobAnswer>((resolve) => {
+                            const ask = ++this.asks;
+                            this.asked.set(ask, resolve);
+                            this.port.postMessage({ type: 'aside', ask, line, context });
+                        }),
+                    lacking: (hashes) => this.port.postMessage({ type: 'lacking', hashes }),
                     before: () => {
                         const now = Date.now();
                         if (now - before < BEFORE_EVERY_MS) return;
@@ -120,7 +143,7 @@ class OjWebProcessor extends scope.AudioWorkletProcessor {
                     },
                 },
             );
-            this.port.postMessage({ type: 'booted', problems, stamped: booted.stamped });
+            this.port.postMessage({ type: 'booted', problems, stamped: booted.stamped, lacking: lackingOf(engine) });
             for (const port of this.waiting) this.connect(port);
             this.waiting = [];
         } catch (error) {

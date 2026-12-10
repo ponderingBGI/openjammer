@@ -121,18 +121,6 @@ function Versions() {
                                     onKeyDown={(event) => {
                                         if (event.key === 'Enter' && event.target === event.currentTarget) setChosen(selected ? null : row.id);
                                     }}
-                                    actions={selected && naming === null ? (
-                                        <>
-                                            {index > 0 && (
-                                                <Button variant="primary" disabled={busy || readOnly} title={readOnly ? 'Open in another tab' : undefined} onClick={(event) => { event.stopPropagation(); back(row.id); }}>
-                                                    Go back
-                                                </Button>
-                                            )}
-                                            <Button variant="secondary" disabled={readOnly} onClick={(event) => { event.stopPropagation(); setNaming(row.name ?? ''); }}>
-                                                Name
-                                            </Button>
-                                        </>
-                                    ) : undefined}
                                 >
                                     <span className="oj-web-versions__time">{versionTime(row.time)}</span>
                                     {selected && naming !== null ? (
@@ -143,6 +131,19 @@ function Versions() {
                                         <span className="oj-web-versions__what">
                                             {row.name ? <strong>{row.name}</strong> : null}
                                             <span className={row.name ? 'oj-web-versions__summary' : undefined}>{label}</span>
+                                        </span>
+                                    )}
+                                    {/* On a line of their own, so the summary is never cut short by them. */}
+                                    {selected && naming === null && (
+                                        <span className="oj-web-versions__acts">
+                                            {index > 0 && (
+                                                <Button variant="primary" disabled={busy || readOnly} title={readOnly ? 'Open in another tab' : undefined} onClick={(event) => { event.stopPropagation(); back(row.id); }}>
+                                                    Go back
+                                                </Button>
+                                            )}
+                                            <Button variant="secondary" disabled={readOnly} onClick={(event) => { event.stopPropagation(); setNaming(row.name ?? ''); }}>
+                                                Name
+                                            </Button>
                                         </span>
                                     )}
                                 </ListRow>
@@ -186,12 +187,40 @@ function SavePill() {
     return null;
 }
 
+/** The song this browser kept before the core: offered until it is brought in. */
+function OldSong() {
+    const waiting = useWebProject((s) => s.oldSong);
+    const actions = useWebProject((s) => s.actions);
+    const [busy, setBusy] = useState(false);
+    if (!waiting || !actions) return null;
+    const bring = () => {
+        setBusy(true);
+        actions.importOld().catch((error: unknown) => {
+            console.warn('[core] the old song was not brought in:', error);
+            setBusy(false);
+        });
+    };
+    return (
+        <button
+            type="button"
+            className="oj-web-project__name oj-web-project__old"
+            title="Bring in the song this browser kept before, as a new project. The old one is left as it is."
+            data-testid="web-old-song"
+            disabled={busy}
+            onClick={bring}
+        >
+            <Chip>Old song</Chip>
+        </button>
+    );
+}
+
 export function WebProjectBar() {
     if (!inWebCore()) return null;
     return (
         <span className="oj-web-project">
             <EnginePill />
             <SavePill />
+            <OldSong />
             <ProjectName />
             <Versions />
         </span>

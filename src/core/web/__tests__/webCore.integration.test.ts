@@ -11,13 +11,19 @@ import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { CoreSession } from '../../CoreSession';
+import { sha256Hex } from '../../coreLive';
+import { fetchBlob, writeWav } from '../../coreSamples';
 import { skipWithoutOj } from '../../__tests__/ojBinary';
 import { PortSocket } from '../portSocket';
 import { loadBundle, type Fetcher } from '../webAssets';
 import { bootProject, type ProjectStart } from '../webBoot';
-import { WebHub, servePort, snapshotOf, type HubOptions, type WebSound } from '../webDoor';
+import { BlobDesk } from '../webBlobs';
+import { WebHub, lackingOf, servePort, snapshotOf, type HubOptions, type WebSound } from '../webDoor';
+import { importOldSong } from '../webImportOld';
 import { BLOCK, WebEngine } from '../webEngine';
 import { logText, readLog, type Stamped } from '../webLog';
+import { chooseProject } from '../webProjects';
+import { memory } from './memoryStorage';
 
 const STAGED = join(process.cwd(), 'public', 'core-web');
 const skip = skipWithoutOj(existsSync(join(STAGED, 'index.json')), 'the engine for a page: stage it with `bun run build:core-web`');
@@ -211,5 +217,110 @@ describe.skipIf(skip)('the engine in a page', () => {
         expect(hub.restore('', '')).toMatch(/read only/);
         expect(snapshotOf(engine)).toEqual(was);
         expect(kept.slice(1)).toEqual([]);
+    });
+});
+
+/** A tenth of a second of a 220 Hz tone, as a WAV. */
+function tone(): Uint8Array {
+    const samples = new Float32Array(RATE / 10);
+    for (let i = 0; i < samples.length; i++) samples[i] = 0.5 * Math.sin((2 * Math.PI * 220 * i) / RATE);
+    return writeWav([samples], RATE);
+}
+
+/** A project's sounds as the page keeps them, answering the door aside and giving the engine what it lacks. */
+async function sounds(engine: () => WebEngine | null) {
+    const world = memory();
+    const meta = await world.storage.create('Sounds');
+    const desk = new BlobDesk(world.storage, meta.id, true, (why) => {
+        throw new Error(why);
+    });
+    await desk.open();
+    const give = async (hashes: string[]) => {
+        for (const hash of hashes) {
+            const bytes = await desk.bytes(hash);
+            if (bytes) expect(engine()?.give(hash, bytes)).toBe('ok');
+        }
+    };
+    const options: HubOptions = {
+        aside: async (line, context) => (await desk.answer(line, context)) ?? { text: 'why not about blobs\nrefused' },
+        lacking: (hashes) => void give(hashes),
+    };
+    return { world, meta, desk, give, options };
+}
+
+describe.skipIf(skip)('the sounds of a project in a page', () => {
+    it('keeps a sample sent to the engine, gives it back to a new engine from the log, and fetches it', async () => {
+        let current: WebEngine | null = null;
+        const kept = await sounds(() => current);
+        const { engine, session, kept: log } = await start(null, kept.options);
+        current = engine;
+        const bytes = tone();
+        const hash = await sha256Hex(bytes);
+        expect((await session.edit(['node smp audio.sample', `set smp.sample blob:${hash}:tone.wav`])).ok).toBe(true);
+        expect((await session.missingBlobs())?.map((m) => m.hash)).toEqual([hash]);
+        expect((await session.sendBlob(hash, bytes)).ok).toBe(true);
+        expect(await session.missingBlobs()).toEqual([]);
+        expect(kept.world.blobsOf(kept.meta.id).get(hash)).toEqual(bytes);
+        const listed = await session.blobs();
+        expect(listed?.map((b) => [b.hash, b.size, b.where])).toEqual([[hash, bytes.length, 'here']]);
+        expect(await fetchBlob(session, hash)).toEqual(bytes);
+
+        // The next time the page opens: a new engine from the log, given what the project holds.
+        const again = await bootEngine({ log: readLog(logOf(log)) }, 'page-e');
+        expect(again.booted.problems).toEqual([]);
+        expect(lackingOf(again.engine)).toEqual([hash]);
+        current = again.engine;
+        await kept.give(lackingOf(again.engine));
+        expect(lackingOf(again.engine)).toEqual([]);
+    });
+
+    it('takes a sample kept for the library, not named by the patch, and lets go of none a version names', async () => {
+        let current: WebEngine | null = null;
+        const kept = await sounds(() => current);
+        const { engine, session } = await start(null, kept.options);
+        current = engine;
+        const bytes = tone();
+        const hash = await sha256Hex(bytes);
+        expect((await session.keepBlob(hash, bytes)).ok).toBe(true);
+        expect(kept.world.blobsOf(kept.meta.id).has(hash)).toBe(true);
+        expect((await session.blobs())?.map((b) => b.hash)).toEqual([hash]);
+        // Opened again: kept for the library, so not let go though no version names it.
+        const reopened = new BlobDesk(kept.world.storage, kept.meta.id, true, () => {});
+        await reopened.open();
+        expect(await reopened.collect([])).toEqual([]);
+    });
+
+    it('brings the old song in as a project whose samples come with it, and opens it running', async () => {
+        const old = JSON.parse(readFileSync(join(process.cwd(), 'src/core/__tests__/fixtures/old/everything.project.openjammer'), 'utf8')) as { name: string; graph: { nodes: unknown[]; edges: unknown[] } };
+        const keys: Record<string, string> = {
+            'openjammer-graph-v2': JSON.stringify({ state: { nodes: old.graph.nodes.map((n) => [(n as { id: string }).id, n]), connections: old.graph.edges.map((e) => [(e as { id: string }).id, e]) }, version: 2 }),
+            'openjammer-emergency-backup': JSON.stringify({ nodes: [], edges: [], projectName: 'Everything' }),
+        };
+        const before = JSON.stringify(keys);
+        const { session } = await start();
+        const wav = tone();
+        const world = memory();
+        const meta = await importOldSong(world.storage, session.kinds, { get: (key) => keys[key] ?? null, sample: async () => ({ name: 'tone.wav', bytes: wav }) });
+        expect(JSON.stringify(keys)).toBe(before);
+        expect(meta.name).toBe('Everything');
+        const hash = await sha256Hex(wav);
+        expect(world.blobsOf(meta.id).get(hash)).toEqual(wav);
+
+        const choice = await chooseProject({
+            storage: async () => world.storage,
+            example: { name: 'Wobble', patch: '' },
+            remembered: () => meta.id,
+            remember: () => {},
+            lock: async () => true,
+        });
+        expect(choice.firstSummary).toBe('Imported');
+        const { engine, booted } = await bootEngine(choice.start, 'page-f');
+        // What the page cannot run (kinds that reach the network, plugins) is said, the rest runs.
+        expect(booted.running).toBe(true);
+        expect(snapshotOf(engine).patch).toContain(`blob:${hash}`);
+        const desk = new BlobDesk(world.storage, meta.id, true, () => {});
+        await desk.open();
+        for (const lacking of lackingOf(engine)) expect(engine.give(lacking, (await desk.bytes(lacking))!)).toBe('ok');
+        expect(lackingOf(engine)).toEqual([]);
     });
 });

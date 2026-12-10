@@ -20,6 +20,8 @@
 /** How the door reaches the engine: `WebEngine.say`, or a stand-in in tests. */
 export interface Engine {
     say(text: string): string;
+    /** Bytes for a `blob:` constant, checked against the hash: `ok`, or `why` lines and `refused`. */
+    give?(hash: string, bytes: Uint8Array): string;
 }
 
 /** What the door knows of the sound for `audio`: the page's, not a device's. */
@@ -39,6 +41,7 @@ export interface Door {
 }
 
 import { stampsOf, type Stamped } from './webLog';
+import type { BlobAnswer, BlobContext } from './webBlobs';
 
 /** The protocol version, as in `hello oj 1`. */
 const VERSION = 1;
@@ -62,6 +65,27 @@ export interface HubOptions {
     edited?: () => void;
     /** Runs before an edit of the patch that takes something away (a node deleted, a kind changed). */
     before?: () => void;
+    /**
+     * Answers the requests about blobs (`blobs`, `keep`, `blob`, `fetch`)
+     * away from the audio thread (`webBlobs.ts`). The client's later
+     * requests wait behind the answer.
+     */
+    aside?: (line: string, context: BlobContext) => Promise<BlobAnswer>;
+    /** The patch now names blobs the engine lacks (after an edit that names one, or a step back). */
+    lacking?: (hashes: string[]) => void;
+}
+
+/** The requests about blobs, answered aside. */
+const ASIDE = /^(blobs|keep|blob|fetch)(\s|$)/;
+
+/** The hashes in the engine's answer to `missing`. */
+export function lackingOf(engine: Engine): string[] {
+    const hashes: string[] = [];
+    for (const line of engine.say('missing').split('\n')) {
+        const found = /^missing blob:([0-9a-f]{64})/.exec(line);
+        if (found && !hashes.includes(found[1]!)) hashes.push(found[1]!);
+    }
+    return hashes;
 }
 
 /** An edit that takes something away, which the version history keeps the project from before. */
@@ -85,6 +109,9 @@ interface Client {
     close(): void;
     greeted: boolean;
     watches: Map<string, string>;
+    /** Requests that came while an answer was made aside, in order. */
+    queue: string[];
+    busy: boolean;
 }
 
 /** Lines of an answer without its last line, `ok` or `refused`. */
@@ -127,7 +154,7 @@ export class WebHub {
 
     /** A client connects: `send` carries lines to it, `close` ends its port. */
     connect(send: (text: string) => void, close: () => void): Door {
-        const client: Client = { send, close, greeted: false, watches: new Map() };
+        const client: Client = { send, close, greeted: false, watches: new Map(), queue: [], busy: false };
         this.clients.add(client);
         return {
             hear: (text) => {
@@ -163,6 +190,19 @@ export class WebHub {
 
     private hear(client: Client, line: string): void {
         if (!line) return;
+        if (client.busy || client.queue.length) {
+            client.queue.push(line);
+            return;
+        }
+        this.take(client, line);
+    }
+
+    /** The requests that waited behind an answer made aside, until one is made aside again. */
+    private drain(client: Client): void {
+        while (!client.busy && client.queue.length) this.take(client, client.queue.shift()!);
+    }
+
+    private take(client: Client, line: string): void {
         if (!client.greeted) {
             if (line.trim() === `hello oj ${VERSION} ${this.word}`) {
                 client.greeted = true;
@@ -179,7 +219,39 @@ export class WebHub {
             client.close();
             return;
         }
-        client.send(this.answer(client, line.trim()));
+        const request = line.trim();
+        if (this.options.aside && ASIDE.test(request)) {
+            this.answerAside(client, request, this.options.aside);
+            return;
+        }
+        client.send(this.answer(client, request));
+    }
+
+    private answerAside(client: Client, line: string, aside: NonNullable<HubOptions['aside']>): void {
+        client.busy = true;
+        const context: BlobContext = { patch: snapshotOf(this.engine).patch, lacking: lackingOf(this.engine) };
+        aside(line, context)
+            .then((answer) => {
+                let text = answer.text;
+                if (answer.give) {
+                    const given = this.engine.give?.(answer.give.hash, answer.give.bytes) ?? 'why this engine takes no bytes\nrefused';
+                    if (given !== 'ok') text = given;
+                }
+                for (const told of answer.tell ?? []) this.tellAll(told);
+                client.send(text);
+            })
+            .catch((error: unknown) => client.send(refusal(error instanceof Error ? error.message : String(error))))
+            .finally(() => {
+                client.busy = false;
+                this.drain(client);
+            });
+    }
+
+    /** After an edit that names a blob, or a step back: say which bytes the engine lacks, so the page gives what it holds. */
+    private lookForLacking(): void {
+        if (!this.options.lacking) return;
+        const hashes = lackingOf(this.engine);
+        if (hashes.length) this.options.lacking(hashes);
     }
 
     /** The answer to one request, its last line `ok` or `refused`. Events it causes are told first. */
@@ -246,6 +318,7 @@ export class WebHub {
             else if (!isStamp(said)) answer.push(said);
         }
         this.took(lines);
+        if (line.includes('blob:')) this.lookForLacking();
         return [...answer, 'ok'].join('\n');
     }
 
@@ -273,6 +346,7 @@ export class WebHub {
         // A layout that no longer fits is left as it is: the canvas places what has no place.
         if (placed[placed.length - 1] === 'ok') lines.push(...placed);
         this.took(lines);
+        this.lookForLacking();
         this.tellAll('reloaded');
         return null;
     }

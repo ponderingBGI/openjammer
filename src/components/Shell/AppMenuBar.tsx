@@ -227,6 +227,7 @@ export function AppMenuBar() {
     const webCore = inWebCore();
     const webActions = useWebProject((s) => s.actions);
     const webRecent = useWebProject((s) => s.recent);
+    const webOldSong = useWebProject((s) => s.oldSong);
     const askProject = askDesktopProjectOrSay;
     // On the core (browser or desktop) the File menu imports old projects into
     // the served patch and exports the patch as a core project folder.
@@ -653,6 +654,11 @@ export function AppMenuBar() {
                 label: 'Recent Projects',
                 submenu: webRecentItems,
             },
+            ...(webOldSong ? [{
+                id: 'import-old-song',
+                label: 'Import Old Song',
+                onClick: () => { void webActions.importOld().catch((err: unknown) => console.warn('[core] the old song was not brought in:', err)); },
+            }] : []),
             { type: 'separator' as const },
         ] as MenuItemOrSeparator[] : []),
         {

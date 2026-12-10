@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from './helpers/coreTest';
 
@@ -13,6 +13,11 @@ import { expect, test } from './helpers/coreTest';
  * edited, back after a reload with its layout, even when the last write was
  * cut short; with versions to go back to; read only in a second tab; and
  * still playing, with a pill that says so, when the page may keep no files.
+ *
+ * Its sounds are the project's too (step 3): a sample loaded on a node is
+ * kept beside the project and is there after a reload; and the song this
+ * browser kept before the core comes in once, as a project of its own, the
+ * old data left as it was.
  */
 
 const STAGED = join(import.meta.dirname, '..', 'public', 'core-web', 'index.json');
@@ -208,4 +213,104 @@ test('with no files for the page, it still plays and says once that it cannot sa
     // No versions and no projects to open: there is nowhere to keep them.
     await expect(page.getByRole('button', { name: 'Versions' })).toHaveCount(0);
     expect(warned).toHaveLength(1);
+});
+
+/** A short WAV: a tenth of a second of a 220 Hz tone, 16-bit mono. */
+function toneWav(rate = 48000): Buffer {
+    const frames = rate / 10;
+    const wav = Buffer.alloc(44 + frames * 2);
+    wav.write('RIFF', 0);
+    wav.writeUInt32LE(36 + frames * 2, 4);
+    wav.write('WAVEfmt ', 8);
+    wav.writeUInt32LE(16, 16);
+    wav.writeUInt16LE(1, 20);
+    wav.writeUInt16LE(1, 22);
+    wav.writeUInt32LE(rate, 24);
+    wav.writeUInt32LE(rate * 2, 28);
+    wav.writeUInt16LE(2, 32);
+    wav.writeUInt16LE(16, 34);
+    wav.write('data', 36);
+    wav.writeUInt32LE(frames * 2, 40);
+    for (let i = 0; i < frames; i++) wav.writeInt16LE(Math.round(16000 * Math.sin((2 * Math.PI * 220 * i) / rate)), 44 + i * 2);
+    return wav;
+}
+
+type Session = { edit(lines: string[]): Promise<{ ok: boolean }>; missingBlobs(): Promise<unknown[] | null>; patch: { nodes: Map<string, { sets: Map<string, string> }> } };
+
+/** The files kept beside the page's projects, by project: the names in each one's `blobs` folder. */
+const keptBlobs = (page: Page) =>
+    page.evaluate(async () => {
+        const root = await navigator.storage.getDirectory();
+        const projects = await (await root.getDirectoryHandle('openjammer-core')).getDirectoryHandle('projects');
+        const names: string[] = [];
+        for await (const [, handle] of (projects as unknown as { entries(): AsyncIterable<[string, FileSystemHandle]> }).entries()) {
+            if (handle.kind !== 'directory') continue;
+            const blobs = await (handle as FileSystemDirectoryHandle).getDirectoryHandle('blobs').catch(() => null);
+            if (!blobs) continue;
+            for await (const [name] of (blobs as unknown as { entries(): AsyncIterable<[string, FileSystemHandle]> }).entries()) names.push(name);
+        }
+        return names;
+    });
+
+test('a sample loaded on a node is kept with the project and plays after a reload', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    await page.goto('/?core=web');
+    await opened(page);
+    expect(await page.evaluate(() => (window as unknown as { __ojCore: { session: Session } }).__ojCore.session.edit(['node smp audio.sample', 'layout node smp place x=40 y=460']).then((a) => a.ok))).toBe(true);
+    const slot = node(page, 'smp').locator('[data-sample-state]');
+    await expect(slot).toHaveAttribute('data-sample-state', 'empty');
+
+    // The file chosen on the node, as a drop or the picker gives it.
+    await page.locator('[data-core-sample-input="smp"]').setInputFiles({ name: 'tone.wav', mimeType: 'audio/wav', buffer: toneWav() });
+    await expect(slot).toHaveAttribute('data-sample-state', 'loaded');
+    await expect(node(page, 'smp').locator('.sampler-clip')).toBeVisible();
+    // Loaded once the engine holds the bytes; they were kept before it was given them.
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __ojCore: { session: Session } }).__ojCore.session.missingBlobs())).toEqual([]);
+    expect(await keptBlobs(page)).toHaveLength(1);
+    const [hash] = await keptBlobs(page);
+
+    await page.reload();
+    await opened(page);
+    await expect(node(page, 'smp')).toBeVisible();
+    await expect(node(page, 'smp').locator('[data-sample-state]')).toHaveAttribute('data-sample-state', 'loaded');
+    // Its shape is drawn from the bytes the page kept: they came back whole.
+    await expect(node(page, 'smp').locator('.sampler-clip')).toBeVisible();
+    expect(await page.evaluate(() => (window as unknown as { __ojCore: { session: Session } }).__ojCore.session.missingBlobs())).toEqual([]);
+    expect(await page.evaluate(() => (window as unknown as { __ojCore: { session: Session } }).__ojCore.session.patch.nodes.get('smp')?.sets.get('sample'))).toContain(`blob:${hash}`);
+    // A version names it, so opening again does not let it go.
+    expect(await keptBlobs(page)).toEqual([hash]);
+    expect(errors).toEqual([]);
+});
+
+test('the song this browser kept before comes in once as a project of its own, the old data untouched', async ({ page }) => {
+    const old = JSON.parse(readFileSync(join(import.meta.dirname, '..', 'src', 'core', '__tests__', 'fixtures', 'old', 'sound-some.project.openjammer'), 'utf8')) as { graph: { nodes: Array<{ id: string }>; edges: Array<{ id: string }> } };
+    const kept = JSON.stringify({ state: { nodes: old.graph.nodes.map((n) => [n.id, n]), connections: old.graph.edges.map((e) => [e.id, e]) }, version: 2 });
+    await page.addInitScript((text) => {
+        if (!localStorage.getItem('openjammer-graph-v2')) localStorage.setItem('openjammer-graph-v2', text);
+    }, kept);
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    await page.goto('/?core=web');
+    await opened(page);
+    const offer = page.getByTestId('web-old-song');
+    await expect(offer).toBeVisible();
+    await offer.click();
+
+    // The page opens the new project, whose first version is the import.
+    await expect(page.getByTestId('web-project-name')).toHaveText('Old song', { timeout: 30_000 });
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __ojCore?: { session: Session } }).__ojCore?.session.patch.nodes.size ?? 0), { timeout: 30_000 }).toBeGreaterThan(3);
+    await expect(offer).toHaveCount(0);
+    await page.getByRole('button', { name: 'Versions' }).click();
+    await expect(page.getByTestId('web-version').last()).toContainText('Imported');
+    expect(await page.evaluate(() => localStorage.getItem('openjammer-graph-v2'))).toBe(kept);
+
+    // It stays: the reload opens it again, and the old song is not offered twice.
+    const nodes = await page.evaluate(() => (window as unknown as { __ojCore: { session: Session } }).__ojCore.session.patch.nodes.size);
+    await page.reload();
+    await expect(page.getByTestId('web-project-name')).toHaveText('Old song', { timeout: 30_000 });
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __ojCore?: { session: Session } }).__ojCore?.session.patch.nodes.size ?? 0), { timeout: 30_000 }).toBe(nodes);
+    await expect(offer).toHaveCount(0);
+    expect(await page.evaluate(() => localStorage.getItem('openjammer-graph-v2'))).toBe(kept);
+    expect(errors).toEqual([]);
 });

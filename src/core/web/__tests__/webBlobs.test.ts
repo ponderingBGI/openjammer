@@ -1,0 +1,161 @@
+/**
+ * The sounds of the page's project, without a browser: which blobs a patch
+ * names, the requests about them as a served engine answers them, and which
+ * are let go, with a storage in memory.
+ */
+
+import { describe, expect, it } from 'vitest';
+import { blobLines, sha256Hex } from '../../coreLive';
+import { BlobDesk, namedBlobs, type BlobContext } from '../webBlobs';
+import { memory } from './memoryStorage';
+
+const bytes = (n: number, fill = 7) => new Uint8Array(n).fill(fill);
+
+async function blob(n: number, fill = 7) {
+    const b = bytes(n, fill);
+    return { bytes: b, hash: await sha256Hex(b) };
+}
+
+const patchNaming = (hash: string, name = 'kick.wav') => `node s audio.sample sample=blob:${hash}:${name}\nnode out audio.out\nwire s.audio -> out.audio\n`;
+
+async function desk(writes = true) {
+    const world = memory();
+    const meta = await world.storage.create('A');
+    const failed: string[] = [];
+    const made = new BlobDesk(world.storage, meta.id, writes, (why) => failed.push(why));
+    await made.open();
+    return { world, id: meta.id, desk: made, failed };
+}
+
+/** Send bytes as a client does, piece by piece; the last answer. */
+async function send(d: BlobDesk, hash: string, b: Uint8Array, context: BlobContext) {
+    let last = null;
+    for (const line of blobLines(hash, b)) last = await d.answer(line, context);
+    return last!;
+}
+
+describe('namedBlobs', () => {
+    it('finds each blob a patch names, its names and the inputs that read it', () => {
+        const a = 'a'.repeat(64);
+        const b = 'b'.repeat(64);
+        const named = namedBlobs(`node s audio.sample sample=blob:${a}:kick.wav level=1\nset t.sample blob:${a}\nset u.ir blob:${b}:hall.wav\nnode x audio.saw\n`);
+        expect([...named.keys()].sort()).toEqual([a, b]);
+        expect([...named.get(a)!.names]).toEqual(['kick.wav']);
+        expect(named.get(a)!.readers).toEqual(['s.sample', 't.sample']);
+        expect(namedBlobs('set s.sample blob:../../etc')).toEqual(new Map());
+    });
+});
+
+describe('BlobDesk', () => {
+    it('takes the bytes the patch lacks, keeps them under their hash and gives them to the engine', async () => {
+        const { world, id, desk: d } = await desk();
+        const { bytes: b, hash } = await blob(1000);
+        const context = { patch: patchNaming(hash), lacking: [hash] };
+        const answer = await send(d, hash, b, context);
+        expect(answer.text).toBe('ok');
+        expect(answer.give?.hash).toBe(hash);
+        expect(answer.give?.bytes).toEqual(b);
+        expect(world.blobsOf(id).get(hash)).toEqual(b);
+        expect(d.has(hash)).toBe(true);
+    });
+
+    it('refuses bytes the patch does not lack, bytes that are not what the hash names, and pieces out of order', async () => {
+        const { world, id, desk: d } = await desk();
+        const { bytes: b, hash } = await blob(10);
+        expect((await send(d, hash, b, { patch: '', lacking: [] })).text).toMatch(/does not lack/);
+        const other = bytes(10, 9);
+        expect((await send(d, hash, other, { patch: patchNaming(hash), lacking: [hash] })).text).toMatch(/not the ones its hash names/);
+        expect((await d.answer(`blob ${hash} 10 5 AAAA`, { patch: patchNaming(hash), lacking: [hash] }))!.text).toMatch(/does not follow/);
+        expect((await d.answer(`blob ../../x 10 0 AAAA`, { patch: '', lacking: [] }))!.text).toMatch(/not a hash/);
+        expect(world.blobsOf(id).size).toBe(0);
+    });
+
+    it('keeps bytes for the library when asked first, and says kept to everyone', async () => {
+        const { world, id, desk: d } = await desk();
+        const { bytes: b, hash } = await blob(500);
+        const context = { patch: '', lacking: [] };
+        expect((await d.answer(`keep ${hash} 500`, context))!.text).toBe(`keeping ${hash}\nok`);
+        const answer = await send(d, hash, b, context);
+        expect(answer).toEqual({ text: 'ok', tell: [`kept ${hash}`] });
+        expect(world.blobsOf(id).has(hash)).toBe(true);
+        expect(JSON.parse(world.notes.get(`${id}/library.json`)!)).toEqual([hash]);
+        // Asked again: there already.
+        expect((await d.answer(`keep ${hash} 500`, context))!.text).toBe(`kept ${hash}\nok`);
+    });
+
+    it('lists the patch’s blobs and the project’s, and fetches only what the patch names', async () => {
+        const { desk: d } = await desk();
+        const { bytes: b, hash } = await blob(300);
+        const absent = 'c'.repeat(64);
+        await send(d, hash, b, { patch: patchNaming(hash), lacking: [hash] });
+        const context = { patch: `${patchNaming(hash)}set t.sample blob:${absent}:gone.wav\n`, lacking: [absent] };
+        // The list comes sorted by hash, then the closing `ok`.
+        const listed = [`stored ${hash} 300 here "kick.wav" s.sample`, `stored ${absent} 0 missing "gone.wav" t.sample`].sort((a, b) => a.slice(7, 71).localeCompare(b.slice(7, 71)));
+        expect((await d.answer('blobs', context))!.text.split('\n')).toEqual([...listed, 'ok']);
+        expect((await d.answer(`fetch ${hash}`, context))!.text).toBe([...blobLines(hash, b), 'ok'].join('\n'));
+        expect((await d.answer(`fetch ${hash}`, { patch: '', lacking: [] }))!.text).toMatch(/names no blob/);
+        expect((await d.answer(`fetch ${absent}`, context))!.text).toMatch(/not here/);
+        expect(await d.answer('song sound x', context)).toBeNull();
+    });
+
+    it('writes again a blob a write cut short left shorter than its bytes', async () => {
+        const world = memory();
+        const meta = await world.storage.create('A');
+        const { bytes: b, hash } = await blob(64);
+        world.blobsOf(meta.id).set(hash, new Uint8Array(0));
+        const d = new BlobDesk(world.storage, meta.id, true);
+        await d.open();
+        expect(await d.bytes(hash)).toBeNull();
+        await d.put(hash, b);
+        expect(world.blobsOf(meta.id).get(hash)).toEqual(b);
+        expect(await d.bytes(hash)).toEqual(b);
+    });
+
+    it('reads a blob back only when its bytes are still the ones its hash names', async () => {
+        const { world, id, desk: d } = await desk();
+        const { bytes: b, hash } = await blob(64);
+        await d.put(hash, b);
+        world.blobsOf(id).set(hash, bytes(64, 1));
+        expect(await d.bytes(hash)).toBeNull();
+    });
+
+    it('lets go of what no kept version names, but never the library’s or a sound added since it opened', async () => {
+        const world = memory();
+        const meta = await world.storage.create('A');
+        const kept = await blob(10, 1);
+        const old = await blob(10, 2);
+        const library = await blob(10, 3);
+        for (const b of [kept, old, library]) await world.storage.writeBlob(meta.id, b.hash, b.bytes);
+        await world.storage.writeNote(meta.id, 'library.json', JSON.stringify([library.hash]));
+        const d = new BlobDesk(world.storage, meta.id, true);
+        await d.open();
+        const added = await blob(10, 4);
+        await d.put(added.hash, added.bytes);
+        expect(await d.collect([patchNaming(kept.hash), 'node out audio.out\n'])).toEqual([old.hash]);
+        expect([...world.blobsOf(meta.id).keys()].sort()).toEqual([kept.hash, library.hash, added.hash].sort());
+    });
+
+    it('holds the bytes in memory when there is no storage, or the write fails, and says why', async () => {
+        const none = new BlobDesk(null, null, false);
+        const { bytes: b, hash } = await blob(20);
+        await none.put(hash, b);
+        expect(await none.bytes(hash)).toEqual(b);
+        expect(await none.collect([])).toEqual([]);
+
+        const { world, desk: d, failed } = await desk();
+        world.storage.writeBlob = async () => {
+            throw new Error('QuotaExceededError: the disk is full');
+        };
+        await d.put(hash, b);
+        expect(failed).toEqual(['QuotaExceededError: the disk is full']);
+        expect(await d.bytes(hash)).toEqual(b);
+    });
+
+    it('writes nothing in a tab that does not hold the project', async () => {
+        const { world, id, desk: d } = await desk(false);
+        const { bytes: b, hash } = await blob(20);
+        await send(d, hash, b, { patch: patchNaming(hash), lacking: [hash] });
+        expect(world.blobsOf(id).size).toBe(0);
+        expect(d.has(hash)).toBe(true);
+    });
+});

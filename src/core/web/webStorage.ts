@@ -3,8 +3,11 @@
  * one folder a project, named by an id this page makes (`p` and 16 hex
  * digits), never by its name or by anything a patch says. A project's folder
  * holds `meta.json` (its name and when it was made and last opened), `log`
- * (its stamped lines, `webLog.ts`) and `versions.json` (its version history,
- * `../versions.ts`).
+ * (its stamped lines, `webLog.ts`), `versions.json` (its version history,
+ * `../versions.ts`), `blobs/` (the bytes of its sounds, one file each, named
+ * by the SHA-256 of its bytes and checked against it when read), `library.json`
+ * (the blobs kept for the library though no input names them) and, for a
+ * project made from an old one, `start.json` (the patch it starts from).
  *
  * Every write goes through `createWritable`, which writes beside the file and
  * puts it in place on `close`: a tab closed or a page that crashes in the
@@ -39,6 +42,28 @@ export interface ProjectStorage {
     readVersions(id: string): Promise<string>;
     /** Replace a project's kept versions, whole or (when it throws) not at all. */
     writeVersions(id: string, text: string): Promise<void>;
+    /** A small file of the project by its fixed name (`start.json`, `library.json`); empty when there is none. */
+    readNote(id: string, name: NoteName): Promise<string>;
+    writeNote(id: string, name: NoteName, text: string): Promise<void>;
+    /** The blobs the project holds, by hash, with their sizes. */
+    listBlobs(id: string): Promise<Map<string, number>>;
+    /** A blob's bytes, or null when the project does not hold it. */
+    readBlob(id: string, hash: string): Promise<Uint8Array | null>;
+    /** Keep a blob's bytes under its hash, whole or (when it throws) not at all. The caller checked the hash. */
+    writeBlob(id: string, hash: string, bytes: Uint8Array): Promise<void>;
+    deleteBlob(id: string, hash: string): Promise<void>;
+    /** Remove what writes cut short left (`<hash>.part`). Only the tab that holds the project calls it. */
+    tidyBlobs(id: string): Promise<void>;
+}
+
+/** The small files a project may have besides its log and versions. */
+export type NoteName = 'start.json' | 'library.json';
+
+const HASH = /^[0-9a-f]{64}$/;
+
+/** Whether a word is a blob's name in a project's folder: its hash, 64 small hex digits. */
+export function isBlobHash(hash: string): boolean {
+    return HASH.test(hash);
 }
 
 const ID = /^p[0-9a-f]{16}$/;
@@ -96,11 +121,11 @@ export async function opfsStorage(): Promise<ProjectStorage> {
         if (!isProjectId(id)) throw new Error('not a project of this page');
         return projects.getDirectoryHandle(id, { create });
     };
-    const write = async (file: FileSystemFileHandle, text: string, append: boolean) => {
+    const write = async (file: FileSystemFileHandle, text: string | Uint8Array, append: boolean) => {
         const writable = await file.createWritable({ keepExistingData: append });
         try {
             if (append) await writable.seek((await file.getFile()).size);
-            await writable.write(text);
+            await writable.write(text as FileSystemWriteChunkType);
             await writable.close();
         } catch (error) {
             // Nothing of this write is put in place.
@@ -108,6 +133,11 @@ export async function opfsStorage(): Promise<ProjectStorage> {
             throw error;
         }
     };
+    const note = (name: NoteName) => {
+        if (name !== 'start.json' && name !== 'library.json') throw new Error('not a file of a project');
+        return name;
+    };
+    const blobFolder = async (id: string, create: boolean) => (await folder(id)).getDirectoryHandle('blobs', { create });
     const putMeta = async (meta: ProjectMeta) => {
         const dir = await folder(meta.id, true);
         await write(await dir.getFileHandle('meta.json', { create: true }), JSON.stringify({ name: meta.name, created: meta.created, opened: meta.opened }), false);
@@ -163,6 +193,61 @@ export async function opfsStorage(): Promise<ProjectStorage> {
         async writeVersions(id, text) {
             const dir = await folder(id);
             await write(await dir.getFileHandle('versions.json', { create: true }), text, false);
+        },
+        async readNote(id, name) {
+            const dir = await folder(id);
+            try {
+                return await (await (await dir.getFileHandle(note(name))).getFile()).text();
+            } catch {
+                return '';
+            }
+        },
+        async writeNote(id, name, text) {
+            const dir = await folder(id);
+            await write(await dir.getFileHandle(note(name), { create: true }), text, false);
+        },
+        async listBlobs(id) {
+            const found = new Map<string, number>();
+            const dir = await blobFolder(id, false).catch(() => null);
+            if (!dir) return found;
+            for await (const [hash, handle] of (dir as unknown as { entries(): AsyncIterable<[string, FileSystemHandle]> }).entries()) {
+                if (handle.kind === 'file' && isBlobHash(hash)) found.set(hash, (await (handle as FileSystemFileHandle).getFile()).size);
+            }
+            return found;
+        },
+        async readBlob(id, hash) {
+            if (!isBlobHash(hash)) return null;
+            try {
+                const dir = await blobFolder(id, false);
+                return new Uint8Array(await (await (await dir.getFileHandle(hash)).getFile()).arrayBuffer());
+            } catch {
+                return null;
+            }
+        },
+        async writeBlob(id, hash, bytes) {
+            if (!isBlobHash(hash)) throw new Error('not a blob’s hash');
+            const dir = await blobFolder(id, true);
+            // Written beside, then moved under its hash: a tab closed mid-write leaves a part, never a short blob.
+            const part = (await dir.getFileHandle(`${hash}.part`, { create: true })) as FileSystemFileHandle & { move?: (to: string) => Promise<void> };
+            if (typeof part.move !== 'function') {
+                await dir.removeEntry(`${hash}.part`).catch(() => undefined);
+                await write(await dir.getFileHandle(hash, { create: true }), bytes, false);
+                return;
+            }
+            await write(part, bytes, false);
+            await part.move(hash);
+        },
+        async tidyBlobs(id) {
+            const dir = await blobFolder(id, false).catch(() => null);
+            if (!dir) return;
+            const parts: string[] = [];
+            for await (const [name] of (dir as unknown as { entries(): AsyncIterable<[string, FileSystemHandle]> }).entries()) if (/^[0-9a-f]{64}\.part$/.test(name)) parts.push(name);
+            for (const name of parts) await dir.removeEntry(name).catch(() => undefined);
+        },
+        async deleteBlob(id, hash) {
+            if (!isBlobHash(hash)) return;
+            const dir = await blobFolder(id, false).catch(() => null);
+            await dir?.removeEntry(hash).catch(() => undefined);
         },
     };
 }

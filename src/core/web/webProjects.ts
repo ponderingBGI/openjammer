@@ -44,6 +44,8 @@ export interface ProjectChoice {
     versions: string;
     /** How many bytes its log holds. */
     logBytes: number;
+    /** What its first version is called, when not `New` (`Imported`). */
+    firstSummary?: string;
     /** Why nothing can be saved, when it cannot. */
     unsaved?: string;
 }
@@ -97,10 +99,42 @@ export async function chooseProject(options: ChooseOptions): Promise<ProjectChoi
             log += spill;
         }
         const versions = await storage.readVersions(meta.id);
-        return { storage, meta, start: { log: readLog(log) }, readOnly: !mine, recent: recent.sort(byOpened), versions, logBytes: byteLength(log) };
+        const choice: ProjectChoice = { storage, meta, start: { log: readLog(log) }, readOnly: !mine, recent: recent.sort(byOpened), versions, logBytes: byteLength(log) };
+        // A project made from an old one starts from the patch it was made of, until its log holds it.
+        if (!log) {
+            const made = readStart(await storage.readNote(meta.id, 'start.json'));
+            if (made) {
+                choice.start = { patch: made.patch, layout: made.layout, lenient: true };
+                choice.firstSummary = made.summary;
+            }
+        }
+        return choice;
     } catch (error) {
         // Storage that lists but cannot be read or written: the example, unsaved.
         return unsavedExample(options, error);
+    }
+}
+
+/** What a project made from an old one starts from (`start.json`). */
+export interface StartNote {
+    patch: string;
+    layout: string;
+    summary: string;
+}
+
+export function startText(note: StartNote): string {
+    return JSON.stringify({ v: 1, ...note });
+}
+
+/** Read `start.json`; null when there is none or it cannot be read. */
+export function readStart(text: string): StartNote | null {
+    if (!text) return null;
+    try {
+        const note = JSON.parse(text) as Partial<StartNote>;
+        if (typeof note.patch !== 'string' || typeof note.layout !== 'string') return null;
+        return { patch: note.patch, layout: note.layout, summary: typeof note.summary === 'string' ? note.summary.slice(0, 40) : 'Imported' };
+    } catch {
+        return null;
     }
 }
 

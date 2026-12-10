@@ -40,22 +40,32 @@ What a served engine does and `oj-web` does not: write files (patch, layout, log
 
 **Security.** The engine on the audio thread has no `fetch`, no sockets and no `importScripts`; it runs only bytes the main thread checked against the index. A patch never names a URL or a file: kinds are looked up by id in the index, and blobs come only as bytes the page was given, checked against their hash. No node authoring in a page: there is no compiler, and none is added.
 
-## The first step (this pull request)
+## The first step
 
 `?core=web` starts the engine in the page, loads the shipped example `wobble`, and the canvas shows it through the existing adapter. Knobs, wires and Ctrl+Z work as on a served engine, the sound follows, and the pill's play button holds and gives back the sound. Nothing of the old engine runs on this path (no old worklet, no old `AudioContext`); the default page is unchanged. Not yet: keeping the patch, other examples, blobs, offline, hiding the device picker.
 
-## The second step (this pull request)
+## The second step
 
 Projects kept in the page, as above: one folder per project, written edit by edit from the stamped log and merged back on open; a reload comes back to the same project with its layout; New Project and Recent Projects in the existing File menu (no folders, no Save on this path; Export Patch Folder stays); rename in place; versions with go back and names; a second tab read only; storage refused or full shown as one pill. The missing-engine message of step 1 is now a console message and a `No engine` pill. `oj-web` says a layout stamp as `layout stamped <line>` and takes either form in `merge`. Not in this step: the old browser autosave (an old project is made of the old engine's graph, and importing it needs `group`, blobs and samples through the door, which the page does not do yet: it follows step 3), blobs, a canvas preview of a version, shortening the log.
 
 **The desktop app and the same history.** Today `oj serve` writes the patch file on every op (beside it, then renamed into place) and, once a client says `sync`, keeps `<patch>.log`; there is no version history and no autosave beyond that. To give it the same history from the same code: the app's page makes a `VersionKeeper` whose `snapshot` asks the served engine `patch` and `layout` (and the log's length, a new `log size` request or the file's size), whose `restore` sends `load` and `layout load` (a request `oj serve` would need to accept, with `reloaded` told to everyone as it already is for a file changed on disk), whose `persist` writes `<patch>.versions.json` beside the patch through the desktop bridge, and whose `before` comes from the engine telling `before <snapshot>` ahead of a `del` or `kind`. About 400 lines: two requests in `oj serve`, the bridge call, and the keeper wired where `webCore.ts` wires it.
 
+## The third step (this pull request)
+
+**Sounds.** A project's stored bytes are files in its folder, `blobs/<hash>`, named by the SHA-256 of their bytes and nothing else: the page picks every path, and a name a patch gives a sample is only shown. The door answers `blobs`, `keep`, `blob` pieces and `fetch` on the main thread (`webBlobs.ts`), with `oj serve`'s rules: it takes only bytes the patch names and lacks, or bytes a client said it will `keep` (the library, kept in `library.json`); pieces must follow each other; the whole must hash to its name; `fetch` gives only blobs the patch names. Bytes taken are written, then given to the engine (`give`, which checks the hash again). On open, and before a step back to a version, every blob the engine lacks is given from the folder before anyone connects, so a reload shows no sample missing. A blob is deleted only when no kept version's patch, the current patch or the library names it, and only one that was there when the tab opened. `song sound` and `song` stay refused: the page has no song yet (step 6).
+
+**The old browser song.** When this browser kept an autosave of the old app (`openjammer-graph-v2`, else `openjammer-emergency-backup`) and it was not brought in yet, the bar shows `Old song` (the File menu has Import Old Song). It makes a new project with the importer the File menu uses for old projects (`src/core/importOld.ts`), with the library's samples where this browser still has them, whose first version is `Imported`; the old data is only read. What it does not bring yet: old containers come in as plain nodes (the page makes no groups), and the arrangement, because the page has no song. When the song importer (`wt-importsong`) lands, `webImportOld.ts` should hand it the old arrangement and write it with the song once step 6 gives the page a song.
+
+**Delivery.** `.github/workflows/deploy-web.yml` builds `public/core-web` and the site from one commit after CI passed on `main` (production) or `canari` (preview), checks the staged files against `index.json` (`bun run check:core-web`, also in the CI job App on the core, which stages it for the page's integration tests and `e2e/core-web.spec.ts`), and deploys with `vercel deploy --prebuilt`. It does nothing until the secret `VERCEL_TOKEN` and the ids `VERCEL_ORG_ID` and `VERCEL_PROJECT_ID` (variables or secrets) are set; until then Vercel's own Git deploys go on, without the engine, and the page shows `No engine`. Once it deploys, Vercel's own deploys of these branches are turned off so that nothing deploys twice.
+
+Not in this step: the `sampler` and `soundfont` examples, a sound file dropped on a track (no song), precaching `core-web/` for offline use.
+
 ## Steps, each a pull request that leaves `canari` working
 
 1. **The engine in the page** (done): `?core=web`, the door, the staging script, `kinds` in `oj-web`.
-2. **Projects in OPFS** (this one): projects, autosave and versions, as above.
-3. **Blobs and samples** (about 800): the library's stored bytes in OPFS, `blob` and `missing` through the door, dropping a sound file; the `sampler` and `soundfont` examples; then the old browser autosave imported once into the first project, as its first version, the old data left as it is.
-4. **Offline and deploy** (about 400): precache `core-web/`, stage it in the web build (Vercel needs Rust with the wasm target, or the staged folder is built in CI and published as an artifact), the J5 offline journey on the core.
+2. **Projects in OPFS** (done): projects, autosave and versions, as above.
+3. **Blobs and samples** (this one): the project's stored bytes in OPFS through the door, the old browser autosave imported once, the prebuilt deploy (inert until its token is set).
+4. **Offline** (about 300): precache `core-web/`, the `sampler` and `soundfont` examples, the J5 offline journey on the core.
 5. **Faces that ask the computer** (about 600): hide the device picker and other device controls on the page engine, Web MIDI into `midi.in` with `note`, an explicit list of what the page cannot do in the help.
 6. **The song in the page** (about 2,000, may split): the timeline and transport requests in `oj-web` or the door, arrangement and piano roll on the page engine.
 7. **Render to a download** (about 600): `render` answered with bytes the page saves, so export works in the browser on the core (plan L17).
@@ -64,7 +74,7 @@ Projects kept in the page, as above: one folder per project, written edit by edi
 ## What the owner decided
 
 1. `?core=web` stays, and becomes the browser default after saving (this step) and offline work (step 4).
-2. Delivery of the built engine to openjammer.app: to be chosen carefully and done in step 4.
+2. Delivery: CI builds `public/core-web` and the site from one commit and deploys them with `vercel deploy --prebuilt` (this step).
 3. Kinds that reach the network stay out of the page for now.
 4. Everything autosaves, with a version history (this step).
 5. No node authoring in a page.

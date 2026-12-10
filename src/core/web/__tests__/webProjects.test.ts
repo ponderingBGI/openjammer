@@ -6,8 +6,9 @@
 
 import { describe, expect, it } from 'vitest';
 import { logText, readLog, stampsOf } from '../webLog';
-import { ProjectWriter, byteLength, chooseProject, type ChooseOptions, type SaveState } from '../webProjects';
-import { cleanName, isProjectId, newProjectId, type ProjectMeta, type ProjectStorage } from '../webStorage';
+import { ProjectWriter, byteLength, chooseProject, readStart, startText, type ChooseOptions, type SaveState } from '../webProjects';
+import { cleanName, isProjectId, newProjectId, type ProjectStorage } from '../webStorage';
+import { memory } from './memoryStorage';
 
 describe('the log', () => {
     it('takes the stamped lines of an answer by side', () => {
@@ -43,48 +44,6 @@ describe('names and ids', () => {
     });
 });
 
-/** A storage in memory: every project's files, and a way to make it fail. */
-function memory() {
-    const metas = new Map<string, ProjectMeta>();
-    const logs = new Map<string, string>();
-    const versions = new Map<string, string>();
-    let fail: ((text: string) => string | null) | null = null;
-    let clock = 1000;
-    const storage: ProjectStorage = {
-        list: async () => [...metas.values()].sort((a, b) => b.opened - a.opened),
-        async create(name) {
-            const meta = { id: newProjectId(), name: cleanName(name), created: ++clock, opened: clock };
-            metas.set(meta.id, meta);
-            logs.set(meta.id, '');
-            return meta;
-        },
-        async touch(meta) {
-            const touched = { ...meta, opened: ++clock };
-            metas.set(meta.id, touched);
-            return touched;
-        },
-        read: async (id) => logs.get(id) ?? '',
-        async append(id, text) {
-            const why = fail?.(text);
-            if (why) throw new Error(why);
-            logs.set(id, (logs.get(id) ?? '') + text);
-        },
-        async rewrite(id, text) {
-            logs.set(id, text);
-        },
-        async rename(meta, name) {
-            const renamed = { ...meta, name: cleanName(name) };
-            metas.set(meta.id, renamed);
-            return renamed;
-        },
-        readVersions: async (id) => versions.get(id) ?? '',
-        async writeVersions(id, text) {
-            versions.set(id, text);
-        },
-    };
-    return { storage, logs, versions, metas, failWith: (f: typeof fail) => (fail = f) };
-}
-
 function options(storage: ProjectStorage | Error, extra: Partial<ChooseOptions> = {}): ChooseOptions & { remembered_: string[] } {
     const remembered_: string[] = [];
     return {
@@ -108,6 +67,26 @@ describe('chooseProject', () => {
         expect(choice.start).toEqual({ patch: 'node out audio.out\n' });
         expect(choice.unsaved).toMatch(/refused/);
         expect(choice.readOnly).toBe(false);
+    });
+
+    it('starts a project made from an old one from its start note, until its log holds it', async () => {
+        const { storage, logs } = memory();
+        const a = await storage.create('Old');
+        await storage.writeNote(a.id, 'start.json', startText({ patch: 'node out audio.out\n', layout: 'node out place x=1 y=1\n', summary: 'Imported' }));
+        const choice = await chooseProject(options(storage, { remembered: () => a.id }));
+        expect(choice.start).toEqual({ patch: 'node out audio.out\n', layout: 'node out place x=1 y=1\n', lenient: true });
+        expect(choice.firstSummary).toBe('Imported');
+        logs.set(a.id, 'p 1@x node out audio.out\n');
+        const again = await chooseProject(options(storage, { remembered: () => a.id }));
+        expect(again.start).toEqual({ log: { patch: ['1@x node out audio.out'], layout: [] } });
+        expect(again.firstSummary).toBeUndefined();
+    });
+
+    it('reads no start note that is not one', () => {
+        expect(readStart('')).toBeNull();
+        expect(readStart('{"patch":1}')).toBeNull();
+        expect(readStart('not json')).toBeNull();
+        expect(readStart(startText({ patch: '', layout: '', summary: 'x'.repeat(99) }))?.summary).toHaveLength(40);
     });
 
     it('makes a first project of the example, and remembers it', async () => {

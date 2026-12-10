@@ -190,13 +190,13 @@ export class VersionKeeper {
         return this.versions;
     }
 
-    /** The project was opened: a version, unless it is as its newest version holds it. */
-    opened(): Promise<void> {
+    /** The project was opened: a version, unless it is as its newest version holds it. A first one is called `first`. */
+    opened(first = 'New'): Promise<void> {
         this.lastTaken = this.host.now();
         return this.run(async () => {
             const now = await this.host.snapshot();
             if (same(this.versions[this.versions.length - 1], now)) return;
-            await this.add({ ...now, why: 'open', summary: this.versions.length ? 'Opened' : 'New' });
+            await this.add({ ...now, why: 'open', summary: this.versions.length ? 'Opened' : first });
         });
     }
 

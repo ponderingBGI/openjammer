@@ -19,6 +19,9 @@ import type { Stamped } from './webLog';
 import { ProjectWriter, chooseProject, lockProject, rememberProject, rememberedProject, spillProject, spilledProject, unspillProject, type ProjectChoice } from './webProjects';
 import { useWebProject } from './webProjectStore';
 import { opfsStorage, type ProjectMeta } from './webStorage';
+import { importOldSong, oldSongWaiting } from './webImportOld';
+import { useCoreRuntime } from '../coreRuntime';
+import { BlobDesk, namedBlobs, type BlobAnswer, type BlobContext } from './webBlobs';
 import { VersionKeeper, readVersions, type Snapshot, type Version } from '../versions';
 import { useHistoryStore } from '../../store/historyStore';
 import { describeHistoryEntry } from '../../a11y/historyPhrase';
@@ -79,6 +82,17 @@ export async function startWebCore(example = FIRST_EXAMPLE): Promise<WebCore> {
         unspill: unspillProject,
     });
     const writer = project.storage && project.meta && !project.readOnly ? new ProjectWriter(project.storage, project.meta.id, (save, why) => setSave(save, why), project.logBytes) : null;
+    // The project's sounds: kept in its folder, given to the engine as its patch names them.
+    const desk = new BlobDesk(project.storage, project.meta?.id ?? null, !!writer, (why) => setSave('unsaved', why));
+    await desk.open().catch((error: unknown) => console.warn('[core] the project’s sounds could not be read:', error));
+    const give = async (hashes: Iterable<string>) => {
+        for (const hash of hashes) {
+            const bytes = await desk.bytes(hash);
+            // A copy goes: the desk may hold these bytes in memory.
+            const copy = bytes?.slice();
+            if (copy) node.port.postMessage({ type: 'give', hash, bytes: copy }, [copy.buffer]);
+        }
+    };
 
     // Snapshots and steps back are asked of the engine and answered on its port.
     let asked = 0;
@@ -89,7 +103,8 @@ export async function startWebCore(example = FIRST_EXAMPLE): Promise<WebCore> {
             answers.set(id, resolve);
             node.port.postMessage({ ...message, ask: id });
         });
-    const keeper = writer && project.storage && project.meta ? makeKeeper(project.storage, project.meta.id, project.versions, writer, ask) : null;
+    // Going back gives the engine the sounds the version names first, so it never lacks them.
+    const keeper = writer && project.storage && project.meta ? makeKeeper(project.storage, project.meta.id, project.versions, writer, ask, (patch) => give(namedBlobs(patch).keys())) : null;
     const shownVersions = keeper ? null : readVersions(project.versions);
     showProject(project, writer, keeper, shownVersions);
     // A page that goes cannot wait for a write: what is not on disk yet is kept for the next tab.
@@ -101,7 +116,18 @@ export async function startWebCore(example = FIRST_EXAMPLE): Promise<WebCore> {
     const booted = new Promise<string[]>((resolve, reject) => {
         node.port.onmessage = (event: MessageEvent<Said>) => {
             const said = event.data;
-            if (said.ask !== undefined) {
+            if (said.type === 'aside' && said.ask !== undefined && said.line && said.context) {
+                const id = said.ask;
+                const answered = (answer: BlobAnswer) => {
+                    const bytes = answer.give?.bytes.slice();
+                    const sent = answer.give && bytes ? { ...answer, give: { hash: answer.give.hash, bytes } } : answer;
+                    node.port.postMessage({ type: 'answered', ask: id, answer: sent }, bytes ? [bytes.buffer] : []);
+                };
+                desk.answer(said.line, said.context).then(
+                    (answer) => answered(answer ?? { text: 'why not a request about blobs\nrefused' }),
+                    (error: unknown) => answered({ text: `why ${error instanceof Error ? error.message : String(error)}\nrefused` }),
+                );
+            } else if (said.ask !== undefined) {
                 answers.get(said.ask)?.(said);
                 answers.delete(said.ask);
             } else if (said.type === 'keep' && said.stamped) {
@@ -110,10 +136,15 @@ export async function startWebCore(example = FIRST_EXAMPLE): Promise<WebCore> {
             } else if (said.type === 'snapshot' && said.patch !== undefined && said.layout !== undefined) {
                 // The project just before a destructive edit.
                 void keeper?.before({ patch: said.patch, layout: said.layout, at: writer?.accepted ?? 0 }).catch(() => undefined);
+            } else if (said.type === 'lacking' && said.hashes) {
+                void give(said.hashes);
+            } else if (said.type === 'problem' && said.text) {
+                console.warn(`[core] ${said.text}`);
             } else if (said.type === 'booted') {
                 // A new project's first lines: what it started with.
                 if (said.stamped) writer?.keep(said.stamped);
-                resolve(said.problems ?? []);
+                // Its sounds go to the engine before anyone connects, so no one sees them missing.
+                void give(said.lacking ?? []).finally(() => resolve(said.problems ?? []));
             } else if (said.type === 'failed') {
                 const why = (said.reasons ?? []).join('; ') || 'the engine did not start';
                 endEngine(why);
@@ -139,7 +170,11 @@ export async function startWebCore(example = FIRST_EXAMPLE): Promise<WebCore> {
     tell();
 
     const problems = await booted;
-    void keeper?.opened().catch(() => undefined);
+    // Once the project as it opened is a version, a sound no version, the patch nor the library names is let go.
+    void keeper
+        ?.opened(project.firstSummary)
+        .then(() => desk.collect(keeper.list().map((v) => v.patch)))
+        .catch(() => undefined);
     // For a browser test: the page's audio and the engine's node, to listen to what it plays.
     if (navigator.webdriver) (window as unknown as { __ojWebCore?: unknown }).__ojWebCore = { context, node };
     return {
@@ -170,16 +205,29 @@ interface Said {
     patch?: string;
     layout?: string;
     why?: string | null;
+    line?: string;
+    context?: BlobContext;
+    hashes?: string[];
+    lacking?: string[];
+    text?: string;
 }
 
 /** A keeper of the project's versions, its snapshots asked of the engine, its edits named as the history names them. */
-function makeKeeper(storage: NonNullable<ProjectChoice['storage']>, id: string, kept: string, writer: ProjectWriter, ask: (message: Record<string, unknown>) => Promise<Said>): VersionKeeper {
+function makeKeeper(
+    storage: NonNullable<ProjectChoice['storage']>,
+    id: string,
+    kept: string,
+    writer: ProjectWriter,
+    ask: (message: Record<string, unknown>) => Promise<Said>,
+    giveFor: (patch: string) => Promise<void>,
+): VersionKeeper {
     const keeper = new VersionKeeper(readVersions(kept), {
         async snapshot() {
             const said = await ask({ type: 'snapshot' });
             return { patch: said.patch ?? '', layout: said.layout ?? '', at: writer.accepted };
         },
         async restore(snapshot: Snapshot) {
+            await giveFor(snapshot.patch);
             const said = await ask({ type: 'restore', patch: snapshot.patch, layout: snapshot.layout });
             if (said.why) throw new Error(said.why);
         },
@@ -262,8 +310,14 @@ function showProject(project: ProjectChoice, writer: ProjectWriter | null, keepe
                   },
                   nameVersion: (id, name) => (keeper ? keeper.name(id, name) : readOnly()),
                   back: (id) => (keeper ? keeper.back(id) : readOnly()),
+                  importOld: async () => {
+                      const kinds = useCoreRuntime.getState().binding?.session.kinds;
+                      if (!kinds?.size) throw new Error('the engine has not said its kinds yet');
+                      await go((await importOldSong(storage, kinds)).id);
+                  },
               }
             : null,
+        oldSong: !!storage && oldSongWaiting(),
     });
     if (project.unsaved) setSave('unsaved', project.unsaved);
     else if (project.readOnly) setSave('readonly');
