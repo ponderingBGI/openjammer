@@ -450,7 +450,7 @@ test('the page asks for MIDI only on a click, passes it on to a midi.in, and sho
     await node(page, 'm').getByRole('button', { name: 'MIDI' }).click();
     const pill = node(page, 'm').getByTestId('core-midi-pill');
     await expect(pill).toHaveText('MIDI 1');
-    await expect(pill).toHaveAttribute('title', 'MIDI from Test Keys');
+    await expect(pill).toHaveAccessibleDescription(/MIDI from Test Keys/);
     expect(await page.evaluate(() => (window as unknown as { __midiAsked: number }).__midiAsked)).toBe(1);
 
     // Controller 74 at full from the device: the node's first knob reads it once the sound runs.
@@ -474,10 +474,13 @@ test('the help says what a page cannot do, in a hover hint', async ({ page }) =>
     await page.addInitScript(() => localStorage.removeItem('openjammer:help-dismissed'));
     await page.goto('/?core=web');
     await opened(page);
-    const help = page.getByRole('button', { name: 'Show keyboard help' });
+    const help = page.getByRole('button', { name: 'Explain' });
     if (await help.isVisible()) await help.click();
     const chip = page.getByTestId('help-page-cannot');
     await expect(chip).toHaveText('In a browser');
-    await expect(chip).toHaveAttribute('title', /Not in a browser page/);
-    await expect(chip).toHaveAttribute('title', /learn a control/);
+    await expect(chip).not.toHaveAttribute('title', /./);
+    // The words are the chip's description, and the explain card's when pointed at.
+    await expect(chip).toHaveAccessibleDescription(/learns no control/);
+    await chip.hover();
+    await expect(page.locator('.oj-help__explain')).toContainText('The desktop app does');
 });

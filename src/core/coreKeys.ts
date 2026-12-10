@@ -16,6 +16,7 @@
 import { create } from 'zustand';
 import type { CoreSession } from './CoreSession';
 import { midiLine, noteLine } from './coreLive';
+import { getBindingSets } from '../keymap/registry';
 
 /** Kinds a person plays into. */
 export const PLAYABLE_KINDS: ReadonlySet<string> = new Set(['keys.in', 'midi.in']);
@@ -120,10 +121,19 @@ export function playedNode(selected: ReadonlySet<string>, kindOf: (id: string) =
     return only && kindOf(only) === 'keys.in' ? only : null;
 }
 
+/**
+ * Whether a key is someone else's: typed into a field, or meant for a
+ * chooser that has focus (a device list's typeahead, a menu's rows).
+ */
 function typing(event: KeyboardEvent): boolean {
     const element = event.target as HTMLElement | null;
     if (!element || typeof element.closest !== 'function') return false;
-    return Boolean(element.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"], [role="dialog"]'));
+    return Boolean(element.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"], [role="dialog"], [role="combobox"], [role="listbox"], [role="menu"]'));
+}
+
+/** Whether something open holds the keyboard (a modal binding set: a dialog, a picker): it, not the notes, has the keys. */
+function heldByModal(): boolean {
+    return getBindingSets().some((set) => set.scope === 'modal');
 }
 
 interface Accessing {
@@ -197,7 +207,8 @@ export function installCoreKeys(
     const held = new Map<string, { node: string; key: number }>();
 
     const down = (event: KeyboardEvent) => {
-        if (event.ctrlKey || event.metaKey || event.altKey || typing(event)) return;
+        // A key let go is always heard (`up`), so a note held before is never stuck.
+        if (event.ctrlKey || event.metaKey || event.altKey || typing(event) || heldByModal()) return;
         const node = chosen();
         if (!node) return;
         if (event.code === 'Escape' && useCoreKeys.getState().playing) {

@@ -4,7 +4,8 @@
  * manifest face such as the pan's), and says where it is driven from.
  */
 
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { getHintState } from '@openjammer/oj-ui';
 import { afterEach, describe, expect, it } from 'vitest';
 import { EffectNode } from '../../components/Nodes/EffectNode';
 import { MultiplierNode } from '../../components/Nodes/MultiplierNode';
@@ -43,7 +44,8 @@ describe('driven inputs on bespoke faces', () => {
         const driven = container.querySelector('[data-driven-by="lfo.value"]');
         expect(driven).not.toBeNull();
         expect(driven!.className).toContain('is-disabled');
-        expect(driven!.getAttribute('title')).toBe('frequency is driven by lfo.value');
+        fireEvent.pointerEnter(driven!, { pointerType: 'mouse' });
+        expect(getHintState().target?.hint).toBe('frequency is driven by lfo.value');
         expect(container.querySelectorAll('.oj-knob-wrap:not(.is-disabled)').length).toBe(1);
     });
 

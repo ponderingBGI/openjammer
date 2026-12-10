@@ -12,6 +12,7 @@ import { HintBubble } from './components/Shell/HintBubble';
 import { StepGrid } from './components/Shell/StepGrid';
 import { OnboardingHost } from './components/Onboarding/OnboardingHost';
 import { HelpPanel } from './components/Toolbar/HelpPanel';
+import { HintLayer } from '@openjammer/oj-ui';
 // The full settings surface (panels, guides, the low-latency walkthrough) is a
 // modal opened on demand — never part of first paint. Code-split it behind a
 // real dynamic import so its weight stays out of the entry chunk; it is already
@@ -704,6 +705,9 @@ function App() {
       {/* MIDI Integration - device detection, browser, and node creation */}
       {CoreMIDIHost ? <CoreMIDIHost /> : <MIDIIntegration />}
       {CoreLibraryHost && <CoreLibraryHost />}
+
+      {/* The one hover bubble every control's hint shows in. */}
+      <HintLayer />
 
       {/* Toast Notifications */}
       <Toaster

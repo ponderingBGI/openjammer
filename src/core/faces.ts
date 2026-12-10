@@ -119,16 +119,16 @@ export const OLD_TYPES_AS_LIVE_KIND: Readonly<Partial<Record<NodeType, LiveKind>
     'midi-visual': { kind: 'midi.in', lacks: 'the controls are a row of knobs, faders and pads, not a picture of the device' },
     'minilab-3': { kind: 'midi.in', texts: { name: 'Minilab3', map: MINILAB3_MAP }, lacks: 'its knobs, faders and pads are drawn as a row, not as the hardware; its keys are one note output' },
     'minilab3-visual': { kind: 'midi.in', texts: { name: 'Minilab3', map: MINILAB3_MAP }, lacks: 'its knobs, faders and pads are drawn as a row, not as the hardware; its keys are one note output' },
-    sampler: { kind: 'audio.sampler', lacks: 'eight zones spread across the keyboard by their root notes; no library browser and no per-row key ranges' },
-    'sampler-visual': { kind: 'audio.sampler', lacks: 'eight zones spread across the keyboard by their root notes; no library browser and no per-row key ranges' },
-    instrument: { kind: 'audio.voice', lacks: 'the drawn voices of sixteen families; the sampled General MIDI catalogue is a SoundFont, which audio.soundfont plays' },
-    'instrument-visual': { kind: 'audio.voice', lacks: 'the drawn voices of sixteen families; rows and per-key maps are not built' },
+    sampler: { kind: 'audio.sampler', lacks: 'a key plays the zone whose root is nearest, a semitone a key: a spread across a row and per-key ranges are not built' },
+    'sampler-visual': { kind: 'audio.sampler', lacks: 'its key map shows which zone each key plays; a key is not a socket to wire one at a time, and a row\'s spread is not built' },
+    instrument: { kind: 'audio.voice', lacks: 'sixteen drawn voices: a catalogue instrument plays the family nearest to it; the sampled General MIDI catalogue is a SoundFont, which audio.soundfont plays from the same picker' },
+    'instrument-visual': { kind: 'audio.voice', lacks: 'sixteen drawn voices, chosen by name; rows and per-key maps are not built' },
     keys: { kind: 'audio.voice', sets: { family: 0, transpose: 0 }, lacks: 'the keys voice drawn, not the sampled piano catalogue' },
     strings: { kind: 'audio.voice', sets: { family: 8, transpose: -12 }, lacks: 'the strings voice drawn, not the sampled strings catalogue' },
     winds: { kind: 'audio.voice', sets: { family: 10, transpose: 0 }, lacks: 'the reed voice drawn, not the sampled winds catalogue' },
-    microphone: { kind: 'audio.in', lacks: 'the input device is chosen when the engine is served (--input), not on the node; channel picks the channel' },
+    microphone: { kind: 'audio.in', lacks: 'the engine hears one input for the whole patch, chosen on the node or in the Audio settings; channel picks its channel; the node has no mute' },
     looper: { kind: 'audio.looper', lacks: 'its layers are numbered, each with a mute; one layer cannot be named, drawn, exported or deleted, and a clip cannot be dropped on it' },
-    recorder: { kind: 'audio.recorder', lacks: 'takes are kept beside the patch as blobs; start and stop are triggers, and the page records by holding gate open' },
+    recorder: { kind: 'audio.recorder', lacks: 'each take is kept beside the patch and dragged out as a sample; the card has no input meter, and no download or delete (the Library has the takes)' },
 };
 
 /** What an old node type makes on the core. */
@@ -160,7 +160,7 @@ export const OLD_TYPES_WITHOUT_KIND: Readonly<Partial<Record<NodeType, string>>>
     'canvas-output': 'what a node holds inside it is not a node on the core; a group\'s ports are its Inputs and Outputs panels',
     'input-panel': 'a group has its own Inputs panel, made with it; one is not added',
     'output-panel': 'a group has its own Outputs panel, made with it; one is not added',
-    song: 'the song timeline is not built for the core yet; its tracks and clips stay in the old file',
+    song: 'the song is the timeline beside the patch on the core, not a node of it (Tab opens it); File, Import Workflow brings an old project\'s song into it',
 };
 
 const BY_KIND = new Map(FACE_TABLE.map((entry) => [entry.kind, entry]));

@@ -13,6 +13,7 @@
  */
 
 import { useState, useCallback, useEffect, useRef, memo } from 'react';
+import { HINTS } from '../../hints';
 import { toast } from 'sonner';
 import {
     Button,
@@ -24,6 +25,7 @@ import {
     ListRow,
     Meter,
     type MeterHandle,
+    Hint,
 } from '@openjammer/oj-ui';
 import type { GraphNode } from '../../engine/types';
 import { useAudioStore } from '../../store/audioStore';
@@ -251,9 +253,9 @@ export const RecorderNode = memo(function RecorderNode({ node }: RecorderNodePro
                                         />
                                     )}
                                     {recording.savedToProject && (
-                                        <span className="recorder-saved" title="Saved to project">
+                                        <Hint {...HINTS.recorderSaved}><span className="recorder-saved">
                                             <IconCheck size={14} aria-hidden="true" />
-                                        </span>
+                                        </span></Hint>
                                     )}
                                     <IconButton
                                         label={`Download take ${index + 1}`}

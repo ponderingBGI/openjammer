@@ -7,7 +7,7 @@
 import { describe, expect, it } from 'vitest';
 import { normalizeArrangement } from '../../song/normalize';
 import type { Arrangement } from '../../song/types';
-import { armAudioLines, armedTracks, armLines, arrangementFromSong, arrangementId, clickLines, clickNodes, clickOn, hiddenNodes, keepHidden, sameSong, songFromArrangement, songHeader, songId, songNames, songOps, trackInputNode, trackInstrument, trackPatchLines, trackRecorder } from '../coreSong';
+import { armAudioLines, armedTracks, bringSound, parseSoundLine, soundSource, armLines, arrangementFromSong, arrangementId, clickLines, clickNodes, clickOn, hiddenNodes, keepGains, keepHidden, sameSong, songFromArrangement, songHeader, songId, songNames, songOps, trackInputNode, trackInstrument, trackPatchLines, trackRecorder } from '../coreSong';
 import { applyOp, cloneDoc, docFromLines, parseOp } from '../protocol';
 import { trackRecordKind, trackRecordInput } from '../../song/recording';
 import { idOfName, setSongNames } from '../coreSongNotes';
@@ -74,6 +74,39 @@ describe('the song on the core', () => {
         const strip = (arr: Arrangement) => ({ ...normalizeArrangement(arr), graph: undefined, tempoBpm: undefined, timeSignature: undefined, idCounter: undefined, tracks: arr.tracks.map((t) => ({ ...t, ref: undefined })) });
         expect(strip(back)).toEqual(strip(SONG));
         expect(sameSong(songFromArrangement(back), song)).toBe(true);
+    });
+
+    it('writes a track\'s gain and pan into the song, linear, and reads the same dB back', () => {
+        const mixed: Arrangement = { ...SONG, tracks: [{ ...SONG.tracks[0]!, gainDb: -6, pan: -0.25 }, { ...SONG.tracks[1]!, gainDb: 12, pan: 1 }] };
+        const song = songFromArrangement(mixed);
+        expect(song.nodes.get('bass_5f1')?.sets.get('gain')).toBe('0.5011872');
+        expect(song.nodes.get('bass_5f1')?.sets.get('pan')).toBe('-0.25');
+        expect(song.nodes.get('t1')?.sets.get('gain')).toBe('3.981072');
+        const back = arrangementFromSong(song, { patch: PATCH });
+        expect(back.tracks.map((t) => [t.gainDb, t.pan])).toEqual([[-6, -0.25], [12, 1]]);
+        // Written again from what was read, it is the same song: nothing drifts.
+        expect(songOps(song, songFromArrangement(back))).toEqual([]);
+        // Unity and the middle are not written; the fader's bottom is silence.
+        expect(songFromArrangement(SONG).nodes.get('t1')?.sets.has('gain')).toBe(false);
+        const bottom = songFromArrangement({ ...SONG, tracks: [{ ...SONG.tracks[0]!, gainDb: -60 }] });
+        expect(bottom.nodes.get('bass_5f1')?.sets.get('gain')).toBe('0');
+        expect(arrangementFromSong(bottom, { patch: PATCH }).tracks[0]!.gainDb).toBe(-60);
+        // A gain set by hand past what the fader shows reads as its end.
+        const hand = docFromLines(['node t track gain=4 pan=0.5']);
+        expect(arrangementFromSong(hand, { patch: PATCH }).tracks[0]).toMatchObject({ gainDb: 12, pan: 0.5 });
+    });
+
+    it('keeps a gain the song holds that reads as the dB the arrangement has, so it does not drift', () => {
+        // 0.5 reads as -6.02 dB, which written back would be 0.5000345.
+        const had = songFromArrangement(SONG);
+        had.nodes.get('bass_5f1')!.sets.set('gain', '0.5');
+        const back = arrangementFromSong(had, { patch: PATCH });
+        expect(back.tracks[0]!.gainDb).toBe(-6.02);
+        const moved: Arrangement = { ...back, tracks: back.tracks.map((t, i) => (i === 1 ? { ...t, pan: 0.5 } : t)) };
+        expect(songOps(had, keepGains(songFromArrangement(moved), had))).toEqual(['set t1.pan 0.5']);
+        // A gain that moved is written as it is.
+        const louder: Arrangement = { ...back, tracks: back.tracks.map((t, i) => (i === 0 ? { ...t, gainDb: -6 } : t)) };
+        expect(songOps(had, keepGains(songFromArrangement(louder), had))).toEqual(['set bass_5f1.gain 0.5011872']);
     });
 
     it('writes back a clip layer between two whole ones as it is', () => {
@@ -147,18 +180,23 @@ describe('the song on the core', () => {
         expect(songOps(had, want).some((line) => line.startsWith('del ') || line.startsWith('set song.'))).toBe(false);
     });
 
-    it('gives a new track a node, a voice, an output and a transport, once', () => {
+    it('gives a new track a node, a voice, a strip (a pan and an output its mix drives) and a transport, once', () => {
         const none = docFromLines([]);
         const { lines, tracks } = trackPatchLines(SONG, none, new Set());
         expect(tracks).toEqual(['bass_5f1', 't1']);
-        expect(lines.slice(0, 7)).toEqual([
+        expect(lines.slice(0, 12)).toEqual([
             'node transport ctl.transport autoplay=0 bpm=120 per_bar=4 unit=4',
             'node bass_5f1 timeline.track',
             'node bass_5f1-voice audio.poly',
+            'node bass_5f1-pan audio.pan',
             'node bass_5f1-out audio.out',
             'wire transport.beat -> bass_5f1.clock',
             'wire bass_5f1.notes -> bass_5f1-voice.notes',
-            'wire bass_5f1-voice.audio -> bass_5f1-out.audio',
+            'wire bass_5f1-voice.audio -> bass_5f1-pan.audio',
+            'wire bass_5f1-pan.audio -> bass_5f1-out.audio',
+            'wire bass_5f1.gain -> bass_5f1-out.volume',
+            'wire bass_5f1.muted -> bass_5f1-out.mute',
+            'wire bass_5f1.pan -> bass_5f1-pan.pan',
         ]);
         // One transport for all, and a track already there or asked for is not made again.
         expect(lines.filter((line) => line.includes('ctl.transport'))).toHaveLength(1);
@@ -373,7 +411,7 @@ describe('recorded sound on the core', () => {
         expect(arrangementFromSong(bare, { patch: docFromLines([]) }).sources).toBeUndefined();
     });
 
-    it('arms a track for sound with a recorder fed by the input, and its own output', () => {
+    it('arms a track for sound with a recorder fed by the input, and its own strip', () => {
         const lines = armAudioLines(PATCH, 'bass_5f1', true);
         expect(lines).toEqual([
             'node mic audio.in',
@@ -381,8 +419,13 @@ describe('recorded sound on the core', () => {
             'wire mic.audio -> bass_5f1-rec.audio',
             'wire bass_5f1.start -> bass_5f1-rec.start',
             'wire bass_5f1.stop -> bass_5f1-rec.stop',
+            'node bass_5f1-sound-pan audio.pan',
             'node bass_5f1-sound audio.out',
-            'wire bass_5f1.audio -> bass_5f1-sound.audio',
+            'wire bass_5f1.audio -> bass_5f1-sound-pan.audio',
+            'wire bass_5f1-sound-pan.audio -> bass_5f1-sound.audio',
+            'wire bass_5f1.gain -> bass_5f1-sound.volume',
+            'wire bass_5f1.muted -> bass_5f1-sound.mute',
+            'wire bass_5f1.pan -> bass_5f1-sound-pan.pan',
             'set bass_5f1.arm 1',
         ]);
         const armed = apply(PATCH, lines);
@@ -410,5 +453,64 @@ describe('recorded sound on the core', () => {
         expect([...hexPeaksWindow('00ff0000', 100, 0, 50)]).toEqual([-0, 0, -1, 1]);
         // Past its end it is silent.
         expect([...hexPeaksWindow('ffffffff', 100, 100, 100)].every((v) => v === 0)).toBe(true);
+    });
+});
+
+describe('clip gain, fades and sound files on the core', () => {
+    const HEX = 'cd'.repeat(32);
+    const SOURCE = `src_3aaudio_3a${HEX}`;
+    const SHAPED = docFromLines([
+        'node song song name="Shape" ppq=960',
+        'node t track name="Drums" order=0',
+        `node ${SOURCE} audio name="Kick" sound=blob:${HEX}:kick.wav frames=24000 rate=48000 channels=2 peaks="ff00"`,
+        `node c1 clip track="t" source="${SOURCE}" at=0 len=1920 gain=0.5 fade_in=240 fade_out=480 fade_out_curve="constantPower"`,
+    ]);
+
+    it('reads a clip\'s gain and fades and writes them back the same', () => {
+        const arr = arrangementFromSong(SHAPED, { patch: docFromLines([]) });
+        expect(arr.tracks[0]!.clips[0]).toEqual({ id: 'c1', sourceId: `src:audio:${HEX}`, startTick: 0, lengthTick: 1920, gain: 0.5, fadeIn: { lengthTick: 240 }, fadeOut: { lengthTick: 480, shape: 'constantPower' } });
+        expect(songOps(SHAPED, keepHidden(songFromArrangement(arr, undefined, 'song'), SHAPED))).toEqual([]);
+    });
+
+    it('sends each change of gain and fade as one set, and unity and no fade as unset', () => {
+        const arr = arrangementFromSong(SHAPED, { patch: docFromLines([]) });
+        const edit = (change: (clip: Arrangement['tracks'][number]['clips'][number]) => object) => ({ ...arr, tracks: arr.tracks.map((t) => ({ ...t, clips: t.clips.map((c) => ({ ...c, ...change(c) })) })) });
+        const ops = (next: Arrangement) => songOps(SHAPED, keepHidden(songFromArrangement(next, undefined, 'song'), SHAPED));
+        expect(ops(edit(() => ({ gain: 2 })))).toEqual(['set c1.gain 2']);
+        expect(ops(edit(() => ({ gain: undefined })))).toEqual(['unset c1.gain']);
+        expect(ops(edit(() => ({ fadeIn: { lengthTick: 480, shape: 'slow' } })))).toEqual(['set c1.fade_in 480', 'set c1.fade_in_curve "slow"']);
+        expect(ops(edit(() => ({ fadeOut: undefined })))).toEqual(['unset c1.fade_out', 'unset c1.fade_out_curve']);
+        expect(ops(edit(() => ({ fadeOut: { lengthTick: 480, shape: 'linear' } })))).toEqual(['unset c1.fade_out_curve']);
+        // What the song cannot hold is held to it: a gain past four times, a fade past its clip.
+        expect(ops(edit(() => ({ gain: 9 })))).toEqual(['set c1.gain 4']);
+        expect(ops(edit(() => ({ fadeIn: { lengthTick: 99999 } })))).toEqual(['set c1.fade_in 1920']);
+    });
+
+    it('reads what the engine says of a sound, and makes it a source named by its bytes', () => {
+        const facts = parseSoundLine(`${HEX} frames=24000 rate=44100 channels=2 peaks="ff00"`);
+        expect(facts).toEqual({ hash: HEX, frames: 24000, rate: 44100, channels: 2, peaks: 'ff00' });
+        expect(parseSoundLine(`${HEX} frames=24000 rate=0 channels=2 peaks=""`)).toBeNull();
+        expect(parseSoundLine('nothing')).toBeNull();
+        const source = soundSource(facts!, 'kick.wav', 'Kick');
+        expect(source).toEqual({ id: `src:audio:${HEX}`, kind: 'audio', name: 'Kick', assetId: HEX, frames: 24000, sampleRate: 44100, channels: 2, blob: `blob:${HEX}:kick.wav`, peaks: 'ff00' });
+        // Written, it is the song node a recorded take of the same bytes is.
+        expect(songId(source.id)).toBe(SOURCE);
+    });
+
+    it('asks the engine of a library row\'s sound by its hash, and says why it cannot be', async () => {
+        const asked: string[] = [];
+        const session = {
+            request: async (line: string) => {
+                asked.push(line);
+                return line.endsWith(HEX)
+                    ? { ok: true, lines: [{ head: 'sound', rest: `${HEX} frames=48000 rate=48000 channels=1 peaks="00"` }], reasons: [] }
+                    : { ok: false, lines: [], reasons: ['no blob is kept beside the patch'] };
+            },
+        } as unknown as Parameters<typeof bringSound>[0];
+        const source = await bringSound(session, { blob: `blob:${HEX}:snare-2.wav` });
+        expect(asked).toEqual([`song sound ${HEX}`]);
+        expect(source).toMatchObject({ id: `src:audio:${HEX}`, name: 'snare-2', frames: 48000, blob: `blob:${HEX}:snare-2.wav` });
+        expect(await bringSound(session, { blob: `blob:${'0'.repeat(64)}:x.wav` })).toBe('no blob is kept beside the patch');
+        expect(await bringSound(session, { blob: '/etc/passwd' })).toBe('not a sound of the library');
     });
 });

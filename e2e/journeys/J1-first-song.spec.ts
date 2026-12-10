@@ -26,12 +26,12 @@ test('@journey J1 First Song — start, play, mix, export, and hear the result',
     await page.waitForTimeout(250);
     await transport.getByRole('button', { name: 'Stop', exact: true }).click();
 
-    await page.getByTitle('Open mixer').click();
+    await page.getByRole('button', { name: 'Mix', exact: true }).click();
     const fader = page.getByRole('region', { name: /mixer/i }).getByRole('slider', { name: /gain/i }).first();
     const gainBefore = await fader.inputValue();
     await pointerDrag(page, fader, 0, -36);
     await expect.poll(() => fader.inputValue()).not.toBe(gainBefore);
-    await page.getByTitle('Close mixer').click();
+    await page.getByRole('button', { name: 'Mix', exact: true }).click();
 
     const wav = decodeWav(await exportSong(page));
     assertMusicalDuration(wav, 71.43, 1.2); // 24 bars at 84 BPM plus one four-beat release tail.

@@ -21,6 +21,8 @@
  */
 
 import { useEffect, useRef, useState } from 'react';
+import { RowLabel } from './RowLabel';
+import { HINTS } from '../../hints';
 import {
     Button,
     Callout,
@@ -353,12 +355,13 @@ export function CoreAudioSettings() {
 
                 <div className="oj-set-row">
                     <div className="oj-set-row__text">
-                        <span className="oj-set-row__label">Output</span>
+                        <RowLabel words={HINTS.setOutput}>Output</RowLabel>
+                        {/* Kept on screen: switching interrupts the sound. */}
                         <span className="oj-set-row__desc">
                             {changing === 'device'
                                 ? 'Switching… the sound pauses for a moment.'
                                 : audio
-                                    ? 'Where the engine sends sound. Switching pauses it for a moment.'
+                                    ? 'Switching pauses the sound for a moment.'
                                     : 'The engine was started without a sound card.'}
                         </span>
                     </div>
@@ -378,11 +381,9 @@ export function CoreAudioSettings() {
 
                 <div className="oj-set-row">
                     <div className="oj-set-row__text">
-                        <span className="oj-set-row__label">Input</span>
+                        <RowLabel words={HINTS.setInput}>Input</RowLabel>
                         <span className="oj-set-row__desc">
-                            {changing === 'input'
-                                ? 'Switching…'
-                                : 'What Audio In nodes hear. Use headphones to avoid feedback.'}
+                            {changing === 'input' ? 'Switching…' : 'Use headphones to avoid feedback.'}
                         </span>
                     </div>
                     <div className="oj-set-row__control">
@@ -480,12 +481,8 @@ export function CoreAudioSettings() {
 
                     <div className="oj-set-row">
                         <div className="oj-set-row__text">
-                            <span className="oj-set-row__label">Buffer</span>
-                            <span className="oj-set-row__desc">
-                                {pending?.lowLatency
-                                    ? 'Low latency overrides this.'
-                                    : `How far the engine runs ahead of the card: ${BUFFER_MS.interactive}, ${BUFFER_MS.balanced} or ${BUFFER_MS.playback} ms. More is safer from dropouts.`}
-                            </span>
+                            <RowLabel words={{ hint: 'Buffer', explain: `How far the engine runs ahead of the card: ${BUFFER_MS.interactive}, ${BUFFER_MS.balanced} or ${BUFFER_MS.playback} ms. More is safer from dropouts.` }}>Buffer</RowLabel>
+                            {pending?.lowLatency && <span className="oj-set-row__desc">Low latency overrides this.</span>}
                         </div>
                         <div className="oj-set-row__control">
                             <SegmentedControl
@@ -500,8 +497,7 @@ export function CoreAudioSettings() {
 
                     <div className="oj-set-row">
                         <div className="oj-set-row__text">
-                            <span className="oj-set-row__label">Key velocity</span>
-                            <span className="oj-set-row__desc">How hard the keys of the computer play.</span>
+                            <RowLabel words={HINTS.setVelocity}>Key velocity</RowLabel>
                         </div>
                         <div className="oj-set-row__control oj-aud-slider">
                             <Slider aria-label="Key velocity" min={0.05} max={1} step={0.05} value={velocity} onChange={setVelocity} />

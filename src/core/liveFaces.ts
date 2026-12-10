@@ -21,12 +21,12 @@ export const LIVE_FACES: Readonly<Record<string, LiveFace>> = {
     'midi.in': { extraHeight: 300, width: 300 },
     'audio.poly': { extraHeight: 40 },
     'audio.voice': { extraHeight: 80 },
-    'audio.sampler': { extraHeight: 40 },
-    'audio.soundfont': { extraHeight: 40 },
+    'audio.sampler': { extraHeight: 560, width: 280 },
+    'audio.soundfont': { extraHeight: 80 },
     'audio.string': { extraHeight: 40 },
     'audio.sample': { extraHeight: 104, width: 240 },
-    'audio.in': { extraHeight: 48 },
-    'audio.recorder': { extraHeight: 110, width: 220 },
+    'audio.in': { extraHeight: 170, width: 220 },
+    'audio.recorder': { extraHeight: 190, width: 220 },
     'audio.looper': { extraHeight: 150, width: 240 },
 };
 
@@ -53,3 +53,63 @@ export const LOOPER_LAYERS = 8;
 
 /** The input that mutes layer `n` (from 1) of an `audio.looper`. */
 export const looperMute = (n: number) => `mute${n}`;
+
+/** The inputs of a sampler's eight zones: each a sample and its root. */
+const SAMPLER_PORTS = Array.from({ length: 8 }, (_, i) => [`zone${i + 1}`, `root${i + 1}`]).flat();
+
+/**
+ * Inputs a live panel above the generic face draws itself, by kind, so the
+ * face below gives them no dial, well or button of their own: a voice's
+ * family by name, a sampler's zones, roots, gain and
+ * envelope as the old Sampler card drew them, a recorder's start and stop
+ * and its gate by its Record button, a looper's mutes by its layers.
+ */
+export const PANEL_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
+    'audio.voice': new Set(['family']),
+    'audio.sampler': new Set([...SAMPLER_PORTS, 'level', 'attack', 'decay', 'sustain', 'release']),
+    'audio.recorder': new Set(['gate', 'start', 'stop']),
+    'audio.looper': new Set(Array.from({ length: LOOPER_LAYERS }, (_, i) => looperMute(i + 1))),
+    'audio.sample': new Set(['sample']),
+};
+
+/** Whether a kind's live panel draws an input itself. */
+export function panelDraws(kind: string, port: string): boolean {
+    return PANEL_INPUTS[kind]?.has(port) ?? false;
+}
+
+/**
+ * Outputs a live panel already shows, by kind, so the readouts under the
+ * face do not say them again: a recorder's take, its recording and its
+ * length (the takes list, the Record button and the clock), the peak the
+ * engine hears (the Microphone's meter and dB; its rms is read out still).
+ * Their sockets stay, to be wired.
+ */
+export const PANEL_OUTPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
+    'audio.recorder': new Set(['take', 'recording', 'length']),
+    'audio.in': new Set(['peak']),
+};
+
+/** Whether a kind's live panel shows an output itself. */
+export function panelShows(kind: string, port: string): boolean {
+    return PANEL_OUTPUTS[kind]?.has(port) ?? false;
+}
+
+/**
+ * Inputs a kind's face keeps behind More, closed at first: the ones a player
+ * seldom turns, so the card is the instrument and not its every setting.
+ */
+export const FOLDED_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
+    'audio.sampler': new Set(['loop', 'loop_start', 'loop_end', 'pedal', 'bend', 'range', 'transpose']),
+    // The picker names General MIDI's programs; a font of its own may keep presets in any bank.
+    'audio.soundfont': new Set(['bank', 'preset']),
+};
+
+/** What More holds, said on hover, where its names alone do not say it. */
+export const FOLD_HINTS: Readonly<Record<string, string>> = {
+    'audio.soundfont': 'Bank and preset by number, for a font whose presets are not the General MIDI ones the picker names',
+};
+
+/** Whether a kind's face keeps an input behind More. */
+export function folded(kind: string, port: string): boolean {
+    return FOLDED_INPUTS[kind]?.has(port) ?? false;
+}

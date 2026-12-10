@@ -49,13 +49,16 @@
     box-shadow: var(--shadow-raised);
 }
 
+/* Muted and soloed are tinted washes of their colour, so the state reads on a dark strip where a raised chip barely shows. */
 .oj-lane-button--mute[aria-pressed='true'] {
+    background: color-mix(in oklab, var(--warning-ink) 16%, var(--bg-node));
     color: var(--warning-ink);
     box-shadow: var(--shadow-raised);
     text-decoration: line-through;
 }
 
 .oj-lane-button--solo[aria-pressed='true'] {
+    background: color-mix(in oklab, var(--accent-ink) 16%, var(--bg-node));
     color: var(--accent-ink);
     box-shadow: var(--shadow-raised);
 }

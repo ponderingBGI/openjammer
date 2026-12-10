@@ -106,22 +106,16 @@
     gap: var(--space-xs);
 }
 
-/* audio.in: the device the engine hears and its level. */
+/* audio.in: the old Microphone card's meter and route (MicrophoneNode.css),
+   the device being the engine's one input. */
 .core-input {
     display: flex;
-    align-items: center;
+    flex-direction: column;
     gap: var(--space-sm);
     min-width: 0;
 }
 
-.core-input__meter {
-    flex: 1 1 auto;
-    height: 6px;
-    border-radius: var(--radius-pill);
-    background: linear-gradient(to right, var(--text-secondary) calc(var(--core-input-level) * 100%), var(--border-subtle) 0);
-}
-
-/* audio.recorder: the button that holds the gate, and the newest takes. */
+/* audio.recorder: the old Recorder card (RecorderNode.css); a take is dragged out. */
 .core-recorder,
 .core-looper,
 .core-plugin {
@@ -131,28 +125,13 @@
     min-width: 0;
 }
 
-.core-recorder__takes {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    margin: 0;
-    padding: 0;
-    list-style: none;
-    font-family: var(--font-mono);
-    font-size: var(--text-xs);
-    color: var(--text-secondary);
-}
-
-.core-recorder__takes li {
-    display: flex;
-    justify-content: space-between;
+.core-recorder.recorder-node {
     gap: var(--space-sm);
+    min-width: 0;
 }
 
-.core-recorder__takes li span:first-child {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+.core-recorder__take.oj-list-row {
+    cursor: grab;
 }
 
 /* audio.looper: how far round the loop is. */

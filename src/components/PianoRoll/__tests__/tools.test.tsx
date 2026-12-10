@@ -209,8 +209,9 @@ describe('piano-roll Erase and Knife', () => {
             const { container } = renderRoll();
             const group = container.querySelector<HTMLElement>('.piano-roll__zoom')!;
             expect(group).not.toBeNull();
-            const titles = [...group.querySelectorAll('button')].map((button) => button.getAttribute('title'));
-            expect(titles).toEqual(['Zoom out — Ctrl+wheel', 'Zoom in — Ctrl+wheel']);
+            const buttons = [...group.querySelectorAll('button')];
+            expect(buttons[0]).toHaveAccessibleDescription('Zoom out Ctrl+Wheel');
+            expect(buttons[1]).toHaveAccessibleDescription('Zoom in Ctrl+Wheel');
         });
 
         it('widens the notes without touching the Song\'s own axis', () => {

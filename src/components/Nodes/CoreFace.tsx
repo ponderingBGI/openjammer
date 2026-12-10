@@ -17,7 +17,7 @@
  */
 
 import { memo, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from 'react';
-import { Button, Input } from '@openjammer/oj-ui';
+import { Button, Input, Hint } from '@openjammer/oj-ui';
 import type { GraphNode, NodeData } from '../../engine/types';
 import type { PluginManifest } from '../../engine/manifest';
 import { CORE_DRIVEN_KEY, isBytesInput, isColourInput, isTextInput } from '../../core/projection';
@@ -30,7 +30,7 @@ import { inWebCore } from '../../core/coreSwitch';
 import { readout } from '../../core/readout';
 import { triggerInputs, triggerValue } from '../../core/projection';
 import { useCoreValue } from '../../core/useCoreValue';
-import { LOOPER_LAYERS, looperMute } from '../../core/liveFaces';
+import { FOLD_HINTS, folded, panelDraws } from '../../core/liveFaces';
 import { useGraphStore } from '../../store/graphStore';
 import { AutoParamPanel } from '../params/AutoParamPanel';
 import { PLUGIN_OWN, pluginFaceParams, useCorePlugins } from '../../core/corePlugins';
@@ -42,7 +42,7 @@ const DrivenRow = memo(function DrivenRow({ nodeId, port, from, source }: { node
     const value = useCoreValue(source?.flow === 'value' ? from : null);
     return <li className="core-face__driven" data-driven-input={port.name}>
         <span className="core-face__name">{port.name}</span>
-        <span className="core-face__from" title={`${nodeId}.${port.name} is driven by ${from}`}>← {from}</span>
+        <Hint hint={`${nodeId}.${port.name} is driven by ${from}`}><span className="core-face__from">← {from}</span></Hint>
         {source?.flow === 'value' && <output className="core-face__value" aria-label={`${nodeId} ${port.name} now`}>{readout(source, value)}</output>}
     </li>;
 });
@@ -100,7 +100,6 @@ function ColourRow({ node, port, value }: { node: GraphNode; port: KindPort; val
     </label>;
 }
 
-/** Number inputs a live panel above the face sets itself: a voice's family by name, a recorder's gate by its button, a looper's mutes by its layers. */
 /**
  * The inputs that choose a device of the computer: no control for them on the
  * engine in a page, which opens none (the browser's MIDI reaches a node from
@@ -115,15 +114,6 @@ const DEVICE_INPUTS: Readonly<Record<string, readonly string[]>> = {
 function deviceInput(kind: string, name: string): boolean {
     return inWebCore() && (DEVICE_INPUTS[kind]?.includes(name) ?? false);
 }
-
-const PANEL_NUMBERS: Readonly<Record<string, readonly string[]>> = {
-    'audio.voice': ['family'],
-    'audio.recorder': ['gate'],
-    'audio.looper': Array.from({ length: LOOPER_LAYERS }, (_, i) => looperMute(i + 1)),
-};
-
-/** Bytes inputs a live panel above the face draws itself. */
-const PANEL_BYTES: Readonly<Record<string, string>> = { 'audio.sample': 'sample' };
 
 /** What a file input offers for a kind's bytes. */
 function acceptFor(kind: string): string | undefined {
@@ -175,7 +165,7 @@ function BlobRow({ node, kind, port, value }: { node: GraphNode; kind: string; p
         onMouseDown={(event) => event.stopPropagation()}
     >
         <span className="core-face__name">{port.name}</span>
-        <span className={`core-face__file${missing ? ' core-face__file--missing' : ''}`} title={load?.stage === 'refused' ? load.reason : value || 'Drop a file here or choose one'}>{shown}</span>
+        <Hint hint={load?.stage === 'refused' ? load.reason : value || 'Drop a file here or choose one'}><span className={`core-face__file${missing ? ' core-face__file--missing' : ''}`}>{shown}</span></Hint>
         <Button variant="secondary" className="core-face__load" aria-label={`${node.id} ${port.name}: ${missing ? 'supply' : ref ? 'replace' : 'load'}`} onClick={() => fileRef.current?.click()}>
             {missing ? 'Supply…' : ref ? 'Replace…' : 'Load…'}
         </Button>
@@ -198,7 +188,8 @@ function BlobRow({ node, kind, port, value }: { node: GraphNode; kind: string; p
 function TriggerRow({ node, kind, driven }: { node: GraphNode; kind: Kind; driven: Record<string, string> }) {
     const session = useCoreRuntime((state) => state.binding?.session);
     const [said, setSaid] = useState<string | null>(null);
-    const ports = triggerInputs(kind);
+    // A trigger the live panel presses itself (a recorder's start and stop) has no second button.
+    const ports = triggerInputs(kind).filter((port) => !panelDraws(kind.id, port.name));
     if (!ports.length) return null;
     const fire = (port: KindPort) => {
         if (!session) return;
@@ -228,6 +219,35 @@ function TriggerRow({ node, kind, driven }: { node: GraphNode; kind: Kind; drive
     </div>;
 }
 
+/**
+ * The dials a kind keeps behind More (`FOLDED_INPUTS`), closed at first. The
+ * button counts those not at their default, so a changed one is found.
+ */
+function MoreFold({ node, manifest, ports, hint }: { node: GraphNode; manifest: PluginManifest; ports: readonly KindPort[]; hint?: string }) {
+    const [open, setOpen] = useState(false);
+    const data = node.data as Record<string, unknown>;
+    const names = new Set(ports.map((port) => port.name));
+    const changed = ports.filter((port) => typeof data[port.name] === 'number' && typeof port.default === 'number' && data[port.name] !== port.default).length;
+    const inside = useMemo<PluginManifest>(
+        () => ({ ...manifest, params: manifest.params.map((param) => (names.has(param.name) ? param : { ...param, hidden: true })) }),
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- the names are the content of `ports`
+        [manifest, ports.map((port) => port.name).join(',')],
+    );
+    return <div className="core-face__more">
+        <Button
+            variant="ghost"
+            className="core-face__more-toggle"
+            aria-expanded={open}
+            title={`${hint ?? ports.map((port) => port.name).join(', ')}${changed ? `; ${changed} not at ${changed === 1 ? 'its' : 'their'} default` : ''}`}
+            onMouseDown={(event) => event.stopPropagation()}
+            onClick={() => setOpen((was) => !was)}
+        >
+            {open ? '⌄' : '▸'} More{changed ? ` · ${changed} changed` : ''}
+        </Button>
+        {open && <AutoParamPanel node={node} manifest={inside} />}
+    </div>;
+}
+
 /** The generic face for a node of a core kind. */
 export function CoreFace({ node, manifest, kind }: { node: GraphNode; manifest: PluginManifest; kind: Kind }) {
     const data = node.data as Record<string, unknown>;
@@ -243,18 +263,20 @@ export function CoreFace({ node, manifest, kind }: { node: GraphNode; manifest: 
     const shown = useMemo<PluginManifest>(
         () => {
             const face = new Set(faceKey.split(','));
-            const hide = (name: string) => name in driven || PANEL_NUMBERS[kind.id]?.includes(name) || deviceInput(kind.id, name) || (kind.plugin && (PLUGIN_OWN.has(name) || !face.has(name)));
+            const hide = (name: string) => name in driven || panelDraws(kind.id, name) || folded(kind.id, name) || deviceInput(kind.id, name) || (kind.plugin && (PLUGIN_OWN.has(name) || !face.has(name)));
             return { ...manifest, params: manifest.params.map((param) => (hide(param.name) ? { ...param, hidden: true } : param)) };
         },
         // eslint-disable-next-line react-hooks/exhaustive-deps -- drivenKey is the content of `driven`
         [manifest, drivenKey, kind.id, faceKey],
     );
+    const more = kind.in.filter((port) => folded(kind.id, port.name) && !(port.name in driven) && !deviceInput(kind.id, port.name));
     const rows = kind.in.filter((port) => (isTextInput(port) || isColourInput(port)) && !(port.name in driven) && !deviceInput(kind.id, port.name) && !(kind.plugin && PLUGIN_OWN.has(port.name)));
     // A plugin's state is saved from its panel, not loaded from a file.
-    const blobs = kind.in.filter((port) => isBytesInput(port) && !(port.name in driven) && PANEL_BYTES[kind.id] !== port.name && !(kind.plugin && port.name === 'state'));
+    const blobs = kind.in.filter((port) => isBytesInput(port) && !(port.name in driven) && !panelDraws(kind.id, port.name) && !(kind.plugin && port.name === 'state'));
     return <div className="core-face">
         <TriggerRow node={node} kind={kind} driven={driven} />
         {shown.params.some((param) => !param.hidden) && <AutoParamPanel node={node} manifest={shown} />}
+        {more.length > 0 && <MoreFold node={node} manifest={manifest} ports={more} hint={FOLD_HINTS[kind.id]} />}
         {rows.length > 0 && <div className="core-face__rows">
             {rows.map((port) => (isTextInput(port)
                 ? <TextRow key={port.name} node={node} port={port} value={typeof data[port.name] === 'string' ? data[port.name] as string : ''} />

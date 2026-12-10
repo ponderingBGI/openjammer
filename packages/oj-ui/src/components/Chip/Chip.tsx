@@ -1,4 +1,6 @@
 import type { HTMLAttributes, ReactNode } from 'react';
+import { Hint } from '../Hint/Hint';
+import type { HintEntry } from '../Hint/hintStore';
 import './Chip.css';
 
 export type ChipTone = 'neutral' | 'success' | 'warning' | 'danger';
@@ -21,6 +23,8 @@ export interface ChipProps extends HTMLAttributes<HTMLSpanElement> {
     pressed?: boolean;
     /** The chip's label. */
     children?: ReactNode;
+    /** What it says on hover, through the one hint system. A plain `title` is taken as the short hint. */
+    hint?: string | HintEntry;
 }
 
 /**
@@ -35,6 +39,8 @@ export function Chip({
     pressed = false,
     className,
     children,
+    hint,
+    title,
     ...rest
 }: ChipProps) {
     const isDotString = typeof glyph === 'string' && /^[●•·∙◉○]$/.test(glyph.trim());
@@ -48,7 +54,10 @@ export function Chip({
         .filter(Boolean)
         .join(' ');
 
-    return (
+    const entry: HintEntry | undefined =
+        typeof hint === 'string' ? { hint } : hint ?? (title ? { hint: title } : undefined);
+
+    const element = (
         <span className={classes} {...rest}>
             {visibleGlyph != null && (
                 <span className="oj-chip__glyph" aria-hidden="true">
@@ -59,4 +68,5 @@ export function Chip({
             {count != null && <span className="oj-chip__count">{count}</span>}
         </span>
     );
+    return entry ? <Hint {...entry}>{element}</Hint> : element;
 }

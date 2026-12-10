@@ -50,14 +50,15 @@ describe('StatusPill', () => {
         expect(container.querySelector('span')!.className).toBe('oj-status-pill oj-status-pill--warn extra');
     });
 
-    it('forwards native props (title, aria-label, data-*)', () => {
+    it('forwards native props (aria-label, data-*), and takes title as its hint', () => {
         const { container } = render(
             <StatusPill status="info" title="state" aria-label="connected" data-testid="d">
                 Live
             </StatusPill>,
         );
         const pill = container.querySelector('span')!;
-        expect(pill.getAttribute('title')).toBe('state');
+        expect(pill.hasAttribute('title')).toBe(false);
+        expect(pill).toHaveAccessibleDescription('state');
         expect(pill.getAttribute('aria-label')).toBe('connected');
         expect(pill.getAttribute('data-testid')).toBe('d');
     });

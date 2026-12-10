@@ -5,6 +5,8 @@
  * Displays a mini waveform preview with the sample name below.
  */
 
+import { Hint } from '@openjammer/oj-ui';
+import { HINTS } from '../../hints';
 import { useRef, useCallback, memo } from 'react';
 import type { AudioClip } from '../../engine/types';
 import { useAudioClipStore } from '../../store/audioClipStore';
@@ -161,11 +163,11 @@ export const AudioClipVisual = memo(function AudioClipVisual({
 
                 {/* Crop indicators */}
                 {isCropped && (
-                    <div className="audio-clip-crop-indicator" title="Cropped region">
+                    <Hint {...HINTS.clipCropped}><div className="audio-clip-crop-indicator">
                         <svg viewBox="0 0 12 12" fill="currentColor">
                             <path d="M2 2v8l3-4-3-4zm5 0v8l3-4-3-4z" />
                         </svg>
-                    </div>
+                    </div></Hint>
                 )}
 
                 {/* Duration badge */}
@@ -175,9 +177,9 @@ export const AudioClipVisual = memo(function AudioClipVisual({
             </div>
 
             {/* Filename */}
-            <div className="audio-clip-name" title={clip.sampleName}>
+            <Hint hint={clip.sampleName}><div className="audio-clip-name">
                 {truncateFilename(clip.sampleName)}
-            </div>
+            </div></Hint>
 
             {/* Drag handle indicator (visible on hover) */}
             <div className="audio-clip-drag-handle">

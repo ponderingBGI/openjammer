@@ -92,7 +92,7 @@ describe('CoreFace', () => {
         expect(fire).toHaveBeenCalledWith('loop.record', undefined);
         // A wired trigger still fires, and says what else drives it.
         const stop = screen.getByRole('button', { name: 'loop: fire stop' });
-        expect(stop.getAttribute('title')).toBe('Fire stop now, beside what p.tick sends');
+        expect(stop).toHaveAccessibleDescription('Fire stop now, beside what p.tick sends');
         // A refusal is said on the face.
         await act(async () => {
             fireEvent.click(screen.getByRole('button', { name: 'loop: fire undo' }));
@@ -167,11 +167,12 @@ describe('CoreFace', () => {
         expect(screen.getByRole('button', { name: 'sf font: load' })).toBeTruthy();
         expect((document.querySelector('[data-core-blob-input="sf.font"]') as HTMLInputElement).accept).toBe('.sf2');
         cleanup();
+        // A sampler's zones are drawn by its live panel (the Sampler card), not as wells below it.
         face('sp');
-        const zones = document.querySelectorAll('[data-core-blob]');
-        expect(zones).toHaveLength(8);
-        expect(zones[0]!.textContent).toContain('piano.wav');
-        expect(screen.getByRole('button', { name: 'sp zone1: replace' })).toBeTruthy();
+        expect(document.querySelectorAll('[data-core-blob]')).toHaveLength(0);
+        cleanup();
+        render(<CoreLivePanel kind="audio.sampler" node={nodes.get('sp')!} />);
+        expect(document.querySelector('[data-core-blob-input="sp.zone1"]')).not.toBeNull();
     });
 
     it('keeps a control to replace a loaded sample from the keyboard', async () => {
@@ -187,10 +188,9 @@ describe('CoreFace', () => {
 
     it('picks a voice family by name', () => {
         render(<CoreLivePanel kind="audio.voice" node={nodes.get('v')!} />);
-        const family = screen.getByLabelText('v family') as HTMLSelectElement;
-        expect(family.value).toBe('8');
-        expect(family.selectedOptions[0]!.textContent).toBe('Strings');
-        fireEvent.change(family, { target: { value: '10' } });
+        const name = screen.getByRole('button', { name: /^v plays Strings/ });
+        fireEvent.click(name);
+        fireEvent.click(screen.getByRole('menuitem', { name: 'Reed' }));
         expect(updateNodeData).toHaveBeenCalledWith('v', { family: 10 });
     });
 });

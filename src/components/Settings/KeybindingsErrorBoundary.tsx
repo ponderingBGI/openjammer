@@ -41,8 +41,7 @@ export class KeybindingsErrorBoundary extends Component<Props, State> {
                 <div className="keybindings-error">
                     <h4>Something went wrong</h4>
                     <p>
-                        An error occurred while rendering the keybindings panel.
-                        This may have been caused by invalid keybinding data.
+                        The keys panel failed, likely from bad key data.
                     </p>
                     <Button variant="primary" onClick={this.handleReset}>
                         Try Again

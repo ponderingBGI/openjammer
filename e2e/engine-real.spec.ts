@@ -162,7 +162,7 @@ test.describe('the real engine, with no probe standing in for it', () => {
         await page.waitForTimeout(40_000);
 
         await expect(
-            page.locator('.node-plugin-error-badge'),
+            page.locator('.node-plugin-error-pill'),
             'a decaying tail is healthy audio and must not badge any node',
         ).toHaveCount(0);
         await expect(page.locator('body')).not.toContainText(/sending noise we can't play/i);
