@@ -58,14 +58,32 @@ export function writePoints(points: readonly AutomationPoint[]): string {
         .join(' ');
 }
 
-/** The points a song lane's `points` holds; a word that is not one is left out. */
-export function readPoints(text: string): AutomationPoint[] {
+/** The furthest tick a point may be on, as the engine's song has it (`MAX_TICK` in `oj-timeline`). */
+const MAX_POINT_TICK = 16_777_216;
+
+/** A number as Rust's `str::parse` for a float reads one, without its words for the infinite and not-a-number. */
+const RUST_FLOAT = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
+
+/**
+ * The points a song lane's `points` holds, read as the engine reads them
+ * (`parse_points` in `oj-timeline`): `<tick>:<value>` words, a tick a whole
+ * number from 0 to 2^24 and a value a finite 32-bit float, in any form a
+ * Rust float takes (`960:0.5`, `0:1e+3`, `960.0:-.5`). Null when a word is
+ * not one: the engine would not take the song, and the page must not show
+ * the lane as one with fewer points, or write it back so.
+ */
+export function readPoints(text: string): AutomationPoint[] | null {
     const points: AutomationPoint[] = [];
     for (const word of text.split(/\s+/)) {
-        const m = /^(\d+):(-?[0-9.]+(?:e-?\d+)?)$/i.exec(word);
-        if (!m) continue;
-        const [tick, value] = [Number(m[1]), Number(m[2])];
-        if (Number.isFinite(tick) && Number.isFinite(value)) points.push({ tick, value });
+        if (!word) continue;
+        const split = word.indexOf(':');
+        if (split < 0) return null;
+        const [at, value] = [word.slice(0, split), word.slice(split + 1)];
+        if (!RUST_FLOAT.test(at) || !RUST_FLOAT.test(value)) return null;
+        const tick = Number(at);
+        const read = Math.fround(Number(value));
+        if (!Number.isInteger(tick) || tick < 0 || tick > MAX_POINT_TICK || !Number.isFinite(read)) return null;
+        points.push({ tick: tick === 0 ? 0 : tick, value: Number(value) });
     }
     return points.sort((a, b) => a.tick - b.tick);
 }
@@ -91,7 +109,10 @@ export function laneSets(lane: AutomationLane, trackName: string): Array<[string
     ];
 }
 
-/** Why a lane's target is not heard, in words for the lane's pill, or null when it is. */
+/** Why a lane of an input of a kind made of a patch is not heard. */
+const GROUP_TROUBLE = 'Group: a lane cannot move an input of a group yet';
+
+/** Why a lane's target is not heard, or null when it is: a short word for the lane's pill, then after a colon the rest for its hover hint. */
 export function laneTrouble(patch: CoreDoc, kinds: ReadonlyMap<string, Kind>, target: string): string | null {
     if (target === 'gain' || target === 'pan') return null;
     let node: string;
@@ -99,13 +120,14 @@ export function laneTrouble(patch: CoreDoc, kinds: ReadonlyMap<string, Kind>, ta
     try {
         [node, port] = splitRef(target);
     } catch {
-        return 'Not an input';
+        return 'Unusable: this lane names no node.port';
     }
     const kind = kinds.get(patch.nodes.get(node)?.kind ?? '');
     const input = kind?.in.find((p) => p.name === port);
-    if (!patch.nodes.has(node)) return 'Node gone';
-    if (!input || input.flow !== 'value' || input.type !== 'number') return 'Not a number input';
-    if (patch.wires.has(target)) return 'Wired: the wire wins';
+    if (!patch.nodes.has(node)) return 'Gone: its node is not in the patch';
+    if (kind?.patch) return GROUP_TROUBLE;
+    if (!input || input.flow !== 'value' || input.type !== 'number') return 'Unusable: this lane moves only a number value input';
+    if (patch.wires.has(target)) return 'Wired: the wire wins, so this lane is not heard';
     return null;
 }
 
@@ -159,7 +181,8 @@ function inputParam(node: string, kindId: string, kind: Kind | undefined, port: 
  * The parameters a lane of `track` can move on the core: the track's gain
  * (dB) and pan, then every number value input of the nodes its sound reaches
  * through the patch (its instrument and what follows it), in that order, that
- * nothing is wired to. The target of a lane the track has already is listed
+ * nothing is wired to, a group's own inputs left out (it plays as what is
+ * inside it). The target of a lane the track has already is listed
  * too, wherever it is, with why it is not heard when it is not.
  */
 export function coreTrackParams(patch: CoreDoc, kinds: ReadonlyMap<string, Kind>, track: ArrangementTrack, names?: SongNames): AddressableParam[] {
@@ -170,6 +193,8 @@ export function coreTrackParams(patch: CoreDoc, kinds: ReadonlyMap<string, Kind>
         const n = patch.nodes.get(id);
         if (!n || n.kind === TRACK_KIND) continue;
         const kind = kinds.get(n.kind);
+        // A kind made of a patch (a group) is played as the nodes inside it: its own inputs are no lane's to move yet.
+        if (kind?.patch) continue;
         for (const port of kind?.in ?? []) {
             if (port.flow !== 'value' || port.type !== 'number' || port.from) continue;
             const ref = `${id}.${port.name}`;
@@ -201,4 +226,26 @@ export function laneRefsToFollow(arr: Arrangement): Map<string, string> {
         }
     }
     return moved;
+}
+
+/**
+ * The tracks, by arrangement id, whose lanes of their gain or pan a change
+ * from `before` to `after` added or changed: such a lane is heard through
+ * the track's strip, as its fader is, so the track needs one as a change of
+ * its mix does (see `mixChanged` in `coreMixer.ts`).
+ */
+export function mixLanesChanged(before: Arrangement | null | undefined, after: Arrangement): string[] {
+    const key = (track: ArrangementTrack) => JSON.stringify((track.automation ?? [])
+        .filter((lane) => {
+            const target = laneTarget(lane);
+            return target === 'gain' || target === 'pan';
+        })
+        .map((lane) => [lane.id, laneTarget(lane), lane.state ?? 'Play', lane.interp ?? 'Discrete', lane.points]));
+    const had = new Map((before?.tracks ?? []).map((track) => [track.id ?? track.ref, key(track)]));
+    const changed: string[] = [];
+    for (const track of after.tracks) {
+        const now = key(track);
+        if (now !== '[]' && now !== had.get(track.id ?? track.ref)) changed.push(track.id ?? track.ref);
+    }
+    return changed;
 }

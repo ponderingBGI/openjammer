@@ -181,9 +181,15 @@
     background: color-mix(in oklab, var(--accent-danger) 10%, var(--bg-tertiary));
 }
 
-.core-looper__layer.is-muted .core-looper__name,
+/* On the tinted row the muted ink would fall under 4.5:1 (about 4.1 light,
+   4.0 dark); the secondary ink holds 5.3 and 5.5. */
 .core-looper__layer.is-empty .core-looper__name {
     color: var(--text-muted);
+}
+
+.core-looper__layer.is-muted .core-looper__name,
+.core-looper__layer.is-muted .core-looper__from {
+    color: var(--text-secondary);
 }
 
 .core-looper__mute[aria-pressed='true'],

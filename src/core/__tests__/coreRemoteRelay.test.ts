@@ -46,7 +46,7 @@ const ENGINE_REQUESTS = [
     `keep ${HASH} 10`, 'bind keys.k1', 'bind keys.k1 off', 'plugins', 'editor-open verb', 'editor-close verb',
     'params verb', 'expose verb cutoff', 'hide verb cutoff', 'learn verb', 'unlearn verb', 'scan', 'scan retry all',
     'scan retry /home/x/evil.clap', 'restart verb', 'save verb', `fetch ${HASH}`, 'stop', 'song', 'song node t track',
-    'record on', 'record off', 'record', 'hello oj 1 word',
+    'record on', 'record off', 'record', 'render song tail=auto bits=24 format=flac name=x.flac', 'render cancel', 'hello oj 1 word',
     // The link's own words, which the engine also knows: they pass only as the link writes them.
     'here name="x" colour=#000000 at=- view=- chosen=-', `blob ${HASH} 3 0 AQID`, 'bye',
 ];

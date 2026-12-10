@@ -189,7 +189,7 @@ describe('the Sampler card on an audio.sampler', () => {
     it('shows only the notes socket, the rest once wired or while a wire is dragged', () => {
         const read = () => undefined;
         expect(inputShown('audio.sampler', 'smp', 'notes', read)).toBe(true);
-        for (const input of ['zone1', 'root1', 'zone2', 'level', 'attack', 'loop', 'transpose']) expect(inputShown('audio.sampler', 'smp', input, read, { zone1: `blob:${A}` })).toBe(false);
+        for (const input of ['zone1', 'root1', 'zone2', 'level', 'attack', 'loop', 'transpose']) expect(inputShown('audio.sampler', 'smp', input, read)).toBe(false);
         expect(inputShown('audio.voice', 'v', 'notes', read)).toBe(true);
         for (const input of ['family', 'transpose', 'attack', 'decay', 'sustain', 'release', 'pedal', 'bend', 'range', 'level']) expect(inputShown('audio.voice', 'v', input, read)).toBe(false);
         expect(inputShown('audio.soundfont', 'sf', 'preset', read)).toBe(false);

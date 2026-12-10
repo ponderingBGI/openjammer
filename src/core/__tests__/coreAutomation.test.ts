@@ -66,7 +66,23 @@ describe('a lane as the song holds it', () => {
         const text = writePoints([{ tick: 960.4, value: 0.25 }, { tick: 0, value: -12 }, { tick: 480, value: Number.NaN }]);
         expect(text).toBe('0:-12 960:0.25');
         expect(readPoints(text)).toEqual([{ tick: 0, value: -12 }, { tick: 960, value: 0.25 }]);
-        expect(readPoints('960:1 x 0:2 3:abc')).toEqual([{ tick: 0, value: 2 }, { tick: 960, value: 1 }]);
+    });
+
+    it('reads every number the engine takes, and no lane at all from points the engine would refuse', () => {
+        // The forms of a Rust float: an exponent, a sign, a point at either end.
+        expect(readPoints('0:1e+3 960:2E3')).toEqual([{ tick: 0, value: 1000 }, { tick: 960, value: 2000 }]);
+        expect(readPoints('+960:-.5 0.0:5. 9.6e2:1e-3')).toEqual([{ tick: 0, value: 5 }, { tick: 960, value: -0.5 }, { tick: 960, value: 0.001 }]);
+        expect(readPoints('  0:1\t960:2\n')).toEqual([{ tick: 0, value: 1 }, { tick: 960, value: 2 }]);
+        expect(readPoints('')).toEqual([]);
+        // What the engine refuses: then the page has no lane to show, not a shorter one.
+        for (const bad of ['960:1 x', '0:abc', '0.5:1', '-960:1', '16777217:1', '0:1e39', '0:inf', '0:NaN', '0:1_000', '0:0x10', ':1', '0:']) {
+            expect(readPoints(bad), bad).toBeNull();
+        }
+        expect(readPoints('16777216:1')).toEqual([{ tick: 16_777_216, value: 1 }]);
+        // A tick of -0 is the tick 0, in the order written: the last one on it holds.
+        const zero = readPoints('0:1 -0:2')!;
+        expect(zero).toEqual([{ tick: 0, value: 1 }, { tick: 0, value: 2 }]);
+        expect(zero.every((p) => Object.is(p.tick, 0))).toBe(true);
     });
 
     it('plays the states the old app kept for writing as it kept them: Write as Off, Touch and Latch as Play', () => {
@@ -112,6 +128,22 @@ describe('the lanes of a song read back', () => {
         expect(edited.nodes.get('aimless')).toEqual(song.nodes.get('aimless'));
     });
 
+    it('keeps a lane whose points it cannot read as the song has it, through an edit of another track', () => {
+        const song = songFromArrangement(SONG);
+        const odd = { kind: 'automation', sets: new Map([['track', '"lead"'], ['target', '"lead-lp.cutoff"'], ['points', '"0:100 960:oops"']]) };
+        song.nodes.set('odd', odd);
+        // Engine-written exponents are read whole.
+        song.nodes.get('cut')!.sets.set('points', '"0:1e+2 960:8e+3"');
+        expect(hiddenNodes(song).has('odd')).toBe(true);
+        const shown = arrangementFromSong(song, { patch: PATCH });
+        expect(lanesOf(shown).map((l) => l.id)).toEqual(['cut', 'pan', 'vol']);
+        expect(lanesOf(shown)[0]!.points).toEqual([{ tick: 0, value: 100 }, { tick: 960, value: 8000 }]);
+        // An edit elsewhere (a track's name) writes the song again: the odd lane is as it was.
+        const edited = keepHidden(songFromArrangement({ ...shown, tracks: shown.tracks.map((t) => ({ ...t, name: 'Renamed' })) }), song);
+        expect(edited.nodes.get('odd')).toEqual(odd);
+        expect(edited.nodes.get('cut')!.sets.get('points')).toBe('"0:100 960:8000"');
+    });
+
     it('moves the address of a lane of the track\'s gain with the track\'s ref', () => {
         const arr = { ...SONG, tracks: [{ ...SONG.tracks[0]!, ref: 'lead-voice' }] };
         expect([...laneRefsToFollow(arr)]).toEqual([['vol', 'lead-voice:output:gain'], ['pan', 'lead-voice:output:pan']]);
@@ -138,6 +170,51 @@ describe('what a lane can move on the core', () => {
         expect(cutoff.status).toBeUndefined();
     });
 
+    it('leaves out a strip\'s inputs on a shared bus, which the track\'s mix drives: a lane of its gain or pan moves them', () => {
+        const bus = docFromLines([
+            'node lead timeline.track',
+            'node lead-voice audio.poly',
+            'node lead-pan audio.pan',
+            'node lead-gain audio.gain',
+            'node bus audio.mix',
+            'node out audio.out',
+            'wire lead.notes -> lead-voice.notes',
+            'wire lead-voice.audio -> lead-pan.audio',
+            'wire lead-pan.audio -> lead-gain.audio',
+            'wire lead.pan -> lead-pan.pan',
+            'wire lead.level -> lead-gain.gain',
+            'wire lead-gain.audio -> bus.a',
+            'wire bus.audio -> out.audio',
+        ]);
+        const refs = coreTrackParams(bus, KINDS, { ...SONG.tracks[0]!, automation: [] }).map((p) => p.ref);
+        expect(refs.slice(0, 2)).toEqual(['lead:output:gain', 'lead:output:pan']);
+        expect(refs).not.toContain('lead-gain.gain');
+        expect(refs).not.toContain('lead-pan.pan');
+        expect(refs).toContain('lead-voice.level');
+        expect(laneTrouble(bus, KINDS, 'lead-gain.gain')).toBe('Wired: the wire wins, so this lane is not heard');
+    });
+
+    it('offers no input of a group, which plays as what is inside it, and says a lane of one is not heard', () => {
+        const kinds = new Map(KINDS);
+        kinds.set('group.1', { id: 'group.1', dir: null, patch: true, in: [{ name: 'audio', flow: 'stream', type: 'audio' }, { name: 'cut', flow: 'value', type: 'number', min: 20, max: 20000, default: 1000 }], out: [{ name: 'audio', flow: 'stream', type: 'audio' }] });
+        const patch = docFromLines([
+            'node lead timeline.track',
+            'node lead-voice audio.poly',
+            'node g group.1',
+            'node lead-out audio.out',
+            'wire lead.notes -> lead-voice.notes',
+            'wire lead-voice.audio -> g.audio',
+            'wire g.audio -> lead-out.audio',
+        ]);
+        const track = { ...SONG.tracks[0]!, automation: [{ id: 'g', ref: 'g.cut', param: 0, points: [] }] };
+        const params = coreTrackParams(patch, kinds, { ...track, automation: [] });
+        expect(params.some((p) => p.ref === 'g.cut')).toBe(false);
+        // What follows the group is still offered.
+        expect(params.some((p) => p.ref === 'lead-out.mute')).toBe(true);
+        expect(laneTrouble(patch, kinds, 'g.cut')).toBe('Group: a lane cannot move an input of a group yet');
+        expect(coreTrackParams(patch, kinds, track).find((p) => p.ref === 'g.cut')?.status).toBe('Group: a lane cannot move an input of a group yet');
+    });
+
     it('lists a lane\'s target the track\'s sound does not reach, with why it is not heard', () => {
         const track = { ...SONG.tracks[0]!, automation: [
             { id: 'a', ref: 'other.cutoff', param: 0, points: [] },
@@ -146,10 +223,15 @@ describe('what a lane can move on the core', () => {
         ] };
         const params = coreTrackParams(PATCH, KINDS, track);
         expect(params.find((p) => p.ref === 'other.cutoff')?.status).toBeUndefined();
-        expect(params.find((p) => p.ref === 'lead-out.volume')?.status).toBe('Wired: the wire wins');
-        expect(params.find((p) => p.ref === 'gone.cutoff')?.status).toBe('Node gone');
-        expect(laneTrouble(PATCH, KINDS, 'lead-lp.audio')).toBe('Not a number input');
+        expect(params.find((p) => p.ref === 'lead-out.volume')?.status).toBe('Wired: the wire wins, so this lane is not heard');
+        expect(params.find((p) => p.ref === 'gone.cutoff')?.status).toBe('Gone: its node is not in the patch');
+        expect(laneTrouble(PATCH, KINDS, 'lead-lp.audio')).toBe('Unusable: this lane moves only a number value input');
         expect(laneTrouble(PATCH, KINDS, 'gain')).toBeNull();
+        // The pill says the word before the colon: one word each.
+        for (const target of ['lead-out.volume', 'gone.cutoff', 'lead-lp.audio', 'no port']) {
+            const trouble = laneTrouble(PATCH, KINDS, target)!;
+            expect(trouble.split(':')[0], target).toMatch(/^\w+$/);
+        }
     });
 
     it('is what the lanes, the verbs and the agent read while the core supplies it', () => {

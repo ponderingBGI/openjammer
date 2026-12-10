@@ -32,6 +32,14 @@ pub fn read_file(file: &Path) -> Result<(String, Patch), Vec<String>> {
 /// problems that kept it from being read. A song that cannot be read plays
 /// nothing; a patch with no song file has an empty song.
 pub fn load(patch: &Path) -> (Song, Vec<String>) {
+    let (song, problems) = load_file(patch);
+    (Song::from_patch(&song), problems)
+}
+
+/// The song file of the patch at `patch`, read and checked, with the
+/// problems that kept it from being read: a song that cannot be read is
+/// empty, as is one with no file.
+pub fn load_file(patch: &Path) -> (Patch, Vec<String>) {
     let file = file(patch);
     match read_file(&file).and_then(|(_, song)| {
         check(&song).map_err(|problems| {
@@ -40,9 +48,46 @@ pub fn load(patch: &Path) -> (Song, Vec<String>) {
         })?;
         Ok(song)
     }) {
-        Ok(song) => (Song::from_patch(&song), Vec::new()),
-        Err(problems) => (Song::default(), problems),
+        Ok(song) => (song, Vec::new()),
+        Err(problems) => (Patch::default(), problems),
     }
+}
+
+/// [`load_file`] for the text of the song file of the patch at `patch`,
+/// as a served patch holds it.
+pub fn load_text(patch: &Path, text: &str) -> (Patch, Vec<String>) {
+    let name = file(patch).display().to_string();
+    match oj_timeline::song::read(&name, text) {
+        Ok(song) => (song, Vec::new()),
+        Err(problems) => (Patch::default(), problems),
+    }
+}
+
+/// Where a song ends, in beats: the end of its last clip, muted ones too,
+/// as the old app's export measured it. `None` for a song with no clip.
+pub fn end(song: &Patch) -> Option<f64> {
+    let ppq = song
+        .nodes
+        .iter()
+        .find(|n| n.kind == "song")
+        .and_then(|n| number(n, "ppq"))
+        .unwrap_or(oj_timeline::song::PPQ)
+        .max(1.0);
+    song.nodes
+        .iter()
+        .filter(|n| n.kind == "clip")
+        .map(|clip| {
+            let at = number(clip, "at").unwrap_or(0.0);
+            let len = number(clip, "len").unwrap_or(3840.0).max(0.0);
+            (at + len) / ppq
+        })
+        .reduce(f64::max)
+}
+
+/// The constant a song node sets on `port`, as a number.
+fn number(node: &oj_core::Node, port: &str) -> Option<f64> {
+    let set = node.sets.iter().rev().find(|(name, _)| name == port);
+    set.and_then(|(_, value)| value.number()).map(f64::from)
 }
 
 /// What [`change`] made: the file's turn, still held, the text and the song
@@ -190,11 +235,17 @@ pub fn lane_notes(patch: &Patch, kinds: &oj_core::Kinds, song: &Patch) -> Vec<St
             continue;
         };
         let (node, port) = target.rsplit_once('.').unwrap_or((target.as_str(), ""));
-        let spec = (patch.nodes.iter().find(|n| n.id == node))
-            .and_then(|n| kinds.get(&n.kind))
-            .and_then(|kind| kind.ins.iter().find(|p| p.name == port));
+        let kind = (patch.nodes.iter().find(|n| n.id == node)).and_then(|n| kinds.get(&n.kind));
+        let spec = kind.and_then(|kind| kind.ins.iter().find(|p| p.name == port));
         let number = spec.is_some_and(|p| p.flow == oj_core::Flow::Value && p.ty == "number");
-        if !number {
+        if kind.is_some_and(|kind| kind.patch.is_some()) {
+            // A kind made of a patch plays as the nodes inside it, and a lane
+            // moves only an input of one that runs.
+            notes.push(format!(
+                "note: lane {} moves {target}, an input of a group: a lane cannot move one yet, it moves nothing",
+                lane.id
+            ));
+        } else if !number {
             notes.push(format!(
                 "note: lane {} moves {target}, which is no number value input of the patch: it moves nothing",
                 lane.id

@@ -17,10 +17,10 @@ transport plays it. Recording MIDI and audio, loop takes, punch in and out, the 
 count-in work on the core (see "Recording" below), and recorded audio clips play and are
 drawn with their waveform. A clip of sound has its gain and fades on the core (see "Clip
 gain and fades" below), a sound file dropped on a track goes into the song, and the mixer
-works on the core (see "The mixer (on the core)" below), and so do automation lanes (see
-"Automation (on the core)" below). What this page says about exporting a finished file and
-a gain envelope drawn inside a clip is not on the core yet: those controls are hidden or
-disabled there and say so.
+works on the core (see "The mixer (on the core)" below), and so do exporting the song as
+sound and automation lanes (see "Automation (on the core)" below). What this page says about
+a gain envelope drawn inside a clip is not on the core yet: that control is hidden there and
+says so.
 
 ### The mixer (on the core)
 
@@ -30,7 +30,10 @@ A track's gain and pan are the song's: its `track` node holds `gain` (linear, 0 
 track is muted or another track is soloed and it is not). On the canvas a track's strip is its
 sound through an `audio.pan` into an `audio.out`, with those three wired into the pan's `pan`
 and the output's `volume` and `mute`, so the strip can be seen and changed like any other
-node. A track made here gets its strip with it; a track made before the mixer was on the core
+node. An output that other sounds reach too (two tracks into an `audio.mix`) is a bus: there
+the strip is an `audio.pan` and an `audio.gain` on the track's own sound before it joins the
+others, driven by the track node's `pan` and `level` (its gain, or 0 while it is not heard)
+and gliding at the fader's pace (`glide=0.01`), and the bus is left as it is; such a track's meter stays dark, as it has no output of its own. A track made here gets its strip with it; a track made before the mixer was on the core
 gets it on the first change of its mix, and the volume its output was set to becomes the
 track's gain. The output's fader and the pan glide over 10 ms, so a change while the song
 plays does not click. Solo is solo in place, as before: several tracks may be soloed, and a
@@ -71,8 +74,9 @@ an edit here changes and deletes only what the arrangement wrote or shows.
 A track's **A** button opens its lanes, as before. A lane moves the track's gain (in dB, as
 the mixer shows it) or pan, or a number value input of a node on the canvas: the parameter
 menu lists the inputs of the nodes the track's sound reaches (its instrument and what
-follows it), that nothing is wired to. Double-click the lane to add a point, drag a point to
-move it (Escape gives it back), Shift-drag a range to raise or lower it, choose Play or Off,
+follows it), that nothing is wired to; a group's inputs are not offered. Double-click the lane
+to add a point, drag a point to move it (Escape gives it back), Shift-drag across the lane to
+choose a range and then drag the range up or down to raise or lower its points, choose Play or Off,
 and Step or Linear between points. Each gesture is one step of undo; a dragged point is
 heard once it is let go. Points are square grips, as a clip's fade grips are.
 
@@ -84,14 +88,22 @@ stopped too (the value at the playhead). `oj render` plays it the same way.
 
 Who wins: a lane that plays wins over the value set by hand on the canvas (as a DAW's Read
 mode); a lane set Off, or taken away, gives the input back the value it holds on the patch.
-A wire wins over a lane: a lane of a wired input is not heard, the lane says so on a tinted
-pill, and `oj check` notes it. An Off lane is drawn with a dashed line and says "Off: not
-played" on the same pill. Two lanes of one input: the first by id plays.
+A wire wins over a lane: a lane of a wired input is not heard, the lane's header says "Wired"
+on a tinted pill where its value would be (why is its hover hint; "Group" and "Gone" say so
+of an input of a group and of a node no longer there, "Unusable" of what is no number input),
+and `oj check` notes it. An Off lane
+is drawn with a dashed line, its switch on Off. Two lanes of one input: the first by id plays.
+A lane of a track's gain or pan moves the track node's `gain`, `level` and `pan`, so the
+track's strip follows it wherever the strip is (an output of its own, or a pan and gain before
+a shared bus), at the strip's own pace; the strip's inputs are wired from the track node, so
+the parameter menu does not offer them and a lane of one is not heard. A track made before the
+mixer was on the core gets its strip when a lane of its gain or pan is drawn, as it does when
+its fader first moves.
 
 Not on the core: writing automation while playing (Write, Touch, Latch: the states are kept
 in the song, Write as Off and Touch and Latch as Play, as the old app kept them), curves other
 than steps and straight lines, a value finer than a block (64 frames, 1.3 ms at 48 kHz), and
-the inputs inside a group.
+the inputs of a group or inside one.
 
 ### An old project's song (on the core)
 

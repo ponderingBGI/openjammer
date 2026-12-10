@@ -328,6 +328,54 @@ fn a_loop_keeps_to_the_beat_when_one_is_wired() {
 }
 
 #[test]
+fn a_pause_on_the_beat_keeps_the_loop_in_time_and_records_silence_while_held() {
+    let scratch = Scratch::new("beat-pause");
+    let x = noise(3 * RATE);
+    // At 120 BPM a beat is half a second. Record at 0.1 s waits for the
+    // beat at 0.5 s; the take is held from 0.7 s (its fade done at 0.705 s)
+    // to 1.1 s, and stop at 1.2 s ends it on the beat at 1.5 s.
+    let mut text = patch(
+        "wet=1 dry=0",
+        &[
+            ("record", "t1=0.1"),
+            ("pause", "t1=0.7"),
+            ("play", "t1=1.1"),
+            ("stop", "t1=1.2"),
+        ],
+    );
+    text.push_str("node t ctl.transport bpm=120\n");
+    let mut p = Playing::new(&scratch, &text, x.clone());
+    p.until(0.9);
+    assert_eq!(p.value("state"), 6.0, "held");
+    p.until(3.0);
+    // Two whole beats, from the beat at 0.5 s to the one at 1.5 s.
+    assert!(
+        (p.value("loop") - 1.0).abs() < 1e-6,
+        "a whole number of beats: {}",
+        p.value("loop")
+    );
+    assert_eq!(p.value("state"), 3.0);
+    // What was played before the pause and after it, each where it was
+    // played, and silence where it was held: nothing came in then.
+    let heard = p.heard(1.5, 2.5);
+    let at_take = |s: f64| at(s) - at(0.5);
+    same(
+        &heard[..at_take(0.7)],
+        &x[at(0.5)..at(0.7)],
+        "before the pause",
+    );
+    assert!(
+        heard[at_take(0.71)..at_take(1.1)].iter().all(|s| *s == 0.0),
+        "nothing recorded while held"
+    );
+    same(
+        &heard[at_take(1.11)..],
+        &x[at(1.11)..at(1.5)],
+        "after it, in time",
+    );
+}
+
+#[test]
 fn a_stop_on_the_beat_takes_back_the_layer_a_record_asked_for() {
     let scratch = Scratch::new("stopped-layer");
     let x = noise(2 * RATE);

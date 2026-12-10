@@ -329,6 +329,7 @@ const LooperLayer = memo(function LooperLayer({ node, n, recorded, set, from }: 
     const muted = from ? Number(brought ?? 0) >= 0.5 : set;
     const name = `Layer ${n}`;
     return <ListRow
+        role="listitem"
         className={`core-looper__layer${muted ? ' is-muted' : ''}${recorded ? '' : ' is-empty'}`}
         data-looper-layer={n}
         aria-label={`${name}${muted ? ', muted' : ''}${recorded ? '' : ', not recorded yet'}`}
@@ -363,6 +364,9 @@ export function LooperPanel({ node }: { node: GraphNode }) {
     const shown = Math.max(layers, ...numbers.filter((n) => set(n) || looperMute(n) in driven));
     const own = numbers.filter((n) => n <= layers && !(looperMute(n) in driven));
     const allMuted = own.length > 0 && own.every(set);
+    // The button moves the mutes it owns; a layer a wire mutes is the wire's, and the label says so.
+    const wiredLayer = numbers.some((n) => n <= layers && looperMute(n) in driven);
+    const bulk = `${allMuted ? 'Unmute' : 'Silence'} every layer${wiredLayer ? ' no wire mutes' : ''}`;
     // One edit for every layer, so one undo puts them all back.
     const silenceAll = () => updateNodeData<NodeData>(node.id, Object.fromEntries(own.map((n) => [looperMute(n), allMuted ? 0 : 1])));
     // Space and Enter on a focused control press it, and stay off the canvas keymap.
@@ -376,8 +380,8 @@ export function LooperPanel({ node }: { node: GraphNode }) {
             <IconButton
                 variant="node"
                 className="core-looper__silence"
-                label={allMuted ? 'Unmute every layer' : 'Silence every layer'}
-                title={allMuted ? 'Unmute every layer' : 'Silence every layer'}
+                label={bulk}
+                title={bulk}
                 aria-pressed={allMuted}
                 disabled={!own.length}
                 onClick={silenceAll}

@@ -13,7 +13,11 @@
  * `audio.out` that the node's `gain`, `pan` and `muted` drive. The old song
  * put a track's gain and pan stage just before its speaker (`conduct.ts`);
  * here the strip stands in the same place, and each track plays through an
- * output of its own instead of the one speaker. Sound clips play from the
+ * output of its own instead of the one speaker. Where tracks' sounds met
+ * before the speaker (two instruments into one reverb), that sound keeps one
+ * output, and each track's strip goes on its own sound before they meet, as
+ * the mixer puts one before a shared bus: an `audio.pan` and an `audio.gain`
+ * its node's `pan` and `level` drive. Sound clips play from the
  * track node's `audio`, joined to its instrument's sound where the old song
  * joined them.
  *
@@ -32,7 +36,7 @@ import { effectLoweringFor, manifestFor, type ParamDecl } from '../engine/manife
 import { readArrangement } from '../song/project';
 import type { Arrangement, ArrangementClip, ArrangementNote, ArrangementTrack, AudioSource, AutomationLane, Location, MidiSource, Source } from '../song/types';
 import { blobName, printBlobRef, sha256Hex } from './coreLive';
-import { gainFromDb } from './coreMixer';
+import { gainFromDb, STRIP_GAIN_KIND as STRIP_GAIN, STRIP_GLIDE } from './coreMixer';
 import { readWav } from './coreSamples';
 import { CLIP_GAIN_MAX, songFromArrangement, songOps, TRACK_KIND } from './coreSong';
 import { songId } from './coreSongNotes';
@@ -601,6 +605,68 @@ export async function carrySong(ctx: SongContext): Promise<SongMade> {
             }
         }
     };
+    /**
+     * A strip on a track's own sound, for an output its sound shares with
+     * others (a bus), as the mixer makes one (`stripLines` in `coreMixer.ts`):
+     * where its sound starts (its instrument, its own sound), an `audio.pan`
+     * and an `audio.gain` set to glide, put between each sound output and all
+     * it fed, driven by the track node's `pan` and `level`. A start another
+     * track plays too gets none: its sound is not the track's own. Says
+     * whether the track got one.
+     */
+    const busStripped = new Set<string>();
+    const busStrip = (trackId: string): boolean => {
+        if (busStripped.has(trackId)) return true;
+        const starts = [...wires].filter(([, source]) => source === `${trackId}.notes`).map(([target]) => target.slice(0, target.lastIndexOf('.')));
+        if ([...wires.values()].includes(`${trackId}.audio`)) starts.push(trackId);
+        const carries = (source: string) => {
+            const [at, port] = [source.slice(0, source.lastIndexOf('.')), source.slice(source.lastIndexOf('.') + 1)];
+            const node = nodeById.get(at);
+            if (!node || node.kind === TRACK_KIND) return port === 'audio';
+            const out = kinds.get(node.kind)?.out.find((p) => p.name === port);
+            return out ? out.flow === 'stream' : true;
+        };
+        let made = false;
+        for (const start of starts) {
+            if ((reachedBy.get(start)?.size ?? 0) > 1) continue;
+            const fed = new Map<string, string[]>();
+            for (const [target, source] of wires) {
+                if (source.slice(0, source.lastIndexOf('.')) !== start || !carries(source)) continue;
+                fed.set(source, [...(fed.get(source) ?? []), target]);
+            }
+            for (const [source, targets] of fed) {
+                const y = nodeById.get(start)?.at.y ?? top;
+                const pan = claim(`${trackId}-pan`);
+                const gain = claim(`${trackId}-gain`);
+                newNode(pan, STRIP_PAN, { x: right + 200, y });
+                newNode(gain, STRIP_GAIN, { x: right + 400, y }, [['glide', formatNumber(STRIP_GLIDE)]]);
+                wires.set(`${pan}.audio`, source);
+                wires.set(`${gain}.audio`, `${pan}.audio`);
+                for (const target of targets) wires.set(target, `${gain}.audio`);
+                wires.set(`${pan}.pan`, `${trackId}.pan`);
+                wires.set(`${gain}.gain`, `${trackId}.level`);
+                const name = trackNodes.get(trackId)?.old.name || trackId;
+                ctx.added(pan, STRIP_PAN, `the pan of "${name}"'s strip, before the output it shares`);
+                ctx.added(gain, STRIP_GAIN, `the gain, mute and solo of "${name}"'s strip, before the output it shares`);
+                made = true;
+            }
+        }
+        if (made) busStripped.add(trackId);
+        return made;
+    };
+    /** The old speakers' volume and mute, on a bus's output: what every track into it was heard at. */
+    const speakerSets = (speakers: readonly string[], what: string): Array<[string, string]> => {
+        const sets: Array<[string, string]> = [];
+        if (speakers.length !== 1) {
+            if (speakers.length > 1) ctx.lost(`song: ${what}`, `it reached ${plural(speakers.length, 'speaker')}; it is heard once, on one output at full volume`);
+            return sets;
+        }
+        const data = song.speakers.get(speakers[0]!) ?? {};
+        const volume = typeof data.volume === 'number' && Number.isFinite(data.volume) ? Math.max(0, Math.min(4, data.volume)) : 1;
+        if (volume !== 1) sets.push(['volume', formatNumber(volume)]);
+        if (data.isMuted === true) sets.push(['mute', '1']);
+        return sets;
+    };
     // Each wire into a speaker: the strip of the one track whose sound it is, or an output of its own.
     const bySource = new Map<string, string[]>();
     for (const { wire, speaker } of song.toSpeaker) {
@@ -621,23 +687,22 @@ export async function carrySong(ctx: SongContext): Promise<SongMade> {
     for (const [source, speakers] of bySource) {
         const node = source.split('.')[0]!;
         const from = [...(reachedBy.get(node) ?? [])];
-        if (from.length === 1 && !stripped.has(from[0]!)) {
+        if (from.length === 1 && !stripped.has(from[0]!) && !busStripped.has(from[0]!)) {
             strip(from[0]!, source, speakers);
             continue;
         }
+        // A bus: an output of its own, as the old speaker was, and a strip on each track's sound before it.
         const out = claim('out');
-        newNode(out, STRIP_OUT, { x: right + 800, y: nodeById.get(node)?.at.y ?? top });
+        newNode(out, STRIP_OUT, { x: right + 800, y: nodeById.get(node)?.at.y ?? top }, speakerSets(speakers, `the sound of ${node}`));
         wires.set(`${out}.audio`, source);
         ctx.added(out, STRIP_OUT, `the song's speaker, for the sound of ${node}`);
-        const names = from.map((id) => `"${trackNodes.get(id)?.old.name || id}"`);
         for (const id of from) {
             const name = trackNodes.get(id)?.old.name || id;
-            ctx.lost(`song: track "${name}"`, stripped.has(id)
-                ? `its sound also reached the speaker through ${node}, which is heard on ${out} without the track's gain, pan, mute and solo`
-                : `its gain, pan, mute and solo are not applied: its sound meets ${names.filter((n) => n !== `"${name}"`).join(', ')} in ${node} before the output, and on the core a track's mix is its own output's. Its sound is heard on ${out}`);
+            if (stripped.has(id)) ctx.lost(`song: track "${name}"`, `its sound also reached the speaker through ${node}, which is heard on ${out} without the track's gain, pan, mute and solo`);
+            else if (!busStrip(id)) ctx.lost(`song: track "${name}"`, `its gain, pan, mute and solo are not applied: another track plays its instrument too, so its sound is not its own to set apart. It is heard on ${out}`);
         }
     }
-    for (const id of loose) if (!stripped.has(id)) strip(id, `${id}.audio`, []);
+    for (const id of loose) if (!stripped.has(id) && !busStripped.has(id)) strip(id, `${id}.audio`, []);
 
     // ---- automation ----------------------------------------------------------------
     let laneCount = 0;
@@ -809,6 +874,8 @@ function mapLane(lane: AutomationLane, ctx: SongContext): MappedLane | string {
     }
     const decl = decls.find((item) => item.id === lane.param);
     if (!decl) return `it moved parameter ${lane.param} of ${spec.type}, which that node does not have`;
+    // A group plays as the nodes inside it: its own inputs are no lane's to move (`laneTrouble`).
+    if (ctx.kinds.get(node.kind)?.patch) return `${node.id} is a group, and a lane cannot move an input of a group yet`;
     const entry = FACE_TABLE.find((item) => item.kind === node.kind && item.type === spec.type);
     const binding = entry?.bind.find((item) => !item.boolean && item.path[item.path.length - 1] === decl.name);
     const input: KindPort | undefined = binding ? ctx.kinds.get(node.kind)?.in.find((p) => p.name === binding.port && p.flow === 'value' && p.type === 'number') : undefined;

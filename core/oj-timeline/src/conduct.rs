@@ -169,6 +169,20 @@ pub struct Mix {
     pub muted: bool,
 }
 
+impl Mix {
+    /// The level it is heard at: its gain, or 0 when it is not heard. One
+    /// value for a gain stage that has no mute of its own, such as the
+    /// `audio.gain` a track's strip puts on its own sound before it joins a
+    /// bus that other sounds share.
+    pub fn level(&self) -> f32 {
+        if self.muted {
+            0.0
+        } else {
+            self.gain
+        }
+    }
+}
+
 impl Default for Mix {
     fn default() -> Mix {
         Mix {
@@ -741,6 +755,9 @@ impl Conductor {
         let Player {
             segments, levels, ..
         } = player;
+        // The levels of clips this block does not play go first, so that a
+        // clip that begins as as many others end finds room.
+        levels.retain(|l| segments.iter().any(|s| s.clip == l.clip));
         for segment in segments.drain(..) {
             let Some(sound) = self.sounds.get(&segment.sound) else {
                 continue;
@@ -1276,8 +1293,6 @@ impl Follower for Conductor {
                 let end = since(audio.end);
                 let fade_in = (since(audio.origin + audio.fade_in.0), audio.fade_in.1);
                 let fade_out = (since(audio.end - audio.fade_out.0), end, audio.fade_out.1);
-                let fold = u64::from_le_bytes(audio.sound[..8].try_into().unwrap_or_default());
-                let clip = fold ^ audio.origin.to_bits().rotate_left(17);
                 for (first, last) in pieces {
                     if last <= first || player.segments.len() == SEGMENTS {
                         continue;
@@ -1291,7 +1306,7 @@ impl Follower for Conductor {
                         gain: audio.gain,
                         fade_in,
                         fade_out,
-                        clip,
+                        clip: audio.clip,
                     });
                 }
             }

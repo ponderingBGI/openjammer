@@ -54,14 +54,15 @@ import type { CoreAnswer, CoreSession } from './CoreSession';
 import { cloneDoc, emptyDoc, formatNumber, parseConst, quoteText, splitRef, type CoreConst, type CoreDoc, type CoreNode } from './protocol';
 import { firstTransport, isRolling, parseTransportLine, TRANSPORT_KIND, type CoreTransportStatus } from './coreTransport';
 import { useCoreRuntime } from './coreRuntime';
+import { EditLog, setSongQueue } from './coreSongQueue';
 import { arrangementId, CORE_SONG_LACKS, followedNames, idOfName, setSongNames, songId, songIds, songNames, type SongNames } from './coreSongNotes';
 import { useHistoryStore } from '../store/historyStore';
 import { trackRecordKind } from '../song/recording';
 import { addToLibrary } from './coreLibrary';
 import { blobName, parseBlobRef } from './coreLive';
 import { attachCoreMixerLevels, dbFromGain, gainFromDb, mixChanged, onlyLevelsMoved, stripLines, STRIP_PAN_KIND } from './coreMixer';
-import { coreTrackParams, laneRef, laneRefsToFollow, laneSets, readPoints } from './coreAutomation';
-import { setTrackParamSource } from '../song/automation';
+import { coreTrackParams, laneRef, laneRefsToFollow, laneSets, mixLanesChanged, readPoints } from './coreAutomation';
+import { setTrackParamSource, trackParamsChanged } from '../song/automation';
 
 /** The host kind that plays one track of the song. */
 export const TRACK_KIND = 'timeline.track';
@@ -363,8 +364,10 @@ export function arrangementFromSong(song: CoreDoc, context: SongContext, keep?: 
     for (const [id, n] of of('automation').sort(([a], [b]) => (a < b ? -1 : 1))) {
         const track = byId.get(text(n, 'track'));
         const target = text(n, 'target');
-        if (!track || !target) continue;
-        const lane: AutomationLane = { id: idOf(id), ref: laneRef(target, track), param: 0, points: readPoints(text(n, 'points')) };
+        const points = readPoints(text(n, 'points'));
+        // A lane whose points the page cannot read is not shown, and so is kept as it is (see hiddenNodes).
+        if (!track || !target || !points) continue;
+        const lane: AutomationLane = { id: idOf(id), ref: laneRef(target, track), param: 0, points };
         if (text(n, 'state') === 'Off') lane.state = 'Off';
         if (text(n, 'interp') === 'Linear') lane.interp = 'Linear';
         (track.automation ??= []).push(lane);
@@ -399,7 +402,8 @@ export function arrangementFromSong(song: CoreDoc, context: SongContext, keep?: 
  * The nodes of a song that the arrangement does not show, by id: a kind it
  * does not know, a note whose `of` names no `midi` node, a clip whose track
  * or source is not there, a location of a type it has no mark for, and a
- * lane whose track is not there or that names no target. They
+ * lane whose track is not there, that names no target or whose points it
+ * cannot read. They
  * are not the page's to change: an edit from the arrangement keeps them as
  * they are (see `keepHidden`).
  */
@@ -431,7 +435,7 @@ export function hiddenNodes(song: CoreDoc): Map<string, CoreNode> {
                 shown = LOCATION_KINDS.has(text(n, 'type') as LocationKind);
                 break;
             case 'automation':
-                shown = is(text(n, 'track'), 'track') && text(n, 'target') !== '';
+                shown = is(text(n, 'track'), 'track') && text(n, 'target') !== '' && readPoints(text(n, 'points')) !== null;
                 break;
             default:
                 shown = false;
@@ -864,14 +868,21 @@ export function attachCoreSong(session: CoreSession): () => void {
     let meterSent: string | null = null;
     let loopSent: string | null = null;
     let queue: Promise<void> = Promise.resolve();
+    /** The edits queued, answered and refused, for an export that waits for them. */
+    const edits = new EditLog();
     /** Track nodes asked for and not made yet, to arm once they are. */
     const armWhenMade = new Map<string, 'midi' | 'audio'>();
     /** Passes the engine recorded, waiting for their clip to be in the arrangement to get an undo step. */
     let tookWaiting: Array<{ track: string; clip: string; source: string; made: boolean }> = [];
     /** Sound sources the engine made since its last `took`: a take made the one it names only if it is among them. */
     const soundsMade = new Set<string>();
-    /** A fader or pan moved while song ops were on their way: what it moved to is sent once they are answered. */
-    let levelsDue = false;
+    /**
+     * A fader or pan moved while song ops were on their way: what it moved
+     * to is sent once they are answered. This is the arrangement before the
+     * first move held back, so that the send sees every track whose mix
+     * moved since, and gives a track without a strip its strip.
+     */
+    let levelsDue: Arrangement | null = null;
 
     const transportNode = (): string | null => firstTransport(session.patch);
 
@@ -916,16 +927,20 @@ export function attachCoreSong(session: CoreSession): () => void {
     // told while ours wait, answers none of ours.
     const say = (line: string) => {
         inflight += 1;
+        const at = edits.queue();
         queue = queue.then(async () => {
             if (disposed) return;
             const answer = await session.request(`song ${line}`);
             inflight = Math.max(0, inflight - 1);
+            const why = answer.ok ? undefined : `The song refused an edit: ${answer.reasons.join('; ') || line}`;
+            edits.answer(at, why);
             if (disposed) return;
-            if (!answer.ok) useArrangementStore.setState({ transportError: `The song refused an edit: ${answer.reasons.join('; ') || line}` });
+            if (why) useArrangementStore.setState({ transportError: why });
             if (inflight === 0 && levelsDue) {
-                levelsDue = false;
+                const before = levelsDue;
+                levelsDue = null;
                 const arr = store.getState().arrangement;
-                if (arr) send(arr);
+                if (arr) send(arr, before);
             }
             settle();
         });
@@ -939,13 +954,19 @@ export function attachCoreSong(session: CoreSession): () => void {
      */
     const patchEdit = (lines: string[] | (() => string[]), then?: () => void) => {
         if (Array.isArray(lines) && !lines.length) return;
+        const at = edits.queue();
         queue = queue.then(async () => {
             if (disposed) return;
             const ops = typeof lines === 'function' ? lines() : lines;
-            if (!ops.length) return;
+            if (!ops.length) {
+                edits.answer(at);
+                return;
+            }
             const result = await session.edit(ops);
+            const why = result.ok ? undefined : `The patch refused: ${result.reasons.join('; ')}`;
+            edits.answer(at, why);
             if (disposed) return;
-            if (!result.ok) useArrangementStore.setState({ transportError: `The patch refused: ${result.reasons.join('; ')}` });
+            if (why) useArrangementStore.setState({ transportError: why });
             else then?.();
         });
     };
@@ -953,27 +974,35 @@ export function attachCoreSong(session: CoreSession): () => void {
     /**
      * Give the tracks `ids` (arrangement ids) their strips where they lack
      * one, after what is queued: a track made before the mixer was on the
-     * core, whose mix is now changed. An output's own volume that the
+     * core, whose mix, or a lane of whose gain or pan, is now changed. An output's own volume that the
      * track's gain takes over is put in the song as the track's gain, when
      * the track has none of its own.
      */
     const giveStrips = (ids: readonly string[]) => {
         const names = followedNames();
-        let carried: Array<[string, number]> = [];
+        let carried: Array<[string, string, number]> = [];
         patchEdit(() => {
             const taken = new Set<string>();
             const lines: string[] = [];
             carried = [];
             for (const id of ids) {
                 const node = songId(id, names);
-                const edit = stripLines(session.patch, node, taken);
+                const edit = stripLines(session.patch, node, taken, session.kinds);
                 lines.push(...edit.lines);
                 const track = store.getState().arrangement?.tracks.find((item) => (item.id ?? item.ref) === id);
-                if (edit.carried !== undefined && track && track.gainDb === undefined) carried.push([node, edit.carried]);
+                if (edit.carried !== undefined && track && track.gainDb === undefined) carried.push([id, node, edit.carried]);
             }
             return lines;
         }, () => {
-            for (const [node, volume] of carried) say(`set ${node}.gain ${formatNumber(Math.max(0, Math.min(4, volume)))}`);
+            // A gain set while the edit was on its way (a fader moved) is the
+            // one the track keeps: the output's old volume is carried only
+            // into a track that still has no gain of its own.
+            const now = store.getState().arrangement;
+            for (const [id, node, volume] of carried) {
+                const track = now?.tracks.find((item) => (item.id ?? item.ref) === id);
+                if (!track || track.gainDb !== undefined) continue;
+                say(`set ${node}.gain ${formatNumber(Math.max(0, Math.min(4, volume)))}`);
+            }
         });
     };
 
@@ -988,7 +1017,8 @@ export function attachCoreSong(session: CoreSession): () => void {
         for (const line of lines) say(line);
         const made = trackPatchLines(arr, session.patch, asked, names);
         for (const id of made.tracks) asked.add(id);
-        const mixed = before ? mixChanged(before, arr).filter((id) => !made.tracks.includes(songId(id, names))) : [];
+        // A change of a track's mix, or of a lane of its gain or pan, is heard through its strip.
+        const mixed = before ? [...new Set([...mixChanged(before, arr), ...mixLanesChanged(before, arr)])].filter((id) => !made.tracks.includes(songId(id, names))) : [];
         // A transport made here starts at the song's tempo and meter.
         patchEdit(made.lines, () => {
             const node = transportNode();
@@ -1308,7 +1338,11 @@ export function attachCoreSong(session: CoreSession): () => void {
         }),
         session.on('op', (op) => {
             if (op.op === 'node' || op.op === 'del' || op.op === 'kind') followPosition();
-            if (op.op === 'wire' || op.op === 'unwire' || op.op === 'del' || op.op === 'node' || op.op === 'kind') refreshBindings();
+            if (op.op === 'wire' || op.op === 'unwire' || op.op === 'del' || op.op === 'node' || op.op === 'kind') {
+                refreshBindings();
+                // What a lane can move, and whether it is heard, is the patch's wiring.
+                trackParamsChanged();
+            }
             syncRecording();
         }),
         session.on('transport', (node, rest) => {
@@ -1345,7 +1379,7 @@ export function attachCoreSong(session: CoreSession): () => void {
             // still one step of undo.
             if (state.isGestureOpen()) {
                 if (state.arrangement && onlyLevelsMoved(before.arrangement, state.arrangement)) {
-                    if (inflight > 0) levelsDue = true;
+                    if (inflight > 0) levelsDue ??= before.arrangement;
                     else send(state.arrangement, before.arrangement);
                 }
                 return;
@@ -1359,6 +1393,9 @@ export function attachCoreSong(session: CoreSession): () => void {
             }
         }),
     ];
+    // An export waits for what is queued: the refusals among those edits, not older ones.
+    const drainQueue = () => edits.wait(queue);
+    setSongQueue(drainQueue);
     if (session.status === 'live') {
         followPosition();
         syncRecording();
@@ -1366,6 +1403,7 @@ export function attachCoreSong(session: CoreSession): () => void {
     }
     return () => {
         disposed = true;
+        setSongQueue(null, drainQueue);
         for (const off of offs) off();
         levelsOff();
         positionOff?.();

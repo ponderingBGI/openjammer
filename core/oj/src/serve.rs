@@ -107,9 +107,17 @@ const LOOK: Duration = Duration::from_millis(150);
 const WAITING: usize = 10_000;
 /// How long the sound system may take to list its devices for `devices`.
 const LISTING_PATIENCE: Duration = Duration::from_secs(3);
-/// Lines to a client that may wait behind its `devices` answer: past that
-/// the listing is given up, and they are said.
+/// Lines to a client that may wait behind its `devices` or `fetch` answers:
+/// past that the answers not made yet are given up, and they are said.
 const LISTING_HOLDS: usize = 1024;
+/// How many `fetch` answers one client may wait for at once: what each
+/// costs while it waits is a few words, its bytes are read when its turn
+/// comes ([`FETCH_BYTES`]).
+const FETCHES: usize = 1 << 16;
+/// The bytes of the blobs the fetching thread is given at once, with the
+/// answers it made that wait to be said: past that the next fetch waits
+/// for room (one is always given, however large).
+const FETCH_BYTES: usize = oj_core::abi::MAX_BLOB;
 /// The longest presence a client may say with `here`, in bytes.
 const HERE_BYTES: usize = 1024;
 /// How many `here` lines a client may say a second, on average and at once:
@@ -336,17 +344,189 @@ enum Said {
         u64,
         Result<(Vec<sound::Device>, Vec<sound::Device>), String>,
     ),
+    /// A `fetch` answered off the engine's thread: for which client, which
+    /// fetch, and the `blob` lines or why not.
+    Fetched(u64, u64, Result<Vec<String>, Vec<String>>),
+    /// What a render on a thread of its own did: which render, and what.
+    Render(u64, Box<RenderNews>),
 }
 
-/// A `devices` answer a client waits for, and what was said to it since.
-struct Listing {
-    /// Which listing: a late answer to one that was given up is not said.
+/// What a render a client asked for has to say, from its thread.
+enum RenderNews {
+    /// Frames of the file made so far, how many it will have (or a guess),
+    /// and its rate.
+    Progress(usize, usize, u32),
+    /// It is done and kept: what to say of it.
+    Done(Box<RenderDone>),
+    /// It could not be made, with why.
+    Failed(Vec<String>),
+    /// A client cancelled it.
+    Cancelled,
+}
+
+/// A render kept beside the patch.
+struct RenderDone {
+    hash: [u8; 32],
+    /// The file it is kept in.
+    file: PathBuf,
+    /// The name for people, with its extension.
+    name: String,
+    settings: crate::render::Settings,
+    frames: usize,
+    main: usize,
+    channels: usize,
+    bytes: usize,
+    level: crate::render::Level,
+    /// What the render had to say: bytes that were missing, a plugin, a
+    /// node that failed, an `audio.in` that heard silence.
+    notes: Vec<String>,
+}
+
+/// The render under way.
+struct Rendering {
     id: u64,
+    fate: Arc<Fate>,
+    thread: std::thread::JoinHandle<()>,
+}
+
+/// Whether a render goes on, was cancelled or is being kept. Cancelling and
+/// keeping shut each other out: a render a client was told is cancelled is
+/// never kept, and one being kept is not said to be cancelled.
+#[derive(Default)]
+struct Fate {
+    /// Set when it is cancelled: the render stops between two blocks.
+    cancel: std::sync::atomic::AtomicBool,
+    /// Set when its file starts being kept.
+    kept: Mutex<bool>,
+}
+
+impl Fate {
+    /// Cancel it, unless its file is being kept: whether it was cancelled.
+    fn cancel(&self) -> bool {
+        let kept = self.kept.lock().unwrap_or_else(|e| e.into_inner());
+        if !*kept {
+            self.cancel.store(true, Ordering::SeqCst);
+        }
+        !*kept
+    }
+
+    /// Start keeping its file, unless it was cancelled: whether it may be.
+    fn keep(&self) -> bool {
+        let mut kept = self.kept.lock().unwrap_or_else(|e| e.into_inner());
+        *kept = !self.cancel.load(Ordering::SeqCst);
+        *kept
+    }
+
+    fn cancelled(&self) -> bool {
+        self.cancel.load(Ordering::SeqCst)
+    }
+}
+
+/// How often a render says how far it has got, at most.
+const RENDER_PROGRESS: Duration = Duration::from_millis(200);
+
+/// An answer a client waits for that is made off the engine's thread (a
+/// `devices` listing, a `fetch`), and what was said to it since it asked.
+struct Waiting {
+    what: Wait,
+    /// For a fetch, cleared when its answer is no longer waited for (the
+    /// client left, or it was given up), so its bytes are not read.
+    wanted: Option<Arc<std::sync::atomic::AtomicBool>>,
     since: Instant,
+    /// The answer, once made: said when the answers asked for before it
+    /// have been.
+    answer: Option<Vec<String>>,
     /// The lines said to the client since it asked, to be said after the
     /// answer so that answers keep their order. The requests are heard at
-    /// once: a note off never waits for the sound system.
+    /// once: a note off never waits for the sound system or the disk.
     held: Vec<String>,
+}
+
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        self.unwanted();
+    }
+}
+
+impl Waiting {
+    fn unwanted(&self) {
+        if let Some(wanted) = &self.wanted {
+            wanted.store(false, Ordering::SeqCst);
+        }
+    }
+}
+
+/// What a client waits for: which listing or fetch, so that a late answer
+/// to one that was given up is not said.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Wait {
+    Devices(u64),
+    Fetch(u64),
+}
+
+/// A `fetch` the fetching thread answers: for whom, which, and the bytes.
+/// A `song sound` is answered there too, in the same turn and order: its
+/// bytes are read, checked and decoded off the engine's thread.
+struct Fetch {
+    client: u64,
+    id: u64,
+    hex: String,
+    hash: [u8; 32],
+    bytes: Fetched,
+    /// Whether it is a `song sound`, answered with what the song says of
+    /// the sound, not with the bytes.
+    sound: bool,
+    /// How many bytes it reads, as far as is known when it is asked for.
+    cost: usize,
+    /// Cleared when nobody waits for its answer any more.
+    wanted: Arc<std::sync::atomic::AtomicBool>,
+}
+
+/// The fetches asked for that the fetching thread has not been given, in
+/// the order they were asked for, and the bytes of those it was given
+/// whose answers have not been said yet.
+#[derive(Default)]
+struct FetchQueue {
+    waiting: std::collections::VecDeque<Fetch>,
+    given: HashMap<u64, usize>,
+    bytes: usize,
+}
+
+impl FetchQueue {
+    /// The next fetch to give the fetching thread, while the bytes it was
+    /// given leave room for it, or when it was given none. One nobody
+    /// waits for any more is passed over.
+    fn next(&mut self) -> Option<Fetch> {
+        loop {
+            let front = self.waiting.front()?;
+            if !front.wanted.load(Ordering::SeqCst) {
+                self.waiting.pop_front();
+                continue;
+            }
+            if self.bytes > 0 && self.bytes + front.cost > FETCH_BYTES {
+                return None;
+            }
+            let fetch = self.waiting.pop_front()?;
+            self.bytes += fetch.cost;
+            self.given.insert(fetch.id, fetch.cost);
+            return Some(fetch);
+        }
+    }
+
+    /// A fetch given out is done with: its answer was said, or dropped.
+    fn done(&mut self, id: u64) {
+        if let Some(cost) = self.given.remove(&id) {
+            self.bytes -= cost;
+        }
+    }
+}
+
+/// Where the bytes of a fetch are.
+enum Fetched {
+    /// Read already, and checked as they were.
+    Read(oj_core::Blob),
+    /// In a file, to be read and checked against the hash.
+    File(PathBuf),
 }
 
 struct Client {
@@ -366,8 +546,9 @@ struct Client {
     /// The keys a page played that are still down: node, channel and key.
     /// They are let go when it leaves.
     down: Vec<(String, u8, u8)>,
-    /// While its `devices` are being listed: what is said to it meanwhile.
-    listing: Option<Listing>,
+    /// The answers it waits for that are made off the engine's thread, in
+    /// the order it asked, each with what was said to it after it.
+    waiting: std::collections::VecDeque<Waiting>,
     /// What it last said of itself with `here` (a name, a pointer, what it
     /// has chosen), told to the others and to whoever asks `who`. Never
     /// written anywhere: it goes when the client does.
@@ -467,6 +648,13 @@ struct Service {
     gave_way: Vec<String>,
     /// Listings of devices started so far.
     listings: u64,
+    /// Fetches asked for so far.
+    fetches: u64,
+    /// The fetches that wait for their turn on the fetching thread.
+    fetch_queue: FetchQueue,
+    /// Where fetches go to the thread that reads and writes out their
+    /// bytes, once one was asked for.
+    fetcher: Option<Sender<Fetch>>,
     /// The listing under way, if any: one at a time, whoever asks, so that a
     /// sound system that hangs holds up one thread, not one for each ask.
     /// It is under way until the sound system answers, also after the
@@ -496,6 +684,13 @@ struct Service {
     song_seen: Option<(String, Instant)>,
     /// Since when the song file has read as no UTF-8 text, while it does.
     song_unreadable: Option<Instant>,
+    /// The render under way, if any: one at a time.
+    rendering: Option<Rendering>,
+    /// Renders asked for so far, which numbers them.
+    renders: u64,
+    /// The renders this engine kept beside the patch, which `fetch` gives
+    /// although the patch does not name them.
+    rendered: std::collections::HashSet<[u8; 32]>,
     /// Held for as long as it serves: no other engine serves the patch,
     /// nor recovers its journal meanwhile.
     _serving: crate::Turn,
@@ -786,6 +981,9 @@ pub fn serve(
         back,
         gave_way,
         listings: 0,
+        fetches: 0,
+        fetch_queue: FetchQueue::default(),
+        fetcher: None,
         discovering: None,
         takes: oj_timeline::take::Takes::new(&crate::timeline::take_prefix()),
         journal: oj_timeline::journal::Journal::new(oj_timeline::journal::file(path)),
@@ -797,6 +995,9 @@ pub fn serve(
         commits: std::collections::VecDeque::new(),
         song_seen: None,
         song_unreadable: None,
+        rendering: None,
+        renders: 0,
+        rendered: Default::default(),
         _serving: serving,
     };
     service.want_midi();
@@ -820,6 +1021,15 @@ pub fn serve(
     ready(&at.display().to_string(), playing.as_deref());
     service.started = Instant::now();
     service.run(&rx);
+    // A render under way is cancelled, and waited for a while, so that the
+    // plugin hosts it started end with it.
+    if let Some(rendering) = service.rendering.take() {
+        rendering.fate.cancel();
+        let patience = Instant::now() + Duration::from_secs(5);
+        while !rendering.thread.is_finished() && Instant::now() < patience {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
     // A take being recorded when the service stops ends there, and goes
     // into the song.
     service.player.sandbox.timeline.record(false, None);
@@ -832,15 +1042,15 @@ pub fn serve(
     if let Err(problem) = service.journal.sync() {
         service.tell_all(&format!("problem {problem}"));
     }
-    // A listing is not waited for: a client that asked one hears it
-    // refused, and then what was said to it meanwhile, the `ok` to a `stop`
-    // among it.
-    let listing: Vec<u64> = (service.clients.iter())
-        .filter(|(_, c)| c.listing.is_some())
+    // A listing or a fetch is not waited for: a client that asked one hears
+    // it refused, and then what was said to it meanwhile, the `ok` to a
+    // `stop` among it.
+    let waiting: Vec<u64> = (service.clients.iter())
+        .filter(|(_, c)| !c.waiting.is_empty())
         .map(|(id, _)| *id)
         .collect();
-    for client in listing {
-        service.end_listing(client, Err("the service stops".into()));
+    for client in waiting {
+        service.give_up_waits(client, "the service stops");
     }
     // The device stops before anything else ends: its callback reads the
     // ring, which goes with the service.
@@ -907,6 +1117,109 @@ pub fn serve(
         let _ = std::fs::remove_file(&web);
     }
     stopped.map_err(|e| vec![e])
+}
+
+/// A render's name for people as a request gives it: a file name, never a
+/// path, since the render is kept beside the patch whatever it is named.
+fn render_name(name: &str) -> Result<String, Vec<String>> {
+    // What the name of a `blob:` constant may be, so that the one the
+    // `rendered` line gives can be written in a patch as it is.
+    let plain = !name.is_empty()
+        && name.len() <= 255
+        && !name.starts_with('.')
+        && (name.chars()).all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'));
+    if plain {
+        Ok(name.to_string())
+    } else {
+        Err(vec![format!(
+            "name={name} is not a file name a render takes: letters, digits, '.', '_' and '-', not starting with '.' (a render is kept beside the patch, and its name is for people only)"
+        )])
+    }
+}
+
+/// Render the snapshot `loaded` as `settings` ask, on the thread the
+/// `render` request started, and keep the file in the patch's folder of
+/// stored bytes. It says how far it has got at most every
+/// [`RENDER_PROGRESS`], and stops between two blocks once `cancel` is set.
+fn render_off_the_engine(
+    loaded: &crate::Loaded,
+    settings: crate::render::Settings,
+    song: &str,
+    name: String,
+    fate: &Fate,
+    said: &Sender<Said>,
+    id: u64,
+) -> RenderNews {
+    let mut told = Instant::now();
+    let rate = settings.rate;
+    let mut progress = |made: usize, total: usize| {
+        if told.elapsed() >= RENDER_PROGRESS {
+            told = Instant::now();
+            let news = RenderNews::Progress(made, total, rate);
+            let _ = said.send(Said::Render(id, Box::new(news)));
+        }
+    };
+    let mut watch = crate::Watch {
+        cancel: Some(&fate.cancel),
+        progress: Some(&mut progress),
+    };
+    let done = match crate::render_as(loaded, &settings, None, Some(song), &mut watch) {
+        Ok(done) => done,
+        Err(_) if fate.cancelled() => return RenderNews::Cancelled,
+        Err(why) => return RenderNews::Failed(why),
+    };
+    if fate.cancelled() {
+        return RenderNews::Cancelled;
+    }
+    if done.frames == 0 {
+        return RenderNews::Failed(vec!["the render is no frame long".to_string()]);
+    }
+    if done.samples.is_empty() {
+        return RenderNews::Failed(vec![
+            "nothing reached an audio.out node, so there is no sound to write".to_string(),
+        ]);
+    }
+    let bytes = match crate::render::encode(&done.samples, done.channels, &settings) {
+        Ok(bytes) => bytes,
+        Err(why) => return RenderNews::Failed(vec![why]),
+    };
+    // From here on it is kept, or it was cancelled first and is not.
+    if !fate.keep() {
+        return RenderNews::Cancelled;
+    }
+    let dir = crate::blobs::own_dir(&loaded.path);
+    let hash = match crate::blobs::put_render_in(&dir, &bytes) {
+        Ok(hash) => hash,
+        Err(why) => return RenderNews::Failed(vec![why]),
+    };
+    let mut notes: Vec<String> = (done.lacking.iter())
+        .chain(&done.plugins)
+        .chain(&done.notes)
+        .chain(&done.faults)
+        .cloned()
+        .collect();
+    if done.latency > 0 {
+        notes.push(format!(
+            "the patch's sound comes out {} frames late; the render leaves those frames out at its start",
+            done.latency
+        ));
+    }
+    RenderNews::Done(Box::new(RenderDone {
+        hash,
+        // Said whole, so that a program anywhere can copy it.
+        file: {
+            let file = dir.join(crate::hash::hex(&hash));
+            std::fs::canonicalize(&file).unwrap_or(file)
+        },
+        name,
+        settings,
+        frames: done.frames,
+        main: done.main,
+        channels: done.channels,
+        bytes: bytes.len(),
+        level: crate::render::Level::of(&done.samples),
+        notes,
+    }))
 }
 
 /// Start listening. A socket file is for its owner alone. A TCP door is
@@ -1782,6 +2095,169 @@ impl Service {
             let _ = said.send(Said::Scanned(scanned));
         });
         Ok(vec!["scanning".to_string()])
+    }
+
+    /// A `render` request: the patch as it stands is rendered offline on a
+    /// thread of its own, as `oj render` would with the same settings, and
+    /// the file is kept in `<patch>.blobs`, named by its hash. The engine
+    /// plays on meanwhile. One render at a time.
+    fn render(&mut self, words: &[&str]) -> Result<Vec<String>, Vec<String>> {
+        use crate::render::{length, Settings};
+        // A thread that ended without a word (it panicked) holds nothing.
+        if self
+            .rendering
+            .as_ref()
+            .is_some_and(|r| r.thread.is_finished())
+        {
+            self.rendering = None;
+        }
+        if let Some(rendering) = &self.rendering {
+            return Err(vec![format!(
+                "render {} is under way: one render at a time; its rendered line says when it is done, or say render cancel",
+                rendering.id
+            )]);
+        }
+        let Some((first, rest)) = words.split_first() else {
+            return Err(vec![
+                "expected: render <seconds>|song [tail=<seconds>|auto] [rate=<hz>] [bits=16|24|32f] [format=wav|flac] [name=<file name>]".to_string(),
+            ]);
+        };
+        let mut settings = Settings::new(self.rate);
+        settings.length = length(first).map_err(|e| vec![e])?;
+        let mut name = None;
+        for word in rest {
+            let Some((key, value)) = word.split_once('=') else {
+                return Err(vec![format!(
+                    "'{word}' is not a setting: settings are <key>=<value>"
+                )]);
+            };
+            match key {
+                "name" => name = Some(render_name(value)?),
+                "out" | "to" | "path" | "file" | "dir" => {
+                    return Err(vec![format!(
+                        "the engine keeps a render only in {}, named by its hash; a client copies it from the path the rendered line gives, or fetches it, and name=<file name> names it for people",
+                        crate::blobs::own_dir(&self.path).display()
+                    )]);
+                }
+                _ => settings.take(key, value).map_err(|e| vec![e])?,
+            }
+        }
+        settings.check().map_err(|e| vec![e])?;
+        if self.broken {
+            return Err(vec![
+                "the patch does not compile now (a merge left it so): mend it before rendering"
+                    .to_string(),
+            ]);
+        }
+        let extension = settings.format.word();
+        // By default the patch's name, in the letters a name may hold.
+        let name = name.unwrap_or_else(|| {
+            let stem = self.path.file_stem().unwrap_or_default();
+            let stem = crate::blobs::readable(Path::new(stem));
+            match stem.trim_start_matches('.') {
+                "" => "render".to_string(),
+                stem => stem.to_string(),
+            }
+        });
+        let name = match Path::new(&name).extension() {
+            Some(_) => name,
+            None => format!("{name}.{extension}"),
+        };
+        // A snapshot of the patch as it stands: the thread holds nothing
+        // the engine needs. The sources of the kinds it runs are read now,
+        // so that a kind.rs saved while the render starts is not what it
+        // builds.
+        let mut library = self.library.clone();
+        let running = &self.player.engine().program().kinds;
+        library.hold_sources(running.iter().map(String::as_str));
+        let loaded = crate::Loaded {
+            patch: self.patch.clone(),
+            library,
+            path: self.path.clone(),
+        };
+        let song = song_now(&self.song_text).map_err(|why| vec![why])?;
+        self.renders += 1;
+        let id = self.renders;
+        let fate = Arc::new(Fate::default());
+        let said = self.said.clone();
+        let stop = fate.clone();
+        let asked = settings.request();
+        let thread = std::thread::Builder::new()
+            .name(format!("oj-render-{id}"))
+            .spawn(move || {
+                let news = render_off_the_engine(&loaded, settings, &song, name, &stop, &said, id);
+                let _ = said.send(Said::Render(id, Box::new(news)));
+            })
+            .map_err(|e| vec![format!("the render could not start: {e}")])?;
+        self.rendering = Some(Rendering { id, fate, thread });
+        let asked = asked.trim_start_matches("render ");
+        Ok(vec![format!("rendering {id} {asked}")])
+    }
+
+    /// `render cancel`: the render under way stops between two blocks, and
+    /// every client hears `render <n> cancelled`. One whose file is being
+    /// kept already is not cancelled: its `rendered` line comes.
+    fn cancel_render(&mut self) -> Result<Vec<String>, Vec<String>> {
+        let rendering = self
+            .rendering
+            .as_ref()
+            .ok_or_else(|| vec!["no render is under way".to_string()])?;
+        if !rendering.fate.cancel() {
+            return Err(vec![format!(
+                "render {} is done and its file is being kept: it is no longer cancelled",
+                rendering.id
+            )]);
+        }
+        Ok(vec![format!("cancelling {}", rendering.id)])
+    }
+
+    /// Tell every client what a render did.
+    fn render_news(&mut self, id: u64, news: RenderNews) {
+        let ended = !matches!(news, RenderNews::Progress(..));
+        if ended && self.rendering.as_ref().is_some_and(|r| r.id == id) {
+            self.rendering = None;
+        }
+        match news {
+            RenderNews::Progress(made, total, rate) => {
+                let rate = rate as f64;
+                let fraction = made as f64 / total.max(1) as f64;
+                self.tell_all(&format!(
+                    "render {id} progress {fraction:.3} {:.2}",
+                    made as f64 / rate
+                ));
+            }
+            RenderNews::Cancelled => self.tell_all(&format!("render {id} cancelled")),
+            RenderNews::Failed(why) => {
+                let why = Const::Text(why.join("; "));
+                self.tell_all(&format!("render {id} failed {why}"));
+            }
+            RenderNews::Done(done) => {
+                self.rendered.insert(done.hash);
+                for note in &done.notes {
+                    self.tell_all(&format!("render {id} note {}", Const::Text(note.clone())));
+                }
+                let s = &done.settings;
+                let rate = s.rate as f64;
+                let line = format!(
+                    "rendered {id} blob:{}:{} {} seconds={:.6} main={:.6} frames={} rate={} channels={} bits={} format={} bytes={} peak={:.6} peak_db={:.2} clipped={}",
+                    crate::hash::hex(&done.hash),
+                    done.name,
+                    Const::Text(done.file.display().to_string()),
+                    done.frames as f64 / rate,
+                    done.main as f64 / rate,
+                    done.frames,
+                    s.rate,
+                    done.channels,
+                    s.bits.word(),
+                    s.format.word(),
+                    done.bytes,
+                    done.level.peak,
+                    done.level.peak_db(),
+                    done.level.clipped,
+                );
+                self.tell_all(&line);
+            }
+        }
     }
 
     /// Tell every client what a scan found, and run the patch on the kinds
@@ -3011,7 +3487,15 @@ impl Service {
     fn drop_client(&mut self, client: u64) {
         self.arriving.retain(|(from, _), _| *from != client);
         self.keeping.retain(|(from, _)| *from != client);
-        if let Some(left) = self.clients.remove(&client) {
+        if let Some(mut left) = self.clients.remove(&client) {
+            // Its fetches are not read any more (the waits clear that as
+            // they go), and those already read give their room back.
+            for wait in std::mem::take(&mut left.waiting) {
+                if let (Wait::Fetch(id), Some(_)) = (wait.what, &wait.answer) {
+                    self.fetch_queue.done(id);
+                }
+            }
+            self.give_fetches();
             self.let_go(left.down);
             // Whoever showed itself is gone for everyone who sees it.
             if left.here.is_some() {
@@ -3033,20 +3517,127 @@ impl Service {
     }
 
     fn tell(&mut self, client: u64, line: &str) {
-        let waiting = self
-            .clients
-            .get_mut(&client)
-            .and_then(|c| c.listing.as_mut());
-        if let Some(listing) = waiting {
-            if listing.held.len() < LISTING_HOLDS {
-                listing.held.push(line.to_string());
+        let Some(found) = self.clients.get_mut(&client) else {
+            return;
+        };
+        if !found.waiting.is_empty() {
+            let held: usize = found.waiting.iter().map(|w| w.held.len()).sum();
+            if held < LISTING_HOLDS {
+                if let Some(last) = found.waiting.back_mut() {
+                    last.held.push(line.to_string());
+                }
                 return;
             }
-            // Too much waits behind the listing: it is given up, so that
-            // the client hears on.
-            self.end_listing(client, Err("too much was said to it meanwhile".into()));
+            // Too much waits behind the answers: they are given up, so
+            // that the client hears on.
+            self.give_up_waits(client, "too much was said to it meanwhile");
         }
         self.send(client, line);
+    }
+
+    /// Answer what a client waits for (the first wait not answered yet that
+    /// `is` picks) with `lines`, and say every answer that no earlier one
+    /// holds up any more, each followed by what was said after it was
+    /// asked. An answer to a wait that was given up is dropped.
+    fn answer_wait(&mut self, client: u64, is: impl Fn(&Wait) -> bool, lines: Vec<String>) -> bool {
+        let Some(found) = self.clients.get_mut(&client) else {
+            return false;
+        };
+        let open = |w: &&mut Waiting| w.answer.is_none() && is(&w.what);
+        let Some(wait) = found.waiting.iter_mut().find(open) else {
+            return false;
+        };
+        wait.answer = Some(lines);
+        let mut said = Vec::new();
+        let mut fetched = Vec::new();
+        while found.waiting.front().is_some_and(|w| w.answer.is_some()) {
+            let Some(mut done) = found.waiting.pop_front() else {
+                break;
+            };
+            if let Wait::Fetch(id) = done.what {
+                fetched.push(id);
+            }
+            said.extend(done.answer.take().into_iter().flatten());
+            said.append(&mut done.held);
+        }
+        // Moved, not copied: a fetch's lines are its whole file.
+        for line in said {
+            self.send_owned(client, line);
+        }
+        // Said: the room their bytes took is free for the fetches after.
+        for id in fetched {
+            self.fetch_queue.done(id);
+        }
+        self.give_fetches();
+        true
+    }
+
+    /// Refuse, with `why`, everything a client waits for that has no answer
+    /// yet, and say what was held behind it.
+    fn give_up_waits(&mut self, client: u64, why: &str) {
+        let Some(found) = self.clients.get(&client) else {
+            return;
+        };
+        let open: Vec<Wait> = (found.waiting.iter())
+            .filter(|w| w.answer.is_none())
+            .map(|w| w.what)
+            .collect();
+        for wait in (found.waiting.iter()).filter(|w| w.answer.is_none()) {
+            wait.unwanted();
+        }
+        for what in open {
+            let lines = match what {
+                Wait::Devices(_) => Self::listed_lines(None, None, Err(why.to_string())),
+                Wait::Fetch(_) => vec![
+                    format!("why the blob was not fetched: {why}"),
+                    "refused".to_string(),
+                ],
+            };
+            self.answer_wait(client, |w| *w == what, lines);
+        }
+    }
+
+    /// Give the fetching thread the fetches whose turn it is, while there is
+    /// room for their bytes; start it first if it is not running.
+    fn give_fetches(&mut self) {
+        while let Some(fetch) = self.fetch_queue.next() {
+            let fetch = match &self.fetcher {
+                Some(to) => to.send(fetch).err().map(|mpsc::SendError(fetch)| fetch),
+                None => Some(fetch),
+            };
+            let Some(fetch) = fetch else {
+                continue;
+            };
+            // The thread starts with the first fetch, or again if it ended.
+            let (to, from) = mpsc::channel::<Fetch>();
+            let back = self.back.clone();
+            let started = std::thread::Builder::new()
+                .name("oj fetch".into())
+                .spawn(move || {
+                    for fetch in from {
+                        let answer = fetched(&fetch);
+                        if back
+                            .send(Said::Fetched(fetch.client, fetch.id, answer))
+                            .is_err()
+                        {
+                            return;
+                        }
+                    }
+                });
+            match started {
+                Ok(_) => {
+                    let _ = to.send(fetch);
+                    self.fetcher = Some(to);
+                }
+                Err(e) => {
+                    let why = vec![format!("the bytes could not be read: {e}")];
+                    self.fetch_queue.done(fetch.id);
+                    let id = fetch.id;
+                    self.answer_wait(fetch.client, |w| *w == Wait::Fetch(id), refusal(why));
+                    return;
+                }
+            }
+        }
     }
 
     /// Answer a client's `devices` with the devices listed, the one in use
@@ -3057,13 +3648,21 @@ impl Service {
         client: u64,
         listed: Result<(Vec<sound::Device>, Vec<sound::Device>), String>,
     ) {
-        let Some(listing) = self.clients.get_mut(&client).and_then(|c| c.listing.take()) else {
-            return;
-        };
-        let lines = match listed {
+        let playing = self.sound.as_ref().map(Sound::name);
+        let hearing = self.input.as_ref().map(crate::input::Input::name);
+        let lines = Self::listed_lines(playing, hearing, listed);
+        self.answer_wait(client, |w| matches!(w, Wait::Devices(_)), lines);
+    }
+
+    /// The answer to `devices`: the devices listed, the ones in use marked,
+    /// or why they could not be listed.
+    fn listed_lines(
+        playing: Option<String>,
+        hearing: Option<String>,
+        listed: Result<(Vec<sound::Device>, Vec<sound::Device>), String>,
+    ) -> Vec<String> {
+        match listed {
             Ok((outputs, inputs)) => {
-                let playing = self.sound.as_ref().map(Sound::name);
-                let hearing = self.input.as_ref().map(crate::input::Input::name);
                 let is = |name: &str, now: &Option<String>| now.as_deref() == Some(name);
                 let outputs = outputs
                     .iter()
@@ -3077,9 +3676,6 @@ impl Service {
                 format!("why the devices could not be listed: {why}"),
                 "refused".to_string(),
             ],
-        };
-        for line in lines.iter().chain(&listing.held) {
-            self.send(client, line);
         }
     }
 
@@ -3087,9 +3683,11 @@ impl Service {
     fn give_up_listings(&mut self) {
         let late: Vec<u64> = (self.clients.iter())
             .filter(|(_, c)| {
-                c.listing
-                    .as_ref()
-                    .is_some_and(|l| l.since.elapsed() > LISTING_PATIENCE)
+                c.waiting.iter().any(|w| {
+                    w.answer.is_none()
+                        && matches!(w.what, Wait::Devices(_))
+                        && w.since.elapsed() > LISTING_PATIENCE
+                })
             })
             .map(|(id, _)| *id)
             .collect();
@@ -3104,8 +3702,13 @@ impl Service {
 
     /// Write a line to a client, now.
     fn send(&mut self, client: u64, line: &str) {
+        self.send_owned(client, line.to_string());
+    }
+
+    /// [`Service::send`], with the line moved to the client's writer.
+    fn send_owned(&mut self, client: u64, line: String) {
         let full = match self.clients.get(&client) {
-            Some(found) => found.out.try_send(line.to_string()).is_err(),
+            Some(found) => found.out.try_send(line).is_err(),
             None => false,
         };
         // A client that does not read is let go, so it holds nothing up.
@@ -3140,7 +3743,7 @@ impl Service {
                         synced: false,
                         page,
                         down: Vec::new(),
-                        listing: None,
+                        waiting: Default::default(),
                         here: None,
                         here_budget: HERE_BURST,
                         here_counted: Instant::now(),
@@ -3159,7 +3762,10 @@ impl Service {
                 // Each client that waits for it hears it; one that was given
                 // up on is not answered twice.
                 let waiting: Vec<u64> = (self.clients.iter())
-                    .filter(|(_, c)| c.listing.as_ref().is_some_and(|l| l.id == id))
+                    .filter(|(_, c)| {
+                        let open = |w: &Waiting| w.answer.is_none() && w.what == Wait::Devices(id);
+                        c.waiting.iter().any(open)
+                    })
                     .map(|(client, _)| *client)
                     .collect();
                 for client in waiting {
@@ -3214,6 +3820,22 @@ impl Service {
                 }
             }
             Said::Scanned(scanned) => self.scanned(scanned),
+            Said::Fetched(client, id, answer) => {
+                let lines = match answer {
+                    Ok(mut lines) => {
+                        lines.push("ok".to_string());
+                        lines
+                    }
+                    Err(reasons) => refusal(reasons),
+                };
+                // Nobody waits for it any more: it is dropped, and its room
+                // given to the fetches after it.
+                if !self.answer_wait(client, |w| *w == Wait::Fetch(id), lines) {
+                    self.fetch_queue.done(id);
+                    self.give_fetches();
+                }
+            }
+            Said::Render(id, news) => self.render_news(id, *news),
             // Read before the kinds were last read here (an `expose` right
             // after another, say), it would put back the ports from before.
             Said::Kinds(_, _, began) if self.kinds_read.is_some_and(|read| began < read) => {}
@@ -3376,33 +3998,101 @@ impl Service {
         Ok(vec![format!("keeping {hex}")])
     }
 
-    /// The bytes of a blob the patch names, as `blob` lines. A file beside
-    /// the patch that it does not name is listed by `blobs` but not given:
-    /// a page sees the bytes of what the patch uses, and no more.
-    fn fetch(&mut self, hex: &str) -> Result<Vec<String>, Vec<String>> {
+    /// The bytes of a blob the patch names, or of a render this engine
+    /// made, as `blob` lines. A file beside the patch that it does not name
+    /// is listed by `blobs` but not given: a page sees the bytes of what the
+    /// patch uses, and no more.
+    ///
+    /// Only what is cheap is done here; the bytes are read, checked against
+    /// their hash and written out as base64 on the fetching thread, since a
+    /// file may be a quarter of a gigabyte and the engine keeps the sound
+    /// going meanwhile. The answer is said when it is made, after the
+    /// answers the client asked for before it, and what is said to the
+    /// client meanwhile waits behind it.
+    fn fetch(&mut self, client: u64, hex: &str) -> Result<(), Vec<String>> {
         let hash = crate::hash::parse_hex(hex)
             .ok_or_else(|| vec![format!("'{hex}' is not a hash: 64 small hex digits")])?;
         // What the running program names counts too: a node inside a kind
         // made of a patch may name it.
         let named = crate::blobs::named(&self.patch).contains_key(&hash)
             || self.player.engine().stored().contains_key(&hash);
-        if !named {
+        let render = self.rendered.contains(&hash);
+        if !named && !render {
             return Err(vec![format!("the patch names no blob {hex}")]);
         }
-        let blob = self
-            .store
-            .get(&hash)
-            .map_err(|_| vec![format!("the bytes of blob {hex} are not here either")])?;
-        if blob.is_empty() {
-            return Ok(vec![format!("blob {hex} 0 0")]);
+        if render {
+            let file = self.store.own.join(hex);
+            let size = std::fs::metadata(&file).map_or(0, |m| m.len());
+            if size > oj_core::abi::MAX_BLOB as u64 {
+                return Err(vec![format!(
+                    "the render {hex} is {size} bytes, more than is fetched ({} bytes): copy it from {}",
+                    oj_core::abi::MAX_BLOB,
+                    file.display()
+                )]);
+            }
         }
-        let pieces = blob.chunks(crate::blobs::PIECE).enumerate();
-        let lines = pieces.map(|(i, piece)| {
-            let offset = i * crate::blobs::PIECE;
-            let text = crate::ws::base64(piece);
-            format!("blob {hex} {} {offset} {text}", blob.len())
+        let lacking = || vec![format!("the bytes of blob {hex} are not here either")];
+        // Bytes a node holds already are not read again.
+        let (bytes, cost) = match self.store.held(&hash) {
+            Some(blob) => {
+                let cost = blob.len();
+                (Fetched::Read(blob), cost)
+            }
+            None => {
+                let file = self.store.locate(&hash).ok_or_else(lacking)?.0;
+                let cost = std::fs::metadata(&file).map_or(0, |m| m.len() as usize);
+                (Fetched::File(file), cost)
+            }
+        };
+        self.wait_for_bytes(client, hex, hash, bytes, cost, false)
+    }
+
+    /// Have the fetching thread read the bytes of `hash` for `client`, and
+    /// answer with them (`sound` false) or with what the song says of them,
+    /// when the answers it asked for before have been said.
+    fn wait_for_bytes(
+        &mut self,
+        client: u64,
+        hex: &str,
+        hash: [u8; 32],
+        bytes: Fetched,
+        cost: usize,
+        sound: bool,
+    ) -> Result<(), Vec<String>> {
+        let found = self.clients.get(&client).ok_or_else(Vec::new)?;
+        let fetching = found
+            .waiting
+            .iter()
+            .filter(|w| matches!(w.what, Wait::Fetch(_)));
+        if fetching.count() >= FETCHES {
+            return Err(vec![format!(
+                "{FETCHES} fetches wait for their answer already: ask again once they have it"
+            )]);
+        }
+        self.fetches += 1;
+        let id = self.fetches;
+        let wanted = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        if let Some(found) = self.clients.get_mut(&client) {
+            found.waiting.push_back(Waiting {
+                what: Wait::Fetch(id),
+                wanted: Some(wanted.clone()),
+                since: Instant::now(),
+                answer: None,
+                held: Vec::new(),
+            });
+        }
+        self.fetch_queue.waiting.push_back(Fetch {
+            client,
+            id,
+            hex: hex.to_string(),
+            hash,
+            bytes,
+            sound,
+            cost,
+            wanted,
         });
-        Ok(lines.collect())
+        self.give_fetches();
+        Ok(())
     }
 
     /// Take one piece of the bytes of a blob the patch names and lacks. The
@@ -3531,7 +4221,8 @@ impl Service {
         let Some(found) = self.clients.get_mut(&client) else {
             return;
         };
-        if found.listing.is_some() {
+        let listing = |w: &Waiting| w.answer.is_none() && matches!(w.what, Wait::Devices(_));
+        if found.waiting.iter().any(listing) {
             self.tell(client, "why the devices are being listed for it already");
             self.tell(client, "refused");
             return;
@@ -3542,9 +4233,11 @@ impl Service {
             Some(id) => id,
             None => self.listings + 1,
         };
-        found.listing = Some(Listing {
-            id,
+        found.waiting.push_back(Waiting {
+            what: Wait::Devices(id),
+            wanted: None,
             since: Instant::now(),
+            answer: None,
             held: Vec::new(),
         });
         if self.discovering.is_some() {
@@ -4003,7 +4696,13 @@ impl Service {
                 let file = file.trim_start_matches("retry").trim();
                 self.scan(Some(file.to_string()))
             }
-            ["fetch", hash] => self.fetch(hash),
+            // Answered from the fetching thread, in its turn.
+            ["fetch", hash] => match self.fetch(client, hash) {
+                Ok(()) => return,
+                Err(why) => Err(why),
+            },
+            ["render", "cancel"] => self.cancel_render(),
+            ["render", rest @ ..] => self.render(rest),
             ["blobs"] => Ok(self.blobs()),
             ["keep", hash, size] => self.keep(client, hash, size),
             ["blob", rest @ ..] => self.take_piece(client, rest),
@@ -4050,7 +4749,11 @@ impl Service {
                     Ok(ops.iter().map(|op| format!("at {op}")).collect())
                 })
             }
-            ["song", "sound", hash] => self.song_sound(hash),
+            // Read and decoded on the fetching thread, answered in its turn.
+            ["song", "sound", hash] => match self.song_sound(client, hash) {
+                Ok(()) => return,
+                Err(why) => Err(why),
+            },
             ["song", ..] => {
                 let op = line.trim_start().trim_start_matches("song");
                 self.song_op(op)
@@ -4077,7 +4780,7 @@ impl Service {
                 self.op(line)
             }
             [word, ..] => Err(vec![format!(
-                "unknown request '{word}' (an op, group, ungroup, inside, note, transport, record, watch, unwatch, pixels, patch, kinds, check, audio, devices, time, notes, layout, song, sync, merge, here, who, missing, fetch, blob, plugins, restart, save, editor-open, editor-close, learn, unlearn, expose, hide, params, scan, stop or bye)"
+                "unknown request '{word}' (an op, group, ungroup, inside, note, transport, record, render, watch, unwatch, pixels, patch, kinds, check, audio, devices, time, notes, layout, song, sync, merge, here, who, missing, fetch, blob, plugins, restart, save, editor-open, editor-close, learn, unlearn, expose, hide, params, scan, stop or bye)"
             )]),
         };
         match answer {
@@ -4088,12 +4791,9 @@ impl Service {
                 self.tell(client, "ok");
             }
             Err(reasons) => {
-                for reason in reasons {
-                    for line in reason.lines() {
-                        self.tell(client, &format!("why {line}"));
-                    }
+                for line in refusal(reasons) {
+                    self.tell(client, &line);
                 }
-                self.tell(client, "refused");
             }
         }
     }
@@ -4177,25 +4877,25 @@ impl Service {
     /// `sound <hash> frames=<n> rate=<n> channels=<n> peaks="<picture>"`.
     /// The sound is named by its hash, never by a file, and only bytes kept
     /// beside the patch (or in the shared folder) are read: a WAV file the
-    /// timeline plays. Nothing is changed.
-    fn song_sound(&self, hex: &str) -> Result<Vec<String>, Vec<String>> {
+    /// timeline plays. Nothing is changed. The bytes are read, checked and
+    /// decoded on the fetching thread ([`sound_of`]), so a large sound
+    /// never holds up the engine; the answer comes in the client's order.
+    fn song_sound(&mut self, client: u64, hex: &str) -> Result<(), Vec<String>> {
         let hash = crate::hash::parse_hex(hex)
             .ok_or_else(|| vec![format!("'{hex}' is not a hash: 64 small hex digits")])?;
-        let mut store = crate::blobs::Store::beside(&self.path);
-        let bytes = store.get(&hash).map_err(|lack| match lack {
-            crate::blobs::Lack::Missing => vec![format!("no blob {hex} is kept beside the patch")],
-            crate::blobs::Lack::Damaged(file) => vec![format!("{} is damaged", file.display())],
-        })?;
-        let kept = crate::timeline::kept(hash, "", &bytes)
-            .map_err(|why| vec![format!("blob {hex} is no sound the song plays: {why}")])?;
-        Ok(vec![format!(
-            "sound {hex} frames={} rate={} channels={} peaks={}",
-            kept.frames,
-            kept.rate,
-            // More than two channels: the first two are played.
-            kept.channels.min(2),
-            Const::Text(kept.peaks)
-        )])
+        let (bytes, cost) = match self.store.held(&hash) {
+            Some(blob) => {
+                let cost = blob.len();
+                (Fetched::Read(blob), cost)
+            }
+            None => {
+                let missing = || vec![format!("no blob {hex} is kept beside the patch")];
+                let file = self.store.locate(&hash).ok_or_else(missing)?.0;
+                let cost = std::fs::metadata(&file).map_or(0, |m| m.len() as usize);
+                (Fetched::File(file), cost)
+            }
+        };
+        self.wait_for_bytes(client, hex, hash, bytes, cost, true)
     }
 
     /// Apply one op from a client to the song file, play the song as it
@@ -5432,9 +6132,202 @@ impl Service {
     }
 }
 
+/// The song's text as the engine knows it, for a render to take, without
+/// waiting: the thread that looks at files holds it while it reads a save
+/// that may still be being written, sleeping between reads, and the engine
+/// never waits on that. A render asked for meanwhile is refused.
+fn song_now(known: &Mutex<String>) -> Result<String, String> {
+    match known.try_lock() {
+        Ok(text) => Ok(text.clone()),
+        Err(std::sync::TryLockError::Poisoned(e)) => Ok(e.into_inner().clone()),
+        Err(std::sync::TryLockError::WouldBlock) => Err(
+            "the song file is being saved and read again: ask for the render again in a moment"
+                .to_string(),
+        ),
+    }
+}
+
+/// A refusal as it is said: a `why` line for each line of each reason, and
+/// `refused`.
+fn refusal(reasons: Vec<String>) -> Vec<String> {
+    let mut lines: Vec<String> = (reasons.iter())
+        .flat_map(|reason| reason.lines().map(|line| format!("why {line}")))
+        .collect();
+    lines.push("refused".to_string());
+    lines
+}
+
+/// The answer to a fetch, made on the fetching thread: the bytes read from
+/// their file and checked against their hash when they were not read
+/// already, as `blob <hash> <size> <offset> <base64>` lines of
+/// [`crate::blobs::PIECE`] bytes each.
+fn fetched(fetch: &Fetch) -> Result<Vec<String>, Vec<String>> {
+    if fetch.sound {
+        return sound_of(fetch);
+    }
+    let hex = &fetch.hex;
+    // Nobody waits for it any more: nothing is read.
+    let unwanted = || vec![format!("nobody waits for blob {hex} any more")];
+    if !fetch.wanted.load(Ordering::SeqCst) {
+        return Err(unwanted());
+    }
+    let read;
+    let blob: &[u8] = match &fetch.bytes {
+        Fetched::Read(blob) => blob,
+        Fetched::File(file) => {
+            let lacking = || vec![format!("the bytes of blob {hex} are not here either")];
+            let size = std::fs::metadata(file).map_err(|_| lacking())?.len();
+            if size > oj_core::abi::MAX_BLOB as u64 {
+                return Err(lacking());
+            }
+            read = std::fs::read(file).map_err(|_| lacking())?;
+            if !fetch.wanted.load(Ordering::SeqCst) {
+                return Err(unwanted());
+            }
+            if crate::hash::of(&read) != fetch.hash {
+                return Err(lacking());
+            }
+            &read
+        }
+    };
+    if blob.is_empty() {
+        return Ok(vec![format!("blob {hex} 0 0")]);
+    }
+    let pieces = blob.chunks(crate::blobs::PIECE).enumerate();
+    let lines = pieces.map(|(i, piece)| {
+        let offset = i * crate::blobs::PIECE;
+        let text = crate::ws::base64(piece);
+        format!("blob {hex} {} {offset} {text}", blob.len())
+    });
+    Ok(lines.collect())
+}
+
+/// The answer to a `song sound`, made on the fetching thread: the bytes
+/// read and checked against their hash when they were not read already,
+/// then decoded for what the song says of them.
+fn sound_of(fetch: &Fetch) -> Result<Vec<String>, Vec<String>> {
+    let hex = &fetch.hex;
+    if !fetch.wanted.load(Ordering::SeqCst) {
+        return Err(vec![format!("nobody waits for blob {hex} any more")]);
+    }
+    let read;
+    let bytes: &[u8] = match &fetch.bytes {
+        Fetched::Read(blob) => blob,
+        Fetched::File(file) => {
+            let damaged = || vec![format!("{} is damaged", file.display())];
+            let size = std::fs::metadata(file).map_err(|_| damaged())?.len();
+            if size > oj_core::abi::MAX_BLOB as u64 {
+                return Err(damaged());
+            }
+            read = std::fs::read(file).map_err(|_| damaged())?;
+            if crate::hash::of(&read) != fetch.hash {
+                return Err(damaged());
+            }
+            &read
+        }
+    };
+    let kept = crate::timeline::kept(fetch.hash, "", bytes)
+        .map_err(|why| vec![format!("blob {hex} is no sound the song plays: {why}")])?;
+    Ok(vec![format!(
+        "sound {hex} frames={} rate={} channels={} peaks={}",
+        kept.frames,
+        kept.rate,
+        // More than two channels: the first two are played.
+        kept.channels.min(2),
+        Const::Text(kept.peaks)
+    )])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_fetching_thread_is_given_as_many_bytes_as_there_is_room_for() {
+        let mut queue = FetchQueue::default();
+        let mut wanted = Vec::new();
+        for (id, cost) in [(1, 200 << 20), (2, 40 << 20), (3, 300 << 20), (4, 1)] {
+            let flag = Arc::new(std::sync::atomic::AtomicBool::new(true));
+            wanted.push(flag.clone());
+            queue.waiting.push_back(Fetch {
+                client: 7,
+                id,
+                hex: String::new(),
+                hash: [0; 32],
+                bytes: Fetched::Read(oj_core::Blob::from(Vec::new())),
+                sound: false,
+                cost,
+                wanted: flag,
+            });
+        }
+        let given = |queue: &mut FetchQueue| {
+            std::iter::from_fn(|| queue.next())
+                .map(|f| f.id)
+                .collect::<Vec<_>>()
+        };
+        // 240 MiB fit; the 300 MiB after them waits, and so does the one
+        // after it, in its turn.
+        assert_eq!(given(&mut queue), [1, 2]);
+        queue.done(1);
+        assert_eq!(given(&mut queue), Vec::<u64>::new());
+        // Alone, a fetch larger than the room is given all the same.
+        queue.done(2);
+        assert_eq!(given(&mut queue), [3]);
+        // One nobody waits for any more is passed over and costs nothing.
+        wanted[3].store(false, Ordering::SeqCst);
+        queue.done(3);
+        assert_eq!(given(&mut queue), Vec::<u64>::new());
+        assert_eq!((queue.bytes, queue.waiting.len()), (0, 0));
+        // Done twice is done once.
+        queue.done(3);
+        assert_eq!(queue.bytes, 0);
+    }
+
+    #[test]
+    fn a_render_is_either_cancelled_or_kept_never_both() {
+        // Cancelled first: it is not kept, and saying so again is no harm.
+        let fate = Fate::default();
+        assert!(fate.cancel());
+        assert!(!fate.keep());
+        assert!(fate.cancel());
+        assert!(fate.cancelled());
+        // Kept first: a cancel that comes after is refused.
+        let fate = Fate::default();
+        assert!(fate.keep());
+        assert!(!fate.cancel());
+        assert!(!fate.cancelled());
+        // From two threads at once, many times: one or the other wins.
+        for _ in 0..200 {
+            let fate = Arc::new(Fate::default());
+            let other = fate.clone();
+            let keeper = std::thread::spawn(move || other.keep());
+            let cancelled = fate.cancel();
+            let kept = keeper.join().unwrap();
+            assert!(cancelled != kept, "cancelled {cancelled}, kept {kept}");
+        }
+    }
+
+    #[test]
+    fn a_render_takes_the_song_without_waiting_for_a_save_being_read() {
+        let known = Arc::new(Mutex::new("node song song\n".to_string()));
+        assert_eq!(song_now(&known).unwrap(), "node song song\n");
+        // The thread that looks at files holds it while it reads a save.
+        let held = known.clone();
+        let (holding, wait) = mpsc::channel();
+        let (release, released) = mpsc::channel::<()>();
+        let looker = std::thread::spawn(move || {
+            let _text = held.lock().unwrap();
+            holding.send(()).unwrap();
+            let _ = released.recv();
+        });
+        wait.recv().unwrap();
+        // Not waited for: refused at once, while it is still held.
+        let refused = song_now(&known).unwrap_err();
+        assert!(refused.contains("being saved"), "{refused}");
+        release.send(()).unwrap();
+        looker.join().unwrap();
+        assert!(song_now(&known).is_ok());
+    }
 
     #[test]
     fn a_save_of_the_song_not_taken_in_is_waited_for_without_waiting() {

@@ -115,7 +115,7 @@ panel can do.
 - **update_settings** — Change settings via a `patch` over the safe allowlist (sampleRate, latencyHint, lowLatencyMode, outputDeviceId, inputDeviceId, themeId, defaultVelocity). Unknown keys are ignored; the change is REVERSIBLE (Ctrl+Z restores the previous values). Use it to FIX a setup — e.g. select the USB interface or switch to the interactive latency hint.
 - **describe_arrangement** — Read the current SONG TIMELINE as a readable summary — tracks (by stable id), clips, addressable note details (id/pitch/tick/duration/velocity, capped per clip), sections, tempo, and automation, selection, grid, edit mode, armed tracks, click, count-in, punch and record state, all at bar.beat. Side-effect-free. GROUND yourself with this before editing the timeline (the "read the song first" twin of get_graph for the node graph).
 - **edit_timeline** — Author the SONG TIMELINE with reversible primitive `verbs` or shared high-level `ops` — the SAME operation layer a human GUI drag emits — applied live and undoable with Ctrl+Z. During a live performer gesture it returns `queued: true` and lands afterward; the next `describe_arrangement` reports the queued result. Verb kinds: setTempo; setTrackMute/setTrackSolo/setTrackName/setTrackGain/setTrackPan/setTrackColor; setTrackRef (bind a track to the graph node that voices it); addGraphNode/removeGraphNode (the SONG graph, the one conduct lowers); addTrack/removeTrack/moveTrack; addSource/removeSource; addClip/removeClip/moveClip/setClipWindow/splitClip; setClipGain/setClipFades; addNote/removeNote/editNote; addLocation/removeLocation/moveLocation/setLocationName/setLoopRange/setPunchRange; rippleTracks/insertTime/removeTime; stretchClip; compound; addAutomationLane/removeAutomationLane; setAutomationPoint/removeAutomationPoint/setAutomationRange/setAutomationLaneState/setAutomationLaneInterp. Ids for ADDED entities are minted for you (omit them). Record operations: armTrack, setClick, setCountIn, record (start/stop). Timeline operations include `createClip { trackId, startTick, lengthTick, name? }` (the same atomic empty-lane Draw gesture), `addMarker { atTick, name? }` (the same marker Ctrl+M and a ruler double-click drop), moveClips, trimClip, splitAt, duplicateClips, deleteClips, setGrid, nudge, drawNote, note edits, automation edits, and range edits. Times are PPQN ticks — read ppq + bar positions from describe_arrangement first.
-- **export_song** — Export the current arrangement in the desktop app. Pass `outPath` plus the native BounceSpec fields: sampleRate (44100/48000/88200/96000), bitDepth (16/24/32f), format (wav/flac), and an auto or fixed-seconds tail. Native-only; returns path, peak/clipping stats, frames, sample rate, and channels.
+- **export_song** — Export the current arrangement in the desktop app. Pass `outPath` plus the native BounceSpec fields: sampleRate (44100/48000/88200/96000), bitDepth (16/24/32f), format (wav/flac), and an auto or fixed-seconds tail. Native-only; returns path, peak/clipping stats, frames, sample rate, and channels. On the core the engine renders the song and keeps the file beside the patch: outPath is not used there, and the answer gives where the file lies.
 
 **Authoring the timeline.** `describe_arrangement` + `edit_timeline` drive the on-canvas
 DAW — the same shared `Arrangement` a human drags by hand, with one shared Ctrl+Z. Read the
@@ -221,13 +221,19 @@ answered by the run of its own call. What changes shape:
   (`transportError`), not in the tool's answer. Its history entry is the
   timeline's own, not labelled `Agent: …`, except when it starts the first song
   of a patch: the new song and the edit are one step `Agent: edit timeline`, and
-  the person's earlier history stays. Verbs and operations the core's song does
-  not hold (track gain and pan, clip gain, envelopes and fades, automation) are
-  refused before anything changes, also inside a `compound`.
-  `describe_arrangement` lists what the core's song does not have yet.
-- **Not offered on the core.** `author_code_node`, `author_dsp_node` and
-  `export_song` return `ok: false` with the reason: no request lets a page write
-  kind files, and no page route renders a song to a file.
+  the person's earlier history stays. A verb the core's song does not hold (a
+  gain envelope drawn inside a clip) is refused before anything changes, also
+  inside a `compound`. Automation lanes are the song's: a lane moves its track's
+  gain (`<track ref>:output:gain`, dB) or pan, or an unwired number input
+  (`<node>.<port>`, param 0). `describe_arrangement` lists what the core's song
+  does not have yet and how a lane is named.
+- **Export on the core.** `export_song` asks the engine to render the song
+  (`render song ...`, the request File ▸ Export makes) and answers with its
+  length, peak, clipped samples, the notes the engine sent and where the file
+  lies: the engine keeps it only beside the patch, in its folder of stored
+  bytes, so `outPath` is not used and nothing is written elsewhere.
+- **Not offered on the core.** `author_code_node` and `author_dsp_node` return
+  `ok: false` with the reason: no request lets a page write kind files.
 
 ---
 

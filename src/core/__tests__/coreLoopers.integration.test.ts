@@ -19,7 +19,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { useGraphStore } from '../../store/graphStore';
 import { useHistoryStore } from '../../store/historyStore';
 import { attachCoreGraph, type CoreGraphBinding } from '../coreGraph';
-import { toggleLoopers } from '../coreLoopers';
+import { loopersIn, toggleLoopers } from '../coreLoopers';
 import { CoreSession } from '../CoreSession';
 import { _resetCoreModeForTests } from '../coreSwitch';
 import { docFromLines } from '../protocol';
@@ -58,6 +58,7 @@ describe.skipIf(SKIP)('a looper\'s mutes and Pause loopers on a served patch', (
     let page: CoreSession;
     let other: CoreSession;
     let binding: CoreGraphBinding;
+    let door: [string, string] = ['', ''];
 
     const level = () => Number(other.values.get('env.level') ?? NaN);
     const state = () => other.values.get('loop.state');
@@ -70,10 +71,11 @@ describe.skipIf(SKIP)('a looper\'s mutes and Pause loopers on a served patch', (
         patchFile = join(dir, 'loop.oj');
         writeFileSync(patchFile, PATCH);
         engine = spawn(OJ!, ['serve', patchFile, '--ws', '127.0.0.1:0', '--device', 'null', '--latency', '40', '--muted'], { cwd: dir, stdio: 'ignore', env: engineEnv({}) });
-        const [url, word] = await until('the door', () => {
+        door = await until('the door', () => {
             const text = existsSync(`${patchFile}.ws`) ? readFileSync(`${patchFile}.ws`, 'utf8').trim() : '';
             return text.includes(' ') ? (text.split(/\s+/) as [string, string]) : undefined;
         }, 60_000);
+        const [url, word] = door;
         page = new CoreSession({ url, word, socket: (at) => new NodeSocket(at), reconnect: false });
         binding = attachCoreGraph(page);
         useHistoryStore.getState().clear();
@@ -139,5 +141,32 @@ describe.skipIf(SKIP)('a looper\'s mutes and Pause loopers on a served patch', (
         expect(other.values.get('loop.layers')).toBe('2');
         // A performer's gesture, not an edit: nothing went into undo.
         expect(useHistoryStore.getState().entries).toHaveLength(entries);
+    }, 60_000);
+    it('finds a looper inside a group, reading the group inside first, and holds and resumes it by its path', async () => {
+        const inner = await binding.addKind('audio.looper', { x: 600, y: 600 });
+        await binding.idle();
+        store().selectNodes([inner!]);
+        const group = await binding.groupSelected();
+        await binding.idle();
+        expect(group).toBeTruthy();
+        const path = `${group}/${inner}`;
+        // A session that has read no inside yet still finds it.
+        const fresh = new CoreSession({ url: door[0], word: door[1], socket: (at) => new NodeSocket(at), reconnect: false });
+        await fresh.connect();
+        try {
+            expect(fresh.insides.size).toBe(0);
+            await fresh.watch(`${path}.state`);
+            await fresh.watch('loop.state');
+            // The inner looper has nothing recorded: record so it has a loop to hold.
+            expect((await fresh.fire(`${path}.record`)).ok).toBe(true);
+            await until('the inner looper records', () => fresh.values.get(`${path}.state`) === '2', 5_000);
+            expect(await toggleLoopers(fresh)).toEqual([]);
+            expect(loopersIn(fresh)).toEqual(['loop', path]);
+            await until('both held', () => fresh.values.get(`${path}.state`) === '6' && fresh.values.get('loop.state') === '6', 5_000);
+            expect(await toggleLoopers(fresh)).toEqual([]);
+            await until('both going on', () => fresh.values.get(`${path}.state`) === '2' && fresh.values.get('loop.state') === '3', 5_000);
+        } finally {
+            fresh.close();
+        }
     }, 60_000);
 });

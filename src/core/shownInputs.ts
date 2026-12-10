@@ -21,15 +21,12 @@ import { LOOPER_LAYERS, looperMute } from './liveFaces';
 /** Reads an output of the served patch (`node.port`), as the engine last said it. */
 export type ReadValue = (ref: string) => string | undefined;
 
-/** The constants of a node as its card holds them (the projection's `data`: each input by its name). */
-export type NodeConstants = Readonly<Record<string, unknown>>;
-
 /** When a kind shows its inputs. */
 export interface InputRule {
     /** The outputs the rule reads, for a node. */
     watch: (node: string) => readonly string[];
     /** Whether an input is of use now. */
-    shows: (input: string, node: string, read: ReadValue, data: NodeConstants) => boolean;
+    shows: (input: string, node: string, read: ReadValue) => boolean;
     /** The inputs a node that has said nothing yet hides. */
     hiddenAtFirst: readonly string[];
 }
@@ -82,25 +79,19 @@ export function hiddenInputCount(kind: string): number {
     return INPUT_RULES[kind]?.hiddenAtFirst.length ?? 0;
 }
 
-/** Whether a fresh node of a kind hides an input. */
-export function hiddenAtFirst(kind: string, input: string): boolean {
-    return INPUT_RULES[kind]?.hiddenAtFirst.includes(input) ?? false;
-}
-
 /** Whether an input of a node of a kind is of use now, by its kind's rule. */
-export function inputShown(kind: string | undefined, node: string, input: string, read: ReadValue, data: NodeConstants = {}): boolean {
+export function inputShown(kind: string | undefined, node: string, input: string, read: ReadValue): boolean {
     const rule = kind ? INPUT_RULES[kind] : undefined;
-    return rule ? rule.shows(input, node, read, data) : true;
+    return rule ? rule.shows(input, node, read) : true;
 }
 
 const NOTHING: readonly string[] = [];
-const NO_DATA: NodeConstants = {};
 
 /**
  * A node's rule as a predicate that renders again when what it reads
  * changes. A kind with no rule watches nothing and shows every input.
  */
-export function useInputShown(kind: string | undefined, node: string, data: NodeConstants = NO_DATA): (input: string) => boolean {
+export function useInputShown(kind: string | undefined, node: string): (input: string) => boolean {
     const hub = useCoreRuntime((state) => state.hub);
     const rule = kind ? INPUT_RULES[kind] : undefined;
     const refs = (rule?.watch(node) ?? NOTHING).join(' ');
@@ -113,5 +104,5 @@ export function useInputShown(kind: string | undefined, node: string, data: Node
     const read = useCallback<ReadValue>((ref) => hub?.get(ref), [hub]);
     // `snapshot` is what the rule reads: a new one is a new predicate.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    return useCallback((input: string) => inputShown(kind, node, input, read, data), [kind, node, read, data, snapshot]);
+    return useCallback((input: string) => inputShown(kind, node, input, read), [kind, node, read, snapshot]);
 }

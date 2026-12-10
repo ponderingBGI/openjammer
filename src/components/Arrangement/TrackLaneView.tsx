@@ -215,6 +215,7 @@ export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick,
             const made: string[] = [];
             for (const what of drops) {
                 const result = await dropSoundOnTrack(trackId, tick, what);
+                if (result === null) continue;
                 if (typeof result === 'string') {
                     useArrangementStore.setState({ transportError: result });
                     continue;

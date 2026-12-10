@@ -4,7 +4,12 @@ import type { Arrangement } from '../../../song/types';
 import { useArrangementStore } from '../../../store/arrangementStore';
 import { useHistoryStore } from '../../../store/historyStore';
 import { MixerDrawer } from '../MixerDrawer';
-import { setTimelineLevelSource } from '../timelineSignalLevels';
+import { registerTimelineLevelWriter, setTimelineLevelSource } from '../timelineSignalLevels';
+import { attachCoreMixerLevels } from '../../../core/coreMixer';
+import { useCoreRuntime } from '../../../core/coreRuntime';
+import type { CoreSession } from '../../../core/CoreSession';
+import type { CoreValueHub } from '../../../core/coreValues';
+import { docFromLines } from '../../../core/protocol';
 import { meterScale } from '../../Shell/masterSignal';
 
 vi.mock('../../../audio/executor', () => ({
@@ -122,3 +127,51 @@ describe('the mixer on the core: levels from the engine, mute and solo', () => {
         expect(useHistoryStore.getState().cursor).toBe(1);
     });
 });
+
+describe('the core\'s meters', () => {
+    afterEach(() => {
+        useCoreRuntime.setState({ hub: null });
+        useArrangementStore.getState().setArrangement(null);
+    });
+
+    it('meters a track the song brings in at once, from the level its output holds already', async () => {
+        // The engine says a level only when it changes: a steady output says nothing more.
+        const values = new Map([['lead-out.peak_left', '0.5'], ['lead-out.peak_right', '0.25']]);
+        const hub = { get: (ref: string) => values.get(ref), subscribe: () => () => {} } as unknown as CoreValueHub;
+        useCoreRuntime.setState({ hub });
+        const session = {
+            patch: docFromLines([
+                'node lead timeline.track', 'node lead-voice audio.poly', 'node lead-pan audio.pan', 'node lead-out audio.out',
+                'wire lead.notes -> lead-voice.notes', 'wire lead-voice.audio -> lead-pan.audio', 'wire lead-pan.audio -> lead-out.audio',
+                'wire lead.gain -> lead-out.volume',
+            ]),
+            on: () => () => {},
+        } as unknown as CoreSession;
+        const base: Arrangement = { name: 'M', tempoBpm: 120, ppq: 960, graph: { nodes: [], connections: [] }, tracks: [] };
+        useArrangementStore.getState().setArrangement(base);
+        let seen: ReadonlyMap<string, number> = new Map();
+        const off = registerTimelineLevelWriter((levels) => { seen = levels; });
+        const stop = attachCoreMixerLevels(session);
+        const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+        try {
+            await act(frame);
+            expect(seen.get('lead')).toBeUndefined();
+            expect(seen.get('__master__')).toBe(0.5);
+            // The song brings the track in; nothing changes on the output.
+            act(() => useArrangementStore.getState().setArrangement({ ...base, tracks: [{ id: 'lead', ref: 'lead-voice', clips: [] }] }));
+            await act(frame);
+            expect(seen.get('lead')).toBe(0.5);
+            expect(seen.get('lead-voice')).toBe(0.5);
+        } finally {
+            stop();
+            off();
+        }
+    });
+
+    it('says on the master meter that it shows the loudest output', () => {
+        useArrangementStore.getState().setArrangement(arrangement);
+        render(<MixerDrawer />);
+        expect(screen.getByLabelText('Master mixer strip').querySelector('.mixer-master-meter')!.getAttribute('title')).toMatch(/loudest output/i);
+    });
+});
+

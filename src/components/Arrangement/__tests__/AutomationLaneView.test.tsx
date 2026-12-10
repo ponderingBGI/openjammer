@@ -1,13 +1,13 @@
-import { cleanup, fireEvent, render } from '@testing-library/react';
+import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildPaperSketch } from '../../../song/songs/paperSketch';
 import { useArrangementStore } from '../../../store/arrangementStore';
 import { useHistoryStore } from '../../../store/historyStore';
 import { AutomationLaneView } from '../AutomationLaneView';
 import shipped from '../../../core/__tests__/fixtures/kinds.json';
-import { docFromLines, type Kind } from '../../../core/protocol';
+import { applyOp, cloneDoc, docFromLines, parseOp, type Kind } from '../../../core/protocol';
 import { coreTrackParams } from '../../../core/coreAutomation';
-import { setTrackParamSource } from '../../../song/automation';
+import { setTrackParamSource, trackParamsChanged } from '../../../song/automation';
 import { normalizeArrangement } from '../../../song/normalize';
 import type { Arrangement, AutomationLane } from '../../../song/types';
 
@@ -123,17 +123,51 @@ describe('AutomationLaneView on the core', () => {
         expect(view.container.textContent).toContain('cutoff');
     });
 
-    it('says on a tinted pill that an Off lane is not played, and steps its line back', () => {
+    it('shows an Off lane by its switch and a dashed line, with no pill to read', () => {
         const view = renderLane({ id: 'cut', ref: 'lead-lp.cutoff', param: 0, state: 'Off', points: [{ tick: 0, value: 100 }] });
-        const pill = view.container.querySelector('.arrangement-automation__status')!;
-        expect(pill.classList.contains('oj-status-pill')).toBe(true);
-        expect(pill.textContent).toBe('Off: not played');
+        expect(view.container.querySelector('.arrangement-automation__status')).toBeNull();
         expect(view.container.querySelector('.arrangement-automation__field')!.classList.contains('is-off')).toBe(true);
+        expect(view.getByRole('tab', { name: 'Off' }).getAttribute('aria-selected')).toBe('true');
     });
 
-    it('says why a lane is not heard when the wire wins', () => {
+    it('says Wired on a pill in the lane\'s header, where its value would be, and why in its hover hint', () => {
         const view = renderLane({ id: 'vol', ref: 'lead-out.volume', param: 0, state: 'Play', points: [{ tick: 0, value: 0.5 }] });
-        expect(view.container.querySelector('.arrangement-automation__status')!.textContent).toBe('Wired: the wire wins');
+        const pill = view.container.querySelector('.arrangement-automation__status')!;
+        expect(pill.textContent).toBe('Wired');
+        expect(pill.getAttribute('title')).toBe('Wired: the wire wins, so this lane is not heard');
+        // In the header, which stays in view however far the song scrolls; not on the lane's field.
+        expect(pill.closest('.arrangement-automation__header')).not.toBeNull();
+        expect(view.container.querySelector('.arrangement-automation__field .arrangement-automation__status')).toBeNull();
+        expect(view.container.querySelector('.arrangement-automation__value')).toBeNull();
+        // A double-click on it draws no point.
+        fireEvent.doubleClick(pill, { clientX: 20, clientY: 20 });
+        expect(useHistoryStore.getState().cursor).toBe(0);
+        expect(useArrangementStore.getState().arrangement!.tracks[0]!.automation![0]!.points).toHaveLength(1);
+    });
+
+    it('reads what it can move again when the patch is rewired, with the same arrangement', () => {
+        const patch = cloneDoc(PATCH);
+        setTrackParamSource((_arr, track) => coreTrackParams(patch, KINDS, track));
+        const view = renderLane({ id: 'cut', ref: 'lead-lp.cutoff', param: 0, state: 'Play', points: [{ tick: 0, value: 100 }] });
+        const offered = () => [...view.container.querySelectorAll('option')].map((o) => o.getAttribute('value'));
+        expect(offered()).toContain('lead-voice.level:0');
+        expect(view.container.querySelector('.arrangement-automation__status')).toBeNull();
+        // Something is wired into the voice's level and the filter's cutoff: the menu drops the one, the lane says the wire wins.
+        act(() => {
+            applyOp(patch, parseOp('wire lfo.audio -> lead-voice.level')!);
+            applyOp(patch, parseOp('wire lfo.audio -> lead-lp.cutoff')!);
+            trackParamsChanged();
+        });
+        expect(offered()).not.toContain('lead-voice.level:0');
+        expect(view.container.querySelector('.arrangement-automation__status')!.textContent).toBe('Wired');
+        // Unwired again: offered again, and heard.
+        act(() => {
+            applyOp(patch, parseOp('unwire lead-voice.level')!);
+            applyOp(patch, parseOp('unwire lead-lp.cutoff')!);
+            trackParamsChanged();
+        });
+        expect(offered()).toContain('lead-voice.level:0');
+        expect(view.container.querySelector('.arrangement-automation__status')).toBeNull();
     });
 
     it('moves a point as one step of undo, through the arrangement the core\'s song follows', () => {

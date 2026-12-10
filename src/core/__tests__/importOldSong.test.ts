@@ -17,6 +17,8 @@ import { importOldProject, type ImportOptions } from '../importOld';
 import { writeWav } from '../coreSamples';
 import { sha256Hex } from '../coreLive';
 import { docFromLines, type Kind } from '../protocol';
+import { stripLines, trackStrip } from '../coreMixer';
+import { laneTrouble, readPoints } from '../coreAutomation';
 import type { Arrangement } from '../../song/types';
 
 const KINDS = new Map((kindsJson as unknown as Kind[]).map((kind) => [kind.id, kind]));
@@ -118,6 +120,10 @@ describe('an old song onto the core', () => {
         // Every node the import made beyond the old ones is said, with why.
         expect(made.report.added.map((a) => a.id).sort()).toEqual(['keys', 'keys-out', 'keys-pan', 'transport', 'vox', 'vox-out', 'vox-pan']);
         expect(made.report.carried.length).toBe(patch.nodes.size - made.report.added.length);
+        // The mixer sees both strips as made: a fader or a lane of the gain (`mixLanesChanged`) adds none.
+        for (const track of ['keys', 'vox']) expect(stripLines(patch, track, new Set(), KINDS).lines).toEqual([]);
+        // Every lane's points read back as the engine reads them.
+        for (const lane of [...song.nodes.values()].filter((n) => n.kind === 'automation')) expect(readPoints(JSON.parse(lane.sets.get('points')!))).not.toBeNull();
         // The canvas comes as before, beside it.
         expect(patch.wires.get('out.audio')).toBe('epiano.audio');
     });
@@ -223,25 +229,48 @@ describe('what a song cannot hold is said', () => {
         expect([...song.nodes.values()].filter((n) => n.kind === 'automation')).toHaveLength(1);
     });
 
-    it('two tracks that meet in one effect keep their sound, and their mix is said not to apply', async () => {
+    it('two tracks that meet in one effect each get a strip before it, as the mixer makes one before a bus', async () => {
         const made = await importOldProject(withSong({
             sources: { 'src:midi:a': riff('a'), 'src:midi:b': riff('b') },
             graph: {
-                nodes: [{ ref: 'a-voice', type: 'keys' }, { ref: 'b-voice', type: 'strings' }, { ref: 'verb', type: 'effect', data: { effectType: 'reverb' } }, { ref: 'out', type: 'speaker' }],
+                nodes: [{ ref: 'a-voice', type: 'keys' }, { ref: 'b-voice', type: 'strings' }, { ref: 'verb', type: 'effect', data: { effectType: 'reverb' } }, { ref: 'out', type: 'speaker', data: { volume: 0.5 } }],
                 connections: [{ from: 'a-voice', to: 'verb' }, { from: 'b-voice', to: 'verb' }, { from: 'verb', to: 'out' }],
             },
-            tracks: [voiced('a'), voiced('b')],
+            tracks: [voiced('a', { gainDb: -6, pan: -0.5, mute: true, automation: [{ id: 'a-fade', ref: 'a-voice:output:gain', param: 0, points: [{ tick: 0, value: -12 }, { tick: 3840, value: 0 }] }] }), voiced('b', { solo: true })],
         }), KINDS);
         const patch = docFromLines(made.patch);
-        // The two sounds meet in a mixer before the reverb, as before; the reverb has an output of its own.
-        expect(patch.wires.get('reverb.audio')).toBe('mix.audio');
+        const song = docFromLines(made.song);
+        // The reverb is a bus: one output, at the old speaker's volume, driven by no track.
         expect(patch.wires.get('out.audio')).toBe('reverb.audio');
         expect(patch.wires.has('out.volume')).toBe(false);
-        const lost = made.report.lost.map((l) => `${l.where}: ${l.what}`);
-        expect(lost).toEqual(expect.arrayContaining([
-            expect.stringMatching(/^song: track "a": its gain, pan, mute and solo are not applied: its sound meets "b" in reverb before the output/),
-            expect.stringMatching(/^song: track "b": its gain, pan, mute and solo are not applied: its sound meets "a" in reverb/),
-        ]));
+        expect(patch.nodes.get('out')?.sets.get('volume')).toBe('0.5');
+        // Each track's own sound: an audio.pan, then an audio.gain that glides, before the two meet.
+        const a = patch.wires.get('mix.a')!.split('.')[0]!;
+        const b = patch.wires.get('mix.b')!.split('.')[0]!;
+        for (const [gain, track] of [[a, 'a'], [b, 'b']] as const) {
+            expect(patch.nodes.get(gain)).toEqual({ kind: 'audio.gain', sets: new Map([['glide', '0.01']]) });
+            expect(patch.wires.get(`${gain}.gain`)).toBe(`${track}.level`);
+            const pan = patch.wires.get(`${gain}.audio`)!.split('.')[0]!;
+            expect(patch.nodes.get(pan)?.kind).toBe('audio.pan');
+            expect(patch.wires.get(`${pan}.pan`)).toBe(`${track}.pan`);
+            // From the instrument the track's notes play.
+            const voice = [...patch.wires].find(([, source]) => source === `${track}.notes`)![0].split('.')[0];
+            expect(patch.wires.get(`${pan}.audio`)).toBe(`${voice}.audio`);
+        }
+        // The mix is in the song, where the track node reads it: gain, pan, mute and solo.
+        expect(Number(song.nodes.get('a')?.sets.get('gain'))).toBeCloseTo(0.501, 3);
+        expect(song.nodes.get('a')?.sets.get('pan')).toBe('-0.5');
+        expect(song.nodes.get('a')?.sets.get('mute')).toBe('1');
+        expect(song.nodes.get('b')?.sets.get('solo')).toBe('1');
+        // A lane of the track's gain moves the track node, whose level drives the strip before the bus.
+        expect(song.nodes.get('a-fade')?.sets.get('target')).toBe('"gain"');
+        expect(laneTrouble(patch, KINDS, 'gain')).toBeNull();
+        // The mixer sees both strips as made: a fader moved later adds none.
+        for (const track of ['a', 'b']) {
+            expect(stripLines(patch, track, new Set(), KINDS).lines).toEqual([]);
+            expect(trackStrip(patch, track).stage).not.toBeNull();
+        }
+        expect(made.report.lost.filter((l) => /not applied/.test(l.what))).toEqual([]);
     });
 
     it('the speaker\'s volume goes into each track\'s gain, its mute into the track\'s', async () => {

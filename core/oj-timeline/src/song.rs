@@ -425,7 +425,9 @@ pub fn parse_points(text: &str) -> Result<Vec<(f64, f32)>, String> {
                     "the point \"{word}\" is at no whole tick from 0 to {MAX_TICK}"
                 ))
             }
-            Some(point) => points.push(point),
+            // A tick of -0 is the tick 0: it sorts with the others on 0, in
+            // the order they are written.
+            Some((at, value)) => points.push((at + 0.0, value)),
             None => {
                 return Err(format!(
                     "\"{word}\" is no point: a point is `tick:value`, such as 960:0.5"
@@ -486,6 +488,18 @@ pub struct Audio {
     pub fade_out: (f64, Curve),
     /// The hash of the sound's bytes.
     pub sound: [u8; 32],
+    /// Which clip it is a stretch of: the same for every stretch of one
+    /// clip and for that clip in the next song made of an edit, different
+    /// for two clips (see [`clip_key`]).
+    pub clip: u64,
+}
+
+/// A clip's key: FNV-1a of its node's id, the same on every machine and in
+/// every song the clip is in.
+pub fn clip_key(id: &str) -> u64 {
+    id.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+    })
 }
 
 /// What one track plays.
@@ -666,6 +680,7 @@ impl Song {
                         fade_in: fade("fade_in", "fade_in_curve"),
                         fade_out: fade("fade_out", "fade_out_curve"),
                         sound,
+                        clip: clip_key(&clip.id),
                     });
                 }
                 continue;
@@ -936,7 +951,10 @@ node c1 clip track=\"t\" source=\"w\" at=1920 len=960 layer=1"
             assert_eq!((piece.origin, piece.end, piece.gain), (1.0, 5.0, 0.5));
             assert_eq!(piece.fade_in, (0.5, Curve::Linear));
             assert_eq!(piece.fade_out, (4.0, Curve::ConstantPower));
+            // Both pieces are of one clip, by its id.
+            assert_eq!(piece.clip, clip_key("c0"));
         }
+        assert_ne!(clip_key("c0"), clip_key("c1"));
         // No gain is 1, and no fade is none.
         let s = song(&format!(
             "node t track\nnode a audio sound=blob:{hash}:f.wav\nnode c clip track=\"t\" source=\"a\""
@@ -999,6 +1017,49 @@ node k clip track=\"t\" source=\"m\" len=960",
             (s.tracks["t"].notes[0].on, s.tracks["t"].notes[0].off),
             (0.5, 1.5)
         );
+    }
+
+    #[test]
+    fn points_are_read_in_every_form_of_a_float_and_the_page_reads_the_same() {
+        // The same words as `readPoints` in `src/core/coreAutomation.ts`
+        // and its test: what one takes, the other takes.
+        assert_eq!(
+            parse_points("0:1e+3 960:2E3").unwrap(),
+            vec![(0.0, 1000.0), (960.0, 2000.0)]
+        );
+        assert_eq!(
+            parse_points("+960:-.5 0.0:5. 9.6e2:1e-3").unwrap(),
+            vec![(0.0, 5.0), (960.0, -0.5), (960.0, 0.001)]
+        );
+        assert_eq!(parse_points("").unwrap(), vec![]);
+        // A tick of -0 is the tick 0, in the order the points are written:
+        // the last one on a beat holds from it.
+        let zero = parse_points("0:1 -0:2").unwrap();
+        assert_eq!(zero, vec![(0.0, 1.0), (0.0, 2.0)]);
+        assert!(zero.iter().all(|p| p.0.is_sign_positive()));
+        assert_eq!(lane(false, &zero).at(0.0), Some(2.0));
+        let first = parse_points("-0:2 0:1").unwrap();
+        assert_eq!(first, vec![(0.0, 2.0), (0.0, 1.0)]);
+        assert_eq!(
+            parse_points("16777216:1").unwrap(),
+            vec![(16_777_216.0, 1.0)]
+        );
+        for bad in [
+            "960:1 x",
+            "0:abc",
+            "0.5:1",
+            "-960:1",
+            "16777217:1",
+            "0:1e39",
+            "0:inf",
+            "0:NaN",
+            "0:1_000",
+            "0:0x10",
+            ":1",
+            "0:",
+        ] {
+            assert!(parse_points(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]
