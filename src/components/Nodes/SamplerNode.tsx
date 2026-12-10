@@ -25,6 +25,8 @@
  */
 
 import { useCallback, useRef, useState, useEffect, memo } from 'react';
+import { EmptyCue } from './EmptyCue';
+import { HINTS } from '../../hints';
 import type { GraphNode, SamplerNodeData, SamplerRow, AudioClip, ClipDropTarget } from '../../engine/types';
 import { useGraphStore } from '../../store/graphStore';
 import { useIsAgentPending } from '../../store/agentSessionStore';
@@ -606,9 +608,7 @@ export const SamplerNode = memo(function SamplerNode({
                             >
                                 Load audio…
                             </Button>
-                            <p className="sampler-empty__hint">
-                                or drop a file, a clip, or a library sample here
-                            </p>
+                            <EmptyCue className="sampler-empty__hint" glyph="⤓" words={HINTS.emptySampler}>or drop</EmptyCue>
                         </div>
                     )}
                 </div>

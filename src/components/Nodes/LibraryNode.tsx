@@ -1603,11 +1603,9 @@ export const LibraryNode = memo(function LibraryNode({
             title="Link a folder of audio"
             className="library-onboard"
           >
-            <p className="library-onboard__body">
-              Add a folder: its sounds become searchable and draggable. Nothing is copied or moved.
-            </p>
             <Button
               variant="primary"
+              hint={HINTS.libraryLinkFolder}
               className="library-onboard__cta"
               onClick={handleLinkFolder}
               loading={isLinking}

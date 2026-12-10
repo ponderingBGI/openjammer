@@ -17,6 +17,8 @@
  */
 
 import { memo, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { EmptyCue } from './EmptyCue';
+import { HINTS } from '../../hints';
 import { Button, Callout, Chip, IconButton, IconMute, IconSpeaker, KeyTile, List, ListRow, Select, WaveformView, Hint } from '@openjammer/oj-ui';
 import type { NodeData } from '../../engine/types';
 import { useCoreValue } from '../../core/useCoreValue';
@@ -390,13 +392,13 @@ export function SamplePanel({ node }: { node: GraphNode }) {
                     <Button variant="secondary" className="sampler-load" onClick={() => fileRef.current?.click()}>
                         {missing ? `Supply ${ref?.name || 'the sample'}…` : ref ? 'Replace…' : 'Load audio…'}
                     </Button>
-                    <p className="sampler-empty__hint">
-                        {missing
-                            ? 'Its bytes are not on this computer. Drop the file or choose it.'
-                            : ref
-                                ? `${ref.name || 'a sample'} is loading`
-                                : 'or drop an audio file here'}
-                    </p>
+                    {missing || ref ? (
+                        <p className="sampler-empty__hint">
+                            {missing ? 'Its bytes are not on this computer. Drop the file or choose it.' : `${ref!.name || 'a sample'} is loading`}
+                        </p>
+                    ) : (
+                        <EmptyCue className="sampler-empty__hint" glyph="⤓" words={HINTS.emptySampler}>or drop</EmptyCue>
+                    )}
                 </div>
             )}
         </div>

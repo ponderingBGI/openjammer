@@ -28,6 +28,8 @@
  */
 
 import { useCallback, memo } from 'react';
+import { EmptyCue } from './EmptyCue';
+import { HINTS } from '../../hints';
 import type { GraphNode, SamplerNodeData, SamplerRow } from '../../engine/types';
 import { useGraphStore } from '../../store/graphStore';
 import { isSamplerNodeData } from '../../engine/typeGuards';
@@ -213,9 +215,7 @@ export const SamplerVisualNode = memo(function SamplerVisualNode({
                 </div>
 
                 {rows.length === 0 && (
-                    <p className="sampler-visual-hint">
-                        Wire in a keyboard row: its keys become pads.
-                    </p>
+                    <EmptyCue className="sampler-visual-hint" glyph="⇠" words={HINTS.emptyPads}>Wire keys</EmptyCue>
                 )}
             </div>
         </NodeShell>

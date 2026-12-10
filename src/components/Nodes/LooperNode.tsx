@@ -84,6 +84,8 @@
  */
 
 import { useState, useEffect, useCallback, useRef, useMemo, memo } from 'react';
+import { EmptyCue } from './EmptyCue';
+import { HINTS } from '../../hints';
 import type { GraphNode, LooperNodeData, AudioClip, ClipDropTarget } from '../../engine/types';
 import { useGraphStore } from '../../store/graphStore';
 import { useHistoryStore } from '../../store/historyStore';
@@ -1364,9 +1366,7 @@ export const LooperNode = memo(function LooperNode({
                 )}
 
                 {!hasLayers && !isRecording && (
-                    <p className="looper-empty">
-                        Record, or drop an audio clip here.
-                    </p>
+                    <EmptyCue className="looper-empty" glyph="⤓" words={HINTS.emptyLooper}>Drop audio</EmptyCue>
                 )}
             </div>
         </NodeShell>
