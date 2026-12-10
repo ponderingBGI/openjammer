@@ -20,7 +20,7 @@ import { usePluginFaultCards } from '../../store/pluginFaultStore';
 import { InstrumentLoader } from '../../audio/instrumentCatalog';
 import { trackTint, trackTintHex, UNSET_SWATCH_HEX } from './trackTint';
 import { trackIsBound } from '../../song/bindTrack';
-import { isCoreMode } from '../../core/coreSwitch';
+import { inWebCore, isCoreMode } from '../../core/coreSwitch';
 import { CORE_SONG_LACKS, songId } from '../../core/coreSongNotes';
 import { BLOB_DRAG_TYPE } from '../../core/nodeKeys';
 import { getNodeDefinition } from '../../engine/registry';
@@ -255,7 +255,8 @@ export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick,
                      */}
                     {bound && <LaneButton tone="mute" aria-label={`Mute ${track.name ?? track.ref}`} aria-pressed={track.mute === true} onClick={() => useArrangementStore.getState().apply({ kind: 'setTrackMute', trackId, mute: !track.mute })}>M</LaneButton>}
                     {bound && <LaneButton tone="solo" aria-label={`Solo ${track.name ?? track.ref}`} aria-pressed={track.solo === true} onClick={() => useArrangementStore.getState().apply({ kind: 'setTrackSolo', trackId, solo: !track.solo })}>S</LaneButton>}
-                    {<LaneButton className={`arrangement-arm${isRecording && armed ? ' is-recording' : ''}`} aria-label={`${armed ? 'Disarm' : 'Arm'} ${track.name ?? track.ref} for ${recordKind === 'audio' ? 'audio' : 'MIDI'} recording`} aria-pressed={armed} title={`${recordKind === 'audio' ? 'Audio input' : 'MIDI input'}: ${inputLabel}`} onClick={() => useArrangementStore.getState().armTrack(trackId, !armed)}><span aria-hidden="true">●</span></LaneButton>}
+                    {/* A page hears no input: a track that records sound has no arm there. */}
+                    {!(recordKind === 'audio' && inWebCore()) && <Hint hint={`${recordKind === 'audio' ? 'Audio input' : 'MIDI input'}: ${inputLabel}`}><LaneButton className={`arrangement-arm${isRecording && armed ? ' is-recording' : ''}`} aria-label={`${armed ? 'Disarm' : 'Arm'} ${track.name ?? track.ref} for ${recordKind === 'audio' ? 'audio' : 'MIDI'} recording`} aria-pressed={armed} onClick={() => useArrangementStore.getState().armTrack(trackId, !armed)}><span aria-hidden="true">●</span></LaneButton></Hint>}
                     {bound && <LaneButton aria-label={`${visibleAutomation ? 'Hide' : 'Show'} automation for ${track.name ?? track.ref}`} aria-pressed={Boolean(visibleAutomation)} onClick={() => {
                         const view = useTrackLaneViewStore.getState();
                         if (visibleAutomation) return view.showAutomationLane(trackId, null);
