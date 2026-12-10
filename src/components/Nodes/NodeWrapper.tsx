@@ -61,7 +61,7 @@ import { manifestFor, manifestForDynamic } from '../../engine/manifest';
 import { resolveNodeDefinition } from '../../engine/registry';
 import { getDynamicPlugin, HOSTED_PLUGIN_DESCRIPTOR_KEY, type HostedPluginDescriptor } from '../../engine/dynamicRegistry';
 import { getInvoke, isTauri } from '../../ai/tauri';
-import { NodeFrame, NodeShell, PortRow } from '@openjammer/oj-ui';
+import { NodeFrame, NodeShell, PortRow, StatusPill } from '@openjammer/oj-ui';
 import { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX } from '../../core/nodeKeys';
 import { isMappedOutput } from '../../core/coreControllers';
 import { useCoreRuntime } from '../../core/coreRuntime';
@@ -442,17 +442,21 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
             ? `${hosted.name} is not on this computer: the node keeps its values and ${hosted.instrument ? 'is silent' : 'lets its sound through'}.`
             : `${hosted.name} stopped${corePlugin.said ? ` (${corePlugin.said})` : ''}: ${hosted.instrument ? 'it is silent' : 'its sound passes through'}. Restart it from the node or the Bench.`
         : 'This plugin is missing or crashed — audio is passing through. It will reconnect when the plugin returns (rescan your plugins).';
+    // The state is a word in a tinted pill, never a round mark: the title
+    // gives way (ellipsis) before the pill does.
+    const degradedWord = corePlugin?.state === 'missing' ? 'Missing' : corePlugin?.state === 'stopped' ? 'Stopped' : 'Error';
     const headerTitleNode: ReactNode = pluginDegraded ? (
-        <>
-            {headerTitle}
-            <span
-                className="node-plugin-error-badge"
+        <span className="node-plugin-degraded-title">
+            <span className="node-plugin-degraded-title__text">{headerTitle}</span>
+            <StatusPill
+                status="warn"
+                className="node-plugin-error-pill"
                 title={degradedWhy}
                 aria-label="Plugin missing or crashed"
             >
-                !
-            </span>
-        </>
+                {degradedWord}
+            </StatusPill>
+        </span>
     ) : (
         headerTitle
     );
