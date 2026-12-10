@@ -135,7 +135,7 @@ export function ImportReportDialog() {
                 {report.folded + report.merged > 0 && (
                     <p className="import-report-note">
                         {report.folded > 0 && `${count(report.folded, 'inner part')} came with ${report.folded === 1 ? 'its node' : 'their nodes'}. `}
-                        {report.merged > 0 && `${count(report.merged, 'wire')} merged into one.`}
+                        {report.merged > 0 && `${count(report.merged, 'duplicate wire')} merged.`}
                     </p>
                 )}
             </ScrollContainer>
