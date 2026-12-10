@@ -80,12 +80,13 @@ export function panelDraws(kind: string, port: string): boolean {
 /**
  * Outputs a live panel already shows, by kind, so the readouts under the
  * face do not say them again: a recorder's take, its recording and its
- * length (the takes list, the Record button and the clock), what the engine
- * hears (the Microphone's meter and dB). Their sockets stay, to be wired.
+ * length (the takes list, the Record button and the clock), the peak the
+ * engine hears (the Microphone's meter and dB; its rms is read out still).
+ * Their sockets stay, to be wired.
  */
 export const PANEL_OUTPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'audio.recorder': new Set(['take', 'recording', 'length']),
-    'audio.in': new Set(['peak', 'rms']),
+    'audio.in': new Set(['peak']),
 };
 
 /** Whether a kind's live panel shows an output itself. */

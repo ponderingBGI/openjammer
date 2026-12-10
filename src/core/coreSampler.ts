@@ -96,9 +96,13 @@ export function zoneForKey(zones: readonly Zone[], key: number, transpose = 0): 
     return best ? best.n : null;
 }
 
-/** The first zone with no sample, or `null` when all eight hold one. */
-export function freeZone(zones: readonly Zone[]): number | null {
-    return zones.find((zone) => !zone.constant)?.n ?? null;
+/**
+ * The first zone with no sample and no wire into it (`driven`: the inputs
+ * wires drive, by name), or `null` when there is none. A wired zone plays
+ * what its wire brings, so a sample set there would not sound.
+ */
+export function freeZone(zones: readonly Zone[], driven: Readonly<Record<string, string>> = {}): number | null {
+    return zones.find((zone) => !zone.constant && !driven[zonePort(zone.n)])?.n ?? null;
 }
 
 /**

@@ -215,9 +215,11 @@ export function loadSample(binding: CoreGraphBinding, nodeId: string, file: File
 /**
  * Load a file into any `bytes` input: `wav` converts what is not a WAV the
  * kinds read (a sampler's zone, an impulse response), `raw` keeps the file's
- * bytes as they are (a SoundFont). Then as {@link loadSample}.
+ * bytes as they are (a SoundFont). Then as {@link loadSample}. `still` says
+ * whether the load is still wanted: once a later choice for the input has
+ * come, the file read meanwhile does not set it.
  */
-export async function loadBlob(binding: CoreGraphBinding, nodeId: string, port: string, file: File, report: (load: SampleLoad) => void, as: 'wav' | 'raw'): Promise<void> {
+export async function loadBlob(binding: CoreGraphBinding, nodeId: string, port: string, file: File, report: (load: SampleLoad) => void, as: 'wav' | 'raw', still: () => boolean = () => true): Promise<void> {
     const refuse = (reason: string) => report({ stage: 'refused', name: file.name, reason });
     if (file.size > BLOB_MAX) return refuse(`${file.name} is larger than a blob may be (256 MiB)`);
     const raw = new Uint8Array(await file.arrayBuffer());
@@ -238,6 +240,7 @@ export async function loadBlob(binding: CoreGraphBinding, nodeId: string, port: 
     // The same bytes as the input names: they are supplied, and keep their name.
     const named = parseBlobRef(session.patch.nodes.get(nodeId)?.sets.get(port) ?? '');
     if (named?.hash !== hash) {
+        if (!still()) return;
         const set = await binding.setInput(nodeId, port, `blob:${hash}:${name}`, port === 'sample' ? 'Load sample' : `Load ${port}`);
         if (!set) return refuse(`the engine did not take ${name} for ${nodeId}`);
     }

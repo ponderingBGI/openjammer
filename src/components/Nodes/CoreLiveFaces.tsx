@@ -31,7 +31,7 @@ import { loadSample, peaksOf, sampleProblem, type SampleLoad } from '../../core/
 import { useCoreRelink } from '../Dialogs/coreRelinkStore';
 import { noteName } from '../controls/noteNames';
 import { useGraphStore } from '../../store/graphStore';
-import { useHeld, useNotesFrom } from '../../core/useHeldKeys';
+import { useHeld, notesSourceOf } from '../../core/useHeldKeys';
 import { changeAudio, listDevices, useCoreAudioSettings } from '../../core/coreAudioSettings';
 import { formatDb, meterScale } from '../../utils/meterScale';
 import { ControllerPanel } from './CoreControllerPanel';
@@ -138,8 +138,8 @@ const VOICES: Readonly<Record<string, number>> = { 'audio.poly': 8, 'audio.voice
 
 /** An instrument kind: the notes it sounds, from whatever plays into it. */
 export function VoicesPanel({ node, kind = 'audio.poly' }: { node: GraphNode; kind?: string }) {
-    // The node whose notes come in: read off the patch, not a store subscription.
-    const from = useNotesFrom(node.id, node.data);
+    // The node whose notes come in, read off its driven map in its own scope.
+    const from = notesSourceOf(node.id, (node.data as { coreDriven?: unknown }).coreDriven);
     const held = useHeld(from ?? '');
     const keys = [...held].sort((a, b) => a - b);
     const most = VOICES[kind];
@@ -196,7 +196,8 @@ export function InputPanel({ node }: { node: GraphNode }) {
     useEffect(() => {
         if (session && !listed) void listDevices(session);
     }, [session, listed]);
-    const current = inputs.find((device) => device.current)?.name ?? input?.device ?? 'off';
+    // What the engine hears now, as it said it: the device list is for the choices, and may be older.
+    const current = input?.device ?? 'off';
     // What the engine hears may be no listed device (a file played as the input).
     const heard = input?.device;
     const items = useMemo<DeviceSelectItem[]>(() => [
@@ -219,7 +220,7 @@ export function InputPanel({ node }: { node: GraphNode }) {
         <div className="mic-route" title={!input && known ? (listed && inputs.length === 0 ? 'The engine’s computer has no sound input' : 'The engine hears no input: choose one') : 'The one input the engine hears, for the whole patch'}>
             <DeviceSelect
                 items={items}
-                value={input ? current : 'off'}
+                value={current}
                 open={open}
                 onToggle={() => setOpen((was) => !was)}
                 onSelect={choose}

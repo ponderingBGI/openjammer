@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { CoreSession } from '../CoreSession';
+import { registerBindingSet } from '../../keymap/registry';
 import { installCoreKeys, keyForCode, labelForKey, playedNode, togglePlaying, useCoreKeys } from '../coreKeys';
 
 function fakeSession(sent: string[]): CoreSession {
@@ -58,6 +59,27 @@ describe('the keys of the computer', () => {
         // Nothing chosen: the letters are the page's again.
         chosen = null;
         expect(press('KeyX').defaultPrevented).toBe(false);
+    });
+
+    it('leaves a focused chooser and an open picker their keys, and still lets a held note go', () => {
+        const sent: string[] = [];
+        off = installCoreKeys(fakeSession(sent), () => 'keys', () => () => undefined);
+        // A device list's typeahead: B finds a device, it plays no note.
+        const combo = document.createElement('button');
+        combo.setAttribute('role', 'combobox');
+        document.body.append(combo);
+        const typed = new KeyboardEvent('keydown', { code: 'KeyB', bubbles: true, cancelable: true });
+        combo.dispatchEvent(typed);
+        expect(typed.defaultPrevented).toBe(false);
+        combo.remove();
+        // A note held, then a picker opens (a modal set): no new note, and the held one is let go.
+        press('KeyZ');
+        const closePicker = registerBindingSet({ id: 'picker', scope: 'modal', entries: [] });
+        expect(press('KeyX').defaultPrevented).toBe(false);
+        expect(press('Escape').defaultPrevented).toBe(false);
+        press('KeyZ', 'keyup');
+        closePicker();
+        expect(sent).toEqual(['note keys on 48 0.8', 'note keys off 48']);
     });
 
     it('presses the keys of the computer as hard as the velocity says', () => {

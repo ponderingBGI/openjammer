@@ -74,9 +74,14 @@ export const INPUT_RULES: Readonly<Record<string, InputRule>> = {
     'audio.in': setOnTheCard(['channel'], []),
 };
 
-/** How many inputs a fresh node of a kind hides, for the page's own layout to size its card. */
-export function hiddenInputCount(kind: string): number {
-    return INPUT_RULES[kind]?.hiddenAtFirst.length ?? 0;
+/**
+ * How many inputs a fresh node of a kind hides, for the page's own layout to
+ * size its card: none of the `wired` ones, since a wired input always shows.
+ */
+export function hiddenInputCount(kind: string, wired: Iterable<string> = []): number {
+    const hidden = INPUT_RULES[kind]?.hiddenAtFirst ?? [];
+    const shown = new Set(wired);
+    return hidden.filter((input) => !shown.has(input)).length;
 }
 
 /** Whether an input of a node of a kind is of use now, by its kind's rule. */
