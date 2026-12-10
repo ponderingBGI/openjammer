@@ -19,6 +19,7 @@
 
 import { BLOB_MAX, BLOB_PIECE, blobLines, parseBlobRef, sha256Hex } from '../coreLive';
 import { quoteText } from '../protocol';
+import { READ_ONLY } from './webDoor';
 import { isBlobHash, type ProjectStorage } from './webStorage';
 
 /** What the engine said, when a request was asked: the patch's text and the hashes it lacks. */
@@ -289,6 +290,8 @@ export class BlobDesk {
         const bytes = Number(size);
         if (!/^\d+$/.test(size)) return refuse('the size is a whole number');
         if (bytes > BLOB_MAX) return refuse(`${bytes} bytes is more than a blob may hold (${BLOB_MAX} bytes)`);
+        // The library is the project's: a tab that does not hold it adds nothing (with no storage, all is memory).
+        if (this.storage && this.id && !this.writes) return refuse(READ_ONLY);
         if (this.has(hash)) {
             await this.remember(hash);
             return ok(`kept ${hash}`);

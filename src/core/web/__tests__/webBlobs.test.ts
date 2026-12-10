@@ -299,4 +299,14 @@ describe('BlobDesk', () => {
         expect(world.blobsOf(id).size).toBe(0);
         expect(d.has(hash)).toBe(true);
     });
+
+    it('keeps nothing for the library in a tab that does not hold the project, though it plays what the patch lacks', async () => {
+        const { world, id, desk: d } = await desk(false);
+        const { bytes: b, hash } = await blob(20);
+        expect((await d.answer(`keep ${hash} ${b.length}`, { patch: '', lacking: [] }))?.text).toMatch(/open in another tab\nrefused$/);
+        // The bytes the patch lacks are still taken, in memory, so the tab plays.
+        expect((await send(d, hash, b, { patch: patchNaming(hash), lacking: [hash] })).give?.hash).toBe(hash);
+        expect((await d.answer(`keep ${hash} ${b.length}`, { patch: '', lacking: [] }))?.text).toMatch(/refused$/);
+        expect(world.notes.get(`${id}/library.json`)).toBeUndefined();
+    });
 });
