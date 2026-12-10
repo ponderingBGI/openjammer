@@ -23,8 +23,9 @@
  *   its kind, its values and every wire into or out of it;
  * - a value (`set`, `unset`): that input's constant, and the node's kind;
  * - a wire (`wire`, `unwire`): what that input listens to;
- * - each of these on the layout (`layout ...`) or inside a kind
- *   (`inside <kind> ...`) on that document;
+ * - each of these on the layout (`layout ...`), on the song beside the patch
+ *   (`song ...`, an import's) or inside a kind (`inside <kind> ...`) on that
+ *   document;
  * - a group made or taken apart: the nodes named, and for a group made, the
  *   patch inside its kind, which another page may edit while it is there;
  * - a port of a kind made of a patch, added, changed or taken away
@@ -52,6 +53,8 @@ export interface Told {
 export interface GuardModel {
     patch: CoreDoc;
     layout: CoreDoc;
+    /** The song beside the patch, as the session last read it; none when it was never read. */
+    song?: CoreDoc;
     insides: ReadonlyMap<string, { patch: CoreDoc; layout: CoreDoc }>;
     kinds: ReadonlyMap<string, Kind>;
     /** How much was told of `inside <kind>` or `ports <kind>` (`CoreSession.toldOf`). */
@@ -99,9 +102,10 @@ function parseLine(line: string): Parsed | null {
         if (port) return { scope, doc: 'kind', keys: [key(scope, 'kind', 'port', `${port[1]} ${port[2]}`)], written: none() };
     }
     let doc = 'patch';
-    if (rest.startsWith('layout ')) {
-        doc = 'layout';
-        rest = rest.slice('layout '.length);
+    const prefix = /^(layout|song) /.exec(rest);
+    if (prefix && !(scope && prefix[1] === 'song')) {
+        doc = prefix[1]!;
+        rest = rest.slice(prefix[0].length);
     }
     const group = /^group (\S+) (.+)$/.exec(rest);
     const ungroup = /^ungroup (\S+)$/.exec(rest);
@@ -215,6 +219,7 @@ export function holds(model: GuardModel, thing: string): string {
 }
 
 function docOf(model: GuardModel, scope: string, doc: string): CoreDoc | null {
+    if (doc === 'song') return scope ? null : model.song ?? null;
     const docs = scope ? model.insides.get(scope) : model;
     if (!docs) return null;
     return doc === 'layout' ? docs.layout : docs.patch;
@@ -417,6 +422,7 @@ export function describeThing(thing: string): string {
     }
     const where = scope ? ` inside ${scope}` : '';
     if (doc === 'layout') return `where ${nodeOf(name ?? '')} is${where}`;
+    if (doc === 'song') return what === 'wire' ? `the song's ${name}` : `the song's ${nodeOf(name ?? '')}`;
     if (what === 'node') return `${name}${where}`;
     if (what === 'set') return `${name}${where}`;
     return `the wire into ${name}${where}`;

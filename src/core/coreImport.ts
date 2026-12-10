@@ -7,7 +7,9 @@
  * Nothing already in the patch is replaced: what is imported lands to the
  * right of it, under ids it does not use. An old container is made a group
  * (a kind made of a patch in the kinds folder beside the patch) in the same
- * edit.
+ * edit, and the old project's song goes into the song beside the patch
+ * (`song <op>`), after the tracks it has, in the same edit too: one `Ctrl+Z`
+ * takes the nodes, the groups and the song back.
  */
 
 import { getItemFile } from '../store/libraryStore';
@@ -15,6 +17,10 @@ import type { CoreGraphBinding } from './coreGraph';
 import { refreshMissing } from './coreLiveStore';
 import { asWav } from './coreSamples';
 import { importOldProject, type CoreImport, type ImportOptions, type ImportReport } from './importOld';
+import type { PatchTransport } from './importOldSong';
+import { parseSoundLine } from './coreSong';
+import { firstTransport } from './coreTransport';
+import { parseConst, type CoreDoc } from './protocol';
 import { positionOf } from './projection';
 import { useGraphStore } from '../store/graphStore';
 
@@ -29,15 +35,46 @@ export async function librarySample(sampleId: string): Promise<{ name: string; b
     return typeof made === 'string' ? null : { name: made.name, bytes: made.bytes };
 }
 
+/**
+ * The bytes of a sound of an old song on this computer, as a WAV, or null.
+ * The old app kept a recorded take in its engine and named it by an asset
+ * number; a sound brought from the library was a row of it under that
+ * number, which is where its picture was looked up (`ClipView`). Nothing
+ * else on this computer holds the bytes, and no path a file names is read.
+ */
+export async function librarySound(source: { assetId: string }): Promise<{ name: string; bytes: Uint8Array } | null> {
+    return librarySample(source.assetId);
+}
+
+/** The patch's transport, with the tempo and meter its constants hold, if it has one. */
+export function patchTransport(patch: CoreDoc): PatchTransport | null {
+    const id = firstTransport(patch);
+    if (!id) return null;
+    const node = patch.nodes.get(id)!;
+    const value = (port: string, fallback: number) => {
+        const text = node.sets.get(port);
+        if (text === undefined) return fallback;
+        try {
+            const read = parseConst(text);
+            return read.type === 'number' ? read.value : fallback;
+        } catch {
+            return fallback;
+        }
+    };
+    return { id, bpm: value('bpm', 120), perBar: value('per_bar', 4), unit: value('unit', 4) };
+}
+
 /** Make the import for the patch a binding holds: free ids, and a place beside what is there. */
-export async function planImport(binding: CoreGraphBinding, json: unknown, sample: ImportOptions['sample'] = librarySample): Promise<CoreImport> {
+export async function planImport(binding: CoreGraphBinding, json: unknown, sample: ImportOptions['sample'] = librarySample, sound: ImportOptions['sound'] = librarySound): Promise<CoreImport> {
     const model = binding.model();
     const taken = new Set([...model.patch.nodes.keys(), ...model.layout.nodes.keys()]);
     // Where the canvas draws them: a node with no saved place stands where the page laid it out.
     const drawn = useGraphStore.getState().nodes;
     const shown = [...model.patch.nodes.keys()].map((id) => drawn.get(id)?.position ?? positionOf(model, { positions: new Map(), sets: new Map(), ui: new Map(), auto: new Map() }, id));
     const at = shown.length ? { x: Math.max(...shown.map((p) => p.x)) + 260 + GAP, y: Math.min(...shown.map((p) => p.y)) } : undefined;
-    const made = await importOldProject(json, model.kinds, { taken, ...(at ? { at } : {}), sample });
+    // The song the patch has, as the engine says it now: the old song joins it.
+    const song = (await binding.session.loadSong()) ?? binding.session.song;
+    const made = await importOldProject(json, model.kinds, { taken, ...(at ? { at } : {}), sample, sound, song, transport: patchTransport(model.patch) });
     return { ...made, report: { ...made.report, beside: at !== undefined } };
 }
 
@@ -46,23 +83,69 @@ export async function planImport(binding: CoreGraphBinding, json: unknown, sampl
  * bytes the engine lacks. Resolves to the report, with what the engine refused.
  */
 export async function applyImport(binding: CoreGraphBinding, made: CoreImport): Promise<ImportReport> {
-    // The groups after the nodes they are made of: each old container, innermost first.
-    const lines = [...made.patch, ...made.layout.map((line) => `layout ${line}`), ...made.groups];
+    const session = binding.session;
+    const refusedBytes: ImportReport['refused'] = [];
+    // The bytes first when the song plays them: the engine reads a sound's
+    // picture from its bytes, and a song names only sounds it can read.
+    const refuse = (name: string, answer: { ok: boolean; reasons: string[] }) => {
+        if (!answer.ok) refusedBytes.push({ line: `the bytes of ${name}`, why: answer.reasons.join('; ') || 'the engine did not take them' });
+    };
+    const sendBytes = async () => {
+        if (!made.blobs.length) return;
+        const missing = await session.missingBlobs();
+        for (const blob of made.blobs) {
+            if (missing && !missing.some((m) => m.hash === blob.hash)) continue;
+            refuse(blob.name, await session.sendBlob(blob.hash, blob.bytes));
+        }
+    };
+    const soundsFirst = made.song.some((line) => /^node \S+ audio /.test(line));
+    let song = made.song;
+    if (soundsFirst) {
+        // Nothing names them yet, so they are kept as a library sample is (`keep`), then named.
+        for (const blob of made.blobs) refuse(blob.name, await session.keepBlob(blob.hash, blob.bytes));
+        song = await withPictures(binding, song);
+    }
+    // The groups after the nodes they are made of: each old container, innermost first; the song last.
+    const lines = [...made.patch, ...made.layout.map((line) => `layout ${line}`), ...made.groups, ...song.map((line) => `song ${line}`)];
     const refused = await binding.applyEach(lines, `Import ${made.report.name}`);
     // What came over is what the engine took: a node it refused is under Refused, not Carried.
     const notMade = new Set(refused.map(({ line }) => /^node (\S+)/.exec(line)?.[1]).filter((id): id is string => id !== undefined));
     const report: ImportReport = { ...made.report, carried: made.report.carried.filter((node) => !notMade.has(node.id)), refused: refused.map(({ line, why }) => ({ line, why })) };
-    if (made.blobs.length) {
-        const session = binding.session;
-        const missing = await session.missingBlobs();
-        for (const blob of made.blobs) {
-            if (missing && !missing.some((m) => m.hash === blob.hash)) continue;
-            const answer = await session.sendBlob(blob.hash, blob.bytes);
-            if (!answer.ok) report.refused.push({ line: `the bytes of ${blob.name}`, why: answer.reasons.join('; ') || 'the engine did not take them' });
-        }
-        await refreshMissing(session);
+    if (report.song && refused.some(({ line }) => line.startsWith('song '))) {
+        const lost = new Set(refused.flatMap(({ line }) => /^song node (\S+) track\b/.exec(line)?.[1] ?? []));
+        report.song = { ...report.song, tracks: report.song.tracks.filter((track) => !lost.has(track.id)) };
     }
+    if (!soundsFirst) await sendBytes();
+    report.refused.push(...refusedBytes);
+    if (made.blobs.length) await refreshMissing(session);
     return report;
+}
+
+/**
+ * The song's sound nodes with what the engine reads of their bytes (`song
+ * sound <hash>`): its frames, rate, channels and picture, which the
+ * arrangement draws. A sound the engine does not answer for keeps what the
+ * importer read of it.
+ */
+async function withPictures(binding: CoreGraphBinding, lines: readonly string[]): Promise<string[]> {
+    const out: string[] = [];
+    for (const line of lines) {
+        const hash = /^node \S+ audio .*\bsound=blob:([0-9a-f]{64})/.exec(line)?.[1];
+        if (!hash) {
+            out.push(line);
+            continue;
+        }
+        const answer = await binding.session.request(`song sound ${hash}`);
+        const said = answer.ok ? answer.lines.find((l) => l.head === 'sound') : undefined;
+        const facts = said ? parseSoundLine(said.rest) : null;
+        if (!facts || facts.hash !== hash) {
+            out.push(line);
+            continue;
+        }
+        const kept = line.replace(/ (frames|rate|channels|peaks)=("[^"]*"|\S+)/g, '');
+        out.push(`${kept} frames=${facts.frames} rate=${facts.rate} channels=${facts.channels}${facts.peaks ? ` peaks="${facts.peaks}"` : ''}`);
+    }
+    return out;
 }
 
 /** Read an old project and import it into the served patch. */

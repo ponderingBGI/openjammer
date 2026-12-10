@@ -517,6 +517,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     const guardModel = (): GuardModel => ({
         patch: session.patch,
         layout: session.layout,
+        song: session.song,
         insides: session.insides,
         kinds: session.kinds,
         told: (what) => session.toldOf(what),

@@ -93,6 +93,22 @@ in the song, Write as Off and Touch and Latch as Play, as the old app kept them)
 than steps and straight lines, a value finer than a block (64 frames, 1.3 ms at 48 kHz), and
 the inputs inside a group.
 
+### An old project's song (on the core)
+
+File, Import Workflow brings an old project's song into the song beside the patch
+(`core/importOldSong.ts`), in the same step of undo as its nodes. Each track becomes a
+`timeline.track` node with its name, colour, order, mute, solo, gain and pan; its instrument
+takes the track's notes, and its sound goes through a strip of its own (`audio.pan` into
+`audio.out`), where the old app put the track's gain and pan stage. MIDI clips and their
+notes, sound clips with their gain and fades, marks, the loop, punch and song range, and
+lanes of the track's gain or pan or of an input the core node has in the same units all
+come over. The old song held one tempo and one meter: they go on the patch's transport, or
+on one the import makes. A recorded take lived in the old app's engine, not in the file: its
+bytes come from the library row of the same asset number, if this computer has one. What
+cannot come (a take with no copy, a lane of a setting with no input, a microphone a track
+played through, a mix two tracks share before the output) is listed in the import report
+with why. The old Song node is the timeline itself, so it is not made as a node.
+
 ## Entering and leaving the DAW
 
 Add **Utility → Song** from the canvas, select it, then press **E** or use the node's

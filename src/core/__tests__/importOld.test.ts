@@ -56,12 +56,22 @@ describe('the starter rigs', () => {
         expect(fromSpec.layout).toEqual(fromFile.layout);
     });
 
-    it('the beat rig says that its song did not come', async () => {
+    it('the beat rig\'s song comes into the song beside the patch, and its Song node is that song', async () => {
         const made = await importOldProject(fixture('beat-some.workflow.json'), KINDS);
-        expect(made.report.dropped.map((d) => d.type)).toEqual(['song']);
-        expect(made.report.dropped[0]!.why).toMatch(/timeline/);
-        expect(made.report.lost.some((l) => l.where === 'the song')).toBe(true);
-        expect(docFromLines(made.patch).nodes.get('percussion')?.sets.get('family')).toBe('14');
+        // The Song node is not dropped: on the core it is the song beside the patch.
+        expect(made.report.dropped).toEqual([]);
+        expect(made.report.lost.some((l) => l.where === 'the song')).toBe(false);
+        const patch = docFromLines(made.patch);
+        expect(patch.nodes.get('percussion')?.sets.get('family')).toBe('14');
+        // Its track plays the song's own kit, on a transport at the song's tempo, through its strip.
+        expect(made.report.song).toMatchObject({ name: 'Beat rig', tracks: [{ id: 'kit', name: 'Kit', plays: 'percussion2' }], clips: 1, notes: 12, locations: 1, tempo: '96 BPM in 4/4', transportMade: true });
+        expect(patch.nodes.get('kit')?.kind).toBe('timeline.track');
+        expect(patch.nodes.get('transport')?.sets.get('bpm')).toBe('96');
+        expect(patch.wires.get('percussion2.notes')).toBe('kit.notes');
+        expect(patch.wires.get('kit-out.volume')).toBe('kit.gain');
+        const song = docFromLines(made.song);
+        expect([...song.nodes.values()].filter((n) => n.kind === 'note')).toHaveLength(12);
+        expect(song.nodes.get('beat-rig-loop')?.sets.get('type')).toBe('"loop"');
     });
 
     it('a project folder of the sound rig carries its filter settings', async () => {
