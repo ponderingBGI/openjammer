@@ -64,8 +64,10 @@ import { getInvoke, isTauri } from '../../ai/tauri';
 import { NodeFrame, NodeShell, PortRow, StatusPill } from '@openjammer/oj-ui';
 import { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX } from '../../core/nodeKeys';
 import { isMappedOutput } from '../../core/coreControllers';
+import { panelShows } from '../../core/liveFaces';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { coreParts } from '../../core/coreParts';
+import { useInputShown } from '../../core/shownInputs';
 import { drivenFacePaths } from '../../core/faces';
 import { useCoreLive } from '../../core/coreLiveStore';
 import { focusEditor, isPluginParam, PLUGIN_OWN, pluginFaceParams, toggleEditor, useCorePlugins } from '../../core/corePlugins';
@@ -146,6 +148,8 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     const corePlugin = useCoreLive((s) => (hosted ? s.plugins[node.id] : undefined));
     const pinnedOnFace = useCorePlugins((s) => (hosted ? s.pinned[node.id] : undefined));
     const droppedOffFace = useCorePlugins((s) => (hosted ? s.dropped[node.id] : undefined));
+    // Inputs a kind shows only while they are of use (a looper's mute of a layer it has), or wired where its card sets them.
+    const inputOfUse = useInputShown(coreKind?.id, node.id);
 
     // Check if this node is being hovered while connections are active
     const isHoveredWithConnections = isConnecting && hoverTarget?.nodeId === node.id;
@@ -405,7 +409,10 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
         ? pluginFaceParams(coreKind, coreBinding?.session.patch.nodes.get(node.id)?.sets.keys() ?? [], ((node.data as Record<string, unknown>)[CORE_DRIVEN_KEY] ?? {}) as Record<string, string>, pinnedOnFace, droppedOffFace)
         : null;
     const onFace = (portId: string) => {
-        if (!faceParams || !coreKind || hasConnection(portId)) return true;
+        // A wired input always shows, and every input while a wire is dragged, so one can be wired before it is of use.
+        if (hasConnection(portId)) return true;
+        if (!isConnecting && !inputOfUse(portId)) return false;
+        if (!faceParams || !coreKind) return true;
         const port = coreKind.in.find((p) => p.name === portId);
         if (!port) return true;
         if (PLUGIN_OWN.has(port.name)) return false;
@@ -467,7 +474,8 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
         if (!coreKind || !core) return renderFace();
         const { CoreDrivenList, CoreFace, CoreLivePanel, CoreOutputs } = core;
         // A `midi.in`'s knob, fader and pad outputs are drawn lit on its controls, not listed again.
-        const outputs = coreKind.out.filter((port) => !isMappedOutput(coreKind.id, port.name));
+        // What a live panel shows itself (a recorder's clock, a microphone's meter) is not read out again.
+        const outputs = coreKind.out.filter((port) => !isMappedOutput(coreKind.id, port.name) && !panelShows(coreKind.id, port.name));
         // A core kind with no face of its own: the generic core face.
         const dynamic = node.pluginId?.startsWith(CORE_PLUGIN_PREFIX) ? getDynamicPlugin(node.pluginId) : undefined;
         if (dynamic && node.pluginId) {

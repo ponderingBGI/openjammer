@@ -465,12 +465,17 @@ enum Wait {
 }
 
 /// A `fetch` the fetching thread answers: for whom, which, and the bytes.
+/// A `song sound` is answered there too, in the same turn and order: its
+/// bytes are read, checked and decoded off the engine's thread.
 struct Fetch {
     client: u64,
     id: u64,
     hex: String,
     hash: [u8; 32],
     bytes: Fetched,
+    /// Whether it is a `song sound`, answered with what the song says of
+    /// the sound, not with the bytes.
+    sound: bool,
     /// How many bytes it reads, as far as is known when it is asked for.
     cost: usize,
     /// Cleared when nobody waits for its answer any more.
@@ -877,7 +882,7 @@ pub fn serve(
         eprintln!("note: {problem}");
         gave_way.push(format!("problem {problem}"));
     }
-    player.sandbox.timeline.set_song(song);
+    player.sandbox.set_song(song);
     let decoder = match crate::sounds::Decoder::start(path) {
         Ok(decoder) => Some(decoder),
         Err(e) => {
@@ -3444,7 +3449,7 @@ impl Service {
                 *known = text;
                 drop(known);
                 let playing = crate::timeline::Song::from_patch(&song);
-                self.player.sandbox.timeline.set_song(playing);
+                self.player.sandbox.set_song(playing);
                 self.sounds_due = true;
                 if unseen {
                     self.tell_all("song reloaded");
@@ -3809,7 +3814,7 @@ impl Service {
                 match oj_timeline::song::read(&name, &text) {
                     Ok(song) => {
                         let song = crate::timeline::Song::from_patch(&song);
-                        self.player.sandbox.timeline.set_song(song);
+                        self.player.sandbox.set_song(song);
                         self.sounds_due = true;
                         self.tell_all("song reloaded");
                     }
@@ -4045,6 +4050,21 @@ impl Service {
                 (Fetched::File(file), cost)
             }
         };
+        self.wait_for_bytes(client, hex, hash, bytes, cost, false)
+    }
+
+    /// Have the fetching thread read the bytes of `hash` for `client`, and
+    /// answer with them (`sound` false) or with what the song says of them,
+    /// when the answers it asked for before have been said.
+    fn wait_for_bytes(
+        &mut self,
+        client: u64,
+        hex: &str,
+        hash: [u8; 32],
+        bytes: Fetched,
+        cost: usize,
+        sound: bool,
+    ) -> Result<(), Vec<String>> {
         let found = self.clients.get(&client).ok_or_else(Vec::new)?;
         let fetching = found
             .waiting
@@ -4073,6 +4093,7 @@ impl Service {
             hex: hex.to_string(),
             hash,
             bytes,
+            sound,
             cost,
             wanted,
         });
@@ -4734,6 +4755,11 @@ impl Service {
                     Ok(ops.iter().map(|op| format!("at {op}")).collect())
                 })
             }
+            // Read and decoded on the fetching thread, answered in its turn.
+            ["song", "sound", hash] => match self.song_sound(client, hash) {
+                Ok(()) => return,
+                Err(why) => Err(why),
+            },
             ["song", ..] => {
                 let op = line.trim_start().trim_start_matches("song");
                 self.song_op(op)
@@ -4852,6 +4878,32 @@ impl Service {
         read_layout(&crate::layout::file(&self.path))
     }
 
+    /// What the song says of a sound kept beside the patch, read from its
+    /// bytes, for a client to bring it into the song as an `audio` node:
+    /// `sound <hash> frames=<n> rate=<n> channels=<n> peaks="<picture>"`.
+    /// The sound is named by its hash, never by a file, and only bytes kept
+    /// beside the patch (or in the shared folder) are read: a WAV file the
+    /// timeline plays. Nothing is changed. The bytes are read, checked and
+    /// decoded on the fetching thread ([`sound_of`]), so a large sound
+    /// never holds up the engine; the answer comes in the client's order.
+    fn song_sound(&mut self, client: u64, hex: &str) -> Result<(), Vec<String>> {
+        let hash = crate::hash::parse_hex(hex)
+            .ok_or_else(|| vec![format!("'{hex}' is not a hash: 64 small hex digits")])?;
+        let (bytes, cost) = match self.store.held(&hash) {
+            Some(blob) => {
+                let cost = blob.len();
+                (Fetched::Read(blob), cost)
+            }
+            None => {
+                let missing = || vec![format!("no blob {hex} is kept beside the patch")];
+                let file = self.store.locate(&hash).ok_or_else(missing)?.0;
+                let cost = std::fs::metadata(&file).map_or(0, |m| m.len() as usize);
+                (Fetched::File(file), cost)
+            }
+        };
+        self.wait_for_bytes(client, hex, hash, bytes, cost, true)
+    }
+
     /// Apply one op from a client to the song file, play the song as it
     /// is then, and tell everyone.
     fn song_op(&mut self, line: &str) -> Result<Vec<String>, Vec<String>> {
@@ -4882,7 +4934,7 @@ impl Service {
         *known = text;
         drop(known);
         let playing = crate::timeline::Song::from_patch(&song);
-        self.player.sandbox.timeline.set_song(playing);
+        self.player.sandbox.set_song(playing);
         self.sounds_due = true;
         if unseen {
             self.tell_all("song reloaded");
@@ -6116,6 +6168,9 @@ fn refusal(reasons: Vec<String>) -> Vec<String> {
 /// already, as `blob <hash> <size> <offset> <base64>` lines of
 /// [`crate::blobs::PIECE`] bytes each.
 fn fetched(fetch: &Fetch) -> Result<Vec<String>, Vec<String>> {
+    if fetch.sound {
+        return sound_of(fetch);
+    }
     let hex = &fetch.hex;
     // Nobody waits for it any more: nothing is read.
     let unwanted = || vec![format!("nobody waits for blob {hex} any more")];
@@ -6153,6 +6208,42 @@ fn fetched(fetch: &Fetch) -> Result<Vec<String>, Vec<String>> {
     Ok(lines.collect())
 }
 
+/// The answer to a `song sound`, made on the fetching thread: the bytes
+/// read and checked against their hash when they were not read already,
+/// then decoded for what the song says of them.
+fn sound_of(fetch: &Fetch) -> Result<Vec<String>, Vec<String>> {
+    let hex = &fetch.hex;
+    if !fetch.wanted.load(Ordering::SeqCst) {
+        return Err(vec![format!("nobody waits for blob {hex} any more")]);
+    }
+    let read;
+    let bytes: &[u8] = match &fetch.bytes {
+        Fetched::Read(blob) => blob,
+        Fetched::File(file) => {
+            let damaged = || vec![format!("{} is damaged", file.display())];
+            let size = std::fs::metadata(file).map_err(|_| damaged())?.len();
+            if size > oj_core::abi::MAX_BLOB as u64 {
+                return Err(damaged());
+            }
+            read = std::fs::read(file).map_err(|_| damaged())?;
+            if crate::hash::of(&read) != fetch.hash {
+                return Err(damaged());
+            }
+            &read
+        }
+    };
+    let kept = crate::timeline::kept(fetch.hash, "", bytes)
+        .map_err(|why| vec![format!("blob {hex} is no sound the song plays: {why}")])?;
+    Ok(vec![format!(
+        "sound {hex} frames={} rate={} channels={} peaks={}",
+        kept.frames,
+        kept.rate,
+        // More than two channels: the first two are played.
+        kept.channels.min(2),
+        Const::Text(kept.peaks)
+    )])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -6170,6 +6261,7 @@ mod tests {
                 hex: String::new(),
                 hash: [0; 32],
                 bytes: Fetched::Read(oj_core::Blob::from(Vec::new())),
+                sound: false,
                 cost,
                 wanted: flag,
             });

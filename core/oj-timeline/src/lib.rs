@@ -7,10 +7,12 @@
 //!
 //! - [`song`]: the song file beside a patch (`<patch>.song`), in the
 //!   core's op lines, with kinds of its own (`song`, `track`, `midi`,
-//!   `audio`, `note`, `clip`, `location`), checked by the core's compiler.
+//!   `audio`, `note`, `clip`, `location`, `automation`), checked by the
+//!   core's compiler.
 //! - [`conduct`]: the [`conduct::Conductor`], which follows the transport
 //!   and puts each track's notes, and its recorded sound, on their exact
-//!   frames.
+//!   frames, and gives the value each lane of automation has on the first
+//!   frame of a block, for the host to set on the input it moves.
 //! - [`KIND`]: the host kind `timeline.track`, the node of a patch that
 //!   plays one track. Its `notes` output is wired into an instrument, as a
 //!   `keys.in` is, so the patch keeps the routing and the song the music.
@@ -18,7 +20,11 @@
 //!   through it, and recorded while the track is armed and the timeline
 //!   records; its `start` and `stop` say where each pass begins and ends,
 //!   for an `audio.recorder` to record its sound, and its `audio` plays
-//!   the track's audio clips.
+//!   the track's audio clips. Its `gain`, `pan` and `muted` outputs give
+//!   the track's place in the mix, which the song keeps beside its mute and
+//!   solo, for the patch's own `audio.pan` and `audio.out` to apply; its
+//!   `level` is the gain, or 0 when the track is not heard, for an
+//!   `audio.gain` on the track's own sound before a bus other sounds share.
 //! - [`take`] and [`journal`]: what a recording put down, made into the
 //!   song pass by pass, and kept on disk as it comes so that a take
 //!   survives an engine that is killed.
@@ -36,7 +42,7 @@ pub mod journal;
 pub mod song;
 pub mod take;
 
-pub use conduct::{Conductor, Mark};
+pub use conduct::{Conductor, Mark, Mix};
 pub use song::Song;
 
 /// The manifest of `timeline.track`, the host kind that plays one track.

@@ -176,7 +176,10 @@ Zones appear only when they are **true**:
 `transportStore.toggleGlobalPause()`, so they can never disagree. What that MEANS is
 honest about the document: with a Song it plays and stops the song; without one it is the
 global hold for continuous sources (loopers), which stays separately reachable as
-*View → Pause loopers*.
+*View → Pause loopers*. On the core (`?core=1`) that item fires `pause` on every
+`audio.looper` of the served patch, and while the engine says one is held it reads
+*Resume loopers* and fires `play` on the held ones, which go on from where they were.
+It is not an edit, so it is not undone, as in the old app.
 
 **The `space` hint is conditional.** On the canvas, Space carries the transport only in
 config mode (modes 2–9 give it to the sustain pedal); on the piano roll it is not bound at

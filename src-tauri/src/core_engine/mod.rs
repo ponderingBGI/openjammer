@@ -643,6 +643,122 @@ pub async fn core_export_project(app: tauri::AppHandle) -> Result<Option<String>
     export_project(&patch, &into).map(|folder| Some(folder.display().to_string()))
 }
 
+/// The rendered file a page may have copied out: a file named by its hash
+/// (64 hex digits) directly in the served patch's folder of stored bytes,
+/// `<patch>.blobs`. Anything else is refused, so the page can copy nothing
+/// but a render (or another stored file) of the patch it is served.
+fn rendered_file(patch: &Path, file: &Path) -> Result<PathBuf, String> {
+    let mut blobs = patch.as_os_str().to_owned();
+    blobs.push(".blobs");
+    let blobs = std::fs::canonicalize(PathBuf::from(blobs))
+        .map_err(|_| "the patch has no folder of stored bytes".to_string())?;
+    let file = std::fs::canonicalize(file)
+        .map_err(|_| format!("there is no rendered file at {}", file.display()))?;
+    let named = file
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.len() == 64 && n.bytes().all(|b| b.is_ascii_hexdigit()));
+    if !named || file.parent() != Some(blobs.as_path()) || !file.is_file() {
+        return Err(format!(
+            "{} is not a file in the patch's folder of stored bytes",
+            file.display()
+        ));
+    }
+    Ok(file)
+}
+
+/// A rendered file's name as the save dialog offers it: no folders.
+fn save_name(name: &str) -> String {
+    let plain: String = name
+        .chars()
+        .filter(|c| !c.is_control() && !matches!(c, '/' | '\\' | ':'))
+        .collect();
+    let plain = plain.trim().trim_start_matches('.').to_string();
+    if plain.is_empty() {
+        "song.wav".into()
+    } else {
+        plain
+    }
+}
+
+/// Copy a song the served engine rendered (`rendered ... "<path>"`) to where
+/// the person chooses in the system's save dialog. Only a file of the served
+/// patch's `<patch>.blobs` folder is copied. The answer is the place it was
+/// copied to, or `None` when the person cancelled.
+#[tauri::command]
+pub async fn core_save_render(
+    app: tauri::AppHandle,
+    file: String,
+    name: String,
+) -> Result<Option<String>, String> {
+    let state = app
+        .try_state::<CoreState>()
+        .ok_or("the app is not in core mode")?;
+    let patch = state.served().ok_or("no project is served")?;
+    let from = rendered_file(&patch, Path::new(&file))?;
+    let name = save_name(&name);
+    let extension = Path::new(&name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("wav")
+        .to_string();
+    let start = state.documents.clone();
+    let ask = app.clone();
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        use tauri_plugin_dialog::DialogExt;
+        ask.dialog()
+            .file()
+            .set_title("Save the exported song")
+            .set_directory(start)
+            .set_file_name(name)
+            .add_filter(extension.to_uppercase(), &[extension.as_str()])
+            .blocking_save_file()
+            .and_then(|picked| picked.into_path().ok())
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    let Some(to) = picked else {
+        return Ok(None);
+    };
+    copy_render(&from, &to)?;
+    Ok(Some(to.display().to_string()))
+}
+
+/// Whether `to` names the file `from` is: the same path once resolved (for a
+/// file not made yet, its folder resolved and its name joined), or the same
+/// file under another name (a hard link), on Unix and Windows alike.
+fn same_file(from: &Path, to: &Path) -> bool {
+    let resolved = std::fs::canonicalize(to).ok().or_else(|| {
+        let folder = to
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        Some(std::fs::canonicalize(folder).ok()?.join(to.file_name()?))
+    });
+    let from_resolved = std::fs::canonicalize(from).unwrap_or_else(|_| from.to_path_buf());
+    if resolved.as_deref() == Some(from_resolved.as_path()) {
+        return true;
+    }
+    // The same file under another name (a hard link): its device and inode on
+    // Unix, its volume and file index on Windows. A place with no file yet is
+    // no link to it.
+    same_file::is_same_file(from, to).unwrap_or(false)
+}
+
+/// Copy a render to where the person chose. Copying a file onto itself would
+/// empty it (the copy truncates the place it writes to before it reads), and
+/// the render with it, so that is refused.
+fn copy_render(from: &Path, to: &Path) -> Result<(), String> {
+    if same_file(from, to) {
+        return Err(format!(
+            "{} is the rendered file itself: choose another place to save it",
+            to.display()
+        ));
+    }
+    std::fs::copy(from, to).map_err(|e| format!("could not copy to {}: {e}", to.display()))?;
+    Ok(())
+}
+
 /// Which project to serve next, as the page asks for it.
 #[derive(Debug, Clone, Copy, serde::Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
@@ -709,6 +825,68 @@ pub async fn core_project(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_file_of_the_patchs_stored_bytes_is_copied_out() {
+        let dir = std::env::temp_dir().join(format!("oj-save-render-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("song.oj.blobs")).unwrap();
+        let patch = dir.join("song.oj");
+        std::fs::write(&patch, "").unwrap();
+        let hash = "a".repeat(64);
+        let kept = dir.join("song.oj.blobs").join(&hash);
+        std::fs::write(&kept, b"RIFF").unwrap();
+        std::fs::write(dir.join("secret.txt"), b"no").unwrap();
+        std::fs::write(dir.join(&hash), b"no").unwrap();
+        assert_eq!(
+            rendered_file(&patch, &kept).unwrap(),
+            std::fs::canonicalize(&kept).unwrap()
+        );
+        // Not in the folder, not named by a hash, or leading out of it: refused.
+        assert!(rendered_file(&patch, &dir.join(&hash)).is_err());
+        assert!(rendered_file(&patch, &dir.join("secret.txt")).is_err());
+        let out = dir.join("song.oj.blobs").join("..").join("secret.txt");
+        assert!(rendered_file(&patch, &out).is_err());
+        assert!(rendered_file(&patch, &dir.join("song.oj.blobs")).is_err());
+        assert!(rendered_file(&dir.join("other.oj"), &kept).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_render_is_never_copied_onto_itself() {
+        let dir = std::env::temp_dir().join(format!("oj-copy-render-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("song.oj.blobs")).unwrap();
+        let from = dir.join("song.oj.blobs").join("b".repeat(64));
+        std::fs::write(&from, b"RIFF....WAVE").unwrap();
+        // The file itself, by another spelling of its path, and a hard link to it: refused, and kept whole.
+        let again = dir
+            .join("song.oj.blobs")
+            .join("..")
+            .join("song.oj.blobs")
+            .join("b".repeat(64));
+        assert!(copy_render(&from, &from).is_err());
+        assert!(copy_render(&from, &again).is_err());
+        let link = dir.join("linked.wav");
+        std::fs::hard_link(&from, &link).unwrap();
+        assert!(copy_render(&from, &link).is_err());
+        assert_eq!(std::fs::read(&from).unwrap(), b"RIFF....WAVE");
+        // Anywhere else, new or there already, it is copied.
+        let out = dir.join("First light.wav");
+        copy_render(&from, &out).unwrap();
+        assert_eq!(std::fs::read(&out).unwrap(), b"RIFF....WAVE");
+        std::fs::write(&out, b"old").unwrap();
+        copy_render(&from, &out).unwrap();
+        assert_eq!(std::fs::read(&out).unwrap(), b"RIFF....WAVE");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_save_dialog_offers_a_name_without_folders() {
+        assert_eq!(save_name("First light.flac"), "First light.flac");
+        assert_eq!(save_name("../../etc/passwd"), "etcpasswd");
+        assert_eq!(save_name("  "), "song.wav");
+    }
 
     #[test]
     fn the_engine_plays_on_the_default_card_unless_a_device_is_named() {

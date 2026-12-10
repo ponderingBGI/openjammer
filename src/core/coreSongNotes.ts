@@ -14,10 +14,7 @@ export const CORE_SONG_LACKS = {
     punch: 'This engine does not punch in and out: update it.',
     click: 'This engine has no click here: add an audio.click on the canvas, it follows the transport.',
     'count-in': 'This engine does not count in: update it.',
-    mixer: 'The mixer is not on the core yet: each track has its own audio.out on the canvas, with its volume.',
-    automation: 'Automation is not on the core yet.',
-    audio: 'Audio files cannot be put in the song on the core yet: record a track armed for audio instead.',
-    export: 'Exporting the song as sound is not on the core yet: File, Export keeps the patch and its song.',
+    envelope: 'A gain envelope drawn inside a clip is not on the core yet: set the clip\'s gain and fades instead.',
     instrument: 'Choose this track\'s instrument on the canvas: wire the notes of its timeline.track node to one.',
 } as const;
 

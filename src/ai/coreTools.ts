@@ -15,7 +15,11 @@
  *   under the scope `core`), and `watch` for a live value.
  * - The timeline tools go on through the arrangement store, which
  *   `coreSong.ts` keeps in step with the engine's song.
- * - `author_code_node` and `export_song` say why they are not offered here.
+ * - `export_song` asks the engine to render the song (`render song ...`, the
+ *   File ▸ Export dialog's request). The engine keeps the file only beside the
+ *   patch, in its folder of stored bytes: `outPath` is not used here, and the
+ *   answer says where the file lies.
+ * - `author_code_node` says why it is not offered here.
  *
  * Every tool call is async here: the engine answers over a socket.
  */
@@ -33,6 +37,9 @@ import { CORE_SONG_LACKS } from '../core/coreSongNotes';
 import { splitRef } from '../core/protocol';
 import { firstTransport } from '../core/coreTransport';
 import { gatherDiagnostics } from '../utils/diagnostics';
+import { exportForAgentOnCore } from '../components/Export/coreSongExport';
+import { safeExportFilename } from '../components/Export/exportSpec';
+import type { BounceSpec } from '../components/Export/types';
 import { applyToolCall, type AppliedToolResult, type DspNodeRegistrar } from './tools';
 import { createEnvPort } from './envAdapter';
 import { createArrangementPort } from './arrangementAdapter';
@@ -65,10 +72,44 @@ export const AUTHOR_ON_CORE =
     'The engine offers a page no way to write a kind.rs (a page may only edit the patch, its layout, its song and the patch inside a group), and letting one would let a page put code on the computer that then runs, so that is left for the owner to decide. ' +
     'Build what is asked from the kinds that exist (list_node_types); if none can do it, tell the person what kind is missing and that they can write it with `oj` (core/SKILL.md, "Writing a kind").';
 
-/** Why exporting the song as sound is not offered on the core yet (L18). */
-export const EXPORT_ON_CORE =
-    'Exporting the song as sound is not offered on the core yet. The engine renders a patch and its song offline with `oj render <patch> --seconds <n> --rate <hz> --out <file>.wav` (WAV only), but neither the page nor the desktop app can ask for that today. ' +
-    'File, Export keeps the patch and its song; tell the person that, or that they can run oj render themselves.';
+/** What `export_song` says on the core of an `outPath`: the engine writes nowhere but beside the patch. */
+export const EXPORT_PATH_ON_CORE = 'On the core the engine keeps the file beside the patch, in its folder of stored bytes; outPath is not used. The person saves a copy elsewhere with File, Export.';
+
+const RATES = new Set([44_100, 48_000, 88_200, 96_000]);
+
+/** `export_song` on the core: the song rendered by the engine, the same request as the Export dialog's. */
+async function exportSong(binding: CoreGraphBinding, args: Record<string, unknown>): Promise<AppliedToolResult> {
+    const sampleRate = Number(args.sampleRate ?? 48_000);
+    const bitDepth = String(args.bitDepth ?? '24');
+    const format = String(args.format ?? 'wav');
+    const tail = (args.tail ?? { mode: 'auto' }) as { mode?: string; seconds?: unknown };
+    if (!RATES.has(sampleRate)) return { ok: false, summary: `export_song: sampleRate is 44100, 48000, 88200 or 96000, not ${String(args.sampleRate)}.`, undo: NO_OP };
+    if (!['16', '24', '32f'].includes(bitDepth)) return { ok: false, summary: `export_song: bitDepth is 16, 24 or 32f, not ${bitDepth}.`, undo: NO_OP };
+    if (format !== 'wav' && format !== 'flac') return { ok: false, summary: `export_song: format is wav or flac, not ${format}.`, undo: NO_OP };
+    if (format === 'flac' && bitDepth === '32f') return { ok: false, summary: 'export_song: FLAC holds 16 or 24 bits, not 32-bit floats.', undo: NO_OP };
+    const seconds = Number(tail.seconds);
+    if (tail.mode === 'fixed' && !(Number.isFinite(seconds) && seconds >= 0)) return { ok: false, summary: 'export_song: a fixed tail needs seconds of 0 or more.', undo: NO_OP };
+    const spec: BounceSpec = {
+        sampleRate: sampleRate as BounceSpec['sampleRate'],
+        bitDepth: bitDepth as BounceSpec['bitDepth'],
+        format,
+        tail: tail.mode === 'fixed' ? { mode: 'fixed', seconds } : { mode: 'auto' },
+    };
+    const name = safeExportFilename(useArrangementStore.getState().arrangement?.name);
+    try {
+        const data = await exportForAgentOnCore({ session: binding.session, idle: binding.idle ? () => binding.idle() : undefined }, spec, name);
+        const notes = data.notes.length ? ` The engine said: ${data.notes.join(' ')}` : '';
+        const peak = Number.isFinite(data.maxSamplePeakDbfs) ? `${data.maxSamplePeakDbfs.toFixed(2)} dBFS` : 'silence';
+        return {
+            ok: true,
+            summary: `Exported the song: ${(data.frames / data.sampleRate).toFixed(2)} s, peak ${peak}, ${data.clippedSampleCount} clipped sample(s), at ${data.path}.${notes}${typeof args.outPath === 'string' && args.outPath ? ` ${EXPORT_PATH_ON_CORE}` : ''}`,
+            undo: NO_OP,
+            data,
+        };
+    } catch (error) {
+        return { ok: false, summary: `export_song: ${error instanceof Error ? error.message : String(error)}`, undo: NO_OP };
+    }
+}
 
 const registrarUnused: DspNodeRegistrar = { registerDspNode: () => NO_OP, registerCodeNode: () => NO_OP };
 
@@ -125,7 +166,7 @@ async function apply(call: AgentToolCall, binding: CoreGraphBinding): Promise<Ap
         case 'author_dsp_node':
             return { ok: false, summary: AUTHOR_ON_CORE, undo: NO_OP };
         case 'export_song':
-            return { ok: false, summary: EXPORT_ON_CORE, undo: NO_OP };
+            return exportSong(binding, args);
         case 'get_logs':
             // The engine's lines are in the same log, under the scope `core`.
             return applyToolCall(call, null as never, registrarUnused, undefined, createEnvPort());
@@ -530,38 +571,17 @@ function timeline(call: AgentToolCall, binding: CoreGraphBinding): AppliedToolRe
         }
     }
     if (call.name === 'describe_arrangement' && result.data && typeof result.data === 'object') {
-        result.data = { ...(result.data as object), core: { notOnTheCore: CORE_SONG_LACKS } };
+        result.data = { ...(result.data as object), core: { notOnTheCore: CORE_SONG_LACKS, automation: CORE_LANE_HINT } };
     }
     return result;
 }
 
-/** Timeline verbs and operations the song on the core does not hold: they would answer ok and change nothing that plays. */
+/** How an agent names what a lane moves on the core, said with every read of the song. */
+const CORE_LANE_HINT = 'A lane moves its track\'s gain (ref "<track ref>:output:gain", value in dB) or pan (ref "<track ref>:output:pan", -1..1), or one unwired number input of a node: ref "<node>.<port>" with param 0. Play sets the value on the first frame of each block, over the value set by hand; Off gives the input back. A wired input is not moved: the wire wins.';
+
+/** Timeline verbs the song on the core does not hold: they would answer ok and change nothing that plays. Every edit op is held. */
 const VERBS_NOT_ON_CORE: Record<string, string> = {
-    setTrackGain: CORE_SONG_LACKS.mixer,
-    setTrackPan: CORE_SONG_LACKS.mixer,
-    setClipGain: 'Clip gain is not on the core yet.',
-    setClipEnvelope: 'Clip envelopes are not on the core yet.',
-    setClipFade: 'Clip fades are not on the core yet.',
-    setClipFades: 'Clip fades are not on the core yet.',
-    addAutomationLane: CORE_SONG_LACKS.automation,
-    removeAutomationLane: CORE_SONG_LACKS.automation,
-    setAutomationPoint: CORE_SONG_LACKS.automation,
-    removeAutomationPoint: CORE_SONG_LACKS.automation,
-    setAutomationRange: CORE_SONG_LACKS.automation,
-    setAutomationLaneState: CORE_SONG_LACKS.automation,
-    setAutomationLaneTarget: CORE_SONG_LACKS.automation,
-    setAutomationLaneInterp: CORE_SONG_LACKS.automation,
-};
-const OPS_NOT_ON_CORE: Record<string, string> = {
-    setTrackGain: CORE_SONG_LACKS.mixer,
-    setTrackPan: CORE_SONG_LACKS.mixer,
-    setAutomationPoints: CORE_SONG_LACKS.automation,
-    moveAutomationPoints: CORE_SONG_LACKS.automation,
-    setAutomationRange: CORE_SONG_LACKS.automation,
-    thinAutomation: CORE_SONG_LACKS.automation,
-    addAutomationPoint: CORE_SONG_LACKS.automation,
-    addAutomationPoints: CORE_SONG_LACKS.automation,
-    setLaneState: CORE_SONG_LACKS.automation,
+    setClipEnvelope: CORE_SONG_LACKS.envelope,
 };
 
 /** Why an edit_timeline cannot be done on the core, for its first verb or op the song does not hold (inside a compound too), else null. */
@@ -575,12 +595,7 @@ function notOnTheCore(args: EditTimelineArgs | undefined): string | null {
         }
         return null;
     };
-    const fromVerbs = verb(args?.verbs);
-    if (fromVerbs) return fromVerbs;
-    for (const op of args?.ops ?? []) {
-        if (op && Object.hasOwn(OPS_NOT_ON_CORE, op.op)) return `${op.op}: ${OPS_NOT_ON_CORE[op.op]}`;
-    }
-    return null;
+    return verb(args?.verbs);
 }
 
 // ---- one run for the two ways a call arrives -----------------------------------

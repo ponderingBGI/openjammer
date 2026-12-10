@@ -5,7 +5,7 @@
  * `audio.string`: the keys sounding, and a voice's family), `audio.sample`
  * (the sample, dropped or chosen, and a missing one supplied), `audio.in`
  * (what the engine hears), `audio.recorder` (record, and the takes kept),
- * and `audio.looper` (where the loop is). A plugin kind has none: its editor,
+ * and `audio.looper` (where the loop is, and a mute for each layer). A plugin kind has none: its editor,
  * learn, its other parameters and a restart are part of its face
  * (`CorePluginFace.tsx`) and its header.
  *
@@ -16,11 +16,11 @@
  * as edits; a sample goes to the engine as a blob and the input names it.
  */
 
-import { memo, useEffect, useMemo, useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent } from 'react';
-import { Button, Callout, Chip, KeyTile, Select, WaveformView } from '@openjammer/oj-ui';
+import { memo, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { Button, Callout, Chip, DeviceSelect, IconButton, IconCheck, IconMute, IconSpeaker, KeyTile, List, ListRow, Meter, WaveformView, type DeviceSelectItem, type MeterHandle } from '@openjammer/oj-ui';
 import type { NodeData } from '../../engine/types';
 import { useCoreValue } from '../../core/useCoreValue';
-import { LOOPER_STATES, VOICE_FAMILIES } from '../../core/liveFaces';
+import { LOOPER_HELD, LOOPER_LAYERS, LOOPER_STATES, looperMute } from '../../core/liveFaces';
 import type { GraphNode } from '../../engine/types';
 import { pressKey, releaseKey, labelForKey, togglePlaying, toggleWebMidi, useCoreKeys, KEY_VELOCITY } from '../../core/coreKeys';
 import { useCoreLive } from '../../core/coreLiveStore';
@@ -31,19 +31,18 @@ import { loadSample, peaksOf, sampleProblem, type SampleLoad } from '../../core/
 import { useCoreRelink } from '../Dialogs/coreRelinkStore';
 import { noteName } from '../controls/noteNames';
 import { useGraphStore } from '../../store/graphStore';
+import { useHeld, useNotesFrom } from '../../core/useHeldKeys';
+import { changeAudio, listDevices, useCoreAudioSettings } from '../../core/coreAudioSettings';
+import { formatDb, meterScale } from '../../utils/meterScale';
 import { ControllerPanel } from './CoreControllerPanel';
+import { SamplerPanel } from './CoreSamplerPanel';
+import { VoicePicker } from './CoreVoicePicker';
+import './RecorderNode.css';
+import './MicrophoneNode.css';
 import './SamplerNode.css';
 import './CoreLiveFaces.css';
 
-const EMPTY: readonly number[] = [];
 const BLACK = new Set([1, 3, 6, 8, 10]);
-
-/** The keys a node sounds: this page's and everyone else's. */
-function useHeld(node: string): ReadonlySet<number> {
-    const mine = useCoreKeys((state) => state.down[node] ?? EMPTY);
-    const others = useCoreLive((state) => state.heldByOthers[node] ?? EMPTY);
-    return useMemo(() => new Set([...mine, ...others]), [mine, others]);
-}
 
 /**
  * Two octaves of piano from the octave the computer keys play. Pressing a key
@@ -139,13 +138,8 @@ const VOICES: Readonly<Record<string, number>> = { 'audio.poly': 8, 'audio.voice
 
 /** An instrument kind: the notes it sounds, from whatever plays into it. */
 export function VoicesPanel({ node, kind = 'audio.poly' }: { node: GraphNode; kind?: string }) {
-    const session = useCoreRuntime((state) => state.binding?.session);
     // The node whose notes come in: read off the patch, not a store subscription.
-    const from = useMemo(() => {
-        const from = session?.patch.wires.get(`${node.id}.notes`);
-        return from ? from.slice(0, from.lastIndexOf('.')) : null;
-        // eslint-disable-next-line react-hooks/exhaustive-deps -- the driven map changes when the wires into this node do
-    }, [session, node.data]);
+    const from = useNotesFrom(node.id, node.data);
     const held = useHeld(from ?? '');
     const keys = [...held].sort((a, b) => a - b);
     const most = VOICES[kind];
@@ -157,88 +151,242 @@ export function VoicesPanel({ node, kind = 'audio.poly' }: { node: GraphNode; ki
     </div>;
 }
 
-/** `audio.voice`: the family it plays, by name, over the notes it sounds. */
-export function VoicePanel({ node }: { node: GraphNode }) {
-    const updateNodeData = useGraphStore((state) => state.updateNodeData);
-    const data = node.data as Record<string, unknown>;
-    const family = Math.round(typeof data.family === 'number' ? data.family : 0);
-    const driven = 'family' in ((data.coreDriven ?? {}) as Record<string, string>);
-    return <div className="core-voice" onMouseDown={(event) => event.stopPropagation()}>
-        <Select
-            aria-label={`${node.id} family`}
-            value={String(family)}
-            disabled={driven}
-            title={driven ? 'A wire drives the family' : 'The voice it plays'}
-            onChange={(event) => updateNodeData<NodeData>(node.id, { family: Number(event.target.value) })}
-        >
-            {VOICE_FAMILIES.map((name, n) => <option key={name} value={n}>{name}</option>)}
-        </Select>
-        <VoicesPanel node={node} kind="audio.voice" />
+/** `audio.voice` and `audio.soundfont`: what it plays, by name, a picker for it, and the notes it sounds. */
+export function VoicePanel({ node, kind = 'audio.voice' }: { node: GraphNode; kind?: 'audio.voice' | 'audio.soundfont' }) {
+    return <div className="core-voice" data-core-live-panel={kind}>
+        <VoicePicker node={node} kind={kind} />
+        <VoicesPanel node={node} kind={kind} />
     </div>;
 }
 
-/** `audio.in`: what the engine hears, or how to make it hear. */
+/**
+ * `audio.in`: what comes in, on the old Microphone card's meter, and where
+ * from. The engine hears one input for the whole patch, as the old app's one
+ * microphone stream was; choosing it here moves the running engine to it
+ * (`audio input`), as the Audio settings do.
+ */
 export function InputPanel({ node }: { node: GraphNode }) {
+    const session = useCoreRuntime((state) => state.binding?.session ?? null);
     const input = useCoreLive((state) => state.input);
     const known = useCoreLive((state) => state.audioKnown);
-    const peak = Number(useCoreValue(`${node.id}.peak`) ?? 0);
-    return <div className="core-input" data-core-live-panel="audio.in">
-        {input
-            ? <>
-                <Chip>{input.device}</Chip>
-                <span className="core-input__meter" aria-label={`${node.id} level`} style={{ '--core-input-level': Math.min(1, Math.max(0, peak)) } as React.CSSProperties} />
-            </>
-            : <p className="core-play__note">{known ? 'The engine hears no input: serve the patch with --input default (or --input-file a.wav).' : 'Asking the engine what it hears…'}</p>}
+    const inputs = useCoreAudioSettings((state) => state.inputs);
+    const listed = useCoreAudioSettings((state) => state.listed);
+    const changing = useCoreAudioSettings((state) => state.changing === 'input');
+    const refused = useCoreAudioSettings((state) => state.refused);
+    const [open, setOpen] = useState(false);
+    const [asked, setAsked] = useState(false);
+    const meter = useRef<MeterHandle>(null);
+    const readout = useRef<HTMLSpanElement>(null);
+    const hub = useCoreRuntime((state) => state.hub);
+    // The level and its dB on the app's one scale, with no React work per value.
+    useEffect(() => {
+        if (!hub) return undefined;
+        let said = '';
+        const show = (value: string | undefined) => {
+            const level = Number(value ?? 0);
+            meter.current?.setSignal(meterScale(level));
+            const text = formatDb(level);
+            if (text === said || !readout.current) return;
+            said = text;
+            readout.current.textContent = text;
+        };
+        show(hub.get(`${node.id}.peak`));
+        return hub.subscribe(`${node.id}.peak`, show);
+    }, [hub, node.id]);
+    useEffect(() => {
+        if (session && !listed) void listDevices(session);
+    }, [session, listed]);
+    const current = inputs.find((device) => device.current)?.name ?? input?.device ?? 'off';
+    // What the engine hears may be no listed device (a file played as the input).
+    const heard = input?.device;
+    const items = useMemo<DeviceSelectItem[]>(() => [
+        { id: 'off', label: 'No input' },
+        ...inputs.map((device) => ({ id: device.name, label: device.name })),
+        ...(heard && !inputs.some((device) => device.name === heard) ? [{ id: heard, label: heard }] : []),
+    ], [inputs, heard]);
+    const choose = (name: string) => {
+        setOpen(false);
+        setAsked(true);
+        void changeAudio(session, 'input', name);
+    };
+    return <div className="core-input" data-core-live-panel="audio.in" onMouseDown={(event) => event.stopPropagation()}>
+        <div className={`mic-stage core-input__stage${input ? '' : ' is-muted'}`}>
+            <div className="mic-level">
+                <Meter ref={meter} bars={12} height={36} barWidth={5} label={`${node.id} input level`} />
+                <span ref={readout} className="oj-node__readout mic-db">-∞ dB</span>
+            </div>
+        </div>
+        <div className="mic-route" title={!input && known ? (listed && inputs.length === 0 ? 'The engine’s computer has no sound input' : 'The engine hears no input: choose one') : 'The one input the engine hears, for the whole patch'}>
+            <DeviceSelect
+                items={items}
+                value={input ? current : 'off'}
+                open={open}
+                onToggle={() => setOpen((was) => !was)}
+                onSelect={choose}
+                ariaLabel={`${node.id} input device`}
+                placeholder={known ? 'No input' : '…'}
+                disabled={!session || changing || (listed && inputs.length === 0)}
+            />
+            {input && input.latencyMs > 0 && <div className="oj-node__meta"><Chip tone={input.latencyMs <= 12 ? 'success' : 'neutral'} title="How late the input reaches the engine">{`${Math.round(input.latencyMs)} ms in`}</Chip></div>}
+            {asked && refused && !changing && <p className="core-play__note core-play__note--problem" role="alert">{refused}</p>}
+        </div>
     </div>;
 }
 
-/** `audio.recorder`: record while held open, and the takes it kept beside the patch. */
+/** `m:ss`, the one time format on the Recorder card. */
+function formatClock(seconds: number): string {
+    const safe = Number.isFinite(seconds) && seconds > 0 ? seconds : 0;
+    return `${Math.floor(safe / 60)}:${Math.floor(safe % 60).toString().padStart(2, '0')}`;
+}
+
+/**
+ * `audio.recorder`: the old Recorder card. The clock is the take's length as
+ * the engine says it; Record and Stop fire `start` and `stop`, which is a
+ * performer's gesture and not an edit (nothing goes into undo, and the patch
+ * keeps no "recording" in its file). Each take the engine kept beside the
+ * patch is listed, and is dragged out as the bytes it is: onto the canvas as
+ * a sample player, onto a sampler, onto a track.
+ */
 export function RecorderPanel({ node }: { node: GraphNode }) {
-    const updateNodeData = useGraphStore((state) => state.updateNodeData);
+    const session = useCoreRuntime((state) => state.binding?.session);
     const data = node.data as Record<string, unknown>;
     const driven = (data.coreDriven ?? {}) as Record<string, string>;
-    const open = typeof data.gate === 'number' && data.gate >= 0.5;
     const recording = Number(useCoreValue(`${node.id}.recording`) ?? 0) >= 0.5;
+    const length = Number(useCoreValue(`${node.id}.length`) ?? 0);
     const takes = useCoreLive((state) => state.takes[node.id] ?? EMPTY_TAKES);
-    const triggered = 'start' in driven || 'stop' in driven;
-    return <div className="core-recorder" data-core-live-panel="audio.recorder" onMouseDown={(event) => event.stopPropagation()}>
-        <div className="core-play__bar">
-            <Button
-                variant={open ? 'primary' : 'secondary'}
-                aria-pressed={open}
-                disabled={'gate' in driven}
-                title={'gate' in driven ? `The gate is driven by ${driven.gate}` : open ? 'Stop the take' : 'Record until pressed again (holds the gate open)'}
-                onClick={() => updateNodeData<NodeData>(node.id, { gate: open ? 0 : 1 })}
-            >
-                {open ? 'Stop' : 'Record'}
-            </Button>
-            <output className="core-play__state" aria-live="polite">{recording ? 'Recording' : triggered ? 'Waits for start' : 'Ready'}</output>
+    const [said, setSaid] = useState<string | null>(null);
+    const fed = 'audio' in driven;
+    const press = () => {
+        if (!session) return;
+        setSaid(null);
+        const port = recording ? 'stop' : 'start';
+        void session.fire(`${node.id}.${port}`).then((answer) => {
+            if (!answer.ok && !answer.gone) setSaid(answer.reasons.join('; ') || `the engine refused to ${port}`);
+        });
+    };
+    return <div className="core-recorder recorder-node" data-core-live-panel="audio.recorder" onMouseDown={(event) => event.stopPropagation()} onKeyDown={(event) => {
+        if (event.target instanceof HTMLButtonElement && (event.key === ' ' || event.key === 'Enter')) event.stopPropagation();
+    }}>
+        <div className={`recorder-clock${recording ? ' is-recording' : ''}`}>
+            <output className="recorder-clock__time" aria-label={`${node.id} take length`} aria-live="off">{formatClock(recording || takes.length ? length : 0)}</output>
         </div>
-        {takes.length > 0 && <ul className="core-recorder__takes" aria-label={`${node.id} takes`}>
-            {[...takes].reverse().slice(0, 3).map((take) => {
+        <Button
+            variant={recording ? 'node' : 'danger'}
+            className="recorder-arm"
+            aria-pressed={recording}
+            disabled={!session}
+            title={recording ? 'End the take' : fed ? `Record what reaches ${node.id} until Stop, or until its seconds run out` : 'Wire sound into its audio input, then Record'}
+            onClick={press}
+        >
+            {recording ? 'Stop' : 'Record'}
+        </Button>
+        {said && <p className="core-play__note core-play__note--problem" role="alert">{said}</p>}
+        {takes.length > 0 && <List aria-label={`${node.id} takes`} className="recorder-takes">
+            {takes.map((take, index) => {
                 const ref = parseBlobRef(take.constant);
-                return <li key={take.constant} title={`${take.constant}: set an input to it to keep the take in the patch`}>
-                    <span>{ref?.name || 'take'}</span>
-                    <span>{take.seconds.toFixed(2)} s</span>
-                </li>;
+                return <ListRow
+                    key={take.constant}
+                    className="core-recorder__take"
+                    draggable
+                    onDragStart={(event) => {
+                        event.dataTransfer.setData(BLOB_DRAG_TYPE, take.constant);
+                        event.dataTransfer.effectAllowed = 'copy';
+                    }}
+                    title={`${ref?.name || 'take'}: drag it onto the canvas, a sampler or a track to play it`}
+                    actions={<span className="recorder-saved" title="Kept beside the patch, and in the library">
+                        <IconCheck size={14} aria-hidden="true" />
+                    </span>}
+                >
+                    <span className="recorder-take__name">Take {index + 1}</span>
+                    <span className="recorder-take__length">{formatClock(take.seconds)}</span>
+                </ListRow>;
             })}
-        </ul>}
+        </List>}
     </div>;
 }
 
 const EMPTY_TAKES: readonly { constant: string; seconds: number }[] = [];
 
-/** `audio.looper`: where the loop stands and how far round it is. */
+/** What the looper's state chip is tinted with: a take being made, a loop held, or neither. */
+function looperTone(state: number): 'danger' | 'warning' | 'neutral' {
+    if (state === 1 || state === 2 || state === 4) return 'danger';
+    return state === LOOPER_HELD ? 'warning' : 'neutral';
+}
+
+/**
+ * One layer of a looper and its mute. A mute is the layer's `mute<n>` input,
+ * so a press is an edit, undone like any other; a mute a wire drives says by
+ * what, and shows what the wire brings. A muted number with no layer yet is
+ * listed too: the next layer of that number comes in muted.
+ */
+const LooperLayer = memo(function LooperLayer({ node, n, recorded, set, from }: { node: string; n: number; recorded: boolean; set: boolean; from: string | undefined }) {
+    const updateNodeData = useGraphStore((state) => state.updateNodeData);
+    const brought = useCoreValue(from ?? null);
+    const muted = from ? Number(brought ?? 0) >= 0.5 : set;
+    const name = `Layer ${n}`;
+    return <ListRow
+        role="listitem"
+        className={`core-looper__layer${muted ? ' is-muted' : ''}${recorded ? '' : ' is-empty'}`}
+        data-looper-layer={n}
+        aria-label={`${name}${muted ? ', muted' : ''}${recorded ? '' : ', not recorded yet'}`}
+        actions={<IconButton
+            variant="ghost"
+            className="core-looper__mute"
+            label={muted ? `Unmute ${name}` : `Mute ${name}`}
+            aria-pressed={muted}
+            disabled={Boolean(from)}
+            title={from ? `Muted by ${from}` : muted ? `Unmute ${name}` : `Mute ${name}`}
+            onClick={() => updateNodeData<NodeData>(node, { [looperMute(n)]: muted ? 0 : 1 })}
+            icon={muted ? <IconMute size={13} /> : <IconSpeaker size={13} />}
+        />}
+    >
+        <span className="core-looper__name">{name}</span>
+        {from ? <span className="core-looper__from">← {from}</span> : !recorded && <span className="core-looper__from">next take</span>}
+    </ListRow>;
+});
+
+/** `audio.looper`: where the loop stands and how far round it is, and its layers, each with a mute. */
 export function LooperPanel({ node }: { node: GraphNode }) {
+    const updateNodeData = useGraphStore((state) => state.updateNodeData);
     const state = Math.round(Number(useCoreValue(`${node.id}.state`) ?? 0));
     const position = Number(useCoreValue(`${node.id}.position`) ?? 0);
-    const driven = ((node.data as Record<string, unknown>).coreDriven ?? {}) as Record<string, string>;
-    const wired = ['record', 'play', 'stop', 'clear', 'undo'].filter((port) => port in driven);
-    return <div className="core-looper" data-core-live-panel="audio.looper">
+    const layers = Math.min(LOOPER_LAYERS, Math.max(0, Math.round(Number(useCoreValue(`${node.id}.layers`) ?? 0))));
+    const data = node.data as Record<string, unknown>;
+    const driven = (data.coreDriven ?? {}) as Record<string, string>;
+    const wired = ['record', 'play', 'stop', 'pause', 'clear', 'undo'].filter((port) => port in driven);
+    const set = (n: number) => Number(data[looperMute(n)] ?? 0) >= 0.5;
+    // Every layer recorded, and past them every number muted or wired that a next take would come in under.
+    const numbers = Array.from({ length: LOOPER_LAYERS }, (_, i) => i + 1);
+    const shown = Math.max(layers, ...numbers.filter((n) => set(n) || looperMute(n) in driven));
+    const own = numbers.filter((n) => n <= layers && !(looperMute(n) in driven));
+    const allMuted = own.length > 0 && own.every(set);
+    // The button moves the mutes it owns; a layer a wire mutes is the wire's, and the label says so.
+    const wiredLayer = numbers.some((n) => n <= layers && looperMute(n) in driven);
+    const bulk = `${allMuted ? 'Unmute' : 'Silence'} every layer${wiredLayer ? ' no wire mutes' : ''}`;
+    // One edit for every layer, so one undo puts them all back.
+    const silenceAll = () => updateNodeData<NodeData>(node.id, Object.fromEntries(own.map((n) => [looperMute(n), allMuted ? 0 : 1])));
+    // Space and Enter on a focused control press it, and stay off the canvas keymap.
+    const keepActivation = (event: KeyboardEvent<HTMLDivElement>) => {
+        if (event.target instanceof HTMLButtonElement && (event.key === ' ' || event.key === 'Enter')) event.stopPropagation();
+    };
+    return <div className="core-looper" data-core-live-panel="audio.looper" onMouseDown={(event) => event.stopPropagation()} onKeyDown={keepActivation}>
         <div className="core-play__bar">
-            <Chip>{LOOPER_STATES[state] ?? `state ${state}`}</Chip>
+            <Chip tone={looperTone(state)}>{LOOPER_STATES[state] ?? `state ${state}`}</Chip>
             <span className="core-looper__ring" aria-label={`${node.id} position`} style={{ '--core-looper-at': Math.min(1, Math.max(0, position)) } as React.CSSProperties} />
+            <IconButton
+                variant="node"
+                className="core-looper__silence"
+                label={bulk}
+                title={bulk}
+                aria-pressed={allMuted}
+                disabled={!own.length}
+                onClick={silenceAll}
+                icon={allMuted ? <IconMute size={16} /> : <IconSpeaker size={16} />}
+            />
         </div>
+        {shown > 0 && <List className="core-looper__layers" aria-label={`${node.id} layers`}>
+            {numbers.slice(0, shown).map((n) => <LooperLayer key={n} node={node.id} n={n} recorded={n <= layers} set={set(n)} from={driven[looperMute(n)]} />)}
+        </List>}
         <p className="core-play__note">{wired.length ? `Played by ${wired.map((port) => `${port} ← ${driven[port]}`).join(', ')}` : 'Press record below, or wire a pulse or a controller into it'}</p>
     </div>;
 }
@@ -363,12 +511,13 @@ export function CoreLivePanel({ kind, node, plugin = false }: { kind: string; no
         case 'midi.in':
             return <PlayPanel node={node} kind={kind} />;
         case 'audio.poly':
-        case 'audio.sampler':
-        case 'audio.soundfont':
         case 'audio.string':
             return <VoicesPanel node={node} kind={kind} />;
+        case 'audio.sampler':
+            return <SamplerPanel node={node}><VoicesPanel node={node} kind={kind} /></SamplerPanel>;
         case 'audio.voice':
-            return <VoicePanel node={node} />;
+        case 'audio.soundfont':
+            return <VoicePanel node={node} kind={kind} />;
         case 'audio.sample':
             return <SamplePanel node={node} />;
         case 'audio.in':

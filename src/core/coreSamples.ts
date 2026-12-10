@@ -15,6 +15,7 @@ import type { CoreGraphBinding } from './coreGraph';
 import type { CoreSession } from './CoreSession';
 import { BLOB_MAX, blobName, parseBlobRef, sha256Hex, type MissingBlob } from './coreLive';
 import { refreshMissing, useCoreLive } from './coreLiveStore';
+import { wavRoot } from './coreSampler';
 
 /** Where a load stands, for the face. */
 export type SampleLoad =
@@ -44,7 +45,8 @@ export function readWav(bytes: Uint8Array): Wav | string {
         const id = tag(at);
         const size = view.getUint32(at + 4, true);
         const body = at + 8;
-        if (id === 'fmt ' && size >= 16) {
+        // A chunk that says it is longer than what is left is not read past the end.
+        if (id === 'fmt ' && size >= 16 && body + size <= bytes.length) {
             let format = view.getUint16(body, true);
             // WAVE_FORMAT_EXTENSIBLE: the real format is the first word of the sub-format.
             if (format === 0xfffe && size >= 26) format = view.getUint16(body + 24, true);
@@ -135,23 +137,34 @@ export async function fetchBlob(session: CoreSession, hash: string): Promise<Uin
     return bytes;
 }
 
-const shapes = new Map<string, Promise<Shape | null>>();
+/** What a page knows of a sample from its bytes: its shape, and the root note its `smpl` chunk names. */
+export interface SampleInfo {
+    shape: Shape;
+    root: number | null;
+}
 
-/** The shape of the sample a hash names, from the bytes the engine holds (`fetch`), once per hash. */
-export function peaksOf(session: CoreSession, hash: string): Promise<Shape | null> {
-    let found = shapes.get(hash);
+const infos = new Map<string, Promise<SampleInfo | null>>();
+
+/** A sample's shape and root, from the bytes the engine holds (`fetch`), once per hash. */
+export function sampleInfoOf(session: CoreSession, hash: string): Promise<SampleInfo | null> {
+    let found = infos.get(hash);
     if (!found) {
         found = fetchBlob(session, hash).then((bytes) => {
             if (!bytes) {
-                shapes.delete(hash);
+                infos.delete(hash);
                 return null;
             }
             const wav = readWav(bytes);
-            return typeof wav === 'string' ? null : shapeOf(wav);
+            return typeof wav === 'string' ? null : { shape: shapeOf(wav), root: wavRoot(bytes) };
         });
-        shapes.set(hash, found);
+        infos.set(hash, found);
     }
     return found;
+}
+
+/** The shape of the sample a hash names, from the bytes the engine holds (`fetch`), once per hash. */
+export function peaksOf(session: CoreSession, hash: string): Promise<Shape | null> {
+    return sampleInfoOf(session, hash).then((info) => info?.shape ?? null);
 }
 
 /** What to say on a node whose sample is missing. */
@@ -219,7 +232,7 @@ export async function loadBlob(binding: CoreGraphBinding, nodeId: string, port: 
     }
     if (bytes.length > BLOB_MAX) return refuse(`${file.name} is larger than a blob may be (256 MiB) once written as WAV`);
     const hash = await sha256Hex(bytes);
-    if (wav) shapes.set(hash, Promise.resolve(shapeOf(wav)));
+    if (wav) infos.set(hash, Promise.resolve({ shape: shapeOf(wav), root: wavRoot(bytes) }));
     report({ stage: 'sending', name: file.name });
     const session = binding.session;
     // The same bytes as the input names: they are supplied, and keep their name.

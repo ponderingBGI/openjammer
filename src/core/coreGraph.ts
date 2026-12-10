@@ -188,16 +188,24 @@ export interface CoreGraphBinding {
     /** Resolves once every asked edit has been answered and the store shows the result. */
     idle(): Promise<void>;
     /**
-     * Set one input to a constant as written (`blob:<hash>:kick.wav`), as one
-     * step of undo. Resolves to whether the engine took it.
+     * Set one input to a constant as written (`blob:<hash>:kick.wav`), or with
+     * `null` return it to the kind's default (`unset`), as one step of undo.
+     * Resolves to whether the engine took it.
      */
-    setInput(nodeId: string, port: string, constant: string, label?: string): Promise<boolean>;
+    setInput(nodeId: string, port: string, constant: string | null, label?: string): Promise<boolean>;
     /**
      * Ask for ops (patch lines, and layout lines prefixed `layout `) one at a
      * time, keeping each the engine takes, as ONE step of undo: an import.
      * Resolves to the lines it refused, with its reasons.
      */
     applyEach(lines: readonly string[], label: string): Promise<Array<{ line: string; why: string }>>;
+    /**
+     * The ids at the top of the patch that edits on their way have claimed
+     * (a node being added, a group being made), not in {@link model} until
+     * the engine answers them. A plan that makes nodes checks these with the
+     * model, in the same turn it asks for them (see `importIntoCore`).
+     */
+    claimed(): ReadonlySet<string>;
     /**
      * Ask for ops at the top of the patch (patch lines, and layout lines
      * prefixed `layout `) as ONE edit: all of them or none, and one step of
@@ -517,6 +525,8 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     const guardModel = (): GuardModel => ({
         patch: session.patch,
         layout: session.layout,
+        // A song the file changed under, not read again yet, is not one to check an undo against.
+        ...(session.songCurrent ? { song: session.song } : {}),
         insides: session.insides,
         kinds: session.kinds,
         told: (what) => session.toldOf(what),
@@ -686,7 +696,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     const readBeforeMoving = (reads: string[]) => {
         readingFirst = true;
         readFirst = true;
-        void Promise.all(reads.map((what) => (what.startsWith('inside ') ? session.readInside(what.slice('inside '.length)) : session.loadKinds())))
+        void Promise.all(reads.map((what) => (what.startsWith('inside ') ? session.readInside(what.slice('inside '.length)) : what === 'song' ? session.loadSong() : session.loadKinds())))
             .catch(() => undefined)
             .then(settleNoted)
             .finally(() => {
@@ -1262,7 +1272,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                         refuse('the inside of this group is not read yet: try again in a moment', nodeId);
                         return [];
                     }
-                    return scopedLines(level.kind, [`set ${local}.${port} ${constant}`]);
+                    return scopedLines(level.kind, [constant === null ? `unset ${local}.${port}` : `set ${local}.${port} ${constant}`]);
                 };
                 enqueue({ build, record: true, label, after: (ok) => resolve(ok && !lost) });
             });
@@ -1305,6 +1315,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             await this.idle();
             return !detached && done;
         },
+        claimed: () => reserved,
         applyEach(lines, label) {
             const refused: Array<{ line: string; why: string }> = [];
             for (const line of lines) {

@@ -25,20 +25,44 @@
  * `took` line, which gets one undo step here. The click and the count-in are
  * the transport's, heard through `audio.click` nodes this page makes once.
  *
- * What the song does not hold yet is not offered on the core (the mixer,
- * automation, audio files brought in from outside): see `CORE_SONG_LACKS`.
+ * A clip's gain and fades are the song's (`gain`, `fade_in`, `fade_out` and
+ * their curves), which the engine plays on a clip of sound. A sound file
+ * dropped on a track is kept beside the patch as the library keeps one, read
+ * by the engine for its length and picture (`song sound <hash>`), and put in
+ * the song as an `audio` source and a clip of it: one step of undo.
+ *
+ * The mix is the song's too: a track's `gain`, `pan`, `mute` and `solo`,
+ * which its `timeline.track` node gives on to the strip its sound goes
+ * through on the canvas (an `audio.pan` and an `audio.out`); a fader or a
+ * pan being dragged is sent as it moves, and is one step of undo when let
+ * go. See `coreMixer.ts`.
+ *
+ * Automation is the song's: each lane of a track is an `automation` node,
+ * which the engine plays on the input it moves (see `coreAutomation.ts`).
+ * Drawing, moving or deleting points, switching a lane Off or Play, Step or
+ * Linear, and choosing what it moves are the arrangement's verbs, one step of
+ * undo per gesture, sent once the gesture is let go.
+ *
+ * What the song does not hold yet is not offered on the core (a gain
+ * envelope in a clip): see `CORE_SONG_LACKS`.
  */
 
 import { setSongTransportDriver, songTransportDriven, useArrangementStore, type SongTransportDriver } from '../store/arrangementStore';
 import { buildTempoMap, tickToSample } from '../song/tempoMap';
-import type { Arrangement, ArrangementClip, ArrangementTrack, AudioSource, Location, LocationKind, MidiSource, Source } from '../song/types';
+import type { Arrangement, ArrangementClip, ArrangementTrack, AudioSource, AutomationLane, ClipFade, FadeShape, Location, LocationKind, MidiSource, Source } from '../song/types';
 import type { CoreAnswer, CoreSession } from './CoreSession';
 import { cloneDoc, emptyDoc, formatNumber, parseConst, quoteText, splitRef, type CoreConst, type CoreDoc, type CoreNode } from './protocol';
 import { firstTransport, isRolling, parseTransportLine, TRANSPORT_KIND, type CoreTransportStatus } from './coreTransport';
 import { useCoreRuntime } from './coreRuntime';
+import { EditLog, setSongQueue } from './coreSongQueue';
 import { arrangementId, CORE_SONG_LACKS, followedNames, idOfName, setSongNames, songId, songIds, songNames, type SongNames } from './coreSongNotes';
 import { useHistoryStore } from '../store/historyStore';
 import { trackRecordKind } from '../song/recording';
+import { addToLibrary } from './coreLibrary';
+import { blobName, parseBlobRef } from './coreLive';
+import { attachCoreMixerLevels, dbFromGain, gainFromDb, mixChanged, onlyLevelsMoved, stripLines, STRIP_PAN_KIND } from './coreMixer';
+import { coreTrackParams, laneRef, laneRefsToFollow, laneSets, mixLanesChanged, readPoints } from './coreAutomation';
+import { setTrackParamSource, trackParamsChanged } from '../song/automation';
 
 /** The host kind that plays one track of the song. */
 export const TRACK_KIND = 'timeline.track';
@@ -91,10 +115,12 @@ export function songHeader(song: CoreDoc): string | undefined {
 /**
  * The song an arrangement shows, as the engine keeps it: a `song` node,
  * tracks, MIDI sources with their notes, the recorded sounds the engine
- * named (`audio`, with their `blob:` constant), clips and locations. An
- * audio source the core has no bytes of (no `blob`), and clips of it, track
- * gain and pan, automation and clip fades are not written: the song does
- * not hold them yet.
+ * named (`audio`, with their `blob:` constant), clips with their gain and
+ * fades, locations, and each track's lanes of automation. A track's mix is
+ * written as its `gain` (linear) and `pan`, beside its `mute` and `solo`. An
+ * audio source the core has no bytes of (no `blob`), and clips of it, a lane
+ * whose target the song cannot name, and a clip's gain envelope are not
+ * written: the song does not hold them.
  *
  * `names` are the names the engine's song gives nodes otherwise than
  * {@link songId} would write them, and `header` the id of its `song` node:
@@ -140,6 +166,7 @@ export function songFromArrangement(arr: Arrangement, names?: SongNames, header?
             ['order', int(order)],
             ['mute', track.mute ? '1' : null],
             ['solo', track.solo ? '1' : null],
+            ...trackMix(track),
         ]));
         track.clips.forEach((clip, index) => {
             if (!midi.has(clip.sourceId)) return;
@@ -152,7 +179,12 @@ export function songFromArrangement(arr: Arrangement, names?: SongNames, header?
                 ['mute', clip.mute ? '1' : null],
                 ['name', clip.name ? quoteText(clip.name) : null],
                 ['layer', clip.layerIndex ? formatNumber(clip.layerIndex) : null],
+                ...clipShape(clip),
             ]));
+        });
+        (track.automation ?? []).forEach((lane, index) => {
+            const sets = laneSets(lane, id);
+            if (sets) doc.nodes.set(nameOf(lane.id ?? `${track.id ?? track.ref}.a${index}`), node('automation', sets));
         });
     });
     (arr.locations ?? []).forEach((location, index) => {
@@ -170,6 +202,39 @@ export function songFromArrangement(arr: Arrangement, names?: SongNames, header?
     const body = [...doc.nodes];
     doc.nodes = new Map([[head, node('song', [['name', quoteText(arr.name ?? '')], ['ppq', int(arr.ppq ?? PPQ)]])], ...body]);
     return doc;
+}
+
+/** A track's gain and pan as the song's `track` inputs: unity and the middle are not written. */
+function trackMix(track: ArrangementTrack): Array<[string, string | null]> {
+    const gain = track.gainDb === undefined ? 1 : gainFromDb(track.gainDb);
+    const pan = track.pan === undefined || !Number.isFinite(track.pan) ? 0 : Math.max(-1, Math.min(1, track.pan));
+    return [['gain', gain !== 1 ? formatNumber(gain) : null], ['pan', pan !== 0 ? formatNumber(pan) : null]];
+}
+
+/** The most a clip's gain may be in the song: four times (+12 dB). */
+export const CLIP_GAIN_MAX = 4;
+
+const FADE_SHAPES = new Set<FadeShape>(['linear', 'constantPower', 'fast', 'slow', 'symmetric']);
+
+/** A clip's gain and fades as the song's `clip` inputs: what is as it would be without them is not written. */
+function clipShape(clip: ArrangementClip): Array<[string, string | null]> {
+    const length = Math.max(0, clip.lengthTick);
+    const gain = clip.gain === undefined || !Number.isFinite(clip.gain) ? 1 : Math.max(0, Math.min(CLIP_GAIN_MAX, clip.gain));
+    const fade = (edge: ClipFade | undefined, port: string): Array<[string, string | null]> => {
+        const ticks = Math.max(0, Math.min(length, Math.round(edge?.lengthTick ?? 0)));
+        if (!ticks) return [];
+        const shape = edge?.shape && edge.shape !== 'linear' && FADE_SHAPES.has(edge.shape) ? quoteText(edge.shape) : null;
+        return [[port, int(ticks)], [`${port}_curve`, shape]];
+    };
+    return [['gain', gain !== 1 ? formatNumber(gain) : null], ...fade(clip.fadeIn, 'fade_in'), ...fade(clip.fadeOut, 'fade_out')];
+}
+
+/** A fade as the song's clip `n` says it, if it has one. */
+function fadeOf(n: CoreNode, port: string): ClipFade | undefined {
+    const ticks = num(n, port, 0);
+    if (!(ticks > 0)) return undefined;
+    const curve = text(n, `${port}_curve`) as FadeShape;
+    return FADE_SHAPES.has(curve) && curve !== 'linear' ? { lengthTick: ticks, shape: curve } : { lengthTick: ticks };
 }
 
 function read(n: CoreNode, port: string): CoreConst | undefined {
@@ -265,6 +330,10 @@ export function arrangementFromSong(song: CoreDoc, context: SongContext, keep?: 
         if (color) track.color = color;
         if (num(n, 'mute', 0) >= 0.5) track.mute = true;
         if (num(n, 'solo', 0) >= 0.5) track.solo = true;
+        const gain = num(n, 'gain', 1);
+        if (gain !== 1) track.gainDb = dbFromGain(gain);
+        const pan = Math.max(-1, Math.min(1, num(n, 'pan', 0)));
+        if (pan !== 0) track.pan = pan;
         return track;
     });
     tracks.sort((a, b) => a.order - b.order || (a.id! < b.id! ? -1 : 1));
@@ -282,9 +351,27 @@ export function arrangementFromSong(song: CoreDoc, context: SongContext, keep?: 
         if (name) clip.name = name;
         const layer = num(n, 'layer', 0);
         if (layer > 0) clip.layerIndex = layer;
+        const gain = num(n, 'gain', 1);
+        if (gain !== 1) clip.gain = gain;
+        const fadeIn = fadeOf(n, 'fade_in');
+        if (fadeIn) clip.fadeIn = fadeIn;
+        const fadeOut = fadeOf(n, 'fade_out');
+        if (fadeOut) clip.fadeOut = fadeOut;
         track.clips.push(clip);
     }
     for (const track of tracks) track.clips.sort((a, b) => a.startTick - b.startTick || (a.id! < b.id! ? -1 : 1));
+    // Lanes, in the order of their ids: the song keeps no other.
+    for (const [id, n] of of('automation').sort(([a], [b]) => (a < b ? -1 : 1))) {
+        const track = byId.get(text(n, 'track'));
+        const target = text(n, 'target');
+        const points = readPoints(text(n, 'points'));
+        // A lane whose points the page cannot read is not shown, and so is kept as it is (see hiddenNodes).
+        if (!track || !target || !points) continue;
+        const lane: AutomationLane = { id: idOf(id), ref: laneRef(target, track), param: 0, points };
+        if (text(n, 'state') === 'Off') lane.state = 'Off';
+        if (text(n, 'interp') === 'Linear') lane.interp = 'Linear';
+        (track.automation ??= []).push(lane);
+    }
     const locations: Location[] = of('location').filter(([, n]) => LOCATION_KINDS.has(text(n, 'type') as LocationKind)).map(([id, n]) => {
         const kind = text(n, 'type') as LocationKind;
         const location: Location = { id: idOf(id), name: text(n, 'name'), kind, startTick: num(n, 'at', 0) };
@@ -314,7 +401,9 @@ export function arrangementFromSong(song: CoreDoc, context: SongContext, keep?: 
 /**
  * The nodes of a song that the arrangement does not show, by id: a kind it
  * does not know, a note whose `of` names no `midi` node, a clip whose track
- * or source is not there, and a location of a type it has no mark for. They
+ * or source is not there, a location of a type it has no mark for, and a
+ * lane whose track is not there, that names no target or whose points it
+ * cannot read. They
  * are not the page's to change: an edit from the arrangement keeps them as
  * they are (see `keepHidden`).
  */
@@ -345,6 +434,9 @@ export function hiddenNodes(song: CoreDoc): Map<string, CoreNode> {
             case 'location':
                 shown = LOCATION_KINDS.has(text(n, 'type') as LocationKind);
                 break;
+            case 'automation':
+                shown = is(text(n, 'track'), 'track') && text(n, 'target') !== '' && readPoints(text(n, 'points')) !== null;
+                break;
             default:
                 shown = false;
         }
@@ -365,6 +457,29 @@ export function keepHidden(want: CoreDoc, had: CoreDoc): CoreDoc {
     const kept = cloneDoc(want);
     for (const [id, n] of hidden) if (!kept.nodes.has(id)) kept.nodes.set(id, { kind: n.kind, sets: new Map(n.sets) });
     return kept;
+}
+
+/**
+ * `want` with each track's `gain` as `had` holds it where the two read as
+ * the same decibels: the arrangement keeps a track's gain in dB, to a
+ * hundredth, so a gain the song holds (an output's volume carried in, or
+ * one an agent wrote) would otherwise be rewritten a little off itself by a
+ * change of anything else.
+ */
+export function keepGains(want: CoreDoc, had: CoreDoc): CoreDoc {
+    let kept: CoreDoc | null = null;
+    for (const [id, n] of want.nodes) {
+        if (n.kind !== 'track') continue;
+        const was = had.nodes.get(id);
+        const before = was?.kind === 'track' ? was.sets.get('gain') : undefined;
+        const after = n.sets.get('gain');
+        if (before === undefined || after === undefined || before === after) continue;
+        const read = (text: string) => dbFromGain(Number(text));
+        if (read(before) !== read(after)) continue;
+        kept ??= cloneDoc(want);
+        kept.nodes.get(id)!.sets.set('gain', before);
+    }
+    return kept ?? want;
 }
 
 // ---- differences --------------------------------------------------------------
@@ -427,8 +542,9 @@ function freeId(patch: CoreDoc, base: string, taken: Set<string>): string {
 
 /**
  * The patch ops that let the arrangement's tracks be heard: for each track
- * with no `timeline.track` node of its id, that node, a voice it plays and an
- * output of the voice's own (the patch hears the sum of its outputs); and a
+ * with no `timeline.track` node of its id, that node, a voice it plays and its
+ * strip, a pan and an output of the voice's own (the patch hears the sum of
+ * its outputs), which the node's `gain`, `pan` and `muted` drive; and a
  * transport, held until played, at the arrangement's tempo and meter, when
  * the patch has none. A track's clock is wired to the transport's beat, so a
  * patch with several transports still compiles. `asked` are tracks already
@@ -451,14 +567,20 @@ export function trackPatchLines(arr: Arrangement, patch: CoreDoc, asked: Readonl
             lines.push(`node ${transport} ${TRANSPORT_KIND} autoplay=0 bpm=${formatNumber(arr.tempoBpm)} per_bar=${int(perBar)} unit=${int(unit)}`);
         }
         const voice = freeId(patch, `${id}-voice`, taken);
+        const pan = freeId(patch, `${id}-pan`, taken);
         const out = freeId(patch, `${id}-out`, taken);
         lines.push(
             `node ${id} ${TRACK_KIND}`,
             `node ${voice} ${TRACK_VOICE_KIND}`,
+            `node ${pan} ${STRIP_PAN_KIND}`,
             `node ${out} ${TRACK_OUT_KIND}`,
             `wire ${transport}.beat -> ${id}.clock`,
             `wire ${id}.notes -> ${voice}.notes`,
-            `wire ${voice}.audio -> ${out}.audio`,
+            `wire ${voice}.audio -> ${pan}.audio`,
+            `wire ${pan}.audio -> ${out}.audio`,
+            `wire ${id}.gain -> ${out}.volume`,
+            `wire ${id}.muted -> ${out}.mute`,
+            `wire ${id}.pan -> ${pan}.pan`,
         );
         tracks.push(id);
     }
@@ -519,8 +641,9 @@ export function trackRecorder(patch: CoreDoc, node: string): string | null {
  * The patch ops that make the track node `node` record sound, or disarm
  * it. Armed, each pass it records is recorded by an `audio.recorder` that
  * its `start` and `stop` lead to, fed by the patch's first `audio.in` (one
- * is made when there is none), and the track's own sound (`audio`) goes to
- * an `audio.out` of its own; what is there already is kept. A recorder
+ * is made when there is none), and the track's own sound (`audio`) goes
+ * through a strip of its own, a pan and an `audio.out` that the node's mix
+ * drives as it drives its instrument's; what is there already is kept. A recorder
  * holds ten minutes, the longest pass it records.
  */
 export function armAudioLines(patch: CoreDoc, node: string, on: boolean): string[] {
@@ -544,7 +667,16 @@ export function armAudioLines(patch: CoreDoc, node: string, on: boolean): string
     const heard = [...patch.wires.values()].includes(`${node}.audio`);
     if (!heard) {
         const out = freeId(patch, `${node}-sound`, taken);
-        lines.push(`node ${out} ${TRACK_OUT_KIND}`, `wire ${node}.audio -> ${out}.audio`);
+        const pan = freeId(patch, `${node}-sound-pan`, taken);
+        lines.push(
+            `node ${pan} ${STRIP_PAN_KIND}`,
+            `node ${out} ${TRACK_OUT_KIND}`,
+            `wire ${node}.audio -> ${pan}.audio`,
+            `wire ${pan}.audio -> ${out}.audio`,
+            `wire ${node}.gain -> ${out}.volume`,
+            `wire ${node}.muted -> ${out}.mute`,
+            `wire ${node}.pan -> ${pan}.pan`,
+        );
     }
     lines.push(`set ${node}.arm 1`);
     return lines;
@@ -627,6 +759,81 @@ export function clickLines(patch: CoreDoc, transport: string, on: boolean): stri
     return lines;
 }
 
+// ---- sound files brought into the song -------------------------------------------------
+
+/** What `song sound <hash>` says of a sound kept beside the patch. */
+export interface SoundFacts {
+    hash: string;
+    frames: number;
+    rate: number;
+    channels: number;
+    peaks: string;
+}
+
+/** Read a `sound <hash> frames=<n> rate=<n> channels=<n> peaks="<hex>"` line (after `sound `). */
+export function parseSoundLine(rest: string): SoundFacts | null {
+    const m = /^([0-9a-f]{64}) frames=(\d+) rate=(\d+) channels=(\d+) peaks="([0-9a-f]*)"$/.exec(rest.trim());
+    if (!m) return null;
+    const [frames, rate, channels] = [Number(m[2]), Number(m[3]), Number(m[4])];
+    if (!(rate > 0) || !(channels >= 1)) return null;
+    return { hash: m[1]!, frames, rate, channels, peaks: m[5]! };
+}
+
+/**
+ * The audio source a sound kept beside the patch is in the song: named by
+ * its bytes (`src:audio:<hash>`, as a recorded take's sound is), so the same
+ * file brought in twice, or recorded, is one source.
+ */
+export function soundSource(facts: SoundFacts, file: string, name: string): AudioSource {
+    const source: AudioSource = {
+        id: `src:audio:${facts.hash}`,
+        kind: 'audio',
+        name,
+        assetId: facts.hash,
+        frames: facts.frames,
+        sampleRate: facts.rate,
+        channels: facts.channels,
+        blob: `blob:${facts.hash}:${file}`,
+    };
+    if (facts.peaks) source.peaks = facts.peaks;
+    return source;
+}
+
+/** What is dropped on a track: a row of the library (its `blob:` constant) or a file from the computer. */
+export type SoundDrop = { blob: string; name?: string } | { file: File };
+
+/**
+ * Make a dropped sound a source the song can play: a file is kept beside the
+ * patch first, as the library keeps one (made a WAV when it is not one the
+ * engine reads), then the engine reads the bytes for their length and
+ * picture. The source, or why it cannot be.
+ */
+export async function bringSound(session: CoreSession, what: SoundDrop): Promise<AudioSource | string> {
+    let hash: string;
+    let file: string;
+    let name: string;
+    if ('file' in what) {
+        const [added] = await addToLibrary(session, [what.file]);
+        if (!added) return 'nothing was added';
+        if ('why' in added) return added.why;
+        hash = added.hash;
+        file = `${blobName(what.file.name).replace(/\.[A-Za-z0-9]+$/, '')}.wav`;
+        name = what.file.name.replace(/\.[^.]+$/, '') || file;
+    } else {
+        const ref = parseBlobRef(what.blob);
+        if (!ref) return 'not a sound of the library';
+        hash = ref.hash;
+        file = ref.name || 'sound.wav';
+        name = what.name || ref.name.replace(/\.[^.]+$/, '') || `blob ${ref.hash.slice(0, 12)}`;
+    }
+    const answer = await session.request(`song sound ${hash}`);
+    if (!answer.ok) return answer.reasons.join('; ') || 'the engine cannot play it in the song';
+    const line = answer.lines.find((l) => l.head === 'sound');
+    const facts = line ? parseSoundLine(line.rest) : null;
+    if (!facts || facts.hash !== hash) return 'the engine said nothing of it';
+    return soundSource(facts, file, name);
+}
+
 // ---- following the engine ------------------------------------------------------------
 
 /** A transport's position in beats as the sample the arrangement's own tempo map puts it on. */
@@ -661,12 +868,21 @@ export function attachCoreSong(session: CoreSession): () => void {
     let meterSent: string | null = null;
     let loopSent: string | null = null;
     let queue: Promise<void> = Promise.resolve();
+    /** The edits queued, answered and refused, for an export that waits for them. */
+    const edits = new EditLog();
     /** Track nodes asked for and not made yet, to arm once they are. */
     const armWhenMade = new Map<string, 'midi' | 'audio'>();
     /** Passes the engine recorded, waiting for their clip to be in the arrangement to get an undo step. */
     let tookWaiting: Array<{ track: string; clip: string; source: string; made: boolean }> = [];
     /** Sound sources the engine made since its last `took`: a take made the one it names only if it is among them. */
     const soundsMade = new Set<string>();
+    /**
+     * A fader or pan moved while song ops were on their way: what it moved
+     * to is sent once they are answered. This is the arrangement before the
+     * first move held back, so that the send sees every track whose mix
+     * moved since, and gives a track without a strip its strip.
+     */
+    let levelsDue: Arrangement | null = null;
 
     const transportNode = (): string | null => firstTransport(session.patch);
 
@@ -711,12 +927,21 @@ export function attachCoreSong(session: CoreSession): () => void {
     // told while ours wait, answers none of ours.
     const say = (line: string) => {
         inflight += 1;
+        const at = edits.queue();
         queue = queue.then(async () => {
             if (disposed) return;
             const answer = await session.request(`song ${line}`);
             inflight = Math.max(0, inflight - 1);
+            const why = answer.ok ? undefined : `The song refused an edit: ${answer.reasons.join('; ') || line}`;
+            edits.answer(at, why);
             if (disposed) return;
-            if (!answer.ok) useArrangementStore.setState({ transportError: `The song refused an edit: ${answer.reasons.join('; ') || line}` });
+            if (why) useArrangementStore.setState({ transportError: why });
+            if (inflight === 0 && levelsDue) {
+                const before = levelsDue;
+                levelsDue = null;
+                const arr = store.getState().arrangement;
+                if (arr) send(arr, before);
+            }
             settle();
         });
     };
@@ -729,28 +954,71 @@ export function attachCoreSong(session: CoreSession): () => void {
      */
     const patchEdit = (lines: string[] | (() => string[]), then?: () => void) => {
         if (Array.isArray(lines) && !lines.length) return;
+        const at = edits.queue();
         queue = queue.then(async () => {
             if (disposed) return;
             const ops = typeof lines === 'function' ? lines() : lines;
-            if (!ops.length) return;
+            if (!ops.length) {
+                edits.answer(at);
+                return;
+            }
             const result = await session.edit(ops);
+            const why = result.ok ? undefined : `The patch refused: ${result.reasons.join('; ')}`;
+            edits.answer(at, why);
             if (disposed) return;
-            if (!result.ok) useArrangementStore.setState({ transportError: `The patch refused: ${result.reasons.join('; ')}` });
+            if (why) useArrangementStore.setState({ transportError: why });
             else then?.();
         });
     };
 
-    /** Send what the arrangement changed: the song, new tracks' nodes, and the tempo, meter and loop. */
-    const send = (arr: Arrangement) => {
+    /**
+     * Give the tracks `ids` (arrangement ids) their strips where they lack
+     * one, after what is queued: a track made before the mixer was on the
+     * core, whose mix, or a lane of whose gain or pan, is now changed. An output's own volume that the
+     * track's gain takes over is put in the song as the track's gain, when
+     * the track has none of its own.
+     */
+    const giveStrips = (ids: readonly string[]) => {
+        const names = followedNames();
+        let carried: Array<[string, string, number]> = [];
+        patchEdit(() => {
+            const taken = new Set<string>();
+            const lines: string[] = [];
+            carried = [];
+            for (const id of ids) {
+                const node = songId(id, names);
+                const edit = stripLines(session.patch, node, taken, session.kinds);
+                lines.push(...edit.lines);
+                const track = store.getState().arrangement?.tracks.find((item) => (item.id ?? item.ref) === id);
+                if (edit.carried !== undefined && track && track.gainDb === undefined) carried.push([id, node, edit.carried]);
+            }
+            return lines;
+        }, () => {
+            // A gain set while the edit was on its way (a fader moved) is the
+            // one the track keeps: the output's old volume is carried only
+            // into a track that still has no gain of its own.
+            const now = store.getState().arrangement;
+            for (const [id, node, volume] of carried) {
+                const track = now?.tracks.find((item) => (item.id ?? item.ref) === id);
+                if (!track || track.gainDb !== undefined) continue;
+                say(`set ${node}.gain ${formatNumber(Math.max(0, Math.min(4, volume)))}`);
+            }
+        });
+    };
+
+    /** Send what the arrangement changed: the song, new tracks' nodes, and the tempo, meter and loop. `before` is what it was, for the strips a change of the mix needs. */
+    const send = (arr: Arrangement, before?: Arrangement | null) => {
         // What the arrangement does not show is kept as it is, not deleted.
         // The ids the arrangement holds stay the names they were read from.
         const names = songNames(sent.nodes.keys(), followedNames());
-        const want = keepHidden(songFromArrangement(arr, names, songHeader(sent), hiddenNodes(sent).keys()), sent);
+        const want = keepGains(keepHidden(songFromArrangement(arr, names, songHeader(sent), hiddenNodes(sent).keys()), sent), sent);
         const lines = songOps(sent, want);
         follow(want, names);
         for (const line of lines) say(line);
         const made = trackPatchLines(arr, session.patch, asked, names);
         for (const id of made.tracks) asked.add(id);
+        // A change of a track's mix, or of a lane of its gain or pan, is heard through its strip.
+        const mixed = before ? [...new Set([...mixChanged(before, arr), ...mixLanesChanged(before, arr)])].filter((id) => !made.tracks.includes(songId(id, names))) : [];
         // A transport made here starts at the song's tempo and meter.
         patchEdit(made.lines, () => {
             const node = transportNode();
@@ -760,6 +1028,7 @@ export function attachCoreSong(session: CoreSession): () => void {
             // The loop as it is now: it may have been moved while the edit was on its way.
             if (store.getState().loopEnabled) loopTo(store.getState().arrangement ?? arr, node);
         });
+        if (mixed.length) giveStrips(mixed);
         const node = transportNode();
         if (!node) return;
         if (status && arr.tempoBpm !== status.bpm && arr.tempoBpm !== tempoSent) {
@@ -843,10 +1112,13 @@ export function attachCoreSong(session: CoreSession): () => void {
         if (!changed) return;
         adopting = true;
         try {
+            const tracks = arr.tracks.map((track) => ({ ...track, ref: refs.get(track.id) ?? track.ref }));
+            // A lane of a track's gain or pan is addressed by the track's ref, which follows its instrument.
+            const lanes = laneRefsToFollow({ ...arr, tracks });
             store.getState().adoptArrangement({
                 ...arr,
                 graph: next.graph,
-                tracks: arr.tracks.map((track) => ({ ...track, ref: refs.get(track.id) ?? track.ref })),
+                tracks: lanes.size ? tracks.map((track) => (track.automation ? { ...track, automation: track.automation.map((lane) => (lane.id && lanes.has(lane.id) ? { ...lane, ref: lanes.get(lane.id)! } : lane)) } : track)) : tracks,
             });
         } finally {
             adopting = false;
@@ -927,6 +1199,7 @@ export function attachCoreSong(session: CoreSession): () => void {
             }
         },
         lacks: (feature) => CORE_SONG_LACKS[feature],
+        bringSound: (what) => bringSound(session, what),
         arm: (_arr, trackId, on, as) => {
             const node = songId(trackId);
             const there = session.patch.nodes.get(node);
@@ -1014,6 +1287,9 @@ export function attachCoreSong(session: CoreSession): () => void {
         },
     };
     setSongTransportDriver(driver);
+    const levelsOff = attachCoreMixerLevels(session);
+    // What a lane can move is the patch's: the inputs a track's sound reaches.
+    setTrackParamSource((_arr, track) => coreTrackParams(session.patch, session.kinds, track, followedNames()));
 
     let positionOff: (() => void) | null = null;
     const followPosition = () => {
@@ -1062,7 +1338,11 @@ export function attachCoreSong(session: CoreSession): () => void {
         }),
         session.on('op', (op) => {
             if (op.op === 'node' || op.op === 'del' || op.op === 'kind') followPosition();
-            if (op.op === 'wire' || op.op === 'unwire' || op.op === 'del' || op.op === 'node' || op.op === 'kind') refreshBindings();
+            if (op.op === 'wire' || op.op === 'unwire' || op.op === 'del' || op.op === 'node' || op.op === 'kind') {
+                refreshBindings();
+                // What a lane can move, and whether it is heard, is the patch's wiring.
+                trackParamsChanged();
+            }
             syncRecording();
         }),
         session.on('transport', (node, rest) => {
@@ -1093,9 +1373,18 @@ export function attachCoreSong(session: CoreSession): () => void {
         }),
         store.subscribe((state, before) => {
             if (adopting || !loaded) return;
-            // A gesture's previews are not edits yet: what it commits is.
-            if (state.isGestureOpen()) return;
-            if (state.arrangement !== before.arrangement && state.arrangement) send(state.arrangement);
+            // A gesture's previews are not edits yet: what it commits is. A
+            // fader or a pan is heard as it moves, though: its levels are
+            // sent while it moves, one request at a time, and the gesture is
+            // still one step of undo.
+            if (state.isGestureOpen()) {
+                if (state.arrangement && onlyLevelsMoved(before.arrangement, state.arrangement)) {
+                    if (inflight > 0) levelsDue ??= before.arrangement;
+                    else send(state.arrangement, before.arrangement);
+                }
+                return;
+            }
+            if (state.arrangement !== before.arrangement && state.arrangement) send(state.arrangement, before.arrangement);
             // A song from the engine waited for the gesture: it is taken in
             // once what the gesture made is sent and told back.
             if (waiting) {
@@ -1104,6 +1393,9 @@ export function attachCoreSong(session: CoreSession): () => void {
             }
         }),
     ];
+    // An export waits for what is queued: the refusals among those edits, not older ones.
+    const drainQueue = () => edits.wait(queue);
+    setSongQueue(drainQueue);
     if (session.status === 'live') {
         followPosition();
         syncRecording();
@@ -1111,8 +1403,11 @@ export function attachCoreSong(session: CoreSession): () => void {
     }
     return () => {
         disposed = true;
+        setSongQueue(null, drainQueue);
         for (const off of offs) off();
+        levelsOff();
         positionOff?.();
+        setTrackParamSource(null);
         setSongNames(new Map());
         if (songTransportDriven()) setSongTransportDriver(null);
     };

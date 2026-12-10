@@ -41,6 +41,7 @@ import {
     type Kind,
     type ServerLine,
 } from './protocol';
+import { parseRenderNews, type RenderNews } from './coreRenderNews';
 import {
     BLOB_PIECE,
     blobLines,
@@ -197,6 +198,11 @@ export interface CoreSessionEvents {
     here: (client: string, fields: string) => void;
     /** A client that had said `here` left the engine (`gone <client>`). */
     gone: (client: string) => void;
+    /**
+     * News of a render, whoever asked for it (`render <n> progress|note|failed|cancelled`,
+     * `rendered <n> ...`): every client hears it, so `n` says whose it is.
+     */
+    render: (id: number, news: RenderNews) => void;
 }
 
 /** The patch inside a kind made of a patch, and its own layout. */
@@ -275,6 +281,10 @@ const ANSWER_HEADS = new Set([
     'stored', 'keeping', 'binding',
     // `who` answers with this client's number first.
     'you',
+    // `song sound <hash>` answers what the song says of a sound kept beside the patch.
+    'sound',
+    // `render` answers with the render's number, `render cancel` with the one it stops.
+    'rendering', 'cancelling',
 ]);
 
 interface Waiting {
@@ -315,7 +325,7 @@ export class CoreSession {
         played: new Set(), midi: new Set(), missing: new Set(), recorded: new Set(), record: new Set(), took: new Set(), stopped: new Set(),
         note: new Set(), editor: new Set(), edited: new Set(), ports: new Set(), transport: new Set(),
         scanned: new Set(), unlearned: new Set(), inside: new Set(), kinds: new Set(),
-        kept: new Set(), bound: new Set(), unbound: new Set(), here: new Set(), gone: new Set(),
+        kept: new Set(), bound: new Set(), unbound: new Set(), here: new Set(), gone: new Set(), render: new Set(),
     };
     /** `left-out` lines heard since the last `scanned`. */
     private leftOut: Array<{ file: string; why: string }> = [];
@@ -334,6 +344,11 @@ export class CoreSession {
      * read with {@link loadSong}, kept current by `song` events.
      */
     song: CoreDoc = emptyDoc();
+    /**
+     * Whether {@link song} is what the engine holds: false from a `song
+     * reloaded` (the file changed under it) until the song is read again.
+     */
+    songCurrent = true;
     kinds = new Map<string, Kind>();
     /** The insides of kinds made of a patch this session read (`inside <kind>`), kept current by `inside` events. */
     readonly insides = new Map<string, CoreInside>();
@@ -589,6 +604,7 @@ export class CoreSession {
             }
             case 'song': {
                 if (rest === 'reloaded') {
+                    this.songCurrent = false;
                     this.emit('songReloaded');
                     return;
                 }
@@ -786,6 +802,12 @@ export class CoreSession {
             case 'gone':
                 if (rest) this.emit('gone', rest);
                 return;
+            case 'render':
+            case 'rendered': {
+                const heard = parseRenderNews(head, rest);
+                if (heard) this.emit('render', heard.id, heard.news);
+                return;
+            }
             default:
                 if (ANSWER_HEADS.has(head)) this.waiting[0]?.lines.push(said);
                 // Anything else is a line this client does not know yet: ignored,
@@ -821,8 +843,8 @@ export class CoreSession {
     }
 
     /**
-     * Apply ops (lines of the patch, or of the layout with a `layout ` prefix) as
-     * ONE edit. They are asked for one after another; when the engine refuses one,
+     * Apply ops (lines of the patch, of the layout with a `layout ` prefix, or of
+     * the song beside the patch with a `song ` prefix) as ONE edit. They are asked for one after another; when the engine refuses one,
      * those before it are taken back, so a refused edit leaves the patch as it
      * was (`run` in `canvas.js`). The answer's undo lines are prefixed the same
      * way and ordered last first, ready to be asked for as an edit of their own.
@@ -856,9 +878,10 @@ export class CoreSession {
         };
         for (const line of lines) {
             const whole = isWholeEditLine(line);
-            const layout = !whole && line.startsWith('layout ');
-            if (!whole && !isOpLine(layout ? line.slice('layout '.length) : line)) return refused([`not an op: ${line}`]);
-            const undoOfLine = (answer: CoreAnswer) => answer.lines.filter((l) => l.head === 'undo').map((l) => (layout ? `layout ${l.rest}` : l.rest));
+            // An op of the layout or of the song is answered, and taken back, like one of the patch.
+            const prefix = whole ? '' : (/^(layout|song) /.exec(line)?.[0] ?? '');
+            if (!whole && !isOpLine(line.slice(prefix.length))) return refused([`not an op: ${line}`]);
+            const undoOfLine = (answer: CoreAnswer) => answer.lines.filter((l) => l.head === 'undo').map((l) => `${prefix}${l.rest}`);
             const answer = await this.ask(line, (heard) => {
                 if (heard.ok) taken?.(line, undoOfLine(heard));
             });
@@ -936,6 +959,7 @@ export class CoreSession {
             if (!heard.ok) return;
             read = docFromLines(heard.lines.filter((l) => l.head === 'at').map((l) => l.rest));
             this.song = read;
+            this.songCurrent = true;
         });
         return answer.ok ? read : null;
     }

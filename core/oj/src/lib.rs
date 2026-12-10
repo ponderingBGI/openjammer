@@ -512,10 +512,7 @@ pub fn render_as(
     let mut player =
         play::Player::new(program, &loaded.library, sample_rate).map_err(|e| vec![e])?;
     player.sandbox.results.dir = results_dir();
-    player
-        .sandbox
-        .timeline
-        .set_song(timeline::Song::from_patch(&song));
+    player.sandbox.set_song(timeline::Song::from_patch(&song));
     let mut store = blobs::Store::beside(&loaded.path);
     // The sounds its audio clips play, decoded before the first block.
     notes.extend(timeline::give_sounds(

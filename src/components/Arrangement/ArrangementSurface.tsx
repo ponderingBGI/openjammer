@@ -537,7 +537,7 @@ export function ArrangementSurface({ active, visible = active, transition, songN
                     <DragGhostLayer bounds={{ left: headerWidth, top: SKY_HEIGHT + RULER_HEIGHT, right: headerWidth + fieldViewportWidth, bottom: SKY_HEIGHT + RULER_HEIGHT + Math.max(0, view.height - RULER_HEIGHT) }} />
                 </div>
             </div>
-            {mixerOpen && !isCoreMode() && <MixerDrawer />}
+            {mixerOpen && <MixerDrawer />}
             {timePrompt && <form className="arrangement-time-prompt" aria-label={`${timePrompt === 'insert' ? 'Insert' : 'Delete'} time`} onSubmit={(event) => {
                 event.preventDefault();
                 const current = useArrangementStore.getState();

@@ -20,7 +20,7 @@ import { CoreSession } from '../../core/CoreSession';
 import { _resetCoreModeForTests } from '../../core/coreSwitch';
 import { docFromLines } from '../../core/protocol';
 import { NodeSocket } from '../../core/__tests__/nodeSocket';
-import { _resetCoreToolRuns, AUTHOR_ON_CORE, coreBinding, EXPORT_ON_CORE, runCoreTool } from '../coreTools';
+import { _resetCoreToolRuns, AUTHOR_ON_CORE, coreBinding, runCoreTool } from '../coreTools';
 import { bridgeAnswer } from '../bridgeListener';
 import type { AgentToolCall } from '../types';
 
@@ -316,9 +316,13 @@ describe.skipIf(!OJ)('the agent\'s tools on a served patch', () => {
         expect(hint.data).toMatchObject({ applied: ['latencyMs'], settings: { latencyMs: 40 } });
     });
 
-    it('says why authoring a node and exporting the song are not offered on the core', async () => {
+    it('says why authoring a node is not offered on the core, and asks the engine to export the song', async () => {
         expect(await tool({ name: 'author_code_node', args: { name: 'x', source: 'process = _;' } })).toMatchObject({ ok: false, summary: AUTHOR_ON_CORE });
-        expect(await tool({ name: 'export_song', args: { outPath: '/tmp/x.wav', sampleRate: 48000, bitDepth: '16', format: 'wav', tail: { mode: 'auto' } } })).toMatchObject({ ok: false, summary: EXPORT_ON_CORE });
+        // No song yet: the engine renders nothing and says why, and nothing is written at outPath.
+        const exported = await tool({ name: 'export_song', args: { outPath: join(dir, 'x.wav'), sampleRate: 48000, bitDepth: '16', format: 'wav', tail: { mode: 'auto' } } });
+        expect(exported.ok).toBe(false);
+        expect(exported.summary).toMatch(/^export_song: .*(song|clip|transport)/);
+        expect(existsSync(join(dir, 'x.wav'))).toBe(false);
     });
 
     it('edits the song beside the patch through the timeline, one step of undo, and reads it back', async () => {
@@ -328,8 +332,8 @@ describe.skipIf(!OJ)('the agent\'s tools on a served patch', () => {
         await tool({ name: 'update_node_data', args: { nodeId: 'osc', data: { level: 0.4 } } });
         expect(history().entries.map((e) => e.label)).toEqual(['Agent: set osc']);
         // What the core's song does not hold is refused before anything changes.
-        const gain = await tool({ name: 'edit_timeline', args: { verbs: [{ kind: 'compound', verbs: [{ kind: 'setTrackGain', trackId: 'x', gainDb: -6 }] }] } });
-        expect(gain.ok).toBe(false);
+        const envelope = await tool({ name: 'edit_timeline', args: { verbs: [{ kind: 'compound', verbs: [{ kind: 'setClipEnvelope', clipId: 'x', envelope: [] }] }] } });
+        expect(envelope.ok).toBe(false);
         expect(useArrangementStore.getState().arrangement).toBeNull();
         const edited = await tool({ name: 'edit_timeline', args: { verbs: [{ kind: 'addTrack', track: { name: 'Bass', clips: [] } }] } });
         expect(edited.ok).toBe(true);
@@ -343,8 +347,22 @@ describe.skipIf(!OJ)('the agent\'s tools on a served patch', () => {
         expect(patchNow().nodes.get('clock')?.sets.get('bpm')).toBe('100');
         const read = await tool({ name: 'describe_arrangement', args: {} });
         expect((read.data as { text: string }).text).toContain('Bass');
-        expect(read.data).toMatchObject({ core: { notOnTheCore: expect.objectContaining({ automation: expect.any(String) }) } });
-        const steps = history().entries.length;
+        expect(read.data).toMatchObject({ core: { automation: expect.stringContaining(':output:gain') } });
+        expect((read.data as { core: { notOnTheCore: object } }).core.notOnTheCore).not.toHaveProperty('automation');
+        // Automation is on the core: a lane of the track's gain lands in the song as an automation node, and one undo takes it back.
+        const bass = useArrangementStore.getState().arrangement!.tracks.find((t) => t.name === 'Bass')!;
+        const lane = { id: 'bass_gain', ref: `${bass.ref}:output:gain`, param: 0, state: 'Play', interp: 'Linear', points: [{ tick: 0, value: -12 }, { tick: 960, value: 0 }] };
+        const laned = await tool({ name: 'edit_timeline', args: { verbs: [{ kind: 'addAutomationLane', trackId: bass.id, index: 0, lane }] } });
+        expect(laned.ok).toBe(true);
+        const written = await until('the lane in the song file', () => [...(songFile()?.nodes.values() ?? [])].find((n) => n.kind === 'automation'));
+        expect(written.sets.get('target')).toBe('"gain"');
+        expect(written.sets.get('points')).toBe('"0:-12 960:0"');
+        expect(written.sets.get('interp')).toBe('"Linear"');
+        history().undo();
+        await until('the lane taken back', () => ![...(songFile()?.nodes.values() ?? [])].some((n) => n.kind === 'automation'));
+        expect([...(songFile()?.nodes.values() ?? [])].some((n) => n.kind === 'track' && n.sets.get('name') === '"Bass"')).toBe(true);
+        expect(history().cursor).toBe(history().entries.length - 1);
+        const steps = history().cursor;
         history().undo();
         await until('the track taken back', () => ![...(songFile()?.nodes.values() ?? [])].some((n) => n.kind === 'track' && n.sets.get('name') === '"Bass"'));
         expect(history().cursor).toBe(steps - 1);

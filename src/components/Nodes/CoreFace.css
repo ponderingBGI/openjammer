@@ -128,3 +128,15 @@
     font-family: var(--font-mono);
     font-size: var(--text-xs);
 }
+
+/* ---- More: the dials a kind keeps folded (FOLDED_INPUTS) ---------------- */
+.core-face__more {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-xs);
+    min-width: 0;
+}
+
+.core-face__more .core-face__more-toggle.oj-btn {
+    align-self: flex-start;
+}

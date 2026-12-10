@@ -3455,6 +3455,7 @@ dependencies = [
  "ojproto",
  "ojwasm",
  "reqwest",
+ "same-file",
  "semver",
  "serde",
  "serde_json",
