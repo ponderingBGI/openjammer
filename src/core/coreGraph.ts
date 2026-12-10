@@ -188,10 +188,12 @@ export interface CoreGraphBinding {
     /** Resolves once every asked edit has been answered and the store shows the result. */
     idle(): Promise<void>;
     /**
-     * Set one input to a constant as written (`blob:<hash>:kick.wav`), as one
-     * step of undo. Resolves to whether the engine took it.
+     * Set one input to a constant as written (`blob:<hash>:kick.wav`), or with
+     * `null` return it to the kind's default (`unset`), as one step of undo.
+     * `more` sets or unsets other inputs of the same node in that same step.
+     * Resolves to whether the engine took it.
      */
-    setInput(nodeId: string, port: string, constant: string, label?: string): Promise<boolean>;
+    setInput(nodeId: string, port: string, constant: string | null, label?: string, more?: Readonly<Record<string, string | null>>): Promise<boolean>;
     /**
      * Ask for ops (patch lines, and layout lines prefixed `layout `) one at a
      * time, keeping each the engine takes, as ONE step of undo: an import.
@@ -1259,7 +1261,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 schedule();
             });
         },
-        setInput(nodeId, port, constant, label = 'Set input') {
+        setInput(nodeId, port, constant, label = 'Set input', more = {}) {
             const { holder, local } = splitStoreId(nodeId);
             return new Promise<boolean>((resolve) => {
                 // Inside a group only when that inside is there: never the root's node of that name.
@@ -1271,7 +1273,8 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                         refuse('the inside of this group is not read yet: try again in a moment', nodeId);
                         return [];
                     }
-                    return scopedLines(level.kind, [`set ${local}.${port} ${constant}`]);
+                    const line = (input: string, value: string | null) => (value === null ? `unset ${local}.${input}` : `set ${local}.${input} ${value}`);
+                    return scopedLines(level.kind, [line(port, constant), ...Object.entries(more).map(([input, value]) => line(input, value))]);
                 };
                 enqueue({ build, record: true, label, after: (ok) => resolve(ok && !lost) });
             });
