@@ -1123,13 +1123,14 @@ function DesktopOnly({ onBack }: { onBack: () => void }) {
                 backLabel="Back to search"
             />
             <div className="command-bar-ai-desktop-only">
-                <Callout variant="info" title="AI requires the desktop app">
-                    The agent runs locally in the OpenJammer desktop app, which drives Pi with
-                    your own provider key — nothing about your session leaves your machine.
-                    The browser tier has no place to run it.
-                </Callout>
+                {/* What leaves the machine, in one line; the rest is the hint. */}
+                <Hint {...HINTS.aiPrivacy} describe={false}>
+                    <Callout variant="info" title="AI requires the desktop app">
+                        Runs on this computer with your key. Your session stays here.
+                    </Callout>
+                </Hint>
                 <div className="command-bar-ai-desktop-actions">
-                    <Button variant="primary" onClick={() => void openExternal('/download')}>
+                    <Button variant="primary" hint={HINTS.aiPrivacy} onClick={() => void openExternal('/download')}>
                         Get the desktop app
                     </Button>
                     <Button variant="ghost" onClick={onBack}>

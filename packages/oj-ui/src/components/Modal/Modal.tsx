@@ -3,6 +3,7 @@ import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent
 import { createPortal } from 'react-dom';
 import { Surface } from '../Surface/Surface';
 import './Modal.css';
+import { modalOpened } from './modalStore';
 
 export type ModalAlign = 'top' | 'center' | 'bottom';
 export type ModalSize = 'sm' | 'md' | 'lg' | 'auto';
@@ -52,6 +53,9 @@ export function Modal({
     /** Resolve the dialog panel (the Surface) from inside the scrim container. */
     const getPanel = () =>
         scrimRef.current?.querySelector<HTMLElement>('[role="dialog"]') ?? null;
+
+    // Others can tell a dialog is up (the explain panel rises over it).
+    useEffect(() => (open ? modalOpened() : undefined), [open]);
 
     // Move focus into the panel on open; restore it to the prior element on close.
     useEffect(() => {

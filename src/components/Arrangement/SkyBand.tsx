@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Button, Chip, IconWarning, Kbd, ValueScrubber, Hint } from '@openjammer/oj-ui';
+import { Button, Chip, IconPunch, IconWarning, Kbd, ValueScrubber, Hint } from '@openjammer/oj-ui';
+import { HINTS } from '../../hints';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { useEditingContextStore } from '../../store/editingContextStore';
 import { timebase } from '../../song/time';
@@ -103,6 +104,20 @@ export function SkyBand({ fieldWidth }: { fieldWidth: number; onOpenSettings?: (
     const tb = timebase(arrangement);
     const visibleBars = Math.max(1, fieldWidth / (pxPerTick * tb.ticksPerBar));
     const punch = arrangement.locations?.find((location) => location.kind === 'punch' && location.endTick !== undefined);
+    // An icon, with the word and the key in its hint; pressed reads as the accent fill.
+    const punchButton = (
+        <Button
+            iconOnly
+            className="arrangement-punch"
+            aria-label="Punch"
+            aria-pressed={punchEnabled}
+            active={punchEnabled}
+            hint={punch ? HINTS.punch : HINTS.punchUnset}
+            onClick={() => useArrangementStore.getState().setPunchEnabled(!punchEnabled)}
+        >
+            <IconPunch size={14} />
+        </Button>
+    );
     return (
         <div className="arrangement-sky" aria-label="Arrangement tools">
             <div className="arrangement-sky__identity">
@@ -119,12 +134,12 @@ export function SkyBand({ fieldWidth }: { fieldWidth: number; onOpenSettings?: (
                     <button type="button" aria-pressed={editMode === 'ripple'} onClick={() => useEditingContextStore.getState().setEditMode('ripple')}>Ripple</button>
                 </div>
                 {core ? <>
-                    <Button aria-pressed={punchEnabled} title={punch ? `${punchEnabled ? 'Disable' : 'Enable'} punch range` : 'Punch range is not set'} onClick={() => useArrangementStore.getState().setPunchEnabled(!punchEnabled)}>P</Button>
+                    {punchButton}
                     <Button aria-pressed={mixerOpen} title={mixerOpen ? 'Close mixer' : 'Open mixer'} onClick={() => useTrackLaneViewStore.getState().toggleMixer()}>Mix</Button>
                     {/* The engine renders from a snapshot while it plays on: no need to stop first. */}
                     <Button title="Export song" onClick={() => window.dispatchEvent(new CustomEvent('openjammer:export-song'))}>Export</Button>
                 </> : <>
-                    <Button aria-pressed={punchEnabled} title={punch ? `${punchEnabled ? 'Disable' : 'Enable'} punch range` : 'Punch range is not set'} onClick={() => useArrangementStore.getState().setPunchEnabled(!punchEnabled)}>P</Button>
+                    {punchButton}
                     <Button aria-pressed={mixerOpen} title={mixerOpen ? 'Close mixer' : 'Open mixer'} onClick={() => useTrackLaneViewStore.getState().toggleMixer()}>Mix</Button>
                     <Button title="Export song" disabled={isPlaying} onClick={() => window.dispatchEvent(new CustomEvent('openjammer:export-song'))}>Export</Button>
                 </>}
