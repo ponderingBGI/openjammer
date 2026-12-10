@@ -30,6 +30,8 @@ const VersionsGlyph = () => (
 function ProjectName() {
     const name = useWebProject((s) => s.name);
     const actions = useWebProject((s) => s.actions);
+    // Open in another tab: that tab names it, so here the name is only shown.
+    const readOnly = useWebProject((s) => s.save === 'readonly');
     const [editing, setEditing] = useState<string | null>(null);
     if (!name) return null;
     if (editing !== null) {
@@ -51,7 +53,7 @@ function ProjectName() {
             </form>
         );
     }
-    if (!actions) return <Chip className="oj-topbar__project" hint={HINTS.project}>{name}</Chip>;
+    if (!actions || readOnly) return <Chip className="oj-topbar__project" hint={HINTS.project}>{name}</Chip>;
     return (
         <Hint {...HINTS.pageRename}>
             <button type="button" className="oj-web-project__name" data-testid="web-project-name" onClick={() => setEditing(name)}>

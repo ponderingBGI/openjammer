@@ -319,8 +319,8 @@ function newName(all: readonly ProjectMeta[]): string {
     return `Song ${n}`;
 }
 
-/** Show the project, and give the File menu and the version list what they can do. */
-function showProject(project: ProjectChoice, writer: ProjectWriter | null, keeper: VersionKeeper | null, versions: Version[] | null, examples: string[]): void {
+/** Show the project, and give the File menu and the version list what they can do. Exported for its tests. */
+export function showProject(project: ProjectChoice, writer: ProjectWriter | null, keeper: VersionKeeper | null, versions: Version[] | null, examples: string[]): void {
     const { storage } = project;
     let meta = project.meta;
     // Another project is opened by a reload, once this one's edits are written.
@@ -339,7 +339,9 @@ function showProject(project: ProjectChoice, writer: ProjectWriter | null, keepe
             ? {
                   create: async () => go((await storage.create(newName(await storage.list()))).id),
                   open: go,
+                  // A tab without the project's lock writes nothing, its name included: its meta may be stale.
                   rename: async (name) => {
+                      if (project.readOnly) return readOnly();
                       if (!meta) return;
                       meta = await storage.rename(meta, name);
                       useWebProject.setState({ name: meta.name });
