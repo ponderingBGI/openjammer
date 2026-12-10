@@ -118,9 +118,21 @@ The buffer is how much sound the computer prepares at a time. A smaller buffer m
 latency but less room for the computer to keep up; when it cannot, you hear crackles or
 dropouts.
 
-- Start at **256 frames** (about 5 ms at 48 kHz). If it plays cleanly, try **128**, then **64**.
-- If you hear crackles, go one step back up.
-- A good interface on macOS often holds 64 or 128; built-in audio usually needs more.
+On the desktop app it is set in **Settings → Audio**, in this order:
+
+1. Turn on **Low latency**: the engine runs 10 ms ahead of the card.
+2. If you hear crackles, turn it off and choose **Advanced → Buffer**: **Interactive**
+   (20 ms), then **Balanced** (40 ms), then **Playback** (80 ms), one step at a time until it
+   plays cleanly.
+
+**Advanced → Card period** is read only. It is the block the sound card asks for at a time,
+in frames: the engine picks it from the setting above, within what the card's driver allows.
+If the driver allows only large blocks, the engine runs further ahead than asked. The
+driver's own control panel (ASIO) or the system's sound server (PipeWire) sets that range;
+the steps for your system below say where.
+
+In the browser, the browser keeps the buffer: use the settings in
+[Tune the audio settings](#tune-the-audio-settings).
 
 ### On Windows
 
@@ -139,7 +151,9 @@ dropouts.
    - Close background programs, especially sync tools, browsers with many tabs and game
      launchers.
    - Keep the interface's driver up to date.
-4. **Buffer:** start at 256 frames and go down as above.
+4. **Buffer:** Low latency in OpenJammer first (see [Buffer size](#buffer-size)). If the
+   interface's ASIO control panel has a buffer size and **Card period** stays high, lower it
+   there one step at a time (256, 128, 64 frames) while it plays cleanly.
 
 ### On macOS
 
@@ -153,7 +167,8 @@ dropouts.
      (they add 100 ms or more).
    - Connect the interface **directly**, not through a hub or dock.
    - Close programs you do not need.
-3. **Buffer:** try 128 frames, or 64 with a good interface.
+3. **Buffer:** macOS has no system buffer setting to change; use Low latency and **Buffer** in
+   OpenJammer (see [Buffer size](#buffer-size)).
 
 ### On Linux
 
@@ -165,7 +180,9 @@ dropouts.
    priority; log out and in again afterwards.
 3. **Tune the system** for a session: use the **performance** CPU governor, close programs you
    do not need, and connect the interface directly, not through a hub.
-4. **Buffer:** with PipeWire, a quantum of 128 or 256 frames at 48 kHz is a good start.
+4. **Buffer:** Low latency in OpenJammer first (see [Buffer size](#buffer-size)). If
+   **Card period** stays high, PipeWire's quantum is holding it: a quantum of 128 or 256
+   frames at 48 kHz is a good start.
 
 ## Verify your setup
 
