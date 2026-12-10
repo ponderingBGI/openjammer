@@ -107,9 +107,11 @@ const LOOK: Duration = Duration::from_millis(150);
 const WAITING: usize = 10_000;
 /// How long the sound system may take to list its devices for `devices`.
 const LISTING_PATIENCE: Duration = Duration::from_secs(3);
-/// Lines to a client that may wait behind its `devices` answer: past that
-/// the listing is given up, and they are said.
+/// Lines to a client that may wait behind its `devices` or `fetch` answers:
+/// past that the answers not made yet are given up, and they are said.
 const LISTING_HOLDS: usize = 1024;
+/// How many `fetch` answers one client may wait for at once.
+const FETCHES: usize = 256;
 /// The longest presence a client may say with `here`, in bytes.
 const HERE_BYTES: usize = 1024;
 /// How many `here` lines a client may say a second, on average and at once:
@@ -336,6 +338,9 @@ enum Said {
         u64,
         Result<(Vec<sound::Device>, Vec<sound::Device>), String>,
     ),
+    /// A `fetch` answered off the engine's thread: for which client, which
+    /// fetch, and the `blob` lines or why not.
+    Fetched(u64, u64, Result<Vec<String>, Vec<String>>),
     /// What a render on a thread of its own did: which render, and what.
     Render(u64, Box<RenderNews>),
 }
@@ -381,15 +386,43 @@ struct Rendering {
 /// How often a render says how far it has got, at most.
 const RENDER_PROGRESS: Duration = Duration::from_millis(200);
 
-/// A `devices` answer a client waits for, and what was said to it since.
-struct Listing {
-    /// Which listing: a late answer to one that was given up is not said.
-    id: u64,
+/// An answer a client waits for that is made off the engine's thread (a
+/// `devices` listing, a `fetch`), and what was said to it since it asked.
+struct Waiting {
+    what: Wait,
     since: Instant,
+    /// The answer, once made: said when the answers asked for before it
+    /// have been.
+    answer: Option<Vec<String>>,
     /// The lines said to the client since it asked, to be said after the
     /// answer so that answers keep their order. The requests are heard at
-    /// once: a note off never waits for the sound system.
+    /// once: a note off never waits for the sound system or the disk.
     held: Vec<String>,
+}
+
+/// What a client waits for: which listing or fetch, so that a late answer
+/// to one that was given up is not said.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Wait {
+    Devices(u64),
+    Fetch(u64),
+}
+
+/// A `fetch` the fetching thread answers: for whom, which, and the bytes.
+struct Fetch {
+    client: u64,
+    id: u64,
+    hex: String,
+    hash: [u8; 32],
+    bytes: Fetched,
+}
+
+/// Where the bytes of a fetch are.
+enum Fetched {
+    /// Read already, and checked as they were.
+    Read(oj_core::Blob),
+    /// In a file, to be read and checked against the hash.
+    File(PathBuf),
 }
 
 struct Client {
@@ -409,8 +442,9 @@ struct Client {
     /// The keys a page played that are still down: node, channel and key.
     /// They are let go when it leaves.
     down: Vec<(String, u8, u8)>,
-    /// While its `devices` are being listed: what is said to it meanwhile.
-    listing: Option<Listing>,
+    /// The answers it waits for that are made off the engine's thread, in
+    /// the order it asked, each with what was said to it after it.
+    waiting: std::collections::VecDeque<Waiting>,
     /// What it last said of itself with `here` (a name, a pointer, what it
     /// has chosen), told to the others and to whoever asks `who`. Never
     /// written anywhere: it goes when the client does.
@@ -510,6 +544,11 @@ struct Service {
     gave_way: Vec<String>,
     /// Listings of devices started so far.
     listings: u64,
+    /// Fetches asked for so far.
+    fetches: u64,
+    /// Where fetches go to the thread that reads and writes out their
+    /// bytes, once one was asked for.
+    fetcher: Option<Sender<Fetch>>,
     /// The listing under way, if any: one at a time, whoever asks, so that a
     /// sound system that hangs holds up one thread, not one for each ask.
     /// It is under way until the sound system answers, also after the
@@ -836,6 +875,8 @@ pub fn serve(
         back,
         gave_way,
         listings: 0,
+        fetches: 0,
+        fetcher: None,
         discovering: None,
         takes: oj_timeline::take::Takes::new(&crate::timeline::take_prefix()),
         journal: oj_timeline::journal::Journal::new(oj_timeline::journal::file(path)),
@@ -894,15 +935,15 @@ pub fn serve(
     if let Err(problem) = service.journal.sync() {
         service.tell_all(&format!("problem {problem}"));
     }
-    // A listing is not waited for: a client that asked one hears it
-    // refused, and then what was said to it meanwhile, the `ok` to a `stop`
-    // among it.
-    let listing: Vec<u64> = (service.clients.iter())
-        .filter(|(_, c)| c.listing.is_some())
+    // A listing or a fetch is not waited for: a client that asked one hears
+    // it refused, and then what was said to it meanwhile, the `ok` to a
+    // `stop` among it.
+    let waiting: Vec<u64> = (service.clients.iter())
+        .filter(|(_, c)| !c.waiting.is_empty())
         .map(|(id, _)| *id)
         .collect();
-    for client in listing {
-        service.end_listing(client, Err("the service stops".into()));
+    for client in waiting {
+        service.give_up_waits(client, "the service stops");
     }
     // The device stops before anything else ends: its callback reads the
     // ring, which goes with the service.
@@ -3346,20 +3387,71 @@ impl Service {
     }
 
     fn tell(&mut self, client: u64, line: &str) {
-        let waiting = self
-            .clients
-            .get_mut(&client)
-            .and_then(|c| c.listing.as_mut());
-        if let Some(listing) = waiting {
-            if listing.held.len() < LISTING_HOLDS {
-                listing.held.push(line.to_string());
+        let Some(found) = self.clients.get_mut(&client) else {
+            return;
+        };
+        if !found.waiting.is_empty() {
+            let held: usize = found.waiting.iter().map(|w| w.held.len()).sum();
+            if held < LISTING_HOLDS {
+                if let Some(last) = found.waiting.back_mut() {
+                    last.held.push(line.to_string());
+                }
                 return;
             }
-            // Too much waits behind the listing: it is given up, so that
-            // the client hears on.
-            self.end_listing(client, Err("too much was said to it meanwhile".into()));
+            // Too much waits behind the answers: they are given up, so
+            // that the client hears on.
+            self.give_up_waits(client, "too much was said to it meanwhile");
         }
         self.send(client, line);
+    }
+
+    /// Answer what a client waits for (the first wait not answered yet that
+    /// `is` picks) with `lines`, and say every answer that no earlier one
+    /// holds up any more, each followed by what was said after it was
+    /// asked. An answer to a wait that was given up is dropped.
+    fn answer_wait(&mut self, client: u64, is: impl Fn(&Wait) -> bool, lines: Vec<String>) {
+        let Some(found) = self.clients.get_mut(&client) else {
+            return;
+        };
+        let open = |w: &&mut Waiting| w.answer.is_none() && is(&w.what);
+        let Some(wait) = found.waiting.iter_mut().find(open) else {
+            return;
+        };
+        wait.answer = Some(lines);
+        let mut said = Vec::new();
+        while found.waiting.front().is_some_and(|w| w.answer.is_some()) {
+            let Some(done) = found.waiting.pop_front() else {
+                break;
+            };
+            said.extend(done.answer.into_iter().flatten());
+            said.extend(done.held);
+        }
+        // Moved, not copied: a fetch's lines are its whole file.
+        for line in said {
+            self.send_owned(client, line);
+        }
+    }
+
+    /// Refuse, with `why`, everything a client waits for that has no answer
+    /// yet, and say what was held behind it.
+    fn give_up_waits(&mut self, client: u64, why: &str) {
+        let Some(found) = self.clients.get(&client) else {
+            return;
+        };
+        let open: Vec<Wait> = (found.waiting.iter())
+            .filter(|w| w.answer.is_none())
+            .map(|w| w.what)
+            .collect();
+        for what in open {
+            let lines = match what {
+                Wait::Devices(_) => Self::listed_lines(None, None, Err(why.to_string())),
+                Wait::Fetch(_) => vec![
+                    format!("why the blob was not fetched: {why}"),
+                    "refused".to_string(),
+                ],
+            };
+            self.answer_wait(client, |w| *w == what, lines);
+        }
     }
 
     /// Answer a client's `devices` with the devices listed, the one in use
@@ -3370,13 +3462,21 @@ impl Service {
         client: u64,
         listed: Result<(Vec<sound::Device>, Vec<sound::Device>), String>,
     ) {
-        let Some(listing) = self.clients.get_mut(&client).and_then(|c| c.listing.take()) else {
-            return;
-        };
-        let lines = match listed {
+        let playing = self.sound.as_ref().map(Sound::name);
+        let hearing = self.input.as_ref().map(crate::input::Input::name);
+        let lines = Self::listed_lines(playing, hearing, listed);
+        self.answer_wait(client, |w| matches!(w, Wait::Devices(_)), lines);
+    }
+
+    /// The answer to `devices`: the devices listed, the ones in use marked,
+    /// or why they could not be listed.
+    fn listed_lines(
+        playing: Option<String>,
+        hearing: Option<String>,
+        listed: Result<(Vec<sound::Device>, Vec<sound::Device>), String>,
+    ) -> Vec<String> {
+        match listed {
             Ok((outputs, inputs)) => {
-                let playing = self.sound.as_ref().map(Sound::name);
-                let hearing = self.input.as_ref().map(crate::input::Input::name);
                 let is = |name: &str, now: &Option<String>| now.as_deref() == Some(name);
                 let outputs = outputs
                     .iter()
@@ -3390,9 +3490,6 @@ impl Service {
                 format!("why the devices could not be listed: {why}"),
                 "refused".to_string(),
             ],
-        };
-        for line in lines.iter().chain(&listing.held) {
-            self.send(client, line);
         }
     }
 
@@ -3400,9 +3497,11 @@ impl Service {
     fn give_up_listings(&mut self) {
         let late: Vec<u64> = (self.clients.iter())
             .filter(|(_, c)| {
-                c.listing
-                    .as_ref()
-                    .is_some_and(|l| l.since.elapsed() > LISTING_PATIENCE)
+                c.waiting.iter().any(|w| {
+                    w.answer.is_none()
+                        && matches!(w.what, Wait::Devices(_))
+                        && w.since.elapsed() > LISTING_PATIENCE
+                })
             })
             .map(|(id, _)| *id)
             .collect();
@@ -3417,8 +3516,13 @@ impl Service {
 
     /// Write a line to a client, now.
     fn send(&mut self, client: u64, line: &str) {
+        self.send_owned(client, line.to_string());
+    }
+
+    /// [`Service::send`], with the line moved to the client's writer.
+    fn send_owned(&mut self, client: u64, line: String) {
         let full = match self.clients.get(&client) {
-            Some(found) => found.out.try_send(line.to_string()).is_err(),
+            Some(found) => found.out.try_send(line).is_err(),
             None => false,
         };
         // A client that does not read is let go, so it holds nothing up.
@@ -3453,7 +3557,7 @@ impl Service {
                         synced: false,
                         page,
                         down: Vec::new(),
-                        listing: None,
+                        waiting: Default::default(),
                         here: None,
                         here_budget: HERE_BURST,
                         here_counted: Instant::now(),
@@ -3472,7 +3576,10 @@ impl Service {
                 // Each client that waits for it hears it; one that was given
                 // up on is not answered twice.
                 let waiting: Vec<u64> = (self.clients.iter())
-                    .filter(|(_, c)| c.listing.as_ref().is_some_and(|l| l.id == id))
+                    .filter(|(_, c)| {
+                        let open = |w: &Waiting| w.answer.is_none() && w.what == Wait::Devices(id);
+                        c.waiting.iter().any(open)
+                    })
                     .map(|(client, _)| *client)
                     .collect();
                 for client in waiting {
@@ -3527,6 +3634,16 @@ impl Service {
                 }
             }
             Said::Scanned(scanned) => self.scanned(scanned),
+            Said::Fetched(client, id, answer) => {
+                let lines = match answer {
+                    Ok(mut lines) => {
+                        lines.push("ok".to_string());
+                        lines
+                    }
+                    Err(reasons) => refusal(reasons),
+                };
+                self.answer_wait(client, |w| *w == Wait::Fetch(id), lines);
+            }
             Said::Render(id, news) => self.render_news(id, *news),
             // Read before the kinds were last read here (an `expose` right
             // after another, say), it would put back the ports from before.
@@ -3690,20 +3807,29 @@ impl Service {
         Ok(vec![format!("keeping {hex}")])
     }
 
-    /// The bytes of a blob the patch names, as `blob` lines. A file beside
-    /// the patch that it does not name is listed by `blobs` but not given:
-    /// a page sees the bytes of what the patch uses, and no more.
-    fn fetch(&mut self, hex: &str) -> Result<Vec<String>, Vec<String>> {
+    /// The bytes of a blob the patch names, or of a render this engine
+    /// made, as `blob` lines. A file beside the patch that it does not name
+    /// is listed by `blobs` but not given: a page sees the bytes of what the
+    /// patch uses, and no more.
+    ///
+    /// Only what is cheap is done here; the bytes are read, checked against
+    /// their hash and written out as base64 on the fetching thread, since a
+    /// file may be a quarter of a gigabyte and the engine keeps the sound
+    /// going meanwhile. The answer is said when it is made, after the
+    /// answers the client asked for before it, and what is said to the
+    /// client meanwhile waits behind it.
+    fn fetch(&mut self, client: u64, hex: &str) -> Result<(), Vec<String>> {
         let hash = crate::hash::parse_hex(hex)
             .ok_or_else(|| vec![format!("'{hex}' is not a hash: 64 small hex digits")])?;
         // What the running program names counts too: a node inside a kind
         // made of a patch may name it.
         let named = crate::blobs::named(&self.patch).contains_key(&hash)
             || self.player.engine().stored().contains_key(&hash);
-        if !named && !self.rendered.contains(&hash) {
+        let render = self.rendered.contains(&hash);
+        if !named && !render {
             return Err(vec![format!("the patch names no blob {hex}")]);
         }
-        if self.rendered.contains(&hash) {
+        if render {
             let file = self.store.own.join(hex);
             let size = std::fs::metadata(&file).map_or(0, |m| m.len());
             if size > oj_core::abi::MAX_BLOB as u64 {
@@ -3714,20 +3840,65 @@ impl Service {
                 )]);
             }
         }
-        let blob = self
-            .store
-            .get(&hash)
-            .map_err(|_| vec![format!("the bytes of blob {hex} are not here either")])?;
-        if blob.is_empty() {
-            return Ok(vec![format!("blob {hex} 0 0")]);
+        let lacking = || vec![format!("the bytes of blob {hex} are not here either")];
+        // Bytes a node holds already are not read again.
+        let bytes = match self.store.held(&hash) {
+            Some(blob) => Fetched::Read(blob),
+            None => Fetched::File(self.store.locate(&hash).ok_or_else(lacking)?.0),
+        };
+        let found = self.clients.get(&client).ok_or_else(Vec::new)?;
+        let fetching = found
+            .waiting
+            .iter()
+            .filter(|w| matches!(w.what, Wait::Fetch(_)));
+        if fetching.count() >= FETCHES {
+            return Err(vec![format!(
+                "{FETCHES} fetches wait for their answer already: ask again once they have it"
+            )]);
         }
-        let pieces = blob.chunks(crate::blobs::PIECE).enumerate();
-        let lines = pieces.map(|(i, piece)| {
-            let offset = i * crate::blobs::PIECE;
-            let text = crate::ws::base64(piece);
-            format!("blob {hex} {} {offset} {text}", blob.len())
-        });
-        Ok(lines.collect())
+        self.fetches += 1;
+        let id = self.fetches;
+        let fetch = Fetch {
+            client,
+            id,
+            hex: hex.to_string(),
+            hash,
+            bytes,
+        };
+        let fetch = match &self.fetcher {
+            Some(to) => to.send(fetch).err().map(|mpsc::SendError(fetch)| fetch),
+            None => Some(fetch),
+        };
+        // The thread starts with the first fetch, or again if it ended.
+        if let Some(fetch) = fetch {
+            let (to, from) = mpsc::channel::<Fetch>();
+            let back = self.back.clone();
+            std::thread::Builder::new()
+                .name("oj fetch".into())
+                .spawn(move || {
+                    for fetch in from {
+                        let answer = fetched(&fetch);
+                        if back
+                            .send(Said::Fetched(fetch.client, fetch.id, answer))
+                            .is_err()
+                        {
+                            return;
+                        }
+                    }
+                })
+                .map_err(|e| vec![format!("the bytes could not be read: {e}")])?;
+            let _ = to.send(fetch);
+            self.fetcher = Some(to);
+        }
+        if let Some(found) = self.clients.get_mut(&client) {
+            found.waiting.push_back(Waiting {
+                what: Wait::Fetch(id),
+                since: Instant::now(),
+                answer: None,
+                held: Vec::new(),
+            });
+        }
+        Ok(())
     }
 
     /// Take one piece of the bytes of a blob the patch names and lacks. The
@@ -3856,7 +4027,8 @@ impl Service {
         let Some(found) = self.clients.get_mut(&client) else {
             return;
         };
-        if found.listing.is_some() {
+        let listing = |w: &Waiting| w.answer.is_none() && matches!(w.what, Wait::Devices(_));
+        if found.waiting.iter().any(listing) {
             self.tell(client, "why the devices are being listed for it already");
             self.tell(client, "refused");
             return;
@@ -3867,9 +4039,10 @@ impl Service {
             Some(id) => id,
             None => self.listings + 1,
         };
-        found.listing = Some(Listing {
-            id,
+        found.waiting.push_back(Waiting {
+            what: Wait::Devices(id),
             since: Instant::now(),
+            answer: None,
             held: Vec::new(),
         });
         if self.discovering.is_some() {
@@ -4328,7 +4501,11 @@ impl Service {
                 let file = file.trim_start_matches("retry").trim();
                 self.scan(Some(file.to_string()))
             }
-            ["fetch", hash] => self.fetch(hash),
+            // Answered from the fetching thread, in its turn.
+            ["fetch", hash] => match self.fetch(client, hash) {
+                Ok(()) => return,
+                Err(why) => Err(why),
+            },
             ["render", "cancel"] => self.cancel_render(),
             ["render", rest @ ..] => self.render(rest),
             ["blobs"] => Ok(self.blobs()),
@@ -4414,12 +4591,9 @@ impl Service {
                 self.tell(client, "ok");
             }
             Err(reasons) => {
-                for reason in reasons {
-                    for line in reason.lines() {
-                        self.tell(client, &format!("why {line}"));
-                    }
+                for line in refusal(reasons) {
+                    self.tell(client, &line);
                 }
-                self.tell(client, "refused");
             }
         }
     }
@@ -5730,6 +5904,50 @@ impl Service {
             self.tell(client, &line);
         }
     }
+}
+
+/// A refusal as it is said: a `why` line for each line of each reason, and
+/// `refused`.
+fn refusal(reasons: Vec<String>) -> Vec<String> {
+    let mut lines: Vec<String> = (reasons.iter())
+        .flat_map(|reason| reason.lines().map(|line| format!("why {line}")))
+        .collect();
+    lines.push("refused".to_string());
+    lines
+}
+
+/// The answer to a fetch, made on the fetching thread: the bytes read from
+/// their file and checked against their hash when they were not read
+/// already, as `blob <hash> <size> <offset> <base64>` lines of
+/// [`crate::blobs::PIECE`] bytes each.
+fn fetched(fetch: &Fetch) -> Result<Vec<String>, Vec<String>> {
+    let hex = &fetch.hex;
+    let read;
+    let blob: &[u8] = match &fetch.bytes {
+        Fetched::Read(blob) => blob,
+        Fetched::File(file) => {
+            let lacking = || vec![format!("the bytes of blob {hex} are not here either")];
+            let size = std::fs::metadata(file).map_err(|_| lacking())?.len();
+            if size > oj_core::abi::MAX_BLOB as u64 {
+                return Err(lacking());
+            }
+            read = std::fs::read(file).map_err(|_| lacking())?;
+            if crate::hash::of(&read) != fetch.hash {
+                return Err(lacking());
+            }
+            &read
+        }
+    };
+    if blob.is_empty() {
+        return Ok(vec![format!("blob {hex} 0 0")]);
+    }
+    let pieces = blob.chunks(crate::blobs::PIECE).enumerate();
+    let lines = pieces.map(|(i, piece)| {
+        let offset = i * crate::blobs::PIECE;
+        let text = crate::ws::base64(piece);
+        format!("blob {hex} {} {offset} {text}", blob.len())
+    });
+    Ok(lines.collect())
 }
 
 #[cfg(test)]

@@ -334,8 +334,21 @@ fn a_requested_render_is_the_file_oj_render_writes_in_each_format() {
         // The tail after the second: the patch plays on into it.
         assert!(samples[96_000..].iter().any(|s| s.abs() > 0.1));
         // A client may fetch it although the patch does not name it.
-        let (ok, pieces) = client.ask(&format!("fetch {hash}"));
-        assert!(ok, "{pieces:?}");
+        let (ok, said) = client.ask(&format!("fetch {hash}"));
+        assert!(ok, "{said:?}");
+        // The answer is the `blob` lines, one after the other and then `ok`.
+        // What the engine said to every client before it heard the request
+        // may come first, and a client tells it by its word, as the app's
+        // `fetchBlob` does.
+        let first = said.iter().position(|l| l.starts_with("blob "));
+        let (before, pieces) = said.split_at(first.unwrap_or(said.len()));
+        if !before.is_empty() {
+            eprintln!("STRAY {before:?}");
+        }
+        assert!(before.iter().all(|l| !l.starts_with("why ")), "{before:?}");
+        assert!(pieces
+            .iter()
+            .all(|l| l.starts_with(&format!("blob {hash} "))));
         assert_eq!(pieces.len(), served.len().div_ceil(oj::blobs::PIECE));
         assert!(pieces[0].starts_with(&format!("blob {hash} {} 0 ", served.len())));
     }
@@ -478,6 +491,71 @@ fn a_served_patch_plays_on_while_it_renders() {
     // And what it rendered is two minutes, whatever the engine played.
     let (_, _, fields) = rendered(&line);
     assert_eq!(fields["frames"], (120 * 48_000).to_string());
+}
+
+#[test]
+fn a_served_patch_plays_on_while_a_large_render_is_fetched() {
+    // It counts underruns and times answers: nothing else renders meanwhile.
+    let _alone = QUIET.write().unwrap_or_else(|e| e.into_inner());
+    let scratch = Scratch::new("fetch-large");
+    let patch = scratch.write("wide.oj", WIDE);
+    let _serving = Serving::start(&patch);
+    let mut client = Client::new(&patch);
+    // Ninety seconds of stereo floats: 35 MB, 88 pieces of base64. Read,
+    // hashed and written out on the engine's thread, that held it up for
+    // seconds in a debug build.
+    let (line, _) = client.render("render 90 bits=32f");
+    assert!(line.starts_with("rendered 1 "), "{line}");
+    let (blob, file, _) = rendered(&line);
+    let hash = blob.split(':').nth(1).unwrap().to_string();
+    let size = std::fs::metadata(&file).unwrap().len() as usize;
+    let underruns = |client: &mut Client| -> u64 {
+        let (ok, said) = client.ask("audio");
+        assert!(ok, "{said:?}");
+        let line = said.iter().find(|l| l.starts_with("audio ")).unwrap();
+        let word = line.split(' ').find_map(|w| w.strip_prefix("underruns="));
+        word.unwrap().parse().unwrap()
+    };
+    std::thread::sleep(Duration::from_millis(500));
+    let before = underruns(&mut client);
+    // One client fetches the render; another asks the time meanwhile.
+    let mut fetcher = Client::new(&patch);
+    let request = format!("fetch {hash}");
+    let fetching = std::thread::spawn(move || {
+        let began = Instant::now();
+        let answer = fetcher.ask(&request);
+        (answer, began.elapsed())
+    });
+    let mut slowest = Duration::ZERO;
+    let mut asked = 0;
+    while !fetching.is_finished() {
+        let asking = Instant::now();
+        let (ok, said) = client.ask("time");
+        assert!(ok, "{said:?}");
+        slowest = slowest.max(asking.elapsed());
+        asked += 1;
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let ((ok, pieces), took) = fetching.join().unwrap();
+    assert!(ok, "{:?}", pieces.first());
+    // The whole file came, in order, piece by piece.
+    assert_eq!(pieces.len(), size.div_ceil(oj::blobs::PIECE));
+    for (i, piece) in pieces.iter().enumerate() {
+        let head = format!("blob {hash} {size} {} ", i * oj::blobs::PIECE);
+        assert!(piece.starts_with(&head), "piece {i}");
+    }
+    // The engine answered while the bytes were read and written out: no
+    // answer waited for the fetch.
+    assert!(asked >= 1, "the fetch took {took:?}");
+    assert!(
+        slowest < Duration::from_millis(250),
+        "an answer took {slowest:?} while a fetch of {took:?} was made"
+    );
+    assert_eq!(
+        underruns(&mut client),
+        before,
+        "the card was given silence while a render was fetched"
+    );
 }
 
 #[test]

@@ -160,6 +160,12 @@ impl Store {
         Ok(blob)
     }
 
+    /// The bytes a hash names when they were read already; nothing is
+    /// read here.
+    pub fn held(&self, hash: &[u8; 32]) -> Option<Blob> {
+        self.read.get(hash).cloned()
+    }
+
     /// Let go of the bytes read for hashes not in `keep`.
     pub fn forget_all_but(&mut self, keep: &BTreeSet<[u8; 32]>) {
         self.read.retain(|hash, _| keep.contains(hash));
