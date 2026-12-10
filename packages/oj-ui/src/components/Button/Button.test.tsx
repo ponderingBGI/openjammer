@@ -1,4 +1,5 @@
-import { render } from '@testing-library/react';
+import { readFileSync } from 'node:fs';
+import { render, screen } from '@testing-library/react';
 import { describe, it, expect, vi } from 'vitest';
 import { Button } from './Button';
 
@@ -49,6 +50,16 @@ describe('Button', () => {
         expect(container.querySelectorAll('.oj-btn__loader i').length).toBe(3);
         // A button that is already working cannot be asked to work again.
         expect(btn.disabled).toBe(true);
+    });
+
+    it('keeps its accessible name while loading: the label is unseen, not hidden', () => {
+        render(<Button loading>Check again</Button>);
+        expect(screen.getByRole('button', { name: 'Check again' })).toBeTruthy();
+        // jsdom loads no CSS: the rule that hides the label must not take it from the accessibility tree.
+        const css = readFileSync('packages/oj-ui/src/components/Button/Button.css', 'utf8');
+        const rule = /\.oj-btn\.is-loading \.oj-btn__label\s*\{([^}]*)\}/.exec(css)?.[1] ?? '';
+        expect(rule).toMatch(/opacity:\s*0/);
+        expect(rule).not.toMatch(/visibility:\s*hidden|display:\s*none/);
     });
 
     it('does not wrap the label when it is not loading', () => {
