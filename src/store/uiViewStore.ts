@@ -1,5 +1,4 @@
 import { create } from 'zustand';
-import { inWebCore } from '../core/coreSwitch';
 
 export type SurfaceId = 'canvas' | 'arrangement' | 'pianoroll';
 
@@ -16,10 +15,9 @@ interface UiViewState {
 /**
  * Every way onto a surface goes through here. On the core (`?core=1`) the
  * arrangement and the piano roll edit the song beside the served patch
- * (`src/core/coreSong.ts`), so every surface is open there too. The engine
- * in a page (`?core=web`) holds no song yet: there only the canvas is open.
+ * (`src/core/coreSong.ts`), so every surface is open there too.
  */
-const onSurface = (surface: SurfaceId): SurfaceId => (inWebCore() ? 'canvas' : surface);
+const onSurface = (surface: SurfaceId): SurfaceId => surface;
 
 export const useUiViewStore = create<UiViewState>((set) => ({
     surface: 'canvas',

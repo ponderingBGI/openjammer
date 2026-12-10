@@ -485,23 +485,64 @@ test('the help says what a page cannot do, in a hover hint', async ({ page }) =>
     await expect(page.locator('.oj-help__explain')).toContainText('The desktop app');
 });
 
-test('a page holds no song: the canvas is its one surface, and a recorder says it keeps no takes', async ({ page }) => {
+type SongSession = { request(line: string): Promise<{ ok: boolean; lines: Array<{ head: string; rest: string }> }>; kinds: Map<string, unknown>; edit(lines: string[]): Promise<{ ok: boolean }> };
+
+/** What the engine in the page answers to a request, as its lines. */
+const asked = (page: Page, line: string) =>
+    page.evaluate((line) => (window as unknown as { __ojCore: { session: SongSession } }).__ojCore.session.request(line).then((a) => a.lines.map((l) => `${l.head} ${l.rest}`)), line);
+
+test('a song in a page: the arrangement is a surface, its tracks play on the patch, are kept, and a version goes back to before them', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(error.message));
     await page.goto('/?core=web');
     await opened(page);
-    // No switch to the arrangement, and its key leaves the page on the canvas.
-    await expect(page.getByRole('tablist', { name: 'Editing surface' })).toHaveCount(0);
-    await expect(page.getByText('Arrangement', { exact: true })).toHaveCount(0);
-    await page.mouse.click(1000, 700);
-    await page.keyboard.press('Tab');
-    await expect(page.locator('[data-surface-root="arrangement"]')).toBeHidden();
-    await expect(page.locator('[data-canvas-node-root="osc"]')).toBeVisible();
-    // The song's track is not a kind the page offers.
-    const kinds = await page.evaluate(() => (window as unknown as { __ojCore: { session: Session } }).__ojCore.session.kinds.has('timeline.track'));
-    expect(kinds).toBe(false);
+    expect(await page.evaluate(() => (window as unknown as { __ojCore: { session: SongSession } }).__ojCore.session.kinds.has('timeline.track'))).toBe(true);
+    // The way to the arrangement is back.
+    const surfaces = page.getByRole('tablist', { name: 'Editing surface' });
+    await expect(surfaces).toBeVisible();
+    // The example is quiet, so what is heard is the song.
+    await quieten(page);
+    await surfaces.getByRole('tab', { name: /Arrangement/ }).click();
+    await expect(page.locator('[data-surface-root="arrangement"]')).toBeVisible();
+    // No sound takes and no agent in a page.
+    await expect(page.getByRole('button', { name: 'Record audio' })).toHaveCount(0);
+    await page.getByRole('button', { name: "Start from 'Paper Sketch'" }).click();
 
+    // The song is the engine's, beside the patch, with a timeline.track for each track.
+    await expect.poll(async () => (await asked(page, 'song')).filter((l) => / track /.test(l)).length, { timeout: 20_000 }).toBeGreaterThan(1);
+    await expect.poll(async () => (await asked(page, 'patch')).filter((l) => l.includes(' timeline.track')).length).toBeGreaterThan(1);
+    const tracks = (await asked(page, 'song')).filter((l) => / track /.test(l)).length;
+    const first = /name="([^"]+)"/.exec((await asked(page, 'song')).find((l) => / track /.test(l))!)![1]!;
+    await expect(page.getByRole('list', { name: 'Tracks' }).getByText(first, { exact: true }).first()).toBeVisible();
+
+    // It plays on the patch's transport, and is heard.
+    await asked(page, 'transport play');
+    await expect.poll(() => loudness(page), { timeout: 10_000 }).toBeGreaterThan(0.001);
+    await asked(page, 'transport stop');
+
+    // Kept as it was made: a reload brings the song back.
+    await page.reload();
+    await opened(page);
+    await expect.poll(async () => (await asked(page, 'song')).filter((l) => / track /.test(l)).length).toBe(tracks);
+
+    // The first version is from before the song: going back to it takes the song away, as one more version.
+    await page.getByRole('button', { name: 'Versions' }).click();
+    const rows = page.getByTestId('web-version');
+    await expect(rows.first()).toBeVisible();
+    await rows.last().click();
+    await page.getByRole('button', { name: 'Go back' }).click();
+    await expect.poll(async () => (await asked(page, 'song')).length).toBe(0);
+    await expect.poll(async () => (await asked(page, 'patch')).filter((l) => l.includes(' timeline.track')).length).toBe(0);
+    await expect(rows.first()).toContainText('Back to');
+    expect(errors).toEqual([]);
+});
+
+test('a recorder in a page says it takes no sound', async ({ page }) => {
+    await page.goto('/?core=web');
+    await opened(page);
     expect(await page.evaluate(() => (window as unknown as { __ojCore: { session: Session } }).__ojCore.session.edit(['node rec audio.recorder', 'layout node rec place x=40 y=420']).then((a) => a.ok))).toBe(true);
     const pill = node(page, 'rec').getByText('No takes', { exact: true });
     await expect(pill).toBeVisible();
-    await expect(pill).toHaveAccessibleDescription(/desktop app records/);
+    await expect(pill).toHaveAccessibleDescription(/records notes only/);
     await expect(node(page, 'rec').getByRole('button', { name: 'Record', exact: true })).toHaveCount(0);
 });
