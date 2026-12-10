@@ -18,7 +18,7 @@
  * are left out.
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Modal, PanelHeader, Field, Input, Textarea, CodeBlock, Button, Callout, Chip, Hint, StatusPill, Toggle, type HintEntry } from '@openjammer/oj-ui';
 import { useLogStore } from '../../store/logStore';
 import { buildIssueReport } from '../../utils/diagnostics';
@@ -194,6 +194,9 @@ export function IssueReporter() {
     const [copied, setCopied] = useState<'copied' | 'failed' | null>(null);
     const [kept, setKept] = useState<Kept>(loadKept);
     const [sent, setSent] = useState<Sent | null>(null);
+    // The latest Send: a Send that finishes after a newer one, or after the
+    // dialog was opened again, says nothing.
+    const sends = useRef(0);
     const [native, setNative] = useState<{ opening: number; info: NativeInfo } | null>(null);
     const [home, setHome] = useState<{ opening: number; read: HomeRead } | null>(null);
 
@@ -203,6 +206,7 @@ export function IssueReporter() {
         const onOpen = () => {
             setOpen(true);
             setOpening((n) => n + 1);
+            sends.current++;
             setSent(null);
         };
         window.addEventListener('openjammer:report-issue', onOpen);
@@ -306,6 +310,8 @@ export function IssueReporter() {
     const send = useCallback(async () => {
         const { body, url, long } = report;
         const started = opening;
+        const mine = ++sends.current;
+        const latest = () => mine === sends.current;
         const opener = desktopOpener();
         const tab = opener ? null : reserveTab();
         let copied: boolean | null = null;
@@ -314,12 +320,16 @@ export function IssueReporter() {
             // Too long for the link: the clipboard carries it. Copy first,
             // while this page has the focus, then open the issue.
             copied = await copyText(body);
-            if (!copied) {
+            if (!latest() || !copied) {
+                // A newer Send opens its own issue; a report not copied would open an empty one.
                 try {
                     tab?.close();
                 } catch {
                     // Already gone.
                 }
+            }
+            if (!latest()) return;
+            if (!copied) {
                 setSent({ opening: started, body, copying: false, copied: false, opened: false });
                 return;
             }
@@ -335,7 +345,7 @@ export function IssueReporter() {
         } else {
             opened = loadTab(tab, url);
         }
-        setSent({ opening: started, body, copying: false, copied, opened });
+        if (latest()) setSent({ opening: started, body, copying: false, copied, opened });
     }, [report, opening]);
 
     // What the last Send did, in this opening, while the report is still the one it sent.

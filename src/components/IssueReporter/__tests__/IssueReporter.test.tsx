@@ -202,6 +202,65 @@ describe('IssueReporter', () => {
         expect(screen.queryByText('Paste it into the issue that opened.')).toBeNull();
     });
 
+    describe('a Send that finishes after a newer one', () => {
+        const longLog = () => {
+            for (let i = 0; i < 200; i++) useLogStore.getState().append({ level: 'Info', source: 'Ui', scope: 'app', message: `event ${i} ${'x'.repeat(60)}` });
+        };
+        /** The next clipboard write waits until `settle` is called. */
+        const holdNextCopy = () => {
+            let settle: (ok: boolean) => void = () => {};
+            (navigator.clipboard.writeText as ReturnType<typeof vi.fn>).mockImplementationOnce(
+                () =>
+                    new Promise<void>((resolve, reject) => {
+                        settle = (ok) => (ok ? resolve() : reject(new Error('denied')));
+                    }),
+            );
+            return (ok: boolean) => settle(ok);
+        };
+
+        it('from an earlier opening does not overwrite the newer result', async () => {
+            longLog();
+            openTab(fakeTab());
+            const settleOld = holdNextCopy();
+            openReporter();
+            await ready();
+            fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+            fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+            act(() => {
+                fireEvent(window, new CustomEvent('openjammer:report-issue'));
+            });
+            await ready();
+            fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+            await waitFor(() => expect(screen.getByText('Paste it into the issue that opened.')).toBeInTheDocument());
+            await act(async () => {
+                settleOld(false);
+            });
+            expect(screen.getByText('Paste it into the issue that opened.')).toBeInTheDocument();
+            expect(screen.queryByText('Could not copy')).toBeNull();
+        });
+
+        it('in the same opening does not overwrite the newer result, and closes the tab it took', async () => {
+            longLog();
+            const first = Object.assign(fakeTab(), { close: vi.fn() });
+            const second = fakeTab();
+            vi.spyOn(window, 'open').mockReturnValueOnce(first as unknown as Window).mockReturnValueOnce(second as unknown as Window);
+            const settleOld = holdNextCopy();
+            openReporter();
+            await ready();
+            fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+            fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+            await waitFor(() => expect(screen.getByText('Paste it into the issue that opened.')).toBeInTheDocument());
+            await act(async () => {
+                settleOld(false);
+            });
+            expect(screen.getByText('Paste it into the issue that opened.')).toBeInTheDocument();
+            expect(screen.queryByText('Could not copy')).toBeNull();
+            expect(second.location.replace).toHaveBeenCalledTimes(1);
+            expect(first.location.replace).not.toHaveBeenCalled();
+            expect(first.close).toHaveBeenCalled();
+        });
+    });
+
     it('keeps a very long title within a link', async () => {
         const tab = fakeTab();
         openTab(tab);

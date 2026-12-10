@@ -21,6 +21,16 @@ import { capLines, COMMON_WORDS, maskName, redactSecrets, redactText, redactValu
 /** How long the reporter waits for the engine before saying it did not answer. */
 export const ENGINE_READ_SECONDS = 5;
 
+/**
+ * What stands for free text not made of fixed words (the engine's
+ * connection detail and reason, what a plugin said, log lines) when the
+ * desktop app could not read the home folder: such text could carry the
+ * user's name, which could then not be taken out. Device, MIDI and plugin
+ * names stay (their hints say they can carry a name); the browser engine's
+ * health reasons and the errors shown are fixed words, and stay too.
+ */
+const UNREAD = 'left out: the home folder could not be read';
+
 /** The parts, in the order the report gives them. */
 export const REPORT_PART_IDS = ['app', 'system', 'engine', 'audio', 'midi', 'plugins', 'kinds', 'patch', 'settings', 'errors', 'log'] as const;
 
@@ -294,7 +304,7 @@ function systemLines(f: ReportFacts): string[] {
 function engineLines(f: ReportFacts): string[] {
     const e = f.engine;
     if (e.status === null) return [`- Engine: the browser engine, ${e.health.state.toLowerCase()}${e.health.reason ? ` (${e.health.reason})` : ''}`];
-    const lines = [e.status === 'not connected' ? '- Engine: the core, not connected' : `- Engine: the core, protocol ${e.protocol}, ${e.status}${e.detail ? ` (${e.detail})` : ''}`];
+    const lines = [e.status === 'not connected' ? '- Engine: the core, not connected' : `- Engine: the core, protocol ${e.protocol}, ${e.status}${e.detail ? ` (${f.homeUnknown ? UNREAD : e.detail})` : ''}`];
     const d = e.desktop;
     if (d) {
         const more =
@@ -391,7 +401,7 @@ function pluginLines(f: ReportFacts): string[] {
         lines.push(`- In the patch: ${nodes.length}${nodes.length ? `; patch latency ${f.heard.pluginLatency} frames` : ''}`);
         for (const p of nodes) {
             const name = p.name ?? p.kind;
-            const why = p.state === 'stopped' || p.state === 'missing' || p.state === 'held' ? (p.said && p.said !== name ? `: ${p.said}` : '') : '';
+            const why = p.state === 'stopped' || p.state === 'missing' || p.state === 'held' ? (p.said && p.said !== name ? `: ${f.homeUnknown ? `(${UNREAD})` : p.said}` : '') : '';
             lines.push(`  - ${quoted(name)}${p.format ? ` (${p.format})` : ''}: ${p.state}${why}; latency ${p.latency} frames, ${p.late} late blocks${p.confined ? ', confined' : ''}`);
         }
     } else if (f.heard) {
@@ -451,7 +461,7 @@ function settingsLines(f: ReportFacts): string[] {
 function errorLines(f: ReportFacts): string[] {
     const lines: string[] = [];
     const d = f.engine.desktop;
-    if (d && (d.state === 'restarting' || d.state === 'gave-up')) lines.push(`- Engine ${d.state === 'gave-up' ? 'gave up' : 'restarting'}: ${d.reason}`);
+    if (d && (d.state === 'restarting' || d.state === 'gave-up')) lines.push(`- Engine ${d.state === 'gave-up' ? 'gave up' : 'restarting'}: ${f.homeUnknown ? `(reason ${UNREAD})` : d.reason}`);
     if (f.engine.status === null && (f.engine.health.state === 'DEAD' || f.engine.health.state === 'DEGRADED')) {
         lines.push(`- Engine ${f.engine.health.state.toLowerCase()}: ${f.engine.health.reason || 'no reason given'}`);
     }
