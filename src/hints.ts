@@ -155,9 +155,10 @@ export const HINTS = {
     // ── The engine in a page (`?core=web`) ───────────────────────────────────
     pageCannot: {
         hint: 'In a browser',
-        explain: 'A page opens no sound card, input, MIDI device, plugin or network kind, and learns no control. The desktop app does.',
+        explain: 'A page has no song, recording, sound card, input, plugin or network kind, and learns no control. The desktop app has them.',
     },
     pageNoInput: { hint: 'No input in a page', explain: 'A page hears no sound card. The desktop app does.' },
+    pageNoRecord: { hint: 'No recording in a page', explain: 'A take is kept by an engine beside its patch. The desktop app records.' },
 
     // ── Jam session (the browser-only session) ───────────────────────────────
     jamTransport: { hint: 'How to connect', explain: 'Same browser: tabs on this computer. LAN: another device, by pasting codes.' },

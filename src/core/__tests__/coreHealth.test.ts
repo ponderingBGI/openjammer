@@ -2,8 +2,9 @@
  * The words of the diagnostic panels on the core, from the engine's answers.
  */
 
-import { describe, expect, it } from 'vitest';
-import { coreHealthView, coreReportLines, parseNotesLine, readCoreFacts, type CoreFacts } from '../coreHealth';
+import { afterEach, describe, expect, it } from 'vitest';
+import { coreAboutLines, coreHealthView, coreReportLines, parseNotesLine, readCoreFacts, type CoreFacts } from '../coreHealth';
+import { _resetCoreModeForTests } from '../coreSwitch';
 import { parseAudioLine } from '../coreLive';
 import { CORE_AUDIO, connectAsPage, diagnosticEngine } from './diagnosticEngine';
 
@@ -65,5 +66,26 @@ describe('the core’s health in words', () => {
         expect(lines).toContain('- Sound: no sound card');
         expect(lines).toContain('- Desktop engine: gave-up, gave up after 5 restarts, Safe Mode');
         expect(lines.join('\n')).not.toContain('bob');
+    });
+
+    describe('for the engine in a page', () => {
+        afterEach(() => {
+            window.history.replaceState(null, '', '/');
+            _resetCoreModeForTests();
+        });
+
+        it('names the page, and gives advice a page can take', () => {
+            window.history.replaceState(null, '', '/?core=web');
+            _resetCoreModeForTests();
+            const slow = parseAudioLine(CORE_AUDIO.replace('latency_ms=10.0', 'latency_ms=80.0').replace('underruns=2', 'underruns=0'))!;
+            const verdict = coreHealthView(facts({ audio: slow }), '1.0').verdict;
+            expect(verdict.detail).toContain('desktop app');
+            expect(verdict.detail).not.toContain('Settings');
+            expect(coreAboutLines({ status: 'live', kinds: null }).engine).toMatch(/^Core in this page, protocol \d+, connected$/);
+            const report = coreReportLines(facts({})).join('\n');
+            expect(report).toContain('- Engine: the core in a browser page,');
+            expect(report).toContain('- Sound: the browser,');
+            expect(report).not.toContain('sound card');
+        });
     });
 });

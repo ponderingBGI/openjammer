@@ -482,5 +482,5 @@ test('the help says what a page cannot do, in a hover hint', async ({ page }) =>
     // The words are the chip's description, and the explain card's when pointed at.
     await expect(chip).toHaveAccessibleDescription(/learns no control/);
     await chip.hover();
-    await expect(page.locator('.oj-help__explain')).toContainText('The desktop app does');
+    await expect(page.locator('.oj-help__explain')).toContainText('The desktop app');
 });

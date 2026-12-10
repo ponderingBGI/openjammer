@@ -284,6 +284,12 @@ export function RecorderPanel({ node }: { node: GraphNode }) {
             if (!answer.ok && !answer.gone) setSaid(answer.reasons.join('; ') || `the engine refused to ${port}`);
         });
     };
+    // A take is made by an engine, which keeps it beside the patch: a page records nothing.
+    if (inWebCore()) {
+        return <div className="core-recorder recorder-node" data-core-live-panel="audio.recorder">
+            <StatusPill status="idle" hint={HINTS.pageNoRecord}>No takes</StatusPill>
+        </div>;
+    }
     return <div className="core-recorder recorder-node" data-core-live-panel="audio.recorder" onMouseDown={(event) => event.stopPropagation()} onKeyDown={(event) => {
         if (event.target instanceof HTMLButtonElement && (event.key === ' ' || event.key === 'Enter')) event.stopPropagation();
     }}>
