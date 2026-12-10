@@ -3,10 +3,11 @@
  * session's `kinds`; Safe Mode said when the desktop app runs it so.
  */
 
-import { cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { AboutPanel } from '../AboutPanel';
 import { connectAsPage, diagnosticEngine } from '../../../core/__tests__/diagnosticEngine';
+import { LFO } from '../../../core/__tests__/fakeEngine';
 import { _resetCoreModeForTests } from '../../../core/coreSwitch';
 import { useCoreRuntime } from '../../../core/coreRuntime';
 import { countKinds } from '../../../core/coreHealth';
@@ -26,6 +27,22 @@ describe('About on the core', () => {
         render(<AboutPanel />);
         expect(screen.getByText('Core, protocol 1, connected, Safe Mode.')).toBeTruthy();
         expect(screen.getByText('0 shipped, 0 plugins, 1 of your own')).toBeTruthy();
+        session.close();
+    });
+
+    it('counts the kinds again when the session reads them again', async () => {
+        const engine = diagnosticEngine();
+        const session = await connectAsPage(engine);
+        await session.loadKinds();
+        render(<AboutPanel />);
+        expect(screen.getByText('0 shipped, 0 plugins, 1 of your own')).toBeTruthy();
+        // A kind of the person's own is added; the kinds are read again while About is open.
+        const base = engine.reply!;
+        engine.reply = (line) => (line === 'kinds' ? [`kind ${LFO}`, `kind ${LFO.replace('"ctl.lfo"', '"my.wobble"')}`] : base(line));
+        await act(async () => {
+            await session.loadKinds();
+        });
+        await waitFor(() => expect(screen.getByText('0 shipped, 0 plugins, 2 of your own')).toBeTruthy());
         session.close();
     });
 

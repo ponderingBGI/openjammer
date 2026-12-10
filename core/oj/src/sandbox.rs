@@ -1373,7 +1373,15 @@ impl Sandbox {
             .map(String::as_str)
             .collect();
         let faults = self.faults.len();
-        match self.results.get(&key, &types) {
+        // In Safe Mode a worker job fails as one whose program cannot start,
+        // even when a run before kept its result: it is not looked up.
+        let held = matches!(plan.target, Target::Worker(_)) && crate::native_code_held_back();
+        let kept = if held {
+            None
+        } else {
+            self.results.get(&key, &types)
+        };
+        match kept {
             Some(kept) => {
                 for (slot, item) in outs.iter().zip(kept) {
                     match item {

@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { Button, Chip } from '@openjammer/oj-ui';
 import { HINTS } from '../../hints';
 import { RowLabel } from './RowLabel';
@@ -10,7 +11,20 @@ import './SettingsPanel.css';
 function CoreEngineSection() {
     const status = useCoreRuntime((s) => s.status);
     const engine = useCoreRuntime((s) => s.engine);
-    const kinds = useCoreRuntime((s) => s.binding?.session.kinds ?? null);
+    const session = useCoreRuntime((s) => s.binding?.session ?? null);
+    // The session replaces its kinds when they are read again: count anew then.
+    const [, setRead] = useState(0);
+    useEffect(() => {
+        if (!session) return undefined;
+        const again = () => setRead((n) => n + 1);
+        const offKinds = session.on('kinds', again);
+        const offLoaded = session.on('loaded', again);
+        return () => {
+            offKinds();
+            offLoaded();
+        };
+    }, [session]);
+    const kinds = session?.kinds ?? null;
     const lines = coreAboutLines({ status, engine, kinds: kinds && kinds.size ? countKinds(kinds) : null });
     return (
         <section className="oj-set-section">

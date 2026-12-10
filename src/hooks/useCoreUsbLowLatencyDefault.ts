@@ -43,6 +43,9 @@ export function useCoreUsbLowLatencyDefault(): void {
     const live = useCoreRuntime((s) => s.status === 'live');
     const userSet = useAudioStore((s) => s.lowLatencyUserSet);
     const remembered = useCoreAudioSettings((s) => s.remembered);
+    // A change of the player's in flight (a device just chosen) is still
+    // writing what the app remembers: wait for it, or the two writes race.
+    const changing = useCoreAudioSettings((s) => s.changing);
     const tried = useRef(new Set<string>());
     const desktop = core && inDesktopCore();
 
@@ -54,8 +57,9 @@ export function useCoreUsbLowLatencyDefault(): void {
         if (!core || !live || !session) return;
         // In the desktop app wait for the remembered choice, which may be the player's own.
         if (desktop && remembered === null) return;
+        if (changing !== null) return;
         if (!shouldDefaultToLowLatency(audio, userSet, remembered, tried.current)) return;
         tried.current.add(audio!.device);
         void changeAudio(session, 'latency', LOW_LATENCY_MS);
-    }, [core, desktop, live, session, audio, userSet, remembered]);
+    }, [core, desktop, live, session, audio, userSet, remembered, changing]);
 }
