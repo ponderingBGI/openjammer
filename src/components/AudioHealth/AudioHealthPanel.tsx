@@ -16,7 +16,7 @@
  */
 
 import { useEffect, useMemo, useState } from 'react';
-import { Modal, PanelHeader, Button, Callout, List, ListRow, StatusPill } from '@openjammer/oj-ui';
+import { Modal, PanelHeader, Button, Callout, Hint, List, ListRow, StatusPill } from '@openjammer/oj-ui';
 import type { CalloutVariant, StatusPillStatus } from '@openjammer/oj-ui';
 import { useAudioStore } from '../../store/audioStore';
 import { isTauri } from '../../audio/executor';
@@ -32,17 +32,18 @@ type Status = StatusPillStatus;
 /** One readout row: the thing, and its exact value in mono inside a pill tinted by how healthy it is. */
 function Row({ label, value, status, hint }: { label: string; value: string; status: Status; hint?: string }) {
     return (
-        <ListRow
-            className="ah-row"
-            title={hint}
-            actions={
-                <StatusPill status={status} className="ah-value">
-                    {value}
-                </StatusPill>
-            }
-        >
-            <span className="ah-label">{label}</span>
-        </ListRow>
+        <Hint hint={hint}>
+            <ListRow
+                className="ah-row"
+                actions={
+                    <StatusPill status={status} className="ah-value">
+                        {value}
+                    </StatusPill>
+                }
+            >
+                <span className="ah-label">{label}</span>
+            </ListRow>
+        </Hint>
     );
 }
 
@@ -156,11 +157,12 @@ export function AudioHealthPanel() {
 
     return (
         <Modal open={open} onClose={close} ariaLabel="Audio health" size="md">
-            <PanelHeader title="Audio health" subtitle={verdict.subtitle} onClose={close} />
+            <PanelHeader title="Audio health" onClose={close} />
 
             {/* The one-sentence verdict first — the rows below are the evidence. */}
             <div className="ah-verdict">
                 <Callout variant={verdict.variant} title={verdict.title}>
+                    <span className="sr-only">{verdict.subtitle} </span>
                     {verdict.detail}
                 </Callout>
             </div>

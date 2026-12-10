@@ -11,7 +11,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import { Input, Menu, MenuCategory, MenuItem } from '@openjammer/oj-ui';
+import { Hint, Input, Menu, MenuCategory, MenuItem } from '@openjammer/oj-ui';
 import type { GraphNode, NodeData } from '../../engine/types';
 import { DRUM_BANK, isCurrent, soundfontName, soundfontNumberOf, soundfontRows, voiceFamilyOf, voiceRows, type PickerGroup } from '../../core/coreInstruments';
 import { VOICE_FAMILIES } from '../../core/liveFaces';
@@ -97,7 +97,10 @@ export function VoicePicker({ node, kind }: { node: GraphNode; kind: 'audio.voic
         // Space and Enter press what has focus here; they are not the canvas's.
         if (event.key === ' ' || event.key === 'Enter') event.stopPropagation();
     }}>
-        <button
+        <Hint
+            hint={wired.length ? `${wired.join(' and ')} ${wired.length > 1 ? 'are' : 'is'} driven by ${wired.map((port) => driven[port]).join(', ')}` : 'Choose what it plays'}
+            explain={wired.length ? undefined : ABOUT[kind]}
+        ><button
             ref={buttonRef}
             type="button"
             className="core-voice-picker__name"
@@ -106,12 +109,11 @@ export function VoicePicker({ node, kind }: { node: GraphNode; kind: 'audio.voic
             aria-label={`${node.id} plays ${name}: choose ${kind === 'audio.voice' ? 'a voice' : 'an instrument'}`}
             // A row sets every port at once, so a wire on any of them leaves the choice to the wire.
             disabled={wired.length > 0}
-            title={wired.length ? `${wired.join(' and ')} ${wired.length > 1 ? 'are' : 'is'} driven by ${wired.map((port) => driven[port]).join(', ')}` : `Choose what it plays. ${ABOUT[kind]}`}
             onClick={() => (open ? close() : setOpen(true))}
         >
             <span className="core-voice-picker__label">{name}</span>
             <span className="core-voice-picker__caret" aria-hidden="true">{open ? '▴' : '▾'}</span>
-        </button>
+        </button></Hint>
         {open && <div className="core-voice-picker__panel">
             <Input
                 ref={searchRef}
@@ -124,7 +126,7 @@ export function VoicePicker({ node, kind }: { node: GraphNode; kind: 'audio.voic
             />
             <div className="core-voice-picker__list" ref={listRef}>
                 {groups.length === 0
-                    ? <p className="core-voice-picker__empty" title={`No instrument matches “${query}”`}>No match</p>
+                    ? <p className="core-voice-picker__empty">No match</p>
                     : <Menu ariaLabel={`${node.id}: choose ${kind === 'audio.voice' ? 'a voice' : 'an instrument'}`} onEscape={closeHere}>
                         {groups.flatMap((group) => [
                             <MenuCategory key={`cat-${group.label}`} label={group.label} />,

@@ -21,7 +21,7 @@
  */
 
 import React, { memo, useEffect, useState, useRef, useCallback } from 'react';
-import { Knob, KeyTile, Port } from '@openjammer/oj-ui';
+import { Knob, KeyTile, Port, Hint } from '@openjammer/oj-ui';
 import { subscribeMIDIMessages } from '../../store/midiStore';
 import type { MIDIEvent } from '../../midi/types';
 import { isBlackKey, noteLabel } from '../controls/noteNames';
@@ -349,11 +349,9 @@ export const MiniLab3Visual = memo(function MiniLab3Visual({
             const isConnected = hasConnection?.(fader.id) ?? false;
 
             return (
-                <div
-                    key={fader.id}
+                <Hint key={fader.id} hint={`Fader ${index + 1} (CC${fader.cc}) → ${fader.id}`}><div
                     className="minilab3-fader"
                     data-fader-id={fader.id}
-                    title={`Fader ${index + 1} (CC${fader.cc}) → ${fader.id}`}
                 >
                     <div
                         className="minilab3-fader-track"
@@ -373,7 +371,7 @@ export const MiniLab3Visual = memo(function MiniLab3Visual({
                         connected={isConnected}
                         {...wiring(fader.id)}
                     />
-                </div>
+                </div></Hint>
             );
         });
     };
@@ -394,10 +392,8 @@ export const MiniLab3Visual = memo(function MiniLab3Visual({
         return (
             <div className="minilab3-touch-strips">
                 {strips.map((strip) => (
-                    <div
-                        key={strip.id}
+                    <Hint key={strip.id} hint={`${strip.label} → ${strip.id}`}><div
                         className="minilab3-touch-strip"
-                        title={`${strip.label} → ${strip.id}`}
                     >
                         <div className="minilab3-strip-indicator" style={{ bottom: `${strip.pos}%` }} />
                         <Port
@@ -407,7 +403,7 @@ export const MiniLab3Visual = memo(function MiniLab3Visual({
                             connected={hasConnection?.(strip.id) ?? false}
                             {...wiring(strip.id)}
                         />
-                    </div>
+                    </div></Hint>
                 ))}
             </div>
         );

@@ -388,7 +388,7 @@ describe('section chip: rename vs marker', () => {
     it('says out loud that Alt is what drops a marker on a covered row', () => {
         const { container } = mount();
         const row = container.querySelector<HTMLElement>('.arrangement-sections-row')!;
-        expect(row.title).toBe('Double-click to rename · Alt+double-click to add a marker');
+        expect(row).toHaveAccessibleDescription('Double-click to rename. Alt+double-click to add a marker.');
         // A chip has no title of its own, so hovering one inherits the row's —
         // the affordance has to be there where the sections actually are.
         expect(container.querySelector<HTMLElement>('.arrangement-section-chip')!.title).toBe('');
@@ -404,3 +404,36 @@ describe('section chip: rename vs marker', () => {
         expect(markerCount()).toBe(before);
     });
 });
+
+describe('the punch button', () => {
+    beforeEach(() => {
+        useArrangementStore.getState().setArrangement(buildPaperSketch());
+        useArrangementStore.getState().setPunchEnabled(false);
+        useTrackLaneViewStore.setState({ expandedPianoRolls: {}, laneHeights: {}, headerWidth: 200, mixerOpen: false, automationLaneByTrack: {} });
+        useUiViewStore.getState().setSurface('arrangement');
+    });
+
+    it('is an icon named Punch, with the word and its key in the hint, and shows pressed without a dot', async () => {
+        const { getHintState, resetHints } = await import('@openjammer/oj-ui');
+        const { HINTS } = await import('../../../hints');
+        resetHints();
+        const view = render(<ArrangementSurface active songNodeId="song-1" />);
+        const punch = view.getByRole('button', { name: 'Punch' });
+        // No letter on its face: an icon.
+        expect(punch.textContent).toBe('');
+        expect(punch.querySelector('svg')).not.toBeNull();
+        expect(view.queryByRole('button', { name: 'P' })).toBeNull();
+        fireEvent.pointerEnter(punch, { pointerType: 'mouse' });
+        expect(getHintState().target?.hint).toBe('Punch');
+        expect(getHintState().target?.keys).toBe(HINTS.punch.keys);
+        expect(punch.getAttribute('aria-pressed')).toBe('false');
+        fireEvent.click(punch);
+        expect(useArrangementStore.getState().punchEnabled).toBe(true);
+        const pressed = view.getByRole('button', { name: 'Punch' });
+        expect(pressed.getAttribute('aria-pressed')).toBe('true');
+        // Pressed reads as the button's own accent state, not a dot beside it.
+        expect(pressed.className).toMatch(/is-active/);
+        expect(pressed.querySelector('[class*="dot"]')).toBeNull();
+    });
+});
+

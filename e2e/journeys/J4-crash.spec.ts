@@ -55,7 +55,7 @@ test('@journey J4 Crash — an in-flight MIDI take survives through the record j
     const beforeNotes = noteCount(before);
 
     await page.getByRole('button', { name: /Arm .* for MIDI recording/i }).first().click();
-    await page.getByTitle('Record').click();
+    await page.getByRole('group', { name: 'Transport' }).getByRole('button', { name: 'Record', exact: true }).click();
     await midi.noteStorm({ notes: 8, startNote: 60, tick: 480, spacingTick: 180, jitterMs: 1 });
     expect(await midi.sentCount()).toBeGreaterThanOrEqual(16);
 

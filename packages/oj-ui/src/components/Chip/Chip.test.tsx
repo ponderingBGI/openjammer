@@ -54,7 +54,7 @@ describe('Chip', () => {
         expect(container.querySelector('.oj-chip__count')!.textContent).toBe('0');
     });
 
-    it('forwards native props (className merge, title, data-*)', () => {
+    it('forwards native props (className merge, data-*), and takes title as its hint', () => {
         const { container } = render(
             <Chip className="extra" title="hint" data-id="42">
                 x
@@ -63,7 +63,9 @@ describe('Chip', () => {
         const chip = container.querySelector('span.oj-chip')!;
         expect(chip.className).toContain('oj-chip');
         expect(chip.className).toContain('extra');
-        expect(chip.getAttribute('title')).toBe('hint');
+        // The words reach the person through the one hint system, not a native tooltip.
+        expect(chip.hasAttribute('title')).toBe(false);
+        expect(document.getElementById(chip.getAttribute('aria-describedby')!)!.textContent).toBe('hint');
         expect(chip.getAttribute('data-id')).toBe('42');
     });
 });

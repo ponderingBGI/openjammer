@@ -1,8 +1,9 @@
 import { useEffect, useRef, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
-import { LaneButton, Slider, ValueScrubber } from '@openjammer/oj-ui';
+import { LaneButton, Slider, ValueScrubber, Hint } from '@openjammer/oj-ui';
 import type { ArrangementTrack } from '../../song/types';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { ownPointerGesture } from './pointerGestureLifetime';
+import { HINTS } from '../../hints';
 import { registerTimelineLevelWriter } from './timelineSignalLevels';
 import { meterScale } from '../Shell/masterSignal';
 
@@ -55,7 +56,7 @@ function TrackStrip({ track, active, soloing }: { track: ArrangementTrack; activ
     return (
         // Muted, or left out by another track's solo: the fader and meter say so by fading back.
         <section className={`mixer-strip${track.mute || (soloing && !track.solo) ? ' is-silent' : ''}`} aria-label={`${track.name ?? track.ref} mixer strip`}>
-            <div className="mixer-strip__name" title={track.name ?? track.ref}>{track.name ?? track.ref}</div>
+            <Hint hint={track.name ?? track.ref}><div className="mixer-strip__name">{track.name ?? track.ref}</div></Hint>
             <div className="mixer-strip__body">
                 <div className="mixer-strip__fader">
                     <Slider
@@ -123,7 +124,7 @@ export function MixerDrawer() {
             </div>
             <section className="mixer-strip mixer-strip--master" aria-label="Master mixer strip">
                 <div className="mixer-strip__name">Master</div>
-                <div className="mixer-master-meter" title="The loudest output's peak. Outputs that play together can add up louder."><Meter levelId="__master__" active={isPlaying} /></div>
+                <Hint {...HINTS.mixerMasterPeak} describe={false}><div className="mixer-master-meter"><Meter levelId="__master__" active={isPlaying} /></div></Hint>
                 <span className="mixer-strip__readout">0.0 dB</span>
             </section>
         </div>

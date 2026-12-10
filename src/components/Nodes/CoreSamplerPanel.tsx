@@ -23,7 +23,8 @@
  */
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
-import { Button, Callout, IconButton, IconClose, Input, Knob, List, ListRow, Menu, MenuItem, ValueScrubber, WaveformView } from '@openjammer/oj-ui';
+import { Button, Callout, Hint, IconButton, IconClose, Input, Knob, List, ListRow, Menu, MenuItem, ValueScrubber, WaveformView } from '@openjammer/oj-ui';
+import { HINTS } from '../../hints';
 import type { GraphNode, NodeData } from '../../engine/types';
 import { parseBlobRef } from '../../core/coreLive';
 import { useCoreLive } from '../../core/coreLiveStore';
@@ -149,17 +150,14 @@ const RootValue = memo(function RootValue({ node, zone, from, label }: { node: s
     const fromFile = zone.set < 0;
     const display = from ? `← ${from}` : `${noteLabel(Math.round(zone.root))}${fromFile ? ' · file' : ''}`;
     return <span ref={ref} className="sampler-root core-sampler__root">
-        <ValueScrubber
+        <Hint {...HINTS.samplerRoot} hint={from ? `Driven by ${from}` : HINTS.samplerRoot.hint} explain={from ? undefined : HINTS.samplerRoot.explain}><ValueScrubber
             label={label}
             value={zone.set}
             display={display}
             editable={!from}
             onCommit={set}
             aria-label={`Zone ${zone.n} root, ${from ? `driven by ${from}` : noteLabel(Math.round(zone.root))}${fromFile && !from ? ', from the file' : ''}`}
-            title={from
-                ? `The root is driven by ${from}`
-                : 'Root note: the key that plays this sample at its own pitch. Scroll a semitone, click to type a MIDI number; -1 leaves it to the file.'}
-        />
+        /></Hint>
     </span>;
 });
 
@@ -198,9 +196,9 @@ function LibraryChoice({ onChoose, label }: { onChoose: (row: CoreLibraryRow) =>
                 if (event.key === 'Escape') setOpen(false);
             }} />
             {!list
-                ? <p className="core-sampler__note" title="Asking the engine what the project keeps">…</p>
+                ? <p className="core-sampler__note" role="status" aria-label="Loading the library">…</p>
                 : rows.length === 0
-                    ? <p className="core-sampler__note" title={query ? `No sample matches “${query}”` : 'Add samples in View, Library, or drop a file on the sampler'}>{query ? 'No match' : 'No samples yet'}</p>
+                    ? <p className="core-sampler__note">{query ? 'No match' : 'No samples yet'}{!query && <span className="sr-only"> {HINTS.samplerNoSamples.explain}</span>}</p>
                     : <Menu ariaLabel="Samples in the library" onEscape={() => setOpen(false)}>
                         {rows.map((row) => <MenuItem key={row.blob.hash} label={row.item.fileName} onSelect={() => {
                             setOpen(false);
@@ -242,9 +240,9 @@ function MainSlot({ node, zone, info, loader, from }: { node: GraphNode; zone: Z
             data-sample-state={missing ? 'missing' : ref ? 'loaded' : 'empty'}
         >
             {from
-                ? <p className="sampler-empty__hint" title={`The sample comes from ${from}`}>← {from}</p>
+                ? <Hint hint={`The sample comes from ${from}`}><p className="sampler-empty__hint">← {from}</p></Hint>
                 : shown
-                    ? <WaveformView
+                    ? <Hint {...HINTS.samplerClip} describe={false}><WaveformView
                         className="sampler-clip"
                         peaks={shown.peaks}
                         durationLabel={`${shown.seconds.toFixed(2)} s`}
@@ -255,14 +253,13 @@ function MainSlot({ node, zone, info, loader, from }: { node: GraphNode; zone: Z
                             event.dataTransfer.setData(BLOB_DRAG_TYPE, zone.constant);
                             event.dataTransfer.effectAllowed = 'copy';
                         }}
-                        title="Drag to copy this sample onto the canvas, a track or another sampler; drop another here to play it instead"
-                    />
-                    : <div className="sampler-empty" title={missing ? 'Its bytes are not on this computer: drop the file or choose it' : 'Choose a file, or drop a file, a take or a library sample here'}>
+                    /></Hint>
+                    : <Hint {...(missing ? HINTS.samplerMissing : HINTS.samplerEmpty)} describe={false}><div className="sampler-empty">
                         <Button variant="secondary" className="sampler-load" onClick={() => fileRef.current?.click()}>
                             {missing ? `Supply ${name}…` : ref ? 'Replace…' : 'Load audio…'}
                         </Button>
                         {ref && !missing && <p className="sampler-empty__hint" role="status">{name}…</p>}
-                    </div>}
+                    </div></Hint>}
         </div>
         <input ref={fileRef} type="file" accept={ACCEPT} className="sampler-file-input" data-core-blob-input={`${node.id}.zone1`} onChange={(event) => {
             loader.file(1, event.target.files?.[0]);
@@ -323,9 +320,9 @@ const ZoneRow = memo(function ZoneRow({ node, zone, loader, from, rootFrom, miss
         </>}
     >
         <span className="core-sampler__zone-n">{zone.n}</span>
-        <span className="core-sampler__zone-name" title={load?.stage === 'refused' ? load.reason : zone.constant || undefined}>
+        <Hint hint={load?.stage === 'refused' ? load.reason : zone.constant || undefined}><span className="core-sampler__zone-name">
             {load && load.stage !== 'done' && load.stage !== 'refused' ? `${load.stage}…` : load?.stage === 'refused' ? 'refused' : name}
-        </span>
+        </span></Hint>
         {zone.constant && <RootValue node={node} zone={zone} from={rootFrom} label="" />}
         <input ref={fileRef} type="file" accept={ACCEPT} hidden data-core-blob-input={`${node}.${zonePort(zone.n)}`} onChange={(event) => {
             loader.file(zone.n, event.target.files?.[0]);
@@ -377,14 +374,12 @@ const KeyMap = memo(function KeyMap({ node, zones, transpose, notesFrom }: { nod
                 const zone = loaded.length ? zoneForKey(zones, key, transpose) : null;
                 const black = isBlackKey(key);
                 const title = zone ? `${noteLabel(key)} plays zone ${zone} (${nameOf(zone)})` : `${noteLabel(key)}: no sample`;
-                return <span
-                    key={key}
+                return <Hint key={key} hint={title} describe={false}><span
                     className={`core-sampler__key${black ? ' is-black' : ''}${zone === null ? ' is-silent' : zone % 2 ? ' is-odd' : ' is-even'}${rootKeys.get(key) ? ' is-root' : ''}${held.has(key) ? ' is-held' : ''}`}
                     style={{ '--core-map-at': black ? whiteBefore(key) - 0.3 : whiteBefore(key) } as React.CSSProperties}
-                    title={title}
                     data-map-key={key}
                     data-map-zone={zone ?? ''}
-                />;
+                /></Hint>;
             })}
         </div>
         <div className="core-sampler__map-ends" aria-hidden="true"><span>{noteLabel(low)}</span><span>{noteLabel(high)}</span></div>
@@ -481,7 +476,7 @@ export function SamplerPanel({ node, children }: { node: GraphNode; children?: R
                 </Button>
                 {freeLoad?.stage === 'refused'
                     ? <p className="core-sample__problem" role="alert">{freeLoad.reason}</p>
-                    : freeLoad && freeLoad.stage !== 'done' && <p className="core-sample__progress" role="status" title={freeLoad.name}>{freeLoad.stage}…</p>}
+                    : freeLoad && freeLoad.stage !== 'done' && <p className="core-sample__progress" role="status" aria-label={`${freeLoad.name}: ${freeLoad.stage}`}>{freeLoad.stage}…</p>}
                 <input ref={addRef} type="file" accept={ACCEPT} hidden data-core-blob-input={`${node.id}.${zonePort(free)}`} onChange={(event) => {
                     loader.file(free, event.target.files?.[0]);
                     event.target.value = '';

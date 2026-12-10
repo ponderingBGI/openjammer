@@ -14,13 +14,29 @@ const initial = useCoreRemote.getState();
 afterEach(() => useCoreRemote.setState(initial, true));
 
 describe('Across computers', () => {
-    it('offers to invite or join, and says what travels and who sees the address', () => {
+    it('offers to invite or join, and says what a guest can do and who sees the address, on screen', () => {
         render(<RemoteLinkSection />);
         expect(screen.getByRole('button', { name: 'Invite' })).toBeTruthy();
         expect(screen.getByRole('button', { name: 'Join' })).toBeTruthy();
-        expect(screen.getByText(/each of you sees the other’s IP address/)).toBeTruthy();
-        expect(screen.getByText(/stun\.l\.google\.com/)).toBeTruthy();
-        expect(screen.getByText(/cannot stop your engine, change your sound devices or send it file commands\. Edits and samples you take are saved on this computer\./)).toBeTruthy();
+        // A warning a person must read before linking is visible text, not a hover.
+        const warning = screen.getByText(/They can only edit this patch: not your engine, sound devices or files\. They and Google’s STUN server see your IP address\./);
+        expect(warning.closest('[hidden]')).toBeNull();
+        // The server's name and what is saved here are its explanation.
+        expect(warning.getAttribute('aria-describedby')).toBeTruthy();
+        const description = document.getElementById(warning.getAttribute('aria-describedby')!)!.textContent!;
+        expect(description).toMatch(/stun\.l\.google\.com/);
+        expect(description).toMatch(/what you take is saved on this computer/);
+    });
+
+    it('keeps the guest warning on screen while the invitation is out, and drops it once linked', () => {
+        useCoreRemote.setState({ status: 'inviting', invitation: 'oj-invite-1.abc' });
+        const { unmount } = render(<RemoteLinkSection />);
+        expect(screen.getByText(/They can only edit this patch/)).toBeTruthy();
+        expect(screen.getByRole('button', { name: /Copy/ })).toBeTruthy();
+        unmount();
+        useCoreRemote.setState({ status: 'linked', peerName: 'Ann' });
+        render(<RemoteLinkSection />);
+        expect(screen.queryByText(/They can only edit this patch/)).toBeNull();
     });
 
     it('shows who it is linked to in a pill, the edits held back, and lets a kind through', () => {
@@ -35,8 +51,10 @@ describe('Across computers', () => {
         const { container } = render(<RemoteLinkSection />);
         const pill = screen.getByText('Linked to Ann');
         expect(pill.className).toContain('oj-status-pill--ok');
-        expect(screen.getByText('3 edits from Ann were held back')).toBeTruthy();
-        expect(screen.getByText(/2 messages from Ann were dropped/)).toBeTruthy();
+        expect(screen.getByText('3 edits from Ann held back')).toBeTruthy();
+        // Letting it through runs code here: said where the button is, not in a hover.
+        expect(screen.getByText(/letting them through runs their code on this computer/)).toBeTruthy();
+        expect(screen.getByText(/2 messages from Ann dropped/)).toBeTruthy();
         fireEvent.click(screen.getByRole('button', { name: 'Let clap.com.acme.verb through (3)' }));
         expect(letThrough).toHaveBeenCalledWith('clap.com.acme.verb');
         expect(screen.getByRole('button', { name: 'Leave' })).toBeTruthy();
@@ -47,9 +65,9 @@ describe('Across computers', () => {
     it('says what this engine refused and which of this side\'s edits could not be sent, apart from what was dropped', () => {
         useCoreRemote.setState({ status: 'linked', peerName: 'Ann', dropped: { refused: 2 }, unsent: 1 });
         render(<RemoteLinkSection />);
-        expect(screen.getByText(/Your engine refused 2 edits or pieces of samples from Ann\. A refused edit is not sent again/)).toBeTruthy();
-        expect(screen.getByText(/1 of your edits could not be sent: it holds a line break/)).toBeTruthy();
-        expect(screen.queryByText(/were dropped/)).toBeNull();
+        expect(screen.getByText(/Your engine refused 2 edits or sample pieces from Ann\. Link again to match copies\./)).toBeTruthy();
+        expect(screen.getByText(/1 edit of yours not sent: their copy differs there\./)).toBeTruthy();
+        expect(screen.queryByText(/dropped/)).toBeNull();
     });
 
     it('says a lost link in words and offers a fresh invitation', () => {
@@ -64,7 +82,8 @@ describe('Across computers', () => {
         const setHold = vi.fn();
         useCoreRemote.setState({ setHoldUnpinnedKinds: setHold });
         render(<RemoteLinkSection />);
-        const toggle = screen.getByRole('checkbox', { name: /Hold back kinds this patch does not pin/ });
+        const toggle = screen.getByRole('checkbox', { name: /Hold unpinned kinds/ });
+        expect(toggle).toHaveAccessibleDescription(/Keeps the other computer from running plugin code on yours/);
         expect((toggle as HTMLInputElement).checked).toBe(true);
         fireEvent.click(toggle);
         expect(setHold).toHaveBeenCalledWith(false);

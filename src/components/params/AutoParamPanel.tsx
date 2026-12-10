@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Button, Input, Knob, ParamRow, StatusPill } from '@openjammer/oj-ui';
+import { Button, Input, Knob, ParamRow, StatusPill, Hint } from '@openjammer/oj-ui';
 import type { GraphNode, NodeData } from '../../engine/types';
 import type { ParamDecl, PluginManifest } from '../../engine/manifest';
 import { HOSTED_PLUGIN_DESCRIPTOR_KEY, type HostedPluginDescriptor } from '../../engine/dynamicRegistry';
@@ -115,6 +115,6 @@ export function AutoParamPanel({ node, manifest }: { node: GraphNode; manifest: 
             </section>)}
             {manifest.params.length === 0 && <p className="auto-param-panel__empty">No parameters</p>}
         </div>
-        {descriptor && <footer className="plugin-node-footer"><button type="button" aria-label={`Bypass ${descriptor.name}`} aria-pressed={data.pluginBypassed === true} onClick={() => updateNodeData<NodeData>(node.id, { pluginBypassed: data.pluginBypassed !== true })}>⊸</button>{descriptor.latency_samples > 0 && <span title={`Delay-compensated at the master.`}>+{descriptor.latency_samples} smp aligned</span>}{data.pluginStateDirty === true && <StatusPill status="warn" className="plugin-node-footer__unsaved" title="Unsaved plugin state — Ctrl+S">Unsaved</StatusPill>}</footer>}
+        {descriptor && <footer className="plugin-node-footer"><button type="button" aria-label={`Bypass ${descriptor.name}`} aria-pressed={data.pluginBypassed === true} onClick={() => updateNodeData<NodeData>(node.id, { pluginBypassed: data.pluginBypassed !== true })}>⊸</button>{descriptor.latency_samples > 0 && <Hint hint={`Delay-compensated at the master.`}><span>+{descriptor.latency_samples} smp aligned</span></Hint>}{data.pluginStateDirty === true && <StatusPill status="warn" className="plugin-node-footer__unsaved" title="Unsaved plugin state — Ctrl+S">Unsaved</StatusPill>}</footer>}
     </div>;
 }

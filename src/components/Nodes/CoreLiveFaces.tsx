@@ -17,7 +17,9 @@
  */
 
 import { memo, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
-import { Button, Callout, Chip, DeviceSelect, IconButton, IconCheck, IconMute, IconSpeaker, KeyTile, List, ListRow, Meter, WaveformView, type DeviceSelectItem, type MeterHandle } from '@openjammer/oj-ui';
+import { EmptyCue } from './EmptyCue';
+import { HINTS } from '../../hints';
+import { Button, Callout, Chip, DeviceSelect, IconButton, IconCheck, IconMute, IconSpeaker, KeyTile, List, ListRow, Meter, WaveformView, Hint, type DeviceSelectItem, type MeterHandle } from '@openjammer/oj-ui';
 import type { NodeData } from '../../engine/types';
 import { useCoreValue } from '../../core/useCoreValue';
 import { LOOPER_HELD, LOOPER_LAYERS, LOOPER_STATES, looperMute } from '../../core/liveFaces';
@@ -217,7 +219,7 @@ export function InputPanel({ node }: { node: GraphNode }) {
                 <span ref={readout} className="oj-node__readout mic-db">-∞ dB</span>
             </div>
         </div>
-        <div className="mic-route" title={!input && known ? (listed && inputs.length === 0 ? 'The engine’s computer has no sound input' : 'The engine hears no input: choose one') : 'The one input the engine hears, for the whole patch'}>
+        <Hint {...HINTS.inputRoute} hint={!input && known ? (listed && inputs.length === 0 ? 'No sound input here' : 'No input: choose one') : HINTS.inputRoute.hint} describe={false}><div className="mic-route">
             <DeviceSelect
                 items={items}
                 value={current}
@@ -228,9 +230,9 @@ export function InputPanel({ node }: { node: GraphNode }) {
                 placeholder={known ? 'No input' : '…'}
                 disabled={!session || changing || (listed && inputs.length === 0)}
             />
-            {input && input.latencyMs > 0 && <div className="oj-node__meta"><Chip tone={input.latencyMs <= 12 ? 'success' : 'neutral'} title="How late the input reaches the engine">{`${Math.round(input.latencyMs)} ms in`}</Chip></div>}
+            {input && input.latencyMs > 0 && <div className="oj-node__meta"><Chip tone={input.latencyMs <= 12 ? 'success' : 'neutral'} hint={HINTS.inputLatency}>{`${Math.round(input.latencyMs)} ms in`}</Chip></div>}
             {asked && refused && !changing && <p className="core-play__note core-play__note--problem" role="alert">{refused}</p>}
-        </div>
+        </div></Hint>
     </div>;
 }
 
@@ -285,22 +287,21 @@ export function RecorderPanel({ node }: { node: GraphNode }) {
         {takes.length > 0 && <List aria-label={`${node.id} takes`} className="recorder-takes">
             {takes.map((take, index) => {
                 const ref = parseBlobRef(take.constant);
-                return <ListRow
-                    key={take.constant}
+                const takeName = ref?.name || 'take';
+                return <Hint key={take.constant} hint={`${takeName}: drag to play it`} explain={HINTS.recorderTake.explain}><ListRow
                     className="core-recorder__take"
                     draggable
                     onDragStart={(event) => {
                         event.dataTransfer.setData(BLOB_DRAG_TYPE, take.constant);
                         event.dataTransfer.effectAllowed = 'copy';
                     }}
-                    title={`${ref?.name || 'take'}: drag it onto the canvas, a sampler or a track to play it`}
-                    actions={<span className="recorder-saved" title="Kept beside the patch, and in the library">
+                    actions={<Hint {...HINTS.recorderSaved}><span className="recorder-saved">
                         <IconCheck size={14} aria-hidden="true" />
-                    </span>}
+                    </span></Hint>}
                 >
                     <span className="recorder-take__name">Take {index + 1}</span>
                     <span className="recorder-take__length">{formatClock(take.seconds)}</span>
-                </ListRow>;
+                </ListRow></Hint>;
             })}
         </List>}
     </div>;
@@ -451,14 +452,13 @@ export function SamplePanel({ node }: { node: GraphNode }) {
         >
             {shown && !missing ? (
                 <>
-                    <WaveformView
+                    <Hint {...HINTS.samplerDrop} describe={false}><WaveformView
                         className="sampler-clip"
                         peaks={shown.peaks}
                         durationLabel={`${shown.seconds.toFixed(2)} s`}
                         name={ref?.name || 'sample'}
                         dropTarget={over}
-                        title="Drop another file here to play it instead"
-                    />
+                    /></Hint>
                     {/* Dropping is not the only way: a key reaches the picker too. */}
                     <Button variant="ghost" className="core-sample__replace" onClick={() => fileRef.current?.click()}>
                         {`Replace ${ref?.name || 'the sample'}…`}
@@ -469,13 +469,13 @@ export function SamplePanel({ node }: { node: GraphNode }) {
                     <Button variant="secondary" className="sampler-load" onClick={() => fileRef.current?.click()}>
                         {missing ? `Supply ${ref?.name || 'the sample'}…` : ref ? 'Replace…' : 'Load audio…'}
                     </Button>
-                    <p className="sampler-empty__hint">
-                        {missing
-                            ? 'Its bytes are not on this computer. Drop the file or choose it.'
-                            : ref
-                                ? `${ref.name || 'a sample'} is loading`
-                                : 'or drop an audio file here'}
-                    </p>
+                    {missing || ref ? (
+                        <p className="sampler-empty__hint">
+                            {missing ? 'Its bytes are not on this computer. Drop the file or choose it.' : `${ref!.name || 'a sample'} is loading`}
+                        </p>
+                    ) : (
+                        <EmptyCue className="sampler-empty__hint" glyph="⤓" words={HINTS.emptySampler} withControl>or drop</EmptyCue>
+                    )}
                 </div>
             )}
         </div>

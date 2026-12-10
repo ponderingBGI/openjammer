@@ -1,7 +1,8 @@
-import { cleanup, render } from '@testing-library/react';
+import { cleanup, fireEvent, render } from '@testing-library/react';
 import { readFileSync } from 'node:fs';
 import { describe, it, expect } from 'vitest';
 import { Port } from './Port';
+import { getHintState } from '../Hint/hintStore';
 
 const portCss = readFileSync('packages/oj-ui/src/components/Port/Port.css', 'utf8');
 
@@ -82,12 +83,14 @@ describe('Port', () => {
 
     // ── U8 / HA-02: a socket is a control, and it says so ──────────────────
 
-    it('gives every socket a role, a name and a title', () => {
+    it('gives every socket a role, a name and a hint', () => {
         const { container } = render(<Port kind="audio" direction="output" />);
         const el = container.querySelector('span')!;
         expect(el.getAttribute('role')).toBe('button');
         expect(el.getAttribute('aria-label')).toBe('Audio out — drag to connect, or press Enter');
-        expect(el.getAttribute('title')).toBe(el.getAttribute('aria-label'));
+        expect(el.hasAttribute('title')).toBe(false);
+        fireEvent.pointerEnter(el, { pointerType: 'mouse' });
+        expect(getHintState().target).toMatchObject({ hint: 'Audio out', explain: 'Drag to connect, or press Enter.' });
     });
 
     it('names the socket when the row hands it one, and stays quiet when the name only repeats the type', () => {
@@ -110,7 +113,7 @@ describe('Port', () => {
         );
         const el = container.querySelector('span')!;
         expect(el.getAttribute('aria-label')).toBe('Not wired yet');
-        expect(el.getAttribute('title')).toBe('Routing lands later');
+        expect(el).toHaveAccessibleDescription('Routing lands later');
     });
 
     it('never puts a socket in the tab order on its own — the canvas owns one stop per card', () => {

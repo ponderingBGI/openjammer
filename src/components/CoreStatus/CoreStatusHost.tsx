@@ -10,7 +10,7 @@
 
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
-import { Banner, Button, Input } from '@openjammer/oj-ui';
+import { Banner, Button, Hint, Input } from '@openjammer/oj-ui';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { SAFE_MODE_HINT, desktopEngineView, noticeToast, parseDoor, statusView } from '../../core/coreStatusView';
 import { restartDesktopEngine } from '../../core/desktopEngine';
@@ -48,7 +48,7 @@ export function CoreStatusHost() {
     const lostIt = engine?.state === 'running' && statusView(status, detail, true) !== null;
     const engineView = engine && !lostIt ? desktopEngineView(engine) : null;
     if (engineView) {
-        return <aside className="core-status" aria-label="Engine connection" title={engineView.hint} data-core-status={`engine-${engine!.state}`}>
+        return <Hint hint={engineView.hint} describe={false}><aside className="core-status" aria-label="Engine connection" data-core-status={`engine-${engine!.state}`}>
             <Banner
                 tone={engineView.tone}
                 title={engineView.title}
@@ -60,7 +60,7 @@ export function CoreStatusHost() {
                     </>
                     : undefined}
             />
-        </aside>;
+        </aside></Hint>;
     }
     const view = statusView(status, detail, engine !== undefined);
     if (!view) return null;

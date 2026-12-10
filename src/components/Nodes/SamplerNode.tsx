@@ -25,6 +25,8 @@
  */
 
 import { useCallback, useRef, useState, useEffect, memo } from 'react';
+import { EmptyCue } from './EmptyCue';
+import { HINTS } from '../../hints';
 import type { GraphNode, SamplerNodeData, SamplerRow, AudioClip, ClipDropTarget } from '../../engine/types';
 import { useGraphStore } from '../../store/graphStore';
 import { useIsAgentPending } from '../../store/agentSessionStore';
@@ -606,9 +608,7 @@ export const SamplerNode = memo(function SamplerNode({
                             >
                                 Load audio…
                             </Button>
-                            <p className="sampler-empty__hint">
-                                or drop a file, a clip, or a library sample here
-                            </p>
+                            <EmptyCue className="sampler-empty__hint" glyph="⤓" words={HINTS.emptySampler} withControl>or drop</EmptyCue>
                         </div>
                     )}
                 </div>
@@ -634,9 +634,7 @@ export const SamplerNode = memo(function SamplerNode({
                         title="Sample not found"
                         aria-label="Sample failed to load"
                     >
-                        Its audio could not be found on this machine, so this slot
-                        makes no sound. Drop the file again — the shape above is
-                        the one that broke.
+                        Audio missing on this computer: the slot is silent. Drop the file again.
                     </Callout>
                 )}
 

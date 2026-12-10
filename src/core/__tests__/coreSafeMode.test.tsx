@@ -1,3 +1,4 @@
+import { getHintState } from '@openjammer/oj-ui';
 /**
  * Safe Mode on the core (F4): when the desktop app gave up on an engine that
  * kept crashing on its patch, the banner offers to start it with its plugins
@@ -16,6 +17,13 @@ import { useCoreRuntime } from '../coreRuntime';
 import { desktopEngineView } from '../coreStatusView';
 import { parsePluginLine } from '../coreLive';
 import { restartDesktopEngine, type DesktopEngineStatus } from '../desktopEngine';
+
+/** What a control says on hover, through the one hint system: its hint, then its explain words. */
+function hoverHint(element: Element): string {
+    fireEvent.pointerEnter(element, { pointerType: 'mouse' });
+    const target = getHintState().target;
+    return [target?.hint, target?.explain].filter(Boolean).join(' ');
+}
 
 afterEach(() => {
     cleanup();
@@ -52,7 +60,7 @@ describe('Safe Mode in the desktop app', () => {
         useCoreRuntime.setState({ status: 'retrying', engine: gaveUp() });
         const { unmount } = render(<CoreStatusHost />);
         const safe = screen.getByRole('button', { name: 'Start in Safe Mode' });
-        expect(safe.getAttribute('title')).toMatch(/plugins and worker programs held back/);
+        expect(hoverHint(safe)).toMatch(/plugins and worker programs held back/);
         fireEvent.click(safe);
         expect(invoke).toHaveBeenLastCalledWith('core_engine_restart', { safe: true });
         fireEvent.click(screen.getByRole('button', { name: 'Start the engine again' }));
@@ -64,7 +72,7 @@ describe('Safe Mode in the desktop app', () => {
         expect(screen.getByText('Safe Mode')).toBeTruthy();
         expect(screen.getByText('Plugins and worker programs are off.')).toBeTruthy();
         // The why is on hover, not in the banner.
-        expect(screen.getByRole('complementary', { name: 'Engine connection' }).getAttribute('title')).toMatch(/Song\.oj plays with its plugins and worker programs held back/);
+        expect(hoverHint(screen.getByRole('complementary', { name: 'Engine connection' }))).toMatch(/Song\.oj plays with its plugins and worker programs held back/);
         expect(screen.queryByRole('button', { name: 'Start in Safe Mode' })).toBeNull();
         fireEvent.click(screen.getByRole('button', { name: 'Start normally' }));
         expect(invoke).toHaveBeenLastCalledWith('core_engine_restart', undefined);

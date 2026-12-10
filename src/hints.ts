@@ -1,0 +1,166 @@
+/**
+ * What the app's controls say about themselves — the one place hover words live.
+ *
+ * Each entry has a `hint` of a few words, shown in the bubble on hover or
+ * focus, and, where a newcomer needs more, an `explain` of at most two short
+ * sentences, shown in the explain panel ("?" or the `?` key). `keys` is the
+ * shortcut, drawn as a keycap. The panels themselves carry almost no prose:
+ * a control says what it is with a word, an icon or its own state, and the
+ * explanation is here, one hover away.
+ *
+ * Rendered through oj-ui's `Hint` (or the `hint` prop of `Button`,
+ * `IconButton`, `Chip` and `StatusPill`). Warnings a person must read before
+ * acting never move here: they stay on the surface, in the fewest true words.
+ */
+
+import type { HintEntry } from '@openjammer/oj-ui';
+
+export const HINTS = {
+    // ── Top bar ─────────────────────────────────────────────────────────────
+    undo: { hint: 'Undo', keys: 'Ctrl+Z', explain: 'Takes back the last change, on the canvas and in the song alike.' },
+    redo: { hint: 'Redo', keys: 'Ctrl+Shift+Z', explain: 'Puts back what Undo took back.' },
+    settings: { hint: 'Settings', explain: 'Audio devices, MIDI, keys, plugins and updates.' },
+    theme: { hint: 'Theme', explain: 'Light for daylight, dark for a dark stage.' },
+    project: { hint: 'Project', explain: 'The project this patch is saved in.' },
+    secondTab: {
+        hint: 'Open in another tab',
+        explain: 'Both tabs save to the same place, and the last one closed wins. Work in one tab.',
+    },
+    offline: { hint: 'Offline', explain: 'Everything still works without the internet.' },
+
+    // ── Transport pill ──────────────────────────────────────────────────────
+    transportPlay: { hint: 'Play', explain: 'Starts and stops the transport.' },
+    transportRecord: { hint: 'Record', explain: 'Records onto the armed tracks, from the playhead.' },
+    transportReturn: { hint: 'Return to start', keys: 'Home' },
+    transportLoop: { hint: 'Loop', explain: 'Plays the loop range over and over.' },
+    transportClick: { hint: 'Click', explain: 'The metronome. Hold or right-click it for a count-in.' },
+    transportTempo: { hint: 'Tempo', explain: 'Drag up or down to change it; double-click to type.' },
+    transportPosition: { hint: 'Position', explain: 'Click to type where to jump.' },
+
+    // ── Arrangement and piano roll ──────────────────────────────────────────
+    punch: { hint: 'Punch', keys: 'P', explain: 'Records only inside the punch range.' },
+    punchUnset: { hint: 'Punch', keys: 'P', explain: 'No punch range yet: set one on the ruler.' },
+    arrangementTool: { hint: 'Tool' },
+    arrangementGrid: { hint: 'Grid', keys: '[ ]', explain: '[ makes the grid coarser, ] finer.' },
+    arrangementFollow: { hint: 'Follow', keys: 'F', explain: 'Keeps the playhead in view while it plays.' },
+    arrangementSections: { hint: 'Sections', explain: 'Double-click to rename. Alt+double-click to add a marker.' },
+    laneQuantize: { hint: 'Quantize', explain: 'Snaps the selected notes to the grid.' },
+    rollZoomOut: { hint: 'Zoom out', keys: 'Ctrl+Wheel' },
+    rollZoomIn: { hint: 'Zoom in', keys: 'Ctrl+Wheel' },
+    rollGrid: { hint: 'Quantize grid' },
+    rollQuantize: { hint: 'Quantize', keys: 'Ctrl+Q', explain: 'Snaps the selected notes to the grid.' },
+    clipCropped: { hint: 'Cropped' },
+
+    // ── Nodes and library ───────────────────────────────────────────────────
+    pluginWindow: { hint: 'Plugin window', explain: 'Opens or closes the plugin’s own window. Double-clicking the node does the same.' },
+    pluginLatency: { hint: 'Latency aligned', explain: 'The engine delays the paths beside it to match.' },
+    pluginUnconfined: { hint: 'Unconfined', explain: 'This plugin’s host runs without confinement.' },
+    recorderSaved: { hint: 'Saved to project', explain: 'Kept beside the patch, and in the library.' },
+    clipGain: { hint: 'Gain', explain: 'Drag up or down; Shift for fine steps; double-click for 0 dB.' },
+    clipFade: { hint: 'Fade', explain: 'Drag along the clip; double-click for the next curve.' },
+    mixerMasterPeak: { hint: 'Loudest peak', explain: 'The loudest output. Outputs that play together can add up louder.' },
+    samplerRoot: { hint: 'Root note', explain: 'The key that plays the sample at its own pitch. Scroll a semitone, click to type a MIDI number; -1 leaves it to the file.' },
+    samplerClip: { hint: 'Drag to copy', explain: 'Drag onto the canvas, a track or another sampler. Drop another file here to replace it.' },
+    samplerDrop: { hint: 'Drop to replace', explain: 'Drop another file here to play it instead.' },
+    samplerEmpty: { hint: 'Choose or drop', explain: 'Choose a file, or drop a file, a take or a library sample here.' },
+    samplerMissing: { hint: 'Not on this computer', explain: 'Its bytes are not here: drop the file or choose it.' },
+    samplerNoSamples: { hint: 'No samples yet', explain: 'Add samples in View > Library, or drop a file on the sampler.' },
+    inputRoute: { hint: 'Engine input', explain: 'The one input the engine hears, for the whole patch.' },
+    inputLatency: { hint: 'Input delay' },
+    aboutKinds: { hint: 'Kinds', explain: 'The building blocks you can add to the canvas.' },
+    recorderTake: { hint: 'Drag to play it', explain: 'Drag it onto the canvas, a sampler or a track to play it.' },
+    libraryLinkFolder: { hint: 'Link a folder', explain: 'Its sounds become searchable and draggable. Nothing is copied or moved.' },
+    libraryVirtual: { hint: 'Virtual crop', explain: 'A cut of its parent file. No new audio is stored.' },
+    libraryShared: { hint: 'Shared', explain: 'Its audio is in the shared folder of every project.' },
+
+    // ── Agent and status ────────────────────────────────────────────────────
+    aiModel: { hint: 'Model', keys: '/model' },
+    aiReasoning: { hint: 'Reasoning', keys: '⇧⇥', explain: 'Tap to cycle how hard the agent thinks.' },
+    aiYolo: { hint: 'Toggle YOLO' },
+    aiPrivacy: { hint: 'Runs in the desktop app', explain: 'The agent runs in the OpenJammer desktop app, which drives Pi with your own provider key. Nothing about your session leaves your machine; the browser has no place to run it.' },
+    latencyHigh: { hint: 'Latency is high', explain: 'Press for the details.' },
+
+    // ── Settings rows (their warnings stay on the row) ──────────────────────
+    setDensity: { hint: 'How much to show', explain: 'What a fresh canvas shows. Nothing is removed.' },
+    setRedo: { hint: 'Ask the three questions again', explain: 'Asks the three questions again. Your patch stays; Ctrl+Z removes the new rig.' },
+    setOutput: { hint: 'Output', explain: 'Where the engine sends sound.' },
+    setInput: { hint: 'Input', explain: 'What Audio In nodes hear.' },
+    setMic: { hint: 'Microphone', explain: 'Captures your mic into the engine.' },
+    setBufferHint: { hint: 'Buffer hint', explain: 'Interactive asks the device for the smallest buffer it will give.' },
+    setClick: { hint: 'Click level', explain: 'How loud the metronome and count-in are.' },
+    setVelocity: { hint: 'Key velocity', explain: 'How hard the keys of the computer play.' },
+    setInstaller: { hint: 'Download installer', explain: 'For a clean reinstall, another platform, or a stale shortcut.' },
+    setReport: { hint: 'Local log only', explain: 'Copy or save a local log. Nothing is uploaded.' },
+
+    // ── Settings tabs: what each holds (the dialog header no longer says it) ─
+    tabAppearance: { hint: 'Theme and density', explain: 'Theme and how much the instrument shows you by default.' },
+    tabAudio: { hint: 'Devices and latency', explain: 'Devices, latency and the engine restart you choose the moment for.' },
+    tabKeybindings: { hint: 'Every shortcut', explain: 'Every shortcut in OpenJammer, grouped by the surface it plays on.' },
+    tabUpdates: { hint: 'Channel and installers', explain: 'Release channel, automatic updates and manual installers.' },
+    tabAbout: { hint: 'Version and diagnostics', explain: 'Version, diagnostics and the source.' },
+
+    // ── Empty node cards: a glyph and two words, the sentence here ──────────
+    emptyLooper: { hint: 'Drop audio', explain: 'Record a pass, or drop an audio clip here to start a layer.' },
+    emptySampler: { hint: 'Drop a sample', explain: 'Drop a file, a clip or a library sample here.' },
+    emptyPads: { hint: 'Wire keys', explain: 'Wire in a keyboard row: its keys become pads.' },
+    emptyInstrument: { hint: 'Wire keys', explain: 'Connect a keyboard row to play this instrument.' },
+    emptyInstrumentWired: {
+        hint: 'Play keys',
+        explain: 'Connected: play the keys. Per-row tuning appears when a Keyboard’s rows arrive as a group.',
+    },
+
+    // ── Export ──────────────────────────────────────────────────────────────
+    exportFormat: { hint: 'Format', explain: '24-bit WAV or FLAC at 44.1 or 48 kHz is what streaming services want.' },
+
+    // ── Explain mode ────────────────────────────────────────────────────────
+    explain: {
+        hint: 'Explain',
+        keys: '?',
+        explain: 'Point at anything to read what it does here. Press ? again to close.',
+    },
+
+    // ── Share ───────────────────────────────────────────────────────────────
+    share: { hint: 'Share', explain: 'Who is on this patch, and the links that bring someone else in.' },
+    shareHere: { hint: 'People here', explain: 'Everyone editing this patch right now. Each colour is one person.' },
+    shareName: { hint: 'Your name', explain: 'What the others see beside your pointer.' },
+    shareLink: {
+        hint: 'Link to this engine',
+        explain: 'Opens this patch in another window or browser on this computer.',
+    },
+    shareCanvasLink: {
+        hint: 'Link to the engine’s canvas',
+        explain: 'Opens the engine’s own canvas in a browser on this computer.',
+    },
+    remote: {
+        hint: 'Another computer',
+        explain: 'Edit this patch with someone on another computer. Each of you plays and hears your own engine.',
+    },
+    remoteInvite: { hint: 'Invite', explain: 'Makes an invitation to send them in any chat. They paste it, and send back an answer.' },
+    remoteJoin: { hint: 'Join', explain: 'Paste the invitation they sent you, and send back the answer it makes.' },
+    remoteInvitation: { hint: 'Your invitation', explain: 'Send this to them in any chat.' },
+    remoteAnswerIn: { hint: 'Their answer', explain: 'Paste the answer they send back, then Link.' },
+    remoteAnswerOut: { hint: 'Your answer', explain: 'Send this back to them. The link opens once they paste it.' },
+    remoteWaiting: { hint: 'Waiting', explain: 'Waiting for the other page to answer, or comparing your two copies of the patch.' },
+    remoteLinked: { hint: 'Linked', explain: 'Edits of the patch and its layout go both ways. Notes you play stay on your computer.' },
+    remoteLost: { hint: 'Link lost', explain: 'The other page left or the connection dropped. Invite again to relink.' },
+    remoteHold: {
+        hint: 'Hold unpinned kinds',
+        explain: 'Keeps the other computer from running plugin code on yours until you let that kind through.',
+    },
+    remoteTravels: {
+        hint: 'What travels',
+        explain: 'Only edits, who is here and missing samples travel; what you take is saved on this computer.',
+    },
+    remoteDropped: { hint: 'Dropped', explain: 'Only edits, presence and missing samples are taken; anything else is dropped.' },
+    remoteRefused: { hint: 'Refused', explain: 'A refused edit is not sent again. A sample is asked for again a few times.' },
+    remoteUnsent: { hint: 'Not sent', explain: 'An edit with a line break or another control character, or a very long one, cannot travel.' },
+
+    // ── Jam session (the browser-only session) ───────────────────────────────
+    jamTransport: { hint: 'How to connect', explain: 'Same browser: tabs on this computer. LAN: another device, by pasting codes.' },
+    jamHost: { hint: 'Host', explain: 'Starts a session and gives you a code to send.' },
+    jamJoin: { hint: 'Join', explain: 'Enter the code someone sent you.' },
+    jamCode: { hint: 'Session code' },
+    jamLeave: { hint: 'Leave', explain: 'Leaves the session. Your patch stays as it is.' },
+} as const satisfies Record<string, HintEntry>;
+
+export type HintId = keyof typeof HINTS;

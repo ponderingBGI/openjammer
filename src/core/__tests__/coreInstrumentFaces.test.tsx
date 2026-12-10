@@ -1,3 +1,4 @@
+import { getHintState } from '@openjammer/oj-ui';
 /**
  * The old Sampler, Sampler Visual, Instrument, Recorder and Microphone cards
  * on the core, against the fake engine: a real `CoreSession` and the graph
@@ -36,6 +37,13 @@ import { hiddenInputCount, inputShown } from '../shownInputs';
 import { writeWav } from '../coreSamples';
 import { FakeEngine } from './fakeEngine';
 import shipped from './fixtures/kinds.json';
+
+/** What a control says on hover, through the one hint system: its hint, then its explain words. */
+function hoverHint(element: Element): string {
+    fireEvent.pointerEnter(element, { pointerType: 'mouse' });
+    const target = getHintState().target;
+    return [target?.hint, target?.explain].filter(Boolean).join(' ');
+}
 
 const KINDS = shipped as Kind[];
 const kindOf = (id: string) => KINDS.find((kind) => kind.id === id)!;
@@ -358,7 +366,7 @@ describe('the voice picker', () => {
         const names = () => screen.queryAllByRole('slider').map((slider) => slider.getAttribute('aria-label') ?? slider.textContent ?? '');
         expect(names().some((name) => /bank|preset/.test(name))).toBe(false);
         const more = screen.getByRole('button', { name: /More · 2 changed/ });
-        expect(more.getAttribute('title')).toMatch(/General MIDI/);
+        expect(hoverHint(more)).toMatch(/General MIDI/);
         fireEvent.click(more);
         expect(names().some((name) => name.includes('bank'))).toBe(true);
         expect(names().some((name) => name.includes('preset'))).toBe(true);
@@ -395,7 +403,7 @@ describe('the voice picker', () => {
         render(<CoreLivePanel kind="audio.soundfont" node={node('sf')} />);
         const picker = screen.getByRole('button', { name: /^sf plays / }) as HTMLButtonElement;
         expect(picker.disabled).toBe(true);
-        expect(picker.getAttribute('title')).toMatch(/bank is driven by lfo/);
+        expect(hoverHint(picker)).toMatch(/bank is driven by lfo/);
     });
 });
 

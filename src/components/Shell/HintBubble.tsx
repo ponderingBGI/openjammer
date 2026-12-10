@@ -31,7 +31,7 @@ export function HintBubble() {
     return (
         <div className="oj-hint-bubble" role="status">
             <span>
-                Press a key — nothing here can break. Drag a node, turn a knob; Ctrl+Z takes anything back.
+                Press a key. Nothing can break: Ctrl+Z undoes anything.
             </span>
             <button type="button" className="oj-hint-bubble__close" aria-label="Dismiss" onClick={dismissHint}>
                 ✕

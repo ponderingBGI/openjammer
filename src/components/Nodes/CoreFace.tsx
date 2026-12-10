@@ -17,7 +17,7 @@
  */
 
 import { memo, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from 'react';
-import { Button, Input } from '@openjammer/oj-ui';
+import { Button, Input, Hint } from '@openjammer/oj-ui';
 import type { GraphNode, NodeData } from '../../engine/types';
 import type { PluginManifest } from '../../engine/manifest';
 import { CORE_DRIVEN_KEY, isBytesInput, isColourInput, isTextInput } from '../../core/projection';
@@ -41,7 +41,7 @@ const DrivenRow = memo(function DrivenRow({ nodeId, port, from, source }: { node
     const value = useCoreValue(source?.flow === 'value' ? from : null);
     return <li className="core-face__driven" data-driven-input={port.name}>
         <span className="core-face__name">{port.name}</span>
-        <span className="core-face__from" title={`${nodeId}.${port.name} is driven by ${from}`}>← {from}</span>
+        <Hint hint={`${nodeId}.${port.name} is driven by ${from}`}><span className="core-face__from">← {from}</span></Hint>
         {source?.flow === 'value' && <output className="core-face__value" aria-label={`${nodeId} ${port.name} now`}>{readout(source, value)}</output>}
     </li>;
 });
@@ -149,7 +149,7 @@ function BlobRow({ node, kind, port, value }: { node: GraphNode; kind: string; p
         onMouseDown={(event) => event.stopPropagation()}
     >
         <span className="core-face__name">{port.name}</span>
-        <span className={`core-face__file${missing ? ' core-face__file--missing' : ''}`} title={load?.stage === 'refused' ? load.reason : value || 'Drop a file here or choose one'}>{shown}</span>
+        <Hint hint={load?.stage === 'refused' ? load.reason : value || 'Drop a file here or choose one'}><span className={`core-face__file${missing ? ' core-face__file--missing' : ''}`}>{shown}</span></Hint>
         <Button variant="secondary" className="core-face__load" aria-label={`${node.id} ${port.name}: ${missing ? 'supply' : ref ? 'replace' : 'load'}`} onClick={() => fileRef.current?.click()}>
             {missing ? 'Supply…' : ref ? 'Replace…' : 'Load…'}
         </Button>

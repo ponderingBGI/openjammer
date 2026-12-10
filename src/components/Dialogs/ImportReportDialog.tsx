@@ -46,17 +46,12 @@ function SongSection({ song }: { song: SongCarried }) {
         ...(song.locations > 0 ? [count(song.locations, 'location')] : []),
         ...(song.lanes > 0 ? [count(song.lanes, 'automation lane')] : []),
     ].join(', ');
-    const clock = song.transportMade
-        ? `It plays at ${song.tempo} on ${song.transport}, a transport made for it.`
-        : `It plays at ${song.tempo} on ${song.transport}, the patch's transport.`;
+    const clock = `${song.tempo} on ${song.transport}${song.transportMade ? ' (new)' : ''}`;
     return (
         <section className="import-report-section" aria-label="The song">
             <h3 className="import-report-heading">The song</h3>
             <p className="import-report-lead">
-                {song.joined
-                    ? `${song.name} joined the song this patch already had, after its tracks.`
-                    : `${song.name} is the timeline beside the patch now, not a node on it. Tab opens it.`}{' '}
-                Its tracks hold {holds}. {clock}
+                {song.name}: {song.joined ? 'added after the tracks here' : 'now the timeline, Tab opens it'}. {holds}. {clock}.
             </p>
             <List aria-label="Tracks" className="relink-samples-list">
                 {song.tracks.map((track) => (
@@ -86,9 +81,9 @@ export function ImportReportDialog() {
             <ScrollContainer mode="dropdown" className="relink-dialog-body import-report-body">
                 <Callout variant={gaps ? 'warning' : 'success'} className="relink-banner">
                     {carried === 0
-                        ? 'Nothing in this project could be carried onto the core.'
-                        : `${carried} node${carried === 1 ? '' : 's'} came over${report.beside ? ` and ${carried === 1 ? 'sits' : 'sit'} to the right of what was there` : ''}. Ctrl+Z takes the whole import back.`}
-                    {gaps ? ' What did not come over is listed below.' : ' Everything in the file came over.'}
+                        ? 'Nothing could be imported.'
+                        : `${count(carried, 'node')} imported${report.beside ? ', to the right' : ''}. Ctrl+Z undoes it.`}
+                    {gaps ? ' Gaps below.' : ''}
                 </Callout>
 
                 {report.song && <SongSection song={report.song} />}
@@ -139,8 +134,8 @@ export function ImportReportDialog() {
 
                 {report.folded + report.merged > 0 && (
                     <p className="import-report-note">
-                        {report.folded > 0 && `${report.folded} part${report.folded === 1 ? '' : 's'} the old app drew inside other nodes (key panels, edges) came with ${report.folded === 1 ? 'its node' : 'their nodes'}. `}
-                        {report.merged > 0 && `${report.merged} wire${report.merged === 1 ? ' was' : 's were'} the same wire on the core (a keyboard's rows into one instrument).`}
+                        {report.folded > 0 && `${count(report.folded, 'inner part')} came with ${report.folded === 1 ? 'its node' : 'their nodes'}. `}
+                        {report.merged > 0 && `${count(report.merged, 'duplicate wire')} merged.`}
                     </p>
                 )}
             </ScrollContainer>

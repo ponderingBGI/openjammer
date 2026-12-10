@@ -92,7 +92,7 @@ describe('CoreFace', () => {
         expect(fire).toHaveBeenCalledWith('loop.record', undefined);
         // A wired trigger still fires, and says what else drives it.
         const stop = screen.getByRole('button', { name: 'loop: fire stop' });
-        expect(stop.getAttribute('title')).toBe('Fire stop now, beside what p.tick sends');
+        expect(stop).toHaveAccessibleDescription('Fire stop now, beside what p.tick sends');
         // A refusal is said on the face.
         await act(async () => {
             fireEvent.click(screen.getByRole('button', { name: 'loop: fire undo' }));

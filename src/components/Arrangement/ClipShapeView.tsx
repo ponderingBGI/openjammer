@@ -3,6 +3,8 @@ import type { ArrangementClip, ClipFade } from '../../song/types';
 import type { Verb } from '../../song/verbs';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { ownPointerGesture } from './pointerGestureLifetime';
+import { Hint } from '@openjammer/oj-ui';
+import { HINTS } from '../../hints';
 import { dbToGain, draggedGain, fadeLabel, fadeLine, fadePath, gainHeight, gainLabel, gainToDb, nextShape } from './clipShape';
 
 /**
@@ -156,7 +158,7 @@ export function ClipShapeView({ clip, left, width, height, top, pxPerTick, ppq, 
                 {outPath && <path className="arrangement-clip-shape__curve" d={fadeLine('out', clip.fadeOut?.shape, fadeOutPx, width, sound, top)} />}
             </svg>}
             {width >= 24 && <>
-                <span
+                <Hint hint={gainLabel(clip.gain)} explain={HINTS.clipGain.explain}><span
                     className="arrangement-clip-shape__gain"
                     style={{ top: lineY }}
                     role="slider"
@@ -166,12 +168,11 @@ export function ClipShapeView({ clip, left, width, height, top, pxPerTick, ppq, 
                     aria-valuemax={12}
                     aria-valuenow={Math.max(-60, Math.round(gainToDb(clip.gain) * 10) / 10)}
                     aria-valuetext={gainLabel(clip.gain)}
-                    title={`Gain ${gainLabel(clip.gain)}: drag up or down, Shift for fine steps, double-click for 0 dB`}
                     onPointerDown={gainDown}
                     onDoubleClick={(event) => { event.stopPropagation(); if (clip.gain !== undefined && clip.gain !== 1) apply({ kind: 'setClipGain', clipId, gain: undefined }); }}
                     onKeyDown={gainKey}
-                />
-                <span
+                /></Hint>
+                <Hint hint={fadeLabel('in', clip.fadeIn, ppq, bpm)} explain={HINTS.clipFade.explain}><span
                     className="arrangement-clip-shape__fade is-in"
                     style={{ left: fadeInPx, top }}
                     role="slider"
@@ -181,12 +182,11 @@ export function ClipShapeView({ clip, left, width, height, top, pxPerTick, ppq, 
                     aria-valuemax={room('in')}
                     aria-valuenow={clip.fadeIn?.lengthTick ?? 0}
                     aria-valuetext={fadeLabel('in', clip.fadeIn, ppq, bpm)}
-                    title={`${fadeLabel('in', clip.fadeIn, ppq, bpm)}: drag along the clip, double-click for the next curve`}
                     onPointerDown={fadeDown('in')}
                     onDoubleClick={cycle('in')}
                     onKeyDown={fadeKey('in')}
-                />
-                <span
+                /></Hint>
+                <Hint hint={fadeLabel('out', clip.fadeOut, ppq, bpm)} explain={HINTS.clipFade.explain}><span
                     className="arrangement-clip-shape__fade is-out"
                     style={{ right: fadeOutPx, top }}
                     role="slider"
@@ -196,11 +196,10 @@ export function ClipShapeView({ clip, left, width, height, top, pxPerTick, ppq, 
                     aria-valuemax={room('out')}
                     aria-valuenow={clip.fadeOut?.lengthTick ?? 0}
                     aria-valuetext={fadeLabel('out', clip.fadeOut, ppq, bpm)}
-                    title={`${fadeLabel('out', clip.fadeOut, ppq, bpm)}: drag along the clip, double-click for the next curve`}
                     onPointerDown={fadeDown('out')}
                     onDoubleClick={cycle('out')}
                     onKeyDown={fadeKey('out')}
-                />
+                /></Hint>
             </>}
             {readout && <span className="arrangement-clip-shape__readout" role="status">{readout}</span>}
         </div>

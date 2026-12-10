@@ -13,7 +13,7 @@
     right: var(--space-lg);
     bottom: var(--space-lg);
     z-index: var(--z-panel);
-    width: 268px;
+    width: 240px;
     max-height: min(60vh, 520px);
     overflow-y: auto;
     padding: var(--space-md);
@@ -26,6 +26,12 @@
     color: var(--text-primary);
 }
 
+/* Over an open dialog: the scrim would blur it, and in explain mode no bubble
+   shows, so the panel stays readable above every dialog (under toasts). */
+.oj-help.is-over-modal {
+    z-index: calc(var(--z-modal) + 1);
+}
+
 .oj-help__head {
     display: flex;
     align-items: center;
@@ -35,7 +41,8 @@
 
 .oj-help__title {
     margin: 0;
-    flex: none;
+    flex: 1 1 auto;
+    min-width: 0;
     font-size: 15px;
     font-weight: 600;
 }
@@ -44,7 +51,6 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    margin-left: auto;
     /* Sans prose ("Keyboard 2"), so 13px — the Kbd inside keeps its mono step. */
     font-size: var(--text-sm);
     font-weight: 500;
@@ -135,4 +141,61 @@
 .oj-help__minimised.is-warning {
     color: var(--warning-ink);
     border-color: var(--accent-warning);
+}
+
+/*
+ * Explain mode: the words of the control under the pointer, in one fixed place.
+ * Two lines are reserved, so pointing from one control to the next rarely
+ * resizes the card. Alone in the card, it needs no rule under it.
+ */
+.oj-help__explain {
+    min-height: calc(2 * 1.45em);
+    margin: 0 0 var(--space-sm);
+    padding-bottom: var(--space-sm);
+    border-bottom: 1px solid var(--border-subtle);
+    font-size: var(--text-sm);
+    line-height: 1.45;
+    color: var(--text-primary);
+    text-wrap: pretty;
+}
+
+.oj-help__explain:last-child {
+    margin-bottom: 0;
+    padding-bottom: 0;
+    border-bottom: 0;
+}
+
+.oj-help__explain.is-idle {
+    color: var(--text-secondary);
+}
+
+/* The one row that opens the general list of keys. */
+.oj-help__fold {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    margin-top: var(--space-xs, 4px);
+    padding: 4px 0;
+    border: 0;
+    background: none;
+    color: var(--text-secondary);
+    font: inherit;
+    font-size: var(--text-sm);
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.oj-help__fold:hover {
+    color: var(--text-primary);
+}
+
+.oj-help__fold:focus-visible {
+    border-radius: var(--radius-sm);
+    box-shadow: var(--focus-ring);
+    outline: none;
+}
+
+.oj-help__fold-mark {
+    font-family: var(--font-mono);
 }

@@ -1,3 +1,4 @@
+import { getHintState } from '@openjammer/oj-ui';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Arrangement } from '../../../song/types';
@@ -11,6 +12,13 @@ import type { CoreSession } from '../../../core/CoreSession';
 import type { CoreValueHub } from '../../../core/coreValues';
 import { docFromLines } from '../../../core/protocol';
 import { meterScale } from '../../Shell/masterSignal';
+
+/** What a control says on hover, through the one hint system: its hint, then its explain words. */
+function hoverHint(element: Element): string {
+    fireEvent.pointerEnter(element, { pointerType: 'mouse' });
+    const target = getHintState().target;
+    return [target?.hint, target?.explain].filter(Boolean).join(' ');
+}
 
 vi.mock('../../../audio/executor', () => ({
     getExecutor: () => ({ subscribeSignalLevels: () => () => {} }),
@@ -171,7 +179,7 @@ describe('the core\'s meters', () => {
     it('says on the master meter that it shows the loudest output', () => {
         useArrangementStore.getState().setArrangement(arrangement);
         render(<MixerDrawer />);
-        expect(screen.getByLabelText('Master mixer strip').querySelector('.mixer-master-meter')!.getAttribute('title')).toMatch(/loudest output/i);
+        expect(hoverHint(screen.getByLabelText('Master mixer strip').querySelector('.mixer-master-meter')!)).toMatch(/loudest output/i);
     });
 });
 

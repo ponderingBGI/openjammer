@@ -9,7 +9,7 @@
  * words) once it underran.
  */
 
-import { StatusPill, type StatusPillStatus } from '@openjammer/oj-ui';
+import { StatusPill, type StatusPillStatus, Hint } from '@openjammer/oj-ui';
 import { useCoreLive } from '../../core/coreLiveStore';
 import { describeAudio, formatRate } from '../../core/coreLive';
 import './CoreAudioChip.css';
@@ -22,11 +22,11 @@ export function CoreAudioChip() {
     if (!audio) {
         const why = 'The engine plays nothing: it was started without a sound card (oj serve --play).';
         return (
-            <span className="oj-core-audio" title={why} aria-label={why} data-state="off">
+            <Hint hint={why}><span className="oj-core-audio" aria-label={why} data-state="off">
                 <StatusPill status="idle" className="oj-core-audio__label">
                     No sound card
                 </StatusPill>
-            </span>
+            </span></Hint>
         );
     }
 
@@ -34,7 +34,7 @@ export function CoreAudioChip() {
     const sentence = describeAudio(audio);
     const device = audio.device === 'null' ? 'Null device' : audio.device;
     return (
-        <span className="oj-core-audio" title={sentence} aria-label={sentence} data-state={status} data-testid="core-audio">
+        <Hint hint={sentence}><span className="oj-core-audio" aria-label={sentence} data-state={status} data-testid="core-audio">
             <StatusPill status={status} className="oj-core-audio__label">
                 {device}
             </StatusPill>
@@ -46,6 +46,6 @@ export function CoreAudioChip() {
                     {audio.underruns} underrun{audio.underruns === 1 ? '' : 's'}
                 </span>
             )}
-        </span>
+        </span></Hint>
     );
 }
