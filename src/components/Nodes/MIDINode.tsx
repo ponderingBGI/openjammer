@@ -25,7 +25,7 @@ import { useMIDIStore } from '../../store/midiStore';
 import { useGraphStore } from '../../store/graphStore';
 import { useIsAgentPending } from '../../store/agentSessionStore';
 import { getPresetRegistry } from '../../midi';
-import { Button, EditableLabel, NodeFrame, NodeShell, PortRow, ValueScrubber } from '@openjammer/oj-ui';
+import { Button, EditableLabel, NodeFrame, NodeShell, PortRow, ValueScrubber, Hint } from '@openjammer/oj-ui';
 import './MIDINode.css';
 
 interface MIDINodeProps {
@@ -179,9 +179,9 @@ export const MIDINode = memo(function MIDINode({
                         No Web MIDI in this browser. Open in Chrome, Edge or Firefox to play it.
                     </p>
                 ) : isConnected ? (
-                    <p className="midi-state is-live" title={connectedDevice?.name ?? undefined}>
+                    <Hint hint={connectedDevice?.name ?? undefined}><p className="midi-state is-live">
                         {connectedDevice?.name ?? displayName} connected
-                    </p>
+                    </p></Hint>
                 ) : (
                     <Button variant="node" className="midi-connect" onClick={handleConnectClick}>
                         Connect a device

@@ -37,6 +37,32 @@ export const HINTS = {
     transportTempo: { hint: 'Tempo', explain: 'Drag up or down to change it; double-click to type.' },
     transportPosition: { hint: 'Position', explain: 'Click to type where to jump.' },
 
+    // ── Arrangement and piano roll ──────────────────────────────────────────
+    arrangementTool: { hint: 'Tool' },
+    arrangementGrid: { hint: 'Grid', keys: '[ ]', explain: '[ makes the grid coarser, ] finer.' },
+    arrangementFollow: { hint: 'Follow', keys: 'F', explain: 'Keeps the playhead in view while it plays.' },
+    arrangementSections: { hint: 'Sections', explain: 'Double-click to rename. Alt+double-click to add a marker.' },
+    laneQuantize: { hint: 'Quantize', explain: 'Snaps the selected notes to the grid.' },
+    rollZoomOut: { hint: 'Zoom out', keys: 'Ctrl+Wheel' },
+    rollZoomIn: { hint: 'Zoom in', keys: 'Ctrl+Wheel' },
+    rollGrid: { hint: 'Quantize grid' },
+    rollQuantize: { hint: 'Quantize', keys: 'Ctrl+Q', explain: 'Snaps the selected notes to the grid.' },
+    clipCropped: { hint: 'Cropped' },
+
+    // ── Nodes and library ───────────────────────────────────────────────────
+    pluginWindow: { hint: 'Plugin window', explain: 'Opens or closes the plugin’s own window. Double-clicking the node does the same.' },
+    pluginLatency: { hint: 'Latency aligned', explain: 'The engine delays the paths beside it to match.' },
+    pluginUnconfined: { hint: 'Unconfined', explain: 'This plugin’s host runs without confinement.' },
+    recorderSaved: { hint: 'Saved to project' },
+    libraryVirtual: { hint: 'Virtual crop', explain: 'A cut of its parent file. No new audio is stored.' },
+    libraryShared: { hint: 'Shared', explain: 'Its audio is in the shared folder of every project.' },
+
+    // ── Agent and status ────────────────────────────────────────────────────
+    aiModel: { hint: 'Model', keys: '/model' },
+    aiReasoning: { hint: 'Reasoning', keys: '⇧⇥', explain: 'Tap to cycle how hard the agent thinks.' },
+    aiYolo: { hint: 'Toggle YOLO' },
+    latencyHigh: { hint: 'Latency is high', explain: 'Press for the details.' },
+
     // ── Explain mode ────────────────────────────────────────────────────────
     explain: {
         hint: 'Explain',

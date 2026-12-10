@@ -14,7 +14,8 @@
  */
 
 import { useEffect, useRef, useState } from 'react';
-import { Button, Callout, Chip, IconWarning } from '@openjammer/oj-ui';
+import { HINTS } from '../../hints';
+import { Button, Callout, Chip, IconWarning, Hint } from '@openjammer/oj-ui';
 import { useAudioStore } from '../../store/audioStore';
 import { diagnoseLatency, shouldShowLatencyWarning } from '../../utils/latencyDiagnostics';
 import './LatencyChip.css';
@@ -116,12 +117,11 @@ export function LatencyChip({ onOpenSettings }: { onOpenSettings?: () => void })
 
     return (
         <div className="oj-latency-chip" ref={wrapRef}>
-            <button
+            <Hint {...HINTS.latencyHigh}><button
                 type="button"
                 className="oj-latency-chip__trigger"
                 aria-haspopup="dialog"
                 aria-expanded={open}
-                title="Audio latency is high — press for the details"
                 onClick={() => setOpen((value) => !value)}
             >
                 {/*
@@ -131,7 +131,7 @@ export function LatencyChip({ onOpenSettings }: { onOpenSettings?: () => void })
                   * and it is the same number the health dot's sentence quotes.
                   */}
                 <Chip tone="warning">{roundTrip > 0 ? `${roundTrip} ms round trip` : 'High latency'}</Chip>
-            </button>
+            </button></Hint>
 
             {open && (
                 <div className="oj-latency-chip__popover" role="dialog" aria-label="High audio latency">

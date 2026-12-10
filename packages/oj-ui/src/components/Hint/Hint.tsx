@@ -6,9 +6,16 @@ import {
     type PointerEvent,
     type ReactElement,
 } from 'react';
+import './Hint.css';
 import { describeHint, enterHint, leaveHint, dismissHint, focusFromKeyboard, trackInputModality, type HintEntry } from './hintStore';
 
-export interface HintProps extends HintEntry {
+export interface HintProps extends Omit<HintEntry, 'hint'> {
+    /**
+     * A few words: what this is. Empty or missing means "nothing to say right
+     * now", and the control renders as it is (a name that only needs a hint
+     * when it is cut short, a reason that only exists while disabled).
+     */
+    hint: string | null | undefined;
     /**
      * The ONE control the hint belongs to. It keeps its own element, ref and
      * handlers; the hint adds hover and focus listeners and the accessible
@@ -49,7 +56,7 @@ interface ChildProps {
 export function Hint({ hint, explain, keys, children, describe: describeProp = true }: HintProps) {
     const id = useId();
     trackInputModality();
-    if (!isValidElement<ChildProps>(children)) return children;
+    if (!hint || !isValidElement<ChildProps>(children)) return children;
     const props = children.props;
     const entry: HintEntry = { hint, explain, keys };
     const description = describeHint(entry);

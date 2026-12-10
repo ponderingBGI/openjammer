@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { HINTS } from '../../hints';
 import type { Arrangement, ArrangementTrack } from '../../song/types';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { growPitchRange, initialPitchRange, useTrackLaneViewStore } from '../../store/trackLaneViewStore';
 import { ClipView } from './ClipView';
-import { LaneButton } from '@openjammer/oj-ui';
+import { LaneButton, Hint } from '@openjammer/oj-ui';
 import { useEditingContextStore } from '../../store/editingContextStore';
 import { useUiViewStore } from '../../store/uiViewStore';
 import { PianoRollLane, applyPianoRollQuantize, auditionPianoRollNote, shouldAutoDetectDrums } from '../PianoRoll';
@@ -231,7 +232,7 @@ export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick,
                         store.apply({ kind: 'addAutomationLane', trackId, index: 0, lane: { id: laneId, ref: outputStageRefs(track).gain, param: 0, points: [] } });
                         view.showAutomationLane(trackId, laneId);
                     }}>A</LaneButton>}
-                    <span className={`arrangement-instrument-chip${bound ? '' : ' is-unbound'}`} title={bound ? `${voiceName} · ${inputLabel}` : 'This track has no instrument yet, so it makes no sound. Choose one and it plays.'}>
+                    <Hint hint={bound ? `${voiceName} · ${inputLabel}` : 'This track has no instrument yet, so it makes no sound. Choose one and it plays.'}><span className={`arrangement-instrument-chip${bound ? '' : ' is-unbound'}`}>
                     <button className="arrangement-instrument-chip__name" type="button" aria-label={bound ? undefined : `No instrument yet on ${track.name ?? track.ref} — choose one`} onClick={(event) => {
                         event.stopPropagation();
                         if (shell) return;
@@ -243,8 +244,8 @@ export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick,
                         useGraphStore.getState().selectNode(track.ref);
                         useUiViewStore.getState().setSurface('canvas');
                     }}>{bound ? voiceName : 'No instrument yet'}</button>
-                    {core ? <button className="arrangement-instrument-chip__swap" type="button" aria-label={`Choose instrument for ${track.name ?? track.ref} on the canvas`} title={CORE_SONG_LACKS.instrument} onClick={(event) => { event.stopPropagation(); showTrackNode(); }}>⌄</button> : <button className="arrangement-instrument-chip__swap" type="button" aria-label={`Choose instrument for ${track.name ?? track.ref}`} onClick={(event) => { event.stopPropagation(); window.dispatchEvent(new CustomEvent('openjammer:open-browser', { detail: { context: 'pick', trackId } })); }}>⌄</button>}
-                    </span>
+                    {core ? <Hint hint={CORE_SONG_LACKS.instrument}><button className="arrangement-instrument-chip__swap" type="button" aria-label={`Choose instrument for ${track.name ?? track.ref} on the canvas`} onClick={(event) => { event.stopPropagation(); showTrackNode(); }}>⌄</button></Hint> : <button className="arrangement-instrument-chip__swap" type="button" aria-label={`Choose instrument for ${track.name ?? track.ref}`} onClick={(event) => { event.stopPropagation(); window.dispatchEvent(new CustomEvent('openjammer:open-browser', { detail: { context: 'pick', trackId } })); }}>⌄</button>}
+                    </span></Hint>
                 </div>}
                 {expandedClipId && <div className="arrangement-track__lane-menu">
                     {/*
@@ -255,7 +256,7 @@ export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick,
                      */}
                     <span>{effectiveDrumMode ? 'Drum rows' : 'Pitched notes'}</span>
                     <button type="button" aria-pressed={effectiveDrumMode} onClick={() => setDrumMode(!effectiveDrumMode)}>Drums</button>
-                    <button className="arrangement-lane-menu__quantize" type="button" disabled={!selectedNoteIds.length} title="Quantize the selected notes" onClick={() => applyPianoRollQuantize(selectedNoteIds, 'arrangement')}>Quantize</button>
+                    <Hint {...HINTS.laneQuantize}><button className="arrangement-lane-menu__quantize" type="button" disabled={!selectedNoteIds.length} onClick={() => applyPianoRollQuantize(selectedNoteIds, 'arrangement')}>Quantize</button></Hint>
                     <button type="button" aria-pressed={useEditingContextStore.getState().stepEntry.trackId === trackId} onClick={() => {
                         const editing = useEditingContextStore.getState();
                         editing.setStepEntry({ trackId: editing.stepEntry.trackId === trackId ? null : trackId, positionTick: arrangement.tracks.find((item) => (item.id ?? item.ref) === trackId)?.clips.find((clip) => clip.id === expandedClipId)?.startTick ?? 0 });

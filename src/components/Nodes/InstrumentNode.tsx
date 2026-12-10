@@ -40,6 +40,7 @@ import {
     PortRow,
     StatusPill,
     ValueScrubber,
+    Hint,
 } from '@openjammer/oj-ui';
 import { NOTE_NAMES } from '../controls/noteNames';
 import { placePopover, PICKER_GAP } from './popoverPlacement';
@@ -143,9 +144,9 @@ const RowValue = memo(function RowValue({
     const { ref } = useScrollCapture<HTMLSpanElement>({ onScroll: handleScroll, capture: true });
 
     return (
-        <span ref={ref} className="inst-value" title={title}>
+        <Hint hint={title}><span ref={ref} className="inst-value">
             <ValueScrubber label={label} value={value} display={format(value)} onCommit={snap} />
-        </span>
+        </span></Hint>
     );
 });
 

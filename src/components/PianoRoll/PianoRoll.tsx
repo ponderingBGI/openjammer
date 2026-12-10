@@ -1,3 +1,5 @@
+import { Hint } from '@openjammer/oj-ui';
+import { HINTS } from '../../hints';
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
 import type { Arrangement, ArrangementClip, ArrangementNote } from '../../song/types';
 import type { Verb } from '../../song/verbs';
@@ -983,8 +985,8 @@ export function PianoRoll(props: PianoRollProps) {
      */
     const zoomControl = (
         <div className="piano-roll__zoom" role="group" aria-label="Zoom the piano roll">
-            <button type="button" aria-label="Zoom the piano roll out" title="Zoom out — Ctrl+wheel" onClick={() => zoomBy(1 / 1.5)}>−</button>
-            <button type="button" aria-label="Zoom the piano roll in" title="Zoom in — Ctrl+wheel" onClick={() => zoomBy(1.5)}>+</button>
+            <Hint {...HINTS.rollZoomOut}><button type="button" aria-label="Zoom the piano roll out" onClick={() => zoomBy(1 / 1.5)}>−</button></Hint>
+            <Hint {...HINTS.rollZoomIn}><button type="button" aria-label="Zoom the piano roll in" onClick={() => zoomBy(1.5)}>+</button></Hint>
         </div>
     );
 
@@ -1039,12 +1041,12 @@ export function PianoRoll(props: PianoRollProps) {
                         >{glyph}</button>
                     ))}
                 </div>
-                <button type="button" className="piano-roll__grid-chip" aria-label={`Quantize grid: ${quantizeGrid}`} title="Quantize grid" onClick={() => {
+                <Hint {...HINTS.rollGrid}><button type="button" className="piano-roll__grid-chip" aria-label={`Quantize grid: ${quantizeGrid}`} onClick={() => {
                     const index = QUANTIZE_GRIDS.indexOf(quantizeGrid);
                     useEditingContextStore.getState().setQuantize({ quantizeGrid: QUANTIZE_GRIDS[(index + 1) % QUANTIZE_GRIDS.length]! });
-                }}>Q {quantizeGrid}</button>
+                }}>Q {quantizeGrid}</button></Hint>
                 {zoomControl}
-                <button type="button" className="piano-roll__tool" disabled={!selectedNoteIds.length} title="Quantize the selection (Ctrl+Q)" onClick={() => { if (selectedNoteIds.length) props.onQuantize?.(selectedNoteIds); }}>Quantize</button>
+                <Hint {...HINTS.rollQuantize}><button type="button" className="piano-roll__tool" disabled={!selectedNoteIds.length} onClick={() => { if (selectedNoteIds.length) props.onQuantize?.(selectedNoteIds); }}>Quantize</button></Hint>
                 <button type="button" className="piano-roll__tool" aria-pressed={drumMode} onClick={() => (props.onDrumModeChange ?? setLocalDrumMode)(!drumMode)}>Drums</button>
                 <span className="piano-roll__more">
                     <button type="button" className="piano-roll__close" aria-label="Quantize options" aria-expanded={quantizeOpen} onClick={() => setQuantizeOpen((open) => !open)}>⋯</button>

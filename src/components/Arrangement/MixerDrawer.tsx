@@ -1,5 +1,5 @@
 import { useEffect, useRef, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
-import { LaneButton, Slider, ValueScrubber } from '@openjammer/oj-ui';
+import { LaneButton, Slider, ValueScrubber, Hint } from '@openjammer/oj-ui';
 import type { ArrangementTrack } from '../../song/types';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { ownPointerGesture } from './pointerGestureLifetime';
@@ -49,7 +49,7 @@ function TrackStrip({ track, active }: { track: ArrangementTrack; active: boolea
     };
     return (
         <section className="mixer-strip" aria-label={`${track.name ?? track.ref} mixer strip`}>
-            <div className="mixer-strip__name" title={track.name ?? track.ref}>{track.name ?? track.ref}</div>
+            <Hint hint={track.name ?? track.ref}><div className="mixer-strip__name">{track.name ?? track.ref}</div></Hint>
             <div className="mixer-strip__body">
                 <div className="mixer-strip__fader">
                     <Slider

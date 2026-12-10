@@ -39,3 +39,9 @@
 .oj-hint__keys {
     flex: none;
 }
+
+/* The description a control points at: never drawn, whatever a parent's
+   `span { display: … }` says. */
+.oj-hint-desc[hidden] {
+    display: none !important;
+}

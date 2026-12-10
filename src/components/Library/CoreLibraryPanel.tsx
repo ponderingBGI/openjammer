@@ -23,7 +23,8 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
-import { Button, Callout, Chip, IconButton, IconClose, Input, List, ListRow, NodeShell, WaveformView } from '@openjammer/oj-ui';
+import { HINTS } from '../../hints';
+import { Button, Callout, Chip, IconButton, IconClose, Input, List, ListRow, NodeShell, WaveformView, Hint } from '@openjammer/oj-ui';
 import { toast } from 'sonner';
 import { useLibraryStore, getTagColor } from '../../store/libraryStore';
 import { recordLibraryEdit } from '../../store/libraryVerbs';
@@ -306,7 +307,7 @@ export function CoreLibraryPanel() {
                     setEditing({ id: item.id, name: item.fileName });
                 }}
             >
-                {blob.where === 'shared' && <span className="core-library__where" title="Its bytes are in the shared folder of every project">shared</span>}
+                {blob.where === 'shared' && <Hint {...HINTS.libraryShared}><span className="core-library__where">shared</span></Hint>}
                 {item.fileName}
             </span>}
             <span className="oj-node__readout library-file-row__len">

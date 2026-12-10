@@ -17,7 +17,7 @@
  */
 
 import { memo, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
-import { Button, Callout, Chip, IconButton, IconMute, IconSpeaker, KeyTile, List, ListRow, Select, WaveformView } from '@openjammer/oj-ui';
+import { Button, Callout, Chip, IconButton, IconMute, IconSpeaker, KeyTile, List, ListRow, Select, WaveformView, Hint } from '@openjammer/oj-ui';
 import type { NodeData } from '../../engine/types';
 import { useCoreValue } from '../../core/useCoreValue';
 import { LOOPER_HELD, LOOPER_LAYERS, LOOPER_STATES, VOICE_FAMILIES, looperMute } from '../../core/liveFaces';
@@ -217,8 +217,9 @@ export function RecorderPanel({ node }: { node: GraphNode }) {
         {takes.length > 0 && <ul className="core-recorder__takes" aria-label={`${node.id} takes`}>
             {[...takes].reverse().slice(0, 3).map((take) => {
                 const ref = parseBlobRef(take.constant);
-                return <li key={take.constant} title={`${take.constant}: set an input to it to keep the take in the patch`}>
-                    <span>{ref?.name || 'take'}</span>
+                // The hint sits on the name inside the row: a list holds only rows.
+                return <li key={take.constant}>
+                    <Hint hint={`${take.constant}: set an input to it to keep the take in the patch`}><span>{ref?.name || 'take'}</span></Hint>
                     <span>{take.seconds.toFixed(2)} s</span>
                 </li>;
             })}

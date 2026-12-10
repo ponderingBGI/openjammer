@@ -45,6 +45,7 @@
  */
 
 import { useState, useCallback, useEffect, useMemo, useRef, memo } from 'react';
+import { HINTS } from '../../hints';
 import {
   Button,
   Callout,
@@ -58,6 +59,7 @@ import {
   PortRow,
   ProgressBar,
   WaveformView,
+    Hint,
 } from '@openjammer/oj-ui';
 import { toast } from 'sonner';
 import type { GraphNode, LibraryNodeData, LibraryItemRef, NodeData } from '../../engine/types';
@@ -1455,17 +1457,16 @@ export const LibraryNode = memo(function LibraryNode({
           </>
         }
       >
-        <button
+        <Hint hint={isLoading ? 'Loading...' : (isPreviewing ? 'Stop' : 'Preview')}><button
           type="button"
           className={`file-preview-btn${isPreviewing ? ' is-playing' : ''}`}
           onClick={(e) => { e.stopPropagation(); handlePreviewItem(item.id); }}
           aria-label={isPreviewing ? `Stop ${item.fileName}` : `Preview ${item.fileName}`}
           aria-pressed={isPreviewing}
-          title={isLoading ? 'Loading...' : (isPreviewing ? 'Stop' : 'Preview')}
           disabled={isLoading}
         >
           {isPreviewing ? <IconStopGlyph /> : <IconPlayGlyph />}
-        </button>
+        </button></Hint>
 
         {isEditing ? (
           <Input
@@ -1494,9 +1495,9 @@ export const LibraryNode = memo(function LibraryNode({
             }}
           >
             {isVirtual && (
-              <span className="library-file-row__virtual" title="Virtual crop - it references its parent file">
+              <Hint {...HINTS.libraryVirtual}><span className="library-file-row__virtual">
                 CROP
-              </span>
+              </span></Hint>
             )}
             {item.fileName}
           </span>

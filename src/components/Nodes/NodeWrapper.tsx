@@ -3,6 +3,7 @@
  */
 
 import { useCallback, useRef, useState, useMemo, useEffect, memo, type ReactNode } from 'react';
+import { HINTS } from '../../hints';
 import type { GraphNode, Position } from '../../engine/types';
 import { useGraphStore } from '../../store/graphStore';
 import { useCanvasStore } from '../../store/canvasStore';
@@ -61,7 +62,7 @@ import { manifestFor, manifestForDynamic } from '../../engine/manifest';
 import { resolveNodeDefinition } from '../../engine/registry';
 import { getDynamicPlugin, HOSTED_PLUGIN_DESCRIPTOR_KEY, type HostedPluginDescriptor } from '../../engine/dynamicRegistry';
 import { getInvoke, isTauri } from '../../ai/tauri';
-import { NodeFrame, NodeShell, PortRow } from '@openjammer/oj-ui';
+import { NodeFrame, NodeShell, PortRow, Hint } from '@openjammer/oj-ui';
 import { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX } from '../../core/nodeKeys';
 import { isMappedOutput } from '../../core/coreControllers';
 import { useCoreRuntime } from '../../core/coreRuntime';
@@ -447,13 +448,12 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     const headerTitleNode: ReactNode = pluginDegraded ? (
         <>
             {headerTitle}
-            <span
+            <Hint hint={degradedWhy}><span
                 className="node-plugin-error-badge"
-                title={degradedWhy}
                 aria-label="Plugin missing or crashed"
             >
                 !
-            </span>
+            </span></Hint>
         </>
     ) : (
         headerTitle
@@ -606,16 +606,15 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
             <NodeShell
                 title={headerTitleNode}
                 nodeType={hosted?.vendor || hostedDescriptor?.vendor || node.category}
-                headerAction={hosted ? <button
+                headerAction={hosted ? <Hint {...HINTS.pluginWindow} hint={corePlugin?.editor ? 'Close plugin window' : 'Open plugin window'}><button
                     type="button"
                     className="oj-node__window"
                     aria-label={`${corePlugin?.editor ? 'Close' : 'Open'} ${hosted.name} window`}
                     aria-pressed={corePlugin?.editor === true}
                     disabled={corePlugin !== undefined && corePlugin.state !== 'running'}
-                    title={corePlugin?.editor ? 'Close the plugin’s window' : 'Open the plugin’s own window (or double-click the node)'}
                     onMouseDown={(event) => event.stopPropagation()}
                     onClick={(event) => { event.stopPropagation(); void toggleEditor(node.id); }}
-                ><span aria-hidden="true">↗</span></button> : hostedDescriptor?.has_gui ? <button type="button" className="oj-node__window" aria-label={`${pluginWindowOpen ? 'Close' : 'Open'} ${hostedDescriptor.name} window`} aria-pressed={pluginWindowOpen} onMouseDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); if (!isTauri()) return; if (pluginWindowOpen) void getInvoke()?.('plugin_window_shell_close', { label: `plugin-${node.id.replace(/[^a-zA-Z0-9]/g, '-')}` }); else void getInvoke()?.('plugin_window_shell_open', { nodeId: node.id, projectId: 'current', pluginName: hostedDescriptor.name, owner: headerTitle, hasGui: hostedDescriptor.has_gui }); setPluginWindowOpen(!pluginWindowOpen); }}><span aria-hidden="true">↗</span></button> : undefined}
+                ><span aria-hidden="true">↗</span></button></Hint> : hostedDescriptor?.has_gui ? <button type="button" className="oj-node__window" aria-label={`${pluginWindowOpen ? 'Close' : 'Open'} ${hostedDescriptor.name} window`} aria-pressed={pluginWindowOpen} onMouseDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); if (!isTauri()) return; if (pluginWindowOpen) void getInvoke()?.('plugin_window_shell_close', { label: `plugin-${node.id.replace(/[^a-zA-Z0-9]/g, '-')}` }); else void getInvoke()?.('plugin_window_shell_open', { nodeId: node.id, projectId: 'current', pluginName: hostedDescriptor.name, owner: headerTitle, hasGui: hostedDescriptor.has_gui }); setPluginWindowOpen(!pluginWindowOpen); }}><span aria-hidden="true">↗</span></button> : undefined}
                 selected={isSelected}
                 dragging={isDragging}
                 agentPending={isAgentPending}

@@ -15,7 +15,7 @@
  */
 
 import { memo, useEffect, useMemo, useState } from 'react';
-import { Button, StatusPill } from '@openjammer/oj-ui';
+import { Button, StatusPill, Hint } from '@openjammer/oj-ui';
 import type { GraphNode } from '../../engine/types';
 import { useMIDIStore } from '../../store/midiStore';
 import { useCoreRuntime } from '../../core/coreRuntime';
@@ -47,19 +47,18 @@ const Control = memo(function Control({ node, output, entry, waiting, onPick }: 
         : entry
             ? `${name} (${output}) plays ${entryLabel(entry)}. Click to bind another control, Alt-click to take it out`
             : `${name} (${output}) is not mapped. Click, then touch a control on the device to bind it`;
-    return <button
+    return <Hint hint={title}><button
         type="button"
         className={`core-control core-control--${output[0]}${entry ? ' is-mapped' : ''}${waiting ? ' is-waiting' : ''}`}
         style={{ '--core-control-value': value } as React.CSSProperties}
         aria-label={title}
         aria-pressed={waiting}
-        title={title}
         data-core-control={output}
         onClick={(event) => onPick(output, event.altKey)}
     >
         <span className="core-control__fill" aria-hidden="true" />
         <span className="core-control__name">{output}</span>
-    </button>;
+    </button></Hint>;
 });
 
 /** Which device a `midi.in` hears, and its controls. */
@@ -133,7 +132,7 @@ export function ControllerPanel({ node }: { node: GraphNode }) {
 
     return <div className="core-controller" data-core-controller={miniLab ? 'minilab-3' : 'generic'}>
         <div className="core-controller__device">
-            <span className="core-controller__name" title={name ? `Hears the device named ${name}` : undefined}>{what}</span>
+            <Hint hint={name ? `Hears the device named ${name}` : undefined}><span className="core-controller__name">{what}</span></Hint>
             <output className="core-controller__state" aria-live="polite">
                 <StatusPill status={plugged ? 'ok' : 'idle'}>{state}</StatusPill>
             </output>

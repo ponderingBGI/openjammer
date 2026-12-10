@@ -1,4 +1,5 @@
 import type { HTMLAttributes } from 'react';
+import { Hint } from '../Hint/Hint';
 import './Port.css';
 
 export type PortKind = 'audio' | 'control' | 'universal';
@@ -57,6 +58,7 @@ export function Port({
     active = false,
     name,
     className,
+    title,
     ...rest
 }: PortProps) {
     const colorKind = resolvedKind ?? kind;
@@ -85,14 +87,18 @@ export function Port({
      * the canvas owns ONE roving tab stop per node, and putting every socket in
      * the tab order is the 128-stop failure the piano roll already learned from.
      */
+    // The bubble names the socket; the gesture is the explanation. A caller's
+    // `title` (a gated port saying why it is inert) is the hint instead.
+    const [short, gesture] = described.split(/ — (?=[a-z])/);
     return (
-        <span
-            role="button"
-            aria-label={described}
-            title={described}
-            className={classes}
-            {...rest}
-        />
+        <Hint hint={title ?? short} explain={title ? undefined : gesture && `${gesture[0]!.toUpperCase()}${gesture.slice(1)}.`} describe={Boolean(title)}>
+            <span
+                role="button"
+                aria-label={described}
+                className={classes}
+                {...rest}
+            />
+        </Hint>
     );
 }
 

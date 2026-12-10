@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Button, Chip, IconWarning, Kbd, ValueScrubber } from '@openjammer/oj-ui';
+import { Button, Chip, IconWarning, Kbd, ValueScrubber, Hint } from '@openjammer/oj-ui';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { useEditingContextStore } from '../../store/editingContextStore';
 import { timebase } from '../../song/time';
@@ -107,7 +107,7 @@ export function SkyBand({ fieldWidth }: { fieldWidth: number; onOpenSettings?: (
     return (
         <div className="arrangement-sky" aria-label="Arrangement tools">
             <div className="arrangement-sky__identity">
-                <span className="arrangement-sky__name" title={arrangement.name}>{arrangement.name}</span>
+                <Hint hint={arrangement.name}><span className="arrangement-sky__name">{arrangement.name}</span></Hint>
                 <span className="arrangement-sky__hint"><Kbd>Tab</Kbd>canvas</span>
             </div>
             <div className="arrangement-sky__gap" aria-hidden="true" />

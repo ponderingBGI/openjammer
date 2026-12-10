@@ -19,7 +19,8 @@
  */
 
 import { useEffect, useState, type KeyboardEvent } from 'react';
-import { Button, Callout, Input, StatusPill, Toggle } from '@openjammer/oj-ui';
+import { HINTS } from '../../hints';
+import { Button, Callout, Input, StatusPill, Toggle, Hint } from '@openjammer/oj-ui';
 import type { GraphNode, NodeData } from '../../engine/types';
 import type { Kind } from '../../core/protocol';
 import { useCoreLive } from '../../core/coreLiveStore';
@@ -87,7 +88,7 @@ function MoreList({ node, kind, driven }: { node: GraphNode; kind: Kind; driven:
     const row = (param: CoreParam) => {
         const onFace = face.has(param.name);
         return <li key={param.index} className="core-plugin-more__row" data-plugin-param={param.name} data-plugin-param-port={onFace ? 'face' : param.port ? 'port' : 'more'}>
-            <span className="core-plugin-more__name" title={`${param.name} (parameter ${param.index + 1})`}>{paramLabel(param.name)}</span>
+            <Hint hint={`${param.name} (parameter ${param.index + 1})`}><span className="core-plugin-more__name">{paramLabel(param.name)}</span></Hint>
             <Button
                 variant="ghost"
                 className="core-plugin-more__act"
@@ -208,8 +209,8 @@ export function CorePluginFace({ node, kind, driven }: { node: GraphNode; kind: 
         </>}
         <footer className="plugin-node-footer core-plugin-face__footer">
             <span>
-                {plugin?.latency ? <span title="The engine delays the paths beside it to match">+{plugin.latency} smp aligned</span> : <span>{kind.plugin?.format.toUpperCase()}</span>}
-                {plugin && running && !plugin.confined && <span className="core-plugin-face__unconfined" title="This plugin's host runs without confinement"> · unconfined</span>}
+                {plugin?.latency ? <Hint {...HINTS.pluginLatency}><span>+{plugin.latency} smp aligned</span></Hint> : <span>{kind.plugin?.format.toUpperCase()}</span>}
+                {plugin && running && !plugin.confined && <Hint {...HINTS.pluginUnconfined}><span className="core-plugin-face__unconfined"> · unconfined</span></Hint>}
             </span>
             {unsaved && (
                 <StatusPill status="warn" className="plugin-node-footer__unsaved" title="The plugin may hold settings not saved yet: Ctrl+S keeps them with the patch">
