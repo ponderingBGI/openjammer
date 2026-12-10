@@ -366,6 +366,57 @@ describe.skipIf(SKIP)('an import while the engine keeps its sounds', () => {
         useHistoryStore.getState().clear();
     };
 
+    it('a node being added while the sounds are kept, not answered yet, keeps the id it claimed', async () => {
+        const keep = session.keepBlob.bind(session);
+        const edit = session.edit.bind(session);
+        let release = () => {};
+        const gate = new Promise<void>((resolve) => {
+            release = resolve;
+        });
+        let held = false;
+        // The engine's answer to the person's add is held back until the import is in the queue behind it.
+        session.edit = (async (lines: readonly string[], ...rest: unknown[]) => {
+            if (!held && lines.some((line) => /^node \S+ audio\.filter\b/.test(line))) {
+                held = true;
+                await gate;
+            }
+            return (edit as (...args: unknown[]) => unknown)(lines, ...rest);
+        }) as typeof session.edit;
+        let claimed = '';
+        let once = true;
+        session.keepBlob = async (hash, bytes, progress) => {
+            if (once) {
+                once = false;
+                // The person adds a filter: its id is claimed now, its node made when the engine answers.
+                const before = new Set(binding.claimed());
+                void binding.addKind('audio.filter', { x: 0, y: 0 });
+                claimed = [...binding.claimed()].find((id) => !before.has(id)) ?? '';
+            }
+            return keep(hash, bytes, progress);
+        };
+        try {
+            const importing = importIntoCore(binding, FILE, async () => null, sound);
+            // Once the import has claimed its own ids too, the person's add is answered.
+            await until('the import in the queue', () => (binding.claimed().size > 1 ? true : undefined));
+            release();
+            const report = await importing;
+            await binding.idle();
+            // The import's old song has a filter too, planned under the same id.
+            expect(claimed).toBe('filter');
+            expect(report.refused).toEqual([]);
+            // The person's filter is theirs, as they added it: the import's is another, and nothing of it is wired to theirs.
+            const patch = read(patchFile);
+            expect(patch.nodes.get('filter')).toEqual({ kind: 'audio.filter', sets: new Map() });
+            expect([...patch.wires].filter(([target, source]) => target.startsWith('filter.') || source.startsWith('filter.'))).toEqual([]);
+            expect([...patch.nodes.values()].filter((n) => n.kind === 'audio.filter')).toHaveLength(2);
+        } finally {
+            release();
+            session.keepBlob = keep;
+            session.edit = edit;
+            await undoAll();
+        }
+    }, 300_000);
+
     it('a sound whose bytes the engine refuses is left out with its clips, and the rest comes', async () => {
         const keep = session.keepBlob.bind(session);
         session.keepBlob = async () => ({ ok: false, lines: [], reasons: ['the store is full'] });

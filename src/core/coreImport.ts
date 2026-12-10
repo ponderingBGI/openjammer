@@ -67,7 +67,8 @@ export function patchTransport(patch: CoreDoc): PatchTransport | null {
 /** Make the import for the patch a binding holds: free ids, and a place beside what is there. */
 export async function planImport(binding: CoreGraphBinding, json: unknown, sample: ImportOptions['sample'] = librarySample, sound: ImportOptions['sound'] = librarySound): Promise<CoreImport> {
     const model = binding.model();
-    const taken = new Set([...model.patch.nodes.keys(), ...model.layout.nodes.keys()]);
+    // Ids in the patch, and those edits on their way have claimed.
+    const taken = new Set([...model.patch.nodes.keys(), ...model.layout.nodes.keys(), ...binding.claimed()]);
     // Where the canvas draws them: a node with no saved place stands where the page laid it out.
     const drawn = useGraphStore.getState().nodes;
     const shown = [...model.patch.nodes.keys()].map((id) => drawn.get(id)?.position ?? positionOf(model, { positions: new Map(), sets: new Map(), ui: new Map(), auto: new Map() }, id));
@@ -215,12 +216,17 @@ export async function importIntoCore(binding: CoreGraphBinding, json: unknown, s
     return applyImport(binding, made, ready);
 }
 
-/** Whether a node or group the plan makes has an id the patch or its layout uses now, or a group a kind that is there now. */
+/**
+ * Whether a node or group the plan makes has an id the patch or its layout
+ * uses now, or one an edit on its way has claimed (a node being added whose
+ * answer has not come), or a group a kind that is there now.
+ */
 function idsTaken(binding: CoreGraphBinding, made: CoreImport): boolean {
     const { patch, layout, kinds } = binding.model();
+    const claimed = binding.claimed();
     return [...made.patch, ...made.groups].some((line) => {
         const group = /^group (\S+) (\S+)/.exec(line);
         const id = group?.[2] ?? /^node (\S+)/.exec(line)?.[1];
-        return (id !== undefined && (patch.nodes.has(id) || layout.nodes.has(id))) || (group !== null && kinds.has(group[1]!));
+        return (id !== undefined && (patch.nodes.has(id) || layout.nodes.has(id) || claimed.has(id))) || (group !== null && kinds.has(group[1]!));
     });
 }
