@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
-import { Button, Callout, Chip, Field, Input, Modal, PanelHeader, ProgressBar, SegmentedControl, StatusPill, ValueScrubber } from '@openjammer/oj-ui';
+import { Button, Callout, Chip, Field, Hint, Input, Modal, PanelHeader, ProgressBar, SegmentedControl, StatusPill, ValueScrubber } from '@openjammer/oj-ui';
 import { toast } from 'sonner';
 import { isTauri } from '../../ai/tauri';
 import { useModalKeymap } from '../../keymap/useKeymap';
@@ -15,6 +15,7 @@ import { tauriBridge } from '../../core/desktopBridge';
 import { cancelRender, saveRenderOnDesktop, type Rendered } from '../../core/coreRender';
 import type { BounceSpec, ExportBitDepth, ExportFormat, ExportProgress, ExportSampleRate, ExportStats } from './types';
 import { arrangementLengthTicks, tickToSeconds, timebase } from '../../song/time';
+import { HINTS } from '../../hints';
 import './ExportDialog.css';
 
 /**
@@ -300,6 +301,9 @@ export function ExportDialog({ open, arrangement, onClose }: Props) {
                         STATED rather than shown as a greyed-out control you cannot
                         read the selection off. */}
                     <Field label="Format" description={choices ? undefined : 'FLAC is desktop only'}>
+                        {/* What streaming services want is advice: it lives in the format's hint. */}
+                        <Hint {...HINTS.exportFormat} describe={false}>
+                        <span className="export-dialog__format">
                         {choices ? (
                             <SegmentedControl
                                 aria-label="Export format"
@@ -317,6 +321,8 @@ export function ExportDialog({ open, arrangement, onClose }: Props) {
                                 <Chip>WAV</Chip>
                             </span>
                         )}
+                        </span>
+                        </Hint>
                     </Field>
 
                     <Field label="Bit depth" description={choices ? undefined : 'The browser writes 24-bit'}>
@@ -389,7 +395,6 @@ export function ExportDialog({ open, arrangement, onClose }: Props) {
                 <div className="export-dialog__preflight" aria-label="Estimated export size">
                     <Chip>{preflight}</Chip>
                 </div>
-                <p className="export-dialog__advice">24-bit WAV or FLAC at 44.1/48 kHz is what streaming services want.</p>
                 {!native && !onCore && <Callout variant="info" title="Browser export">24-bit WAV, faster than real time. FLAC and 16-bit: desktop app.</Callout>}
 
                 {status === 'exporting' && !onCore && (
