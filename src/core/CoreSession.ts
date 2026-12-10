@@ -41,6 +41,7 @@ import {
     type Kind,
     type ServerLine,
 } from './protocol';
+import { parseRenderNews, type RenderNews } from './coreRenderNews';
 import {
     BLOB_PIECE,
     blobLines,
@@ -197,6 +198,11 @@ export interface CoreSessionEvents {
     here: (client: string, fields: string) => void;
     /** A client that had said `here` left the engine (`gone <client>`). */
     gone: (client: string) => void;
+    /**
+     * News of a render, whoever asked for it (`render <n> progress|note|failed|cancelled`,
+     * `rendered <n> ...`): every client hears it, so `n` says whose it is.
+     */
+    render: (id: number, news: RenderNews) => void;
 }
 
 /** The patch inside a kind made of a patch, and its own layout. */
@@ -275,6 +281,8 @@ const ANSWER_HEADS = new Set([
     'stored', 'keeping', 'binding',
     // `who` answers with this client's number first.
     'you',
+    // `render` answers with the render's number, `render cancel` with the one it stops.
+    'rendering', 'cancelling',
 ]);
 
 interface Waiting {
@@ -315,7 +323,7 @@ export class CoreSession {
         played: new Set(), midi: new Set(), missing: new Set(), recorded: new Set(), record: new Set(), took: new Set(), stopped: new Set(),
         note: new Set(), editor: new Set(), edited: new Set(), ports: new Set(), transport: new Set(),
         scanned: new Set(), unlearned: new Set(), inside: new Set(), kinds: new Set(),
-        kept: new Set(), bound: new Set(), unbound: new Set(), here: new Set(), gone: new Set(),
+        kept: new Set(), bound: new Set(), unbound: new Set(), here: new Set(), gone: new Set(), render: new Set(),
     };
     /** `left-out` lines heard since the last `scanned`. */
     private leftOut: Array<{ file: string; why: string }> = [];
@@ -786,6 +794,12 @@ export class CoreSession {
             case 'gone':
                 if (rest) this.emit('gone', rest);
                 return;
+            case 'render':
+            case 'rendered': {
+                const heard = parseRenderNews(head, rest);
+                if (heard) this.emit('render', heard.id, heard.news);
+                return;
+            }
             default:
                 if (ANSWER_HEADS.has(head)) this.waiting[0]?.lines.push(said);
                 // Anything else is a line this client does not know yet: ignored,

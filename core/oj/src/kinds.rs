@@ -323,6 +323,10 @@ pub struct Found {
     inner: Option<String>,
     /// For a frozen kind, its built module as it was read: what runs.
     module: Option<Vec<u8>>,
+    /// Its `kind.rs` as it was read when it was held (see
+    /// [`Library::hold_sources`]): what it is built from then, whatever
+    /// the file holds by the time it is.
+    source: Option<std::sync::Arc<str>>,
     /// Whether it was found among the frozen kinds of a patch.
     frozen: bool,
     /// For a plugin kind, the plugin it stands for. Such a kind has no
@@ -346,9 +350,26 @@ impl Found {
     pub fn inner(&self) -> Option<&str> {
         self.inner.as_deref()
     }
+
+    /// The text of its `kind.rs`: the one held, else the file's now.
+    fn source(&self, dir: &Path) -> Result<String, String> {
+        match &self.source {
+            Some(held) => Ok(held.to_string()),
+            None => {
+                let path = dir.join("kind.rs");
+                std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))
+            }
+        }
+    }
 }
 
-/// Every kind visible from a set of folders.
+/// Every kind visible from a set of folders. A clone keeps the kinds as
+/// they were read (manifests, the patches of kinds made of one, frozen
+/// modules and pins), but a kind of code is built from its `kind.rs` as the
+/// file is when it is built, unless its source was held first with
+/// [`Library::hold_sources`]: a render on a thread of its own holds those
+/// of its patch's kinds when it is asked for.
+#[derive(Clone)]
 pub struct Library {
     /// Kinds by id.
     pub kinds: BTreeMap<String, Found>,
@@ -523,6 +544,7 @@ impl Library {
                     manifest: text.to_string(),
                     inner: None,
                     module: None,
+                    source: None,
                     frozen: false,
                     plugin: None,
                 },
@@ -569,6 +591,7 @@ impl Library {
                                     manifest,
                                     inner: None,
                                     module: None,
+                                    source: None,
                                     frozen: false,
                                     plugin: Some(plugin),
                                 };
@@ -639,6 +662,23 @@ impl Library {
             .collect()
     }
 
+    /// Read the `kind.rs` of each of `ids` that is built from one, and
+    /// build it from that text from now on, whatever the file holds later.
+    /// A kind whose file cannot be read is left to fail when it is built.
+    pub fn hold_sources<'a>(&mut self, ids: impl IntoIterator<Item = &'a str>) {
+        for id in ids {
+            let Some(found) = self.kinds.get_mut(id) else {
+                continue;
+            };
+            let code = found.spec.patch.is_none() && found.spec.worker.is_empty();
+            if let (Some(dir), true, None) = (&found.dir, code, &found.source) {
+                if let Ok(text) = std::fs::read_to_string(dir.join("kind.rs")) {
+                    found.source = Some(text.into());
+                }
+            }
+        }
+    }
+
     /// The hash of everything a kind is built from: the prelude, its
     /// manifest and its source.
     pub fn identity(&self, id: &str) -> Result<[u8; 32], String> {
@@ -650,7 +690,7 @@ impl Library {
             |path: &Path| std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()));
         if let Some(dir) = &found.dir {
             if found.spec.patch.is_none() && found.spec.worker.is_empty() {
-                return Ok(version(found, &read(&dir.join("kind.rs"))?));
+                return Ok(version(found, found.source(dir)?.as_bytes()));
             }
         }
         if let (Some(_), Some(text), false) = (&found.dir, &found.inner, found.frozen) {
@@ -807,9 +847,7 @@ impl Library {
             .dir
             .as_ref()
             .ok_or_else(|| format!("'{id}' is provided by the host and has no module"))?;
-        let source_path = dir.join("kind.rs");
-        let source = std::fs::read_to_string(&source_path)
-            .map_err(|e| format!("{}: {e}", source_path.display()))?;
+        let source = found.source(dir)?;
         if found.module.is_some() {
             // A frozen kind is not built: its module is what was pinned.
         } else if let Some(word) = build_time_reach(&source) {
@@ -1207,6 +1245,7 @@ fn read(dir: &Path) -> Result<Found, String> {
         manifest,
         inner,
         module: None,
+        source: None,
         frozen: false,
         plugin: None,
     })
@@ -1430,5 +1469,33 @@ mod tests {
         let refused = library.wasm("test.held").unwrap_err();
         let _ = std::fs::remove_dir_all(&root);
         assert!(refused.contains("changed after its pin"), "{refused}");
+    }
+
+    #[test]
+    fn a_held_source_is_what_a_kind_is_built_from_after_its_file_changes() {
+        let root = std::env::temp_dir().join(format!("oj-hold-{}", std::process::id()));
+        let dir = root.join("test.hold");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("kind.oj"), "kind test.hold\nout v value\n").unwrap();
+        std::fs::write(dir.join("README.md"), "A test kind.\n").unwrap();
+        std::fs::write(dir.join("kind.rs"), "pub struct State;\n").unwrap();
+        let library = Library::discover(std::slice::from_ref(&root));
+        let before = library.identity("test.hold").unwrap();
+        // A render holds the sources of its kinds when it is asked for.
+        let mut held = library.clone();
+        held.hold_sources(["test.hold", "no.such.kind"]);
+        // Then the file changes, to text no kind may be built from.
+        std::fs::write(dir.join("kind.rs"), "pub struct State; // env!\n").unwrap();
+        let now = library.identity("test.hold").unwrap();
+        let kept = held.identity("test.hold").unwrap();
+        let unheld = library.wasm_with("test.hold", || false).unwrap_err();
+        let built = held.wasm_with("test.hold", || false).unwrap_err();
+        let _ = std::fs::remove_dir_all(&root);
+        assert_ne!(now, before, "the library reads the file as it is now");
+        assert_eq!(kept, before, "the held text is the one that was read");
+        assert!(unheld.contains("`env`"), "{unheld}");
+        // Built from the held text, which reaches nothing: it gets as far
+        // as wanting a compiler.
+        assert!(built.contains("no Rust compiler"), "{built}");
     }
 }

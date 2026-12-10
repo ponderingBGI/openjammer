@@ -1,0 +1,103 @@
+/**
+ * Export on the core: the dialog's settings as the engine's `render song`
+ * request, its answer as the dialog's report, and the file delivered: in a
+ * browser its bytes are fetched and downloaded; the desktop app copies it from
+ * the path the engine gives (`saveRenderOnDesktop`). The agent's `export_song`
+ * goes through {@link exportForAgentOnCore} and leaves the file where the engine
+ * keeps it.
+ */
+
+import type { CoreSession } from '../../core/CoreSession';
+import { fetchRender, renderSong, type RenderAsk, type Rendered, type RenderFollow, type RenderOutcome } from '../../core/coreRender';
+import { songEditsSent } from '../../core/coreSongQueue';
+import { extensionFor } from './exportSpec';
+import type { BounceSpec, ExportStats } from './types';
+
+/** The request for a song exported with these settings. */
+export function renderAskOf(spec: BounceSpec, name: string): RenderAsk {
+    return {
+        length: 'song',
+        tail: spec.tail.mode === 'auto' ? 'auto' : Math.max(0, spec.tail.seconds),
+        rate: spec.sampleRate,
+        bits: spec.bitDepth,
+        format: spec.format,
+        name: `${name}.${extensionFor(spec)}`,
+    };
+}
+
+/** The report the dialog shows for a render, the file being at `path`. */
+export function statsOf(rendered: Rendered, path: string): ExportStats {
+    return {
+        path,
+        // The engine says -200 dB for silence.
+        maxSamplePeakDbfs: rendered.peakDb <= -200 ? Number.NEGATIVE_INFINITY : rendered.peakDb,
+        clippedSampleCount: rendered.clipped,
+        frames: rendered.frames,
+        sampleRate: rendered.rate,
+        channels: rendered.channels,
+    };
+}
+
+/** What an export needs of the page's line to the engine: the session, and (the graph binding's) wait for edits asked. */
+export interface ExportLine {
+    session: CoreSession;
+    /** Resolves once every graph edit asked so far is answered. */
+    idle?: () => Promise<void>;
+}
+
+/**
+ * Render the song as the page shows it: first wait until the graph edits and
+ * the song edits already asked for have reached the engine (the engine renders
+ * the song it holds when asked), then ask for the render. When the engine
+ * refused one of those edits the song it holds is not the one shown, so
+ * nothing is rendered and the outcome says why.
+ */
+export async function renderCurrentSong(line: ExportLine, ask: RenderAsk, follow?: RenderFollow): Promise<RenderOutcome> {
+    const [, refused] = await Promise.all([line.idle?.(), songEditsSent()]);
+    if (refused.length) {
+        return { status: 'failed', why: `The song was not exported: the engine refused an edit that was on its way, so it does not hold the song shown. ${refused.join(' ')}`, notes: [] };
+    }
+    return renderSong(line.session, ask, follow);
+}
+
+/** Download a render in a browser. Resolves to null once it is downloaded, or why not. */
+export async function downloadRender(session: CoreSession, rendered: Rendered, fileName: string): Promise<string | null> {
+    const bytes = await fetchRender(session, rendered);
+    if (typeof bytes === 'string') return bytes;
+    const type = rendered.format === 'flac' ? 'audio/flac' : 'audio/wav';
+    const url = URL.createObjectURL(new Blob([bytes.slice().buffer], { type }));
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = fileName;
+    anchor.click();
+    setTimeout(() => URL.revokeObjectURL(url), 0);
+    return null;
+}
+
+/** Why a render did not give a file, as the person reads it. */
+export function whyNot(outcome: Exclude<RenderOutcome, { status: 'rendered' }>): string {
+    switch (outcome.status) {
+        case 'failed':
+            return outcome.why;
+        case 'cancelled':
+            return 'The export was stopped.';
+        default:
+            return outcome.reasons.join('; ');
+    }
+}
+
+/**
+ * The agent's `export_song` on the core: the same request as the dialog, the
+ * file left in the patch's folder of stored bytes (the engine writes nowhere
+ * else). Resolves to the report with the engine's path and notes, or throws why not.
+ */
+export async function exportForAgentOnCore(
+    line: ExportLine,
+    spec: BounceSpec,
+    name: string,
+    follow?: RenderFollow,
+): Promise<ExportStats & { constant: string; notes: string[] }> {
+    const outcome = await renderCurrentSong(line, renderAskOf(spec, name), follow);
+    if (outcome.status !== 'rendered') throw new Error(whyNot(outcome));
+    return { ...statsOf(outcome.rendered, outcome.rendered.path), constant: outcome.rendered.constant, notes: outcome.notes };
+}
