@@ -775,7 +775,7 @@ node l0      location type="loop" at=0 end=15360 name="Loop"
 
 ## In the browser
 
-`oj-web` is the core as one WebAssembly module of about 450 KB with no imports: a page loads it, holds a patch in it and runs it without any server.
+`oj-web` is the core as one WebAssembly module of about 720 KB (260 KB compressed) with no imports: a page loads it, holds a patch in it and runs it without any server.
 
 ```bash
 cargo build --release -p oj-web --target wasm32-unknown-unknown   # target/wasm32-unknown-unknown/release/oj_web.wasm
@@ -806,6 +806,7 @@ say("layout tidy");                  // a place for every node
 | `load`, with a patch after the first line | the patch is this one |
 | an op | `undo <op>` lines, and with a peer name a `stamped <line>` |
 | `patch`, `check` | the patch as `is <op>` lines; `ok` when it compiles |
+| `kinds` | a `kind <json>` line for each kind known, as `oj serve` says them, without where it lies or whether it was shipped |
 | `peer <name>` | ops are stamped from now on, and what is loaded is stamped now |
 | `merge`, with stamped ops after the first line | `op <op>` for each change, and `problem <reason>` lines if the patch does not compile now |
 | `log` | every stamped op as a `stamped <line>` |

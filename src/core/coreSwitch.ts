@@ -6,6 +6,9 @@
  * goes after `#`, as in the link `oj canvas` prints, because a browser keeps
  * the fragment to itself (it is never sent to a server or kept in a referrer).
  *
+ * `?core=web` runs the engine in the page itself (`web/webCore.ts`): no
+ * engine on the computer, no door to name.
+ *
  * A leaf module with no imports, so the graph store can ask it while it is
  * being created, before anything else has loaded.
  */
@@ -36,6 +39,16 @@ export function readCoreTarget(location: { search: string; hash: string }): Core
     return { url: `ws://${url.host}`, word };
 }
 
+/** Whether the engine runs in this page (`?core=web`) rather than behind a door. */
+export function isWebCore(location: { search: string }): boolean {
+    return new URLSearchParams(location.search).get('core') === 'web';
+}
+
+/** Whether this page runs its own engine, now. */
+export function inWebCore(): boolean {
+    return isCoreMode() && typeof window !== 'undefined' && isWebCore(window.location);
+}
+
 /**
  * Whether the door comes from the desktop app rather than the address:
  * `?core=1&desktop=1`, the page the app opens in core mode. The app hands the
@@ -56,7 +69,8 @@ let cached: boolean | undefined;
 /** Whether this page runs on the new core. Read once: the switch never flips while the page lives. */
 export function isCoreMode(): boolean {
     if (cached === undefined) {
-        cached = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('core') === '1';
+        const core = typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get('core');
+        cached = core === '1' || core === 'web';
     }
     return cached;
 }

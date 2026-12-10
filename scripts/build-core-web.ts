@@ -1,0 +1,114 @@
+#!/usr/bin/env bun
+/**
+ * Stage the core for a page (plan step A13): the engine as one WebAssembly
+ * module, every shipped kind built, and the patch a page starts with, laid
+ * out as static files in `public/core-web/` with an index of their SHA-256
+ * hashes. The page (`src/core/web/webAssets.ts`) fetches only files this
+ * index names, from its own origin, and refuses any whose bytes are not the
+ * ones listed.
+ *
+ *   bun run build:core-web [--debug]
+ *
+ *   public/core-web/index.json            what is here, with hashes
+ *   public/core-web/oj_web.wasm           the engine (`core/oj-web`)
+ *   public/core-web/kinds/<id>.oj         a kind's manifest
+ *   public/core-web/kinds/<id>.wasm       a built kind's module
+ *   public/core-web/kinds/<id>.patch.oj   the patch a kind made of a patch holds
+ *   public/core-web/examples/<name>.oj    a patch the page can start with
+ *
+ * Only kinds shipped with Openjammer are staged: plugins, kinds run by a
+ * worker program and kinds of this computer's own folders are left out, and
+ * `oj` runs with an empty home so that no kind of this computer can stand in
+ * for a shipped one. The kinds are built by `oj build --out`, which takes the
+ * modules built ahead of time when `OJ_PREBUILT` names them and else needs
+ * Rust with the `wasm32-unknown-unknown` target. `--debug` builds `oj` in the
+ * debug profile (the engine module is always optimised: a debug build is too
+ * slow for an audio thread).
+ */
+import { createHash } from 'node:crypto';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { spawnSync } from 'node:child_process';
+
+const root = resolve(import.meta.dir, '..');
+const core = join(root, 'core');
+const out = join(root, 'public', 'core-web');
+const debug = process.argv.slice(2).includes('--debug');
+/** The patches a page can start with: small, and with no stored bytes. */
+const EXAMPLES = ['wobble'];
+
+function fail(message: string): never {
+  console.error(`[core-web] ${message}`);
+  process.exit(1);
+}
+
+function run(command: string, args: string[], env: NodeJS.ProcessEnv = process.env): string {
+  console.log(`[core-web] ${command} ${args.join(' ')}`);
+  const ran = spawnSync(command, args, { cwd: core, env, encoding: 'utf8', maxBuffer: 1 << 30, stdio: ['ignore', 'pipe', 'inherit'] });
+  if (ran.status !== 0) fail(`${command} ${args[0]} failed`);
+  return ran.stdout;
+}
+
+const targetDir = process.env.CARGO_TARGET_DIR ? resolve(process.env.CARGO_TARGET_DIR) : join(core, 'target');
+run('cargo', ['build', '--release', '-p', 'oj-web', '--target', 'wasm32-unknown-unknown']);
+run('cargo', ['build', '-p', 'oj', ...(debug ? [] : ['--release'])]);
+const engine = join(targetDir, 'wasm32-unknown-unknown', 'release', 'oj_web.wasm');
+const oj = join(targetDir, debug ? 'debug' : 'release', process.platform === 'win32' ? 'oj.exe' : 'oj');
+if (!existsSync(engine) || !existsSync(oj)) fail(`cargo did not leave ${engine} and ${oj}`);
+
+// An empty home: no kinds, plugins or trust mode of this computer.
+const home = mkdtempSync(join(tmpdir(), 'oj-core-web-'));
+const env: NodeJS.ProcessEnv = {
+  PATH: process.env.PATH,
+  HOME: home,
+  XDG_CONFIG_HOME: join(home, 'config'),
+  XDG_DATA_HOME: join(home, 'data'),
+  XDG_CACHE_HOME: join(home, 'cache'),
+  OJ_HOME: process.env.OJ_HOME ?? core,
+  OJ_TRUST: 'open',
+  ...(process.env.OJ_PREBUILT ? { OJ_PREBUILT: process.env.OJ_PREBUILT } : {}),
+  ...(process.env.RUSTUP_HOME ? { RUSTUP_HOME: process.env.RUSTUP_HOME } : {}),
+  ...(process.env.CARGO_HOME ? { CARGO_HOME: process.env.CARGO_HOME } : {}),
+};
+if (!env.RUSTUP_HOME && process.env.HOME) env.RUSTUP_HOME = join(process.env.HOME, '.rustup');
+if (!env.CARGO_HOME && process.env.HOME) env.CARGO_HOME = join(process.env.HOME, '.cargo');
+
+interface ListedKind {
+  id: string;
+  shipped?: boolean;
+  plugin?: unknown;
+  worker?: string;
+}
+const listed = JSON.parse(run(oj, ['kinds', '--json'], env)) as ListedKind[];
+const shipped = new Set(listed.filter((k) => k.shipped && !k.plugin && !k.worker).map((k) => k.id));
+
+const built = join(home, 'built');
+run(oj, ['build', '--out', built], env);
+
+rmSync(out, { recursive: true, force: true });
+mkdirSync(join(out, 'kinds'), { recursive: true });
+mkdirSync(join(out, 'examples'), { recursive: true });
+
+const sha256 = (file: string) => createHash('sha256').update(readFileSync(file)).digest('hex');
+/** Copy a file in and say it as the index lists it. */
+function put(from: string, to: string): { file: string; sha256: string } {
+  copyFileSync(from, join(out, to));
+  return { file: to, sha256: sha256(from) };
+}
+
+const ids = readFileSync(join(built, 'kinds.txt'), 'utf8').split('\n').filter((id) => shipped.has(id));
+const kinds = ids.map((id) => {
+  const entry: Record<string, unknown> = { id, manifest: put(join(built, `${id}.oj`), `kinds/${id}.oj`) };
+  if (existsSync(join(built, `${id}.patch.oj`))) entry.inside = put(join(built, `${id}.patch.oj`), `kinds/${id}.patch.oj`);
+  if (existsSync(join(built, `${id}.wasm`))) entry.module = put(join(built, `${id}.wasm`), `kinds/${id}.wasm`);
+  return entry;
+});
+const examples = EXAMPLES.map((name) => ({ name, patch: put(join(core, 'examples', `${name}.oj`), `examples/${name}.oj`) }));
+const index = { version: 1, engine: put(engine, 'oj_web.wasm'), kinds, examples };
+writeFileSync(join(out, 'index.json'), `${JSON.stringify(index, null, 2)}\n`);
+rmSync(home, { recursive: true, force: true });
+
+const size = (dir: string): number =>
+  readdirSync(dir, { withFileTypes: true }).reduce((sum, e) => sum + (e.isDirectory() ? size(join(dir, e.name)) : readFileSync(join(dir, e.name)).length), 0);
+console.log(`[core-web] ${kinds.length} kinds, ${examples.length} example(s), ${Math.round(size(out) / 1024)} KiB in ${out}`);

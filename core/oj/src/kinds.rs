@@ -6,6 +6,7 @@
 //! overrides the user's, which overrides the shipped ones.
 
 use crate::confine::{HELPER_WORD, REQUIRE, UNCONFINED};
+use oj_core::json::quote;
 use oj_core::{parse_kind, KindSpec, Kinds};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -1020,100 +1021,12 @@ impl Library {
         let shipped = shipped_root();
         let mut out = String::from("[");
         for (i, (id, found)) in self.kinds.iter().enumerate() {
-            let ports = |list: &[oj_core::PortSpec], is_out: bool| {
-                let items: Vec<String> = list
-                    .iter()
-                    .map(|p| {
-                        let mut s = format!(
-                            "{{\"name\":{},\"flow\":\"{}\",\"type\":{}",
-                            quote(&p.name),
-                            p.flow.name(),
-                            quote(&p.ty)
-                        );
-                        if p.flow == oj_core::Flow::Value {
-                            let _ = match &p.default {
-                                oj_core::Const::Number(v) => write!(s, ",\"default\":{v}"),
-                                oj_core::Const::Colour([r, g, b, a]) => {
-                                    write!(s, ",\"default\":[{r},{g},{b},{a}]")
-                                }
-                                oj_core::Const::Text(text) => {
-                                    write!(s, ",\"default\":{}", quote(text))
-                                }
-                                // A manifest cannot name stored bytes.
-                                oj_core::Const::Nothing | oj_core::Const::Blob { .. } => {
-                                    write!(s, ",\"default\":null")
-                                }
-                            };
-                            if p.min.is_finite() {
-                                let _ = write!(s, ",\"min\":{}", p.min);
-                            }
-                            if p.max.is_finite() {
-                                let _ = write!(s, ",\"max\":{}", p.max);
-                            }
-                            if !p.unit.is_empty() {
-                                let _ = write!(s, ",\"unit\":{}", quote(&p.unit));
-                            }
-                        }
-                        if !p.formats.is_empty() {
-                            let list: Vec<String> = p.formats.iter().map(|f| quote(f)).collect();
-                            let _ = write!(s, ",\"formats\":[{}]", list.join(","));
-                        }
-                        if let Some(input) = &p.follows {
-                            let _ = write!(s, ",\"as\":{}", quote(input));
-                        }
-                        if let Some((kind, port)) = &p.shared {
-                            let _ = write!(s, ",\"from\":{}", quote(&format!("{kind}.{port}")));
-                        }
-                        if !p.inner.is_empty() {
-                            let leads: Vec<String> =
-                                p.inner.iter().map(|r| quote(&r.to_string())).collect();
-                            let _ = write!(s, ",\"inside\":[{}]", leads.join(","));
-                        }
-                        if is_out {
-                            let _ = write!(
-                                s,
-                                ",\"fail\":\"{}\"",
-                                match p.fail {
-                                    oj_core::Fail::Zero => "zero",
-                                    oj_core::Fail::Hold => "hold",
-                                    oj_core::Fail::Bypass => "bypass",
-                                }
-                            );
-                        }
-                        s + "}"
-                    })
-                    .collect();
-                items.join(",")
-            };
+            let ports = oj_core::json::ports;
             let dir = found
                 .dir
                 .as_ref()
                 .map_or("null".to_string(), |d| quote(&d.display().to_string()));
-            let mut more = String::new();
-            if found.spec.own_clock {
-                more.push_str(",\"clock\":\"own\"");
-            }
-            if found.spec.job {
-                more.push_str(",\"clock\":\"job\"");
-            }
-            if found.spec.patch.is_some() {
-                more.push_str(",\"patch\":true");
-            }
-            if let Some((ty, from, to)) = &found.spec.converts {
-                let _ = write!(
-                    more,
-                    ",\"converts\":[{},{},{}]",
-                    quote(ty),
-                    quote(from),
-                    quote(to)
-                );
-            }
-            if let Some(seconds) = found.spec.time_limit {
-                let _ = write!(more, ",\"time\":{seconds}");
-            }
-            if let Some(mebibytes) = found.spec.memory_limit {
-                let _ = write!(more, ",\"memory\":{mebibytes}");
-            }
+            let mut more = oj_core::json::traits(&found.spec);
             if !found.spec.worker.is_empty() {
                 let needs: Vec<String> = found
                     .spec
@@ -1387,21 +1300,6 @@ fn fnv1a(parts: &[&str]) -> u64 {
         }
     }
     hash
-}
-
-fn quote(text: &str) -> String {
-    let mut out = String::from("\"");
-    for c in text.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            c if (c as u32) < 0x20 => {
-                let _ = write!(out, "\\u{:04x}", c as u32);
-            }
-            c => out.push(c),
-        }
-    }
-    out + "\""
 }
 
 #[cfg(test)]

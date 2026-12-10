@@ -27,6 +27,7 @@
 //! | `inside <kind>` with a patch as its body | the kind made of a patch holds this patch |
 //! | `module <kind> <memory bytes> <state bytes>` | `module <number>` for a kind's module the page instantiated |
 //! | `run <sample rate>` | the patch runs from now on, see [`Stage`] |
+//! | `kinds` | a `kind <json>` line for every kind known, as `oj serve` says them |
 //! | `told` | `print <node> <text>`, `failed <reason>` and `problem <reason>` lines since it was last asked: the newest 1,000, so ask often enough |
 //! | `watch <node>.<port>` | `value <port> <what the output holds now>` |
 //! | `pixels <node>` or `pixels <node>.<port>` | `pixels <what> <width>x<height>` for the picture a `picture.out` node last read or an output holds; its pixels are at [`oj_pixels`] |
@@ -198,6 +199,7 @@ impl Session {
                 self.stage.start(&self.main.patch, &self.kinds, rate)?;
                 Ok(Vec::new())
             }
+            ["kinds"] if !layout => Ok(self.kinds_json()),
             ["told"] if !layout => Ok(self.stage.told()),
             ["missing"] if !layout => {
                 let mut lines = Vec::new();
@@ -323,6 +325,22 @@ impl Session {
                 "unknown request '{head}' (an op, kind, load, patch, check, peer, merge, log, or layout with one of these)"
             )]),
         }
+    }
+
+    /// Every kind known, as `kind <json>` lines in the shape `oj serve`
+    /// says them, so one interface reads either. Where a kind lies and
+    /// whether it was shipped is the page's to know, not this module's.
+    fn kinds_json(&self) -> Vec<String> {
+        let json = |id: &str, spec: &KindSpec| {
+            format!(
+                "kind {{\"id\":{},\"dir\":null,\"in\":[{}],\"out\":[{}]{}}}",
+                oj_core::json::quote(id),
+                oj_core::json::ports(&spec.ins, false),
+                oj_core::json::ports(&spec.outs, true),
+                oj_core::json::traits(spec)
+            )
+        };
+        self.kinds.iter().map(|(id, spec)| json(id, spec)).collect()
     }
 
     fn side_ref(&self, layout: bool) -> &Side {
@@ -558,6 +576,22 @@ mod tests {
             calls += (todo[0] == 2) as usize;
         }
         calls
+    }
+
+    #[test]
+    fn kinds_are_said_as_a_served_engine_says_them() {
+        let mut s = session();
+        let answer = s.say("kinds", 0);
+        let lines: Vec<&str> = answer.lines().collect();
+        assert_eq!(lines.len(), 4);
+        assert_eq!(lines[3], "ok");
+        assert_eq!(
+            lines[1],
+            "kind {\"id\":\"audio.out\",\"dir\":null,\"in\":[{\"name\":\"audio\",\"flow\":\"stream\",\"type\":\"audio\",\"formats\":[\"1\"]}],\"out\":[]}"
+        );
+        assert!(lines[2].starts_with("kind {\"id\":\"audio.saw\",\"dir\":null,\"in\":[{\"name\":\"freq\",\"flow\":\"value\",\"type\":\"number\",\"default\":220,\"min\":20,\"max\":20000}]"));
+        // Only the patch's own kinds are kinds: the layout has none to list.
+        assert!(s.say("layout kinds", 0).ends_with("refused"));
     }
 
     #[test]
