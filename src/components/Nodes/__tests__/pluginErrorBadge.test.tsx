@@ -1,7 +1,12 @@
 /**
  * W6-Z T2 — the degraded-plugin badge: right voice, right sheet.
  *
- * `.node-plugin-error-badge` is the ONE thing that changes on a node when a
+ * The badge is now a word in a tinted pill (`StatusPill`, `.node-plugin-error-pill`)
+ * instead of the round amber "!" mark it was: the owner's rule is no status
+ * dots, a state is its label in a tinted pill. The conditions below are the
+ * same ones the round mark was held to.
+ *
+ * `.node-plugin-error-pill` is the ONE thing that changes on a node when a
  * hosted plugin goes missing or crashes and the engine degrades it to a labeled
  * passthrough (invariant #4a — a held note beats a glitch). It was `10px
  * var(--font-sans)`: a sans run under the app's 13px functional floor AND a size
@@ -43,7 +48,7 @@ function rules(css: string): { selector: string; body: string }[] {
 }
 
 const badgeRule = (css: string) =>
-    rules(css).find((rule) => rule.selector === '.node-plugin-error-badge');
+    rules(css).find((rule) => rule.selector === '.node-plugin-error-pill');
 
 describe('the degraded-plugin badge renders from the engine flag', () => {
     beforeEach(() => {
@@ -72,11 +77,20 @@ describe('the degraded-plugin badge renders from the engine flag', () => {
             <NodeWrapper node={useGraphStore.getState().nodes.get(healthyId)!} />
         </>);
 
-        const badges = container.querySelectorAll('.node-plugin-error-badge');
+        const badges = container.querySelectorAll('.node-plugin-error-pill');
         expect(badges).toHaveLength(1);
         // It says what it is to a screen reader, and it does not steal focus.
         expect(badges[0]!.getAttribute('aria-label')).toBe('Plugin missing or crashed');
-        expect(badges[0]!.textContent!.trim()).toBe('!');
+        expect(badges[0]!.hasAttribute('tabindex')).toBe(false);
+        // The hover explanation stays.
+        expect(badges[0]!.getAttribute('title')).toMatch(/missing or crashed/);
+        // A word in a warning-tinted pill, not a glyph in a round mark.
+        expect(badges[0]!.textContent!.trim()).toBe('Error');
+        expect(badges[0]!.classList.contains('oj-status-pill')).toBe(true);
+        expect(badges[0]!.getAttribute('data-status')).toBe('warn');
+        // The title sits in its own run, so it can truncate before the pill does.
+        expect(badges[0]!.parentElement!.querySelector('.node-plugin-degraded-title__text')).not.toBeNull();
+        expect(container.querySelectorAll('.node-plugin-error-badge')).toHaveLength(0);
     });
 });
 
@@ -98,22 +112,25 @@ describe('the badge is styled by the sheet its emitter owns', () => {
         expect(body).toMatch(/text-transform:\s*uppercase/);
         expect(body).not.toMatch(/var\(--font-sans\)/);
         expect(body).not.toMatch(/font-size:\s*10px/);
-        // The well and the amber fill are unchanged — this was a type fix, not a
-        // redesign of the one mark a player sees when a plugin dies.
-        expect(body).toMatch(/width:\s*14px/);
-        expect(body).toMatch(/background:\s*var\(--accent-warning\)/);
+        // It never shrinks: the title gives way first.
+        expect(body).toMatch(/flex:\s*0 0 auto/);
     });
 
-    it('inks the amber fill with the theme-invariant on-accent ink', () => {
-        // Measuring the new run caught what the old one hid: `--bg-primary` is
-        // the INVERSE of `--text-primary`, so on a solid amber fill it was dark
-        // ink in the dark theme and near-white in the light one — 2.27:1,
-        // measured in Chromium, on the one mark that says a plugin just died.
-        // `--text-on-accent` is defined once at `:root` and is what every other
-        // solid accent fill in the app uses. 6.76 light / 8.38 dark after.
+    it('is a tinted pill, not a round mark with its own fill and ink', () => {
+        // The round mark was a 14px amber disc inked with `--text-on-accent`
+        // (it was `--bg-primary` once: 2.27:1 in the light theme). The pill
+        // takes its wash and its contrast-safe ink from StatusPill's `warn`
+        // state, so this rule sets neither, and no fixed round well.
         const body = badgeRule(read(SHARED_SHEET))!.body;
-        expect(body).toMatch(/color:\s*var\(--text-on-accent\)/);
-        expect(body).not.toMatch(/color:\s*var\(--bg-primary\)/);
+        expect(body).not.toMatch(/width:\s*14px/);
+        expect(body).not.toMatch(/background:/);
+        expect(body).not.toMatch(/color:\s*var\(--bg-primary\)/);    });
+
+    it('lets the title truncate before the pill', () => {
+        const text = rules(read(SHARED_SHEET)).find((rule) => rule.selector === '.node-plugin-degraded-title__text')!.body;
+        expect(text).toMatch(/min-width:\s*2em/);
+        expect(text).toMatch(/text-overflow:\s*ellipsis/);
+        expect(text).toMatch(/overflow:\s*hidden/);
     });
 });
 

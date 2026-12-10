@@ -62,9 +62,10 @@ import { manifestFor, manifestForDynamic } from '../../engine/manifest';
 import { resolveNodeDefinition } from '../../engine/registry';
 import { getDynamicPlugin, HOSTED_PLUGIN_DESCRIPTOR_KEY, type HostedPluginDescriptor } from '../../engine/dynamicRegistry';
 import { getInvoke, isTauri } from '../../ai/tauri';
-import { NodeFrame, NodeShell, PortRow, Hint } from '@openjammer/oj-ui';
+import { NodeFrame, NodeShell, PortRow, Hint, StatusPill } from '@openjammer/oj-ui';
 import { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX } from '../../core/nodeKeys';
 import { isMappedOutput } from '../../core/coreControllers';
+import { panelShows } from '../../core/liveFaces';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { coreParts } from '../../core/coreParts';
 import { useInputShown } from '../../core/shownInputs';
@@ -148,7 +149,7 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     const corePlugin = useCoreLive((s) => (hosted ? s.plugins[node.id] : undefined));
     const pinnedOnFace = useCorePlugins((s) => (hosted ? s.pinned[node.id] : undefined));
     const droppedOffFace = useCorePlugins((s) => (hosted ? s.dropped[node.id] : undefined));
-    // Inputs a kind shows only while they are of use (a looper's mute of a layer it has).
+    // Inputs a kind shows only while they are of use (a looper's mute of a layer it has), or wired where its card sets them.
     const inputOfUse = useInputShown(coreKind?.id, node.id);
 
     // Check if this node is being hovered while connections are active
@@ -436,8 +437,12 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     // undo history); clears automatically when the plugin resolves again. Renders
     // for ANY node type via the shared NodeShell header (a held note beats a glitch:
     // the project stays open and the player sees what's missing).
-    const coreStopped = corePlugin?.state === 'stopped' || corePlugin?.state === 'missing';
-    const pluginDegraded = (node.data as { pluginLoadError?: boolean }).pluginLoadError === true || coreStopped;
+    // A plugin held back in Safe Mode is silent or passes its sound like a
+    // stopped one, but it has not failed: its face says why, so the header
+    // gets no "missing or crashed" badge.
+    const coreHeld = corePlugin?.state === 'held';
+    const coreStopped = corePlugin?.state === 'stopped' || corePlugin?.state === 'missing' || coreHeld;
+    const pluginDegraded = (node.data as { pluginLoadError?: boolean }).pluginLoadError === true || (coreStopped && !coreHeld);
     const hostedDescriptor = (node.data as Record<string, unknown>)[HOSTED_PLUGIN_DESCRIPTOR_KEY] as HostedPluginDescriptor | undefined;
     const bypassed = (node.data as Record<string, unknown>).pluginBypassed === true || (node.data as Record<string, unknown>).pluginFaultKind === 'AutoBypassed';
     const degradedWhy = hosted && corePlugin
@@ -445,16 +450,21 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
             ? `${hosted.name} is not on this computer: the node keeps its values and ${hosted.instrument ? 'is silent' : 'lets its sound through'}.`
             : `${hosted.name} stopped${corePlugin.said ? ` (${corePlugin.said})` : ''}: ${hosted.instrument ? 'it is silent' : 'its sound passes through'}. Restart it from the node or the Bench.`
         : 'This plugin is missing or crashed — audio is passing through. It will reconnect when the plugin returns (rescan your plugins).';
+    // The state is a word in a tinted pill, never a round mark: the title
+    // gives way (ellipsis) before the pill does.
+    const degradedWord = corePlugin?.state === 'missing' ? 'Missing' : corePlugin?.state === 'stopped' ? 'Stopped' : 'Error';
     const headerTitleNode: ReactNode = pluginDegraded ? (
-        <>
-            {headerTitle}
-            <Hint hint={degradedWhy}><span
-                className="node-plugin-error-badge"
+        <span className="node-plugin-degraded-title">
+            <span className="node-plugin-degraded-title__text">{headerTitle}</span>
+            <StatusPill
+                status="warn"
+                className="node-plugin-error-pill"
+                title={degradedWhy}
                 aria-label="Plugin missing or crashed"
             >
-                !
-            </span></Hint>
-        </>
+                {degradedWord}
+            </StatusPill>
+        </span>
     ) : (
         headerTitle
     );
@@ -465,7 +475,8 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
         if (!coreKind || !core) return renderFace();
         const { CoreDrivenList, CoreFace, CoreLivePanel, CoreOutputs } = core;
         // A `midi.in`'s knob, fader and pad outputs are drawn lit on its controls, not listed again.
-        const outputs = coreKind.out.filter((port) => !isMappedOutput(coreKind.id, port.name));
+        // What a live panel shows itself (a recorder's clock, a microphone's meter) is not read out again.
+        const outputs = coreKind.out.filter((port) => !isMappedOutput(coreKind.id, port.name) && !panelShows(coreKind.id, port.name));
         // A core kind with no face of its own: the generic core face.
         const dynamic = node.pluginId?.startsWith(CORE_PLUGIN_PREFIX) ? getDynamicPlugin(node.pluginId) : undefined;
         if (dynamic && node.pluginId) {

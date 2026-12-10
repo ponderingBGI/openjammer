@@ -6,7 +6,7 @@ import { HOSTED_PLUGIN_DESCRIPTOR_KEY, type HostedPluginDescriptor } from '../..
 import { getInvoke, isTauri } from '../../ai/tauri';
 import { useGraphStore } from '../../store/graphStore';
 import './AutoParamPanel.css';
-import { formatParamValue, seededParamIds, togglePinnedParam } from './paramModel';
+import { formatParamValue, KNOB_LIMIT, LONG_TABLE, seededParamIds, togglePinnedParam } from './paramModel';
 
 function stepFor(param: ParamDecl): number {
     if (param.stepped) return 1;
@@ -16,14 +16,14 @@ function stepFor(param: ParamDecl): number {
     return 10 ** Math.floor(Math.log10(raw));
 }
 
-/**
- * Above this many parameters the panel is a TABLE and rows are the right shape:
+/*
+ * Above KNOB_LIMIT parameters the panel is a TABLE and rows are the right shape:
  * a hosted plugin with sixty controls needs a scannable list, not sixty dials.
  * At or below it the node is an instrument and deserves to look like one, so the
  * controls become real `Knob`s — the thing that makes a node read as something
- * you play rather than something you configure.
+ * you play rather than something you configure. Only a LONG_TABLE scrolls: a
+ * shorter one shows every row, so no card ends halfway through a slider.
  */
-const KNOB_LIMIT = 6;
 
 function displayName(param: ParamDecl): string {
     const parts = param.module?.split('/').filter(Boolean) ?? [];
@@ -61,13 +61,13 @@ export function AutoParamPanel({ node, manifest }: { node: GraphNode; manifest: 
     const pinned = Array.isArray(data.pinnedParams) ? data.pinnedParams.filter((id): id is number => typeof id === 'number') : [];
     const touched = Array.isArray(data.touchedParams) ? data.touchedParams.filter((id): id is number => typeof id === 'number') : [];
     const [query, setQuery] = useState('');
-    const [closedGroups, setClosedGroups] = useState<Set<string>>(() => new Set(manifest.params.length > 24 ? groupParams(manifest.params).slice(1).map((group) => group.name) : []));
+    const [closedGroups, setClosedGroups] = useState<Set<string>>(() => new Set(manifest.params.length > LONG_TABLE ? groupParams(manifest.params).slice(1).map((group) => group.name) : []));
     const params = useMemo(() => manifest.params.filter((param) => !param.hidden && `${param.name} ${param.module ?? ''}`.toLowerCase().includes(query.toLowerCase())), [manifest.params, query]);
     const shownPinned = seededParamIds(pinned, touched).map((id) => manifest.params.find((param) => param.id === id)).filter((param): param is ParamDecl => Boolean(param));
     const asKnobs = manifest.params.filter((param) => !param.hidden && !param.readOnly).length <= KNOB_LIMIT;
     // A filter and pins are for a long list: the ones shown, not the ones hidden.
     // A filter still filtering stays, so that it can be cleared.
-    const long = manifest.params.filter((param) => !param.hidden).length > 24;
+    const long = manifest.params.filter((param) => !param.hidden).length > LONG_TABLE;
 
     const dial = (param: ParamDecl) => {
         const stored = data[param.name];
@@ -105,7 +105,7 @@ export function AutoParamPanel({ node, manifest }: { node: GraphNode; manifest: 
     return <div className={asKnobs ? 'auto-param-panel auto-param-panel--dials' : 'auto-param-panel auto-param-panel--table'}>
         {descriptor && <div className="auto-param-panel__window"><span>{descriptor.vendor}</span><WindowGlyph node={node} descriptor={descriptor} /></div>}
         {(long || query !== '') && <Input aria-label="Filter parameters" placeholder="filter parameters" value={query} onChange={(event) => setQuery(event.target.value)} />}
-        <div className="auto-param-panel__scroll">
+        <div className={long ? 'auto-param-panel__scroll auto-param-panel__scroll--long' : 'auto-param-panel__scroll'}>
             {long && <section className="auto-param-panel__pinned"><h3>Pinned</h3>{shownPinned.length ? shownPinned.map((param) => row(param, true)) : <p>⌐ pin the ones you play — click a name</p>}</section>}
             {asKnobs
                 ? <div className="auto-param-panel__dials">{params.map((param) => dial(param))}</div>

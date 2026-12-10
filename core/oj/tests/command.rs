@@ -5047,3 +5047,74 @@ fn an_ungroup_whose_places_cannot_be_written_changes_nothing() {
         .out
         .contains("at node g place"));
 }
+
+/// Safe Mode (`oj serve --safe`): a job run by a worker program fails
+/// without starting it, even when the worker is allowed; without the flag
+/// the same patch runs it.
+#[test]
+fn a_patch_served_in_safe_mode_starts_no_worker() {
+    let scratch = Scratch::new("safe-worker");
+    let grants = scratch.0.join("grants").display().to_string();
+    scratch.write(
+        "kinds/test.seven/kind.oj",
+        "kind test.seven\nclock job\nworker sh ./.run\nin n value\nout a value\n",
+    );
+    scratch.write("kinds/test.seven/README.md", "Says seven.\n");
+    scratch.write(
+        "kinds/test.seven/.run",
+        "while read line; do case \"$line\" in end) printf 'out a number 1\\n7\\ndone\\n';; esac; done\n",
+    );
+    let patch = scratch.write("seven.oj", "node w test.seven n=1\n");
+    let granted = [("OJ_GRANTS", grants.as_str())];
+    assert!(oj_with(&granted, &["grant", "test.seven", &patch]).ok);
+    let serve = |safe: bool| {
+        let mut args = vec!["serve", patch.as_str()];
+        if safe {
+            args.push("--safe");
+        }
+        let child = Command::new(env!("CARGO_BIN_EXE_oj"))
+            .args(&args)
+            .env("OJ_STORE", "")
+            .env("OJ_GRANTS", &grants)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("oj serve starts");
+        let sock = format!("{patch}.sock");
+        let started = std::time::Instant::now();
+        while !Path::new(&sock).exists() {
+            assert!(
+                started.elapsed().as_secs() < 60,
+                "the engine never listened"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        child
+    };
+    let read = || oj_with(&granted, &["tell", &patch, "watch", "w.a"]).out;
+
+    let mut safe = serve(true);
+    // A new input runs the job again; what the engine says of it is heard.
+    let heard = oj_with(
+        &granted,
+        &["tell", &patch, "set", "w.n", "2", "--listen", "2"],
+    )
+    .out;
+    assert!(heard.contains("held back in Safe Mode"), "{heard}");
+    assert!(read().contains("value w.a 0"), "{}", read());
+    oj_with(&granted, &["tell", &patch, "stop"]);
+    let _ = safe.wait();
+
+    let mut open = serve(false);
+    let began = std::time::Instant::now();
+    while !read().contains("value w.a 7") {
+        assert!(
+            began.elapsed().as_secs() < 20,
+            "the worker never ran: {}",
+            read()
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    oj_with(&granted, &["tell", &patch, "stop"]);
+    let _ = open.wait();
+}

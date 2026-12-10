@@ -79,8 +79,12 @@
 }
 
 .auto-param-panel__scroll {
-    max-height: 320px;
     padding: 2px var(--space-sm);
+}
+
+/* Only a long table (LONG_TABLE) scrolls; a shorter one shows every row. */
+.auto-param-panel__scroll--long {
+    max-height: 320px;
     overflow-y: auto;
 }
 
