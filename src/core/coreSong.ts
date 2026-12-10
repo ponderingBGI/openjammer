@@ -54,6 +54,7 @@ import type { CoreAnswer, CoreSession } from './CoreSession';
 import { cloneDoc, emptyDoc, formatNumber, parseConst, quoteText, splitRef, type CoreConst, type CoreDoc, type CoreNode } from './protocol';
 import { firstTransport, isRolling, parseTransportLine, TRANSPORT_KIND, type CoreTransportStatus } from './coreTransport';
 import { useCoreRuntime } from './coreRuntime';
+import { EditLog, setSongQueue } from './coreSongQueue';
 import { arrangementId, CORE_SONG_LACKS, followedNames, idOfName, setSongNames, songId, songIds, songNames, type SongNames } from './coreSongNotes';
 import { useHistoryStore } from '../store/historyStore';
 import { trackRecordKind } from '../song/recording';
@@ -864,6 +865,8 @@ export function attachCoreSong(session: CoreSession): () => void {
     let meterSent: string | null = null;
     let loopSent: string | null = null;
     let queue: Promise<void> = Promise.resolve();
+    /** The edits queued, answered and refused, for an export that waits for them. */
+    const edits = new EditLog();
     /** Track nodes asked for and not made yet, to arm once they are. */
     const armWhenMade = new Map<string, 'midi' | 'audio'>();
     /** Passes the engine recorded, waiting for their clip to be in the arrangement to get an undo step. */
@@ -916,12 +919,15 @@ export function attachCoreSong(session: CoreSession): () => void {
     // told while ours wait, answers none of ours.
     const say = (line: string) => {
         inflight += 1;
+        const at = edits.queue();
         queue = queue.then(async () => {
             if (disposed) return;
             const answer = await session.request(`song ${line}`);
             inflight = Math.max(0, inflight - 1);
+            const why = answer.ok ? undefined : `The song refused an edit: ${answer.reasons.join('; ') || line}`;
+            edits.answer(at, why);
             if (disposed) return;
-            if (!answer.ok) useArrangementStore.setState({ transportError: `The song refused an edit: ${answer.reasons.join('; ') || line}` });
+            if (why) useArrangementStore.setState({ transportError: why });
             if (inflight === 0 && levelsDue) {
                 levelsDue = false;
                 const arr = store.getState().arrangement;
@@ -939,13 +945,19 @@ export function attachCoreSong(session: CoreSession): () => void {
      */
     const patchEdit = (lines: string[] | (() => string[]), then?: () => void) => {
         if (Array.isArray(lines) && !lines.length) return;
+        const at = edits.queue();
         queue = queue.then(async () => {
             if (disposed) return;
             const ops = typeof lines === 'function' ? lines() : lines;
-            if (!ops.length) return;
+            if (!ops.length) {
+                edits.answer(at);
+                return;
+            }
             const result = await session.edit(ops);
+            const why = result.ok ? undefined : `The patch refused: ${result.reasons.join('; ')}`;
+            edits.answer(at, why);
             if (disposed) return;
-            if (!result.ok) useArrangementStore.setState({ transportError: `The patch refused: ${result.reasons.join('; ')}` });
+            if (why) useArrangementStore.setState({ transportError: why });
             else then?.();
         });
     };
@@ -1359,6 +1371,9 @@ export function attachCoreSong(session: CoreSession): () => void {
             }
         }),
     ];
+    // An export waits for what is queued: the refusals among those edits, not older ones.
+    const drainQueue = () => edits.wait(queue);
+    setSongQueue(drainQueue);
     if (session.status === 'live') {
         followPosition();
         syncRecording();
@@ -1366,6 +1381,7 @@ export function attachCoreSong(session: CoreSession): () => void {
     }
     return () => {
         disposed = true;
+        setSongQueue(null, drainQueue);
         for (const off of offs) off();
         levelsOff();
         positionOff?.();

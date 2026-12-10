@@ -39,6 +39,22 @@ async function until<T>(what: string, read: () => T | undefined | false, ms = 30
     }
 }
 
+/**
+ * The undo step of a take the engine recorded, once it is there. The engine
+ * says a pass's `song` ops and then `took`, and the page records the step on
+ * `took`: the clip can be in the arrangement a moment before its step is
+ * (the two lines may arrive apart), and an undo in between undoes the step
+ * before it. Waits for exactly one step past `cursor`, the history's cursor
+ * before the take.
+ */
+function takeStep(cursor: number) {
+    return until('the take\'s undo step', () => {
+        const history = useHistoryStore.getState();
+        const step = history.entries[cursor];
+        return history.cursor === cursor + 1 && step?.label.startsWith('Record ') ? step : undefined;
+    });
+}
+
 const SKETCH: Arrangement = {
     name: 'Sketch',
     tempoBpm: 120,
@@ -216,6 +232,7 @@ describe.skipIf(SKIP)('the arrangement on a served patch', () => {
         }
         const tookLines: string[] = [];
         const offTook = other.on('took', (track, clip) => tookLines.push(`${track} ${clip}`));
+        const steps = useHistoryStore.getState().cursor;
         await useArrangementStore.getState().record();
         expect(useArrangementStore.getState().isRecording).toBe(true);
         for (let tries = 0; !(await other.transport('', 'clock')).lines[0]?.rest.startsWith('clock playing'); tries++) {
@@ -233,6 +250,9 @@ describe.skipIf(SKIP)('the arrangement on a served patch', () => {
             const clips = useArrangementStore.getState().arrangement?.tracks[0]?.clips ?? [];
             return clips.find((clip) => clip.name === 'Take 1');
         });
+        // `took` comes after the clip's ops, to this page and to the other client.
+        expect((await takeStep(steps)).label).toBe('Record Take 1');
+        await until('the other client told', () => tookLines.length > 0);
         offTook();
         expect(tookLines).toHaveLength(1);
         expect(take.startTick).toBe(0);
@@ -272,6 +292,7 @@ describe.skipIf(SKIP)('the arrangement on a served patch', () => {
             if (tries > 500) throw new Error('timed out waiting for the transport at beat 0');
             await wait(20);
         }
+        const steps = useHistoryStore.getState().cursor;
         await useArrangementStore.getState().record();
         await wait(500);
         useArrangementStore.getState().stop();
@@ -280,6 +301,7 @@ describe.skipIf(SKIP)('the arrangement on a served patch', () => {
             const clips = arr?.tracks[0]?.clips ?? [];
             return clips.find((clip) => arr?.sources?.[clip.sourceId]?.kind === 'audio');
         });
+        expect((await takeStep(steps)).label).toBe(`Record ${take.name ?? 'take'}`);
         const source = useArrangementStore.getState().arrangement!.sources![take.sourceId]!;
         expect(source.kind).toBe('audio');
         if (source.kind !== 'audio') return;

@@ -29,6 +29,7 @@ import { useCoreRuntime } from '../../core/coreRuntime';
 import { readout } from '../../core/readout';
 import { triggerInputs, triggerValue } from '../../core/projection';
 import { useCoreValue } from '../../core/useCoreValue';
+import { LOOPER_LAYERS, looperMute } from '../../core/liveFaces';
 import { useGraphStore } from '../../store/graphStore';
 import { AutoParamPanel } from '../params/AutoParamPanel';
 import { PLUGIN_OWN, pluginFaceParams, useCorePlugins } from '../../core/corePlugins';
@@ -98,8 +99,12 @@ function ColourRow({ node, port, value }: { node: GraphNode; port: KindPort; val
     </label>;
 }
 
-/** Number inputs a live panel above the face sets itself: a voice's family by name, a recorder's gate by its button. */
-const PANEL_NUMBERS: Readonly<Record<string, readonly string[]>> = { 'audio.voice': ['family'], 'audio.recorder': ['gate'] };
+/** Number inputs a live panel above the face sets itself: a voice's family by name, a recorder's gate by its button, a looper's mutes by its layers. */
+const PANEL_NUMBERS: Readonly<Record<string, readonly string[]>> = {
+    'audio.voice': ['family'],
+    'audio.recorder': ['gate'],
+    'audio.looper': Array.from({ length: LOOPER_LAYERS }, (_, i) => looperMute(i + 1)),
+};
 
 /** Bytes inputs a live panel above the face draws itself. */
 const PANEL_BYTES: Readonly<Record<string, string>> = { 'audio.sample': 'sample' };

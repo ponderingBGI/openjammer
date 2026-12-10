@@ -42,3 +42,8 @@ landlock = "0.4"
 # which Landlock cannot.
 seccompiler = "0.5"
 libc = "0.2"
+
+[dev-dependencies]
+# Decodes the FLAC files `oj render` writes, so the tests hold the encoder
+# to a decoder written by someone else. Apache-2.0, no dependencies.
+claxon = "0.4.3"

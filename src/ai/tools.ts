@@ -222,7 +222,9 @@ export const TOOL_CATALOGUE: readonly ToolDescriptor[] = [
             'Export the current arrangement in the desktop app. Pass `outPath` plus the ' +
             'native BounceSpec fields: sampleRate (44100/48000/88200/96000), bitDepth ' +
             '(16/24/32f), format (wav/flac), and an auto or fixed-seconds tail. Native-only; ' +
-            'returns path, peak/clipping stats, frames, sample rate, and channels.',
+            'returns path, peak/clipping stats, frames, sample rate, and channels. On the core the ' +
+            'engine renders the song and keeps the file beside the patch: outPath is not used there, ' +
+            'and the answer gives where the file lies.',
     },
 ];
 

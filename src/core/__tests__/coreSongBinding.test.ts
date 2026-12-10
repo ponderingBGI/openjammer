@@ -15,6 +15,7 @@ import { buildTempoMap, tickToSample } from '../../song/tempoMap';
 import type { Arrangement } from '../../song/types';
 import type { CoreAnswer, CoreSession } from '../CoreSession';
 import { attachCoreSong } from '../coreSong';
+import { EditLog, songEditsSent } from '../coreSongQueue';
 import { applyOp, docFromLines, emptyDoc, parseOp, type CoreDoc } from '../protocol';
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -127,6 +128,24 @@ describe('the arrangement following a core session', () => {
         session.giveSong(SONG);
         await flush();
         expect(useArrangementStore.getState().arrangement?.name).toBe('Other');
+    });
+
+    it('lets two exports waiting at once both hear an edit the engine refused on its way', async () => {
+        const session = new HeldSession();
+        attach(session);
+        session.giveSong(SONG);
+        await flush();
+        useArrangementStore.getState().apply({ kind: 'setTrackName', trackId: 't', name: 'One' });
+        await flush();
+        expect(session.requests.map((r) => r.line)).toEqual(['song set t.name "One"']);
+        // The dialog and the agent's tool wait on the same queued edit.
+        const dialog = songEditsSent();
+        const agent = songEditsSent();
+        session.requests[0]!.answer({ ok: false, lines: [], reasons: ['there is no track t'] });
+        expect(await dialog).toEqual(['The song refused an edit: there is no track t']);
+        expect(await agent).toEqual(['The song refused an edit: there is no track t']);
+        // A wait after it, with nothing on its way, hears none: the refusal is old news.
+        expect(await songEditsSent()).toEqual([]);
     });
 
     it('counts its own edits until their answers, not another client\'s', async () => {
@@ -432,5 +451,44 @@ describe('the arrangement store taking in a song from the engine', () => {
         expect(open.length).toBeGreaterThan(0);
         expect(open.at(-1)).toBe(false);
         expect(useArrangementStore.getState().arrangement?.tracks[0]?.clips[0]?.startTick).toBe(0);
+    });
+});
+
+describe('the log an export waits on', () => {
+    it('keeps a refusal until every wait that covers it has read it, then lets it go', async () => {
+        const log = new EditLog();
+        const one = log.queue();
+        const two = log.queue();
+        let settle: () => void = () => {};
+        const queue = new Promise<void>((resolve) => { settle = resolve; });
+        const first = log.wait(queue);
+        const second = log.wait(queue);
+        log.answer(one, 'refused one');
+        log.answer(two);
+        settle();
+        expect(await first).toEqual(['refused one']);
+        expect(await second).toEqual(['refused one']);
+        expect(log.kept).toBe(0);
+        // A wait that begins after an edit was answered does not hear of it.
+        const three = log.queue();
+        log.answer(three, 'refused three');
+        expect(await log.wait(Promise.resolve())).toEqual([]);
+        expect(log.kept).toBe(0);
+    });
+
+    it('keeps a refusal for a wait still running when another that covers it ends', async () => {
+        const log = new EditLog();
+        const one = log.queue();
+        let settleEarly: () => void = () => {};
+        let settleLate: () => void = () => {};
+        const early = log.wait(new Promise<void>((resolve) => { settleEarly = resolve; }));
+        const late = log.wait(new Promise<void>((resolve) => { settleLate = resolve; }));
+        log.answer(one, 'refused one');
+        settleEarly();
+        expect(await early).toEqual(['refused one']);
+        expect(log.kept).toBe(1);
+        settleLate();
+        expect(await late).toEqual(['refused one']);
+        expect(log.kept).toBe(0);
     });
 });
