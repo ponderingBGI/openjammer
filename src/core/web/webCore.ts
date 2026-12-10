@@ -24,6 +24,8 @@ import { useCoreRuntime } from '../coreRuntime';
 import { BlobDesk, namedBlobs, type BlobAnswer, type BlobContext } from './webBlobs';
 import { VersionKeeper, readVersions, type Snapshot, type Version } from '../versions';
 import { useHistoryStore } from '../../store/historyStore';
+import { useArrangementStore } from '../../store/arrangementStore';
+import { SongStart } from './webSongStart';
 import { describeHistoryEntry } from '../../a11y/historyPhrase';
 
 /** The patch a page's first project starts with, and that project's name. */
@@ -137,7 +139,7 @@ export async function startWebCore(example = FIRST_EXAMPLE): Promise<WebCore> {
                 answers.delete(said.ask);
             } else if (said.type === 'keep' && said.stamped) {
                 writer?.keep(said.stamped);
-                keeper?.edited();
+                keeper?.edited(said.stamped.song?.length ? songStart.take() : undefined);
             } else if (said.type === 'snapshot' && said.patch !== undefined && said.layout !== undefined) {
                 // The project just before a destructive edit.
                 void keeper?.before({ patch: said.patch, layout: said.layout, song: said.song ?? '', at: writer?.accepted ?? 0 }).catch(() => undefined);
@@ -264,8 +266,14 @@ function makeKeeper(
             if (entry) keeper.note(`Undo ${describeHistoryEntry(entry, () => undefined).name}`);
         }
     });
+    // A song started from nothing has no words in the history (`webSongStart.ts`).
+    useArrangementStore.subscribe((state, before) => {
+        if (!before.arrangement && state.arrangement) songStart.began(state.arrangement.name);
+    });
     return keeper;
 }
+
+const songStart = new SongStart();
 
 /** The versions as the list shows them, newest first. */
 function rows(versions: readonly Version[]) {
