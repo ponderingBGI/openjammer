@@ -1910,3 +1910,122 @@ fn a_lane_sweeps_a_filter_and_the_render_hears_it() {
     let b = brightness(&done.samples[42_000..48_000]);
     assert!((a - b).abs() < a * 0.2, "{a} {b}");
 }
+
+/// Two tracks on one bus: each through its own `audio.pan` and an
+/// `audio.gain` its node's `level` drives, then together through an
+/// `audio.mix` (one channel) into one `audio.out`, which neither track's mix
+/// touches.
+const BUSED: &str = "node t ctl.transport bpm=120\n\
+     node a timeline.track\nnode a-mono audio.mono\nnode a-pan audio.pan\nnode a-gain audio.gain glide=0.01\n\
+     node b timeline.track\nnode b-pan audio.pan\nnode b-gain audio.gain glide=0.01\n\
+     node bus audio.mix\nnode out audio.out\n\
+     wire a.audio -> a-mono.audio\nwire a-mono.audio -> a-pan.audio\nwire a-pan.audio -> a-gain.audio\n\
+     wire a.pan -> a-pan.pan\nwire a.level -> a-gain.gain\n\
+     wire b.audio -> b-pan.audio\nwire b-pan.audio -> b-gain.audio\n\
+     wire b.pan -> b-pan.pan\nwire b.level -> b-gain.gain\n\
+     wire a-gain.audio -> bus.a\nwire b-gain.audio -> bus.b\nwire bus.audio -> out.audio\n";
+
+/// Render [`BUSED`] with track `a` playing a steady 0.5 and `b` a steady
+/// 0.25, as [`mixed`] renders [`MIXED`], and give the bus half a second in.
+fn bused(name: &str, a: &str, b: &str) -> f32 {
+    let scratch = Scratch::new(name);
+    let path = scratch.write("p.oj", BUSED);
+    let (loud, soft) = (steady(&path, 0.5), steady(&path, 0.25));
+    scratch.write(
+        "p.oj.song",
+        &format!(
+            "node song song ppq=960\nnode a track {a}\nnode b track {b}\n\
+             node sa audio sound={loud} frames=48000 rate=48000 channels=1\n\
+             node sb audio sound={soft} frames=48000 rate=48000 channels=1\n\
+             node ca clip track=\"a\" source=\"sa\" at=0 len=1920\n\
+             node cb clip track=\"b\" source=\"sb\" at=0 len=1920\n"
+        ),
+    );
+    let loaded = oj::load(&path, &[]).unwrap();
+    let done = oj::render(&loaded, 1.5, RATE).unwrap();
+    assert!(done.notes.is_empty(), "{:?}", done.notes);
+    assert_eq!(done.channels, 1);
+    done.samples[24_000]
+}
+
+#[test]
+fn tracks_on_one_bus_keep_their_own_mix() {
+    let close = |got: f32, want: f32| assert!((got - want).abs() < 1e-3, "{got} is not {want}");
+    // In the middle: a mono track at equal power, a stereo one whole.
+    let (a, b) = (0.5 * MIDDLE, 0.25);
+    close(bused("bus-unity", "", ""), a + b);
+    // a at -6 dB: b is as it was. b at +6 dB: a is as it was.
+    let (minus6, plus6) = (0.501_187_2f32, 1.995_262_3f32);
+    close(
+        bused("bus-a", &format!("gain={minus6}"), ""),
+        a * minus6 + b,
+    );
+    close(bused("bus-b", "", &format!("gain={plus6}")), a + b * plus6);
+    // a muted: only b. Both muted: silence, exactly.
+    close(bused("bus-mute", "mute=1", ""), b);
+    assert_eq!(bused("bus-mute-exact", "mute=1", "mute=1"), 0.0);
+    // A solo on b leaves a out; both soloed, both heard; a mute wins.
+    close(bused("bus-solo", "", "solo=1"), b);
+    close(bused("bus-solo-both", "solo=1", "solo=1"), a + b);
+    close(bused("bus-mute-solo", "solo=1 mute=1", "solo=1"), b);
+}
+
+#[test]
+fn a_change_of_a_tracks_level_on_a_bus_does_not_click() {
+    let scratch = Scratch::new("bus-click");
+    let path = scratch.write("p.oj", BUSED);
+    let loaded = oj::parse(&path, BUSED, &[]).unwrap();
+    let program = oj_core::compile(&loaded.patch, &loaded.library.specs()).unwrap();
+    let hash = [9u8; 32];
+    let hex = oj::hash::hex(&hash);
+    let song = |a: &str| {
+        let text = format!(
+            "node song song ppq=960\nnode a track {a}\nnode b track mute=1\n\
+             node sa audio sound=blob:{hex}:s.wav frames=480000 rate=48000 channels=1\n\
+             node ca clip track=\"a\" source=\"sa\" at=0 len=19200\n"
+        );
+        oj::timeline::Song::from_patch(&oj_core::Patch::parse(&text).unwrap())
+    };
+    let mut player = oj::play::Player::new(program, &loaded.library, RATE).unwrap();
+    player.sandbox.timeline.set_song(song(""));
+    // A full-scale steady sound, the worst case for a step.
+    player.sandbox.timeline.give_sound(
+        hash,
+        oj_timeline::conduct::Sound {
+            samples: vec![1.0f32; 480_000].into(),
+            channels: 1,
+            rate: RATE as f32,
+        },
+    );
+    player.prime();
+    let run = |player: &mut oj::play::Player, until: usize| {
+        player.sandbox.output.clear();
+        while player.done() < until {
+            player.advance(oj::BLOCK, &mut |_, _| {});
+        }
+        std::mem::take(&mut player.sandbox.output)
+    };
+    // The bus is one channel: the output is one sample a frame (see
+    // `tracks_on_one_bus_keep_their_own_mix`).
+    let before = run(&mut player, 12_000);
+    let level = before[before.len() - 1];
+    assert!(level > 0.5, "{level}");
+    // The gain stage's pace: silence to 1 in 10 ms, at most this a frame,
+    // times the level the sound comes to it at.
+    let pace = level / (0.01 * RATE as f32);
+    let mut at = 12_000;
+    for change in ["gain=0.25", "gain=4", "gain=4 mute=1", ""] {
+        player.sandbox.timeline.set_song(song(change));
+        at += 12_000;
+        let after = run(&mut player, at);
+        let step = after
+            .windows(2)
+            .map(|w| (w[1] - w[0]).abs())
+            .fold(0.0, f32::max);
+        assert!(step <= pace * 1.0001, "{change}: a step of {step}");
+    }
+    // Where it ended: as it began.
+    let end = run(&mut player, at + 2_000);
+    let last = end[end.len() - 1];
+    assert!((last - level).abs() < 1e-3, "{last}");
+}

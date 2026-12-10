@@ -16,6 +16,13 @@
  * The output's fader moves at a steady pace, so a change does not click,
  * and its `peak_left` and `peak_right` are the track's meter.
  *
+ * An output that other sounds reach too (two tracks into an `audio.mix` and
+ * one `audio.out`) is a bus, not the track's: there the strip goes on the
+ * track's own sound before it joins the others, an `audio.pan` and an
+ * `audio.gain` driven by the track node's `pan` and `level` (its gain, or 0
+ * while it is not heard), set to glide (`glide=0.01`) as the output's fader
+ * does.
+ *
  * Why not outputs of the track node itself: a track of notes is heard from
  * its instrument, after the track node, and the instrument's sound cannot
  * come back through the node that plays it (the patch has no loops). The
@@ -26,7 +33,7 @@
  */
 
 import { songId, type SongNames } from './coreSongNotes';
-import { splitRef, type CoreDoc } from './protocol';
+import { splitRef, type CoreDoc, type Kind } from './protocol';
 import { TRACK_GAIN_MAX_DB, TRACK_GAIN_MIN_DB } from '../song/automation';
 import type { Arrangement } from '../song/types';
 import type { CoreSession } from './CoreSession';
@@ -37,6 +44,10 @@ import { useArrangementStore } from '../store/arrangementStore';
 /** The kinds of a track's strip. */
 export const STRIP_PAN_KIND = 'audio.pan';
 export const STRIP_OUT_KIND = 'audio.out';
+/** The gain stage of a strip on a track's own sound, before a bus other sounds share. */
+export const STRIP_GAIN_KIND = 'audio.gain';
+/** How long the gain stage takes from silence to full, in seconds: the pace of `audio.out`'s fader, so a change does not click. */
+export const STRIP_GLIDE = 0.01;
 const TRACK_KIND = 'timeline.track';
 
 /** The most a track's gain may be in the song: four times (+12 dB). */
@@ -61,10 +72,12 @@ export function dbFromGain(gain: number): number {
     return Math.max(TRACK_GAIN_MIN_DB, Math.min(TRACK_GAIN_MAX_DB, db));
 }
 
-/** A track's strip as the patch has it: the output and the pan its node's mix outputs lead to. */
+/** A track's strip as the patch has it: the output, the gain stage and the pan its node's mix outputs lead to. */
 export interface TrackStrip {
     out: string | null;
     pan: string | null;
+    /** The `audio.gain` its `level` drives: a strip on its own sound, before a shared bus. */
+    stage: string | null;
 }
 
 /** The node an output of `node` leads to through `input` (by name), when it is of `kind`. */
@@ -91,6 +104,7 @@ export function trackStrip(patch: CoreDoc, node: string): TrackStrip {
     return {
         out: ledTo(patch, `${node}.gain`, 'volume', STRIP_OUT_KIND),
         pan: ledTo(patch, `${node}.pan`, 'pan', STRIP_PAN_KIND),
+        stage: ledTo(patch, `${node}.level`, 'gain', STRIP_GAIN_KIND),
     };
 }
 
@@ -103,11 +117,20 @@ function soundStarts(patch: CoreDoc, node: string): string[] {
 }
 
 /**
- * The `audio.out` a track's sound reaches first, following sound wires from
- * where it starts (its instrument, or its own sound), and the wire into that
- * output's `audio` it comes in on. Null when it reaches none.
+ * Whether the wire from `from` carries sound: its output is a stream, as the
+ * engine's kinds say. A kind the page does not know yet is taken to.
  */
-export function soundOut(patch: CoreDoc, node: string): string | null {
+function carriesSound(patch: CoreDoc, from: string, kinds?: ReadonlyMap<string, Kind>): boolean {
+    const [source, port] = splitRef(from);
+    const kind = patch.nodes.get(source)?.kind;
+    if (kind === TRACK_KIND) return port === 'audio';
+    const spec = kind ? kinds?.get(kind) : undefined;
+    const out = spec?.out.find((item) => item.name === port);
+    return out ? out.flow === 'stream' : true;
+}
+
+/** Every node a track's sound passes through, from where it starts, along wires that carry sound. */
+function soundPath(patch: CoreDoc, node: string, kinds?: ReadonlyMap<string, Kind>): Set<string> {
     const seen = new Set<string>();
     const queue = soundStarts(patch, node);
     while (queue.length) {
@@ -115,10 +138,64 @@ export function soundOut(patch: CoreDoc, node: string): string | null {
         if (seen.has(at)) continue;
         seen.add(at);
         for (const [to, from] of patch.wires) {
-            const [source, out] = splitRef(from);
-            if (source !== at) continue;
-            // From the track node, only its own sound; notes are where the instrument starts.
-            if (at === node && out !== 'audio') continue;
+            if (splitRef(from)[0] !== at || !carriesSound(patch, from, kinds)) continue;
+            const target = splitRef(to)[0];
+            const kind = patch.nodes.get(target)?.kind;
+            if (kind && kind !== TRACK_KIND) queue.push(target);
+        }
+    }
+    return seen;
+}
+
+/** Every node what a track node gives out reaches, along any wire, short of other track nodes. */
+function reach(patch: CoreDoc, node: string): Set<string> {
+    const seen = new Set<string>();
+    const queue = [node];
+    while (queue.length) {
+        const at = queue.shift()!;
+        if (seen.has(at)) continue;
+        seen.add(at);
+        for (const [to, from] of patch.wires) {
+            if (splitRef(from)[0] !== at) continue;
+            const target = splitRef(to)[0];
+            if (patch.nodes.get(target)?.kind !== TRACK_KIND) queue.push(target);
+        }
+    }
+    seen.delete(node);
+    return seen;
+}
+
+/** Whether another track plays `start`, where the track node `node`'s sound starts (an instrument both play, through a merge of notes or not). */
+function startShared(patch: CoreDoc, node: string, start: string): boolean {
+    if (start === node) return false;
+    for (const [id, other] of patch.nodes) {
+        if (id === node || other.kind !== TRACK_KIND) continue;
+        if (reach(patch, id).has(start)) return true;
+    }
+    return false;
+}
+
+
+
+/**
+ * The `audio.out` a track's sound reaches first, following the wires that
+ * carry sound from where it starts (its instrument, or its own sound). Null
+ * when it reaches none.
+ */
+export function soundOut(patch: CoreDoc, node: string, kinds?: ReadonlyMap<string, Kind>): string | null {
+    return soundOutFrom(patch, soundStarts(patch, node), kinds);
+}
+
+/** The `audio.out` the sound from `starts` reaches first (see {@link soundOut}). */
+function soundOutFrom(patch: CoreDoc, starts: readonly string[], kinds?: ReadonlyMap<string, Kind>): string | null {
+    const seen = new Set<string>();
+    const queue = [...starts];
+    while (queue.length) {
+        const at = queue.shift()!;
+        if (seen.has(at)) continue;
+        seen.add(at);
+        for (const [to, from] of patch.wires) {
+            if (splitRef(from)[0] !== at || !carriesSound(patch, from, kinds)) continue;
             const [target, port] = splitRef(to);
             const kind = patch.nodes.get(target)?.kind;
             if (kind === STRIP_OUT_KIND && port === 'audio') return target;
@@ -126,6 +203,34 @@ export function soundOut(patch: CoreDoc, node: string): string | null {
         }
     }
     return null;
+}
+
+/**
+ * Whether the output `out` hears more than the track node `node`'s own
+ * sound: something that sound does not pass through feeds it (another
+ * track's instrument into a mix, an oscillator), or another track plays the
+ * same instrument. Then it is a bus, and the track's strip goes before it.
+ */
+export function sharedOut(patch: CoreDoc, node: string, out: string, kinds?: ReadonlyMap<string, Kind>): boolean {
+    // Another track plays an instrument whose sound comes here.
+    if (soundStarts(patch, node).some((start) => startShared(patch, node, start) && soundOutFrom(patch, [start], kinds) === out)) return true;
+    const own = soundPath(patch, node, kinds);
+    const starts = new Set(soundStarts(patch, node));
+    // What feeds the output, back along the wires that carry sound.
+    const seen = new Set<string>();
+    const queue = [out];
+    while (queue.length) {
+        const at = queue.shift()!;
+        if (seen.has(at)) continue;
+        seen.add(at);
+        if (at !== out && !own.has(at)) return true;
+        if (at !== out && starts.has(at)) continue;
+        for (const [to, from] of patch.wires) {
+            if (splitRef(to)[0] !== at || !carriesSound(patch, from, kinds)) continue;
+            queue.push(splitRef(from)[0]);
+        }
+    }
+    return false;
 }
 
 function freeId(patch: CoreDoc, base: string, taken: Set<string>): string {
@@ -148,24 +253,38 @@ export interface StripEdit {
  * output its sound reaches, and its `pan` into an `audio.pan` just before
  * that output (the one there, or a new one put on the wire). What is there
  * is kept: an input wired from something else is left as it is. A track
- * whose sound reaches no output gets none. `taken` are ids claimed by other
- * ops of the same edit.
+ * whose sound reaches no output gets none. An output other sounds reach too
+ * is a bus (see {@link sharedOut}): then the strip is an `audio.pan` and an
+ * `audio.gain` on the track's own sound where it starts, driven by the
+ * node's `pan` and `level`, and the bus is left as it is. A track that plays
+ * an instrument another track plays too gets none: its sound is not its
+ * own to set apart. `taken` are ids claimed by other ops of the same edit;
+ * `kinds` say which wires carry sound.
  */
-export function stripLines(patch: CoreDoc, node: string, taken: Set<string> = new Set()): StripEdit {
+export function stripLines(patch: CoreDoc, node: string, taken: Set<string> = new Set(), kinds?: ReadonlyMap<string, Kind>): StripEdit {
     if (patch.nodes.get(node)?.kind !== TRACK_KIND) return { lines: [] };
-    const strip = trackStrip(patch, node);
-    const out = strip.out ?? soundOut(patch, node);
-    if (!out) return { lines: [] };
     const lines: string[] = [];
     let carried: number | undefined;
-    if (!strip.out && !patch.wires.has(`${out}.volume`)) {
-        const held = Number(patch.nodes.get(out)?.sets.get('volume'));
-        if (Number.isFinite(held) && held !== 1) carried = held;
-        if (patch.nodes.get(out)?.sets.has('volume')) lines.push(`unset ${out}.volume`);
-        lines.push(`wire ${node}.gain -> ${out}.volume`);
-    }
-    if (!patch.wires.has(`${out}.mute`)) lines.push(`wire ${node}.muted -> ${out}.mute`);
-    if (!strip.pan) {
+    const done = new Set<string>();
+    // Each place its sound starts on its own: an instrument into one output
+    // and its recorded sound into another are two paths, and both follow it.
+    for (const start of soundStarts(patch, node)) {
+        if (startShared(patch, node, start) || busStripped(patch, node, start, kinds)) continue;
+        const out = soundOutFrom(patch, [start], kinds);
+        if (!out || done.has(out)) continue;
+        const mine = patch.wires.get(`${out}.volume`) === `${node}.gain`;
+        if (!mine && sharedOut(patch, node, out, kinds)) {
+            lines.push(...busLines(patch, node, start, taken, kinds));
+            continue;
+        }
+        done.add(out);
+        if (!patch.wires.has(`${out}.volume`)) {
+            const held = Number(patch.nodes.get(out)?.sets.get('volume'));
+            if (carried === undefined && Number.isFinite(held) && held !== 1) carried = held;
+            if (patch.nodes.get(out)?.sets.has('volume')) lines.push(`unset ${out}.volume`);
+            lines.push(`wire ${node}.gain -> ${out}.volume`);
+        }
+        if (!patch.wires.has(`${out}.mute`)) lines.push(`wire ${node}.muted -> ${out}.mute`);
         const into = patch.wires.get(`${out}.audio`);
         const before = into ? splitRef(into)[0] : null;
         if (before && patch.nodes.get(before)?.kind === STRIP_PAN_KIND) {
@@ -184,6 +303,44 @@ export function stripLines(patch: CoreDoc, node: string, taken: Set<string> = ne
     return carried === undefined ? { lines } : { lines, carried };
 }
 
+/** Whether the sound from `start` already goes through a strip of `node`'s own before a bus: into an `audio.pan` its `pan` drives. */
+function busStripped(patch: CoreDoc, node: string, start: string, kinds?: ReadonlyMap<string, Kind>): boolean {
+    for (const [to, from] of patch.wires) {
+        if (splitRef(from)[0] !== start || !carriesSound(patch, from, kinds)) continue;
+        const [target, port] = splitRef(to);
+        if (port === 'audio' && patch.nodes.get(target)?.kind === STRIP_PAN_KIND && patch.wires.get(`${target}.pan`) === `${node}.pan`) {
+            const after = [...patch.wires].find(([, source]) => source === `${target}.audio`);
+            if (after && patch.wires.get(`${splitRef(after[0])[0]}.gain`) === `${node}.level`) return true;
+        }
+    }
+    return false;
+}
+
+/**
+ * A strip on the track's own sound, for a track whose output is a bus: for
+ * each sound output of `start`, where its sound starts, an `audio.pan` and
+ * an `audio.gain` put between it and everything it fed.
+ */
+function busLines(patch: CoreDoc, node: string, start: string, taken: Set<string>, kinds?: ReadonlyMap<string, Kind>): string[] {
+    // Each sound output of the start, with the inputs it feeds.
+    const fed = new Map<string, string[]>();
+    for (const [to, from] of patch.wires) {
+        if (splitRef(from)[0] !== start || !carriesSound(patch, from, kinds)) continue;
+        fed.set(from, [...(fed.get(from) ?? []), to]);
+    }
+    const lines: string[] = [];
+    for (const [from, targets] of fed) {
+        const pan = freeId(patch, `${node}-pan`, taken);
+        const gain = freeId(patch, `${node}-gain`, taken);
+        lines.push(`node ${pan} ${STRIP_PAN_KIND}`, `node ${gain} ${STRIP_GAIN_KIND} glide=${STRIP_GLIDE}`);
+        for (const to of targets) lines.push(`unwire ${to}`);
+        lines.push(`wire ${from} -> ${pan}.audio`, `wire ${pan}.audio -> ${gain}.audio`);
+        for (const to of targets) lines.push(`wire ${gain}.audio -> ${to}`);
+        lines.push(`wire ${node}.pan -> ${pan}.pan`, `wire ${node}.level -> ${gain}.gain`);
+    }
+    return lines;
+}
+
 /** The mix of a track as the arrangement holds it, as text: two that read the same are the same mix. */
 export function mixKey(track: { gainDb?: number; pan?: number; mute?: boolean; solo?: boolean }): string {
     return `${track.gainDb ?? 0}|${track.pan ?? 0}|${track.mute ? 1 : 0}|${track.solo ? 1 : 0}`;
@@ -192,20 +349,22 @@ export function mixKey(track: { gainDb?: number; pan?: number; mute?: boolean; s
 /**
  * The tracks whose strips a change of the arrangement from `before` to
  * `after` needs, by arrangement id: those whose mix changed, and all of them
- * when a solo did (a solo silences the others).
+ * when which tracks are soloed changed (a solo silences the others), a
+ * soloed track put back or taken away too.
  */
 export function mixChanged(before: Arrangement | null | undefined, after: Arrangement): string[] {
     const had = new Map((before?.tracks ?? []).map((track) => [track.id ?? track.ref, track]));
     const changed: string[] = [];
-    let soloed = false;
     for (const track of after.tracks) {
         const id = track.id ?? track.ref;
         const old = had.get(id);
-        if (!old) continue;
-        if (mixKey(old) !== mixKey(track)) changed.push(id);
-        if ((old.solo === true) !== (track.solo === true)) soloed = true;
+        if (old && mixKey(old) !== mixKey(track)) changed.push(id);
     }
-    return soloed ? after.tracks.map((track) => track.id ?? track.ref) : changed;
+    // Which tracks are soloed, across both: a soloed track put back (an undone
+    // removal) or taken away changes what the others are heard at too.
+    const soloed = (tracks: Arrangement['tracks']) => tracks.filter((track) => track.solo === true).map((track) => track.id ?? track.ref).sort().join('\n');
+    if (soloed(before?.tracks ?? []) !== soloed(after.tracks)) return after.tracks.map((track) => track.id ?? track.ref);
+    return changed;
 }
 
 const MIX_FIELDS = new Set(['gainDb', 'pan']);
@@ -247,6 +406,8 @@ export function meterOutputs(patch: CoreDoc, arr: Arrangement | null, names?: So
         const id = track.id ?? track.ref;
         const node = songId(id, names);
         const strips = stripOutputs(patch, node);
+        // A strip before a bus has no output of its own to meter: the bus is the others' too.
+        if (!strips.length && trackStrip(patch, node).stage) continue;
         const found = strips.length ? strips : [soundOut(patch, node)].filter((out): out is string => out !== null);
         if (!found.length) continue;
         outs.set(track.ref, found);
@@ -324,6 +485,8 @@ export function attachCoreMixerLevels(session: CoreSession): () => void {
             useArrangementStore.subscribe((state, before) => {
                 if (state.arrangement?.tracks !== before.arrangement?.tracks) {
                     byTrack = meterOutputs(session.patch, state.arrangement);
+                    // The engine says a level only when it changes: a track new to the map hears what is there now.
+                    give();
                 }
             }),
         ];

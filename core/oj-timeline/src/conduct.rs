@@ -169,6 +169,20 @@ pub struct Mix {
     pub muted: bool,
 }
 
+impl Mix {
+    /// The level it is heard at: its gain, or 0 when it is not heard. One
+    /// value for a gain stage that has no mute of its own, such as the
+    /// `audio.gain` a track's strip puts on its own sound before it joins a
+    /// bus that other sounds share.
+    pub fn level(&self) -> f32 {
+        if self.muted {
+            0.0
+        } else {
+            self.gain
+        }
+    }
+}
+
 impl Default for Mix {
     fn default() -> Mix {
         Mix {
