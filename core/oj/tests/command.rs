@@ -5118,3 +5118,71 @@ fn a_patch_served_in_safe_mode_starts_no_worker() {
     oj_with(&granted, &["tell", &patch, "stop"]);
     let _ = open.wait();
 }
+
+/// A worker's result kept from a normal run is not handed back in Safe
+/// Mode: the job fails there as one whose program is held back.
+#[cfg(unix)]
+#[test]
+fn a_kept_worker_result_is_not_reused_in_safe_mode() {
+    let scratch = Scratch::new("safe-worker-kept");
+    let grants = scratch.0.join("grants").display().to_string();
+    let store = scratch.0.join("store").display().to_string();
+    scratch.write(
+        "kinds/test.seven/kind.oj",
+        "kind test.seven\nclock job\nworker sh ./.run\nin n value\nout a value\n",
+    );
+    scratch.write("kinds/test.seven/README.md", "Says seven.\n");
+    scratch.write(
+        "kinds/test.seven/.run",
+        "while read line; do case \"$line\" in end) printf 'out a number 1\\n7\\ndone\\n';; esac; done\n",
+    );
+    let patch = scratch.write("seven.oj", "node w test.seven n=1\n");
+    let granted = [("OJ_GRANTS", grants.as_str())];
+    assert!(oj_with(&granted, &["grant", "test.seven", &patch]).ok);
+    let serve = |safe: bool| {
+        let mut args = vec!["serve", patch.as_str()];
+        if safe {
+            args.push("--safe");
+        }
+        let child = Command::new(env!("CARGO_BIN_EXE_oj"))
+            .args(&args)
+            .env("OJ_STORE", &store)
+            .env("OJ_GRANTS", &grants)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("oj serve starts");
+        let sock = format!("{patch}.sock");
+        let started = std::time::Instant::now();
+        while !Path::new(&sock).exists() {
+            assert!(
+                started.elapsed().as_secs() < 60,
+                "the engine never listened"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        child
+    };
+    let read = || oj_with(&granted, &["tell", &patch, "watch", "w.a"]).out;
+
+    // A normal run keeps the job's result in the store.
+    let mut open = serve(false);
+    let began = std::time::Instant::now();
+    while !read().contains("value w.a 7") {
+        assert!(
+            began.elapsed().as_secs() < 20,
+            "the worker never ran: {}",
+            read()
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    oj_with(&granted, &["tell", &patch, "stop"]);
+    let _ = open.wait();
+
+    // The same job in Safe Mode, same inputs and rate: not answered from it.
+    let mut safe = serve(true);
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    assert!(read().contains("value w.a 0"), "{}", read());
+    oj_with(&granted, &["tell", &patch, "stop"]);
+    let _ = safe.wait();
+}
