@@ -1106,3 +1106,19 @@ fn a_gain_changed_while_its_clip_plays_moves_there_without_a_jump() {
     run.block(64, &[(0, Command::Seek(0.5))]);
     assert_eq!(run.sound[2_000].0, 0.5);
 }
+
+#[test]
+fn two_clips_of_one_sound_from_one_tick_keep_their_own_gains() {
+    // Two clips on one layer, the same sound from the same tick: they play
+    // together, each at its own gain. The silent one adds nothing.
+    let clip = "at=960 len=1920";
+    let silent = "node c2 clip track=\"t\" source=\"a\" at=960 len=1920 gain=0\n";
+    let mut alone = flat_run(clip, "", settings(120.0));
+    alone.play(96_000, 64);
+    assert!(alone.sound[30_000].0 == 1.0);
+    for block in [64, 37] {
+        let mut both = flat_run(clip, silent, settings(120.0));
+        both.play(96_000, block);
+        assert_eq!(both.sound, alone.sound, "blocks of {block}");
+    }
+}

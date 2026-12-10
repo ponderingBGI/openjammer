@@ -1121,8 +1121,6 @@ impl Follower for Conductor {
                 let end = since(audio.end);
                 let fade_in = (since(audio.origin + audio.fade_in.0), audio.fade_in.1);
                 let fade_out = (since(audio.end - audio.fade_out.0), end, audio.fade_out.1);
-                let fold = u64::from_le_bytes(audio.sound[..8].try_into().unwrap_or_default());
-                let clip = fold ^ audio.origin.to_bits().rotate_left(17);
                 for (first, last) in pieces {
                     if last <= first || player.segments.len() == SEGMENTS {
                         continue;
@@ -1136,7 +1134,7 @@ impl Follower for Conductor {
                         gain: audio.gain,
                         fade_in,
                         fade_out,
-                        clip,
+                        clip: audio.clip,
                     });
                 }
             }
