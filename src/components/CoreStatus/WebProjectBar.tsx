@@ -30,6 +30,8 @@ const VersionsGlyph = () => (
 function ProjectName() {
     const name = useWebProject((s) => s.name);
     const actions = useWebProject((s) => s.actions);
+    // Open in another tab: that tab names it, so here the name is only shown.
+    const readOnly = useWebProject((s) => s.save === 'readonly');
     const [editing, setEditing] = useState<string | null>(null);
     if (!name) return null;
     if (editing !== null) {
@@ -51,7 +53,7 @@ function ProjectName() {
             </form>
         );
     }
-    if (!actions) return <Chip className="oj-topbar__project" hint={HINTS.project}>{name}</Chip>;
+    if (!actions || readOnly) return <Chip className="oj-topbar__project" hint={HINTS.project}>{name}</Chip>;
     return (
         <Hint {...HINTS.pageRename}>
             <button type="button" className="oj-web-project__name" data-testid="web-project-name" onClick={() => setEditing(name)}>
@@ -99,6 +101,11 @@ function Versions() {
                 setChosen(null);
             });
     };
+    // A name begun for one version is never shown or given for another.
+    const choose = (id: string | null) => {
+        setChosen(id);
+        setNaming(null);
+    };
     const name = (id: string, text: string) => {
         void actions.nameVersion(id, text).catch((error: unknown) => console.warn('[core] the version was not named:', error));
         setNaming(null);
@@ -119,9 +126,9 @@ function Versions() {
                                     current={index === 0}
                                     tabIndex={0}
                                     data-testid="web-version"
-                                    onClick={() => setChosen(selected ? null : row.id)}
+                                    onClick={() => choose(selected ? null : row.id)}
                                     onKeyDown={(event) => {
-                                        if (event.key === 'Enter' && event.target === event.currentTarget) setChosen(selected ? null : row.id);
+                                        if (event.key === 'Enter' && event.target === event.currentTarget) choose(selected ? null : row.id);
                                     }}
                                 >
                                     <span className="oj-web-versions__time">{versionTime(row.time)}</span>

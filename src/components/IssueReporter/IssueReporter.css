@@ -24,3 +24,39 @@
 .issue-footer__spacer {
     flex: 1;
 }
+
+/* The parts: "All" with its count, then one switch per part. */
+.issue-parts {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-sm);
+    padding: var(--space-sm) var(--space-md);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+}
+
+.issue-parts__all {
+    display: flex;
+    align-items: center;
+    gap: var(--space-sm);
+    padding-bottom: var(--space-sm);
+    border-bottom: 1px solid var(--border-subtle);
+}
+
+.issue-parts__grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+    gap: var(--space-xs) var(--space-md);
+}
+
+/* What Send did when the issue did not open: the copy's pill and the link. */
+.issue-send-result {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-sm);
+}
+
+.issue-open {
+    text-decoration: none;
+}

@@ -37,8 +37,12 @@ on:
 permissions:
   contents: read
 
+# One queue per branch, whichever way the run started: an automatic run
+# (head_branch `main`) and one by hand (ref_name `main`) of the same branch
+# never deploy side by side. A queue alone does not stop a run for an older
+# commit that comes after a newer one; the deploy job checks that too.
 concurrency:
-  group: deploy-web-${{ github.event.workflow_run.head_branch || github.ref }}
+  group: deploy-web-${{ github.event.workflow_run.head_branch || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
@@ -63,6 +67,7 @@ jobs:
           RUN_BRANCH: ${{ github.event.workflow_run.head_branch }}
           RUN_SHA: ${{ github.event.workflow_run.head_sha }}
           REPO: ${{ github.repository }}
+          REF: ${{ github.ref }}
           REF_NAME: ${{ github.ref_name }}
           SHA: ${{ github.sha }}
           WANT_PRODUCTION: ${{ inputs.production }}
@@ -91,7 +96,8 @@ jobs:
           else
             branch="$REF_NAME"
             sha="$SHA"
-            production=$([ "$branch" = "main" ] && [ "$WANT_PRODUCTION" = "true" ] && echo true || echo false)
+            # The branch main, never a tag of the same name.
+            production=$([ "$REF" = "refs/heads/main" ] && [ "$WANT_PRODUCTION" = "true" ] && echo true || echo false)
           fi
           echo "deploy=true" >> "$GITHUB_OUTPUT"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
@@ -131,27 +137,57 @@ jobs:
         run: bun run build:core-web
       - name: Check the staged core against its index
         run: bun run check:core-web
+      # The token reaches the CLI as VERCEL_TOKEN in its environment, never on a
+      # command line, where a process list would show it (Vercel CLI docs,
+      # Global Options, "Token"). Only `pull` and `deploy` are given it.
       - name: Vercel project settings
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           TARGET: ${{ needs.ready.outputs.production == 'true' && 'production' || 'preview' }}
-        run: bunx "$VERCEL_CLI" pull --yes --environment="$TARGET" --token="$VERCEL_TOKEN"
+        run: bunx "$VERCEL_CLI" pull --yes --environment="$TARGET"
       # Runs the project's build (`bun run build`) here, so public/core-web
       # staged above goes into the output with the page built from the same commit.
+      # No token: the build runs every build tool and dependency, and needs only
+      # the settings `pull` left in .vercel (checked with vercel@66.5.0: it
+      # builds with no token and no login).
       - name: Build
         env:
-          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           PROD: ${{ needs.ready.outputs.production == 'true' && '--prod' || '' }}
-        run: bunx "$VERCEL_CLI" build $PROD --token="$VERCEL_TOKEN"
+        run: bunx "$VERCEL_CLI" build $PROD
       - name: The output holds the checked core
         run: |
           test -f .vercel/output/static/core-web/index.json
           cmp public/core-web/index.json .vercel/output/static/core-web/index.json
+      # A production run for a commit that is no longer main's head (CI of an
+      # older commit that finished after a newer one, a run by hand that waited
+      # behind a newer one) would put an older site over a newer one: it stops
+      # here. A rollback is Vercel's own (Instant Rollback), not this workflow.
+      - name: Still main's head?
+        id: fresh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ needs.ready.outputs.sha }}
+          PRODUCTION: ${{ needs.ready.outputs.production }}
+        run: |
+          if [ "$PRODUCTION" != "true" ]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          head="$(gh api "repos/$REPO/git/ref/heads/main" --jq .object.sha)"
+          if [ "$head" = "$SHA" ]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "current=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Deploy web skipped::$SHA is not main's head ($head) any more, so it is not deployed over it."
+            echo "### Deploy web skipped: $SHA is not main's head ($head)" >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Deploy prebuilt
+        if: steps.fresh.outputs.current == 'true'
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           PROD: ${{ needs.ready.outputs.production == 'true' && '--prod' || '' }}
         run: |
-          url="$(bunx "$VERCEL_CLI" deploy --prebuilt $PROD --token="$VERCEL_TOKEN")"
+          url="$(bunx "$VERCEL_CLI" deploy --prebuilt $PROD)"
           echo "Deployed: $url"
           echo "Deployed: $url" >> "$GITHUB_STEP_SUMMARY"

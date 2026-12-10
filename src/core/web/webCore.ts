@@ -16,7 +16,7 @@ import { loadBundle, loadExample, type WebBundle } from './webAssets';
 import { portSocketFactory } from './portSocket';
 import type { SocketFactory } from '../CoreSession';
 import type { Stamped } from './webLog';
-import { ProjectWriter, chooseProject, lockProject, projectFromExample, rememberProject, rememberedProject, spillProject, spilledProject, unspillProject, type ProjectChoice } from './webProjects';
+import { ProjectSaving, ProjectWriter, chooseProject, lockProject, projectFromExample, rememberProject, rememberedProject, spillProject, spilledProject, unspillProject, type ProjectChoice, type SaveState } from './webProjects';
 import { useWebProject } from './webProjectStore';
 import { opfsStorage, type ProjectMeta } from './webStorage';
 import { importOldSong, oldSongWaiting } from './webImportOld';
@@ -86,9 +86,7 @@ export async function startWebCore(example = FIRST_EXAMPLE): Promise<WebCore> {
         spilled: spilledProject,
         unspill: unspillProject,
     });
-    const writer = project.storage && project.meta && !project.readOnly ? new ProjectWriter(project.storage, project.meta.id, (save, why) => setSave(save, why), project.logBytes) : null;
-    // The project's sounds: kept in its folder, given to the engine as its patch names them.
-    const desk = new BlobDesk(project.storage, project.meta?.id ?? null, !!writer, (why) => setSave('unsaved', why));
+    const { writer, desk, saving } = projectSavers(project, setSave);
     await desk.open().catch((error: unknown) => console.warn('[core] the project’s sounds could not be read:', error));
     const give = async (hashes: Iterable<string>) => {
         for (const hash of hashes) {
@@ -102,14 +100,35 @@ export async function startWebCore(example = FIRST_EXAMPLE): Promise<WebCore> {
     // Snapshots and steps back are asked of the engine and answered on its port.
     let asked = 0;
     const answers = new Map<number, (said: Said) => void>();
+    /** Whether the engine booted: a `failed` after that is a stop. */
+    let up = false;
+    /** Why the engine stopped, once it did: whoever asks then is answered at once. */
+    let stopped: string | null = null;
     const ask = (message: Record<string, unknown>) =>
         new Promise<Said>((resolve) => {
+            if (stopped !== null) {
+                resolve({ type: 'failed', why: stopped });
+                return;
+            }
             const id = ++asked;
             answers.set(id, resolve);
             node.port.postMessage({ ...message, ask: id });
         });
+    /** The engine is gone (it did not start, or it stopped): every client hears its channel close, and no question waits. */
+    const stop = (why: string) => {
+        if (stopped !== null) return;
+        stopped = why;
+        for (const [id, resolve] of answers) resolve({ type: 'failed', ask: id, why });
+        answers.clear();
+        endEngine(why);
+    };
+    // A processor that threw out of `process()` is not run again: the same as a stop.
+    node.onprocessorerror = () => {
+        console.error('[core] the engine in this page stopped');
+        stop('the engine in this page stopped');
+    };
     // Going back gives the engine the sounds the version names first, so it never lacks them.
-    const keeper = writer && project.storage && project.meta ? makeKeeper(project.storage, project.meta.id, project.versions, writer, ask, (named) => give(namedBlobs(named).keys())) : null;
+    const keeper = writer && project.storage && project.meta ? makeKeeper(project.storage, project.meta.id, project.versions, writer, saving, ask, (named) => give(namedBlobs(named).keys())) : null;
     const shownVersions = keeper ? null : readVersions(project.versions);
     showProject(project, writer, keeper, shownVersions, bundle.examples);
     // A page that goes cannot wait for a write: what is not on disk yet is kept for the next tab.
@@ -146,13 +165,16 @@ export async function startWebCore(example = FIRST_EXAMPLE): Promise<WebCore> {
             } else if (said.type === 'problem' && said.text) {
                 console.warn(`[core] ${said.text}`);
             } else if (said.type === 'booted') {
+                up = true;
                 // A new project's first lines: what it started with.
                 if (said.stamped) writer?.keep(said.stamped);
                 // Its sounds go to the engine before anyone connects, so no one sees them missing.
                 void give(said.lacking ?? []).finally(() => resolve(said.problems ?? []));
             } else if (said.type === 'failed') {
                 const why = (said.reasons ?? []).join('; ') || 'the engine did not start';
-                endEngine(why);
+                // Before it booted, `main.tsx` says why it did not start; after, it stopped, and is said here.
+                if (up && stopped === null) console.error(`[core] ${why}`);
+                stop(why);
                 reject(new Error(why));
             }
         };
@@ -163,7 +185,12 @@ export async function startWebCore(example = FIRST_EXAMPLE): Promise<WebCore> {
         [bundle.engine, ...modules],
     );
 
-    const tell = () => node.port.postMessage({ type: 'sound', running: context.state === 'running', latencyMs: latencyMs() });
+    const tell = () => {
+        const running = context.state === 'running';
+        node.port.postMessage({ type: 'sound', running, latencyMs: latencyMs() });
+        // The page's own sound: an update must not reload a page that plays (`PwaUpdatePrompt`).
+        useWebProject.setState({ sounding: running });
+    };
     context.onstatechange = tell;
     // A browser starts a page's audio only after a person touched the page.
     const start = () => {
@@ -200,6 +227,34 @@ export async function startWebCore(example = FIRST_EXAMPLE): Promise<WebCore> {
     };
 }
 
+/**
+ * What writes the project: its log, edit by edit, and its sounds (kept in its
+ * folder, given to the engine as its patch names them), with one save state
+ * from both and the versions. A sound or a version that failed keeps the
+ * project `Not saved` until it is written: each log write that goes tries the
+ * sounds again. Nothing writes in a read-only tab. Exported for its tests.
+ */
+export function projectSavers(project: ProjectChoice, said: (state: SaveState, why?: string) => void): { writer: ProjectWriter | null; desk: BlobDesk; saving: ProjectSaving } {
+    const saving = new ProjectSaving(said);
+    const { storage, meta } = project;
+    const writes = !!storage && !!meta && !project.readOnly;
+    const desk = new BlobDesk(storage, meta?.id ?? null, writes, (why) => saving.set('blobs', 'unsaved', why), () => saving.set('blobs', 'saved'));
+    const writer =
+        storage && meta && writes
+            ? new ProjectWriter(
+                  storage,
+                  meta.id,
+                  (state, why) => {
+                      if (state === 'readonly') return;
+                      saving.set('log', state, why);
+                      if (state === 'saved') void desk.retry();
+                  },
+                  project.logBytes,
+              )
+            : null;
+    return { writer, desk, saving };
+}
+
 /** What the engine says on its port. */
 interface Said {
     type: string;
@@ -224,13 +279,16 @@ function makeKeeper(
     id: string,
     kept: string,
     writer: ProjectWriter,
+    saving: ProjectSaving,
     ask: (message: Record<string, unknown>) => Promise<Said>,
     giveFor: (patch: string) => Promise<void>,
 ): VersionKeeper {
     const keeper = new VersionKeeper(readVersions(kept), {
         async snapshot() {
             const said = await ask({ type: 'snapshot' });
-            return { patch: said.patch ?? '', layout: said.layout ?? '', song: said.song ?? '', at: writer.accepted };
+            // No snapshot from an engine that stopped: no version is taken of nothing.
+            if (said.patch === undefined || said.layout === undefined) throw new Error(said.why ?? 'the engine gave no snapshot');
+            return { patch: said.patch, layout: said.layout, song: said.song ?? '', at: writer.accepted };
         },
         async restore(snapshot: Snapshot) {
             // A version from before songs were kept had none.
@@ -242,8 +300,9 @@ function makeKeeper(
         persist: async (text) => {
             try {
                 await storage.writeVersions(id, text);
+                saving.set('versions', 'saved');
             } catch (error) {
-                setSave('unsaved', error instanceof Error ? error.message : String(error));
+                saving.set('versions', 'unsaved', error instanceof Error ? error.message : String(error));
                 throw error;
             }
         },
@@ -291,14 +350,17 @@ function newName(all: readonly ProjectMeta[]): string {
     return `Song ${n}`;
 }
 
-/** Show the project, and give the File menu and the version list what they can do. */
-function showProject(project: ProjectChoice, writer: ProjectWriter | null, keeper: VersionKeeper | null, versions: Version[] | null, examples: string[]): void {
+/** Show the project, and give the File menu and the version list what they can do. Exported for its tests. */
+export function showProject(project: ProjectChoice, writer: ProjectWriter | null, keeper: VersionKeeper | null, versions: Version[] | null, examples: string[]): void {
     const { storage } = project;
     let meta = project.meta;
-    // Another project is opened by a reload, once this one's edits are written.
+    // Another project is opened by a reload, once this one's edits are written, or kept for the next tab
+    // as when the page goes; when neither can be, this page stays, its edits waiting for the next write.
     const go = async (id: string) => {
+        if (writer && project.meta && !(await writer.flush()) && !spillProject(project.meta.id, writer.unwritten())) {
+            throw new Error('the last edits could not be written, so this project stays open');
+        }
         keeper?.stop();
-        await writer?.drained();
         rememberProject(id);
         window.location.reload();
     };
@@ -311,7 +373,9 @@ function showProject(project: ProjectChoice, writer: ProjectWriter | null, keepe
             ? {
                   create: async () => go((await storage.create(newName(await storage.list()))).id),
                   open: go,
+                  // A tab without the project's lock writes nothing, its name included: its meta may be stale.
                   rename: async (name) => {
+                      if (project.readOnly) return readOnly();
                       if (!meta) return;
                       meta = await storage.rename(meta, name);
                       useWebProject.setState({ name: meta.name });

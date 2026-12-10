@@ -238,13 +238,20 @@ export function unspillProject(id: string): void {
     }
 }
 
-/** Keep what is not on disk yet, as the page goes. Synchronous: nothing waits for a page that is going. */
-export function spillProject(id: string, text: string): void {
-    if (!text) return;
+/**
+ * Keep what is not on disk yet, as the page goes. Synchronous: nothing waits
+ * for a page that is going. Whether it is kept; the same text kept twice in a
+ * row is kept once.
+ */
+export function spillProject(id: string, text: string): boolean {
+    if (!text) return true;
     try {
-        localStorage.setItem(SPILL + id, (localStorage.getItem(SPILL + id) ?? '') + text);
+        const was = localStorage.getItem(SPILL + id) ?? '';
+        if (!was.endsWith(text)) localStorage.setItem(SPILL + id, was + text);
+        return true;
     } catch {
         // No room: the edits since the last write are lost with the tab.
+        return false;
     }
 }
 
@@ -255,6 +262,32 @@ export function rememberProject(id: string): void {
         } catch {
             // Not remembered: the page opens the last project again.
         }
+    }
+}
+
+/** What a project writes: its log, its sounds, its versions. */
+export type SavePart = 'log' | 'blobs' | 'versions';
+
+/**
+ * The project's one save state, from the state of each part it writes. A
+ * part whose write failed keeps the project `unsaved` until a write of that
+ * same part is done: the log written after a sound that was not does not
+ * make the sound saved.
+ */
+export class ProjectSaving {
+    private readonly parts = new Map<SavePart, { state: 'saving' | 'saved' | 'unsaved'; why?: string }>();
+    private readonly said: (state: SaveState, why?: string) => void;
+
+    constructor(said: (state: SaveState, why?: string) => void) {
+        this.said = said;
+    }
+
+    set(part: SavePart, state: 'saving' | 'saved' | 'unsaved', why?: string): void {
+        this.parts.set(part, { state, why });
+        const parts = [...this.parts.values()];
+        const failed = parts.find((p) => p.state === 'unsaved');
+        if (failed) this.said('unsaved', failed.why);
+        else this.said(parts.some((p) => p.state === 'saving') ? 'saving' : 'saved');
     }
 }
 
@@ -286,6 +319,13 @@ export class ProjectWriter {
     /** What is not known to be on disk yet: the write under way and what waits behind it. */
     unwritten(): string {
         return this.pending;
+    }
+
+    /** Write what waits now, and resolve whether all of it is on disk. */
+    async flush(): Promise<boolean> {
+        if (this.pending && !this.writing) this.writing = this.write();
+        await this.drained();
+        return !this.pending;
     }
 
     /** Resolves once nothing waits to be written, or the last try failed. */

@@ -17,7 +17,7 @@ import { PROTOCOL_VERSION, type CoreSession, type CoreStatus } from './CoreSessi
 import { inWebCore } from './coreSwitch';
 import { formatRate, parseAudioLine, parseInputLine, type CoreAudio, type CoreInput, type CorePlugin } from './coreLive';
 import type { DesktopEngineStatus } from './desktopEngine';
-import type { Kind } from './protocol';
+import { unquoteText, type Kind } from './protocol';
 
 /** What `notes` says: notes taken from clients and MIDI, how many came late, and the MIDI inputs found. */
 export interface CoreNotesCount {
@@ -31,6 +31,8 @@ export interface CoreNotesCount {
      * not open ones.
      */
     midiInputs: number;
+    /** Their names, as `notes` gives them; an input that could not be opened is named `(not open)`. */
+    midiNames?: string[];
 }
 
 /** The kinds the engine offers, counted: shipped with Openjammer, plugins found here, and the rest (the project's own, the person's). */
@@ -115,8 +117,12 @@ export async function readCoreFacts(session: CoreSession, engine?: DesktopEngine
         const line = notes.lines.find((l) => l.head === 'notes');
         const counted = line ? parseNotesLine(line.rest) : null;
         if (counted) {
-            const found = notes.lines.filter((l) => l.head === 'midi').length;
-            facts.notes = { ...counted, midiInputs: found };
+            const midi = notes.lines.filter((l) => l.head === 'midi');
+            const midiNames = midi.map((l) => {
+                const found = /^\d+ (.*)$/.exec(l.rest);
+                return found ? unquoteText(found[1]!) : l.rest;
+            });
+            facts.notes = { ...counted, midiInputs: midi.length, midiNames };
         }
     }
     return facts;
@@ -314,44 +320,4 @@ export function coreAboutLines(facts: Pick<CoreFacts, 'status' | 'kinds' | 'engi
     // The engine in a page runs in this tab, not as a program of its own.
     const where = inWebCore() ? 'Core in this page' : 'Core';
     return { engine: `${where}, protocol ${PROTOCOL_VERSION}, ${state}${safe}`, kinds };
-}
-
-/**
- * The engine's part of an issue report: counts and settings only. No device
- * or plugin names, no file paths and no reasons in the engine's words (they
- * can hold paths): the report never carries more than the old one did about
- * the computer, and what the engine said in words is in the redacted log tail.
- */
-export function coreReportLines(facts: CoreFacts): string[] {
-    const page = inWebCore();
-    const lines = [`- Engine: the core${page ? ' in a browser page' : ''}, protocol ${PROTOCOL_VERSION}, ${facts.status}`];
-    const engine = facts.engine;
-    if (engine) {
-        const restarts = engine.state === 'running' ? `, restarted ${engine.restarts} times since it last ran well` : engine.state === 'gave-up' ? `, gave up after ${engine.attempts} restarts` : '';
-        lines.push(`- Desktop engine: ${engine.state}${restarts}${inSafeMode(engine) || (engine.state === 'gave-up' && engine.safe) ? ', Safe Mode' : ''}`);
-    }
-    const { audio, input } = facts;
-    if (audio) {
-        lines.push(
-            `- Sound: ${audio.device === 'null' ? 'null device' : page ? 'the browser' : 'a sound card'}, ${audio.rate} Hz, ${audio.channels} channels, period ${audio.period} frames, ${audio.latencyMs.toFixed(1)} ms ahead${audio.askedMs !== null ? ` (asked ${audio.askedMs.toFixed(1)} ms)` : ''}, muted ${audio.muted ? 'yes' : 'no'}`,
-            `- Dropouts: ${audio.underruns} (${audio.silent} frames of silence, longest ${audio.longest} frames); longest request ${audio.heldMs.toFixed(1)} ms`,
-        );
-    } else if (facts.audioKnown) {
-        lines.push('- Sound: no sound card');
-    }
-    if (input) lines.push(`- Sound input: ${input.rate} Hz, ${input.channels} channels, ${input.latencyMs.toFixed(1)} ms, ${input.dropped} frames dropped`);
-    if (facts.notes) {
-        const n = facts.notes;
-        lines.push(`- Notes: ${n.taken} taken, ${n.late} late (at most ${n.mostLateMs.toFixed(1)} ms), ${n.waiting} waiting; MIDI inputs found: ${n.midiInputs}`);
-    }
-    if (facts.plugins) {
-        const count = (state: CorePlugin['state']) => facts.plugins!.filter((p) => p.state === state).length;
-        const late = facts.plugins.reduce((sum, p) => sum + p.late, 0);
-        const confined = facts.plugins.filter((p) => p.confined).length;
-        lines.push(
-            `- Plugin nodes: ${facts.plugins.length} (running ${count('running')}, starting ${count('starting')}, stopped ${count('stopped')}, missing ${count('missing')}, held back ${count('held')}); late blocks ${late}; confined ${confined}; patch latency ${facts.pluginLatency} frames`,
-        );
-    }
-    if (facts.kinds) lines.push(`- Kinds: ${facts.kinds.shipped} shipped, ${facts.kinds.plugins} plugin kinds, ${facts.kinds.other} others`);
-    return lines;
 }

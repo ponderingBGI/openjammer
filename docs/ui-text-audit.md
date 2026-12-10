@@ -313,3 +313,11 @@ Left as they are:
   Left: About's Kinds row and the empty cues on the looper, instrument and
   pads have no control of their own to focus (dropping and wiring are pointer
   acts); their sentence is in the page for a screen reader.
+- **Native e2e:** two tauri-driver steps found the Export and Record buttons
+  by `title`, which hints replaced. They now find them by accessible name
+  (Export by its text in the sky band, Record by its `aria-label` in the
+  Transport group). No other test, e2e or script folder locates by title.
+- **Add-node menu test:** the test waited for the binding to go idle and then
+  read the selection, but the menu row chooses the node only after its own add
+  answers, a few microtasks later. It flaked the same way on canari. The test
+  now waits for the choice itself; the assertion is unchanged.

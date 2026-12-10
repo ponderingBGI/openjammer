@@ -21,10 +21,14 @@
  *   { type: 'answered', ask, answer }    the answer to an `aside` request
  * and to it:
  *   { type: 'booted', problems, stamped } | { type: 'failed', reasons }
+ *                                `failed` also comes later, once, if the engine stops (a trap):
+ *                                from then on every block is silence, every request is refused
+ *                                with why, and every question asked of it is answered with `why`
  *   { type: 'keep', stamped }    an edit's stamped lines, or ops of the song, to append to the project's log
  *   { type: 'snapshot', ask, patch, layout, song }    the answer to `snapshot`; with
  *                                no `ask`, the project just before a destructive edit
  *   { type: 'restored', ask, why }    the answer to `restore`; `why` is null when it was done
+ *   { type: 'snapshot', ask, why }    `snapshot` asked of an engine that is not up or stopped
  *   { type: 'aside', ask, line, context }    a request about blobs, for the main thread to answer
  *   { type: 'lacking', hashes }    the patch names blobs the engine lacks; `booted` says them too
  */
@@ -32,7 +36,7 @@
 import { bootProject, type ProjectStart } from './webBoot';
 import { WebHub, lackingOf, servePort, snapshotOf } from './webDoor';
 import type { BlobAnswer } from './webBlobs';
-import { BLOCK, WebEngine, type WebKind } from './webEngine';
+import { BLOCK, GuardedEngine, WebEngine, type WebKind } from './webEngine';
 
 /**
  * The AudioWorklet's own globals, read from the scope rather than declared
@@ -68,8 +72,13 @@ type Message =
 /** A destructive edit keeps the project from before it at most this often, so one delete of many nodes is one version. */
 const BEFORE_EVERY_MS = 5_000;
 
+/** What a stopped engine gives: made once, since `process` makes nothing. */
+const NOTHING = new Float32Array(0);
+
 class OjWebProcessor extends scope.AudioWorkletProcessor {
-    private engine: WebEngine | null = null;
+    private engine: GuardedEngine | null = null;
+    /** Why the engine stopped or did not start, once it did. */
+    private why: string | null = null;
     private hub: WebHub | null = null;
     private played = 0;
     private running = false;
@@ -82,7 +91,26 @@ class OjWebProcessor extends scope.AudioWorkletProcessor {
 
     constructor() {
         super();
-        this.port.onmessage = (event: MessageEvent<Message>) => this.message(event.data);
+        this.port.onmessage = (event: MessageEvent<Message>) => {
+            try {
+                this.message(event.data);
+            } catch (error) {
+                // Nothing here throws but the engine; a message that finds it broken stops it.
+                if (this.engine) this.engine.stop(error);
+                else this.stopped(error instanceof Error ? error.message : String(error));
+            }
+        };
+    }
+
+    /** The engine stopped, or never started: say it once, and answer everyone who waits. */
+    private stopped(why: string): void {
+        if (this.why !== null) return;
+        this.why = why;
+        this.port.postMessage({ type: 'failed', reasons: [why] });
+        for (const resolve of this.asked.values()) resolve({ text: `why ${why}\nrefused` });
+        this.asked.clear();
+        for (const port of this.waiting) port.close();
+        this.waiting = [];
     }
 
     private message(data: Message): void {
@@ -94,7 +122,10 @@ class OjWebProcessor extends scope.AudioWorkletProcessor {
             this.latencyMs = data.latencyMs;
             if (changed) this.hub?.soundChanged();
         } else if (data.type === 'snapshot') {
-            if (this.engine) this.port.postMessage({ type: 'snapshot', ask: data.ask, ...snapshotOf(this.engine) });
+            // Taken first, then checked: a snapshot of an engine that stopped while saying it is no snapshot.
+            const taken = this.engine && this.why === null ? snapshotOf(this.engine) : null;
+            if (taken && this.why === null) this.port.postMessage({ type: 'snapshot', ask: data.ask, ...taken });
+            else this.port.postMessage({ type: 'snapshot', ask: data.ask, why: this.why ?? 'the engine is not up' });
         } else if (data.type === 'give') {
             const said = this.engine?.give(data.hash, data.bytes) ?? 'refused';
             if (said !== 'ok') this.port.postMessage({ type: 'problem', text: `blob ${data.hash}: ${said.replace(/\nrefused$/, '')}` });
@@ -102,16 +133,18 @@ class OjWebProcessor extends scope.AudioWorkletProcessor {
             this.asked.get(data.ask)?.(data.answer);
             this.asked.delete(data.ask);
         } else if (data.type === 'restore') {
-            const why = this.hub ? this.hub.restore(data.patch, data.layout, data.song ?? '') : 'the engine is not up';
+            const why = this.why ?? (this.hub ? this.hub.restore(data.patch, data.layout, data.song ?? '') : 'the engine is not up');
             this.port.postMessage({ type: 'restored', ask: data.ask, why });
         }
     }
 
     private boot(boot: Boot): void {
         try {
-            const engine = new WebEngine(boot.engine);
-            const problems = engine.loadKinds(boot.kinds);
-            const booted = bootProject(engine, boot.start, boot.peer, scope.sampleRate);
+            const raw = new WebEngine(boot.engine);
+            const problems = raw.loadKinds(boot.kinds);
+            const booted = bootProject(raw, boot.start, boot.peer, scope.sampleRate);
+            // From here on the engine is asked only through its guard: a trap stops it for good, and says so.
+            const engine = new GuardedEngine(raw, (why) => this.stopped(why));
             problems.push(...booted.problems);
             let running = booted.running;
             let before = -Infinity;
@@ -139,7 +172,9 @@ class OjWebProcessor extends scope.AudioWorkletProcessor {
                         const now = Date.now();
                         if (now - before < BEFORE_EVERY_MS) return;
                         before = now;
-                        this.port.postMessage({ type: 'snapshot', ...snapshotOf(engine) });
+                        // As for `snapshot`: one taken while the engine stopped is not posted.
+                        const taken = snapshotOf(engine);
+                        if (this.why === null) this.port.postMessage({ type: 'snapshot', ...taken });
                     },
                 },
             );
@@ -147,14 +182,19 @@ class OjWebProcessor extends scope.AudioWorkletProcessor {
             for (const port of this.waiting) this.connect(port);
             this.waiting = [];
         } catch (error) {
-            this.port.postMessage({ type: 'failed', reasons: [error instanceof Error ? error.message : String(error)] });
-            for (const port of this.waiting) port.close();
-            this.waiting = [];
+            this.engine = null;
+            this.hub = null;
+            this.stopped(error instanceof Error ? error.message : String(error));
         }
     }
 
     private connect(port: MessagePort): void {
         const hub = this.hub;
+        if (this.why !== null) {
+            // No engine to talk to: the client hears its channel close.
+            port.close();
+            return;
+        }
         if (!hub) {
             this.waiting.push(port);
             return;
@@ -167,7 +207,10 @@ class OjWebProcessor extends scope.AudioWorkletProcessor {
         const out = outputs[0];
         if (!engine || !out?.length) return true;
         const frames = Math.min(out[0]!.length, BLOCK);
-        const { samples, channels } = engine.block(frames);
+        // Null once the engine stopped: silence, and the page was told.
+        const heard = engine.block(frames);
+        const samples = heard?.samples ?? NOTHING;
+        const channels = heard?.channels ?? 0;
         // Held (`audio mute`): the patch runs on, the page hears silence.
         const silent = !channels || this.hub!.muted;
         for (let c = 0; c < out.length; c++) {

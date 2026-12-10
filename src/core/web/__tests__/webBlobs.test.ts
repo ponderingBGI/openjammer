@@ -83,6 +83,21 @@ describe('BlobDesk', () => {
         expect((await d.answer(`keep ${hash} 500`, context))!.text).toBe(`kept ${hash}\nok`);
     });
 
+    it('keeps bytes for the library when asked, though the patch lacks them too, and gives them to the engine', async () => {
+        const { world, id, desk: d } = await desk();
+        const { bytes: b, hash } = await blob(500);
+        const context = { patch: patchNaming(hash), lacking: [hash] };
+        expect((await d.answer(`keep ${hash} 500`, context))!.text).toBe(`keeping ${hash}\nok`);
+        const answer = await send(d, hash, b, context);
+        expect(answer.give?.hash).toBe(hash);
+        expect(JSON.parse(world.notes.get(`${id}/library.json`) ?? '[]')).toEqual([hash]);
+        // Once the patch names it no more, the library still keeps it.
+        const again = new BlobDesk(world.storage, id, true);
+        await again.open();
+        expect(await again.collect(['node out audio.out\n'])).toEqual([]);
+        expect(world.blobsOf(id).has(hash)).toBe(true);
+    });
+
     it('lists the patch’s blobs and the project’s, and fetches only what the patch names', async () => {
         const { desk: d } = await desk();
         const { bytes: b, hash } = await blob(300);
@@ -141,6 +156,62 @@ describe('BlobDesk', () => {
         expect([...world.blobsOf(meta.id).keys()].sort()).toEqual([kept.hash, library.hash, added.hash].sort());
     });
 
+    it('never says a sound is kept while it is being let go', async () => {
+        const world = memory();
+        const meta = await world.storage.create('A');
+        const first = await blob(10, 5);
+        const asked = await blob(10, 6);
+        for (const b of [first, asked]) await world.storage.writeBlob(meta.id, b.hash, b.bytes);
+        let release: () => void = () => {};
+        const gate = new Promise<void>((resolve) => (release = resolve));
+        const remove = world.storage.deleteBlob;
+        world.storage.deleteBlob = async (id, hash) => {
+            await gate;
+            await remove(id, hash);
+        };
+        const d = new BlobDesk(world.storage, meta.id, true);
+        await d.open();
+        const collected = d.collect(['node out audio.out\n']);
+        // A client keeps a sound while the collection waits on its first delete.
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        const kept = d.answer(`keep ${asked.hash} 10`, { patch: '', lacking: [] });
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        release();
+        await collected;
+        const answer = (await kept)!.text;
+        // Either it is there and kept, or the client is asked for its bytes: never kept and gone.
+        if (answer.startsWith('kept')) expect(world.blobsOf(meta.id).has(asked.hash)).toBe(true);
+        else expect(answer).toBe(`keeping ${asked.hash}\nok`);
+    });
+
+    it('lets go of nothing while the library’s list cannot be read, and does not write over it', async () => {
+        for (const unreadable of ['read', 'parse'] as const) {
+            const world = memory();
+            const meta = await world.storage.create('A');
+            const library = await blob(10, 3);
+            await world.storage.writeBlob(meta.id, library.hash, library.bytes);
+            if (unreadable === 'read') {
+                await world.storage.writeNote(meta.id, 'library.json', JSON.stringify([library.hash]));
+                world.storage.readNote = async () => {
+                    throw new Error('NotReadableError: the disk did not answer');
+                };
+            } else world.notes.set(`${meta.id}/library.json`, '["' + library.hash);
+            const before = world.notes.get(`${meta.id}/library.json`);
+            const failed: string[] = [];
+            const d = new BlobDesk(world.storage, meta.id, true, (why) => failed.push(why));
+            await d.open();
+            expect(await d.collect(['node out audio.out\n'])).toEqual([]);
+            expect(world.blobsOf(meta.id).has(library.hash)).toBe(true);
+            // A sound kept for the library now is held, and said not saved, rather than written over the list.
+            const added = await blob(10, 4);
+            expect((await d.answer(`keep ${added.hash} 10`, { patch: '', lacking: [] }))?.text).toMatch(/keeping/);
+            await send(d, added.hash, added.bytes, { patch: '', lacking: [] });
+            expect(world.notes.get(`${meta.id}/library.json`)).toBe(before);
+            expect(failed).toEqual([expect.stringMatching(/could not be read/)]);
+            expect(d.behind).toBe(true);
+        }
+    });
+
     it('holds the bytes in memory when there is no storage, or the write fails, and says why', async () => {
         const none = new BlobDesk(null, null, false);
         const { bytes: b, hash } = await blob(20);
@@ -157,11 +228,91 @@ describe('BlobDesk', () => {
         expect(await d.bytes(hash)).toEqual(b);
     });
 
+    it('writes again what failed, once asked, and says so once it is all written', async () => {
+        const { world, id, failed } = await desk();
+        const caught: number[] = [];
+        const tracked = new BlobDesk(world.storage, id, true, (why) => failed.push(why), () => caught.push(1));
+        await tracked.open();
+        const { bytes: b, hash } = await blob(20);
+        const write = world.storage.writeBlob;
+        world.storage.writeBlob = async () => {
+            throw new Error('QuotaExceededError: the disk is full');
+        };
+        await tracked.put(hash, b);
+        expect(tracked.behind).toBe(true);
+        // Still full: tried, said again, still held.
+        expect(await tracked.retry()).toBe(false);
+        expect(failed).toEqual(['QuotaExceededError: the disk is full', 'QuotaExceededError: the disk is full']);
+        expect(world.blobsOf(id).size).toBe(0);
+        expect(caught).toEqual([]);
+        // Room again: written, let go from memory, said once.
+        world.storage.writeBlob = write;
+        expect(await tracked.retry()).toBe(true);
+        expect(world.blobsOf(id).get(hash)).toEqual(b);
+        expect(tracked.behind).toBe(false);
+        expect(await tracked.bytes(hash)).toEqual(b);
+        expect(caught).toEqual([1]);
+        expect(await tracked.retry()).toBe(true);
+        expect(caught).toEqual([1]);
+    });
+
+    it('writes the library again when its write failed', async () => {
+        const { world, id } = await desk();
+        const caught: number[] = [];
+        const failed: string[] = [];
+        const d = new BlobDesk(world.storage, id, true, (why) => failed.push(why), () => caught.push(1));
+        await d.open();
+        const { bytes: b, hash } = await blob(20);
+        const write = world.storage.writeNote;
+        world.storage.writeNote = async () => {
+            throw new Error('the disk is full');
+        };
+        expect((await d.answer(`keep ${hash} ${b.length}`, { patch: '', lacking: [] }))?.text).toBe(`keeping ${hash}\nok`);
+        expect((await send(d, hash, b, { patch: '', lacking: [] })).text).toBe('ok');
+        expect(failed).toEqual(['the disk is full']);
+        expect(d.behind).toBe(true);
+        world.storage.writeNote = write;
+        expect(await d.retry()).toBe(true);
+        expect(JSON.parse(world.notes.get(`${id}/library.json`) ?? '[]')).toEqual([hash]);
+        expect(caught).toEqual([1]);
+    });
+
+    it('writes the library again when a sound it failed to keep is kept again', async () => {
+        const { world, id } = await desk();
+        const caught: number[] = [];
+        const d = new BlobDesk(world.storage, id, true, () => {}, () => caught.push(1));
+        await d.open();
+        const { bytes: b, hash } = await blob(20);
+        const write = world.storage.writeNote;
+        world.storage.writeNote = async () => {
+            throw new Error('the disk is full');
+        };
+        await d.answer(`keep ${hash} ${b.length}`, { patch: '', lacking: [] });
+        await send(d, hash, b, { patch: '', lacking: [] });
+        expect(world.notes.get(`${id}/library.json`)).toBeUndefined();
+        world.storage.writeNote = write;
+        // The sound is here, so this keep answers at once: it is the list that is written.
+        expect((await d.answer(`keep ${hash} ${b.length}`, { patch: '', lacking: [] }))?.text).toBe(`kept ${hash}\nok`);
+        expect(JSON.parse(world.notes.get(`${id}/library.json`) ?? '[]')).toEqual([hash]);
+        expect(d.behind).toBe(false);
+        expect(caught).toEqual([1]);
+    });
+
     it('writes nothing in a tab that does not hold the project', async () => {
         const { world, id, desk: d } = await desk(false);
         const { bytes: b, hash } = await blob(20);
         await send(d, hash, b, { patch: patchNaming(hash), lacking: [hash] });
         expect(world.blobsOf(id).size).toBe(0);
         expect(d.has(hash)).toBe(true);
+    });
+
+    it('keeps nothing for the library in a tab that does not hold the project, though it plays what the patch lacks', async () => {
+        const { world, id, desk: d } = await desk(false);
+        const { bytes: b, hash } = await blob(20);
+        expect((await d.answer(`keep ${hash} ${b.length}`, { patch: '', lacking: [] }))?.text).toMatch(/open in another tab\nrefused$/);
+        // The bytes the patch lacks are still taken, in memory, so the tab plays.
+        expect((await send(d, hash, b, { patch: patchNaming(hash), lacking: [hash] })).give?.hash).toBe(hash);
+        expect((await d.answer(`keep ${hash} ${b.length}`, { patch: '', lacking: [] }))?.text).toMatch(/refused$/);
+        expect(world.notes.get(`${id}/library.json`)).toBeUndefined();
     });
 });

@@ -86,13 +86,14 @@ export function readIndex(text: string): WebIndex {
     if (index?.version !== 1) throw new Error('the engine’s index is not one this page reads (version 1)');
     listed(index.engine, 'engine');
     if (index.engine.file !== 'oj_web.wasm') throw new Error('the engine’s index names another file as the engine');
-    for (const kind of index.kinds ?? []) {
+    if (!Array.isArray(index.kinds) || !Array.isArray(index.examples)) throw new Error('the engine’s index has no lists of kinds and examples');
+    for (const kind of index.kinds) {
         if (typeof kind.id !== 'string' || !KIND_ID.test(kind.id)) throw new Error(`the engine's index names a kind badly: ${String(kind.id)}`);
         if (listed(kind.manifest, kind.id).file !== `kinds/${kind.id}.oj`) throw new Error(`${kind.id}: its manifest is not where a kind's is`);
         if (kind.inside && listed(kind.inside, kind.id).file !== `kinds/${kind.id}.patch.oj`) throw new Error(`${kind.id}: its patch is not where a kind's is`);
         if (kind.module && listed(kind.module, kind.id).file !== `kinds/${kind.id}.wasm`) throw new Error(`${kind.id}: its module is not where a kind's is`);
     }
-    for (const example of index.examples ?? []) {
+    for (const example of index.examples) {
         if (typeof example.name !== 'string' || !EXAMPLE.test(example.name)) throw new Error(`the engine's index names an example badly: ${String(example.name)}`);
         if (listed(example.patch, example.name).file !== `examples/${example.name}.oj`) throw new Error(`${example.name}: its patch is not where an example's is`);
         for (const blob of example.blobs ?? []) {
@@ -101,6 +102,23 @@ export function readIndex(text: string): WebIndex {
         }
     }
     return index;
+}
+
+/**
+ * Why a kind may not run in a page, or null when it may: it names a program
+ * to run beside the engine (`worker`), or asks to reach outside itself
+ * (`needs`, such as `needs net`). Those kinds stay out of the page: the
+ * staging leaves them out, `bun run check:core-web` refuses a folder that
+ * holds one, and the page refuses an index that lists one.
+ */
+export function reachesOutside(manifest: string): string | null {
+    for (const line of manifest.split('\n')) {
+        // Rust's whitespace (which the manifest's reader splits on) is `\s` and U+0085.
+        const words = line.split(/[\s\u0085]+/).filter(Boolean);
+        if (words[0] === 'worker') return 'it runs a worker program';
+        if (words[0] === 'needs') return `it needs ${words.slice(1).join(' ') || 'something outside itself'}`;
+    }
+    return null;
 }
 
 /** Why a page will not run an engine of another build than its own. */
@@ -163,6 +181,8 @@ export async function loadBundle(base: string, example: string, fetcher: Fetcher
                     kind.inside ? checked(base, fetcher, kind.inside).then(decode) : Promise.resolve(undefined),
                     kind.module ? checked(base, fetcher, kind.module) : Promise.resolve(undefined),
                 ]);
+                const outside = reachesOutside(manifest);
+                if (outside) throw new Error(`${kind.id}: ${outside}, and a page runs no such kind`);
                 return { id: kind.id, manifest, ...(inside !== undefined ? { inside } : {}), ...(module ? { module } : {}) };
             }),
         ),

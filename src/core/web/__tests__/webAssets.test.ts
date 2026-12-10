@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { PortSocket } from '../portSocket';
 import { decodeUtf8Plain, encodeUtf8Plain } from '../utf8';
-import { OTHER_BUILD, loadBundle, loadExample, readIndex, type Fetcher } from '../webAssets';
+import { OTHER_BUILD, loadBundle, loadExample, reachesOutside, readIndex, type Fetcher } from '../webAssets';
 
 const text = (s: string) => new TextEncoder().encode(s).buffer as ArrayBuffer;
 const hash = (s: string) => createHash('sha256').update(s).digest('hex');
@@ -47,6 +47,26 @@ const FILES = {
     'examples/wobble.oj': 'node out audio.out',
 };
 
+describe('kinds that reach outside', () => {
+    it('says why a kind that runs a worker or needs anything stays out of a page', () => {
+        expect(reachesOutside('kind audio.saw\nin freq value default=220\nout audio stream')).toBeNull();
+        expect(reachesOutside('kind picture.openai\nclock job\nworker python3 -B worker.py\nneeds net')).toBe('it runs a worker program');
+        expect(reachesOutside('kind x.y\n  needs net\nout v value')).toBe('it needs net');
+        // Whitespace as the manifest's own reader (Rust) has it, U+0085 too.
+        expect(reachesOutside('kind x.y\n\u0085needs\u0085net\nout v value')).toBe('it needs net');
+        expect(reachesOutside('kind x.y\n\u0085worker python3 w.py')).toBe('it runs a worker program');
+        expect(reachesOutside('kind x.y\nneeds env OPENAI_API_KEY')).toBe('it needs env OPENAI_API_KEY');
+        // A word inside a line is not a statement.
+        expect(reachesOutside('kind x.y\nin needs value default=0')).toBeNull();
+    });
+
+    it('refuses an index that lists such a kind, even when every hash is right', async () => {
+        const manifest = 'kind audio.saw\nneeds net';
+        const fetcher = folder({ ...FILES, 'kinds/audio.saw.oj': manifest, 'index.json': index({ kinds: [{ id: 'audio.saw', manifest: { file: 'kinds/audio.saw.oj', sha256: hash(manifest) } }] }) });
+        await expect(loadBundle('base/', 'wobble', fetcher)).rejects.toThrow('audio.saw: it needs net, and a page runs no such kind');
+    });
+});
+
 describe('the engine’s files', () => {
     it('loads what the index lists when every hash is right', async () => {
         const fetcher = folder({ ...FILES, 'index.json': index() });
@@ -69,6 +89,11 @@ describe('the engine’s files', () => {
         expect(() => readIndex(index({ kinds: [{ id: 'audio.saw', manifest: { file: 'kinds/audio.sine.oj', sha256: hash('x') } }] }))).toThrow(/not where a kind's is/);
         expect(() => readIndex(index({ kinds: [{ id: '../x', manifest: { file: 'kinds/x.oj', sha256: hash('x') } }] }))).toThrow(/names a kind badly/);
         expect(() => readIndex(index({ version: 2 }))).toThrow(/version 1/);
+        // Lists it cannot walk are refused here, not where they are walked.
+        for (const over of [{ kinds: undefined }, { examples: undefined }, { kinds: {} }, { examples: 'wobble' }]) {
+            expect(() => readIndex(index(over))).toThrow(/lists of kinds and examples/);
+        }
+        expect(readIndex(index({ kinds: [], examples: [] })).examples).toEqual([]);
     });
 
     it('says how to stage the engine when it is not there', async () => {
@@ -159,6 +184,13 @@ describe('UTF-8 without the platform', () => {
 
     it('reads a broken sequence as U+FFFD, as the platform does', () => {
         for (const bytes of [[0xff], [0xc3], [0xe2, 0x82], [0xed, 0xa0, 0x80], [0x61, 0x80, 0x62]]) {
+            const b = Uint8Array.from(bytes);
+            expect(decodeUtf8Plain(b)).toBe(new TextDecoder().decode(b));
+        }
+    });
+
+    it('drops a byte order mark at the start only, as the platform does', () => {
+        for (const bytes of [[0xef, 0xbb, 0xbf, 0x61], [0x61, 0xef, 0xbb, 0xbf], [0xef, 0xbb, 0xbf, 0xef, 0xbb, 0xbf]]) {
             const b = Uint8Array.from(bytes);
             expect(decodeUtf8Plain(b)).toBe(new TextDecoder().decode(b));
         }
