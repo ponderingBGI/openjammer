@@ -211,3 +211,22 @@ Numbered, each with my recommendation.
     node type; a newcomer may not know it. *Recommend:* keep the word (it is the
     product's) and rely on its hint; or say "Hold unknown plugins" if you prefer
     plain words over the exact term.
+
+## Step 2: what was done with the judgement calls
+
+- **1, native tooltips:** done. The transport pill, 51 raw elements in `src`,
+  `Port`, `Knob`, `ParamRow` and `EditableLabel` use `Hint`; the engine's own
+  canvas (`core/canvas`) has the same behaviour in `hints.js`, with the same
+  words. A served patch's page now carries no `title` attribute (measured: 19
+  before, 0 after on the React page; 22 to 0 on the canvas page).
+- **3, settings rows:** explanations are hints on the label (dotted
+  underline), kept in the page for a screen reader; warnings stay on the row.
+- **4, empty node cards:** a glyph and two words (`EmptyCue`); faults and
+  confirmations untouched.
+- **5, export advice:** the Format control's hint.
+- **11, "Hold unpinned kinds":** the word stays; its hint says what it guards
+  against in one sentence.
+- Explain mode shows only the pointed control; the shortcuts fold into one row.
+- The canvas keeps a 56px band under the floating transport pill on a fresh,
+  reset or fitted view.
+- Left for the owner: 2, 6, 7, 8, 9, 10.
