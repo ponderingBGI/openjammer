@@ -61,6 +61,8 @@ export function namedBlobs(patch: string): Map<string, { names: Set<string>; rea
 const refuse = (...why: string[]): BlobAnswer => ({ text: [...why.map((w) => `why ${w}`), 'refused'].join('\n') });
 const ok = (...lines: string[]): BlobAnswer => ({ text: [...lines, 'ok'].join('\n') });
 
+const UNREAD_LIBRARY = 'the library’s list could not be read, so it is not written over';
+
 function unbase64(text: string): Uint8Array | null {
     try {
         return Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
@@ -92,6 +94,8 @@ export class BlobDesk {
     private readonly found = new Set<string>();
     /** Blobs held in memory because their write failed: tried again by {@link retry}. */
     private readonly unwritten = new Set<string>();
+    /** Whether the library's list was read (or there is none): until it is, no sound is let go. */
+    private libraryRead = false;
     /** Whether the library's list failed to be written since it last changed. */
     private libraryUnwritten = false;
     /** The {@link retry} under way. */
@@ -143,6 +147,7 @@ export class BlobDesk {
                 this.unwritten.delete(hash);
             }
             if (this.libraryUnwritten) {
+                if (!this.libraryRead) throw new Error(UNREAD_LIBRARY);
                 await this.storage.writeNote(this.id, 'library.json', JSON.stringify([...this.library].sort()));
                 this.libraryUnwritten = false;
             }
@@ -176,9 +181,11 @@ export class BlobDesk {
         }
         try {
             const kept = JSON.parse((await this.storage.readNote(this.id, 'library.json')) || '[]') as unknown;
-            if (Array.isArray(kept)) for (const hash of kept) if (typeof hash === 'string' && isBlobHash(hash)) this.library.add(hash);
+            if (!Array.isArray(kept)) return;
+            for (const hash of kept) if (typeof hash === 'string' && isBlobHash(hash)) this.library.add(hash);
+            this.libraryRead = true;
         } catch {
-            // A library that cannot be read keeps nothing from being collected that a version names.
+            // A library that cannot be read could name any sound: none is let go this time.
         }
     }
 
@@ -220,7 +227,7 @@ export class BlobDesk {
      * the newest of which is the patch as it opened.
      */
     async collect(names: readonly string[]): Promise<string[]> {
-        if (!this.storage || !this.id || !this.writes) return [];
+        if (!this.storage || !this.id || !this.writes || !this.libraryRead) return [];
         await this.storage.tidyBlobs(this.id).catch(() => undefined);
         const wanted = new Set<string>(this.library);
         for (const text of names) for (const hash of namedBlobs(text).keys()) wanted.add(hash);
@@ -338,6 +345,7 @@ export class BlobDesk {
         this.library.add(hash);
         if (!this.storage || !this.id || !this.writes) return;
         try {
+            if (!this.libraryRead) throw new Error(UNREAD_LIBRARY);
             await this.storage.writeNote(this.id, 'library.json', JSON.stringify([...this.library].sort()));
             this.libraryUnwritten = false;
             this.settle();

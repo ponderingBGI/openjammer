@@ -135,6 +135,34 @@ describe('BlobDesk', () => {
         expect([...world.blobsOf(meta.id).keys()].sort()).toEqual([kept.hash, library.hash, added.hash].sort());
     });
 
+    it('lets go of nothing while the library’s list cannot be read, and does not write over it', async () => {
+        for (const unreadable of ['read', 'parse'] as const) {
+            const world = memory();
+            const meta = await world.storage.create('A');
+            const library = await blob(10, 3);
+            await world.storage.writeBlob(meta.id, library.hash, library.bytes);
+            if (unreadable === 'read') {
+                await world.storage.writeNote(meta.id, 'library.json', JSON.stringify([library.hash]));
+                world.storage.readNote = async () => {
+                    throw new Error('NotReadableError: the disk did not answer');
+                };
+            } else world.notes.set(`${meta.id}/library.json`, '["' + library.hash);
+            const before = world.notes.get(`${meta.id}/library.json`);
+            const failed: string[] = [];
+            const d = new BlobDesk(world.storage, meta.id, true, (why) => failed.push(why));
+            await d.open();
+            expect(await d.collect(['node out audio.out\n'])).toEqual([]);
+            expect(world.blobsOf(meta.id).has(library.hash)).toBe(true);
+            // A sound kept for the library now is held, and said not saved, rather than written over the list.
+            const added = await blob(10, 4);
+            expect((await d.answer(`keep ${added.hash} 10`, { patch: '', lacking: [] }))?.text).toMatch(/keeping/);
+            await send(d, added.hash, added.bytes, { patch: '', lacking: [] });
+            expect(world.notes.get(`${meta.id}/library.json`)).toBe(before);
+            expect(failed).toEqual([expect.stringMatching(/could not be read/)]);
+            expect(d.behind).toBe(true);
+        }
+    });
+
     it('holds the bytes in memory when there is no storage, or the write fails, and says why', async () => {
         const none = new BlobDesk(null, null, false);
         const { bytes: b, hash } = await blob(20);
