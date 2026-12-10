@@ -1,0 +1,592 @@
+//! A served patch renders itself to a file when a client asks (`render`),
+//! on a thread of its own, while it plays on: the same bytes `oj render`
+//! writes with the same settings, kept beside the patch.
+//!
+//! The clients here meet the engine at its socket file, which Windows has not.
+#![cfg(unix)]
+
+use std::io::{BufRead, Write};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::mpsc::Receiver;
+use std::time::{Duration, Instant};
+
+/// Held to write by the test that counts underruns, and to read by the
+/// others, so that no render of another test makes it miss a deadline.
+static QUIET: std::sync::RwLock<()> = std::sync::RwLock::new(());
+
+fn oj(args: &[&str]) -> (bool, String) {
+    let output = Command::new(env!("CARGO_BIN_EXE_oj"))
+        .args(args)
+        .env("OJ_STORE", "")
+        .output()
+        .expect("oj runs");
+    let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
+    text.push_str(&String::from_utf8_lossy(&output.stderr));
+    (output.status.success(), text)
+}
+
+/// A scratch folder that is removed when the test ends.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(name: &str) -> Scratch {
+        let dir = std::env::temp_dir().join(format!("oj-render-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        Scratch(dir)
+    }
+
+    fn write(&self, path: &str, text: &str) -> String {
+        let full = self.0.join(path);
+        std::fs::write(&full, text).unwrap();
+        full.display().to_string()
+    }
+
+    fn path(&self, name: &str) -> String {
+        self.0.join(name).display().to_string()
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// An `oj serve` on the null device that is ended when the test is.
+struct Serving(std::process::Child);
+
+impl Serving {
+    fn start(patch: &str) -> Serving {
+        let child = Command::new(env!("CARGO_BIN_EXE_oj"))
+            .args(["serve", patch, "--device", "null"])
+            .env("OJ_STORE", "")
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .expect("oj serve starts");
+        let serving = Serving(child);
+        let sock = format!("{patch}.sock");
+        let started = Instant::now();
+        while !Path::new(&sock).exists() {
+            assert!(
+                started.elapsed().as_secs() < 60,
+                "the engine never listened"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        serving
+    }
+}
+
+impl Drop for Serving {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// A client of the engine: what it hears arrives on a channel.
+struct Client {
+    write: std::os::unix::net::UnixStream,
+    heard: Receiver<String>,
+    /// Lines of a render heard while an answer was read, for [`Client::next`].
+    held: std::collections::VecDeque<String>,
+}
+
+impl Drop for Client {
+    fn drop(&mut self) {
+        let _ = self.write.shutdown(std::net::Shutdown::Both);
+    }
+}
+
+impl Client {
+    fn new(patch: &str) -> Client {
+        let mut write = std::os::unix::net::UnixStream::connect(format!("{patch}.sock")).unwrap();
+        let read = std::io::BufReader::new(write.try_clone().unwrap());
+        write.write_all(b"hello oj 1\n").unwrap();
+        let (tx, heard) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for line in read.lines() {
+                let Ok(line) = line else { return };
+                if tx.send(line).is_err() {
+                    return;
+                }
+            }
+        });
+        let mut client = Client {
+            write,
+            heard,
+            held: Default::default(),
+        };
+        assert_eq!(client.next(10).as_deref(), Some("ok oj 1"));
+        client
+    }
+
+    /// Say one request and read its answer: whether it was taken, and the
+    /// lines before `ok` or `refused`. Lines of a render under way that come
+    /// meanwhile are kept for [`Client::next`].
+    fn ask(&mut self, line: &str) -> (bool, Vec<String>) {
+        self.write
+            .write_all(format!("{line}\n").as_bytes())
+            .unwrap();
+        let mut said = Vec::new();
+        loop {
+            let line = (self.heard.recv_timeout(Duration::from_secs(30))).expect("an answer");
+            match line.as_str() {
+                "ok" => return (true, said),
+                "refused" => return (false, said),
+                _ if line.starts_with("render ") || line.starts_with("rendered ") => {
+                    self.held.push_back(line)
+                }
+                _ => said.push(line),
+            }
+        }
+    }
+
+    /// The next line heard, waiting at most `seconds`.
+    fn next(&mut self, seconds: u64) -> Option<String> {
+        if let Some(line) = self.held.pop_front() {
+            return Some(line);
+        }
+        self.heard.recv_timeout(Duration::from_secs(seconds)).ok()
+    }
+
+    /// Ask for a render and wait for it to end: the lines it said, the
+    /// last one first (`rendered ...`, `render <n> failed ...` or `render
+    /// <n> cancelled`).
+    fn render(&mut self, request: &str) -> (String, Vec<String>) {
+        let (ok, said) = self.ask(request);
+        assert!(ok, "{request}: {said:?}");
+        let id = (said.iter())
+            .find_map(|line| line.strip_prefix("rendering "))
+            .and_then(|rest| rest.split(' ').next())
+            .expect("rendering <n>")
+            .to_string();
+        self.until_rendered(&id)
+    }
+
+    fn until_rendered(&mut self, id: &str) -> (String, Vec<String>) {
+        let mut said = Vec::new();
+        let ended = [
+            format!("rendered {id} "),
+            format!("render {id} failed"),
+            format!("render {id} cancelled"),
+        ];
+        loop {
+            let line = self.next(120).expect("the render ends");
+            if ended.iter().any(|end| line.starts_with(end.as_str())) {
+                return (line, said);
+            }
+            said.push(line);
+        }
+    }
+}
+
+/// The words of a `rendered` line by key, and its blob constant and path.
+fn rendered(line: &str) -> (String, PathBuf, std::collections::HashMap<String, String>) {
+    let mut words = line.split(' ');
+    assert_eq!(words.next(), Some("rendered"));
+    words.next();
+    let blob = words.next().unwrap().to_string();
+    let path = words.next().unwrap().trim_matches('"').to_string();
+    let fields = words
+        .filter_map(|w| w.split_once('='))
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+    (blob, PathBuf::from(path), fields)
+}
+
+/// The samples of a WAV file of whole numbers or floats, as floats, with
+/// its format word, bits and channels.
+fn wav(bytes: &[u8]) -> (u16, u16, u16, Vec<f32>) {
+    assert_eq!(&bytes[..4], b"RIFF");
+    assert_eq!(&bytes[8..16], b"WAVEfmt ");
+    let half = |at: usize| u16::from_le_bytes([bytes[at], bytes[at + 1]]);
+    let (format, channels, bits) = (half(20), half(22), half(34));
+    let data = &bytes[44..];
+    let samples = match (format, bits) {
+        (3, 32) => (data.as_chunks::<4>().0.iter())
+            .map(|b| f32::from_le_bytes(*b))
+            .collect(),
+        (1, 24) => (data.as_chunks::<3>().0.iter())
+            .map(|b| (i32::from_le_bytes([0, b[0], b[1], b[2]]) >> 8) as f32 / 8_388_608.0)
+            .collect(),
+        (1, 16) => (data.as_chunks::<2>().0.iter())
+            .map(|b| i16::from_le_bytes(*b) as f32 / 32_768.0)
+            .collect(),
+        _ => panic!("format {format}, {bits} bits"),
+    };
+    (format, bits, channels, samples)
+}
+
+/// A stereo patch that is loud enough to tell 16 bits from 24.
+const WIDE: &str = include_str!("../../examples/wide.oj");
+
+#[test]
+fn a_requested_render_is_the_file_oj_render_writes_in_each_format() {
+    let _shared = QUIET.read().unwrap_or_else(|e| e.into_inner());
+    let scratch = Scratch::new("formats");
+    let patch = scratch.write("wide.oj", WIDE);
+    let _serving = Serving::start(&patch);
+    let mut client = Client::new(&patch);
+    // The samples the engine makes, as floats: what every format holds.
+    let loaded = oj::load(Path::new(&patch), &[]).unwrap();
+    let floats = oj::render(&loaded, 1.25, 48_000).unwrap().samples;
+    assert!(floats.iter().any(|s| s.abs() > 0.3), "it is not silent");
+    for (bits, format) in [
+        ("32f", "wav"),
+        ("24", "wav"),
+        ("16", "wav"),
+        ("24", "flac"),
+        ("16", "flac"),
+    ] {
+        let request = format!("render 1 tail=0.25 rate=48000 bits={bits} format={format} name=mix");
+        let (line, said) = client.render(&request);
+        assert!(line.starts_with("rendered "), "{line} {said:?}");
+        let (blob, file, fields) = rendered(&line);
+        assert!(blob.ends_with(&format!(":mix.{format}")), "{blob}");
+        assert_eq!(fields["frames"], "60000", "{line}");
+        assert_eq!(fields["main"], "1.000000", "{line}");
+        assert_eq!(
+            (fields["bits"].as_str(), fields["format"].as_str()),
+            (bits, format)
+        );
+        assert_eq!(fields["clipped"], "0");
+        let peak: f32 = fields["peak"].parse().unwrap();
+        let loudest = floats.iter().fold(0f32, |m, s| m.max(s.abs()));
+        assert!((peak - loudest).abs() < 1e-5, "{peak} {loudest}");
+        // Kept beside the patch, named by its hash.
+        let hash = blob.split(':').nth(1).unwrap();
+        assert_eq!(
+            file,
+            Path::new(&format!("{patch}.blobs/{hash}"))
+                .canonicalize()
+                .unwrap()
+        );
+        let served = std::fs::read(&file).unwrap();
+        assert_eq!(fields["bytes"], served.len().to_string());
+        assert_eq!(oj::hash::hex(&oj::hash::of(&served)), hash);
+        // `oj render` with the same settings writes the same bytes.
+        let out = scratch.path(&format!("cli.{bits}.{format}"));
+        let (ok, text) = oj(&[
+            "render",
+            &patch,
+            "--seconds",
+            "1",
+            "--tail",
+            "0.25",
+            "--bits",
+            bits,
+            "--format",
+            format,
+            "--out",
+            &out,
+        ]);
+        assert!(ok, "{text}");
+        assert!(
+            std::fs::read(&out).unwrap() == served,
+            "{bits} {format}: not the same bytes"
+        );
+        // What it holds: the header says so, and each sample is the
+        // engine's, at the precision of the format.
+        let (samples, step) = match format {
+            "wav" => {
+                let (word, got_bits, channels, samples) = wav(&served);
+                let want = if bits == "32f" {
+                    (3, 32)
+                } else {
+                    (1, bits.parse().unwrap())
+                };
+                assert_eq!((word, got_bits, channels), (want.0, want.1, 2));
+                assert_eq!(
+                    u32::from_le_bytes(served[24..28].try_into().unwrap()),
+                    48_000
+                );
+                (samples, 2f32.powi(1 - want.1 as i32))
+            }
+            _ => {
+                let mut reader = claxon::FlacReader::new(std::io::Cursor::new(&served)).unwrap();
+                let info = reader.streaminfo();
+                let width = info.bits_per_sample;
+                assert_eq!((info.channels, info.sample_rate), (2, 48_000));
+                assert_eq!(width.to_string(), bits);
+                assert_eq!(info.samples, Some(60_000));
+                let scale = (1u32 << (width - 1)) as f32;
+                let samples = reader.samples().map(|s| s.unwrap() as f32 / scale);
+                (samples.collect(), 2f32.powi(1 - width as i32))
+            }
+        };
+        assert_eq!(samples.len(), 120_000);
+        // 32-bit floats are the engine's own; 24 bits are within half a
+        // step; 16 bits carry a dither of up to one step more.
+        let most = match bits {
+            "32f" => 0.0,
+            "24" => step / 2.0 + 1e-7,
+            _ => step * 1.5 + 1e-7,
+        };
+        for (i, (got, want)) in samples.iter().zip(&floats).enumerate() {
+            assert!(
+                (got - want).abs() <= most,
+                "{bits} {format} sample {i}: {got} for {want}"
+            );
+        }
+        // The tail after the second: the patch plays on into it.
+        assert!(samples[96_000..].iter().any(|s| s.abs() > 0.1));
+        // A client may fetch it although the patch does not name it.
+        let (ok, pieces) = client.ask(&format!("fetch {hash}"));
+        assert!(ok, "{pieces:?}");
+        assert_eq!(pieces.len(), served.len().div_ceil(oj::blobs::PIECE));
+        assert!(pieces[0].starts_with(&format!("blob {hash} {} 0 ", served.len())));
+    }
+    // A sixth render of the same settings is the same file again.
+    let (again, _) = client.render("render 1 tail=0.25 rate=48000 bits=16 format=flac");
+    let (blob, file, _) = rendered(&again);
+    assert!(blob.ends_with(":wide.flac"), "{blob}");
+    let cli = std::fs::read(scratch.path("cli.16.flac")).unwrap();
+    assert!(std::fs::read(file).unwrap() == cli);
+}
+
+/// A patch at 120 BPM with one track, and a song whose clip ends on beat 4:
+/// 96,000 frames at 48 kHz.
+const PATCH: &str = "node t ctl.transport bpm=120\n\
+     node bass timeline.track\n\
+     node synth audio.poly attack=0.001 release=0.001\n\
+     node out audio.out\n\
+     wire bass.notes -> synth.notes\n\
+     wire synth.audio -> out.audio\n";
+
+const SONG: &str = "node song song name=\"Test\" ppq=960\n\
+     node bass track name=\"Bass\"\n\
+     node m0 midi len=3840\n\
+     node m0.n0 note of=\"m0\" at=0 len=480 key=57\n\
+     node m0.n3 note of=\"m0\" at=2880 len=960 key=67\n\
+     node c0 clip track=\"bass\" source=\"m0\" at=960 start=960 len=2880\n";
+
+#[test]
+fn the_song_is_rendered_to_its_end_and_then_its_tail() {
+    let _shared = QUIET.read().unwrap_or_else(|e| e.into_inner());
+    let scratch = Scratch::new("song");
+    let patch = scratch.write("p.oj", PATCH);
+    scratch.write("p.oj.song", SONG);
+    let _serving = Serving::start(&patch);
+    let mut client = Client::new(&patch);
+    let (line, said) = client.render("render song tail=0.5 bits=24");
+    assert!(line.starts_with("rendered "), "{line} {said:?}");
+    let (_, file, fields) = rendered(&line);
+    assert_eq!(fields["main"], "2.000000", "{line}");
+    assert_eq!(fields["frames"], "120000", "{line}");
+    // The last note sounds from beat 3 until the song ends on beat 4, two
+    // seconds in: the tail holds its release and then nothing.
+    let served = std::fs::read(&file).unwrap();
+    let (_, _, _, samples) = wav(&served);
+    assert!(samples[72_000..96_000].iter().any(|s| s.abs() > 0.05));
+    assert!(samples[97_000..].iter().all(|s| *s == 0.0));
+    // As `oj render --song` writes it.
+    let out = scratch.path("cli.wav");
+    let args = [
+        "render", &patch, "--song", "--tail", "0.5", "--bits", "24", "--out", &out,
+    ];
+    let (ok, text) = oj(&args);
+    assert!(ok, "{text}");
+    assert!(std::fs::read(&out).unwrap() == served);
+    // An automatic tail ends once the sound has been quiet a quarter of a
+    // second, on the block it is found in.
+    let (line, _) = client.render("render song tail=auto");
+    let (_, _, fields) = rendered(&line);
+    let frames: usize = fields["frames"].parse().unwrap();
+    assert!(
+        (96_000 + 12_000..96_000 + 16_000).contains(&frames),
+        "{line}"
+    );
+    // A song with no clip has no length, and a patch with no transport no
+    // time: the render says why it was not made.
+    scratch.write("p.oj.song", "node song song\n");
+    std::thread::sleep(Duration::from_millis(300));
+    let (line, _) = client.render("render song");
+    assert!(
+        line.contains("failed") && line.contains("no clip"),
+        "{line}"
+    );
+}
+
+#[test]
+fn a_served_patch_plays_on_while_it_renders() {
+    // It counts underruns: no other render of these tests runs meanwhile.
+    let _alone = QUIET.write().unwrap_or_else(|e| e.into_inner());
+    let scratch = Scratch::new("plays-on");
+    let patch = scratch.write("wide.oj", WIDE);
+    let _serving = Serving::start(&patch);
+    let mut client = Client::new(&patch);
+    let audio = |client: &mut Client| {
+        let (ok, said) = client.ask("audio");
+        assert!(ok, "{said:?}");
+        let line = said
+            .iter()
+            .find(|l| l.starts_with("audio "))
+            .unwrap()
+            .clone();
+        let field = |key: &str| -> u64 {
+            let word = line
+                .split(' ')
+                .find_map(|w| w.strip_prefix(&format!("{key}=")));
+            word.unwrap().parse().unwrap()
+        };
+        (field("played"), field("underruns"))
+    };
+    // Let the engine settle, as a person would before exporting.
+    std::thread::sleep(Duration::from_millis(500));
+    let (played, underruns) = audio(&mut client);
+    let began = Instant::now();
+    let (ok, said) = client.ask("render 120 bits=24");
+    assert!(ok, "{said:?}");
+    let mut progress = 0;
+    let mut checks = 0;
+    let line = loop {
+        let line = client.next(120).expect("the render ends");
+        if line.starts_with("render 1 progress ") {
+            progress += 1;
+            // While it renders the engine answers and plays on.
+            if checks < 3 {
+                checks += 1;
+                let (now, _) = audio(&mut client);
+                assert!(now > played, "{now} frames played, {played} before");
+            }
+        }
+        if line.starts_with("rendered 1 ") || line.starts_with("render 1 failed") {
+            break line;
+        }
+    };
+    let took = began.elapsed();
+    assert!(line.starts_with("rendered 1 "), "{line}");
+    assert!(progress >= 1, "no progress was said");
+    // No more than five progress lines a second.
+    assert!(
+        progress as f64 <= took.as_secs_f64() * 5.0 + 1.0,
+        "{progress} in {took:?}"
+    );
+    let (now, after) = audio(&mut client);
+    let rate = (now - played) as f64 / began.elapsed().as_secs_f64();
+    assert!(
+        (40_000.0..56_000.0).contains(&rate),
+        "{rate} frames a second"
+    );
+    assert_eq!(
+        after, underruns,
+        "the card was given silence while it rendered"
+    );
+    // And what it rendered is two minutes, whatever the engine played.
+    let (_, _, fields) = rendered(&line);
+    assert_eq!(fields["frames"], (120 * 48_000).to_string());
+}
+
+#[test]
+fn a_render_is_one_at_a_time_and_can_be_cancelled() {
+    let _shared = QUIET.read().unwrap_or_else(|e| e.into_inner());
+    let scratch = Scratch::new("cancel");
+    let patch = scratch.write("wide.oj", WIDE);
+    let _serving = Serving::start(&patch);
+    let mut client = Client::new(&patch);
+    let mut other = Client::new(&patch);
+    let (ok, said) = client.ask("render 3600");
+    assert!(ok, "{said:?}");
+    assert!(
+        said[0].starts_with("rendering 1 3600 tail=0 rate=48000 bits=32f format=wav"),
+        "{said:?}"
+    );
+    // A second one, from anyone, is refused while it runs.
+    let (ok, said) = other.ask("render 1");
+    assert!(!ok);
+    assert!(said.join(" ").contains("render 1 is under way"), "{said:?}");
+    let (ok, said) = other.ask("render cancel");
+    assert!(ok, "{said:?}");
+    assert_eq!(said, ["cancelling 1"]);
+    // Everyone hears that it ended, and nothing was kept.
+    let (line, _) = client.until_rendered("1");
+    assert_eq!(line, "render 1 cancelled");
+    assert!(!Path::new(&format!("{patch}.blobs")).exists());
+    let (ok, said) = client.ask("render cancel");
+    assert!(!ok);
+    assert!(
+        said.join(" ").contains("no render is under way"),
+        "{said:?}"
+    );
+    // Then another may start.
+    let (line, _) = client.render("render 0.5");
+    assert!(line.starts_with("rendered 2 "), "{line}");
+}
+
+#[test]
+fn a_render_is_kept_beside_the_patch_and_nowhere_else() {
+    let _shared = QUIET.read().unwrap_or_else(|e| e.into_inner());
+    let scratch = Scratch::new("where");
+    let patch = scratch.write("wide.oj", WIDE);
+    let _serving = Serving::start(&patch);
+    let mut client = Client::new(&patch);
+    let outside = scratch.path("outside.wav");
+    for request in [
+        format!("render 1 out={outside}"),
+        format!("render 1 to={outside}"),
+        format!("render 1 name={outside}"),
+        "render 1 name=../outside.wav".to_string(),
+        "render 1 name=.hidden".to_string(),
+        "render 1 name=a\\b.wav".to_string(),
+    ] {
+        let (ok, said) = client.ask(&request);
+        assert!(!ok, "{request}: {said:?}");
+        assert!(
+            said.join(" ").contains("beside the patch") || said.join(" ").contains("only in"),
+            "{said:?}"
+        );
+    }
+    // Settings that are wrong are refused with why.
+    for (request, why) in [
+        ("render", "expected: render"),
+        ("render 0", "above 0"),
+        ("render 1 bits=8", "16, 24 or 32f"),
+        ("render 1 bits=32f format=flac", "FLAC holds 16 or 24"),
+        ("render 1 format=mp3", "wav or flac"),
+        ("render 1 tail=-1", "tail"),
+        ("render 1 rate=7", "rate"),
+        ("render 1 loud", "not a setting"),
+    ] {
+        let (ok, said) = client.ask(request);
+        assert!(!ok, "{request}");
+        assert!(said.join(" ").contains(why), "{request}: {said:?}");
+    }
+    assert!(!Path::new(&outside).exists());
+    // A name is for people: the file lies in the patch's folder of stored
+    // bytes, named by its hash.
+    let (line, _) = client.render("render 0.5 name=My_mix.wav");
+    let (blob, file, _) = rendered(&line);
+    assert!(blob.ends_with(":My_mix.wav"), "{blob}");
+    let folder = Path::new(&format!("{patch}.blobs")).canonicalize().unwrap();
+    assert_eq!(file.parent(), Some(folder.as_path()));
+    let names: Vec<_> = std::fs::read_dir(&folder)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(names.len(), 1, "{names:?}");
+}
+
+#[test]
+fn a_render_says_what_it_leaves_out_of_a_live_patch() {
+    let _shared = QUIET.read().unwrap_or_else(|e| e.into_inner());
+    let scratch = Scratch::new("live");
+    // A sound card's input is not heard in a render: it hears silence and
+    // says so, as `oj render` does without --input-file.
+    let patch = scratch.write(
+        "listen.oj",
+        "node mic audio.in\nnode tone audio.sine freq=440 level=0.2\nnode mix audio.mix\nnode out audio.out\n\
+         wire mic.audio -> mix.a\nwire tone.audio -> mix.b\nwire mix.audio -> out.audio\n",
+    );
+    let _serving = Serving::start(&patch);
+    let mut client = Client::new(&patch);
+    let (line, said) = client.render("render 0.25");
+    assert!(line.starts_with("rendered 1 "), "{line}");
+    assert!(
+        said.iter()
+            .any(|l| l.starts_with("render 1 note ") && l.contains("audio.in hears silence")),
+        "{said:?}"
+    );
+}

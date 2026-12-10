@@ -39,6 +39,42 @@ pub fn bytes(samples: &[f32], channels: u16, sample_rate: u32) -> std::io::Resul
     Ok(out)
 }
 
+/// The bytes of a WAV file of whole-number samples, `width` bytes (2 for 16
+/// bits, 3 for 24) each, low byte first: for each frame one sample per
+/// channel.
+pub fn whole_bytes(
+    samples: &[i32],
+    channels: u16,
+    sample_rate: u32,
+    width: usize,
+) -> std::io::Result<Vec<u8>> {
+    let data = samples.len() as u64 * width as u64;
+    if data > u32::MAX as u64 - 36 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("{} samples do not fit in a WAV file", samples.len()),
+        ));
+    }
+    let data = data as u32;
+    let mut out = Vec::with_capacity(44 + data as usize);
+    out.extend(b"RIFF");
+    out.extend((36 + data).to_le_bytes());
+    out.extend(b"WAVEfmt ");
+    out.extend(16u32.to_le_bytes());
+    out.extend(1u16.to_le_bytes()); // whole numbers (PCM)
+    out.extend(channels.to_le_bytes());
+    out.extend(sample_rate.to_le_bytes());
+    out.extend((sample_rate * width as u32 * channels as u32).to_le_bytes());
+    out.extend((width as u16 * channels).to_le_bytes());
+    out.extend((8 * width as u16).to_le_bytes());
+    out.extend(b"data");
+    out.extend(data.to_le_bytes());
+    for s in samples {
+        out.extend(&s.to_le_bytes()[..width]);
+    }
+    Ok(out)
+}
+
 /// What a WAV file holds: its samples as floats, for each frame one per
 /// channel, how many channels and its rate.
 pub struct Sound {

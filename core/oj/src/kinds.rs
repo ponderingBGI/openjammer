@@ -348,7 +348,9 @@ impl Found {
     }
 }
 
-/// Every kind visible from a set of folders.
+/// Every kind visible from a set of folders. A clone is a snapshot: a
+/// render on a thread of its own builds its patch from one.
+#[derive(Clone)]
 pub struct Library {
     /// Kinds by id.
     pub kinds: BTreeMap<String, Found>,

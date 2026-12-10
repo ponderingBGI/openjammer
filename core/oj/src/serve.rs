@@ -336,7 +336,50 @@ enum Said {
         u64,
         Result<(Vec<sound::Device>, Vec<sound::Device>), String>,
     ),
+    /// What a render on a thread of its own did: which render, and what.
+    Render(u64, Box<RenderNews>),
 }
+
+/// What a render a client asked for has to say, from its thread.
+enum RenderNews {
+    /// Frames of the file made so far, how many it will have (or a guess),
+    /// and its rate.
+    Progress(usize, usize, u32),
+    /// It is done and kept: what to say of it.
+    Done(Box<RenderDone>),
+    /// It could not be made, with why.
+    Failed(Vec<String>),
+    /// A client cancelled it.
+    Cancelled,
+}
+
+/// A render kept beside the patch.
+struct RenderDone {
+    hash: [u8; 32],
+    /// The file it is kept in.
+    file: PathBuf,
+    /// The name for people, with its extension.
+    name: String,
+    settings: crate::render::Settings,
+    frames: usize,
+    main: usize,
+    channels: usize,
+    bytes: usize,
+    level: crate::render::Level,
+    /// What the render had to say: bytes that were missing, a plugin, a
+    /// node that failed, an `audio.in` that heard silence.
+    notes: Vec<String>,
+}
+
+/// The render under way.
+struct Rendering {
+    id: u64,
+    cancel: Arc<std::sync::atomic::AtomicBool>,
+    thread: std::thread::JoinHandle<()>,
+}
+
+/// How often a render says how far it has got, at most.
+const RENDER_PROGRESS: Duration = Duration::from_millis(200);
 
 /// A `devices` answer a client waits for, and what was said to it since.
 struct Listing {
@@ -496,6 +539,13 @@ struct Service {
     song_seen: Option<(String, Instant)>,
     /// Since when the song file has read as no UTF-8 text, while it does.
     song_unreadable: Option<Instant>,
+    /// The render under way, if any: one at a time.
+    rendering: Option<Rendering>,
+    /// Renders asked for so far, which numbers them.
+    renders: u64,
+    /// The renders this engine kept beside the patch, which `fetch` gives
+    /// although the patch does not name them.
+    rendered: std::collections::HashSet<[u8; 32]>,
     /// Held for as long as it serves: no other engine serves the patch,
     /// nor recovers its journal meanwhile.
     _serving: crate::Turn,
@@ -797,6 +847,9 @@ pub fn serve(
         commits: std::collections::VecDeque::new(),
         song_seen: None,
         song_unreadable: None,
+        rendering: None,
+        renders: 0,
+        rendered: Default::default(),
         _serving: serving,
     };
     service.want_midi();
@@ -820,6 +873,15 @@ pub fn serve(
     ready(&at.display().to_string(), playing.as_deref());
     service.started = Instant::now();
     service.run(&rx);
+    // A render under way is cancelled, and waited for a while, so that the
+    // plugin hosts it started end with it.
+    if let Some(rendering) = service.rendering.take() {
+        rendering.cancel.store(true, Ordering::SeqCst);
+        let patience = Instant::now() + Duration::from_secs(5);
+        while !rendering.thread.is_finished() && Instant::now() < patience {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
     // A take being recorded when the service stops ends there, and goes
     // into the song.
     service.player.sandbox.timeline.record(false, None);
@@ -907,6 +969,102 @@ pub fn serve(
         let _ = std::fs::remove_file(&web);
     }
     stopped.map_err(|e| vec![e])
+}
+
+/// A render's name for people as a request gives it: a file name, never a
+/// path, since the render is kept beside the patch whatever it is named.
+fn render_name(name: &str) -> Result<String, Vec<String>> {
+    let plain = !name.is_empty()
+        && name.len() <= 255
+        && !name.starts_with('.')
+        && !name
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '/' | '\\' | ':' | '"'));
+    if plain {
+        Ok(name.to_string())
+    } else {
+        Err(vec![format!(
+            "name={name} is not a file name: a render is kept beside the patch, and its name is for people only (no folders, no ':', not starting with '.')"
+        )])
+    }
+}
+
+/// Render the snapshot `loaded` as `settings` ask, on the thread the
+/// `render` request started, and keep the file in the patch's folder of
+/// stored bytes. It says how far it has got at most every
+/// [`RENDER_PROGRESS`], and stops between two blocks once `cancel` is set.
+fn render_off_the_engine(
+    loaded: &crate::Loaded,
+    settings: crate::render::Settings,
+    song: &str,
+    name: String,
+    cancel: &std::sync::atomic::AtomicBool,
+    said: &Sender<Said>,
+    id: u64,
+) -> RenderNews {
+    let mut told = Instant::now();
+    let rate = settings.rate;
+    let mut progress = |made: usize, total: usize| {
+        if told.elapsed() >= RENDER_PROGRESS {
+            told = Instant::now();
+            let news = RenderNews::Progress(made, total, rate);
+            let _ = said.send(Said::Render(id, Box::new(news)));
+        }
+    };
+    let mut watch = crate::Watch {
+        cancel: Some(cancel),
+        progress: Some(&mut progress),
+    };
+    let done = match crate::render_as(loaded, &settings, None, Some(song), &mut watch) {
+        Ok(done) => done,
+        Err(_) if cancel.load(Ordering::SeqCst) => return RenderNews::Cancelled,
+        Err(why) => return RenderNews::Failed(why),
+    };
+    if cancel.load(Ordering::SeqCst) {
+        return RenderNews::Cancelled;
+    }
+    if done.samples.is_empty() && done.frames > 0 {
+        return RenderNews::Failed(vec![
+            "nothing reached an audio.out node, so there is no sound to write".to_string(),
+        ]);
+    }
+    let bytes = match crate::render::encode(&done.samples, done.channels, &settings) {
+        Ok(bytes) => bytes,
+        Err(why) => return RenderNews::Failed(vec![why]),
+    };
+    let dir = crate::blobs::own_dir(&loaded.path);
+    let hash = match crate::blobs::put_render_in(&dir, &bytes) {
+        Ok(hash) => hash,
+        Err(why) => return RenderNews::Failed(vec![why]),
+    };
+    let mut notes: Vec<String> = (done.lacking.iter())
+        .chain(&done.plugins)
+        .chain(&done.notes)
+        .chain(&done.faults)
+        .cloned()
+        .collect();
+    if done.latency > 0 {
+        notes.push(format!(
+            "the patch's sound comes out {} frames late; the render leaves those frames out at its start",
+            done.latency
+        ));
+    }
+    RenderNews::Done(Box::new(RenderDone {
+        hash,
+        // Said whole, so that a program anywhere can copy it.
+        file: {
+            let file = dir.join(crate::hash::hex(&hash));
+            std::fs::canonicalize(&file).unwrap_or(file)
+        },
+        name,
+        settings,
+        frames: done.frames,
+        main: done.main,
+        channels: done.channels,
+        bytes: bytes.len(),
+        level: crate::render::Level::of(&done.samples),
+        notes,
+    }))
 }
 
 /// Start listening. A socket file is for its owner alone. A TCP door is
@@ -1782,6 +1940,161 @@ impl Service {
             let _ = said.send(Said::Scanned(scanned));
         });
         Ok(vec!["scanning".to_string()])
+    }
+
+    /// A `render` request: the patch as it stands is rendered offline on a
+    /// thread of its own, as `oj render` would with the same settings, and
+    /// the file is kept in `<patch>.blobs`, named by its hash. The engine
+    /// plays on meanwhile. One render at a time.
+    fn render(&mut self, words: &[&str]) -> Result<Vec<String>, Vec<String>> {
+        use crate::render::{length, Settings};
+        // A thread that ended without a word (it panicked) holds nothing.
+        if self
+            .rendering
+            .as_ref()
+            .is_some_and(|r| r.thread.is_finished())
+        {
+            self.rendering = None;
+        }
+        if let Some(rendering) = &self.rendering {
+            return Err(vec![format!(
+                "render {} is under way: one render at a time; its rendered line says when it is done, or say render cancel",
+                rendering.id
+            )]);
+        }
+        let Some((first, rest)) = words.split_first() else {
+            return Err(vec![
+                "expected: render <seconds>|song [tail=<seconds>|auto] [rate=<hz>] [bits=16|24|32f] [format=wav|flac] [name=<file name>]".to_string(),
+            ]);
+        };
+        let mut settings = Settings::new(self.rate);
+        settings.length = length(first).map_err(|e| vec![e])?;
+        let mut name = None;
+        for word in rest {
+            let Some((key, value)) = word.split_once('=') else {
+                return Err(vec![format!(
+                    "'{word}' is not a setting: settings are <key>=<value>"
+                )]);
+            };
+            match key {
+                "name" => name = Some(render_name(value)?),
+                "out" | "to" | "path" | "file" | "dir" => {
+                    return Err(vec![format!(
+                        "the engine keeps a render only in {}, named by its hash; a client copies it from the path the rendered line gives, or fetches it, and name=<file name> names it for people",
+                        crate::blobs::own_dir(&self.path).display()
+                    )]);
+                }
+                _ => settings.take(key, value).map_err(|e| vec![e])?,
+            }
+        }
+        settings.check().map_err(|e| vec![e])?;
+        if self.broken {
+            return Err(vec![
+                "the patch does not compile now (a merge left it so): mend it before rendering"
+                    .to_string(),
+            ]);
+        }
+        let extension = settings.format.word();
+        let name = name.unwrap_or_else(|| {
+            let stem = self
+                .path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("render");
+            stem.to_string()
+        });
+        let name = match Path::new(&name).extension() {
+            Some(_) => name,
+            None => format!("{name}.{extension}"),
+        };
+        // A snapshot of the patch as it stands: the thread holds nothing
+        // the engine needs.
+        let loaded = crate::Loaded {
+            patch: self.patch.clone(),
+            library: self.library.clone(),
+            path: self.path.clone(),
+        };
+        let song = self
+            .song_text
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        self.renders += 1;
+        let id = self.renders;
+        let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let said = self.said.clone();
+        let stop = cancel.clone();
+        let asked = settings.request();
+        let thread = std::thread::Builder::new()
+            .name(format!("oj-render-{id}"))
+            .spawn(move || {
+                let news = render_off_the_engine(&loaded, settings, &song, name, &stop, &said, id);
+                let _ = said.send(Said::Render(id, Box::new(news)));
+            })
+            .map_err(|e| vec![format!("the render could not start: {e}")])?;
+        self.rendering = Some(Rendering { id, cancel, thread });
+        let asked = asked.trim_start_matches("render ");
+        Ok(vec![format!("rendering {id} {asked}")])
+    }
+
+    /// `render cancel`: the render under way stops between two blocks, and
+    /// every client hears `render <n> cancelled`.
+    fn cancel_render(&mut self) -> Result<Vec<String>, Vec<String>> {
+        let rendering = self
+            .rendering
+            .as_ref()
+            .ok_or_else(|| vec!["no render is under way".to_string()])?;
+        rendering.cancel.store(true, Ordering::SeqCst);
+        Ok(vec![format!("cancelling {}", rendering.id)])
+    }
+
+    /// Tell every client what a render did.
+    fn render_news(&mut self, id: u64, news: RenderNews) {
+        let ended = !matches!(news, RenderNews::Progress(..));
+        if ended && self.rendering.as_ref().is_some_and(|r| r.id == id) {
+            self.rendering = None;
+        }
+        match news {
+            RenderNews::Progress(made, total, rate) => {
+                let rate = rate as f64;
+                let fraction = made as f64 / total.max(1) as f64;
+                self.tell_all(&format!(
+                    "render {id} progress {fraction:.3} {:.2}",
+                    made as f64 / rate
+                ));
+            }
+            RenderNews::Cancelled => self.tell_all(&format!("render {id} cancelled")),
+            RenderNews::Failed(why) => {
+                let why = Const::Text(why.join("; "));
+                self.tell_all(&format!("render {id} failed {why}"));
+            }
+            RenderNews::Done(done) => {
+                self.rendered.insert(done.hash);
+                for note in &done.notes {
+                    self.tell_all(&format!("render {id} note {}", Const::Text(note.clone())));
+                }
+                let s = &done.settings;
+                let rate = s.rate as f64;
+                let line = format!(
+                    "rendered {id} blob:{}:{} {} seconds={:.6} main={:.6} frames={} rate={} channels={} bits={} format={} bytes={} peak={:.6} peak_db={:.2} clipped={}",
+                    crate::hash::hex(&done.hash),
+                    done.name,
+                    Const::Text(done.file.display().to_string()),
+                    done.frames as f64 / rate,
+                    done.main as f64 / rate,
+                    done.frames,
+                    s.rate,
+                    done.channels,
+                    s.bits.word(),
+                    s.format.word(),
+                    done.bytes,
+                    done.level.peak,
+                    done.level.peak_db(),
+                    done.level.clipped,
+                );
+                self.tell_all(&line);
+            }
+        }
     }
 
     /// Tell every client what a scan found, and run the patch on the kinds
@@ -3214,6 +3527,7 @@ impl Service {
                 }
             }
             Said::Scanned(scanned) => self.scanned(scanned),
+            Said::Render(id, news) => self.render_news(id, *news),
             // Read before the kinds were last read here (an `expose` right
             // after another, say), it would put back the ports from before.
             Said::Kinds(_, _, began) if self.kinds_read.is_some_and(|read| began < read) => {}
@@ -3386,8 +3700,19 @@ impl Service {
         // made of a patch may name it.
         let named = crate::blobs::named(&self.patch).contains_key(&hash)
             || self.player.engine().stored().contains_key(&hash);
-        if !named {
+        if !named && !self.rendered.contains(&hash) {
             return Err(vec![format!("the patch names no blob {hex}")]);
+        }
+        if self.rendered.contains(&hash) {
+            let file = self.store.own.join(hex);
+            let size = std::fs::metadata(&file).map_or(0, |m| m.len());
+            if size > oj_core::abi::MAX_BLOB as u64 {
+                return Err(vec![format!(
+                    "the render {hex} is {size} bytes, more than is fetched ({} bytes): copy it from {}",
+                    oj_core::abi::MAX_BLOB,
+                    file.display()
+                )]);
+            }
         }
         let blob = self
             .store
@@ -4004,6 +4329,8 @@ impl Service {
                 self.scan(Some(file.to_string()))
             }
             ["fetch", hash] => self.fetch(hash),
+            ["render", "cancel"] => self.cancel_render(),
+            ["render", rest @ ..] => self.render(rest),
             ["blobs"] => Ok(self.blobs()),
             ["keep", hash, size] => self.keep(client, hash, size),
             ["blob", rest @ ..] => self.take_piece(client, rest),
@@ -4076,7 +4403,7 @@ impl Service {
                 self.op(line)
             }
             [word, ..] => Err(vec![format!(
-                "unknown request '{word}' (an op, group, ungroup, inside, note, transport, record, watch, unwatch, pixels, patch, kinds, check, audio, devices, time, notes, layout, song, sync, merge, here, who, missing, fetch, blob, plugins, restart, save, editor-open, editor-close, learn, unlearn, expose, hide, params, scan, stop or bye)"
+                "unknown request '{word}' (an op, group, ungroup, inside, note, transport, record, render, watch, unwatch, pixels, patch, kinds, check, audio, devices, time, notes, layout, song, sync, merge, here, who, missing, fetch, blob, plugins, restart, save, editor-open, editor-close, learn, unlearn, expose, hide, params, scan, stop or bye)"
             )]),
         };
         match answer {

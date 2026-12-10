@@ -182,6 +182,18 @@ pub fn put_in(dir: &Path, bytes: &[u8]) -> Result<[u8; 32], String> {
             bytes.len()
         ));
     }
+    write_in(dir, bytes)
+}
+
+/// Keep a render's file in `dir` under its hash, as [`put_in`] keeps a
+/// blob, of any size: a render is a file for people to take away, not
+/// bytes a kind reads, so it is not held to what a blob may hold. One
+/// larger than that is not fetched; it is copied from where it lies.
+pub fn put_render_in(dir: &Path, bytes: &[u8]) -> Result<[u8; 32], String> {
+    write_in(dir, bytes)
+}
+
+fn write_in(dir: &Path, bytes: &[u8]) -> Result<[u8; 32], String> {
     let hash = hash::of(bytes);
     let file = dir.join(hash::hex(&hash));
     let there = std::fs::read(&file).is_ok_and(|was| hash::of(&was) == hash);

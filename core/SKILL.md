@@ -14,7 +14,7 @@ Build the command once: `cd core && cargo build --release`. It is then `core/tar
 1. `oj kinds <patch> --json` to see every kind, its ports, defaults, ranges and units, with the kinds in the `kinds/` folder beside the patch. Do not guess port names.
 2. Write or edit the patch.
 3. `oj check <patch>`. It prints every problem at once and names the node and port. Fix all of them.
-4. `oj render <patch> --seconds 2 --out out.wav`. Read the line it prints: a peak of 0 means silence. If a kind crashed or hung, the command exits non-zero and names the silenced node.
+4. `oj render <patch> --seconds 2 --out out.wav`. Read the line it prints: a peak of 0 means silence. If a kind crashed or hung, the command exits non-zero and names the silenced node. `--bits 16|24|32f`, `--format wav|flac`, `--tail N|auto` and `--song` (play until the transport reaches the end of the song's last clip) write a file for people; a served patch renders the same bytes with `oj tell <patch> render <seconds>|song tail=... bits=... format=...`, kept in `<patch>.blobs/`, while it plays on (`README.md`, "Rendering to a file").
 
 To check numbers instead of sound, add a `ctl.probe` node, wire up to four value outputs into `a` to `d`, and run `oj render <patch> --values out.csv`. It writes one row per reading (`seconds,node,a,b,c,d`), `rate` times a second. To check a text, wire it into a `ctl.print` node: `oj render` prints `<seconds> s  <node>: <text>` each time it changes. To check a colour, put a `colour.split` in front of a probe. To check a picture, wire it into a `picture.out` node and run `oj render <patch> --pictures DIR`: it writes `DIR/<node>.png`, which you can open and look at. `picture.average` in front of a probe gives its brightness as a number.
 
