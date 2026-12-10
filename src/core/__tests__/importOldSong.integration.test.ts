@@ -126,6 +126,46 @@ describe.skipIf(SKIP)('an old song as a core project', () => {
     }, 300_000);
 });
 
+describe.skipIf(SKIP)('two old tracks into one effect', () => {
+    let dir = '';
+    beforeAll(() => {
+        dir = mkdtempSync(join(tmpdir(), 'oj-import-bus-'));
+    });
+    afterAll(() => {
+        if (dir) rmSync(dir, { recursive: true, force: true });
+    });
+
+    /** Two tracks of notes, each its own instrument, meeting in a reverb before the speaker. */
+    const bus = (a: Record<string, unknown>, b: Record<string, unknown>) => JSON.stringify({
+        version: '1.1.0', name: 'Bus', nodes: [], connections: [],
+        arrangement: {
+            name: 'Bus', schemaVersion: 2, tempoBpm: 120, ppq: 960, timeSignature: [4, 4],
+            sources: Object.fromEntries(['a', 'b'].map((id) => [`src:midi:${id}`, { id: `src:midi:${id}`, kind: 'midi', name: id, lengthTick: 3840, notes: [{ id: `${id}.n0`, tick: 0, durTick: 3000, pitch: 60, vel: 110 }] }])),
+            graph: {
+                nodes: [{ ref: 'a-voice', type: 'keys' }, { ref: 'b-voice', type: 'strings' }, { ref: 'verb', type: 'effect', data: { effectType: 'reverb' } }, { ref: 'out', type: 'speaker' }],
+                connections: [{ from: 'a-voice', to: 'verb' }, { from: 'b-voice', to: 'verb' }, { from: 'verb', to: 'out' }],
+            },
+            tracks: ['a', 'b'].map((id) => ({ id, name: id, ref: `${id}-voice`, clips: [{ id: `${id}-c`, sourceId: `src:midi:${id}`, startTick: 0, lengthTick: 3840 }], ...(id === 'a' ? a : b) })),
+        },
+    });
+    const render = async (name: string, a: Record<string, unknown>, b: Record<string, unknown>) => {
+        const made = await importOldProject(bus(a, b), KINDS);
+        const patch = writeProject(dir, name, made);
+        expect(oj(['check', patch], dir)).not.toMatch(/problem|error|note:/i);
+        oj(['op', patch, 'set', 'transport.autoplay', '1'], dir);
+        const wav = join(dir, `${name}.wav`);
+        oj(['render', patch, '--seconds', '1.5', '--out', wav], dir);
+        return peakBetween(wav, 0.2, 1.4);
+    };
+
+    it('each track\'s mute and solo from the song silence its strip before the bus', async () => {
+        expect(await render('open', {}, {})).toBeGreaterThan(0.01);
+        expect(await render('muted', { mute: true }, { mute: true })).toBeLessThan(0.001);
+        // b soloed and muted: a is not heard for the solo, b for its mute.
+        expect(await render('solo', {}, { solo: true, mute: true })).toBeLessThan(0.001);
+    }, 300_000);
+});
+
 describe.skipIf(SKIP)('an old song into a served patch', () => {
     let dir = '';
     let patchFile = '';
