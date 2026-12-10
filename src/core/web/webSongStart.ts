@@ -11,8 +11,11 @@ export const START_MS = 3_000;
 
 export class SongStart {
     private started: { words: string; until: number } | null = null;
+    private readonly now: () => number;
 
-    constructor(private readonly now: () => number = Date.now) {}
+    constructor(now: () => number = Date.now) {
+        this.now = now;
+    }
 
     /** A song named `name` was started where there was none. */
     began(name: string | undefined): void {
