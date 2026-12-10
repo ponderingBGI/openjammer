@@ -229,7 +229,16 @@ Numbered, each with my recommendation.
 - Explain mode shows only the pointed control; the shortcuts fold into one row.
 - The canvas keeps a 56px band under the floating transport pill on a fresh,
   reset or fitted view.
-- Left for the owner: 2, 6, 7, 8, 9, 10.
+- **2, AI privacy note (owner's decision):** the browser tier's note reads
+  "Runs on this computer with your key. Your session stays here." The longer
+  words (Pi, your own provider key, the browser has no place to run it) are
+  its hint and the download button's. The provider's free-period data warning
+  stays as it is.
+- **7, punch button (owner's decision):** the "P" is a punch-in icon (two
+  range brackets with a take dropping between them, drawn in oj-ui's icon
+  style). Its name is "Punch"; the word and its key `P` are in its hint;
+  pressed is the button's accent fill. The header keeps its width.
+- Left for the owner: 6, 8, 9, 10.
 
 ## Polish: say it once
 
@@ -290,3 +299,17 @@ Left as they are:
   a warning, so it stays visible.
 - The audio-health verdict detail lines: they say what to do.
 - `NodeShell`/`PanelHeader`/`Callout` `title`s are headings, not tooltips.
+
+## Review round 1 (PR 229)
+
+- **Explain panel over dialogs:** with explain on, bubbles step aside for the
+  panel, which sat under a dialog's scrim. The panel now rises above every
+  open oj-ui `Modal` (under toasts), so it stays the one place to read.
+- **Hints reached by keyboard:** a label is not a tab stop, so its hint never
+  heard focus. A settings row's hint now shows when the keyboard reaches the
+  row's control; the Settings tabs carry their hint on the tab itself; the
+  sampler's empty cue speaks when its "Load audio…" button is focused. No
+  ARIA was added: the words were in the page for a screen reader already.
+  Left: About's Kinds row and the empty cues on the looper, instrument and
+  pads have no control of their own to focus (dropping and wiring are pointer
+  acts); their sentence is in the page for a screen reader.

@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { RowLabel } from './RowLabel';
 import { HINTS } from '../../hints';
-import { Button, Chip, Hint, Modal, PanelHeader, SegmentedControl, Swatch, Tabs } from '@openjammer/oj-ui';
+import { Button, Chip, Modal, PanelHeader, SegmentedControl, Swatch, Tabs } from '@openjammer/oj-ui';
+import type { HintEntry } from '@openjammer/oj-ui';
 import { themes, applyTheme, getThemeById, getSavedThemeId, saveThemeId } from '@openjammer/oj-tokens';
 import { KeybindingsPanelSafe } from './KeybindingsPanel';
 import { AudioSettingsPanel } from './AudioSettingsPanel';
@@ -28,22 +29,13 @@ type TabId = 'appearance' | 'audio' | 'keybindings' | 'updates' | 'about';
  * The tab name is the only visible word; what the tab holds is its hint (and
  * its explain-mode text), not a sentence under the dialog title.
  */
-const TABS: { value: TabId; label: ReactNode }[] = (
-    [
-        ['appearance', 'Appearance', HINTS.tabAppearance],
-        ['audio', 'Audio', HINTS.tabAudio],
-        ['keybindings', 'Keybindings', HINTS.tabKeybindings],
-        ['updates', 'Updates', HINTS.tabUpdates],
-        ['about', 'About', HINTS.tabAbout],
-    ] as const
-).map(([value, name, words]) => ({
-    value,
-    label: (
-        <Hint {...words} describe={false}>
-            <span>{name}</span>
-        </Hint>
-    ),
-}));
+const TABS: { value: TabId; label: string; hint: HintEntry }[] = [
+    { value: 'appearance', label: 'Appearance', hint: HINTS.tabAppearance },
+    { value: 'audio', label: 'Audio', hint: HINTS.tabAudio },
+    { value: 'keybindings', label: 'Keybindings', hint: HINTS.tabKeybindings },
+    { value: 'updates', label: 'Updates', hint: HINTS.tabUpdates },
+    { value: 'about', label: 'About', hint: HINTS.tabAbout },
+];
 
 /**
  * Settings — one overlay dialog, a vertical tab sidebar, and five calm forms
