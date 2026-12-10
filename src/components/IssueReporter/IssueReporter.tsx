@@ -1,32 +1,32 @@
 /**
- * IssueReporter (L5) — the one-click "report a problem" surface.
+ * IssueReporter — the one "report a problem" surface.
  *
- * Opened by the `openjammer:report-issue` window event (dispatched from the
- * About panel / any "report a problem" affordance). It gathers a fail-closed
- * diagnostic snapshot ({@link gatherDiagnostics}) plus a tail of the in-app
- * DevLog and renders a REDACTED markdown report ({@link buildIssueReport}).
+ * Opened by the `openjammer:report-issue` window event (About, the command
+ * bar, any "report a problem" affordance). It gathers everything about the
+ * person's setup that can help find the problem, each as a named part with
+ * its own switch (`reportParts.ts`, `reportGather.ts`): the app, the system,
+ * the engine, audio and MIDI devices, plugins, kinds, the patch's shape (not
+ * its content), the settings that change behaviour, recent errors and the log.
+ * Every part is on until switched off; "All" switches them together, and the
+ * switches are remembered.
  *
- * Nothing is sent automatically: the user sees the EXACT body in a live preview
- * (updated as they edit the title + description), can "Copy diagnostics" (the
- * full redacted bundle to the clipboard) and "Reveal log file" (opens the local
- * NDJSON log directory via the Tauri opener — desktop only), and only on the
- * explicit "Open GitHub issue" is a pre-filled `issues/new` tab opened. These
- * local affordances are the Phase-2 diagnostic bundle: LOCAL-ONLY, never an
- * upload. Secrets, home-directory paths, and LAN addresses are auto-redacted;
- * the preview makes that reviewable before anything leaves the device.
- *
- * Always mounted (production users must be able to report). The overlay chrome
- * (portal, scrim, Escape, focus-trap) is the oj-ui Modal; the fields/preview/
- * actions are oj-ui primitives.
+ * Nothing is sent by opening it: the engine is only asked, and the preview is
+ * the exact text Copy copies and Send sends. Send opens a pre-filled GitHub
+ * issue in the browser; a report too long for the link is put on the
+ * clipboard and the issue opens asking for it to be pasted, and the dialog
+ * says so. Home paths are written from `~`; keys, tokens and LAN addresses
+ * are left out.
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Modal, PanelHeader, Field, Input, Textarea, CodeBlock, Button, Callout, Chip } from '@openjammer/oj-ui';
+import { Modal, PanelHeader, Field, Input, Textarea, CodeBlock, Button, Callout, Chip, StatusPill, Toggle, type HintEntry } from '@openjammer/oj-ui';
 import { useLogStore } from '../../store/logStore';
-import { buildIssueReport, gatherDiagnostics } from '../../utils/diagnostics';
+import { buildIssueReport } from '../../utils/diagnostics';
+import { REPORT_PART_IDS, REPORT_PART_NAMES, reportParts, type EngineHeard, type ReportPartId } from '../../utils/reportParts';
+import { gatherReportFacts, readEngineHeard, readNativeInfo, type NativeInfo } from '../../utils/reportGather';
 import { isCoreMode } from '../../core/coreSwitch';
 import { useCoreRuntime } from '../../core/coreRuntime';
-import { coreReportLines, readCoreFacts } from '../../core/coreHealth';
+import { HINTS } from '../../hints';
 import './IssueReporter.css';
 
 /** The slice of the Tauri global bridge this LOCAL-only reveal path consumes. */
@@ -53,7 +53,7 @@ function canRevealLogFile(): boolean {
  * Open the local NDJSON log directory in the OS file browser via the Tauri
  * opener plugin. LOCAL-ONLY — this reveals a folder on disk; nothing is read,
  * copied, or transmitted. Best-effort: swallows errors so a failed reveal never
- * throws into the reporter UI (the clipboard bundle is always available).
+ * throws into the reporter UI.
  */
 async function revealLogFile(): Promise<void> {
     const t = tauriReveal();
@@ -66,14 +66,61 @@ async function revealLogFile(): Promise<void> {
             await t.opener.openPath(dir);
         }
     } catch {
-        // The folder may not exist yet (no faults logged) or the platform may
-        // refuse — the copyable diagnostics bundle is the always-available path.
+        // The folder may not exist yet, or the platform may refuse.
     }
 }
 
-/** The engine's part of a report when the page has no engine to ask. */
-const NOT_CONNECTED = ['- Engine: the core, not connected'];
-const READING = ['- Engine: reading…'];
+/** Where the switches are remembered (this browser only). */
+export const REPORT_PARTS_KEY = 'openjammer:report-parts';
+
+type Kept = Record<ReportPartId, boolean>;
+
+const allParts = (on: boolean): Kept => Object.fromEntries(REPORT_PART_IDS.map((id) => [id, on])) as Kept;
+
+/** The remembered switches; a part never switched is on. */
+function loadKept(): Kept {
+    const kept = allParts(true);
+    try {
+        const saved = JSON.parse(localStorage.getItem(REPORT_PARTS_KEY) ?? '{}') as Record<string, unknown>;
+        for (const id of REPORT_PART_IDS) if (saved[id] === false) kept[id] = false;
+    } catch {
+        // Nothing remembered, or storage refused: every part on.
+    }
+    return kept;
+}
+
+function saveKept(kept: Kept): void {
+    try {
+        localStorage.setItem(REPORT_PARTS_KEY, JSON.stringify(kept));
+    } catch {
+        // Not remembered this time; the switches still work.
+    }
+}
+
+const PART_HINTS: Record<ReportPartId, HintEntry> = {
+    app: HINTS.reportApp,
+    system: HINTS.reportSystem,
+    engine: HINTS.reportEngine,
+    audio: HINTS.reportAudio,
+    midi: HINTS.reportMidi,
+    plugins: HINTS.reportPlugins,
+    kinds: HINTS.reportKinds,
+    patch: HINTS.reportPatch,
+    settings: HINTS.reportSettings,
+    errors: HINTS.reportErrors,
+    log: HINTS.reportLog,
+};
+
+/** What happened to the last Send of a long report. */
+type LongSend = 'copying' | 'copied' | 'failed' | null;
+
+/** What was read for one opening, kept with what it was read for. */
+interface Read {
+    opening: number;
+    session: unknown;
+    status: string;
+    heard: EngineHeard | null;
+}
 
 export function IssueReporter() {
     const [open, setOpen] = useState(false);
@@ -82,14 +129,17 @@ export function IssueReporter() {
     // Each opening reads the engine afresh; a read belongs to one opening.
     const [opening, setOpening] = useState(0);
     const [copied, setCopied] = useState(false);
+    const [kept, setKept] = useState<Kept>(loadKept);
+    const [longSend, setLongSend] = useState<LongSend>(null);
+    const [native, setNative] = useState<{ opening: number; info: NativeInfo } | null>(null);
 
     const entries = useLogStore((s) => s.entries);
 
-    // Opened by the window event (dispatched from About / any report affordance).
     useEffect(() => {
         const onOpen = () => {
             setOpen(true);
             setOpening((n) => n + 1);
+            setLongSend(null);
         };
         window.addEventListener('openjammer:report-issue', onOpen);
         return () => window.removeEventListener('openjammer:report-issue', onOpen);
@@ -97,36 +147,70 @@ export function IssueReporter() {
 
     const close = useCallback(() => setOpen(false), []);
 
-    // The environment snapshot is fixed for the page's lifetime, so capture once.
-    const snapshot = useMemo(() => gatherDiagnostics(), []);
-
-    // On the core the engine's own counts join the snapshot (O7), read from
-    // the local engine each time the reporter opens. Only counts and settings:
-    // no device or plugin names, no paths (see `coreReportLines`).
+    const core = isCoreMode();
     const session = useCoreRuntime((s) => s.binding?.session ?? null);
     const desktopEngine = useCoreRuntime((s) => s.engine);
     const status = useCoreRuntime((s) => s.status);
+    const detail = useCoreRuntime((s) => s.detail);
     // A read is kept with what it was read for: this opening, this session,
     // this connection state. Anything else is an old read, never shown.
-    const [engineSaid, setEngine] = useState<{ opening: number; session: unknown; status: string; lines: string[] } | null>(null);
-    const fresh = engineSaid && engineSaid.opening === opening && engineSaid.session === session && engineSaid.status === status ? engineSaid.lines : null;
-    const reading = isCoreMode() && session !== null && fresh === null;
-    const engine = isCoreMode() ? (session ? (fresh ?? READING) : NOT_CONNECTED) : undefined;
+    const [read, setRead] = useState<Read | null>(null);
+    const fresh = read && read.opening === opening && read.session === session && read.status === status ? read : null;
+    const reading = core && session !== null && fresh === null;
     useEffect(() => {
-        if (!open || !isCoreMode() || !session) return undefined;
+        if (!open || !core || !session) return undefined;
         let alive = true;
-        void readCoreFacts(session, desktopEngine).then((facts) => {
-            if (alive) setEngine({ opening, session, status, lines: coreReportLines(facts) });
+        void readEngineHeard(session).then((heard) => {
+            if (alive) setRead({ opening, session, status, heard });
         });
         return () => {
             alive = false;
         };
-    }, [open, opening, session, status, desktopEngine]);
+    }, [open, core, opening, session, status]);
+    useEffect(() => {
+        if (!open) return undefined;
+        let alive = true;
+        void readNativeInfo().then((info) => {
+            if (alive) setNative({ opening, info });
+        });
+        return () => {
+            alive = false;
+        };
+    }, [open, opening]);
+
+    const parts = useMemo(() => {
+        if (!open) return [];
+        const facts = gatherReportFacts({
+            session,
+            core,
+            status: core && !session ? 'not connected' : status,
+            detail,
+            desktop: desktopEngine,
+            heard: core && session ? (fresh ? fresh.heard : 'reading') : null,
+            native: native?.opening === opening ? native.info : null,
+            logs: entries,
+        });
+        return reportParts(facts);
+    }, [open, opening, core, session, status, detail, desktopEngine, fresh, native, entries]);
 
     const report = useMemo(
-        () => buildIssueReport({ title, whatHappened, snapshot, logs: entries, engine }),
-        [title, whatHappened, snapshot, entries, engine],
+        () => buildIssueReport({ title, whatHappened, parts: parts.filter((p) => kept[p.id]) }),
+        [title, whatHappened, parts, kept],
     );
+
+    const setPart = useCallback((id: ReportPartId, on: boolean) => {
+        setKept((was) => {
+            const next = { ...was, [id]: on };
+            saveKept(next);
+            return next;
+        });
+    }, []);
+    const setAll = useCallback((on: boolean) => {
+        const next = allParts(on);
+        saveKept(next);
+        setKept(next);
+    }, []);
+    const keptCount = REPORT_PART_IDS.filter((id) => kept[id]).length;
 
     const copyReport = useCallback(() => {
         navigator.clipboard?.writeText(report.body).then(
@@ -135,23 +219,42 @@ export function IssueReporter() {
                 window.setTimeout(() => setCopied(false), 1500);
             },
             () => {
-                // Clipboard denied/unavailable — the preview text is selectable.
+                // Clipboard denied: the preview text is selectable.
             },
         );
     }, [report.body]);
 
-    const openIssue = useCallback(() => {
+    const send = useCallback(() => {
+        if (!report.long) {
+            setLongSend(null);
+            window.open(report.url, '_blank', 'noopener,noreferrer');
+            return;
+        }
+        // Too long for the link: the clipboard carries it. The tab opens in
+        // the same click so no popup blocker stops it.
+        const copying = navigator.clipboard?.writeText(report.body);
         window.open(report.url, '_blank', 'noopener,noreferrer');
-    }, [report.url]);
+        if (!copying) {
+            setLongSend('failed');
+            return;
+        }
+        setLongSend('copying');
+        copying.then(
+            () => setLongSend('copied'),
+            () => setLongSend('failed'),
+        );
+    }, [report]);
 
     // Desktop-only: whether the local NDJSON log directory can be revealed.
     const canReveal = useMemo(() => canRevealLogFile(), []);
+
+    const sendHint = reading ? HINTS.reportReading : report.long ? HINTS.reportSendLong : HINTS.reportSend;
 
     return (
         <Modal open={open} onClose={close} ariaLabel="Report a problem" size="lg">
             <PanelHeader
                 title="Report a problem"
-                subtitle="Nothing leaves this device until you press the last button."
+                subtitle="Nothing leaves this device until you press Send."
                 badge={<Chip tone="success">Local only</Chip>}
                 onClose={close}
             />
@@ -170,34 +273,54 @@ export function IssueReporter() {
                     <Textarea
                         value={whatHappened}
                         onChange={(e) => setWhatHappened(e.target.value)}
-                        rows={4}
-                        placeholder="What did you do, and what went wrong? Steps to reproduce help a lot."
+                        rows={3}
+                        placeholder="What did you do, and what went wrong?"
                     />
                 </Field>
 
-                <Callout variant={report.truncated ? 'warning' : 'info'} title="This exact text is what gets posted">
-                    Secrets, home-directory paths and LAN addresses are auto-redacted — read it
-                    through before you send it.
-                    {report.truncated && (
-                        <>
-                            {' '}
-                            The GitHub link carries a shortened log tail; use <strong>Copy
-                            diagnostics</strong> to paste everything.
-                        </>
-                    )}
-                </Callout>
+                <div className="issue-parts" role="group" aria-label="Include in the report">
+                    <div className="issue-parts__all">
+                        <Toggle checked={keptCount === REPORT_PART_IDS.length} onChange={setAll} label="All" hint={HINTS.reportAll} />
+                        <StatusPill status={keptCount === REPORT_PART_IDS.length ? 'ok' : keptCount ? 'info' : 'idle'}>
+                            {keptCount} of {REPORT_PART_IDS.length}
+                        </StatusPill>
+                    </div>
+                    <div className="issue-parts__grid">
+                        {REPORT_PART_IDS.map((id) => (
+                            <Toggle key={id} checked={kept[id]} onChange={(on) => setPart(id, on)} label={REPORT_PART_NAMES[id]} hint={PART_HINTS[id]} />
+                        ))}
+                    </div>
+                </div>
 
-                <CodeBlock maxHeight="320px">{report.body}</CodeBlock>
+                {report.long && (
+                    <Callout
+                        variant={longSend === 'failed' ? 'danger' : longSend === 'copied' ? 'success' : 'warning'}
+                        title={longSend === 'copied' ? 'Copied' : longSend === 'failed' ? 'Could not copy' : 'Too long for a link'}
+                        role="status"
+                    >
+                        {longSend === 'failed'
+                            ? 'Press Copy, then paste it into the issue.'
+                            : longSend === 'copied'
+                              ? 'Paste it into the issue that opened.'
+                              : 'Send copies it; you paste it into the issue.'}
+                    </Callout>
+                )}
+
+                <CodeBlock className="issue-preview" maxHeight="280px" tabIndex={0} aria-label="The report, as it will be sent">
+                    {report.body}
+                </CodeBlock>
             </div>
 
             <footer className="issue-footer">
-                <Button variant="ghost" onClick={copyReport} disabled={reading} title={reading ? 'Reading the engine…' : undefined}>{copied ? 'Copied' : 'Copy diagnostics'}</Button>
+                <Button variant="ghost" onClick={copyReport} disabled={reading} hint={reading ? HINTS.reportReading : HINTS.reportCopy}>
+                    {copied ? 'Copied' : 'Copy'}
+                </Button>
                 {canReveal && (
                     <Button variant="ghost" onClick={() => void revealLogFile()}>Reveal log file</Button>
                 )}
                 <span className="issue-footer__spacer" />
-                <Button variant="primary" onClick={openIssue} disabled={reading} title={reading ? 'Reading the engine…' : undefined}>
-                    Open GitHub issue →
+                <Button variant="primary" onClick={send} disabled={reading} hint={sendHint}>
+                    Send
                 </Button>
             </footer>
         </Modal>

@@ -1,0 +1,372 @@
+/**
+ * The parts of an issue report: everything about the person's setup that can
+ * help find a problem, each as one named part they can leave out.
+ *
+ * Pure: {@link reportParts} turns facts already gathered (`reportGather.ts`)
+ * into lines, and {@link cleanReportText} is run over every line, so what the
+ * preview shows is exactly what is sent. The rule is to say more rather than
+ * less about the setup (device, MIDI and plugin names are in), and never
+ * anything of the person's work or accounts: no keys or tokens, no patch or
+ * song content, no audio, no file contents, no collaborators' names. Paths in
+ * the home folder are written from `~`.
+ */
+
+import type { CoreStatus } from '../core/CoreSession';
+import type { CoreAudio, CoreDevice, CoreInput, CorePlugin } from '../core/coreLive';
+import type { CoreKindCounts, CoreNotesCount } from '../core/coreHealth';
+import type { DesktopEngineStatus } from '../core/desktopEngine';
+import type { LogEntry } from '../store/logStore';
+import { redactText, redactValue } from './redact';
+
+/** The parts, in the order the report gives them. */
+export const REPORT_PART_IDS = ['app', 'system', 'engine', 'audio', 'midi', 'plugins', 'kinds', 'patch', 'settings', 'errors', 'log'] as const;
+
+export type ReportPartId = (typeof REPORT_PART_IDS)[number];
+
+/** Each part's short name: the switch's label and the report's heading. */
+export const REPORT_PART_NAMES: Record<ReportPartId, string> = {
+    app: 'App',
+    system: 'System',
+    engine: 'Engine',
+    audio: 'Audio',
+    midi: 'MIDI',
+    plugins: 'Plugins',
+    kinds: 'Kinds',
+    patch: 'Patch shape',
+    settings: 'Settings',
+    errors: 'Recent errors',
+    log: 'Log',
+};
+
+/** One part as the report gives it. */
+export interface ReportPart {
+    id: ReportPartId;
+    name: string;
+    lines: string[];
+}
+
+/** Recent log entries the Log part carries. */
+export const LOG_TAIL = 80;
+/** Warnings and errors the Recent errors part carries. */
+export const ERROR_TAIL = 20;
+/** Plugins found on the computer listed by name; the rest are counted. */
+export const INSTALLED_LISTED = 150;
+
+/** What the engine answered for this opening of the reporter. */
+export interface EngineHeard {
+    /** `null` when the patch plays on no sound card, or `audio` was not answered. */
+    audio: CoreAudio | null;
+    audioKnown: boolean;
+    input: CoreInput | null;
+    devices: { outputs: CoreDevice[]; inputs: CoreDevice[] } | null;
+    notes: CoreNotesCount | null;
+    /** The patch's plugin nodes, with the plugin's name and format from its kind. */
+    plugins: Array<CorePlugin & { name: string | null; format: string | null }> | null;
+    pluginLatency: number;
+}
+
+/** A plugin found on the computer, from `kinds`. */
+export interface InstalledPlugin {
+    name: string;
+    vendor: string;
+    format: string;
+    installed: boolean;
+}
+
+/** Everything the parts are made from. */
+export interface ReportFacts {
+    app: {
+        version: string;
+        build: string | null;
+        channel: 'dev' | 'canary' | 'stable';
+        desktop: boolean;
+        /** The engine is the core (`oj serve`); otherwise the browser's own. */
+        core: boolean;
+        executor: string;
+        installKind: string | null;
+        updateChannel: string | null;
+    };
+    system: {
+        os: string;
+        arch: string | null;
+        userAgent: string;
+        crossOriginIsolated: boolean;
+        cores: number | null;
+        memoryGb: number | null;
+        language: string | null;
+    };
+    engine: {
+        /** The core's connection (`not connected` when the page has no session); `null` on the browser's engine. */
+        status: CoreStatus | 'not connected' | null;
+        protocol: number;
+        detail?: string;
+        desktop?: DesktopEngineStatus;
+        health: { state: string; reason: string };
+    };
+    /** `'reading'` while this opening's read is out; `null` when there is no engine to ask. */
+    heard: EngineHeard | 'reading' | null;
+    /** On the browser's engine: what it measures. */
+    browserAudio?: { running: boolean; device: string | null; usb: boolean; rate: number; outputMs: number; roundTripMs: number; bufferFrames: number | null };
+    /** On the browser's engine: the MIDI inputs the browser sees. */
+    browserMidi?: string[];
+    kinds: CoreKindCounts | null;
+    installed: InstalledPlugin[];
+    patch: { nodes: number; wires: number; used: Array<[kind: string, count: number]>; ownNodes: number } | null;
+    settings: {
+        lowLatency: boolean;
+        lowLatencyChosen: boolean;
+        latencyHint: string | null;
+        chosenLatencyMs: number | null;
+        chosenRate: number | null;
+        chosenOutput: string | null;
+        chosenInput: string | null;
+        keyboardMode: number;
+    };
+    errors: {
+        pluginFaults: Array<{ pluginName: string; kind: string; count: number }>;
+        toasts: Array<{ type: string; text: string }>;
+    };
+    logs: readonly LogEntry[];
+}
+
+/**
+ * Write a path in the home folder from `~`: `/home/alice/x`, `/Users/alice/x`
+ * and `C:\Users\alice\x` become `~/x` and `~\x`.
+ */
+export function homeAsTilde(text: string): string {
+    return text
+        .replace(/[A-Za-z]:\\Users\\[^\\/\s"'<>|]+/g, '~')
+        .replace(/\/(?:Users|home)\/[^/\s"'<>|]+/g, '~');
+}
+
+/** What every line of a report goes through: home paths from `~`, then the redactor (keys, tokens, LAN addresses). */
+export function cleanReportText(text: string): string {
+    return redactText(homeAsTilde(text));
+}
+
+const ms = (value: number) => `${value.toFixed(1)} ms`;
+const yes = (value: boolean) => (value ? 'yes' : 'no');
+const quoted = (name: string) => `“${name}”`;
+
+/** One log entry as a line. */
+export function formatLogEntry(e: LogEntry): string {
+    const ts = new Date(e.ts).toISOString().slice(11, 23);
+    const fields = e.fields !== undefined ? ` ${JSON.stringify(redactValue(e.fields))}` : '';
+    const corr = e.corr !== undefined ? ` #${e.corr}` : '';
+    return `${ts} ${e.level.padEnd(5)} ${e.scope}: ${e.message}${fields}${corr}`;
+}
+
+const READING = ['- Reading the engine…'];
+
+function appLines(f: ReportFacts): string[] {
+    const a = f.app;
+    return [
+        `- OpenJammer: ${a.version} (${a.channel})${a.build ? `, build ${a.build}` : ''}`,
+        `- Runs as: ${a.desktop ? 'desktop app' : 'browser page'}${a.installKind ? ` (${a.installKind})` : ''}`,
+        `- Engine: ${a.core ? 'the core' : 'the browser engine'}; executor ${a.executor}`,
+        ...(a.updateChannel ? [`- Update channel: ${a.updateChannel}`] : []),
+    ];
+}
+
+function systemLines(f: ReportFacts): string[] {
+    const s = f.system;
+    return [
+        `- OS: ${s.os}${s.arch ? `, ${s.arch}` : ''}`,
+        ...(s.cores ? [`- CPU threads: ${s.cores}`] : []),
+        ...(s.memoryGb ? [`- Memory: at least ${s.memoryGb} GB`] : []),
+        ...(s.language ? [`- Language: ${s.language}`] : []),
+        `- Cross-origin isolated: ${s.crossOriginIsolated}`,
+        `- User agent: ${s.userAgent}`,
+    ];
+}
+
+function engineLines(f: ReportFacts): string[] {
+    const e = f.engine;
+    if (e.status === null) return [`- Engine: the browser engine, ${e.health.state.toLowerCase()}${e.health.reason ? ` (${e.health.reason})` : ''}`];
+    const lines = [e.status === 'not connected' ? '- Engine: the core, not connected' : `- Engine: the core, protocol ${e.protocol}, ${e.status}${e.detail ? ` (${e.detail})` : ''}`];
+    const d = e.desktop;
+    if (d) {
+        const more =
+            d.state === 'running'
+                ? `, restarted ${d.restarts} times since it last ran well`
+                : d.state === 'gave-up'
+                  ? `, gave up after ${d.attempts} restarts`
+                  : d.state === 'restarting'
+                    ? `, attempt ${d.attempt} of ${d.maxAttempts}`
+                    : '';
+        const safe = (d.state === 'running' || d.state === 'gave-up') && d.safe ? ', Safe Mode' : '';
+        lines.push(`- Desktop engine: ${d.state}${more}${safe}`);
+    }
+    if (f.heard === 'reading') lines.push('- Engine: reading…');
+    return lines;
+}
+
+function deviceList(label: string, devices: CoreDevice[]): string[] {
+    if (!devices.length) return [`- ${label}: none found`];
+    return [
+        `- ${label}:`,
+        ...devices.map((d) => `  - ${quoted(d.name)}${d.current ? ' (in use)' : ''}${d.isDefault ? ' (default)' : ''}, ${d.channels} ch, ${d.rate} Hz`),
+    ];
+}
+
+function audioLines(f: ReportFacts): string[] {
+    if (f.heard === 'reading') return READING;
+    if (f.heard) {
+        const { audio, input, devices } = f.heard;
+        const lines: string[] = [];
+        if (audio && audio.device !== 'null') {
+            lines.push(
+                `- Output: ${quoted(audio.device)}, ${audio.rate} Hz, ${audio.channels} channels`,
+                `- Buffer: ${audio.period} frames a period, ${audio.ahead} frames ahead`,
+                `- Latency: ${ms(audio.latencyMs)}${audio.askedMs !== null ? ` (asked ${ms(audio.askedMs)})` : ''}`,
+            );
+        } else if (audio) {
+            lines.push(`- Output: none (the null device), ${audio.rate} Hz, ${ms(audio.latencyMs)}`);
+        } else {
+            lines.push(f.heard.audioKnown ? '- Output: no sound card' : '- Output: the engine did not say');
+        }
+        if (input) {
+            lines.push(`- Input: ${quoted(input.device)}, ${input.rate} Hz, ${input.channels} channels, ${ms(input.latencyMs)}, ${input.dropped} frames dropped`);
+            if (audio) lines.push(`- Round trip: ${ms(audio.latencyMs + input.latencyMs)}`);
+        } else if (f.heard.audioKnown) {
+            lines.push('- Input: none open');
+        }
+        if (audio) {
+            const silentMs = audio.rate ? (audio.silent / audio.rate) * 1000 : 0;
+            lines.push(
+                `- Dropouts: ${audio.underruns} (${ms(silentMs)} of silence, longest ${audio.longest} frames); longest request ${ms(audio.heldMs)}`,
+                `- Muted: ${yes(audio.muted)}; sounding: ${audio.sounding === null ? 'unknown' : yes(audio.sounding)}; recording ${audio.recording}; transports rolling ${audio.rolling}`,
+            );
+        }
+        if (devices) lines.push(...deviceList('Outputs found', devices.outputs), ...deviceList('Inputs found', devices.inputs));
+        return lines;
+    }
+    if (f.browserAudio) {
+        const b = f.browserAudio;
+        return [
+            `- Output: ${b.device ? quoted(b.device) : 'the browser default'}${b.usb ? ' (USB interface)' : ''}, ${b.rate} Hz, ${b.running ? 'running' : 'not running'}`,
+            `- Latency: ${ms(b.outputMs)} out, ${ms(b.roundTripMs)} round trip`,
+            `- Buffer: ${b.bufferFrames === null ? 'the device period' : `${b.bufferFrames} frames`}`,
+        ];
+    }
+    return ['- No engine to ask'];
+}
+
+function midiLines(f: ReportFacts): string[] {
+    if (f.heard === 'reading') return READING;
+    if (f.heard) {
+        const n = f.heard.notes;
+        if (!n) return ['- The engine did not say'];
+        const names = n.midiNames ?? [];
+        return [
+            `- Inputs found: ${n.midiInputs}`,
+            ...names.map((name) => `  - ${quoted(name)}`),
+            `- Notes: ${n.taken} taken, ${n.late} late (at most ${ms(n.mostLateMs)}), ${n.waiting} waiting`,
+        ];
+    }
+    if (f.browserMidi) return [`- Inputs found: ${f.browserMidi.length}`, ...f.browserMidi.map((name) => `  - ${quoted(name)}`)];
+    return ['- No engine to ask'];
+}
+
+function pluginLines(f: ReportFacts): string[] {
+    const lines: string[] = [];
+    if (f.heard === 'reading') lines.push(...READING);
+    else if (f.heard?.plugins) {
+        const nodes = f.heard.plugins;
+        lines.push(`- In the patch: ${nodes.length}${nodes.length ? `; patch latency ${f.heard.pluginLatency} frames` : ''}`);
+        for (const p of nodes) {
+            const name = p.name ?? p.kind;
+            const why = p.state === 'stopped' || p.state === 'missing' || p.state === 'held' ? (p.said && p.said !== name ? `: ${p.said}` : '') : '';
+            lines.push(`  - ${quoted(name)}${p.format ? ` (${p.format})` : ''}: ${p.state}${why}; latency ${p.latency} frames, ${p.late} late blocks${p.confined ? ', confined' : ''}`);
+        }
+    } else if (f.heard) {
+        lines.push('- In the patch: the engine did not say');
+    } else if (!f.app.core) {
+        lines.push('- The browser engine hosts no plugins');
+    }
+    if (f.installed.length) {
+        const byFormat = new Map<string, number>();
+        for (const p of f.installed) byFormat.set(p.format, (byFormat.get(p.format) ?? 0) + 1);
+        const formats = [...byFormat].map(([format, count]) => `${format} ${count}`).join(', ');
+        lines.push(`- Found on this computer: ${f.installed.length} (${formats})`);
+        for (const p of f.installed.slice(0, INSTALLED_LISTED)) {
+            lines.push(`  - ${quoted(p.name)}${p.vendor ? ` by ${p.vendor}` : ''} (${p.format})${p.installed ? '' : ', missing'}`);
+        }
+        if (f.installed.length > INSTALLED_LISTED) lines.push(`  - and ${f.installed.length - INSTALLED_LISTED} more`);
+    } else if (f.app.core && f.kinds) {
+        lines.push('- Found on this computer: none');
+    }
+    return lines.length ? lines : ['- None'];
+}
+
+function kindLines(f: ReportFacts): string[] {
+    const lines: string[] = [];
+    if (f.kinds) lines.push(`- Offered: ${f.kinds.shipped} shipped, ${f.kinds.plugins} plugin kinds, ${f.kinds.other} others`);
+    if (f.patch?.used.length) {
+        lines.push('- In use:');
+        for (const [kind, count] of f.patch.used) lines.push(`  - ${kind} ×${count}`);
+    }
+    if (f.patch?.ownNodes) lines.push(`  - kinds of your own ×${f.patch.ownNodes}`);
+    return lines.length ? lines : ['- Not known yet'];
+}
+
+function patchLines(f: ReportFacts): string[] {
+    const p = f.patch;
+    if (!p) return ['- No patch open'];
+    return [`- Nodes: ${p.nodes}`, `- Wires: ${p.wires}`, `- Kinds used: ${p.used.length + (p.ownNodes ? 1 : 0)}`];
+}
+
+function settingsLines(f: ReportFacts): string[] {
+    const s = f.settings;
+    return [
+        `- Low latency: ${s.lowLatency ? 'on' : 'off'}${s.lowLatencyChosen ? ' (chosen)' : ''}`,
+        ...(s.latencyHint ? [`- Browser latency hint: ${s.latencyHint}`] : []),
+        ...(f.app.desktop && f.app.core
+            ? [
+                  `- Chosen latency: ${s.chosenLatencyMs === null ? 'the engine default' : `${s.chosenLatencyMs} ms`}`,
+                  `- Chosen rate: ${s.chosenRate === null ? 'the device’s own' : `${s.chosenRate} Hz`}`,
+                  `- Chosen output: ${s.chosenOutput === null ? 'the default' : quoted(s.chosenOutput)}`,
+                  `- Chosen input: ${s.chosenInput === null ? 'none' : quoted(s.chosenInput)}`,
+              ]
+            : []),
+        `- Keyboard mode: ${s.keyboardMode === 1 ? '1 (editing)' : `${s.keyboardMode} (playing a keyboard)`}`,
+    ];
+}
+
+function errorLines(f: ReportFacts): string[] {
+    const lines: string[] = [];
+    const d = f.engine.desktop;
+    if (d && (d.state === 'restarting' || d.state === 'gave-up')) lines.push(`- Engine ${d.state === 'gave-up' ? 'gave up' : 'restarting'}: ${d.reason}`);
+    if (f.engine.status === null && (f.engine.health.state === 'DEAD' || f.engine.health.state === 'DEGRADED')) {
+        lines.push(`- Engine ${f.engine.health.state.toLowerCase()}: ${f.engine.health.reason || 'no reason given'}`);
+    }
+    for (const fault of f.errors.pluginFaults) lines.push(`- Plugin ${quoted(fault.pluginName)}: ${fault.kind} ×${fault.count}`);
+    for (const toast of f.errors.toasts) lines.push(`- Shown (${toast.type}): ${toast.text}`);
+    const logged = f.logs.filter((e) => e.level === 'Error' || e.level === 'Warn').slice(-ERROR_TAIL);
+    for (const e of logged) lines.push(`- ${formatLogEntry(e)}`);
+    return lines.length ? lines : ['- None'];
+}
+
+function logLines(f: ReportFacts): string[] {
+    const tail = f.logs.slice(-LOG_TAIL);
+    return ['```', ...(tail.length ? tail.map(formatLogEntry) : ['(no log entries)']), '```'];
+}
+
+const BUILDERS: Record<ReportPartId, (f: ReportFacts) => string[]> = {
+    app: appLines,
+    system: systemLines,
+    engine: engineLines,
+    audio: audioLines,
+    midi: midiLines,
+    plugins: pluginLines,
+    kinds: kindLines,
+    patch: patchLines,
+    settings: settingsLines,
+    errors: errorLines,
+    log: logLines,
+};
+
+/** Every part, its lines cleaned ({@link cleanReportText}). */
+export function reportParts(facts: ReportFacts): ReportPart[] {
+    return REPORT_PART_IDS.map((id) => ({ id, name: REPORT_PART_NAMES[id], lines: BUILDERS[id](facts).map(cleanReportText) }));
+}

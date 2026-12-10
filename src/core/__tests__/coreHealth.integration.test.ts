@@ -14,7 +14,9 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { CoreSession } from '../CoreSession';
-import { coreHealthView, coreReportLines, readCoreFacts } from '../coreHealth';
+import { coreHealthView, readCoreFacts } from '../coreHealth';
+import { gatherReportFacts, readEngineHeard } from '../../utils/reportGather';
+import { reportParts } from '../../utils/reportParts';
 import { coreAudioCheck, coreExternalDevices, coreLatencyInfo } from '../coreGuideChecks';
 import { NodeSocket } from './nodeSocket';
 import { engineEnv, OJ, skipWithoutOj } from './ojBinary';
@@ -91,9 +93,12 @@ describe.skipIf(SKIP)('the diagnostic panels on a real engine in Safe Mode', () 
 
         const view = coreHealthView(facts, 'test');
         expect(view.rows.find((r) => r.label === 'Plugins')).toMatchObject({ value: '1 held back', status: 'warn' });
-        const report = coreReportLines(facts).join('\n');
-        expect(report).toContain('held back 1');
-        expect(report).not.toContain('Test Gain');
+        // The report names the plugin and its state, and no path of the computer's.
+        const heard = await readEngineHeard(session);
+        expect(heard?.plugins).toEqual([expect.objectContaining({ state: 'held', name: 'Test Gain', format: 'clap' })]);
+        const facts2 = gatherReportFacts({ session, core: true, status: 'live', heard, native: null, logs: [] });
+        const report = reportParts(facts2).flatMap((p) => p.lines).join('\n');
+        expect(report).toContain('“Test Gain” (clap): held');
         expect(report).not.toContain(dir);
     });
 

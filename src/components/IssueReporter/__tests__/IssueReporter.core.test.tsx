@@ -1,7 +1,7 @@
 /**
- * The issue reporter on the core (O7): the engine's counts and settings join
- * the snapshot, and nothing more about the computer than before: no device,
- * MIDI input or plugin names, no paths. Nothing is sent by opening it.
+ * The issue reporter on the core: the engine's answers fill the Audio, MIDI
+ * and Plugins parts, by name, with no path, patch content or collaborator.
+ * Each opening reads afresh. Nothing is sent by opening it.
  */
 
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -22,8 +22,10 @@ afterEach(() => {
 });
 
 describe('IssueReporter on the core', () => {
-    it('adds the engine’s counts, and no names or paths', async () => {
+    it('names the setup’s devices and plugins, and no path, patch or collaborator', async () => {
         const engine = diagnosticEngine();
+        const base = engine.reply!;
+        engine.reply = (line) => (line === 'devices' ? ['output "Scarlett 2i2 USB" default=no current=yes channels=2 rate=48000 rates=48000', 'input "Built-in Mic" default=yes current=no channels=1 rate=48000 rates=48000'] : base(line));
         const session = await connectAsPage(engine, { state: 'running', patch: '/home/alice/Documents/OpenJammer/Secret Song/Secret Song.oj', door: { url: 'ws://fake', word: 'w' }, pid: 3, restarts: 1, safe: false });
         const opened = vi.spyOn(window, 'open').mockImplementation(() => null);
         render(<IssueReporter />);
@@ -31,20 +33,22 @@ describe('IssueReporter on the core', () => {
             fireEvent(window, new CustomEvent('openjammer:report-issue'));
         });
         const preview = () => document.querySelector('.oj-code')?.textContent ?? '';
-        await waitFor(() => expect(preview()).toContain('## Engine'));
+        await waitFor(() => expect(preview()).toContain('- Dropouts: 2 '));
         const body = preview();
         expect(body).toContain('- Engine: the core, protocol 1, live');
         expect(body).toContain('- Desktop engine: running, restarted 1 times since it last ran well');
-        expect(body).toContain('- Sound: a sound card, 48000 Hz, 2 channels, period 256 frames, 10.0 ms ahead (asked 10.0 ms), muted no');
-        expect(body).toContain('- Dropouts: 2 (480 frames of silence, longest 240 frames); longest request 1.5 ms');
-        expect(body).toContain('- Notes: 12 taken, 1 late (at most 2.5 ms), 0 waiting; MIDI inputs found: 1');
-        expect(body).toContain('- Plugin nodes: 1 (running 1, starting 0, stopped 0, missing 0, held back 0); late blocks 0; confined 1; patch latency 0 frames');
-        expect(body).toContain('- Kinds: 0 shipped, 0 plugin kinds, 1 others');
-        for (const secret of ['Scarlett', 'Alice', 'alice', 'Secret Synth', 'Secret Song', 'Maker', '/home/']) expect(body).not.toContain(secret);
-        // Opening it sends nothing anywhere: only the local engine was asked, and only to read.
+        expect(body).toContain('- Output: “Scarlett 2i2 USB”, 48000 Hz, 2 channels');
+        expect(body).toContain('  - “Built-in Mic” (default), 1 ch, 48000 Hz');
+        expect(body).toContain('  - “Alice’s Keyboard”');
+        expect(body).toContain('- Notes: 12 taken, 1 late (at most 2.5 ms), 0 waiting');
+        expect(body).toContain('  - “Secret Synth (Maker)” (clap): running; latency 0 frames, 0 late blocks, confined');
+        expect(body).toContain('- Offered: 0 shipped, 0 plugin kinds, 1 others');
+        for (const secret of ['Secret Song', '/home/', 'Documents']) expect(body).not.toContain(secret);
+        // Opening it sends nothing anywhere: only the local engine was asked,
+        // only to read, and never who else is here.
         expect(opened).not.toHaveBeenCalled();
         const asked = engine.heard.map((h) => h.line).filter((l) => !l.startsWith('hello'));
-        expect(new Set(asked)).toEqual(new Set(['patch', 'layout', 'kinds', 'audio', 'plugins', 'notes']));
+        expect(new Set(asked)).toEqual(new Set(['patch', 'layout', 'kinds', 'audio', 'plugins', 'notes', 'devices']));
         session.close();
     });
 
@@ -74,8 +78,8 @@ describe('IssueReporter on the core', () => {
         // Until this opening's read is in, the old one is neither shown nor exportable.
         expect(preview()).not.toContain('- Dropouts: 2 ');
         expect(preview()).toContain('- Engine: reading…');
-        expect(screen.getByRole('button', { name: 'Copy diagnostics' })).toBeDisabled();
-        expect(screen.getByRole('button', { name: /Open GitHub issue/ })).toBeDisabled();
+        expect(screen.getByRole('button', { name: 'Copy' })).toBeDisabled();
+        expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
         await waitFor(() => expect(waiting.length).toBeGreaterThan(0));
         expect(preview()).toContain('- Engine: reading…');
         act(() => {
@@ -83,7 +87,7 @@ describe('IssueReporter on the core', () => {
             for (const take of waiting.splice(0)) take();
         });
         await waitFor(() => expect(preview()).toContain('- Dropouts: 5 '));
-        expect(screen.getByRole('button', { name: 'Copy diagnostics' })).not.toBeDisabled();
+        expect(screen.getByRole('button', { name: 'Copy' })).not.toBeDisabled();
         session.close();
     });
 

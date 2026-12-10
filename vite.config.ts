@@ -9,6 +9,7 @@ import { VitePWA } from 'vite-plugin-pwa'
 import wasm from 'vite-plugin-wasm'
 import topLevelAwait from 'vite-plugin-top-level-await'
 import { createSocket, type RemoteInfo } from 'node:dgram'
+import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
@@ -31,6 +32,18 @@ process.env.BROWSERSLIST_IGNORE_OLD_DATA ??= '1'
 const pkgVersion = JSON.parse(
   readFileSync(new URL('./package.json', import.meta.url), 'utf8'),
 ).version as string
+
+// The commit the build is made from, for the issue reporter's App part. The
+// CI's own variable first, git second, nothing when neither is there.
+function buildCommit(): string {
+  const fromCi = process.env.VERCEL_GIT_COMMIT_SHA ?? process.env.GITHUB_SHA
+  if (fromCi) return fromCi.slice(0, 10)
+  try {
+    return execFileSync('git', ['rev-parse', '--short=10', 'HEAD'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
+  } catch {
+    return ''
+  }
+}
 
 // Serve the static /download page for BOTH `/download` and `/download/` in the
 // dev + preview servers. Vite's SPA fallback otherwise serves the app shell for
@@ -146,6 +159,7 @@ function serveE2ELoopbackStun(): Plugin {
 export default defineConfig({
   define: {
     __APP_VERSION__: JSON.stringify(pkgVersion),
+    __APP_BUILD__: JSON.stringify(buildCommit()),
   },
   plugins: [
     serveE2ELoopbackStun(),

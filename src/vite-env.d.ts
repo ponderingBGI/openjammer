@@ -7,6 +7,12 @@
  */
 declare const __APP_VERSION__: string;
 
+/**
+ * The commit the app was built from (short), via the `__APP_BUILD__` define in
+ * `vite.config.ts`; empty when the build had no git. Undefined under vitest.
+ */
+declare const __APP_BUILD__: string;
+
 /** App-specific Vite env vars. */
 interface ImportMetaEnv {
   /** Selects the ojcore transport: 'ojcore-native' or 'ojcore-wasm'. */
