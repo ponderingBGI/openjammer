@@ -12,6 +12,8 @@ import { useLowLatencyGuide } from '../../../store/guideStore';
 import { CORE_AUDIO, connectAsPage, diagnosticEngine } from '../../../core/__tests__/diagnosticEngine';
 import { _resetCoreModeForTests } from '../../../core/coreSwitch';
 import { useCoreRuntime } from '../../../core/coreRuntime';
+import { getHintState, resetHints } from '@openjammer/oj-ui';
+import { readFileSync } from 'node:fs';
 
 beforeEach(() => _resetCoreModeForTests(true));
 afterEach(() => {
@@ -105,6 +107,26 @@ describe('the low-latency guide on the core', () => {
         await waitFor(() => expect(row('Sound').text).toBe('Not played yet'));
         expect(row('Sound').status).toMatch(/idle/);
         unplayed.close();
+    });
+
+    it('lets a long device name shrink to fit, its full name in the pill’s hint', async () => {
+        const session = await connectAsPage(usbEngine());
+        openGuide();
+        await waitFor(() => expect(row('Interface').text).toBe('Scarlett 2i2 USB'));
+        const pill = screen.getByText('Interface').closest('li')!.querySelector('[data-status]') as HTMLElement;
+        fireEvent.pointerEnter(pill, { pointerType: 'mouse' });
+        expect(getHintState().target?.hint).toBe('Scarlett 2i2 USB');
+        // A screen reader reads the pill's whole text already: the hint is not said twice.
+        expect(pill.getAttribute('aria-describedby')).toBeNull();
+        fireEvent.pointerLeave(pill);
+        resetHints();
+        // The row lets the pill give way, and keeps the label whole (jsdom loads no CSS).
+        const css = readFileSync('src/components/Guides/Guide.css', 'utf8');
+        const pillRule = /\.llg-row > \.oj-status-pill\s*\{([^}]*)\}/.exec(css)?.[1] ?? '';
+        expect(pillRule).toMatch(/min-width:\s*0/);
+        expect(pillRule).toMatch(/flex-shrink:\s*1/);
+        expect(/\.llg-row__label\s*\{([^}]*)\}/.exec(css)?.[1]).toMatch(/flex-shrink:\s*0/);
+        session.close();
     });
 
     it('looks again once the engine answers, when opened before it did', async () => {

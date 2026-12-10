@@ -85,9 +85,17 @@
 }
 
 .llg-row__label {
+  flex-shrink: 0;
   font-weight: 500;
   color: var(--text-primary);
   border-radius: var(--radius-sm);
+}
+
+/* A long device name gives way to the label: the pill shrinks and ends in an ellipsis; its hint holds the full name. */
+.llg-row > .oj-status-pill {
+  display: block;
+  min-width: 0;
+  flex-shrink: 1;
 }
 
 .llg-row__label:focus-visible {

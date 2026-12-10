@@ -38,10 +38,11 @@ import { HINTS } from '../../../hints';
 import { lowLatencyDocsUrl } from './docsLink';
 import '../Guide.css';
 
-/** One check's state: its pill's words and tint. */
+/** One check's state: its pill's words and tint. `named`: the words are a device's name, which may be cut short. */
 interface Shown {
   status: StatusPillStatus;
   text: string;
+  named?: true;
 }
 
 const CHECKING: Shown = { status: 'idle', text: 'Checking…' };
@@ -59,7 +60,7 @@ function soundShown(core: boolean, result: CoreAudioCheck): Shown {
 }
 
 function interfaceShown(devices: AudioDeviceInfo[]): Shown {
-  return devices.length ? { status: 'ok', text: devices[0]!.label } : { status: 'warn', text: 'None found' };
+  return devices.length ? { status: 'ok', text: devices[0]!.label, named: true } : { status: 'warn', text: 'None found' };
 }
 
 export function LowLatencyGuide() {
@@ -167,7 +168,7 @@ export function LowLatencyGuide() {
   );
 }
 
-/** One check: its name (its hint on hover and keyboard focus) and its state as a tinted pill. */
+/** One check: its name (its hint on hover and keyboard focus) and its state as a tinted pill, which a long device name cannot push out of the row. */
 function Row({ label, hint, shown }: { label: string; hint: HintEntry; shown: Shown }) {
   return (
     <li className="llg-row">
@@ -176,7 +177,14 @@ function Row({ label, hint, shown }: { label: string; hint: HintEntry; shown: Sh
           {label}
         </span>
       </Hint>
-      <StatusPill status={shown.status}>{shown.text}</StatusPill>
+      {shown.named ? (
+        // The full name on hover; a screen reader already reads it whole.
+        <Hint hint={shown.text} describe={false}>
+          <StatusPill status={shown.status}>{shown.text}</StatusPill>
+        </Hint>
+      ) : (
+        <StatusPill status={shown.status}>{shown.text}</StatusPill>
+      )}
     </li>
   );
 }
