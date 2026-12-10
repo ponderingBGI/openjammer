@@ -113,7 +113,8 @@ export function readIndex(text: string): WebIndex {
  */
 export function reachesOutside(manifest: string): string | null {
     for (const line of manifest.split('\n')) {
-        const words = line.trim().split(/\s+/);
+        // Rust's whitespace (which the manifest's reader splits on) is `\s` and U+0085.
+        const words = line.split(/[\s\u0085]+/).filter(Boolean);
         if (words[0] === 'worker') return 'it runs a worker program';
         if (words[0] === 'needs') return `it needs ${words.slice(1).join(' ') || 'something outside itself'}`;
     }

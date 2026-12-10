@@ -52,6 +52,9 @@ describe('kinds that reach outside', () => {
         expect(reachesOutside('kind audio.saw\nin freq value default=220\nout audio stream')).toBeNull();
         expect(reachesOutside('kind picture.openai\nclock job\nworker python3 -B worker.py\nneeds net')).toBe('it runs a worker program');
         expect(reachesOutside('kind x.y\n  needs net\nout v value')).toBe('it needs net');
+        // Whitespace as the manifest's own reader (Rust) has it, U+0085 too.
+        expect(reachesOutside('kind x.y\n\u0085needs\u0085net\nout v value')).toBe('it needs net');
+        expect(reachesOutside('kind x.y\n\u0085worker python3 w.py')).toBe('it runs a worker program');
         expect(reachesOutside('kind x.y\nneeds env OPENAI_API_KEY')).toBe('it needs env OPENAI_API_KEY');
         // A word inside a line is not a statement.
         expect(reachesOutside('kind x.y\nin needs value default=0')).toBeNull();
