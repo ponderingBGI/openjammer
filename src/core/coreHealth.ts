@@ -166,6 +166,10 @@ export function coreHealthView(facts: CoreFacts, version: string): { verdict: He
     const safe = inSafeMode(facts.engine);
     const latency = audio ? audio.latencyMs : 0;
     const classification = classifyLatency(latency);
+    // What a player hears is the round trip when a sound input is open: the
+    // verdict judges that, the Latency row the output alone.
+    const heard = audio && input ? audio.latencyMs + input.latencyMs : latency;
+    const heardClass = classifyLatency(heard);
     const plugins = facts.plugins ? pluginSummary(facts.plugins) : null;
     const rows: HealthRow[] = [];
 
@@ -238,11 +242,11 @@ export function coreHealthView(facts: CoreFacts, version: string): { verdict: He
                 detail: 'Choose an output in Settings → Audio to hear it.',
             };
         }
-        const latencyHealth = latencyStatus(classification);
+        const latencyHealth = latencyStatus(heardClass);
         if (latencyHealth === 'bad') {
             return {
                 variant: 'danger',
-                title: `${Math.round(latency)} ms is too much to play against`,
+                title: `${Math.round(heard)} ms is too much to play against`,
                 subtitle: 'Running, but the delay is audible.',
                 detail: 'Turn on Low latency in Settings → Audio, use wired headphones, and prefer a USB interface.',
             };
@@ -275,7 +279,7 @@ export function coreHealthView(facts: CoreFacts, version: string): { verdict: He
         }
         return {
             variant: 'success',
-            title: `${Math.round(latency)} ms — tight enough to play`,
+            title: `${Math.round(heard)} ms — tight enough to play`,
             subtitle: 'Everything the engine reports says this is healthy.',
             detail: 'Nothing needs fixing. The rows below are what the engine says.',
         };

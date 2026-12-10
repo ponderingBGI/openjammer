@@ -24,6 +24,15 @@ describe('the core’s health in words', () => {
         expect(coreHealthView(facts({ audio: fine }), '1.0').verdict.variant).toBe('success');
     });
 
+    it('judges the round trip when a sound input is open, and keeps the output row', () => {
+        const fine = parseAudioLine(CORE_AUDIO.replace('underruns=2', 'underruns=0'))!;
+        const input = { device: 'Mic', rate: 48000, channels: 1, latencyMs: 40, taken: 0, dropped: 0 };
+        const view = coreHealthView(facts({ audio: fine, input }), '1.0');
+        expect(view.verdict).toMatchObject({ variant: 'danger', title: '50 ms is too much to play against' });
+        expect(view.rows.find((r) => r.label === 'Latency')).toMatchObject({ value: '10 ms (excellent)' });
+        expect(view.rows.find((r) => r.label === 'Round trip')).toMatchObject({ value: '50 ms' });
+    });
+
     it('says a stopped plugin, and a patch served with no card', () => {
         const fine = parseAudioLine(CORE_AUDIO.replace('underruns=2', 'underruns=0'))!;
         const stopped = { node: 'g', kind: 'clap.x', state: 'stopped' as const, latency: 0, late: 0, editor: false, confined: true, said: 'its host ended' };

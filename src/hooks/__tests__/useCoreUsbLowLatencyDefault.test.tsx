@@ -11,7 +11,7 @@ import { useAudioStore } from '../../store/audioStore';
 import { useCoreLive } from '../../core/coreLiveStore';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { _resetCoreModeForTests } from '../../core/coreSwitch';
-import { _resetCoreAudioSettings } from '../../core/coreAudioSettings';
+import { ENGINE_LATENCY_MS, LOW_LATENCY_MS, _resetCoreAudioSettings, nextChoice } from '../../core/coreAudioSettings';
 import { CORE_AUDIO, connectAsPage, diagnosticEngine } from '../../core/__tests__/diagnosticEngine';
 
 const at = (changes: string): CoreAudio => {
@@ -49,6 +49,14 @@ describe('the USB low-latency default on the core', () => {
         expect(shouldDefaultToLowLatency(at('latency_ms=10.0 asked_ms=10.0'), false, null, none)).toBe(false);
         expect(shouldDefaultToLowLatency(at('device="Built-in Speakers" latency_ms=40.0 asked_ms=40.0'), false, null, none)).toBe(false);
         expect(shouldDefaultToLowLatency(null, false, null, none)).toBe(false);
+    });
+
+    it('keeps an opt-out across launches: Low latency off and Balanced is a choice', () => {
+        // This launch the player turned Low latency off and applied Balanced
+        // (40 ms, the engine's default); the desktop app remembers the choice.
+        const remembered = nextChoice(nextChoice({ device: 'Scarlett 2i2 USB' }, 'latency', LOW_LATENCY_MS), 'latency', ENGINE_LATENCY_MS);
+        // Next launch: nothing chosen this session, nothing tried yet.
+        expect(shouldDefaultToLowLatency(at('latency_ms=40.0 asked_ms=40.0'), false, remembered, new Set())).toBe(false);
     });
 
     it('asks the engine for Low latency once for a USB interface', async () => {
