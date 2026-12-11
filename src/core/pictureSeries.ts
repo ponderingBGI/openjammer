@@ -9,10 +9,19 @@
  *   from Make, and each next take follows a `done` of the row's own node and
  *   is pressed (`make <node>`) like Make, never left to run by itself.
  * - **Stop** ends the row: the job running is stopped (`cancel`) and nothing
- *   more is asked.
+ *   more is asked. A press not answered yet when Stop comes (Make, before
+ *   the row knows its node; a next take, whose press may still be on its way
+ *   behind its edit, where a `cancel` now would overtake it) is stopped too,
+ *   once it is answered: a Stop never leaves a job running.
  * - **A failure** ends the row: what failed stays said by the card's pill.
  * - A job's end heard before the row knows its node (Make made the node) is
  *   kept and read once it does.
+ * - **A press that replaces a running job** (Enter with new words while it
+ *   runs): the engine ends the job it replaces (`stopped`, or its own end
+ *   just before), begins the new one, and only then answers the press. So of
+ *   what was heard before the answer, what came before the new job began is
+ *   the replaced job's, not the row's; with no beginning heard (the new job
+ *   could not begin, or a kept result answered), only the first end is.
  *
  * No React: `StudioSurface` holds one per screen and draws {@link SeriesState}.
  */
@@ -36,6 +45,8 @@ export interface SeriesState {
 export interface SeriesDeps {
     /** Told when a node's job ends (`CoreJobs.onEnd`). */
     onEnd: (listener: (node: string, end: JobEnd) => void) => () => void;
+    /** Told when a node's job begins (`CoreJobs.onBegin`). */
+    onBegin: (listener: (node: string) => void) => () => void;
     /**
      * Ask for the next take of the node, pressed; resolves to whether the
      * engine took it, or `'answered'` when something kept answered it at once
@@ -60,13 +71,29 @@ export function nextCount(count: number, by = 1): number {
 
 const IDLE: SeriesState = { total: 0, done: 0, running: false, ended: null };
 
+/** Of a row's press heard before its answer: a job's end, or (null) a job begun. */
+type Early = [node: string, end: JobEnd | null];
+
+/** A press of the row not answered yet, and whether Stop came meanwhile. */
+interface Asking {
+    round: number;
+    stopped: boolean;
+}
+
+export interface BeginOptions {
+    /** Make replaces the job the node runs now (the engine ends it first). */
+    replacing?: boolean;
+}
+
 export class TakeSeries {
     private readonly deps: SeriesDeps;
     private current: SeriesState = IDLE;
     private node: string | null = null;
-    /** Ends heard before the row knew its node. */
-    private early: Array<[string, JobEnd]> = [];
+    /** Ends, and jobs begun, heard before the row knew its node. */
+    private early: Early[] = [];
     private off: (() => void) | null = null;
+    /** The row's press on its way: Make, or a next take. */
+    private asking: Asking | null = null;
     /** Which row this is: a row ended and another begun ignores what the first asked for. */
     private round = 0;
     /** Resolves the promise `begin` gave, when the row ends. */
@@ -84,29 +111,42 @@ export class TakeSeries {
      * Begin a row of `total` takes. `first` is Make: it resolves to the node the
      * first job runs on, or null when nothing was asked (then the row ends at once).
      */
-    async begin(total: number, first: () => Promise<string | null>): Promise<SeriesEnd> {
+    async begin(total: number, first: () => Promise<string | null>, { replacing = false }: BeginOptions = {}): Promise<SeriesEnd> {
         if (this.current.running) this.finish('stopped');
         const round = ++this.round;
         this.node = null;
         this.early = [];
         const ended = new Promise<SeriesEnd>((resolve) => (this.settle = resolve));
         this.set({ total: Math.max(1, Math.floor(total)), done: 0, running: true, ended: null });
-        this.off = this.deps.onEnd((node, end) => this.heard(round, node, end));
+        const offEnd = this.deps.onEnd((node, end) => this.heard(round, node, end));
+        const offBegin = this.deps.onBegin((node) => this.began(round, node));
+        this.off = () => {
+            offEnd();
+            offBegin();
+        };
+        const asking: Asking = (this.asking = { round, stopped: false });
         let node: string | null = null;
         try {
             node = await first();
         } catch {
             node = null;
         }
+        this.answered(asking, node);
         if (round !== this.round || !this.current.running) return ended;
         if (!node) {
             this.finish('none');
             return ended;
         }
         this.node = node;
-        const early = this.early;
+        let early = this.early.filter(([at]) => at === node);
         this.early = [];
-        for (const [at, end] of early) this.heard(round, at, end);
+        if (replacing) {
+            // What came before the new job began is the replaced job's; with no beginning heard, its first end is.
+            const begun = early.map(([, end]) => end).lastIndexOf(null);
+            const first = early.findIndex(([, end]) => end !== null);
+            early = begun >= 0 ? early.slice(begun + 1) : early.filter((_, at) => at !== first);
+        }
+        for (const [at, end] of early) if (end) this.heard(round, at, end);
         return ended;
     }
 
@@ -114,6 +154,8 @@ export class TakeSeries {
     stop(): void {
         if (!this.current.running) return;
         const node = this.node;
+        // A press on its way is stopped once it is answered (`answered`).
+        if (this.asking) this.asking.stopped = true;
         this.finish('stopped');
         if (node) void this.deps.cancel(node);
     }
@@ -126,6 +168,20 @@ export class TakeSeries {
         this.settle?.('stopped');
         this.settle = null;
         this.current = IDLE;
+    }
+
+    /**
+     * A press of the row was answered (on `node`, or null when no job was
+     * asked): stopped if Stop came meanwhile, unless a newer row runs now
+     * (its own press replaced this one's job, and a cancel would stop it).
+     */
+    private answered(asking: Asking, node: string | null): void {
+        if (this.asking === asking) this.asking = null;
+        if (asking.stopped && node && (asking.round === this.round || !this.current.running)) void this.deps.cancel(node);
+    }
+
+    private began(round: number, node: string): void {
+        if (round === this.round && this.current.running && this.node === null) this.early.push([node, null]);
     }
 
     private heard(round: number, node: string, end: JobEnd): void {
@@ -143,13 +199,16 @@ export class TakeSeries {
             return this.finish('done');
         }
         this.set({ ...this.current, done });
+        const asking: Asking = (this.asking = { round, stopped: false });
         void this.deps.another(node).then(
             (asked) => {
+                this.answered(asking, asked === true ? node : null);
                 if (round !== this.round || !this.current.running) return;
                 if (!asked) this.finish('failed');
                 else if (asked === 'answered') this.heard(round, node, 'done');
             },
             () => {
+                this.answered(asking, null);
                 if (round === this.round && this.current.running) this.finish('failed');
             },
         );

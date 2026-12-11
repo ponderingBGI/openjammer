@@ -40,6 +40,7 @@ const WaveformEditorModal = lazy(() =>
 );
 import { PresenceOverlay } from '../Collab/PresenceOverlay';
 import { registerBindingSet } from '../../keymap/registry';
+import { runHistory } from '../../keymap/history';
 import { useUiViewStore } from '../../store/uiViewStore';
 import { useCollabStore } from '../../store/collabStore';
 import { useCorePresence } from '../../core/corePresenceStore';
@@ -160,8 +161,6 @@ export function NodeCanvas() {
     const clearSelection = useGraphStore((s) => s.clearSelection);
     const deleteSelected = useGraphStore((s) => s.deleteSelected);
     const selectNodesInRect = useGraphStore((s) => s.selectNodesInRect);
-    const undo = useGraphStore((s) => s.undo);
-    const redo = useGraphStore((s) => s.redo);
     const copySelected = useGraphStore((s) => s.copySelected);
     const pasteClipboard = useGraphStore((s) => s.pasteClipboard);
     const duplicateSelected = useGraphStore((s) => s.duplicateSelected);
@@ -926,17 +925,8 @@ export function NodeCanvas() {
              * onto a bare key — the mode gate is what keeps that rebinding safe.
              */
             if (COMMAND_ACTIONS.has(actionId ?? '') && (e.ctrlKey || e.metaKey || currentMode === 1)) {
-                if (actionId === 'edit.undo') {
-                    e.preventDefault();
-                    undo();
-                    return;
-                }
-
-                if (actionId === 'edit.redo') {
-                    e.preventDefault();
-                    redo();
-                    return;
-                }
+                // History is the same handler Studio binds (`keymap/history.ts`).
+                if (runHistory(actionId ?? '', e, true)) return;
 
                 // The four clipboard/selection verbs run the SAME functions the
                 // right-click menu runs — one body each, two routes (HA-26).
@@ -1339,7 +1329,7 @@ export function NodeCanvas() {
             window.removeEventListener('keyup', handleKeyUp);
         };
         // eslint-disable-next-line react-hooks/exhaustive-deps -- stable window listeners by design: ROW_KEYS (recreated each render), contextMenu/selectionBox (frequently-changing local state read via closure) intentionally omitted so the handlers are not torn down/re-added mid-keystroke; clearSelection/stopConnecting are stable Zustand actions
-    }, [deleteSelected, toggleGhostMode, undo, redo, startConnecting, setCurrentMode, enterNode, exitToParent, allNodes, currentViewNodeId, copySelected, pasteClipboard, duplicateSelected, selectedClipIds, removeClip]);
+    }, [deleteSelected, toggleGhostMode, startConnecting, setCurrentMode, enterNode, exitToParent, allNodes, currentViewNodeId, copySelected, pasteClipboard, duplicateSelected, selectedClipIds, removeClip]);
 
     // Collaboration presence (U23): publish current view level + node selection
     // whenever they change. No-op when no session is active.

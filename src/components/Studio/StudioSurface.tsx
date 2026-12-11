@@ -39,6 +39,9 @@ import { generatorPlace, kindAllowed, newGeneratorKind, newGeneratorLines, shown
 import { nextCount, TakeSeries, type SeriesState } from '../../core/pictureSeries';
 import type { Kind } from '../../core/protocol';
 import { HINTS } from '../../hints';
+import { useBindingSet } from '../../keymap/useKeymap';
+import { HISTORY_ENTRIES } from '../../keymap/history';
+import type { BindingSet } from '../../keymap/types';
 import { PictureCanvas } from '../Nodes/CorePicture';
 import { ReferenceSlots, TakesStrip } from '../Nodes/CorePictureRefs';
 import { FailurePill, GeneratorMark, MakeButton, MoreSettings, MoreToggle, PictureStatus, ShapeIcons } from '../Nodes/CorePictureParts';
@@ -225,6 +228,7 @@ function StudioMaker({ node, kind, generator, allowed, nodes, active }: MakerPro
             const board = jobsOf(session);
             row.current = new TakeSeries({
                 onEnd: (listener) => board.onEnd(listener),
+                onBegin: (listener) => board.onBegin(listener),
                 another: () => another.current(),
                 cancel: (at) => board.cancel(at),
                 changed: (state) => setSeries(state),
@@ -266,7 +270,8 @@ function StudioMaker({ node, kind, generator, allowed, nodes, active }: MakerPro
             return;
         }
         setStartKeys(new Set(maker.takes.map((take) => take.key)));
-        void takes.begin(count, () => maker.make());
+        // A job running now is replaced by this press: the engine says its end before the new one begins.
+        void takes.begin(count, () => maker.make(), { replacing: maker.job !== null });
     };
     const stop = () => {
         if (running) row.current?.stop();
@@ -455,8 +460,16 @@ function StudioContent({ active }: { active: boolean }) {
     return <StudioMaker key={pick} node={null} kind={kind} generator={generatorOf(kind)!} allowed={allowed} nodes={nodes} active={active} />;
 }
 
+/**
+ * Studio's keys: undo and redo of the patch's history, the canvas's own
+ * handler (a picture made, a reference added, a setting changed here is a
+ * step back away). The field keeps its own undo while typing.
+ */
+const STUDIO_KEYS: BindingSet = { id: 'studio', scope: 'surface', surface: 'studio', entries: [...HISTORY_ENTRIES] };
+
 /** The surface. `visible` while it shows or leaves; `active` while it is the one in use. */
 export default function StudioSurface({ active, visible, transition }: { active: boolean; visible: boolean; transition?: 'in' | 'out' }) {
+    useBindingSet(STUDIO_KEYS);
     return <section
         className={`studio${transition ? ` surface-transition-${transition}` : ''}`}
         data-surface-root="studio"

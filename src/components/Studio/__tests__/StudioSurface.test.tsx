@@ -30,6 +30,7 @@ import { emptyOverlay, projectGraph, type CoreModel } from '../../../core/projec
 import { docFromLines, type Kind } from '../../../core/protocol';
 import { useGraphStore } from '../../../store/graphStore';
 import { useUiViewStore } from '../../../store/uiViewStore';
+import { resolveKeydown } from '../../../keymap/arbiter';
 import shipped from '../../../core/__tests__/fixtures/kinds.json';
 
 const BASE = new Map((shipped as Kind[]).map((kind) => [kind.id, kind]));
@@ -421,6 +422,71 @@ describe('Studio on a generator', () => {
         expect(screen.getByRole('button', { name: 'Make' })).toBeTruthy();
     });
 
+    it('Stop before Make is answered stops the job as soon as the engine answers', async () => {
+        const plain = session.request.getMockImplementation()!;
+        let answer!: () => void;
+        session.request.mockImplementation((line: string) => (line.startsWith('make ')
+            ? new Promise((resolve) => (answer = () => resolve({ ok: true, lines: [{ head: 'making', rest: 'codex started' }], reasons: [] })))
+            : plain(line)));
+        try {
+            await studio(PATCH);
+            await act(async () => {
+                fireEvent.click(make());
+            });
+            expect(presses()).toHaveLength(1);
+            await act(async () => {
+                fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
+            });
+            await act(async () => {
+                answer();
+            });
+            await settle();
+            expect(session.request).toHaveBeenCalledWith('cancel codex');
+            expect(presses()).toHaveLength(1);
+        } finally {
+            session.request.mockImplementation(plain);
+        }
+    });
+
+    it('Enter with new words while a row of two runs: the replaced job\'s stop does not end the new row', async () => {
+        const plain = session.request.getMockImplementation()!;
+        await studio(PATCH);
+        fireEvent.click(screen.getByRole('button', { name: 'Takes per Make: 1' }));
+        await act(async () => {
+            fireEvent.change(field(), { target: { value: 'a red boat' } });
+            fireEvent.keyDown(field(), { key: 'Enter' });
+        });
+        serve(['node codex picture.codex prompt="a red boat"']);
+        tell('job codex started');
+        await settle();
+        // The engine's replacement: the running job is ended, the new one begins, then the press is answered.
+        session.request.mockImplementation(async (line: string) => {
+            if (line.startsWith('make ')) {
+                tell('job codex stopped');
+                tell('job codex started');
+            }
+            return plain(line);
+        });
+        try {
+            await act(async () => {
+                fireEvent.change(field(), { target: { value: 'a blue boat' } });
+                fireEvent.keyDown(field(), { key: 'Enter' });
+            });
+            serve(['node codex picture.codex prompt="a blue boat"']);
+            await settle();
+            expect(presses()).toHaveLength(2);
+            expect(setInput).toHaveBeenCalledTimes(2);
+            // Still the row of two: its first take done asks for the second.
+            expect(screen.getByRole('button', { name: 'Stop' })).toBeTruthy();
+            tell('job codex done ran 2');
+            await settle();
+            expect(setInput).toHaveBeenCalledTimes(3);
+            expect(presses()).toHaveLength(3);
+        } finally {
+            session.request.mockImplementation(plain);
+        }
+    });
+
     it('a failure in the middle of a row ends it, and its pill says so', async () => {
         await studio(PATCH);
         fireEvent.click(screen.getByRole('button', { name: 'Takes per Make: 1' }));
@@ -624,6 +690,36 @@ describe('the keyboard', () => {
         const bar = document.querySelector<HTMLElement>('[data-studio-bar]')!;
         const order = [...bar.querySelectorAll<HTMLElement>('button, textarea, [tabindex="0"]')].filter((el) => el.tabIndex >= 0).map((el) => el.getAttribute('aria-label') ?? el.textContent);
         expect(order).toEqual(['Add a reference', 'Describe a picture', 'Takes per Make: 1', 'Make', 'Live', 'Square', 'Wide', 'Tall', 'Generator: ChatGPT', 'More settings']);
+    });
+
+    it('Ctrl/Cmd+Z and Ctrl/Cmd+Shift+Z undo and redo the patch\'s history, and run nothing', async () => {
+        const real = { undo: useGraphStore.getState().undo, redo: useGraphStore.getState().redo };
+        const undo = vi.fn();
+        const redo = vi.fn();
+        useGraphStore.setState({ undo, redo });
+        window.addEventListener('keydown', resolveKeydown);
+        try {
+            await studio(['node codex picture.codex prompt="a boat"']);
+            make().focus();
+            fireEvent.keyDown(make(), { key: 'z', ctrlKey: true });
+            expect(undo).toHaveBeenCalledTimes(1);
+            fireEvent.keyDown(make(), { key: 'z', metaKey: true, shiftKey: true });
+            expect(redo).toHaveBeenCalledTimes(1);
+            // From the surface itself too (nothing in the row focused).
+            const surface = document.querySelector<HTMLElement>('[data-keymap-surface="studio"]')!;
+            surface.focus();
+            fireEvent.keyDown(surface, { key: 'z', metaKey: true });
+            expect(undo).toHaveBeenCalledTimes(2);
+            // Typing keeps the field's own undo.
+            field().focus();
+            fireEvent.keyDown(field(), { key: 'z', ctrlKey: true });
+            expect(undo).toHaveBeenCalledTimes(2);
+            await settle();
+            expect(presses()).toHaveLength(0);
+        } finally {
+            window.removeEventListener('keydown', resolveKeydown);
+            useGraphStore.setState(real);
+        }
     });
 
     it('Escape in the field puts back the words the generator holds', async () => {

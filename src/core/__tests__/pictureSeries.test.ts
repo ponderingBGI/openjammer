@@ -10,11 +10,16 @@ import type { JobEnd } from '../coreJobs';
 
 function rig({ another = async () => true }: { another?: (node: string) => Promise<boolean | 'answered'> } = {}) {
     const listeners = new Set<(node: string, end: JobEnd) => void>();
+    const beginners = new Set<(node: string) => void>();
     const states: SeriesState[] = [];
     const deps = {
         onEnd: vi.fn((listener: (node: string, end: JobEnd) => void) => {
             listeners.add(listener);
             return () => listeners.delete(listener);
+        }),
+        onBegin: vi.fn((listener: (node: string) => void) => {
+            beginners.add(listener);
+            return () => beginners.delete(listener);
         }),
         another: vi.fn(another),
         cancel: vi.fn(async () => undefined),
@@ -26,7 +31,11 @@ function rig({ another = async () => true }: { another?: (node: string) => Promi
         await Promise.resolve();
         await Promise.resolve();
     };
-    return { series, deps, end, states, listening: () => listeners.size };
+    /** A job of `node` begins (`job <node> started`, or `waiting` for its worker). */
+    const begins = (node: string) => {
+        for (const listener of [...beginners]) listener(node);
+    };
+    return { series, deps, end, begins, states, listening: () => listeners.size + beginners.size };
 }
 
 describe('a row of takes', () => {
@@ -137,6 +146,136 @@ describe('a row of takes', () => {
         expect(deps.another).toHaveBeenCalledTimes(1);
         await end('codex', 'done');
         expect(await done).toBe('done');
+    });
+
+    it('Stop before Make is answered stops the job once its node is known', async () => {
+        const { series, deps } = rig();
+        let made!: (node: string) => void;
+        const done = series.begin(2, () => new Promise<string>((resolve) => (made = resolve)));
+        series.stop();
+        expect(series.state).toMatchObject({ running: false, ended: 'stopped' });
+        // Which node is not known yet: nothing to cancel.
+        expect(deps.cancel).not.toHaveBeenCalled();
+        made('codex');
+        expect(await done).toBe('stopped');
+        expect(deps.cancel).toHaveBeenCalledWith('codex');
+        expect(deps.another).not.toHaveBeenCalled();
+    });
+
+    it('Stop before a new generator is made and pressed stops its job once it is', async () => {
+        const { series, deps } = rig();
+        let made!: (node: string | null) => void;
+        void series.begin(1, () => new Promise<string | null>((resolve) => (made = resolve)));
+        series.stop();
+        made(null);
+        await Promise.resolve();
+        await Promise.resolve();
+        // Nothing was asked: nothing to stop.
+        expect(deps.cancel).not.toHaveBeenCalled();
+    });
+
+    it('Stop between two takes stops the next take once its press is answered', async () => {
+        let pressed!: (asked: boolean) => void;
+        const { series, deps, end } = rig({ another: () => new Promise<boolean>((resolve) => (pressed = resolve)) });
+        const done = series.begin(4, async () => 'gen');
+        await Promise.resolve();
+        await end('gen', 'done');
+        expect(deps.another).toHaveBeenCalledTimes(1);
+        series.stop();
+        expect(await done).toBe('stopped');
+        // The next take's press may still be on its way behind its edit: the cancel now can overtake it.
+        const before = deps.cancel.mock.calls.length;
+        pressed(true);
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(deps.cancel.mock.calls.length).toBe(before + 1);
+        expect(deps.cancel).toHaveBeenLastCalledWith('gen');
+        expect(deps.another).toHaveBeenCalledTimes(1);
+    });
+
+    it('a press answered after the row ended by itself cancels nothing', async () => {
+        let pressed!: (asked: boolean) => void;
+        const { series, deps, end } = rig({ another: () => new Promise<boolean>((resolve) => (pressed = resolve)) });
+        const done = series.begin(2, async () => 'gen');
+        await Promise.resolve();
+        await end('gen', 'done');
+        // Stopped elsewhere (the card): the row ends, and no Stop of its own was pressed.
+        await end('gen', 'stopped');
+        expect(await done).toBe('stopped');
+        pressed(true);
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(deps.cancel).not.toHaveBeenCalled();
+    });
+
+    it('a press that replaces a running job: the replaced job\'s end is not the row\'s', async () => {
+        const { series, deps, end, begins } = rig();
+        let answered!: (node: string) => void;
+        const done = series.begin(2, () => new Promise<string>((resolve) => (answered = resolve)), { replacing: true });
+        // The engine ends the job it replaces, then begins the new one, then answers the press.
+        await end('gen', 'stopped');
+        begins('gen');
+        answered('gen');
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(series.state).toMatchObject({ total: 2, done: 0, running: true });
+        await end('gen', 'done');
+        expect(deps.another).toHaveBeenCalledTimes(1);
+        await end('gen', 'done');
+        expect(await done).toBe('done');
+    });
+
+    it('a replacing press: the replaced job ending by itself first is not the row\'s either', async () => {
+        const { series, deps, end, begins } = rig();
+        let answered!: (node: string) => void;
+        const done = series.begin(2, () => new Promise<string>((resolve) => (answered = resolve)), { replacing: true });
+        await end('gen', 'done');
+        begins('gen');
+        answered('gen');
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(deps.another).not.toHaveBeenCalled();
+        expect(series.state).toMatchObject({ done: 0, running: true });
+        await end('gen', 'done');
+        expect(deps.another).toHaveBeenCalledTimes(1);
+        await end('gen', 'done');
+        expect(await done).toBe('done');
+    });
+
+    it('a replacing press whose job could not begin: the old job\'s end is let go, the failure is the row\'s', async () => {
+        const { series, end } = rig();
+        let answered!: (node: string) => void;
+        const done = series.begin(2, () => new Promise<string>((resolve) => (answered = resolve)), { replacing: true });
+        await end('gen', 'stopped');
+        await end('gen', 'failed');
+        answered('gen');
+        expect(await done).toBe('failed');
+    });
+
+    it('a replacing press: the new job\'s own end heard with its answer is the row\'s', async () => {
+        const { series, deps, end, begins } = rig();
+        let answered!: (node: string) => void;
+        const done = series.begin(2, () => new Promise<string>((resolve) => (answered = resolve)), { replacing: true });
+        await end('gen', 'stopped');
+        begins('gen');
+        // A quick job: done in the same read as the answer, before the row heard the answer.
+        await end('gen', 'done');
+        answered('gen');
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(deps.another).toHaveBeenCalledTimes(1);
+        await end('gen', 'done');
+        expect(await done).toBe('done');
+    });
+
+    it('a press that replaces nothing keeps every end heard before its answer', async () => {
+        const { series, end } = rig();
+        let answered!: (node: string) => void;
+        const done = series.begin(2, () => new Promise<string>((resolve) => (answered = resolve)));
+        // No job ran: an end before any begin is this press's (its job could not begin).
+        await end('gen', 'failed');
+        answered('gen');
+        expect(await done).toBe('failed');
     });
 
     it('ends at once when Make asked for nothing', async () => {
