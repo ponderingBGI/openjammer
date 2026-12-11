@@ -37,6 +37,7 @@
 //! | `song` | the song beside the patch as `at <op>` lines |
 //! | `song load` with a song as its body | the song is this one, played from the next block on: `song <op>` lines for what changed, and `problem <reason>` lines when it is not a sound song |
 //! | `song <op>` | the op applied to the song, as on `oj serve`: `undo <op>` lines |
+//! | `song ops <op>; <op>; ...` | the ops applied to the song all or none, as on `oj serve`: `undo <op>` lines for them all, last first; a refusal says which op, by its place. At most `oj_timeline::host::MOST_OPS` ops in `MOST_BYTES` bytes |
 //! | `song sound <hash>` | `sound <hash> frames=<n> rate=<n> channels=<n> peaks="<picture>"` for given bytes that are a WAV file |
 //! | `record`, `record on [punch=<from>-<to>]`, `record off` | `record on\|off [punch=<from>-<to>]`: the armed tracks record what is played into them |
 //! | `takes` | what the armed tracks recorded since it was last asked, put in the song: `song <op>` and `took <track> <clip> <source>` lines, `record off` when a transport stopped the recording, `problem <reason>`, then `pending <n>` while n passes are still being recorded |
@@ -92,6 +93,9 @@ pub struct Session {
     stage: Stage,
     /// The song beside the patch, in the ops of a song file.
     song: Patch,
+    /// Whether the song is sound, once known: an op is checked with the
+    /// nodes it touches, not with the whole song.
+    song_sound: Option<bool>,
     /// The passes being recorded, made once recording starts.
     takes: Option<oj_timeline::take::Takes>,
     /// The render under way, in a session of its own.
@@ -413,17 +417,21 @@ impl Session {
                 lines.extend(problems.iter().map(|p| format!("problem {p}")));
                 self.stage.set_song(oj_timeline::Song::from_patch(&song));
                 self.song = song;
+                self.song_sound = Some(problems.is_empty());
                 Ok(lines)
             }
             ["song", "sound", hex] if !layout => self.song_sound(hex),
+            ["song", "ops", ..] if !layout => {
+                let ops = rest.trim_start().trim_start_matches("song").trim_start();
+                let ops = oj_timeline::host::parse_ops(ops.trim_start_matches("ops"))?;
+                self.change_song(&ops)
+            }
             ["song", ..] if !layout => {
                 let line = rest.trim_start().trim_start_matches("song");
                 let op = Op::parse(line)
                     .map_err(|e| vec![e.to_string()])?
                     .ok_or_else(|| vec!["empty op".to_string()])?;
-                let undo = oj_timeline::host::change(&mut self.song, std::slice::from_ref(&op))?;
-                self.stage.set_song(oj_timeline::Song::from_patch(&self.song));
-                Ok(undo.iter().map(|op| format!("undo {op}")).collect())
+                self.change_song(std::slice::from_ref(&op))
             }
             ["record", rest @ ..] if !layout => self.record(rest, now),
             ["render", "next"] if !layout => self.render_next(),
@@ -579,6 +587,33 @@ impl Session {
         }
     }
 
+    /// Apply ops to the song, all or none, and play it from the next block
+    /// on: the `undo` lines of them all, last first.
+    fn change_song(&mut self, ops: &[Op]) -> Answer {
+        let changed = self.change_song_ops(ops)?;
+        let song = match &changed.touched {
+            // Only the tracks the ops touched are worked out again.
+            Some((before, after)) => {
+                let mut song = self.stage.song().clone();
+                song.update(&self.song, before, after);
+                song
+            }
+            None => oj_timeline::Song::from_patch(&self.song),
+        };
+        self.stage.set_song(song);
+        Ok(changed.undo.iter().map(|op| format!("undo {op}")).collect())
+    }
+
+    /// Apply ops to the song, all or none, knowing whether it was sound.
+    fn change_song_ops(&mut self, ops: &[Op]) -> Result<oj_timeline::host::Changed, Vec<String>> {
+        let song = &self.song;
+        let sound =
+            *(self.song_sound).get_or_insert_with(|| oj_timeline::song::check(song).is_ok());
+        let changed = oj_timeline::host::change_known(&mut self.song, ops, sound)?;
+        self.song_sound = Some(changed.sound);
+        Ok(changed)
+    }
+
     /// What the song says of given bytes, for a page to bring them into the
     /// song as an `audio` node, as `oj serve` says it.
     fn song_sound(&self, hex: &str) -> Answer {
@@ -670,7 +705,7 @@ impl Session {
             if ops.is_empty() {
                 continue;
             }
-            match oj_timeline::host::change(&mut self.song, &ops) {
+            match self.change_song_ops(&ops) {
                 Ok(_) => {
                     lines.extend(ops.iter().map(|op| format!("song {op}")));
                     lines.push(format!("took {} {}.clip {}", pass.track, pass.id, pass.id));
@@ -1749,6 +1784,48 @@ mod tests {
             "{said}"
         );
         assert!(s.say("song", 0).contains("at node b song"));
+    }
+
+    #[test]
+    fn a_song_is_changed_by_many_ops_in_one_request_all_or_none() {
+        let mut s = song_session();
+        let ops = "node bass track gain=0.5; node m midi; node m.n0 note of=\"m\" key=40; \
+                   node c clip track=\"bass\" source=\"m\"";
+        assert_eq!(
+            s.say(&format!("song ops {ops}"), 0),
+            "undo del c\nundo del m.n0\nundo del m\nundo del bass\nok"
+        );
+        block(&mut s);
+        assert_eq!(s.say("watch bass.gain", 0), "value bass.gain 0.5\nok");
+        let song = s.say("song", 0);
+        // A refusal changes nothing and says which op, by its place.
+        assert_eq!(
+            s.say("song ops set bass.gain 2; set m.n0.key 300; set bass.pan 1", 0),
+            "why op 2 of 3 ('set m.n0.key 300') leaves the song wrong: node 'm.n0': key=300 is outside 0..127\nrefused"
+        );
+        assert_eq!(
+            s.say("song ops set bass.gain 2; del gone", 0),
+            "why op 2 of 2 ('del gone'): no node named 'gone'\nrefused"
+        );
+        assert_eq!(s.say("song", 0), song);
+        block(&mut s);
+        assert_eq!(s.say("watch bass.gain", 0), "value bass.gain 0.5\nok");
+        // More ops than a request holds: refused whole, to be split.
+        let many = vec!["set bass.gain 1"; oj_timeline::host::MOST_OPS + 1].join("; ");
+        let said = s.say(&format!("song ops {many}"), 0);
+        assert!(
+            said.contains("send them in several requests") && said.ends_with("refused"),
+            "{said}"
+        );
+        // The undo of a request is one request: the song is empty again.
+        let undo = "del c; del m.n0; del m; del bass";
+        assert_eq!(
+            s.say(&format!("song ops {undo}"), 0).lines().last(),
+            Some("ok")
+        );
+        assert_eq!(s.say("song", 0), "ok");
+        // One op alone is answered as it always was.
+        assert_eq!(s.say("song node bass track", 0), "undo del bass\nok");
     }
 
     #[test]

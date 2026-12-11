@@ -65,17 +65,27 @@ pub fn load_text(patch: &Path, text: &str) -> (Patch, Vec<String>) {
 }
 
 /// What [`change`] made: the file's turn, still held, the text and the song
-/// as written, and the ops that undo the change, last first.
-pub type Changed = (crate::Turn, String, Patch, Vec<Op>);
+/// as written, and what the change did ([`oj_timeline::host::Changed`]):
+/// the ops that undo it, last first, and the nodes it touched.
+pub type Changed = (crate::Turn, String, Patch, oj_timeline::host::Changed);
 
 /// Apply ops to a song file in its turn, all or none, and write it. A song
 /// that was wrong before takes any op that applies, so that it can be
-/// mended one op at a time; an op that makes a sound song wrong is refused.
+/// mended one op at a time; an op that makes a sound song wrong is refused,
+/// and when there are several, which one is said.
 pub fn change(file: &Path, ops: &[Op]) -> Result<Changed, Vec<String>> {
     let turn = crate::turn(file).map_err(|e| vec![format!("{}: {e}", file.display())])?;
-    let (text, song) = read_file(file)?;
-    let (text, song, undo) = apply(file, text, song, ops)?;
-    Ok((turn, text, song, undo))
+    let (mut text, mut song) = read_file(file)?;
+    let sound = check(&song).is_ok();
+    let changed = oj_timeline::host::change_known(&mut song, ops, sound)?;
+    write(file, &mut text, ops)?;
+    Ok((turn, text, song, changed))
+}
+
+/// Add ops to a song file's text and write it.
+fn write(file: &Path, text: &mut String, ops: &[Op]) -> Result<(), Vec<String>> {
+    crate::add_ops(text, ops);
+    crate::replace(file, text).map_err(|e| vec![format!("{}: {e}", file.display())])
 }
 
 /// Apply the ops `build` makes of the song as it is in the file's turn, so
@@ -109,10 +119,7 @@ fn apply(
     ops: &[Op],
 ) -> Result<(String, Patch, Vec<Op>), Vec<String>> {
     let undo = oj_timeline::host::change(&mut song, ops)?;
-    for op in ops {
-        crate::add_op(&mut text, op);
-    }
-    crate::replace(file, &text).map_err(|e| vec![format!("{}: {e}", file.display())])?;
+    write(file, &mut text, ops)?;
     Ok((text, song, undo))
 }
 

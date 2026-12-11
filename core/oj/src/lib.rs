@@ -258,6 +258,59 @@ pub fn add_op(text: &mut String, op: &oj_core::Op) {
     text.push_str(&format!("{op}\n"));
 }
 
+/// [`add_op`] for each of `ops`, in order, with the `set` lines at the end
+/// of the text read once rather than once for each op: many `set` ops in a
+/// row would read the lines before them again for each one.
+pub fn add_ops(text: &mut String, ops: &[oj_core::Op]) {
+    if ops.len() < 2 {
+        return ops.iter().for_each(|op| add_op(text, op));
+    }
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    // The `set` lines at the end that add_op looks through, last first.
+    let mut from = text.len();
+    let mut tail: Vec<Option<String>> = Vec::new();
+    while from > 0 {
+        let start = text[..from - 1].rfind('\n').map_or(0, |at| at + 1);
+        let line = &text[start..from - 1];
+        match oj_core::Op::parse(line) {
+            Ok(Some(oj_core::Op::Set { port, value })) if format!("set {port} {value}") == line => {
+                tail.push(Some(line.to_string()));
+                from = start;
+            }
+            _ => break,
+        }
+    }
+    tail.reverse();
+    // Where the last `set` of each input lies in the lines after `from`.
+    let mut last: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for (at, line) in tail.iter().enumerate() {
+        if let Some(Ok(Some(oj_core::Op::Set { port, .. }))) =
+            line.as_deref().map(oj_core::Op::parse)
+        {
+            last.insert(port.to_string(), at);
+        }
+    }
+    for op in ops {
+        match op {
+            oj_core::Op::Set { port, .. } => {
+                if let Some(at) = last.insert(port.to_string(), tail.len()) {
+                    tail[at] = None;
+                }
+            }
+            // A line that is not a `set` ends the run add_op looks through.
+            _ => last.clear(),
+        }
+        tail.push(Some(op.to_string()));
+    }
+    text.truncate(from);
+    for line in tail.into_iter().flatten() {
+        text.push_str(&line);
+        text.push('\n');
+    }
+}
+
 /// Replace a file's contents in one step: the new text is written beside the
 /// file and moved over it, so a failed write leaves the old file whole.
 pub fn replace(path: &Path, text: &str) -> std::io::Result<()> {
@@ -776,6 +829,43 @@ mod tests {
         settings.length = render::Length::Seconds(0.01);
         let course = Course::new(&settings, render::BLOCK).unwrap();
         assert_eq!(next_block(&course, 80, &stopped), Ok(None));
+    }
+
+    #[test]
+    fn ops_added_together_leave_the_text_one_by_one_would() {
+        let lines = [
+            "set a.x 1",
+            "set b.x 2",
+            "set a.x 3",
+            "node c k",
+            "set a.x 4",
+            "set c.y \"t\"",
+            "set a.x 5",
+            "del c",
+            "set b.x 6",
+            "set b.x 7",
+        ];
+        let starts = [
+            "",
+            "node a k",
+            "node a k\nset a.x 0\nset b.x 9",
+            "node a k\nset  a.x 0\nset b.x 9\n",
+            "set a.x 0\nset a.x 8",
+        ];
+        for start in starts {
+            for from in 0..lines.len() {
+                for to in from..=lines.len() {
+                    let ops: Vec<oj_core::Op> = (lines[from..to].iter())
+                        .map(|l| oj_core::Op::parse(l).unwrap().unwrap())
+                        .collect();
+                    let mut one = start.to_string();
+                    ops.iter().for_each(|op| add_op(&mut one, op));
+                    let mut all = start.to_string();
+                    add_ops(&mut all, &ops);
+                    assert_eq!(all, one, "{start:?} {:?}", &lines[from..to]);
+                }
+            }
+        }
     }
 
     #[test]

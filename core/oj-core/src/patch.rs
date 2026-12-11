@@ -5,6 +5,7 @@
 
 use crate::kind::{KindSpec, Kinds, PortSpec};
 use crate::text::{is_name, key_value, words, Const, Error};
+use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec;
@@ -201,13 +202,17 @@ impl Patch {
     pub fn parse(text: &str) -> Result<Patch, Vec<Error>> {
         let mut patch = Patch::default();
         let mut errors = Vec::new();
+        // One batch for the whole text: a line that fails changes nothing,
+        // and a large patch reads in a time in proportion to it.
+        let mut batch = Batch::new(&mut patch);
         for (i, line) in text.lines().enumerate() {
             let applied =
-                Op::parse(line).and_then(|op| op.map_or(Ok(()), |op| patch.apply(&op).map(|_| ())));
+                Op::parse(line).and_then(|op| op.map_or(Ok(()), |op| batch.apply(&op).map(|_| ())));
             if let Err(e) = applied {
                 errors.push(e.at(i + 1));
             }
         }
+        batch.finish();
         if errors.is_empty() {
             Ok(patch)
         } else {
@@ -261,94 +266,33 @@ impl Patch {
     /// Apply one op. On success returns the ops that undo it, in the order to
     /// apply them. On failure the patch is unchanged.
     pub fn apply(&mut self, op: &Op) -> Result<Vec<Op>, Error> {
-        match op {
-            Op::Kind { id, kind } => {
-                let at = self.index(id)?;
-                let old = core::mem::replace(&mut self.nodes[at].kind, kind.clone());
-                Ok(vec![Op::Kind {
-                    id: id.clone(),
-                    kind: old,
-                }])
-            }
-            Op::Node { id, kind, sets } => {
-                if self.node(id).is_some() {
-                    return Err(Error::new(format!("node '{id}' already exists")));
+        let mut batch = Batch::new(self);
+        let undo = batch.apply(op);
+        batch.finish();
+        undo
+    }
+
+    /// Apply ops in order, all or none, as [`Patch::apply`] applies each,
+    /// in a time in proportion to the ops and the patch rather than to their
+    /// product: a node is found by its id in a map once there are many to
+    /// find, and the nodes deleted go in one pass at the end. On success
+    /// returns the ops that undo them all, last first, in the order to apply
+    /// them. On failure returns which op failed, counted from 0, and why,
+    /// and the patch is as it was.
+    pub fn apply_all(&mut self, ops: &[Op]) -> Result<Vec<Op>, (usize, Error)> {
+        let mut batch = Batch::new(self);
+        let mut undos = Vec::with_capacity(ops.len());
+        for (at, op) in ops.iter().enumerate() {
+            match batch.apply(op) {
+                Ok(undo) => undos.push(undo),
+                Err(e) => {
+                    batch.restore();
+                    return Err((at, e));
                 }
-                let mut node = Node {
-                    id: id.clone(),
-                    kind: kind.clone(),
-                    sets: Vec::new(),
-                };
-                for (port, value) in sets {
-                    finite(port, value)?;
-                    put(&mut node.sets, port, value.clone());
-                }
-                self.nodes.push(node);
-                Ok(vec![Op::Del { id: id.clone() }])
-            }
-            Op::Del { id } => {
-                let at = self.index(id)?;
-                let node = self.nodes.remove(at);
-                let mut undo = vec![Op::Node {
-                    id: node.id,
-                    kind: node.kind,
-                    sets: node.sets,
-                }];
-                let (gone, kept) = core::mem::take(&mut self.wires)
-                    .into_iter()
-                    .partition(|w| w.from.node == *id || w.to.node == *id);
-                self.wires = kept;
-                undo.extend(Vec::into_iter(gone).map(Op::Wire));
-                Ok(undo)
-            }
-            Op::Wire(wire) => {
-                self.index(&wire.from.node)?;
-                self.index(&wire.to.node)?;
-                if let Some(old) = self.wires.iter().find(|w| w.to == wire.to) {
-                    return Err(Error::new(format!(
-                        "input '{}' is already wired from '{}' (unwire it first, or add a mix node)",
-                        wire.to, old.from
-                    )));
-                }
-                self.wires.push(wire.clone());
-                Ok(vec![Op::Unwire {
-                    to: wire.to.clone(),
-                }])
-            }
-            Op::Unwire { to } => {
-                let at = self
-                    .wires
-                    .iter()
-                    .position(|w| w.to == *to)
-                    .ok_or_else(|| Error::new(format!("input '{to}' has no wire")))?;
-                Ok(vec![Op::Wire(self.wires.remove(at))])
-            }
-            Op::Set { port, value } => {
-                let at = self.index(&port.node)?;
-                finite(&port.port, value)?;
-                let old = put(&mut self.nodes[at].sets, &port.port, value.clone());
-                Ok(vec![match old {
-                    Some(value) => Op::Set {
-                        port: port.clone(),
-                        value,
-                    },
-                    None => Op::Unset { port: port.clone() },
-                }])
-            }
-            Op::Unset { port } => {
-                let at = self.index(&port.node)?;
-                let sets = &mut self.nodes[at].sets;
-                let i = sets
-                    .iter()
-                    .position(|(k, _)| *k == port.port)
-                    .ok_or_else(|| Error::new(format!("'{port}' has no set value")))?;
-                let (_, value) = sets.remove(i);
-                Ok(vec![Op::Set {
-                    port: port.clone(),
-                    value,
-                }])
             }
         }
+        batch.finish();
+        Ok(undos.into_iter().rev().flatten().collect())
     }
 
     /// The shortest list of ops that builds this patch: nodes, then wires.
@@ -367,12 +311,215 @@ impl Patch {
     pub fn node(&self, id: &str) -> Option<&Node> {
         self.nodes.iter().find(|n| n.id == id)
     }
+}
 
-    fn index(&self, id: &str) -> Result<usize, Error> {
-        self.nodes
-            .iter()
-            .position(|n| n.id == id)
+/// How many nodes a [`Batch`] looks for in the list before it makes a map
+/// of them: one op looks once or twice, and a patch read or a batch of
+/// many ops would look through the whole list for each.
+const LOOKS_IN_THE_LIST: usize = 8;
+
+/// Ops applied to a patch one after another, each as [`Patch::apply`]
+/// applies it: an op that fails changes nothing. A node deleted stays in
+/// its place, marked, until [`Batch::finish`] takes the marked ones out in
+/// one pass, so that deleting many does not move the rest once for each;
+/// what the ops changed can be put back exactly ([`Batch::restore`]).
+struct Batch<'p> {
+    patch: &'p mut Patch,
+    /// How many nodes the patch had before: those after were made here.
+    had: usize,
+    /// Which places hold a deleted node; empty until one is deleted.
+    dead: Vec<bool>,
+    /// Where each node that is not deleted is, by id, once many were
+    /// looked for.
+    places: Option<BTreeMap<String, usize>>,
+    /// How many nodes were looked for in the list.
+    looked: usize,
+    /// The nodes there before, as they were before their first change.
+    saved: BTreeMap<usize, Node>,
+    /// The wires as they were before their first change.
+    wires: Option<Vec<Wire>>,
+}
+
+impl<'p> Batch<'p> {
+    fn new(patch: &'p mut Patch) -> Batch<'p> {
+        Batch {
+            had: patch.nodes.len(),
+            patch,
+            dead: Vec::new(),
+            places: None,
+            looked: 0,
+            saved: BTreeMap::new(),
+            wires: None,
+        }
+    }
+
+    fn is_dead(&self, at: usize) -> bool {
+        self.dead.get(at).copied().unwrap_or(false)
+    }
+
+    /// Where the node `id` is, if it is there and not deleted.
+    fn find(&mut self, id: &str) -> Option<usize> {
+        if self.places.is_none() && self.looked >= LOOKS_IN_THE_LIST {
+            let mut places = BTreeMap::new();
+            for (at, node) in self.patch.nodes.iter().enumerate() {
+                if !self.is_dead(at) {
+                    places.insert(node.id.clone(), at);
+                }
+            }
+            self.places = Some(places);
+        }
+        if let Some(places) = &self.places {
+            return places.get(id).copied();
+        }
+        self.looked += 1;
+        (self.patch.nodes.iter().enumerate()).position(|(at, n)| n.id == id && !self.is_dead(at))
+    }
+
+    fn place(&mut self, id: &str) -> Result<usize, Error> {
+        self.find(id)
             .ok_or_else(|| Error::new(format!("no node named '{id}'")))
+    }
+
+    /// The node at `at`, to be changed: as it was is kept first.
+    fn change(&mut self, at: usize) -> &mut Node {
+        if at < self.had && !self.saved.contains_key(&at) {
+            self.saved.insert(at, self.patch.nodes[at].clone());
+        }
+        &mut self.patch.nodes[at]
+    }
+
+    /// The wires, to be changed: as they were is kept first.
+    fn change_wires(&mut self) -> &mut Vec<Wire> {
+        if self.wires.is_none() {
+            self.wires = Some(self.patch.wires.clone());
+        }
+        &mut self.patch.wires
+    }
+
+    fn apply(&mut self, op: &Op) -> Result<Vec<Op>, Error> {
+        match op {
+            Op::Kind { id, kind } => {
+                let at = self.place(id)?;
+                let old = core::mem::replace(&mut self.change(at).kind, kind.clone());
+                Ok(vec![Op::Kind {
+                    id: id.clone(),
+                    kind: old,
+                }])
+            }
+            Op::Node { id, kind, sets } => {
+                if self.find(id).is_some() {
+                    return Err(Error::new(format!("node '{id}' already exists")));
+                }
+                let mut node = Node {
+                    id: id.clone(),
+                    kind: kind.clone(),
+                    sets: Vec::new(),
+                };
+                for (port, value) in sets {
+                    finite(port, value)?;
+                    put(&mut node.sets, port, value.clone());
+                }
+                if let Some(places) = &mut self.places {
+                    places.insert(id.clone(), self.patch.nodes.len());
+                }
+                self.patch.nodes.push(node);
+                Ok(vec![Op::Del { id: id.clone() }])
+            }
+            Op::Del { id } => {
+                let at = self.place(id)?;
+                let node = &self.patch.nodes[at];
+                let mut undo = vec![Op::Node {
+                    id: node.id.clone(),
+                    kind: node.kind.clone(),
+                    sets: node.sets.clone(),
+                }];
+                if self.dead.len() <= at {
+                    self.dead.resize(self.patch.nodes.len(), false);
+                }
+                self.dead[at] = true;
+                if let Some(places) = &mut self.places {
+                    places.remove(id.as_str());
+                }
+                let touches = |w: &Wire| w.from.node == *id || w.to.node == *id;
+                if self.patch.wires.iter().any(touches) {
+                    let (gone, kept) = core::mem::take(self.change_wires())
+                        .into_iter()
+                        .partition(touches);
+                    self.patch.wires = kept;
+                    undo.extend(Vec::into_iter(gone).map(Op::Wire));
+                }
+                Ok(undo)
+            }
+            Op::Wire(wire) => {
+                self.place(&wire.from.node)?;
+                self.place(&wire.to.node)?;
+                if let Some(old) = self.patch.wires.iter().find(|w| w.to == wire.to) {
+                    return Err(Error::new(format!(
+                        "input '{}' is already wired from '{}' (unwire it first, or add a mix node)",
+                        wire.to, old.from
+                    )));
+                }
+                self.change_wires().push(wire.clone());
+                Ok(vec![Op::Unwire {
+                    to: wire.to.clone(),
+                }])
+            }
+            Op::Unwire { to } => {
+                let at = self
+                    .patch
+                    .wires
+                    .iter()
+                    .position(|w| w.to == *to)
+                    .ok_or_else(|| Error::new(format!("input '{to}' has no wire")))?;
+                Ok(vec![Op::Wire(self.change_wires().remove(at))])
+            }
+            Op::Set { port, value } => {
+                let at = self.place(&port.node)?;
+                finite(&port.port, value)?;
+                let old = put(&mut self.change(at).sets, &port.port, value.clone());
+                Ok(vec![match old {
+                    Some(value) => Op::Set {
+                        port: port.clone(),
+                        value,
+                    },
+                    None => Op::Unset { port: port.clone() },
+                }])
+            }
+            Op::Unset { port } => {
+                let at = self.place(&port.node)?;
+                let i = (self.patch.nodes[at].sets.iter())
+                    .position(|(k, _)| *k == port.port)
+                    .ok_or_else(|| Error::new(format!("'{port}' has no set value")))?;
+                let (_, value) = self.change(at).sets.remove(i);
+                Ok(vec![Op::Set {
+                    port: port.clone(),
+                    value,
+                }])
+            }
+        }
+    }
+
+    /// Take the deleted nodes out, in one pass.
+    fn finish(self) {
+        if !self.dead.contains(&true) {
+            return;
+        }
+        let mut at = 0;
+        self.patch.nodes.retain(|_| {
+            at += 1;
+            !self.dead.get(at - 1).copied().unwrap_or(false)
+        });
+    }
+
+    /// Put the patch back as it was before the first op.
+    fn restore(self) {
+        self.patch.nodes.truncate(self.had);
+        for (at, node) in self.saved {
+            self.patch.nodes[at] = node;
+        }
+        if let Some(wires) = self.wires {
+            self.patch.wires = wires;
+        }
     }
 }
 
@@ -797,5 +944,112 @@ wire lp.audio -> out.audio
         for bad in ["kind osc", "kind osc a b", "kind a.b! x"] {
             assert!(Op::parse(bad).is_err(), "{bad}");
         }
+    }
+
+    /// Ops of every kind, some of which fail on the patch they meet: made
+    /// from a seed, the same each run.
+    fn mixed_ops(seed: u64, count: usize) -> Vec<Op> {
+        let mut state = seed;
+        let mut next = move |n: u64| {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (state >> 33) % n
+        };
+        (0..count)
+            .map(|_| {
+                let id = format!("n{}", next(12));
+                let other = format!("n{}", next(12));
+                let line = match next(9) {
+                    0 | 1 => format!("node {id} k a={}", next(5)),
+                    2 => format!("del {id}"),
+                    3 => format!("set {id}.a {}", next(7)),
+                    4 => format!("set {id}.b \"t{}\"", next(3)),
+                    5 => format!("unset {id}.a"),
+                    6 => format!("wire {id}.out -> {other}.in{}", next(2)),
+                    7 => format!("unwire {other}.in{}", next(2)),
+                    _ => format!("kind {id} k{}", next(2)),
+                };
+                Op::parse(&line).unwrap().unwrap()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn ops_applied_together_do_what_they_do_one_by_one() {
+        for seed in 0..200 {
+            let ops = mixed_ops(seed, 60);
+            // One by one, each that fails left out; then the same ops that
+            // applied, together, from the same start.
+            let mut one = Patch::parse("node n0 k\nnode n1 k\nwire n0.out -> n1.in0").unwrap();
+            let start = one.clone();
+            let (mut took, mut undo) = (Vec::new(), Vec::new());
+            for op in &ops {
+                if let Ok(back) = one.apply(op) {
+                    took.push(op.clone());
+                    undo.splice(0..0, back);
+                }
+            }
+            let mut all = start.clone();
+            assert_eq!(all.apply_all(&took), Ok(undo.clone()), "seed {seed}");
+            assert_eq!(all, one, "seed {seed}");
+            // Undone, together, it is the patch it was, but for the order
+            // of what was deleted and made again.
+            all.apply_all(&undo).unwrap();
+            let sorted = |p: &Patch| {
+                let mut ops: Vec<String> = p.ops().iter().map(ToString::to_string).collect();
+                ops.sort();
+                ops
+            };
+            assert_eq!(sorted(&all), sorted(&start), "seed {seed}");
+        }
+    }
+
+    #[test]
+    fn ops_that_fail_together_leave_the_patch_exactly_as_it_was() {
+        let mut refused = 0;
+        for seed in 0..200 {
+            let ops = mixed_ops(seed, 40);
+            let mut patch =
+                Patch::parse("node n0 k a=1\nnode n1 k\nnode n2 k\nwire n0.out -> n1.in0").unwrap();
+            let start = patch.clone();
+            let mut one = start.clone();
+            let first_bad = ops.iter().position(|op| one.apply(op).is_err());
+            match (patch.apply_all(&ops), first_bad) {
+                (Err((at, e)), Some(bad)) => {
+                    refused += 1;
+                    assert_eq!(at, bad, "seed {seed}");
+                    let mut again = start.clone();
+                    again.apply_all(&ops[..at]).unwrap();
+                    assert_eq!(Err(e), again.apply(&ops[at]), "seed {seed}");
+                    assert_eq!(patch, start, "seed {seed}: the patch changed");
+                }
+                (Ok(_), None) => assert_eq!(patch, one, "seed {seed}"),
+                (got, want) => panic!("seed {seed}: {got:?}, the first bad op is {want:?}"),
+            }
+        }
+        assert!(refused > 100, "only {refused} of the batches were refused");
+    }
+
+    #[test]
+    fn a_large_patch_is_read_and_emptied_in_a_time_in_proportion_to_it() {
+        // Fifty thousand nodes: looked for one by one in the list, reading
+        // them would compare ids more than a billion times.
+        let count = 50_000;
+        let text: String = (0..count)
+            .map(|i| format!("node n{i} k a={i}\nset n{i}.a 1\n"))
+            .collect();
+        let mut patch = Patch::parse(&text).unwrap();
+        assert_eq!(patch.nodes.len(), count);
+        let gone: Vec<Op> = (0..count)
+            .map(|i| Op::Del {
+                id: format!("n{i}"),
+            })
+            .collect();
+        let undo = patch.apply_all(&gone).unwrap();
+        assert!(patch.nodes.is_empty());
+        assert_eq!(undo.len(), count);
+        // The last deleted is made again first.
+        assert_eq!(undo[0].to_string(), format!("node n{} k a=1", count - 1));
     }
 }

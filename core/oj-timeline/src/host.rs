@@ -9,19 +9,21 @@
 //! - [`run_track`] and [`give_mix`]: one block of a `timeline.track` node.
 //! - [`decode`] and [`kept`]: a sound's bytes, as the conductor plays them
 //!   and as the song says them.
-//! - [`change`]: ops applied to a song, all or none.
+//! - [`change`]: ops applied to a song, all or none; [`change_known`] for a
+//!   host that knows whether its song is sound, and [`parse_ops`] for the
+//!   ops of one `song ops` request.
 //! - [`end`] and [`followed`]: where a song ends, and the transport a render
 //!   of it follows there.
 //! - [`Left`]: notes a track held on an instrument it no longer leads to,
 //!   let go of there when the track or its wire goes.
 
 use crate::conduct::{Conductor, Sound, MOST_FRAMES};
-use crate::song::{check, Lane, Target};
+use crate::song::{check, check_part, Lane, Target};
 use crate::take::{peaks, Kept};
 use oj_core::{
-    Engine, Event, Io, KindSpec, Op, Patch, Program, Slot, Step, EVENTS_PER_BLOCK, NO_EVENTS,
+    Engine, Event, Io, KindSpec, Node, Op, Patch, Program, Slot, Step, EVENTS_PER_BLOCK, NO_EVENTS,
 };
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// The `timeline.track` nodes of a program, each with the transport it
 /// follows, and whether its `notes` output leads anywhere. `is_track` and
@@ -374,25 +376,193 @@ pub fn decode(bytes: &[u8]) -> Result<Sound, String> {
     })
 }
 
+/// The most ops one `song ops` request may hold. A client with more sends
+/// them in several requests, each taken all or none: so one request holds
+/// the engine (in a page, its audio thread) for a bounded time.
+pub const MOST_OPS: usize = 4096;
+
+/// The most bytes the ops of one `song ops` request may take, well inside
+/// the longest line an engine reads (a MiB).
+pub const MOST_BYTES: usize = 512 * 1024;
+
+/// The ops of a `song ops` request: ops of the song file, each as a line
+/// of it, separated by `;` (outside a text in quotes, where an op never has
+/// one). At most [`MOST_OPS`] of them in [`MOST_BYTES`] bytes; an op that
+/// cannot be read is said by its place.
+pub fn parse_ops(text: &str) -> Result<Vec<Op>, Vec<String>> {
+    if text.len() > MOST_BYTES {
+        return Err(vec![format!(
+            "song ops takes at most {MOST_BYTES} bytes of ops, and these are {}: send them in several requests",
+            text.len()
+        )]);
+    }
+    let pieces = split_ops(text);
+    if pieces.len() > MOST_OPS {
+        return Err(vec![format!(
+            "song ops takes at most {MOST_OPS} ops, and these are {}: send them in several requests",
+            pieces.len()
+        )]);
+    }
+    let count = pieces.len();
+    let mut ops = Vec::with_capacity(count);
+    for (at, piece) in pieces.into_iter().enumerate() {
+        let what = |why: &str| vec![format!("op {} of {count} ('{piece}'): {why}", at + 1)];
+        match Op::parse(piece) {
+            Ok(Some(op)) => ops.push(op),
+            Ok(None) => return Err(what("there is no op there")),
+            Err(e) => return Err(what(&e.to_string())),
+        }
+    }
+    Ok(ops)
+}
+
+/// `text` split at each `;` outside a text in quotes, each piece trimmed.
+fn split_ops(text: &str) -> Vec<&str> {
+    let mut pieces = Vec::new();
+    let (mut quoted, mut escaped, mut from) = (false, false, 0);
+    for (i, c) in text.char_indices() {
+        match c {
+            _ if escaped => escaped = false,
+            '\\' if quoted => escaped = true,
+            '"' => quoted = !quoted,
+            ';' if !quoted => {
+                pieces.push(text[from..i].trim());
+                from = i + 1;
+            }
+            _ => {}
+        }
+    }
+    pieces.push(text[from..].trim());
+    pieces
+}
+
 /// Apply ops to `song`, all or none: the ops that undo them, last first. A
 /// song that was wrong before takes any op that applies, so that it can be
 /// mended one op at a time; ops that make a sound song wrong are refused
 /// and leave it as it was.
 pub fn change(song: &mut Patch, ops: &[Op]) -> Result<Vec<Op>, Vec<String>> {
-    let was_wrong = check(song).is_err();
-    let mut changed = song.clone();
-    let mut undo = Vec::new();
-    for op in ops {
-        let back = changed.apply(op).map_err(|e| vec![e.to_string()])?;
-        undo.splice(0..0, back);
+    let sound = check(song).is_ok();
+    change_known(song, ops, sound).map(|changed| changed.undo)
+}
+
+/// What [`change_known`] did to a song.
+pub struct Changed {
+    /// The ops that undo it, last first.
+    pub undo: Vec<Op>,
+    /// Whether the song is sound now.
+    pub sound: bool,
+    /// The nodes the ops touched as they were (those there before) and as
+    /// they are (those there now), when nothing else changed and the song
+    /// was sound: what [`crate::Song::update`] works out the song from.
+    pub touched: Option<(Vec<Node>, Vec<Node>)>,
+}
+
+/// [`change`], for a host that knows whether `song` is sound (`sound`):
+/// it is not checked whole again. Also says whether it is sound after.
+///
+/// What one op costs is in proportion to the ops and to finding their
+/// nodes, not to checking and copying the whole song: in a sound song a
+/// node is wrong or not by itself ([`check_part`]), so only the nodes the
+/// ops touch are checked, on a copy of them, before the song is changed.
+/// When more than one op is given, a refusal says which op it was.
+pub fn change_known(song: &mut Patch, ops: &[Op], sound: bool) -> Result<Changed, Vec<String>> {
+    let named = |at: usize, why: String| match ops.len() {
+        1 => why,
+        n => format!("op {} of {n} ('{}'): {why}", at + 1, ops[at]),
+    };
+    let wires = |op: &Op| matches!(op, Op::Wire(_) | Op::Unwire { .. });
+    if !sound {
+        // Wrong before: any op that applies is taken.
+        let undo = (song.apply_all(ops)).map_err(|(at, e)| vec![named(at, e.to_string())])?;
+        let sound = check(song).is_ok();
+        return Ok(Changed {
+            undo,
+            sound,
+            touched: None,
+        });
     }
-    if let Err(problems) = check(&changed) {
-        if !was_wrong {
-            return Err(problems);
+    if ops.iter().any(wires) {
+        // Nothing in a song is wired: the song is checked whole, on a copy.
+        let mut changed = song.clone();
+        let undo = (changed.apply_all(ops)).map_err(|(at, e)| vec![named(at, e.to_string())])?;
+        check(&changed)?;
+        *song = changed;
+        return Ok(Changed {
+            undo,
+            sound: true,
+            touched: None,
+        });
+    }
+    let touched: BTreeSet<&str> = ops.iter().map(op_node).collect();
+    let mut part = Patch::default();
+    let mut heads = Vec::new();
+    for node in &song.nodes {
+        if touched.contains(node.id.as_str()) {
+            part.nodes.push(node.clone());
+        } else if node.kind == "song" {
+            heads.push(node.id.as_str());
         }
     }
-    *song = changed;
-    Ok(undo)
+    // The song has no wires: the ops apply to the part as to the song.
+    let before = part.clone();
+    (part.apply_all(ops)).map_err(|(at, e)| vec![named(at, e.to_string())])?;
+    if let Err(problems) = check_part(&part, &heads) {
+        if ops.len() == 1 {
+            return Err(problems);
+        }
+        return Err(first_wrong(&before, ops, &heads, problems));
+    }
+    let undo = (song.apply_all(ops)).map_err(|(at, e)| vec![named(at, e.to_string())])?;
+    Ok(Changed {
+        undo,
+        sound: true,
+        touched: Some((before.nodes, part.nodes)),
+    })
+}
+
+/// The node an op without a wire changes.
+fn op_node(op: &Op) -> &str {
+    match op {
+        Op::Node { id, .. } | Op::Del { id } | Op::Kind { id, .. } => id,
+        Op::Set { port, .. } | Op::Unset { port } => &port.node,
+        Op::Wire(wire) => &wire.to.node,
+        Op::Unwire { to } => &to.node,
+    }
+}
+
+/// Which op of `ops` made `part` (a sound part of a song, with the song's
+/// other `heads`) wrong: the first whose ops up to it leave it wrong, found
+/// by halves. Its problems, each said with the op. Only a refusal pays for
+/// this, and on the part, not the song.
+fn first_wrong(part: &Patch, ops: &[Op], heads: &[&str], problems: Vec<String>) -> Vec<String> {
+    let wrong_after = |count: usize| {
+        let mut tried = part.clone();
+        let applied = tried.apply_all(&ops[..count]).is_ok();
+        match applied.then(|| check_part(&tried, heads)) {
+            Some(Err(problems)) => Some(problems),
+            _ => None,
+        }
+    };
+    // Sound after none of them, wrong after all of them.
+    let (mut sound, mut wrong, mut found) = (0, ops.len(), problems);
+    while wrong - sound > 1 {
+        let middle = (sound + wrong) / 2;
+        match wrong_after(middle) {
+            Some(problems) => (wrong, found) = (middle, problems),
+            None => sound = middle,
+        }
+    }
+    let at = wrong - 1;
+    let op = &ops[at];
+    (found.into_iter())
+        .map(|p| {
+            format!(
+                "op {} of {} ('{op}') leaves the song wrong: {p}",
+                at + 1,
+                ops.len()
+            )
+        })
+        .collect()
 }
 
 /// The name a pass gets in `song`: `Take <n>`, one more than the highest

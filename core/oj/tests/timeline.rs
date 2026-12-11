@@ -379,6 +379,107 @@ fn clients_read_and_change_the_song_and_all_hear_it() {
     served.join().unwrap();
 }
 
+#[test]
+fn a_client_changes_the_song_by_many_ops_at_once_all_or_none() {
+    let scratch = Scratch::new("serve-ops");
+    let path = scratch.write("p.oj", &PATCH.replace("bpm=120", "bpm=120 autoplay=0"));
+    let options = oj::serve::Options {
+        patch: path.clone(),
+        kinds: Vec::new(),
+        sample_rate: RATE,
+        tcp: None,
+        ws: None,
+        sound: None,
+        input: None,
+        midi: None,
+        or_default: false,
+    };
+    let (listening, heard) = mpsc::channel();
+    let served = std::thread::spawn(move || {
+        oj::serve::serve(&options, &mut |_, _| {
+            let _ = listening.send(());
+        })
+        .unwrap();
+    });
+    heard
+        .recv_timeout(Duration::from_secs(60))
+        .expect("the service listens within a minute");
+    let mut one = Client::new(&path);
+    let other = Client::new(&path);
+    let file = scratch.0.join("p.oj.song");
+    // Several ops in one request: each told to everyone, one answer with
+    // what undoes them all, last first, and the file holds them.
+    let ops = "node bass track name=\"Bass; low\"; node m midi len=3840; node m.n0 note of=\"m\" at=0 key=40; node c clip track=\"bass\" source=\"m\" at=0";
+    let (lines, ok) = one.ask(&format!("song ops {ops}"));
+    assert!(ok, "{lines:?}");
+    let undo: Vec<&String> = lines.iter().filter(|l| l.starts_with("undo ")).collect();
+    assert_eq!(
+        undo,
+        ["undo del c", "undo del m.n0", "undo del m", "undo del bass"]
+    );
+    assert_eq!(
+        other.until("song "),
+        "song node bass track name=\"Bass; low\""
+    );
+    assert_eq!(other.until("song "), "song node m midi len=3840");
+    assert_eq!(
+        other.until("song "),
+        "song node m.n0 note of=\"m\" at=0 key=40"
+    );
+    assert_eq!(
+        other.until("song "),
+        "song node c clip track=\"bass\" source=\"m\" at=0"
+    );
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert_eq!(text.lines().count(), 4, "{text}");
+    // One op that does not apply, or that makes the song wrong: nothing is
+    // taken, and the refusal says which op it was.
+    let (lines, ok) = one.ask("song ops set m.n0.key 41; del nobody; set m.n0.key 42");
+    assert!(!ok);
+    assert_eq!(
+        lines,
+        ["why op 2 of 3 ('del nobody'): no node named 'nobody'"]
+    );
+    let (lines, ok) = one.ask("song ops set m.n0.key 41; set m.n0.at 0.5");
+    assert!(!ok);
+    assert_eq!(
+        lines,
+        ["why op 2 of 2 ('set m.n0.at 0.5') leaves the song wrong: m.n0.at is 0.5: ticks are whole numbers"]
+    );
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+    // More than a request may hold is refused whole: the client splits it.
+    let many = vec!["set m.n0.key 50"; oj_timeline::host::MOST_OPS + 1].join("; ");
+    let (lines, ok) = one.ask(&format!("song ops {many}"));
+    assert!(!ok);
+    assert!(
+        lines[0].contains("send them in several requests"),
+        "{lines:?}"
+    );
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+    // Many sets of one value in a row leave one line in the file.
+    let (_, ok) = one.ask("song ops set m.n0.key 50; set m.n0.key 51; set m.n0.key 52");
+    assert!(ok);
+    let now = std::fs::read_to_string(&file).unwrap();
+    assert_eq!(
+        now.lines().filter(|l| l.starts_with("set ")).count(),
+        1,
+        "{now}"
+    );
+    // The undo of a batch is one batch of its own.
+    let undo: Vec<String> = undo
+        .iter()
+        .map(|l| l["undo ".len()..].to_string())
+        .collect();
+    let (_, ok) = one.ask("song ops set m.n0.key 40");
+    assert!(ok);
+    let (lines, ok) = one.ask(&format!("song ops {}", undo.join("; ")));
+    assert!(ok, "{lines:?}");
+    let (lines, _) = one.ask("song");
+    assert!(lines.is_empty(), "{lines:?}");
+    one.ask("stop");
+    served.join().unwrap();
+}
+
 /// A patch whose track `bass` hears a `keys.in` and plays a voice, with a
 /// transport at 120 BPM that waits for play.
 const RECORDING: &str = "node t ctl.transport bpm=120 autoplay=0\n\

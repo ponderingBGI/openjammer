@@ -1479,6 +1479,11 @@ impl Sandbox {
         self.aims.aim(self.timeline.lanes());
     }
 
+    /// The song it plays.
+    pub fn song(&self) -> &crate::timeline::Song {
+        self.timeline.song()
+    }
+
     /// Run an `audio.in` node: its `audio` is the device's channel that
     /// `channel` names, counted from 1, and its `stereo` that channel and
     /// the next. A channel the device does not have is silent, except that

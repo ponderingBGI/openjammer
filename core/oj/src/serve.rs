@@ -5131,6 +5131,11 @@ impl Service {
                 Ok(()) => return,
                 Err(why) => Err(why),
             },
+            ["song", "ops", ..] => {
+                let ops = line.trim_start().trim_start_matches("song").trim_start();
+                (oj_timeline::host::parse_ops(ops.trim_start_matches("ops")))
+                    .and_then(|ops| self.song_ops(&ops))
+            }
             ["song", ..] => {
                 let op = line.trim_start().trim_start_matches("song");
                 self.song_op(op)
@@ -5281,6 +5286,14 @@ impl Service {
         let op = Op::parse(line)
             .map_err(|e| vec![e.to_string()])?
             .ok_or_else(|| vec!["empty op".to_string()])?;
+        self.song_ops(&[op])
+    }
+
+    /// Apply ops from a client to the song file, all or none, as one
+    /// change of it (`song ops`, see [`oj_timeline::host::parse_ops`]):
+    /// play the song as it is then, and tell everyone each op. The undo
+    /// lines are those of them all, last first.
+    fn song_ops(&mut self, ops: &[Op]) -> Result<Vec<String>, Vec<String>> {
         let file = crate::timeline::file(&self.path);
         // The text is held while the file is written, so that the thread
         // that looks at files never takes this write for someone else's.
@@ -5295,23 +5308,34 @@ impl Service {
                 why.replace("the patch file", "the song file")
             )]
         })?;
-        let (_turn, text, song, undo) = crate::timeline::change(&file, std::slice::from_ref(&op))?;
+        let (_turn, text, song, changed) = crate::timeline::change(&file, ops)?;
         // A save can also land between that look and the read the change
         // makes in its turn: the text it wrote is then not the known text
-        // with this op, and that is a save to tell as well.
+        // with these ops, and that is a save to tell as well.
         let mut ours = known.clone();
-        crate::add_op(&mut ours, &op);
+        crate::add_ops(&mut ours, ops);
         let unseen = unseen.is_some() || ours != text;
         *known = text;
         drop(known);
-        let playing = crate::timeline::Song::from_patch(&song);
+        // The song that plays is the file's, unless a save came unseen:
+        // only the tracks the ops touched are worked out again.
+        let playing = match (&changed.touched, unseen) {
+            (Some((before, after)), false) => {
+                let mut playing = self.player.sandbox.song().clone();
+                playing.update(&song, before, after);
+                playing
+            }
+            _ => crate::timeline::Song::from_patch(&song),
+        };
         self.player.sandbox.set_song(playing);
         self.sounds_due = true;
         if unseen {
             self.tell_all("song reloaded");
         }
-        self.tell_all(&format!("song {op}"));
-        Ok(undo.iter().map(|op| format!("undo {op}")).collect())
+        for op in ops {
+            self.tell_all(&format!("song {op}"));
+        }
+        Ok(changed.undo.iter().map(|op| format!("undo {op}")).collect())
     }
 
     /// Apply one op from a client to the layout file and tell everyone.
