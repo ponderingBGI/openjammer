@@ -242,8 +242,12 @@ export class WebHub {
         // A pass of another transport ends in a block after the stop: asked for until it is in the song.
         const pending = lines.some((l) => l.startsWith('pending '));
         if (this.stopping && !pending) this.recording = this.stopping = false;
-        return pending || ops.length > 0;
+        if (ops.length) this.landed = true;
+        return pending;
     }
+
+    /** Whether a take went into the song since the last snapshot was asked for: that snapshot does not hold it. */
+    private landed = false;
 
     /**
      * Put what the armed tracks recorded into the song now, so a snapshot
@@ -251,12 +255,10 @@ export class WebHub {
      */
     settle(): void {
         this.collectTakes();
+        this.landed = false;
     }
 
-    /**
-     * Whether the song records, a pass it recorded is still open, or one went
-     * into the song just now: a snapshot taken before this does not hold it.
-     */
+    /** Whether the song records, or a pass it recorded is still open; what ended goes into the song first. */
     private taking(): boolean {
         const { lines } = body(this.engine.say('record'));
         return lines.some((l) => l.startsWith('record on')) || this.collectTakes();
@@ -515,13 +517,13 @@ export class WebHub {
      * the engine stamps what changed, and every client is told to read the
      * patch again (`reloaded`). Returns why it could not, or null: refused
      * while the song records, a pass it recorded is still open, or one went
-     * into the song in this very call.
+     * into the song after the last snapshot was asked for.
      */
     restore(patch: string, layout: string, song = ''): string | null {
         if (this.options.readOnly) return READ_ONLY;
         // A pass still open would go into the song put back, as notes it never had;
-        // one that ended just now is in no version yet, so the step back is asked again.
-        if (this.taking()) return RECORDING;
+        // one that went in after the last snapshot is in no version yet, so the step back is asked again.
+        if (this.taking() || this.landed) return RECORDING;
         const loaded = this.engine.say(`load\n${patch}`);
         const lines = loaded.split('\n');
         if (lines[lines.length - 1] !== 'ok') return lines.filter((l) => l.startsWith('why ')).map((l) => l.slice(4)).join('; ') || 'the engine refused it';

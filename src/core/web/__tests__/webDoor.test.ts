@@ -262,6 +262,22 @@ describe('WebHub', () => {
         expect(kept).toHaveLength(1);
     });
 
+    it('does not go back when a take went into the song between the snapshot and the step back', () => {
+        const takes = ['pending 1\nok', 'record off\nsong node p midi name="Take 1"\ntook t p.clip p\nok'];
+        const table = engine({ load: 'ok', layout: 'ok', song: 'ok', record: 'record off\nok', takes: () => takes.shift() ?? 'ok', news: 'ok', transport: 'ok' });
+        const hub = new WebHub(table, 'w', () => SOUND);
+        const a = client(hub);
+        a.say('transport main record on');
+        // The snapshot before the step back: a pass is still open.
+        hub.settle();
+        // The pass ends and is collected while the version is being kept.
+        hub.tick(SOUND.rate, SOUND.rate);
+        expect(hub.restore('', '', 'node t track\n')).toBe(RECORDING);
+        expect(table.asked.filter((l) => l.startsWith('load'))).toEqual([]);
+        hub.settle();
+        expect(hub.restore('', '', 'node t track\n')).toBeNull();
+    });
+
     it('does not go back while the song records, or while a pass it recorded is open, and puts what ended in the song first', () => {
         const kept: Stamped[] = [];
         let record = 'record on\nok';
@@ -278,7 +294,10 @@ describe('WebHub', () => {
         // The pass ended: it is in the song and kept, and the step back is asked again,
         // since the version taken before it does not hold the take.
         expect(hub.restore('', '', 'node t track\n')).toBe(RECORDING);
+        expect(hub.restore('', '', 'node t track\n')).toBe(RECORDING);
         expect(table.asked.filter((l) => l.startsWith('load'))).toEqual([]);
+        // Asked again, the snapshot taken first holds the take.
+        hub.settle();
         expect(hub.restore('', '', 'node t track\n')).toBeNull();
         expect(kept[0]).toEqual({ patch: [], layout: [], song: ['node p midi name="Take 1"', 'node p.clip clip track="t" source="p"'] });
         expect(a.heard.slice(1, 4)).toEqual(['song node p midi name="Take 1"', 'song node p.clip clip track="t" source="p"', 'took t p.clip p']);
