@@ -232,6 +232,25 @@ describe('CoreSession', () => {
         expect(door.heard).toEqual([...lines.slice(0, 4), 'unset lfo.shape', 'unset lfo.depth', 'unset lfo.rate']);
     });
 
+    it('says the connection went away when it goes while the lines asked for ahead of a refused one are read', async () => {
+        const engine = new FakeEngine();
+        engine.refuse.add('set out.audio 1');
+        const session = new CoreSession({ url: 'ws://x', word: 'secret', socket: engine.open, reconnect: false });
+        await session.connect();
+        const door = engine.doors[0]!;
+        door.heard.length = 0;
+        // The first line is refused; the engine goes away before it answers the second, which it may have taken.
+        const answer = engine.answer.bind(engine);
+        engine.answer = (line) => (line === 'set lfo.depth 3' ? [] : answer(line));
+        const asking = session.edit(['set out.audio 1', 'set lfo.depth 3'], undefined, { ahead: 2 });
+        await settle();
+        door.close();
+        const result = await asking;
+        expect(result).toMatchObject({ ok: false, gone: true, unknown: true, took: [], undo: [] });
+        expect(result.reasons[0]).toBe('set out.audio 1 is not allowed');
+        expect(door.heard).toEqual(['set out.audio 1', 'set lfo.depth 3']);
+    });
+
     it('keeps what was taken of an edit sent together when the connection goes away part way, and says so', async () => {
         const engine = new FakeEngine();
         const session = new CoreSession({ url: 'ws://x', word: 'secret', socket: engine.open, reconnect: false });

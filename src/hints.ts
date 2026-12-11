@@ -131,10 +131,12 @@ export const HINTS = {
     // The generator mark's hover, for a kind that sends what it is given away or uses a plan: `{service}` is filled in.
     pictureSends: { hint: 'Sends to {service}.' },
     pictureCosts: { hint: 'Uses your plan.' },
+    pictureCostsPaid: { hint: 'Each picture is paid.' },
+    pictureCostsCounted: { hint: 'Each picture counts as a run.' },
     pictureSquare: { hint: 'Square', explain: 'The next picture is square.' },
     pictureWide: { hint: 'Wide', explain: 'The next picture is wider than tall.' },
     pictureTall: { hint: 'Tall', explain: 'The next picture is taller than wide.' },
-    pictureMore: { hint: 'More settings', explain: 'Model, seed and everything else this generator takes.' },
+    pictureMore: { hint: 'More settings', explain: 'Model, server, size and everything else this generator takes.' },
     pictureGenerator: { hint: 'Generator', explain: 'Choose another generator. The words and wires stay.' },
     pictureGrant: { hint: 'Not allowed yet', explain: 'This generator runs a program on this computer. Allow it once with the command, then press Make.' },
     pictureCopy: { hint: 'Copy the command' },
@@ -261,3 +263,24 @@ export const HINTS = {
 } as const satisfies Record<string, HintEntry>;
 
 export type HintId = keyof typeof HINTS;
+
+/**
+ * The inputs a generator keeps under More on the Picture card, by port name:
+ * a few words each. A kind's input not named here shows its name alone.
+ */
+export const PICTURE_INPUT_HINTS: Readonly<Record<string, HintEntry>> = {
+    model: { hint: 'Model', explain: 'The model\'s name at the service.' },
+    wait: { hint: 'Longest wait', explain: 'Seconds before the picture is given up.' },
+    negative: { hint: 'What to keep out' },
+    checkpoint: { hint: 'Model file on the server', explain: 'Empty: Make lists the ones the server has.' },
+    steps: { hint: 'Sampler steps' },
+    cfg: { hint: 'How closely it follows the words' },
+    strength: { hint: 'How much a picture in changes', explain: '0 keeps it, 1 makes a new one.' },
+    workflow: { hint: 'Your own workflow', explain: 'A file in the kind\'s workflows folder, named without .json.' },
+    server: { hint: 'ComfyUI server', explain: 'Its address. This computer\'s unless set.' },
+    size: { hint: 'Short side', explain: 'The shape gives the long side. 512 for SD 1.5, 1024 for SDXL and Flux.' },
+    width: { hint: 'Exact width', explain: '0: from the shape. Set, the shape is not used.' },
+    height: { hint: 'Exact height', explain: '0: from the shape. Set, the shape is not used.' },
+    seed: { hint: 'First take\'s seed', explain: 'Each take adds one.' },
+    url: { hint: 'Service address', explain: 'Your OpenAI key goes only to api.openai.com. OJ_IMAGES_KEY goes only to OJ_IMAGES_URL.' },
+};

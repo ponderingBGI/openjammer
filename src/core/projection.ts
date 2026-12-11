@@ -263,8 +263,8 @@ export function kindParams(kind: Kind): ParamDecl[] {
         const fallback = typeof port.default === 'number' ? port.default : 0;
         const min = port.min ?? (port.max !== undefined ? Math.min(port.max - OPEN_RANGE, fallback) : -OPEN_RANGE);
         const max = port.max ?? Math.max(OPEN_RANGE, fallback, min + 1);
-        // `valueText` is a plugin's own fixed text, not a format: units are not shown yet.
-        return { id: index, name: port.name, min, max, default: Math.min(max, Math.max(min, fallback)) };
+        // `valueText` is a plugin's own fixed text, not a format; the unit is shown after the number.
+        return { id: index, name: port.name, min, max, default: Math.min(max, Math.max(min, fallback)), ...(port.unit ? { suffix: port.unit } : {}) };
     });
 }
 

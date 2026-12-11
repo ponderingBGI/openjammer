@@ -748,10 +748,30 @@ fn a_render_hears_a_file_as_the_input_and_picks_its_channels() {
 
 #[test]
 fn a_served_patch_hears_its_input_in_time_and_passes_every_sample() {
+    let start = hear_served("hear-serve", "1");
+    // It reached the card one round trip after it was taken: what the
+    // input keeps plus what the output does, here well under 0.2 s.
+    assert!(start < 9_600, "heard {start} frames late");
+}
+
+#[test]
+fn a_served_patch_slow_to_start_loses_nothing_of_its_input() {
+    // The engine fills the ring to the card at once before the card
+    // starts, faster than any input takes. Held while it starts, as on a
+    // busy computer, it does not read the input dry with that fill.
+    let start = hear_served("hear-late", "late");
+    assert!(start < 9_600, "heard {start} frames late");
+}
+
+/// Serve a patch that plays its file input straight to a captured null
+/// device, with [`oj::sound::TEST_DEVICES`] set to `testing`: the input lost nothing, was a little behind, and every
+/// sample of the file was heard as it was. The frame of the capture the
+/// file's first frame was heard at comes back.
+fn hear_served(name: &str, testing: &str) -> usize {
     // It counts what the input lost: it waits for the other served
     // patches, and they for it.
     let _alone = QUIET.write().unwrap_or_else(|e| e.into_inner());
-    let scratch = Scratch::new("hear-serve");
+    let scratch = Scratch::new(name);
     let input = noise(48_000, 1);
     let file = scratch.path("in.wav");
     oj::wav::write(Path::new(&file), &input, 1, 48_000).unwrap();
@@ -760,7 +780,7 @@ fn a_served_patch_hears_its_input_in_time_and_passes_every_sample() {
         "node mic audio.in\nnode out audio.out\nwire mic.audio -> out.audio\n",
     );
     let capture = scratch.path("heard.wav");
-    let serving = Serving::start(
+    let serving = Serving::start_testing(
         &patch,
         &[
             "--device",
@@ -770,6 +790,7 @@ fn a_served_patch_hears_its_input_in_time_and_passes_every_sample() {
             "--input-file",
             &file,
         ],
+        testing,
     );
     std::thread::sleep(Duration::from_millis(1800));
     let (ok, said) = oj(&["tell", &patch, "audio"]);
@@ -802,9 +823,7 @@ fn a_served_patch_hears_its_input_in_time_and_passes_every_sample() {
         "the file was not heard to its end"
     );
     assert_eq!(&left[start..start + input.len()], &input[..]);
-    // It reached the card one round trip after it was taken: what the
-    // input keeps plus what the output does, here well under 0.2 s.
-    assert!(start < 9_600, "heard {start} frames late");
+    start
 }
 
 #[test]

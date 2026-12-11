@@ -2,18 +2,27 @@ kind picture.comfyui
 clock job
 worker python3 -B -E -s worker.py
 needs net
+sends comfyui
+costs attempt
 limit time 3600
 in  prompt     value text default=""
+in  image      value picture
+in  image2     value picture
+in  image3     value picture
+in  image4     value picture
+in  shape      value text default="square"
+in  take       value default=1 min=0 max=16777215
 in  negative   value text default=""
 in  checkpoint value text default=""
-in  seed       value default=1 min=0 max=16777215
 in  steps      value default=20 min=1 max=150
 in  cfg        value default=7 min=0 max=30
-in  width      value default=512 min=64 max=4096 unit=px
-in  height     value default=512 min=64 max=4096 unit=px
-in  image      value picture
 in  strength   value default=0.6 min=0 max=1
 in  workflow   value text default=""
 in  server     value text default="127.0.0.1:8188"
 in  wait       value default=600 min=1 max=3500 unit=s
+in  size       value default=512 min=64 max=4096 unit=px
+in  width      value default=0 min=0 max=4096 unit=px
+in  height     value default=0 min=0 max=4096 unit=px
+in  seed       value default=1 min=0 max=16777215
 out picture    value picture
+out said       value text

@@ -608,6 +608,55 @@ describe('recording on a core session', () => {
         expect(Object.keys(arr.sources ?? {}).some((id) => id.startsWith('src:audio:'))).toBe(false);
     });
 
+    it('arms a track whose node came during an edit before Record asks the engine to record', async () => {
+        // The edit that makes the track's node, held as the engine makes it: its ops told as its echo, the answer later.
+        class SlowSession extends HeldSession {
+            held: Array<{ lines: string[]; told: () => void; answer: () => void }> = [];
+            override edit(lines: string[], taken?: unknown, options?: { together?: boolean; ahead?: number }): Promise<{ ok: boolean; undo: string[]; reasons: string[] }> {
+                if (!lines.some((line) => line.startsWith('node t '))) return super.edit(lines, taken, options);
+                this.edits.push([...lines]);
+                this.editOptions.push(options);
+                return new Promise((resolve) => this.held.push({
+                    lines,
+                    told: () => {
+                        for (const line of lines) {
+                            const parsed = parseOp(line)!;
+                            applyOp(this.patch, parsed);
+                            this.emit('op', parsed, line, true);
+                        }
+                    },
+                    answer: () => {
+                        resolve({ ok: true, undo: [], reasons: [] });
+                        this.emit('settled');
+                    },
+                }));
+            }
+        }
+        const session = new SlowSession();
+        attach(session);
+        session.giveSong(SONG);
+        await flush();
+        // A change of the track asks for its node.
+        useArrangementStore.getState().apply({ kind: 'setTrackName', trackId: 't', name: 'One' });
+        await flush();
+        for (const asked of session.requests.splice(0)) asked.answer(OK);
+        await flush();
+        const making = session.held[0]!;
+        expect(making.lines.some((line) => line.startsWith('node t timeline.track'))).toBe(true);
+        // Its node is not made yet: arming waits for it.
+        expect(useArrangementStore.getState().armTrack('t', true).ok).toBe(true);
+        // The node is told, as the edit's echo, and Record is pressed before the edit is answered.
+        making.told();
+        await useArrangementStore.getState().record();
+        making.answer();
+        await flush();
+        await flush();
+        expect(session.requests.map((r) => r.line)).toContain('record on');
+        // By then the track is armed: the take hears it from the start.
+        expect(session.edits.flat()).toContain('set t.arm 1');
+        expect(session.patch.nodes.get('t')?.sets.get('arm')).toBe('1');
+    });
+
     it('makes one input for two tracks armed before the patch tells the first', async () => {
         const session = new HeldSession();
         session.patch = docFromLines(['node clock ctl.transport autoplay=0', 'node t timeline.track', 'node u timeline.track']);
