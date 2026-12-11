@@ -184,14 +184,14 @@ export async function opfsStorage(): Promise<ProjectStorage> {
             try {
                 await dir.getFileHandle('log', { create: true });
                 await fill?.(id);
+                // Its name last: a folder without one is not listed (`list`).
+                const now = Date.now();
+                return await putMeta({ id, name: cleanName(name), created: now, opened: now });
             } catch (error) {
                 // Never listed: what was written of it goes, so no half project is left taking room.
                 await projects.removeEntry(id, { recursive: true }).catch(() => undefined);
                 throw error;
             }
-            // Its name last: a folder without one is not listed (`list`).
-            const now = Date.now();
-            return putMeta({ id, name: cleanName(name), created: now, opened: now });
         },
         touch: (meta) => putMeta({ ...meta, opened: Date.now() }),
         async read(id) {

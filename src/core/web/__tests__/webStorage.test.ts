@@ -128,6 +128,32 @@ describe('opfsStorage', () => {
         expect(folders()).toEqual([made.id]);
     });
 
+    it('leaves nothing of a project whose name could not be written last', async () => {
+        const root = browser();
+        const storage = await opfsStorage();
+        const core = (await root.getDirectoryHandle('openjammer-core')) as ReturnType<typeof dir>;
+        const projects = (await core.getDirectoryHandle('projects')) as ReturnType<typeof dir>;
+        const folders = () => [...projects.entries_.keys()].filter((name) => name !== '.probe');
+        await expect(
+            storage.create('Old song', async (id) => {
+                await storage.writeNote(id, 'start.json', '{}');
+                // The disk fills before the name goes in: its write does not close.
+                const name = file();
+                name.createWritable = async () => ({
+                    seek: async () => undefined,
+                    write: async () => undefined,
+                    close: async () => {
+                        throw named('QuotaExceededError', 'the disk is full');
+                    },
+                    abort: async () => undefined,
+                });
+                (await folderOf(root, id)).entries_.set('meta.json', name);
+            }),
+        ).rejects.toThrow(/disk is full/);
+        expect(folders()).toEqual([]);
+        expect(await storage.list()).toEqual([]);
+    });
+
     it('does not open a project whose history cannot be read, so its history is not written over', async () => {
         const root = browser();
         const storage = await opfsStorage();
