@@ -1264,9 +1264,7 @@ fn make_reads_a_photo_upright_for_picture_file_and_for_a_generators_image() {
     ]);
     assert!(!refused.ok);
     assert!(
-        refused
-            .err
-            .contains("bad.jpg: the JPEG file cannot be read"),
+        refused.err.contains("bad.jpg: this JPEG is damaged"),
         "{}",
         refused.err
     );
@@ -1281,7 +1279,7 @@ fn make_reads_a_photo_upright_for_picture_file_and_for_a_generators_image() {
     assert!(!failed.ok);
     let report = failed.out.lines().last().unwrap();
     assert!(
-        report.contains("node 'make' cannot read its file: the JPEG file cannot be read"),
+        report.contains("node 'make' cannot read its file: this JPEG is damaged"),
         "{report}"
     );
     assert!(!place.dir.join("bad/picture.png").exists());
@@ -1420,10 +1418,10 @@ fn a_photo_kept_beside_the_patch_is_a_reference_and_every_take_can_be_brought_ba
     );
     let said = heard(listening);
     assert!(
-        said.contains("failed node 'photo' cannot read its file: it is not a PNG or JPEG file"),
+        said.contains("failed node 'photo' cannot read its file: this is not a PNG or JPEG"),
         "{said}"
     );
-    assert!(said.contains(r#"value photo.said "cannot read it: it is not a PNG or JPEG file""#));
+    assert!(said.contains(r#"value photo.said "cannot read it: this is not a PNG or JPEG""#));
     std::thread::sleep(Duration::from_millis(400));
     assert_eq!(count(&serving), 3);
     assert!(
