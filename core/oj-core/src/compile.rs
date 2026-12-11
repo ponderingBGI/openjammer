@@ -61,6 +61,11 @@ pub struct Step {
     pub kind: u32,
     /// Inputs in the kind's manifest order.
     pub ins: Vec<Input>,
+    /// The node each input is wired from, as an index into
+    /// [`Program::nodes`], in the order of [`Step::ins`]; `None` when it is
+    /// not wired. Slots do not say it: a stream buffer is used again once
+    /// its last reader has run.
+    pub from: Vec<Option<u32>>,
     /// Outputs in the kind's manifest order.
     pub outs: Vec<Slot>,
     /// What each output does once the node has failed, in the same order.
@@ -608,6 +613,10 @@ fn build(patch: &Patch, kinds: &Kinds, check: bool) -> Result<Built, Vec<Error>>
             node: i as u32,
             kind,
             ins,
+            from: sources[i]
+                .iter()
+                .map(|s| s.map(|(from, _)| from as u32))
+                .collect(),
             outs,
             failed,
             channels: widths,

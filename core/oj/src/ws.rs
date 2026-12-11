@@ -3,7 +3,8 @@
 //! Only what the engine's conversation needs of RFC 6455: the opening
 //! handshake, text messages in both directions, ping, pong and close. A text
 //! message from the client is one or more lines; every line the engine says
-//! is one text message. No extension and no subprotocol is agreed.
+//! is one text message, also when the engine writes many lines at once. No
+//! extension and no subprotocol is agreed.
 
 use std::io::{Error, ErrorKind, Read, Result, Write};
 use std::net::TcpStream;
@@ -332,10 +333,12 @@ impl Write for Writer {
         Ok(bytes.len())
     }
 
+    /// Send what was written as text messages, one for each line.
     fn flush(&mut self) -> Result<()> {
         let message = std::mem::take(&mut self.waiting);
         let text = message.strip_suffix(b"\n").unwrap_or(&message);
-        send(&self.to, 1, text)
+        text.split(|b| *b == b'\n')
+            .try_for_each(|line| send(&self.to, 1, line))
     }
 }
 

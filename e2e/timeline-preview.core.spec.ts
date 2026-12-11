@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import type { Arrangement } from '../src/song/types';
-import { askEngine, editsSaved, needsPageCore, noFilesWarnings, openCoreStarter, reloadFontWarnings, snapshot } from './journeys/coreSupport';
+import { askEngine, editsSaved, needsPageCore, noFilesWarnings, openCoreStarter, fontPreloadWarnings, snapshot } from './journeys/coreSupport';
 
 const openCorePaperSketch = (page: Page) => openCoreStarter(page, 'Paper Sketch');
 
@@ -53,7 +53,7 @@ test.describe('Timeline live preview on the core', () => {
         page.on('pageerror', (e) => pageErrors.push(e.stack ?? e.message));
 
         await openCoreStarter(page, 'Paper Sketch');
-        const allowed = [...WARN_ALLOWLIST, ...(await noFilesWarnings(page)), ...(await reloadFontWarnings(page))];
+        const allowed = [...WARN_ALLOWLIST, ...(await noFilesWarnings(page)), ...(await fontPreloadWarnings(page))];
         await expect(page.locator('.arrangement-track')).toHaveCount(3);
         await expect(page.locator('.arrangement-clip')).toHaveCount(3);
 

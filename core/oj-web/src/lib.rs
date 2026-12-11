@@ -1852,6 +1852,46 @@ mod tests {
             said.contains("send them in several requests") && said.ends_with("refused"),
             "{said}"
         );
+        // The ops may take exactly MOST_BYTES bytes: the space after `ops`
+        // is not theirs. One byte more is refused whole.
+        let ops_of = |bytes: usize| {
+            let ops =
+                |pad: usize| format!("set bass.name \"{}\"; set bass.gain 0.5", "x".repeat(pad));
+            ops(bytes - ops(0).len())
+        };
+        let most = oj_timeline::host::MOST_BYTES;
+        let said = s.say(&format!("song ops {}", ops_of(most + 1)), 0);
+        assert!(
+            said.contains(&format!("at most {most} bytes")) && said.ends_with("refused"),
+            "{}",
+            &said[..200.min(said.len())]
+        );
+        assert_eq!(s.say("song", 0), song);
+        let said = s.say(&format!("song ops {}", ops_of(most)), 0);
+        assert!(said.ends_with("\nok"), "{}", &said[..200.min(said.len())]);
+        assert!(s
+            .say("song ops unset bass.name; set bass.gain 0.5", 0)
+            .ends_with("\nok"));
+        assert_eq!(s.say("song", 0), song);
+        // A `#` outside quotes would make the rest a comment, its ops lost
+        // without a word: refused. In quotes it is text, as `;` is.
+        assert_eq!(
+            s.say("song ops set bass.gain 2 # \"; set bass.pan 1", 0),
+            "why op 1 ('set bass.gain 2 #'): song ops takes no comment, and a # outside quotes starts one (put a # that is text in quotes)\nrefused"
+        );
+        assert!(s
+            .say("song ops set bass.name \"a # b; c\"; unset bass.name", 0)
+            .ends_with("\nok"));
+        assert_eq!(s.say("song", 0), song);
+        // A wire, which a song never has, is named by its place too.
+        let said = s.say("song ops set bass.gain 2; wire m.out -> bass.in", 0);
+        assert!(
+            said.starts_with("why op 2 of 2 ('wire m.out -> bass.in') leaves the song wrong: wire m.out -> bass.in: nothing in a song is wired\n")
+                && said.ends_with("\nrefused")
+                && (said.lines()).all(|l| l == "refused" || l.starts_with("why op 2 of 2 ('wire m.out -> bass.in') leaves the song wrong: ")),
+            "{said}"
+        );
+        assert_eq!(s.say("song", 0), song);
         // The undo of a request is one request: the song is empty again.
         let undo = "del c; del m.n0; del m; del bass";
         assert_eq!(

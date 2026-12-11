@@ -85,21 +85,32 @@ export async function noFilesWarnings(page: Page): Promise<RegExp[]> {
 
 /**
  * The hint a browser gives when `index.html`'s preload of the Outfit font
- * goes unused: expected on a RELOADED page, and on no other. On a first load
- * the page draws Outfit from the preload and nothing is said. A reload (which
- * is how the page opens a project, `webCore.ts`) revalidates the preload, but
- * the face comes from the font the browser already holds in memory, so the
- * preload is never used and Chromium and Firefox each say so a few seconds
- * after load. Measured on Chromium: first load, preload 32 kB and no warning;
- * reload, preload 300 B and the warning.
+ * goes unused, in that browser's own words and only where it is expected:
+ *
+ * - Chromium and Firefox: on a RELOADED page only. On a first load the page
+ *   draws Outfit from the preload and nothing is said. A reload (which is how
+ *   the page opens a project, `webCore.ts`) revalidates the preload, but the
+ *   face comes from the font the browser already holds in memory, so the
+ *   preload goes unused and each says so a few seconds after load. Measured
+ *   on Chromium: first load, preload 32 kB and no warning; reload, preload
+ *   300 B and the warning.
+ * - WebKit: on any load. Playwright's WebKit keeps no page files, so its page
+ *   opens no project and never reloads, yet it warns on its first and only
+ *   load: it fetches the font twice, once for the preload and once for the
+ *   `@font-face` (32,292 B each in a CI trace, `navigation.type` `navigate`),
+ *   so the preload it fetched is never the one used.
  */
-export async function reloadFontWarnings(page: Page): Promise<RegExp[]> {
+export async function fontPreloadWarnings(page: Page): Promise<RegExp[]> {
+    const browser = page.context().browser()?.browserType().name();
+    if (browser === 'webkit') {
+        return [/^The resource \S+\/fonts\/outfit-variable\.woff2 was preloaded using link preload but not used within a few seconds from the window's load event\. Please make sure it wasn't preloaded for nothing\.$/];
+    }
     const reloaded = await page.evaluate(() => (performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined)?.type === 'reload');
     if (!reloaded) return [];
-    return [
-        /^The resource \S+\/fonts\/outfit-variable\.woff2 was preloaded using link preload but not used within a few seconds from the window's load event\./,
-        /^\[JavaScript Warning: "The resource at “\S+\/fonts\/outfit-variable\.woff2” preloaded with link preload was not used within a few seconds\./,
-    ];
+    if (browser === 'firefox') {
+        return [/^\[JavaScript Warning: "The resource at “\S+\/fonts\/outfit-variable\.woff2” preloaded with link preload was not used within a few seconds\./];
+    }
+    return [/^The resource \S+\/fonts\/outfit-variable\.woff2 was preloaded using link preload but not used within a few seconds from the window's load event\./];
 }
 
 /** Skip a journey about what the page keeps in a browser that lets it keep nothing. */
@@ -262,7 +273,7 @@ export async function openCoreStarter(page: Page, starter: 'Paper Sketch' | 'Fir
     await page.getByRole('button', { name: new RegExp(`start from '${starter}'`, 'i') }).click();
     await expect(page.locator('.arrangement-track')).not.toHaveCount(0);
     // The song is the engine's: wait until it holds what the page shows.
-    await expect.poll(() => songBound(page), { timeout: 20_000 }).toBe(true);
+    await waitForSongBound(page, 20_000);
 }
 
 /** The same, under the name the T-list uses, settled for geometry. */
@@ -292,30 +303,116 @@ export async function showCanvas(page: Page): Promise<void> {
 }
 
 /**
- * Whether the core has bound every track of the page's arrangement: the
- * engine's song holds as many tracks, and each track plays a node of the
- * patch (the voice the core makes for it, `coreSong.ts`).
+ * How far the core has got with the page's arrangement: the tracks it shows,
+ * how many of them play a node of the patch (the voice the core makes for
+ * each, `coreSong.ts`), and how many tracks the engine's song holds. `held`
+ * is asked of the engine (which reads out the whole song) only once every
+ * track is bound, or when `ask` is set; otherwise it is `null`.
  */
-export async function songBound(page: Page): Promise<boolean> {
-    const shown = await page.evaluate(() => {
+export interface SongProgress { shown: number; bound: number; held: number | null }
+
+export async function songProgress(page: Page, options: { ask?: boolean } = {}): Promise<SongProgress> {
+    const { shown, bound } = await page.evaluate(() => {
         const api = (window as unknown as { __openjammerE2E: { snapshot(): { tracks: Array<{ ref: string }> } | null } }).__openjammerE2E;
         const nodes = (window as unknown as { __ojCore?: { session: PageSession } }).__ojCore?.session.patch.nodes;
         const tracks = api.snapshot()?.tracks ?? [];
-        return { count: tracks.length, bound: tracks.every((track) => nodes?.has(track.ref) ?? false) };
+        return { shown: tracks.length, bound: tracks.filter((track) => nodes?.has(track.ref) ?? false).length };
     });
-    return shown.count > 0 && shown.bound && (await engineTrackCount(page)) === shown.count;
+    const held = options.ask || (shown > 0 && bound === shown) ? await engineTrackCount(page) : null;
+    return { shown, bound, held };
+}
+
+const isBound = (progress: SongProgress) => progress.shown > 0 && progress.bound === progress.shown && progress.held === progress.shown;
+
+/**
+ * Whether the core has bound every track of the page's arrangement: the
+ * engine's song holds as many tracks, and each track plays a node of the
+ * patch.
+ */
+export async function songBound(page: Page): Promise<boolean> {
+    return isBound(await songProgress(page));
+}
+
+/** What {@link beforeDeadline} gives for work not done in its time. */
+const LATE = Symbol('late');
+
+/**
+ * `work`, or {@link LATE} if it is not done in `ms`. A look at the page has
+ * no timer of its own (`page.evaluate`, and a request to the engine, wait as
+ * long as the page does), so a wait with a deadline races each against it.
+ * Work left behind may still fail; nobody waits for it.
+ */
+async function beforeDeadline<T>(work: Promise<T>, ms: number): Promise<T | typeof LATE> {
+    work.catch(() => {});
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<typeof LATE>((resolve) => { timer = setTimeout(() => resolve(LATE), Math.max(0, ms)); });
+    try {
+        return await Promise.race([work, late]);
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+/** How long, past its deadline, a failed wait may still ask the engine how far it got. */
+const DIAGNOSIS_MS = 2_000;
+
+/**
+ * Wait, at most `within` ms, until the core has bound every track
+ * ({@link songBound}), and answer how long it took. If it does not, the
+ * failure says how far the core got: the tracks whose nodes the patch holds,
+ * and the tracks the engine's song holds. Each look at the page is raced
+ * against the deadline, so a look that never answers ends the wait in time
+ * with that word; a song bound only after `within` is a failure too; and
+ * asking the engine for the failure's numbers takes at most
+ * {@link DIAGNOSIS_MS} more.
+ */
+export async function waitForSongBound(page: Page, within: number): Promise<number> {
+    const started = Date.now();
+    const left = () => within - (Date.now() - started);
+    const pauses = [100, 250, 500];
+    let last: SongProgress = { shown: 0, bound: 0, held: null };
+    let error: unknown = null;
+    let late = '';
+    for (let i = 0; ; i++) {
+        try {
+            const look = await beforeDeadline(songProgress(page), left());
+            if (look === LATE) {
+                late = ' (a look at the page was still unanswered at the deadline)';
+                break;
+            }
+            last = look;
+            error = null;
+            if (isBound(last)) {
+                const took = Date.now() - started;
+                if (took <= within) return took;
+                late = ` (it held them ${(took / 1000).toFixed(1)} s after the wait began, past the deadline)`;
+                break;
+            }
+        } catch (thrown) {
+            // A page that is opening a project has no session yet: ask again.
+            error = thrown;
+        }
+        if (left() <= 0) break;
+        await page.waitForTimeout(Math.min(pauses[i] ?? 1000, left()));
+    }
+    const asked = last.held ?? await beforeDeadline(engineTrackCount(page).catch(() => null), DIAGNOSIS_MS);
+    const held = asked === LATE ? null : asked;
+    const why = error ? ` (the last look failed: ${error instanceof Error ? error.message : String(error)})` : '';
+    throw new Error(`the engine did not hold the page's ${last.shown} tracks within ${within / 1000} s: `
+        + `${last.bound} of ${last.shown} tracks had their nodes in the patch, `
+        + `and the song in the engine held ${held ?? 'an unknown number of'} tracks${late}${why}`);
 }
 
 /**
  * Put one of the arrangement fixtures on the core. The fixture is set on the
  * page's arrangement, which writes it into the engine's song as any edit is
- * written; the spec then waits until the core has bound every track, so the
- * arrangement it reads is the one the core holds.
+ * written; the spec then waits (at most `within` ms) until the core has bound
+ * every track, so the arrangement it reads is the one the core holds.
  */
 export async function loadCoreFixture(
     page: Page,
     name: 'denseEdit' | 'firstLight' | 'hundredTracks' | 'pathological',
-    options: { bound?: boolean } = {},
+    options: { bound?: boolean; within?: number } = {},
 ): Promise<void> {
     await bootCore(page);
     await page.evaluate((fixture) => (window as unknown as { __openjammerE2E: { setFixture(name: string): void } }).__openjammerE2E.setFixture(fixture), name);
@@ -323,7 +420,7 @@ export async function loadCoreFixture(
     await expect(page.locator('.arrangement-track')).not.toHaveCount(0);
     // `bound: false` is for a spec about the page alone, which does not wait for
     // the engine to hold the song (it measures the page while the engine builds it).
-    if (options.bound !== false) await expect.poll(() => songBound(page), { timeout: 30_000 }).toBe(true);
+    if (options.bound !== false) await waitForSongBound(page, options.within ?? 30_000);
 }
 
 /**

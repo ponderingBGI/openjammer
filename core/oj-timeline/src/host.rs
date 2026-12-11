@@ -387,16 +387,22 @@ pub const MOST_BYTES: usize = 512 * 1024;
 
 /// The ops of a `song ops` request: ops of the song file, each as a line
 /// of it, separated by `;` (outside a text in quotes, where an op never has
-/// one). At most [`MOST_OPS`] of them in [`MOST_BYTES`] bytes; an op that
-/// cannot be read is said by its place.
+/// one). At most [`MOST_OPS`] of them in [`MOST_BYTES`] bytes, not counting
+/// the space around them; an op that cannot be read is said by its place.
+///
+/// A request takes no comment: a `#` outside quotes is refused. In a line
+/// of the song file it makes the rest of the line a comment, so here it
+/// would hide every op after it, and a quote in the comment would hide the
+/// `;` that ends it. A `#` in a text is in quotes, and is text.
 pub fn parse_ops(text: &str) -> Result<Vec<Op>, Vec<String>> {
+    let text = text.trim();
     if text.len() > MOST_BYTES {
         return Err(vec![format!(
             "song ops takes at most {MOST_BYTES} bytes of ops, and these are {}: send them in several requests",
             text.len()
         )]);
     }
-    let pieces = split_ops(text);
+    let pieces = split_ops(text).map_err(|why| vec![why])?;
     if pieces.len() > MOST_OPS {
         return Err(vec![format!(
             "song ops takes at most {MOST_OPS} ops, and these are {}: send them in several requests",
@@ -416,8 +422,9 @@ pub fn parse_ops(text: &str) -> Result<Vec<Op>, Vec<String>> {
     Ok(ops)
 }
 
-/// `text` split at each `;` outside a text in quotes, each piece trimmed.
-fn split_ops(text: &str) -> Vec<&str> {
+/// `text` split at each `;` outside a text in quotes, each piece trimmed;
+/// or why not, for a `#` outside quotes.
+fn split_ops(text: &str) -> Result<Vec<&str>, String> {
     let mut pieces = Vec::new();
     let (mut quoted, mut escaped, mut from) = (false, false, 0);
     for (i, c) in text.char_indices() {
@@ -429,11 +436,18 @@ fn split_ops(text: &str) -> Vec<&str> {
                 pieces.push(text[from..i].trim());
                 from = i + 1;
             }
+            '#' if !quoted => {
+                return Err(format!(
+                    "op {} ('{}'): song ops takes no comment, and a # outside quotes starts one (put a # that is text in quotes)",
+                    pieces.len() + 1,
+                    text[from..=i].trim()
+                ))
+            }
             _ => {}
         }
     }
     pieces.push(text[from..].trim());
-    pieces
+    Ok(pieces)
 }
 
 /// Apply ops to `song`, all or none: the ops that undo them, last first. A
@@ -485,7 +499,14 @@ pub fn change_known(song: &mut Patch, ops: &[Op], sound: bool) -> Result<Changed
         // Nothing in a song is wired: the song is checked whole, on a copy.
         let mut changed = song.clone();
         let undo = (changed.apply_all(ops)).map_err(|(at, e)| vec![named(at, e.to_string())])?;
-        check(&changed)?;
+        if let Err(problems) = check(&changed) {
+            if ops.len() == 1 {
+                return Err(problems);
+            }
+            // Only a refusal pays for finding the op: the song is sound
+            // before them all and wrong after them all.
+            return Err(first_wrong(song, ops, &[], problems));
+        }
         *song = changed;
         return Ok(Changed {
             undo,
@@ -531,9 +552,10 @@ fn op_node(op: &Op) -> &str {
 }
 
 /// Which op of `ops` made `part` (a sound part of a song, with the song's
-/// other `heads`) wrong: the first whose ops up to it leave it wrong, found
-/// by halves. Its problems, each said with the op. Only a refusal pays for
-/// this, and on the part, not the song.
+/// other `heads`; or a whole sound song, with none) wrong: one whose ops up
+/// to it leave it wrong and those before it do not, found by halves. Its
+/// problems, each said with the op. Only a refusal pays for this, and for
+/// a request with no wire on the part, not the song.
 fn first_wrong(part: &Patch, ops: &[Op], heads: &[&str], problems: Vec<String>) -> Vec<String> {
     let wrong_after = |count: usize| {
         let mut tried = part.clone();

@@ -113,11 +113,18 @@ export const HINTS = {
     // ── The Picture card (generator kinds) ──────────────────────────────────
     pictureEmpty: { hint: 'No picture yet', explain: 'Describe a picture below and press Make.' },
     picturePrompt: { hint: 'What to make', keys: 'Enter', explain: 'Enter makes the picture. Shift+Enter starts a new line.' },
+    // A wired prompt's link mark: `{from}` is the output the words come from.
+    pictureWired: { hint: 'Words from {from}', explain: 'A wire brings these words. Change them where they come from; Enter here makes the picture.' },
     pictureMake: { hint: 'Make', keys: 'Enter', explain: 'Makes the picture. With the same words, it makes another take.' },
     pictureNoWords: { hint: 'Describe a picture first', explain: 'Type what to make, then press Make.' },
     pictureBusy: { hint: 'Making', explain: 'Seconds so far. The last picture stays until the new one comes.' },
     pictureQueued: { hint: 'Queued', explain: 'This generator is making another picture first. This one comes next.' },
     pictureStop: { hint: 'Stop', explain: 'Stops this picture. The last one stays.' },
+    pictureLive: { hint: 'Live', explain: 'Makes a new picture by itself a moment after its words or settings stop changing.' },
+    pictureLiveOn: { hint: 'Live is on', explain: 'Makes a new picture by itself a moment after its words or settings stop changing. Click to stop.' },
+    pictureLiveUnkept: { hint: 'Not saved', explain: 'This change of Live holds until the patch closes: it could not be saved on this computer. Click twice to try again.' },
+    // A node that feeds a generator waiting for a press: one small Make on it.
+    makeDownstream: { hint: 'Make', keys: 'Enter', explain: 'Makes what this feeds, with the changes made here.' },
     // The generator mark's hover, for a kind that sends what it is given away or uses a plan: `{service}` is filled in.
     pictureSends: { hint: 'Sends to {service}.' },
     pictureCosts: { hint: 'Uses your plan.' },

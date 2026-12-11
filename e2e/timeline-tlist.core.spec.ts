@@ -719,11 +719,23 @@ test.describe('W6-E2E §6 — navigation (core)', () => {
     });
 
     test('T25 — Virtualization', async ({ page }) => {
+        /*
+         * The hundred tracks as the engine holds them: the song's 43,402 ops go
+         * as a dozen `song ops` requests (see the J8 core spec,
+         * e2e/perf/J8-long-set.core.spec.ts), in about 3 s. Then each track
+         * gets its nodes, one by one: 1,101 patch requests (`node`, `wire`), each
+         * answered before the next is asked, and after each the page's main
+         * thread does work that grows with the patch. Measured, from the fixture
+         * to every track bound, Chromium on a 4-core host at load 5: 15.3 and
+         * 15.5 s; with the main thread slowed 2x 28 s, 4x 48 s. Firefox and
+         * WebKit in CI (450d3ae) had not bound them 22 and 26 s after the
+         * fixture, when the 30 s test timeout ended them. So the wait has 90 s,
+         * a main thread six times slower than Chromium's here, and the test
+         * 120 s; a wait that runs out says how many tracks were bound.
+         */
+        test.setTimeout(120_000);
         const errors = collectPageErrors(page);
-        // The hundred tracks as the engine holds them: the song's 43,402 ops go
-        // as a dozen `song ops` requests (see the J8 core spec,
-        // e2e/perf/J8-long-set.core.spec.ts).
-        await loadCoreFixture(page, 'hundredTracks');
+        await loadCoreFixture(page, 'hundredTracks', { within: 90_000 });
         await page.evaluate(() => {
             const scroll = document.querySelector<HTMLElement>('.arrangement-scroll')!;
             scroll.scrollTop = scroll.scrollHeight / 2;

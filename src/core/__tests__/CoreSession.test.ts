@@ -262,7 +262,7 @@ describe('CoreSession', () => {
         const jobs = await session.request('jobs');
         expect(jobs.lines).toEqual([{ head: 'running', rest: 'gen 0.500 making' }, { head: 'waiting', rest: 'two' }]);
         expect(seen).toEqual([
-            ['gen', { what: 'waiting' }],
+            ['gen', { what: 'waiting', waits: 'worker' }],
             ['gen', { what: 'started' }],
             ['gen', { what: 'done', kept: true, seconds: 0 }],
             ['gen', { what: 'progress', amount: 0.5, word: 'making' }],
