@@ -4666,7 +4666,16 @@ impl Service {
             }
             ["pixels", port] => self.pixels(port, None).map(|line| vec![line]),
             ["pixels", port, most] => self.pixels(port, Some(most)).map(|line| vec![line]),
-            ["stop", node] => self.stop_job(node),
+            ["cancel", node] => self.cancel_job(node),
+            ["cancel", ..] => Err(vec![
+                "expected: cancel <node>, the node whose job to stop".to_string(),
+            ]),
+            // `stop` ends the engine and takes nothing after it: a node's
+            // job is stopped by `cancel <node>`.
+            ["stop", ..] => Err(vec![
+                "'stop' takes nothing after it and ends the engine; 'cancel <node>' stops a node's job"
+                    .to_string(),
+            ]),
             ["results", node] => Ok(self.history.list(node, RESULTS)),
             ["results", node, count] => match count.parse::<usize>() {
                 Ok(count) if (1..=crate::history::MOST_PER_NODE).contains(&count) => {
@@ -6084,11 +6093,11 @@ impl Service {
         Ok(Vec::new())
     }
 
-    /// Where an output of a running node is held, and its type.
-    /// Stop the job a node runs now (`stop <node>`): its worker is ended,
-    /// the node keeps its outputs, and everyone hears `job <node> stopped`.
-    fn stop_job(&mut self, node: &str) -> Result<Vec<String>, Vec<String>> {
-        self.player.sandbox.stop_job(node).map_err(|e| vec![e])?;
+    /// Stop the job a node runs now, or one that waits its turn
+    /// (`cancel <node>`): its worker is ended, the node keeps its outputs,
+    /// and everyone hears `job <node> stopped`.
+    fn cancel_job(&mut self, node: &str) -> Result<Vec<String>, Vec<String>> {
+        self.player.sandbox.cancel_job(node).map_err(|e| vec![e])?;
         self.take_job_news();
         Ok(Vec::new())
     }

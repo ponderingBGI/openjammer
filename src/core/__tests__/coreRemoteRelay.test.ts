@@ -52,7 +52,7 @@ const ENGINE_REQUESTS = [
     'scan retry /home/x/evil.clap', 'restart verb', 'save verb', `fetch ${HASH}`, 'stop', 'song', 'song node t track',
     'record on', 'record off', 'record', 'render song tail=auto bits=24 format=flac name=x.flac', 'render cancel', 'hello oj 1 word',
     // A node's job and its earlier results.
-    'stop gen', 'jobs', 'results gen', 'results gen 5', `pixels ${HASH}`, `pixels ${HASH} 64`,
+    'cancel gen', 'cancel', 'stop gen', 'jobs', 'results gen', 'results gen 5', `pixels ${HASH}`, `pixels ${HASH} 64`,
     // The link's own words, which the engine also knows: they pass only as the link writes them.
     'here name="x" colour=#000000 at=- view=- chosen=-', `blob ${HASH} 3 0 AQID`, 'bye',
 ];

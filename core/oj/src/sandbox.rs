@@ -1359,7 +1359,7 @@ impl Sandbox {
     /// is ended at once, its result is not kept, and the node keeps the
     /// outputs it had. A job that waits for its worker is taken out of the
     /// line. Returns the node's kind, or why there is nothing to stop.
-    pub fn stop_job(&mut self, node: &str) -> Result<String, String> {
+    pub fn cancel_job(&mut self, node: &str) -> Result<String, String> {
         let running = (0..self.worked.len()).find(|&w| {
             (self.worked[w].job.as_ref()).is_some_and(|j| j.node == node && j.stopped.is_none())
         });

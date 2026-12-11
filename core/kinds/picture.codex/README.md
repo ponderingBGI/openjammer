@@ -18,7 +18,7 @@ wire gen.picture -> show.picture
 - `said` says the size that came back, the model when you named one, the shape when it was not the one asked for, and Codex's own words when it added any.
 - While it works it says what it is doing beside its `progress`: `starting`, `asking` (Codex has begun), `making` (the turn that makes the picture), `fetching` (the picture is read).
 - Its manifest says `sends openai` (the prompt and the reference pictures go to OpenAI, through Codex) and `costs attempt` (each picture counts against your plan's limit). `oj grant`, `oj kinds --json` and `oj make --plan` show both.
-- **Stopping it.** A served patch's `stop <node>`, a Ctrl-C in `oj make`, or new inputs while it works end the worker with SIGTERM. The worker then ends Codex (which runs in a session of its own) before it goes, so Codex does not go on making a picture nobody waits for. A picture Codex had already saved stays in `~/.codex/generated_images/`.
+- **Stopping it.** A served patch's `cancel <node>`, a Ctrl-C in `oj make`, or new inputs while it works end the worker with SIGTERM. The worker then ends Codex (which runs in a session of its own) before it goes, so Codex does not go on making a picture nobody waits for. A picture Codex had already saved stays in `~/.codex/generated_images/`.
 
 ## Sign in and allow it
 

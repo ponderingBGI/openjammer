@@ -1,6 +1,6 @@
 //! Jobs as a person and a program meet them: `oj make` (one kind run once,
 //! its plan, its report, a stop), and a served patch whose worker jobs run
-//! beside the engine (progress with a word, `stop <node>`, a node's earlier
+//! beside the engine (progress with a word, `cancel <node>`, a node's earlier
 //! results, a worker allowed while the patch runs). The worker is a small
 //! Python program written here, run confined as any worker is.
 
@@ -598,7 +598,7 @@ fn a_served_job_runs_beside_the_engine_says_what_it_does_and_can_be_stopped() {
     // Not allowed yet: the patch runs, and the node says how to allow it.
     let serving = Serving::start(&place, &patch);
     until("the node said why it waits", || {
-        let ran = serving.tell(&place, "stop gen");
+        let ran = serving.tell(&place, "cancel gen");
         ran.out.contains("not allowed on this computer yet")
     });
     let listening = serving.listen(&place, "watch gen.busy", 6.0);
@@ -641,7 +641,7 @@ fn a_served_job_runs_beside_the_engine_says_what_it_does_and_can_be_stopped() {
             .contains("running gen 0.100 asking")
     });
     std::thread::sleep(Duration::from_millis(200));
-    let stopped = serving.tell(&place, "stop gen");
+    let stopped = serving.tell(&place, "cancel gen");
     assert!(stopped.ok, "{}", stopped.out);
     assert!(stopped.out.contains("job gen stopped"), "{}", stopped.out);
     let said = heard(listening);
@@ -656,15 +656,24 @@ fn a_served_job_runs_beside_the_engine_says_what_it_does_and_can_be_stopped() {
             .count(),
         1
     );
-    let again = serving.tell(&place, "stop gen");
+    let again = serving.tell(&place, "cancel gen");
     assert!(!again.ok && again.out.contains("node 'gen' has no job running"));
     // What cannot be stopped says why.
-    let lfo = serving.tell(&place, "stop tone");
+    let lfo = serving.tell(&place, "cancel tone");
     assert!(lfo.out.contains("node 'tone' is not a job"), "{}", lfo.out);
     assert!(serving
-        .tell(&place, "stop nobody")
+        .tell(&place, "cancel nobody")
         .out
         .contains("there is no node 'nobody'"));
+    // `cancel` with no node, and `stop` with one, are refused: neither
+    // ends the engine, which still answers after each.
+    for wrong in ["cancel", "cancel gen tone", "stop gen"] {
+        let said = serving.tell(&place, wrong);
+        assert!(!said.ok, "{wrong}: {}", said.out);
+        assert!(said.out.contains("cancel <node>"), "{wrong}: {}", said.out);
+        let jobs = serving.tell(&place, "jobs");
+        assert!(jobs.ok, "the engine ended after '{wrong}': {}", jobs.out);
+    }
 
     // Two more takes: each kept beside the patch, newest first, with the
     // inputs each came from.
@@ -755,7 +764,7 @@ fn a_served_worker_runs_one_job_at_a_time_and_a_waiting_job_can_be_stopped() {
         "a waiting job is busy: {busy}"
     );
     // The one that runs is stopped: the one that waited runs.
-    assert!(serving.tell(&place, "stop one").ok);
+    assert!(serving.tell(&place, "cancel one").ok);
     until("two ran", || {
         serving
             .tell(&place, "results two")
@@ -779,7 +788,7 @@ fn a_served_worker_runs_one_job_at_a_time_and_a_waiting_job_can_be_stopped() {
     });
     let busy = place.oj(&["tell", &patch, "watch", "two.busy"]).out;
     assert!(busy.contains("value two.busy 0"), "{busy}");
-    assert!(serving.tell(&place, "stop one").ok);
+    assert!(serving.tell(&place, "cancel one").ok);
 }
 
 #[test]
