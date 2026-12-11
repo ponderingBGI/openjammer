@@ -117,6 +117,8 @@ Not in this step: a sound file dropped on a track (no song until step 6).
 
 **Tests.** Vitest has no build, so it stays on the old engine. The e2e build holds the engine when it is staged, so the old engine's specs open `?core=old` (`OLD_ENGINE_PAGE`); `e2e/core-web-default.spec.ts` covers the default and the carry-over. Every old-engine journey and spec has a sibling `*.core.spec.ts` on the default page (`e2e/journeys/coreSupport.ts` boots it on a new empty project), so the old ones can go with the old engine; what the page cannot do yet is `test.fixme` there with its reason. `journeys.yml` stages the engine once and runs both sets on Chromium, Firefox and WebKit.
 
+**Gaps the journeys found, closed.** A note drawn or clicked in the piano roll is heard: the page sends `note <track> on|off` to the track's `timeline.track`, which the engine sounds on the track's instrument and never records. A press on the paused pill goes back to where play started, as Space does in the arrangement. E on a track's `timeline.track` node opens the arrangement. Paper Sketch on the core moves the cutoff of a filter on the chords' strip (`<track>-filter.cutoff`, made with the track); a lane naming a control the patch lacks shows its curve, a `No target` pill and its picker. In a page the Browser offers no scan, Re-scan or Installed tab, and Record says Stop recording once the engine's transport rolls.
+
 **Left.** Shortening the log on open (start at the oldest kept version): the version offsets, the stamps the log merges and the spill all move with it, more than this step. The old engine, its browser export (`browserExport.ts`, still `?core=old`'s) and its specs go together later (plan C2, C3).
 
 ## Steps, each a pull request that leaves `canari` working
