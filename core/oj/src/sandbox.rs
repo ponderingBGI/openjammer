@@ -14,15 +14,23 @@
 use crate::hash;
 use crate::kinds::Library;
 use oj_core::{Blob, Io, KindSpec, Program, Runner, Slot, Step};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use wasmtime::{Config, Engine, Instance, Memory, Module, Store, TypedFunc};
 
 pub use oj_core::abi::{picture_size, MAX_BLOB, PICTURE_HEAD, RGBA8};
 use oj_core::abi::{silence, Layout, Placed, Shelf, PAGE};
+
+/// A kind only `oj make` adds to its own library, never found in a folder:
+/// a node of it gives the picture `oj make` read from a file, over a wire
+/// into the input it was given for. A patch cannot hold a picture itself.
+pub const GIVEN_KIND: &str = "oj.given";
+
+/// Its manifest.
+pub const GIVEN_MANIFEST: &str = "kind oj.given\nhost\nout picture value picture\n";
 
 /// Seconds one run of a node may take unless its kind says otherwise.
 const PATIENCE: f32 = 0.1;
@@ -130,8 +138,14 @@ enum Target {
     Track(bool),
     /// A job run by the worker program with this index.
     Worker(usize),
+    /// A job run by a worker that this computer has not allowed yet: each
+    /// job fails with the reason that has this index, which says how to
+    /// allow it. Only where the sandbox is told to run such a patch.
+    NotAllowed(usize),
     /// A node of a plugin kind, run by a plugin host process.
     Plugin,
+    /// `oj make`'s [`GIVEN_KIND`]: gives the picture it was handed.
+    Given,
     /// A node whose kind trapped. It outputs silence from then on.
     Faulted,
 }
@@ -166,17 +180,136 @@ struct Worked {
     folder: [u8; 32],
     allowed: crate::worker::Allowed,
     running: Option<crate::worker::Worker>,
+    /// The job it runs now, beside the engine, in a live sandbox.
+    job: Option<InFlight>,
 }
 
-/// What a job's outputs held when it finished.
-#[derive(Clone)]
-enum Kept {
+/// A job a worker runs beside the engine, for one node.
+struct InFlight {
+    node: String,
+    kind: String,
+    /// The key its result is kept under.
+    key: [u8; 32],
+    /// The inputs it runs with.
+    seen: Seen,
+    /// The same, named, for the record of the job.
+    inputs: Vec<(String, String, Kept)>,
+    started: Instant,
+    /// When it was stopped, in seconds after it started: its worker is
+    /// ended, and the node is told at its next run.
+    stopped: Option<f64>,
+    /// What it last said of how far it is.
+    amount: f32,
+    word: Option<String>,
+}
+
+/// What is told of jobs as it happens (see [`Sandbox::on_job`]).
+pub type TellJobs = Box<dyn FnMut(&JobNews) + Send>;
+
+/// The ports of a job kind by name and type: its inputs, and the outputs
+/// its manifest lists.
+type JobPorts = (Vec<(String, String)>, Vec<(String, String)>);
+
+/// A job that waits for its kind's worker, which runs another node's.
+struct Queued {
+    seen: Seen,
+    key: [u8; 32],
+}
+
+/// A value a job was given or gave.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Kept {
+    /// A number.
     Number(f32),
+    /// A colour.
     Colour([f32; 4]),
+    /// A text, a picture or other bytes.
     Blob(Blob),
 }
 
+/// What a job that ran, or was answered from kept results, was given and
+/// gave.
+#[derive(Clone, Debug)]
+pub struct JobRecord {
+    /// The node, as the engine names it (`voice/gen` inside a kind made of
+    /// a patch).
+    pub node: String,
+    /// Its kind.
+    pub kind: String,
+    /// The hash of everything the kind is made of: its version.
+    pub version: [u8; 32],
+    /// The key its result is kept under: the version, the inputs and the
+    /// sample rate.
+    pub key: [u8; 32],
+    /// Each input: its port, its type and its value.
+    pub inputs: Vec<(String, String, Kept)>,
+    /// Each output the manifest lists: its port, its type and its value.
+    pub outputs: Vec<(String, String, Kept)>,
+    /// How long it took. An answer from kept results takes no time.
+    pub seconds: f64,
+    /// Whether it was answered from kept results instead of running.
+    pub kept: bool,
+}
+
+/// What happened to a job, as it happens. `node` is the node as the
+/// engine names it, `kind` its kind and `version` the kind's version hash.
+#[derive(Clone, Debug)]
+pub enum JobNews {
+    /// A worker began it.
+    Started {
+        /// The node.
+        node: String,
+        /// Its kind.
+        kind: String,
+    },
+    /// Its worker said how far it is, and maybe a word for what it does.
+    Progress {
+        /// The node.
+        node: String,
+        /// How far, from 0 to 1.
+        amount: f32,
+        /// What it is doing, in a word of letters.
+        word: Option<String>,
+    },
+    /// It ran, or was answered from kept results.
+    Finished(Box<JobRecord>),
+    /// It failed, with the reason.
+    Failed {
+        /// The node.
+        node: String,
+        /// Its kind.
+        kind: String,
+        /// The kind's version.
+        version: [u8; 32],
+        /// How long it ran.
+        seconds: f64,
+        /// Why, as a person reads it.
+        reason: String,
+    },
+    /// It was stopped before it finished: its result is not kept.
+    Stopped {
+        /// The node.
+        node: String,
+        /// Its kind.
+        kind: String,
+        /// The kind's version (zero for a job that only waited).
+        version: [u8; 32],
+        /// How long it ran.
+        seconds: f64,
+    },
+    /// A plan only: it would run, nothing kept answering it.
+    Would {
+        /// The node.
+        node: String,
+        /// Its kind.
+        kind: String,
+        /// The kind's version.
+        version: [u8; 32],
+    },
+}
+
 /// The inputs a job node last ran with, to see cheaply that nothing changed.
+#[derive(Clone)]
 struct Seen {
     /// The version of the kind that ran: a rebuilt kind runs again.
     identity: [u8; 32],
@@ -369,6 +502,44 @@ pub struct Sandbox {
     worked: Vec<Worked>,
     worked_by_kind: HashMap<String, usize>,
     watchdog_stop: Arc<AtomicBool>,
+    /// Whether worker jobs run beside the engine instead of holding it:
+    /// a served patch. A node then shows `busy` and `progress` while its
+    /// job runs, and its outputs keep what they had until it is done.
+    pub live: bool,
+    /// Whether a patch with a worker that is not allowed is refused, as a
+    /// render refuses it. When not, its nodes are there and their jobs fail
+    /// with how to allow the kind, so that a served patch can show them.
+    pub refuse_unallowed: bool,
+    /// A plan only: a job that kept results do not answer is not run, and
+    /// [`JobNews::Would`] says it would be.
+    pub plan_only: bool,
+    /// Each job node runs at most once, as `oj make` evaluates its patch
+    /// once: later changes of its inputs do not run it again.
+    pub once: bool,
+    /// The picture each node of the kind [`GIVEN_KIND`] gives, by node:
+    /// `oj make image=@file.png`. A patch itself cannot name a picture.
+    pub given: HashMap<String, Blob>,
+    /// Set from anywhere to stop the jobs that run and start no more.
+    pub halt: Arc<AtomicBool>,
+    /// Whether [`Sandbox::job_news`] is filled.
+    pub keep_news: bool,
+    /// What happened to jobs since whoever reads it last emptied it.
+    pub job_news: Vec<JobNews>,
+    /// Told everything that happens to a job as it happens, also while the
+    /// engine waits for one.
+    pub on_job: Option<TellJobs>,
+    /// The reasons of the [`Target::NotAllowed`] nodes.
+    refusals: Vec<String>,
+    /// The kind of each node of the program.
+    kind_of: Vec<String>,
+    /// The ports of each job kind, by name and type: its inputs and the
+    /// outputs its manifest lists.
+    job_ports: HashMap<String, JobPorts>,
+    /// Jobs that wait for their worker, by node.
+    queued: HashMap<String, Queued>,
+    /// Nodes whose `busy` goes back to 0 at their next run: a job that
+    /// waited was stopped.
+    settle: HashSet<String>,
 }
 
 impl Sandbox {
@@ -430,6 +601,21 @@ impl Sandbox {
             worked: Vec::new(),
             worked_by_kind: HashMap::new(),
             watchdog_stop: stop,
+            live: false,
+            given: HashMap::new(),
+            refuse_unallowed: true,
+            plan_only: false,
+            once: false,
+            // Ctrl-C and SIGTERM stop the jobs of a command that hears them.
+            halt: crate::stop_flag(),
+            keep_news: false,
+            job_news: Vec::new(),
+            on_job: None,
+            refusals: Vec::new(),
+            kind_of: Vec::new(),
+            job_ports: HashMap::new(),
+            queued: HashMap::new(),
+            settle: HashSet::new(),
         })
     }
 
@@ -458,6 +644,7 @@ impl Sandbox {
         settle: bool,
     ) -> Result<(), String> {
         let mut targets = Vec::with_capacity(program.kinds.len());
+        self.refusals.clear();
         for id in &program.kinds {
             let found = library
                 .kinds
@@ -472,6 +659,7 @@ impl Sandbox {
                 (None, _) if id == "keys.in" => Target::Notes(crate::notes::Source::Keys),
                 (None, _) if id == "midi.in" => Target::Notes(crate::notes::Source::Midi),
                 (None, _) if id == "ctl.transport" => Target::Transport,
+                (None, _) if id == GIVEN_KIND => Target::Given,
                 (None, _) if id == crate::timeline::TRACK_KIND => Target::Track(false),
                 (None, _) if found.plugin.is_some() => {
                     // A plugin is native code no sandbox holds. The cautious
@@ -508,7 +696,7 @@ impl Sandbox {
                             .iter()
                             .map(|(what, detail)| format!("{what} {detail}").trim().to_string())
                             .collect();
-                        return Err(format!(
+                        let why = format!(
                             "kind '{id}' is run by a program on this computer ('{}'){}. \
                              If you trust this version of it, allow it with: oj grant {id}",
                             found.spec.worker.join(" "),
@@ -517,7 +705,13 @@ impl Sandbox {
                             } else {
                                 format!(" and needs: {}", needs.join("; "))
                             }
-                        ));
+                        );
+                        if self.refuse_unallowed {
+                            return Err(why);
+                        }
+                        self.refusals.push(why);
+                        targets.push(Target::NotAllowed(self.refusals.len() - 1));
+                        continue;
                     }
                     let worked = Worked {
                         spec: found.spec.clone(),
@@ -526,12 +720,22 @@ impl Sandbox {
                         folder,
                         allowed: crate::worker::Allowed::from_needs(&found.spec.needs)?,
                         running: None,
+                        job: None,
                     };
                     // A changed worker is another program: the old one stops.
                     let at = match self.worked_by_kind.get(id) {
                         Some(&at) if self.worked[at].identity == identity => at,
                         Some(&at) => {
-                            self.worked[at] = worked;
+                            let old = std::mem::replace(&mut self.worked[at], worked);
+                            if let Some(job) = old.job.filter(|job| job.stopped.is_none()) {
+                                let seconds = job.started.elapsed().as_secs_f64();
+                                self.news(JobNews::Stopped {
+                                    node: job.node,
+                                    kind: job.kind,
+                                    version: old.identity,
+                                    seconds,
+                                });
+                            }
                             at
                         }
                         None => {
@@ -592,6 +796,45 @@ impl Sandbox {
             stays
         });
         self.seen.retain(|node, _| here.contains(node.as_str()));
+        self.kind_of = vec![String::new(); program.nodes.len()];
+        self.job_ports.clear();
+        for step in program.all_steps() {
+            let kind = &program.kinds[step.kind as usize];
+            self.kind_of[step.node as usize] = kind.clone();
+            let spec = &library.kinds[kind].spec;
+            if spec.job {
+                let named = |ports: &[oj_core::PortSpec]| -> Vec<(String, String)> {
+                    ports
+                        .iter()
+                        .map(|p| (p.name.clone(), p.ty.clone()))
+                        .collect()
+                };
+                let declared = spec.outs.len().saturating_sub(2);
+                self.job_ports.insert(
+                    kind.clone(),
+                    (named(&spec.ins), named(&spec.outs[..declared])),
+                );
+            }
+        }
+        // A job under way for a node that is gone, or that is no longer of
+        // the kind its worker runs, is stopped: its result is for nothing.
+        let workers_now: HashSet<(usize, &str)> = program
+            .all_steps()
+            .filter_map(|step| match targets[step.kind as usize] {
+                Target::Worker(w) => Some((w, program.nodes[step.node as usize].as_str())),
+                _ => None,
+            })
+            .collect();
+        for w in 0..self.worked.len() {
+            let stays = (self.worked[w].job.as_ref())
+                .is_none_or(|job| workers_now.contains(&(w, job.node.as_str())));
+            if !stays {
+                self.end_job(w);
+                self.worked[w].job = None;
+            }
+        }
+        self.queued.retain(|node, _| here.contains(node.as_str()));
+        self.settle.retain(|node| here.contains(node.as_str()));
         let sources = program.all_steps().filter_map(|step| {
             let source = matches!(targets[step.kind as usize], Target::Notes(_));
             source.then(|| program.nodes[step.node as usize].as_str())
@@ -970,10 +1213,17 @@ impl Runner for Sandbox {
                 }
                 return;
             }
-            Target::Worker(_) => return self.run_job(plan, step, io),
+            Target::Worker(_) | Target::NotAllowed(_) => return self.run_job(plan, step, io),
             Target::Plugin => {
                 let node = &self.node_ids[step.node as usize];
                 return self.plugins.run(node, step, io);
+            }
+            Target::Given => {
+                let node = &self.node_ids[step.node as usize];
+                if let (Some(blob), Some(slot)) = (self.given.get(node), step.outs.first()) {
+                    io.set_blob(*slot, blob.clone());
+                }
+                return;
             }
             Target::Faulted => return silence(step, io),
         };
@@ -1197,25 +1447,138 @@ impl Sandbox {
         }
     }
 
-    /// Hand one job to its worker program and publish what comes back,
-    /// checked like the outputs of any kind.
-    fn run_worker(&mut self, w: usize, step: &Step, io: &mut Io<'_>) {
-        use crate::worker::{Item, Worker};
-        // Every worker program is started below: in Safe Mode none is, and
-        // the job fails as one whose program could not start.
-        if crate::native_code_held_back() {
-            self.worked[w].running = None;
-            let why = format!("its worker program is {}", crate::HELD_BACK_WHY);
-            return self.fault(step, io, &why);
+    /// Say what happened to a job: to whoever is told at once, and to
+    /// [`Sandbox::job_news`] when it is kept.
+    fn news(&mut self, news: JobNews) {
+        if let Some(tell) = &mut self.on_job {
+            tell(&news);
         }
-        let worked = &mut self.worked[w];
-        let join = |parts: [f32; 4]| parts.map(|v| v.to_string()).join(",");
-        let inputs: Vec<Item> = worked
-            .spec
-            .ins
-            .iter()
+        if self.keep_news {
+            self.job_news.push(news);
+        }
+    }
+
+    /// Whether anyone hears of jobs, so that what a job had and gave is
+    /// gathered only then.
+    fn heard(&self) -> bool {
+        self.keep_news || self.on_job.is_some()
+    }
+
+    /// The inputs of a job node, named, for the record of the job.
+    fn named_inputs(&self, kind: &str, step: &Step, io: &Io<'_>) -> Vec<(String, String, Kept)> {
+        let Some((ins, _)) = self.job_ports.get(kind) else {
+            return Vec::new();
+        };
+        ins.iter()
             .zip(&step.ins)
-            .map(|(port, input)| Item {
+            .map(|((name, ty), input)| {
+                let value = match input.slot {
+                    Slot::Colour(_) => Kept::Colour(io.colour(input)),
+                    Slot::Blob(_) => Kept::Blob(io.blob(input).clone()),
+                    _ => Kept::Number(io.value(input)),
+                };
+                (name.clone(), ty.clone(), value)
+            })
+            .collect()
+    }
+
+    /// The outputs of a job node, named, as they are now.
+    fn named_outputs(&self, kind: &str, step: &Step, io: &Io<'_>) -> Vec<(String, String, Kept)> {
+        let Some((_, outs)) = self.job_ports.get(kind) else {
+            return Vec::new();
+        };
+        outs.iter()
+            .zip(&step.outs)
+            .map(|((name, ty), slot)| (name.clone(), ty.clone(), kept_of(*slot, io)))
+            .collect()
+    }
+
+    /// Set a job node's own outputs: `busy` and `progress`.
+    fn own(step: &Step, io: &mut Io<'_>, busy: bool, progress: f32) {
+        if let [.., b, p] = step.outs.as_slice() {
+            io.set_value(*b, busy as u8 as f32);
+            io.set_value(*p, progress);
+        }
+    }
+
+    /// Stop the job a node's worker runs now, as a client asks: its worker
+    /// is ended at once, its result is not kept, and the node keeps the
+    /// outputs it had. A job that waits for its worker is taken out of the
+    /// line. Returns the node's kind, or why there is nothing to stop.
+    pub fn stop_job(&mut self, node: &str) -> Result<String, String> {
+        let running = (0..self.worked.len()).find(|&w| {
+            (self.worked[w].job.as_ref()).is_some_and(|j| j.node == node && j.stopped.is_none())
+        });
+        if let Some(w) = running {
+            self.end_job(w);
+            return Ok(self.worked[w].spec.id.clone());
+        }
+        let at = self.node_ids.iter().position(|n| n == node);
+        let kind = at.map(|at| self.kind_of.get(at).cloned().unwrap_or_default());
+        if let Some(waiting) = self.queued.remove(node) {
+            self.seen.insert(node.to_string(), waiting.seen);
+            self.settle.insert(node.to_string());
+            let kind = kind.unwrap_or_default();
+            self.news(JobNews::Stopped {
+                node: node.to_string(),
+                kind: kind.clone(),
+                version: [0; 32],
+                seconds: 0.0,
+            });
+            return Ok(kind);
+        }
+        let Some(at) = at else {
+            return Err(format!("there is no node '{node}'"));
+        };
+        let plan = self.plan.get(at).copied();
+        match plan {
+            Some(plan) if !plan.job => Err(format!(
+                "node '{node}' is not a job: only a job runs long enough to be stopped"
+            )),
+            Some(Plan {
+                target: Target::Worker(_),
+                ..
+            }) => Err(format!("node '{node}' has no job running")),
+            Some(Plan {
+                target: Target::NotAllowed(_),
+                ..
+            }) => Err(format!(
+                "node '{node}' has no job running: its kind is not allowed on this computer yet"
+            )),
+            _ => Err(format!(
+                "node '{node}' is a job of a kind that runs in the sandbox: it runs within one \
+                 step of the engine and is over before a request is heard, so it cannot be stopped"
+            )),
+        }
+    }
+
+    /// End the job worker `w` runs: the worker is ended, and the job is
+    /// marked stopped for its node to hear at its next run.
+    fn end_job(&mut self, w: usize) {
+        let worked = &mut self.worked[w];
+        let Some(job) = worked.job.as_mut().filter(|job| job.stopped.is_none()) else {
+            return;
+        };
+        if let Some(worker) = worked.running.take() {
+            worker.end();
+        }
+        let seconds = job.started.elapsed().as_secs_f64();
+        job.stopped = Some(seconds);
+        let news = JobNews::Stopped {
+            node: job.node.clone(),
+            kind: job.kind.clone(),
+            version: worked.identity,
+            seconds,
+        };
+        self.news(news);
+    }
+
+    /// The inputs of one job for its worker, as each type travels.
+    fn worker_items(&self, w: usize, step: &Step, io: &Io<'_>) -> Vec<crate::worker::Item> {
+        let join = |parts: [f32; 4]| parts.map(|v| v.to_string()).join(",");
+        (self.worked[w].spec.ins.iter())
+            .zip(&step.ins)
+            .map(|(port, input)| crate::worker::Item {
                 port: port.name.clone(),
                 ty: port.ty.clone(),
                 bytes: match input.slot {
@@ -1224,8 +1587,68 @@ impl Sandbox {
                     _ => io.value(input).to_string().into_bytes(),
                 },
             })
-            .collect();
-        let answer = match &mut worked.running {
+            .collect()
+    }
+
+    /// Hand one job to its worker program, starting the program when it is
+    /// not running. Returns whether the job began; when it did not, the node
+    /// has failed this job.
+    fn start_job(
+        &mut self,
+        w: usize,
+        step: &Step,
+        io: &mut Io<'_>,
+        key: [u8; 32],
+        seen: Seen,
+    ) -> bool {
+        use crate::worker::Worker;
+        let node = self.node_ids[step.node as usize].clone();
+        let kind = self.worked[w].spec.id.clone();
+        let identity = self.worked[w].identity;
+        let fail = |this: &mut Sandbox, io: &mut Io<'_>, why: String| {
+            this.worked[w].running = None;
+            this.fault(step, io, &why);
+            Sandbox::own(step, io, false, 0.0);
+            this.seen.insert(node.clone(), seen.clone());
+            this.news(JobNews::Failed {
+                node: node.clone(),
+                kind: kind.clone(),
+                version: identity,
+                seconds: 0.0,
+                reason: why,
+            });
+            false
+        };
+        // Every worker program is started below: in Safe Mode none is, and
+        // the job fails as one whose program could not start.
+        if crate::native_code_held_back() {
+            let why = format!("its worker program is {}", crate::HELD_BACK_WHY);
+            return fail(self, io, why);
+        }
+        // Stopped before it began: no worker is asked.
+        if self.halt.load(Ordering::SeqCst) {
+            if !self.live {
+                self.faults
+                    .push(format!("node '{node}' failed a job: it was stopped"));
+            }
+            Sandbox::own(step, io, false, 0.0);
+            self.seen.insert(node.clone(), seen);
+            self.news(JobNews::Stopped {
+                node,
+                kind,
+                version: identity,
+                seconds: 0.0,
+            });
+            return false;
+        }
+        let items = self.worker_items(w, step, io);
+        let inputs = match self.heard() {
+            true => self.named_inputs(&kind, step, io),
+            false => Vec::new(),
+        };
+        let worked = &mut self.worked[w];
+        let patience = Duration::from_secs_f32(time_limit(&worked.spec));
+        let begun = match &mut worked.running {
             Some(worker) => Ok(worker),
             // The program is started some time after the person's yes was
             // looked up, so the folder is looked at again just before.
@@ -1249,39 +1672,174 @@ impl Sandbox {
                 })
                 .map(|worker| none.insert(worker)),
         }
-        .and_then(|worker| worker.run(&inputs, Duration::from_secs_f32(time_limit(&worked.spec))));
-        let outs = match answer {
-            Ok(outs) => outs,
+        .and_then(|worker| worker.begin(&items, patience));
+        if let Err(why) = begun {
+            return fail(self, io, why);
+        }
+        self.worked[w].job = Some(InFlight {
+            node: node.clone(),
+            kind: kind.clone(),
+            key,
+            seen,
+            inputs,
+            started: Instant::now(),
+            stopped: None,
+            amount: 0.0,
+            word: None,
+        });
+        Sandbox::own(step, io, true, 0.0);
+        self.news(JobNews::Started { node, kind });
+        true
+    }
+
+    /// Hear what worker `w` says of the job it runs for the node of `step`,
+    /// waiting up to `wait`, and publish it: how far it is, or what it made
+    /// once it is done. Returns whether the job is over.
+    fn poll_job(&mut self, w: usize, step: &Step, io: &mut Io<'_>, wait: Duration) -> bool {
+        use crate::worker::Heard;
+        if self.halt.load(Ordering::SeqCst) {
+            self.end_job(w);
+            if !self.live {
+                let node = &self.node_ids[step.node as usize];
+                self.faults
+                    .push(format!("node '{node}' failed a job: it was stopped"));
+            }
+        }
+        if self.worked[w]
+            .job
+            .as_ref()
+            .is_some_and(|j| j.stopped.is_some())
+        {
+            if let Some(job) = self.worked[w].job.take() {
+                Sandbox::own(step, io, false, 0.0);
+                self.seen.insert(job.node, job.seen);
+            }
+            return true;
+        }
+        let mut wait = wait;
+        loop {
+            let heard = match &mut self.worked[w].running {
+                Some(worker) => worker.hear(wait),
+                None => Heard::Failed("the worker stopped".to_string()),
+            };
+            wait = Duration::ZERO;
+            match heard {
+                Heard::Nothing => return false,
+                Heard::Progress(amount, word) => {
+                    if let [.., p] = step.outs.as_slice() {
+                        io.set_value(*p, amount);
+                    }
+                    let Some(job) = &mut self.worked[w].job else {
+                        return true;
+                    };
+                    if job.amount != amount || job.word != word {
+                        job.amount = amount;
+                        job.word.clone_from(&word);
+                        let node = job.node.clone();
+                        self.news(JobNews::Progress { node, amount, word });
+                    }
+                }
+                Heard::Done(outs) => {
+                    let checked = self.check_outputs(w, step, outs);
+                    return self.finish_job(w, step, io, checked);
+                }
+                Heard::Failed(reason) => return self.finish_job(w, step, io, Err(reason)),
+            }
+        }
+    }
+
+    /// Publish what a worker's job made, or fail the node with why it did
+    /// not, and keep the result. The job is over.
+    fn finish_job(
+        &mut self,
+        w: usize,
+        step: &Step,
+        io: &mut Io<'_>,
+        made: Result<Vec<(Slot, Kept)>, String>,
+    ) -> bool {
+        let Some(job) = self.worked[w].job.take() else {
+            return true;
+        };
+        let seconds = job.started.elapsed().as_secs_f64();
+        let version = self.worked[w].identity;
+        let publish = match made {
+            Ok(publish) => publish,
             Err(reason) => {
                 // Whatever went wrong, the next job gets a fresh program.
                 self.worked[w].running = None;
-                return self.fault(step, io, &reason);
+                self.fault(step, io, &reason);
+                Sandbox::own(step, io, false, 0.0);
+                self.seen.insert(job.node.clone(), job.seen);
+                self.news(JobNews::Failed {
+                    node: job.node,
+                    kind: job.kind,
+                    version,
+                    seconds,
+                    reason,
+                });
+                return true;
             }
         };
+        for (slot, item) in publish {
+            match item {
+                Kept::Number(v) => io.set_value(slot, v),
+                Kept::Colour(c) => io.set_colour(slot, c),
+                Kept::Blob(blob) => io.set_blob(slot, blob),
+            }
+        }
+        let declared = step.outs.len().saturating_sub(2);
+        let kept = step.outs[..declared]
+            .iter()
+            .map(|slot| kept_of(*slot, io))
+            .collect();
+        self.results.put(job.key, kept);
+        self.results.ran += 1;
+        Sandbox::own(step, io, false, 1.0);
+        if self.heard() {
+            let outputs = self.named_outputs(&job.kind, step, io);
+            self.news(JobNews::Finished(Box::new(JobRecord {
+                node: job.node.clone(),
+                kind: job.kind,
+                version,
+                key: job.key,
+                inputs: job.inputs,
+                outputs,
+                seconds,
+                kept: false,
+            })));
+        }
+        self.seen.insert(job.node, job.seen);
+        true
+    }
+
+    /// Check what a worker sent against the outputs its kind has: every one
+    /// sent, each of its type. Nothing of an answer is published unless all
+    /// of it fits.
+    fn check_outputs(
+        &self,
+        w: usize,
+        step: &Step,
+        outs: Vec<crate::worker::Item>,
+    ) -> Result<Vec<(Slot, Kept)>, String> {
+        let spec = &self.worked[w].spec;
         // An output the worker left out would keep what an earlier job put
         // there, and that would be kept as this job's result.
         let sent = |port: &oj_core::PortSpec| outs.iter().any(|item| item.port == port.name);
         let declared = step.outs.len().saturating_sub(2);
-        let mut wrong = worked
-            .spec
-            .outs
-            .iter()
-            .take(declared)
-            .find(|port| !sent(port))
-            .map(|port| format!("its worker did not send the output '{}'", port.name));
-        // Nothing of an answer is published unless all of it fits.
+        if let Some(port) = spec.outs.iter().take(declared).find(|port| !sent(port)) {
+            return Err(format!(
+                "its worker did not send the output '{}'",
+                port.name
+            ));
+        }
         let mut publish: Vec<(Slot, Kept)> = Vec::new();
         for item in outs {
-            if wrong.is_some() {
-                break;
-            }
-            let ports = worked.spec.outs.iter().zip(&step.outs);
+            let ports = spec.outs.iter().zip(&step.outs);
             let Some((port, slot)) = ports.into_iter().find(|(p, _)| p.name == item.port) else {
-                wrong = Some(format!(
+                return Err(format!(
                     "its worker sent an output '{}' it does not have",
                     item.port
                 ));
-                break;
             };
             let text = String::from_utf8_lossy(&item.bytes);
             let numbers: Vec<f32> = text
@@ -1293,14 +1851,14 @@ impl Sandbox {
                 ("number", [v]) => publish.push((*slot, Kept::Number(*v))),
                 ("colour", [r, g, b, a]) => publish.push((*slot, Kept::Colour([*r, *g, *b, *a]))),
                 ("number" | "colour", _) => {
-                    wrong = Some(format!(
+                    return Err(format!(
                         "its worker sent '{text}' as the {} '{}'",
                         port.ty, port.name
                     ));
                 }
                 ("text", _) => publish.push((*slot, Kept::Blob(Blob::from(text.as_bytes())))),
                 ("picture", _) if picture_size(&item.bytes).is_none() => {
-                    wrong = Some(format!(
+                    return Err(format!(
                         "its worker sent a picture '{}' whose size does not match its pixels",
                         port.name
                     ));
@@ -1308,21 +1866,27 @@ impl Sandbox {
                 _ => publish.push((*slot, Kept::Blob(Blob::from(item.bytes)))),
             }
         }
-        if let Some(reason) = wrong {
-            return self.fault(step, io, &reason);
-        }
-        for (slot, item) in publish {
-            match item {
-                Kept::Number(v) => io.set_value(slot, v),
-                Kept::Colour(c) => io.set_colour(slot, c),
-                Kept::Blob(blob) => io.set_blob(slot, blob),
-            }
-        }
+        Ok(publish)
     }
 
     /// Run a job node if its inputs have changed since it last ran, or
     /// answer from the results when the same request was made before.
+    ///
+    /// A worker's job holds the engine until it is done, unless the sandbox
+    /// is [`Sandbox::live`]: then it runs beside the engine, the node shows
+    /// `busy` and `progress`, and each run of the node hears how it goes.
+    /// A worker runs one job at a time, so a node whose worker is busy waits
+    /// its turn, `busy` already. A job whose node's inputs change while it
+    /// runs is stopped and the new one is asked for.
     fn run_job(&mut self, plan: Plan, step: &Step, io: &mut Io<'_>) {
+        let node = self.node_ids[step.node as usize].clone();
+        if self.settle.remove(&node) {
+            Sandbox::own(step, io, false, 0.0);
+        }
+        // `oj make` evaluates once: a node that ran is done.
+        if self.once && self.seen.contains_key(&node) {
+            return;
+        }
         let mut numbers = Vec::new();
         let mut blobs = Vec::new();
         for input in &step.ins {
@@ -1333,7 +1897,7 @@ impl Sandbox {
                 Slot::Stream(_) | Slot::Event(_) => {}
             }
         }
-        let node = self.node_ids[step.node as usize].clone();
+        let kind = self.kind_of[step.node as usize].clone();
         let (identity, types): (_, Vec<String>) = match plan.target {
             Target::Wasm(k) => (self.loaded[k].identity, self.loaded[k].layout.types.clone()),
             Target::Worker(w) => {
@@ -1344,35 +1908,82 @@ impl Sandbox {
                     ports.map(|p| p.ty.clone()).collect(),
                 )
             }
+            // A kind not allowed yet is not looked at: what it is now is
+            // not what runs once it is allowed, so its nodes run again then.
+            Target::NotAllowed(_) => (hash::of(kind.as_bytes()), Vec::new()),
             _ => return,
         };
-        if let Some(seen) = self.seen.get(&node) {
+        let seen = Seen {
+            identity,
+            numbers,
+            blobs,
+        };
+        let same = |other: &Seen| {
             let same = |(a, b): (&Blob, &Blob)| Blob::ptr_eq(a, b) || a == b;
-            if seen.identity == identity
-                && seen.numbers == numbers
-                && seen.blobs.iter().zip(&blobs).all(same)
-            {
-                return;
+            other.identity == seen.identity
+                && other.numbers == seen.numbers
+                && other.blobs.iter().zip(&seen.blobs).all(same)
+        };
+        // The job its worker runs for this node now.
+        if let Target::Worker(w) = plan.target {
+            let job = self.worked[w].job.as_ref().filter(|j| j.node == node);
+            if let Some(job) = job {
+                if job.stopped.is_some() || same(&job.seen) {
+                    self.poll_job(w, step, io, Duration::ZERO);
+                    return;
+                }
+                // It is for inputs the node no longer has.
+                self.end_job(w);
+                self.worked[w].job = None;
             }
         }
-        let mut key = hash::Sha256::default();
-        key.piece(&identity);
-        // A kind is told the sample rate, so a result may depend on it.
-        key.update(&io.sample_rate.to_le_bytes());
-        for number in &numbers {
-            key.update(&number.to_le_bytes());
+        if self.seen.get(&node).is_some_and(same) {
+            return;
         }
-        for blob in &blobs {
-            key.piece(blob);
+        if let Target::NotAllowed(r) = plan.target {
+            let why = self.refusals.get(r).cloned().unwrap_or_default();
+            if !self.plan_only {
+                self.fault(step, io, &why);
+                Sandbox::own(step, io, false, 0.0);
+                self.news(JobNews::Failed {
+                    node: node.clone(),
+                    kind,
+                    version: identity,
+                    seconds: 0.0,
+                    reason: why,
+                });
+            } else {
+                self.news(JobNews::Would {
+                    node: node.clone(),
+                    kind,
+                    version: identity,
+                });
+            }
+            self.seen.insert(node, seen);
+            return;
         }
-        let key = key.finish();
+        let key = match self.queued.get(&node) {
+            Some(waiting) if same(&waiting.seen) => waiting.key,
+            _ => {
+                let mut key = hash::Sha256::default();
+                key.piece(&identity);
+                // A kind is told the sample rate, so a result may depend on it.
+                key.update(&io.sample_rate.to_le_bytes());
+                for number in &seen.numbers {
+                    key.update(&number.to_le_bytes());
+                }
+                for blob in &seen.blobs {
+                    key.piece(blob);
+                }
+                key.finish()
+            }
+        };
         // The last two outputs are the job's own: busy and progress.
-        let (outs, own) = step.outs.split_at(step.outs.len().saturating_sub(2));
+        let (outs, _) = step.outs.split_at(step.outs.len().saturating_sub(2));
         let types: Vec<&str> = types[step.ins.len()..][..outs.len()]
             .iter()
             .map(String::as_str)
             .collect();
-        let faults = self.faults.len();
         // In Safe Mode a worker job fails as one whose program cannot start,
         // even when a run before kept its result: it is not looked up.
         let held = matches!(plan.target, Target::Worker(_)) && crate::native_code_held_back();
@@ -1381,70 +1992,118 @@ impl Sandbox {
         } else {
             self.results.get(&key, &types)
         };
-        match kept {
-            Some(kept) => {
-                for (slot, item) in outs.iter().zip(kept) {
-                    match item {
-                        Kept::Number(v) => io.set_value(*slot, v),
-                        Kept::Colour(c) => io.set_colour(*slot, c),
-                        Kept::Blob(blob) => io.set_blob(*slot, blob),
-                    }
+        if let Some(kept) = kept {
+            self.queued.remove(&node);
+            for (slot, item) in outs.iter().zip(kept) {
+                match item {
+                    Kept::Number(v) => io.set_value(*slot, v),
+                    Kept::Colour(c) => io.set_colour(*slot, c),
+                    Kept::Blob(blob) => io.set_blob(*slot, blob),
                 }
-                self.results.reused += 1;
             }
-            None => {
-                match plan.target {
-                    Target::Worker(w) => self.run_worker(w, step, io),
-                    Target::Wasm(k) => {
-                        // A job is a function of its inputs: it starts from a
-                        // clean state every time, and may run for much longer
-                        // than a block.
-                        let loaded = &self.loaded[k];
-                        let state = plan.state..plan.state + loaded.state_bytes;
-                        loaded.memory.data_mut(&mut self.store)[state].fill(0);
-                        self.fresh = true;
-                        self.run_wasm(k, plan, step, io);
-                        self.fresh = false;
-                    }
-                    _ => {}
+            self.results.reused += 1;
+            Sandbox::own(step, io, false, 1.0);
+            if self.heard() {
+                let record = JobRecord {
+                    node: node.clone(),
+                    kind: kind.clone(),
+                    version: identity,
+                    key,
+                    inputs: self.named_inputs(&kind, step, io),
+                    outputs: self.named_outputs(&kind, step, io),
+                    seconds: 0.0,
+                    kept: true,
+                };
+                self.news(JobNews::Finished(Box::new(record)));
+            }
+            self.seen.insert(node, seen);
+            return;
+        }
+        if self.plan_only {
+            self.news(JobNews::Would {
+                node: node.clone(),
+                kind,
+                version: identity,
+            });
+            self.seen.insert(node, seen);
+            return;
+        }
+        match plan.target {
+            Target::Worker(w) if self.live => {
+                // One job at a time: this one waits for the one before.
+                if self.worked[w].job.is_some() {
+                    self.queued.insert(node, Queued { seen, key });
+                    Sandbox::own(step, io, true, 0.0);
+                    return;
                 }
+                self.queued.remove(&node);
+                self.start_job(w, step, io, key, seen);
+            }
+            Target::Worker(w) => {
+                if self.start_job(w, step, io, key, seen) {
+                    while !self.poll_job(w, step, io, TICK) {}
+                }
+            }
+            Target::Wasm(k) => {
+                let faults = self.faults.len();
+                let started = Instant::now();
+                // A job is a function of its inputs: it starts from a clean
+                // state every time, and may run for much longer than a block.
+                let loaded = &self.loaded[k];
+                let state = plan.state..plan.state + loaded.state_bytes;
+                loaded.memory.data_mut(&mut self.store)[state].fill(0);
+                self.fresh = true;
+                self.run_wasm(k, plan, step, io);
+                self.fresh = false;
+                let seconds = started.elapsed().as_secs_f64();
                 if self.faults.len() > faults {
                     // The same inputs would fail the same way: the node
                     // waits for other ones.
-                    self.seen.insert(
-                        node,
-                        Seen {
-                            identity,
-                            numbers,
-                            blobs,
-                        },
-                    );
+                    let reason = self.faults.last().cloned().unwrap_or_default();
+                    self.news(JobNews::Failed {
+                        node: node.clone(),
+                        kind,
+                        version: identity,
+                        seconds,
+                        reason,
+                    });
+                    self.seen.insert(node, seen);
                     return;
                 }
-                let kept = outs
-                    .iter()
-                    .map(|slot| match slot {
-                        Slot::Colour(_) => Kept::Colour(io.colour_out(*slot)),
-                        Slot::Blob(_) => Kept::Blob(io.blob_out(*slot).clone()),
-                        _ => Kept::Number(io.value_out(*slot)),
-                    })
-                    .collect();
+                let kept = outs.iter().map(|slot| kept_of(*slot, io)).collect();
                 self.results.put(key, kept);
                 self.results.ran += 1;
+                Sandbox::own(step, io, false, 1.0);
+                if self.heard() {
+                    let record = JobRecord {
+                        node: node.clone(),
+                        kind: kind.clone(),
+                        version: identity,
+                        key,
+                        inputs: self.named_inputs(&kind, step, io),
+                        outputs: self.named_outputs(&kind, step, io),
+                        seconds,
+                        kept: false,
+                    };
+                    self.news(JobNews::Finished(Box::new(record)));
+                }
+                self.seen.insert(node, seen);
             }
+            _ => {}
         }
-        if let [busy, progress] = own {
-            io.set_value(*busy, 0.0);
-            io.set_value(*progress, 1.0);
-        }
-        self.seen.insert(
-            node,
-            Seen {
-                identity,
-                numbers,
-                blobs,
-            },
-        );
+    }
+
+    /// The job each node of a worker runs now or waits to run, with how far
+    /// it is and its word: for a client that comes in while jobs run.
+    pub fn jobs_running(&self) -> Vec<(String, f32, Option<String>)> {
+        let mut jobs: Vec<_> = (self.worked.iter())
+            .filter_map(|w| w.job.as_ref())
+            .filter(|job| job.stopped.is_none())
+            .map(|job| (job.node.clone(), job.amount, job.word.clone()))
+            .collect();
+        jobs.extend(self.queued.keys().map(|node| (node.clone(), 0.0, None)));
+        jobs.sort_by(|a, b| a.0.cmp(&b.0));
+        jobs
     }
 }
 
@@ -1464,6 +2123,15 @@ impl Sandbox {
             plan.target = Target::Faulted;
         }
         silence(step, io);
+    }
+}
+
+/// What an output of a job holds now, as it is kept.
+fn kept_of(slot: Slot, io: &Io<'_>) -> Kept {
+    match slot {
+        Slot::Colour(_) => Kept::Colour(io.colour_out(slot)),
+        Slot::Blob(_) => Kept::Blob(io.blob_out(slot).clone()),
+        _ => Kept::Number(io.value_out(slot)),
     }
 }
 

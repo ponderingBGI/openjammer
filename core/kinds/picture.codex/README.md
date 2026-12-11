@@ -16,6 +16,9 @@ wire gen.picture -> show.picture
 - `model` is left empty so that Codex chooses. A name such as `gpt-5.5` is passed with `-m`.
 - `wait` is how long to wait for Codex, 300 seconds unless you say otherwise.
 - `said` says the size that came back, the model when you named one, the shape when it was not the one asked for, and Codex's own words when it added any.
+- While it works it says what it is doing beside its `progress`: `starting`, `asking` (Codex has begun), `making` (the turn that makes the picture), `fetching` (the picture is read).
+- Its manifest says `sends openai` (the prompt and the reference pictures go to OpenAI, through Codex) and `costs attempt` (each picture counts against your plan's limit). `oj grant`, `oj kinds --json` and `oj make --plan` show both.
+- **Stopping it.** A served patch's `stop <node>`, a Ctrl-C in `oj make`, or new inputs while it works end the worker with SIGTERM. The worker then ends Codex (which runs in a session of its own) before it goes, so Codex does not go on making a picture nobody waits for. A picture Codex had already saved stays in `~/.codex/generated_images/`.
 
 ## Sign in and allow it
 
@@ -27,7 +30,7 @@ codex login
 oj grant picture.codex song.oj
 ```
 
-It asks for `needs net`, `needs program codex`, `needs files write ~/.codex` and `needs env OJ_CODEX`. On Linux it is confined to that: it starts `codex` from your path and reads the folder Codex was installed in, reads and writes `~/.codex`, where Codex keeps your sign-in and its pictures, and reaches the network. It reads no other file of yours. `oj grant` shows where `codex` is found now.
+It asks for `needs net`, `needs program codex`, `needs files write ~/.codex` and `needs env OJ_CODEX`, and says `sends openai` and `costs attempt`. On Linux it is confined to that: it starts `codex` from your path and reads the folder Codex was installed in, reads and writes `~/.codex`, where Codex keeps your sign-in and its pictures, and reaches the network. It reads no other file of yours. `oj grant` shows where `codex` is found now.
 
 `OJ_CODEX` is a command to run instead of `codex`, split like a shell would but run without one: `OJ_CODEX="codex-nightly"`. Under the confinement it must still be a program the kind may start. A command that needs more, such as a wrapper that fetches the sign-in, needs a copy of the kind with more `needs` lines.
 
@@ -36,7 +39,7 @@ It asks for `needs net`, `needs program codex`, `needs files write ~/.codex` and
 Your prompt is text other people may have written, so Codex is held to making one picture:
 
 - The prompt goes to Codex between two lines with a word made for each job, and the instruction says it is a description and nothing else.
-- Codex runs without your Codex settings, rules, plugins, web search, browser or shell tool, in `--sandbox workspace-write`, in an empty folder.
+- Codex runs without your Codex settings, rules, plugins, web search, browser or shell tool, in `--sandbox read-only`, in an empty folder. Read-only holds Codex's own file tool too (`apply_patch`, which cannot be switched off): it may write no file, not even in that folder. The image tool still saves its picture in `~/.codex/generated_images/`.
 - On Linux Codex runs inside the worker's confinement too. Its own sandbox cannot start there, so any command it tried would be refused.
 - Only a PNG that Codex's image tool saved for this run is read: a file in `generated_images/<this run>/`. A path to anything else is ignored.
 

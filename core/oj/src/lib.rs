@@ -13,9 +13,11 @@ pub mod flac;
 pub mod freeze;
 pub mod group;
 pub mod hash;
+pub mod history;
 pub mod input;
 pub mod kinds;
 pub mod layout;
+pub mod make;
 pub mod midi;
 /// Notes played live (`keys.in`, `midi.in`): shared with the core in a page.
 pub use oj_notes as notes;
@@ -63,6 +65,39 @@ pub fn native_code_held_back() -> bool {
 
 /// Why a plugin or a worker does not run in Safe Mode, as clients hear it.
 pub const HELD_BACK_WHY: &str = "held back in Safe Mode";
+
+/// Set when this process was asked to stop by Ctrl-C (SIGINT) or SIGTERM,
+/// once [`catch_stop_signals`] was called.
+static STOP_ASKED: std::sync::OnceLock<std::sync::Arc<std::sync::atomic::AtomicBool>> =
+    std::sync::OnceLock::new();
+
+/// From now on Ctrl-C and SIGTERM do not end this process at once: they set
+/// a flag that `oj serve` and `oj make` look at, so that they end their
+/// workers' jobs and say what they did before they end. A second Ctrl-C
+/// ends the process at once. Returns the flag.
+pub fn catch_stop_signals() -> std::sync::Arc<std::sync::atomic::AtomicBool> {
+    let flag = STOP_ASKED.get_or_init(Default::default).clone();
+    #[cfg(unix)]
+    for signal in [signal_hook::consts::SIGINT, signal_hook::consts::SIGTERM] {
+        let _ = signal_hook::flag::register_conditional_shutdown(signal, 130, flag.clone());
+        let _ = signal_hook::flag::register(signal, flag.clone());
+    }
+    flag
+}
+
+/// The flag [`catch_stop_signals`] sets, or a flag of its own that nothing
+/// sets when it was not called.
+pub fn stop_flag() -> std::sync::Arc<std::sync::atomic::AtomicBool> {
+    STOP_ASKED.get().cloned().unwrap_or_default()
+}
+
+/// Whether Ctrl-C or SIGTERM asked this process to stop (see
+/// [`catch_stop_signals`]).
+pub fn stop_asked() -> bool {
+    STOP_ASKED
+        .get()
+        .is_some_and(|flag| flag.load(std::sync::atomic::Ordering::SeqCst))
+}
 
 /// Frames per block on the offline clock.
 pub const BLOCK: usize = 64;

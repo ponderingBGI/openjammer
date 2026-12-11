@@ -691,9 +691,40 @@ struct Service {
     /// The renders this engine kept beside the patch, which `fetch` gives
     /// although the patch does not name them.
     rendered: std::collections::HashSet<[u8; 32]>,
+    /// The results its job nodes made, beside the patch.
+    history: crate::history::History,
+    /// For each node whose job runs, what clients were last told of how far
+    /// it is and when, and whether a newer word waits to be told.
+    job_told: HashMap<String, JobTold>,
+    /// The worker kinds this computer allows now.
+    allowed: std::collections::BTreeSet<String>,
     /// Held for as long as it serves: no other engine serves the patch,
     /// nor recovers its journal meanwhile.
     _serving: crate::Turn,
+}
+
+/// What clients were last told of a running job's progress.
+struct JobTold {
+    at: Instant,
+    amount: f32,
+    word: Option<String>,
+    /// A change not told yet, because the last was told less than
+    /// [`JOB_PROGRESS`] ago.
+    due: bool,
+}
+
+/// How often clients are told how far a job is, at most, for each job.
+const JOB_PROGRESS: Duration = Duration::from_millis(100);
+
+/// How many results `results <node>` gives when no count is asked for.
+const RESULTS: usize = 16;
+
+/// The worker kinds `library` allows on this computer now.
+fn allowed_workers(library: &Library) -> std::collections::BTreeSet<String> {
+    (library.kinds.iter())
+        .filter(|(id, found)| !found.spec.worker.is_empty() && library.allowed(id).unwrap_or(false))
+        .map(|(id, _)| id.clone())
+        .collect()
 }
 
 /// A pass to put in the song: its notes, or the sound its recorder took.
@@ -835,7 +866,15 @@ pub fn serve(
     if let Some(input) = &mut input {
         input.one_clock(steady).map_err(|e| vec![e])?;
     }
-    let mut player = Player::new(program, &loaded.library, sample_rate).map_err(|e| vec![e])?;
+    // Jobs run beside the engine, and a worker this computer has not
+    // allowed yet is a node whose jobs say how to allow it, so that a client
+    // shows it and the person can allow it while the patch runs.
+    let mut sandbox = crate::sandbox::Sandbox::new(crate::BLOCK).map_err(|e| vec![e])?;
+    sandbox.live = true;
+    sandbox.refuse_unallowed = false;
+    sandbox.keep_news = true;
+    let mut player = Player::with_sandbox(program, &loaded.library, sample_rate, sandbox)
+        .map_err(|e| vec![e])?;
     player.sandbox.results.dir = crate::results_dir();
     // A served patch is heard as it is made: a plugin that is late is let
     // go for that block rather than waited for.
@@ -940,7 +979,11 @@ pub fn serve(
         fingerprint(&kinds::roots(Some(path), &options.kinds)),
         tx.clone(),
     );
+    let allowed = allowed_workers(&loaded.library);
     let mut service = Service {
+        history: crate::history::History::open(path),
+        job_told: HashMap::new(),
+        allowed,
         path: path.clone(),
         text,
         saves,
@@ -1389,18 +1432,26 @@ fn look_at_files(
     let pins = crate::trust::pins_file(&path);
     let song = crate::timeline::file(&path);
     let mut pins_were = std::fs::read(&pins).ok();
+    // The grants too: a worker the person allowed while the patch runs is
+    // taken once they are written.
+    let grants = kinds::grants_file();
+    let mut grants_were = std::fs::read(&grants).ok();
     std::thread::spawn(move || loop {
         std::thread::sleep(LOOK);
         let roots = kinds::roots(Some(&path), &extra);
         let kinds_are = fingerprint(&roots);
         let pins_are = std::fs::read(&pins).ok();
-        if kinds_are != kinds_were || pins_are != pins_were {
+        let grants_are = std::fs::read(&grants).ok();
+        if kinds_are != kinds_were || pins_are != pins_were || grants_are != grants_were {
+            // Only the grants changed: no kind needs building again.
+            let grants_only = kinds_are == kinds_were && pins_are == pins_were;
             kinds_were = kinds_are;
             pins_were = pins_are;
+            grants_were = grants_are;
             let began = Instant::now();
             let library = Library::discover(&roots);
             let mut problems = library.problems.clone();
-            for (id, found) in &library.kinds {
+            for (id, found) in library.kinds.iter().filter(|_| !grants_only) {
                 let built = found.dir.is_some()
                     && found.spec.worker.is_empty()
                     && found.spec.patch.is_none();
@@ -2365,6 +2416,11 @@ impl Service {
             }
             for fault in std::mem::take(&mut self.player.sandbox.faults) {
                 self.tell_all(&format!("failed {fault}"));
+            }
+            self.take_job_news();
+            // Ctrl-C or SIGTERM: the service ends as a `stop` ends it.
+            if crate::stop_asked() {
+                self.stop = true;
             }
             let recorders = &mut self.player.sandbox.recorders;
             recorders.collect();
@@ -3848,6 +3904,14 @@ impl Service {
             Said::Kinds(library, mut problems, _) => {
                 self.specs = library.specs();
                 self.library = *library;
+                // A kind the person allowed meanwhile (`oj grant`, or the
+                // desktop app for them) runs from now on, without a restart.
+                let allowed = allowed_workers(&self.library);
+                let newly: Vec<String> = allowed.difference(&self.allowed).cloned().collect();
+                self.allowed = allowed;
+                for kind in newly {
+                    self.unsaid.push(format!("allowed {kind}"));
+                }
                 // The patch as it runs is built again on the new kinds: a
                 // changed kind takes the place of the old one here.
                 if let Err(more) = self.rebuild() {
@@ -4597,6 +4661,27 @@ impl Service {
             }
             ["pixels", port] => self.pixels(port, None).map(|line| vec![line]),
             ["pixels", port, most] => self.pixels(port, Some(most)).map(|line| vec![line]),
+            ["stop", node] => self.stop_job(node),
+            ["results", node] => Ok(self.history.list(node, RESULTS)),
+            ["results", node, count] => match count.parse::<usize>() {
+                Ok(count) if (1..=crate::history::MOST_PER_NODE).contains(&count) => {
+                    Ok(self.history.list(node, count))
+                }
+                _ => Err(vec![format!(
+                    "the count is a number from 1 to {}",
+                    crate::history::MOST_PER_NODE
+                )]),
+            },
+            ["jobs"] => Ok(self
+                .player
+                .sandbox
+                .jobs_running()
+                .into_iter()
+                .map(|(node, amount, word)| match word {
+                    Some(word) => format!("running {node} {amount:.3} {word}"),
+                    None => format!("running {node} {amount:.3}"),
+                })
+                .collect()),
             ["patch"] => Ok(self
                 .patch
                 .ops()
@@ -4786,7 +4871,7 @@ impl Service {
                 self.op(line)
             }
             [word, ..] => Err(vec![format!(
-                "unknown request '{word}' (an op, group, ungroup, inside, note, transport, record, render, watch, unwatch, pixels, patch, kinds, check, audio, devices, time, notes, layout, song, sync, merge, here, who, missing, fetch, blob, plugins, restart, save, editor-open, editor-close, learn, unlearn, expose, hide, params, scan, stop or bye)"
+                "unknown request '{word}' (an op, group, ungroup, inside, note, transport, record, render, watch, unwatch, pixels, patch, kinds, check, audio, devices, time, notes, layout, song, sync, merge, here, who, missing, fetch, blob, plugins, restart, save, editor-open, editor-close, learn, unlearn, expose, hide, params, scan, jobs, results, stop or bye)"
             )]),
         };
         match answer {
@@ -5995,55 +6080,101 @@ impl Service {
     }
 
     /// Where an output of a running node is held, and its type.
-    fn output(&self, port: &str) -> Result<(Slot, String), Vec<String>> {
-        let engine = self.player.engine();
-        let program = engine.program();
-        let refuse = |why: String| vec![why];
-        let (node, name) = port
-            .rsplit_once('.')
-            .ok_or_else(|| refuse(format!("expected <node>.<port>, found '{port}'")))?;
-        // An output of a kind made of a patch is the output inside that it
-        // comes from, however deep that is.
-        let (mut inner, mut name) = (node.to_string(), name.to_string());
-        let mut kind = self.patch.node(node).map(|n| n.kind.clone());
-        while let Some(spec) = kind.as_deref().and_then(|kind| self.running.get(kind)) {
-            let Some(body) = &spec.patch else { break };
-            let leads = spec.outs.iter().find(|p| p.name == name);
-            let Some(from) = leads.and_then(|p| p.inner.first()) else {
-                break;
-            };
-            kind = body.node(&from.node).map(|n| n.kind.clone());
-            inner = format!("{inner}/{}", from.node);
-            name = from.port.clone();
+    /// Stop the job a node runs now (`stop <node>`): its worker is ended,
+    /// the node keeps its outputs, and everyone hears `job <node> stopped`.
+    fn stop_job(&mut self, node: &str) -> Result<Vec<String>, Vec<String>> {
+        self.player.sandbox.stop_job(node).map_err(|e| vec![e])?;
+        self.take_job_news();
+        Ok(Vec::new())
+    }
+
+    /// Tell the clients what happened to jobs, and keep what they made in
+    /// the history beside the patch. How far a job is, is told at most every
+    /// [`JOB_PROGRESS`] for each job, its last word always.
+    fn take_job_news(&mut self) {
+        use crate::sandbox::JobNews;
+        let now = Instant::now();
+        for news in std::mem::take(&mut self.player.sandbox.job_news) {
+            match news {
+                JobNews::Started { node, .. } => {
+                    self.job_told.insert(
+                        node.clone(),
+                        JobTold {
+                            at: now,
+                            amount: 0.0,
+                            word: None,
+                            due: false,
+                        },
+                    );
+                    self.tell_all(&format!("job {node} started"));
+                }
+                JobNews::Progress { node, amount, word } => {
+                    let told = self.job_told.entry(node.clone()).or_insert(JobTold {
+                        at: now - JOB_PROGRESS,
+                        amount: 0.0,
+                        word: None,
+                        due: false,
+                    });
+                    let new_word = told.word != word;
+                    told.amount = amount;
+                    told.word = word;
+                    told.due = true;
+                    // A new word is told at once; a number alone waits its turn.
+                    if new_word {
+                        told.at = now - JOB_PROGRESS;
+                    }
+                }
+                JobNews::Finished(record) => {
+                    self.job_told.remove(&record.node);
+                    let how = if record.kept { "kept" } else { "ran" };
+                    self.tell_all(&format!(
+                        "job {} done {how} {:.3}",
+                        record.node, record.seconds
+                    ));
+                    let at = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map_or(0, |d| d.as_secs());
+                    if let Err(e) = self.history.record(&record, at) {
+                        self.tell_all(&format!(
+                            "problem the result of {} could not be kept beside the patch: {e}",
+                            record.node
+                        ));
+                    }
+                }
+                JobNews::Failed { node, reason, .. } => {
+                    self.job_told.remove(&node);
+                    self.tell_all(&format!("job {node} failed {}", Const::Text(reason)));
+                }
+                JobNews::Stopped { node, .. } => {
+                    self.job_told.remove(&node);
+                    self.tell_all(&format!("job {node} stopped"));
+                }
+                JobNews::Would { .. } => {}
+            }
         }
-        let (node, name) = (inner.as_str(), name.as_str());
-        let step = program
-            .all_steps()
-            .find(|step| program.nodes[step.node as usize] == node)
-            .ok_or_else(|| {
-                refuse(match self.patch.node(node) {
-                    Some(made) => format!(
-                        "node '{node}' is of the kind '{}', which is made of a patch and has \
-                         no output '{name}'",
-                        made.kind
-                    ),
-                    None => format!("there is no node '{node}'"),
-                })
-            })?;
-        let kind = &program.kinds[step.kind as usize];
-        let outs = &self
-            .running
-            .get(kind)
-            .ok_or_else(|| refuse(format!("kind '{kind}' is not known")))?
-            .outs;
-        let at = outs.iter().position(|p| p.name == name).ok_or_else(|| {
-            let names: Vec<&str> = outs.iter().map(|p| p.name.as_str()).collect();
-            refuse(format!(
-                "kind '{kind}' has no output '{name}' (it has: {})",
-                names.join(", ")
-            ))
-        })?;
-        Ok((step.outs[at], outs[at].ty.clone()))
+        let due: Vec<String> = (self.job_told.iter_mut())
+            .filter(|(_, told)| told.due && now.duration_since(told.at) >= JOB_PROGRESS)
+            .map(|(node, told)| {
+                told.due = false;
+                told.at = now;
+                match &told.word {
+                    Some(word) => format!("job {node} progress {:.3} {word}", told.amount),
+                    None => format!("job {node} progress {:.3}", told.amount),
+                }
+            })
+            .collect();
+        for line in due {
+            self.tell_all(&line);
+        }
+    }
+
+    fn output(&self, port: &str) -> Result<(Slot, String), Vec<String>> {
+        output_slot(
+            &self.patch,
+            &self.running,
+            self.player.engine().program(),
+            port,
+        )
     }
 
     /// The picture an output holds now, for a client to show: its size and
@@ -6056,11 +6187,22 @@ impl Service {
             Some(Ok(most)) if (1..=1024).contains(&most) => most,
             Some(_) => return Err(vec!["the longest side is a number from 1 to 1024".into()]),
         };
-        let (slot, ty) = self.output(port)?;
-        if ty != "picture" {
-            return Err(vec![format!("{port} has the type '{ty}', not picture")]);
-        }
-        let blob = self.player.engine().blob(slot);
+        // A picture a result of this patch holds, by its hash (`results`).
+        let earlier = match crate::hash::parse_hex(port) {
+            Some(hash) => Some(self.history.file(&hash).map_err(|e| vec![e])?),
+            None => None,
+        };
+        let now = match &earlier {
+            Some(_) => None,
+            None => {
+                let (slot, ty) = self.output(port)?;
+                if ty != "picture" {
+                    return Err(vec![format!("{port} has the type '{ty}', not picture")]);
+                }
+                self.player.engine().blob(slot).cloned()
+            }
+        };
+        let blob = earlier.as_ref().or(now.as_ref());
         let blob = blob.map(|b| &b[..]).unwrap_or_default();
         let (width, height) = crate::sandbox::picture_size(blob)
             .ok_or_else(|| vec![format!("{port} does not hold a picture that can be shown")])?;
@@ -6136,6 +6278,60 @@ impl Service {
             self.tell(client, &line);
         }
     }
+}
+
+/// Where the output `<node>.<port>` of a patch lies in its compiled program,
+/// and its type. An output of a kind made of a patch is the output inside
+/// that it comes from, however deep that is.
+pub fn output_slot(
+    patch: &Patch,
+    kinds: &Kinds,
+    program: &oj_core::Program,
+    port: &str,
+) -> Result<(Slot, String), Vec<String>> {
+    let refuse = |why: String| vec![why];
+    let (node, name) = port
+        .rsplit_once('.')
+        .ok_or_else(|| refuse(format!("expected <node>.<port>, found '{port}'")))?;
+    let (mut inner, mut name) = (node.to_string(), name.to_string());
+    let mut kind = patch.node(node).map(|n| n.kind.clone());
+    while let Some(spec) = kind.as_deref().and_then(|kind| kinds.get(kind)) {
+        let Some(body) = &spec.patch else { break };
+        let leads = spec.outs.iter().find(|p| p.name == name);
+        let Some(from) = leads.and_then(|p| p.inner.first()) else {
+            break;
+        };
+        kind = body.node(&from.node).map(|n| n.kind.clone());
+        inner = format!("{inner}/{}", from.node);
+        name = from.port.clone();
+    }
+    let (node, name) = (inner.as_str(), name.as_str());
+    let step = program
+        .all_steps()
+        .find(|step| program.nodes[step.node as usize] == node)
+        .ok_or_else(|| {
+            refuse(match patch.node(node) {
+                Some(made) => format!(
+                    "node '{node}' is of the kind '{}', which is made of a patch and has \
+                     no output '{name}'",
+                    made.kind
+                ),
+                None => format!("there is no node '{node}'"),
+            })
+        })?;
+    let kind = &program.kinds[step.kind as usize];
+    let outs = &kinds
+        .get(kind)
+        .ok_or_else(|| refuse(format!("kind '{kind}' is not known")))?
+        .outs;
+    let at = outs.iter().position(|p| p.name == name).ok_or_else(|| {
+        let names: Vec<&str> = outs.iter().map(|p| p.name.as_str()).collect();
+        refuse(format!(
+            "kind '{kind}' has no output '{name}' (it has: {})",
+            names.join(", ")
+        ))
+    })?;
+    Ok((step.outs[at], outs[at].ty.clone()))
 }
 
 /// The song's text as the engine knows it, for a render to take, without

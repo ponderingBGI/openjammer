@@ -30,7 +30,17 @@ pub struct Player {
 impl Player {
     /// Load the kinds of `program` and stand at its start.
     pub fn new(program: Program, library: &Library, sample_rate: u32) -> Result<Player, String> {
-        let mut sandbox = Sandbox::new(BLOCK)?;
+        Player::with_sandbox(program, library, sample_rate, Sandbox::new(BLOCK)?)
+    }
+
+    /// [`Player::new`] in a sandbox the caller made and set up (a live one
+    /// for a served patch, one that only plans for `oj make --plan`).
+    pub fn with_sandbox(
+        program: Program,
+        library: &Library,
+        sample_rate: u32,
+        mut sandbox: Sandbox,
+    ) -> Result<Player, String> {
         sandbox.prepare(&program, library)?;
         let mut player = Player {
             beat: Beat::new(&program, sample_rate, MAIN_RATE),

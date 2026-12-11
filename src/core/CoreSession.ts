@@ -285,6 +285,7 @@ const ANSWER_HEADS = new Set([
     'sound',
     // `render` answers with the render's number, `render cancel` with the one it stops.
     'rendering', 'cancelling',
+    'result', 'running', // `results <node>` answers a `result` line a kept result, `jobs` a `running` line a job.
 ]);
 
 interface Waiting {

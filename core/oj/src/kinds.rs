@@ -336,6 +336,25 @@ pub struct Found {
 }
 
 impl Found {
+    /// A kind the host provides that only one command adds to its own
+    /// library, from its manifest: `oj make`'s [`crate::sandbox::GIVEN_KIND`].
+    pub fn host(text: &str) -> Result<Found, String> {
+        let spec = parse_kind(text).map_err(|errors| {
+            let said: Vec<String> = errors.iter().map(ToString::to_string).collect();
+            said.join("; ")
+        })?;
+        Ok(Found {
+            spec,
+            dir: None,
+            manifest: text.to_string(),
+            inner: None,
+            module: None,
+            source: None,
+            frozen: false,
+            plugin: None,
+        })
+    }
+
     /// Whether this is a frozen kind: one kept beside its patch, which
     /// runs from the module built when the patch was frozen.
     pub fn frozen(&self) -> bool {
