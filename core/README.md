@@ -234,7 +234,7 @@ out audio  stream formats=as:audio   # gives what it was given
 | `colour.hsv`, `colour.mix`, `colour.split` | colours, described above |
 | `text.join`, `text.number` | texts, described above |
 | `picture.fill`, `picture.plasma`, `picture.average`, `picture.blend` | pictures, described above |
-| `picture.codex`, `picture.comfyui`, `picture.openai` | make a picture from a text with a model (see [Making pictures with a model](#making-pictures-with-a-model)) |
+| `picture.codex`, `picture.banana`, `picture.comfyui`, `picture.openai` | make a picture from a text with a model (see [Making pictures with a model](#making-pictures-with-a-model)) |
 | `audio.out`, `audio.in`, `ctl.probe`, `ctl.print`, `picture.out`, `keys.in`, `midi.in`, `ctl.transport` | host kinds, run by `oj` itself: hear, take a sound card's input, read numbers, print a text, show a picture, take notes played live, keep time |
 | `clap.<plugin id>`, `vst3.<maker>.<name>`, `au.<maker>.<name>` | the plugins found on this computer by `oj plugins scan` (see [Plugins](#plugins)) |
 
@@ -299,7 +299,7 @@ out picture value picture
 ```
 
 - `worker ./file` is a file in the kind's folder; a bare name such as `python3 worker.py` is a program on the path.
-- `needs net [host]` opens the network, `needs files read|write <folder>` opens a folder (from the root or from `~/`), `needs env <NAME>` passes one environment variable, and `needs program <name>` lets it start one program of yours (below). A worker gets nothing else: it starts with an almost empty environment, in its kind's folder.
+- `needs net [host]` opens the network, `needs files read|write <folder>` opens a folder, or one file (from the root or from `~/`), `needs env <NAME>` passes one environment variable, and `needs program <name>` lets it start one program of yours (below). A worker gets nothing else: it starts with an almost empty environment, in its kind's folder.
 - **A program of yours.** `needs program codex` is for a worker that starts a tool you installed and signed in to. Each time the worker starts, `codex` is looked up on your `PATH`, links followed. The worker may then read the folder the program was installed in: the outermost `node_modules` above it for a Node package (npm, pnpm, bun), else the folder above its `bin` folder when that is outside your home folder (`/usr/local`), else its own folder, and never `/` or your home folder itself. A program in `~/.cargo/bin` or `~/.local/bin` opens that `bin` folder alone, because the folders above hold a sign-in and your data. When the program is a script (`#!/usr/bin/env node`), the program that runs it is found and opened the same way. The worker's `PATH` is then a folder of its own holding only those programs, followed by the system's folders of your `PATH`, so another program of yours is not found there and could not be read if it were. The folder where the tool keeps its sign-in is a `needs files` line of its own (`needs files write ~/.codex`). A program that is not on your path is not an error here: the worker finds no such program and says how to install it. `oj grant` shows where each program is found now and what the worker may read for it. The yes is for the kind, not for the program: the program is yours and you update it.
 - **You allow it first.** A worker is a program on your computer, so `oj render` refuses a kind with one until you run `oj grant <kind> [<patch>]`, which shows the program and its `needs` lines and records your yes in `~/.config/openjammer/grants` (or the file in `OJ_GRANTS`). The yes is for that exact version: when any file in the kind's folder changes, hidden files and the README too, it is asked again. The folder is looked at once more just before the program starts.
 - **On Linux it is confined** to what it asked for: it reads its own folder, the system's programs and the folders it named, writes a scratch folder and the folders it named, and reaches the network only with `needs net`. Every program it starts is held to the same. Two things follow: a program it starts cannot read its own entries in `/proc` (the rule covers the worker's own process only), which most programs do not need and Bun does; and a program that sandboxes itself with namespaces, such as Codex with bubblewrap, cannot do so inside it, because Landlock forbids changing mounts. Without that line it can open no network socket at all, TCP or UDP. The host on a `needs net` line is for you to read; the system opens or closes the network as a whole. Elsewhere, and on Linux older than 6.2, a worker is not confined: `oj` prints a note, and `OJ_REQUIRE_SANDBOX=1` refuses to start it.
@@ -309,7 +309,7 @@ The two talk over the program's standard input and output. The engine sends `run
 
 ### Making pictures with a model
 
-Three shipped kinds make a picture from a text. All are jobs run by a worker written in Python 3 with the standard library only, so they need `python3` on the path and nothing else installed.
+Four shipped kinds make a picture from a text. All are jobs run by a worker written in Python 3 with the standard library only, so they need `python3` on the path and nothing else installed.
 
 **The generator contract.** A kind that makes pictures has these ports, with these names and meanings, so that one card drives any of them and a node can change its generator and keep its wires. A kind may add its own ports after them.
 
@@ -323,15 +323,16 @@ Three shipped kinds make a picture from a text. All are jobs run by a worker wri
 | `picture` (out) | picture | The result |
 | `said` (out) | text | What the generator reported: the model, the size it made, and its own words when it changed or refused something |
 
-- No secret and no sign-in is ever an input: a patch is text that people pass on. A generator uses the sign-in of the computer it runs on (`codex login`, a key in an environment variable).
+- No secret and no sign-in is ever an input: a patch is text that people pass on. A generator uses the sign-in of the computer it runs on (`codex login`, the Antigravity CLI's Google sign-in, a key in an environment variable).
 - A result is kept under its inputs, as for any job. The same node with the same words gives the kept picture at once; `take` asks again.
 - One node, one picture. Four variations are four nodes that differ in `take`.
 - A failure is one line a person can act on: not signed in (with what to run), a limit reached (with when it resets, where the tool says), refused by the service (its own words).
 - The model's name is an input with a default, never a hidden constant.
 
-`picture.codex` follows the contract. `picture.comfyui` and `picture.openai` have `prompt`, `image` (ComfyUI) and `take` (as `seed` for ComfyUI); `shape` and `said` come to them in a later change.
+`picture.codex` and `picture.banana` follow the contract. `picture.comfyui` and `picture.openai` have `prompt`, `image` (ComfyUI) and `take` (as `seed` for ComfyUI); `shape` and `said` come to them in a later change.
 
 - `picture.codex` asks [Codex](https://github.com/openai/codex), OpenAI's command-line agent, to make the picture with its image tool, on the person's own ChatGPT plan: no key, no price per picture, about 30 seconds each. It starts `codex exec` in an empty scratch folder (`needs program codex`) and reads the PNG Codex saved in `~/.codex` (`needs files write ~/.codex`). The prompt goes to Codex as quoted data, and Codex runs with no tool but image generation. `OJ_CODEX` names another command to start in its place. Its README says what a hostile prompt can and cannot do.
+- `picture.banana` asks the [Antigravity CLI](https://antigravity.google) (`agy`), Google's command-line agent, to make the picture with its built-in `image-generator` subagent, on the person's own Google AI plan: no key, no price per picture, about 30 to 45 seconds each. It starts `agy -p` in an empty scratch folder (`needs program agy`), with a home folder of its own there that holds a copy of the sign-in (`needs files read ~/.gemini/antigravity-cli/antigravity-oauth-token`) and nothing else, so it writes no file of the person's. The tool saves a JPEG, which the kind reads with its own decoder in plain Python (`jpeg.py`). The tool does not say which model made the picture: that is Google's choice, and `model` is the model of the agent that calls the tool. Every tool but the image subagent is refused for the run. `OJ_AGY` names another command to start in its place.
 
 - `picture.comfyui` sends the job to a [ComfyUI](https://github.com/comfyanonymous/ComfyUI) server, `127.0.0.1:8188` unless its `server` input says otherwise. Its inputs are `prompt`, `negative`, `checkpoint`, `seed`, `steps`, `cfg`, `width` and `height`. Wire a picture into `image` and it changes that picture instead, by `strength`. A workflow of your own, exported from ComfyUI in its API format, goes in the kind's `workflows/` folder with `"$prompt"`, `"$seed"` and the other input names where the patch should fill in a value; `workflow` names it.
 - `picture.openai` sends it to a service with an OpenAI-compatible images endpoint (`POST <url>/images/generations`), for a computer without a GPU. The key comes from `OPENAI_API_KEY` (`needs env`), never from the patch, and `url` is the service's address.
@@ -342,6 +343,7 @@ oj render examples/paint.oj --seconds 1 --pictures .
 codex login                                    # once, for picture.codex
 oj grant picture.codex examples/imagine.oj
 oj render examples/imagine.oj --seconds 1 --pictures .
+agy                                            # once, for picture.banana: sign in with Google
 ```
 
 The address of the server is an input and not a `needs` line, because the job's result is kept under its inputs: a picture from another server is another result. A secret such as a key is never an input, because a patch is text that people pass on. A failure says what to do about it in the line `oj render` prints: the server cannot be reached, the checkpoint is not on the server (with the list of those that are), ComfyUI's own error from a node, the key was refused, or the service took longer than `wait`. Each kind's README says more, and `examples/paint.oj` lets a lamp colour follow the picture.
@@ -1027,7 +1029,7 @@ oj prebuilt check prebuilt    # which shipped kinds the folder lacks or holds st
 | `oj-web/` | the core for the browser: one WebAssembly module that edits, checks, lays out, merges and runs a patch |
 | `canvas/` | the canvas: a page of plain files that the engine hands out, and its fonts with their licences |
 | `SKILL.md` | the same guide written for coding agents |
-| `skills/` | guides for coding agents on one subject each: `picture-comfyui` for making pictures with a ComfyUI server, `picture-codex` for making them with Codex |
+| `skills/` | guides for coding agents on one subject each: `picture-comfyui` for making pictures with a ComfyUI server, `picture-codex` and `picture-banana` for making them with Codex and with the Antigravity CLI |
 
 `core/` is its own Cargo workspace, so the current app's build does not change.
 

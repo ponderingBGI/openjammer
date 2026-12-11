@@ -1,0 +1,18 @@
+kind picture.banana
+clock job
+worker python3 -B -E -s worker.py
+needs net
+needs program agy
+needs files read ~/.gemini/antigravity-cli/antigravity-oauth-token
+needs env OJ_AGY
+in  prompt  value text default=""
+in  image   value picture
+in  image2  value picture
+in  image3  value picture
+in  image4  value picture
+in  shape   value text default="square"
+in  take    value default=1 min=0 max=16777215
+in  model   value text default="gemini-4-neon-low"
+in  wait    value default=300 min=1 max=590 unit=s
+out picture value picture
+out said    value text
