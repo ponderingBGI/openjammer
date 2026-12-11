@@ -163,6 +163,7 @@ describe('a link to a page on another computer', () => {
             expect(toEngine().filter((l) => l.startsWith('merge '))).toEqual(passed.map((l) => `merge ${l.slice('stamped '.length)}`));
             expect(link.current.dropped).toEqual({ 'host-only': refused.length });
             // Each is told back by its stamp, in a few words their page shows.
+            await until('every refusal is told', () => refused.every((line) => said.includes(`refused ${line.split(' ')[1]} host-only`)));
             for (const line of refused) expect(said).toContain(`refused ${line.split(' ')[1]} host-only`);
             // Sent again, one is skipped, not counted twice.
             peer.send(refused[0]!);
