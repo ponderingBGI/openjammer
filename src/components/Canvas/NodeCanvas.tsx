@@ -16,7 +16,6 @@ import { getConnectionBundleCount } from '../../utils/portSync';
 import { getExecutor } from '../../audio/executor';
 import { useScrollCapture, type ScrollData } from '../../hooks/useScrollCapture';
 import { ContextMenu, type CanvasVerbs, type ContextMenuTarget } from './ContextMenu';
-import { LiveAnnouncer } from '../../a11y/LiveAnnouncer';
 import { announce } from '../../a11y/announce';
 import { NodeWrapper } from '../Nodes/NodeWrapper';
 import { beginConnectionFrom, completeConnectionAt } from '../Nodes/connectionVerbs';
@@ -1917,11 +1916,6 @@ export function NodeCanvas() {
                     onOpenMIDIBrowser={handleOpenMIDIBrowser}
                 />
             )}
-
-            {/* The one polite live region for player verbs (U12). Portalled to
-                the body from here because this component is always mounted, and
-                a live region inside an `inert` surface goes quiet. */}
-            <LiveAnnouncer />
 
             {/* Audio Clip Drag Layer (portal) */}
             <ClipDragLayer />

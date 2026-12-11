@@ -14,7 +14,7 @@
  * its preset map is the device-tested one the old MiniLab face read.
  */
 
-import { memo, useEffect, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, StatusPill, Hint } from '@openjammer/oj-ui';
 import type { GraphNode } from '../../engine/types';
 import { useMIDIStore } from '../../store/midiStore';
@@ -93,6 +93,20 @@ export function ControllerPanel({ node }: { node: GraphNode }) {
             offStatus();
         };
     }, [binding, node.id, waiting]);
+
+    // A wait the panel can no longer see ends: the canvas hid (`CanvasActivity`)
+    // or the node went, and the engine would bind the next control touched
+    // where no one sees it.
+    const waited = useRef<{ ref: string; cancel: () => void } | null>(null);
+    useEffect(() => {
+        waited.current = binding && waiting ? { ref: `${node.id}.${waiting}`, cancel: () => setWaiting(null) } : null;
+    }, [binding, node.id, waiting]);
+    useEffect(() => () => {
+        const open = waited.current;
+        if (!open) return;
+        open.cancel();
+        void useCoreRuntime.getState().binding?.bindControl(open.ref, false);
+    }, []);
 
     const names = useMemo(() => [...inputs.values()].map((input) => input.name), [inputs]);
     // A number is the engine's own: an input before it that could not be opened is not listed here, and keeps its number.
