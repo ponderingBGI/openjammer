@@ -1,0 +1,18 @@
+kind picture.codex
+clock job
+worker python3 -B -E -s worker.py
+needs net
+needs program codex
+needs files write ~/.codex
+needs env OJ_CODEX
+in  prompt  value text default=""
+in  image   value picture
+in  image2  value picture
+in  image3  value picture
+in  image4  value picture
+in  shape   value text default="square"
+in  take    value default=1 min=0 max=16777215
+in  model   value text default=""
+in  wait    value default=300 min=1 max=590 unit=s
+out picture value picture
+out said    value text
