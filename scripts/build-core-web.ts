@@ -18,8 +18,7 @@
  *   public/core-web/examples/<name>.blobs/<hash>   the bytes it names
  *
  * Only kinds shipped with Openjammer are staged: plugins, kinds run by a
- * worker program, the song's `timeline.track` (a page holds no song yet) and
- * kinds of this computer's own folders are left out, and
+ * worker program and kinds of this computer's own folders are left out, and
  * `oj` runs with an empty home so that no kind of this computer can stand in
  * for a shipped one. The kinds are built by `oj build --out`, which takes the
  * modules built ahead of time when `OJ_PREBUILT` names them and else needs
@@ -84,9 +83,7 @@ interface ListedKind {
   worker?: string;
 }
 const listed = JSON.parse(run(oj, ['kinds', '--json'], env)) as ListedKind[];
-// The song's track plays the song beside a patch, which the engine in a page does not hold yet.
-const NOT_IN_PAGE = new Set(['timeline.track']);
-const shipped = new Set(listed.filter((k) => k.shipped && !k.plugin && !k.worker && !NOT_IN_PAGE.has(k.id)).map((k) => k.id));
+const shipped = new Set(listed.filter((k) => k.shipped && !k.plugin && !k.worker).map((k) => k.id));
 
 const built = join(home, 'built');
 run(oj, ['build', '--out', built], env);

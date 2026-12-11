@@ -7,11 +7,13 @@
  * what one does is told to all, as a served engine tells it.
  *
  * What `oj-web` answers by itself is passed through (`patch`, `layout`,
- * `check`, `kinds`, ops, `watch`). What a served engine tells every client
- * of an edit (`op`, `layout`) is told here as the engine takes it. What it
- * does not do in a page (files, devices, plugins, the song, renders, ...) is
- * refused with a reason, as a served engine refuses what it cannot do, so
- * each part of the interface says so in its own place.
+ * `check`, `kinds`, ops, `watch`, `song`, `transport`, `record`, `time`).
+ * What a served engine tells every client of an edit (`op`, `layout`,
+ * `song`) is told here as the engine takes it, and so is what its transports
+ * and its recording do (`transport`, `record`, `took`). What it does not do
+ * in a page (files, devices, plugins, renders, ...) is refused with a reason,
+ * as a served engine refuses what it cannot do, so each part of the
+ * interface says so in its own place.
  *
  * Pure: no AudioWorklet, no DOM. The processor drives it; tests drive it in
  * Node with the same engine module.
@@ -22,6 +24,8 @@ export interface Engine {
     say(text: string): string;
     /** Bytes for a `blob:` constant, checked against the hash: `ok`, or `why` lines and `refused`. */
     give?(hash: string, bytes: Uint8Array): string;
+    /** A sound the song plays, decoded off the audio thread: `ok`, or `why` lines and `refused`. */
+    giveSound?(hash: string, sound: DecodedSound): string;
 }
 
 /** What the door knows of the sound for `audio`: the page's, not a device's. */
@@ -42,6 +46,7 @@ export interface Door {
 
 import { stampsOf, type Stamped } from './webLog';
 import type { BlobAnswer, BlobContext } from './webBlobs';
+import type { DecodedSound } from './webEngine';
 
 /** The protocol version, as in `hello oj 1`. */
 const VERSION = 1;
@@ -55,11 +60,14 @@ export const TOLD_HZ = 10;
 /** What a project open in another tab answers to an edit. */
 export const READ_ONLY = 'read only: this project is open in another tab';
 
+/** What a step back answers while the song records, or a pass it recorded is still open. */
+export const RECORDING = 'recording: stop recording first';
+
 /** How a hub keeps its project. */
 export interface HubOptions {
     /** The project is open in another tab: every edit is refused. */
     readOnly?: boolean;
-    /** The stamped lines of each edit taken, to be kept in the project's log. */
+    /** The stamped lines of each edit taken, and the ops of the song, to be kept in the project's log. */
     keep?: (stamped: Stamped) => void;
     /** Runs after each edit taken. */
     edited?: () => void;
@@ -73,34 +81,50 @@ export interface HubOptions {
     aside?: (line: string, context: BlobContext) => Promise<BlobAnswer>;
     /** The patch now names blobs the engine lacks (after an edit that names one, or a step back). */
     lacking?: (hashes: string[]) => void;
+    /** The song plays sounds the engine has not been given decoded: they are decoded off the audio thread. */
+    sounds?: (hashes: string[]) => void;
 }
 
-/** The requests about blobs, answered aside. */
-const ASIDE = /^(blobs|keep|blob|fetch)(\s|$)/;
+/** The requests about blobs, answered aside: `song sound` reads bytes the project holds. */
+const ASIDE = /^(blobs|keep|blob|fetch|song\s+sound)(\s|$)/;
 
-/** The hashes in the engine's answer to `missing`. */
-export function lackingOf(engine: Engine): string[] {
+/** The hashes of the `missing blob:` (or `missing sound:`) lines of an answer. */
+function missingIn(answer: string, what: 'blob' | 'sound'): string[] {
     const hashes: string[] = [];
-    for (const line of engine.say('missing').split('\n')) {
-        const found = /^missing blob:([0-9a-f]{64})/.exec(line);
+    const head = new RegExp(`^missing ${what}:([0-9a-f]{64})`);
+    for (const line of answer.split('\n')) {
+        const found = head.exec(line);
         if (found && !hashes.includes(found[1]!)) hashes.push(found[1]!);
     }
     return hashes;
 }
 
+/** The blobs the patch names whose bytes the engine lacks (`missing`). */
+export function lackingOf(engine: Engine): string[] {
+    return missingIn(engine.say('missing'), 'blob');
+}
+
+/** The sounds the song plays that the engine has not been given decoded (`missing`). */
+export function soundsOf(engine: Engine): string[] {
+    return missingIn(engine.say('missing'), 'sound');
+}
+
 /** An edit that takes something away, which the version history keeps the project from before. */
 const DESTRUCTIVE = /^(del|kind) /;
 
-/** The patch and its layout as text the engine loads: its `is` and `at` lines with their word taken off. */
-export function snapshotOf(engine: Engine): { patch: string; layout: string } {
+/** The patch, its layout and its song as text the engine loads: its `is` and `at` lines with their word taken off. */
+export function snapshotOf(engine: Engine): { patch: string; layout: string; song: string } {
     const text = (answer: string, word: string) =>
         answer
             .split('\n')
             .filter((l) => l.startsWith(`${word} `))
             .map((l) => `${l.slice(word.length + 1)}\n`)
             .join('');
-    return { patch: text(engine.say('patch'), 'is'), layout: text(engine.say('layout'), 'at') };
+    return { patch: text(engine.say('patch'), 'is'), layout: text(engine.say('layout'), 'at'), song: text(engine.say('song'), 'at') };
 }
+
+/** What the engine's answer to `takes` and `news` says, to tell every client: its lines but the last. */
+const NEWS = /^(transport|record|took|song|problem) /;
 
 const isStamp = (line: string) => line.startsWith('stamped ') || line.startsWith('layout stamped ');
 
@@ -131,6 +155,10 @@ export class WebHub {
     muted = false;
     private sinceWatch = 0;
     private sinceTold = 0;
+    /** Recording, or a pass still to put in the song: what the tracks recorded is asked for. */
+    private recording = false;
+    /** Recording stopped: what the tracks recorded is asked for until no pass is open. */
+    private stopping = false;
 
     private readonly engine: Engine;
     private readonly word: string;
@@ -168,7 +196,8 @@ export class WebHub {
 
     /**
      * Time passes: `frames` frames at `rate`. Watched outputs are read again at
-     * {@link WATCH_HZ} and told where they changed; what the patch said is
+     * {@link WATCH_HZ} and told where they changed, and so is what the
+     * transports did; what the patch said, and what the tracks recorded, is
      * passed on at {@link TOLD_HZ}.
      */
     tick(frames: number, rate: number): void {
@@ -177,11 +206,62 @@ export class WebHub {
         if (this.sinceWatch >= rate / WATCH_HZ) {
             this.sinceWatch = 0;
             this.readWatches();
+            // What the transports did, as often as a watched value.
+            this.passOn(this.engine.say('news'));
         }
         if (this.sinceTold >= rate / TOLD_HZ) {
             this.sinceTold = 0;
             this.passOnTold();
+            if (this.recording) this.collectTakes();
         }
+    }
+
+    /** Tell every client the news in an answer of the engine. */
+    private passOn(answer: string): void {
+        const { lines, ok } = body(answer);
+        if (!ok) return;
+        for (const line of lines) if (NEWS.test(line)) this.tellAll(line);
+    }
+
+    /**
+     * What the armed tracks recorded: each pass that ended is in the song now,
+     * and is told and kept as the ops that put it there, with a `took` line.
+     */
+    private collectTakes(): boolean {
+        const answer = this.engine.say('takes');
+        const { lines, ok } = body(answer);
+        if (!ok) return false;
+        const ops = lines.filter((l) => l.startsWith('song ')).map((l) => l.slice('song '.length));
+        if (lines.includes('record off')) this.stopping = true;
+        this.passOn(answer);
+        if (ops.length) {
+            this.options.keep?.({ patch: [], layout: [], song: ops });
+            this.options.edited?.();
+            if (ops.some((op) => op.includes('blob:'))) this.lookForLacking();
+        }
+        // A pass of another transport ends in a block after the stop: asked for until it is in the song.
+        const pending = lines.some((l) => l.startsWith('pending '));
+        if (this.stopping && !pending) this.recording = this.stopping = false;
+        if (ops.length) this.landed = true;
+        return pending;
+    }
+
+    /** Whether a take went into the song since the last snapshot was asked for: that snapshot does not hold it. */
+    private landed = false;
+
+    /**
+     * Put what the armed tracks recorded into the song now, so a snapshot
+     * taken next holds it.
+     */
+    settle(): void {
+        this.collectTakes();
+        this.landed = false;
+    }
+
+    /** Whether the song records, or a pass it recorded is still open; what ended goes into the song first. */
+    private taking(): boolean {
+        const { lines } = body(this.engine.say('record'));
+        return lines.some((l) => l.startsWith('record on')) || this.collectTakes();
     }
 
     private tellAll(line: string): void {
@@ -220,6 +300,11 @@ export class WebHub {
             return;
         }
         const request = line.trim();
+        // The log keeps one line an edit: one with a carriage return inside could be taken and never kept.
+        if (request.includes('\r')) {
+            client.send(refusal('a request is one line, with no carriage return inside it'));
+            return;
+        }
         if (this.options.aside && ASIDE.test(request)) {
             this.answerAside(client, request, this.options.aside);
             return;
@@ -229,13 +314,20 @@ export class WebHub {
 
     private answerAside(client: Client, line: string, aside: NonNullable<HubOptions['aside']>): void {
         client.busy = true;
-        const context: BlobContext = { patch: snapshotOf(this.engine).patch, lacking: lackingOf(this.engine) };
+        // What the song names counts as named: its sounds are listed, fetched and kept as the patch's are.
+        const snapshot = snapshotOf(this.engine);
+        const context: BlobContext = { patch: snapshot.patch + snapshot.song, lacking: lackingOf(this.engine) };
         aside(line, context)
             .then((answer) => {
                 let text = answer.text;
-                if (answer.give) {
+                if (answer.sound) {
+                    const given = this.engine.giveSound?.(answer.sound.hash, answer.sound.sound) ?? 'why this engine takes no sounds\nrefused';
+                    if (given !== 'ok') text = given;
+                } else if (answer.give) {
                     const given = this.engine.give?.(answer.give.hash, answer.give.bytes) ?? 'why this engine takes no bytes\nrefused';
                     if (given !== 'ok') text = given;
+                    // Given first, then asked of the engine, which reads them.
+                    else if (answer.ask) text = this.engine.say(answer.ask);
                 }
                 for (const told of answer.tell ?? []) this.tellAll(told);
                 client.send(text);
@@ -247,11 +339,18 @@ export class WebHub {
             });
     }
 
-    /** After an edit that names a blob, or a step back: say which bytes the engine lacks, so the page gives what it holds. */
+    /**
+     * After an edit that names a blob, or a step back: say which bytes the
+     * engine lacks, so the page gives what it holds, and which sounds of the
+     * song it lacks decoded.
+     */
     private lookForLacking(): void {
-        if (!this.options.lacking) return;
-        const hashes = lackingOf(this.engine);
-        if (hashes.length) this.options.lacking(hashes);
+        if (!this.options.lacking && !this.options.sounds) return;
+        const missing = this.engine.say('missing');
+        const hashes = missingIn(missing, 'blob');
+        if (hashes.length) this.options.lacking?.(hashes);
+        const sounds = missingIn(missing, 'sound');
+        if (sounds.length) this.options.sounds?.(sounds);
     }
 
     /** The answer to one request, its last line `ok` or `refused`. Events it causes are told first. */
@@ -260,6 +359,21 @@ export class WebHub {
         if (OP.test(line) || (layout !== null && OP.test(layout))) return this.edit(line, layout !== null);
         const words = line.split(/\s+/);
         switch (words[0]) {
+            case 'song':
+                if (words.length === 1) return this.engine.say(line);
+                // A song is loaded whole only by the page, from its project.
+                if (words[1] === 'load') break;
+                // What the song says of a sound is a question, not an edit: nothing is kept.
+                if (words[1] === 'sound') return this.engine.say(line);
+                // The op as the engine reads it, with no space before it, so the log can read it back.
+                return this.songEdit(line.replace(/^song\s+/, ''));
+            case 'record':
+                return this.record(line, words.slice(1));
+            case 'transport':
+                return this.transport(line);
+            case 'time':
+                if (words.length === 1) return this.time();
+                break;
             case 'patch':
             case 'check':
                 if (words.length === 1) return this.engine.say(line);
@@ -325,6 +439,69 @@ export class WebHub {
         return [...answer, 'ok'].join('\n');
     }
 
+    /** An op of the song: told to every client as `song <op>` and kept, as a served engine keeps it in the song file. */
+    private songEdit(op: string): string {
+        if (this.options.readOnly) return refusal(READ_ONLY);
+        const { lines, ok } = body(this.engine.say(`song ${op}`));
+        if (!ok) return [...lines, 'refused'].join('\n');
+        this.tellAll(`song ${op}`);
+        this.options.keep?.({ patch: [], layout: [], song: [op] });
+        this.options.edited?.();
+        if (op.includes('blob:')) this.lookForLacking();
+        return [...lines, 'ok'].join('\n');
+    }
+
+    /** `record`: whether the song records, or start and stop it; what it does now is told to every client. */
+    private record(line: string, words: string[]): string {
+        if (words.length && this.options.readOnly) return refusal(READ_ONLY);
+        const answer = this.engine.say(line);
+        const { lines, ok } = body(answer);
+        if (!ok || !words.length) return answer;
+        for (const said of lines) if (said.startsWith('record ')) this.tellAll(said);
+        this.recording = true;
+        this.stopping = words[0] === 'off';
+        // A pass that `off` ended goes into the song now.
+        if (words[0] === 'off') this.collectTakes();
+        return 'ok';
+    }
+
+    /**
+     * `transport`: what a transport is doing, or a command for it. A change of
+     * its tempo, meter, loop or count-in comes back as edits of the patch, made
+     * here like any other, so they are kept and undone: all of them, or
+     * none (what was taken is put back when a later one is refused).
+     */
+    private transport(line: string): string {
+        const { lines, ok } = body(this.engine.say(line));
+        if (!ok) return [...lines, 'refused'].join('\n');
+        const edits = lines.filter((l) => l.startsWith('edit ')).map((l) => l.slice('edit '.length));
+        if (!edits.length) return [...lines, 'ok'].join('\n');
+        const answer: string[] = [];
+        /** What puts back the edits taken so far, last first. */
+        const back: string[] = [];
+        for (const op of edits) {
+            const { lines: said, ok: taken } = body(this.edit(op, false));
+            if (!taken) {
+                // All or none, as `oj serve` takes them: what was taken of the group is put back, kept and told as edits too.
+                for (const undo of back) this.edit(undo, false);
+                return [...said, 'refused'].join('\n');
+            }
+            back.unshift(...said.filter((l) => l.startsWith('undo ')).map((l) => l.slice('undo '.length)));
+            answer.push(...said);
+        }
+        return [...answer, 'ok'].join('\n');
+    }
+
+    /** `time`: the frame heard now (what was made, less the browser's delay), the frames made, and the rate. */
+    private time(): string {
+        const { lines, ok } = body(this.engine.say('time'));
+        const said = ok ? lines.find((l) => l.startsWith('time ')) : undefined;
+        if (!said) return refusal('the patch does not play yet');
+        const [, , made = '0', rate = '0'] = said.split(' ');
+        const late = Math.round((this.sound().latencyMs / 1000) * Number(rate));
+        return `time ${Math.max(0, Number(made) - late)} ${made} ${rate}\nok`;
+    }
+
     /** `layout tidy`: a place for every node that has none, told to everyone as layout ops. */
     private tidy(): string {
         if (this.options.readOnly) return refusal(READ_ONLY);
@@ -336,21 +513,31 @@ export class WebHub {
     }
 
     /**
-     * Put the patch and its layout back as a version holds them, as one edit:
+     * Put the patch, its layout and its song back as a version holds them, as one edit:
      * the engine stamps what changed, and every client is told to read the
-     * patch again (`reloaded`). Returns why it could not, or null.
+     * patch again (`reloaded`). Returns why it could not, or null: refused
+     * while the song records, a pass it recorded is still open, or one went
+     * into the song after the last snapshot was asked for.
      */
-    restore(patch: string, layout: string): string | null {
+    restore(patch: string, layout: string, song = ''): string | null {
         if (this.options.readOnly) return READ_ONLY;
+        // A pass still open would go into the song put back, as notes it never had;
+        // one that went in after the last snapshot is in no version yet, so the step back is asked again.
+        if (this.taking() || this.landed) return RECORDING;
         const loaded = this.engine.say(`load\n${patch}`);
         const lines = loaded.split('\n');
         if (lines[lines.length - 1] !== 'ok') return lines.filter((l) => l.startsWith('why ')).map((l) => l.slice(4)).join('; ') || 'the engine refused it';
         const placed = this.engine.say(`layout load\n${layout}`).split('\n');
         // A layout that no longer fits is left as it is: the canvas places what has no place.
         if (placed[placed.length - 1] === 'ok') lines.push(...placed);
+        // The song as the version holds it; what changed is kept as ops of the song.
+        const sung = body(this.engine.say(`song load\n${song}`));
+        const ops = sung.ok ? sung.lines.filter((l) => l.startsWith('song ')).map((l) => l.slice('song '.length)) : [];
+        if (ops.length) this.options.keep?.({ patch: [], layout: [], song: ops });
         this.took(lines);
         this.lookForLacking();
         this.tellAll('reloaded');
+        if (ops.length) this.tellAll('song reloaded');
         return null;
     }
 
@@ -399,6 +586,9 @@ export class WebHub {
         const { lines, ok } = body(this.engine.say('told'));
         if (!ok) return;
         for (const line of lines) if (/^(print|failed|problem) /.test(line)) this.tellAll(line);
+        // A sound the song came to play (a song loaded, a clip moved onto it) is said once.
+        const sounds = missingIn(lines.join('\n'), 'sound');
+        if (sounds.length) this.options.sounds?.(sounds);
     }
 
     /** The page's sound started or stopped: every client reads `audio` again. */

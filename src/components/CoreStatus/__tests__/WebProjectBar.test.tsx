@@ -10,6 +10,7 @@ vi.mock('../../../core/coreSwitch', () => ({ inWebCore: () => true }));
 
 import { WebProjectBar } from '../WebProjectBar';
 import { useWebProject, type WebProjectActions } from '../../../core/web/webProjectStore';
+import { useArrangementStore } from '../../../store/arrangementStore';
 
 const refuse = () => Promise.reject(new Error('not in this test'));
 const actions: WebProjectActions = { create: refuse, open: refuse, rename: vi.fn(refuse), nameVersion: refuse, back: refuse, importOld: refuse, createFrom: refuse };
@@ -17,6 +18,7 @@ const actions: WebProjectActions = { create: refuse, open: refuse, rename: vi.fn
 afterEach(() => {
     cleanup();
     useWebProject.setState({ name: null, save: null, actions: null, versions: [] });
+    useArrangementStore.setState({ isRecording: false });
 });
 
 describe('WebProjectBar', () => {
@@ -52,5 +54,22 @@ describe('WebProjectBar', () => {
         fireEvent.keyDown(older!, { key: 'Enter' });
         expect(screen.queryByLabelText('Version name')).toBeNull();
         expect(nameVersion).not.toHaveBeenCalled();
+    });
+
+    it('does not go back to a version while the song records', () => {
+        const back = vi.fn(() => Promise.resolve());
+        const versions = [
+            { id: 'b', time: 2_000, summary: 'Moved', more: 0 },
+            { id: 'a', time: 1_000, summary: 'Set value', more: 0 },
+        ];
+        useWebProject.setState({ name: 'Wobble', save: 'saved', actions: { ...actions, back }, versions });
+        useArrangementStore.setState({ isRecording: true });
+        render(<WebProjectBar />);
+        fireEvent.click(screen.getByRole('button', { name: 'Versions' }));
+        fireEvent.click(screen.getAllByTestId('web-version')[1]!);
+        const goBack = screen.getByRole('button', { name: 'Go back' });
+        expect((goBack as HTMLButtonElement).disabled).toBe(true);
+        fireEvent.click(goBack);
+        expect(back).not.toHaveBeenCalled();
     });
 });

@@ -391,8 +391,13 @@ fn a_page_keeps_running_through_a_kind_that_fails_and_through_edits() {
 fn the_core_runs_as_one_module_with_no_imports() {
     let core = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let bytes = module();
-    // Small enough to send to a page without a second thought.
-    assert!(bytes.len() < 1_000_000, "{} bytes", bytes.len());
+    // Small enough to send to a page without a second thought: what is
+    // sent is gzipped, and what the page compiles is all of it.
+    assert!(bytes.len() < 1_500_000, "{} bytes", bytes.len());
+    let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
+    std::io::Write::write_all(&mut gzip, bytes).unwrap();
+    let sent = gzip.finish().unwrap().len();
+    assert!(sent < 500_000, "{sent} bytes gzipped");
 
     let engine = Engine::default();
     let module = Module::new(&engine, bytes).unwrap();
