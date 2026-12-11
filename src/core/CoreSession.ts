@@ -111,10 +111,16 @@ export interface CoreSessionEvents {
     status: (status: CoreStatus, detail?: string) => void;
     /** A fresh snapshot: after connecting, reconnecting, or a `reloaded`. */
     loaded: (snapshot: CoreSnapshot) => void;
-    /** An op on the patch, from anyone (ourselves included). */
-    op: (op: CoreOp, line: string) => void;
-    /** An op on the layout, from anyone. */
-    layout: (op: CoreOp, line: string) => void;
+    /**
+     * An op on the patch, from anyone (ourselves included). `echo` is true
+     * for an op this session asked for in an {@link CoreSession.edit} that
+     * is still under way: the engine's word that it took it.
+     */
+    op: (op: CoreOp, line: string, echo: boolean) => void;
+    /** An op on the layout, from anyone; `echo` as for `op`. */
+    layout: (op: CoreOp, line: string, echo: boolean) => void;
+    /** No {@link CoreSession.edit} is under way any more. */
+    settled: () => void;
     /** An op on the song beside the patch, from anyone (ourselves included). */
     song: (op: CoreOp, line: string) => void;
     /** The song file was changed by something else and taken over (`song reloaded`): read it again. */
@@ -338,7 +344,12 @@ export class CoreSession {
         note: new Set(), editor: new Set(), edited: new Set(), ports: new Set(), transport: new Set(),
         scanned: new Set(), unlearned: new Set(), inside: new Set(), kinds: new Set(),
         kept: new Set(), bound: new Set(), unbound: new Set(), here: new Set(), gone: new Set(), render: new Set(), job: new Set(), live: new Set(),
+        settled: new Set(),
     };
+    /** The lines asked for by edits under way and not answered yet, each with how many times. */
+    private readonly editing = new Map<string, number>();
+    /** How many {@link edit} calls are under way. */
+    private edits = 0;
     /** `left-out` lines heard since the last `scanned`. */
     private leftOut: Array<{ file: string; why: string }> = [];
 
@@ -599,7 +610,7 @@ export class CoreSession {
                 const op = safeOp(rest);
                 if (!op) return;
                 applyOp(this.patch, op);
-                this.emit('op', op, rest);
+                this.emit('op', op, rest, this.editing.has(rest));
                 return;
             }
             case 'layout': {
@@ -611,7 +622,7 @@ export class CoreSession {
                 const op = safeOp(rest);
                 if (!op) return;
                 applyOp(this.layout, op);
-                this.emit('layout', op, rest);
+                this.emit('layout', op, rest, this.editing.has(`layout ${rest}`));
                 return;
             }
             case 'song': {
@@ -894,6 +905,15 @@ export class CoreSession {
      * line that was taken, those after the refused one too.
      */
     async edit(lines: readonly string[], taken?: (line: string, undo: string[]) => void, options: { together?: boolean } = {}): Promise<CoreEditResult> {
+        this.edits++;
+        try {
+            return await this.editLines(lines, taken, options);
+        } finally {
+            if (--this.edits === 0) this.emit('settled');
+        }
+    }
+
+    private async editLines(lines: readonly string[], taken: ((line: string, undo: string[]) => void) | undefined, options: { together?: boolean }): Promise<CoreEditResult> {
         // What the engine took, first to last, each with the lines that take it back.
         const steps: { line: string; undo: string[] }[] = [];
         const undoOf = (of: readonly { undo: string[] }[]) => of.slice().reverse().flatMap((step) => step.undo);
@@ -914,9 +934,20 @@ export class CoreSession {
         };
         const prefixOf = (line: string) => (isWholeEditLine(line) ? '' : (/^(layout|song) /.exec(line)?.[0] ?? ''));
         const undoOfLine = (line: string, answer: CoreAnswer) => answer.lines.filter((l) => l.head === 'undo').map((l) => `${prefixOf(line)}${l.rest}`);
-        const askFor = (line: string) => this.ask(line, (heard) => {
-            if (heard.ok) taken?.(line, undoOfLine(line, heard));
-        });
+        const askFor = (line: string) => {
+            // Until it is answered, the engine's `op` for this line is the echo of this edit.
+            const asked = line.trim();
+            this.editing.set(asked, (this.editing.get(asked) ?? 0) + 1);
+            const answer = this.ask(line, (heard) => {
+                if (heard.ok) taken?.(line, undoOfLine(line, heard));
+            });
+            void answer.then(() => {
+                const left = (this.editing.get(asked) ?? 1) - 1;
+                if (left > 0) this.editing.set(asked, left);
+                else this.editing.delete(asked);
+            });
+            return answer;
+        };
         for (const line of lines) {
             // An op of the layout or of the song is answered, and taken back, like one of the patch.
             if (!isWholeEditLine(line) && !isOpLine(line.slice(prefixOf(line).length))) return refused([`not an op: ${line}`]);

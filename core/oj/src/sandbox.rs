@@ -214,6 +214,9 @@ type JobPorts = (Vec<(String, String)>, Vec<(String, String)>);
 struct Queued {
     seen: Seen,
     key: [u8; 32],
+    /// Whether the engine pressed it, for a live node (see
+    /// [`Sandbox::latch`]): `live <node> off` takes it back.
+    auto: bool,
 }
 
 /// A value a job was given or gave.
@@ -420,9 +423,19 @@ struct Arm {
     /// stopped or is let go.
     after: Vec<String>,
     /// Which of its inputs come from those jobs (numbers, then blobs, in
-    /// the order of [`Seen`]): they may change before it runs, the others
-    /// may not.
+    /// the order of [`Seen`]), or from a picture file read when it was
+    /// bound: they may change before it runs, the others may not.
     loose: (Vec<bool>, Vec<bool>),
+    /// Whether some of [`Arm::loose`] are for picture files read when it
+    /// was bound: once they are read it is bound to what they gave.
+    deferred: bool,
+    /// What else reaches its inputs on the way from the jobs above it,
+    /// as it was when it was bound: the other inputs of the nodes between
+    /// (a text one of them joins to a job's words). Nobody confirmed a
+    /// change of those, so the press is let go when one changes.
+    fixed: Option<Seen>,
+    /// Whether the engine pressed it, for a live node.
+    auto: bool,
 }
 
 /// The inputs a job node last ran with, to see cheaply that nothing changed.
@@ -948,6 +961,8 @@ pub struct Sandbox {
     /// For each node, by its index, and each of its inputs: the node that
     /// gives it, if a node does.
     given_by: Vec<Vec<Option<u32>>>,
+    /// For each node, by its index: its inputs.
+    ins_of: Vec<Vec<oj_core::Input>>,
     /// For each node, by its index: the workers' jobs above it.
     jobs_above: Vec<Vec<u32>>,
     /// The nodes waiting for jobs above them that the same press armed
@@ -1060,6 +1075,7 @@ impl Sandbox {
             unfinished: HashSet::new(),
             feeds: Vec::new(),
             given_by: Vec::new(),
+            ins_of: Vec::new(),
             jobs_above: Vec::new(),
             behind: HashSet::new(),
             ended: HashMap::new(),
@@ -1932,7 +1948,9 @@ impl Sandbox {
         let count = program.nodes.len();
         self.feeds = vec![Vec::new(); count];
         self.given_by = vec![Vec::new(); count];
+        self.ins_of = vec![Vec::new(); count];
         for step in program.all_steps() {
+            self.ins_of[step.node as usize] = step.ins.clone();
             for giver in step.from.iter().flatten() {
                 let readers = &mut self.feeds[*giver as usize];
                 if !readers.contains(&step.node) {
@@ -1953,17 +1971,32 @@ impl Sandbox {
     /// Which inputs of a node come from the jobs `after` (or from nodes
     /// they reach): numbers, then blobs, in the order of [`Seen`].
     fn loose_of(&self, step: &Step, after: &[String]) -> (Vec<bool>, Vec<bool>) {
-        let mut from: Vec<u32> = Vec::new();
-        for up in after {
+        let from = self.reached_from(after);
+        self.marks_of(step, &from)
+    }
+
+    /// The nodes the nodes `from` reach through their wires, as marks by
+    /// index.
+    fn reached_from(&self, from: &[String]) -> Vec<bool> {
+        let mut marks = vec![false; self.node_ids.len()];
+        for up in from {
             if let Some(at) = self.node_ids.iter().position(|n| n == up) {
-                from.extend(self.reach(at as u32));
+                for n in self.reach(at as u32) {
+                    marks[n as usize] = true;
+                }
             }
         }
+        marks
+    }
+
+    /// Which inputs of a node are given by the nodes marked in `from`:
+    /// numbers, then blobs, in the order of [`Seen`].
+    fn marks_of(&self, step: &Step, from: &[bool]) -> (Vec<bool>, Vec<bool>) {
         let givers = self.given_by.get(step.node as usize);
         let (mut numbers, mut blobs) = (Vec::new(), Vec::new());
         for (i, input) in step.ins.iter().enumerate() {
             let giver = givers.and_then(|g| g.get(i)).copied().flatten();
-            let loose = giver.is_some_and(|g| from.contains(&g));
+            let loose = giver.is_some_and(|g| from.get(g as usize) == Some(&true));
             match input.slot {
                 Slot::Value(_) => numbers.push(loose),
                 Slot::Colour(_) => numbers.extend([loose; 4]),
@@ -1972,6 +2005,59 @@ impl Sandbox {
             }
         }
         (numbers, blobs)
+    }
+
+    /// The picture files being read now, or read and not given yet: the
+    /// inputs of a node they reach (see [`Arm::deferred`]).
+    fn deferred_of(&self, step: &Step) -> (Vec<bool>, Vec<bool>) {
+        let reading: Vec<String> = (self.files.iter())
+            .filter(|(_, f)| f.reading != 0 || f.ready.is_some())
+            .map(|(node, _)| node.clone())
+            .collect();
+        let from = self.reached_from(&reading);
+        self.marks_of(step, &from)
+    }
+
+    /// The other inputs of the nodes on the way from the jobs `after` to
+    /// node `node` (see [`Arm::fixed`]), as they are now.
+    fn fixed_of(&self, node: u32, after: &[String], io: &Io<'_>) -> Seen {
+        let from = self.reached_from(after);
+        let count = self.node_ids.len();
+        let mut above = vec![false; count];
+        let mut stack = vec![node];
+        while let Some(at) = stack.pop() {
+            let givers = self.given_by.get(at as usize).into_iter().flatten();
+            for &giver in givers.flatten() {
+                if !above[giver as usize] {
+                    above[giver as usize] = true;
+                    stack.push(giver);
+                }
+            }
+        }
+        let mut fixed = Seen {
+            identity: [0; 32],
+            numbers: Vec::new(),
+            blobs: Vec::new(),
+        };
+        for at in (0..count).filter(|at| above[*at] && from[*at] && *at != node as usize) {
+            if after.contains(&self.node_ids[at]) {
+                continue;
+            }
+            let givers = self.given_by.get(at);
+            for (i, input) in self.ins_of.get(at).into_iter().flatten().enumerate() {
+                let giver = givers.and_then(|g| g.get(i)).copied().flatten();
+                if giver.is_some_and(|g| from[g as usize]) {
+                    continue;
+                }
+                match input.slot {
+                    Slot::Value(_) => fixed.numbers.push(io.value(input).to_bits()),
+                    Slot::Colour(_) => fixed.numbers.extend(io.colour(input).map(f32::to_bits)),
+                    Slot::Blob(_) => fixed.blobs.push(io.blob(input).clone()),
+                    Slot::Stream(_) | Slot::Event(_) => {}
+                }
+            }
+        }
+        fixed
     }
 
     /// The engine's own press of a live node: once its inputs differ from
@@ -2024,18 +2110,24 @@ impl Sandbox {
                 since: Instant::now(),
                 after: Vec::new(),
                 loose: (Vec::new(), Vec::new()),
+                deferred: false,
+                fixed: None,
+                auto: true,
             },
         );
     }
 
     /// The nodes `node` reaches through its wires, itself first, by index.
     fn reach(&self, node: u32) -> Vec<u32> {
+        let mut known = vec![false; self.feeds.len().max(node as usize + 1)];
+        known[node as usize] = true;
         let mut found = vec![node];
         let mut at = 0;
         while let Some(&next) = found.get(at) {
             at += 1;
             for &reader in self.feeds.get(next as usize).into_iter().flatten() {
-                if !found.contains(&reader) {
+                if !known[reader as usize] {
+                    known[reader as usize] = true;
                     found.push(reader);
                 }
             }
@@ -2093,9 +2185,10 @@ impl Sandbox {
             ));
         }
         let mut reached: Vec<u32> = Vec::new();
+        let mut known = vec![false; self.node_ids.len()];
         for start in starts {
             for n in self.reach(start) {
-                if !reached.contains(&n) {
+                if !std::mem::replace(&mut known[n as usize], true) {
                     reached.push(n);
                 }
             }
@@ -2103,12 +2196,21 @@ impl Sandbox {
         let jobs: Vec<u32> = (reached.iter().copied())
             .filter(|n| self.worker_job(*n as usize))
             .collect();
-        // What each job reaches, to know which jobs come before which.
-        let below: Vec<Vec<u32>> = jobs.iter().map(|n| self.reach(*n)).collect();
+        // What each job reaches, once, as marks: which jobs come before
+        // which.
+        let below: Vec<Vec<bool>> = (jobs.iter())
+            .map(|n| {
+                let mut marks = vec![false; self.node_ids.len()];
+                for r in self.reach(*n) {
+                    marks[r as usize] = true;
+                }
+                marks
+            })
+            .collect();
         let mut armed = Vec::with_capacity(jobs.len());
         for (i, job) in jobs.iter().enumerate() {
             let after: Vec<String> = (jobs.iter().zip(&below).enumerate())
-                .filter(|(k, (_, reach))| *k != i && reach.contains(job))
+                .filter(|(k, (_, reach))| *k != i && reach[*job as usize])
                 .map(|(_, (above, _))| self.node_ids[*above as usize].clone())
                 .collect();
             let name = self.node_ids[*job as usize].clone();
@@ -2125,6 +2227,9 @@ impl Sandbox {
                     since: Instant::now(),
                     after,
                     loose: (Vec::new(), Vec::new()),
+                    deferred: false,
+                    fixed: None,
+                    auto: false,
                 },
             );
             armed.push(name);
@@ -2157,6 +2262,24 @@ impl Sandbox {
             true => self.latched.insert(node.to_string()),
             false => self.latched.remove(node),
         };
+        // What the engine pressed and did not begin yet is taken back; a
+        // person's press, and a job that began, stay.
+        if !on {
+            if self.armed.get(node).is_some_and(|arm| arm.auto) {
+                self.armed.remove(node);
+            }
+            if self.queued.get(node).is_some_and(|q| q.auto) {
+                self.queued.remove(node);
+                self.settle.insert(node.to_string());
+                let kind = self.kind_of.get(at).cloned().unwrap_or_default();
+                self.news(JobNews::Stopped {
+                    node: node.to_string(),
+                    kind,
+                    version: [0; 32],
+                    seconds: 0.0,
+                });
+            }
+        }
         Ok(())
     }
 
@@ -2697,30 +2820,59 @@ impl Sandbox {
                 .get(&node)
                 .is_some_and(|arm| !arm.after.is_empty())
         {
-            if self.reading_files() {
+            let reading = self.reading_files();
+            let lacked = self.lacks_bytes(step, io);
+            let mut arm = self.armed.remove(&node).expect("armed");
+            if arm.seen.is_none() {
+                // Bound at once to what is not theirs to change, nor a
+                // picture file's being read.
+                arm.loose = self.loose_of(step, &arm.after);
+                if reading {
+                    let (numbers, blobs) = self.deferred_of(step);
+                    let or = |a: &mut Vec<bool>, b: Vec<bool>| {
+                        a.iter_mut().zip(b).for_each(|(a, b)| *a |= b);
+                    };
+                    or(&mut arm.loose.0, numbers);
+                    or(&mut arm.loose.1, blobs);
+                }
+                arm.seen = Some(seen.clone());
+                arm.lacked = lacked;
+                arm.fixed = Some(self.fixed_of(step.node, &arm.after, io));
+            }
+            let fixed = (arm.fixed.as_ref())
+                .is_none_or(|was| same_seen(was, &self.fixed_of(step.node, &arm.after, io)));
+            let held = holds(&arm, &seen, &texts) && fixed;
+            if reading && held {
+                self.armed.insert(node.clone(), arm);
                 if let Some((w, _, _)) = running {
                     self.poll_job(w, step, io, Duration::ZERO);
                 }
                 return;
             }
-            let lacked = self.lacks_bytes(step, io);
-            let mut arm = self.armed.remove(&node).expect("armed");
-            if arm.seen.is_none() {
-                arm.loose = self.loose_of(step, &arm.after);
-                arm.seen = Some(seen.clone());
-                arm.lacked = lacked;
-            }
-            let held = holds(&arm, &seen, &texts);
             let above = arm.after.iter().any(|up| self.under_way(up));
-            let failed = (arm.after.iter()).any(|up| self.ended.get(up) == Some(&false));
+            // Each job above must have made what it waits for: one that
+            // failed, was stopped, let go, taken out of its worker's line
+            // or is gone did not.
+            let failed = (arm.after.iter()).any(|up| self.ended.get(up) != Some(&true));
             if held && above {
-                self.armed.insert(node.clone(), arm);
-                // The latest press wins: a job of its own for older
-                // inputs is stopped.
-                if let Some((w, false, _)) = running {
-                    self.end_job(w);
-                    self.worked[w].job = None;
+                match running {
+                    // A job of its own for these very inputs runs on: once
+                    // the jobs above are done it is seen whether the press
+                    // needs another.
+                    Some((w, false, true)) => {
+                        self.armed.insert(node.clone(), arm);
+                        self.poll_job(w, step, io, Duration::ZERO);
+                        return;
+                    }
+                    // The latest press wins: a job of its own for older
+                    // inputs is stopped.
+                    Some((w, false, false)) => {
+                        self.end_job(w);
+                        self.worked[w].job = None;
+                    }
+                    _ => {}
                 }
+                self.armed.insert(node.clone(), arm);
                 if self.behind.insert(node.clone()) {
                     self.held.remove(&node);
                     self.news(JobNews::Waiting {
@@ -2739,13 +2891,23 @@ impl Sandbox {
                 // They made what it waited for: it is for that now.
                 arm.after.clear();
                 arm.loose = (Vec::new(), Vec::new());
+                arm.fixed = None;
                 arm.seen = Some(seen.clone());
                 self.armed.insert(node.clone(), arm);
             } else {
                 // Its own inputs changed after the press, or a job above it
-                // failed, was stopped or let go: it is let go too.
+                // did not make what it waited for: it is let go too, and its
+                // wait ends, said as stopped.
                 self.armed.insert(node.clone(), arm);
                 self.pressed_to(&node, Pressed::Dropped, false);
+                if std::mem::take(&mut waited) {
+                    self.news(JobNews::Stopped {
+                        node: node.clone(),
+                        kind: kind.clone(),
+                        version: [0; 32],
+                        seconds: 0.0,
+                    });
+                }
             }
         }
         if let Some((w, stopped, for_these)) = running {
@@ -2831,8 +2993,23 @@ impl Sandbox {
         }
         // No job is asked while a picture file is being read: its picture
         // is on its way, and a job asked now would be asked again for it
-        // (and might cost twice).
+        // (and might cost twice). A press is bound meanwhile to every input
+        // no read gives, and let go when one of them changes.
         if self.reading_files() {
+            if let Some(arm) = self.armed.get(&node).filter(|_| costs) {
+                if arm.seen.is_none() {
+                    let loose = self.deferred_of(step);
+                    let lacked = self.lacks_bytes(step, io);
+                    if let Some(arm) = self.armed.get_mut(&node) {
+                        arm.loose = loose;
+                        arm.deferred = true;
+                        arm.seen = Some(seen.clone());
+                        arm.lacked = lacked;
+                    }
+                } else if !holds(arm, &seen, &texts) {
+                    self.pressed_to(&node, Pressed::Dropped, false);
+                }
+            }
             return;
         }
         // A press is for the inputs the node has at its first run after
@@ -2841,6 +3018,15 @@ impl Sandbox {
         if let Some(arm) = self.armed.get(&node) {
             let holds = holds(arm, &seen, &texts);
             match (holds, arm.seen.is_some()) {
+                // The files it waited for are read: it is for what they
+                // gave.
+                (true, true) if arm.deferred => {
+                    if let Some(arm) = self.armed.get_mut(&node) {
+                        arm.loose = (Vec::new(), Vec::new());
+                        arm.deferred = false;
+                        arm.seen = Some(seen.clone());
+                    }
+                }
                 (true, true) => {}
                 (false, _) if costs => self.pressed_to(&node, Pressed::Dropped, false),
                 // Bound now; a free kind's press follows its inputs.
@@ -3025,8 +3211,12 @@ impl Sandbox {
                             waits: Waits::Worker,
                         });
                     }
+                    let auto = match self.armed.get(&node) {
+                        Some(arm) => arm.auto,
+                        None => self.queued.get(&node).is_some_and(|q| q.auto),
+                    };
                     self.pressed_to(&node, Pressed::Waiting, false);
-                    self.queued.insert(node, Queued { seen, key });
+                    self.queued.insert(node, Queued { seen, key, auto });
                     Sandbox::own(step, io, true, 0.0);
                     return;
                 }
@@ -3117,6 +3307,14 @@ impl Sandbox {
         nodes.sort();
         nodes
     }
+}
+
+/// Whether two sets of inputs are the same.
+fn same_seen(a: &Seen, b: &Seen) -> bool {
+    a.identity == b.identity
+        && a.numbers == b.numbers
+        && a.blobs.len() == b.blobs.len()
+        && (a.blobs.iter().zip(&b.blobs)).all(|(a, b)| Blob::ptr_eq(a, b) || a == b)
 }
 
 /// Whether a press still holds for the inputs a node has now (`seen`):
@@ -3310,11 +3508,14 @@ impl Sandbox {
 
     /// Whether a `picture.file` node's file is being read now.
     fn reading_files(&mut self) -> bool {
-        if !self.files.values().any(|f| f.reading != 0) {
+        // A file read and not given yet counts: its node gives it at its
+        // next run, and a job before then would see the picture before.
+        let pending = |f: &FileNode| f.reading != 0 || f.ready.is_some();
+        if !self.files.values().any(pending) {
             return false;
         }
         self.take_file_answers();
-        self.files.values().any(|f| f.reading != 0)
+        self.files.values().any(pending)
     }
 
     /// Take in the keys made beside the engine since, each for the inputs
@@ -3625,6 +3826,62 @@ mod tests {
         let news = hear_a_while(&mut player);
         assert_eq!(asked(&news), 0, "{news:?}");
         assert_eq!(player.sandbox.jobs_held(), ["gen"]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A picture file being read for node `node`, as a photo still decoded.
+    fn reading(sandbox: &mut Sandbox, node: &str) {
+        let file = FileNode {
+            given: Blob::from(&b"photo"[..]),
+            hash: None,
+            picture: Blob::from(&[][..]),
+            reading: u64::MAX,
+            ready: None,
+        };
+        sandbox.files.insert(node.to_string(), file);
+    }
+
+    #[test]
+    fn a_file_read_and_not_given_yet_is_still_read() {
+        let (_library, mut live, _go, dir) = pressed_kind("ready");
+        reading(&mut live, "photo");
+        let file = live.files.get_mut("photo").unwrap();
+        file.reading = 0;
+        file.ready = Some(([0; 32], crate::picture_file::Made::Same));
+        // Read beside the engine, its picture not given yet: a press now
+        // would be answered by the picture before.
+        assert!(live.reading_files());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_press_made_while_a_photo_is_read_is_bound_to_the_rest_and_let_go_when_it_changes() {
+        let (library, mut live, _go, dir) = pressed_kind("reading");
+        live.results.gate = None;
+        let mut player =
+            crate::play::Player::with_sandbox(said(&library, "boat"), &library, 48_000, live)
+                .unwrap();
+        hear_until(&mut player, waits_press);
+        reading(&mut player.sandbox, "photo");
+        player.sandbox.press("gen").unwrap();
+        player.prime();
+        // Bound at once to its words, which no read gives.
+        assert!(!player.sandbox.presses_unbound());
+        // Words nobody confirmed: the press is let go.
+        player.swap(said(&library, "ship"), &library).unwrap();
+        reading(&mut player.sandbox, "photo");
+        player.prime();
+        assert_eq!(
+            std::mem::take(&mut player.sandbox.pressed),
+            [("gen".to_string(), Pressed::Dropped)]
+        );
+        // The read ends: nothing runs for "ship".
+        player.sandbox.files.clear();
+        let news = hear_until(&mut player, waits_press);
+        assert_eq!(asked(&news), 0, "{news:?}");
+        player.sandbox.clock += LIVE_PAUSE * 10;
+        let news = hear_a_while(&mut player);
+        assert_eq!(asked(&news), 0, "{news:?}");
         let _ = std::fs::remove_dir_all(dir);
     }
 

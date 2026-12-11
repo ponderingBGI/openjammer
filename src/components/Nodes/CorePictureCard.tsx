@@ -474,7 +474,8 @@ export const CorePictureCard = memo(function CorePictureCard({ node, kind, gener
             // The edit and one press go out together (the press right behind the edit): a worker's job runs only when pressed,
             // here and downstream of this node.
             const editing = edit ? edit() : Promise.resolve(true);
-            const pressed = await jobs.make(node.id, () => binding.press(node.id));
+            // `if-ok`: the engine makes nothing when it refused the edit, so the inputs before it are never pressed.
+            const pressed = await jobs.make(node.id, () => binding.press(node.id, edit !== null));
             const edited = await editing;
             // An engine from before presses ran the job when its inputs changed.
             const unknown = pressed.outcome === 'refused' && pressed.answer.reasons.some((why) => why.startsWith("unknown request 'make'"));
@@ -485,7 +486,7 @@ export const CorePictureCard = memo(function CorePictureCard({ node, kind, gener
             if (edit || pressed.outcome !== 'done' || elsewhere) return pressed.outcome !== 'refused' && pressed.outcome !== 'gone';
             // The picture is for these inputs already: another take, pressed.
             if (!(await anotherTake())) return false;
-            const again = await jobs.make(node.id, () => binding.press(node.id));
+            const again = await jobs.make(node.id, () => binding.press(node.id, Boolean(generator.again)));
             return again.outcome !== 'refused' && again.outcome !== 'gone';
         });
     };
@@ -747,7 +748,7 @@ export const CorePictureCard = memo(function CorePictureCard({ node, kind, gener
                 {canLatch && <IconButton
                     className="core-picture-card__live"
                     label={HINTS.pictureLive.hint}
-                    hint={latched ? HINTS.pictureLiveOn : HINTS.pictureLive}
+                    hint={jobs?.liveUnkept(node.id) ? HINTS.pictureLiveUnkept : latched ? HINTS.pictureLiveOn : HINTS.pictureLive}
                     active={latched}
                     aria-pressed={latched}
                     onClick={toggleLive}

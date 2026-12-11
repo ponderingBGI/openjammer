@@ -6,7 +6,7 @@ import { gridTicks, snapTimeline, useEditingContextStore } from '../../store/edi
 import { useArrangementStore } from '../../store/arrangementStore';
 import { useTrackLaneViewStore } from '../../store/trackLaneViewStore';
 import { timebase } from '../../song/time';
-import { autoScrollDelta, type DragAxis } from './dragController';
+import { autoScrollDelta, autoScrollFrames, type DragAxis } from './dragController';
 import { createRafPreview, ownPointerGesture, thresholdAxis } from './pointerGestureLifetime';
 
 interface Gesture {
@@ -203,13 +203,19 @@ export function useClipGesture(clip: ArrangementClip, trackId: string, pxPerTick
     };
 
     const startAutoScroll = () => {
+        // The speed is per 60 Hz frame, and kept per unit of time: a browser that paints fewer
+        // frames (or more, on a 120 Hz screen) scrolls as far in the same time.
+        let last = performance.now();
         const tick = () => {
             const g = gesture.current;
             if (!g) return;
+            const now = performance.now();
+            const frames = autoScrollFrames(now - last);
+            last = now;
             if (g.active && g.scroll) {
                 const rect = g.scroll.getBoundingClientRect();
-                const x = autoScrollDelta(g.lastX, rect.left + useTrackLaneViewStore.getState().headerWidth, rect.right);
-                const y = autoScrollDelta(g.lastY, rect.top + 64, rect.bottom);
+                const x = autoScrollDelta(g.lastX, rect.left + useTrackLaneViewStore.getState().headerWidth, rect.right) * frames;
+                const y = autoScrollDelta(g.lastY, rect.top + 64, rect.bottom) * frames;
                 if (x || y) {
                     g.scroll.scrollLeft += x;
                     g.scroll.scrollTop += y;

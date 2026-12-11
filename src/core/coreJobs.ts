@@ -142,6 +142,8 @@ export class CoreJobs {
     private asking: Array<() => void> | null = null;
     /** The nodes latched live on this machine: the engine presses them by itself. */
     private readonly latched = new Set<string>();
+    /** The nodes whose last change of live from here holds for this run only: it could not be written down on this computer. */
+    private readonly unkept = new Set<string>();
     private readonly listeners = new Set<() => void>();
     private readonly ends = new Set<(node: string, end: JobEnd) => void>();
     private readonly offs: Array<() => void> = [];
@@ -196,6 +198,11 @@ export class CoreJobs {
         return this.latched.has(node);
     }
 
+    /** Whether the last change of live asked from here holds for this run only: it was not written down, and is asked again to last past a restart. */
+    liveUnkept(node: string): boolean {
+        return this.unkept.has(node);
+    }
+
     /**
      * Press a node (`make <node>`): every worker's job at it and downstream of it
      * runs for the inputs it has once every edit asked before is in. `ask` sends
@@ -213,8 +220,13 @@ export class CoreJobs {
     async setLive(node: string, on: boolean): Promise<CoreAnswer> {
         const answer = await this.session.request(`live ${node} ${on ? 'on' : 'off'}`);
         if (answer.ok) {
-            const said = answer.lines.find((line) => line.head === 'live' && line.rest.split(' ')[0] === node)?.rest.split(' ')[1];
+            const words = answer.lines.find((line) => line.head === 'live' && line.rest.split(' ')[0] === node)?.rest.split(' ');
+            const said = words?.[1];
+            // `unkept`: it holds while the patch is served, and was not written down.
+            if (words?.[2] === 'unkept') this.unkept.add(node);
+            else this.unkept.delete(node);
             this.latch(node, said ? said === 'on' : on);
+            this.changed();
         }
         return answer;
     }

@@ -16,6 +16,7 @@
 import { act, fireEvent, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NodeCanvas } from '../NodeCanvas';
+import { LiveAnnouncer } from '../../../a11y/LiveAnnouncer';
 import { useCanvasStore } from '../../../store/canvasStore';
 import { useGraphStore } from '../../../store/graphStore';
 import { useHistoryStore } from '../../../store/historyStore';
@@ -59,7 +60,7 @@ describe('keyboard connect', () => {
         const graph = useGraphStore.getState();
         const aId = graph.addNode('effect', { x: 0, y: 0 });
         const bId = graph.addNode('effect', { x: 400, y: 0 });
-        render(<NodeCanvas />);
+        render(<><NodeCanvas /><LiveAnnouncer /></>);
         const a = useGraphStore.getState().nodes.get(aId)!;
         const b = useGraphStore.getState().nodes.get(bId)!;
         return {

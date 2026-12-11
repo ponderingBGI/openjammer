@@ -24,7 +24,9 @@ const GROUP: Kind = { id: 'group.box', dir: '/song/kinds/group.box', patch: true
 /** A group whose words go out through an exposed output; and a group with that group inside, whose output is the inner one's. */
 const WORDS: Kind = { id: 'group.words', dir: '/song/kinds/group.words', patch: true, in: [], out: [{ name: 'text', flow: 'value', type: 'text', inside: ['words.text'] }] };
 const DEEP: Kind = { id: 'group.deep', dir: '/song/kinds/group.deep', patch: true, in: [], out: [{ name: 'said', flow: 'value', type: 'text', inside: ['mid.text'] }] };
-const KINDS = new Map([...(shipped as Kind[]), GROUP, WORDS, DEEP].map((kind) => [kind.id, kind]));
+/** A group with no ports, whose inside is read only after its node is drawn. */
+const LONE: Kind = { id: 'group.lone', dir: '/song/kinds/group.lone', patch: true, in: [], out: [] };
+const KINDS = new Map([...(shipped as Kind[]), GROUP, WORDS, DEEP, LONE].map((kind) => [kind.id, kind]));
 /** A prompt node feeding two generators, one of which feeds a third; a group with a generator inside; one alone; a sandbox job. */
 const PATCH = [
     'node words text.join a="a harbour"',
@@ -44,6 +46,7 @@ const PATCH = [
     'node deep group.deep',
     'node farther picture.codex',
     'wire deep.said -> farther.prompt',
+    'node lonely group.lone',
 ];
 const model: CoreModel = { kinds: KINDS, patch: docFromLines(PATCH), layout: docFromLines([]) };
 const insides = new Map([
@@ -165,6 +168,22 @@ describe('the live latch on the job board', () => {
         });
         expect(session.request).toHaveBeenCalledWith('live two on');
         expect(jobs.isLive('two')).toBe(true);
+        expect(jobs.liveUnkept('two')).toBe(false);
+    });
+
+    it('knows a change the engine could not write down holds for this run only', async () => {
+        const jobs = jobsOf(session);
+        await turn();
+        session.request.mockImplementationOnce(async () => ({ ok: true, lines: [{ head: 'live', rest: 'two off unkept' }], reasons: [] }));
+        await act(async () => {
+            await jobs.setLive('two', false);
+        });
+        expect(jobs.isLive('two')).toBe(false);
+        expect(jobs.liveUnkept('two')).toBe(true);
+        await act(async () => {
+            await jobs.setLive('two', false);
+        });
+        expect(jobs.liveUnkept('two')).toBe(false);
     });
 });
 
@@ -179,7 +198,8 @@ describe('Enter is the confirm', () => {
         fireEvent.keyDown(field, { key: 'Enter' });
         expect(updateNodeData).toHaveBeenCalledWith('words', { a: 'a lighthouse' });
         expect(press).toHaveBeenCalledTimes(1);
-        expect(press).toHaveBeenCalledWith('words');
+        // For the edit right before it: the engine makes nothing if it refused that edit.
+        expect(press).toHaveBeenCalledWith('words', true);
         expect(updateNodeData.mock.invocationCallOrder[0]!).toBeLessThan(press.mock.invocationCallOrder[0]!);
         // Leaving the field saves, and confirms nothing.
         fireEvent.change(field, { target: { value: 'a tower' } });
@@ -196,7 +216,7 @@ describe('Enter is the confirm', () => {
         fireEvent.keyDown(field, { key: 'Enter' });
         expect(updateNodeData).toHaveBeenCalledWith('outer/words', { a: 'a lighthouse' });
         expect(press).toHaveBeenCalledTimes(1);
-        expect(press).toHaveBeenCalledWith('outer/words');
+        expect(press).toHaveBeenCalledWith('outer/words', true);
     });
 
     it('Enter on a field of a node that feeds no worker\'s job saves and presses nothing', async () => {
@@ -258,6 +278,26 @@ describe('the Make control on a node whose downstream is behind', () => {
         expect(press).toHaveBeenCalledWith('outer/words');
         tell('job far done kept 0.000');
         expect(container.querySelector('[data-core-make]')).toBeNull();
+    });
+
+    it('shows on a group once its inside is read after the node was drawn', async () => {
+        jobsAnswer = { ok: true, lines: [{ head: 'waiting', rest: 'lonely/gen press' }], reasons: [] };
+        const { container } = face('lonely');
+        await turn();
+        expect(container.querySelector('[data-core-make]')).toBeNull();
+        // The inside comes: its nodes, and no wire.
+        insides.set('group.lone', { patch: docFromLines(['node gen picture.openai']), layout: docFromLines([]) });
+        try {
+            act(() => {
+                const nodes = new Map(useGraphStore.getState().nodes);
+                nodes.set('lonely/gen', { ...projectGraph(model, emptyOverlay()).nodes.get('lone')!, id: 'lonely/gen' });
+                useGraphStore.setState({ nodes });
+            });
+            await turn();
+            expect(screen.getByRole('button', { name: 'lonely: Make' })).toBeTruthy();
+        } finally {
+            insides.delete('group.lone');
+        }
     });
 
     it('does not show on a node whose own downstream is made, while another node\'s job waits', async () => {

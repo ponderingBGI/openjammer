@@ -76,7 +76,7 @@ export function TextRow({ node, port, value, hint }: { node: GraphNode; port: Ki
             if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
                 // Saved, and confirmed: what this node feeds is made with it, the press right behind the edit.
                 commit();
-                confirmAt(binding, node.id);
+                confirmAt(binding, node.id, draft !== value);
             }
             if (event.key === 'Escape') setDraft(value);
             // Typing is not playing: keys stay in the field.
