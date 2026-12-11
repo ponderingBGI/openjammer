@@ -271,12 +271,6 @@ export async function completeOnboarding(page: Page, choice: OnboardingChoice = 
     await expect(page.locator('[data-canvas-node-root]')).not.toHaveCount(0, { timeout: 30_000 });
 }
 
-/** A new visitor straight onto a canvas whose rig came from the first run's answers. */
-export async function openCoreSongRig(page: Page): Promise<void> {
-    await bootCoreFirstRun(page);
-    await completeOnboarding(page, { goal: 'Build a beat' });
-}
-
 /**
  * The transport on the core says Pause while it rolls (it parks where it
  * stands, `TransportPillHost`); the old engine said Stop.

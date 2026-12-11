@@ -67,7 +67,6 @@ import {
     needsPageCore,
     showCanvas,
     openCorePaperSketch,
-    openCoreSongRig,
     playButton,
     playheadDisplay,
     releaseDrag,
