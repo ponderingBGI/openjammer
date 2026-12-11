@@ -28,6 +28,10 @@ rtrb = "0.3.4"
 # Reads the PNG files `oj make key=@file.png` is given: inflate only, pure
 # Rust. The PNG itself is read in `png.rs`.
 miniz_oxide = "0.9"
+# Reads the JPEG files a `picture.file` node or `oj make key=@photo.jpg` is
+# given: baseline, progressive, grey and CMYK. Pure Rust, fuzzed, the
+# decoder the `image` crate uses. MIT OR Apache-2.0 OR Zlib.
+zune-jpeg = { version = "0.5.15", default-features = false, features = ["std"] }
 # Sound cards, behind the `cpal` feature. On Linux it needs the ALSA headers
 # (libasound2-dev) to build, so it is off by default.
 cpal = { version = "0.18.1", optional = true }

@@ -162,8 +162,11 @@ export interface CoreSessionEvents {
     ports: (what: 'exposed' | 'hidden' | 'learned', ref: string) => void;
     /** A client took a node's `learn` back (`unlearn`): the node waits for no control any more. */
     unlearned: (node: string) => void;
-    /** Bytes sent with `keep` are beside the patch now (`kept <hash>`): the library has one more. */
-    kept: (hash: string) => void;
+    /**
+     * Bytes are beside the patch now: the library has one more. Sent with `keep` (`kept <hash>`), or a result's
+     * picture kept with `results keep <picture>` (`kept <hash> <picture>`), when `from` is that picture's hash.
+     */
+    kept: (hash: string, from?: string) => void;
     /**
      * A control was bound to a `midi.in` output (`bound <node.output> <entry> <undo op>`):
      * the node's `map` was set by the engine, and `undo` is the op that takes it back.
@@ -786,7 +789,10 @@ export class CoreSession {
             case 'kept':
                 // Answers a `keep` whose bytes are there already, and is said to everyone once sent ones are.
                 if (rest && this.waiting[0]?.line.startsWith(`keep ${rest} `)) this.waiting[0].lines.push(said);
-                if (rest) this.emit('kept', rest);
+                if (rest) {
+                    const [hash, from] = rest.split(' ');
+                    this.emit('kept', hash, from);
+                }
                 return;
             case 'bound': {
                 const [ref, entry] = rest.split(' ');
