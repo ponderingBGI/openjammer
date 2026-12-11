@@ -98,8 +98,9 @@ function settleUnassigned(): void {
 
 /** Take the numbers of the `keys.in` nodes as the patch now gives them. */
 export function setKeysModes(modes: ReadonlyMap<string, number>): void {
-    const had = useCoreKeys.getState().modes;
-    if (had.size === modes.size && [...modes].every(([id, n]) => had.get(id) === n)) return;
+    // In order: where two share a number, the first plays it (`nodeOfMode`).
+    const had = [...useCoreKeys.getState().modes];
+    if (had.length === modes.size && [...modes].every(([id, n], i) => had[i]?.[0] === id && had[i]?.[1] === n)) return;
     useCoreKeys.setState({ modes });
     settleUnassigned();
 }
@@ -272,13 +273,14 @@ export function installCoreKeys(
             if (!event.repeat) setKeysMode(Number(number[1]));
             return;
         }
-        const node = chosen();
-        if (!node) return;
+        // Esc is mode 1 again, even from a number no keyboard holds.
         if (event.code === 'Escape' && (useCoreKeys.getState().playing || currentKeysMode() !== 1)) {
             setKeysMode(1);
             take();
             return;
         }
+        const node = chosen();
+        if (!node) return;
         // The numbers that are not notes: 1 is mode 1 again; 4 and 8 lie
         // between black keys, so a slip there changes nothing.
         if (number && keyForCode(event.code) === undefined) {

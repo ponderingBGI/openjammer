@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { CoreSession } from '../CoreSession';
 import { registerBindingSet } from '../../keymap/registry';
-import { installCoreKeys, keyForCode, labelForKey, playedNode, setKeysMode, setKeysModes, togglePlaying, useCoreKeys } from '../coreKeys';
+import { installCoreKeys, keyForCode, labelForKey, modeNode, playedNode, setKeysMode, setKeysModes, togglePlaying, useCoreKeys } from '../coreKeys';
 import { useAudioStore } from '../../store/audioStore';
 
 function fakeSession(sent: string[]): CoreSession {
@@ -156,6 +156,10 @@ describe('the keys of the computer', () => {
             setKeysMode(7);
             expect(useAudioStore.getState().isModeUnassigned).toBe(true);
             expect(press('KeyZ').defaultPrevented).toBe(false);
+            // Esc there is mode 1 again too.
+            expect(press('Escape').defaultPrevented).toBe(true);
+            expect(useAudioStore.getState().currentMode).toBe(1);
+            expect(useAudioStore.getState().isModeUnassigned).toBe(false);
             // Esc in a mode lets go.
             setKeysMode(2);
             expect(useAudioStore.getState().isModeUnassigned).toBe(false);
@@ -170,6 +174,14 @@ describe('the keys of the computer', () => {
         } finally {
             window.removeEventListener('keydown', appMode);
         }
+    });
+
+    it('a mode two keyboards share follows the first of them when their order changes', () => {
+        setKeysModes(new Map([['a', 2], ['i', 2]]));
+        setKeysMode(2);
+        expect(modeNode()).toBe('a');
+        setKeysModes(new Map([['i', 2], ['a', 2]]));
+        expect(modeNode()).toBe('i');
     });
 
     it('a number takes over from Play', () => {
