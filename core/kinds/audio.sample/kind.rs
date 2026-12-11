@@ -1,9 +1,13 @@
 /// Where the sample is being played, in frames of the file, and whether it
-/// is playing.
+/// is playing: 0 still, 1 playing, 2 triggered before its bytes came.
 pub struct State {
     at: f64,
     playing: u32,
 }
+
+/// A trigger that came before the bytes: it starts at the crop when they
+/// come.
+const WAITING: u32 = 2;
 
 /// What the header of a WAV file says about its sound.
 struct Wav {
@@ -119,16 +123,29 @@ pub fn process(state: &mut State, p: &Ports) {
     // of its length. An end at or before the start plays nothing.
     let (first, last) = match &found {
         Some(wav) => crop(wav.frames, p.value(IN_START), p.value(IN_END)),
-        // Bytes that come later play from a trigger that came before them.
-        None => (0, usize::MAX),
+        None => (0, 0),
     };
+    // Bytes that come after a trigger play from the crop's start.
+    if found.is_some() && state.playing == WAITING {
+        state.at = first as f64;
+        state.playing = u32::from(first < last);
+    }
     let mut next = 0;
     for frame in 0..p.frames {
-        // A trigger starts the sample again on its own frame.
+        // A trigger starts the sample again on its own frame; without bytes
+        // it waits for them.
         while next < events.len() && events[next].frame as usize <= frame {
             state.at = first as f64;
-            state.playing = u32::from(first < last);
+            state.playing = match found {
+                Some(_) => u32::from(first < last),
+                None => WAITING,
+            };
             next += 1;
+        }
+        // An end moved before where it plays stops it before a frame past
+        // the end is heard.
+        if state.playing == 1 && found.is_some() && state.at >= last as f64 {
+            state.playing = 0;
         }
         let Some(wav) = found.as_ref().filter(|_| state.playing == 1) else {
             for channel in 0..wide {

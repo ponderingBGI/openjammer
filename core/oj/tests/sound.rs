@@ -1934,3 +1934,119 @@ fn a_cropped_sample_plays_the_slice_of_the_whole_one_between_its_start_and_end()
     assert_eq!(render("start=0 end=1"), whole);
     assert!(render("start=0.5 end=0.5").iter().all(|s| *s == 0.0));
 }
+
+/// Write the kind `id` from its description and code into the scratch.
+fn with_kind(scratch: &Scratch, id: &str, kind: (&str, &str)) {
+    scratch.write(&format!("kinds/{id}/kind.oj"), kind.0);
+    scratch.write(&format!("kinds/{id}/kind.rs"), kind.1);
+    scratch.write(&format!("kinds/{id}/README.md"), "A test kind.\n");
+}
+
+/// Keep `input` as two-channel bytes beside `p.oj` and give their hash.
+fn kept(scratch: &Scratch, input: &[f32]) -> String {
+    let file = scratch.path("noise.wav");
+    oj::wav::write(Path::new(&file), input, 2, 48_000).unwrap();
+    let bytes = std::fs::read(&file).unwrap();
+    let hash = oj::hash::hex(&oj::hash::of(&bytes));
+    let patch = scratch.path("p.oj");
+    std::fs::create_dir_all(format!("{patch}.blobs")).unwrap();
+    std::fs::write(Path::new(&format!("{patch}.blobs")).join(&hash), &bytes).unwrap();
+    hash
+}
+
+/// Render `p.oj` for a second and a half, two channels.
+fn render_kept(scratch: &Scratch, text: &str) -> Vec<f32> {
+    scratch.write("p.oj", text);
+    let out = scratch.path("out.wav");
+    let (ok, said) = oj(&[
+        "render",
+        &scratch.path("p.oj"),
+        "--seconds",
+        "1.5",
+        "--out",
+        &out,
+    ]);
+    assert!(ok, "{said}");
+    let (channels, heard) = wav(&out);
+    assert_eq!(channels, 2);
+    heard
+}
+
+#[test]
+fn a_sample_triggered_before_its_bytes_come_plays_its_crop_when_they_do() {
+    let scratch = Scratch::new("crop-late");
+    with_cue(&scratch);
+    // The bytes of `a`, given once from `at` seconds: a file that comes late.
+    with_kind(
+        &scratch,
+        "test.late",
+        (
+            "kind test.late\nin a value bytes\nin at value default=0.2 min=0 max=100\nout bytes value bytes\n",
+            "pub struct State { t: f32, sent: u32 }\npub fn process(s: &mut State, p: &Ports) {\n    \
+             if s.sent == 0 && s.t >= p.value(IN_AT) {\n        let from = p.bytes(IN_A);\n        \
+             p.new_bytes(OUT_BYTES, from.len()).copy_from_slice(from);\n        s.sent = 1;\n    }\n    \
+             s.t += p.seconds();\n}\n",
+        ),
+    );
+    let input = noise(48_000, 2);
+    let hash = kept(&scratch, &input);
+    // Triggered at 0.1 s; the bytes come at 0.2 s.
+    let cut = render_kept(
+        &scratch,
+        &format!(
+            "node go test.cue at=0.1\nnode late test.late a=blob:{hash} at=0.2\n\
+             node play audio.sample start=0.25 end=0.5\nnode out audio.out\n\
+             wire go.cue -> play.play\nwire late.bytes -> play.sample\nwire play.audio -> out.audio\n"
+        ),
+    );
+    let from = cut.iter().position(|s| *s != 0.0).expect("it plays") / 2;
+    assert!(from >= 9_600, "plays from frame {from}, before its bytes");
+    // When the bytes come it plays frames 12000 to 24000 of them, then
+    // nothing.
+    assert_eq!(
+        &cut[2 * from..2 * (from + 12_000)],
+        &input[2 * 12_000..2 * 24_000]
+    );
+    assert!(cut[2 * (from + 12_000)..].iter().all(|s| *s == 0.0));
+}
+
+#[test]
+fn a_sample_whose_end_moves_before_where_it_plays_stops_at_once() {
+    let scratch = Scratch::new("crop-shorten");
+    with_cue(&scratch);
+    // A value that is `low` until `at` seconds, then `high`.
+    with_kind(
+        &scratch,
+        "test.step",
+        (
+            "kind test.step\nin low value default=0\nin high value default=1\nin at value default=0.5\nout value value\n",
+            "pub struct State { t: f32 }\npub fn process(s: &mut State, p: &Ports) {\n    \
+             let v = if s.t < p.value(IN_AT) { p.value(IN_LOW) } else { p.value(IN_HIGH) };\n    \
+             p.set(OUT_VALUE, v);\n    s.t += p.seconds();\n}\n",
+        ),
+    );
+    let input = noise(48_000, 2);
+    let hash = kept(&scratch, &input);
+    // Played from 0.1 s; at 0.3 s, near frame 9600 of the file, the end
+    // moves to frame 4800.
+    let cut = render_kept(
+        &scratch,
+        &format!(
+            "node go test.cue at=0.1\nnode end test.step low=1 high=0.1 at=0.3\n\
+             node play audio.sample sample=blob:{hash}\nnode out audio.out\n\
+             wire go.cue -> play.play\nwire end.value -> play.end\nwire play.audio -> out.audio\n"
+        ),
+    );
+    let stop = cut[2 * 4_800..]
+        .iter()
+        .position(|s| *s == 0.0)
+        .expect("it stops")
+        / 2
+        + 4_800;
+    assert!(stop >= 14_400, "stops at frame {stop}");
+    // Sample for sample until the block the end moves in, and not one frame
+    // of it past the end.
+    assert_eq!(&cut[2 * 4_800..2 * stop], &input[..2 * (stop - 4_800)]);
+    assert_eq!(stop % 64, 0, "stops at frame {stop}, inside a block");
+    assert!(cut[2 * stop..].iter().all(|s| *s == 0.0));
+}
