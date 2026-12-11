@@ -2070,6 +2070,10 @@ def result(response, status="SUCCESS", error=None):
 
 sign_in = open(token).read() if os.path.exists(token) else ""
 if "stubborn" in description or "orphan" in description:
+    # The worker that started it: its parent.
+    with open(os.path.join(where["log"], "worker"), "w") as worker:
+        worker.write(f"{os.getppid()}\n")
+if "stubborn" in description or "orphan" in description:
     # An agy that does not stop when it is told to, or a wrapper that stops
     # and leaves such an agy behind: each writes its number down.
     def stay(why):
@@ -2077,11 +2081,17 @@ if "stubborn" in description or "orphan" in description:
             pids.write(f"{os.getpid()} {why} {home}\n")
         time.sleep(60)
         os._exit(0)
+
+    def told(sign, frame):
+        # Told to stop, and staying: written down, so that a test knows
+        # the worker is in its grace before it kills what is left.
+        with open(os.path.join(where["log"], "told"), "a") as told:
+            told.write(f"{os.getpid()}\n")
     if "orphan" in description and os.fork() == 0:
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
         stay("left behind")
     if "stubborn" in description:
-        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        signal.signal(signal.SIGTERM, told)
     stay("first")
 if "tool step" in description:
     # A step that uses a tool the kind does not allow, which a newer agy
@@ -3080,4 +3090,405 @@ fn picture_banana_in_a_served_patch_ends_agy_on_cancel_and_on_new_inputs() {
     let (all, all_homes) = agy_pids(&person);
     assert!(tell("cancel gen").ok);
     agy_ended("the last cancel", &all[4..], &all_homes[4..]);
+}
+
+/// A worker that uses `group.py`, ended at once after its program started
+/// and before it took note of it: the program, which ignores SIGTERM, and
+/// a child of it that does too, write their numbers to the file named last,
+/// and to that file with `.told` when they are told to stop.
+/// Arguments: the kind's folder, that file, TERM or KILL, a folder.
+const ENDED_WHILE_STARTING: &str = r##"
+import os, signal, subprocess, sys, time
+kind, pids, sign, folder = sys.argv[1:5]
+sys.path.insert(0, kind)
+import group
+
+PROGRAM = r'''
+import os, signal, sys, time
+
+
+def told(sign, frame):
+    with open(sys.argv[1] + ".told", "a") as f:
+        f.write(f"{os.getpid()}\n")
+
+
+signal.signal(signal.SIGTERM, told)
+os.fork()
+with open(sys.argv[1], "a") as pids:
+    pids.write(f"{os.getpid()}\n")
+time.sleep(60)
+'''
+started = subprocess.Popen
+
+
+class Starting(started):
+    """subprocess.Popen, and then the engine ending the worker (SIGTERM),
+    or the worker killed, once the program runs and before Popen has even
+    given it back to the worker."""
+
+    def __init__(self, words, *rest, **more):
+        super().__init__(words, *rest, **more)
+        if words[-1:] != [pids]:
+            return
+        until = time.monotonic() + 20
+        while time.monotonic() < until:
+            try:
+                if len(open(pids).read().split()) == 2:
+                    break
+            except OSError:
+                pass
+            time.sleep(0.02)
+        os.kill(os.getpid(), getattr(signal, "SIG" + sign))
+
+
+subprocess.Popen = Starting
+group.Group([sys.executable, "-c", PROGRAM, pids], folder, dict(os.environ))
+print("the worker went on", flush=True)
+"##;
+
+/// Wait, for at most 8 s, until none of `pids` runs; kill what is left.
+/// The ones that were still running.
+fn left_running(pids: &[u32]) -> Vec<u32> {
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(8);
+    while pids.iter().any(|pid| running(*pid)) && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let left: Vec<u32> = pids.iter().copied().filter(|pid| running(*pid)).collect();
+    for pid in &left {
+        let _ = Command::new("kill").args(["-9", &pid.to_string()]).status();
+    }
+    left
+}
+
+#[test]
+fn group_py_ends_the_program_when_the_worker_ends_while_it_starts() {
+    use std::os::unix::process::ExitStatusExt;
+    for kind in ["picture.codex", "picture.banana"] {
+        for sign in ["TERM", "KILL"] {
+            let scratch = Scratch::new(&format!("starting-{kind}-{sign}"));
+            let pids = scratch.path("pids");
+            let ran = Command::new("python3")
+                .args(["-B", "-c"])
+                .arg(ENDED_WHILE_STARTING)
+                .arg(core_dir().join("kinds").join(kind))
+                .arg(&pids)
+                .arg(sign)
+                .arg(&scratch.0)
+                .output()
+                .unwrap();
+            let what = format!("{kind}, {sign}");
+            let out = String::from_utf8_lossy(&ran.stdout);
+            let err = String::from_utf8_lossy(&ran.stderr);
+            assert!(!out.contains("went on"), "{what}: {out} {err}");
+            match sign {
+                // The engine's SIGTERM waits until the worker has its
+                // program, then ends it as it always does.
+                "TERM" => assert_eq!(ran.status.code(), Some(128 + 15), "{what}: {err}"),
+                _ => assert_eq!(ran.status.signal(), Some(9), "{what}: {err}"),
+            }
+            let started: Vec<u32> = std::fs::read_to_string(&pids)
+                .unwrap_or_default()
+                .split_whitespace()
+                .filter_map(|pid| pid.parse().ok())
+                .collect();
+            assert_eq!(started.len(), 2, "{what}: {started:?} {err}");
+            let left = left_running(&started);
+            assert!(left.is_empty(), "{what}: still running: {left:?}");
+            // Ended as the engine's SIGTERM always ends it: told to stop
+            // first, and given its grace. A worker killed outright cannot.
+            let told = std::fs::read_to_string(format!("{pids}.told")).unwrap_or_default();
+            if sign == "TERM" {
+                assert_eq!(told.lines().count(), 2, "{what}: {told:?}");
+            }
+        }
+    }
+}
+
+/// The worker that started the stand-in agy, which it wrote down.
+fn agy_worker(person: &AgyHome) -> u32 {
+    let file = person.scratch.0.join("log/worker");
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        if let Some(pid) = std::fs::read_to_string(&file)
+            .ok()
+            .and_then(|t| t.trim().parse().ok())
+        {
+            return pid;
+        }
+        assert!(std::time::Instant::now() < until, "no worker written down");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn picture_banana_ends_agy_when_the_engine_stops_at_once() {
+    let person = AgyHome::new(
+        "banana-at-once",
+        &std::fs::read(jpeg_fixtures().join("grey.jpg")).unwrap(),
+    );
+    person.allow();
+    let home = person.scratch.path("home");
+    let kinds = person.scratch.path("logged/kinds");
+    let made = person.scratch.path("made");
+    let log = person.scratch.0.join("log");
+    let engine = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_oj"))
+            .args(args)
+            .env("OJ_STORE", "")
+            .env_remove("OJ_AGY")
+            .envs([
+                ("HOME", home.as_str()),
+                ("PATH", person.path.as_str()),
+                ("OJ_GRANTS", person.grants.as_str()),
+            ])
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap()
+    };
+    let both_started = || {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while agy_pids(&person).0.len() < 2 {
+            assert!(std::time::Instant::now() < until, "agy did not start");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        agy_pids(&person)
+    };
+    let signal = |sign: &str, pid: u32| {
+        assert!(Command::new("kill")
+            .args([sign, &pid.to_string()])
+            .status()
+            .unwrap()
+            .success());
+    };
+
+    // oj make, and Ctrl-C twice: the first tells the worker to stop, and
+    // the worker tells agy, which stays (it ignores SIGTERM, and so does
+    // what it started). The second, while the worker gives agy its grace,
+    // kills the worker's process group at once.
+    let mut make = engine(&[
+        "make",
+        "picture.banana",
+        "prompt=stubborn orphan",
+        "--kinds",
+        &kinds,
+        "--out",
+        &made,
+        "--json",
+    ]);
+    let (started, homes) = both_started();
+    signal("-INT", make.id());
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !log.join("told").exists() {
+        assert!(
+            std::time::Instant::now() < until,
+            "agy was not told to stop"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    // The worker has not killed what is left yet: it is in its grace.
+    assert!(started.iter().all(|pid| running(*pid)), "{started:?}");
+    signal("-INT", make.id());
+    let status = make.wait().unwrap();
+    let mut out = String::new();
+    make.stdout
+        .take()
+        .unwrap()
+        .read_to_string(&mut out)
+        .unwrap();
+    assert_eq!(status.code(), Some(130), "{out}");
+    assert!(out.contains("stopped at once by a second Ctrl-C"), "{out}");
+    assert_eq!(started.len(), 2, "{started:?}");
+    agy_ended("a second Ctrl-C in oj make", &started, &homes);
+
+    // The engine and its worker both killed outright, as when a machine
+    // runs out of memory: nothing of either is left to end agy.
+    for file in ["pids", "told", "worker"] {
+        let _ = std::fs::remove_file(log.join(file));
+    }
+    let patch = person.patch("prompt=\"stubborn orphan\" take=2");
+    let mut render = engine(&["render", &patch, "--seconds", "0.2"]);
+    let (started, homes) = both_started();
+    let worker = agy_worker(&person);
+    signal("-KILL", render.id());
+    signal("-KILL", worker);
+    render.wait().unwrap();
+    assert_eq!(started.len(), 2, "{started:?}");
+    agy_ended("the engine and the worker killed", &started, &homes);
+}
+
+/// picture.banana's worker, given a program that floods its output with
+/// lines of 1 MiB and writes down how many it wrote, and that nobody reads:
+/// what the worker has not read must wait in the pipe, not in its memory.
+/// Then the answer ends and the run is stopped, and the thread that reads
+/// its output must end although it was waiting to hand over a line. Argument: the kind's folder.
+const BANANA_FLOOD: &str = r##"
+import os, resource, sys, tempfile, time
+sys.path.insert(0, sys.argv[1])
+sys.stdin = open(os.devnull)
+import worker
+
+FLOOD = r'''
+import sys
+line = b"x" * ((1 << 20) - 1) + b"\n"
+for written in range(1, 257):
+    sys.stdout.buffer.write(line)
+    sys.stdout.buffer.flush()
+    with open(sys.argv[1], "w") as f:
+        f.write(str(written))
+'''
+folder = tempfile.mkdtemp()
+count = os.path.join(folder, "count")
+run = worker.Run([sys.executable, "-c", FLOOD, count], folder, folder, 60)
+
+
+def written():
+    try:
+        return int(open(count).read() or 0)
+    except (OSError, ValueError):
+        return 0
+
+
+# Until it has written all 256 lines, or has written nothing more for 1 s.
+last, since = -1, time.monotonic()
+while written() < 256 and time.monotonic() - since < 1:
+    if written() != last:
+        last, since = written(), time.monotonic()
+    time.sleep(0.02)
+print(f"written: {written()}")
+print(f"queued: {run.lines.qsize()}")
+print(f"peak: {resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // 1024} MiB")
+# As the worker does once its answer ended, however it ended.
+run.closed.set()
+run.stop()
+run.reader.join(timeout=5)
+print(f"reader: {'running' if run.reader.is_alive() else 'ended'}")
+"##;
+
+#[test]
+fn picture_banana_holds_back_a_flood_of_output_and_stops_reading_it() {
+    let ran = Command::new("python3")
+        .args(["-B", "-c"])
+        .arg(BANANA_FLOOD)
+        .arg(core_dir().join("kinds/picture.banana"))
+        .output()
+        .unwrap();
+    let out = String::from_utf8_lossy(&ran.stdout);
+    let err = String::from_utf8_lossy(&ran.stderr);
+    assert!(ran.status.success(), "{out} {err}");
+    let said = |what: &str| -> u64 {
+        out.lines()
+            .find_map(|l| l.strip_prefix(&format!("{what}: ")))
+            .unwrap_or_else(|| panic!("no {what} in {out} {err}"))
+            .trim_end_matches(" MiB")
+            .parse()
+            .unwrap()
+    };
+    // At most the lines the worker keeps (8), the one it holds and what the
+    // pipe takes.
+    assert!(said("written") <= 12, "{out}");
+    assert!(said("queued") <= 8, "{out}");
+    assert!(said("peak") < 64, "{out}");
+    assert!(out.contains("reader: ended"), "{out}");
+}
+
+/// PNG files made to check picture.banana's reading of a saved PNG, then
+/// read by the worker's own `picture_of`. Each line printed is the case and
+/// what came of it. Argument: the kind's folder.
+const BANANA_PNGS: &str = r##"
+import os, resource, struct, sys, zlib
+sys.path.insert(0, sys.argv[1])
+sys.stdin = open(os.devnull)
+import worker
+from talk import Failed
+
+
+def chunk(name, body):
+    return struct.pack(">I", len(body)) + name + body + struct.pack(">I", zlib.crc32(name + body))
+
+
+def head(width, height, colour=0):
+    return chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, colour, 0, 0, 0))
+
+
+def png(*chunks):
+    return b"\x89PNG\r\n\x1a\n" + b"".join(chunks) + chunk(b"IEND", b"")
+
+
+def raster(width, height, extra=0, channels=1):
+    return (b"\x00" + bytes(i % 256 for i in range(width * channels))) * height + b"\x00" * extra
+
+
+def zeros(size):
+    """`size` bytes of zeros compressed, made piece by piece."""
+    pack = zlib.compressobj(9)
+    out = [pack.compress(bytes(1 << 20)) for _ in range(size >> 20)]
+    return b"".join(out) + pack.flush()
+
+
+cases = {
+    "valid": png(head(3, 2, 2), chunk(b"IDAT", zlib.compress(raster(3, 2, channels=3)))),
+    "two IDATs": png(head(4, 4), chunk(b"IDAT", zlib.compress(raster(4, 4))[:5]),
+                     chunk(b"IDAT", zlib.compress(raster(4, 4))[5:])),
+    "duplicate IHDR": png(head(4, 4), head(4, 4), chunk(b"IDAT", zlib.compress(raster(4, 4)))),
+    "oversized second IHDR": png(head(4, 4), head(4097, 4096),
+                                 chunk(b"IDAT", zlib.compress(raster(4097, 4096)))),
+    "oversized IHDR": png(head(8193, 1), chunk(b"IDAT", zlib.compress(raster(8193, 1)))),
+    "zlib bomb": png(head(64, 64), chunk(b"IDAT", zeros(256 << 20))),
+    "extra bytes": png(head(4, 4), chunk(b"IDAT", zlib.compress(raster(4, 4, extra=10)))),
+    "short stream": png(head(4, 4), chunk(b"IDAT", zlib.compress(raster(4, 4)[:-1]))),
+    "cut stream": png(head(4, 4), chunk(b"IDAT", zlib.compress(raster(4, 4))[:-6])),
+    "after IEND": png(head(4, 4), chunk(b"IDAT", zlib.compress(raster(4, 4))))
+                  + head(9000, 9000),
+}
+for name, data in cases.items():
+    try:
+        width, height, rgba = worker.picture_of(data)
+        print(f"{name}: read {width}x{height} {rgba[:8].hex()}", flush=True)
+    except Failed as e:
+        print(f"{name}: {e}", flush=True)
+peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+print(f"peak: {peak // 1024} MiB")
+"##;
+
+#[test]
+fn picture_banana_reads_a_saved_png_only_as_its_one_header_says() {
+    let ran = Command::new("python3")
+        .args(["-B", "-c"])
+        .arg(BANANA_PNGS)
+        .arg(core_dir().join("kinds/picture.banana"))
+        .output()
+        .unwrap();
+    let out = String::from_utf8_lossy(&ran.stdout);
+    assert!(
+        ran.status.success(),
+        "{out} {}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    let said = |case: &str| {
+        out.lines()
+            .find_map(|l| l.strip_prefix(&format!("{case}: ")))
+            .unwrap_or_else(|| panic!("no {case} in {out}"))
+            .to_string()
+    };
+    assert_eq!(said("valid"), "read 3x2 000102ff030405ff");
+    assert_eq!(said("two IDATs"), "read 4x4 000000ff010101ff");
+    assert_eq!(said("after IEND"), "read 4x4 000000ff010101ff");
+    let one = "agy's picture could not be read: the PNG has more than one header";
+    assert_eq!(said("duplicate IHDR"), one);
+    assert_eq!(said("oversized second IHDR"), one);
+    assert!(
+        said("oversized IHDR").contains("a PNG of 8193 by 1 is not read here"),
+        "{out}"
+    );
+    let more =
+        "agy's picture could not be read: the PNG's pixels unpack to more than its header says";
+    assert_eq!(said("zlib bomb"), more);
+    assert_eq!(said("extra bytes"), more);
+    let fewer = "agy's picture could not be read: the PNG has fewer pixels than its header says";
+    assert_eq!(said("short stream"), fewer);
+    assert_eq!(said("cut stream"), fewer);
+    // The bomb unpacks to 256 MiB; only what the header asks for is made.
+    let peak: u64 = said("peak").trim_end_matches(" MiB").parse().unwrap();
+    assert!(peak < 128, "{out}");
 }

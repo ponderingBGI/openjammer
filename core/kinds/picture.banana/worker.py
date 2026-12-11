@@ -15,6 +15,7 @@ import subprocess
 import tempfile
 import threading
 import time
+import zlib
 
 import jpeg
 import png
@@ -35,6 +36,9 @@ LARGEST_FILE = 64 << 20
 JPEG_SECONDS = 60
 # A line of agy's output longer than this is read in pieces.
 LONGEST_LINE = 1 << 20
+# At most this many of those pieces wait to be read as events: past that,
+# agy waits on the pipe for the worker to catch up.
+WAITING_LINES = 8
 PICTURE_FILES = (".jpg", ".jpeg", ".png")
 # Where agy keeps its sign-in, below the home folder.
 TOKEN = os.path.join(".gemini", "antigravity-cli", "antigravity-oauth-token")
@@ -347,26 +351,42 @@ def why(words):
 class Run(Group):
     """One `agy -p`, read event by event, in a process group of its own
     (`group.py`): agy and everything it starts end with the job, when its
-    time is up, when the engine ends this worker, and when the engine ends."""
+    time is up, when the engine ends this worker, and when the engine ends.
+    `scratch`, the job's folder, goes with it should the worker be killed."""
 
-    def __init__(self, words, folder, home, wait):
+    def __init__(self, words, folder, home, wait, scratch=None):
         env = {k: v for k, v in os.environ.items() if not k.startswith("OJ_")}
         env["HOME"] = home
-        super().__init__(words, folder, env)
+        super().__init__(words, folder, env, scratch)
         # agy stops by itself at --print-timeout; this is in case it does not.
         self.until = time.monotonic() + wait + 5
         self.wait = wait
-        self.lines = queue.Queue()
+        self.lines = queue.Queue(WAITING_LINES)
+        self.closed = threading.Event()  # nothing reads the lines any more
         self.said_last = collections.deque(maxlen=60)  # the end of its error output
         self.drained = threading.Event()
         self.unsigned = False
-        threading.Thread(target=self.pump, daemon=True).start()
+        self.reader = threading.Thread(target=self.pump, daemon=True)
+        self.reader.start()
         threading.Thread(target=self.drain, daemon=True).start()
 
     def pump(self):
         for line in iter(lambda: self.process.stdout.readline(LONGEST_LINE), b""):
-            self.lines.put(line)
-        self.lines.put(None)
+            if not self.hand_over(line):
+                return
+        self.hand_over(None)
+
+    def hand_over(self, line):
+        """Put `line` where `events` reads it, waiting while WAITING_LINES
+        wait there already, so that agy waits on the pipe. False once
+        nothing reads them any more (`closed`: the answer ended, however)."""
+        while not self.closed.is_set():
+            try:
+                self.lines.put(line, timeout=0.1)
+                return True
+            except queue.Full:
+                continue
+        return False
 
     def drain(self):
         for line in iter(lambda: self.process.stderr.readline(LONGEST_LINE), b""):
@@ -443,13 +463,14 @@ def make(inputs):
                 f.write(png.encode(width, height, rgba))
             references[path] = port
         said = instruction(prompt, ratio, references, "DESCRIPTION-" + secrets.token_hex(8).upper())
-        run = Run(words + arguments(model, said, wait), work, home, wait)
+        run = Run(words + arguments(model, said, wait), work, home, wait, folder)
         brain = os.path.realpath(os.path.join(home, ".gemini", "antigravity-cli", "brain"))
         try:
             return answer_of(run, brain, shape, ratio, note, model, list(references.values()))
         finally:
             # However the answer ended, nothing of this run is left running
-            # before its folder goes.
+            # before its folder goes, and nothing reads its output.
+            run.closed.set()
             if Group.current is run:
                 run.stop()
     finally:
@@ -544,18 +565,60 @@ def answer_of(run, brain, shape, ratio, note, model, attached):
     ]
 
 
+def png_checked(data):
+    """Hold a PNG to what this kind reads before the shared png.py unpacks
+    it: one header (png.py takes the last), within the size a JPEG may be,
+    and pixels that unpack to exactly what that header says, unpacked no
+    further than that. The chunks are walked as png.py walks them. (The
+    shared png.py gets the same when the other kinds move to its contract.)"""
+    at, heads, idat = 8, [], []
+    while at + 8 <= len(data):
+        length, name = int.from_bytes(data[at:at + 4], "big"), data[at + 4:at + 8]
+        body = data[at + 8:at + 8 + length]
+        if len(body) != length:
+            raise png.NotPicture("the PNG is cut short")
+        if not heads and name != b"IHDR":
+            raise png.NotPicture("the PNG does not start with its header")
+        at += 12 + length
+        if name == b"IHDR":
+            heads.append(body)
+        elif name == b"IDAT":
+            idat.append(body)
+        elif name == b"IEND":
+            break
+    if not heads:
+        raise png.NotPicture("the PNG has no header")
+    if len(heads) > 1:
+        raise png.NotPicture("the PNG has more than one header")
+    if len(heads[0]) != 13:
+        raise png.NotPicture("the PNG's header is damaged")
+    width, height = int.from_bytes(heads[0][0:4], "big"), int.from_bytes(heads[0][4:8], "big")
+    depth, colour = heads[0][8], heads[0][9]
+    if width > jpeg.LONGEST_SIDE or height > jpeg.LONGEST_SIDE or width * height > jpeg.MOST_PIXELS:
+        raise png.NotPicture(f"a PNG of {width} by {height} is not read here: at most "
+                             f"{jpeg.LONGEST_SIDE} pixels a side and {jpeg.MOST_PIXELS >> 20} megapixels")
+    if colour not in png.CHANNELS or depth not in (8, 16) or (colour == 3 and depth != 8):
+        raise png.NotPicture(f"PNGs of {depth} bits in colour type {colour} are not read here")
+    if heads[0][12]:
+        raise png.NotPicture("interlaced PNGs are not read here")
+    size = height * (width * png.CHANNELS[colour] * depth // 8 + 1)
+    unpack = zlib.decompressobj()
+    try:
+        raw = unpack.decompress(b"".join(idat), size + 1)
+    except zlib.error as e:
+        raise png.NotPicture(f"the PNG's pixels are damaged ({e})")
+    if len(raw) > size:
+        raise png.NotPicture("the PNG's pixels unpack to more than its header says")
+    if len(raw) < size or not unpack.eof:
+        raise png.NotPicture("the PNG has fewer pixels than its header says")
+
+
 def picture_of(data):
     """(width, height, RGBA) of the file agy saved: JPEG, or PNG. A PNG is
-    held to the size a JPEG is (the shared png.py allows more) before it is
-    unpacked."""
+    held to what this kind reads (`png_checked`) before it is unpacked."""
     try:
         if data.startswith(png.SIGNATURE):
-            width, height = int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big")
-            if data[12:16] != b"IHDR" or width > jpeg.LONGEST_SIDE or height > jpeg.LONGEST_SIDE \
-                    or width * height > jpeg.MOST_PIXELS:
-                raise png.NotPicture(f"a PNG of {width} by {height} is not read here: at most "
-                                     f"{jpeg.LONGEST_SIDE} pixels a side and "
-                                     f"{jpeg.MOST_PIXELS >> 20} megapixels")
+            png_checked(data)
             try:
                 return png.decode(data)
             except png.NotPicture:
