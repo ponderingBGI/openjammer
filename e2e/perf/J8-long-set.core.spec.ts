@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { loadCoreFixture, needsPageCore } from '../journeys/coreSupport';
+import { askEngine, editsSaved, engineTrackCount, loadCoreFixture, needsPageCore, playheadDisplay, songBound } from '../journeys/coreSupport';
 import { expectAtMost, PERF_BUDGETS, traceFrames, type FrameStats } from './tracing';
 
 interface PerfSummary {
@@ -31,12 +31,17 @@ const CORE_CEILINGS = {
 } as const;
 
 /*
+ * How long the engine in the page may take to hold the hundred-track song
+ * once the arrangement shows it: as long as the other core fixtures are given
+ * (`loadCoreFixture`). A hundred bare tracks are built in about 4 s.
+ */
+const BUILD_CEILING_MS = 30_000;
+
+/*
  * J8 on the new core, in a page. The arrangement is the same page; the song
- * behind it is the engine's. The engine in a page takes minutes to build a
- * hundred tracks (each patch edit costs more the larger the patch is, on the
- * audio thread), so the interaction budgets are measured on the page without
- * waiting for it, and the playhead phase, which needs the engine to play the
- * song, is the product gap below.
+ * behind it is the engine's. The interaction budgets are measured on the
+ * page without waiting for the engine; the playhead phase waits until the
+ * engine holds every track, then plays the song.
  */
 needsPageCore();
 
@@ -139,17 +144,37 @@ test.describe('@perf J8 Long Set on the core', () => {
         }
     });
 
-    test('the engine in the page builds the hundred-track song and plays it, the playhead within budget', async ({ page }) => {
-        test.fixme(true, 'Product gap: the engine in a page builds tracks ever slower as the patch grows (10 tracks 1.2 s, the next 30 10.6 s, the next 60 67 s), on the audio thread: a hundred-track song is not playable in minutes');
+    test('the engine in the page builds the hundred-track song and plays it, the playhead moving', async ({ page }, testInfo) => {
+        test.fixme(true, 'Product gap: the song of a hundred tracks is 43,402 ops (40,000 notes, 1,600 clips); the page sends them one round trip each, and each costs the engine in a page the whole song (it checks and copies the song, and rebuilds what it plays, on the audio thread). Measured 2026-12-11: the engine held 3,372 song lines after 10 s and 10,631 after 113 s, the rate falling from about 340 to 50 lines a second; the tracks\' patch edits, cheap now, wait behind them. The song is held in about half an hour, not in seconds');
         test.setTimeout(180_000);
-        await loadCoreFixture(page, 'hundredTracks');
+        await loadCoreFixture(page, 'hundredTracks', { bound: false });
+        // The arrangement shows the song at once; the engine is sent the song, then
+        // each track's nodes, after.
+        const started = Date.now();
+        await expect.poll(() => songBound(page), { timeout: BUILD_CEILING_MS, message: `the engine did not hold the hundred tracks within ${BUILD_CEILING_MS} ms` }).toBe(true);
+        const builtMs = Date.now() - started;
+        await editsSaved(page);
+        expect(await engineTrackCount(page)).toBe(100);
+        testInfo.annotations.push({ type: 'built', description: `the engine held the hundred tracks ${builtMs} ms after the arrangement showed them` });
+
+        const transport = page.getByRole('group', { name: 'Transport' });
         await page.locator('.arrangement-scroll').evaluate((element) => { element.scrollTop = element.scrollHeight * 0.55; });
+        const parked = await playheadDisplay(page);
         const playhead = await traceFrames(page, join(RESULTS_DIR, 'traces-core', 'playhead.json'), async () => {
-            await page.getByRole('group', { name: 'Transport' }).getByRole('button', { name: 'Play', exact: true }).click();
-            await expect(page.getByRole('group', { name: 'Transport' }).getByRole('button', { name: 'Pause', exact: true })).toBeVisible();
+            await transport.getByRole('button', { name: 'Play', exact: true }).click();
+            await expect(transport.getByRole('button', { name: 'Pause', exact: true })).toBeVisible();
+            // Within two beats of the song's tempo the pill must move on.
+            await expect.poll(() => playheadDisplay(page), { timeout: 3_000, message: 'the playhead did not advance' }).not.toBe(parked);
+            expect((await askEngine(page, 'transport')).join(' ')).toMatch(/\bplaying\b/);
+            // The phase the trace measures: five seconds of the song rolling.
             await page.waitForTimeout(5_000);
-            await page.getByRole('group', { name: 'Transport' }).getByRole('button', { name: 'Pause', exact: true }).click();
+            await transport.getByRole('button', { name: 'Pause', exact: true }).click();
         });
+        await expect(transport.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
+        const stoppedAt = await playheadDisplay(page);
+        expect(stoppedAt, 'the playhead moved on over the five seconds').not.toBe(parked);
+        testInfo.annotations.push({ type: 'played', description: `playhead ${parked} -> ${stoppedAt}; frames=${playhead.stats.frameCount}, p95=${playhead.stats.p95Ms}ms, dropped=${playhead.stats.droppedFrames}` });
+        expect(playhead.stats.frameCount, 'the playhead phase traced its frames').toBeGreaterThan(1);
         expectAtMost(playhead.stats.droppedFrames, 'playheadDroppedFrames', `playhead: frames=${playhead.stats.frameCount}, dropped=${playhead.stats.droppedFrames}`);
     });
 });
