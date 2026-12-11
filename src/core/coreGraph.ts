@@ -72,7 +72,7 @@ import {
     type CoreModel,
     type CoreOverlay,
 } from './projection';
-import { parseOp, quoteText, splitRef } from './protocol';
+import { isOpLine, parseOp, quoteText, songOpGroups, splitRef } from './protocol';
 import { changedSince, describeThing, keepOnly, noteHolds, noteTaken, settle, touchedBy, unreadSince, unsettled, type GuardModel } from './coreUndoGuard';
 import {
     dropLeadLines,
@@ -744,22 +744,69 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         }
     };
 
-    /** One line at a time: what the engine takes is kept, what it refuses is said. */
+    /**
+     * One line at a time: what the engine takes is kept, what it refuses is
+     * said. A run of song ops (an imported song: thousands of notes) is asked
+     * for in `song ops` requests of many, each all or none; a request the
+     * engine refuses is asked for again one op at a time, so that each op it
+     * refuses is said and the others are kept.
+     */
     const editEach = async (item: Item, lines: string[], refused: NonNullable<Item['each']>) => {
         const applied: string[] = [];
         let undo: string[] = [];
-        for (const [index, line] of lines.entries()) {
-            const answer = await session.edit([line], (one, back) => taken(item, one, back));
-            if (detached) break;
+        /** Ask for one line; false once nothing more is to be asked. */
+        const one = async (line: string, index: number): Promise<boolean> => {
+            const answer = await session.edit([line], (said, back) => taken(item, said, back));
+            if (detached) return false;
             if (answer.ok) {
                 applied.push(line);
                 undo = [...answer.undo, ...undo];
             } else if (answer.gone) {
                 for (const rest of lines.slice(index)) refused.push({ line: rest, why: 'the connection to the engine went away' });
-                break;
+                return false;
             } else {
                 refused.push({ line, why: answer.reasons.join('; ') || 'the engine refused it' });
             }
+            return true;
+        };
+        const songOp = (line: string) => line.startsWith('song ') && isOpLine(line.slice('song '.length));
+        let index = 0;
+        while (index < lines.length) {
+            let end = index;
+            while (end < lines.length && songOp(lines[end]!)) end++;
+            if (end - index < 2) {
+                if (!(await one(lines[index]!, index))) break;
+                index++;
+                continue;
+            }
+            let going = true;
+            for (const group of songOpGroups(lines.slice(index, end).map((line) => line.slice('song '.length)))) {
+                const answer = await session.songOps(group, (said, back) => taken(item, said, back));
+                if (detached) {
+                    going = false;
+                    break;
+                }
+                if (answer.ok) {
+                    applied.push(...group.map((op) => `song ${op}`));
+                    undo = [...answer.undo, ...undo];
+                } else if (answer.gone) {
+                    // Asked for and gone: what of the group was taken is not known.
+                    for (const rest of lines.slice(index)) refused.push({ line: rest, why: 'the connection to the engine went away' });
+                    going = false;
+                    break;
+                } else {
+                    for (const [at, op] of group.entries()) {
+                        if (!(await one(`song ${op}`, index + at))) {
+                            going = false;
+                            break;
+                        }
+                    }
+                    if (!going) break;
+                }
+                index += group.length;
+            }
+            if (!going) break;
+            index = end;
         }
         item.lines = applied;
         item.taken?.push(...applied);

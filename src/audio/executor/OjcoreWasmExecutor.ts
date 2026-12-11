@@ -92,6 +92,10 @@ const WORKLET_BLOCK_SIZE = 128;
  *  before we read the cached peak (the worklet meters continuously). */
 const PROBE_SETTLE_MS = 80;
 
+/** The longest a Play pressed before `ready` waits for the default voices asked
+ *  for at `ready` (the same bound a sample load waits for its reply). */
+const VOICES_BEFORE_START_MS = 2000;
+
 /**
  * One-time-per-session, non-focus-stealing "whisper" when the browser engine
  * can't start at all. NEVER a modal and NEVER a toast storm: a single calm sonner
@@ -143,6 +147,22 @@ export class OjcoreWasmExecutor implements Executor {
     private ready = false;
     /** Graphs requested before the worklet was ready are coalesced to the last. */
     private pendingGraph: OjGraph | null = null;
+    /**
+     * A preview started before the worklet was ready (Play pressed while the
+     * engine's wasm still compiles): started once it is, with the latest song.
+     * Dropped, it left the transport waiting for an answer that never came.
+     */
+    private pendingStart: { playback: ArrangementPlayback; startSample: number; options: ArrangementStartOptions } | null = null;
+    /**
+     * The default voices asked for at `ready` whose `sample-stored` reply has not
+     * come back, while a start waits for them. A start replaces `reverseIndex`
+     * with the song's meters, and the replies are addressed by the canvas graph's
+     * node numbers, so a start before them would lose the voices. A start waits
+     * for them, as a Play pressed a moment after `ready` would have, and at most
+     * {@link VOICES_BEFORE_START_MS}.
+     */
+    private voicesBeforeStart: Set<string> | null = null;
+    private voicesBeforeStartTimer: ReturnType<typeof setTimeout> | null = null;
     /** Last audio IR sent/queued; canvas-only state must never repush audio. */
     private lastPushedGraph: string | null = null;
     private index: NodeIdxMap = new Map();
@@ -313,6 +333,12 @@ export class OjcoreWasmExecutor implements Executor {
                     // Now that the worklet can receive PCM, give instrument nodes
                     // their built-in default voice (was a no-op while not ready).
                     this.loadDefaultInstrumentVoices();
+                    if (this.pendingStart && this.pendingDefaultVoiceNodes.size > 0) {
+                        this.voicesBeforeStart = new Set(this.pendingDefaultVoiceNodes);
+                        this.voicesBeforeStartTimer = setTimeout(() => this.startPending(), VOICES_BEFORE_START_MS);
+                    } else {
+                        this.startPending();
+                    }
                     break;
                 case 'graph-ack':
                     // Invariant #4a: badge the nodes that degraded to a passthrough
@@ -434,6 +460,10 @@ export class OjcoreWasmExecutor implements Executor {
         this.ready = false;
         this.lastPushedGraph = null;
         this.pendingGraph = null;
+        this.pendingStart = null;
+        if (this.voicesBeforeStartTimer !== null) clearTimeout(this.voicesBeforeStartTimer);
+        this.voicesBeforeStartTimer = null;
+        this.voicesBeforeStart = null;
         this.transportCallbacks.clear();
         this.liveNoteCallbacks.clear();
         this.signalCallbacks.clear();
@@ -653,6 +683,7 @@ export class OjcoreWasmExecutor implements Executor {
         }
         // Re-emit + push so the bound AssetRef reaches the worklet's recompile.
         this.pushGraph();
+        if (this.voicesBeforeStart?.delete(nodeId) && this.voicesBeforeStart.size === 0) this.startPending();
         const resolve = this.sampleLoadResolvers.get(nodeId);
         if (resolve) {
             this.sampleLoadResolvers.delete(nodeId);
@@ -819,9 +850,23 @@ export class OjcoreWasmExecutor implements Executor {
         this.node.port.postMessage({ type: 'load_timeline', bytes: bytes.timeline }, [bytes.timeline.buffer]);
     }
 
+    /** Start the preview kept while the worklet warmed up, if it is still wanted. */
+    private startPending(): void {
+        if (this.voicesBeforeStartTimer !== null) clearTimeout(this.voicesBeforeStartTimer);
+        this.voicesBeforeStartTimer = null;
+        this.voicesBeforeStart = null;
+        if (!this.pendingStart) return;
+        const { playback, startSample, options } = this.pendingStart;
+        this.pendingStart = null;
+        this.startArrangementPreview(playback, startSample, options);
+    }
+
     startArrangementPreview(playback: ArrangementPlayback, startSample: number, options: ArrangementStartOptions = {}): void {
+        if (!this.node || !this.ready || this.voicesBeforeStart) {
+            this.pendingStart = { playback, startSample, options };
+            return;
+        }
         this.publishArrangement(playback);
-        if (!this.node || !this.ready) return;
         if (startSample > 0) this.send({ Seek: { samples: Math.round(startSample) } });
         for (const [flag, on] of [[0, options.loop], [1, options.punch], [3, options.click], [4, options.countIn], [2, options.record]] as const) {
             if (on !== undefined) this.send({ TransportSet: { flag, on } });
@@ -830,10 +875,15 @@ export class OjcoreWasmExecutor implements Executor {
     }
 
     updateArrangementPreview(playback: ArrangementPlayback): void {
+        if (this.pendingStart) {
+            this.pendingStart = { ...this.pendingStart, playback };
+            return;
+        }
         this.publishArrangement(playback);
     }
 
     stopArrangementPreview(): void {
+        this.pendingStart = null;
         this.send('TransportPause');
         if (this.ready && this.node) this.resync();
     }
@@ -860,16 +910,27 @@ export class OjcoreWasmExecutor implements Executor {
     }
 
     seekArrangement(samples: number): void {
+        // A Play still waiting to start starts from here instead.
+        if (this.pendingStart) {
+            this.pendingStart = { ...this.pendingStart, startSample: Math.max(0, samples) };
+            return;
+        }
         this.send({ Seek: { samples: Math.max(0, Math.round(samples)) } });
     }
 
-    setArrangementLoop(on: boolean): void {
-        this.send({ TransportSet: { flag: 0, on } });
+    /** A transport switch: sent now, or kept in the Play still waiting to start. */
+    private setTransportOption(flag: 0 | 1 | 3 | 4, key: 'loop' | 'punch' | 'click' | 'countIn', on: boolean): void {
+        if (this.pendingStart) {
+            this.pendingStart = { ...this.pendingStart, options: { ...this.pendingStart.options, [key]: on } };
+            return;
+        }
+        this.send({ TransportSet: { flag, on } });
     }
 
-    setArrangementPunch(on: boolean): void { this.send({ TransportSet: { flag: 1, on } }); }
-    setArrangementClick(on: boolean): void { this.send({ TransportSet: { flag: 3, on } }); }
-    setArrangementCountIn(on: boolean): void { this.send({ TransportSet: { flag: 4, on } }); }
+    setArrangementLoop(on: boolean): void { this.setTransportOption(0, 'loop', on); }
+    setArrangementPunch(on: boolean): void { this.setTransportOption(1, 'punch', on); }
+    setArrangementClick(on: boolean): void { this.setTransportOption(3, 'click', on); }
+    setArrangementCountIn(on: boolean): void { this.setTransportOption(4, 'countIn', on); }
 
     // --- Note / control input ---------------------------------------------
 

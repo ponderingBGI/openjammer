@@ -2697,6 +2697,7 @@ fn a_page_talks_to_a_served_patch_over_websocket() {
     let mut page = Page::open(address, address).unwrap();
     page.say(&format!("hello oj 1 {word}"));
     assert_eq!(page.answer(), ["ok oj 1"]);
+    // An answer of several lines comes as one text message a line.
     page.say("set lfo.rate 3");
     assert_eq!(
         page.answer(),

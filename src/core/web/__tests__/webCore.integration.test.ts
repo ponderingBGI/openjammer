@@ -253,6 +253,32 @@ describe.skipIf(skip)('the engine in a page', () => {
         expect(kept.flatMap((k) => k.song ?? []).some((op) => / clip track="bass"/.test(op))).toBe(true);
     });
 
+    it('reads a kept song that does not load whole in requests of many, leaving out only the op it refuses', async () => {
+        const bundle = await (staged ??= loadBundle('staged:/', 'wobble', files));
+        const engine = new WebEngine(bundle.engine);
+        expect(engine.loadKinds(bundle.kinds)).toEqual([]);
+        const asked: string[] = [];
+        const say = engine.say.bind(engine);
+        engine.say = (line: string) => {
+            // The song's edits, not the question that reads it back.
+            if (line.startsWith('song ')) asked.push(line.slice(0, 12));
+            return say(line);
+        };
+        const notes = Array.from({ length: 5000 }, (_, i) => `node m.n${i} note of="m" at=${i * 10} len=5 key=${40 + (i % 40)}`);
+        // An op that no longer applies, in the second request of the two the rest takes.
+        notes.splice(4500, 0, 'del gone');
+        const song = ['node song song ppq=960', 'node bass track', 'node m midi len=96000', ...notes, 'node c clip track="bass" source="m" len=96000'];
+        const booted = bootProject(engine, { patch: bundle.patch, song: song.join('\n') }, 'page-a', RATE);
+        expect(booted.problems).toEqual(['1 kept edit of the song could not be read']);
+        const held = snapshotOf(engine).song;
+        expect(held).toContain('node m.n4999 note');
+        expect(held).toContain('node c clip track="bass"');
+        // Whole (refused), the first group taken, the second refused and then asked op by op.
+        const second = song.length - 4096;
+        expect(asked).toHaveLength(1 + 1 + 1 + second);
+        expect(asked.slice(0, 3)).toEqual(['song load\nno', 'song ops nod', 'song ops nod']);
+    });
+
     it('keeps every edit in a log that brings the patch and its layout back in a new engine', async () => {
         const { engine, session, kept } = await start();
         expect((await session.edit(['set osc.level 0.1'])).ok).toBe(true);

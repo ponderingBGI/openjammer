@@ -466,13 +466,13 @@ export async function locationsOf(page: Page): Promise<Array<{ id?: string; name
 /**
  * Stub the engine transport confirmations.
  *
- * MUST be called before `bootApp`. Headless Chromium runs the real wasm
- * worklet, but nothing downstream of it ever returns a TransportFrame, so the
- * store honestly refuses to claim it is playing ("The audio engine did not
- * acknowledge the transport command"). That is correct product behaviour and
- * useless as a test fixture, so — exactly as `e2e/timeline-preview.spec.ts`
- * already does — we mirror the frames a live W3 worklet would send. Anything
- * asserting isPlaying needs this; nothing else does.
+ * MUST be called before `bootApp`. Whether the real worklet answers depends on
+ * the browser and on the machine having a sound output, and its ticks follow a
+ * real audio clock. So — exactly as `e2e/timeline-preview.spec.ts` already
+ * does — we mirror the frames a live W3 worklet would send, and hide the real
+ * worklet's own transport frames, so the page hears one engine. The commands
+ * still reach the real worklet. `e2e/engine-real.spec.ts` covers the real
+ * return path. Anything asserting isPlaying needs this; nothing else does.
  *
  * `samplesPerFrame` is how fast the stub engine runs. The default matches
  * `timeline-preview.spec.ts`; raise it to reach the end of a song quickly.
@@ -492,7 +492,16 @@ export async function installEngineProbe(page: Page, options: { samplesPerFrame?
                 if (args[1] !== 'ojcore-processor') return;
                 const port = this.port;
                 port.addEventListener('message', (event: MessageEvent) => {
-                    if ((event.data as { type?: string })?.type === 'ready') w.__ojWorkletReady = true;
+                    const type = (event.data as { type?: string })?.type;
+                    if (type === 'ready') w.__ojWorkletReady = true;
+                    // The stub is the transport's only voice. Where the real
+                    // worklet renders (Chromium; Firefox with a sound server),
+                    // it answers too, and its "heard the flags, still stopped"
+                    // frame can land after the stub's instant `motion: 1`. That
+                    // frame stops the store, which then ignores every later one.
+                    // The real frames are trusted; the stub's are dispatched.
+                    // This listener is added before the executor's `onmessage`.
+                    if (type === 'transport' && event.isTrusted) event.stopImmediatePropagation();
                 });
                 port.start();
                 const originalPost = port.postMessage.bind(port);

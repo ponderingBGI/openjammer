@@ -12,12 +12,12 @@ import { setSongTransportDriver, useArrangementStore } from '../../store/arrange
 import { useHistoryStore } from '../../store/historyStore';
 import { normalizeArrangement } from '../../song/normalize';
 import { buildTempoMap, tickToSample } from '../../song/tempoMap';
-import type { Arrangement } from '../../song/types';
+import type { Arrangement, MidiSource } from '../../song/types';
 import { trackParamsRevision } from '../../song/automation';
 import type { CoreAnswer, CoreSession } from '../CoreSession';
 import { attachCoreSong, songBeingRead } from '../coreSong';
 import { EditLog, songEditsSent } from '../coreSongQueue';
-import { applyOp, docFromLines, emptyDoc, parseOp, type CoreDoc } from '../protocol';
+import { SONG_OPS_MOST, applyOp, docFromLines, emptyDoc, parseOp, songOpsRequest, splitSongOps, type CoreDoc } from '../protocol';
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 const OK: CoreAnswer = { ok: true, lines: [], reasons: [] };
@@ -58,6 +58,12 @@ class HeldSession {
             return Promise.resolve(OK);
         }
         return new Promise((answer) => this.requests.push({ line, answer }));
+    }
+
+    /** Song ops, asked as the one request the session makes of them, and answered as the test says. */
+    async songOps(ops: readonly string[]): Promise<{ ok: boolean; undo: string[]; reasons: string[] }> {
+        const answer = await this.request(songOpsRequest(ops));
+        return { ok: answer.ok, undo: answer.lines.filter((l) => l.head === 'undo').map((l) => `song ${l.rest}`), reasons: answer.reasons };
     }
 
     /** Patch edits asked, each as its ops. */
@@ -179,6 +185,32 @@ describe('the arrangement following a core session', () => {
         expect(arr.tracks.find((t) => t.id === 't')?.clips[0]?.startTick).toBe(1920);
     });
 
+    it('sends a change of thousands of ops as a few song ops requests, and says the op a refused one names', async () => {
+        const session = new HeldSession();
+        attach(session);
+        session.giveSong(SONG);
+        await flush();
+        const arr = useArrangementStore.getState().arrangement!;
+        const source = arr.sources!['m'] as MidiSource;
+        // A source of six thousand notes more: an import, a paste of a long part.
+        const notes = Array.from({ length: 6000 }, (_, i) => ({ id: `n${i}`, tick: i * 10, durTick: 5, pitch: 40 + (i % 40), vel: 90 }));
+        useArrangementStore.getState().setArrangement({ ...arr, sources: { ...arr.sources, m: { ...source, notes: [...source.notes, ...notes] } } }, { preserveHistory: true });
+        await flush();
+        // Asked one request at a time, each all or none: the first is on its way.
+        expect(session.requests).toHaveLength(1);
+        const first = session.requests[0]!.line;
+        expect(first.startsWith('song ops node ')).toBe(true);
+        expect(splitSongOps(first.slice('song ops '.length))).toHaveLength(SONG_OPS_MOST);
+        session.requests[0]!.answer(OK);
+        await flush();
+        const second = session.requests[1]!.line;
+        expect(splitSongOps(second.slice('song ops '.length)).length).toBeGreaterThanOrEqual(6000 - SONG_OPS_MOST);
+        const refusals = songEditsSent();
+        session.requests[1]!.answer({ ok: false, lines: [], reasons: ["op 7 of 1904 ('node m.n4102 note'): no room"] });
+        expect(await refusals).toEqual(["The song refused an edit: op 7 of 1904 ('node m.n4102 note'): no room"]);
+        expect(session.requests).toHaveLength(2);
+    });
+
     it('rewires the instrument of a track whose name once read as another\'s id', async () => {
         // `bass_5f1` is what the page writes for `bass_1`; `bass_1` was written beside it, and is `bass_1~2` here.
         const session = new HeldSession();
@@ -200,8 +232,10 @@ describe('the arrangement following a core session', () => {
         // The first track is deleted here; the second keeps its id.
         store.apply({ kind: 'removeTrack', trackId: 'bass_1' });
         await flush();
-        expect(session.requests.map((r) => r.line)).toEqual(['song del bass_5f1']);
+        // The ops of one change go as one request, all or none.
+        expect(session.requests.map((r) => r.line)).toEqual(['song ops del bass_5f1; set bass_1.order 0']);
         session.tell('del bass_5f1');
+        session.tell('set bass_1.order 0');
         session.requests[0]!.answer(OK);
         await flush();
         expect(useArrangementStore.getState().arrangement?.tracks.map((t) => t.id)).toEqual(['bass_1~2']);

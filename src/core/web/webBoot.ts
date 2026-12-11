@@ -9,6 +9,7 @@
  * Pure: the AudioWorklet runs it, and so do the tests, on the same engine.
  */
 
+import { songOpGroups, songOpsRequest } from '../protocol';
 import type { Engine } from './webDoor';
 import { stampsOf, type Stamped } from './webLog';
 
@@ -77,8 +78,9 @@ const said = (answer: string, word: string) =>
 
 /**
  * Load the song: whole, or, when the engine cannot read it whole (an op that
- * no longer applies), op by op, leaving out those it refuses. The ops it
- * says it took are returned, to keep.
+ * no longer applies), in `song ops` requests of many, and a request it
+ * refuses op by op, leaving out those it refuses. The ops it says it took
+ * are returned, to keep.
  */
 function loadSong(engine: Engine, ops: readonly string[], problems: string[]): string[] {
     if (!ops.length) return [];
@@ -89,10 +91,16 @@ function loadSong(engine: Engine, ops: readonly string[], problems: string[]): s
     }
     let dropped = 0;
     const taken: string[] = [];
-    for (const op of ops) {
-        if (!op.trim() || op.trim().startsWith('#')) continue;
-        if (ok(engine.say(`song ${op}`))) taken.push(op);
-        else dropped++;
+    const real = ops.map((op) => op.trim()).filter((op) => op && !op.startsWith('#'));
+    for (const group of songOpGroups(real)) {
+        if (group.length > 1 && ok(engine.say(songOpsRequest(group)))) {
+            taken.push(...group);
+            continue;
+        }
+        for (const op of group) {
+            if (ok(engine.say(`song ${op}`))) taken.push(op);
+            else dropped++;
+        }
     }
     if (dropped) problems.push(`${dropped} kept edit${dropped === 1 ? '' : 's'} of the song could not be read`);
     return taken;

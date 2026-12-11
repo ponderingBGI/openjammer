@@ -51,7 +51,7 @@ import { setSongTransportDriver, songTransportDriven, useArrangementStore, type 
 import { buildTempoMap, tickToSample } from '../song/tempoMap';
 import type { Arrangement, ArrangementClip, ArrangementTrack, AudioSource, AutomationLane, ClipFade, FadeShape, Location, LocationKind, MidiSource, Source } from '../song/types';
 import type { CoreAnswer, CoreSession } from './CoreSession';
-import { cloneDoc, emptyDoc, formatNumber, parseConst, quoteText, splitRef, type CoreConst, type CoreDoc, type CoreNode } from './protocol';
+import { cloneDoc, emptyDoc, formatNumber, parseConst, quoteText, songOpGroups, splitRef, type CoreConst, type CoreDoc, type CoreNode } from './protocol';
 import { firstTransport, isRolling, parseTransportLine, TRANSPORT_KIND, type CoreTransportStatus } from './coreTransport';
 import { useCoreRuntime } from './coreRuntime';
 import { EditLog, setSongQueue } from './coreSongQueue';
@@ -266,13 +266,6 @@ export interface SongContext {
     timeSignature?: [number, number];
 }
 
-/** The instrument a track's node plays: the node its `notes` output is wired to, if any. */
-export function trackInstrument(patch: CoreDoc, trackId: string, names?: SongNames): string | null {
-    const from = `${songId(trackId, names)}.notes`;
-    for (const [to, wire] of patch.wires) if (wire === from) return splitRef(to)[0];
-    return null;
-}
-
 /**
  * The arrangement a song holds, for the page to show and edit. A track's
  * `ref` is the instrument its `timeline.track` node is wired to, and the
@@ -320,10 +313,10 @@ export function arrangementFromSong(song: CoreDoc, context: SongContext, keep?: 
         source.notes.push({ id: idOf(note.id), tick: note.at, durTick: num(note.n, 'len', 240), pitch: note.key, vel: num(note.n, 'vel', 100) });
     }
     const instruments = new Set<string>();
+    const leads = trackLeads(context.patch);
     const tracks: Array<ArrangementTrack & { order: number }> = of('track').map(([id, n]) => {
         const trackId = idOf(id);
-        // A track that records sound shows its recorder: it is an audio track.
-        const instrument = trackRecorder(context.patch, id) ?? trackInstrument(context.patch, trackId, names);
+        const instrument = leads(id);
         if (instrument) instruments.add(instrument);
         const track: ArrangementTrack & { order: number } = { id: trackId, ref: instrument ?? trackId, clips: [], order: num(n, 'order', 0) };
         const name = text(n, 'name');
@@ -386,16 +379,57 @@ export function arrangementFromSong(song: CoreDoc, context: SongContext, keep?: 
         tempoBpm: context.tempoBpm ?? 120,
         ppq: head ? num(head, 'ppq', PPQ) : PPQ,
         timeSignature: context.timeSignature ?? [4, 4],
-        graph: {
-            nodes: [...instruments].map((ref) => ({ ref, type: context.patch.nodes.get(ref)?.kind ?? ref })),
-            connections: [],
-        },
+        graph: instrumentGraph(instruments, context.patch),
         tracks: tracks.map(({ order: _order, ...track }) => track),
     };
     const all: Source[] = [...sources.values(), ...sounds.values()];
     if (all.length) arr.sources = Object.fromEntries(all.map((source) => [source.id, source]));
     if (locations.length) arr.locations = locations;
     return arr;
+}
+
+/**
+ * What each track of a song leads to in `patch`, by its song node id: the
+ * recorder its `start` leads to (a track that records sound shows its
+ * recorder: it is an audio track, see {@link trackRecorder}), else the
+ * instrument its `notes` output is wired to. The wires are read once for
+ * all the tracks.
+ */
+function trackLeads(patch: CoreDoc): (node: string) => string | null {
+    const notes = new Map<string, string>();
+    const starts = new Map<string, string>();
+    for (const [to, from] of patch.wires) {
+        const [target, port] = splitRef(to);
+        if (!notes.has(from)) notes.set(from, target);
+        if (port === 'start' && !starts.has(from) && patch.nodes.get(target)?.kind === RECORDER_KIND) starts.set(from, target);
+    }
+    return (node) => starts.get(`${node}.start`) ?? notes.get(`${node}.notes`) ?? null;
+}
+
+/** The arrangement's graph: the instruments its tracks lead to. */
+function instrumentGraph(instruments: Iterable<string>, patch: CoreDoc): Arrangement['graph'] {
+    return { nodes: [...instruments].map((ref) => ({ ref, type: patch.nodes.get(ref)?.kind ?? ref })), connections: [] };
+}
+
+/**
+ * The tracks' refs (by arrangement id) and the graph {@link arrangementFromSong}
+ * reads from `song` and `patch`, reading only the tracks: what a change of
+ * the patch can change. `names` are the song's own (see {@link songNames}),
+ * as the song followed has them.
+ */
+export function trackBindings(song: CoreDoc, patch: CoreDoc, names: SongNames): { refs: Map<string | undefined, string>; graph: Arrangement['graph'] } {
+    const ids = songIds(names);
+    const leads = trackLeads(patch);
+    const instruments = new Set<string>();
+    const refs = new Map<string | undefined, string>();
+    for (const [id, n] of song.nodes) {
+        if (n.kind !== 'track') continue;
+        const trackId = ids.get(id) ?? arrangementId(id);
+        const instrument = leads(id);
+        if (instrument) instruments.add(instrument);
+        refs.set(trackId, instrument ?? trackId);
+    }
+    return { refs, graph: instrumentGraph(instruments, patch) };
 }
 
 // ---- what the arrangement does not show -------------------------------------------
@@ -943,16 +977,22 @@ export function attachCoreSong(session: CoreSession): () => void {
         if (!disposed && inflight === 0 && !sameSong(session.song, sent)) adopt();
     };
 
-    // Each op is counted until its own answer comes: another client's op,
-    // told while ours wait, answers none of ours.
-    const say = (line: string) => {
+    // Each request is counted until its own answer comes: another client's
+    // op, told while ours wait, answers none of ours. Many ops go as few
+    // `song ops` requests as their bound allows, each taken all or none: a
+    // song of tens of thousands of ops reaches the engine in a dozen.
+    const say = (line: string) => sayGroup([line]);
+    const sayAll = (lines: readonly string[]) => {
+        for (const group of songOpGroups(lines)) sayGroup(group);
+    };
+    const sayGroup = (ops: readonly string[]) => {
         inflight += 1;
         const at = edits.queue();
         queue = queue.then(async () => {
             if (disposed) return;
-            const answer = await session.request(`song ${line}`);
+            const answer = await session.songOps(ops);
             inflight = Math.max(0, inflight - 1);
-            const why = answer.ok ? undefined : `The song refused an edit: ${answer.reasons.join('; ') || line}`;
+            const why = answer.ok ? undefined : `The song refused an edit: ${answer.reasons.join('; ') || ops.join('; ')}`;
             edits.answer(at, why);
             if (disposed) return;
             if (why) useArrangementStore.setState({ transportError: why });
@@ -1034,7 +1074,7 @@ export function attachCoreSong(session: CoreSession): () => void {
         const want = keepGains(keepHidden(songFromArrangement(arr, names, songHeader(sent), hiddenNodes(sent).keys()), sent), sent);
         const lines = songOps(sent, want);
         follow(want, names);
-        for (const line of lines) say(line);
+        sayAll(lines);
         const made = trackPatchLines(arr, session.patch, asked, names);
         for (const id of made.tracks) asked.add(id);
         // A change of a track's mix, or of a lane of its gain or pan, is heard through its strip.
@@ -1124,22 +1164,30 @@ export function attachCoreSong(session: CoreSession): () => void {
     const refreshBindings = () => {
         const arr = store.getState().arrangement;
         if (!arr || !loaded) return;
-        // By the ids the page holds: a node that once stood beside another keeps its own.
-        const next = arrangementFromSong(sent, context(), followedNames());
-        const refs = new Map(next.tracks.map((track) => [track.id, track.ref]));
+        // By the ids the page holds: a node that once stood beside another
+        // keeps its own. Only the tracks are read: a song of forty thousand
+        // notes is not read again for each op of the patch.
+        const next = trackBindings(sent, session.patch, followedNames());
+        const refs = next.refs;
         const changed = arr.tracks.some((track) => refs.has(track.id) && refs.get(track.id) !== track.ref)
             || next.graph.nodes.map((n) => `${n.ref}:${n.type}`).join() !== arr.graph.nodes.map((n) => `${n.ref}:${n.type}`).join();
         if (!changed) return;
         adopting = true;
         try {
-            const tracks = arr.tracks.map((track) => ({ ...track, ref: refs.get(track.id) ?? track.ref }));
+            // A track whose ref stays is the same object: what shows it is not drawn again.
+            const tracks = arr.tracks.map((track) => {
+                const ref = refs.get(track.id) ?? track.ref;
+                return ref === track.ref ? track : { ...track, ref };
+            });
             // A lane of a track's gain or pan is addressed by the track's ref, which follows its instrument.
             const lanes = laneRefsToFollow({ ...arr, tracks });
+            const moved = (track: ArrangementTrack) => track.automation?.some((lane) => lane.id && lanes.has(lane.id));
+            // Only refs and the graph change: the arrangement is taken as it is, not normalized again.
             store.getState().adoptArrangement({
                 ...arr,
                 graph: next.graph,
-                tracks: lanes.size ? tracks.map((track) => (track.automation ? { ...track, automation: track.automation.map((lane) => (lane.id && lanes.has(lane.id) ? { ...lane, ref: lanes.get(lane.id)! } : lane)) } : track)) : tracks,
-            });
+                tracks: lanes.size ? tracks.map((track) => (moved(track) ? { ...track, automation: track.automation!.map((lane) => (lane.id && lanes.has(lane.id) ? { ...lane, ref: lanes.get(lane.id)! } : lane)) } : track)) : tracks,
+            }, { asIs: true });
         } finally {
             adopting = false;
         }

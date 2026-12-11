@@ -455,6 +455,19 @@ export function attachCoreMixerLevels(session: CoreSession): () => void {
             levels.set(MASTER_LEVEL, master);
             deliver(levels);
         };
+        // The levels are given once for all the peaks one flush of values
+        // changed: with a hundred outputs, giving them for each of their two
+        // peaks read every output two hundred times a flush.
+        let due = false;
+        let stopped = false;
+        const giveSoon = () => {
+            if (due) return;
+            due = true;
+            queueMicrotask(() => {
+                due = false;
+                if (!stopped) give();
+            });
+        };
         const watch = () => {
             hub = useCoreRuntime.getState().hub;
             const next = patchOutputs(session.patch);
@@ -464,7 +477,7 @@ export function attachCoreMixerLevels(session: CoreSession): () => void {
                 watched = [];
                 outs = next;
                 if (hub) {
-                    for (const out of outs) for (const side of ['left', 'right']) watched.push(hub.subscribe(`${out}.peak_${side}`, give));
+                    for (const out of outs) for (const side of ['left', 'right']) watched.push(hub.subscribe(`${out}.peak_${side}`, giveSoon));
                 }
             }
             give();
@@ -491,6 +504,7 @@ export function attachCoreMixerLevels(session: CoreSession): () => void {
             }),
         ];
         return () => {
+            stopped = true;
             for (const off of offs) off();
             for (const off of watched) off();
             watched = [];
