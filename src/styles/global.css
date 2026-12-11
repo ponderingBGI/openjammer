@@ -38,6 +38,12 @@ body,
     transform-origin: center;
 }
 
+/* `?chrome=0`: no top bar, so every surface starts at the window's top. */
+:root.oj-chromeless {
+    --oj-topbar-height: 0px;
+    --oj-surface-top: 0px;
+}
+
 @media (prefers-reduced-motion: reduce) {
     *:not(.oj-cable):not(.oj-meter):not(.oj-meter *), *::before, *::after {
         animation-duration: .01ms !important; animation-iteration-count: 1 !important;

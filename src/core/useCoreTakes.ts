@@ -13,9 +13,12 @@ import type { Kind } from './protocol';
 
 /** How many takes are asked for at first, and how many more each time the strip is scrolled to its end. */
 const TAKES_AT_FIRST = 12;
-const TAKES_MOST = 64;
-/** When the takes are asked for again after a job is done. */
-const AFTER_DONE_MS = [150, 1200] as const;
+/** The most a node's takes are asked for at once (`results` gives at most 64). */
+export const TAKES_MOST = 64;
+const NONE = { takes: [] as Take[], here: new Map<string, string>() };
+
+/** When the takes are asked for again after a job is done: the history writes a large picture a few seconds late. */
+const AFTER_DONE_MS = [150, 1200, 3000] as const;
 
 /**
  * A node's takes, as the strip shows them: asked for when the card comes,
@@ -23,23 +26,24 @@ const AFTER_DONE_MS = [150, 1200] as const;
  * is scrolled to its end. With the files beside the patch, to dim a take
  * whose photo is gone.
  */
-export function useTakes(nodeId: string): { takes: Take[]; here: Map<string, string>; more: () => void } {
+export function useTakes(nodeId: string | null): { takes: Take[]; here: Map<string, string>; more: () => void } {
     const session = useCoreRuntime((state) => state.binding?.session ?? null);
     const [count, setCount] = useState(TAKES_AT_FIRST);
-    const [found, setFound] = useState<{ takes: Take[]; here: Map<string, string> }>({ takes: [], here: new Map() });
+    // Whose takes they are: another node's (Studio switched) are not shown while this one's are asked for.
+    const [found, setFound] = useState<{ node: string | null; takes: Take[]; here: Map<string, string> }>({ node: null, takes: [], here: new Map() });
     const asked = useRef(0);
     const ask = useCallback(async () => {
-        if (!session) return;
+        if (!session || !nodeId) return;
         const mine = ++asked.current;
         const takes = await fetchTakes(session, nodeId, count);
         // The files beside the patch matter only for a take made from a photo, or from bytes set back from their blob.
         const files = takes?.some((take) => take.via.size > 0 || [...take.inputs.values()].some((value) => value.startsWith('bytes:')));
         const here = files ? await filesHere(session) : new Map<string, string>();
         if (mine !== asked.current || !takes) return;
-        setFound({ takes, here });
+        setFound({ node: nodeId, takes, here });
     }, [session, nodeId, count]);
     useEffect(() => {
-        if (!session) return undefined;
+        if (!session || !nodeId) return undefined;
         // Asked once the effect has run, and again on what the engine says.
         void Promise.resolve().then(ask);
         const timers = new Set<ReturnType<typeof setTimeout>>();
@@ -62,10 +66,11 @@ export function useTakes(nodeId: string): { takes: Take[]; here: Map<string, str
         ];
         return () => offs.forEach((off) => off());
     }, [session, nodeId, ask]);
+    const mine = found.node === nodeId ? found : NONE;
     const more = useCallback(() => {
-        setCount((was) => (found.takes.length >= was && was < TAKES_MOST ? Math.min(TAKES_MOST, was + TAKES_AT_FIRST) : was));
-    }, [found.takes.length]);
-    return { ...found, more };
+        setCount((was) => (mine.takes.length >= was && was < TAKES_MOST ? Math.min(TAKES_MOST, was + TAKES_AT_FIRST) : was));
+    }, [mine.takes.length]);
+    return { takes: mine.takes, here: mine.here, more };
 }
 
 /** How soon after a change the takes are judged again: a burst of edits is judged once. */
@@ -81,11 +86,11 @@ const NOTHING_JUDGED: ReadonlyMap<string, TakeGone> = new Map();
  * saying something other than what was judged with). A take not judged yet
  * is not in the map.
  */
-export function useTakeJudgement(nodeId: string, kind: Kind | undefined, takes: Take[], here: Map<string, string>): ReadonlyMap<string, TakeGone> {
+export function useTakeJudgement(nodeId: string | null, kind: Kind | undefined, takes: Take[], here: Map<string, string>): ReadonlyMap<string, TakeGone> {
     const binding = useCoreRuntime((state) => state.binding);
     const [judged, setJudged] = useState<{ takes: Take[]; found: ReadonlyMap<string, TakeGone> }>({ takes: [], found: NOTHING_JUDGED });
     useEffect(() => {
-        if (!binding || !takes.length) return undefined;
+        if (!binding || !nodeId || !takes.length) return undefined;
         const session = binding.session;
         let live = true;
         let asked = 0;

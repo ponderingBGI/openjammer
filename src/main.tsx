@@ -15,6 +15,7 @@ import { PluginWindowShell } from './components/Plugins/PluginWindowShell'
 import { isCoreMode, isDesktopCore, isWebCore, readCoreTarget, type CoreTarget } from './core/coreSwitch'
 import { provideCoreParts } from './core/coreParts'
 import { useCoreRuntime } from './core/coreRuntime'
+import { applyChrome } from './components/Shell/surfaceMemory'
 
 // Route every console.* line into the DevLog ring (and thereby the AI agent's
 // get_logs tool) before anything else logs. Idempotent + StrictMode-safe.
@@ -32,6 +33,9 @@ installGlobalErrorHandlers()
 // flashing un-themed CSS custom properties.
 const initialTheme = getThemeById(getSavedThemeId())
 if (initialTheme) applyTheme(initialTheme)
+
+// `?chrome=0`: no top bar and no transport pill (a view inside another product); the surfaces start at the top.
+applyChrome(window.location.search)
 
 // Desktop only: if the webview's HTTP cache is serving a stale bundle after an
 // in-place update, reload once from a cache-busted URL so the player opens on the

@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { SurfaceId } from './uiViewStore';
+import type { EditingSurfaceId as SurfaceId } from './uiViewStore';
 
 export type GridUnit = 'none' | 'adaptive' | 'bar' | 'beat' | '1/2' | '1/3' | '1/4' | '1/5' | '1/6' | '1/7' | '1/8' | '1/10' | '1/12' | '1/14' | '1/16' | '1/20' | '1/24' | '1/28' | '1/32' | '1/8t';
 export type SnapMode = 'off' | 'magnetic';

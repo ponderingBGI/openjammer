@@ -156,3 +156,21 @@
         display: none;
     }
 }
+
+/* The bar's own controls never squash to dots: a cluster gives room only by what it drops. */
+.oj-topbar__cluster > * {
+    flex-shrink: 0;
+}
+
+/* A narrow window: undo and redo leave the bar (Edit and Ctrl+Z keep them), so the
+   three surfaces stay clear of the menus and the right cluster. */
+@media (max-width: 820px) {
+    .oj-topbar {
+        gap: var(--space-sm);
+        padding: 0 var(--space-sm);
+    }
+
+    .oj-topbar__history {
+        display: none;
+    }
+}

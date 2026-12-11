@@ -18,6 +18,7 @@ import { inWebCore } from './coreSwitch';
 import { HINTS } from '../hints';
 import type { CoreSession } from './CoreSession';
 import { BLOB_MAX, blobName, sha256Hex } from './coreLive';
+import { fetchBlob } from './coreSamples';
 import { claimFailures, failureOf, parsePixels, type CorePicture, type Generator } from './corePictures';
 import { parseValueLine, splitRef, type Kind } from './protocol';
 import { scopeOf, splitStoreId } from './coreGroups';
@@ -735,6 +736,16 @@ export function keepTake(session: Pick<CoreSession, 'request' | 'on'>, hash: str
             if (!answer.ok) finish(null);
         });
     });
+}
+
+/**
+ * A take's picture as the bytes of a PNG file, to save: kept beside the patch
+ * first (`results keep`), then read back (`fetch`). Null when the engine
+ * would not keep it or does not give it.
+ */
+export async function takeFile(session: CoreSession, hash: string): Promise<Uint8Array | null> {
+    const blob = await keepTake(session, hash);
+    return blob ? fetchBlob(session, blob) : null;
 }
 
 /**

@@ -208,25 +208,45 @@ export const ReferenceSlots = memo(function ReferenceSlots({ nodeId, generator, 
 
 // ---- takes --------------------------------------------------------------------------------
 
-/** One take's thumbnail. */
-const TakeThumb = memo(function TakeThumb({ hash }: { hash: string }) {
+/** How often, and how far apart, a take's thumbnail that could not be read is asked for again. */
+const THUMB_TRIES = 8;
+const THUMB_AGAIN_MS = 1500;
+
+/** One take's thumbnail, asked at `side` (twice what it is drawn at). */
+const TakeThumb = memo(function TakeThumb({ hash, side }: { hash: string; side: number }) {
     const session = useCoreRuntime((state) => state.binding?.session ?? null);
     const [picture, setPicture] = useState<CorePicture | null>(null);
     useEffect(() => {
         if (!session) return undefined;
         let live = true;
-        void takeThumb(session, hash, 96).then((found) => {
-            if (live) setPicture(found);
-        });
+        let timer: ReturnType<typeof setTimeout> | null = null;
+        // A take listed the moment its job is done may not be readable yet: asked again a few times, a second apart.
+        const ask = (left: number) => {
+            void takeThumb(session, hash, side).then((found) => {
+                if (!live) return;
+                if (found || left <= 0) setPicture(found);
+                else timer = setTimeout(() => ask(left - 1), THUMB_AGAIN_MS);
+            });
+        };
+        ask(THUMB_TRIES);
         return () => {
             live = false;
+            if (timer) clearTimeout(timer);
         };
-    }, [session, hash]);
+    }, [session, hash, side]);
     return picture ? <PictureCanvas picture={picture} label="" className="core-picture-take__thumb" /> : <span className="core-picture-take__thumb core-picture-take__thumb--empty" />;
 });
 
-/** The strip: shown from the second take on. `onBack` goes back to a take. */
-export function TakesStrip({ nodeId, generator, kind, takes, here, judged, costly, more, onBack, busy }: {
+const DOWNLOAD_GLYPH = <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="M8 2.5v7.5M4.8 7l3.2 3.2L11.2 7M3 13.5h10" /></svg>;
+
+/**
+ * The strip: on the card, one row under the picture shown from the second
+ * take on. As Studio's contact sheet (`layout="sheet"`): larger, shown from
+ * the first take, a column (or a row, `orientation`), with `coming` empty
+ * frames first for the takes a row of Makes has still to make, and a
+ * download control on each take. `onBack` goes back to a take.
+ */
+export function TakesStrip({ nodeId, generator, kind, takes, here, judged, costly, more, onBack, busy, layout = 'strip', orientation = 'horizontal', coming = 0, onDownload }: {
     nodeId: string;
     generator: Pick<Generator, 'prompt'>;
     kind: Kind;
@@ -239,6 +259,12 @@ export function TakesStrip({ nodeId, generator, kind, takes, here, judged, costl
     more: () => void;
     onBack: (take: Take) => void;
     busy: boolean;
+    layout?: 'strip' | 'sheet';
+    orientation?: 'horizontal' | 'vertical';
+    /** Empty frames before the takes: takes still to come. */
+    coming?: number;
+    /** Save a take as a file (the sheet's control on hover, and D). */
+    onDownload?: (take: Take) => void;
 }) {
     const session = useCoreRuntime((state) => state.binding?.session ?? null);
     const { holder, local } = splitStoreId(nodeId);
@@ -265,7 +291,8 @@ export function TakesStrip({ nodeId, generator, kind, takes, here, judged, costl
     }, [session, takes, holder, local, kind, version, judged, costly, nodeId]);
     const [focused, setFocused] = useState(0);
     const list = useRef<HTMLDivElement>(null);
-    if (takes.length < 2) return null;
+    const sheet = layout === 'sheet';
+    if (takes.length < (sheet ? 1 : 2) && !(sheet && coming > 0)) return null;
     const stop = Math.min(focused, takes.length - 1);
     const tabStop = current >= 0 && focused === 0 ? current : stop;
     const focusAt = (at: number) => {
@@ -284,30 +311,44 @@ export function TakesStrip({ nodeId, generator, kind, takes, here, judged, costl
         else if (event.key === 'Home') focusAt(0);
         else if (event.key === 'End') focusAt(takes.length - 1);
         else if (event.key === 'Enter' || event.key === ' ') choose(take, at);
+        else if (onDownload && (event.key === 'd' || event.key === 'D') && !event.ctrlKey && !event.metaKey && !event.altKey) onDownload(take);
         else return;
         event.preventDefault();
         event.stopPropagation();
     };
     return <div
         ref={list}
-        className="core-picture-takes"
+        className={`core-picture-takes${sheet ? ' core-picture-takes--sheet' : ''}`}
         role="listbox"
         aria-label="Takes"
-        aria-orientation="horizontal"
+        aria-orientation={orientation}
+        aria-busy={coming > 0 || undefined}
         data-picture-takes
+        data-takes-layout={layout}
         onScroll={(event) => {
             const el = event.currentTarget;
-            if (el.scrollLeft + el.clientWidth >= el.scrollWidth - 48) more();
+            // The end of the list, whichever way it runs: more takes are asked for.
+            if (el.scrollLeft + el.clientWidth >= el.scrollWidth - 48 && el.scrollWidth > el.clientWidth) more();
+            else if (el.scrollTop + el.clientHeight >= el.scrollHeight - 48 && el.scrollHeight > el.clientHeight) more();
         }}
     >
+        {/* Takes a row of Makes has still to make: empty frames, filled one by one as each comes. */}
+        {Array.from({ length: coming }, (_, at) => <Hint key={`coming:${at}`} {...HINTS.studioComing}>
+            <div className="core-picture-take core-picture-take--coming" aria-hidden="true" data-take-state="coming" data-take-coming={at === coming - 1 ? 'next' : 'later'}>
+                <span className="core-picture-take__thumb core-picture-take__thumb--empty" />
+                {at === coming - 1 && <span className="core-picture-take__wash" />}
+            </div>
+        </Hint>)}
         {takes.map((take, at) => {
             const why = goneOf(take);
             const changed = why === 'changed';
             const gone = why !== null;
             const shown = at === current;
             const hint = changed ? HINTS.pictureTakeChanged : gone ? HINTS.pictureTakeGone : shown ? HINTS.pictureTakeShown : HINTS.pictureTake;
+            // The sheet says D downloads; the strip's keys are as they were.
+            const keys = gone || shown ? undefined : HINTS.pictureTake.keys;
             const words = take.inputs.get(generator.prompt.name);
-            return <Hint key={take.key} hint={hint.hint} explain={hint.explain} keys={gone || shown ? undefined : HINTS.pictureTake.keys}>
+            return <Hint key={take.key} hint={hint.hint} explain={onDownload ? `${hint.explain} D downloads it.` : hint.explain} keys={keys}>
                 <div
                     className="core-picture-take"
                     role="option"
@@ -327,7 +368,21 @@ export function TakesStrip({ nodeId, generator, kind, takes, here, judged, costl
                     onClick={() => choose(take, at)}
                     onKeyDown={(event) => onKey(event, at)}
                 >
-                    <TakeThumb hash={take.picture!} />
+                    <TakeThumb hash={take.picture!} side={sheet ? 240 : 96} />
+                    {onDownload && <button
+                        type="button"
+                        className="core-picture-take__download"
+                        aria-label={`Download take ${takes.length - at}`}
+                        tabIndex={-1}
+                        data-take-download={take.picture}
+                        onMouseDown={(event) => event.stopPropagation()}
+                        onClick={(event) => {
+                            event.stopPropagation();
+                            onDownload(take);
+                        }}
+                    >
+                        {DOWNLOAD_GLYPH}
+                    </button>}
                 </div>
             </Hint>;
         })}
