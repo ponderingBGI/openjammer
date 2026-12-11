@@ -269,8 +269,9 @@ def make(inputs):
     if isinstance(revised, str) and revised.strip() and revised.strip() != prompt.strip():
         words = " ".join(revised.split())
         line += ". It changed the prompt to: " + (words if len(words) <= 300 else words[:300] + "...")
+    # A model's name or a shape may hold a line break; `said` is one line.
     return [("picture", "picture", png.picture(width, height, rgba)),
-            ("said", "text", line.encode())]
+            ("said", "text", " ".join(line.split()).encode())]
 
 
 for request in requests():
