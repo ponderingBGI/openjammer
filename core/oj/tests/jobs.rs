@@ -756,7 +756,7 @@ fn a_served_worker_runs_one_job_at_a_time_and_a_waiting_job_can_be_stopped() {
     let serving = Serving::start(&place, &patch);
     until("one runs and two waits", || {
         let jobs = serving.tell(&place, "jobs").out;
-        jobs.contains("running one ") && jobs.contains("running two 0.000\n")
+        jobs.contains("running one ") && jobs.contains("waiting two\n")
     });
     let busy = place.oj(&["tell", &patch, "watch", "two.busy"]).out;
     assert!(
@@ -778,13 +778,19 @@ fn a_served_worker_runs_one_job_at_a_time_and_a_waiting_job_can_be_stopped() {
     until("one runs again", || {
         serving.tell(&place, "jobs").out.contains("running one ")
     });
+    // A job that begins to wait says so to everyone, once.
+    let listening = serving.listen(&place, "jobs", 2.0);
+    std::thread::sleep(Duration::from_millis(300));
     assert!(serving.tell(&place, "set two.pause 0.3").ok);
     until("two waits", || {
-        serving.tell(&place, "jobs").out.contains("running two ")
+        serving.tell(&place, "jobs").out.contains("waiting two")
     });
+    let said = heard(listening);
+    assert_eq!(said.matches("job two waiting").count(), 1, "{said}");
+    assert!(!said.contains("job two started"), "{said}");
     assert!(serving.tell(&place, "set two.pause 0.2").ok);
     until("two left the line", || {
-        !serving.tell(&place, "jobs").out.contains("running two ")
+        !serving.tell(&place, "jobs").out.contains(" two")
     });
     let busy = place.oj(&["tell", &patch, "watch", "two.busy"]).out;
     assert!(busy.contains("value two.busy 0"), "{busy}");

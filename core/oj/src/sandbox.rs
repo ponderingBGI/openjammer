@@ -247,6 +247,12 @@ pub struct JobRecord {
 /// engine names it, `kind` its kind and `version` the kind's version hash.
 #[derive(Clone, Debug)]
 pub enum JobNews {
+    /// It waits its turn: its kind's worker runs another node's job. Said
+    /// once, when it begins to wait (a served patch only).
+    Waiting {
+        /// The node.
+        node: String,
+    },
     /// A worker began it.
     Started {
         /// The node.
@@ -1945,6 +1951,9 @@ impl Sandbox {
             Target::Worker(w) if self.live => {
                 // One job at a time: this one waits for the one before.
                 if self.worked[w].job.is_some() {
+                    if !self.queued.contains_key(&node) {
+                        self.news(JobNews::Waiting { node: node.clone() });
+                    }
                     self.queued.insert(node, Queued { seen, key });
                     Sandbox::own(step, io, true, 0.0);
                     return;
@@ -2006,15 +2015,16 @@ impl Sandbox {
         }
     }
 
-    /// The job each node of a worker runs now or waits to run, with how far
-    /// it is and its word: for a client that comes in while jobs run.
-    pub fn jobs_running(&self) -> Vec<(String, f32, Option<String>)> {
+    /// The job each node of a worker runs now, with how far it is and its
+    /// word, or waits to run (none): for a client that comes in while jobs
+    /// run.
+    pub fn jobs_running(&self) -> Vec<(String, Option<(f32, Option<String>)>)> {
         let mut jobs: Vec<_> = (self.worked.iter())
             .filter_map(|w| w.job.as_ref())
             .filter(|job| job.stopped.is_none())
-            .map(|job| (job.node.clone(), job.amount, job.word.clone()))
+            .map(|job| (job.node.clone(), Some((job.amount, job.word.clone()))))
             .collect();
-        jobs.extend(self.queued.keys().map(|node| (node.clone(), 0.0, None)));
+        jobs.extend(self.queued.keys().map(|node| (node.clone(), None)));
         jobs.sort_by(|a, b| a.0.cmp(&b.0));
         jobs
     }

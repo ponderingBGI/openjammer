@@ -4691,9 +4691,10 @@ impl Service {
                 .sandbox
                 .jobs_running()
                 .into_iter()
-                .map(|(node, amount, word)| match word {
-                    Some(word) => format!("running {node} {amount:.3} {word}"),
-                    None => format!("running {node} {amount:.3}"),
+                .map(|(node, running)| match running {
+                    Some((amount, Some(word))) => format!("running {node} {amount:.3} {word}"),
+                    Some((amount, None)) => format!("running {node} {amount:.3}"),
+                    None => format!("waiting {node}"),
                 })
                 .collect()),
             ["patch"] => Ok(self
@@ -6116,6 +6117,7 @@ impl Service {
         let now = Instant::now();
         for news in std::mem::take(&mut self.player.sandbox.job_news) {
             match news {
+                JobNews::Waiting { node } => self.tell_all(&format!("job {node} waiting")),
                 JobNews::Started { node, .. } => {
                     self.job_told.insert(
                         node.clone(),

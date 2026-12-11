@@ -729,7 +729,8 @@ fn say_news(news: &JobNews, json: bool) {
                 quote(node),
                 quote(kind)
             ),
-            JobNews::Would { .. } => return,
+            // `oj make` runs one job at a time and waits for each: nothing waits its turn.
+            JobNews::Would { .. } | JobNews::Waiting { .. } => return,
         };
         println!("{line}");
         return;
@@ -747,7 +748,7 @@ fn say_news(news: &JobNews, json: bool) {
         JobNews::Finished(record) => eprintln!("{}: done in {:.1} s", record.node, record.seconds),
         JobNews::Failed { node, reason, .. } => eprintln!("{node}: failed: {reason}"),
         JobNews::Stopped { node, .. } => eprintln!("{node}: stopped"),
-        JobNews::Would { .. } => {}
+        JobNews::Would { .. } | JobNews::Waiting { .. } => {}
     }
 }
 

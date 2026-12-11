@@ -35,7 +35,7 @@ The engine follows the files too: edit the patch or a `kind.rs`, save, and it ta
 
 `oj make <kind> port=value ... --out DIR` runs one kind once with no patch (a kind made of a patch too) and writes its outputs into `DIR` (`<port>.png`, `<port>.txt`). `port=@file.png` gives a picture. `--plan` runs nothing and lists the jobs that would run, what each needs, `sends` and `costs`, whether it is allowed and whether a kept result answers it; `--json` prints progress lines and a report; `--takes N` makes N takes. Exit code 0 done, 1 a job failed, 130 stopped (`README.md`, "Making one thing: oj make").
 
-In a served patch a worker's job runs beside the engine: watch `<node>.busy` and `<node>.progress`, or read the `job <node> ...` lines (`started`, `progress <n> <word>`, `done`, `failed`, `stopped`). `oj tell <patch> cancel <node>` stops it (bare `stop` ends the engine), `jobs` lists what runs, `results <node>` lists what the node made before, newest first, with its inputs; `pixels <hash>` shows one of those pictures.
+In a served patch a worker's job runs beside the engine: watch `<node>.busy` and `<node>.progress`, or read the `job <node> ...` lines (`waiting`, `started`, `progress <n> <word>`, `done`, `failed`, `stopped`). `oj tell <patch> cancel <node>` stops it (bare `stop` ends the engine), `jobs` lists what runs, `results <node>` lists what the node made before, newest first, with its inputs; `pixels <hash>` shows one of those pictures.
 
 ## Playing notes
 
