@@ -83,8 +83,8 @@ def hidden(line):
     for name in (OPENAI_KEY, OTHER_KEY):
         key = os.environ.get(name, "").strip()
         if key:
-            # As a whole word: a key "other" leaves "another" as it is.
-            line = re.sub(r"(?<![\w-])" + re.escape(key) + r"(?![\w-])", f"<{name}>", line)
+            # Wherever it is, inside a word too ("token_<key>_invalid").
+            line = line.replace(key, f"<{name}>")
     return line
 
 

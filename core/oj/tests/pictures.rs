@@ -1795,7 +1795,8 @@ fn picture_openai_follows_no_redirect_with_a_key() {
     let api = format!("http://{}/v1", server.address());
     let env = [
         ("OJ_GRANTS", grants.as_str()),
-        ("OJ_IMAGES_KEY", "other"),
+        // A key is hidden wherever it is in a line, so this one is not a word the line has.
+        ("OJ_IMAGES_KEY", "sk-redirected"),
         ("OJ_IMAGES_URL", api.as_str()),
     ];
     assert!(oj_with(&env, &["grant", "picture.openai"]).ok);
@@ -1809,7 +1810,7 @@ fn picture_openai_follows_no_redirect_with_a_key() {
     assert!(!ran.ok);
     assert_eq!(
         server.seen()[0].header("authorization"),
-        Some("Bearer other")
+        Some("Bearer sk-redirected")
     );
     assert!(
         elsewhere.seen().is_empty(),
@@ -1835,6 +1836,12 @@ fn picture_openai_never_says_a_key() {
             .header("authorization")
             .unwrap_or("none")
             .to_string();
+        // Or the key alone, inside a word of its own.
+        let said = if request.text().contains("glued") {
+            format!("token_{}_invalid", said.trim_start_matches("Bearer "))
+        } else {
+            said
+        };
         (
             400,
             json(&format!(r#"{{"error": {{"message": "bad: {said}"}}}}"#)),
@@ -1842,7 +1849,7 @@ fn picture_openai_never_says_a_key() {
     });
     let api = format!("http://{}/v1", server.address());
     let out = scratch.path("out");
-    let run = |key: &str| {
+    let run_with = |key: &str, prompt: &str| {
         let env = [
             ("OJ_GRANTS", grants.as_str()),
             ("OJ_IMAGES_KEY", key),
@@ -1853,12 +1860,13 @@ fn picture_openai_never_says_a_key() {
         let (ran, _) = run_node(
             &env,
             "picture.openai",
-            &[&format!("url={api}"), "prompt=a fox"],
+            &[&format!("url={api}"), &format!("prompt={prompt}")],
             &out,
         );
         assert!(!ran.ok);
         ran
     };
+    let run = |key: &str| run_with(key, "a fox");
     // A key with a line break in it (a key file saved with Windows line
     // ends): nothing is sent, and the line names the variable, not the key.
     let ran = run("sk-secret-1\r\nX-Other: 1");
@@ -1878,6 +1886,14 @@ fn picture_openai_never_says_a_key() {
         ran.out
     );
     assert!(!ran.out.contains("sk-secret-2") && !ran.err.contains("sk-secret-2"));
+    // Nor when it is glued to other letters by underscores.
+    let ran = run_with("sk-secret-3", "a glued fox");
+    assert!(
+        ran.out.contains("bad: token_<OJ_IMAGES_KEY>_invalid"),
+        "{}",
+        ran.out
+    );
+    assert!(!ran.out.contains("sk-secret-3") && !ran.err.contains("sk-secret-3"));
 }
 
 /// Starts `oj make` of a ComfyUI job against `server`, waits until the job
