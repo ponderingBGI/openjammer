@@ -22,8 +22,15 @@
 //!
 //! It is bounded: at most [`MOST_PER_NODE`] results a node, the oldest of
 //! that node leaving first, and at most [`MOST_BYTES`] of files in all, the
-//! oldest results of any node leaving first. A file no line names is
-//! removed when a line leaves.
+//! oldest results of any node leaving first. A result whose files alone are
+//! more than that is not kept. When a line leaves, the files no other line
+//! names leave with it; nothing else in the folder is removed.
+//!
+//! The folder may come with a patch someone else made, so it is read and
+//! written with care: a `<patch>.results` that is a link is neither read nor
+//! written, files are written under a fresh name made only for them and
+//! then moved into place, and only regular files of a bounded size are
+//! read.
 
 use crate::hash;
 use crate::sandbox::{JobRecord, Kept};
@@ -40,6 +47,9 @@ pub const MOST_BYTES: u64 = 512 << 20;
 /// The longest text written into a line as it is. A longer one is kept as
 /// a file, named like bytes.
 const LONGEST_TEXT: usize = 16 << 10;
+
+/// The largest index read: 64 results of every node of a large patch.
+const LARGEST_INDEX: u64 = 64 << 20;
 
 /// Where a patch's history lies: `<patch>.results/`.
 pub fn dir(patch: &Path) -> PathBuf {
@@ -69,12 +79,27 @@ impl History {
     /// A line that cannot be read is left out.
     pub fn open(patch: &Path) -> History {
         let dir = dir(patch);
-        let text = std::fs::read_to_string(dir.join("index")).unwrap_or_default();
+        let text = match folder(&dir) {
+            Ok(true) => read_regular(&dir.join("index"), LARGEST_INDEX)
+                .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+                .unwrap_or_default(),
+            _ => String::new(),
+        };
         let entries = text
             .lines()
             .filter_map(|line| read_line(&dir, line))
             .collect();
-        History { dir, entries }
+        let mut history = History { dir, entries };
+        // An index written by hand, or by an older engine, is held to the
+        // same bounds, and what a crash left half written is removed.
+        let nodes: BTreeSet<String> = history.entries.iter().map(|e| e.node.clone()).collect();
+        let before = history.entries.len();
+        let gone: Vec<Entry> = nodes.iter().flat_map(|node| history.trim(node)).collect();
+        if history.entries.len() != before && history.write().is_ok() {
+            history.remove_files(gone);
+        }
+        history.sweep();
+        history
     }
 
     /// Keep what a job made. A result that was answered from kept results
@@ -90,6 +115,29 @@ impl History {
             "result {} {key} at={at} seconds={:.3} kind={}",
             job.node, job.seconds, job.kind
         );
+        // A result larger than the whole history may hold is not kept: it
+        // would push out every other node's results.
+        let size: u64 = (job.inputs.iter().chain(&job.outputs))
+            .map(|(_, ty, value)| match value {
+                Kept::Blob(blob) if !(ty == "text" && blob.len() <= LONGEST_TEXT) => {
+                    blob.len() as u64
+                }
+                _ => 0,
+            })
+            .sum();
+        if size > MOST_BYTES {
+            return Err(format!(
+                "its {} MiB are more than the {} MiB a patch keeps",
+                size >> 20,
+                MOST_BYTES >> 20
+            ));
+        }
+        folder(&self.dir).and_then(|here| match here {
+            true => Ok(()),
+            false => {
+                std::fs::create_dir(&self.dir).map_err(|e| format!("{}: {e}", self.dir.display()))
+            }
+        })?;
         let mut files = Vec::new();
         let sides = [("in", &job.inputs), ("out", &job.outputs)];
         for (side, values) in sides {
@@ -129,8 +177,11 @@ impl History {
             files,
             line,
         });
-        self.trim(&job.node);
+        let gone = self.trim(&job.node);
+        // The index first: a crash between the two leaves files no line
+        // names, never a line whose file is gone.
         self.write()?;
+        self.remove_files(gone);
         Ok(true)
     }
 
@@ -154,7 +205,9 @@ impl History {
             ));
         }
         let file = self.dir.join(hash::hex(hash));
-        let bytes = std::fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+        let bytes = folder(&self.dir)
+            .and_then(|_| read_regular(&file, crate::sandbox::MAX_BLOB as u64))
+            .map_err(|e| format!("{}: {e}", file.display()))?;
         if hash::of(&bytes) != *hash {
             return Err(format!("{} is damaged", file.display()));
         }
@@ -165,48 +218,68 @@ impl History {
     fn keep_file(&self, bytes: &[u8]) -> Result<[u8; 32], String> {
         let hash = hash::of(bytes);
         let file = self.dir.join(hash::hex(&hash));
-        if file.is_file() {
+        // A file already there is taken when it is a regular file of the
+        // right size; one cut short by a crash is written again.
+        let there = std::fs::symlink_metadata(&file);
+        if there.is_ok_and(|m| m.is_file() && m.len() == bytes.len() as u64) {
             return Ok(hash);
         }
-        let beside = self
-            .dir
-            .join(format!("{}.{}.tmp", hash::hex(&hash), std::process::id()));
-        std::fs::create_dir_all(&self.dir)
-            .and_then(|()| std::fs::write(&beside, bytes))
-            .and_then(|()| std::fs::rename(&beside, &file))
-            .map_err(|e| {
-                let _ = std::fs::remove_file(&beside);
-                format!("{}: {e}", file.display())
-            })?;
+        put(&self.dir, &file, bytes)?;
         Ok(hash)
     }
 
-    /// Let the oldest results go: of `node` past [`MOST_PER_NODE`], then of
-    /// any node while the files pass [`MOST_BYTES`]. The newest result
-    /// always stays. Files no result names any more are removed.
-    fn trim(&mut self, node: &str) {
-        let mine = self.entries.iter().filter(|e| e.node == node).count();
-        let mut over = mine.saturating_sub(MOST_PER_NODE);
-        self.entries.retain(|e| {
-            let goes = over > 0 && e.node == node;
-            over -= goes as usize;
-            !goes
-        });
-        while self.entries.len() > 1 && self.bytes() > MOST_BYTES {
-            self.entries.remove(0);
-        }
-        let named: BTreeSet<String> = (self.entries.iter())
-            .flat_map(|e| e.files.iter().map(|(h, _)| hash::hex(h)))
+    /// Remove the files of results that left, unless a result still here
+    /// names them.
+    fn remove_files(&self, gone: Vec<Entry>) {
+        let named: BTreeSet<[u8; 32]> = (self.entries.iter())
+            .flat_map(|e| e.files.iter().map(|(h, _)| *h))
             .collect();
+        for (hash, _) in gone.iter().flat_map(|e| &e.files) {
+            if !named.contains(hash) {
+                let _ = std::fs::remove_file(self.dir.join(hash::hex(hash)));
+            }
+        }
+    }
+
+    /// Remove what a write cut short by a crash left: files named as this
+    /// module names them while it writes them.
+    fn sweep(&self) {
+        if folder(&self.dir) != Ok(true) {
+            return;
+        }
         let Ok(listed) = std::fs::read_dir(&self.dir) else {
             return;
         };
         for file in listed.flatten() {
             let name = file.file_name().to_string_lossy().into_owned();
-            if hash::parse_hex(&name).is_some() && !named.contains(&name) {
+            if name.starts_with(".oj-") && name.ends_with(".tmp") {
                 let _ = std::fs::remove_file(file.path());
             }
         }
+    }
+
+    /// Let the oldest results go: of `node` past [`MOST_PER_NODE`], then of
+    /// any node while the files pass [`MOST_BYTES`]. The newest result
+    /// always stays. Returns the results that left, whose files are removed
+    /// once the index no longer names them ([`History::remove_files`]).
+    fn trim(&mut self, node: &str) -> Vec<Entry> {
+        let mine = self.entries.iter().filter(|e| e.node == node).count();
+        let mut over = mine.saturating_sub(MOST_PER_NODE);
+        let mut gone = Vec::new();
+        let mut kept = Vec::with_capacity(self.entries.len());
+        for e in std::mem::take(&mut self.entries) {
+            if over > 0 && e.node == node {
+                over -= 1;
+                gone.push(e);
+            } else {
+                kept.push(e);
+            }
+        }
+        self.entries = kept;
+        while self.entries.len() > 1 && self.bytes() > MOST_BYTES {
+            gone.push(self.entries.remove(0));
+        }
+        gone
     }
 
     /// The bytes of the files the results name, each counted once.
@@ -225,16 +298,72 @@ impl History {
             text.push_str(&entry.line);
             text.push('\n');
         }
-        let file = self.dir.join("index");
-        let beside = self.dir.join(format!("index.{}.tmp", std::process::id()));
-        std::fs::create_dir_all(&self.dir)
-            .and_then(|()| std::fs::write(&beside, text))
-            .and_then(|()| std::fs::rename(&beside, &file))
-            .map_err(|e| {
-                let _ = std::fs::remove_file(&beside);
-                format!("{}: {e}", file.display())
-            })
+        put(&self.dir, &self.dir.join("index"), text.as_bytes())
     }
+}
+
+/// Whether `dir` is a folder here: `Ok(false)` when there is nothing, an
+/// error when it is a link or anything but a folder, which is never read
+/// nor written.
+fn folder(dir: &Path) -> Result<bool, String> {
+    match std::fs::symlink_metadata(dir) {
+        Ok(m) if m.is_dir() => Ok(true),
+        Ok(_) => Err(format!(
+            "{} is not a folder of its own (a link, or a file), so no result is kept in it",
+            dir.display()
+        )),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(format!("{}: {e}", dir.display())),
+    }
+}
+
+/// Read a regular file of at most `most` bytes, not through a link.
+fn read_regular(file: &Path, most: u64) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    let m = std::fs::symlink_metadata(file).map_err(|e| e.to_string())?;
+    if !m.is_file() || m.len() > most {
+        return Err("not a file of the history".to_string());
+    }
+    let mut bytes = Vec::with_capacity(m.len() as usize);
+    std::fs::File::open(file)
+        .and_then(|f| f.take(most + 1).read_to_end(&mut bytes))
+        .map_err(|e| e.to_string())?;
+    match bytes.len() as u64 > most {
+        true => Err("not a file of the history".to_string()),
+        false => Ok(bytes),
+    }
+}
+
+/// Write `bytes` as `file` in `dir`: into a new file of a name made only
+/// for it (created, never opened if anything is there, a link included),
+/// then moved into place, so that a reader never finds half of it.
+fn put(dir: &Path, file: &Path, bytes: &[u8]) -> Result<(), String> {
+    use std::io::Write;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let fail = |e: &dyn std::fmt::Display| format!("{}: {e}", file.display());
+    folder(dir)?;
+    let nanos = (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH))
+        .map_or(0, |d| d.as_nanos());
+    let fresh = hash::of(
+        format!(
+            "{}.{nanos}.{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        )
+        .as_bytes(),
+    );
+    let beside = dir.join(format!(".oj-{}.tmp", &hash::hex(&fresh)[..24]));
+    let written = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&beside)
+        .and_then(|mut f| f.write_all(bytes))
+        .and_then(|()| std::fs::rename(&beside, file));
+    written.map_err(|e| {
+        let _ = std::fs::remove_file(&beside);
+        fail(&e)
+    })
 }
 
 /// Read one line of the index: its node, key and the files it names.
@@ -244,11 +373,23 @@ fn read_line(dir: &Path, line: &str) -> Option<Entry> {
         return None;
     };
     hash::parse_hex(key)?;
-    // A file is named after a colon, by 64 hex digits, as `picture:<hash>:`.
+    // One line a result, with no control character in it.
+    if line.chars().any(char::is_control) {
+        return None;
+    }
+    // A file is named by a value `<type>:<hash>:<size>`, never inside a
+    // quoted text.
     let mut files = Vec::new();
-    for part in line.split(':') {
-        if let Some(hash) = part.get(..64).and_then(hash::parse_hex) {
-            let size = std::fs::metadata(dir.join(&part[..64])).map_or(0, |m| m.len());
+    for value in values(line) {
+        let named = (value
+            .strip_prefix("in.")
+            .or_else(|| value.strip_prefix("out.")))
+        .and_then(|v| v.split_once('='))
+        .filter(|(_, v)| !v.starts_with('"'))
+        .and_then(|(_, v)| v.split(':').nth(1))
+        .and_then(hash::parse_hex);
+        if let Some(hash) = named {
+            let size = std::fs::symlink_metadata(dir.join(hash::hex(&hash))).map_or(0, |m| m.len());
             if !files.iter().any(|(h, _)| *h == hash) {
                 files.push((hash, size));
             }
@@ -260,6 +401,31 @@ fn read_line(dir: &Path, line: &str) -> Option<Entry> {
         files,
         line: line.to_string(),
     })
+}
+
+/// The words of a line, a quoted text (with its escapes) kept whole.
+fn values(line: &str) -> Vec<&str> {
+    let mut words = Vec::new();
+    let (mut start, mut quoted, mut escaped) = (None, false, false);
+    for (at, c) in line.char_indices() {
+        match c {
+            _ if escaped => escaped = false,
+            '\\' if quoted => escaped = true,
+            '"' => quoted = !quoted,
+            ' ' if !quoted => {
+                if let Some(from) = start.take() {
+                    words.push(&line[from..at]);
+                }
+                continue;
+            }
+            _ => {}
+        }
+        start.get_or_insert(at);
+    }
+    if let Some(from) = start {
+        words.push(&line[from..]);
+    }
+    words
 }
 
 #[cfg(test)]
@@ -358,6 +524,120 @@ mod tests {
         assert_eq!(history.list("gen", 1000).len(), MOST_PER_NODE);
         assert!(history.file(&hash).is_err());
         assert!(!dir(&patch).join(hash::hex(&hash)).exists());
+        let _ = std::fs::remove_dir_all(&scratch);
+    }
+
+    #[test]
+    fn a_hash_in_a_quoted_text_names_no_file() {
+        let h = "a".repeat(64);
+        let line = format!(
+            r#"result gen {h} at=1 kind=k in.prompt="x:{h}:1 out.p=picture:{h}:1x1 \" in.q=b:{h}:2" out.said="ok""#
+        );
+        let entry = read_line(Path::new("/nowhere"), &line).unwrap();
+        assert!(entry.files.is_empty(), "{:?}", values(&line));
+        let line = format!("result gen {h} at=1 kind=k out.picture=picture:{h}:1x1");
+        assert_eq!(
+            read_line(Path::new("/nowhere"), &line).unwrap().files.len(),
+            1
+        );
+        // A line with a control character in it is not read.
+        assert!(read_line(Path::new("/nowhere"), &format!("{line}\r")).is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_results_folder_that_is_a_link_is_neither_read_nor_written() {
+        let scratch = std::env::temp_dir().join(format!("oj-history-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&scratch);
+        let elsewhere = scratch.join("elsewhere");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        // Someone's own files, named like a history's, and an index.
+        let theirs = elsewhere.join("b".repeat(64));
+        std::fs::write(&theirs, "mine").unwrap();
+        std::fs::write(
+            elsewhere.join("index"),
+            format!("result gen {} at=1 kind=k\n", "c".repeat(64)),
+        )
+        .unwrap();
+        let patch = scratch.join("song.oj");
+        std::os::unix::fs::symlink(&elsewhere, dir(&patch)).unwrap();
+        let mut history = History::open(&patch);
+        assert!(history.list("gen", 10).is_empty());
+        let refused = history.record(&job("gen", 1.0, picture(1, 1, 1)), 1);
+        assert!(refused.unwrap_err().contains("not a folder of its own"));
+        assert_eq!(std::fs::read_to_string(&theirs).unwrap(), "mine");
+        assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 2);
+        let _ = std::fs::remove_dir_all(&scratch);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn files_are_written_fresh_and_only_a_results_own_files_leave() {
+        let scratch = std::env::temp_dir().join(format!("oj-history-own-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&scratch);
+        let patch = scratch.join("song.oj");
+        let results = dir(&patch);
+        std::fs::create_dir_all(&results).unwrap();
+        // A file of the person's, named like a hash, a link where an old
+        // engine wrote its index beside, and what a crash left.
+        let other = results.join("d".repeat(64));
+        std::fs::write(&other, "not a result").unwrap();
+        let target = scratch.join("bashrc");
+        std::fs::write(&target, "kept").unwrap();
+        std::os::unix::fs::symlink(
+            &target,
+            results.join(format!("index.{}.tmp", std::process::id())),
+        )
+        .unwrap();
+        std::fs::write(results.join(".oj-0123.tmp"), "half").unwrap();
+        let mut history = History::open(&patch);
+        assert!(!results.join(".oj-0123.tmp").exists());
+        for take in 0..MOST_PER_NODE + 2 {
+            let made = picture(1, 1, take as u8);
+            history.record(&job("gen", take as f32, made), 1).unwrap();
+        }
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "kept");
+        assert_eq!(std::fs::read_to_string(&other).unwrap(), "not a result");
+        assert!(!results
+            .join(hash::hex(&hash::of(&picture(1, 1, 0))))
+            .exists());
+        assert!(results
+            .join(hash::hex(&hash::of(&picture(1, 1, 65))))
+            .exists());
+        // An index with more than a node may hold is held to it on opening.
+        let index = std::fs::read_to_string(results.join("index")).unwrap();
+        let line = index.lines().last().unwrap().to_string();
+        let more: String = (0..MOST_PER_NODE + 5)
+            .map(|n| {
+                line.replacen(
+                    " gen ",
+                    &format!(" gen {} ", hash::hex(&hash::of(&[n as u8]))),
+                    1,
+                )
+            })
+            .map(|l| {
+                let mut w: Vec<&str> = l.split(' ').collect();
+                w.remove(3);
+                w.join(" ") + "\n"
+            })
+            .collect();
+        std::fs::write(results.join("index"), more).unwrap();
+        assert_eq!(History::open(&patch).list("gen", 1000).len(), MOST_PER_NODE);
+        let _ = std::fs::remove_dir_all(&scratch);
+    }
+
+    #[test]
+    fn a_result_larger_than_the_history_is_not_kept() {
+        let scratch = std::env::temp_dir().join(format!("oj-history-big-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&scratch);
+        std::fs::create_dir_all(&scratch).unwrap();
+        let mut history = History::open(&scratch.join("song.oj"));
+        let mut big = job("gen", 1.0, picture(1, 1, 1));
+        let huge = vec![0u8; MOST_BYTES as usize + 1];
+        big.outputs
+            .push(("data".into(), "bytes".into(), Kept::Blob(Blob::from(huge))));
+        assert!(history.record(&big, 1).unwrap_err().contains("more than"));
+        assert!(history.list("gen", 10).is_empty());
         let _ = std::fs::remove_dir_all(&scratch);
     }
 }

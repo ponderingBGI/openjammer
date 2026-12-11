@@ -6143,6 +6143,12 @@ impl Service {
                 }
                 JobNews::Failed { node, reason, .. } => {
                     self.job_told.remove(&node);
+                    // One line, with no control character but the new line,
+                    // which the quoted text escapes: the reason is the
+                    // worker's own words.
+                    let reason: String = (reason.chars())
+                        .map(|c| if c.is_control() && c != '\n' { ' ' } else { c })
+                        .collect();
                     self.tell_all(&format!("job {node} failed {}", Const::Text(reason)));
                 }
                 JobNews::Stopped { node, .. } => {
@@ -6215,7 +6221,7 @@ impl Service {
         let mut small = Vec::with_capacity((wide * high * 4) as usize);
         for y in 0..high {
             for x in 0..wide {
-                let at = ((y * by * width + x * by) * 4) as usize;
+                let at = (y as usize * by as usize * width as usize + x as usize * by as usize) * 4;
                 small.extend_from_slice(&rgba[at..at + 4]);
             }
         }
