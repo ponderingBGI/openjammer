@@ -61,7 +61,10 @@ impl Allowed {
     pub fn from_needs(needs: &[(String, String)]) -> Result<Allowed, String> {
         let mut allowed = Allowed::default();
         let folder = |path: &str| {
-            let home = std::env::var_os("HOME").map(PathBuf::from);
+            // Windows has no HOME: a person's folder is USERPROFILE there.
+            let home = std::env::var_os("HOME")
+                .or_else(|| std::env::var_os("USERPROFILE"))
+                .map(PathBuf::from);
             match (path.strip_prefix("~/"), home) {
                 (Some(rest), Some(home)) => Ok(home.join(rest)),
                 _ if Path::new(path).is_absolute() => Ok(PathBuf::from(path)),
