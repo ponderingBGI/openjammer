@@ -250,6 +250,9 @@ pub fn used(path: &Path, patch: &Patch) -> Result<BTreeSet<[u8; 32]>, String> {
     let (_, song) =
         crate::timeline::read_file(&crate::timeline::file(path)).map_err(|e| e.join("; "))?;
     all.extend(named(&song).into_keys());
+    // The files the history's results were made from: going back to a
+    // result sets a `picture.file` to one of them again.
+    all.extend(crate::history::sources(path));
     let file = crate::sync::log_file(path);
     let log = match std::fs::read_to_string(&file) {
         Ok(log) => log,

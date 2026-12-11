@@ -151,6 +151,9 @@ enum Target {
     Plugin,
     /// `oj make`'s [`GIVEN_KIND`]: gives the picture it was handed.
     Given,
+    /// The host's `picture.file`: gives the picture a PNG or JPEG file it
+    /// is given holds (see [`crate::picture_file`]).
+    File,
     /// A node whose kind trapped. It outputs silence from then on.
     Faulted,
 }
@@ -241,6 +244,25 @@ pub struct JobRecord {
     pub seconds: f64,
     /// Whether it was answered from kept results instead of running.
     pub kept: bool,
+    /// Each picture input that a `picture.file` node gave: the input, that
+    /// node, and the hash of the file it read. Setting the node's `file`
+    /// to that blob again gives the same picture, so the result is found.
+    pub via: Vec<(String, String, [u8; 32])>,
+}
+
+/// A `picture.file` node: the file it was given and the picture it gives.
+struct FileNode {
+    /// The bytes it was last given.
+    given: Blob,
+    /// The hash of the file its picture was read from.
+    hash: Option<[u8; 32]>,
+    /// The picture it gives now, to know it again among a job's inputs.
+    picture: Blob,
+    /// Whether [`crate::picture_file::Reader`] reads its bytes now.
+    reading: bool,
+    /// What was made of them (with their hash), to be given at the node's
+    /// next run.
+    ready: Option<([u8; 32], Result<crate::picture_file::Read, String>)>,
 }
 
 /// What happened to a job, as it happens. `node` is the node as the
@@ -324,6 +346,11 @@ const RESULTS_BYTES: usize = 256 << 20;
 pub struct Results {
     /// The folder results are also kept in, so that they outlive a run.
     pub dir: Option<PathBuf>,
+    /// The history beside a served patch (`<patch>.results`), asked when
+    /// neither memory nor [`Results::dir`] holds a result: a node's earlier
+    /// takes travel with the patch, so going back to one costs nothing on
+    /// another computer, or after the shared folder was cleared.
+    pub history: Option<PathBuf>,
     kept: HashMap<[u8; 32], Vec<Kept>>,
     /// The keys in the order they were taken in, and the bytes they hold.
     order: std::collections::VecDeque<[u8; 32]>,
@@ -341,7 +368,12 @@ impl Results {
         }
         // A file can be damaged or changed by hand, so it is checked like
         // anything else from outside: a result that does not fit is not one.
-        let bytes = std::fs::read(self.dir.as_ref()?.join(hash::hex(key))).ok()?;
+        let file = self.dir.as_ref().map(|dir| dir.join(hash::hex(key)));
+        let Some(bytes) = file.and_then(|file| std::fs::read(file).ok()) else {
+            let kept = crate::history::recall(self.history.as_ref()?, key, types)?;
+            self.keep(*key, kept.clone());
+            return Some(kept);
+        };
         let mut rest = bytes.as_slice();
         let mut kept = Vec::with_capacity(types.len());
         for ty in types {
@@ -539,6 +571,11 @@ pub struct Sandbox {
     /// Nodes whose `busy` goes back to 0 at their next run: a job that
     /// waited was stopped.
     settle: HashSet<String>,
+    /// The `picture.file` nodes, by node.
+    files: HashMap<String, FileNode>,
+    /// Reads their files beside the engine, in a live sandbox; started
+    /// when a file is first given.
+    reader: Option<crate::picture_file::Reader>,
 }
 
 impl Sandbox {
@@ -616,6 +653,8 @@ impl Sandbox {
             ended_badly: HashSet::new(),
             silenced: Vec::new(),
             settle: HashSet::new(),
+            files: HashMap::new(),
+            reader: None,
         })
     }
 
@@ -660,6 +699,7 @@ impl Sandbox {
                 (None, _) if id == "midi.in" => Target::Notes(crate::notes::Source::Midi),
                 (None, _) if id == "ctl.transport" => Target::Transport,
                 (None, _) if id == GIVEN_KIND => Target::Given,
+                (None, _) if id == "picture.file" => Target::File,
                 (None, _) if id == crate::timeline::TRACK_KIND => Target::Track(false),
                 (None, _) if found.plugin.is_some() => {
                     // A plugin is native code no sandbox holds. The cautious
@@ -796,6 +836,7 @@ impl Sandbox {
             stays
         });
         self.seen.retain(|node, _| here.contains(node.as_str()));
+        self.files.retain(|node, _| here.contains(node.as_str()));
         self.kind_of = vec![String::new(); program.nodes.len()];
         self.job_ports.clear();
         for step in program.all_steps() {
@@ -1142,6 +1183,7 @@ impl Runner for Sandbox {
                 }
                 return;
             }
+            Target::File => return self.run_file(step, io),
             Target::Faulted => return silence(step, io),
         };
         if plan.job {
@@ -1684,6 +1726,7 @@ impl Sandbox {
                 kind: job.kind,
                 version,
                 key: job.key,
+                via: self.via(&job.inputs),
                 inputs: job.inputs,
                 outputs,
                 seconds,
@@ -1866,6 +1909,12 @@ impl Sandbox {
             }
             self.cooling.remove(&node);
         }
+        // No job is asked while a picture file is being read: its picture
+        // is on its way, and a job asked now would be asked again for it
+        // (and might cost twice).
+        if self.reading_files() {
+            return;
+        }
         if let Target::NotAllowed(r) = plan.target {
             let why = self.refusals.get(r).cloned().unwrap_or_default();
             if !self.plan_only {
@@ -1930,12 +1979,14 @@ impl Sandbox {
             self.results.reused += 1;
             Sandbox::own(step, io, false, 1.0);
             if self.heard() {
+                let inputs = self.named_inputs(&kind, step, io);
                 let record = JobRecord {
                     node: node.clone(),
                     kind: kind.clone(),
                     version: identity,
                     key,
-                    inputs: self.named_inputs(&kind, step, io),
+                    via: self.via(&inputs),
+                    inputs,
                     outputs: self.named_outputs(&kind, step, io),
                     seconds: 0.0,
                     kept: true,
@@ -2004,12 +2055,14 @@ impl Sandbox {
                 self.results.ran += 1;
                 Sandbox::own(step, io, false, 1.0);
                 if self.heard() {
+                    let inputs = self.named_inputs(&kind, step, io);
                     let record = JobRecord {
                         node: node.clone(),
                         kind: kind.clone(),
                         version: identity,
                         key,
-                        inputs: self.named_inputs(&kind, step, io),
+                        via: self.via(&inputs),
+                        inputs,
                         outputs: self.named_outputs(&kind, step, io),
                         seconds,
                         kept: false,
@@ -2034,6 +2087,149 @@ impl Sandbox {
         jobs.extend(self.queued.keys().map(|node| (node.clone(), None)));
         jobs.sort_by(|a, b| a.0.cmp(&b.0));
         jobs
+    }
+}
+
+impl Sandbox {
+    /// Run a `picture.file` node: give the picture of the file its `file`
+    /// input holds. New bytes are read beside the engine in a live sandbox
+    /// (the node keeps what it gave until they are read), and at once
+    /// otherwise, as a render waits for a job. A file that cannot be read
+    /// gives no picture, says why in `said`, and is said as a failure; the
+    /// node is not silenced, so the next file is read.
+    fn run_file(&mut self, step: &Step, io: &mut Io<'_>) {
+        let node = self.node_ids[step.node as usize].clone();
+        let Some(input) = step.ins.first() else {
+            return;
+        };
+        let given = io.blob(input).clone();
+        self.take_file_answers();
+        let same = |a: &Blob, b: &Blob| Blob::ptr_eq(a, b) || a == b;
+        let before = self.files.get_mut(&node);
+        let new = match before {
+            Some(file) if same(&file.given, &given) => {
+                // The same bytes in a new place: known by it from now on.
+                file.given = given.clone();
+                false
+            }
+            _ => true,
+        };
+        if new {
+            // What it gave stays until the new file is read.
+            let (picture, hash) = (self.files.get(&node))
+                .map_or((Blob::from(&[][..]), None), |f| (f.picture.clone(), f.hash));
+            let mut file = FileNode {
+                given: given.clone(),
+                hash,
+                picture,
+                reading: false,
+                ready: None,
+            };
+            if given.is_empty() {
+                // No file, or its bytes are not here yet: no picture.
+                file.ready = Some(([0; 32], Err(String::new())));
+            } else {
+                if self.live && self.reader.is_none() {
+                    self.reader = crate::picture_file::Reader::start();
+                }
+                match self.reader.as_ref().filter(|_| self.live) {
+                    Some(reader) if reader.ask(&node, given.clone()) => file.reading = true,
+                    _ => {
+                        let read = crate::picture_file::read(&given);
+                        file.ready = Some((hash::of(&given), read));
+                    }
+                }
+            }
+            self.files.insert(node.clone(), file);
+        }
+        let Some(file) = self.files.get_mut(&node) else {
+            return;
+        };
+        let Some((hash, ready)) = file.ready.take() else {
+            return;
+        };
+        let (picture, said) = match ready {
+            Ok(read) => {
+                let picture = Blob::from(read.picture);
+                file.picture = picture.clone();
+                file.hash = Some(hash);
+                (Some(picture), read.said)
+            }
+            Err(why) if why.is_empty() => {
+                file.picture = Blob::from(&[][..]);
+                file.hash = None;
+                (Some(file.picture.clone()), String::new())
+            }
+            Err(why) => {
+                let said = format!("node '{node}' cannot read its file: {why}");
+                // `oj make` fails, and runs no job after it: its picture is
+                // not what was asked for.
+                if self.once {
+                    self.silenced.push((node.clone(), said.clone()));
+                    self.ended_badly.insert(node.clone());
+                }
+                self.faults.push(said);
+                // The picture holds what it gave, as a value does when its
+                // node fails: a job it leads to is not asked again for it.
+                (None, format!("cannot read it: {why}"))
+            }
+        };
+        let [out, rest @ ..] = step.outs.as_slice() else {
+            return;
+        };
+        if let Some(picture) = picture {
+            io.set_blob(*out, picture);
+        }
+        if let Some(said_out) = rest.first() {
+            io.set_blob(*said_out, Blob::from(said.as_bytes()));
+        }
+    }
+
+    /// Take in the files the reader has read since. One read for bytes a
+    /// node no longer has is let go.
+    fn take_file_answers(&mut self) {
+        let Some(reader) = &self.reader else {
+            return;
+        };
+        for (node, bytes, hash, read) in reader.answers() {
+            let Some(file) = self.files.get_mut(&node) else {
+                continue;
+            };
+            if Blob::ptr_eq(&file.given, &bytes) || file.given == bytes {
+                file.reading = false;
+                file.ready = Some((hash, read));
+            }
+        }
+    }
+
+    /// Whether a `picture.file` node's file is being read now.
+    fn reading_files(&mut self) -> bool {
+        if !self.files.values().any(|f| f.reading) {
+            return false;
+        }
+        self.take_file_answers();
+        self.files.values().any(|f| f.reading)
+    }
+
+    /// The picture inputs of a job that a `picture.file` node gave: the
+    /// input, the node, and the hash of the file.
+    fn via(&self, inputs: &[(String, String, Kept)]) -> Vec<(String, String, [u8; 32])> {
+        let mut via = Vec::new();
+        for (port, ty, value) in inputs {
+            let Kept::Blob(picture) = value else {
+                continue;
+            };
+            if ty != "picture" || picture.is_empty() {
+                continue;
+            }
+            let from = (self.files.iter())
+                .find(|(_, f)| Blob::ptr_eq(&f.picture, picture) && f.hash.is_some());
+            if let Some((node, file)) = from {
+                via.push((port.clone(), node.clone(), file.hash.unwrap_or_default()));
+            }
+        }
+        via.sort();
+        via
     }
 }
 

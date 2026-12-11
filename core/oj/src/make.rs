@@ -478,7 +478,7 @@ fn upstream(
 
 /// The constant an input is set to from what was given for it: a number,
 /// a colour or a text as given, and a picture or bytes from a file
-/// (`@file`; a PNG for a picture) or as `blob:<hash>`.
+/// (`@file`; a PNG or JPEG for a picture) or as `blob:<hash>`.
 fn constant(
     port: &oj_core::PortSpec,
     given: &str,
@@ -502,11 +502,13 @@ fn constant(
             };
         }
         let bytes = match port.ty.as_str() {
+            // A PNG or JPEG file, read as a `picture.file` node reads one:
+            // upright, at most 4096 a side.
             "picture" => {
-                let png = read_capped(file, crate::png::LARGEST_FILE)?;
-                let (_, _, picture) =
-                    crate::png::read_picture(&png).map_err(|e| format!("{file}: {e}"))?;
-                picture
+                let bytes = read_capped(file, crate::picture_file::MOST_BYTES as u64)?;
+                crate::picture_file::read(&bytes)
+                    .map_err(|e| format!("{file}: {e}"))?
+                    .picture
             }
             _ => read_capped(file, crate::sandbox::MAX_BLOB as u64)?,
         };
@@ -528,7 +530,11 @@ fn constant(
         "bytes" if given.starts_with("blob:") => one_word("bytes", name, given.trim()),
         ty => Err(format!(
             "'{name}' takes a {ty}: give a file with {name}=@<file>{}",
-            if ty == "picture" { " (a PNG)" } else { "" }
+            if ty == "picture" {
+                " (a PNG or JPEG)"
+            } else {
+                ""
+            }
         )),
     };
     constant.map(Given::Constant)

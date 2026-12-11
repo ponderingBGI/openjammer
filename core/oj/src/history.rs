@@ -294,14 +294,7 @@ impl History {
                 hash::hex(hash)
             ));
         }
-        let file = self.dir.join(hash::hex(hash));
-        let bytes = folder(&self.dir)
-            .and_then(|_| read_regular(&file, crate::sandbox::MAX_BLOB as u64))
-            .map_err(|e| format!("{}: {e}", file.display()))?;
-        if hash::of(&bytes) != *hash {
-            return Err(format!("{} is damaged", file.display()));
-        }
-        Ok(Blob::from(bytes))
+        file_in(&self.dir, hash)
     }
 
     /// The index as it is now.
@@ -449,6 +442,11 @@ fn entry_of(dir: &Path, job: &JobRecord, at: u64) -> Result<Entry, String> {
             line.push_str(&format!(" {side}.{port}={said}"));
         }
     }
+    // Where a picture input came from, when it was a file: setting that
+    // node's `file` to the blob again gives the same picture.
+    for (port, node, hash) in &job.via {
+        line.push_str(&format!(" via.{port}={node}.file:blob:{}", hash::hex(hash)));
+    }
     Ok(Entry {
         node: job.node.clone(),
         key,
@@ -595,6 +593,112 @@ fn read_line(dir: &Path, line: &str) -> Option<Entry> {
     })
 }
 
+/// The bytes of the file of this hash in the history in `dir`, checked
+/// against it. Whether a result names it is for the caller to ask
+/// ([`History::names`]).
+pub fn file_in(dir: &Path, hash: &[u8; 32]) -> Result<Blob, String> {
+    let file = dir.join(hash::hex(hash));
+    let bytes = folder(dir)
+        .and_then(|_| read_regular(&file, crate::sandbox::MAX_BLOB as u64))
+        .map_err(|e| format!("{}: {e}", file.display()))?;
+    if hash::of(&bytes) != *hash {
+        return Err(format!("{} is damaged", file.display()));
+    }
+    Ok(Blob::from(bytes))
+}
+
+/// A result the history in `dir` keeps under `key`, as the shared results
+/// give one: each output the line names, in order, of the types asked for.
+/// None when no line has that key, or a value or file does not fit: then
+/// the job runs. Files are read as everything here is read, regular and
+/// bounded and checked against their hash.
+pub fn recall(dir: &Path, key: &[u8; 32], types: &[&str]) -> Option<Vec<Kept>> {
+    if folder(dir) != Ok(true) {
+        return None;
+    }
+    let index = read_regular(&dir.join("index"), LARGEST_INDEX).ok()?;
+    let index = String::from_utf8_lossy(&index);
+    let hex = hash::hex(key);
+    let line = index.lines().rev().find(|line| {
+        let mut words = line.split_whitespace();
+        words.next() == Some("result") && words.nth(1) == Some(hex.as_str())
+    })?;
+    if line.chars().any(char::is_control) {
+        return None;
+    }
+    let outs: Vec<&str> = values(line)
+        .into_iter()
+        .filter_map(|word| word.strip_prefix("out."))
+        .filter_map(|word| word.split_once('=').map(|(_, value)| value))
+        .collect();
+    if outs.len() != types.len() {
+        return None;
+    }
+    let file = |hash: &str| -> Option<Blob> {
+        let hash = hash::parse_hex(hash)?;
+        let bytes =
+            read_regular(&dir.join(hash::hex(&hash)), crate::sandbox::MAX_BLOB as u64).ok()?;
+        (hash::of(&bytes) == hash).then(|| Blob::from(bytes))
+    };
+    let mut kept = Vec::with_capacity(types.len());
+    for (ty, value) in types.iter().zip(outs) {
+        let blob = |value: &str| -> Option<Blob> {
+            let mut parts = value.splitn(3, ':');
+            let (said, hash) = (parts.next()?, parts.next()?);
+            if said != *ty {
+                return None;
+            }
+            match hash {
+                "-" => Some(Blob::from(&[][..])),
+                _ => file(hash),
+            }
+        };
+        kept.push(match *ty {
+            "number" => Kept::Number(value.parse::<f32>().ok().filter(|v| v.is_finite())?),
+            "colour" => {
+                let parts: Vec<f32> = value.split(',').filter_map(|v| v.parse().ok()).collect();
+                Kept::Colour(parts.try_into().ok()?)
+            }
+            "text" if value.starts_with('"') => match Const::parse(value).ok()? {
+                Const::Text(text) => Kept::Blob(Blob::from(text.as_bytes())),
+                _ => return None,
+            },
+            "picture" => {
+                let picture = blob(value)?;
+                if !picture.is_empty() && crate::sandbox::picture_size(&picture).is_none() {
+                    return None;
+                }
+                Kept::Blob(picture)
+            }
+            _ => Kept::Blob(blob(value)?),
+        });
+    }
+    Some(kept)
+}
+
+/// The files a history's results came from (`via.<port>=<node>.file:blob:<hash>`):
+/// blobs beside the patch that going back to a result needs, so `oj blob
+/// gc` keeps them.
+pub fn sources(patch: &Path) -> BTreeSet<[u8; 32]> {
+    let dir = dir(patch);
+    if folder(&dir) != Ok(true) {
+        return BTreeSet::new();
+    }
+    let index = read_regular(&dir.join("index"), LARGEST_INDEX).unwrap_or_default();
+    let index = String::from_utf8_lossy(&index);
+    let mut found = BTreeSet::new();
+    for line in index.lines() {
+        for word in values(line) {
+            let hash = word
+                .strip_prefix("via.")
+                .and_then(|w| w.split_once(":blob:"))
+                .and_then(|(_, hash)| hash::parse_hex(hash.split(':').next().unwrap_or("")));
+            found.extend(hash);
+        }
+    }
+    found
+}
+
 /// The words of a line, a quoted text (with its escapes) kept whole.
 fn values(line: &str) -> Vec<&str> {
     let mut words = Vec::new();
@@ -663,6 +767,7 @@ mod tests {
             ],
             seconds: 1.5,
             kept: false,
+            via: Vec::new(),
         }
     }
 
@@ -720,6 +825,50 @@ mod tests {
         assert_eq!(history.list("gen", 1000).len(), MOST_PER_NODE);
         assert!(history.file(&hash).is_err());
         assert!(!dir(&patch).join(hash::hex(&hash)).exists());
+        let _ = std::fs::remove_dir_all(&scratch);
+    }
+
+    #[test]
+    fn a_result_says_which_file_its_picture_came_from_and_is_given_back_whole() {
+        let scratch = std::env::temp_dir().join(format!("oj-history-via-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&scratch);
+        std::fs::create_dir_all(&scratch).unwrap();
+        let patch = scratch.join("song.oj");
+        let mut made = job("gen", 3.0, picture(2, 1, 5));
+        made.via = vec![("image".into(), "photo".into(), [7; 32])];
+        made.outputs
+            .push(("level".into(), "number".into(), Kept::Number(0.25)));
+        let long = "x".repeat(LONGEST_TEXT + 1);
+        made.outputs.push((
+            "notes".into(),
+            "text".into(),
+            Kept::Blob(Blob::from(long.as_bytes())),
+        ));
+        let mut history = History::open(&patch);
+        history.record(&made, 5).unwrap();
+        assert!(history.wait().is_empty());
+        let line = &history.list("gen", 1)[0];
+        let via = format!(" via.image=photo.file:blob:{}", hash::hex(&[7; 32]));
+        assert!(line.ends_with(&via), "{line}");
+        drop(history);
+        assert_eq!(sources(&patch), BTreeSet::from([[7; 32]]));
+        // Given back as the shared results give one, for the job's key.
+        let types = ["picture", "text", "number", "text"];
+        let kept = recall(&dir(&patch), &made.key, &types).unwrap();
+        let want: Vec<Kept> = made.outputs.iter().map(|(_, _, v)| v.clone()).collect();
+        assert_eq!(kept, want);
+        // Not for another key, nor for other types, nor from a damaged file.
+        assert!(recall(&dir(&patch), &[1; 32], &types).is_none());
+        assert!(recall(&dir(&patch), &made.key, &types[..3]).is_none());
+        assert!(recall(
+            &dir(&patch),
+            &made.key,
+            &["bytes", "text", "number", "text"]
+        )
+        .is_none());
+        let file = dir(&patch).join(hash::hex(&hash::of(&picture(2, 1, 5))));
+        std::fs::write(&file, picture(2, 1, 6)).unwrap();
+        assert!(recall(&dir(&patch), &made.key, &types).is_none());
         let _ = std::fs::remove_dir_all(&scratch);
     }
 

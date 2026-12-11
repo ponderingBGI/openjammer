@@ -53,6 +53,8 @@ const ENGINE_REQUESTS = [
     'record on', 'record off', 'record', 'render song tail=auto bits=24 format=flac name=x.flac', 'render cancel', 'hello oj 1 word',
     // A node's job and its earlier results.
     'cancel gen', 'cancel', 'stop gen', 'jobs', 'results gen', 'results gen 5', `pixels ${HASH}`, `pixels ${HASH} 64`,
+    // Keeping a result's picture beside the patch writes a file there: the host's own request.
+    `results keep ${HASH}`,
     // The link's own words, which the engine also knows: they pass only as the link writes them.
     'here name="x" colour=#000000 at=- view=- chosen=-', `blob ${HASH} 3 0 AQID`, 'bye',
 ];
@@ -280,7 +282,7 @@ describe('a node that runs a worker is the host\'s alone', () => {
             expect(kinds.get(id)?.worker, id).toBeTruthy();
             expect(runsWorker(id, view), id).toBe(true);
         }
-        for (const id of ['ctl.lfo', 'text.join', 'picture.out', 'picture.plasma', 'audio.saw', 'group.plain', 'no.such.kind']) expect(runsWorker(id, view), id).toBe(false);
+        for (const id of ['ctl.lfo', 'text.join', 'picture.out', 'picture.file', 'picture.plasma', 'audio.saw', 'group.plain', 'no.such.kind']) expect(runsWorker(id, view), id).toBe(false);
         // A group runs one when a node inside it does, at any depth; one whose inside was not read is taken to.
         expect(runsWorker('group.gen', view)).toBe(true);
         expect(runsWorker('group.outer', view)).toBe(true);
@@ -313,6 +315,13 @@ describe('a node that runs a worker is the host\'s alone', () => {
         ]) {
             expect(judge(op), op).toBe('worker');
         }
+    });
+
+    it('passes a picture file: it names bytes by their hash, which the host reads only from beside its own patch', () => {
+        // A `picture.file` reads no path: its `file` is a blob, looked up by hash in the host's own folders.
+        expect(judge(`2.0@b node photo picture.file file=blob:${HASH}:photo.jpg`)).toBeNull();
+        // A path is not a constant the core reads, so it never reaches the engine.
+        expect(readPeerMessage('stamped 2.0@b node photo picture.file file=/etc/passwd')).toEqual({ ok: false, reason: 'malformed' });
     });
 
     it('refuses an edit that brings one in: a node of the kind, alone or with its inputs set, or a swap to it', () => {

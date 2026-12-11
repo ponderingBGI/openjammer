@@ -425,6 +425,10 @@ impl Fate {
 /// How often a render says how far it has got, at most.
 const RENDER_PROGRESS: Duration = Duration::from_millis(200);
 
+/// A result's picture kept beside the patch as a PNG file: for whom, the
+/// picture's hash in the history, and the blob's hash or why there is none.
+type KeptPicture = (u64, [u8; 32], Result<[u8; 32], String>);
+
 /// An answer a client waits for that is made off the engine's thread (a
 /// `devices` listing, a `fetch`), and what was said to it since it asked.
 struct Waiting {
@@ -693,6 +697,13 @@ struct Service {
     rendered: std::collections::HashSet<[u8; 32]>,
     /// The results its job nodes made, beside the patch.
     history: crate::history::History,
+    /// Pictures of results being kept beside the patch as PNG files
+    /// (`results keep`), made on threads of their own: for whom, the
+    /// result's picture, and the blob's hash or why there is none.
+    kept_pictures: (
+        std::sync::mpsc::Sender<KeptPicture>,
+        std::sync::mpsc::Receiver<KeptPicture>,
+    ),
     /// Earlier results' pictures as `pixels <hash> <side>` last answered,
     /// so that a page drawing its takes again does not read and hash each
     /// file again on the engine's thread. Bounded (see `Service::pixels`).
@@ -880,6 +891,9 @@ pub fn serve(
     let mut player = Player::with_sandbox(program, &loaded.library, sample_rate, sandbox)
         .map_err(|e| vec![e])?;
     player.sandbox.results.dir = crate::results_dir();
+    // A node's earlier results lie beside the patch: going back to one is
+    // answered from there when the shared folder does not hold it.
+    player.sandbox.results.history = Some(crate::history::dir(path));
     // A served patch is heard as it is made: a plugin that is late is let
     // go for that block rather than waited for.
     player.sandbox.plugins.live = true;
@@ -986,6 +1000,7 @@ pub fn serve(
     let allowed = allowed_workers(&loaded.library);
     let mut service = Service {
         history: crate::history::History::open(path),
+        kept_pictures: std::sync::mpsc::channel(),
         thumbs: Default::default(),
         job_told: HashMap::new(),
         allowed,
@@ -4676,6 +4691,9 @@ impl Service {
                 "'stop' takes nothing after it and ends the engine; 'cancel <node>' stops a node's job"
                     .to_string(),
             ]),
+            ["results", "keep", hash] if crate::hash::parse_hex(hash).is_some() => {
+                self.keep_result(client, hash)
+            }
             ["results", node] => Ok(self.history.list(node, RESULTS)),
             ["results", node, count] => match count.parse::<usize>() {
                 Ok(count) if (1..=crate::history::MOST_PER_NODE).contains(&count) => {
@@ -6103,11 +6121,61 @@ impl Service {
         Ok(Vec::new())
     }
 
+    /// Keep a picture (or other bytes) a result of this patch holds as a
+    /// blob beside the patch, so that a `picture.file` node can show it
+    /// after the history has let it go: a picture as a PNG file, other
+    /// bytes as they are. Only a hash a result names is taken. The file is
+    /// read, made and written on a thread of its own; everyone hears
+    /// `kept <blob> <hash>` once it lies beside the patch.
+    fn keep_result(&mut self, client: u64, hex: &str) -> Result<Vec<String>, Vec<String>> {
+        let hash = crate::hash::parse_hex(hex).unwrap_or_default();
+        if !self.history.names(&hash) {
+            return Err(vec![format!(
+                "no result of this patch holds {hex}: ask results <node> for the ones it has"
+            )]);
+        }
+        let dir = crate::history::dir(&self.path);
+        let own = self.store.own.clone();
+        let tell = self.kept_pictures.0.clone();
+        let made = std::thread::Builder::new()
+            .name("oj-keep-result".to_string())
+            .spawn(move || {
+                let kept = crate::history::file_in(&dir, &hash).and_then(|bytes| {
+                    let bytes = match crate::sandbox::picture_size(&bytes) {
+                        Some((w, h)) if w > 0 && h > 0 => {
+                            crate::png::encode(w, h, &bytes[crate::sandbox::PICTURE_HEAD..])
+                        }
+                        _ => bytes.to_vec(),
+                    };
+                    crate::blobs::put_in(&own, &bytes)
+                });
+                let _ = tell.send((client, hash, kept));
+            });
+        made.map_err(|e| vec![format!("cannot keep it now: {e}")])?;
+        Ok(vec![format!("keeping {hex}")])
+    }
+
+    /// Say the results' pictures that were kept beside the patch since.
+    fn take_kept_pictures(&mut self) {
+        let done: Vec<KeptPicture> = self.kept_pictures.1.try_iter().collect();
+        for (client, hash, kept) in done {
+            let hex = crate::hash::hex(&hash);
+            match kept {
+                Ok(blob) => self.tell_all(&format!("kept {} {hex}", crate::hash::hex(&blob))),
+                Err(why) => self.tell(
+                    client,
+                    &format!("problem the picture {hex} could not be kept beside the patch: {why}"),
+                ),
+            }
+        }
+    }
+
     /// Tell the clients what happened to jobs, and keep what they made in
     /// the history beside the patch. How far a job is, is told at most every
     /// [`JOB_PROGRESS`] for each job, its last word always.
     fn take_job_news(&mut self) {
         use crate::sandbox::JobNews;
+        self.take_kept_pictures();
         // What the history's writer kept since, off this thread.
         for why in self.history.settle() {
             self.tell_all(&format!(

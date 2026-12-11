@@ -3189,6 +3189,38 @@
     "shipped": true
   },
   {
+    "id": "picture.file",
+    "dir": null,
+    "in": [
+      {
+        "name": "file",
+        "flow": "value",
+        "type": "bytes",
+        "default": null
+      }
+    ],
+    "out": [
+      {
+        "name": "picture",
+        "flow": "value",
+        "type": "picture",
+        "default": null,
+        "formats": [
+          "rgba8"
+        ],
+        "fail": "hold"
+      },
+      {
+        "name": "said",
+        "flow": "value",
+        "type": "text",
+        "default": "",
+        "fail": "hold"
+      }
+    ],
+    "shipped": true
+  },
+  {
     "id": "picture.fill",
     "dir": "core/kinds/picture.fill",
     "in": [
