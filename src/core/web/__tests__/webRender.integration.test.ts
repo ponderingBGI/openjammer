@@ -212,6 +212,23 @@ describe.skipIf(skip)('a render in a page', () => {
         expect(none.status).toBe('failed');
     });
 
+    it('gives the render the bytes that only the patch inside a kind names', async () => {
+        const { engine, kinds } = await bundle();
+        const impulse = tone();
+        const hash = sha(impulse);
+        const room = { id: 't.room', manifest: 'kind t.room\nin audio stream -> c.audio\nout audio stream <- c.audio\n', inside: `node c audio.convolution impulse=blob:${hash}:hall.wav\n` };
+        const patch = 'node tone audio.sine freq=440 level=0.2\nnode r t.room\nnode out audio.out\nwire tone.audio -> r.audio\nwire r.audio -> out.audio\n';
+        setRenderSource({ engine, kinds: [...kinds, room], snapshot: async () => ({ patch, song: '' }), bytes: async (h) => (h === hash ? impulse : null) });
+        try {
+            const done = await renderInPage({ length: 0.5, rate: 48000, bits: '16', format: 'wav' }, 'Room.wav', {}, inProcess).done;
+            expect(done.status, JSON.stringify(done)).toBe('rendered');
+            expect(done.notes).toEqual([]);
+            if (done.status === 'rendered') expect(done.rendered.peak).toBeGreaterThan(0.01);
+        } finally {
+            setRenderSource(null);
+        }
+    });
+
     it('decodes a sound off the audio thread, as the engine that plays wants it', async () => {
         const { engine } = await bundle();
         const decodeWorker: WorkerMaker = () => {

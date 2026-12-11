@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { renderInPage, setRenderSource } from '../webRender';
+import { insidesOf, renderInPage, setRenderSource } from '../webRender';
+import type { RenderJob } from '../webRenderJob';
 
 describe('a render in a page, before its worker', () => {
     afterEach(() => setRenderSource(null));
@@ -18,5 +19,29 @@ describe('a render in a page, before its worker', () => {
         }).done;
         expect(done).toEqual({ status: 'failed', why: 'the engine in this page stopped: unreachable', notes: [] });
         expect(made).toBe(0);
+    });
+
+    it('hands the worker the bytes a patch inside a kind names, through kinds inside kinds', async () => {
+        const [deep, other, unused] = ['a', 'b', 'c'].map((c) => c.repeat(64));
+        const kinds = [
+            { id: 't.outer', manifest: 'kind t.outer', inside: 'node i t.inner\n' },
+            { id: 't.inner', manifest: 'kind t.inner', inside: `node c audio.convolution impulse=blob:${deep}:hall.wav\n` },
+            { id: 't.unused', manifest: 'kind t.unused', inside: `node c audio.convolution impulse=blob:${unused}\n` },
+        ];
+        expect(insidesOf('node o t.outer\nnode p t.outer\n', kinds)).toEqual(['node i t.inner\n', kinds[1]!.inside]);
+        const held: Record<string, Uint8Array> = { [deep]: new Uint8Array([1]), [other]: new Uint8Array([2]), [unused]: new Uint8Array([3]) };
+        setRenderSource({
+            engine: new ArrayBuffer(8),
+            kinds,
+            snapshot: async () => ({ patch: `node o t.outer\nset o.x blob:${other}\n`, song: '' }),
+            bytes: async (hash) => held[hash] ?? null,
+        });
+        const sent = new Promise<RenderJob>((resolve) => {
+            const running = renderInPage({ length: 'song' }, 'Song.wav', {}, () => {
+                const worker = { postMessage: (data: { job: RenderJob }) => (resolve(data.job), running.cancel()), terminate() {} };
+                return worker as unknown as Worker;
+            });
+        });
+        expect(Object.keys((await sent).blobs).sort()).toEqual([deep, other]);
     });
 });

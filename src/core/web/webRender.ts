@@ -83,6 +83,30 @@ export function renderedOf(line: string, name: string): Rendered {
 }
 
 /**
+ * The patches inside the kinds a patch's nodes are of, and inside the kinds
+ * of their nodes in turn: they name blobs too, which the engine that plays
+ * is given when it says it lacks them (`missing`).
+ */
+export function insidesOf(patch: string, kinds: readonly WebKind[]): string[] {
+    const inside = new Map(kinds.flatMap((kind) => (kind.inside === undefined ? [] : [[kind.id, kind.inside] as const])));
+    const seen = new Set<string>();
+    const found: string[] = [];
+    const look = (text: string) => {
+        for (const line of text.split('\n')) {
+            const [word, , kind] = line.trim().split(/\s+/);
+            if (word !== 'node' || !kind || seen.has(kind)) continue;
+            seen.add(kind);
+            const held = inside.get(kind);
+            if (held === undefined) continue;
+            found.push(held);
+            look(held);
+        }
+    };
+    look(patch);
+    return found;
+}
+
+/**
  * Render what the page plays to a file named `name`, in a worker of its own.
  * Never rejects: a failure, a cancel or a file the browser cannot hold is
  * the outcome.
@@ -115,9 +139,10 @@ export function renderInPage(ask: RenderAsk, name: string, follow: RenderFollow 
         }
         if (ended) return;
         const { patch, song } = taken;
-        // The bytes the patch and the song name, each a copy of its own to hand over.
+        // The bytes the patch, the patches inside its kinds and the song name, each a copy of its own to hand over.
         const blobs: Record<string, Uint8Array> = {};
-        for (const hash of namedBlobs(patch + song).keys()) {
+        const named = [patch, ...insidesOf(patch, from.kinds), song].join('\n');
+        for (const hash of namedBlobs(named).keys()) {
             const bytes = await from.bytes(hash).catch(() => null);
             if (bytes) blobs[hash] = bytes.slice();
         }

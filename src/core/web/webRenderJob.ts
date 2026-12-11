@@ -20,7 +20,7 @@ export interface RenderJob {
     /** The patch as the engine that plays holds it (`snapshotOf`). */
     patch: string;
     song: string;
-    /** The bytes the patch and the song name, by hash: only these. */
+    /** The bytes the patch, the patches inside its kinds and the song name, by hash: only these. */
     blobs: Record<string, Uint8Array>;
     /** `render <seconds>|song [tail=] [rate=] [bits=] [format=]`: a page names no file. */
     request: string;
