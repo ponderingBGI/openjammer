@@ -166,11 +166,13 @@ export function usePictureMaker({ node, kind, generator, visible, side = CARD_SI
             }
         });
     }, [binding, nodeId, kind.id]);
-    // A new picture ends a failure.
+    // A new picture ends a failure, on an engine that says no job news. One that
+    // says its jobs ends it when the next job begins (below): a picture read late,
+    // made by the job before the one that failed, must not take the failure away.
     const [seenVersion, setSeenVersion] = useState(state.version);
     if (seenVersion !== state.version) {
         setSeenVersion(state.version);
-        if (failure) setFailure(null);
+        if (failure && live !== true) setFailure(null);
     }
 
     // A job that begins ends a failure: the person allowed it, or asked again.

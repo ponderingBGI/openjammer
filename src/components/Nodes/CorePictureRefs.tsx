@@ -209,8 +209,8 @@ export const ReferenceSlots = memo(function ReferenceSlots({ nodeId, generator, 
 // ---- takes --------------------------------------------------------------------------------
 
 /** How often, and how far apart, a take's thumbnail that could not be read is asked for again. */
-const THUMB_TRIES = 4;
-const THUMB_AGAIN_MS = 1000;
+const THUMB_TRIES = 8;
+const THUMB_AGAIN_MS = 1500;
 
 /** One take's thumbnail, asked at `side` (twice what it is drawn at). */
 const TakeThumb = memo(function TakeThumb({ hash, side }: { hash: string; side: number }) {

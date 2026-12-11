@@ -145,7 +145,6 @@ export const HINTS = {
     studioEmpty: { hint: 'No picture yet', explain: 'Describe a picture below and press Make. Drop a photo anywhere to start from it.' },
     studioCount: { hint: 'Takes per Make', keys: '↑ ↓', explain: 'Make makes this many takes, one after another. Stop ends the row.' },
     studioComing: { hint: 'Coming', explain: 'A take of this row. It is made when the one before it is done.' },
-    studioDownload: { hint: 'Download', explain: 'Saves this take as a PNG file. It is kept beside the patch too.' },
     studioGenerator: { hint: 'Show this generator', explain: 'Each generator of the patch, with the picture it shows now.' },
     studioAdd: { hint: 'Another generator', explain: 'Adds a generator to the patch, beside the others. It makes nothing until you press Make.' },
     studioWeb: { hint: 'Pictures need the desktop app', explain: 'The engine in a page runs no generator. The desktop app does.' },
