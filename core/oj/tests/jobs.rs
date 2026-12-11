@@ -1507,7 +1507,10 @@ fn hash_names_what_an_output_holds_now_as_a_take_names_its_input() {
     // The picture up holds now is the one gen's take was made from, exactly.
     let now = serving.tell(&place, "hash up.picture");
     assert!(now.ok, "{}", now.err);
-    assert_eq!(now.out.lines().next().unwrap(), format!("hash up.picture {was}"));
+    assert_eq!(
+        now.out.lines().next().unwrap(),
+        format!("hash up.picture {was}")
+    );
     // A text output: the hash of its words.
     let said = serving.tell(&place, "hash gen.said").out;
     let words = line
@@ -1523,7 +1526,10 @@ fn hash_names_what_an_output_holds_now_as_a_take_names_its_input() {
     );
     // Asked again, the same.
     let again = serving.tell(&place, "hash up.picture").out;
-    assert_eq!(again.lines().next().unwrap(), format!("hash up.picture {was}"));
+    assert_eq!(
+        again.lines().next().unwrap(),
+        format!("hash up.picture {was}")
+    );
     // A picture never made is none; a number is refused.
     let lone = serving.tell(&place, "hash lone.picture");
     assert!(lone.ok, "{}", lone.err);
