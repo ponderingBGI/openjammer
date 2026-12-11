@@ -23,11 +23,6 @@ import { useGraphStore } from '../graphStore';
 import { getCommand, _resetForTests as resetCommands } from '../commandRegistry';
 import { MockAgentBackend } from '../../ai/MockAgentBackend';
 import {
-    registerAiCollabBridge,
-    unregisterAiCollabBridge,
-    type AiCollabFrameTarget,
-} from '../../collab';
-import {
     dspPluginIdFor,
     hasDynamicPlugin,
     _resetDynamicRegistryForTests,
@@ -283,71 +278,3 @@ describe('agentSessionStore chat', () => {
     });
 });
 
-// ----------------------------------------------------------------------------
-// G2 — store <-> collab AI-frame wiring.
-//
-// The store opens the AI frame on send and COMMITS it on every terminal (result,
-// error, or an empty stream), so a turn's edits land as ONE CRDT commit. There is
-// no discard path anymore (no Reject). These register a spy target and prove the
-// store drives begin/commit end-to-end.
-// ----------------------------------------------------------------------------
-
-describe('agentSessionStore <-> collab AI frame (G2)', () => {
-    function makeFrameSpy() {
-        const calls: string[] = [];
-        const target: AiCollabFrameTarget = {
-            beginAiFrame: () => calls.push('begin'),
-            commitAiFrame: () => calls.push('commit'),
-            discardAiFrame: () => calls.push('discard'),
-        };
-        return { target, calls };
-    }
-
-    beforeEach(() => {
-        resetGraph();
-        resetCommands();
-        _resetAgentSessionForTests();
-        localStorage.removeItem(CHAT_KEY);
-    });
-
-    it('drives begin then COMMIT on a successful turn', async () => {
-        const { target, calls } = makeFrameSpy();
-        registerAiCollabBridge(target);
-        try {
-            const script: AgentEvent[] = [
-                { kind: 'tool-call', id: 't1', call: { name: 'add_node', args: { type: 'looper' as NodeType } } },
-                { kind: 'result', summary: 'done' },
-            ];
-            await useAgentSessionStore.getState().send(new MockAgentBackend({ script }), { prompt: 'x' });
-            expect(calls).toEqual(['begin', 'commit']);
-        } finally {
-            unregisterAiCollabBridge(target);
-        }
-    });
-
-    it('drives begin then COMMIT when the run errors (keep what built)', async () => {
-        const { target, calls } = makeFrameSpy();
-        registerAiCollabBridge(target);
-        try {
-            const script: AgentEvent[] = [
-                { kind: 'tool-call', id: 't1', call: { name: 'add_node', args: { type: 'looper' as NodeType } } },
-                { kind: 'error', message: 'boom' },
-            ];
-            await useAgentSessionStore.getState().send(new MockAgentBackend({ script }), { prompt: 'x' });
-            expect(calls).toEqual(['begin', 'commit']);
-        } finally {
-            unregisterAiCollabBridge(target);
-        }
-    });
-
-    it('drives begin then COMMIT on an empty-stream run', async () => {
-        const { target, calls } = makeFrameSpy();
-        registerAiCollabBridge(target);
-        try {
-            await useAgentSessionStore.getState().send(new MockAgentBackend({ script: [] }), { prompt: 'x' });
-            expect(calls).toEqual(['begin', 'commit']);
-        } finally {
-            unregisterAiCollabBridge(target);
-        }
-    });
-});

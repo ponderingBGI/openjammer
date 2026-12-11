@@ -26,10 +26,6 @@
  * `resumeSession(id)` loads a prior session's history and continues it (`/resume`);
  * `listSessions()` feeds the resume picker.
  *
- * Collab (G2): a turn is wrapped in the collab AI frame ({@link beginAiFrame} on
- * send, {@link commitAiFrame} on every terminal) so the turn's edits land as ONE
- * CRDT commit. No-op with no active session, so single-user is unaffected.
- *
  * This store is the {@link DspNodeRegistrar}: `author_dsp_node` / `author_code_node`
  * tool calls register an addable command-palette entry, remembered for the session.
  */
@@ -50,10 +46,6 @@ import type { ParamDecl } from '../engine/manifest';
 import { useGraphStore } from './graphStore';
 import { useCanvasStore } from './canvasStore';
 import { useCanvasNavigationStore } from './canvasNavigationStore';
-// This no-op-unless-connected bridge is intentionally independent of the CRDT
-// implementation. Import it directly so opening the app/agent does not pull the
-// optional Loro collaboration stack across the first-use boundary.
-import { beginAiFrame, commitAiFrame } from '../collab/aiCollabFrame';
 import type {
     AgentBackend,
     AgentTask,
@@ -401,8 +393,6 @@ export const useAgentSessionStore = create<AgentSessionStore>()(
                 };
                 // Snapshot the pre-run graph so the canvas highlights what's added.
                 const runBaseline = new Set(useGraphStore.getState().nodes.keys());
-                // G2: open the collab AI frame so the turn lands as one CRDT delta.
-                beginAiFrame();
                 set((s) => ({
                     messages: [...s.messages, userEntry, assistantEntry],
                     phase: 'running',
@@ -421,7 +411,6 @@ export const useAgentSessionStore = create<AgentSessionStore>()(
 
                 const finish = (next: Partial<AgentSessionStore>) => {
                     patch((a) => ({ ...a, streaming: false }));
-                    commitAiFrame();
                     set({ runBaseline: null, runtimeStatus: null, ...next });
                 };
 

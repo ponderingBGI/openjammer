@@ -1,8 +1,7 @@
 /**
  * ExportDialog — the FORM, not the renderer.
  *
- * The bounce itself is covered by `browserExport` / `nativeExport` /
- * `exportSpec`. What is covered here is the thing a player actually touches:
+ * The bounce itself is covered by `coreSongExport` and `exportSpec`. What is covered here is the thing a player actually touches:
  * that format and bit depth are two honest decisions rather than one dropdown of
  * five strings, that the browser tier does not offer a format it cannot write,
  * that FLAC never keeps an impossible 32-bit-float pairing, and that the tail

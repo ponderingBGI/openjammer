@@ -43,7 +43,6 @@ const repoPath = (p: string) => resolve(process.cwd(), p);
 const GLUE = repoPath('src/audio/wasm/pkg/ojcore_wasm.js');
 const BINARY = repoPath('src/audio/wasm/pkg/ojcore_wasm_bg.wasm');
 const PROCESSOR = repoPath('src/audio/worklets/ojcore-processor.ts');
-const EXPORTER = repoPath('src/components/Export/browserExport.ts');
 
 const REBUILD = 'Re-run `bash src/audio/wasm/build-wasm.sh --release` and commit src/audio/wasm/pkg/.';
 
@@ -112,12 +111,6 @@ describe('the committed wasm artefact matches what the worklet calls', () => {
         expect(used.length).toBeGreaterThan(5); // the scrape actually found call sites
         const missing = used.filter((name) => !exported.has(name));
         expect(missing, `ojcore-processor.ts calls exports the shipped glue does not have. ${REBUILD}`)
-            .toEqual([]);
-    });
-
-    it('the generated glue exports every function the browser exporter calls', () => {
-        const missing = [...callsInto(EXPORTER)].sort().filter((name) => !exported.has(name));
-        expect(missing, `browserExport.ts calls exports the shipped glue does not have. ${REBUILD}`)
             .toEqual([]);
     });
 
