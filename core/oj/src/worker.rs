@@ -311,9 +311,15 @@ const SCRATCH_TRIES: usize = 16;
 /// new folder only this user can open: a folder already there under that
 /// name (anyone's) is never used, the next name is tried instead.
 fn create_scratch(temp: &Path, mut name: impl FnMut() -> String) -> Result<PathBuf, String> {
-    let mut builder = std::fs::DirBuilder::new();
     #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    let builder = {
+        use std::os::unix::fs::DirBuilderExt;
+        let mut builder = std::fs::DirBuilder::new();
+        builder.mode(0o700);
+        builder
+    };
+    #[cfg(not(unix))]
+    let builder = std::fs::DirBuilder::new();
     let mut last = None;
     for _ in 0..SCRATCH_TRIES {
         let scratch = temp.join(name());
@@ -333,6 +339,7 @@ fn create_scratch(temp: &Path, mut name: impl FnMut() -> String) -> Result<PathB
 /// removed: a process the system cannot see (another container sharing the
 /// folder) is not known to be gone, so a folder that is still in use there
 /// is very likely to have changed since.
+#[cfg(unix)]
 const STALE_AFTER: Duration = Duration::from_secs(60 * 60);
 
 /// Remove, once an engine, the scratch folders an engine left behind when it
