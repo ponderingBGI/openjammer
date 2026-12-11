@@ -488,6 +488,52 @@ fn a_client_changes_the_song_by_many_ops_at_once_all_or_none() {
         1,
         "{now}"
     );
+    let text = std::fs::read_to_string(&file).unwrap();
+    // The ops may take exactly MOST_BYTES bytes: the space after `ops`
+    // is not theirs. One byte more is refused whole.
+    let ops_of = |bytes: usize| {
+        let ops = |pad: usize| format!("set bass.name \"{}\"; set m.n0.key 40", "x".repeat(pad));
+        let pad = bytes - ops(0).len();
+        ops(pad)
+    };
+    let most = oj_timeline::host::MOST_BYTES;
+    let (lines, ok) = one.ask(&format!("song ops {}", ops_of(most + 1)));
+    assert!(!ok);
+    assert!(
+        lines[0].contains(&format!("at most {most} bytes")),
+        "{}",
+        &lines[0][..200.min(lines[0].len())]
+    );
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+    let (lines, ok) = one.ask(&format!("song ops {}", ops_of(most)));
+    assert!(ok, "{:.200}", lines.join("\n"));
+    let (lines, ok) = one.ask("song ops set bass.name \"Bass; low\"; set m.n0.key 40");
+    assert!(ok, "{lines:?}");
+    let text = std::fs::read_to_string(&file).unwrap();
+    // A `#` outside quotes would make the rest a comment, and its ops
+    // would be lost without a word: refused, wherever its quotes are. In
+    // quotes it is text.
+    let (lines, ok) = one.ask("song ops set m.n0.key 41 # \"; set m.n0.key 42");
+    assert!(!ok);
+    assert!(
+        lines[0].starts_with("why op 1 ('set m.n0.key 41 #')"),
+        "{lines:?}"
+    );
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+    // A wire, which a song never has, is named by its place too.
+    let (lines, ok) = one.ask("song ops set m.n0.key 41; wire m.out -> bass.in");
+    assert!(!ok);
+    assert_eq!(
+        lines[0],
+        "why op 2 of 2 ('wire m.out -> bass.in') leaves the song wrong: wire m.out -> bass.in: nothing in a song is wired"
+    );
+    assert!(
+        (lines.iter())
+            .all(|l| l
+                .starts_with("why op 2 of 2 ('wire m.out -> bass.in') leaves the song wrong: ")),
+        "{lines:?}"
+    );
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
     // The undo of a batch is one batch of its own.
     let undo: Vec<String> = undo
         .iter()

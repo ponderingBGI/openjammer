@@ -195,6 +195,25 @@ fn a_refused_batch_changes_nothing_and_says_which_op() {
         "{why:?}"
     );
     assert_eq!(song, start);
+    // A wire, which a song never has: the song is checked whole, and the
+    // refusal names the op too. A wire taken out again in the same batch
+    // leaves the song sound, and is taken.
+    let ops = parse_ops("set t1.gain 2; wire t0.out -> t1.in; set t2.gain 2").unwrap();
+    let why = change(&mut song, &ops).unwrap_err();
+    assert_eq!(
+        why[0],
+        "op 2 of 3 ('wire t0.out -> t1.in') leaves the song wrong: wire t0.out -> t1.in: nothing in a song is wired"
+    );
+    assert!(
+        why.iter()
+            .all(|p| p.starts_with("op 2 of 3 ('wire t0.out -> t1.in') leaves the song wrong: ")),
+        "{why:?}"
+    );
+    assert_eq!(song, start);
+    let ops = parse_ops("set t1.gain 2; wire t0.out -> t1.in; unwire t1.in").unwrap();
+    assert!(change(&mut song, &ops).is_ok());
+    assert_eq!(check(&song), Ok(()));
+    song = start.clone();
     // One op says why as it always did.
     let ops = parse_ops("set m0.n1.at 0.5").unwrap();
     assert_eq!(
@@ -231,6 +250,29 @@ fn the_ops_of_a_request_are_bounded_and_split_only_outside_quotes() {
     );
     let why = parse_ops("del a;; del b").unwrap_err();
     assert_eq!(why, ["op 2 of 3 (''): there is no op there"]);
+    // The bound is on the ops: space around them is not counted.
+    let exactly = format!("del {}", "x".repeat(MOST_BYTES - 4));
+    assert_eq!(parse_ops(&format!(" {exactly} ")).unwrap().len(), 1);
+    assert!(parse_ops(&format!(" {exactly}x")).is_err());
+    // A `#` outside quotes is refused, so that no op is taken for a
+    // comment: a quote in it used to hide the `;` after it, and the ops
+    // after that were lost without a word. In quotes, `#` is text.
+    for text in [
+        r#"node a track # "; node b track"#,
+        "node a track # note; node b track",
+        "node a track; node b#c track",
+    ] {
+        let why = parse_ops(text).unwrap_err();
+        assert!(why[0].contains("takes no comment"), "{text}: {why:?}");
+    }
+    let why = parse_ops("node a track; node b track # \"").unwrap_err();
+    assert_eq!(
+        why,
+        ["op 2 ('node b track #'): song ops takes no comment, and a # outside quotes starts one (put a # that is text in quotes)"]
+    );
+    let ops = parse_ops(r##"set c0.name "a # b; c"; set c1.name "\"#\"""##).unwrap();
+    assert_eq!(ops[0].to_string(), r#"set c0.name "a # b; c""#);
+    assert_eq!(ops[1].to_string(), r##"set c1.name "\"#\"""##);
 }
 
 #[test]
