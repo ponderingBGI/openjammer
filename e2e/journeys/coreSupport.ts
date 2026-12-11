@@ -174,6 +174,9 @@ async function whyNoSound(page: Page): Promise<Record<string, unknown>> {
             if (!context) return { context: 'none' };
             const time = context.currentTime;
             await new Promise((resolve) => setTimeout(resolve, 300));
+            // As the touch left it, before this asks for it to resume.
+            const state = context.state;
+            const currentTimeMoved = context.currentTime !== time;
             const resumed = await Promise.race([
                 context.resume().then(
                     () => 'resolved',
@@ -182,8 +185,8 @@ async function whyNoSound(page: Page): Promise<Record<string, unknown>> {
                 new Promise<string>((resolve) => setTimeout(() => resolve('pending after 2 s'), 2_000)),
             ]);
             return {
-                state: context.state,
-                currentTimeMoved: context.currentTime !== time,
+                state,
+                currentTimeMoved,
                 sampleRate: context.sampleRate,
                 baseLatency: context.baseLatency,
                 outputLatency: (context as AudioContext & { outputLatency?: number }).outputLatency,
