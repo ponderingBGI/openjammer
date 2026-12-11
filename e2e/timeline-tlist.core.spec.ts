@@ -962,6 +962,14 @@ test.describe('W6-E2E §9 — piano roll (core)', () => {
     });
 
     test('T34 — Multi-note move is one clamped delta (BC-31)', async ({ page }) => {
+        /*
+         * The stroke is ~1500px long (rows are 22px, the lowest note is 57), so
+         * on a 720px page it ended ~1400px below the window. Chromium still
+         * delivers those moves; Firefox under Playwright does not deliver them
+         * as they were sent (it moved the selection 33 rows UP, on every try).
+         * A page tall enough for the whole stroke keeps every point on it.
+         */
+        await page.setViewportSize({ width: 1280, height: 2400 });
         await openCorePaperSketch(page);
         await openRollSurface(page, clips(page).first());
         const roll = page.locator('[data-surface-root="pianoroll"]');
@@ -976,7 +984,9 @@ test.describe('W6-E2E §9 — piano roll (core)', () => {
         const box = (await handle.boundingBox())!;
         const rowHeight = (await roll.locator('.piano-roll__row').first().boundingBox())!.height;
         expect(rowHeight).toBeGreaterThan(0);
-        await dragBy(page, { x: box.x + box.width / 2, y: box.y + box.height / 2 }, 0, (lowest.pitch - PITCH_FLOOR + 12) * rowHeight, { steps: 16 });
+        const stroke = (lowest.pitch - PITCH_FLOOR + 12) * rowHeight;
+        expect(box.y + box.height / 2 + stroke, 'the whole stroke stays on the page').toBeLessThan(page.viewportSize()!.height);
+        await dragBy(page, { x: box.x + box.width / 2, y: box.y + box.height / 2 }, 0, stroke, { steps: 16 });
 
         // The drag reaches past the bottom: the whole selection moves down one shared delta, until its lowest note is on the floor.
         await expect.poll(async () => Math.min(...(await notesOfClip(page, 't0.c0')).map((note) => note.pitch)), { message: 'the lowest note reaches the bottom of the pitch range' }).toBe(PITCH_FLOOR);
