@@ -90,9 +90,16 @@ test.describe('@perf J8 Long Set on the core', () => {
         });
 
         await page.locator('.arrangement-scroll').evaluate((element) => { element.scrollTop = 0; element.scrollLeft = 0; });
-        await expect(page.locator('.arrangement-clip').first()).toBeVisible();
+        // The first clip of the first track, by its id: `.arrangement-clip` first in the
+        // page may still be one of a lane scrolled past, about to be taken out.
+        const firstClip = await page.evaluate(() => {
+            const track = (window as unknown as { __openjammerE2E: { snapshot(): { tracks: Array<{ clips: Array<{ id: string; startTick: number }> }> } | null } }).__openjammerE2E.snapshot()?.tracks[0];
+            return [...(track?.clips ?? [])].sort((a, b) => a.startTick - b.startTick)[0]?.id;
+        });
+        if (!firstClip) throw new Error('The first track has no clip');
+        const clip = page.locator(`.arrangement-clip[data-clip-id="${firstClip}"]`);
+        await expect(clip).toBeVisible();
         const drag = await traceFrames(page, join(tracesDir, 'drag.json'), async () => {
-            const clip = page.locator('.arrangement-clip').first();
             const box = await clip.boundingBox();
             if (!box) throw new Error('Clip preview target has no layout box');
             const startX = box.x + Math.min(20, box.width / 2);
