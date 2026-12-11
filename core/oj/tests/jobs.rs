@@ -324,7 +324,7 @@ fn make_runs_one_kind_says_its_plan_and_reports_what_came_out() {
         (vec!["take=2", "--takes", "2"], "do not set take= as well"),
         (
             vec!["image=boat.png"],
-            "give a file with image=@<file> (a PNG)",
+            "give a file with image=@<file> (a PNG or JPEG)",
         ),
         (vec!["pause=soon"], "'pause' takes a number"),
     ] {
@@ -1170,4 +1170,580 @@ fn make_clears_only_the_files_it_writes() {
         let left = std::fs::read_to_string(place.dir.join("o").join(name));
         assert_eq!(left.ok().as_deref(), Some("theirs"), "{name} was removed");
     }
+}
+
+/// A JPEG of 32 by 16 pixels from `oj/tests/pictures`: red and green over
+/// blue and white.
+fn photo(name: &str) -> Vec<u8> {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/pictures");
+    std::fs::read(dir.join(name)).unwrap()
+}
+
+/// The JPEG with EXIF data saying it is to be turned (6: a quarter
+/// clockwise, 8: anticlockwise), as a phone writes it.
+fn turned(jpeg: &[u8], orientation: u8) -> Vec<u8> {
+    let mut tiff = b"II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0".to_vec();
+    tiff.extend_from_slice(&[orientation, 0, 0, 0, 0, 0, 0, 0]);
+    let mut out = jpeg[..2].to_vec();
+    out.extend_from_slice(&[0xff, 0xe1]);
+    out.extend_from_slice(&((2 + 6 + tiff.len()) as u16).to_be_bytes());
+    out.extend_from_slice(b"Exif\0\0");
+    out.extend_from_slice(&tiff);
+    out.extend_from_slice(&jpeg[2..]);
+    out
+}
+
+/// Keep `bytes` beside the patch `name`, as `oj blob add` or a page's
+/// `keep` does. Returns their hash.
+fn keep_beside(place: &Place, name: &str, bytes: &[u8]) -> String {
+    let hex = sha256_hex(bytes);
+    let dir = place.dir.join(format!("{name}.blobs"));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(&hex), bytes).unwrap();
+    hex
+}
+
+#[test]
+fn make_reads_a_photo_upright_for_picture_file_and_for_a_generators_image() {
+    let place = Place::new("photo-make");
+    std::fs::write(place.dir.join("photo.jpg"), photo("baseline.jpg")).unwrap();
+    std::fs::write(
+        place.dir.join("turned.jpg"),
+        turned(&photo("progressive.jpg"), 6),
+    )
+    .unwrap();
+    let made = place.oj(&[
+        "make",
+        "picture.file",
+        "file=@photo.jpg",
+        "--out",
+        "one",
+        "--json",
+    ]);
+    assert!(made.ok, "{}{}", made.out, made.err);
+    let report = made.out.lines().last().unwrap();
+    assert!(
+        report.contains(r#""port":"picture","type":"picture""#),
+        "{report}"
+    );
+    assert_eq!(field(report, "width"), "32");
+    let said = std::fs::read_to_string(place.dir.join("one/said.txt")).unwrap();
+    assert_eq!(said, "JPEG 32x16");
+    let png = std::fs::read(place.dir.join("one/picture.png")).unwrap();
+    assert_eq!(oj::png::size(&png), Some((32, 16)));
+    // A photo a phone took on its side stands upright.
+    let made = place.oj(&["make", "picture.file", "file=@turned.jpg", "--out", "two"]);
+    assert!(made.ok, "{}", made.err);
+    let png = std::fs::read(place.dir.join("two/picture.png")).unwrap();
+    assert_eq!(oj::png::size(&png), Some((16, 32)));
+    let said = std::fs::read_to_string(place.dir.join("two/said.txt")).unwrap();
+    assert_eq!(said, "JPEG 32x16, turned upright (EXIF 6)");
+    // A generator takes the photo as its reference in one step.
+    assert!(place.oj(&["grant", "test.paint"]).ok);
+    let made = place.oj(&[
+        "make",
+        "test.paint",
+        "prompt=boat",
+        "pause=0",
+        "image=@turned.jpg",
+        "--out",
+        "gen",
+    ]);
+    assert!(made.ok, "{}", made.err);
+    let said = std::fs::read_to_string(place.dir.join("gen/said.txt")).unwrap();
+    assert_eq!(said, "made boat take 1 from a picture of 16x32");
+    // A file that is not a picture: one line, and nothing runs after it.
+    std::fs::write(place.dir.join("bad.jpg"), b"\xff\xd8\xff not a photo").unwrap();
+    let refused = place.oj(&[
+        "make",
+        "test.paint",
+        "prompt=boat",
+        "image=@bad.jpg",
+        "--out",
+        "x",
+    ]);
+    assert!(!refused.ok);
+    assert!(
+        refused
+            .err
+            .contains("bad.jpg: the JPEG file cannot be read"),
+        "{}",
+        refused.err
+    );
+    let failed = place.oj(&[
+        "make",
+        "picture.file",
+        "file=@bad.jpg",
+        "--out",
+        "bad",
+        "--json",
+    ]);
+    assert!(!failed.ok);
+    let report = failed.out.lines().last().unwrap();
+    assert!(
+        report.contains("node 'make' cannot read its file: the JPEG file cannot be read"),
+        "{report}"
+    );
+    assert!(!place.dir.join("bad/picture.png").exists());
+}
+
+#[test]
+fn a_photo_kept_beside_the_patch_is_a_reference_and_every_take_can_be_brought_back_for_free() {
+    let place = Place::new("photo-serve");
+    assert!(place.oj(&["grant", "test.paint"]).ok);
+    let patch = place.write(
+        "p.oj",
+        "node photo picture.file\nnode gen test.paint prompt=\"boat\" pause=0.2\n\
+         wire photo.picture -> gen.image\n",
+    );
+    // The photo kept beside the patch and set, as for a sample.
+    std::fs::write(place.dir.join("photo.jpg"), photo("baseline.jpg")).unwrap();
+    let added = place.oj(&["blob", "add", &patch, "photo.jpg", "photo.file"]);
+    assert!(added.ok, "{}", added.err);
+    let first = sha256_hex(&photo("baseline.jpg"));
+    assert!(place.dir.join(format!("p.oj.blobs/{first}")).is_file());
+    assert!(std::fs::read_to_string(&patch)
+        .unwrap()
+        .contains(&format!("blob:{first}")));
+    let serving = Serving::start(&place, &patch);
+    let count = |serving: &Serving| {
+        let out = serving.tell(&place, "results gen 64").out;
+        out.lines().filter(|l| l.starts_with("result gen ")).count()
+    };
+    until("the first take", || count(&serving) == 1);
+    // The job waited for the photo: it ran once, with it.
+    std::thread::sleep(Duration::from_millis(500));
+    let results = serving.tell(&place, "results gen").out;
+    assert_eq!(count(&serving), 1, "{results}");
+    assert!(
+        results.contains(r#"out.said="made boat take 1 from a picture of 32x16""#),
+        "{results}"
+    );
+    assert!(
+        results.contains(&format!(" via.image=photo.file:blob:{first}")),
+        "{results}"
+    );
+    assert!(results.contains(" in.image=picture:"), "{results}");
+    let said = serving.tell(&place, "watch photo.said").out;
+    assert!(said.contains(r#"value photo.said "JPEG 32x16""#), "{said}");
+
+    // Another photo, taken on its side: a second take, from it upright.
+    let second = keep_beside(&place, "p.oj", &turned(&photo("progressive.jpg"), 8));
+    assert!(
+        serving
+            .tell(&place, &format!("set photo.file blob:{second}:side.jpg"))
+            .ok
+    );
+    until("the second take", || count(&serving) == 2);
+    let newest = serving.tell(&place, "results gen 1").out;
+    assert!(newest.contains("from a picture of 16x32"), "{newest}");
+    assert!(
+        newest.contains(&format!(" via.image=photo.file:blob:{second}")),
+        "{newest}"
+    );
+
+    // Going back to the first photo is an ordinary op, and costs nothing:
+    // the kept result answers it, and no job starts.
+    let listening = serving.listen(&place, "watch gen.busy", 2.0);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(
+        serving
+            .tell(&place, &format!("set photo.file blob:{first}:photo.jpg"))
+            .ok
+    );
+    let heard_back = heard(listening);
+    assert!(heard_back.contains("job gen done kept"), "{heard_back}");
+    assert!(!heard_back.contains("job gen started"), "{heard_back}");
+    assert_eq!(count(&serving), 2);
+
+    // A take kept as a blob beside the patch, and shown by the photo node:
+    // the same pixels, and the generator follows it.
+    let hash = newest
+        .split("out.picture=picture:")
+        .nth(1)
+        .unwrap()
+        .split(':')
+        .next()
+        .unwrap()
+        .to_string();
+    let listening = serving.listen(&place, &format!("results keep {hash}"), 2.0);
+    let kept = heard(listening);
+    assert!(kept.contains(&format!("keeping {hash}")), "{kept}");
+    let line = kept
+        .lines()
+        .find(|l| l.starts_with("kept ") && l.ends_with(&hash))
+        .unwrap_or_else(|| panic!("{kept}"));
+    let blob = line.split(' ').nth(1).unwrap().to_string();
+    let png = std::fs::read(place.dir.join(format!("p.oj.blobs/{blob}"))).unwrap();
+    assert_eq!(oj::png::size(&png), Some((3, 2)));
+    let blobs = serving.tell(&place, "blobs").out;
+    assert!(
+        blobs.contains(&format!("stored {blob} {} here", png.len())),
+        "{blobs}"
+    );
+    assert!(
+        serving
+            .tell(&place, &format!("set photo.file blob:{blob}:take.png"))
+            .ok
+    );
+    let take_pixels = serving.tell(&place, &format!("pixels {hash} 8")).out;
+    let take_pixels = take_pixels
+        .lines()
+        .next()
+        .unwrap()
+        .split(' ')
+        .nth(3)
+        .unwrap()
+        .to_string();
+    until("the photo node shows the take", || {
+        let shown = serving.tell(&place, "pixels photo.picture 8").out;
+        shown.starts_with(&format!("pixels photo.picture 3x2 {take_pixels}"))
+    });
+    until("a take from the take", || count(&serving) == 3);
+    assert!(serving
+        .tell(&place, "results gen 1")
+        .out
+        .contains("from a picture of 3x2"));
+    // A hash no result names is refused.
+    let unknown = serving.tell(&place, &format!("results keep {}", "a".repeat(64)));
+    assert!(!unknown.ok && unknown.out.contains("no result of this patch holds"));
+
+    // A file that is not a picture: one line to everyone, `said` says why,
+    // and the picture holds, so the generator is not asked again.
+    let junk = keep_beside(&place, "p.oj", b"GIF89a not one we read");
+    let listening = serving.listen(&place, "watch photo.said", 2.0);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(
+        serving
+            .tell(&place, &format!("set photo.file blob:{junk}:x.gif"))
+            .ok
+    );
+    let said = heard(listening);
+    assert!(
+        said.contains("failed node 'photo' cannot read its file: it is not a PNG or JPEG file"),
+        "{said}"
+    );
+    assert!(said.contains(r#"value photo.said "cannot read it: it is not a PNG or JPEG file""#));
+    std::thread::sleep(Duration::from_millis(400));
+    assert_eq!(count(&serving), 3);
+    assert!(
+        serving
+            .tell(&place, &format!("set photo.file blob:{blob}:take.png"))
+            .ok
+    );
+    let index = std::fs::read_to_string(place.dir.join("p.oj.results/index")).unwrap();
+    drop(serving);
+
+    // `oj blob gc` keeps the photos a take came from, though the patch no
+    // longer names them, and lets the junk go.
+    let gc = place.oj(&["blob", "gc", &patch]);
+    assert!(gc.ok, "{}", gc.err);
+    assert!(place.dir.join(format!("p.oj.blobs/{second}")).is_file());
+    assert!(place.dir.join(format!("p.oj.blobs/{first}")).is_file());
+    assert!(!place.dir.join(format!("p.oj.blobs/{junk}")).exists());
+
+    // The patch moved to another folder, on a computer whose shared
+    // results are empty: its takes travel with it, and going back to one
+    // still costs nothing.
+    let moved = place.dir.join("elsewhere");
+    std::fs::create_dir_all(&moved).unwrap();
+    for name in ["p.oj", "p.oj.blobs", "p.oj.results"] {
+        std::fs::rename(place.dir.join(name), moved.join(name)).unwrap();
+    }
+    let _ = std::fs::remove_file(place.dir.join("p.oj.sock"));
+    let _ = std::fs::remove_dir_all(place.dir.join("store"));
+    let patch = moved.join("p.oj").display().to_string();
+    let serving = Serving::start(&place, &patch);
+    until("the moved patch answers", || {
+        serving.tell(&place, "check").ok
+    });
+    assert_eq!(
+        std::fs::read_to_string(moved.join("p.oj.results/index")).unwrap(),
+        index
+    );
+    let listening = serving.listen(&place, "watch gen.busy", 2.0);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(
+        serving
+            .tell(&place, &format!("set photo.file blob:{second}:side.jpg"))
+            .ok
+    );
+    let heard_back = heard(listening);
+    assert!(heard_back.contains("job gen done kept"), "{heard_back}");
+    assert!(!heard_back.contains("job gen started"), "{heard_back}");
+    // A result the history beside the patch gave back is not written into
+    // the shared results: a line of one patch answers for that patch only.
+    let shared: Vec<_> = std::fs::read_dir(place.dir.join("store"))
+        .map(|d| d.filter_map(|e| e.ok()).collect())
+        .unwrap_or_default();
+    assert!(shared.is_empty(), "{shared:?}");
+}
+
+#[test]
+fn a_job_waits_for_the_bytes_of_a_photo_that_are_not_here_yet_and_runs_once_they_come() {
+    let place = Place::new("photo-late");
+    assert!(place.oj(&["grant", "test.paint"]).ok);
+    let jpeg = photo("baseline.jpg");
+    let hex = sha256_hex(&jpeg);
+    // The patch names a photo whose bytes are on another computer: here
+    // they are not. `free` is made from nothing missing.
+    let patch = place.write(
+        "late.oj",
+        &format!(
+            "node photo picture.file file=blob:{hex}:photo.jpg\n\
+             node gen test.paint prompt=\"boat\" pause=0.1\n\
+             node free test.paint prompt=\"sky\" pause=0.1\n\
+             wire photo.picture -> gen.image\n"
+        ),
+    );
+    let serving = Serving::start(&place, &patch);
+    let takes = |serving: &Serving, node: &str| {
+        let out = serving.tell(&place, &format!("results {node} 64")).out;
+        let head = format!("result {node} ");
+        out.lines().filter(|l| l.starts_with(&head)).count()
+    };
+    // A blob that does not come holds no other node.
+    until("the job made from nothing missing", || {
+        takes(&serving, "free") == 1
+    });
+    until("the job says it waits for bytes", || {
+        serving
+            .tell(&place, "jobs")
+            .out
+            .contains("waiting gen missing")
+    });
+    let missing = serving.tell(&place, "missing").out;
+    assert!(
+        missing.contains(&format!("missing blob:{hex}")),
+        "{missing}"
+    );
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(takes(&serving, "gen"), 0, "no job from the words alone");
+    let busy = serving.tell(&place, "watch gen.busy").out;
+    assert!(busy.contains("value gen.busy 0"), "{busy}");
+
+    // The bytes come, as another computer sends them: the job runs once,
+    // with the photo.
+    let listening = serving.listen(&place, "watch gen.busy", 3.0);
+    std::thread::sleep(Duration::from_millis(300));
+    let piece = format!("blob {hex} {} 0 {}", jpeg.len(), oj::ws::base64(&jpeg));
+    let sent = serving.tell(&place, &piece);
+    assert!(sent.ok, "{}", sent.out);
+    until("the take with the photo", || takes(&serving, "gen") == 1);
+    let heard_then = heard(listening);
+    assert_eq!(
+        heard_then.matches("job gen started").count(),
+        1,
+        "{heard_then}"
+    );
+    let results = serving.tell(&place, "results gen").out;
+    assert!(
+        results.contains(r#"out.said="made boat take 1 from a picture of 32x16""#),
+        "{results}"
+    );
+    std::thread::sleep(Duration::from_millis(400));
+    assert_eq!(takes(&serving, "gen"), 1);
+    assert!(!serving.tell(&place, "jobs").out.contains("missing"));
+
+    // Set to bytes that are not here again, the job waits, and says so once.
+    let other = "b".repeat(64);
+    let listening = serving.listen(&place, "watch gen.busy", 1.5);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(
+        serving
+            .tell(&place, &format!("set photo.file blob:{other}:far.jpg"))
+            .ok
+    );
+    let heard_then = heard(listening);
+    assert_eq!(
+        heard_then.matches("job gen waiting missing").count(),
+        1,
+        "{heard_then}"
+    );
+    assert_eq!(takes(&serving, "gen"), 1);
+    // Back to the photo that is here: the wait is taken back, and the kept
+    // result answers without a job.
+    let listening = serving.listen(&place, "watch gen.busy", 1.5);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(
+        serving
+            .tell(&place, &format!("set photo.file blob:{hex}:photo.jpg"))
+            .ok
+    );
+    let heard_then = heard(listening);
+    assert!(!heard_then.contains("job gen started"), "{heard_then}");
+    assert!(heard_then.contains("job gen stopped"), "{heard_then}");
+    assert!(!serving.tell(&place, "jobs").out.contains("gen"));
+}
+
+#[test]
+fn a_served_patch_plays_on_while_a_large_photo_is_read_and_its_job_is_asked() {
+    let place = Place::new("photo-large");
+    assert!(place.oj(&["grant", "test.paint"]).ok);
+    // A photo 4096 pixels square (the largest that is not made smaller):
+    // 64 MiB of pixels, read, hashed into the job's key and looked up.
+    // On the engine's thread each of these holds it up for a long while
+    // (the hash alone is about a quarter of a second in a release build).
+    let side = 4096u32;
+    let rgba: Vec<u8> = (0..side * side * 4)
+        .map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8)
+        .collect();
+    let file = place.dir.join("big.png");
+    oj::png::write(&file, side, side, &rgba).unwrap();
+    drop(rgba);
+    let bytes = std::fs::read(&file).unwrap();
+    let hex = keep_beside(&place, "big.oj", &bytes);
+    drop(bytes);
+    let wide = include_str!("../../examples/wide.oj");
+    let patch = place.write(
+        "big.oj",
+        &format!(
+            "{wide}\nnode photo picture.file\nnode gen test.paint prompt=\"boat\" pause=0\n\
+             wire photo.picture -> gen.image\n"
+        ),
+    );
+    let child = place
+        .command(&["serve", &patch, "--device", "null"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let serving = Serving {
+        child,
+        patch: patch.clone(),
+    };
+    until("the engine's socket", || {
+        Path::new(&format!("{patch}.sock")).exists() && serving.tell(&place, "check").ok
+    });
+    let underruns = || -> u64 {
+        let said = serving.tell(&place, "audio").out;
+        let line = said.lines().find(|l| l.starts_with("audio ")).unwrap();
+        let word = line.split(' ').find_map(|w| w.strip_prefix("underruns="));
+        word.unwrap().parse().unwrap()
+    };
+    let takes = || {
+        let out = serving.tell(&place, "results gen 4").out;
+        out.lines().filter(|l| l.starts_with("result gen ")).count()
+    };
+    // The take from no photo yet.
+    until("the first take", || takes() == 1);
+    std::thread::sleep(Duration::from_millis(500));
+    let before = underruns();
+    assert!(
+        serving
+            .tell(&place, &format!("set photo.file blob:{hex}:big.png"))
+            .ok
+    );
+    let mut slowest = Duration::ZERO;
+    until("the take from the large photo", || {
+        let at = Instant::now();
+        let done = takes() == 2;
+        slowest = slowest.max(at.elapsed());
+        done
+    });
+    let results = serving.tell(&place, "results gen 1").out;
+    assert!(results.contains("from a picture of 4096x4096"), "{results}");
+    assert_eq!(underruns(), before, "the card was given silence");
+    assert!(
+        slowest < Duration::from_millis(1500),
+        "an answer took {slowest:?} while the photo was read"
+    );
+}
+
+#[test]
+fn a_large_file_read_beside_the_engine_that_is_damaged_is_said_missing_and_holds_its_job() {
+    let place = Place::new("photo-damaged");
+    assert!(place.oj(&["grant", "test.paint"]).ok);
+    // It starts from a photo that is here.
+    let first = keep_beside(&place, "d.oj", &photo("baseline.jpg"));
+    let patch = place.write(
+        "d.oj",
+        &format!(
+            "node photo picture.file file=blob:{first}:photo.jpg\n\
+             node gen test.paint prompt=\"boat\" pause=0\nwire photo.picture -> gen.image\n"
+        ),
+    );
+    // A file of 2 MiB under a name its bytes do not hash to: read beside
+    // the engine (it is larger than 1 MiB), and found damaged there.
+    let hex = "c".repeat(64);
+    let dir = place.dir.join("d.oj.blobs");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(&hex), vec![7u8; 2 << 20]).unwrap();
+    let serving = Serving::start(&place, &patch);
+    let takes = || {
+        let out = serving.tell(&place, "results gen 4").out;
+        out.lines().filter(|l| l.starts_with("result gen ")).count()
+    };
+    until("the take from the photo", || takes() == 1);
+    let listening = serving.listen(&place, "watch gen.busy", 2.0);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(
+        serving
+            .tell(&place, &format!("set photo.file blob:{hex}:big.jpg"))
+            .ok
+    );
+    let heard_then = heard(listening);
+    assert!(
+        heard_then.contains(&format!("missing blob:{hex}:big.jpg")),
+        "{heard_then}"
+    );
+    assert!(
+        heard_then.contains("job gen waiting missing"),
+        "{heard_then}"
+    );
+    let missing = serving.tell(&place, "missing").out;
+    assert!(
+        missing.contains(&format!("missing blob:{hex}")),
+        "{missing}"
+    );
+    assert_eq!(takes(), 1);
+}
+
+/// The line of `kinds` for one kind, as the served engine answers it.
+fn kind_line(serving: &Serving, place: &Place, id: &str) -> String {
+    let said = serving.tell(place, "kinds");
+    assert!(said.ok, "{}", said.err);
+    let wanted = format!("kind {{\"id\":\"{id}\",");
+    (said.out.lines())
+        .find(|l| l.starts_with(&wanted))
+        .unwrap_or_else(|| panic!("{id} is not in {}", said.out))
+        .to_string()
+}
+
+#[test]
+fn the_kinds_a_served_engine_keeps_follow_a_grant_a_pin_and_an_edit() {
+    let place = Place::new("kept-kinds");
+    let patch = place.write("k.oj", "node gen test.paint prompt=\"boat\"\n");
+    let serving = Serving::start(&place, &patch);
+    let line = kind_line(&serving, &place, "test.paint");
+    assert_eq!(field(&line, "allowed"), "false", "{line}");
+    assert!(!line.contains("\"pinned\":true"), "{line}");
+    // The answer is kept between requests, and is the same each time.
+    for _ in 0..3 {
+        assert_eq!(kind_line(&serving, &place, "test.paint"), line);
+    }
+
+    // Allowed while it is served: the kept answer says so.
+    assert!(place.oj(&["grant", "test.paint", &patch]).ok);
+    until("kinds says it is allowed", || {
+        field(&kind_line(&serving, &place, "test.paint"), "allowed") == "true"
+    });
+
+    // Pinned from outside the engine: the kept answer says so.
+    let pinned = place.oj(&["pin", &patch]);
+    assert!(pinned.ok, "{} {}", pinned.out, pinned.err);
+    until("kinds says it is pinned", || {
+        kind_line(&serving, &place, "test.paint").contains("\"pinned\":true")
+    });
+
+    // Edited: the new port is in the answer. The edit is a new version,
+    // so it is no longer the one allowed.
+    let manifest = place.dir.join("kinds/test.paint/kind.oj");
+    let edited = MANIFEST.replace("out said", "out other value text\nout said");
+    std::fs::write(&manifest, edited).unwrap();
+    until("kinds says the new port", || {
+        kind_line(&serving, &place, "test.paint").contains("\"name\":\"other\"")
+    });
+    let line = kind_line(&serving, &place, "test.paint");
+    assert_eq!(field(&line, "allowed"), "false", "{line}");
 }

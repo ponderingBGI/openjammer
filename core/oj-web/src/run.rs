@@ -494,6 +494,15 @@ impl Stage {
                 // A take is made by an engine, which keeps it beside the
                 // patch: a page records nothing.
                 ("audio.recorder", _) => Target::Silent,
+                // A picture file is read by an engine on a computer, which
+                // keeps the file beside the patch: a page reads none yet.
+                ("picture.file", _) => {
+                    why = Some(
+                        "a picture from a file is read by the engine on a computer: a page does not read picture files yet"
+                            .to_string(),
+                    );
+                    Target::Silent
+                }
                 // Notes the page plays (`note`): the keys of the computer,
                 // and the browser's MIDI devices passed on by the page.
                 ("keys.in", _) => Target::Notes(oj_notes::Source::Keys),

@@ -42,9 +42,11 @@ pub const WORKER_WORD: &str = "__worker";
 pub struct Allowed {
     /// Whether it may open network connections.
     pub net: bool,
-    /// Folders it may read, besides its own and the system's.
+    /// Folders (or single files) it may read, besides its own and the
+    /// system's.
     pub read: Vec<PathBuf>,
-    /// Folders it may read and write, besides its scratch folder.
+    /// Folders (or single files) it may read and write, besides its scratch
+    /// folder.
     pub write: Vec<PathBuf>,
     /// Environment variables it is given, such as the name of an API key.
     pub env: Vec<String>,
@@ -64,7 +66,8 @@ impl Allowed {
                 (Some(rest), Some(home)) => Ok(home.join(rest)),
                 _ if Path::new(path).is_absolute() => Ok(PathBuf::from(path)),
                 _ => Err(format!(
-                    "'needs files' names a folder from the root or from ~/, found '{path}'"
+                    "'needs files' names a folder or a file from the root or from ~/, \
+                     found '{path}'"
                 )),
             }
         };
@@ -89,7 +92,7 @@ impl Allowed {
                 _ => {
                     return Err(format!(
                         "unknown line 'needs {what} {detail}' (expected: needs net [host], \
-                         needs files read|write <folder>, needs env <NAME>, \
+                         needs files read|write <folder or file>, needs env <NAME>, \
                          needs program <name>)"
                     ))
                 }
@@ -329,13 +332,16 @@ fn spawn(mut command: Command) -> std::io::Result<Child> {
 }
 
 /// One value on its way to or from a worker.
+#[derive(Clone)]
 pub struct Item {
     /// The port's name.
     pub port: String,
     /// The port's type.
     pub ty: String,
     /// The value, as the module's description says each type travels.
-    pub bytes: Vec<u8>,
+    /// Shared, not copied: a picture can be 64 MiB, and the engine's thread
+    /// hands it over without copying it.
+    pub bytes: oj_core::Blob,
 }
 
 /// How many answers of a worker wait to be read before it is made to wait.
@@ -369,7 +375,7 @@ pub enum Heard {
 /// A running worker program.
 pub struct Worker {
     child: Option<Child>,
-    requests: std::sync::mpsc::Sender<Vec<u8>>,
+    requests: std::sync::mpsc::Sender<Vec<Item>>,
     replies: Receiver<Reply>,
     scratch: PathBuf,
     /// The job under way: the outputs sent so far, when its time is up, and
@@ -497,11 +503,24 @@ impl Worker {
         let (send, replies) = sync_channel(REPLIES);
         // Requests are written on a thread of their own: a worker that
         // stops reading must not hold up the engine past the job's time.
-        let (requests, to_write) = channel::<Vec<u8>>();
+        let (requests, to_write) = channel::<Vec<Item>>();
         let stopped = send.clone();
         std::thread::spawn(move || {
             for request in to_write {
-                if let Err(e) = stdin.write_all(&request).and_then(|()| stdin.flush()) {
+                // Written here, piece by piece: the engine's thread neither
+                // copies nor joins the inputs.
+                let mut write = || -> std::io::Result<()> {
+                    stdin.write_all(b"run\n")?;
+                    for item in &request {
+                        let head = format!("in {} {} {}\n", item.port, item.ty, item.bytes.len());
+                        stdin.write_all(head.as_bytes())?;
+                        stdin.write_all(&item.bytes)?;
+                        stdin.write_all(b"\n")?;
+                    }
+                    stdin.write_all(b"end\n")?;
+                    stdin.flush()
+                };
+                if let Err(e) = write() {
                     let _ =
                         stopped.try_send(Reply::Fail(format!("the worker stopped reading ({e})")));
                     return;
@@ -549,17 +568,8 @@ impl Worker {
             Ok(_) => return Err("the worker spoke when no job was running".to_string()),
             Err(_) => {}
         }
-        let mut request = b"run\n".to_vec();
-        for item in inputs {
-            request.extend_from_slice(
-                format!("in {} {} {}\n", item.port, item.ty, item.bytes.len()).as_bytes(),
-            );
-            request.extend_from_slice(&item.bytes);
-            request.push(b'\n');
-        }
-        request.extend_from_slice(b"end\n");
         self.requests
-            .send(request)
+            .send(inputs.to_vec())
             .map_err(|_| "the worker stopped reading".to_string())?;
         self.job = Some((Vec::new(), Instant::now() + patience, patience));
         Ok(())
@@ -820,7 +830,8 @@ fn read_reply(from: &mut impl BufRead) -> Result<Reply, String> {
             Ok(Reply::Out(Item {
                 port: port.to_string(),
                 ty: ty.to_string(),
-                bytes,
+                // Made shared here, on the thread that reads the worker.
+                bytes: oj_core::Blob::from(bytes),
             }))
         }
         _ => Err(format!(
@@ -908,6 +919,23 @@ mod tests {
         );
         assert_eq!(home_folder(Some("".into())), None);
         let _ = std::fs::remove_dir_all(&scratch);
+    }
+
+    #[test]
+    fn needs_files_names_a_folder_or_a_file() {
+        let needs = |detail: &str| Allowed::from_needs(&[("files".into(), detail.into())]);
+        let file = needs("read /etc/hostname").unwrap();
+        assert_eq!(file.read, [PathBuf::from("/etc/hostname")]);
+        let wrong = needs("read .gemini/token").unwrap_err();
+        assert_eq!(
+            wrong,
+            "'needs files' names a folder or a file from the root or from ~/, found '.gemini/token'"
+        );
+        let unknown = Allowed::from_needs(&[("file".into(), "read /x".into())]).unwrap_err();
+        assert!(
+            unknown.contains("needs files read|write <folder or file>"),
+            "{unknown}"
+        );
     }
 
     #[test]
