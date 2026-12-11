@@ -97,9 +97,14 @@ const CLIENTS: usize = 64;
 /// How long a client may take to say its greeting. One that stays silent is
 /// let go, so that connections nobody greets on cannot fill the service.
 const GREETING: Duration = Duration::from_secs(3);
-/// Lines a client may be behind before it is dropped.
+/// Messages a client may be behind before it is dropped. A message is a
+/// line, or the lines said at once for one thing: the whole answer to a
+/// request, or what the others are told of one change. One request puts
+/// one message in each client's queue, so it never fills a queue on its
+/// own, however many lines it has.
 const BACKLOG: usize = 4096;
-/// Lines a client may be behind and still have its next request answered.
+/// Lines (not messages) a client may be behind and still have its next
+/// request answered.
 /// Further behind, its requests wait until it has read: a client that asks
 /// for many long answers at once and reads them is not let go for being
 /// answered faster than it reads.
@@ -424,10 +429,36 @@ pub fn connect(patch: &Path) -> Result<Conversation, String> {
 }
 
 /// Where the lines to one client go: to the thread that writes them, with
-/// how many it has not written yet.
+/// how many lines it has not written yet. A message in the queue may hold
+/// many lines; the queue holds at most [`BACKLOG`] messages.
 struct Outbox {
-    lines: SyncSender<String>,
+    lines: SyncSender<Message>,
     queued: Arc<AtomicUsize>,
+}
+
+/// What is said to a client at once: one line, or the lines of one thing
+/// (the whole answer to a request, or what the others are told of one
+/// change), with how many lines it is, so that nobody counts them.
+#[derive(Clone)]
+struct Message {
+    text: String,
+    lines: usize,
+}
+
+impl Message {
+    fn one(line: String) -> Message {
+        Message {
+            text: line,
+            lines: 1,
+        }
+    }
+
+    fn all(lines: &[String]) -> Message {
+        Message {
+            text: lines.join("\n"),
+            lines: lines.len(),
+        }
+    }
 }
 
 impl Outbox {
@@ -618,7 +649,7 @@ struct Waiting {
     /// The lines said to the client since it asked, to be said after the
     /// answer so that answers keep their order. The requests are heard at
     /// once: a note off never waits for the sound system or the disk.
-    held: Vec<String>,
+    held: Vec<Message>,
 }
 
 impl Drop for Waiting {
@@ -818,6 +849,8 @@ struct Service {
     saves_taken: u64,
     /// The same for the song file beside it.
     song_text: Arc<Mutex<String>>,
+    song_saves: Arc<AtomicU64>,
+    song_saves_taken: u64,
     patch: Patch,
     library: Library,
     specs: Kinds,
@@ -1276,6 +1309,7 @@ pub fn serve(
     let text = Arc::new(Mutex::new(text));
     let song_text = Arc::new(Mutex::new(song_text));
     let saves = Arc::new(AtomicU64::new(0));
+    let song_saves = Arc::new(AtomicU64::new(0));
     let web = web_door(path);
     // The doors are let in on once the sound has started: until then they
     // are this function's, so that a start that fails closes them as it
@@ -1297,7 +1331,7 @@ pub fn serve(
         path.clone(),
         options.kinds.clone(),
         [text.clone(), song_text.clone()],
-        saves.clone(),
+        [saves.clone(), song_saves.clone()],
         fingerprint(&kinds::roots(Some(path), &options.kinds)),
         tx.clone(),
     );
@@ -1318,6 +1352,8 @@ pub fn serve(
         saves,
         saves_taken: 0,
         song_text,
+        song_saves,
+        song_saves_taken: 0,
         patch: loaded.patch,
         library: loaded.library,
         running: specs.clone(),
@@ -1708,7 +1744,7 @@ fn greet_at(door: Door, tx: Sender<Said>, word: String, page: bool) {
                 continue;
             };
             let client = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-            let (out, lines) = mpsc::sync_channel::<String>(BACKLOG);
+            let (out, lines) = mpsc::sync_channel::<Message>(BACKLOG);
             let queued = Arc::new(AtomicUsize::new(0));
             let outbox = Outbox {
                 lines: out,
@@ -1722,14 +1758,14 @@ fn greet_at(door: Door, tx: Sender<Said>, word: String, page: bool) {
             }
             WRITING.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             std::thread::spawn(move || {
-                for line in lines {
-                    if writeln!(write, "{line}")
+                for message in lines {
+                    if writeln!(write, "{}", message.text)
                         .and_then(|()| write.flush())
                         .is_err()
                     {
                         break;
                     }
-                    queued.fetch_sub(1, Ordering::Relaxed);
+                    queued.fetch_sub(message.lines, Ordering::Relaxed);
                 }
                 WRITING.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
                 // The engine let this client go, or it stopped reading:
@@ -1794,7 +1830,7 @@ fn look_at_files(
     path: PathBuf,
     extra: Vec<PathBuf>,
     [known, song_known]: [Arc<Mutex<String>>; 2],
-    saves: Arc<AtomicU64>,
+    [saves, song_saves]: [Arc<AtomicU64>; 2],
     mut kinds_were: Vec<(PathBuf, u64, Option<SystemTime>)>,
     tx: Sender<Said>,
 ) {
@@ -1859,6 +1895,7 @@ fn look_at_files(
         let mut known = song_known.lock().unwrap_or_else(|e| e.into_inner());
         if let Ok(Some(text)) = saved(&song, &known) {
             known.clone_from(&text);
+            song_saves.fetch_add(1, Ordering::SeqCst);
             drop(known);
             if tx.send(Said::Song).is_err() {
                 return;
@@ -4024,22 +4061,35 @@ impl Service {
     }
 
     fn tell(&mut self, client: u64, line: &str) {
+        self.say(client, Message::one(line.to_string()));
+    }
+
+    /// Say a message to a client: one line, or several said at once, which
+    /// take one place in its queue. Held behind its `devices` or `fetch`
+    /// answers if it waits for some.
+    fn say(&mut self, client: u64, message: Message) {
         let Some(found) = self.clients.get_mut(&client) else {
             return;
         };
         if !found.waiting.is_empty() {
-            let held: usize = found.waiting.iter().map(|w| w.held.len()).sum();
-            if held < LISTING_HOLDS {
+            let held: usize = (found.waiting.iter())
+                .flat_map(|w| &w.held)
+                .map(|held| held.lines)
+                .sum();
+            // The message counts with what waits: at most LISTING_HOLDS
+            // lines wait, however they were said.
+            if held + message.lines <= LISTING_HOLDS {
                 if let Some(last) = found.waiting.back_mut() {
-                    last.held.push(line.to_string());
+                    last.held.push(message);
                 }
                 return;
             }
-            // Too much waits behind the answers: they are given up, so
-            // that the client hears on.
+            // Too much would wait behind the answers: they are given up,
+            // and what was held is said, then this message, whole, so that
+            // the client hears on.
             self.give_up_waits(client, "too much was said to it meanwhile");
         }
-        self.send(client, line);
+        self.send_owned(client, message);
     }
 
     /// Answer what a client waits for (the first wait not answered yet that
@@ -4064,12 +4114,13 @@ impl Service {
             if let Wait::Fetch(id) = done.what {
                 fetched.push(id);
             }
-            said.extend(done.answer.take().into_iter().flatten());
+            let answer = done.answer.take().into_iter().flatten();
+            said.extend(answer.map(Message::one));
             said.append(&mut done.held);
         }
         // Moved, not copied: a fetch's lines are its whole file.
-        for line in said {
-            self.send_owned(client, line);
+        for message in said {
+            self.send_owned(client, message);
         }
         // Said: the room their bytes took is free for the fetches after.
         for id in fetched {
@@ -4220,17 +4271,12 @@ impl Service {
         }
     }
 
-    /// Write a line to a client, now.
-    fn send(&mut self, client: u64, line: &str) {
-        self.send_owned(client, line.to_string());
-    }
-
-    /// [`Service::send`], with the line moved to the client's writer.
-    fn send_owned(&mut self, client: u64, line: String) {
+    /// Write a message to a client, now: moved to the client's writer.
+    fn send_owned(&mut self, client: u64, message: Message) {
         let full = match self.clients.get(&client) {
             Some(found) => {
-                found.out.queued.fetch_add(1, Ordering::Relaxed);
-                found.out.lines.try_send(line).is_err()
+                (found.out.queued).fetch_add(message.lines, Ordering::Relaxed);
+                found.out.lines.try_send(message).is_err()
             }
             None => false,
         };
@@ -4241,14 +4287,19 @@ impl Service {
     }
 
     fn tell_all(&mut self, line: &str) {
+        self.tell_all_but(None, &Message::one(line.to_string()));
+    }
+
+    /// Say a message to every client that has greeted, but `but`.
+    fn tell_all_but(&mut self, but: Option<u64>, message: &Message) {
         let greeted: Vec<u64> = self
             .clients
             .iter()
-            .filter(|(_, c)| c.greeted)
+            .filter(|(id, c)| c.greeted && Some(**id) != but)
             .map(|(id, _)| *id)
             .collect();
         for client in greeted {
-            self.tell(client, line);
+            self.say(client, message.clone());
         }
     }
 
@@ -4276,7 +4327,7 @@ impl Service {
                 );
             }
             Said::Joined(_, out, _, _) => {
-                let _ = out.lines.try_send("refused".to_string());
+                let _ = out.lines.try_send(Message::one("refused".to_string()));
             }
             Said::Left(client) => self.drop_client(client),
             Said::Line(client, line, at) => match self.clients.get_mut(&client) {
@@ -4332,22 +4383,26 @@ impl Service {
                 }
             }
             // The song as it is known now: an op since the save was read
-            // holds the save and is newer than it.
+            // took the save in first and is newer than it, so there is
+            // nothing left to take over, as for the patch.
             Said::Song => {
-                let text = self
-                    .song_text
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .clone();
+                let text = {
+                    let known = self.song_text.lock().unwrap_or_else(|e| e.into_inner());
+                    let saves = self.song_saves.load(Ordering::SeqCst);
+                    let behind = saves != self.song_saves_taken;
+                    self.song_saves_taken = saves;
+                    behind.then(|| known.clone())
+                };
                 let name = crate::timeline::file(&self.path).display().to_string();
-                match oj_timeline::song::read(&name, &text) {
-                    Ok(song) => {
+                match text.map(|text| oj_timeline::song::read(&name, &text)) {
+                    None => {}
+                    Some(Ok(song)) => {
                         let song = crate::timeline::Song::from_patch(&song);
                         self.player.sandbox.set_song(song);
                         self.sounds_due = true;
                         self.tell_all("song reloaded");
                     }
-                    Err(problems) => {
+                    Some(Err(problems)) => {
                         for problem in problems {
                             self.tell_all(&format!("problem {problem}"));
                         }
@@ -5494,9 +5549,14 @@ impl Service {
                 Ok(()) => return,
                 Err(why) => Err(why),
             },
+            ["song", "ops", ..] => {
+                let ops = line.trim_start().trim_start_matches("song").trim_start();
+                (oj_timeline::host::parse_ops(ops.trim_start_matches("ops")))
+                    .and_then(|ops| self.song_ops(client, &ops))
+            }
             ["song", ..] => {
                 let op = line.trim_start().trim_start_matches("song");
-                self.song_op(op)
+                self.song_op(client, op)
             }
             ["group", kind, id, members @ ..] => self.group(kind, id, members),
             ["group", ..] => Err(vec![
@@ -5529,19 +5589,15 @@ impl Service {
         if let Some(before) = latched {
             self.latched_after_edit(before, answer.is_ok());
         }
-        match answer {
-            Ok(lines) => {
-                for line in lines {
-                    self.tell(client, &line);
-                }
-                self.tell(client, "ok");
+        // The whole answer is one message, however many lines it has.
+        let lines = match answer {
+            Ok(mut lines) => {
+                lines.push("ok".to_string());
+                lines
             }
-            Err(reasons) => {
-                for line in refusal(reasons) {
-                    self.tell(client, &line);
-                }
-            }
-        }
+            Err(reasons) => refusal(reasons),
+        };
+        self.say(client, Message::all(&lines));
     }
 
     /// What a client says of itself (`here <fields>`): kept as the last thing
@@ -5646,10 +5702,19 @@ impl Service {
 
     /// Apply one op from a client to the song file, play the song as it
     /// is then, and tell everyone.
-    fn song_op(&mut self, line: &str) -> Result<Vec<String>, Vec<String>> {
+    fn song_op(&mut self, client: u64, line: &str) -> Result<Vec<String>, Vec<String>> {
         let op = Op::parse(line)
             .map_err(|e| vec![e.to_string()])?
             .ok_or_else(|| vec!["empty op".to_string()])?;
+        self.song_ops(client, &[op])
+    }
+
+    /// Apply ops from a client to the song file, all or none, as one
+    /// change of it (`song ops`, see [`oj_timeline::host::parse_ops`]):
+    /// play the song as it is then, and tell everyone each op. The answer
+    /// is the ops as everyone is told them, then the undo lines of them
+    /// all, last first.
+    fn song_ops(&mut self, client: u64, ops: &[Op]) -> Result<Vec<String>, Vec<String>> {
         let file = crate::timeline::file(&self.path);
         // The text is held while the file is written, so that the thread
         // that looks at files never takes this write for someone else's.
@@ -5664,23 +5729,45 @@ impl Service {
                 why.replace("the patch file", "the song file")
             )]
         })?;
-        let (_turn, text, song, undo) = crate::timeline::change(&file, std::slice::from_ref(&op))?;
+        let (_turn, text, song, changed) = crate::timeline::change(&file, ops)?;
         // A save can also land between that look and the read the change
         // makes in its turn: the text it wrote is then not the known text
-        // with this op, and that is a save to tell as well.
+        // with these ops, and that is a save to tell as well.
         let mut ours = known.clone();
-        crate::add_op(&mut ours, &op);
-        let unseen = unseen.is_some() || ours != text;
+        crate::add_ops(&mut ours, ops);
+        // And a save the thread that looks at files has read, whose word
+        // has not reached the service yet, is in the known text and not
+        // in the song that plays: it is taken in here, and its word,
+        // coming later, finds nothing left to do.
+        let saves = self.song_saves.load(Ordering::SeqCst);
+        let behind = saves != self.song_saves_taken;
+        self.song_saves_taken = saves;
+        let unseen = unseen.is_some() || ours != text || behind;
         *known = text;
         drop(known);
-        let playing = crate::timeline::Song::from_patch(&song);
+        // The song that plays is the file's, unless a save came unseen:
+        // only the tracks the ops touched are worked out again.
+        let playing = match (&changed.touched, unseen) {
+            (Some((before, after)), false) => {
+                let mut playing = self.player.sandbox.song().clone();
+                playing.update(&song, before, after);
+                playing
+            }
+            _ => crate::timeline::Song::from_patch(&song),
+        };
         self.player.sandbox.set_song(playing);
         self.sounds_due = true;
         if unseen {
             self.tell_all("song reloaded");
         }
-        self.tell_all(&format!("song {op}"));
-        Ok(undo.iter().map(|op| format!("undo {op}")).collect())
+        // The others are told all the ops as one message. The one who
+        // asked hears them in its answer, which is one message too: then
+        // it hears them before its undo lines, as with every edit, and a
+        // batch is never two long messages to it at once.
+        let mut told: Vec<String> = ops.iter().map(|op| format!("song {op}")).collect();
+        self.tell_all_but(Some(client), &Message::all(&told));
+        told.extend(changed.undo.iter().map(|op| format!("undo {op}")));
+        Ok(told)
     }
 
     /// Apply one op from a client to the layout file and tell everyone.

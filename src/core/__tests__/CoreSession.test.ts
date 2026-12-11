@@ -132,6 +132,30 @@ describe('CoreSession', () => {
         expect(session.patch.nodes.get('lfo')!.sets.get('rate')).toBe('3');
     });
 
+    it('asks for many song ops as one request, all or none, each told and taken with its undo', async () => {
+        const engine = new FakeEngine();
+        const answer = engine.answer.bind(engine);
+        engine.answer = (line) => {
+            if (line === 'song ops node t track; node m midi; set t.gain 2') return ['song node t track', 'song node m midi', 'song set t.gain 2', 'undo unset t.gain', 'undo del m', 'undo del t', 'ok'];
+            if (line.startsWith('song ops ')) return ["why op 2 of 2 ('del gone'): no node named 'gone'", 'refused'];
+            if (line === 'song del t') return ['song del t', 'undo node t track', 'ok'];
+            return answer(line);
+        };
+        const session = new CoreSession({ url: 'ws://x', word: 'secret', socket: engine.open });
+        await session.connect();
+        const taken: Array<[string, string[]]> = [];
+        const result = await session.songOps(['node t track', 'node m midi', 'set t.gain 2'], (line, undo) => taken.push([line, undo]));
+        expect(result).toEqual({ ok: true, undo: ['song unset t.gain', 'song del m', 'song del t'], reasons: [] });
+        expect(taken).toEqual([['song node t track', ['song del t']], ['song node m midi', ['song del m']], ['song set t.gain 2', ['song unset t.gain']]]);
+        expect([...session.song.nodes.keys()]).toEqual(['t', 'm']);
+        const refused = await session.songOps(['node u track', 'del gone']);
+        expect(refused).toEqual({ ok: false, undo: [], reasons: ["op 2 of 2 ('del gone'): no node named 'gone'"], gone: undefined });
+        // One op is asked as it always was.
+        expect((await session.songOps(['del t'])).undo).toEqual(['song node t track']);
+        expect(engine.doors[0]!.heard.slice(-3)).toEqual(['song ops node t track; node m midi; set t.gain 2', 'song ops node u track; del gone', 'song del t']);
+        expect((await session.songOps(['frob x'])).reasons).toEqual(['not an op: frob x']);
+    });
+
     it('makes an edit of several ops atomic: a refusal takes back what came before it', async () => {
         const engine = new FakeEngine();
         engine.refuse.add('set out.audio 1');

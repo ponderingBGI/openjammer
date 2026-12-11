@@ -48,6 +48,7 @@ export interface Door {
     leave(): void;
 }
 
+import { splitSongOps } from '../protocol';
 import { stampsOf, type Stamped } from './webLog';
 import { base64, shrinkPicture } from './webPixels';
 import type { BlobAnswer, BlobContext } from './webBlobs';
@@ -375,6 +376,8 @@ export class WebHub {
                 if (words[1] === 'load') break;
                 // What the song says of a sound is a question, not an edit: nothing is kept.
                 if (words[1] === 'sound') return this.engine.say(line);
+                // Many ops in one request, all or none.
+                if (words[1] === 'ops') return this.songEdits(line);
                 // The op as the engine reads it, with no space before it, so the log can read it back.
                 return this.songEdit(line.replace(/^song\s+/, ''));
             case 'record':
@@ -461,6 +464,25 @@ export class WebHub {
         this.options.keep?.({ patch: [], layout: [], song: [op] });
         this.options.edited?.();
         if (op.includes('blob:')) this.lookForLacking();
+        return [...lines, 'ok'].join('\n');
+    }
+
+    /**
+     * `song ops <op>; <op>; ...`: many ops of the song, taken all or none, as
+     * one request on the audio thread. Each is told to every client as `song
+     * <op>` and kept, as one by one; what is told goes in one message to
+     * each client, not one an op.
+     */
+    private songEdits(line: string): string {
+        if (this.options.readOnly) return refusal(READ_ONLY);
+        const { lines, ok } = body(this.engine.say(line));
+        if (!ok) return [...lines, 'refused'].join('\n');
+        const ops = splitSongOps(line.replace(/^song\s+ops\s*/, ''));
+        const told = ops.map((op) => `song ${op}`).join('\n');
+        for (const client of this.clients) if (client.greeted) client.send(told);
+        this.options.keep?.({ patch: [], layout: [], song: ops });
+        this.options.edited?.();
+        if (line.includes('blob:')) this.lookForLacking();
         return [...lines, 'ok'].join('\n');
     }
 
