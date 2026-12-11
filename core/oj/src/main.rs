@@ -1167,6 +1167,14 @@ fn grant(kind: &str, patch: Option<&Path>, args: &Args) -> Outcome {
         .kinds
         .get(kind)
         .ok_or_else(|| vec![format!("unknown kind '{kind}'")])?;
+    // `--show`, `--json` and `--version` are the desktop app's dialog for a
+    // worker; for anything else they allow nothing and say so plainly.
+    let dialog = args.show || args.json || args.version.is_some();
+    if found.plugin.is_some() && dialog {
+        return Err(vec![format!(
+            "{kind} is a plugin: --show, --json and --version are for a kind with a worker, so nothing was allowed. Allow a plugin with oj grant {kind}"
+        )]);
+    }
     if let Some(plugin) = &found.plugin {
         // A plugin is allowed by the hash of its file, for the cautious
         // trust mode: the same file under any name, and no other.
@@ -1188,10 +1196,19 @@ fn grant(kind: &str, patch: Option<&Path>, args: &Args) -> Outcome {
         return Ok(());
     }
     if found.spec.worker.is_empty() {
-        println!("{kind} runs in the sandbox and can reach nothing, so there is nothing to allow");
+        match args.json {
+            true => println!(
+                "{{\"kind\":{},\"worker\":false,\"allowed\":true}}",
+                oj_core::json::quote(kind)
+            ),
+            false => println!(
+                "{kind} runs in the sandbox and can reach nothing, so there is nothing to allow"
+            ),
+        }
         return Ok(());
     }
-    let version = oj::hash::hex(&library.identity(kind).map_err(|e| vec![e])?);
+    let identity = library.identity(kind).map_err(|e| vec![e])?;
+    let version = oj::hash::hex(&identity);
     // The version the person was shown is the one allowed, or none: the
     // kind's files may have changed since the dialog showed them.
     if let Some(shown) = &args.version {
@@ -1203,7 +1220,9 @@ fn grant(kind: &str, patch: Option<&Path>, args: &Args) -> Outcome {
     }
     if args.json {
         if !args.show {
-            library.allow(kind).map_err(|e| vec![e])?;
+            library
+                .allow_version(kind, &identity)
+                .map_err(|e| vec![e])?;
         }
         let library = Library::discover(&kinds::roots(patch, &args.kinds));
         println!("{}", grant_json(kind, found, &library, &version));
@@ -1266,7 +1285,9 @@ fn grant(kind: &str, patch: Option<&Path>, args: &Args) -> Outcome {
         );
         return Ok(());
     }
-    library.allow(kind).map_err(|e| vec![e])?;
+    library
+        .allow_version(kind, &identity)
+        .map_err(|e| vec![e])?;
     println!(
         "allowed, for this version of the kind only, in {}",
         kinds::grants_file().display()

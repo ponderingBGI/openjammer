@@ -768,18 +768,7 @@ pub fn granted(file: &Path) -> Result<bool, String> {
 pub fn grant(kind: &str, file: &Path) -> Result<String, String> {
     let hash = file_hash(file)?;
     if !granted(file)? {
-        let grants = crate::kinds::grants_file();
-        let mut text = std::fs::read_to_string(&grants).unwrap_or_default();
-        if !text.is_empty() && !text.ends_with('\n') {
-            text.push('\n');
-        }
-        text.push_str(&grant_line(kind, &hash));
-        text.push('\n');
-        grants
-            .parent()
-            .map_or(Ok(()), std::fs::create_dir_all)
-            .and_then(|()| std::fs::write(&grants, text))
-            .map_err(|e| format!("{}: {e}", grants.display()))?;
+        crate::kinds::add_grant(&grant_line(kind, &hash))?;
     }
     Ok(crate::hash::hex(&hash))
 }

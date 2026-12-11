@@ -75,6 +75,30 @@ pub fn grants_file() -> PathBuf {
     }
 }
 
+/// Add one line to the grants file unless it is there: in a turn of its
+/// own, so that two `oj grant` at once both keep their line, and replaced in
+/// one step, so that a served engine watching the file never reads half of
+/// it (and never ends a running job because its kind looked not allowed).
+pub fn add_grant(line: &str) -> Result<(), String> {
+    let file = grants_file();
+    let fail = |e: std::io::Error| format!("{}: {e}", file.display());
+    file.parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .map_err(fail)?;
+    let _turn = crate::turn(&file).map_err(fail)?;
+    let mut text = std::fs::read_to_string(&file).unwrap_or_default();
+    if text.lines().any(|l| l.trim() == line) {
+        return Ok(());
+    }
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    text.push_str(line);
+    text.push('\n');
+    crate::replace(&file, &text).map_err(fail)
+}
+
 /// Where this computer writes down the modules it built itself: the file in
 /// `OJ_BUILT`, or `~/.cache/openjammer/built`. Without a home there is no
 /// such record, and a held kind is built on every run.
@@ -772,17 +796,14 @@ impl Library {
     /// Allow this exact version of a kind to run its worker. A changed kind
     /// is a different version and has to be allowed again.
     pub fn allow(&self, id: &str) -> Result<(), String> {
-        if self.allowed(id)? {
-            return Ok(());
-        }
-        let file = grants_file();
-        let line = format!("allow {id} {}\n", crate::hash::hex(&self.identity(id)?));
-        let mut text = std::fs::read_to_string(&file).unwrap_or_default();
-        text.push_str(&line);
-        file.parent()
-            .map_or(Ok(()), std::fs::create_dir_all)
-            .and_then(|()| std::fs::write(&file, text))
-            .map_err(|e| format!("{}: {e}", file.display()))
+        self.allow_version(id, &self.identity(id)?)
+    }
+
+    /// Allow the version `version` of a kind, the one the person was shown:
+    /// written as it is, not looked up again, so that a kind changed since
+    /// is not the one allowed.
+    pub fn allow_version(&self, id: &str, version: &[u8; 32]) -> Result<(), String> {
+        add_grant(&format!("allow {id} {}", crate::hash::hex(version)))
     }
 
     /// The program that starts confined workers, when there is one.

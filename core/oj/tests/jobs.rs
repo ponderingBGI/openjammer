@@ -206,6 +206,16 @@ fn make_runs_one_kind_says_its_plan_and_reports_what_came_out() {
     let allowed = place.oj(&["grant", "test.paint", "--version", &version, "--json"]);
     assert!(allowed.ok, "{}", allowed.err);
     assert_eq!(field(allowed.out.trim(), "allowed"), "true");
+    // Allowed once: a second yes adds no line.
+    assert!(place.oj(&["grant", "test.paint", "--version", &version]).ok);
+    let grants = std::fs::read_to_string(place.dir.join("grants")).unwrap_or_default();
+    assert_eq!(grants.matches(&version).count(), 1, "{grants}");
+    // A kind in the sandbox has nothing to allow, said as JSON too.
+    let fill = place.oj(&["grant", "picture.fill", "--show", "--json"]);
+    assert_eq!(
+        fill.out.trim(),
+        r#"{"kind":"picture.fill","worker":false,"allowed":true}"#
+    );
 
     // It runs: progress lines as it works, one report at the end.
     let reference = place.dir.join("ref.png");
