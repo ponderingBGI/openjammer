@@ -15,6 +15,9 @@ describe('the crop of a sample', () => {
         expect(moveEdge({ start: 0, end: 0.5 }, 'start', 0.9)).toEqual({ start: 0.5 - CROP_GAP, end: 0.5 });
         expect(moveEdge({ start: 0.4, end: 1 }, 'end', 0.1)).toEqual({ start: 0.4, end: 0.4 + CROP_GAP });
         expect(moveEdge({ start: 0, end: 1 }, 'end', 2)).toEqual({ start: 0, end: 1 });
+        // A crop narrower than the gap: the start stays on the sample.
+        expect(moveEdge({ start: 0, end: 0.001 }, 'start', 0.5)).toEqual({ start: 0, end: 0.001 });
+        expect(moveEdge({ start: 0.999, end: 1 }, 'end', 0.2)).toEqual({ start: 0.999, end: 1 });
         expect(isCropped({ start: 0, end: 1 })).toBe(false);
         expect(isCropped({ start: 0.1, end: 1 })).toBe(true);
     });
@@ -49,6 +52,42 @@ describe('the crop of a sample', () => {
         fireEvent.pointerMove(end, { pointerId: 2, clientX: 120 });
         fireEvent.pointerUp(end, { pointerId: 2 });
         expect(onCrop).toHaveBeenCalledWith({ start: 0.2, end: 0.2 + CROP_GAP });
+    });
+
+    it('writes only the edge it drags, keeping a change to the other from elsewhere', () => {
+        const onCrop = vi.fn();
+        const { container, rerender } = render(<SampleCrop crop={{ start: 0, end: 1 }} onCrop={onCrop} label="s" />);
+        lay(container);
+        const start = container.querySelector('[data-core-crop="start"]') as HTMLElement;
+        fireEvent.pointerDown(start, { button: 0, pointerId: 1, clientX: 100 });
+        fireEvent.pointerMove(start, { pointerId: 1, clientX: 160 });
+        // Someone else moves the end while the start is held.
+        rerender(<SampleCrop crop={{ start: 0, end: 0.6 }} onCrop={onCrop} label="s" />);
+        const end = container.querySelector('[data-core-crop="end"]') as HTMLElement;
+        expect(end.style.left).toBe('60%');
+        fireEvent.pointerUp(start, { pointerId: 1 });
+        expect(onCrop).toHaveBeenCalledTimes(1);
+        expect(onCrop).toHaveBeenCalledWith({ start: 0.3, end: 0.6 });
+    });
+
+    it('leaves an edge a wire sets to the wire', () => {
+        const onCrop = vi.fn();
+        const { container } = render(<SampleCrop crop={{ start: 0.2, end: 1 }} onCrop={onCrop} label="s" driven={{ start: 'lfo.value' }} />);
+        lay(container);
+        const start = container.querySelector('[data-core-crop="start"]') as HTMLElement;
+        const end = container.querySelector('[data-core-crop="end"]') as HTMLElement;
+        expect(start.getAttribute('aria-disabled')).toBe('true');
+        expect(start.dataset.coreCropFrom).toBe('lfo.value');
+        expect(end.getAttribute('aria-disabled')).toBeNull();
+        fireEvent.pointerDown(start, { button: 0, pointerId: 1, clientX: 140 });
+        fireEvent.pointerMove(start, { pointerId: 1, clientX: 200 });
+        fireEvent.pointerUp(start, { pointerId: 1 });
+        fireEvent.keyDown(start, { key: 'ArrowRight' });
+        expect(start.style.left).toBe('20%');
+        expect(onCrop).not.toHaveBeenCalled();
+        // The other edge is still its own.
+        fireEvent.keyDown(end, { key: 'ArrowLeft', shiftKey: true });
+        expect(onCrop).toHaveBeenCalledWith({ start: 0.2, end: 0.9 });
     });
 
     it('moves a focused edge with the arrow keys', () => {

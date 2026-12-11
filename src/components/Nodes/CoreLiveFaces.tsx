@@ -448,6 +448,7 @@ export function SamplePanel({ node }: { node: GraphNode }) {
     const binding = useCoreRuntime((state) => state.binding);
     const updateNodeData = useGraphStore((state) => state.updateNodeData);
     const crop: Crop = { start: numberOf(node, 'start', 0), end: numberOf(node, 'end', 1) };
+    const driven = ((node.data as Record<string, unknown>).coreDriven ?? {}) as Record<string, string>;
     // The edges that moved, in one edit, so one undo puts the crop back.
     const setCrop = (next: Crop) => updateNodeData<NodeData>(node.id, {
         ...(next.start !== crop.start ? { start: next.start } : {}),
@@ -515,7 +516,7 @@ export function SamplePanel({ node }: { node: GraphNode }) {
                         durationLabel={`${(shown.seconds * Math.max(0, crop.end - crop.start)).toFixed(2)} s`}
                         name={ref?.name || 'sample'}
                         dropTarget={over}
-                        overlay={<SampleCrop crop={crop} onCrop={setCrop} label={node.id} />}
+                        overlay={<SampleCrop crop={crop} onCrop={setCrop} label={node.id} driven={{ start: driven.start, end: driven.end }} />}
                     /></Hint>
                     {/* Dropping is not the only way: a key reaches the picker too. */}
                     <Button variant="ghost" className="core-sample__replace" onClick={() => fileRef.current?.click()}>

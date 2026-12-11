@@ -38,14 +38,30 @@
     /* Over everything on the trace, the length pill in its corner too:
        nothing may ever cover a handle. */
     z-index: 2;
-    /* A wider grip than it looks: a pointer finds it without hunting. */
     outline-offset: 2px;
 }
 
-.core-crop__handle::before {
+/* A wider grip than it looks, reaching out of the crop: two edges drawn
+   together are still each found from its own side. */
+.core-crop__handle.is-start::before {
     content: '';
     position: absolute;
-    inset: 0 -6px;
+    inset: 0 0 0 -12px;
+}
+
+.core-crop__handle.is-end::before {
+    content: '';
+    position: absolute;
+    inset: 0 -12px 0 0;
+}
+
+/* A wired edge is the wire's: no grip, nothing to drag. */
+.core-crop__handle.is-wired {
+    cursor: default;
+}
+
+.core-crop__handle.is-wired::after {
+    display: none;
 }
 
 /* The grip: three on-accent lines in the middle of the bar. */

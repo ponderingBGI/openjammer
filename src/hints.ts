@@ -66,6 +66,7 @@ export const HINTS = {
     keysMode: { hint: 'Its number key', explain: 'Press it to play this keyboard from anywhere; 1 or Esc lets go. While playing, Shift and a number changes keyboard.' },
     cropStart: { hint: 'Start', explain: 'Drag to where the sample starts playing.' },
     cropEnd: { hint: 'End', explain: 'Drag to where the sample stops.' },
+    cropWired: { hint: 'Wired', explain: 'A wire sets this edge. Unwire it to drag it.' },
     samplerEmpty: { hint: 'Choose or drop', explain: 'Choose a file, or drop a file, a take or a library sample here.' },
     samplerMissing: { hint: 'Not on this computer', explain: 'Its bytes are not here: drop the file or choose it.' },
     samplerNoSamples: { hint: 'No samples yet', explain: 'Add samples in View > Library, or drop a file on the sampler.' },

@@ -14,12 +14,12 @@ export interface Crop {
 
 export type CropEdge = 'start' | 'end';
 
-/** The crop with one edge moved to `at`, kept in 0 to 1 and on its side of the other edge. */
+/** The crop with one edge moved to `at`, kept in 0 to 1 and on its side of the other edge (by the gap where the other edge leaves room). */
 export function moveEdge(crop: Crop, edge: CropEdge, at: number): Crop {
     const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value));
     return edge === 'start'
-        ? { start: clamp(at, 0, crop.end - CROP_GAP), end: crop.end }
-        : { start: crop.start, end: clamp(at, crop.start + CROP_GAP, 1) };
+        ? { start: clamp(at, 0, Math.max(0, crop.end - CROP_GAP)), end: crop.end }
+        : { start: crop.start, end: clamp(at, Math.min(1, crop.start + CROP_GAP), 1) };
 }
 
 /** Whether a crop leaves out any of the sample. */

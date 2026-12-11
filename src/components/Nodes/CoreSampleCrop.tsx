@@ -5,8 +5,9 @@
  * with its grip, the part that does not play washed back toward the card.
  *
  * A drag is shown as it goes and written once, when it lets go: one edit,
- * one undo. A focused handle moves with the arrow keys (Shift for bigger
- * steps), each press an edit.
+ * one undo, of the edge it moved only. A focused handle moves with the arrow
+ * keys (Shift for bigger steps), each press an edit. An edge a wire sets is
+ * the wire's: it does not move, and its hint names the wire.
  */
 
 import { useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
@@ -15,10 +16,18 @@ import { HINTS } from '../../hints';
 import { moveEdge, type Crop, type CropEdge as Edge } from '../../core/sampleCrop';
 import './CoreSampleCrop.css';
 
-export function SampleCrop({ crop, onCrop, label }: { crop: Crop; onCrop: (crop: Crop) => void; label: string }) {
+export function SampleCrop({ crop, onCrop, label, driven = {} }: {
+    crop: Crop;
+    onCrop: (crop: Crop) => void;
+    label: string;
+    /** The output that sets an edge, by edge, where a wire does. */
+    driven?: Partial<Record<Edge, string>>;
+}) {
     const box = useRef<HTMLDivElement>(null);
-    const [dragging, setDragging] = useState<{ edge: Edge; crop: Crop } | null>(null);
-    const shown = dragging?.crop ?? crop;
+    // The edge held and where it is: the other edge is always the crop's own,
+    // so a change to it from elsewhere during a drag is kept.
+    const [dragging, setDragging] = useState<{ edge: Edge; at: number } | null>(null);
+    const shown = dragging ? moveEdge(crop, dragging.edge, dragging.at) : crop;
 
     const partAt = (clientX: number) => {
         const rect = box.current?.getBoundingClientRect();
@@ -29,42 +38,45 @@ export function SampleCrop({ crop, onCrop, label }: { crop: Crop; onCrop: (crop:
         if (event.button !== 0) return;
         event.preventDefault();
         event.stopPropagation();
+        if (driven[edge]) return;
         event.currentTarget.setPointerCapture?.(event.pointerId);
-        setDragging({ edge, crop });
+        setDragging({ edge, at: crop[edge] });
     };
     const move = (event: ReactPointerEvent<HTMLDivElement>) => {
         if (!dragging) return;
         event.stopPropagation();
-        setDragging({ edge: dragging.edge, crop: moveEdge(dragging.crop, dragging.edge, partAt(event.clientX)) });
+        setDragging({ edge: dragging.edge, at: moveEdge(crop, dragging.edge, partAt(event.clientX))[dragging.edge] });
     };
     const up = (event: ReactPointerEvent<HTMLDivElement>) => {
         if (!dragging) return;
         event.stopPropagation();
-        const done = dragging.crop;
         setDragging(null);
-        if (done.start !== crop.start || done.end !== crop.end) onCrop(done);
+        if (shown[dragging.edge] !== crop[dragging.edge]) onCrop(shown);
     };
     const key = (edge: Edge) => (event: KeyboardEvent<HTMLDivElement>) => {
         const step = event.shiftKey ? 0.1 : 0.01;
         const by = event.key === 'ArrowLeft' || event.key === 'ArrowDown' ? -step : event.key === 'ArrowRight' || event.key === 'ArrowUp' ? step : 0;
-        if (!by) return;
+        if (!by || driven[edge]) return;
         event.preventDefault();
         event.stopPropagation();
         const next = moveEdge(crop, edge, crop[edge] + by);
         if (next.start !== crop.start || next.end !== crop.end) onCrop(next);
     };
 
-    const handle = (edge: Edge) => (
-        <Hint {...(edge === 'start' ? HINTS.cropStart : HINTS.cropEnd)} describe={false}>
+    const handle = (edge: Edge) => {
+        const named = edge === 'start' ? HINTS.cropStart : HINTS.cropEnd;
+        const from = driven[edge];
+        return <Hint {...(from ? { ...HINTS.cropWired, hint: `${named.hint} ← ${from}` } : named)} describe={false}>
             <div
                 role="slider"
                 tabIndex={0}
                 aria-label={`${label} ${edge}`}
+                aria-disabled={from ? true : undefined}
                 aria-valuemin={0}
                 aria-valuemax={1}
                 aria-valuenow={Math.round(shown[edge] * 1000) / 1000}
                 aria-valuetext={`${Math.round(shown[edge] * 100)}%`}
-                className={`core-crop__handle is-${edge}${dragging?.edge === edge ? ' is-dragging' : ''}`}
+                className={`core-crop__handle is-${edge}${dragging?.edge === edge ? ' is-dragging' : ''}${from ? ' is-wired' : ''}`}
                 style={{ left: `${shown[edge] * 100}%` }}
                 data-core-crop={edge}
                 onPointerDown={down(edge)}
@@ -72,9 +84,10 @@ export function SampleCrop({ crop, onCrop, label }: { crop: Crop; onCrop: (crop:
                 onPointerUp={up}
                 onPointerCancel={up}
                 onKeyDown={key(edge)}
+                data-core-crop-from={from}
             />
-        </Hint>
-    );
+        </Hint>;
+    };
 
     return <div ref={box} className="core-crop" onMouseDown={(event) => event.stopPropagation()}>
         <div className="core-crop__away" style={{ left: 0, width: `${shown.start * 100}%` }} />
