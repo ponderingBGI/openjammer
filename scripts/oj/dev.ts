@@ -1,7 +1,8 @@
 // scripts/oj/dev.ts — the one-command native dev loop.
 //
-//   oj dev            run the native app: Vite HMR + the ojcore-native engine,
-//                     one terminal, unified logs, clean Ctrl+C.
+//   oj dev            run the native app on the new core (builds core/'s `oj`
+//                     first): Vite HMR, one terminal, unified logs, clean
+//                     Ctrl+C. OPENJAMMER_CORE=0 runs the old engine instead.
 //   oj dev --engine   run the windowless engine inner-loop (bacon): sub-second
 //                     Rust/DSP iteration against the render/nextest harnesses.
 //   oj dev <flags>    any other flags pass straight through to `tauri dev`
@@ -87,6 +88,21 @@ async function nativeDev(rawArgs: string[]): Promise<number> {
     process.stdout.write(
       '[pi] sidecar build failed — continuing without it (Ctrl+K AI may be unavailable in dev).\n',
     );
+  }
+
+  // 2b. The app starts on the new core: build its `oj` and plugin host where a
+  //     development build looks for them (`core/target`, see
+  //     src-tauri/src/core_engine/locate.rs). Skipped when the old engine is
+  //     asked for. A failed build does not stop the loop: the window says the
+  //     engine is missing, and how to build it.
+  if (wantsCore(opts.passthrough, process.env.OPENJAMMER_CORE) && !isHelpLike(opts.passthrough)) {
+    process.stdout.write('[core] building oj and oj-plughost…\n');
+    const coreCode = await spawnInherited(coreBuildCommand(), {
+      notFoundHint: 'is Rust installed? run `bun run oj setup`.',
+    });
+    if (coreCode !== 0) {
+      process.stdout.write('[core] the build failed — continuing; the window will say the engine is missing.\n');
+    }
   }
 
   // 3. Select the native engine transport (explicit value wins, mirroring
@@ -239,6 +255,29 @@ export function withPluginHostFeature(args: string[], host: PluginHostMode): str
   const separator = args.indexOf('--');
   if (separator === -1) return [...args, '--features', feature];
   return [...args.slice(0, separator), '--features', feature, ...args.slice(separator)];
+}
+
+/**
+ * Whether the app will start on the new core, as `launch_from` in
+ * src-tauri/src/core_engine/locate.rs decides it: the last of `--core` and
+ * `--no-core` given, else `OPENJAMMER_CORE`, else on.
+ */
+export function wantsCore(args: string[], env: string | undefined): boolean {
+  const flag = [...args].reverse().find((a) => a === '--no-core' || a === '--core' || a.startsWith('--core='));
+  if (flag) return flag !== '--no-core';
+  const said = env?.trim();
+  return !(said === '0' || said === 'false' || said === 'no' || said === 'off');
+}
+
+/** The build of the core's programs a development app runs: with sound and MIDI, into `core/target`. */
+export function coreBuildCommand(): string[] {
+  return [
+    'cargo', 'build',
+    '--manifest-path', join(ROOT, 'core', 'Cargo.toml'),
+    '--target-dir', join(ROOT, 'core', 'target'),
+    '-p', 'oj', '-p', 'oj-plughost',
+    '--features', 'oj/cpal,oj/midir',
+  ];
 }
 
 function isHelpLike(args: string[]): boolean {
