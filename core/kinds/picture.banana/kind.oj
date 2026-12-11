@@ -5,6 +5,8 @@ needs net
 needs program agy
 needs files read ~/.gemini/antigravity-cli/antigravity-oauth-token
 needs env OJ_AGY
+sends google
+costs attempt
 in  prompt  value text default=""
 in  image   value picture
 in  image2  value picture

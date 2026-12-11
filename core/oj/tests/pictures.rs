@@ -2829,38 +2829,7 @@ fn picture_banana_ends_agy_and_what_it_started_with_the_job() {
     );
     person.allow();
     let pids = person.scratch.0.join("log/pids");
-    // The processes the stand-in started, and the home folder it was given
-    // (with the copy of the sign-in in it).
-    let read = || -> (Vec<u32>, Vec<String>) {
-        let text = std::fs::read_to_string(&pids).unwrap_or_default();
-        let pids = text
-            .lines()
-            .filter_map(|line| line.split(' ').next()?.parse().ok());
-        let homes = text.lines().filter_map(|line| line.rsplit(' ').next());
-        (pids.collect(), homes.map(str::to_string).collect())
-    };
-    let ended = |what: &str, started: &[u32], homes: &[String]| {
-        // The worker removes the home right after it ended agy: both are
-        // waited for.
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(8);
-        while (started.iter().any(|pid| running(*pid))
-            || homes.iter().any(|h| Path::new(h).exists()))
-            && std::time::Instant::now() < until
-        {
-            std::thread::sleep(std::time::Duration::from_millis(50));
-        }
-        let left: Vec<&u32> = started.iter().filter(|pid| running(**pid)).collect();
-        for pid in &left {
-            let _ = Command::new("kill").args(["-9", &pid.to_string()]).status();
-        }
-        assert!(left.is_empty(), "{what}: still running: {left:?}");
-        for home in homes {
-            assert!(
-                !Path::new(home).exists(),
-                "{what}: the home with the copy of the sign-in is still there: {home}"
-            );
-        }
-    };
+    let read = || agy_pids(&person);
     // An agy that ignores SIGTERM, and a wrapper that ends and leaves such
     // an agy behind; each ended by the worker's own `wait`, and by the
     // engine ending the worker at the job's deadline.
@@ -2897,7 +2866,7 @@ fn picture_banana_ends_agy_and_what_it_started_with_the_job() {
         let (started, homes) = read();
         let expected = if settings.contains("orphan") { 2 } else { 1 };
         assert_eq!(started.len(), expected, "{settings}: {started:?}");
-        ended(settings, &started, &homes);
+        agy_ended(settings, &started, &homes);
     }
 
     // The engine itself killed in the middle of the job: the worker is told
@@ -2927,5 +2896,188 @@ fn picture_banana_ends_agy_and_what_it_started_with_the_job() {
     engine.kill().unwrap();
     engine.wait().unwrap();
     assert_eq!(started.len(), 2, "{started:?}");
-    ended("the engine killed", &started, &homes);
+    agy_ended("the engine killed", &started, &homes);
+}
+
+#[test]
+fn picture_banana_says_what_it_does_where_it_sends_and_what_it_costs() {
+    let person = AgyHome::new(
+        "banana-make",
+        &std::fs::read(jpeg_fixtures().join("grey.jpg")).unwrap(),
+    );
+    // Where its inputs go and what a run costs, for the person and for
+    // whoever admits a run.
+    let kinds = person.oj(&[], &["kinds", "--json"]);
+    let entry = kinds
+        .out
+        .lines()
+        .find(|l| l.contains(r#""id":"picture.banana""#))
+        .unwrap();
+    assert!(
+        entry.contains(r#""sends":["google"],"costs":"attempt""#),
+        "{entry}"
+    );
+    let plan = person.oj(
+        &[],
+        &[
+            "make",
+            "picture.banana",
+            "prompt=a boat",
+            "--plan",
+            "--json",
+        ],
+    );
+    assert!(plan.ok, "{}", plan.err);
+    for part in [
+        r#""kind":"picture.banana""#,
+        r#""sends":["google"],"costs":"attempt""#,
+        r#""attempts":1"#,
+    ] {
+        assert!(plan.out.contains(part), "{part} is not in {}", plan.out);
+    }
+    let plan = person.oj(&[], &["make", "picture.banana", "prompt=a boat", "--plan"]);
+    assert!(
+        plan.out.contains("sends its inputs to google") && plan.out.contains("costs an attempt"),
+        "{}",
+        plan.out
+    );
+    let ran = person.oj(&[], &["grant", "picture.banana"]);
+    assert!(
+        ran.out.contains("sends its inputs to google"),
+        "{}",
+        ran.out
+    );
+
+    // Made with oj make: the words it says on the way, those of
+    // picture.codex, and the picture.
+    let out = person.scratch.path("made");
+    let ran = person.oj(
+        &[],
+        &[
+            "make",
+            "picture.banana",
+            "prompt=a boat",
+            "--out",
+            &out,
+            "--json",
+        ],
+    );
+    assert!(ran.ok, "{} {}", ran.out, ran.err);
+    let words: Vec<&str> = ran
+        .out
+        .lines()
+        .filter_map(|l| l.split(r#""word":""#).nth(1))
+        .map(|w| w.split('"').next().unwrap())
+        .collect();
+    assert_eq!(
+        words,
+        ["starting", "asking", "asking", "making", "fetching", "fetching"],
+        "{}",
+        ran.out
+    );
+    assert!(Path::new(&format!("{out}/picture.png")).exists());
+    assert!(Path::new(&format!("{out}/said.txt")).exists());
+}
+
+/// The processes the stand-in agy wrote down in `log/pids`, and the home
+/// folders it was given.
+fn agy_pids(person: &AgyHome) -> (Vec<u32>, Vec<String>) {
+    let text = std::fs::read_to_string(person.scratch.0.join("log/pids")).unwrap_or_default();
+    let pids = text
+        .lines()
+        .filter_map(|line| line.split(' ').next()?.parse().ok());
+    let homes = text.lines().filter_map(|line| line.rsplit(' ').next());
+    (pids.collect(), homes.map(str::to_string).collect())
+}
+
+/// Wait, for at most 8 s, until none of `started` runs and none of `homes`
+/// is there; kill what is left and fail.
+fn agy_ended(what: &str, started: &[u32], homes: &[String]) {
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(8);
+    while (started.iter().any(|pid| running(*pid)) || homes.iter().any(|h| Path::new(h).exists()))
+        && std::time::Instant::now() < until
+    {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let left: Vec<&u32> = started.iter().filter(|pid| running(**pid)).collect();
+    for pid in &left {
+        let _ = Command::new("kill").args(["-9", &pid.to_string()]).status();
+    }
+    assert!(left.is_empty(), "{what}: still running: {left:?}");
+    for home in homes {
+        assert!(
+            !Path::new(home).exists(),
+            "{what}: the home with the copy of the sign-in is still there: {home}"
+        );
+    }
+}
+
+#[test]
+fn picture_banana_in_a_served_patch_ends_agy_on_cancel_and_on_new_inputs() {
+    let person = AgyHome::new(
+        "banana-serve",
+        &std::fs::read(jpeg_fixtures().join("grey.jpg")).unwrap(),
+    );
+    person.allow();
+    // An agy that ignores SIGTERM, beside one it left behind that does too.
+    let patch = person.patch("prompt=\"stubborn orphan\"");
+    let home = person.scratch.path("home");
+    struct Engine(std::process::Child);
+    impl Drop for Engine {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let _engine = Engine(
+        Command::new(env!("CARGO_BIN_EXE_oj"))
+            .args(["serve", &patch])
+            .env("OJ_STORE", "")
+            .env_remove("OJ_AGY")
+            .envs([
+                ("HOME", home.as_str()),
+                ("PATH", person.path.as_str()),
+                ("OJ_GRANTS", person.grants.as_str()),
+            ])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    let tell = |line: &str| person.oj(&[], &["tell", &patch, line]);
+    let both_started = |before: usize| {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while agy_pids(&person).0.len() < before + 2 {
+            assert!(
+                std::time::Instant::now() < until,
+                "agy did not start: {:?}",
+                agy_pids(&person)
+            );
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    };
+
+    // Stopped with cancel: the job says it stopped, and agy, what it left
+    // behind and the copy of the sign-in are gone.
+    both_started(0);
+    let jobs = tell("jobs");
+    assert!(jobs.out.contains("running gen"), "{}", jobs.out);
+    let stopped = tell("cancel gen");
+    assert!(stopped.ok, "{} {}", stopped.out, stopped.err);
+    assert!(stopped.out.contains("job gen stopped"), "{}", stopped.out);
+    let (started, homes) = agy_pids(&person);
+    assert_eq!(started.len(), 2, "{started:?}");
+    agy_ended("cancel", &started, &homes);
+
+    // New inputs while it works: the job for the old ones ends the same way,
+    // and the job for the new ones starts.
+    assert!(tell("set gen.take 2").ok);
+    both_started(2);
+    let (first, first_homes) = agy_pids(&person);
+    assert!(tell("set gen.take 3").ok);
+    agy_ended("new inputs", &first[2..], &first_homes[2..]);
+    both_started(4);
+    let (all, all_homes) = agy_pids(&person);
+    assert!(tell("cancel gen").ok);
+    agy_ended("the last cancel", &all[4..], &all_homes[4..]);
 }

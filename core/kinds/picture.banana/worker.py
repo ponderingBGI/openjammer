@@ -18,8 +18,8 @@ import time
 
 import jpeg
 import png
-from group import LEAVING, Group, failing, shown
-from talk import Failed, answer, number, progress, requests, text
+from group import LEAVING, Group, failing, progress, shown
+from talk import Failed, answer, number, requests, text
 
 # The proportions the image tool makes. `wide` and `tall` are 3:2 and 2:3,
 # as for the other generators, so that a node keeps its shape when it
@@ -417,7 +417,7 @@ def make(inputs):
                          "only the programs its kind names in 'needs program' lines (agy), "
                          "unless a copy of the kind names more")
         raise Failed("agy is not installed here, or not on the path oj was started with: " + INSTALL)
-    progress(0.05)
+    progress(0.05, "starting")
     folder = tempfile.mkdtemp(prefix="agy-job-")
 
     def leave():
@@ -462,12 +462,14 @@ def answer_of(run, brain, shape, ratio, note, model, attached):
     plain = collections.deque(maxlen=20)  # lines that were not events
     reached = [0.05]
 
-    def forward(amount):
+    def forward(amount, word):
         # Progress only moves on: agy's steps after the subagent's are
-        # small ones.
+        # small ones. The words are picture.codex's: asking (agy has begun),
+        # making (the image subagent is at work), fetching (the picture is
+        # read).
         if amount > reached[0]:
             reached[0] = amount
-            progress(amount)
+            progress(amount, word)
 
     for event in run.events():
         kind = event.get("event")
@@ -476,9 +478,12 @@ def answer_of(run, brain, shape, ratio, note, model, attached):
         if conversation:
             conversations.add(str(conversation))
         if kind == "init":
-            forward(0.1)
+            forward(0.1, "asking")
         elif kind == "step_update":
-            forward(0.4 if detail.get("step_type") == "subagent" else 0.2)
+            if detail.get("step_type") == "subagent":
+                forward(0.4, "making")
+            else:
+                forward(0.2, "asking")
             other = next((name for name in tools_in(detail) if name not in TOOLS), None)
             if other:
                 run.stop()
@@ -487,13 +492,16 @@ def answer_of(run, brain, shape, ratio, note, model, attached):
                              "than a picture does this, or a newer agy with a tool this kind does not know")
         elif kind == "result" or "status" in event:
             result = detail or event
-            forward(0.8)
+            forward(0.8, "fetching")
             # The file is read at once: a command that wraps agy may remove
             # agy's folder as soon as it ends.
             for path in PATHS.findall(str(result.get("response", ""))):
                 found = saved_file(path.rstrip(".,;:"), brain, conversations)
                 if found:
-                    picture = read_saved(found) or picture
+                    read = read_saved(found)
+                    if read:
+                        picture = read
+                        forward(0.9, "fetching")
         elif kind == "text" and event["text"]:
             plain.append(event["text"])
             reason = why(event["text"])
