@@ -45,6 +45,9 @@
 //!   place; `ungroup <node>` takes such a node apart; `inside <kind> ...`
 //!   reads and changes the patch a kind of the project is made of (see
 //!   [`crate::group`]).
+//! - `workflow add <hash> [<name>]` makes the ComfyUI workflow a client
+//!   kept beside the patch (`keep`) one of the copy of `picture.comfyui`
+//!   beside the patch ([`crate::comfyui`]): never a path, never a run.
 //! - `stop` ends the service and `bye` ends the conversation.
 //!
 //! To every client the engine says `op <op>` for each op it took from anyone,
@@ -4696,6 +4699,65 @@ impl Service {
         Ok(vec![format!("keeping {hex}")])
     }
 
+    /// `workflow add <hash> [<stem>]`: the ComfyUI workflow whose bytes a
+    /// client kept beside the patch (`keep`, then `blob` pieces) becomes one
+    /// of the copy of `picture.comfyui` in the kinds folder beside the
+    /// patch, made from the shipped kind when it is not there
+    /// ([`crate::comfyui::add`]). The answer is its name, the names it says
+    /// and what a person should know of it:
+    ///
+    /// ```text
+    /// workflow <name>
+    /// workflow binds <name> ...
+    /// workflow note "<text>"
+    /// ```
+    ///
+    /// Only bytes are taken, never a path. Nothing is sent, pressed or
+    /// allowed: the copy is a version of the kind the person has not
+    /// allowed, so its nodes run once they allow it. The kinds are read
+    /// again before the answer, so a node of it added right after is
+    /// checked against the copy; every client is told `kinds changed`.
+    fn add_workflow(&mut self, hex: &str, stem: &str) -> Result<Vec<String>, Vec<String>> {
+        let hash = crate::hash::parse_hex(hex)
+            .ok_or_else(|| vec![format!("'{hex}' is not a hash: 64 small hex digits")])?;
+        let file = self.store.own.join(hex);
+        let small =
+            std::fs::metadata(&file).is_ok_and(|m| m.len() <= crate::comfyui::MOST_BYTES as u64);
+        let bytes = small.then(|| std::fs::read(&file).ok()).flatten();
+        let Some(bytes) = bytes.filter(|b| crate::hash::of(b) == hash) else {
+            return Err(vec![if small {
+                format!("the bytes of {hex} are not beside the patch: keep them first")
+            } else {
+                format!(
+                    "this file is too large for a workflow ({} MB at most), or not kept",
+                    crate::comfyui::MOST_BYTES >> 20
+                )
+            }]);
+        };
+        let kinds = self.own_kinds()?;
+        let shipped = kinds::shipped_root().join(crate::comfyui::KIND);
+        let added = crate::comfyui::add(&kinds, &shipped, stem, &bytes).map_err(|e| vec![e])?;
+        self.find_kinds();
+        let problems = self.rebuild().err().unwrap_or_default();
+        // What the kinds list says is allowed follows the copy at once.
+        self.allowed = self.library.allowed_workers();
+        self.allowed_at = Instant::now();
+        self.tell_all(&format!("kinds changed {}", crate::comfyui::KIND));
+        for problem in problems {
+            self.tell_all(&format!("problem {problem}"));
+        }
+        let bound = added.converted.bound.iter().map(String::as_str);
+        let mut lines = vec![
+            format!("workflow {}", added.name),
+            format!("workflow binds {}", bound.collect::<Vec<_>>().join(" "))
+                .trim_end()
+                .to_string(),
+        ];
+        let notes = added.converted.notes.iter();
+        lines.extend(notes.map(|n| format!("workflow note {}", Const::Text(n.clone()))));
+        Ok(lines)
+    }
+
     /// The bytes of a blob the patch names, or of a render this engine
     /// made, as `blob` lines. A file beside the patch that it does not name
     /// is listed by `blobs` but not given: a page sees the bytes of what the
@@ -5500,6 +5562,12 @@ impl Service {
             ["render", rest @ ..] => self.render(rest),
             ["blobs"] => Ok(self.blobs()),
             ["keep", hash, size] => self.keep(client, hash, size),
+            ["workflow", "add", hash] => self.add_workflow(hash, ""),
+            ["workflow", "add", hash, stem] => self.add_workflow(hash, stem),
+            ["workflow", ..] => Err(vec![
+                "expected: workflow add <hash> [<name>], a ComfyUI workflow kept beside the patch"
+                    .to_string(),
+            ]),
             ["blob", rest @ ..] => self.take_piece(client, rest),
             ["sync"] => self.start_sync_in_turn().map(|()| {
                 // A layout that cannot be read does not keep the patch from
@@ -5580,7 +5648,7 @@ impl Service {
                 self.op(line)
             }
             [word, ..] => Err(vec![format!(
-                "unknown request '{word}' (an op, group, ungroup, inside, note, transport, record, render, watch, unwatch, pixels, patch, kinds, check, audio, devices, time, notes, layout, song, sync, merge, here, who, missing, fetch, blob, plugins, restart, save, editor-open, editor-close, learn, unlearn, expose, hide, params, scan, jobs, make, live, cancel, results, stop or bye)"
+                "unknown request '{word}' (an op, group, ungroup, inside, note, transport, record, render, watch, unwatch, pixels, patch, kinds, check, audio, devices, time, notes, layout, song, sync, merge, here, who, missing, fetch, blob, workflow, plugins, restart, save, editor-open, editor-close, learn, unlearn, expose, hide, params, scan, jobs, make, live, cancel, results, stop or bye)"
             )]),
         };
         if let Some(found) = self.clients.get_mut(&client).filter(|_| edit) {

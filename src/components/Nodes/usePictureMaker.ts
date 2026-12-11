@@ -33,6 +33,7 @@ import {
     shapeRatio,
     shapeSize,
     SHAPES,
+    takePromptFocus,
     type CorePicture,
     type FailureKind,
     type Generator,
@@ -169,6 +170,10 @@ export function usePictureMaker({ node, kind, generator, visible, side = CARD_SI
         element.style.height = 'auto';
         element.style.height = `${element.scrollHeight}px`;
     }, [draft, wiredWords, promptFrom]);
+    // A card just made from a dropped workflow takes the keys, once it is drawn.
+    useEffect(() => {
+        if (nodeId && field.current && takePromptFocus(nodeId)) field.current.focus();
+    });
 
     // ---- shape: chosen here, set with the words on Make
     const engineShape = heldShape(generator, data);

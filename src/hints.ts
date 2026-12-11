@@ -165,6 +165,9 @@ export const HINTS = {
     photoReplace: { hint: 'Replace', keys: 'Enter', explain: 'Drop, paste or choose another photo.' },
     photoWeb: { hint: 'Photos need the desktop app', explain: 'The engine in a page cannot read photos yet.' },
     photoNotTaken: { hint: 'A photo was not taken', explain: 'It could not be sent beside the patch.' },
+    // A ComfyUI workflow (API format) dropped on the canvas: a ComfyUI card that runs it.
+    workflowWeb: { hint: 'Workflows need the desktop app', explain: 'The engine in a page runs no ComfyUI.' },
+    workflowNotTaken: { hint: 'Workflow not taken', explain: 'The file is not a ComfyUI workflow the card can run.' },
 
     // ── Export ──────────────────────────────────────────────────────────────
     exportFormat: { hint: 'Format', explain: '24-bit WAV or FLAC at 44.1 or 48 kHz is what streaming services want.' },

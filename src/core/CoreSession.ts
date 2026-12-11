@@ -296,6 +296,8 @@ const ANSWER_HEADS = new Set([
     'stored', 'keeping', 'binding',
     // `who` answers with this client's number first.
     'you',
+    // `workflow add` answers `workflow <name>`, `workflow binds ...` and `workflow note "..."`.
+    'workflow',
     // `song sound <hash>` answers what the song says of a sound kept beside the patch.
     'sound',
     // `render` answers with the render's number, `render cancel` with the one it stops.
