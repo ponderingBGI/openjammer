@@ -532,6 +532,43 @@ fn an_armed_track_records_what_is_played_into_a_clip_on_its_beats() {
     served.join().unwrap();
 }
 
+#[test]
+fn a_note_sent_to_a_track_sounds_on_its_instrument_and_is_never_taken() {
+    let scratch = Scratch::new("audition");
+    let path = scratch.write("p.oj", RECORDING);
+    scratch.write(
+        "p.oj.song",
+        "node song song ppq=960\nnode bass track name=\"Bass\"\n",
+    );
+    let _serving = Serving::start(&path);
+    let mut one = Client::new(&path);
+    let other = Client::new(&path);
+    // Recording, armed and playing: a note played into the track is taken,
+    // a note sent to the track is only heard.
+    assert!(one.ask("record on").1);
+    assert_eq!(other.until("record "), "record on");
+    assert!(one.ask("transport play").1);
+    other.until("transport t playing");
+    let (lines, ok) = one.ask("note bass on 62 0.4");
+    assert!(ok, "{lines:?}");
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(one.ask("note bass off 62").1);
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(one.ask("transport stop").1);
+    assert_eq!(other.until("record "), "record off");
+    let (song, _) = one.ask("song");
+    assert!(!song.iter().any(|l| l.contains("key=62")), "{song:?}");
+    // Only a key on or off, heard at once, and only to a track.
+    let (why, ok) = one.ask("note bass cc 1 0.5");
+    assert!(!ok && why.iter().any(|l| l.contains("on <key>")), "{why:?}");
+    assert!(!one.ask("note bass on 60 at=9").1);
+    let (why, ok) = one.ask("note out on 60");
+    assert!(
+        !ok && why.iter().any(|l| l.contains("timeline.track")),
+        "{why:?}"
+    );
+}
+
 /// An `oj serve` process, killed when the test is done with it.
 struct Serving(std::process::Child);
 

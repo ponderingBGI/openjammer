@@ -2755,17 +2755,19 @@ impl Service {
         }
     }
 
-    /// Whether a node of the running patch is a source of notes.
-    fn source(&self, node: &str) -> Result<(), String> {
+    /// Whether a node of the running patch is a source of notes (false) or
+    /// a track that sounds them on its instrument (true).
+    fn source(&self, node: &str) -> Result<bool, String> {
         let program = self.player.engine().program();
         let step = program
             .all_steps()
             .find(|step| program.nodes[step.node as usize] == node)
             .ok_or_else(|| format!("there is no node '{node}'"))?;
         match program.kinds[step.kind as usize].as_str() {
-            "keys.in" | "midi.in" => Ok(()),
+            "keys.in" | "midi.in" => Ok(false),
+            crate::timeline::TRACK_KIND => Ok(true),
             kind => Err(format!(
-                "node '{node}' is of the kind '{kind}': notes are played to a keys.in or a midi.in"
+                "node '{node}' is of the kind '{kind}': notes are played to a keys.in, a midi.in or a timeline.track"
             )),
         }
     }
@@ -2780,7 +2782,18 @@ impl Service {
         at: Instant,
     ) -> Result<Vec<String>, Vec<String>> {
         let (node, play, when) = crate::notes::parse(words).map_err(|e| vec![e])?;
-        self.source(&node).map_err(|e| vec![e])?;
+        if self.source(&node).map_err(|e| vec![e])? {
+            // A track sounds the note on its instrument from the next block:
+            // a person hears what they draw. Not recorded, not said to others.
+            if when != When::Now {
+                return Err(vec!["a track sounds a note at once: no at=".into()]);
+            }
+            let event = play.key_event();
+            let event = event.ok_or_else(|| vec![crate::notes::TRACK_NOTES.to_string()])?;
+            let timeline = &mut self.player.sandbox.timeline;
+            timeline.audition(&node, event).map_err(|e| vec![e])?;
+            return Ok(Vec::new());
+        }
         let frame = match when {
             When::Now => self.due(at),
             When::At(frame) => frame,

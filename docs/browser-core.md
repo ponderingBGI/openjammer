@@ -71,7 +71,7 @@ Not in this step: a sound file dropped on a track (no song until step 6).
 
 ## The fifth step
 
-**Notes in the page.** `oj-web` takes `note` as `oj serve` does (`on`, `off`, `bend`, `cc`, `midi <hex>`, with `channel=` and `at=`), only for a `keys.in` or `midi.in` of the patch, and gives each note in the block of sound that holds its frame. The notes code is the `oj-notes` crate, shared with `oj`. Playing is not editing: nothing is stamped, kept or in undo. A read-only tab can play too.
+**Notes in the page.** `oj-web` takes `note` as `oj serve` does (`on`, `off`, `bend`, `cc`, `midi <hex>`, with `channel=` and `at=`), only for a `keys.in` or `midi.in` of the patch, and gives each note in the block of sound that holds its frame. A `note` to a `timeline.track` (on or off, no `at=`) sounds on the instrument the track plays from the next block and is never recorded: the piano roll's audition of a drawn or clicked note. The notes code is the `oj-notes` crate, shared with `oj`. Playing is not editing: nothing is stamped, kept or in undo. A read-only tab can play too.
 
 **Web MIDI.** The browser is asked for MIDI only when `MIDI` is pressed on a `keys.in` or `midi.in`, never on load. What its devices play goes to that node as `note <node> midi ...`. The state is a pill on the node (`MIDI 2`, with the devices in its hover hint, or `No MIDI` with the reason).
 
