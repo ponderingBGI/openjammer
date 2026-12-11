@@ -191,8 +191,14 @@ pub fn dialog(shown: &Shown) -> Dialog {
         let verb = if how == "write" { "change" } else { "read" };
         reach.push(format!("may {verb} {place}"));
     }
-    if shown.costs.is_some() {
-        reach.push("each picture counts against your plan".to_string());
+    // What a run costs, as the card's hover says it: a plan's limit, money
+    // for each picture (an images API), or the person's own hardware
+    // (ComfyUI), which costs nothing to say here.
+    if shown.costs.is_some() && !shown.sends.iter().any(|s| s == "comfyui") {
+        reach.push(match shown.kind.as_str() {
+            "picture.openai" => "each picture is paid".to_string(),
+            _ => "each picture counts against your plan".to_string(),
+        });
     }
     let reach = match reach.is_empty() {
         true => "It reaches nothing outside this computer.".to_string(),
@@ -403,10 +409,7 @@ mod tests {
         };
         let words = dialog(&comfy);
         assert_eq!(words.title, "Allow ComfyUI?");
-        assert_eq!(
-            words.lines[1],
-            "Sends your words to your ComfyUI server and each picture counts against your plan."
-        );
+        assert_eq!(words.lines[1], "Sends your words to your ComfyUI server.");
         assert!(!words.lines[0].contains("which uses"));
     }
 
