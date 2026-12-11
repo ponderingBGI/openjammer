@@ -325,6 +325,11 @@ test('the song this browser kept before comes in once as a project of its own, t
     await expect(page.getByTestId('web-project-name')).toHaveText('Old song', { timeout: 30_000 });
     await expect.poll(() => page.evaluate(() => (window as unknown as { __ojCore?: { session: Session } }).__ojCore?.session.patch.nodes.size ?? 0), { timeout: 30_000 }).toBeGreaterThan(3);
     await expect(offer).toHaveCount(0);
+    // Some of its samples are not in this browser: what did not come is said once it opens.
+    const report = page.getByRole('dialog', { name: 'Imported Old song' });
+    await expect(report.getByRole('list', { name: 'Left behind' })).toBeVisible();
+    await report.getByRole('button', { name: 'Done' }).click();
+    await expect(report).toHaveCount(0);
     await page.getByRole('button', { name: 'Versions' }).click();
     await expect(page.getByTestId('web-version').last()).toContainText('Imported');
     expect(await page.evaluate(() => localStorage.getItem('openjammer-graph-v2'))).toBe(kept);
@@ -335,6 +340,8 @@ test('the song this browser kept before comes in once as a project of its own, t
     await expect(page.getByTestId('web-project-name')).toHaveText('Old song', { timeout: 30_000 });
     await expect.poll(() => page.evaluate(() => (window as unknown as { __ojCore?: { session: Session } }).__ojCore?.session.patch.nodes.size ?? 0), { timeout: 30_000 }).toBe(nodes);
     await expect(offer).toHaveCount(0);
+    // Said once: not again when it opens again.
+    await expect(page.getByRole('dialog', { name: 'Imported Old song' })).toHaveCount(0);
     expect(await page.evaluate(() => localStorage.getItem('openjammer-graph-v2'))).toBe(kept);
     expect(errors).toEqual([]);
 });
